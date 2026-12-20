@@ -3015,12 +3015,12 @@ panel_dictation_actions() {
 # The `cards` start has one task due a few minutes after it starts (rig.rs, `due_at`), whose nudge
 # rises ten minutes ahead of it, at the time in <work>/cards/nudge.at.
 #
-# The panel's elements these tests read, named as slice 3 names a row's (`<action>:<row id>`, the
-# turn ids of interface.md, "turn:<id>" or "turn:pending"); slice 5's Swift half draws them:
-#   question:turn:<id>        a turn's question, its words as value
-#   answer:turn:<id>          its answer, the whole answer as value
-#   open:turn:<id>/link:<n>   the n-th link in that answer
-#   new:chat, older:chat      New and "Older chats in HyperMe"
+# The panel's elements these tests read, as slice 5's Swift half names them (the coordinator's
+# contract of 20 December 2026):
+#   turn:<id>                 a turn's answer, its words as label and value ("Thinking…" while
+#                             it waits); the pending turn is turn:pending
+#   turn:<id>:question        its question
+#   chat:new, chat:older      New and "Older chats in HyperMe"
 #   ask                       the ask box (an AXTextField), its text as value, `focused` when it
 #                             has the cursor
 #   ask-line                  the line under it: "Listening…", "Writing…" or empty
@@ -3080,7 +3080,6 @@ panel_chat() {
 }
 # chat_turn_of <question>: the id of the newest turn that asked exactly it; empty when none.
 chat_turn_of() { sql "SELECT max(id) FROM chat_turns WHERE question = '$1'"; }
-chat_thread_of() { sql "SELECT thread_id FROM chat_turns WHERE question = '$1' ORDER BY id DESC LIMIT 1"; }
 chat_turns_now() { sql "SELECT count(*) FROM chat_turns"; }
 turn_answered() { [ "$(sql "SELECT count(*) FROM chat_turns WHERE thread_id = $1 AND question = '$2' AND state = 'answered'")" -ge 1 ] 2> /dev/null; }
 # asked_count <words>: how many model requests, on any of the stand-in's ports, carried those words;
@@ -3115,12 +3114,12 @@ panel_frame() {
 panel_chat_thread_verdict() {
   local bad=0 tabs box frame top bottom
   if [ "$(panel_shown_tab "$1")" != tab:chat ]; then echo "the tab shown is '$(panel_shown_tab "$1")', not Chat"; bad=1; fi
-  if [ "$(panel_text "$1" "answer:turn:$2")" != "$4" ]; then echo "answer:turn:$2 says '$(panel_text "$1" "answer:turn:$2")', not the newest answer"; bad=1; fi
+  if [ "$(panel_text "$1" "turn:$2")" != "$4" ]; then echo "turn:$2 says '$(panel_text "$1" "turn:$2")', not the newest answer"; bad=1; fi
   tabs=$(panel_frame "$1" tab:chat)
   box=$(panel_frame "$1" ask)
-  frame=$(panel_frame "$1" "answer:turn:$2")
+  frame=$(panel_frame "$1" "turn:$2")
   if [ -z "$tabs" ] || [ -z "$box" ] || [ -z "$frame" ]; then
-    echo "no frame for the Chat tab, the box or answer:turn:$2"
+    echo "no frame for the Chat tab, the box or turn:$2"
     bad=1
   else
     # shellcheck disable=SC2086 # four numbers each
@@ -3130,17 +3129,17 @@ panel_chat_thread_verdict() {
     # shellcheck disable=SC2086
     set -- "$1" "$2" "$3" $frame
     if [ "$5" -lt $((top - 1)) ] || [ $(($5 + $7)) -gt $((bottom + 1)) ]; then
-      echo "answer:turn:$2 is drawn at y $5 to $(($5 + $7)), outside the view between the tabs ($top) and the box ($bottom)"
+      echo "turn:$2 is drawn at y $5 to $(($5 + $7)), outside the view between the tabs ($top) and the box ($bottom)"
       bad=1
     fi
-    if frame=$(panel_frame "$1" "answer:turn:$3"); then
+    if frame=$(panel_frame "$1" "turn:$3"); then
       # shellcheck disable=SC2086
       set -- "$1" "$2" "$3" $frame
-      if [ $(($5 + $7)) -gt $((top + 1)) ]; then echo "the oldest answer, answer:turn:$3, is still in view: Chat is not scrolled to its newest turn"; bad=1; fi
+      if [ $(($5 + $7)) -gt $((top + 1)) ]; then echo "the oldest answer, turn:$3, is still in view: Chat is not scrolled to its newest turn"; bad=1; fi
     fi
   fi
-  if ! panel_has "$1" new:chat; then echo "no New (new:chat)"; bad=1; fi
-  if [ "$(panel_text "$1" older:chat)" != "$PANEL_OLDER_CHATS" ]; then echo "no '$PANEL_OLDER_CHATS' (older:chat says '$(panel_text "$1" older:chat)')"; bad=1; fi
+  if ! panel_has "$1" chat:new; then echo "no New (chat:new)"; bad=1; fi
+  if [ "$(panel_text "$1" chat:older)" != "$PANEL_OLDER_CHATS" ]; then echo "no '$PANEL_OLDER_CHATS' (chat:older says '$(panel_text "$1" chat:older)')"; bad=1; fi
   return "$bad"
 }
 # panel_chat_empty_verdict <tree>: AC-7 (spec 391 R-22): with no thread, Chat is shown and says
@@ -3150,10 +3149,10 @@ panel_chat_empty_verdict() {
   if [ "$(panel_shown_tab "$1")" != tab:chat ]; then echo "the tab shown is '$(panel_shown_tab "$1")', not Chat"; bad=1; fi
   said=$(jq -r --arg w "$PANEL_NO_CHATS" 'select([.value, .title, .label] | index($w)) | "yes"' "$1" 2> /dev/null | head -1)
   if [ "$said" != yes ]; then echo "Chat does not say '$PANEL_NO_CHATS'"; bad=1; fi
-  turns=$(jq -r 'select((.id // "") | test("^(question|answer):turn:")) | .id' "$1" 2> /dev/null | grep -c .)
+  turns=$(jq -r 'select((.id // "") | test("^turn:")) | .id' "$1" 2> /dev/null | grep -c .)
   if [ "$turns" != 0 ]; then echo "Chat shows $turns turn elements"; bad=1; fi
-  if panel_has "$1" new:chat; then echo "New shows with no thread"; bad=1; fi
-  if panel_has "$1" older:chat; then echo "'$PANEL_OLDER_CHATS' shows with no thread"; bad=1; fi
+  if panel_has "$1" chat:new; then echo "New shows with no thread"; bad=1; fi
+  if panel_has "$1" chat:older; then echo "'$PANEL_OLDER_CHATS' shows with no thread"; bad=1; fi
   return "$bad"
 }
 # AC-7 (the empty line, start `empty`): Chat with no thread says its one line.
@@ -3221,8 +3220,8 @@ panel_chat_click_copies() {
       panel_keep "$t-link"
       if ! why=$(panel_link_verdict "$(rig_opened)" "$(clip)" "$marker" "$still"); then
         :
-      elif ! at=$(panel_point "$work/panel/tree.jsonl" "question:turn:$turn"); then
-        why="no question:turn:$turn with a frame to click"
+      elif ! at=$(panel_point "$work/panel/tree.jsonl" "turn:$turn:question"); then
+        why="no turn:$turn:question with a frame to click"
       elif ! real_gesture click "${at% *}" "${at#* }"; then
         why="no real click on the question (RIG_GESTURE: ${RIG_GESTURE:-not set})"
       elif sleep 1 && ! clip_is "$marker"; then
@@ -3237,14 +3236,14 @@ panel_chat_click_copies() {
 }
 
 # panel_answer_to <tree> <question>: the answer drawn for the newest turn that asked exactly
-# <question> ("question:turn:<id>" → "answer:turn:<id>"), as a JSON string; empty while that turn
-# has no answer element or only its "Thinking…".
+# <question> ("turn:<id>:question" → "turn:<id>"), as a JSON string; empty while that turn has no
+# answer element or only its "Thinking…".
 panel_answer_to() {
   jq -sc --arg q "$2" '
-    ([.[] | select((.id // "") | startswith("question:turn:")) | select((.value // .title // "") == $q)
-      | .id | ltrimstr("question:")] | last) as $turn
+    ([.[] | select((.id // "") | test("^turn:.*:question$")) | select((.value // .label // .title // "") == $q)
+      | .id | rtrimstr(":question")] | last) as $turn
     | if $turn == null then empty else
-        [.[] | select(.id == "answer:\($turn)") | (.value // .title // "") | tostring
+        [.[] | select(.id == $turn) | (.value // .label // .title // "") | tostring
           | select(. != "" and . != "Thinking…")] | last // empty
       end' "$1" 2> /dev/null
 }
@@ -3448,10 +3447,11 @@ panel_pop_out_verdict() {
     return 1
   fi
 }
-# AC-10a (R-27; `chat`): ⌘↑ on each tab opens Home at its place and closes the panel.
+# AC-10a (R-27; `chat`): ⌘↑ on each tab opens Home at its place and closes the panel. Chat shows
+# the newest thread (panel_ask_reaches_chat's: asked from To do, so a new one).
 panel_pop_out() {
   local t=panel_pop_out why="" got="" n want thread
-  thread=$(chat_thread_of "$CHAT_Q3")
+  thread=$(sql "SELECT thread_id FROM chat_turns ORDER BY id DESC LIMIT 1")
   for n in 0 2 1; do
     case "$n" in 0) want="#home" ;; 2) want="#history" ;; *) want="#chat/$thread" ;; esac
     why=$(panel_open) || break

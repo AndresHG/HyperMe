@@ -635,28 +635,28 @@ verdict_is 0 "AC-7: a double-click opens History at the item and closes the pane
 chat_tab='{"id":"tab:chat","value":1,"frame":[0,40,60,20]}\n'
 todo_shown='{"id":"tab:todo","value":1,"frame":[0,40,60,20]}\n'
 box_at='{"id":"ask","role":"AXTextField","value":"","frame":[0,400,300,30]}\n'
-newest_in='{"id":"answer:turn:3","value":"You can read about leap years at https://docs.example.com/leap-years and in any good almanac.","frame":[0,300,300,60]}\n'
-oldest_above='{"id":"answer:turn:1","value":"The tallest…","frame":[0,-200,300,60]}\n'
-chat_buttons='{"id":"new:chat"}\n{"id":"older:chat","title":"Older chats in HyperMe"}\n'
+newest_in='{"id":"turn:3","value":"You can read about leap years at https://docs.example.com/leap-years and in any good almanac.","frame":[0,300,300,60]}\n'
+oldest_above='{"id":"turn:1","value":"The tallest…","frame":[0,-200,300,60]}\n'
+chat_buttons='{"id":"chat:new"}\n{"id":"chat:older","title":"Older chats in HyperMe"}\n'
 a3="You can read about leap years at https://docs.example.com/leap-years and in any good almanac."
 thread_ok="$chat_tab$box_at$newest_in$oldest_above$chat_buttons"
 verdict_is 0 "AC-7 (5.7): Chat shows the thread scrolled to its newest turn, with New and Older chats" on_tree "$thread_ok" panel_chat_thread_verdict 3 1 "$a3"
 verdict_is 0 "AC-7 (5.7): the oldest turn not drawn at all is scrolled out" on_tree "$chat_tab$box_at$newest_in$chat_buttons" panel_chat_thread_verdict 3 1 "$a3"
 verdict_is 1 "AC-7 (5.7): To do shown is red" on_tree "$todo_shown$box_at$newest_in$oldest_above$chat_buttons" panel_chat_thread_verdict 3 1 "$a3"
-verdict_is 1 "AC-7 (5.7): the newest answer below the box (not scrolled to it) is red" on_tree "$chat_tab$box_at"'{"id":"answer:turn:3","value":"'"$a3"'","frame":[0,420,300,60]}\n'"$chat_buttons" panel_chat_thread_verdict 3 1 "$a3"
-verdict_is 1 "AC-7 (5.7): the oldest answer still in view is red" on_tree "$chat_tab$box_at$newest_in"'{"id":"answer:turn:1","value":"The tallest…","frame":[0,100,300,60]}\n'"$chat_buttons" panel_chat_thread_verdict 3 1 "$a3"
-verdict_is 1 "AC-7 (5.7): a cut newest answer is red" on_tree "$chat_tab$box_at"'{"id":"answer:turn:3","value":"You can read about","frame":[0,300,300,60]}\n'"$chat_buttons" panel_chat_thread_verdict 3 1 "$a3"
-verdict_is 1 "AC-7 (5.7): no New is red" on_tree "$chat_tab$box_at$newest_in"'{"id":"older:chat","title":"Older chats in HyperMe"}\n' panel_chat_thread_verdict 3 1 "$a3"
-verdict_is 1 "AC-7 (5.7): no Older chats in HyperMe is red" on_tree "$chat_tab$box_at$newest_in"'{"id":"new:chat"}\n' panel_chat_thread_verdict 3 1 "$a3"
+verdict_is 1 "AC-7 (5.7): the newest answer below the box (not scrolled to it) is red" on_tree "$chat_tab$box_at"'{"id":"turn:3","value":"'"$a3"'","frame":[0,420,300,60]}\n'"$chat_buttons" panel_chat_thread_verdict 3 1 "$a3"
+verdict_is 1 "AC-7 (5.7): the oldest answer still in view is red" on_tree "$chat_tab$box_at$newest_in"'{"id":"turn:1","value":"The tallest…","frame":[0,100,300,60]}\n'"$chat_buttons" panel_chat_thread_verdict 3 1 "$a3"
+verdict_is 1 "AC-7 (5.7): a cut newest answer is red" on_tree "$chat_tab$box_at"'{"id":"turn:3","value":"You can read about","frame":[0,300,300,60]}\n'"$chat_buttons" panel_chat_thread_verdict 3 1 "$a3"
+verdict_is 1 "AC-7 (5.7): no New is red" on_tree "$chat_tab$box_at$newest_in"'{"id":"chat:older","title":"Older chats in HyperMe"}\n' panel_chat_thread_verdict 3 1 "$a3"
+verdict_is 1 "AC-7 (5.7): no Older chats in HyperMe is red" on_tree "$chat_tab$box_at$newest_in"'{"id":"chat:new"}\n' panel_chat_thread_verdict 3 1 "$a3"
 verdict_is 1 "AC-7 (5.7): no box frame proves nothing" on_tree "$chat_tab$newest_in$chat_buttons" panel_chat_thread_verdict 3 1 "$a3"
 
 no_chats='{"role":"AXStaticText","value":"No chats yet"}\n'
 verdict_is 0 "AC-7: an empty Chat says No chats yet, no turn, no New, no Older chats" on_tree "$chat_tab$no_chats" panel_chat_empty_verdict
 verdict_is 1 "AC-7: an empty Chat without its line is red" on_tree "$chat_tab" panel_chat_empty_verdict
 verdict_is 1 "AC-7: To do's empty line on Chat is red" on_tree "$chat_tab"'{"value":"Nothing to do"}\n' panel_chat_empty_verdict
-verdict_is 1 "AC-7: a turn with the empty line is red" on_tree "$chat_tab$no_chats"'{"id":"question:turn:1"}\n' panel_chat_empty_verdict
-verdict_is 1 "AC-7: New with no thread is red" on_tree "$chat_tab$no_chats"'{"id":"new:chat"}\n' panel_chat_empty_verdict
-verdict_is 1 "AC-7: Older chats with no thread is red" on_tree "$chat_tab$no_chats"'{"id":"older:chat"}\n' panel_chat_empty_verdict
+verdict_is 1 "AC-7: a turn with the empty line is red" on_tree "$chat_tab$no_chats"'{"id":"turn:1:question"}\n' panel_chat_empty_verdict
+verdict_is 1 "AC-7: New with no thread is red" on_tree "$chat_tab$no_chats"'{"id":"chat:new"}\n' panel_chat_empty_verdict
+verdict_is 1 "AC-7: Older chats with no thread is red" on_tree "$chat_tab$no_chats"'{"id":"chat:older"}\n' panel_chat_empty_verdict
 verdict_is 1 "AC-7: Chat not shown is red" on_tree "$todo_shown$no_chats" panel_chat_empty_verdict
 
 link() { setup s5 > /dev/null && panel_link_verdict "$@"; }
@@ -678,11 +678,11 @@ verdict_is 1 "AC-10: an unanswered rig is red" stream "$grown" "$chat_tab" ""
 
 # answer_is <tree lines> <want>: panel_answer_to reads <want> for the streamed question.
 answer_is() { [ "$(on_tree "$1" panel_answer_to "how many days are in a leap year")" = "$2" ]; }
-earlier='{"id":"question:turn:3","value":"where can I read about leap years"}\n{"id":"answer:turn:3","value":"You can read"}\n'
-asked='{"id":"question:turn:pending","value":"how many days are in a leap year"}\n'
-verdict_is 0 "AC-10: the answer read is the asked turn's" answer_is "$earlier$asked"'{"id":"answer:turn:pending","value":"A leap "}\n' '"A leap "'
+earlier='{"id":"turn:3:question","value":"where can I read about leap years"}\n{"id":"turn:3","value":"You can read"}\n'
+asked='{"id":"turn:pending:question","value":"how many days are in a leap year"}\n'
+verdict_is 0 "AC-10: the answer read is the asked turn's" answer_is "$earlier$asked"'{"id":"turn:pending","value":"A leap "}\n' '"A leap "'
 verdict_is 0 "AC-10: before the asked turn shows, no answer is read (not the thread's last)" answer_is "$earlier" ""
-verdict_is 0 "AC-10: Thinking… is no answer" answer_is "$earlier$asked"'{"id":"answer:turn:pending","value":"Thinking…"}\n' ""
+verdict_is 0 "AC-10: Thinking… is no answer" answer_is "$earlier$asked"'{"id":"turn:pending","value":"Thinking…"}\n' ""
 verdict_is 1 "AC-10: the thread's earlier answer read as the asked one is red" answer_is "$earlier$asked" '"You can read"'
 command_card() { setup s5 > /dev/null && panel_command_card_verdict "$@"; }
 verdict_is 0 "AC-10: a typed command closes the panel, its card shows, the task is stored" command_card yes yes yes
