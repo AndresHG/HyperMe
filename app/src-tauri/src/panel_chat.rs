@@ -311,8 +311,10 @@ pub struct Chat {
     pub note: Option<String>,
     /// Retry shows beside the note: the read failed, or the ask did.
     pub retry: bool,
-    /// The words of the ask that failed, which Retry asks again.
-    failed_ask: Option<String>,
+    /// The words of the ask that failed and the thread it continued, which Retry asks again.
+    failed_ask: Option<(String, Option<i64>)>,
+    /// The panel closed since it last opened: a failed ask puts no words back then.
+    shut: bool,
     /// The quiet line: "Copied".
     pub info: Option<String>,
     pub ask: AskBox,
@@ -442,6 +444,7 @@ impl Chat {
     /// A new opening of the panel: New is forgotten and the lines go; the thread, and a question
     /// whose answer is still coming, stay until this opening's read (5.7).
     pub fn opened(&mut self) {
+        self.shut = false;
         self.fresh = false;
         self.note = None;
         self.retry = false;
@@ -467,6 +470,7 @@ impl Chat {
 
     /// The panel closed: the box empties (5.5), and New is forgotten (5.7).
     pub fn closed(&mut self) {
+        self.shut = true;
         self.fresh = false;
         self.ask.clear();
     }
@@ -523,18 +527,18 @@ impl Chat {
         self.ask.sending = false;
     }
 
-    /// Nothing was asked: the words come back to an empty box, and the red line says why, with
-    /// Retry (5.5).
-    pub fn ask_failed(&mut self, text: &str, why: String) {
+    /// Nothing was asked in `thread`: the words come back to an empty box while the panel
+    /// shows, and the red line says why, with Retry in the same thread (5.5).
+    pub fn ask_failed(&mut self, text: &str, thread: Option<i64>, why: String) {
         self.pending = None;
         self.ask.sending = false;
-        if self.ask.text.is_empty() {
+        if !self.shut && self.ask.text.is_empty() {
             self.ask.text = text.to_owned();
             self.ask.caret = utf16_len(text);
         }
         self.note = Some(why);
         self.retry = true;
-        self.failed_ask = Some(text.to_owned());
+        self.failed_ask = Some((text.to_owned(), thread));
         self.info = None;
     }
 
@@ -561,10 +565,7 @@ impl Chat {
                 self.note = None;
                 self.retry = false;
                 match self.failed_ask.take() {
-                    Some(text) => Act::Ask {
-                        text,
-                        thread: self.continuing(),
-                    },
+                    Some((text, thread)) => Act::Ask { text, thread },
                     None => Act::Read,
                 }
             }
@@ -760,7 +761,7 @@ mod tests {
                     Asked::Answered,
                 ),
                 turn(2, "When?", None, Asked::Failed),
-                turn(3, "Why?", Some("Because"), Asked::Asking),
+                turn(3, "Why?", Some("Because https://e.f"), Asked::Asking),
             ],
         ));
         assert_eq!(
@@ -894,7 +895,7 @@ mod tests {
     fn a_failed_ask_or_read_offers_retry() {
         let mut c = with(thread(9, vec![]));
         c.asked("What now?", Some(9));
-        c.ask_failed("What now?", "No connection".into());
+        c.ask_failed("What now?", Some(9), "No connection".into());
         assert_eq!(c.view().turns.len(), 0, "the pending turn goes");
         assert_eq!((c.note.as_deref(), c.retry), (Some("No connection"), true));
         assert_eq!((c.ask.text.as_str(), c.ask.caret), ("What now?", 9));
@@ -908,8 +909,25 @@ mod tests {
         assert_eq!(c.intent("ask", "retry"), Act::Nothing, "once");
         // Words typed meanwhile are never overwritten.
         c.ask.edited("Other".into(), 5);
-        c.ask_failed("What now?", "No connection".into());
+        c.ask_failed("What now?", Some(9), "No connection".into());
         assert_eq!(c.ask.text, "Other");
+        // A question asked from To do, with thread 9 shown, is retried as a new thread.
+        c.ask.clear();
+        c.asked("Lunch?", None);
+        c.ask_failed("Lunch?", None, "No connection".into());
+        assert_eq!(
+            c.intent("ask", "retry"),
+            Act::Ask {
+                text: "Lunch?".into(),
+                thread: None
+            }
+        );
+        // An ask that fails after the panel closed puts no words back with no reason beside them.
+        c.asked("Later?", Some(9));
+        c.closed();
+        c.ask_failed("Later?", Some(9), "No connection".into());
+        c.opened();
+        assert_eq!((c.ask.text.as_str(), c.note.as_deref()), ("", None));
         c.read(Err(()));
         assert_eq!((c.note.as_deref(), c.retry), (Some(READ_FAILED), true));
         assert_eq!(c.intent("note", "retry"), Act::Read);

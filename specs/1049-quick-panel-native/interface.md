@@ -52,7 +52,7 @@ JSON with its length (no bytes for an event with nothing to say), decoded by `qu
 | 1 | `intent` | `{"row_id":"<row id>","action":"<action>"}` | no (slice 3: see "Intents") |
 | 2 | `tab` | `{"n":0}` 0 To do, 1 Chat, 2 Dictations | yes, on a tab click |
 | 3 | `ask_edited` | `{"caret":0,"text":"…"}` (caret: a UTF-16 offset, at most the text's length) | slice 5: on every edit and caret move, never for text Rust put in the box |
-| 4 | `ask_submit` | `{"repeat":false,"text":"…"}` (`repeat`: NSEvent `isARepeat`) | slice 5: on every ↵ in the box; ⇧↵ is a new line in Swift and never sent. Rust owns the ↵ phases (`quick_panel::ask_enter`) and empties the box itself after a send |
+| 4 | `ask_submit` | `{"repeat":false,"text":"…"}` (`repeat`: NSEvent `isARepeat`) | slice 5: on every ↵ in the box; ⇧↵ is a new line in Swift and never sent. Rust owns the ↵ phases (`quick_panel::ask_enter`) and empties the box itself after a send. Only a send takes `text`: a ↵ that waits or ends a dictation changes neither Rust's text nor its caret |
 | 5 | `ask_focus` | no bytes (length 0) | yes, a click in the ask field (a request: Rust answers with `hm_panel_focus_box`) |
 | 6 | `ask_release` | no bytes (length 0) | yes, when the field loses the cursor any other way than Esc (⌘Tab): a release that is not Esc, so the typing guard stays |
 | 7 | `pointer_over` | `{"over":true}` | yes, on entering and leaving the panel |
@@ -60,7 +60,7 @@ JSON with its length (no bytes for an event with nothing to say), decoded by `qu
 | 9 | `grip_reset` | no bytes (length 0) | no (slice 6) |
 | 10 | `placed` | `{"frame":{"x":0,"y":0,"w":0,"h":0},"side":"up_left"}` (side by name: `up_left`, `above`, `up_right`, `down_left`, `below`, `down_right`) | yes, after every placement Swift applied |
 | 11 | `dismissed` | no bytes (length 0) | yes, a click in another app while the panel shows |
-| 12 | `ask_escape` | no bytes (length 0) | slice 5: Esc in the field (never also `ask_release`). While the box's dictation listens Rust cancels it and the box keeps the cursor; otherwise the keyboard goes back with the text kept and the panel keys are held again, so a second Esc (through the key holder) closes the panel (5.4) |
+| 12 | `ask_escape` | no bytes (length 0) | slice 5: Esc in the field (never also `ask_release`). While the box's dictation listens Rust cancels it first, as the web sheet's Esc does (`QuickSheet.svelte`'s `askKeys`); either way the keyboard then goes back with the text kept and the panel keys are held again, so a second Esc (through the key holder) closes the panel (5.4) |
 
 ## The geometry function
 

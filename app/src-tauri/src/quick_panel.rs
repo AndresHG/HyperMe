@@ -779,7 +779,8 @@ pub enum Then {
     },
     /// ↵ while the box's dictation listens: it ends, as a second microphone click.
     EndDictation,
-    /// Esc while the box's dictation listens: it is cancelled and the box keeps the cursor.
+    /// Esc while the box's dictation listens: it is cancelled, and the keyboard goes back as
+    /// with [`Then::Escape`] (`QuickSheet.svelte`'s Esc); a second Esc closes the panel.
     CancelDictation,
     /// Esc in the box otherwise: the keyboard goes back, the text kept, and the panel keys are
     /// held again, so a second Esc closes (5.4).
@@ -999,14 +1000,14 @@ impl Panel {
         now_ms: u64,
         renderer: &dyn Renderer,
     ) -> Then {
-        let caret = panel_chat::utf16_len(&submit.text);
-        chat.ask.edited(submit.text.clone(), caret);
+        // Only a send takes Swift's words: ↵ that waits leaves the box's text and caret, so
+        // dictated words land at the caret, and a late ↵ never brings a sent question back.
         let a = &chat.ask;
-        match ask_enter(a.phase, submit.repeat, a.dictating, a.sending, &a.text) {
+        match ask_enter(a.phase, submit.repeat, a.dictating, a.sending, &submit.text) {
             Enter::Wait => Then::Touch,
             Enter::EndDictation => Then::EndDictation,
             Enter::Send => {
-                let text = chat.ask.text.trim().to_owned();
+                let text = submit.text.trim().to_owned();
                 let thread = if self.tab == 1 {
                     chat.continuing()
                 } else {
@@ -1095,8 +1096,8 @@ impl Panel {
             PanelEvent::AskSubmit(submit) => {
                 self.submit(submit, (todo, dictations, chat), now_ms, renderer)
             }
-            // 5.4, 7.6: Esc while the box's dictation listens cancels it, before anything lets
-            // go; otherwise the keyboard goes back with the text kept.
+            // 5.4, 7.6: Esc while the box's dictation listens cancels it before the keyboard goes
+            // back; otherwise the keyboard goes back. The text is kept either way.
             PanelEvent::AskEscape if chat.ask.phase == panel_chat::Phase::Listening => {
                 Then::CancelDictation
             }
@@ -2415,7 +2416,7 @@ pub mod mac {
                 todo().chat.answered(n, read);
             }
             Ok(SheetAsked::Card) => todo().chat.carded(),
-            Err(why) => todo().chat.ask_failed(&text, why),
+            Err(why) => todo().chat.ask_failed(&text, thread, why),
         }
         draw(&app);
     }
@@ -2704,8 +2705,10 @@ pub mod mac {
                 // The box's own dictation listens, so this is its stop (`Mic::Stop`).
                 let _ = crate::runtime::ask_mic(app, false);
             }
+            // `QuickSheet.svelte`'s Esc: the dictation is cancelled, then the keyboard goes back.
             Then::CancelDictation => {
                 let _ = crate::runtime::ask_mic(app, true);
+                crate::runtime::ask_release(app, true);
             }
             Then::Escape => crate::runtime::ask_release(app, true),
             Then::PopOut => {
@@ -5205,7 +5208,7 @@ mod tests {
         assert!(chat.fresh);
         // A failed ask's Retry asks the same words again, shown at once; the box keeps its words.
         chat.asked("Lunch?", None);
-        chat.ask_failed("Lunch?", "No connection".into());
+        chat.ask_failed("Lunch?", None, "No connection".into());
         chat.ask.edited("typed since".into(), 5);
         assert_eq!(
             on(&mut panel, &intent("ask", "retry"), &mut chat),
@@ -5239,9 +5242,10 @@ mod tests {
     }
 
     /// Spec 1049 5.4, 5.5, 7.6 (`QuickSheet.svelte:268`, `:383`): every edit reaches the box's
-    /// text and caret; Esc in the box while its dictation listens cancels the dictation and keeps
-    /// the box; otherwise it gives the keyboard back with the text kept (a second Esc, the panel
-    /// keys held again, closes); ⌘Tab away is a release, not an Esc.
+    /// text and caret; Esc in the box while its dictation listens cancels the dictation, then
+    /// gives the keyboard back as the web sheet's Esc does; otherwise it only gives the keyboard
+    /// back; the text is kept either way (a second Esc, the panel keys held again, closes); ⌘Tab
+    /// away is a release, not an Esc.
     #[test]
     fn esc_in_the_box_cancels_a_dictation_first() {
         let fake = Fake::default();
@@ -5335,14 +5339,12 @@ mod tests {
     /// without Retry; the next status takes it away, and the idle after a failure keeps it.
     #[test]
     fn a_dictation_s_words_show_with_the_box() {
-        use hyperme_core::dictation::Status;
-        let line = |status: &Status| crate::sheet_panel::sheet_line(status, false, true);
         let shown = |chat: &Chat, tab: u8| {
             let m = model(tab, &Todo::default(), &Dictations::default(), chat, 0, true);
             (m.ask.line, m.note, m.retry)
         };
         let mut chat = Chat::default();
-        chat.dictation_line(line(&Status::NothingHeard).unwrap(), false);
+        chat.dictation_line("Nothing heard".into(), false);
         for tab in 0..TABS {
             assert_eq!(
                 shown(&chat, tab),
@@ -5350,11 +5352,7 @@ mod tests {
                 "{tab}"
             );
         }
-        let failed = Status::Failed {
-            message: "No connection".into(),
-            retry: false,
-        };
-        chat.dictation_line(line(&failed).unwrap(), true);
+        chat.dictation_line("No connection".into(), true);
         for tab in 0..TABS {
             assert_eq!(
                 shown(&chat, tab),
@@ -5362,19 +5360,89 @@ mod tests {
                 "{tab}"
             );
         }
-        // The engine's idle says nothing new, so the failure stays.
-        assert_eq!(line(&Status::Idle), None);
         // A tab's own failure is the red line before the dictation's.
         let mut todo = Todo::default();
         todo.note = Some("Couldn't tick it".into());
         let m = model(0, &todo, &Dictations::default(), &chat, 0, true);
         assert_eq!(m.note.as_deref(), Some("Couldn't tick it"));
-        // The next dictation takes the failure away.
-        chat.dictation_line(line(&Status::Recording).unwrap(), false);
+        // The next dictation's status takes the failure away; so does the next opening.
+        chat.dictation_line(String::new(), false);
         assert_eq!(shown(&chat, 1), (String::new(), None, false));
-        chat.dictation_line(line(&failed).unwrap(), true);
+        chat.dictation_line("No connection".into(), true);
         chat.opened();
         assert_eq!(shown(&chat, 2), (String::new(), None, false));
+    }
+
+    /// Spec 1049 AC-10, spec 391 R-26: the lines above are the web sheet's own
+    /// (`sheet_panel::sheet_line`, macOS only), and the engine's idle after a failure says
+    /// nothing new, so the failure stays.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_dictation_s_words_are_the_web_sheet_s() {
+        use hyperme_core::dictation::Status;
+        let line = |status: &Status| crate::sheet_panel::sheet_line(status, false, true);
+        let failed = Status::Failed {
+            message: "No connection".into(),
+            retry: false,
+        };
+        assert_eq!(
+            line(&Status::NothingHeard).as_deref(),
+            Some("Nothing heard")
+        );
+        assert_eq!(line(&failed).as_deref(), Some("No connection"));
+        assert_eq!(line(&Status::Recording).as_deref(), Some(""));
+        assert_eq!(line(&Status::Idle), None);
+    }
+
+    /// Spec 1049 AC-10, 7.6 (spec 391 R-23): ↵ that waits ("Writing…", or a question on its
+    /// way) changes neither the box's text nor its caret, so the dictated words land at the
+    /// caret; ↵ that sends asks the words Swift sent, and a second ↵ before the emptied model
+    /// arrives leaves Rust's box empty.
+    #[test]
+    fn enter_that_waits_keeps_the_caret() {
+        let fake = Fake::default();
+        let mut panel = open_panel();
+        let mut chat = Chat::default();
+        let on = |panel: &mut Panel, e: &PanelEvent, chat: &mut Chat| {
+            panel.on_event(
+                e,
+                FLIP,
+                || true,
+                (&mut Todo::default(), &mut Dictations::default(), chat, 0),
+                &fake,
+            )
+        };
+        let edited = decode(
+            kind::ASK_EDITED,
+            r#"{"text":"Note:  end","caret":6}"#.as_bytes(),
+        );
+        on(&mut panel, &edited.unwrap(), &mut chat);
+        chat.ask.phase = panel_chat::Phase::Writing;
+        let submit = |text: &str| {
+            decode(
+                kind::ASK_SUBMIT,
+                format!(r#"{{"text":"{text}","repeat":false}}"#).as_bytes(),
+            )
+            .unwrap()
+        };
+        assert_eq!(
+            on(&mut panel, &submit("Note:  end"), &mut chat),
+            Then::Touch
+        );
+        assert_eq!((chat.ask.text.as_str(), chat.ask.caret), ("Note:  end", 6));
+        chat.ask.insert("The meeting moved to Friday.");
+        assert_eq!(chat.ask.text, "Note: The meeting moved to Friday. end");
+        chat.ask.phase = panel_chat::Phase::Idle;
+        assert_eq!(
+            on(&mut panel, &submit("Lunch?"), &mut chat),
+            Then::Ask {
+                text: "Lunch?".into(),
+                thread: None
+            }
+        );
+        assert!(chat.ask.sending && chat.ask.text.is_empty());
+        assert_eq!(on(&mut panel, &submit("Lunch?"), &mut chat), Then::Touch);
+        assert_eq!((chat.ask.text.as_str(), chat.ask.caret), ("", 0));
     }
 
     /// Interface.md, "The model, version 1": the model never names a tab it does not list, so
