@@ -232,8 +232,10 @@ final class QuickPanelView: NSView {
     }()
     /// The box's height: one line in `controlHeightLarge`, up to three.
     private var askHeight: NSLayoutConstraint!
-    /// "Listening…" or "Writing…" under the box (5.5), in the secondary label colour.
-    let askLine = NSTextField(labelWithString: "")
+    /// The quiet line under the box (5.5): "Listening…", "Writing…", or a dictation's quiet
+    /// message ("Nothing heard", "Copied", an edit's), in the secondary label colour, as the web
+    /// sheet's status; at most two lines, then "…", its whole text in the tooltip.
+    let askLine = NSTextField(wrappingLabelWithString: "")
     /// Chat's thread (slice 5), in the list's place on tab 1.
     let chatView = QuickPanelChatView()
     /// The tab last drawn: an ask failure's Retry is the ask's on Chat.
@@ -304,8 +306,11 @@ final class QuickPanelView: NSView {
         chatView.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
         chatView.isHidden = true
         askField.onTextChange = { [weak self] in self?.fitAsk() }
-        askLine.font = .systemFont(ofSize: Tokens.Text.callout)
+        askLine.font = .systemFont(ofSize: Tokens.Text.subheadline)
         askLine.textColor = Tokens.Color.pillLabelSecondary
+        askLine.maximumNumberOfLines = 2
+        askLine.cell?.truncatesLastVisibleLine = true
+        askLine.lineBreakMode = .byWordWrapping
         askLine.isSelectable = false
         askLine.setAccessibilityIdentifier("ask-line")
         askLine.isHidden = true
@@ -459,6 +464,7 @@ final class QuickPanelView: NSView {
         // Rust's text and caret, without taking the cursor (5.5).
         askField.apply(text: model.ask.text, caret: model.ask.caret)
         askLine.stringValue = model.ask.line
+        askLine.toolTip = model.ask.line.isEmpty ? nil : model.ask.line
         askLine.isHidden = model.ask.line.isEmpty
         fitAsk()
         if !chatView.isHidden { chatView.settle() }
