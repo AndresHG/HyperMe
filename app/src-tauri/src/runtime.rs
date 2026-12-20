@@ -4028,6 +4028,12 @@ async fn panels_key_now(app: AppHandle) -> PanelsKey {
         pill: true,
         native: true,
     };
+    // Issue 561: a rig build may say which panel is key (`POST /rig/panels-key`), so a test
+    // reaches a key panel while no field of HyperMe's holds the keyboard.
+    #[cfg(feature = "rig")]
+    if let Some((pill, native)) = crate::rig::panels_key() {
+        return PanelsKey { pill, native };
+    }
     if !PANEL_SHOWING.load(Ordering::SeqCst) {
         return PanelsKey {
             pill: false,

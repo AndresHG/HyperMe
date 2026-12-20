@@ -462,6 +462,32 @@ pub fn chat_read_fails() -> bool {
     CHAT_READ_FAULT.load(std::sync::atomic::Ordering::SeqCst)
 }
 
+/// Issue 561, spec 1049 AC-10 (slice 5): which of HyperMe's panels the rig says is key, in place
+/// of AppKit's answer (`POST /rig/panels-key/<native|pill|off>`): 0 off (AppKit answers), 1 the
+/// native quick panel, 2 the pill's panel. So a test reaches the moment a paste is held because a
+/// panel is key while no field of HyperMe's holds the keyboard.
+static PANELS_KEY: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+/// The rig's answer to "which panel is key", as `(pill, native)`; `None` while AppKit answers
+/// ([`PANELS_KEY`]).
+pub fn panels_key() -> Option<(bool, bool)> {
+    match PANELS_KEY.load(std::sync::atomic::Ordering::SeqCst) {
+        1 => Some((false, true)),
+        2 => Some((true, false)),
+        _ => None,
+    }
+}
+
+/// [`PANELS_KEY`]'s value for a `/rig/panels-key/<state>` state; `None` for any other.
+fn panels_key_state(state: &str) -> Option<u8> {
+    match state {
+        "off" => Some(0),
+        "native" => Some(1),
+        "pill" => Some(2),
+        _ => None,
+    }
+}
+
 /// Spec 1049 AC-7: while on, the speech stand-in answers a forced end of utterance with
 /// Speechmatics' `Error` instead of the transcript (`POST /rig/speech-fault/on`, `/off`), so a
 /// dictation fails with its audio kept, and Retry, after the fault is cleared, succeeds.
@@ -471,6 +497,8 @@ static SPEECH_FAULT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBo
 /// the cleanup stand-in's port. `None` for any other request.
 ///
 /// - `POST /rig/google/reply/<thread>`: a new reply on that seeded thread (spec 1049 AC-8).
+/// - `POST /rig/panels-key/<native|pill|off>`: the rig says that panel is key in place of
+///   AppKit, or AppKit answers again ([`PANELS_KEY`], issue 561). 202, `{"panels_key": …}`.
 /// - `POST /rig/chat-read-fault/<on|off>`: the quick panel's reads of Chat fail, or read
 ///   again ([`CHAT_READ_FAULT`], spec 1049 AC-7). 202, `{"chat_read_fails": …}`.
 /// - `POST /rig/speech-fault/<on|off>`: the speech stand-in fails its sessions, or answers
@@ -532,6 +560,16 @@ fn panel_request(request: &str, app: Option<&tauri::AppHandle>) -> Option<(&'sta
     {
         TODO_READ_FAULT.store(on, std::sync::atomic::Ordering::SeqCst);
         return Some(("202 Accepted", json!({"todo_read_fails": on}).to_string()));
+    }
+    // Issue 561 (slice 5): the panel the rig says is key, or AppKit's answer again
+    // ([`PANELS_KEY`]).
+    if let Some((state, n)) = line
+        .strip_prefix("POST /rig/panels-key/")
+        .and_then(|rest| rest.split(' ').next())
+        .and_then(|state| panels_key_state(state).map(|n| (state, n)))
+    {
+        PANELS_KEY.store(n, std::sync::atomic::Ordering::SeqCst);
+        return Some(("202 Accepted", json!({"panels_key": state}).to_string()));
     }
     // Spec 1049 AC-7 (slice 5): Chat's reads fail from now on, or read again
     // ([`CHAT_READ_FAULT`]).
@@ -2686,6 +2724,27 @@ reasoning = ["off"]
         assert_eq!(body, r#"{"todo_read_fails":false}"#);
         assert!(!todo_read_fails());
         assert!(panel_request(&post("/rig/todo-read-fault/maybe"), None).is_none());
+    }
+
+    /// Issue 561 (spec 1049 AC-10): `POST /rig/panels-key/native` and `/pill` make the rig say
+    /// that panel is key, `/off` gives the answer back to AppKit; any other state is not the
+    /// seam's.
+    #[test]
+    fn the_rig_says_which_panel_is_key_until_off() {
+        let post = |path: &str| format!("POST {path} HTTP/1.1\r\ncontent-length: 0\r\n\r\n");
+        let (status, body) = panel_request(&post("/rig/panels-key/native"), None).unwrap();
+        assert_eq!(
+            (status, body.as_str()),
+            ("202 Accepted", r#"{"panels_key":"native"}"#)
+        );
+        assert_eq!(panels_key(), Some((false, true)));
+        panel_request(&post("/rig/panels-key/pill"), None).unwrap();
+        assert_eq!(panels_key(), Some((true, false)));
+        let (_, body) = panel_request(&post("/rig/panels-key/off"), None).unwrap();
+        assert_eq!(body, r#"{"panels_key":"off"}"#);
+        assert_eq!(panels_key(), None);
+        assert!(panel_request(&post("/rig/panels-key/both"), None).is_none());
+        assert_eq!(panels_key(), None);
     }
 
     /// Spec 1049 AC-7 (slice 5): `POST /rig/chat-read-fault/on` makes Chat's reads fail and

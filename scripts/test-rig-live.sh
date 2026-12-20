@@ -1010,6 +1010,26 @@ paste_case 1 "issue 561: a dictation that ended copied is red" 'echo copied > ou
 paste_case 1 "issue 561: the panel gone during the dictation proves nothing" ': > after.jsonl'
 paste_case 1 "issue 561: an unread field is red" 'rm value.txt'
 
+# Issue 561: with the rig saying the native panel is key, a dictation is only copied.
+held() { # <want> <name> [setup]
+  local d="$scratch/s5-key" got=0
+  rm -rf "$d"
+  mkdir -p "$d"
+  echo yes > "$d/override"
+  echo yes > "$d/dictated"
+  : > "$d/value.txt"
+  echo copied > "$d/outcome.txt"
+  if [ -n "${3:-}" ]; then (cd "$d" && eval "$3"); fi
+  panel_key_holds_paste_verdict "$d" > "$scratch/s5.out" 2>&1 || got=$?
+  if [ "$got" = "$1" ]; then pass "$2"; else fail "$2 (status $got; it said: $(tr '\n' ' ' < "$scratch/s5.out" | head -c 300))"; fi
+}
+held 0 "issue 561: with a key panel the dictation is only copied, the field empty"
+held 1 "issue 561: words pasted with a key panel are red" "printf 'Remind me.' > value.txt"
+held 1 "issue 561: a dictation that ended pasted with a key panel is red" 'echo pasted > outcome.txt'
+held 1 "issue 561: no override taken proves nothing" 'rm override'
+held 1 "issue 561: no dictation proves nothing" 'rm dictated'
+held 1 "issue 561: an unread field is red" 'rm value.txt'
+
 
 # rig-live.sh writes no bare `ok`: every listed check comes from report_check with its own
 # verdict (the one this file tests for it), once. A listed check missing here is refused too.
@@ -1039,6 +1059,7 @@ verdict_for() {
     panel_esc_gives_the_keyboard_back) echo panel_esc_back_verdict ;;
     panel_click_outside) echo panel_click_outside_verdict ;;
     panel_dictation_pastes) echo panel_dictation_pastes_verdict ;;
+    panel_key_holds_the_paste) echo panel_key_holds_paste_verdict ;;
     *) return 1 ;;
   esac
 }

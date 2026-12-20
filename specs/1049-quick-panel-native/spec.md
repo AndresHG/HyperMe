@@ -767,7 +767,7 @@ and while the panel shrinks the offset is the one geometry gives for that frame.
   through `chat_open_link` (the rig records the URL). [check:
   e2e::panel_ask_reaches_chat, e2e::panel_ask_command_card, e2e::panel_dictation_into_box,
   e2e::panel_box_waits_for_a_dictation, quick_panel::tests::ask_enter_phases,
-  quick_panel::tests::a_stream_is_drawn_at_most_once_a_frame]
+  quick_panel::tests::a_stream_is_drawn_at_most_once_a_frame, live::panel_key_holds_the_paste]
 - AC-10a (spec 391 R-26, R-53, R-27, Q-8): end to end with the rig's clock: two quiet minutes close
   the panel, a pointer over it or a drag delays it, and it counts from the drop; a click outside
   closes it and reaches the fixture; a morning card due while it is open does not show, rings Hyper,

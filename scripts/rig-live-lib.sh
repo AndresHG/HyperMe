@@ -617,6 +617,20 @@ panel_dictation_pastes_verdict() {
   return "$bad"
 }
 
+# panel_key_holds_paste_verdict <folder>: issue 561: with the rig saying the native panel is key
+# (`/rig/panels-key/native`), a dictation for the app is only copied: the fixture's emptied field
+# stays empty and the trace says `copied`. <folder> holds override and dictated (`yes` each),
+# value.txt and outcome.txt. Says each fault.
+panel_key_holds_paste_verdict() {
+  local d=$1 bad=0 got
+  [ "$(cat "$d/override" 2> /dev/null)" = yes ] || { echo "the rig took no panels-key override"; return 1; }
+  [ "$(cat "$d/dictated" 2> /dev/null)" = yes ] || { echo "no done dictation after the press with a key panel"; return 1; }
+  got=$(cat "$d/value.txt" 2> /dev/null) || { echo "the fixture's field could not be read after the dictation"; return 1; }
+  if [ -n "$got" ]; then echo "with a key panel the words were pasted: the fixture's field holds '${got}'"; bad=1; fi
+  got=$(cat "$d/outcome.txt" 2> /dev/null)
+  if [ "$got" != copied ]; then echo "the dictation ended '${got}', not copied"; bad=1; fi
+  return "$bad"
+}
 
 # report_check <check> <verdict> [arguments...]: runs the verdict and reports the check from it.
 # scripts/rig-live.sh reports every check through here, never with a bare `ok` (the verifier of PR
