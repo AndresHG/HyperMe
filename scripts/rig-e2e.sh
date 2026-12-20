@@ -132,9 +132,11 @@ finish() {
 # words (newest first: a request carries the thread's earlier turns), the fourth question's answer
 # streamed a word at a time (`piece_ms`), and a dictation's words; the speech stand-in says
 # BOX_SAID 1.5 s after each end of speech, so the box's "Writing…" can be read. `cards`, no press
-# and no Google account: one task due 13 to 14 minutes after the scenario is written (`due_at`),
-# whose nudge rises ten minutes before, at the time in cards/nudge.at. Every start scripts the two
-# add_tasks calls of #1027.
+# and no Google account: one task due 11 to 12 minutes after the scenario is written (`due_at`),
+# whose nudge rises ten minutes before, at the time in cards/nudge.at; it keeps the quiet time of
+# two minutes, since its panel stays open about a minute. `idle` is `chat` with no thread and a
+# quiet time of PANEL_IDLE_S (HYPERME_RIG_SHEET_IDLE_MS). Every start scripts the two add_tasks
+# calls of #1027.
 scenario() {
   local dir="$work" text="$cleaned" said="remind me to water the plants on friday" delay=120
   if [ "$1" != main ]; then
@@ -158,7 +160,7 @@ scenario() {
     said="meet me at the harbour at six"
     delay=3000
   fi
-  if [ "$1" = chat ]; then
+  if [ "$1" = chat ] || [ "$1" = idle ]; then
     said=$BOX_SAID
     delay=1500
   fi
@@ -198,7 +200,7 @@ scenario() {
       printf '[[cleanup.replies]]\nsaid_has = "quarterly"\ntext = "%s"\n' "$DICTATION_LONG"
       printf '[[cleanup.replies]]\nsaid_has = "lighthouse"\ntext = "%s"\n' "$DICTATION_SHORT"
     fi
-    if [ "$1" = chat ]; then
+    if [ "$1" = chat ] || [ "$1" = idle ]; then
       printf '[[cleanup.replies]]\nsaid_has = "%s"\ntext = "%s"\n' "$BOX_SAID" "$BOX_WORDS"
       printf '[[cleanup.replies]]\nsaid_has = "%s"\ntext = "%s"\npiece_ms = %s\n' "$CHAT_STREAM_Q" "$CHAT_STREAM_A" "$CHAT_PIECE_MS"
       printf '[[cleanup.replies]]\nsaid_has = "%s"\ntext = "%s"\n' "$CHAT_Q3" "$CHAT_A3"
@@ -242,16 +244,17 @@ scenario() {
     # Spec 1049 AC-7 (`dayturn`): one overdue task and nothing with an "in …" line or a mail age,
     # so the only time To do reads again by itself is the day's turn.
     if [ "$1" = dayturn ]; then printf '[[tasks]]\ntitle = "Renew the passport"\ndue_days = -2\n'; fi
-    # Spec 1049 AC-10a (`cards`): a task due on a whole minute 13 to 14 minutes from now, whose
-    # nudge rises ten minutes before it (tasks::nudges); panel_holds_cards reads that time.
+    # Spec 1049 AC-10a (`cards`): a task due on a whole minute 11 to 12 minutes from now, whose
+    # nudge rises ten minutes before it (tasks::nudges), 1 to 2 minutes after the start;
+    # panel_holds_cards reads that time.
     if [ "$1" = cards ]; then
-      due=$((($(date +%s) + 810) / 60 * 60))
+      due=$((($(date +%s) + 720) / 60 * 60))
       echo $((due - 600)) > "$dir/nudge.at"
       printf '[[tasks]]\ntitle = "%s"\ndue_at = %s\n' "$CARD_TASK" "$due"
     fi
     # Spec 1049 AC-7's empty To do (`empty`): no Google account, so no event, no mail and nothing
-    # waiting; no task either. Nor `dayturn`'s, `dictations`', `chat`'s or `cards`'.
-    if [ "$1" != empty ] && [ "$1" != dayturn ] && [ "$1" != dictations ] && [ "$1" != chat ] && [ "$1" != cards ]; then
+    # waiting; no task either. Nor `dayturn`'s, `dictations`', `chat`'s, `idle`'s or `cards`'.
+    if [ "$1" != empty ] && [ "$1" != dayturn ] && [ "$1" != dictations ] && [ "$1" != chat ] && [ "$1" != idle ] && [ "$1" != cards ]; then
     echo "[google]"
     case "$1" in
       panel | panel-twelve | websheet) echo "seed = \"$root/rig/google/panel.toml\"" ;;
@@ -319,9 +322,13 @@ launch() {
   # Spec 1049 R-17a: the native quick panel in place of the web sheet, until slice 7.
   # Spec 1049 R-11: the perf marks (`drawn draft`, `panel left …`) panel_draft_takes_the_frame reads.
   # `websheet` keeps the web sheet: the switch is on only when it is exactly 1.
-  local native=1
+  local native=1 idle_ms idle_env=()
   if [ "$started" = websheet ]; then native=""; fi
-  HYPERME_PERF_LOG="$work/perf.log" HYPERME_NATIVE_PANEL=$native HYPERME_NO_WALKTHROUGH=1 HYPERME_RIG="$1" TAURI_WEBDRIVER_PORT=$port "$binary" >> "$work/app.out" 2>&1 &
+  # Spec 1049 AC-10a: the `idle` start's quiet time (sheet_idle_ms_of), read once by a rig build;
+  # every other start keeps two minutes.
+  idle_ms=$(sheet_idle_ms_of "$started")
+  if [ -n "$idle_ms" ]; then idle_env=("HYPERME_RIG_SHEET_IDLE_MS=$idle_ms"); fi
+  env ${idle_env[@]+"${idle_env[@]}"} HYPERME_PERF_LOG="$work/perf.log" HYPERME_NATIVE_PANEL=$native HYPERME_NO_WALKTHROUGH=1 HYPERME_RIG="$1" TAURI_WEBDRIVER_PORT=$port "$binary" >> "$work/app.out" 2>&1 &
   pid=$!
   until_n 60 ready || return 1
   session=$(wd POST /session '{"capabilities":{}}' | jq -r '.value.sessionId // empty')

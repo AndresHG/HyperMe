@@ -113,7 +113,10 @@ tests="$tests panel_dictations_follow_new_ones"
 # thread asked through the box, the clicks on it, a typed question streaming, a typed command's
 # card, a dictation into the box, the box's claim, ⌘↑ on each tab, and, last, the idle close.
 tests="$tests panel_chat_shows_the_thread panel_chat_click_copies panel_ask_reaches_chat panel_ask_command_card"
-tests="$tests panel_dictation_into_box panel_box_takes_a_dictation panel_pop_out panel_idle_close"
+tests="$tests panel_dictation_into_box panel_pop_out"
+# The box's claim and the idle close, in a start of their own (`idle`) whose quiet time is
+# PANEL_IDLE_S, not two minutes (HYPERME_RIG_SHEET_IDLE_MS, rig builds only).
+tests="$tests panel_box_takes_a_dictation panel_idle_close"
 # Spec 1049 AC-10a (slice 5): a nudge that comes while the panel is open is held, in a start of its
 # own (`cards`) with a task due a few minutes after it starts.
 tests="$tests panel_holds_cards"
@@ -3050,6 +3053,14 @@ BOX_LISTENING="Listening…"
 BOX_WRITING="Writing…"
 # The task whose nudge rises while the panel is open (`cards`, AC-10a).
 CARD_TASK="Send the invoice"
+# The `idle` start's quiet time, in seconds, in place of two minutes (spec 1049 AC-10a, "with the
+# rig's clock"): scripts/rig-e2e.sh hands it to the app as HYPERME_RIG_SHEET_IDLE_MS, which a rig
+# build reads once at start. The app looks at the quiet time every PANEL_IDLE_POLL_S seconds
+# (runtime::watch_sheet_idle, POINTER_POLL), so a close comes up to that much after it.
+PANEL_IDLE_S=10
+PANEL_IDLE_POLL_S=5
+# sheet_idle_ms_of <start>: the quiet time that start's app gets, in ms; empty for the default.
+sheet_idle_ms_of() { if [ "$1" = idle ]; then echo $((PANEL_IDLE_S * 1000)); fi; }
 
 # real_gesture <args…>: a real pointer or key event from the gesture helper
 # (rig/fixture/Gesture.swift, built by scripts/rig-e2e.sh as RIG_GESTURE); fails without it.
@@ -3400,8 +3411,9 @@ panel_dictation_into_box() {
 
 # panel_box_claim_verdict <answer with the panel closed> <open after> <text> <words>: #1107
 # (`claim_ask_cursor`): the box's claim is refused while the panel is closed (the command answers
-# an error); with the panel open the claim restarts its two quiet minutes (still open 135 s after
-# it opened, 85 s after the claim), and a dictation then lands in the box. Says each fault.
+# an error); with the panel open the claim restarts its quiet time (still open later than the
+# quiet time and a poll after it opened, less than the quiet time after the claim), and a
+# dictation then lands in the box. Says each fault.
 panel_box_claim_verdict() {
   local bad=0
   if ! echo "$1" | jq -e 'has("err")' > /dev/null 2>&1; then echo "with the panel closed the box's claim answered ${1:-nothing}, not an error"; bad=1; fi
@@ -3409,9 +3421,11 @@ panel_box_claim_verdict() {
   case "$3" in *"$4"*) ;; *) echo "after the claim a dictation did not land in the box (it says '${3}')"; bad=1 ;; esac
   return "$bad"
 }
-# #1107 (`claim_ask_cursor` → `Ok(())`; `chat`): sheet_ask_focus with the panel closed is
-# refused; then the panel opened, the box claimed 50 s later (`ask_focus`), the panel still shows
-# 135 s after it opened, and a scripted dictation lands in the box.
+# #1107 (`claim_ask_cursor` → `Ok(())`; `idle`): sheet_ask_focus with the panel closed is refused
+# (the panel's own events cannot reach the claim then: /rig/panel/5 is delivered to no panel);
+# then the panel opened, the box claimed (`ask_focus`) PANEL_IDLE_S − 2 s later, and the panel
+# still shows PANEL_IDLE_S + PANEL_IDLE_POLL_S + 1 s after it opened, by when it would have closed
+# without the claim; claimed again, a scripted dictation lands in the box.
 panel_box_takes_a_dictation() {
   local t=panel_box_takes_a_dictation why refused late=no
   panel_close
@@ -3419,13 +3433,14 @@ panel_box_takes_a_dictation() {
   invoke focus sheet_ask_focus '{}'
   refused=$(answer focus)
   if why=$(panel_open); then
-    sleep 50
+    sleep $((PANEL_IDLE_S - 2))
     if ! panel_event 5; then
       why="ask_focus reached no panel"
     else
-      sleep 85
+      sleep $((PANEL_IDLE_POLL_S + 3))
       if panel_read; then
         late=yes
+        panel_event 5
         press && until_n 20 box_has "$BOX_WORDS"
       fi
       panel_keep "$t"
@@ -3468,28 +3483,64 @@ panel_pop_out() {
   report "$t" "$why"
 }
 
-# panel_idle_verdict <open at 100 s> <gone by 145 s>: AC-10a (R-26): a panel left alone is still
-# open 100 s after it opened and has closed by itself 145 s after (two quiet minutes, looked at
-# every 5 s). Says each fault.
+# panel_idle_verdict <open before the quiet time> <gone after it> <open with the pointer over it>
+# <open just after the pointer left> <gone after it left>: AC-10a (R-26): a panel left alone is
+# still open short of its quiet time and has closed by itself after it; with the pointer over it
+# it stays open past its quiet time, and once the pointer leaves it closes the quiet time after.
+# Says each fault.
 panel_idle_verdict() {
   local bad=0
-  if [ "$1" != yes ]; then echo "the panel closed before two quiet minutes (gone 100 s after it opened)"; bad=1; fi
-  if [ "$2" != yes ]; then echo "the panel still open 145 s after it opened with nothing done"; bad=1; fi
+  if [ "$1" != yes ]; then echo "the panel closed before its quiet time"; bad=1; fi
+  if [ "$2" != yes ]; then echo "the panel still open after its quiet time with nothing done"; bad=1; fi
+  if [ "$3" != yes ]; then echo "the panel closed past its quiet time with the pointer over it"; bad=1; fi
+  if [ "$4" != yes ]; then echo "the panel closed as soon as the pointer left, not its quiet time after"; bad=1; fi
+  if [ "$5" != yes ]; then echo "the panel still open its quiet time after the pointer left"; bad=1; fi
   return "$bad"
 }
-# AC-10a (R-26; `chat`, last): the pointer away, the panel opened and left alone closes itself
-# after two quiet minutes.
+# pointer_over <true|false>: the pointer over the panel or not, both ways: the panel's own event
+# (`pointer_over`, kind 7) and the real pointer, on the To do tab or at the screen's corner, as
+# the app may read either.
+pointer_over() {
+  local at
+  if [ "$1" = true ] && at=$(panel_point "$work/panel/tree.jsonl" tab:todo); then
+    real_gesture move "${at% *}" "${at#* }"
+  else
+    real_gesture move 5 5
+  fi
+  panel_event 7 "{\"over\":$1}"
+}
+# AC-10a (R-26; `idle`, whose quiet time is PANEL_IDLE_S): the pointer away, the panel opened and
+# left alone closes itself after its quiet time; opened again with the pointer over it, it stays
+# open past twice that, and closes the quiet time after the pointer leaves. A drag delaying it, and
+# the count from the drop, is slice 6's live::panel_idle_waits_for_the_pointer.
 panel_idle_close() {
-  local t=panel_idle_close why open=no gone=no
+  local t=panel_idle_close why open=no gone=no held=no left=no closed=no
   real_gesture move 5 5
   if why=$(panel_open); then
-    sleep 100
+    sleep $((PANEL_IDLE_S - 3))
     if panel_read; then
       open=yes
-      until_n 45 panel_gone && gone=yes
+      until_n $((PANEL_IDLE_POLL_S + 6)) panel_gone && gone=yes
     fi
-    why=$(panel_idle_verdict "$open" "$gone")
+    panel_close
+    if why=$(panel_open); then
+      if ! pointer_over true; then
+        why="pointer_over reached no panel"
+      else
+        sleep $((PANEL_IDLE_S * 2 + PANEL_IDLE_POLL_S))
+        panel_read && held=yes
+        panel_keep "$t-over"
+        pointer_over false
+        sleep $((PANEL_IDLE_S / 2))
+        if panel_read; then
+          left=yes
+          until_n $((PANEL_IDLE_S / 2 + PANEL_IDLE_POLL_S + 6)) panel_gone && closed=yes
+        fi
+        why=$(panel_idle_verdict "$open" "$gone" "$held" "$left" "$closed")
+      fi
+    fi
   fi
+  real_gesture move 5 5
   panel_close
   report "$t" "$why"
 }
@@ -4170,8 +4221,8 @@ start_of() {
     panel_todo_empty | panel_dictations_empty | panel_chat_empty) echo empty ;;
     panel_dictation_actions | panel_dictations_follow_new_ones) echo dictations ;;
     panel_chat_shows_the_thread | panel_chat_click_copies | panel_ask_reaches_chat) echo chat ;;
-    panel_ask_command_card | panel_dictation_into_box | panel_box_takes_a_dictation) echo chat ;;
-    panel_pop_out | panel_idle_close) echo chat ;;
+    panel_ask_command_card | panel_dictation_into_box | panel_pop_out) echo chat ;;
+    panel_box_takes_a_dictation | panel_idle_close) echo idle ;;
     panel_holds_cards) echo cards ;;
     panel_shortcut_hyper_hidden) echo hidden ;;
     a_near_form_of_the_name_routes) echo name ;;
