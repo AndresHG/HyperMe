@@ -4705,6 +4705,7 @@ mod tests {
         assert!(menu_moves_keys(Some(crate::sheet_panel::KIND), false));
         assert!(!menu_moves_keys(Some(crate::sheet_panel::KIND), true));
         assert!(!menu_moves_keys(None, false));
+        assert!(!menu_moves_keys(Some("card"), false));
     }
 
     /// Spec 1037, R-9 (the owner's Q-8): the command key's key-down is sent as a command and then
