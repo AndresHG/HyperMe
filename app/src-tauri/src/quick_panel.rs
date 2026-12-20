@@ -433,7 +433,8 @@ pub fn model(
             chat.note.clone()
         } else {
             todo.note.clone()
-        },
+        }
+        .or_else(|| chat.ask.failure.clone()),
         retry: if dictated {
             dictations.retry && dictations.note.is_some()
         } else if chatted {
@@ -454,7 +455,7 @@ pub fn model(
             text: chat.ask.text.clone(),
             caret: chat.ask.caret,
             phase: chat.ask.phase.name().to_owned(),
-            line: chat.ask.line.to_owned(),
+            line: chat.ask.line.clone(),
         },
     }
 }
@@ -2500,8 +2501,8 @@ pub mod mac {
         });
     }
 
-    /// Where the box's dictation is (`ask-phase`, 5.5): the model's `phase` and its line under
-    /// the box ("Listening…", "Writing…").
+    /// Where the box's dictation is (`ask-phase`, 5.5): the model's `phase`. Its line comes with
+    /// [`ask_status`], as the web sheet's does, so the idle after a failure never wipes it.
     pub fn ask_phase(app: &AppHandle, phase: crate::sheet_panel::BoxPhase) {
         use crate::sheet_panel::BoxPhase;
         if !enabled() {
@@ -2515,8 +2516,17 @@ pub mod mac {
                 BoxPhase::Writing => panel_chat::Phase::Writing,
                 BoxPhase::Working => panel_chat::Phase::Working,
             };
-            t.chat.ask.line = phase.line();
         }
+        draw(app);
+    }
+
+    /// The line under the box for a dictation's status (`ask-status`, spec 391 R-26, Q-1 "Keep
+    /// it open"; 5.5): a failure is the red line, any other the quiet line under the box.
+    pub fn ask_status(app: &AppHandle, line: String, failed: bool) {
+        if !enabled() {
+            return;
+        }
+        todo().chat.dictation_line(line, failed);
         draw(app);
     }
 
@@ -5090,7 +5100,7 @@ mod tests {
         chat.asked("And on Friday?", Some(9));
         chat.progress(9, "On Friday you have");
         chat.ask.phase = panel_chat::Phase::Writing;
-        chat.ask.line = "Writing…";
+        chat.ask.line = "Writing…".to_owned();
         holds_golden(
             &model(1, &dated(), &Dictations::default(), &chat, 0, true),
             "v1-chat-streaming.json",
@@ -5295,7 +5305,7 @@ mod tests {
         let mut chat = Chat::default();
         chat.ask.edited("Hola".into(), 4);
         chat.ask.phase = panel_chat::Phase::Listening;
-        chat.ask.line = "Listening…";
+        chat.ask.line = "Listening…".to_owned();
         for tab in 0..TABS {
             let m = model(
                 tab,
@@ -5317,6 +5327,54 @@ mod tests {
             );
             assert_eq!(m.chat.is_some(), tab == 1, "{tab}");
         }
+    }
+
+    /// Spec 1049 AC-10 and spec 391 R-26 (Q-1, "Keep it open"): while the panel shows, a
+    /// dictation's state with words appears with the box on every tab, from the web sheet's own
+    /// line (`sheet_panel::sheet_line`): a quiet one under the box, a failure as the red line
+    /// without Retry; the next status takes it away, and the idle after a failure keeps it.
+    #[test]
+    fn a_dictation_s_words_show_with_the_box() {
+        use hyperme_core::dictation::Status;
+        let line = |status: &Status| crate::sheet_panel::sheet_line(status, false, true);
+        let shown = |chat: &Chat, tab: u8| {
+            let m = model(tab, &Todo::default(), &Dictations::default(), chat, 0, true);
+            (m.ask.line, m.note, m.retry)
+        };
+        let mut chat = Chat::default();
+        chat.dictation_line(line(&Status::NothingHeard).unwrap(), false);
+        for tab in 0..TABS {
+            assert_eq!(
+                shown(&chat, tab),
+                ("Nothing heard".to_owned(), None, false),
+                "{tab}"
+            );
+        }
+        let failed = Status::Failed {
+            message: "No connection".into(),
+            retry: false,
+        };
+        chat.dictation_line(line(&failed).unwrap(), true);
+        for tab in 0..TABS {
+            assert_eq!(
+                shown(&chat, tab),
+                (String::new(), Some("No connection".to_owned()), false),
+                "{tab}"
+            );
+        }
+        // The engine's idle says nothing new, so the failure stays.
+        assert_eq!(line(&Status::Idle), None);
+        // A tab's own failure is the red line before the dictation's.
+        let mut todo = Todo::default();
+        todo.note = Some("Couldn't tick it".into());
+        let m = model(0, &todo, &Dictations::default(), &chat, 0, true);
+        assert_eq!(m.note.as_deref(), Some("Couldn't tick it"));
+        // The next dictation takes the failure away.
+        chat.dictation_line(line(&Status::Recording).unwrap(), false);
+        assert_eq!(shown(&chat, 1), (String::new(), None, false));
+        chat.dictation_line(line(&failed).unwrap(), true);
+        chat.opened();
+        assert_eq!(shown(&chat, 2), (String::new(), None, false));
     }
 
     /// Interface.md, "The model, version 1": the model never names a tab it does not list, so

@@ -854,7 +854,9 @@ impl crate::status_panel::StatusApp for AppHandle {
     fn touch_sheet(&self) {
         touch_sheet(self);
     }
-    fn ask_status(&self, line: String) {
+    fn ask_status(&self, line: String, failed: bool) {
+        // Spec 1049 5.5, spec 391 R-26: the native panel's box says it too.
+        crate::quick_panel::mac::ask_status(self, line.clone(), failed);
         let _ = events::AskStatus(line).emit_to(self, PILL);
     }
     fn ask_phase(&self, phase: crate::sheet_panel::BoxPhase) {

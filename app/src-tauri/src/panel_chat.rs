@@ -109,8 +109,13 @@ pub struct AskBox {
     /// The caret, as a UTF-16 offset into `text`.
     pub caret: u32,
     pub phase: Phase,
-    /// The line under the box for `phase` (`BoxPhase::line`): "", "Listening…" or "Writing…".
-    pub line: &'static str,
+    /// The quiet line under the box: the web sheet's `ask-status` (`sheet_panel::sheet_line`):
+    /// "Listening…", "Writing…", or a state with words ("Nothing heard", "Copied …"; spec 391
+    /// R-26, Q-1 "Keep it open").
+    pub line: String,
+    /// A dictation's failure while the panel shows: the red line on every tab, under the tab's
+    /// own note, until the next dictation status or opening.
+    pub failure: Option<String>,
     /// A dictation runs (the runtime's `busy`), as read just before a ↵.
     pub dictating: bool,
     /// An ask from the box is on its way: ↵ waits (`QuickSheet.svelte`'s `sending`).
@@ -442,6 +447,22 @@ impl Chat {
         self.retry = false;
         self.failed_ask = None;
         self.info = None;
+        self.ask.failure = None;
+        if self.ask.phase == Phase::Idle {
+            self.ask.line.clear();
+        }
+    }
+
+    /// A dictation's line for the box (`ask-status`, spec 391 R-26): a failure is the red line,
+    /// anything else the quiet line under the box, and each takes the other's place.
+    pub fn dictation_line(&mut self, line: String, failed: bool) {
+        if failed && !line.is_empty() {
+            self.ask.failure = Some(line);
+            self.ask.line.clear();
+        } else {
+            self.ask.failure = None;
+            self.ask.line = line;
+        }
     }
 
     /// The panel closed: the box empties (5.5), and New is forgotten (5.7).

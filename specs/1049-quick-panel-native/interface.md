@@ -227,7 +227,11 @@ dictation into the box is written); `quick_panel::tests::golden_model_chat*`.
     Retry. `info`: "Copied".
 - `ask`: `{"placeholder", "text", "caret", "phase", "line"}`. `caret` is a UTF-16 offset.
   `phase` is `idle`, `listening`, `writing` or `working` (`sheet_panel::BoxPhase` of a dictation
-  into the box); `line` is `BoxPhase::line()`: "", "Listening…" or "Writing…", shown under the box.
+  into the box); `line` is the web sheet's line under the box (`sheet_panel::sheet_line`, spec 391
+  R-26, Q-1 "Keep it open"), in the secondary label colour as the web sheet draws it: "",
+  "Listening…", "Writing…", or a dictation's state with words ("Nothing heard", "Copied …", an
+  edit's message). A dictation's failure is not in `line`: it is the red `note` (no Retry) on every
+  tab, under a tab's own note, until the next dictation's status or the next opening.
   Rust puts dictated words at `caret` (a space on each side where needed) and sends the new text
   and caret; it empties the box after a send and when the panel closes. Swift applies `text` and
   `caret` only when they differ from the last model's (Rust changed them), so a model drawn while
