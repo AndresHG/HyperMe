@@ -1620,11 +1620,17 @@ save_asks_gmail_and_saves_once() {
 
 # AC-30, O-19 (start `two`: accounts `other` (A) and `rig` (B)): a Draft on B is open; Drafts
 # switched off for A (A signs in again without them): B's card stays, the mark is still lit; no
-# get_thread and no create_draft for A after the switch.
+# get_thread and no create_draft for A after the switch. The switch waits for B's mark to light
+# first: "still lit" needs it lit before, and the mark lights a moment after the Draft shows. A
+# switch before that left it out for good, 2 of 20 times (#1108, a race of its own: #1134).
+# The card is read after a fixed 3 s (it must not go); the mark is waited for, as the drafts are.
 drafts_off_for_one_account_keeps_the_other() {
   local why mark signed
   why=$(open_draft thread-t1 rig)
   if [ -z "$why" ] && ! until_n 20 draft_shown; then why="no Draft preview on the pill: $(pill_text)"; fi
+  if [ -z "$why" ] && ! until_n 10 marks_are false true; then
+    why="B's mark did not light, or the Draft is parked, before A's drafts went off: $(marks_now)"
+  fi
   if [ -z "$why" ]; then
     mark=$(record_count)
     signed=$(sign_in other gmail calendar)
@@ -1636,7 +1642,7 @@ drafts_off_for_one_account_keeps_the_other() {
       sleep 3
       if ! draft_shown; then
         why="B's Draft card went when A's drafts went off: $(pill_text)"
-      elif ! marks_are false true; then
+      elif ! until_n 10 marks_are false true; then
         why="B's mark is not lit, or the Draft is parked, after A's drafts went off: $(marks_now)"
       elif [ "$(calls_for "$mark" get_thread other)" -ne 0 ] || [ "$(calls_for "$mark" create_draft other)" -ne 0 ]; then
         why="calls for A after the switch: get_thread $(calls_for "$mark" get_thread other), create_draft $(calls_for "$mark" create_draft other)"
