@@ -1,13 +1,22 @@
 {
   "v": 1,
   "tab": 0,
+  "date": "",
   "tabs": [
-    {"id": "tab:todo", "title": "To do", "count": 0},
+    {"id": "tab:todo", "title": "To do", "count": null},
     {"id": "tab:chat", "title": "Chat", "count": null},
     {"id": "tab:dictations", "title": "Dictations", "count": null}
   ],
   "rows": [],
-  "empty": "Nothing to do right now",
+  "more": null,
+  "done_line": null,
+  "selected": null,
+  "offer": null,
+  "menu": null,
+  "held": true,
+  "empty": "Nothing to do yet. Ask \"Hyper, add a task …\"",
   "note": null,
+  "retry": false,
+  "info": null,
   "ask": {"placeholder": "Ask Hyper", "text": ""}
 }

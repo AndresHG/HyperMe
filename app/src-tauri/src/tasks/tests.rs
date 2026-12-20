@@ -1883,13 +1883,33 @@ fn a_mail_row_reads_sender_then_subject() {
 
     let (snapshot, now) =
         block_on(load_snapshot(&store, &clock, &DayRules::default(), at)).unwrap();
-    let sheet = sheet_tasks(&snapshot, &now, &[], at, &clock, 20, &labels).today;
+    let read = sheet_tasks(&snapshot, &now, &[], at, &clock, 20, &labels);
+    let sheet = &read.today;
     let t1 = sheet.page.lines.iter().find(|l| l.title == "t1").unwrap();
     assert_eq!(
         t1.sender.as_deref(),
         Some("Sender 1"),
         "the quick sheet's row too"
     );
+    // Spec 1049 5.6 (Not now): each Reply task names its mail thread, and only those do.
+    let bare = sheet
+        .page
+        .lines
+        .iter()
+        .find(|l| l.title == "Bare thread")
+        .unwrap();
+    assert!(
+        read.threads
+            .contains(&(bare.id, "google:personal".to_owned(), "t-bare".to_owned()))
+    );
+    let replies: Vec<_> = sheet
+        .page
+        .lines
+        .iter()
+        .filter(|l| l.reply)
+        .map(|l| l.id)
+        .collect();
+    assert!(read.threads.iter().all(|(id, _, _)| replies.contains(id)));
 }
 
 /// #1029 AC-4: each row carries its source: You for a task added in HyperMe, Mail, the
@@ -2502,4 +2522,31 @@ fn issue902_the_day_answer_and_chat_see_every_todo_of_today() {
     let listed = tomorrow["days"][0]["tasks"].to_string();
     assert!(listed.contains("Planned tomorrow"), "{listed}");
     assert!(!listed.contains("Typed to-do"), "{listed}");
+}
+
+/// Spec 1049 AC-7 (the header's date, frames A and C): today ends at the next day's start, in
+/// the offset the zone has a day on. At 14:00 UTC on Saturday 24 October 2026 the Mac is on UTC+2
+/// until 01:00 UTC on Sunday, then UTC+1: Sunday's 04:00 is 03:00 UTC, not 02:00.
+#[test]
+fn today_ends_at_the_next_day_start_in_the_offset_then() {
+    struct Autumn;
+    impl hyperme_core::schedule::Zone for Autumn {
+        fn offset_at(&self, at: UtcDateTime) -> UtcOffset {
+            let change = time::macros::utc_datetime!(2026-10-25 01:00);
+            UtcOffset::from_hms(if at < change { 2 } else { 1 }, 0, 0).unwrap()
+        }
+    }
+    let at = time::macros::utc_datetime!(2026-10-24 14:00);
+    let end = time::macros::utc_datetime!(2026-10-25 03:00);
+    assert_eq!(
+        next_day_start(&Autumn, &DayRules::default(), at),
+        Ok(ms(end))
+    );
+    // Before the day start, today is still yesterday: at 01:00 local it ends at 04:00 the same date.
+    let early = time::macros::utc_datetime!(2026-11-17 00:00);
+    let ends = time::macros::utc_datetime!(2026-11-17 03:00);
+    assert_eq!(
+        next_day_start(&FixedClock(early), &DayRules::default(), early),
+        Ok(ms(ends))
+    );
 }

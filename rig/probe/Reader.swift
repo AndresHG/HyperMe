@@ -11,8 +11,16 @@
 //                                      (global, top-left points); a field the element does not
 //                                      have is left out. Exits 1, with one {"error": …} line,
 //                                      when it may not read or finds no such window.
+//   reader menu PID [--choose TITLE]   the menu that app shows now (a ⋯ menu popped up, spec 1049
+//                                      slice 3), as `tree` prints it: the AXMenu among the app's
+//                                      children and its items. With --choose, presses the item of
+//                                      that title, as a click on it does, and prints {"chose": …}.
+//                                      Exits 1, with one {"error": …} line, when no menu is open
+//                                      or it has no such item.
 //   reader fixture LOG                 opens the reader's own fixture window, whose tree is known,
-//                                      and writes `ready pid=<pid>` to LOG (rig/probe/test-reader.sh)
+//                                      and writes `ready pid=<pid>` to LOG (rig/probe/test-reader.sh);
+//                                      once LOG.menu exists it pops up a menu (Alpha, Beta) and
+//                                      writes `chose <title>` to LOG when an item is chosen
 //
 //   swiftc -O rig/probe/Reader.swift -o reader
 //
@@ -34,7 +42,7 @@ guard env["GITHUB_ACTIONS"] == "true", env["RUNNER_ENVIRONMENT"] == "github-host
 }
 
 func usage() -> Never {
-    FileHandle.standardError.write("usage: reader trust | tree PID [--window TITLE] | fixture LOG\n".data(using: .utf8)!)
+    FileHandle.standardError.write("usage: reader trust | tree PID [--window TITLE] | menu PID [--choose TITLE] | fixture LOG\n".data(using: .utf8)!)
     exit(64)
 }
 
@@ -101,6 +109,27 @@ func walk(_ element: AXUIElement, _ depth: Int) {
     }
 }
 
+/// The menu `pid` shows now (spec 1049 slice 3): where AppKit puts a popped-up menu differs, so
+/// the app's own children come first, then its focused element and the trees under its windows.
+/// The menu bar is skipped, since its menus are not the one popped up.
+func openMenu(_ pid: pid_t) -> AXUIElement? {
+    let app = AXUIElementCreateApplication(pid)
+    var queue = (attribute(app, kAXChildrenAttribute) as? [AXUIElement]) ?? []
+    if let focused = attribute(app, kAXFocusedUIElementAttribute) {
+        queue.insert(focused as! AXUIElement, at: 0)
+    }
+    var seen = 0
+    while !queue.isEmpty, seen < 3000 {
+        let element = queue.removeFirst()
+        seen += 1
+        let role = string(element, kAXRoleAttribute)
+        if role == kAXMenuRole { return element }
+        if role == kAXMenuBarRole { continue }
+        queue += (attribute(element, kAXChildrenAttribute) as? [AXUIElement]) ?? []
+    }
+    return nil
+}
+
 let args = Array(CommandLine.arguments.dropFirst())
 
 switch args.first {
@@ -119,6 +148,26 @@ case "tree":
              ["pid": Int(pid), "windows": windows.map { string($0, kAXTitleAttribute) ?? "" }])
     }
     for window in chosen { walk(window, 0) }
+
+case "menu":
+    guard args.count == 2 || (args.count == 4 && args[2] == "--choose"), let pid = pid_t(args[1]) else { usage() }
+    guard AXIsProcessTrusted() else { fail("this process may not use accessibility", ["ax_trusted": false]) }
+    guard let menu = openMenu(pid) else {
+        let app = AXUIElementCreateApplication(pid)
+        let roles = ((attribute(app, kAXChildrenAttribute) as? [AXUIElement]) ?? []).map { string($0, kAXRoleAttribute) ?? "" }
+        fail("no menu is open", ["pid": Int(pid), "app_children": roles])
+    }
+    if args.count == 2 {
+        walk(menu, 0)
+    } else {
+        let items = (attribute(menu, kAXChildrenAttribute) as? [AXUIElement]) ?? []
+        guard let item = items.first(where: { string($0, kAXTitleAttribute) == args[3] }) else {
+            fail("the menu has no item \(args[3])", ["items": items.map { string($0, kAXTitleAttribute) ?? "" }])
+        }
+        let result = AXUIElementPerformAction(item, kAXPressAction as CFString)
+        guard result == .success else { fail("the press was refused", ["code": Int(result.rawValue)]) }
+        line(["chose": args[3]])
+    }
 
 case "fixture":
     // The fixture's tree, which rig/probe/test-reader.sh expects: a window titled "Reader
@@ -167,6 +216,35 @@ case "fixture":
             window.orderFront(nil)
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [self] in
                 try? "ready pid=\(getpid())\n".write(toFile: log, atomically: true, encoding: .utf8)
+            }
+            // `reader menu`'s case: once LOG.menu exists, a menu pops up over the field, as the
+            // panel's ⋯ menu does, and tracks until an item is chosen.
+            Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { [self] timer in
+                guard FileManager.default.fileExists(atPath: log + ".menu") else { return }
+                timer.invalidate()
+                let menu = NSMenu(title: "More")
+                for title in ["Alpha", "Beta"] {
+                    menu.addItem(NSMenuItem(title: title, action: #selector(chose(_:)), keyEquivalent: ""))
+                    menu.items.last?.target = self
+                }
+                note("menu up")
+                let chosen = menu.popUp(positioning: nil, at: NSPoint(x: 20, y: 60), in: content)
+                note("menu returned chosen=\(chosen)")
+            }
+        }
+
+        func note(_ text: String) {
+            if let handle = FileHandle(forWritingAtPath: log) {
+                handle.seekToEndOfFile()
+                handle.write("\(text)\n".data(using: .utf8)!)
+            }
+        }
+
+        @objc func chose(_ item: NSMenuItem) {
+            if let handle = FileHandle(forWritingAtPath: log) {
+                handle.seekToEndOfFile()
+                handle.write("chose \(item.title)\n".data(using: .utf8)!)
+                handle.closeFile()
             }
         }
     }

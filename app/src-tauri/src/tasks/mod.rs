@@ -494,6 +494,8 @@ impl Reads {
 /// connector's OK may have begun or ended (spec 391, slice 5, R-12).
 pub(crate) fn today_changed(app: &tauri::AppHandle) {
     crate::home::refresh(app, "home");
+    // Spec 1049 (#1107): the native panel's To do follows a task added or changed elsewhere.
+    crate::quick_panel::mac::todo_changed(app);
     plan_nudges(app);
     let began = lock_reads().begin();
     let app = app.clone();

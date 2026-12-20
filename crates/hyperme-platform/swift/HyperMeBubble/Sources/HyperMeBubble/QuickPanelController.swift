@@ -22,6 +22,11 @@ enum PanelEventKind: UInt8 {
 let panelSideNames = ["up_left", "above", "up_right", "down_left", "below", "down_right"]
 
 private struct TabEvent: Encodable { let n: Int }
+private struct IntentEvent: Encodable {
+    let rowId: String
+    let action: String
+    private enum CodingKeys: String, CodingKey { case rowId = "row_id", action }
+}
 private struct PointerOverEvent: Encodable { let over: Bool }
 private struct PlacedFrame: Encodable { let x, y, w, h: Double }
 private struct PlacedEvent: Encodable {
@@ -115,6 +120,8 @@ final class QuickPanelController {
         // The content is in the first frame (R-32): drawn before the panel is ordered in.
         panel.panelView.draw(model)
         panel.setFrame(frame, display: true)
+        // Each opening starts with nothing selected (5.4), at the list's top.
+        if model.selected == nil { panel.panelView.rowList.toTop() }
         panel.orderFrontRegardless()
         // A child of Hyper's panel, so the window server moves both together (5.2); none when
         // Hyper is hidden (R-14c).
@@ -131,6 +138,11 @@ final class QuickPanelController {
         let panel = QuickPanel(frame: frame)
         panel.onResignKey = { [weak self] in self?.resigned() }
         panel.panelView.onTab = { [weak self] n in self?.emit(.tab, TabEvent(n: n)) }
+        let intent: (String, String) -> Void = { [weak self] row, action in
+            self?.emit(.intent, IntentEvent(rowId: row, action: action))
+        }
+        panel.panelView.rowList.onIntent = intent
+        panel.panelView.onIntent = intent
         panel.panelView.onPointer = { [weak self] over in
             self?.emit(.pointerOver, PointerOverEvent(over: over))
         }

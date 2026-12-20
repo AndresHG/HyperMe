@@ -676,6 +676,132 @@ expect 0 "design 9: the virtual input with the tone playing is ok" input_verdict
 expect 1 "design 9: a tone stopped is red" input_verdict "BlackHole 2ch" "BlackHole 2ch" 0
 expect 1 "design 9: another input is red" input_verdict "MacBook Microphone" "BlackHole 2ch" 1
 
+# --- #1107: a real click on a tab (tab_click_verdict, on made-up reader trees) -----------------
+# tab_trees <folder> <tab shown after the Chat click> <after the To do click> [noframe]: the
+# reader's lines as rig-live.sh keeps them; `none` leaves that tree out.
+tab_trees() {
+  local frame='"frame":[600,300,80,28],'
+  [ "${4:-}" = noframe ] && frame=""
+  mkdir -p "$1"
+  tab_tree() { # <shown>
+    printf '{"depth":0,"role":"AXWindow","title":"Quick panel"}\n'
+    for t in todo chat dictations; do
+      printf '{"depth":1,%s"id":"tab:%s","role":"AXButton","value":%s}\n' "$frame" "$t" "$([ "$1" = "$t" ] && echo 1 || echo 0)"
+    done
+  }
+  tab_tree todo > "$1/opened.jsonl"
+  [ "$2" = none ] || tab_tree "$2" > "$1/chat.jsonl"
+  [ "$3" = none ] || tab_tree "$3" > "$1/todo.jsonl"
+}
+tab_status() { # <want status> <chat> <todo> [noframe]
+  local got=0
+  rm -rf "$scratch/tabs"
+  tab_trees "$scratch/tabs" "$2" "$3" "${4:-}"
+  tab_click_verdict "$scratch/tabs" > "$scratch/tabs.out" 2>&1 || got=$?
+  [ "$got" = "$1" ]
+}
+expect 0 "#1107: Chat then To do shown after a click on each is ok" tab_status 0 chat todo
+expect 0 "#1107: a click on Chat that leaves To do shown is red" tab_status 1 todo todo
+expect 0 "#1107: a click on To do that leaves Chat shown is red" tab_status 1 chat chat
+expect 0 "#1107: a tree not read after a click is red" tab_status 1 chat none
+expect 0 "#1107: tabs with no frame to click are red" tab_status 1 chat todo noframe
+tab_click_status_none() { local got=0; tab_click_verdict "$scratch/no-tabs" > /dev/null 2>&1 || got=$?; [ "$got" = 3 ]; }
+expect 0 "#1107: no tree after a click on Hyper is not measured" tab_click_status_none
+
+# --- Spec 1049 slice 3 (AC-8): a hovered mail row (hover_verdict, on made-up reader trees) ------
+# hover_trees <folder> <over: buttons shown, space-separated or none> <away: same> [noframe|nomail]:
+# the reader's lines as rig-live.sh keeps them; `missing` leaves that tree out.
+hover_trees() {
+  local frame='"frame":[520,340,400,28],' kind=mail b
+  [ "${4:-}" = noframe ] && frame=""
+  [ "${4:-}" = nomail ] && kind=task
+  mkdir -p "$1"
+  hover_tree() { # <buttons shown>
+    printf '{"depth":0,"role":"AXWindow","title":"Quick panel"}\n'
+    printf '{"depth":2,"id":"row:task:3","frame":[520,312,400,28]}\n'
+    printf '{"depth":2,%s"id":"row:%s:14"}\n' "$frame" "$kind"
+    for b in $1; do [ "$b" = none ] || printf '{"depth":3,"id":"%s:%s:14"}\n' "$b" "$kind"; done
+  }
+  hover_tree none > "$1/opened.jsonl"
+  [ "$2" = missing ] || hover_tree "$2" > "$1/over.jsonl"
+  [ "$3" = missing ] || hover_tree "$3" > "$1/away.jsonl"
+}
+hover_status() { # <want status> <over> <away> [noframe|nomail]
+  local got=0
+  rm -rf "$scratch/hover"
+  hover_trees "$scratch/hover" "$2" "$3" "${4:-}"
+  hover_verdict "$scratch/hover" > "$scratch/hover.out" 2>&1 || got=$?
+  [ "$got" = "$1" ]
+}
+expect 0 "AC-8: Reply, Draft and ⋯ under the pointer, gone when it leaves, is ok" hover_status 0 "reply draft more" none
+expect 0 "AC-8: no ⋯ under the pointer is red" hover_status 1 "reply draft" none
+expect 0 "AC-8: no buttons under the pointer is red" hover_status 1 none none
+expect 0 "AC-8: buttons still shown after the pointer left is red" hover_status 1 "reply draft more" "draft"
+expect 0 "AC-8: no tree with the pointer on the row is red" hover_status 1 missing none
+expect 0 "AC-8: no tree with the pointer away is red" hover_status 1 "reply draft more" missing
+expect 0 "AC-8: a mail row with no frame to move to is red" hover_status 1 "reply draft more" none noframe
+expect 0 "AC-8: no mail row is red" hover_status 1 "reply draft more" none nomail
+hover_status_none() { local got=0; hover_verdict "$scratch/no-hover" > /dev/null 2>&1 || got=$?; [ "$got" = 3 ]; }
+expect 0 "AC-8: no tree after a click on Hyper is not measured" hover_status_none
+
+# --- Spec 1049 slice 3 (AC-8, 5.4, 5.6): the panel's keys (menu_keys_verdict, on made-up files) --
+# menu_keys_files <folder> [fault]: what rig-live.sh keeps for a run where every step happened;
+# a fault changes one of them as that step failing would.
+menu_keys_files() {
+  local d=$1 row='{"depth":2,"id":"row:mail:14","frame":[520,340,400,28]}' more='{"depth":3,"id":"more:mail:14"}'
+  local task='{"depth":2,"id":"row:task:3","frame":[520,312,400,28]}'
+  local menu='{"depth":0,"role":"AXMenu"}\n{"depth":1,"role":"AXMenuItem","title":"Summarise in Chat"}\n{"depth":1,"role":"AXMenuItem","title":"Open in HyperMe"}\n{"depth":1,"role":"AXMenuItem","title":"Not now"}\n'
+  mkdir -p "$d"
+  printf '%s\n%s\n' "$task" "$row" > "$d/opened.jsonl"
+  printf '%s\n%s\n%s\n' "$task" "$row" "$more" > "$d/selected.jsonl"
+  printf '%b' "$menu" > "$d/menu.jsonl"
+  printf '%s\n' "$task" > "$d/chose.jsonl"
+  printf '%s\n%s\n%s\n' "$task" "$row" "$more" > "$d/undone.jsonl"
+  printf '%s\n%s\n{"depth":2,"id":"click-to-choose"}\n' "$task" "$row" > "$d/letgo.jsonl"
+  printf '%b' "$menu" > "$d/menu2.jsonl"
+  printf '{"error":"no menu is open"}\n' > "$d/menu-after-escape.jsonl"
+  printf '%s\n%s\n%s\n' "$task" "$row" "$more" > "$d/after-escape.jsonl"
+  printf 'keydown code=0\n' > "$d/keys.txt"
+  printf '%s\n%s\n' "$task" "$row" > "$d/third.jsonl"
+  printf 'keydown code=36\n' > "$d/passed.txt"
+  printf '{"error":"no menu is open"}\n' > "$d/menu-passed.jsonl"
+  case "${2:-}" in
+    selected_at_open) printf '%s\n' "$more" >> "$d/opened.jsonl" ;;
+    no_select) printf '%s\n%s\n' "$task" "$row" > "$d/selected.jsonl" ;;
+    no_menu) printf '{"error":"no menu is open"}\n' > "$d/menu.jsonl" ;;
+    not_hidden) cp "$d/opened.jsonl" "$d/chose.jsonl" ;;
+    not_undone) printf '%s\n' "$task" > "$d/undone.jsonl" ;;
+    no_menu2) rm "$d/menu2.jsonl" ;;
+    menu_stays) printf '%b' "$menu" > "$d/menu-after-escape.jsonl" ;;
+    panel_closed) printf '{"error":"no window titled Quick panel"}\n' > "$d/after-escape.jsonl" ;;
+    leaked) printf 'keydown code=0\nkeydown code=125\n' > "$d/keys.txt" ;;
+    letter_swallowed) : > "$d/keys.txt" ;;
+    letter_twice) printf 'keydown code=0\nkeydown code=0\n' > "$d/keys.txt" ;;
+    no_keys_log) rm "$d/keys.txt" ;;
+    not_passed) : > "$d/passed.txt" ;;
+    passed_twice) printf 'keydown code=36\nkeydown code=36\n' > "$d/passed.txt" ;;
+    menu_on_nothing) printf '%b' "$menu" > "$d/menu-passed.jsonl" ;;
+    click_at_open) printf '{"depth":2,"id":"click-to-choose"}\n' >> "$d/opened.jsonl" ;;
+    click_when_selected) printf '{"depth":2,"id":"click-to-choose"}\n' >> "$d/selected.jsonl" ;;
+    no_letgo) printf '%s\n%s\n' "$task" "$row" > "$d/letgo.jsonl" ;;
+    no_letgo_read) rm "$d/letgo.jsonl" ;;
+    nomail) sed -i.bak 's/row:mail:14/row:task:14/' "$d/opened.jsonl" ;;
+  esac
+}
+menu_keys_status() { # <want status> [fault]
+  local got=0
+  rm -rf "$scratch/menu-keys"
+  menu_keys_files "$scratch/menu-keys" "${2:-}"
+  menu_keys_verdict "$scratch/menu-keys" > "$scratch/menu-keys.out" 2>&1 || got=$?
+  [ "$got" = "$1" ]
+}
+expect 0 "AC-8: real ↓, ⇧↵, ↓ ↓ ↓ ↵, ⌘Z and Esc on the panel, none in the fixture, ⇧↵ with nothing selected in it, is ok" menu_keys_status 0
+for fault in selected_at_open no_select no_menu not_hidden not_undone no_menu2 menu_stays panel_closed leaked not_passed passed_twice menu_on_nothing click_at_open click_when_selected no_letgo no_letgo_read letter_swallowed letter_twice no_keys_log nomail; do
+  expect 0 "AC-8: the panel's keys with '$fault' is red" menu_keys_status 1 "$fault"
+done
+menu_keys_none() { local got=0; menu_keys_verdict "$scratch/no-menu-keys" > /dev/null 2>&1 || got=$?; [ "$got" = 3 ]; }
+expect 0 "AC-8: no tree after a click on Hyper is not measured (the panel's keys)" menu_keys_none
+
 # rig-live.sh writes no bare `ok`: every listed check comes from report_check with its own
 # verdict (the one this file tests for it), once. A listed check missing here is refused too.
 verdict_for() {
@@ -691,6 +817,9 @@ verdict_for() {
     budgets) echo budgets_verdict ;;
     dock_click_keeps_home) echo dock_verdict ;;
     panel_follows_drag) echo drag_verdict ;;
+    panel_tab_click) echo tab_click_verdict ;;
+    panel_mail_row_hover) echo hover_verdict ;;
+    panel_menu_keys) echo menu_keys_verdict ;;
     home_on_screen) echo home_on_screen_verdict ;;
     command_key_warms_the_commands_host) echo warm_verdict ;;
     *) return 1 ;;

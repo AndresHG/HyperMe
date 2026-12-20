@@ -212,8 +212,122 @@ tabs_case 0 "AC-7: three tabs, To do shown, count 4 and the seeded rows in order
 tabs_case 1 "AC-7: To do's rows in another order are red" 1 4 "event task waiting task mail"
 tabs_case 1 "AC-7: a count that is not 4 is red" 1 5 "event waiting task task mail"
 tabs_case 1 "AC-7: To do not the tab shown is red" 0 4 "event waiting task task mail"
+order_case() { # <want 0|1> <case> <task ids in the tree's order>
+  local want=$1 name=$2 got=0 k
+  (
+    setup tabs > /dev/null
+    for k in $3; do printf '{"depth":2,"id":"row:task:%s","role":"AXRow"}\n' "$k"; done > "$work/tree.jsonl"
+    panel_task_order_verdict "$work/tree.jsonl" 5 9
+  ) > "$scratch/tabs.out" 2>&1 || got=1
+  if [ "$got" = "$want" ]; then pass "$name"; else fail "$name (said: $(tr '\n' ' ' < "$scratch/tabs.out"))"; fi
+}
+order_case 0 "AC-7 (5.7): the overdue task's row, then the GitHub task's" "5 9"
+order_case 1 "AC-7 (5.7): the GitHub task before the overdue task is red" "9 5"
+order_case 1 "AC-7 (5.7): a task row missing is red" "5"
+age_case() { # <want 0|1> <case> <age line> <minutes since the newest message>
+  local want=$1 name=$2 got=0
+  (
+    setup tabs > /dev/null
+    {
+      printf '{"depth":2,"id":"row:task:1","role":"AXGroup","title":"Renew the passport"}\n'
+      printf '{"depth":3,"id":null,"role":"AXStaticText","value":"overdue"}\n'
+      printf '{"depth":2,"id":"row:mail:2","role":"AXGroup","title":"Sam Rivera · Lunch"}\n'
+      printf '{"depth":3,"id":null,"role":"AXStaticText","value":"Sam Rivera · Lunch"}\n'
+      [ -z "$3" ] || printf '{"depth":3,"id":null,"role":"AXStaticText","value":"%s"}\n' "$3"
+      printf '{"depth":2,"id":"click-to-choose","role":"AXStaticText","value":"Click to choose"}\n'
+    } > "$work/tree.jsonl"
+    panel_mail_age_verdict "$work/tree.jsonl" "$4"
+  ) > "$scratch/tabs.out" 2>&1 || got=1
+  if [ "$got" = "$want" ]; then pass "$name"; else fail "$name (said: $(tr '\n' ' ' < "$scratch/tabs.out"))"; fi
+}
+age_case 0 "AC-7: a mail row that says now, a minute after its message" "now" 1
+age_case 0 "AC-7: a mail row that says 12 min, 12 minutes after" "12 min" 12
+age_case 0 "AC-7: a mail row that says 2 h, 150 minutes after" "2 h" 150
+age_case 0 "AC-7: a mail row that says yesterday, 20 hours after" "yesterday" 1200
+age_case 1 "AC-7: 'now' for a message 20 hours old is red (a clock read wrong)" "now" 1200
+age_case 1 "AC-7: '12 min' for a message 40 minutes old is red" "12 min" 40
+age_case 1 "AC-7: '2 h' for a message 20 hours old is red" "2 h" 1200
+age_case 1 "AC-7: a date (1 Jan) is red" "1 Jan" 1200
+age_case 1 "AC-7: a mail row with no age is red (Click to choose is not its age)" "" 1200
+age_case 1 "AC-7: no time for the thread in the store is red" "now" ""
+minute_case() { # <want 0|1> <case> <reads json>
+  local want=$1 name=$2 got=0
+  (setup tabs > /dev/null && panel_minute_read_verdict "$3" 1800000060000) > "$scratch/tabs.out" 2>&1 || got=1
+  if [ "$got" = "$want" ]; then pass "$name"; else fail "$name (said: $(tr '\n' ' ' < "$scratch/tabs.out"))"; fi
+}
+minute_case 0 "AC-7: a read that began 5 ms after the minute" "[1800000010000,1800000060005]"
+minute_case 1 "AC-7: no read after the opening's is red" "[1800000010000]"
+minute_case 1 "AC-7: a read just before the minute is red" "[1800000010000,1800000059995]"
+minute_case 1 "AC-7: a read 5 s after the minute is red" "[1800000010000,1800000065000]"
+minute_case 1 "AC-7: no reads at all (null) is red" "null"
+turn_case() { # <want 0|1> <case> <before> <after> <reads>
+  local want=$1 name=$2 got=0
+  (setup tabs > /dev/null && panel_date_turn_verdict "$3" "$4" "$5" 1800000060000 "Saturday 19 December" "Sunday 20 December") \
+    > "$scratch/tabs.out" 2>&1 || got=1
+  if [ "$got" = "$want" ]; then pass "$name"; else fail "$name (said: $(tr '\n' ' ' < "$scratch/tabs.out"))"; fi
+}
+turn_case 0 "AC-7: the header turns at the day's turn, read again 5 ms after it" "Saturday 19 December" "Sunday 20 December" "[1800000010000,1800000060005]"
+turn_case 1 "AC-7: a header still on the day before after the turn is red" "Saturday 19 December" "Saturday 19 December" "[1800000010000,1800000060005]"
+turn_case 1 "AC-7: no read after the turn is red (the date drawn by another read)" "Saturday 19 December" "Sunday 20 December" "[1800000010000]"
+turn_case 1 "AC-7: a header already on the new day before the turn is red" "Sunday 20 December" "Sunday 20 December" "[1800000060005]"
+turn_case 1 "AC-7: a read 4 s after the turn is red" "Saturday 19 December" "Sunday 20 December" "[1800000064000]"
+day=$(setup tabs > /dev/null; TZ=UTC panel_long_day 1797724800)
+if [ "$day" = "Sunday 20 December" ]; then pass "AC-7: the header's date for a moment, as long_day writes it"; else fail "AC-7: the header's date for a moment (${day})"; fi
 empty_tree() { (setup tabs > /dev/null && : > "$work/tree.jsonl" && panel_tabs_verdict "$work/tree.jsonl") > /dev/null 2>&1; }
 if empty_tree; then fail "AC-7: a tree with nothing in it is red"; else pass "AC-7: a tree with nothing in it is red"; fi
+
+# Spec 1049 slice 3 (#1107, live::panel_tab_click): a real click goes to the centre of an
+# element's frame in the reader's lines; an element with no frame, or none of that id, gives no
+# point; the tab shown is read as the verdict reads it.
+point_of() { (setup point > /dev/null && printf '%s\n' "$1" > "$work/tree.jsonl" && panel_point "$work/tree.jsonl" "$2") 2> /dev/null; }
+got="$(point_of '{"id":"tab:chat","frame":[100,40,80,28.5]}' tab:chat)|$(point_of '{"id":"tab:chat"}' tab:chat)|$(point_of '{"id":"tab:todo","frame":[1,2,3,4]}' tab:chat)"
+shown=$(setup point > /dev/null && panel_tree 0 4 "" > "$work/tree.jsonl" && printf '{"id":"tab:chat","selected":true}\n' >> "$work/tree.jsonl" && panel_shown_tab "$work/tree.jsonl")
+if [ "$got" = "140 54||" ] && [ "$shown" = "tab:chat" ]; then
+  pass "#1107: a click lands at the centre of the element's frame, and the tab shown is read"
+else
+  fail "#1107: a click lands at the centre of the element's frame, and the tab shown is read (got '$got', shown '$shown')"
+fi
+
+# Spec 1049 AC-8: what the rig recorded, read as the checks read it: the addresses opened (Join's
+# meeting link, Reply's Gmail thread with or without the account), the issues the stand-in GitHub
+# server closed, and the approvals one account sent back in the stand-in Google connector's record.
+recorded() { # <opened JSON> <github JSON> -> joined,reply,closed
+  local opened_json=$1 github_json=$2
+  (
+    setup recorded > /dev/null
+    rig_get() { case $1 in /rig/opened) echo "$opened_json" ;; /rig/github) echo "$github_json" ;; esac; }
+    joined && printf yes || printf no
+    printf ,
+    reply_opened thread-t1 && printf yes || printf no
+    printf ,
+    issue_closed && printf yes || printf no
+  )
+}
+got="$(recorded '["https://meet.example.net/rig-standup","https://mail.google.com/mail/?authuser=rig%40example.org#all/thread-t1"]' '{"closed":["rig-example/demo#7"]}')"
+got="$got $(recorded '["https://meet.example.net/rig-standup/x","https://mail.google.com/mail/#all/thread-t10"]' '{"closed":["rig-example/demo#70"]}')"
+got="$got $(recorded '' '')"
+if [ "$got" = "yes,yes,yes no,no,no no,no,no" ]; then
+  pass "AC-8: Join's and Reply's addresses and the GitHub close are read from the rig exactly"
+else
+  fail "AC-8: Join's and Reply's addresses and the GitHub close are read from the rig exactly (got $got)"
+fi
+approvals() { # <record lines> -> the count for work, or "none"
+  (
+    setup approvals > /dev/null
+    printf '%b' "$1" > "$work/data/google-calls.jsonl"
+    [ -n "$1" ] || rm "$work/data/google-calls.jsonl"
+    approvals_sent work || printf none
+  )
+}
+asked='{"rpc":"tools/call","tool":"list_events","account":"work","request_state":null,"choice":null}\n'
+answered='{"rpc":"tools/call","tool":"list_events","account":"work","request_state":"standin-state-1","choice":"ALLOW_ONCE"}\n'
+other='{"rpc":"tools/call","tool":"create_draft","account":"rig","request_state":"standin-state-2","choice":"ALLOW_ONCE"}\n'
+got="$(approvals "$asked$asked$other") $(approvals "$asked$answered") $(approvals '')"
+if [ "$got" = "0 1 none" ]; then
+  pass "AC-8: an approval sent back by one account is counted from the record, and no record is not 0"
+else
+  fail "AC-8: an approval sent back by one account is counted from the record, and no record is not 0 (got $got)"
+fi
 
 # Spec 1049 AC-10b: what the reader's lines and the window list say about the panel opened by
 # the shortcut with Hyper hidden.
@@ -233,6 +347,257 @@ hidden_case 1 "AC-10b: a box without the cursor is red" false 0
 hidden_case 1 "AC-10b: Hyper on screen is red" true 1
 no_list() { (setup hidden > /dev/null && pid=1 && printf '{"role":"AXTextField","focused":true}\n' > "$work/tree.jsonl" && : > "$work/w.tsv" && panel_hidden_verdict "$work/tree.jsonl" "$work/w.tsv") > /dev/null 2>&1; }
 if no_list; then fail "AC-10b: no window list is red"; else pass "AC-10b: no window list is red"; fi
+
+# Spec 1049 slice 3: To do's verdicts, each on recorded lines (the reader's, the window list's, the
+# rig's answers), green on what the AC says and red on each way it can be wrong.
+# verdict_is <want 0|1> <case> <command...>: the command's status is the one wanted.
+verdict_is() {
+  local want=$1 name=$2 got=0
+  shift 2
+  ("$@") > "$scratch/v.out" 2>&1 || got=1
+  if [ "$got" = "$want" ]; then pass "$name"; else fail "$name (said: $(tr '\n' ' ' < "$scratch/v.out"))"; fi
+}
+# on_tree <lines> <verdict> [args...]: the verdict on a tree file holding those lines.
+on_tree() {
+  local lines=$1
+  shift
+  setup s3 > /dev/null
+  printf '%b' "$lines" > "$work/t.jsonl"
+  "$1" "$work/t.jsonl" "${@:2}"
+}
+verdict_is 0 "AC-7: the ring on before and off after To do showed" bash -c ". '$root/scripts/rig-e2e-lib.sh' 2> /dev/null; panel_ring_verdict true false"
+verdict_is 1 "AC-7: a ring that was not on before shows no clearing" bash -c "tap=/dev/null; . '$root/scripts/rig-e2e-lib.sh' 2> /dev/null; panel_ring_verdict false false"
+verdict_is 1 "AC-7: a ring still on after To do is red" bash -c "tap=/dev/null; . '$root/scripts/rig-e2e-lib.sh' 2> /dev/null; panel_ring_verdict true true"
+verdict_is 1 "AC-7: an unread ring is red" bash -c "tap=/dev/null; . '$root/scripts/rig-e2e-lib.sh' 2> /dev/null; panel_ring_verdict true ''"
+
+row='{"id":"row:task:9","label":"Call the bank"}\n'
+verdict_is 0 "#1107: the task added while open shows as its row" on_tree "$row" panel_follows_verdict 9
+verdict_is 1 "#1107: no row of that task is red" on_tree '{"id":"row:task:8","label":"Call the bank"}\n' panel_follows_verdict 9
+verdict_is 1 "#1107: a row of that id with other words is red" on_tree '{"id":"row:task:9","label":"Water the plants"}\n' panel_follows_verdict 9
+
+verdict_is 0 "AC-7 (5.7): To do's tab event read the task written meanwhile, ring off" on_tree '{"id":"tab:todo","value":1}\n{"id":"row:task:7","label":"Water the plants"}\n' panel_tab_read_verdict 7 false
+verdict_is 1 "AC-7 (5.7): no row of that task after To do's tab event is red (tab_shown read nothing)" on_tree '{"id":"tab:todo","value":1}\n{"id":"row:task:6"}\n' panel_tab_read_verdict 7 false
+verdict_is 1 "AC-7 (5.7): the ring on after To do's tab event is red" on_tree '{"id":"row:task:7"}\n' panel_tab_read_verdict 7 true
+verdict_is 1 "AC-7 (5.7): no task written is red" on_tree '{"id":"row:task:7"}\n' panel_tab_read_verdict '' false
+
+mem() { setup s3 > /dev/null && panel_tab_memory_verdict "$@"; }
+verdict_is 0 "R-14 (slice 3): closed on Chat, it reopens on Chat twice" mem tab:chat tab:chat
+verdict_is 1 "R-14 (slice 3): reopening on To do after closing on Chat is red (closed_on, last_closed)" mem tab:todo tab:todo
+verdict_is 1 "R-14 (slice 3): the second reopening on To do is red (the slot's tab, mac::open)" mem tab:chat tab:todo
+verdict_is 1 "R-14 (slice 3): no panel read on reopening is red" mem none none
+
+verdict_is 0 "AC-7 (7.6): Join refused on an http:// link shows its note and opens nothing" on_tree '{"id":"note","value":"Only web links open from Home"}\n' panel_failed_note_verdict ''
+verdict_is 1 "AC-7 (7.6): no note after a refused Join is red (mac::failed did nothing)" on_tree '{"id":"row:event:next"}\n' panel_failed_note_verdict ''
+verdict_is 1 "AC-7 (7.6): a refused Join that opened the link is red" on_tree '{"id":"note","value":"Only web links open from Home"}\n' panel_failed_note_verdict 'http://meet.example.net/rig-plain'
+
+undo_gone() { setup s3 > /dev/null && panel_undo_gone_verdict "$@"; }
+verdict_is 0 "AC-8 (7.6): ⌘Z on a reopened task says so, and a second ⌘Z leaves it done" undo_gone "Only a done task can be undone" "done"
+verdict_is 1 "AC-8 (7.6): no note after the failed ⌘Z is red" undo_gone "" "done"
+verdict_is 1 "AC-8 (7.6): a second ⌘Z that undid the tick again is red (the entry stayed)" undo_gone "Only a done task can be undone" open
+
+yesclick() { setup s3 > /dev/null && panel_yes_click_verdict "$@"; }
+verdict_is 0 "AC-8: a click on the offer's Yes that closed the issue once more is green" yesclick 1 2
+verdict_is 1 "AC-8: the Yes click sent but no close recorded is red" yesclick 1 1
+verdict_is 1 "AC-8: a Yes click that closed the issue twice is red" yesclick 1 3
+verdict_is 1 "AC-8: closes not read is red" yesclick "" 1
+follows() { setup s3 > /dev/null && home_follows_verdict "$@"; }
+verdict_is 0 "spec 92 R-21: Home, left open, shows the task the ask box added" follows false true true
+verdict_is 1 "spec 92 R-21: Home not showing it is red (today_changed did nothing)" follows false true false
+verdict_is 1 "spec 92 R-21: the task not stored is red" follows false false false
+verdict_is 1 "spec 92 R-21: Home showing it before the ask is red (nothing measured)" follows true true true
+verdict_is 1 "spec 92 R-21: Home never read before the ask is red" follows none true true
+followsays() { [[ "$(setup s3 > /dev/null && home_follows_verdict none true true)" == "Home's Today did not open" ]]; }
+verdict_is 0 "spec 92 R-21: Home never read before the ask says Today did not open" followsays
+
+web() { setup s3 > /dev/null && web_sheet_verdict "$@"; }
+ok_row="Google Calendar calendar wants your OK before HyperMe reads it for work Review"
+verdict_is 0 "R-14, R-17 (web sheet): Waiting lists work's OK and Chat is kept" web "$ok_row" Chat
+verdict_is 1 "R-17 (web sheet): Waiting with no row is red (home_waiting gave none)" web "" Chat
+verdict_is 1 "R-17 (web sheet): a Waiting row of another account is red" web "Google Calendar calendar wants your OK before HyperMe reads it for rig" Chat
+verdict_is 1 "R-14 (web sheet): reopening on Today after closing on Chat is red (sheet_closed kept nothing)" web "$ok_row" Today
+verdict_is 1 "R-14 (web sheet): no tab read on reopening is red" web "$ok_row" ""
+
+no_sheet() { setup s3 > /dev/null && no_web_sheet_verdict "$@"; }
+views='[{"kind":"hidden","label":null},{"kind":"card","label":"x"}]'
+verdict_is 0 "#1107: no sheet or ask view, no sheet drawn, pill_view gives none" no_sheet "$views" false false '{"ok":null}' '{"ok":{"kind":"card"}}'
+verdict_is 0 "#1107: pill_view's other view is not a sheet" no_sheet "$views" false false '{"ok":{"kind":"bead"}}' '{"ok":{"kind":"card"}}'
+verdict_is 1 "#1107: a sheet view reaching the page is red" no_sheet '[{"kind":"sheet","label":null}]' false false '{"ok":null}' '{"ok":{"kind":"card"}}'
+verdict_is 1 "#1107: the ask label reaching the page is red (⌥Space)" no_sheet '[{"kind":"other","label":"ask"}]' false false '{"ok":null}' '{"ok":{"kind":"card"}}'
+verdict_is 1 "#1107: a sheet drawn after the click is red" no_sheet "$views" true false '{"ok":null}' '{"ok":{"kind":"card"}}'
+verdict_is 1 "#1107: a sheet drawn after the shortcut is red" no_sheet "$views" false true '{"ok":null}' '{"ok":{"kind":"card"}}'
+verdict_is 1 "#1107: pill_view giving a sheet is red" no_sheet "$views" false false '{"ok":{"kind":"sheet"}}' '{"ok":{"kind":"card"}}'
+verdict_is 1 "#1107: pill_view unanswered is red" no_sheet "$views" false false '{"pending":true}' '{"ok":{"kind":"card"}}'
+verdict_is 1 "#1107: no views recorded is red" no_sheet null false false '{"ok":null}' '{"ok":{"kind":"card"}}'
+verdict_is 1 "R-14b, #1107: pill_view giving nothing while the day card shows is red" no_sheet "$views" false false '{"ok":null}' '{"ok":null}'
+verdict_is 1 "R-14b, #1107: pill_view giving a sheet while the day card shows is red" no_sheet "$views" false false '{"ok":null}' '{"ok":{"kind":"sheet"}}'
+verdict_is 1 "R-14b, #1107: pill_view unanswered while the day card shows is red" no_sheet "$views" false false '{"ok":null}' '{"pending":true}'
+
+verdict_is 0 "AC-8: the ticked row gone and 1 done" on_tree '{"id":"row:task:1"}\n{"id":"done-line","value":"1 done"}\n' panel_folded_verdict task:2
+verdict_is 1 "AC-8: the ticked row still there is red" on_tree '{"id":"row:task:2"}\n{"id":"done-line","value":"1 done"}\n' panel_folded_verdict task:2
+verdict_is 1 "AC-8: no done line is red" on_tree '{"id":"row:task:1"}\n' panel_folded_verdict task:2
+
+offer() { setup s3 > /dev/null && printf '%b' "$1" > "$work/t.jsonl" && panel_offer_state "$work/t.jsonl" task:7; }
+got="$(offer '{"id":"offer:task:7"}\n{"id":"offer-keys:task:7"}\n') $(offer '{"id":"offer:task:7"}\n{"id":"offer_yes:task:7"}\n') $(offer '{"id":"offer:task:8"}\n')"
+if [ "$got" = "keys click none" ]; then
+  pass "AC-8: the offer reads keys with its ⏎, click only without, none when not under the row"
+else
+  fail "AC-8: the offer reads keys with its ⏎, click only without, none when not under the row (got $got)"
+fi
+downs() { setup s3 > /dev/null && printf '%b' "$1" > "$work/t.jsonl" && panel_downs "$work/t.jsonl" "$2"; }
+rows='{"id":"row:event:next"}\n{"id":"row:waiting:connector:google:work"}\n{"id":"more"}\n{"id":"row:task:7"}\n{"id":"row:mail:14"}\n'
+got="$(downs "$rows" task:7)|$(downs "$rows" event:next)|$(downs "$rows" task:70 || echo none)"
+if [ "$got" = "down,down,down|down|none" ]; then
+  pass "AC-8: a row is selected with one ↓ per row up to it, counting rows only"
+else
+  fail "AC-8: a row is selected with one ↓ per row up to it, counting rows only (got $got)"
+fi
+
+mail='{"id":"row:mail:14"}\n{"id":"reply:mail:14"}\n{"id":"draft:mail:14"}\n{"id":"more:mail:14"}\n'
+verdict_is 0 "AC-8: the selected mail row shows Reply, Draft and ⋯" on_tree "$mail" panel_mail_buttons_verdict mail:14
+verdict_is 1 "AC-8: a mail row without ⋯ is red" on_tree '{"id":"reply:mail:14"}\n{"id":"draft:mail:14"}\n' panel_mail_buttons_verdict mail:14
+verdict_is 1 "AC-8: another row's buttons are red" on_tree '{"id":"reply:mail:15"}\n{"id":"draft:mail:15"}\n{"id":"more:mail:15"}\n' panel_mail_buttons_verdict mail:14
+
+item() { printf '{"depth":1,"role":"AXMenuItem","title":"%s"}\\n' "$1"; }
+menu='{"depth":0,"role":"AXMenu"}\n'"$(item 'Summarise in Chat')$(item 'Open in HyperMe')$(item 'Not now')"
+verdict_is 0 "AC-8: ⋯ holds Summarise in Chat, Open in HyperMe and Not now, in order" on_tree "$menu" panel_menu_verdict
+verdict_is 1 "AC-8: ⋯ in another order is red" on_tree '{"role":"AXMenu"}\n'"$(item 'Not now')$(item 'Open in HyperMe')$(item 'Summarise in Chat')" panel_menu_verdict
+verdict_is 1 "AC-8: no menu read is red" on_tree '{"error":"no menu is open"}\n' panel_menu_verdict
+
+# AC-8 (5.6; review of slice 3, critic 2): Summarise in Chat from ⋯.
+summ() { setup s3 > /dev/null && panel_summarise_verdict "$@"; }
+verdict_is 0 "AC-8: Summarise sends the thread's words, shows its card, writes nothing" summ 0 1 0 false true
+verdict_is 0 "AC-8: Summarise after the Draft counts from the Draft's sends" summ 1 2 0 false true
+verdict_is 1 "AC-8: no new send of the thread's words for the summary is red" summ 1 1 0 false true
+verdict_is 1 "AC-8: unread sends are red" summ "" 1 0 false true
+verdict_is 1 "AC-8: a Google write during Summarise is red" summ 0 1 1 false true
+verdict_is 1 "AC-8: an unread write count is red" summ 0 1 "" false true
+verdict_is 1 "AC-8: the card already shown before Summarise is red" summ 0 1 0 true true
+verdict_is 1 "AC-8: no summary card is red" summ 0 1 0 false false
+
+# Owner, 19 December 2026: ⌘Z after the Yes says the GitHub issue is still closed.
+still='{"id":"info","value":"The GitHub issue is still closed."}\n'
+closes=$'rig-example/demo#7'
+verdict_is 0 "owner 19 Dec: ⌘Z after Yes reopens the task, says the issue is still closed, sends nothing" on_tree "$still" panel_still_closed_verdict open "$closes" "$closes"
+verdict_is 1 "owner 19 Dec: the task left done is red" on_tree "$still" panel_still_closed_verdict "done" "$closes" "$closes"
+verdict_is 1 "owner 19 Dec: no info line is red" on_tree '{"id":"note","value":"The GitHub issue is still closed."}\n' panel_still_closed_verdict open "$closes" "$closes"
+verdict_is 1 "owner 19 Dec: a close sent with ⌘Z is red" on_tree "$still" panel_still_closed_verdict open "$closes" "$closes"$'\n'"$closes"
+verdict_is 1 "owner 19 Dec: the issue never closed is red" on_tree "$still" panel_still_closed_verdict open "" ""
+
+# AC-8 (R-11): the Draft panel at the panel's frame, from the reader's frame of "Quick panel" and the
+# window server's list (number, pid, owner, layer, on screen, x, y, w, h, name).
+frame_case() { # <want> <case> <window list lines>
+  local want=$1 name=$2 got=0
+  (
+    setup s3 > /dev/null
+    pid=4242
+    printf '{"depth":0,"role":"AXWindow","title":"Quick panel","frame":[500.2,300,420,519.6]}\n{"depth":1,"id":"tab:todo"}\n' > "$work/panel.jsonl"
+    printf '%b' "$3" > "$work/windows.tsv"
+    panel_frame_verdict "$work/panel.jsonl" "$work/windows.tsv"
+  ) > "$scratch/frame.out" 2>&1 || got=1
+  if [ "$got" = "$want" ]; then pass "$name"; else fail "$name (said: $(tr '\n' ' ' < "$scratch/frame.out"))"; fi
+}
+hyper='7\t4242\thyperme\t25\t1\t700\t800\t96\t96\t\n'
+frame_case 0 "AC-8: the Draft panel at the panel's frame, the panel gone" "$hyper"'9\t4242\thyperme\t25\t1\t501\t299\t420\t520\tHyperMe\n'
+frame_case 1 "AC-8: the Draft panel elsewhere is red" "$hyper"'9\t4242\thyperme\t25\t1\t560\t300\t420\t520\tHyperMe\n'
+frame_case 1 "AC-8: the Draft panel at another size is red" "$hyper"'9\t4242\thyperme\t25\t1\t500\t300\t420\t300\tHyperMe\n'
+frame_case 1 "AC-8: the panel still on screen is red" "$hyper"'9\t4242\thyperme\t25\t1\t500\t300\t420\t520\tHyperMe\n8\t4242\thyperme\t25\t1\t500\t300\t420\t520\tQuick panel\n'
+frame_case 1 "AC-8: the panel's own window does not stand for the Draft panel" '8\t4242\thyperme\t25\t1\t500\t300\t420\t520\tQuick panel\n'
+frame_case 1 "AC-8: another app's window at the frame is red" '9\t999\tother\t0\t1\t500\t300\t420\t520\tHyperMe\n'
+frame_case 1 "AC-8: a window off screen at the frame is red" '9\t4242\thyperme\t25\t0\t500\t300\t420\t520\tHyperMe\n'
+frame_case 1 "AC-8: no window list is red" ''
+
+# AC-8 (R-11): the panel a Draft replaced left because the page drew the Draft, from the perf marks
+# written since Draft (`<mark>\t<ns>`).
+left() { setup s3 > /dev/null && printf '%b' "$1" > "$work/marks.tsv" && panel_left_verdict "$work/marks.tsv"; }
+verdict_is 0 "R-11: the panel leaves on the Draft's first frame" left 'press\t1\ndrawn draft\t5000000000\npanel left drawn\t5000200000\n'
+verdict_is 1 "R-11: the panel left by the 250 ms fallback is red" left 'panel left timeout\t5250000000\ndrawn draft\t5300000000\n'
+verdict_is 1 "R-11: no drawn draft mark is red (pill_drawn did nothing)" left 'panel left timeout\t5250000000\n'
+verdict_is 1 "R-11: a drawn mark with no leaving mark is red" left 'drawn draft\t5000000000\n'
+verdict_is 0 "R-11: no bound on drawn to left: 150 ms between them is green" left 'drawn draft\t5000000000\npanel left drawn\t5150000000\n'
+leftsays() { setup s3 > /dev/null && printf '%b' "$1" > "$work/marks.tsv" && [[ "$(panel_left_verdict "$work/marks.tsv")" == *"$2"* ]]; }
+verdict_is 0 "R-11: the fallback's failure names the Draft asked to drawn time" leftsays 'panel draft asked\t4000000000\npanel left timeout\t4250000000\ndrawn draft\t4300000000\n' 'Draft to drawn draft 300.0 ms'
+times() { setup s3 > /dev/null && printf '%b' "$1" > "$work/marks.tsv" && [ "$(panel_left_times "$work/marks.tsv")" = "$2" ]; }
+verdict_is 0 "R-11: the measured times are printed as a TAP comment (drawn)" times 'panel draft asked\t4000000000\ndrawn draft\t4500000000\npanel left drawn\t4500200000\n' '# R-11 measured: Draft to drawn draft 500.0 ms, drawn draft to panel left 0.2 ms, mark drawn'
+verdict_is 0 "R-11: the measured times name the fallback's mark (timeout)" times 'panel draft asked\t4000000000\npanel left timeout\t4250000000\ndrawn draft\t4300000000\n' '# R-11 measured: Draft to drawn draft 300.0 ms, drawn draft to panel left -50.0 ms, mark timeout'
+verdict_is 0 "R-11: a missing mark is printed as none" times 'drawn draft\t5000000000\n' '# R-11 measured: Draft to drawn draft none ms, drawn draft to panel left none ms, mark none'
+verdict_is 1 "R-11: no marks file is red" bash -c ". '$root/scripts/rig-e2e-lib.sh' 2> /dev/null; panel_left_verdict '$scratch/none.tsv'"
+
+ten() { # <n tasks> <first kind> <more line>
+  local i lines="{\"id\":\"row:$2:x\"}\n"
+  for i in $(seq 1 "$1"); do lines="$lines{\"id\":\"row:task:$i\"}\n"; done
+  on_tree "$lines{\"id\":\"more\",\"title\":\"$3\"}\n" panel_ten_rows_verdict
+}
+verdict_is 0 "AC-7: twelve rows show ten, the event line and 2 more in HyperMe" ten 10 event "2 more in HyperMe"
+verdict_is 1 "AC-7: eleven rows besides the event line are red" ten 11 event "2 more in HyperMe"
+verdict_is 1 "AC-7: no event line first is red" ten 10 task "2 more in HyperMe"
+verdict_is 1 "AC-7: another more line is red" ten 10 event "3 more in HyperMe"
+
+# AC-7: To do with nothing. The empty label is an NSTextField, so its words are its value.
+empty_line='{"depth":1,"role":"AXStaticText","value":"Nothing to do yet. Ask \\"Hyper, add a task …\\""}\n'
+zero='{"depth":1,"id":"count:todo","role":"AXStaticText","value":"0"}\n'
+verdict_is 0 "AC-7: an empty To do says its line, shows no count, no rows" on_tree "$empty_line" panel_empty_verdict
+verdict_is 0 "AC-7: a count element with no value is no count" on_tree "$empty_line"'{"id":"count:todo","value":""}\n' panel_empty_verdict
+verdict_is 1 "AC-7: an empty To do without its line is red" on_tree "" panel_empty_verdict
+verdict_is 1 "AC-7: another line is red" on_tree '{"value":"Nothing to do yet."}\n' panel_empty_verdict
+verdict_is 1 "AC-7: a count of 0 is red (5.7: only when there is a number)" on_tree "$empty_line$zero" panel_empty_verdict
+verdict_is 1 "AC-7: a count that is not 0 is red" on_tree "$empty_line"'{"id":"count:todo","value":"1"}\n' panel_empty_verdict
+verdict_is 1 "AC-7: a row with the line is red" on_tree "$empty_line"'{"id":"row:task:1"}\n' panel_empty_verdict
+verdict_is 1 "AC-7: a done line with the empty line is red" on_tree "$empty_line"'{"id":"done-line","value":"1 done"}\n' panel_empty_verdict
+
+# AC-7 (frames A and C): the header's date and Open in HyperMe.
+day='{"id":"date","role":"AXStaticText","value":"Thursday 17 December"}\n'
+home='{"id":"open-home","role":"AXButton","title":"Open in HyperMe ⌘↑"}\n'
+verdict_is 0 "AC-7: the header says the day and has Open in HyperMe" on_tree "$day$home" panel_header_verdict "Thursday 17 December"
+verdict_is 1 "AC-7: another day in the header is red" on_tree "$day$home" panel_header_verdict "Friday 18 December"
+verdict_is 1 "AC-7: an empty header date is red" on_tree '{"id":"date","value":""}\n'"$home" panel_header_verdict "Thursday 17 December"
+verdict_is 1 "AC-7: a header without Open in HyperMe is red" on_tree "$day" panel_header_verdict "Thursday 17 December"
+verdict_is 0 "AC-7: the header's day is Rust's long form" bash -c "tap=/dev/null; . '$root/scripts/rig-e2e-lib.sh' 2> /dev/null; panel_today | grep -qE '^(Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day [1-9][0-9]? (January|February|March|April|May|June|July|August|September|October|November|December)\$'"
+
+# AC-7 (frames A and C): the event card's line says when it starts.
+card='{"id":"row:event:event-standup","role":"AXGroup"}\n'
+soon() { on_tree "$card{\"id\":\"soon:event:event-standup\",\"value\":\"$1\"}\n" panel_soon_verdict; }
+verdict_is 0 "AC-7: the event card says in 45 min" soon "in 45 min"
+verdict_is 0 "AC-7: the event card says now · until 10:00" soon "now · until 10:00"
+verdict_is 1 "AC-7: an event card without its line is red" on_tree "$card" panel_soon_verdict
+verdict_is 1 "AC-7: an event card that says 09:30 is red" soon "09:30"
+verdict_is 1 "AC-7: no event card is red" on_tree '{"id":"row:task:1"}\n' panel_soon_verdict
+
+# AC-7 (7.6, frame C): a read of To do that failed, then Retry.
+failed='{"id":"note","role":"AXStaticText","value":"Couldn'"'"'t read your to-do list."}\n'
+retry='{"id":"retry","role":"AXButton","title":"Retry"}\n'
+verdict_is 0 "AC-7: a failed read says so with Retry" on_tree "$failed$retry" panel_read_failed_verdict
+verdict_is 1 "AC-7: a failed read without Retry is red" on_tree "$failed" panel_read_failed_verdict
+verdict_is 1 "AC-7: an action's red line is not the read's" on_tree '{"id":"note","value":"Couldn'"'"'t reach Gmail."}\n'"$retry" panel_read_failed_verdict
+verdict_is 1 "AC-7: no red line is red" on_tree "$retry" panel_read_failed_verdict
+verdict_is 0 "AC-7: after Retry the tasks are back, the line and Retry gone" on_tree '{"id":"row:task:3"}\n' panel_read_back_verdict
+verdict_is 1 "AC-7: the red line still there after Retry is red" on_tree "$failed"'{"id":"row:task:3"}\n' panel_read_back_verdict
+verdict_is 1 "AC-7: Retry still there after Retry is red" on_tree "$retry"'{"id":"row:task:3"}\n' panel_read_back_verdict
+verdict_is 1 "AC-7: no task back after Retry is red" on_tree '{"id":"row:waiting:connector:work"}\n' panel_read_back_verdict
+
+# AC-8: the thread's words in the stand-in model's requests, on any port, and the Google
+# connector's calls that are not reads; an unanswered rig or no record is never 0.
+said_of() { (setup s3 > /dev/null && said_body=$1 && rig_get() { printf '%s' "$said_body"; } && thread_said) || echo none; }
+got="$(said_of '{"40001":{"rig-cleanup":["{\"m\":\"Hi, are you free for lunch on Thursday at one?\"}","x"]},"40002":{"rig-chat":["free for lunch on Thursday"]}}') $(said_of '{"40001":{"rig":["call the bank"]}}') $(said_of '')"
+if [ "$got" = "2 0 none" ]; then
+  pass "AC-8: the thread's words are counted on every port, and an unanswered rig is not 0"
+else
+  fail "AC-8: the thread's words are counted on every port, and an unanswered rig is not 0 (got $got)"
+fi
+writes_of() {
+  (
+    setup s3 > /dev/null
+    printf '%b' "$1" > "$work/data/google-calls.jsonl"
+    [ -n "$1" ] || rm "$work/data/google-calls.jsonl"
+    google_writes || echo none
+  )
+}
+reads='{"rpc":"tools/call","tool":"search_threads"}\n{"rpc":"tools/call","tool":"get_thread"}\n{"rpc":"tools/call","tool":"list_events"}\n{"rpc":"initialize"}\n'
+got="$(writes_of "$reads") $(writes_of "$reads"'{"rpc":"tools/call","tool":"create_draft"}\n{"rpc":"tools/call","tool":"modify_thread"}\n') $(writes_of '')"
+if [ "$got" = "0 2 none" ]; then
+  pass "AC-8: the Google connector's calls that are not reads are counted, and no record is not 0"
+else
+  fail "AC-8: the Google connector's calls that are not reads are counted, and no record is not 0 (got $got)"
+fi
 
 # Spec 1049, slice 1: the awaiting list (rig/awaiting-checks.txt) in the end to end verdict. A
 # made-up list and report: the run lists two tests, `one` and `two`, and `two` awaits a slice.

@@ -281,8 +281,9 @@ question runs, a held ↵ counts once, ↵ while listening ends the dictation) a
 ### 5.6 Rows
 
 One line per row, 28 pt (`--row-height`). A task row has the done circle, a source icon (14 pt, no
-tint, the secondary label colour: a grey person for the owner's own tasks, the GitHub mark, the
-Linear mark), the title and a short note on the right ("due today", "new"). A mail row has an
+tint, the secondary label colour: a grey person for the owner's own tasks, a plain glyph of our
+own for GitHub and one for Linear, never the companies' logos (owner, 19 December 2026, #1122:
+the logos in the mockups are replaced by our own glyphs)), the title and a short note on the right ("due today", "new"). A mail row has an
 envelope icon and "Sender · Subject", and no done circle (#1048).
 
 - **Mail row, pointer:** after 250 ms on the row, it grows by 28 pt in 160 ms (ease-out,
@@ -290,9 +291,11 @@ envelope icon and "Sender · Subject", and no done circle (#1048).
   the rows above never move. It collapses 120 ms after the pointer leaves, in 120 ms, so crossing to
   the buttons never collapses it. While a row is growing or collapsing, hover changes wait.
 - **Mail row, keyboard:** a selected mail row grows at once, with no delay. The selection
-  highlight snaps and never slides. The list scrolls to keep a grown row visible, in the same
-  160 ms.
-- **Mail row keys** *(new, Q-5)*: ↵ is Draft, ⌘↵ is Reply, ⇧↵ opens ⋯. ⋯ holds **Summarise in
+  highlight snaps and never slides. The list jumps at once to keep a grown row visible, with no
+  scrolling motion (section 5.8; default and veto, #1118).
+- **Mail row keys** *(new, Q-5)*: ↵ is Draft, ⌘↵ is Reply, ⇧↵ opens ⋯. The panel takes ⇧↵ only
+  while a mail row is selected; otherwise it reaches the app in front untouched (default and
+  veto, #1119). While ⋯ is opening, before the keys are let go, the selection does not move. ⋯ holds **Summarise in
   Chat**, **Open in HyperMe** and **Not now** (hides the row until a new reply arrives; ⌘Z undoes).
   Nothing in ⋯ sends, saves or creates anything outside the Mac. Summarise in Chat, like Draft,
   sends the thread's text to the user's own model provider, which the privacy line in `CLAUDE.md`
@@ -715,7 +718,10 @@ and while the panel shrinks the offset is the one geometry gives for that frame.
   Dictations say spec 391 R-22's lines; the panel opens on To do while the ring is on and the first time each day, otherwise on
   the last tab; a dictation's line is cut to one line; Chat shows the thread, New and "Older chats in HyperMe"; a click on a
   dictation puts its text on the clipboard at once, ⌘↵ pastes it again into the fixture, a failed
-  one shows Retry, a double-click opens History at it, and ↵ on a selected one copies it. [check: e2e::panel_tabs_show_the_seed,
+  one shows Retry, a double-click opens History at it, and ↵ on a selected one copies it; a mail
+  row says its thread's age (frames A and C), and while the panel shows, To do reads again by
+  itself on the minute and at the day's turn, when its header says the new day. [check:
+  e2e::panel_tabs_show_the_seed, e2e::panel_reads_again_on_the_minute, e2e::panel_date_turns,
   e2e::panel_opens_on_the_right_tab, e2e::panel_dictation_actions, live::panel_paste_again]
 - AC-8 (R-10, R-11, R-13, R-14a): end to end: a hovered and a selected mail row show Reply, Draft
   and ⋯; Reply opens the thread's Gmail address (the rig records the URL opened); Draft closes the
@@ -729,7 +735,8 @@ and while the panel shrinks the offset is the one geometry gives for that frame.
   the row and ⌘Z brings it back, a new reply on that thread shows it again, and Open in HyperMe
   opens Home on that thread. [check: e2e::panel_join_and_review, e2e::panel_mail_more_menu,
   e2e::panel_mail_row_actions, e2e::panel_draft_takes_the_frame, e2e::panel_tick_and_undo,
-  e2e::panel_github_close_needs_yes, quick_panel::tests::offer_arm_and_held_key]
+  e2e::panel_github_close_needs_yes, e2e::panel_github_yes_click_closes,
+  quick_panel::tests::offer_arm_and_held_key]
 - AC-9 (R-1, spec 391 R-24, R-25): live: the fixture app stays in front with its selection through
   open, hover, panel keys, a resize from the grip, a drag of Hyper and Esc; ↵ with nothing selected
   reaches neither the fixture nor a row; the first letter typed into the fixture releases the panel

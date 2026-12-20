@@ -42,6 +42,17 @@ work=$(cd "$2" && pwd -P)
 # #820: an installed HyperMe reached by any path refuses to start.
 export HYPERME_REQUIRE_TEST_COPY=1
 
+# Spec 1049 AC-7: HyperMe's day starts at 04:00 (spec 92), so a run that starts between midnight and
+# 04:00 would see the day before's date and calendar, and the seed's event later today (rig/google.rs,
+# `later_today`) would fall outside it. The hosted runner keeps UTC; the run takes a fixed zone in
+# which it starts near noon, for the app, the stand-ins and the checks' own `date` alike, so its
+# day is the calendar day for hours. How To do behaves between midnight and 04:00 is a question for
+# Home's Today, not this run.
+utc_hour=$((10#$(date -u +%H)))
+offset=$((12 - utc_hour))
+if [ "$offset" -gt 0 ]; then export TZ="Etc/GMT-${offset}"; else export TZ="Etc/GMT+$((-offset))"; fi
+echo "# local zone for this run: $TZ ($(date '+%F %H:%M'))"
+
 # A port of this run's own, so another server on a fixed port cannot answer for the driver.
 port=$((20000 + RANDOM % 20000))
 base="http://127.0.0.1:$port"
@@ -94,7 +105,17 @@ finish() {
 # Draft's preview shows. Issue #1036's `limit` (two presses, the cleanup model answering
 # 429, a cleanup fallback) and `limitraw` (one press, no fallback). Spec 1049's `panel`, no press:
 # the quick panel's tests click Hyper, which must not leave a sheet open for another start's
-# tests; its `hidden`, no press, with Hyper hidden ("Show while idle" off, AC-10b). Spec 1037's
+# tests. Its seed is To do's of AC-7 (panel_seed_ready waits for it): rig/google/panel.toml (one
+# thread waiting, an event later today with a meeting link), a second Google account `work` whose
+# calendar asks for an OK the app never gives ("Needs your OK"), the stand-in GitHub issues server
+# with one open issue (rig/github/panel.toml) and one overdue task. `panel-twelve` is the same
+# with eight more tasks for today: twelve rows. `panel-http` is `panel` with the event's meeting
+# link on plain http:// (rig/google/panel-http.toml), which Join refuses (7.6's red line).
+# `websheet` is `panel` launched without HYPERME_NATIVE_PANEL: the web quick sheet the owner uses
+# until slice 7 turns the native panel on. `empty`, no press and no Google account: To do has
+# nothing (AC-7's empty line). `dayturn`, no press, no Google account and one overdue task, with
+# the day starting 3 to 4 minutes after the scenario is written (the header's date turn). `hidden`, no press, with Hyper hidden ("Show while
+# idle" off, AC-10b). Spec 1037's
 # `auto`, no timed press: its config is made Automatic after its first launch (start_app), and its
 # command is pressed when its test asks (/rig/press). Spec 1037's `nokey`, no press: Automatic's
 # config as `auto`'s, whose scored stand-in's key is never saved; its test picks that stand-in while
@@ -125,6 +146,13 @@ scenario() {
     echo "data_dir = \"$dir/data\""
     echo "logs_dir = \"$dir/logs\""
     if [ "$1" = hidden ]; then echo "hide_hyper = true"; fi
+    # Spec 1049 AC-7 (`dayturn`): the day starts on a whole minute 3 to 4 minutes from now, local,
+    # so the panel's header can be seen to turn; panel_date_turns reads the time from turn.at.
+    if [ "$1" = dayturn ]; then
+      turn=$((($(date +%s) + 180) / 60 * 60 + 60))
+      echo "$turn" > "$dir/turn.at"
+      echo "day_start = \"$(python3 -c 'import sys, time; print(time.strftime("%H:%M", time.localtime(int(sys.argv[1]))))' "$turn")\""
+    fi
     # Spec 1037 AC-10: `auto` dictates with nothing selected, whatever the runner's screen holds.
     if [ "$1" = auto ]; then echo 'selection = ""'; fi
     echo "[speech]"
@@ -162,8 +190,30 @@ scenario() {
       printf "[[commands]]\nwhen = \"seguro del coche\"\ntool = \"add_tasks\"\narguments = '%s'\n" \
         '{"tasks":[{"title":"seguro del coche"}]}'
     fi
+    # Spec 1049 AC-7: To do's tasks, put in the store at the first start (rig.rs, [[tasks]]).
+    case "$1" in panel | panel-twelve | panel-http | websheet)
+      printf '[[tasks]]\ntitle = "Renew the passport"\ndue_days = -2\n'
+      printf '[github]\nseed = "%s"\nlabel = "rig"\n' "$root/rig/github/panel.toml"
+      ;;
+    esac
+    if [ "$1" = panel-twelve ]; then
+      for title in "Water the plants" "Book the dentist" "Pay the electricity bill" "Buy oat milk" \
+        "Send the slides" "Plan the sprint" "Fix the bike" "Call the plumber"; do
+        printf '[[tasks]]\ntitle = "%s"\n' "$title"
+      done
+    fi
+    # Spec 1049 AC-7 (`dayturn`): one overdue task and nothing with an "in …" line or a mail age,
+    # so the only time To do reads again by itself is the day's turn.
+    if [ "$1" = dayturn ]; then printf '[[tasks]]\ntitle = "Renew the passport"\ndue_days = -2\n'; fi
+    # Spec 1049 AC-7's empty To do (`empty`): no Google account, so no event, no mail and nothing
+    # waiting; no task either. Nor `dayturn`'s.
+    if [ "$1" != empty ] && [ "$1" != dayturn ]; then
     echo "[google]"
-    echo "seed = \"$root/rig/google/two-threads.toml\""
+    case "$1" in
+      panel | panel-twelve | websheet) echo "seed = \"$root/rig/google/panel.toml\"" ;;
+      panel-http) echo "seed = \"$root/rig/google/panel-http.toml\"" ;;
+      *) echo "seed = \"$root/rig/google/two-threads.toml\"" ;;
+    esac
     if [ "$1" = two ]; then
       printf '[[google.accounts]]\nlabel = "other"\nfeatures = ["gmail", "gmail.drafts", "calendar"]\n'
     fi
@@ -171,6 +221,12 @@ scenario() {
     if [ "$1" != main ]; then
       printf '[[google.scripts]]\ntool = "create_draft"\napproval = 1\n'
     fi
+    # Spec 1049 AC-7: `work`'s calendar waits for an OK; `rig`'s is read as usual.
+    case "$1" in panel | panel-twelve | panel-http | websheet)
+      printf '[[google.accounts]]\nlabel = "work"\nfeatures = ["calendar"]\n'
+      printf '[[google.scripts]]\ntool = "list_events"\napproval = 1\naccount = "work"\n'
+      ;;
+    esac
     if [ "$1" = slow ]; then
       printf '[[google.scripts]]\ntool = "get_thread"\ndelay_ms = 4000\n'
     fi
@@ -180,6 +236,7 @@ scenario() {
         https://www.googleapis.com/auth/calendar.calendarlist.readonly \
         https://www.googleapis.com/auth/calendar.events.readonly \
         https://www.googleapis.com/auth/calendar.events
+    fi
     fi
   } > "$dir/scenario.toml"
   echo "$dir/scenario.toml"
@@ -216,7 +273,11 @@ start_app() {
 launch() {
   # No walkthrough when the app is opened again: the runner grants no permission (#1028).
   # Spec 1049 R-17a: the native quick panel in place of the web sheet, until slice 7.
-  HYPERME_NATIVE_PANEL=1 HYPERME_NO_WALKTHROUGH=1 HYPERME_RIG="$1" TAURI_WEBDRIVER_PORT=$port "$binary" >> "$work/app.out" 2>&1 &
+  # Spec 1049 R-11: the perf marks (`drawn draft`, `panel left …`) panel_draft_takes_the_frame reads.
+  # `websheet` keeps the web sheet: the switch is on only when it is exactly 1.
+  local native=1
+  if [ "$started" = websheet ]; then native=""; fi
+  HYPERME_PERF_LOG="$work/perf.log" HYPERME_NATIVE_PANEL=$native HYPERME_NO_WALKTHROUGH=1 HYPERME_RIG="$1" TAURI_WEBDRIVER_PORT=$port "$binary" >> "$work/app.out" 2>&1 &
   pid=$!
   until_n 60 ready || return 1
   session=$(wd POST /session '{"capabilities":{}}' | jq -r '.value.sessionId // empty')

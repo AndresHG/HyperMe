@@ -116,15 +116,17 @@ pub async fn tasks_add(app: tauri::AppHandle, title: String) -> Result<(), Strin
     let (today, _) = today_of(&hyperme_platform::presence::MacClock, &rules, now);
     add_today(&store, &title, today, ms(now)).await?;
     plan_nudges(&app);
+    // Spec 1049 (#1107): an open native panel's To do shows the new task.
+    crate::quick_panel::mac::todo_changed(&app);
     Ok(())
 }
 
 /// What Today asks after a mirrored issue is ticked done (spec 92 slice 11, D-5).
 #[derive(Debug, Serialize, specta::Type)]
 pub struct CloseOfferView {
-    task: TaskId,
+    pub task: TaskId,
     /// "Close AndresHG/HyperMe#350 in GitHub too?"
-    question: String,
+    pub question: String,
 }
 
 /// The close each offer would send, kept here so the page can only answer yes or no, and a
@@ -268,6 +270,10 @@ pub async fn tasks_close_at_source(
 pub fn tasks_open_meeting(url: String) -> Result<(), String> {
     if !url.starts_with("https://") {
         return Err("Only web links open from Home".to_owned());
+    }
+    #[cfg(feature = "rig")]
+    if crate::rig::record_opened(&url) {
+        return Ok(());
     }
     std::process::Command::new("open")
         .arg(url)

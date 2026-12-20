@@ -26,6 +26,11 @@ needs() {
   [ "$2 $3 ${APP-true}" = "true true true" ] && app_start=success
   printf '"rust-linux":{"result":"%s"},"rust-macos":{"result":"%s"},"swift-macos":{"result":"%s","outputs":{"handoff":"%s"}},' "$8" "$9" "${10}" "${HANDOFF-}"
   printf '"swift-macos-hosted":{"result":"%s"},' "${SWIFT_HOSTED-skipped}"
+  # Spec 1049 R-25: the hosted render job, $RENDERS; `success` when the Swift job passed on the
+  # owner's Mac (handoff false), `skipped` otherwise, unless a case sets it.
+  renders=skipped
+  [ "${10} ${HANDOFF-}" = "success false" ] && renders=success
+  printf '"swift-renders-hosted":{"result":"%s"},' "${RENDERS-$renders}"
   printf '"app-start":{"result":"%s"}}' "${APP_START-$app_start}"
 }
 
@@ -189,6 +194,22 @@ expect_handoff pass "1111 tests ran hosted (no display step), the twin skipped" 
 expect_handoff fail "1111 no handoff, yet the twin ran" false success success true true true success success success success success success
 expect_handoff fail "1111 the Swift job failed, the twin passed" true success success true true true success success success success success failure
 
+# Spec 1049 R-25: the Swift job on the owner's Mac skips the quick panel's renders; its pass counts
+# only with the hosted render job's.
+expect_renders() {
+  want=$1 name=$2 handoff=$3 renders=$4
+  shift 4
+  if NEEDS=$(HANDOFF=$handoff RENDERS=$renders needs "$@") sh "$root/scripts/ci-gate.sh" > /dev/null 2>&1; then got=pass; else got=fail; fi
+  [ "$got" = "$want" ] || { echo "FAIL: $name: expected $want, got $got" >&2; failures=$((failures + 1)); }
+}
+expect_renders pass "1049 ran on the Mac, the renders passed hosted" false success success true true true success success success success success success
+expect_renders fail "1049 ran on the Mac, the renders failed hosted" false failure success true true true success success success success success success
+expect_renders fail "1049 ran on the Mac, the renders cancelled" false cancelled success true true true success success success success success success
+expect_renders fail "1049 ran on the Mac, the renders skipped" false skipped success true true true success success success success success success
+expect_renders fail "1049 handed over, yet the renders ran" true success success true true true success success success success success success
+expect_renders fail "1049 ran hosted (no display step), yet the renders ran" "" success success true true true success success success success success success
+expect_renders pass "1049 ran hosted (no display step), the renders skipped" "" skipped success true true true success success success success success success
+
 # A job missing from the list the gate waits for.
 if NEEDS='{"plan":{"result":"success","outputs":{"code":"true","mac":"true","swift":"true","rust_mac":"true"}},"lint-workflows":{"result":"success"},"scripts":{"result":"success"},"pages":{"result":"success"},"rust-linux":{"result":"success"},"rust-macos":{"result":"success"}}' \
   sh "$root/scripts/ci-gate.sh" > /dev/null 2>&1; then
@@ -213,6 +234,7 @@ rust-macos
 scripts
 swift-macos
 swift-macos-hosted
+swift-renders-hosted
 swift-tokens"
 if [ "$waited" != "$read_by_script" ]; then
   echo "FAIL: the gate job waits for:" >&2

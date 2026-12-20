@@ -54,6 +54,7 @@ jobs() {
     [ "$2" = none ] || printf ',{"name":"Rust (macOS)","conclusion":%s}' "$(json "$2")"
     [ "$3" = none ] || printf ',{"name":"Native bubble (Swift, macOS)","conclusion":%s}' "$(json "$3")"
     [ "${4:-none}" = none ] || printf ',{"name":"Native bubble (Swift, hosted Mac)","conclusion":%s}' "$(json "$4")"
+    [ "${5:-none}" = none ] || printf ',{"name":"Quick panel renders (Swift, hosted Mac)","conclusion":%s}' "$(json "$5")"
     printf ']}'
   } > "$work/api/repos_owner_name_actions_runs_$1_jobs_per_page_100"
 }
@@ -98,6 +99,16 @@ fresh; good_run; jobs 7 success success success
 expect "false false" "1111 the hosted twin passed"
 fresh; good_run; jobs 7 success success skipped
 expect "false false" "1111 no handoff, the hosted twin skipped"
+# Spec 1049 R-25: the Swift job ran on the owner's Mac and left the quick panel's renders to their
+# hosted job; only that job's pass vouches for them.
+fresh; good_run; jobs 7 success success skipped failure
+expect "false true" "1049 the hosted render job failed"
+fresh; good_run; jobs 7 success success skipped cancelled
+expect "false true" "1049 the hosted render job was cancelled"
+fresh; good_run; jobs 7 success success skipped null
+expect "false true" "1049 the hosted render job still running"
+fresh; good_run; jobs 7 success success skipped success
+expect "false false" "1049 the hosted render job passed"
 fresh; good_run; jobs 7 null null
 expect "true true" "both still running there"
 fresh; good_run; jobs 7 none none

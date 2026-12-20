@@ -1953,9 +1953,16 @@ fn show_card_as(
         card_thread_gone(app, thread);
     }
     own_left(app, replaced_own.as_ref());
+    // Spec 1049 R-11: a Draft in the native panel's place opens at the panel's frame, and the
+    // panel leaves once the Draft is drawn; any other card shows after the panel went (R-14b).
+    let mut draft_frame = None;
     if sheet_ended {
-        // Spec 1049 R-14b: the native panel goes before what replaces it shows.
-        crate::quick_panel::mac::close(app);
+        if card.sheet_frame() {
+            draft_frame = crate::quick_panel::mac::close_for_draft(app);
+        }
+        if draft_frame.is_none() {
+            crate::quick_panel::mac::close(app);
+        }
         crate::native_bubble::mac::sync_sheet(app);
     }
     // A command card from the ask box (R-53) took the sheet's place, or a draft's card changed
@@ -1977,7 +1984,7 @@ fn show_card_as(
     }
     // Painted only if no later show has painted yet, in the order the shows took the lock
     // (#707): a show that lost the race to the page paints nothing, the later one being there.
-    let frame = card_frame_for(app, &card);
+    let frame = draft_frame.or_else(|| card_frame_for(app, &card));
     paint_in_order(generation, || {
         if let Some(frame) = frame {
             set_card_frame(app, frame);
@@ -2125,8 +2132,9 @@ fn hold_card_keys(app: &AppHandle) {
     }
 }
 
-/// Now, in Unix ms: a draft panel state's key window is read against it (spec 577 R-10, R-12a).
-fn unix_ms() -> u64 {
+/// Now, in Unix ms: a draft panel state's key window is read against it (spec 577 R-10, R-12a),
+/// and the quick panel's ages and re-reads (spec 1049 AC-7).
+pub(crate) fn unix_ms() -> u64 {
     (time::UtcDateTime::now().unix_timestamp_nanos() / 1_000_000) as u64
 }
 
@@ -3771,6 +3779,33 @@ pub fn ask_release(app: &AppHandle, escape: bool) {
     hold_sheet_keys(app, generation);
 }
 
+/// Spec 1049 5.4, 5.6, R-14a: whether the ⋯ menu's opening and closing move the sheet's keys
+/// ([`panel_menu_keys`]): only while the sheet (`view`) shows and the ask box does not have the
+/// cursor (`ask_cursor`), whose keys stay the box's.
+fn menu_moves_keys(view: Option<&str>, ask_cursor: bool) -> bool {
+    crate::sheet_panel::closes(view) && !ask_cursor
+}
+
+/// Spec 1049 5.4, 5.6: the native panel's ⋯ menu shows (`shown`): the sheet's keys let go, so the
+/// menu gets ↑ ↓ ↵ and Esc (Esc closes the menu, not the panel), as they do for the ask box; it
+/// closed: they are held again, the keys pressed in HyperMe's own menu not counting as typing.
+/// Nothing once the sheet has gone, or while the ask box has the cursor.
+pub fn panel_menu_keys(app: &AppHandle, shown: bool) {
+    let generation = {
+        let mut shared = lock(app);
+        if !menu_moves_keys(shared.view.as_ref().map(|v| v.kind), shared.ask_cursor) {
+            return;
+        }
+        if shown {
+            shared.sheet_keys.let_go();
+            return;
+        }
+        shared.generation
+    };
+    hyperme_platform::card_keys::forget_typing();
+    hold_sheet_keys(app, generation);
+}
+
 /// Gives the keyboard back to the app in front: the key window, now unable to become key again,
 /// is ordered out. The app was never activated, so the window server hands key status back to its
 /// window, with its selection and cursor as they were. While something shows, that window is an
@@ -4102,8 +4137,10 @@ pub fn pill_view(app: AppHandle) -> Option<View> {
 /// `HYPERME_PERF_LOG` file, and nothing when that is not set.
 #[tauri::command(async)]
 #[specta::specta]
-pub fn pill_drawn(kind: String) {
+pub fn pill_drawn(app: AppHandle, kind: String) {
     hyperme_platform::perf_marks::mark(&format!("drawn {kind}"));
+    // Spec 1049 R-11: the native panel a Draft took the place of leaves once the Draft shows.
+    crate::quick_panel::mac::drawn(&app, &kind);
 }
 
 /// The hands-free pill's buttons (#167 AC-4): `stop` stops and pastes, otherwise ✕ cancels.
@@ -4233,8 +4270,18 @@ fn place_sheet(app: &AppHandle) {
 /// The sheet holds its keys as a card does (R-25): not while the user is typing, never with
 /// secure input on, click-only without the tap; the page shows which.
 fn hold_sheet_keys(app: &AppHandle, generation: u64) {
+    use hyperme_platform::card_keys::CardKey;
     use hyperme_platform::card_keys::{macos::input_is_ascii, macos::secure_input_on};
-    let keys = &crate::sheet_panel::KEYS;
+    // Spec 1049 5.6: the native panel adds ⇧↵ for a mail row's ⋯, taken only while a mail row
+    // is selected (`quick_panel::SHIFT_RETURN`, read at each key); otherwise it reaches the app.
+    let (keys, only_while): (&[CardKey], _) = if crate::quick_panel::mac::enabled() {
+        (
+            &crate::sheet_panel::PANEL_KEYS,
+            Some((CardKey::ShiftReturn, &crate::quick_panel::SHIFT_RETURN)),
+        )
+    } else {
+        (&crate::sheet_panel::KEYS, None)
+    };
     // Asked of the system before the lock is taken (review of PR 446).
     let typing = hyperme_platform::card_keys::typing_now() || !input_is_ascii();
     let secure = secure_input_on();
@@ -4255,8 +4302,12 @@ fn hold_sheet_keys(app: &AppHandle, generation: u64) {
     let handle = app.clone();
     // One consumer in the order the keys came: ↓ then ↵ is never ↵ then ↓ (review of PR 446).
     let sink = crate::sheet_panel::ordered(move |event| sheet_key_event(&handle, serial, event));
-    let state = shared.sheet_keys.card_shown(keys, typing, secure, sink);
+    let state = shared
+        .sheet_keys
+        .card_shown_when(keys, only_while, typing, secure, sink);
     drop(shared);
+    // Spec 1049 5.4: the native panel's model says whether its keys are held.
+    crate::quick_panel::mac::keys_held(app, state == hyperme_platform::card_keys::KeysState::Held);
     let _ = events::CardKeys(keys_state_name(state).to_owned()).emit_to(app, PILL);
 }
 
@@ -4286,6 +4337,12 @@ fn sheet_key_event(app: &AppHandle, serial: u64, event: hyperme_platform::card_k
         shared.sheet_touched = Instant::now();
     }
     let state = match event {
+        // Spec 1049 5.4: the native panel's keys act in Rust, on its state; Esc still closes.
+        CardEvent::Key(key)
+            if key_does(key) != KeyDoes::Close && crate::quick_panel::mac::key(app, key) =>
+        {
+            return;
+        }
         CardEvent::Key(key) => {
             match key_does(key) {
                 KeyDoes::Close => close_sheet(app, Close::Escape),
@@ -4308,6 +4365,7 @@ fn sheet_key_event(app: &AppHandle, serial: u64, event: hyperme_platform::card_k
         }
         shared.sheet_keys.let_go();
     }
+    crate::quick_panel::mac::keys_held(app, false);
     let _ = events::CardKeys(state.to_owned()).emit_to(app, PILL);
 }
 
@@ -4639,6 +4697,17 @@ impl History for SharedHistory {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Spec 1049 AC-8, R-14a (5.4, 5.6): the ⋯ menu lets go of the panel keys and holds them
+    /// again only while the sheet shows and the ask box does not have the cursor; with the box
+    /// focused its keys stay the box's, through the menu's open and close.
+    #[test]
+    fn the_menu_moves_the_keys_only_without_the_box() {
+        assert!(menu_moves_keys(Some(crate::sheet_panel::KIND), false));
+        assert!(!menu_moves_keys(Some(crate::sheet_panel::KIND), true));
+        assert!(!menu_moves_keys(None, false));
+        assert!(!menu_moves_keys(Some("card"), false));
+    }
 
     /// Spec 1037, R-9 (the owner's Q-8): the command key's key-down is sent as a command and then
     /// warms the Commands host; its key-up warms nothing (the mutants run of PR 1097).

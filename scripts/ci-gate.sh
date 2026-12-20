@@ -88,6 +88,12 @@ handoff=$(echo "$NEEDS" | jq -r '.["swift-macos"].outputs.handoff // ""')
 [ "$(result swift-macos) $handoff" = "success true" ] && want_swift_hosted=success
 [ "$(result swift-macos-hosted)" = "$want_swift_hosted" ] \
   || fail "swift-macos is '$(result swift-macos)' with handoff '$handoff', so swift-macos-hosted must be '$want_swift_hosted'; it is '$(result swift-macos-hosted)'."
+# Spec 1049 R-25: a Swift job that ran its tests on the owner's Mac (handoff false) left the quick
+# panel's renders out; only the hosted render job's pass counts for them then.
+want_renders=skipped
+[ "$(result swift-macos) $handoff" = "success false" ] && want_renders=success
+[ "$(result swift-renders-hosted)" = "$want_renders" ] \
+  || fail "swift-macos is '$(result swift-macos)' with handoff '$handoff', so swift-renders-hosted must be '$want_renders'; it is '$(result swift-renders-hosted)'."
 [ "$(result app-start)" = "$want_app" ] \
   || fail "code=$code, mac=$mac and app=$app, so app-start must be '$want_app'; it is '$(result app-start)'."
 echo "Good to merge on: code=$code, mac=$mac, swift=$swift, app=$app, rust_mac=$rust_mac."

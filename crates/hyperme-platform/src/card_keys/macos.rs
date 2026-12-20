@@ -110,11 +110,9 @@ impl Drop for MacHeld {
 fn modifiers(flags: CGEventFlags) -> Modifiers {
     Modifiers {
         command: flags.contains(CGEventFlags::CGEventFlagCommand),
-        other: flags.intersects(
-            CGEventFlags::CGEventFlagShift
-                | CGEventFlags::CGEventFlagAlternate
-                | CGEventFlags::CGEventFlagControl,
-        ),
+        shift: flags.contains(CGEventFlags::CGEventFlagShift),
+        other: flags
+            .intersects(CGEventFlags::CGEventFlagAlternate | CGEventFlags::CGEventFlagControl),
     }
 }
 
@@ -287,6 +285,22 @@ mod tests {
     use crate::card_keys::CardKey;
 
     const RETURN: u16 = 36;
+
+    /// Spec 1049 5.4 (spec 391 R-25): the tap reads ⌘ and ⇧ as themselves, and Option or Control
+    /// as `other`, which makes the key typing: ⌥↵ and ⌃↵ are never the panel's ↵.
+    #[test]
+    fn option_or_control_is_other() {
+        assert_eq!(
+            modifiers(CGEventFlags::CGEventFlagCommand | CGEventFlags::CGEventFlagShift),
+            Modifiers {
+                command: true,
+                shift: true,
+                other: false
+            }
+        );
+        assert!(modifiers(CGEventFlags::CGEventFlagAlternate).other);
+        assert!(modifiers(CGEventFlags::CGEventFlagControl).other);
+    }
 
     fn shared(keys: &[CardKey]) -> Arc<Shared> {
         Arc::new(Shared {

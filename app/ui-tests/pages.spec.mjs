@@ -6208,6 +6208,24 @@ test('pill-draft-panel', async ({ page }) => {
   expect(await layoutProblems(page)).toEqual([]);
 });
 
+// Spec 1049 R-11 (AC-8): the pill's page reports a Draft's first frame (`pill_drawn` "draft"),
+// once, so Rust orders the native quick panel out only when the Draft is on screen. Another card,
+// and a later state of the same Draft, report nothing.
+test('pill-draft-reports-its-first-frame', async ({ page }) => {
+  await open(page, 'pill.html', { width: 420, height: 520 });
+  const frames = () => page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+  await page.evaluate((c) => window.__mockEmit('card', c), draftPanel({ sheet_frame: false, draft: null, title: 'Task added' }));
+  await frames();
+  expect(await invoked(page, 'pill_drawn')).toEqual([]);
+  await page.evaluate((c) => window.__mockEmit('card', c), draftPanel());
+  await expect(page.locator('#draft-panel')).toBeVisible();
+  await expect.poll(() => invoked(page, 'pill_drawn')).toEqual([{ kind: 'draft' }]);
+  await page.evaluate((c) => window.__mockEmit('card', c), draftPanel({ title: 'Reply to Sam Rivera' }));
+  await frames();
+  await frames();
+  expect(await invoked(page, 'pill_drawn')).toEqual([{ kind: 'draft' }]);
+});
+
 // Spec 577 AC-2 (R-10, R-12a; the style coordinator's condition, as the old card did): when the
 // keys cannot be held (no Accessibility), the note line says so at the hint's place, with or
 // without an R-5 note, on the preview and on a state alike.

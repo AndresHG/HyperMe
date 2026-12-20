@@ -1,9 +1,11 @@
 // Spec 1049, slice 2: the native quick panel's flags (AC-1), its model (AC-3), the commands that
-// wait for a drag's drop (AC-6a) and the events it reports (interface.md). Run by `swift test` in
+// wait for a drag's drop (AC-6a) and the events it reports (interface.md). Slice 3: To do's rows,
+// their intents, hover and motion (AC-7's To do part, AC-8's Swift part, AC-11's timings). Run by `swift test` in
 // CI's macOS job. Every window is placed off every screen (`offscreen`) and the panel never takes
 // the keyboard: `takeKey` is replaced, so a test never takes typing from the app in front.
 //
-// `press_reports_row_id` (AC-2) needs rows, which slice 3 defines: it is written with them.
+// Time is the test's own (`ManualClock`): every timer and the end of every animation go through
+// the row list's `schedule`, so no test sleeps.
 import AppKit
 import XCTest
 
@@ -21,6 +23,18 @@ final class QuickPanelTests: XCTestCase {
 
     private var emptyModel: [UInt8] {
         Array(try! Data(contentsOf: Self.modelFolder.appendingPathComponent("v1-empty.json")))
+    }
+
+    private var todoModel: [UInt8] {
+        Array(try! Data(contentsOf: Self.modelFolder.appendingPathComponent("v1-todo.json")))
+    }
+
+    /// To do's golden model with `edit` applied to its JSON object.
+    private func todo(_ edit: (NSMutableDictionary) -> Void) -> [UInt8] {
+        let object = try! JSONSerialization.jsonObject(
+            with: Data(todoModel), options: [.mutableContainers]) as! NSMutableDictionary
+        edit(object)
+        return Array(try! JSONSerialization.data(withJSONObject: object))
     }
 
     private func makeController(bubble: BubbleController? = nil) -> QuickPanelController {
@@ -145,8 +159,11 @@ final class QuickPanelTests: XCTestCase {
             let raw = try XCTUnwrap(object(String(decoding: data, as: UTF8.self)))
             XCTAssertEqual(model.v, raw["v"] as? Int, file.lastPathComponent)
             XCTAssertEqual(model.tab, raw["tab"] as? Int)
+            XCTAssertEqual(model.date, raw["date"] as? String)
             XCTAssertEqual(model.empty, raw["empty"] as? String)
             XCTAssertEqual(model.note, raw["note"] as? String)
+            XCTAssertEqual(model.retry, raw["retry"] as? Bool)
+            XCTAssertEqual(model.info, raw["info"] as? String)
             let tabs = try XCTUnwrap(raw["tabs"] as? [NSDictionary])
             XCTAssertEqual(model.tabs.map(\.id), tabs.map { $0["id"] as? String })
             XCTAssertEqual(model.tabs.map(\.title), tabs.map { $0["title"] as? String })
@@ -154,8 +171,29 @@ final class QuickPanelTests: XCTestCase {
             let ask = try XCTUnwrap(raw["ask"] as? NSDictionary)
             XCTAssertEqual(model.ask.placeholder, ask["placeholder"] as? String)
             XCTAssertEqual(model.ask.text, ask["text"] as? String)
-            XCTAssertEqual(model.rows.count, (raw["rows"] as? [Any])?.count)
+            let rows = try XCTUnwrap(raw["rows"] as? [NSDictionary])
+            XCTAssertEqual(model.rows.map(\.id), rows.map { $0["id"] as? String })
+            XCTAssertEqual(model.rows.map(\.kind), rows.map { $0["kind"] as? String })
+            XCTAssertEqual(model.rows.map(\.icon), rows.map { $0["icon"] as? String })
+            XCTAssertEqual(model.rows.map(\.title), rows.map { $0["title"] as? String })
+            XCTAssertEqual(model.rows.map(\.sender), rows.map { $0["sender"] as? String })
+            XCTAssertEqual(model.rows.map(\.note), rows.map { $0["note"] as? String })
+            XCTAssertEqual(model.rows.map(\.soon), rows.map { $0["soon"] as? String })
+            XCTAssertEqual(model.rows.map(\.warn), rows.map { $0["warn"] as? Bool })
+            XCTAssertEqual(model.rows.map(\.actions), rows.map { $0["actions"] as? [String] ?? ["?"] })
+            XCTAssertEqual(model.rows.map(\.done), rows.map { $0["done"] as? Bool })
+            XCTAssertEqual(model.more, raw["more"] as? String)
+            XCTAssertEqual(model.doneLine, raw["done_line"] as? String)
+            XCTAssertEqual(model.selected, raw["selected"] as? String)
+            XCTAssertEqual(model.menu, raw["menu"] as? String)
+            XCTAssertEqual(model.held, raw["held"] as? Bool)
+            let offer = raw["offer"] as? NSDictionary
+            XCTAssertEqual(model.offer?.rowId, offer?["row_id"] as? String)
+            XCTAssertEqual(model.offer?.question, offer?["question"] as? String)
+            XCTAssertEqual(model.offer?.full, offer?["full"] as? String)
+            XCTAssertEqual(model.offer?.keys, offer?["keys"] as? Bool)
         }
+        XCTAssertTrue(files.contains { $0.lastPathComponent == "v1-todo.json" })
         let text = String(decoding: emptyModel, as: UTF8.self)
         for (from, to) in [
             ("\"empty\"", "\"empty_line\""), ("\"placeholder\"", "\"hint\""),
@@ -164,6 +202,40 @@ final class QuickPanelTests: XCTestCase {
         ] {
             let changed = text.replacingOccurrences(of: from, with: to)
             XCTAssertNotEqual(changed, text, from)
+            XCTAssertThrowsError(try PanelModel.decode(Array(changed.utf8)), "\(from) -> \(to)")
+        }
+        // Slice 3's keys: each renamed, dropped, of the wrong type or joined by an unknown one fails.
+        let todoText = String(decoding: todoModel, as: UTF8.self)
+        XCTAssertNoThrow(try PanelModel.decode(todoModel))
+        for (from, to) in [
+            ("\"more\": \"2", "\"more_line\": \"2"), ("\"done_line\"", "\"doneLine\""),
+            ("\"selected\": \"task:12\",", ""), ("\"menu\": null,", "\"menus\": null,"),
+            ("\"offer\": {", "\"offers\": {"), ("\"row_id\"", "\"row\""),
+            ("\"keys\": true", "\"keys\": \"true\""), ("\"question\"", "\"ask\""),
+            ("\"keys\": true}", "\"keys\": true, \"extra\": 0}"),
+            ("\"full\": \"Close AndresHG/HyperMe#350 in GitHub too?\", ", ""), ("\"full\"", "\"long\""),
+            ("\"kind\": \"event\"", "\"type\": \"event\""), ("\"icon\": \"calendar\", ", ""),
+            ("\"sender\": \"Sam Rivera\"", "\"from\": \"Sam Rivera\""), ("\"note\": \"09:30\", ", ""),
+            ("\"actions\": [\"join\"]", "\"actions\": \"join\""), ("\"done\": true", "\"done\": \"yes\""),
+            ("\"title\": \"Standup\"", "\"name\": \"Standup\""),
+            ("\"id\": \"task:12\"", "\"key\": \"task:12\""),
+            ("\"done\": false}", "\"done\": false, \"extra\": 0}"),
+            ("\"held\": true,", ""), ("\"held\": true", "\"held\": null"),
+            ("\"held\"", "\"keys_held\""),
+            ("\"info\": null,", ""), ("\"info\"", "\"notice\""), ("\"info\": null", "\"info\": 1"),
+            // The header's date and the event card's line (frames A and C).
+            ("\"date\": \"Thursday 17 December\",", ""), ("\"date\"", "\"day\""),
+            ("\"date\": \"Thursday 17 December\"", "\"date\": null"),
+            ("\"soon\": \"in 1 h 30 min\", ", ""), ("\"soon\": \"in", "\"starts\": \"in"),
+            ("\"soon\": \"in 1 h 30 min\"", "\"soon\": 90"),
+            // The note's warning (a task due today or overdue).
+            ("\"warn\": true, \"actions\": [\"done\"], \"done\": false", "\"actions\": [\"done\"], \"done\": false"),
+            ("\"warn\": true", "\"warn\": \"yes\""), ("\"warn\": false", "\"warning\": false"),
+            // Retry beside the note, only when To do could not be read (7.6).
+            ("\"retry\": false,", ""), ("\"retry\"", "\"can_retry\""), ("\"retry\": false", "\"retry\": null"),
+        ] {
+            let changed = todoText.replacingOccurrences(of: from, with: to)
+            XCTAssertNotEqual(changed, todoText, from)
             XCTAssertThrowsError(try PanelModel.decode(Array(changed.utf8)), "\(from) -> \(to)")
         }
     }
@@ -179,18 +251,49 @@ final class QuickPanelTests: XCTestCase {
         XCTAssertEqual(view.tabButtons.map { $0.accessibilityTitle() }, ["To do", "Chat", "Dictations"])
         XCTAssertEqual(view.tabButtons.map { $0.isAccessibilitySelected() }, [true, false, false])
         XCTAssertEqual(view.tabButtons.map(\.state), [.on, .off, .off])
-        let count = try XCTUnwrap(view.countLabels.first)
-        XCTAssertEqual(view.countLabels.count, 1)
-        XCTAssertEqual(count.accessibilityIdentifier(), "count:todo")
-        XCTAssertEqual(count.stringValue, "0")
-        XCTAssertEqual(view.emptyLabel.stringValue, "Nothing to do right now")
+        // 5.7: counts show only when there is a number; Rust sends none for an empty To do.
+        XCTAssertTrue(view.countLabels.isEmpty)
+        XCTAssertEqual(view.emptyLabel.stringValue, "Nothing to do yet. Ask \"Hyper, add a task …\"")
         XCTAssertEqual(view.askField.placeholderAttributedString?.string, "Ask Hyper")
         let chat = String(decoding: emptyModel, as: UTF8.self)
             .replacingOccurrences(of: "\"tab\": 0", with: "\"tab\": 1")
-            .replacingOccurrences(of: "\"count\": 0", with: "\"count\": 3")
+            .replacingOccurrences(of: "\"title\": \"To do\", \"count\": null", with: "\"title\": \"To do\", \"count\": 3")
         c.apply(.update(Array(chat.utf8)))
         XCTAssertEqual(view.tabButtons.map { $0.isAccessibilitySelected() }, [false, true, false])
+        let count = try XCTUnwrap(view.countLabels.first)
+        XCTAssertEqual(view.countLabels.count, 1)
+        XCTAssertEqual(count.accessibilityIdentifier(), "count:todo")
         XCTAssertEqual(count.stringValue, "3")
+        c.apply(.update(emptyModel))
+        XCTAssertTrue(view.countLabels.isEmpty, "the count goes when the number does")
+        c.apply(.close(cause: 0))
+    }
+
+    /// 5.8 (design pass, round 2): a segment keeps its width when a count comes or goes, so the
+    /// tabs after it never move: "Chat" is where it was with To do's count null and with 4, and
+    /// with two digits.
+    func testTheTabsStayPutWhenACountComesAndGoes() throws {
+        let c = makeController()
+        open(c)
+        let view = try XCTUnwrap(c.panel?.panelView)
+        func chatX() -> CGFloat {
+            c.panel?.contentView?.layoutSubtreeIfNeeded()
+            let chat = view.tabButtons[1]
+            return chat.convert(chat.bounds, to: view).minX
+        }
+        let none = chatX()
+        for n in [4, 12] {
+            let text = String(decoding: emptyModel, as: UTF8.self)
+                .replacingOccurrences(of: "\"title\": \"To do\", \"count\": null",
+                                      with: "\"title\": \"To do\", \"count\": \(n)")
+            c.apply(.update(Array(text.utf8)))
+            XCTAssertEqual(view.countLabels.first?.stringValue, String(n))
+            XCTAssertEqual(chatX(), none, "with a count of \(n)")
+            let count = try XCTUnwrap(view.countLabels.first)
+            XCTAssertGreaterThanOrEqual(count.frame.width, count.intrinsicContentSize.width - 0.5, "whole")
+        }
+        c.apply(.update(emptyModel))
+        XCTAssertEqual(chatX(), none, "the count gone")
         c.apply(.close(cause: 0))
     }
 
@@ -367,5 +470,922 @@ final class QuickPanelTests: XCTestCase {
         context.withUnsafeBufferPointer { hmPanelGeometryContext($0.baseAddress, $0.count) }
         XCTAssertEqual(sharedPanelController?.geometryContext, context)
         sharedPanelController = nil
+    }
+
+    // MARK: Slice 3: To do's rows
+
+    private var clock = ManualClock()
+    /// The ⋯ menus shown, with what they were shown at.
+    private var menus: [(menu: NSMenu, anchor: NSView)] = []
+    /// The item the next menu chooses; nil closes it with no choice.
+    private var menuChoice: Int?
+
+    private var intents: [String] { events.filter { $0.kind == 1 }.map(\.json) }
+
+    private func intent(_ row: String, _ action: String) -> String {
+        "{\"action\":\"\(action)\",\"row_id\":\"\(row)\"}"
+    }
+
+    /// The panel open on To do's golden model (or `model`), with the test's clock.
+    private func todoPanel(
+        _ model: [UInt8]? = nil, reduced: Bool = false
+    ) throws -> (QuickPanelController, QuickPanelRowList) {
+        let c = makeController()
+        open(c)
+        let list = try XCTUnwrap(c.panel?.panelView.rowList)
+        clock = ManualClock()
+        menus = []
+        menuChoice = nil
+        list.schedule = clock.schedule
+        list.reduceMotion = { reduced }
+        list.presentMenu = { [unowned self] menu, anchor in
+            self.menus.append((menu, anchor))
+            guard let choice = self.menuChoice else { return false }
+            menu.performActionForItem(at: choice)
+            return true
+        }
+        c.apply(.update(model ?? todoModel))
+        layout(c)
+        events = []
+        return (c, list)
+    }
+
+    private func layout(_ c: QuickPanelController) {
+        c.panel?.contentView?.layoutSubtreeIfNeeded()
+    }
+
+    /// Every animation running in the panel's layers.
+    private func running(_ c: QuickPanelController) -> [String] {
+        guard let root = c.panel?.contentView?.layer else { return ["no layer"] }
+        return layerTree(root).flatMap { $0.animationKeys() ?? [] }
+    }
+
+    private func motion(_ view: NSView?) -> CAAnimation? {
+        view?.layer?.animation(forKey: QuickPanelRowList.motionKey)
+    }
+
+    private func controlPoints(_ f: CAMediaTimingFunction?) -> [Float] {
+        guard let f else { return [] }
+        return (1...2).flatMap { i -> [Float] in
+            var p: [Float] = [0, 0]
+            f.getControlPoint(at: i, values: &p)
+            return p
+        }
+    }
+
+    /// AC-7 (To do part, R-9, 5.6, 5.7): the rows in the model's order, each `row:<id>` with the
+    /// words drawn as its label; task rows with the done circle (filled when done), the source
+    /// icons, the notes, Join and Review; "Sender · Subject" for mail; the offer under its row;
+    /// "n more in HyperMe" and "n done"; To do's count; the empty line when there are no rows.
+    func testTheTodoRowsAreDrawn() throws {
+        let (c, list) = try todoPanel()
+        let view = try XCTUnwrap(c.panel?.panelView)
+        let words = [
+            "Standup", "Gmail asks to send a message", "Call the bank", "Fix the login page",
+            "Send the invoice", "Plan the sprint", "Write the quarterly summary of every team's numbers for the board meeting",
+            "Sam Rivera · Lunch on Thursday?",
+        ]
+        XCTAssertEqual(list.rows.map { $0.accessibilityIdentifier() }, [
+            "row:event:evt-standup", "row:waiting:connector:gmail", "row:task:12", "row:task:13",
+            "row:task:15", "row:task:16", "row:task:17", "row:mail:14",
+        ])
+        XCTAssertEqual(list.rows.map { $0.accessibilityLabel() }, words)
+        XCTAssertEqual(list.rows.map { $0.isAccessibilityElement() }, Array(repeating: true, count: 8))
+        XCTAssertEqual(list.rows.map(\.titleLabel.stringValue), words)
+        XCTAssertEqual(list.rows.map(\.iconName),
+                       ["calendar", "approval", "you", "github", "you", "linear", "you", "mail"])
+        XCTAssertEqual(list.rows.map(\.noteLabel.stringValue),
+                       ["09:30", "", "overdue", "due 16:00", "due 17:00", "new", "", "2 h"])
+        // task:13's note gives its place to the offer (5.6); the waiting row (Review alone, frames
+        // A and C) and the plain task have none; the mail row shows its age.
+        XCTAssertEqual(list.rows.map(\.noteLabel.isHidden), [false, true, false, true, false, false, true, false])
+        XCTAssertEqual(list.rows.map { $0.doneCircle?.filled }, [nil, nil, false, true, false, false, false, nil])
+        XCTAssertEqual(list.row("task:12")?.doneCircle?.accessibilityLabel(), "Done: Call the bank")
+        XCTAssertEqual(list.rows.map { $0.buttons.keys.sorted() }, [
+            ["join"], ["review"], [], [], [], [], [], ["draft", "more", "reply"],
+        ])
+        XCTAssertEqual(list.row("event:evt-standup")?.buttons["join"]?.title, "Join")
+        XCTAssertEqual(list.row("waiting:connector:gmail")?.buttons["review"]?.title, "Review")
+        // The mail row's buttons are on its second line, in the model's order (Reply, Draft, ⋯,
+        // spec 5.6), hidden until it grows.
+        XCTAssertEqual(list.row("mail:14")?.secondLine?.arrangedSubviews.map { $0.accessibilityIdentifier() },
+                       ["reply:mail:14", "draft:mail:14", "more:mail:14"])
+        XCTAssertEqual(list.row("mail:14")?.secondLine?.isHidden, true)
+        // Keys held and no error: neither "Click to choose" nor the note line shows.
+        XCTAssertTrue(view.clickToChoose.isHidden)
+        XCTAssertTrue(view.noteLabel.isHidden)
+        // The event is a two-line card (frames A and C); every other row one line.
+        let heights = [2 * Tokens.Size.rowHeight] + Array(repeating: Tokens.Size.rowHeight, count: 7)
+        XCTAssertEqual(list.rows.map(\.rowHeight), heights)
+        XCTAssertEqual(list.rows.map(\.frame.height), heights)
+        // The offer is in its row's note place, not a line of its own (5.6); "n more" and "n done"
+        // share one line under the rows (frame C).
+        XCTAssertEqual(list.stack.arrangedSubviews.map { $0.accessibilityIdentifier() }, [
+            "row:event:evt-standup", "row:waiting:connector:gmail", "row:task:12", "row:task:13",
+            "row:task:15", "row:task:16", "row:task:17", "row:mail:14", "",
+        ])
+        XCTAssertTrue(list.stack.arrangedSubviews.last === list.footer)
+        XCTAssertTrue(list.moreButton.isDescendant(of: list.footer))
+        XCTAssertTrue(list.doneLabel.isDescendant(of: list.footer))
+        XCTAssertEqual(list.moreButton.title, "2 more in HyperMe")
+        XCTAssertEqual(list.moreButton.accessibilityTitle(), "2 more in HyperMe")
+        XCTAssertEqual(list.doneLabel.stringValue, "3 done")
+        XCTAssertEqual(view.countLabels.first?.stringValue, "4")
+        XCTAssertTrue(view.emptyLabel.isHidden)
+        XCTAssertFalse(list.isHidden)
+        // The selected row is highlighted; the others are not.
+        XCTAssertEqual(list.rows.map { $0.layer?.backgroundColor == Tokens.Color.accentSelected.cgColor },
+                       [false, false, true, false, false, false, false, false])
+
+        // An empty To do says its line, with no rows.
+        c.apply(.update(todo {
+            $0["rows"] = NSArray()
+            for key in ["more", "done_line", "selected", "offer"] { $0[key] = NSNull() }
+        }))
+        XCTAssertTrue(list.rows.isEmpty)
+        XCTAssertTrue(list.isHidden)
+        XCTAssertFalse(view.emptyLabel.isHidden)
+        XCTAssertEqual(view.emptyLabel.stringValue, "Nothing to do yet. Ask \"Hyper, add a task …\"")
+        c.apply(.close(cause: 0))
+    }
+
+    /// AC-8 (R-11, R-13), interface.md: each button sends its intent with the row's id, as Rust
+    /// decodes it; the "more" line sends `more` / `open`. Nothing acts in Swift.
+    func testEachButtonSendsItsIntent() throws {
+        let (c, list) = try todoPanel(todo { $0["selected"] = "mail:14" })
+        let mail = try XCTUnwrap(list.row("mail:14"))
+        try XCTUnwrap(list.row("task:12")?.doneCircle).performClick(nil)
+        try XCTUnwrap(list.row("event:evt-standup")?.buttons["join"]).performClick(nil)
+        try XCTUnwrap(list.row("waiting:connector:gmail")?.buttons["review"]).performClick(nil)
+        try XCTUnwrap(mail.buttons["reply"]).performClick(nil)
+        try XCTUnwrap(mail.buttons["draft"]).performClick(nil)
+        list.moreButton.performClick(nil)
+        let offer = try XCTUnwrap(list.offerView)
+        offer.yes.performClick(nil)
+        offer.notNow.performClick(nil)
+        XCTAssertEqual(events.map(\.kind), Array(repeating: 1, count: 8))
+        XCTAssertEqual(intents, [
+            intent("task:12", "done"), intent("event:evt-standup", "join"),
+            intent("waiting:connector:gmail", "review"), intent("mail:14", "reply"),
+            intent("mail:14", "draft"), intent("more", "open"), intent("task:13", "offer_yes"),
+            intent("task:13", "offer_no"),
+        ])
+        // The buttons work on a panel that is neither key nor active.
+        XCTAssertFalse(c.panel?.isKeyWindow ?? true)
+        XCTAssertTrue(try XCTUnwrap(mail.buttons["draft"]).acceptsFirstMouse(for: nil))
+        XCTAssertTrue(try XCTUnwrap(list.row("task:12")?.doneCircle).acceptsFirstMouse(for: nil))
+        XCTAssertTrue(offer.yes.acceptsFirstMouse(for: nil))
+        XCTAssertTrue(list.moreButton.acceptsFirstMouse(for: nil))
+        // A row's selection or state is Rust's: a press changes nothing drawn.
+        XCTAssertEqual(list.row("task:12")?.doneCircle?.filled, false)
+        c.apply(.close(cause: 0))
+    }
+
+    /// AC-8 (5.4, 5.6, Q-5): ⋯ shows Summarise in Chat, Open in HyperMe and Not now at the
+    /// button; a click sends `menu_opened` first (Rust lets go of the panel keys), each choice
+    /// sends its intent, a close with no choice `menu_closed`. Rust's model naming that menu then
+    /// does not open it again. The model's `menu` (⇧↵) opens it once, after the command returns.
+    func testTheMoreMenu() throws {
+        let (c, list) = try todoPanel(todo { $0["selected"] = "mail:14" })
+        let more = try XCTUnwrap(list.row("mail:14")?.buttons["more"])
+        XCTAssertEqual(more.accessibilityLabel(), "More")
+        for choice in [0, 1, 2, nil] {
+            menuChoice = choice
+            more.performClick(nil)
+        }
+        XCTAssertEqual(menus.count, 4)
+        XCTAssertEqual(menus[0].menu.items.map(\.title), ["Summarise in Chat", "Open in HyperMe", "Not now"])
+        XCTAssertTrue(menus.allSatisfy { $0.anchor === more })
+        XCTAssertEqual(intents, [
+            intent("mail:14", "menu_opened"), intent("mail:14", "summarise"),
+            intent("mail:14", "menu_opened"), intent("mail:14", "open"),
+            intent("mail:14", "menu_opened"), intent("mail:14", "not_now"),
+            intent("mail:14", "menu_opened"), intent("mail:14", "menu_closed"),
+        ])
+
+        // Rust's answer to `menu_opened` names the menu a click opened: it does not open again.
+        events = []
+        menus = []
+        c.apply(.update(todo {
+            $0["selected"] = "mail:14"
+            $0["menu"] = "mail:14"
+        }))
+        clock.advance(1)
+        XCTAssertTrue(menus.isEmpty, "a click's menu is not opened twice")
+        c.apply(.update(todo { $0["selected"] = "mail:14" }))
+
+        events = []
+        menus = []
+        let shown = todo {
+            $0["selected"] = "mail:14"
+            $0["menu"] = "mail:14"
+        }
+        c.apply(.update(shown))
+        XCTAssertTrue(menus.isEmpty, "not inside Rust's command")
+        clock.advance(0)
+        XCTAssertEqual(menus.count, 1)
+        XCTAssertTrue(menus.first?.anchor === more)
+        XCTAssertEqual(intents, [intent("mail:14", "menu_closed")])
+        c.apply(.update(shown))
+        clock.advance(1)
+        XCTAssertEqual(menus.count, 1, "the same model shows it once")
+        c.apply(.close(cause: 0))
+    }
+
+    /// AC-8 (R-10, 5.6): a mail row selected by the keys grows at once, with no hover delay; the
+    /// rows above never move and the lines below move down; the highlight snaps. When the selection
+    /// moves away it collapses 120 ms later.
+    func testASelectedMailRowGrowsAtOnce() throws {
+        let (c, list) = try todoPanel()
+        let mail = try XCTUnwrap(list.row("mail:14"))
+        let above = try XCTUnwrap(list.row("task:13"))
+        let aboveFrame = above.frame
+        let moreY = list.footer.frame.minY
+        c.apply(.update(todo { $0["selected"] = "mail:14" }))
+        XCTAssertTrue(mail.grown)
+        XCTAssertEqual(mail.rowHeight, 2 * Tokens.Size.rowHeight)
+        XCTAssertEqual(mail.secondLine?.isHidden, false)
+        XCTAssertFalse(clock.delays.contains(QuickPanelMotion.mailHoverDelay))
+        layout(c)
+        XCTAssertEqual(above.frame, aboveFrame)
+        XCTAssertEqual(list.footer.frame.minY, moreY + Tokens.Size.rowHeight)
+        XCTAssertEqual(mail.layer?.backgroundColor, Tokens.Color.accentSelected.cgColor)
+        XCTAssertEqual(list.row("task:12")?.layer?.backgroundColor, NSColor.clear.cgColor)
+        XCTAssertNil(motion(list.row("task:12")), "the highlight snaps")
+
+        c.apply(.update(todo { $0["selected"] = "task:12" }))
+        clock.advance(QuickPanelMotion.mailGrow)
+        XCTAssertTrue(mail.grown)
+        clock.advance(QuickPanelMotion.mailCollapseDelay)
+        XCTAssertFalse(mail.grown)
+        XCTAssertEqual(mail.secondLine?.isHidden, false, "drawn while the row closes over it")
+        clock.advance(QuickPanelMotion.mailCollapse)
+        XCTAssertEqual(mail.secondLine?.isHidden, true)
+        XCTAssertTrue(intents.isEmpty)
+        c.apply(.close(cause: 0))
+    }
+
+    /// AC-8 (R-10, 5.6, 7.3): the pointer resting 250 ms on a mail row grows it; leaving collapses
+    /// it 120 ms later; while it grows, hover changes wait; crossing to its buttons never collapses
+    /// it; a short pass never grows it; hover never moves the selection. Tracked while another app
+    /// is active.
+    func testHoverGrowsAMailRowAfter250ms() throws {
+        let (c, list) = try todoPanel()
+        let mail = try XCTUnwrap(list.row("mail:14"))
+        XCTAssertTrue(mail.trackingAreas.contains { $0.options.contains(.activeAlways) })
+        let event = NSEvent()
+        mail.mouseEntered(with: event)
+        clock.advance(0.24)
+        XCTAssertFalse(mail.grown)
+        clock.advance(0.01)
+        XCTAssertTrue(mail.grown)
+        XCTAssertTrue(list.moving)
+        XCTAssertEqual(list.row("task:12")?.layer?.backgroundColor, Tokens.Color.accentSelected.cgColor)
+        XCTAssertEqual(mail.layer?.backgroundColor, Tokens.Color.hover.cgColor)
+
+        // Leaving while it grows waits for the growth, then 120 ms, then collapses in 120 ms.
+        mail.mouseExited(with: event)
+        clock.advance(0.10)
+        XCTAssertTrue(mail.grown)
+        clock.advance(0.06)
+        XCTAssertFalse(list.moving)
+        XCTAssertTrue(mail.grown)
+        clock.advance(0.12)
+        XCTAssertFalse(mail.grown)
+        clock.advance(0.12)
+        XCTAssertEqual(mail.secondLine?.isHidden, true)
+        XCTAssertEqual(clock.pending, 0)
+
+        // Back within 120 ms (to its buttons): it stays grown.
+        mail.mouseEntered(with: event)
+        clock.advance(0.25 + 0.16)
+        XCTAssertTrue(mail.grown)
+        mail.mouseExited(with: event)
+        clock.advance(0.1)
+        mail.mouseEntered(with: event)
+        clock.advance(1)
+        XCTAssertTrue(mail.grown)
+        mail.mouseExited(with: event)
+        clock.advance(1)
+        XCTAssertFalse(mail.grown)
+
+        // A pass under 250 ms never grows it; a non-mail row never grows.
+        mail.mouseEntered(with: event)
+        clock.advance(0.2)
+        mail.mouseExited(with: event)
+        let task = try XCTUnwrap(list.row("task:13"))
+        task.mouseEntered(with: event)
+        clock.advance(1)
+        XCTAssertFalse(mail.grown)
+        XCTAssertFalse(task.grown)
+        XCTAssertEqual(task.rowHeight, Tokens.Size.rowHeight)
+        XCTAssertTrue(intents.isEmpty, "hover sends nothing and never selects")
+        c.apply(.close(cause: 0))
+    }
+
+    /// AC-7, AC-8 (5.6, spec 391 R-18): the offer shows in its row's note place ("in the note line"),
+    /// with Yes (the main button) and Not now, and no line under the row; "⏎" shows only when ↵
+    /// may answer it (`keys`). The row's note comes back when the offer goes.
+    func testTheOfferAndItsKeysHint() throws {
+        let (c, list) = try todoPanel()
+        let offer = try XCTUnwrap(list.offerView)
+        XCTAssertEqual(offer.accessibilityIdentifier(), "offer:task:13")
+        XCTAssertEqual(offer.question.stringValue, "Close #350 in GitHub?")
+        // AC-7: the full question for VoiceOver and the tooltip.
+        XCTAssertEqual(offer.question.accessibilityLabel(), "Close AndresHG/HyperMe#350 in GitHub too?")
+        XCTAssertEqual(offer.question.toolTip, "Close AndresHG/HyperMe#350 in GitHub too?")
+        XCTAssertEqual(offer.accessibilityLabel(), "Close AndresHG/HyperMe#350 in GitHub too?")
+        XCTAssertEqual(offer.yes.title, "Yes")
+        XCTAssertEqual(offer.notNow.title, "Not now")
+        XCTAssertFalse(offer.keysHint.isHidden)
+        XCTAssertEqual(offer.keysHint.stringValue, "⏎")
+        let row = try XCTUnwrap(list.row("task:13"))
+        XCTAssertTrue(row.offer === offer)
+        XCTAssertTrue(offer.isDescendant(of: row))
+        XCTAssertTrue(row.noteLabel.isHidden, "the offer takes the note's place")
+        XCTAssertFalse(list.stack.arrangedSubviews.contains { $0 === offer })
+        XCTAssertEqual(offer.yes.layer?.backgroundColor, Tokens.Color.accentStrong.cgColor)
+        XCTAssertEqual(offer.notNow.layer?.backgroundColor, Tokens.Color.pillRaised.cgColor)
+
+        c.apply(.update(todo { ($0["offer"] as? NSMutableDictionary)?["keys"] = false }))
+        XCTAssertTrue(list.offerView === offer)
+        XCTAssertTrue(offer.keysHint.isHidden)
+
+        c.apply(.update(todo { $0["offer"] = NSNull() }))
+        XCTAssertNil(list.offerView)
+        XCTAssertNil(row.offer)
+        XCTAssertNil(offer.superview)
+        XCTAssertFalse(row.noteLabel.isHidden)
+        c.apply(.close(cause: 0))
+    }
+
+    /// AC-8 (5.4): when the panel keys let go (`held` false) the selection's highlight fades in
+    /// 120 ms and "Click to choose" shows; held again, the line hides and the highlight snaps back.
+    /// On an empty To do the line never shows.
+    func testReleasedKeysFadeTheHighlightAndSayClickToChoose() throws {
+        let (c, list) = try todoPanel()
+        let view = try XCTUnwrap(c.panel?.panelView)
+        let task = try XCTUnwrap(list.row("task:12"))
+        XCTAssertTrue(view.clickToChoose.isHidden)
+        c.apply(.update(todo { $0["held"] = false }))
+        XCTAssertFalse(view.clickToChoose.isHidden)
+        XCTAssertEqual(view.clickToChoose.stringValue, "Click to choose")
+        XCTAssertEqual(view.clickToChoose.accessibilityIdentifier(), "click-to-choose")
+        XCTAssertEqual(task.layer?.backgroundColor, NSColor.clear.cgColor)
+        let fade = try XCTUnwrap(motion(task) as? CABasicAnimation)
+        XCTAssertEqual(fade.keyPath, "backgroundColor")
+        XCTAssertEqual(fade.duration, QuickPanelMotion.highlightFade)
+        XCTAssertEqual(fade.fromValue as! CGColor, Tokens.Color.accentSelected.cgColor)
+        clock.advance(QuickPanelMotion.highlightFade)
+        XCTAssertNil(motion(task))
+        // The same model again starts nothing.
+        c.apply(.update(todo { $0["held"] = false }))
+        XCTAssertNil(motion(task))
+        XCTAssertEqual(clock.pending, 0)
+
+        c.apply(.update(todoModel))
+        XCTAssertTrue(view.clickToChoose.isHidden)
+        XCTAssertEqual(task.layer?.backgroundColor, Tokens.Color.accentSelected.cgColor)
+        XCTAssertNil(motion(task), "the highlight snaps back")
+
+        c.apply(.update(todo {
+            $0["held"] = false
+            $0["rows"] = NSArray()
+            for key in ["more", "done_line", "selected", "offer"] { $0[key] = NSNull() }
+        }))
+        XCTAssertTrue(view.clickToChoose.isHidden)
+        XCTAssertTrue(intents.isEmpty)
+        c.apply(.close(cause: 0))
+    }
+
+    /// R-14a (7.6, frame C), AC-7: the model's note is the red error line under the rows, one
+    /// line cut with "…" and its whole text in the tooltip; when To do could not be read (`retry`) Retry, the main
+    /// button, sits at its end sending `note` / `retry`; a failed action's note has no Retry; null
+    /// hides it.
+    func testTheNoteIsTheRedErrorLine() throws {
+        let (c, _) = try todoPanel()
+        let view = try XCTUnwrap(c.panel?.panelView)
+        XCTAssertTrue(view.noteLabel.isHidden)
+        // A failed action: the red line alone.
+        c.apply(.update(todo { $0["note"] = "Couldn't reach Gmail." }))
+        layout(c)
+        XCTAssertFalse(view.noteLabel.isHidden)
+        XCTAssertTrue(view.retryButton.isHidden)
+        let error = "Couldn't read your to-do list. The task store did not answer; the panel keeps "
+            + "what it had and will read the list again the next time it opens."
+        c.apply(.update(todo {
+            $0["note"] = error
+            $0["retry"] = true
+        }))
+        layout(c)
+        XCTAssertFalse(view.noteLabel.isHidden)
+        XCTAssertEqual(view.noteLabel.stringValue, error)
+        XCTAssertEqual(view.noteLabel.accessibilityIdentifier(), "note")
+        XCTAssertEqual(view.noteLabel.textColor, Tokens.Color.redText)
+        XCTAssertFalse(view.noteLine.isHidden)
+        // One line, cut with "…", the whole text in its tooltip (design pass, round 2).
+        XCTAssertEqual(view.noteLabel.maximumNumberOfLines, 1)
+        XCTAssertEqual(view.noteLabel.lineBreakMode, .byTruncatingTail)
+        XCTAssertEqual(view.noteLabel.toolTip, error)
+        // Retry, the main button, at the end of the line (frame C, 7.6).
+        XCTAssertFalse(view.retryButton.isHidden)
+        XCTAssertEqual(view.retryButton.title, "Retry")
+        XCTAssertEqual(view.retryButton.layer?.backgroundColor, Tokens.Color.accentStrong.cgColor)
+        let retry = view.retryButton.convert(view.retryButton.bounds, to: view)
+        XCTAssertGreaterThan(retry.minX, view.noteLabel.convert(view.noteLabel.bounds, to: view).maxX - 1)
+        view.retryButton.performClick(nil)
+        XCTAssertEqual(intents, [intent("note", "retry")])
+        let line = try XCTUnwrap(view.noteLabel.font).boundingRectForFont.height
+        XCTAssertLessThan(view.noteLabel.frame.height, line * 1.6, "one line")
+        XCTAssertLessThan(view.noteLabel.frame.width, view.noteLabel.intrinsicContentSize.width, "cut")
+        // Under the rows, above the ask box.
+        let note = view.noteLabel.convert(view.noteLabel.bounds, to: view)
+        XCTAssertLessThan(note.maxY, view.rowList.frame.minY + 1)
+        XCTAssertGreaterThan(note.minY, view.askField.frame.maxY - 1)
+        // A read that failed with no rows: the red line, never the empty line.
+        c.apply(.update(todo {
+            $0["rows"] = NSMutableArray()
+            $0["selected"] = NSNull()
+            $0["offer"] = NSNull()
+            $0["more"] = NSNull()
+            $0["done_line"] = NSNull()
+            $0["note"] = "Couldn't read your to-do list."
+            $0["retry"] = true
+        }))
+        XCTAssertEqual(view.emptyLabel.stringValue, "", "never the empty line's words")
+        XCTAssertFalse(view.retryButton.isHidden)
+        // Design pass, round 3: with no rows the red line and Retry sit where the empty line's
+        // words go, at the top of the list's place on its text edge; nothing sits at the bottom.
+        layout(c)
+        let top = view.noteLine.convert(view.noteLine.bounds, to: view)
+        let empty = view.emptyLabel.convert(view.emptyLabel.bounds, to: view)
+        // The view is not flipped: above is a larger y.
+        XCTAssertGreaterThan(top.minY, empty.maxY - 1, "above the empty place, at the top of the middle")
+        XCTAssertEqual(view.noteLabel.convert(view.noteLabel.bounds, to: view).minX, empty.minX, accuracy: 0.5,
+                       "on the empty line's text edge")
+        XCTAssertGreaterThan(empty.height, 100, "the list's height stays below it, not a bottom line")
+        XCTAssertEqual(view.noteLabel.accessibilityIdentifier(), "note")
+        XCTAssertEqual(view.retryButton.accessibilityIdentifier(), "retry")
+        // Rows again: the red line goes back under them.
+        c.apply(.update(todo {
+            $0["note"] = "Couldn't reach Gmail."
+        }))
+        layout(c)
+        let under = view.noteLabel.convert(view.noteLabel.bounds, to: view)
+        XCTAssertLessThan(under.maxY, view.rowList.frame.minY + 1)
+        c.apply(.update(todoModel))
+        XCTAssertTrue(view.noteLabel.isHidden)
+        c.apply(.close(cause: 0))
+    }
+
+    /// AC-11 (5.4, design pass, round 2): with no row drawn selected (none, or the panel keys let
+    /// go) the list sits at its top at 360 pt, so the event card is whole under the separator; a
+    /// row selected with the keys held comes into view.
+    func testWithNothingSelectedTheListIsAtItsTop() throws {
+        let c = makeController()
+        c.apply(.open(model: emptyModel, frame: NSRect(x: offscreen, y: offscreen, width: 360, height: 400),
+                      side: 1, parented: false))
+        let list = try XCTUnwrap(c.panel?.panelView.rowList)
+        let note = "Couldn't reach Gmail. Showing the last list."
+        c.apply(.update(todo {
+            $0["selected"] = NSNull()
+            $0["note"] = note
+        }))
+        layout(c)
+        XCTAssertEqual(list.scroll.contentView.bounds.origin.y, 0)
+        // Design pass, round 3: the stale-list line is whole at 360 pt, its tooltip the same.
+        let view = try XCTUnwrap(c.panel?.panelView)
+        XCTAssertGreaterThanOrEqual(view.noteLabel.frame.width, view.noteLabel.intrinsicContentSize.width - 0.5)
+        XCTAssertEqual(view.noteLabel.toolTip, note)
+        // The last row selected scrolls it into view; the keys let go, the list goes back up.
+        c.apply(.update(todo {
+            $0["selected"] = "mail:14"
+            $0["note"] = note
+        }))
+        layout(c)
+        let clip = list.scroll.contentView.bounds
+        XCTAssertGreaterThan(clip.origin.y, 0)
+        // Design pass, round 3: the jump lands on a row's top, so no sliver of the event card
+        // stays under the separator, and the selected row is wholly in view.
+        XCTAssertTrue(list.rows.contains { abs($0.frame.minY - clip.minY) < 0.5 },
+                      "the visible top \(clip.minY) is a row's top")
+        let mail = try XCTUnwrap(list.row("mail:14")).frame
+        XCTAssertTrue(clip.contains(mail), "the selected row is whole")
+        c.apply(.update(todo {
+            $0["selected"] = "mail:14"
+            $0["held"] = false
+            $0["note"] = note
+        }))
+        layout(c)
+        XCTAssertEqual(list.scroll.contentView.bounds.origin.y, 0)
+        c.apply(.close(cause: 0))
+    }
+
+    /// AC-11 (design pass, round 2): with rows, with nothing to do, and after a read that failed,
+    /// the panel keeps its frame, its header and its bottom bar where they were; the list's place
+    /// keeps its height.
+    func testEveryStateKeepsTheFrame() throws {
+        for (width, height) in [(420.0, 520.0), (360.0, 400.0)] {
+            let c = makeController()
+            let frame = NSRect(x: offscreen, y: offscreen, width: width, height: height)
+            c.apply(.open(model: emptyModel, frame: frame, side: 1, parented: false))
+            let view = try XCTUnwrap(c.panel?.panelView)
+            var seen: [[NSRect]] = []
+            for model in [
+                todoModel,
+                todo {
+                    $0["rows"] = NSMutableArray()
+                    $0["selected"] = NSNull()
+                    $0["offer"] = NSNull()
+                    $0["more"] = NSNull()
+                    $0["done_line"] = NSNull()
+                },
+                todo {
+                    $0["rows"] = NSMutableArray()
+                    $0["selected"] = NSNull()
+                    $0["offer"] = NSNull()
+                    $0["more"] = NSNull()
+                    $0["done_line"] = NSNull()
+                    $0["note"] = "Couldn't read your to-do list."
+                    $0["retry"] = true
+                },
+            ] {
+                c.apply(.update(model))
+                layout(c)
+                let panel = try XCTUnwrap(c.panel)
+                seen.append([panel.frame, view.frame, view.dateLabel.convert(view.dateLabel.bounds, to: view),
+                             view.askField.frame])
+            }
+            XCTAssertEqual(seen[0][0], frame, "at \(width) pt")
+            XCTAssertEqual(seen[1], seen[0], "empty, at \(width) pt")
+            XCTAssertEqual(seen[2], seen[0], "failed, at \(width) pt")
+            c.apply(.close(cause: 0))
+        }
+    }
+
+    /// 5.6 (owner, 19 December 2026): the model's info is a quiet line under the rows, in the
+    /// secondary label colour, not the red line ("The GitHub issue is still closed." after ⌘Z took
+    /// back a tick whose issue the offer's Yes closed); null hides it.
+    func testTheInfoIsAQuietLine() throws {
+        let (c, _) = try todoPanel()
+        let view = try XCTUnwrap(c.panel?.panelView)
+        XCTAssertTrue(view.infoLabel.isHidden)
+        c.apply(.update(todo { $0["info"] = "The GitHub issue is still closed." }))
+        layout(c)
+        XCTAssertFalse(view.infoLabel.isHidden)
+        XCTAssertTrue(view.noteLabel.isHidden)
+        XCTAssertEqual(view.infoLabel.stringValue, "The GitHub issue is still closed.")
+        XCTAssertEqual(view.infoLabel.accessibilityIdentifier(), "info")
+        XCTAssertEqual(view.infoLabel.textColor, Tokens.Color.pillLabelSecondary)
+        XCTAssertLessThan(view.infoLabel.frame.maxY, view.rowList.frame.minY + 1)
+        XCTAssertGreaterThan(view.infoLabel.frame.minY, view.askField.frame.maxY - 1)
+        c.apply(.update(todoModel))
+        XCTAssertTrue(view.infoLabel.isHidden)
+        c.apply(.close(cause: 0))
+    }
+
+    /// 5.4, 5.8 (review of slice 3, critic 1; card #1118): ↑ ↓ moving the selection past the rows
+    /// in view scrolls its row into view at once, with no animation; a task row as a mail row.
+    func testTheSelectedRowScrollsIntoView() throws {
+        // More rows than the panel's height holds (Rust sends at most eleven; the panel may be
+        // resized smaller in slice 6).
+        let rows: [[String: Any]] = (1...30).map { n in
+            [
+                "id": "task:\(n)", "kind": "task", "icon": "you", "title": "Task \(n)",
+                "sender": NSNull(), "note": NSNull(), "soon": NSNull(), "warn": false, "actions": ["done"], "done": false,
+            ]
+        }
+        let many = todo {
+            $0["rows"] = rows
+            $0["offer"] = NSNull()
+            $0["selected"] = "task:1"
+        }
+        let (c, list) = try todoPanel(many)
+        let clip = list.scroll.contentView
+        let last = try XCTUnwrap(list.row("task:30"))
+        func shown(_ view: NSView) -> Bool {
+            clip.documentVisibleRect.contains(view.convert(view.bounds, to: clip.documentView))
+        }
+        XCTAssertFalse(shown(last), "the panel shows fewer rows")
+        c.apply(.update(todo {
+            $0["rows"] = rows
+            $0["offer"] = NSNull()
+            $0["selected"] = "task:30"
+        }))
+        XCTAssertTrue(shown(last))
+        XCTAssertTrue(running(c).isEmpty, "no animation")
+        let first = try XCTUnwrap(list.row("task:1"))
+        c.apply(.update(todo {
+            $0["rows"] = rows
+            $0["offer"] = NSNull()
+            $0["selected"] = "task:1"
+        }))
+        XCTAssertTrue(shown(first))
+        c.apply(.close(cause: 0))
+    }
+
+    /// R-14 (5.6): with Reduce motion a row's height changes at once, nothing moves, and the
+    /// buttons fade in 100 ms; the hover delays stay.
+    func testReduceMotion() throws {
+        let (c, list) = try todoPanel(reduced: true)
+        let mail = try XCTUnwrap(list.row("mail:14"))
+        c.apply(.update(todo { $0["selected"] = "mail:14" }))
+        XCTAssertTrue(mail.grown)
+        XCTAssertFalse(list.moving)
+        let line = try XCTUnwrap(mail.secondLine)
+        let fade = try XCTUnwrap(motion(line) as? CABasicAnimation)
+        XCTAssertEqual(fade.keyPath, "opacity")
+        XCTAssertEqual(fade.duration, QuickPanelMotion.reducedFade)
+        XCTAssertNil(motion(mail))
+        XCTAssertNil(motion(list.footer))
+
+        c.apply(.update(todoModel))
+        clock.advance(QuickPanelMotion.mailCollapseDelay)
+        XCTAssertFalse(mail.grown)
+        XCTAssertTrue(line.isHidden)
+        mail.mouseEntered(with: NSEvent())
+        clock.advance(QuickPanelMotion.mailHoverDelay)
+        XCTAssertTrue(mail.grown)
+        XCTAssertFalse(list.moving)
+        XCTAssertNil(motion(mail))
+        c.apply(.close(cause: 0))
+    }
+
+    /// AC-11 (R-14, section 5): each change's timing: mail grow 160 ms after 250 ms of hover and
+    /// collapse 120 ms after 120 ms, ease-out; tick fill 120 ms, then Rust's 600 ms, then fold
+    /// 180 ms; the highlight fades in 120 ms when the selection goes.
+    func testTimingsMatch() throws {
+        XCTAssertEqual(QuickPanelMotion.mailHoverDelay, 0.25)
+        XCTAssertEqual(QuickPanelMotion.mailGrow, 0.16)
+        XCTAssertEqual(QuickPanelMotion.mailCollapseDelay, 0.12)
+        XCTAssertEqual(QuickPanelMotion.mailCollapse, 0.12)
+        XCTAssertEqual(QuickPanelMotion.tickFill, 0.12)
+        XCTAssertEqual(QuickPanelMotion.tickStay, 0.6)
+        XCTAssertEqual(QuickPanelMotion.fold, 0.18)
+        XCTAssertEqual(QuickPanelMotion.highlightFade, 0.12)
+        XCTAssertEqual(QuickPanelMotion.reducedFade, 0.1)
+        XCTAssertEqual(controlPoints(QuickPanelMotion.easing), Tokens.Motion.easing)
+
+        let (c, list) = try todoPanel()
+        let mail = try XCTUnwrap(list.row("mail:14"))
+        mail.mouseEntered(with: NSEvent())
+        XCTAssertEqual(clock.delays.last, 0.25)
+        clock.advance(0.25)
+        let grow = try XCTUnwrap(motion(mail))
+        XCTAssertEqual(grow.duration, 0.16)
+        XCTAssertEqual(controlPoints(grow.timingFunction), Tokens.Motion.easing)
+        XCTAssertEqual(motion(list.footer)?.duration, 0.16, "the lines below move with it")
+        XCTAssertNil(motion(list.row("task:13")), "the rows above never move")
+        mail.mouseExited(with: NSEvent())
+        clock.advance(0.16)
+        XCTAssertNil(motion(mail))
+        XCTAssertEqual(clock.delays.last, 0.12)
+        clock.advance(0.12)
+        XCTAssertEqual(motion(mail)?.duration, 0.12)
+        clock.advance(0.12)
+
+        // The selection goes (the panel keys let go): its highlight fades in 120 ms.
+        c.apply(.update(todo { $0["selected"] = NSNull() }))
+        let fade = try XCTUnwrap(motion(list.row("task:12")) as? CABasicAnimation)
+        XCTAssertEqual(fade.keyPath, "backgroundColor")
+        XCTAssertEqual(fade.duration, 0.12)
+        clock.advance(0.12)
+
+        // A tick: the circle fills in 120 ms; after Rust's 600 ms the row leaves and folds in 180 ms.
+        let task = try XCTUnwrap(list.row("task:12"))
+        let ticked = todo {
+            $0["selected"] = NSNull()
+            (($0["rows"] as? NSMutableArray)?[2] as? NSMutableDictionary)?["done"] = true
+        }
+        c.apply(.update(ticked))
+        let fill = try XCTUnwrap(task.doneCircle?.fill.animation(forKey: QuickPanelRowList.motionKey))
+        XCTAssertEqual(fill.duration, 0.12)
+        XCTAssertEqual(task.doneCircle?.filled, true)
+        clock.advance(QuickPanelMotion.tickStay)
+        c.apply(.update(todo {
+            $0["selected"] = NSNull()
+            ($0["rows"] as? NSMutableArray)?.removeObject(at: 2)
+        }))
+        XCTAssertEqual(list.folding.map { $0 === task }, [true])
+        XCTAssertEqual(motion(task)?.duration, 0.18)
+        XCTAssertEqual(task.rowHeight, 0)
+        XCTAssertTrue(list.stack.arrangedSubviews.contains { $0 === task }, "folds in place")
+        clock.advance(0.18)
+        XCTAssertTrue(list.folding.isEmpty)
+        XCTAssertNil(task.superview)
+        c.apply(.close(cause: 0))
+    }
+
+    /// AC-11 (5.8): open and unchanged, nothing runs: no animation and no timer; after a change
+    /// and its time, none remains.
+    func testNoAnimationAtRest() throws {
+        let (c, list) = try todoPanel()
+        XCTAssertEqual(running(c), [])
+        XCTAssertEqual(clock.pending, 0)
+        c.apply(.update(todoModel))
+        XCTAssertEqual(running(c), [])
+        XCTAssertEqual(clock.pending, 0)
+
+        let mail = try XCTUnwrap(list.row("mail:14"))
+        mail.mouseEntered(with: NSEvent())
+        clock.advance(1)
+        mail.mouseExited(with: NSEvent())
+        clock.advance(1)
+        c.apply(.update(todo { $0["selected"] = "mail:14" }))
+        c.apply(.update(todo {
+            $0["selected"] = NSNull()
+            (($0["rows"] as? NSMutableArray)?[2] as? NSMutableDictionary)?["done"] = true
+        }))
+        clock.advance(1)
+        c.apply(.update(todo {
+            $0["selected"] = NSNull()
+            ($0["rows"] as? NSMutableArray)?.removeObject(at: 2)
+        }))
+        clock.advance(1)
+        XCTAssertFalse(mail.grown)
+        XCTAssertEqual(running(c), [])
+        XCTAssertEqual(clock.pending, 0)
+        c.apply(.close(cause: 0))
+    }
+
+    // MARK: The look of frames A and C (design gate, slice 3)
+
+    /// AC-11 (design gate): every row's title, the mail row's buttons and the offer start on one edge
+    /// (`textEdge`), task rows with their circle and the others with an empty slot, the icons in
+    /// one column; "n more · n done" and "Click to choose" on the rows' leading inset.
+    func testTextEdgesLineUp() throws {
+        let (c, list) = try todoPanel(todo {
+            $0["selected"] = "mail:14"
+            $0["held"] = false
+        })
+        layout(c)
+        let rows = list.rows.filter { !$0.isEvent }
+        // Where each view's content starts (its alignment rect: a label's frame reaches past its
+        // text by the cell's inset).
+        let x = { (v: NSView, r: NSView) in
+            v.superview!.convert(v.alignmentRect(forFrame: v.frame), to: r).minX
+        }
+        XCTAssertEqual(rows.map { x($0.titleLabel, $0) }, Array(repeating: QuickPanelRowView.textEdge, count: rows.count))
+        XCTAssertEqual(QuickPanelRowView.textEdge, 3 * Tokens.Space.n2 + 2 * QuickPanelRowView.iconSize)
+        let mail = try XCTUnwrap(list.row("mail:14"))
+        XCTAssertEqual(x(try XCTUnwrap(mail.buttons["reply"]), mail), QuickPanelRowView.textEdge)
+        XCTAssertEqual(x(list.footer.arrangedSubviews[0], list.stack), Tokens.Space.n2)
+        XCTAssertEqual(x(list.clickToChoose, list.stack), Tokens.Space.n2)
+        c.apply(.close(cause: 0))
+    }
+
+    /// AC-11 (5.4, design gate): "Click to choose" sits directly under the last row, above the "n more ·
+    /// n done" line, not at the panel's bottom.
+    func testClickToChooseSitsUnderTheLastRow() throws {
+        let (c, list) = try todoPanel(todo { $0["held"] = false })
+        layout(c)
+        let view = try XCTUnwrap(c.panel?.panelView)
+        XCTAssertFalse(view.clickToChoose.isHidden)
+        let last = try XCTUnwrap(list.rows.last)
+        let line = list.clickToChoose.convert(list.clickToChoose.bounds, to: list.stack)
+        let lastFrame = last.frame
+        // The stack is flipped: y runs down.
+        XCTAssertLessThan(abs(line.midY - (lastFrame.maxY + Tokens.Size.rowHeight / 2)), 1)
+        XCTAssertGreaterThan(list.footer.frame.minY, line.maxY - 1)
+        c.apply(.close(cause: 0))
+    }
+
+    /// AC-7, AC-11 (frames A and C): the header shows Rust's date and "Open in HyperMe ⌘↑", whose
+    /// click is `home` / `open` (what ⌘↑ does), at their own heights with no layout conflict (the
+    /// header's height and its views' are all kept); the tab count sits inside its segment (#1127).
+    func testTheHeaderAndTheSegmentedTabs() throws {
+        let (c, _) = try todoPanel()
+        let view = try XCTUnwrap(c.panel?.panelView)
+        layout(c)
+        let header = try XCTUnwrap(view.openButton.superview)
+        XCTAssertEqual(header.frame.height, Tokens.Size.controlHeight)
+        XCTAssertEqual(view.openButton.frame.height, Tokens.Size.controlHeightSmall)
+        XCTAssertEqual(view.openButton.frame.midY, header.bounds.midY, accuracy: 0.5)
+        XCTAssertEqual(view.dateLabel.frame.midY, header.bounds.midY, accuracy: 0.5)
+        XCTAssertEqual(view.dateLabel.stringValue, "Thursday 17 December")
+        XCTAssertEqual(view.openButton.title, "Open in HyperMe ⌘↑")
+        XCTAssertEqual(view.openButton.contentTintColor, Tokens.Color.pillAccentText)
+        view.openButton.performClick(nil)
+        XCTAssertEqual(intents, [intent("home", "open")])
+        let count = try XCTUnwrap(view.countLabels.first)
+        XCTAssertTrue(count.isDescendant(of: view.segments[0]))
+        XCTAssertTrue(view.tabButtons[0].isDescendant(of: view.segments[0]))
+        XCTAssertEqual(view.segments.map { $0.layer?.backgroundColor == Tokens.Color.pillHover.cgColor },
+                       [true, false, false])
+        c.apply(.close(cause: 0))
+    }
+
+    /// AC-7 (frames A and C): the event is a card in the accent tint with its time, its title and when
+    /// it starts in the accent text colour, and Join as the main button; a note Rust marks
+    /// `warn` (due today, overdue) is in the warning colour, every other note grey, whatever its
+    /// words; Review is a quiet text button; Draft and Yes are the main button.
+    func testTheRowsLook() throws {
+        let (c, list) = try todoPanel(todo { $0["selected"] = NSNull() })
+        let event = try XCTUnwrap(list.row("event:evt-standup"))
+        XCTAssertEqual(event.layer?.backgroundColor, Tokens.Color.accentSoft.cgColor)
+        XCTAssertEqual(event.noteLabel.stringValue, "09:30")
+        XCTAssertEqual(event.soonLabel.stringValue, "in 1 h 30 min")
+        XCTAssertEqual(event.soonLabel.textColor, Tokens.Color.pillAccentText)
+        XCTAssertEqual(event.buttons["join"]?.layer?.backgroundColor, Tokens.Color.accentStrong.cgColor)
+        XCTAssertEqual(event.buttons["join"]?.contentTintColor, Tokens.Color.onAccent)
+        XCTAssertEqual(list.row("task:12")?.noteLabel.textColor, Tokens.Color.orangeText)
+        XCTAssertEqual(list.row("task:13")?.noteLabel.textColor, Tokens.Color.orangeText)
+        XCTAssertEqual(list.row("waiting:connector:gmail")?.noteLabel.textColor, Tokens.Color.pillLabelSecondary)
+        // Swift decides nothing: the colour follows `warn`, not the note's words.
+        c.apply(.update(todo {
+            $0["selected"] = NSNull()
+            (($0["rows"] as? NSArray)?[2] as? NSMutableDictionary)?["warn"] = false
+        }))
+        XCTAssertEqual(list.row("task:12")?.noteLabel.stringValue, "overdue")
+        XCTAssertEqual(list.row("task:12")?.noteLabel.textColor, Tokens.Color.pillLabelSecondary)
+        let review = try XCTUnwrap(list.row("waiting:connector:gmail")?.buttons["review"])
+        XCTAssertEqual(review.layer?.backgroundColor, NSColor.clear.cgColor)
+        XCTAssertEqual(review.contentTintColor, Tokens.Color.pillLabelSecondary)
+        let mail = try XCTUnwrap(list.row("mail:14"))
+        XCTAssertEqual(mail.buttons["draft"]?.layer?.backgroundColor, Tokens.Color.accentStrong.cgColor)
+        XCTAssertEqual(mail.buttons["reply"]?.layer?.backgroundColor, Tokens.Color.pillRaised.cgColor)
+        XCTAssertEqual(mail.buttons["more"]?.layer?.backgroundColor, Tokens.Color.pillRaised.cgColor)
+        // "n more · n done" on one line, the dot only when both show.
+        XCTAssertFalse(list.footer.arrangedSubviews[2].isHidden)
+        c.apply(.update(todo { $0["done_line"] = NSNull() }))
+        XCTAssertTrue(list.footer.arrangedSubviews[2].isHidden)
+        XCTAssertTrue(list.doneLabel.isHidden)
+        c.apply(.close(cause: 0))
+    }
+
+    /// AC-7, AC-11 (5.6, design gate, review): at both sizes the offer fits on its row, one line:
+    /// the question's whole text shows with the issue's number ("Close #350 in GitHub?"; the title
+    /// gives way, not the question), and Yes and Not now stay whole inside the row.
+    func testTheOfferFitsAtTheSmallestSize() throws {
+        for width in [360.0, 420.0] {
+            let c = makeController()
+            let height = width == 360 ? 400.0 : 520.0
+            c.apply(.open(model: emptyModel, frame: NSRect(x: offscreen, y: offscreen, width: width, height: height), side: 1, parented: false))
+            c.apply(.update(todoModel))
+            // A row packs its offer at layout, then lays out again.
+            layout(c)
+            layout(c)
+            let list = try XCTUnwrap(c.panel?.panelView.rowList)
+            let row = try XCTUnwrap(list.row("task:13"))
+            let offer = try XCTUnwrap(row.offer)
+            XCTAssertEqual(offer.question.stringValue, "Close #350 in GitHub?")
+            XCTAssertEqual(offer.question.maximumNumberOfLines, 1)
+            XCTAssertEqual(row.frame.height, Tokens.Size.rowHeight)
+            XCTAssertGreaterThanOrEqual(
+                offer.question.frame.width, offer.question.intrinsicContentSize.width - 0.5,
+                "at \(width) pt the question is not truncated")
+            // The title shows at least one character before its "…" ("Fix…"), never a bare "…".
+            let oneAndEllipsis = NSAttributedString(
+                string: "F…", attributes: [.font: try XCTUnwrap(row.titleLabel.font)]).size().width
+            XCTAssertGreaterThan(row.titleLabel.alignmentRect(forFrame: row.titleLabel.frame).width,
+                                 oneAndEllipsis, "at \(width) pt the title keeps a character")
+            // The row fits the list's width: nothing runs past it.
+            XCTAssertLessThanOrEqual(row.frame.width, list.scroll.contentView.bounds.width + 0.5, "at \(width) pt")
+            // At 360 pt ⏎ goes first; at 420 it shows and the title keeps about four characters.
+            XCTAssertEqual(offer.keysHint.isHidden, width == 360, "⏎ at \(width) pt")
+            if width == 420 {
+                XCTAssertGreaterThanOrEqual(row.titleLabel.frame.width, QuickPanelRowView.titleFour - 0.5)
+            } else {
+                // Made wider, the offer opens again and ⏎ comes back.
+                c.apply(.place(frame: NSRect(x: offscreen, y: offscreen, width: 420, height: 520), side: 1, hop: false))
+                layout(c)
+                layout(c)
+                XCTAssertFalse(offer.keysHint.isHidden, "⏎ back at 420 pt")
+            }
+            c.apply(.close(cause: 0))
+        }
+    }
+}
+
+/// The test's own time for the row list: timers and the ends of animations run only when the test
+/// advances it, in order.
+@MainActor
+final class ManualClock {
+    private(set) var now: TimeInterval = 0
+    /// Every delay asked for, in order.
+    private(set) var delays: [TimeInterval] = []
+    private var timers: [(at: TimeInterval, n: Int, work: @MainActor () -> Void)] = []
+    private var count = 0
+    /// Timers not yet run nor cancelled.
+    var pending: Int { timers.count }
+
+    var schedule: QuickPanelSchedule {
+        { [unowned self] delay, work in
+            self.count += 1
+            let n = self.count
+            self.delays.append(delay)
+            self.timers.append((self.now + delay, n, work))
+            return { [weak self] in self?.timers.removeAll { $0.n == n } }
+        }
+    }
+
+    func advance(_ seconds: TimeInterval) {
+        let end = now + seconds
+        while let next = timers.filter({ $0.at <= end + 1e-9 }).min(by: { ($0.at, $0.n) < ($1.at, $1.n) }) {
+            timers.removeAll { $0.n == next.n }
+            now = max(now, next.at)
+            next.work()
+        }
+        now = end
     }
 }

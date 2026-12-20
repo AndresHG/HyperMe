@@ -1,0 +1,174 @@
+// Spec 1049, AC-11 (To do's part): the quick panel rendered offscreen on To do with content, empty,
+// with a grown mail row, the offer in its row's note place, the error line with Retry, and with a
+// mail row selected under Reduce motion, at the default size (420 by 520) and the smallest (360 by 400),
+// against reference images (compared as OffscreenRender.swift compares; drawn by AppKit's
+// `cacheDisplay`, the panel being a tree of views). The panel's material is drawn as a flat colour
+// (the pill's background), since an `NSVisualEffectView` does not render offscreen faithfully; the
+// live captures of AC-12 hold the real material. As for the bubble, the references are made on the
+// CI runner by the "Approve images" workflow (`HYPER_RECORD=1 swift test --filter RenderTests`),
+// never on a developer's Mac (spec 671, R-25), and each render is listed in
+// Tests/HyperReferences/renders.txt.
+import AppKit
+import QuartzCore
+import XCTest
+
+@testable import HyperMeBubble
+
+@MainActor
+final class QuickPanelRenderTests: XCTestCase {
+    private static let folder = URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent().appendingPathComponent("panel-model")
+
+    private static func golden(_ name: String) throws -> [UInt8] {
+        Array(try Data(contentsOf: folder.appendingPathComponent(name)))
+    }
+
+    /// To do's golden model with `edit` applied to its JSON object.
+    private static func todo(_ edit: (NSMutableDictionary) -> Void = { _ in }) throws -> [UInt8] {
+        let object = try XCTUnwrap(JSONSerialization.jsonObject(
+            with: Data(golden("v1-todo.json")), options: [.mutableContainers]) as? NSMutableDictionary)
+        edit(object)
+        return Array(try JSONSerialization.data(withJSONObject: object))
+    }
+
+    private static let sizes: [(name: String, size: CGSize)] = [
+        ("420x520", CGSize(width: 420, height: 520)), ("360x400", CGSize(width: 360, height: 400)),
+    ]
+
+    /// The cases drawn with Reduce motion off: each looks different from the others.
+    private static func cases() throws -> [(name: String, model: [UInt8])] {
+        [
+            ("todo", try todo()),
+            // Nothing to do: Rust sends no count (5.7, "only when there is a number").
+            ("todo-empty", try todo {
+                $0["rows"] = NSArray()
+                for key in ["more", "done_line", "selected", "offer"] { $0[key] = NSNull() }
+                ($0["tabs"] as? NSArray)?.firstObject.map { ($0 as? NSMutableDictionary)?["count"] = NSNull() }
+            }),
+            // The mail row grown, as when the keys select it (5.6).
+            ("todo-mail-grown", try todo { $0["selected"] = "mail:14" }),
+            // The GitHub offer in its row's note place (5.6), on its own: nothing selected and ↵
+            // not yet able to answer it.
+            ("todo-offer", try todo {
+                $0["selected"] = NSNull()
+                ($0["offer"] as? NSMutableDictionary)?["keys"] = false
+            }),
+            // To do could not be read: the red line with Retry at its end, no rows and no empty
+            // line, the keys held (7.6, frame C).
+            ("todo-note-retry", try todo {
+                $0["rows"] = NSMutableArray()
+                $0["selected"] = NSNull()
+                $0["more"] = NSNull()
+                $0["done_line"] = NSNull()
+                (($0["tabs"] as? NSArray)?[0] as? NSMutableDictionary)?["count"] = NSNull()
+                $0["note"] = "Couldn't read your to-do list."
+                $0["retry"] = true
+            }),
+            // The panel keys let go ("Click to choose") and a failed action's red line, whole at
+            // 360 pt, with no Retry (5.4, 7.6).
+            ("todo-released-note", try todo {
+                $0["held"] = false
+                $0["note"] = "Couldn't reach Gmail. Showing the last list."
+            }),
+        ]
+    }
+
+    /// AC-11 with Reduce motion (R-14, 5.6, 5.8): To do drawn, then the mail row selected, and the
+    /// frame taken at once, before any timer or animation runs: the row is already fully grown.
+    private static let reduceMotion = "todo-reduce-motion"
+
+    /// Every render, `before` drawn first when there is one.
+    private static func renders() throws -> [(name: String, model: [UInt8], before: [UInt8]?, reduced: Bool)] {
+        try cases().map { ($0.name, $0.model, nil, false) }
+            + [(reduceMotion, try todo { $0["selected"] = "mail:14" }, try todo(), true)]
+    }
+
+    /// The panel opened off every screen at `size` with `model` drawn (after `before`, when given),
+    /// with Reduce motion `reduced`; no timer runs, so the image is the state the change leaves at
+    /// once.
+    private func render(
+        _ model: [UInt8], size: CGSize, before: [UInt8]? = nil, reduced: Bool = false
+    ) throws -> CGImage {
+        _ = NSApplication.shared
+        let c = QuickPanelController(emit: { _, _ in }, geometry: nil, bubble: { nil })
+        let frame = NSRect(origin: NSPoint(x: -20_000, y: -20_000), size: size)
+        c.apply(.open(model: try Self.golden("v1-empty.json"), frame: frame, side: 1, parented: false))
+        let panel = try XCTUnwrap(c.panel)
+        let view = panel.panelView
+        view.rowList.reduceMotion = { reduced }
+        // No timer: the render is the state each change settles in.
+        view.rowList.schedule = { _, _ in {} }
+        if let before {
+            c.apply(.update(before))
+            panel.contentView?.layoutSubtreeIfNeeded()
+        }
+        c.apply(.update(model))
+        panel.contentView?.layoutSubtreeIfNeeded()
+        panel.displayIfNeeded()
+        layerTree(try XCTUnwrap(view.layer)).forEach { $0.removeAllAnimations() }
+        // AppKit's own drawing of the view tree, at 2x whatever the screen: CARenderer on the
+        // view's layer draws image views' contents upside down.
+        let rep = try XCTUnwrap(NSBitmapImageRep(
+            bitmapDataPlanes: nil, pixelsWide: Int(size.width * OffscreenRender.scale),
+            pixelsHigh: Int(size.height * OffscreenRender.scale), bitsPerSample: 8, samplesPerPixel: 4,
+            hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+        rep.size = size
+        view.cacheDisplay(in: view.bounds, to: rep)
+        c.apply(.close(cause: 0))
+        return try XCTUnwrap(rep.cgImage)
+    }
+
+    /// AC-11: each To do state at each size matches its reference within the tolerance.
+    func testEachTodoStateMatchesItsReference() throws {
+        var worst = (0.0, "")
+        defer { print("Quick panel renders: largest difference \(worst.0 * 100)% of pixels (\(worst.1))") }
+        for c in try Self.renders() {
+            for s in Self.sizes {
+                let name = "panel-\(c.name)-\(s.name).png"
+                let image = try render(c.model, size: s.size, before: c.before, reduced: c.reduced)
+                try OffscreenRender.writeOut(image, name)
+                if OffscreenRender.record {
+                    try OffscreenRender.write(image, reference: name)
+                    continue
+                }
+                let off = OffscreenRender.difference(image, try OffscreenRender.reference(name))
+                OffscreenRender.compared(name, with: name, difference: off)
+                if off > worst.0 { worst = (off, name) }
+                XCTAssertLessThanOrEqual(off, OffscreenRender.pixelTolerance, "\(name): \(off * 100)% of pixels differ")
+            }
+        }
+    }
+
+    /// AC-11: the states look different from each other at each size (a row list that drew
+    /// nothing, or a mail row that never grew, fails here without any reference).
+    func testTheTodoStatesLookDifferent() throws {
+        let cases = try Self.cases()
+        for s in Self.sizes {
+            let images = try cases.map { try render($0.model, size: s.size) }
+            for i in images.indices {
+                for j in images.indices where j > i {
+                    XCTAssertGreaterThan(
+                        OffscreenRender.difference(images[i], images[j]), OffscreenRender.pixelTolerance,
+                        "\(cases[i].name) and \(cases[j].name) at \(s.name)")
+                }
+            }
+        }
+    }
+
+    /// AC-11 with Reduce motion (R-14): the frame taken right after the mail row is selected shows
+    /// it as fully grown as the settled grown row, and not as the list before the selection.
+    func testUnderReduceMotionTheSelectedMailRowIsGrownAtOnce() throws {
+        let grown = try Self.todo { $0["selected"] = "mail:14" }
+        for s in Self.sizes {
+            let reduced = try render(grown, size: s.size, before: try Self.todo(), reduced: true)
+            let settled = try render(grown, size: s.size)
+            let plain = try render(try Self.todo(), size: s.size)
+            XCTAssertLessThanOrEqual(
+                OffscreenRender.difference(reduced, settled), OffscreenRender.pixelTolerance,
+                "at \(s.name) the row is fully grown at once")
+            XCTAssertGreaterThan(
+                OffscreenRender.difference(reduced, plain), OffscreenRender.pixelTolerance,
+                "at \(s.name) the selection grew the row")
+        }
+    }
+}

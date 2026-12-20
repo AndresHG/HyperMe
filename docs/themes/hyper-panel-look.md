@@ -69,6 +69,43 @@ rules came out of specs 391 and 577 and the look reviews, and are not in it yet
   batch, on real screenshots, after the design gate
   ([how we build](../research/2026-12-08-how-we-build.md), sections 3.1 and 3.3; the batch is
   the style coordinator's lesson from spec 577, where ten defaults were judged in one look).
+- **The native panel's To do** (spec 1049 slice 3, to the approved mockups, frames A and C, and
+  the design gate of 19 December 2026; `QuickPanel.swift`, `QuickPanelRows.swift`):
+  - The header holds today's date in bold, written by Rust, and "Open in HyperMe ⌘↑" in the
+    accent text colour, which does what ⌘↑ does. The tabs sit in a segmented track, with a tab's
+    count inside its segment ([#1127](https://github.com/AndresHG/hyperme/issues/1127)), shown
+    only when there is a number. Each segment is as wide as its name and a two-digit count, so
+    no tab moves when a count comes or goes (section 5.8). A separator runs under the tabs and one above the ask box.
+  - One title edge for every row: a task row has its done circle, then the source icon; the
+    other rows leave the circle's slot empty and put their icon in the same column. A mail row's
+    buttons start on the same edge.
+  - The next event is a two-line card in the accent tint: the time large on the left, the title
+    with "in 1 h 30 min" under it in the accent text colour, and Join on the right.
+  - The GitHub offer sits in its row's note place, on the row's own line, never on a line under
+    it. The row's title gives way before the question does; Rust sends the short question,
+    still with the issue's number ("Close #350 in GitHub?", "Close ENG-42 in Linear?"), so it
+    fits at 360 pt; the full question is its VoiceOver label and tooltip. The title always keeps
+    one character and its "…", and about four ("Fix…") when there is room; on a narrow row the
+    ⏎ hint goes first.
+  - A task overdue or due today ("overdue", "due 16:00") has its note in `orangeText`; other
+    notes stay secondary grey. Rust says which (`warn`); Swift never matches the words.
+  - Retry shows on the red line only when To do could not be read; a failed action's line has
+    none, and never says "try again". The red line is one line cut with "…", its whole text in
+    the tooltip; its words are short enough to be whole at 360 pt. Under the rows when rows show;
+    with no rows it sits, with Retry, where the empty line's words go, at the top of the middle.
+  - Every state keeps the panel's frame, header and bottom bar: with rows, with nothing to do,
+    and after a read that failed, the list's place keeps its height.
+  - With no row drawn selected, the list sits at its top, so the event card is never cut under
+    the separator. A jump to the selected row lands on a row's top edge: a row at the top is
+    wholly shown or wholly hidden, never a sliver.
+  - A waiting row shows Review alone on its right, with no note.
+  - The main buttons (Join, Draft, Yes, Retry) fill with `accentStrong` under `onAccent`: white on
+    `accent` is 4.35:1, below WCAG AA's 4.5:1 at 12 pt, and `accentStrong` gives 5.44:1. The
+    web's main button still fills with `accent` at rest and `accentStrong` only when pressed, so
+    the two differ until [#683](https://github.com/AndresHG/hyperme/issues/683) settles it.
+  - Review is quiet text, not a raised button; Reply, ⋯ and Not now stay raised.
+  - "+ n more in HyperMe · n done" is one quiet line on the rows' leading inset (the "·" only
+    when both show), and "Click to choose" sits directly under the last row.
 
 ## Open questions
 

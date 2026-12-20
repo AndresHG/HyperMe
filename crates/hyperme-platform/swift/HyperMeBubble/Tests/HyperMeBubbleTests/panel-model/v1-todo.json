@@ -1,0 +1,31 @@
+{
+  "v": 1,
+  "tab": 0,
+  "date": "Thursday 17 December",
+  "tabs": [
+    {"id": "tab:todo", "title": "To do", "count": 4},
+    {"id": "tab:chat", "title": "Chat", "count": null},
+    {"id": "tab:dictations", "title": "Dictations", "count": null}
+  ],
+  "rows": [
+    {"id": "event:evt-standup", "kind": "event", "icon": "calendar", "title": "Standup", "sender": null, "note": "09:30", "soon": "in 1 h 30 min", "warn": false, "actions": ["join"], "done": false},
+    {"id": "waiting:connector:gmail", "kind": "waiting", "icon": "approval", "title": "Gmail asks to send a message", "sender": null, "note": null, "soon": null, "warn": false, "actions": ["review"], "done": false},
+    {"id": "task:12", "kind": "task", "icon": "you", "title": "Call the bank", "sender": null, "note": "overdue", "soon": null, "warn": true, "actions": ["done"], "done": false},
+    {"id": "task:13", "kind": "task", "icon": "github", "title": "Fix the login page", "sender": null, "note": "due 16:00", "soon": null, "warn": true, "actions": ["done"], "done": true},
+    {"id": "task:15", "kind": "task", "icon": "you", "title": "Send the invoice", "sender": null, "note": "due 17:00", "soon": null, "warn": true, "actions": ["done"], "done": false},
+    {"id": "task:16", "kind": "task", "icon": "linear", "title": "Plan the sprint", "sender": null, "note": "new", "soon": null, "warn": false, "actions": ["done"], "done": false},
+    {"id": "task:17", "kind": "task", "icon": "you", "title": "Write the quarterly summary of every team's numbers for the board meeting", "sender": null, "note": null, "soon": null, "warn": false, "actions": ["done"], "done": false},
+    {"id": "mail:14", "kind": "mail", "icon": "mail", "title": "Lunch on Thursday?", "sender": "Sam Rivera", "note": "2 h", "soon": null, "warn": false, "actions": ["reply", "draft", "more"], "done": false}
+  ],
+  "more": "2 more in HyperMe",
+  "done_line": "3 done",
+  "selected": "task:12",
+  "offer": {"row_id": "task:13", "question": "Close #350 in GitHub?", "full": "Close AndresHG/HyperMe#350 in GitHub too?", "keys": true},
+  "menu": null,
+  "held": true,
+  "empty": "Nothing to do yet. Ask \"Hyper, add a task …\"",
+  "note": null,
+  "retry": false,
+  "info": null,
+  "ask": {"placeholder": "Ask Hyper", "text": ""}
+}
