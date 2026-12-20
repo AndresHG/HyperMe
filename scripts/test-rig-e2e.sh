@@ -551,6 +551,15 @@ verdict_is 1 "AC-7: To do's empty line on Dictations is red" on_tree "$empty_lin
 verdict_is 1 "AC-7: a dictation row with the empty line is red" on_tree "$no_dictations"'{"id":"row:dictation:1"}\n' panel_dictations_empty_verdict 0
 verdict_is 1 "AC-7: a start whose history is not empty proves nothing" on_tree "$no_dictations" panel_dictations_empty_verdict 2
 verdict_is 1 "AC-7: no answer from the store proves nothing" on_tree "$no_dictations" panel_dictations_empty_verdict ""
+# AC-7 (5.7, R-9): Dictations follows a new dictation (panel_dictations_follow_new_ones).
+dict_tab='{"depth":1,"id":"tab:dictations","role":"AXRadioButton","title":"Dictations","value":1}\n'
+todo_tab='{"depth":1,"id":"tab:todo","role":"AXRadioButton","title":"To do","value":1}\n'
+new_first='{"depth":2,"id":"row:dictation:9"}\n{"depth":2,"id":"row:dictation:8"}\n'
+old_first='{"depth":2,"id":"row:dictation:8"}\n{"depth":2,"id":"row:dictation:7"}\n'
+verdict_is 0 "AC-7: Dictations shown with the new dictation first" on_tree "$dict_tab$new_first" panel_first_dictation_verdict 9 now
+verdict_is 1 "AC-7: the old rows first is red" on_tree "$dict_tab$old_first" panel_first_dictation_verdict 9 now
+verdict_is 1 "AC-7: no rows is red" on_tree "$dict_tab" panel_first_dictation_verdict 9 now
+verdict_is 1 "AC-7: To do shown is red" on_tree "$todo_tab$new_first" panel_first_dictation_verdict 9 now
 
 # AC-7 (frames A and C): the header's date and Open in HyperMe.
 day='{"id":"date","role":"AXStaticText","value":"Thursday 17 December"}\n'

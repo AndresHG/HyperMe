@@ -98,6 +98,9 @@ tests="$tests panel_dictations_empty"
 # Spec 1049 AC-7 (Dictations, slice 4): rows, copy, ↵, ⌘↵, Retry and History, in a start of its
 # own (`dictations`) that dictates three times through the stand-ins, the third failed.
 tests="$tests panel_dictation_actions"
+# Spec 1049 AC-7 (5.7, R-9; slice 4's mutants): Dictations follows a dictation that ends while it
+# shows, and an opening on Dictations reads first; the same start, after the test above.
+tests="$tests panel_dictations_follow_new_ones"
 # Spec 1049 AC-10b: ⌥Space with Hyper hidden opens the panel with the cursor in its box, in a
 # start of its own (`hidden`, "Show while idle" off). Slice 2 (both halves) makes it pass; it is
 # on no awaiting list.
@@ -2698,6 +2701,64 @@ panel_dictations() {
   fi
   until_n 5 dictations_shown || { echo "the tab shown is '$(panel_shown_tab "$work/panel/tree.jsonl")', not Dictations"; return 1; }
 }
+# newest_done: the id of the newest done dictation in the store; empty when none.
+newest_done() { sql "SELECT max(id) FROM dictations WHERE state = 'done'"; }
+# newer_done <id>: a done dictation newer than <id> is in the store.
+newer_done() { [ "$(newest_done)" -gt "$1" ] 2> /dev/null; }
+# panel_first_dictation_verdict <tree> <id> <when>: AC-7 (5.7): Dictations is shown and its first
+# row is dictation:<id>, the newest. Says each fault, naming <when>.
+panel_first_dictation_verdict() {
+  local shown first bad=0
+  shown=$(panel_shown_tab "$1")
+  first=$(panel_rows "$1" | head -1)
+  if [ "$shown" != tab:dictations ]; then echo "$3: the tab shown is '${shown}', not Dictations"; bad=1; fi
+  if [ "$first" != "dictation:$2" ]; then echo "$3: the first row is '${first}', not dictation:$2"; bad=1; fi
+  return "$bad"
+}
+first_dictation_is() { panel_read && [ "$(panel_rows "$work/panel/tree.jsonl" | head -1)" = "dictation:$1" ]; }
+# AC-7 (5.7, R-9), after panel_dictation_actions in the `dictations` start (its scripted
+# transcripts used up, so a press says the scenario's own words):
+# 1. Dictations shown, a dictation ends: its row comes first with no tab event (the history's
+#    change reaches the open panel, dictations_changed).
+# 2. Closed on Dictations, another dictation ends, then a click on Hyper alone: the panel opens on
+#    Dictations with that one first (an opening on Dictations reads before it draws, mac::open).
+panel_dictations_follow_new_ones() {
+  local t=panel_dictations_follow_new_ones why was new
+  if why=$(panel_dictations); then
+    was=$(newest_done)
+    if [ -z "$was" ]; then
+      why="the start has no done dictation to begin from"
+    elif ! press || ! until_n 60 newer_done "$was"; then
+      why="a press with Dictations shown left no new done dictation"
+    else
+      new=$(newest_done)
+      until_n 5 first_dictation_is "$new"
+      panel_keep "$t-while-shown"
+      if why=$(panel_first_dictation_verdict "$work/panel/tree.jsonl" "$new" "while Dictations showed"); then
+        clear_pill
+        was=$new
+        if ! panel_close; then
+          why="the panel did not close"
+        elif ! press || ! until_n 60 newer_done "$was"; then
+          why="a press with the panel closed left no new done dictation"
+        else
+          new=$(newest_done)
+          clear_pill
+          rig_post /rig/bubble-click > "$work/panel/click.json"
+          until_n 10 panel_read
+          sleep 0.5
+          panel_read
+          panel_keep "$t-reopened"
+          why=$(panel_first_dictation_verdict "$work/panel/tree.jsonl" "$new" "opened again")
+        fi
+      fi
+    fi
+  fi
+  clear_pill
+  panel_close
+  report "$t" "$why"
+}
+
 # The line Dictations says with none (5.7, panel_dictations::EMPTY).
 PANEL_NO_DICTATIONS="No dictations yet"
 # panel_dictations_empty_verdict <tree> <dictations in the store>: AC-7 (5.7): with an empty
@@ -3442,7 +3503,7 @@ start_of() {
     panel_join_refused_says_why) echo panel-http ;;
     web_sheet_keeps_its_tab_and_waiting) echo websheet ;;
     panel_todo_empty | panel_dictations_empty) echo empty ;;
-    panel_dictation_actions) echo dictations ;;
+    panel_dictation_actions | panel_dictations_follow_new_ones) echo dictations ;;
     panel_shortcut_hyper_hidden) echo hidden ;;
     a_near_form_of_the_name_routes) echo name ;;
     a_dictation_through_assemblyai_reaches_history) echo assemblyai ;;
