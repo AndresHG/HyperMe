@@ -733,8 +733,9 @@ features = [\"gmail\", \"calendar\"]"; then
         cp "$work/panel/menu.jsonl" "$menu_keys/menu-after-escape.jsonl" 2> /dev/null
         panel_read && cp "$work/panel/tree.jsonl" "$menu_keys/after-escape.jsonl"
       fi
-      # The letter typed on purpose (code 0) is the fixture's; any other key here was swallowed.
-      keys_since "$from" | grep -v '^keydown code=0 ' > "$menu_keys/swallowed.txt" || true
+      # Every key the fixture got over all of that, raw; menu_keys_verdict tells the letter apart.
+      # No log, no keys.txt: the verdict is then red, never "none received".
+      if [ -r "$flog" ]; then keys_since "$from" > "$menu_keys/keys.txt"; fi
       # shellcheck disable=SC2086 # the bubble's "x y"
       "$gesture" click $hover_bubble
       until_n 5 panel_gone || say "#   run 2d: the panel still on screen 5 s after a click on Hyper"

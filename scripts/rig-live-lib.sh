@@ -230,7 +230,9 @@ hover_verdict() { # <folder>
 #                     keys let go, 5.4);
 #   menu2.jsonl       on a second opening, after ↓ to the row and ⇧↵: the menu again;
 #   menu-after-escape.jsonl, after-escape.jsonl   after Esc: no menu, the panel still shown;
-#   swallowed.txt     the fixture's keys over all of that: none;
+#   keys.txt          the fixture's keydown lines over all of that, raw: exactly one
+#                     `keydown code=0` (the letter that let the keys go reached the app in front,
+#                     5.4), and no other key (each other line is a panel key the app let through);
 #   third.jsonl, passed.txt, menu-passed.jsonl    on a third opening with nothing selected, a
 #                     real ⇧↵: the fixture got exactly that one Return, and no menu opened.
 # Not measured (3) without the first tree (no reader, no seed, or no Hyper to click); red for each
@@ -259,10 +261,12 @@ menu_keys_verdict() { # <folder>
     return 1
   fi
   panel_has "$d/after-escape.jsonl" "row:$mail" || { echo "a real Esc on the menu did not leave the panel shown"; return 1; }
-  if [ -s "$d/swallowed.txt" ] || ! [ -r "$d/swallowed.txt" ]; then
-    echo "the fixture's field received the panel's keys: $(tr '\n' ' ' < "$d/swallowed.txt" 2> /dev/null)"
-    return 1
-  fi
+  [ -r "$d/keys.txt" ] || { echo "no log of the fixture's keys (keys.txt)"; return 1; }
+  got=$(grep -c '^keydown code=0$' "$d/keys.txt")
+  if [ "$got" = 0 ]; then echo "the letter typed into the fixture never reached it"; return 1; fi
+  if [ "$got" != 1 ]; then echo "the fixture got the letter $got times, not once"; return 1; fi
+  got=$(grep -v '^keydown code=0$' "$d/keys.txt" | tr '\n' ' ')
+  if [ -n "$got" ]; then echo "the fixture's field received the panel's keys: $got"; return 1; fi
   [ -r "$d/third.jsonl" ] || { echo "no tree of the panel on the third opening"; return 1; }
   if panel_has "$d/third.jsonl" "more:$mail"; then echo "$mail was selected on the third opening"; return 1; fi
   got=$(tr '\n' ' ' < "$d/passed.txt" 2> /dev/null)

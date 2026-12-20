@@ -761,7 +761,7 @@ menu_keys_files() {
   printf '%b' "$menu" > "$d/menu2.jsonl"
   printf '{"error":"no menu is open"}\n' > "$d/menu-after-escape.jsonl"
   printf '%s\n%s\n%s\n' "$task" "$row" "$more" > "$d/after-escape.jsonl"
-  : > "$d/swallowed.txt"
+  printf 'keydown code=0\n' > "$d/keys.txt"
   printf '%s\n%s\n' "$task" "$row" > "$d/third.jsonl"
   printf 'keydown code=36\n' > "$d/passed.txt"
   printf '{"error":"no menu is open"}\n' > "$d/menu-passed.jsonl"
@@ -774,7 +774,10 @@ menu_keys_files() {
     no_menu2) rm "$d/menu2.jsonl" ;;
     menu_stays) printf '%b' "$menu" > "$d/menu-after-escape.jsonl" ;;
     panel_closed) printf '{"error":"no window titled Quick panel"}\n' > "$d/after-escape.jsonl" ;;
-    leaked) printf 'keydown code=125\n' > "$d/swallowed.txt" ;;
+    leaked) printf 'keydown code=0\nkeydown code=125\n' > "$d/keys.txt" ;;
+    letter_swallowed) : > "$d/keys.txt" ;;
+    letter_twice) printf 'keydown code=0\nkeydown code=0\n' > "$d/keys.txt" ;;
+    no_keys_log) rm "$d/keys.txt" ;;
     not_passed) : > "$d/passed.txt" ;;
     passed_twice) printf 'keydown code=36\nkeydown code=36\n' > "$d/passed.txt" ;;
     menu_on_nothing) printf '%b' "$menu" > "$d/menu-passed.jsonl" ;;
@@ -793,7 +796,7 @@ menu_keys_status() { # <want status> [fault]
   [ "$got" = "$1" ]
 }
 expect 0 "AC-8: real ↓, ⇧↵, ↓ ↓ ↓ ↵, ⌘Z and Esc on the panel, none in the fixture, ⇧↵ with nothing selected in it, is ok" menu_keys_status 0
-for fault in selected_at_open no_select no_menu not_hidden not_undone no_menu2 menu_stays panel_closed leaked not_passed passed_twice menu_on_nothing click_at_open click_when_selected no_letgo no_letgo_read nomail; do
+for fault in selected_at_open no_select no_menu not_hidden not_undone no_menu2 menu_stays panel_closed leaked not_passed passed_twice menu_on_nothing click_at_open click_when_selected no_letgo no_letgo_read letter_swallowed letter_twice no_keys_log nomail; do
   expect 0 "AC-8: the panel's keys with '$fault' is red" menu_keys_status 1 "$fault"
 done
 menu_keys_none() { local got=0; menu_keys_verdict "$scratch/no-menu-keys" > /dev/null 2>&1 || got=$?; [ "$got" = 3 ]; }
