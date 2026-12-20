@@ -143,7 +143,7 @@ jobs:
             echo "Red at the first try: once more, without the soak (design 9)." >> "$GITHUB_STEP_SUMMARY"
             bash scripts/rig-live.sh target/debug/hyperme "$RUNNER_TEMP/fixture" "$RUNNER_TEMP/gesture" \
               "$RUNNER_TEMP/live-retry" --no-soak || true
-            bash -c "$lib; merge_reports $checks \"\$1\" \"\$2\"" merge "$first" "$RUNNER_TEMP/live-retry/live.tap" > "$v/live.tap"
+            bash -c "$lib; merge_reports $checks \"\$1\" \"\$2\" \"\$3\"" merge "$first" "$RUNNER_TEMP/live-retry/live.tap" "$NO_SOAK" > "$v/live.tap"
             bash -c "$lib; unreliable_checks \"\$1\" \"\$2\"" unreliable "$first" "$RUNNER_TEMP/live-retry/live.tap" > "$v/unreliable.txt"
           fi
           cp "$v/live.tap" "$v/judge.tap"

@@ -585,6 +585,9 @@ the tracking issue), red twice is a red night. `live-report.yml`, the only part 
 morning report read `live.yml` from `scripts/nightly-jobs.txt`, red until its first night. A
 quarantined live check is a line `live live <check> …` in `.config/quarantine.txt`. Cost cap 0
 USD still. See [design.md 9.2](../../specs/671-test-rig/design.md), with the fixed waits.
+A hand start without the soak (`--no-soak`) ends its report `# exit 0` when every check it ran
+is ok: soak, idle and budgets stay `# SKIP` (not run, never passed) and do not turn the exit line
+red, so the version gate's R-1 can read its live steps (issue 1156).
 
 **Checks added red** (spec 1049 slice 1, approved by the coordinator on 18 December 2026): a live
 or end to end check may join before the code it checks, failing. It then also goes on
