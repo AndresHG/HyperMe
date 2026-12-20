@@ -57,13 +57,14 @@ export HYPERME_REQUIRE_TEST_COPY=1
 out=""
 only=""
 watch=""
+check_numbers=""
 app="target/release/hyperme"
 while [ $# -gt 0 ]; do
   case "$1" in
     --out) out="$2"; shift 2 ;;
     --only) only="$2"; shift 2 ;;
     --watch) watch=1; shift ;;
-    --check-numbers) only=check-numbers; shift ;;
+    --check-numbers) check_numbers=1; shift ;;
     *) app="$1"; shift ;;
   esac
 done
@@ -73,7 +74,7 @@ to_secs() {
 }
 # --check-numbers (offline, scripts/test-gate-391.sh): the arithmetic the run uses, on fixed
 # inputs, with no app or display.
-if [ "$only" = check-numbers ]; then
+if [ -n "$check_numbers" ]; then
   c=$(printf '0:01.50\n1:00.25\n' | to_secs)
   echo "cpu $c"
   echo "percent $(echo "scale=2; ($c - 0.25) * 100 / 30" | bc)"
