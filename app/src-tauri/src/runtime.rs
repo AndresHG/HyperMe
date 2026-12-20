@@ -858,6 +858,8 @@ impl crate::status_panel::StatusApp for AppHandle {
         let _ = events::AskStatus(line).emit_to(self, PILL);
     }
     fn ask_phase(&self, phase: crate::sheet_panel::BoxPhase) {
+        // Spec 1049 5.5: the native panel's box shows it too.
+        crate::quick_panel::mac::ask_phase(self, phase);
         let _ = events::AskPhase(phase).emit_to(self, PILL);
     }
 }
@@ -1168,6 +1170,7 @@ async fn show_statuses(app: AppHandle, mut statuses: mpsc::UnboundedReceiver<Sta
             crate::native_bubble::mac::dictation_ended(&app);
         }
         let idle_box = idle_box.map(|(target, keys_back)| {
+            crate::quick_panel::mac::ask_phase(&app, crate::sheet_panel::BoxPhase::Idle);
             let _ = events::AskPhase(crate::sheet_panel::BoxPhase::Idle).emit_to(&app, PILL);
             // Esc in the box during its dictation: the sheet's keys come back now.
             if let Some(generation) = keys_back {
@@ -3692,6 +3695,12 @@ pub(crate) fn claim_ask_cursor(app: &AppHandle) -> Result<(), String> {
     Ok(())
 }
 
+/// A dictation runs (spec 1049 7.6): the native box's ↵ waits while one asked for has had no
+/// phase yet, as the web box's `awaitingPhase`.
+pub fn dictation_busy(app: &AppHandle) -> bool {
+    lock(app).busy
+}
+
 /// A click on the ask box's microphone (spec 391, R-16, R-23): on the open sheet with nothing
 /// running, the box takes the cursor and a dictation starts into it, sent where the hotkey's
 /// key-down goes; a second click sends the key-up, as releasing the key would. `cancel` (Esc in
@@ -4035,6 +4044,8 @@ pub fn to_field(app: &AppHandle, text: &str, panel_key: bool) -> crate::sheet_pa
     let words = words_go(latched, held_field(), field_shown, panel_key);
     match words {
         Words::Box => {
+            // Spec 1049 5.5: into the native panel's box at its caret.
+            crate::quick_panel::mac::ask_text(app, text);
             let _ = events::AskText(text.to_owned()).emit_to(app, PILL);
         }
         Words::Form => {

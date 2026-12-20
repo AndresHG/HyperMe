@@ -401,11 +401,6 @@ impl Chat {
         }
     }
 
-    /// Whether Chat has nothing to show: no thread and no question on its way.
-    pub fn is_empty(&self) -> bool {
-        self.thread.is_none() && self.pending.is_none()
-    }
-
     /// A number for the read about to start ([`Chat::newer_read`]).
     pub fn next_read(&mut self) -> u64 {
         self.serial += 1;
@@ -725,9 +720,7 @@ mod tests {
         assert!(v.turns[0].plain && v.turns[0].links.is_empty());
         assert_eq!(mail.intent("turn:1/link:0", "open"), Act::Nothing);
         // No thread: nothing, and the model says so.
-        let none = Chat::default();
-        assert!(none.is_empty());
-        let v = none.view();
+        let v = Chat::default().view();
         assert!(v.turns.is_empty() && !v.thread);
     }
 

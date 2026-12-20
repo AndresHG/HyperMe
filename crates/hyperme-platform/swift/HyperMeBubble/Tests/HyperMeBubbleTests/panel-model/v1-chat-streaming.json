@@ -1,0 +1,75 @@
+{
+  "ask": {
+    "caret": 0,
+    "line": "Writing…",
+    "phase": "writing",
+    "placeholder": "Ask Hyper",
+    "text": ""
+  },
+  "chat": {
+    "fresh": false,
+    "thread": true,
+    "turns": [
+      {
+        "answer": "Standup at 09:30 and the design review at 14:00. The agenda is at https://example.com/agenda.",
+        "id": "turn:31",
+        "links": [
+          {
+            "len": 27,
+            "start": 66
+          }
+        ],
+        "plain": false,
+        "question": "What's on tomorrow?",
+        "state": "done"
+      },
+      {
+        "answer": "Couldn't reach the model",
+        "id": "turn:32",
+        "links": [],
+        "plain": false,
+        "question": "Who is in the review?",
+        "state": "failed"
+      },
+      {
+        "answer": "On Friday you have",
+        "id": "turn:pending",
+        "links": [],
+        "plain": false,
+        "question": "And on Friday?",
+        "state": "streaming"
+      }
+    ]
+  },
+  "date": "Thursday 17 December",
+  "done_line": null,
+  "empty": "No chats yet",
+  "held": true,
+  "info": null,
+  "menu": null,
+  "more": null,
+  "note": null,
+  "offer": null,
+  "retry": false,
+  "rows": [],
+  "selected": null,
+  "tab": 1,
+  "tabs": [
+    {
+      "count": null,
+      "id": "tab:todo",
+      "title": "To do"
+    },
+    {
+      "count": null,
+      "id": "tab:chat",
+      "title": "Chat"
+    },
+    {
+      "count": null,
+      "id": "tab:dictations",
+      "title": "Dictations"
+    }
+  ],
+  "v": 1
+}

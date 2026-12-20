@@ -1025,6 +1025,12 @@ mod window {
         ClipboardInserter::new(Arc::new(MacPasteboard), CmdV, RESTORE_AFTER)
     }
 
+    /// Puts `text` on the clipboard as Copy does (`home_copy`'s path): the quick panel's Chat
+    /// copies a finished answer with it (spec 1049 5.7).
+    pub async fn copy_text(text: &str) -> Result<(), String> {
+        inserter().copy(text).await.map_err(|e| e.message)
+    }
+
     /// Copy (R-14).
     #[tauri::command]
     #[specta::specta]
