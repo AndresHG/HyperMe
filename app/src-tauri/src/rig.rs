@@ -300,6 +300,26 @@ impl Press {
 
 static SCENARIO: OnceLock<Scenario> = OnceLock::new();
 
+/// Spec 1049 AC-10a ("with the rig's clock"), #1107: a rig run's quiet time before the quick
+/// sheet or panel closes, in milliseconds, in place of [`crate::sheet_panel::IDLE`]'s two minutes.
+/// Read once in [`begin`], and only under an accepted scenario.
+pub const SHEET_IDLE_ENV: &str = "HYPERME_RIG_SHEET_IDLE_MS";
+
+static SHEET_IDLE: OnceLock<Duration> = OnceLock::new();
+
+/// [`SHEET_IDLE_ENV`]'s value as a quiet time: a whole number of milliseconds above zero, or none.
+fn sheet_idle_from(value: Option<&str>) -> Option<Duration> {
+    value
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .filter(|&ms| ms > 0)
+        .map(Duration::from_millis)
+}
+
+/// The rig run's quiet time before the sheet closes, when [`SHEET_IDLE_ENV`] set one at start.
+pub fn sheet_idle() -> Option<Duration> {
+    SHEET_IDLE.get().copied()
+}
+
 /// This process's scenario, once [`begin`] accepted one.
 pub fn scenario() -> Option<&'static Scenario> {
     #[cfg(test)]
@@ -728,6 +748,9 @@ pub fn begin() {
     match started {
         Ok(scenario) => {
             let _ = SCENARIO.set(scenario);
+            if let Some(idle) = sheet_idle_from(std::env::var(SHEET_IDLE_ENV).ok().as_deref()) {
+                let _ = SHEET_IDLE.set(idle);
+            }
         }
         Err(why) => {
             eprintln!("REFUSED: HyperMe rig: {why}");
@@ -2654,6 +2677,19 @@ reasoning = ["off"]
         let (status, body) = panel_request(&post("/rig/key/return,escape"), None).unwrap();
         assert_eq!(status, "400 Bad Request");
         assert!(body.contains("escape"), "{body}");
+    }
+
+    /// Spec 1049 AC-10a ("with the rig's clock"), #1107: `HYPERME_RIG_SHEET_IDLE_MS` sets the
+    /// sheet's quiet time only as whole milliseconds above zero; anything else keeps two minutes.
+    #[test]
+    fn the_rig_sets_the_sheet_s_quiet_time_in_milliseconds() {
+        assert_eq!(
+            sheet_idle_from(Some("1500")),
+            Some(Duration::from_millis(1500))
+        );
+        for value in [None, Some(""), Some("0"), Some("-5"), Some("2s")] {
+            assert_eq!(sheet_idle_from(value), None, "{value:?}");
+        }
     }
 
     /// Spec 1049 AC-8 (Reply and Join, "the rig records the URL opened"): under a scenario the
