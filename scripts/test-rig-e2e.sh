@@ -340,6 +340,8 @@ verdict_is 1 "spec 92 R-21: Home not showing it is red (today_changed did nothin
 verdict_is 1 "spec 92 R-21: the task not stored is red" follows false false false
 verdict_is 1 "spec 92 R-21: Home showing it before the ask is red (nothing measured)" follows true true true
 verdict_is 1 "spec 92 R-21: Home never read before the ask is red" follows none true true
+followsays() { [[ "$(setup s3 > /dev/null && home_follows_verdict none true true)" == "Home's Today did not open" ]]; }
+verdict_is 0 "spec 92 R-21: Home never read before the ask says Today did not open" followsays
 
 web() { setup s3 > /dev/null && web_sheet_verdict "$@"; }
 ok_row="Google Calendar calendar wants your OK before HyperMe reads it for work Review"
@@ -441,12 +443,13 @@ frame_case 1 "AC-8: no window list is red" ''
 # AC-8 (R-11): the panel a Draft replaced left because the page drew the Draft, from the perf marks
 # written since Draft (`<mark>\t<ns>`).
 left() { setup s3 > /dev/null && printf '%b' "$1" > "$work/marks.tsv" && panel_left_verdict "$work/marks.tsv"; }
-verdict_is 0 "R-11: the panel leaves on the Draft's first frame, within 100 ms" left 'press\t1\ndrawn draft\t5000000000\npanel left drawn\t5000200000\n'
+verdict_is 0 "R-11: the panel leaves on the Draft's first frame" left 'press\t1\ndrawn draft\t5000000000\npanel left drawn\t5000200000\n'
 verdict_is 1 "R-11: the panel left by the 250 ms fallback is red" left 'panel left timeout\t5250000000\ndrawn draft\t5300000000\n'
 verdict_is 1 "R-11: no drawn draft mark is red (pill_drawn did nothing)" left 'panel left timeout\t5250000000\n'
 verdict_is 1 "R-11: a drawn mark with no leaving mark is red" left 'drawn draft\t5000000000\n'
-verdict_is 1 "R-11: leaving 100 ms or more after the Draft drew is red" left 'drawn draft\t5000000000\npanel left drawn\t5100000000\n'
-verdict_is 1 "R-11: leaving before the Draft drew is red" left 'panel left drawn\t4000000000\ndrawn draft\t5000000000\n'
+verdict_is 0 "R-11: no bound on drawn to left: 150 ms between them is green" left 'drawn draft\t5000000000\npanel left drawn\t5150000000\n'
+leftsays() { setup s3 > /dev/null && printf '%b' "$1" > "$work/marks.tsv" && [[ "$(panel_left_verdict "$work/marks.tsv")" == *"$2"* ]]; }
+verdict_is 0 "R-11: the fallback's failure names the Draft asked to drawn time" leftsays 'panel draft asked\t4000000000\npanel left timeout\t4250000000\ndrawn draft\t4300000000\n' 'Draft to drawn draft 300.0 ms'
 times() { setup s3 > /dev/null && printf '%b' "$1" > "$work/marks.tsv" && [ "$(panel_left_times "$work/marks.tsv")" = "$2" ]; }
 verdict_is 0 "R-11: the measured times are printed as a TAP comment (drawn)" times 'panel draft asked\t4000000000\ndrawn draft\t4500000000\npanel left drawn\t4500200000\n' '# R-11 measured: Draft to drawn draft 500.0 ms, drawn draft to panel left 0.2 ms, mark drawn'
 verdict_is 0 "R-11: the measured times name the fallback's mark (timeout)" times 'panel draft asked\t4000000000\npanel left timeout\t4250000000\ndrawn draft\t4300000000\n' '# R-11 measured: Draft to drawn draft 300.0 ms, drawn draft to panel left -50.0 ms, mark timeout'

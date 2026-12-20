@@ -1203,7 +1203,7 @@ panel_tab_memory_verdict() {
 }
 # panel_tab_memory: with the ring off, Chat's tab event, a close and a reopening, a close with no
 # tab event and a reopening; panel_tab_memory_verdict on what each reopening showed. Leaves the
-# panel open on To do.
+# panel as it is; the caller ends with panel_close_on_todo.
 panel_tab_memory() {
   local first=none second=none
   rig_post /rig/panel/2 '{"n":1}' > /dev/null
@@ -1218,8 +1218,20 @@ panel_tab_memory() {
   rig_post /rig/bubble-click > /dev/null
   if until_n 10 panel_read; then second=$(panel_shown_tab "$work/panel/tree.jsonl"); fi
   panel_keep panel_tab_memory-second
-  rig_post /rig/panel/2 '{"n":0}' > /dev/null
   panel_tab_memory_verdict "$first" "$second"
+}
+# panel_close_on_todo: whatever state a check left, the panel ends closed with To do as its last
+# tab, so later checks open it on To do: opened if it is not shown, To do's tab event, a click on
+# Hyper to close it.
+panel_close_on_todo() {
+  if panel_gone; then
+    rig_post /rig/bubble-click > /dev/null
+    until_n 10 panel_read
+  fi
+  rig_post /rig/panel/2 '{"n":0}' > /dev/null
+  sleep 0.5
+  rig_post /rig/bubble-click > /dev/null
+  until_n 5 panel_gone
 }
 # seed_today_task <title>: an open task for today written straight into the store, as no command
 # writes one, so no change notice reaches the panel.
@@ -1239,7 +1251,8 @@ PANEL_TAB_READ_TASK="Water the plants"
 # `quick_panel::mac::deliver`; #1107); the reader finds three tabs and To do's seeded rows in order
 # with its count, To do shown. Then Chat's tab event, a task written into the store, and To do's
 # tab event: To do reads again and shows it, the ring still off (panel_tab_read_verdict). Then
-# closed on Chat it reopens on Chat, twice (panel_tab_memory). A last click closes it on To do.
+# closed on Chat it reopens on Chat, twice (panel_tab_memory). It ends closed on To do, whatever
+# failed (panel_close_on_todo).
 panel_tabs_show_the_seed() {
   local t=panel_tabs_show_the_seed sent why before ring opened id
   mkdir -p "$work/panel"
@@ -1286,8 +1299,7 @@ panel_tabs_show_the_seed() {
       if [ -z "$why" ]; then ok "$t"; else not_ok "$t" "$why"; fi
     fi
   fi
-  rig_post /rig/bubble-click > /dev/null
-  until_n 5 panel_gone
+  panel_close_on_todo
 }
 
 # panel_hidden_verdict <tree> <windows>: AC-10b, from the reader's lines of the panel and the
@@ -2217,20 +2229,23 @@ panel_draft_takes_the_frame() {
 # perf_lines: how many marks the app wrote so far (0 with none).
 perf_lines() { if [ -r "$work/perf.log" ]; then grep -c . "$work/perf.log"; else echo 0; fi; }
 # panel_left_verdict <marks>: R-11 with the perf marks written since Draft: the panel left
-# because the page drew the Draft ("drawn draft", then "panel left drawn" within 100 ms, well under
-# DRAFT_DRAWN_WAIT's 250 ms), never by the fallback ("panel left timeout"). Says the fault.
+# because the page drew the Draft ("drawn draft", then "panel left drawn"), never by the
+# fallback ("panel left timeout", DRAFT_DRAWN_WAIT's 250 ms). The drawn and the leaving marks are
+# written in one call (runtime::pill_drawn), so no time between them is measured; each fault
+# names the Draft asked → drawn draft time (panel_left_times). Says the fault.
 panel_left_verdict() {
-  awk -F'\t' '
+  local asked
+  [ -r "$1" ] || { echo "no perf marks at '$1'"; return 1; }
+  asked=$(panel_left_times "$1" | sed -n 's/.*Draft to drawn draft \([^ ]*\) ms.*/\1/p')
+  awk -F'\t' -v asked="$asked" '
     $1 == "drawn draft" && drawn == "" { drawn = $2 }
     $1 == "panel left drawn" && left == "" { left = $2 }
     $1 == "panel left timeout" { timeout = 1 }
     END {
-      if (timeout) { print "the panel left by the 250 ms fallback, not the Draft'"'"'s first frame"; exit 1 }
-      if (drawn == "") { print "no \"drawn draft\" mark after Draft"; exit 1 }
-      if (left == "") { print "no \"panel left drawn\" mark after Draft"; exit 1 }
-      if (left + 0 < drawn + 0) { print "the panel left before the Draft was drawn"; exit 1 }
-      if (left - drawn >= 100000000) { printf "the panel left %.0f ms after the Draft was drawn, not within 100\n", (left - drawn) / 1e6; exit 1 }
-    }' "$1" 2> /dev/null || { [ -r "$1" ] || echo "no perf marks at '$1'"; return 1; }
+      if (timeout) { printf "the panel left by the 250 ms fallback, not the Draft'"'"'s first frame (Draft to drawn draft %s ms)\n", asked; exit 1 }
+      if (drawn == "") { printf "no \"drawn draft\" mark after Draft (Draft to drawn draft %s ms)\n", asked; exit 1 }
+      if (left == "") { printf "no \"panel left drawn\" mark after Draft (Draft to drawn draft %s ms)\n", asked; exit 1 }
+    }' "$1"
 }
 
 # panel_left_times <marks>: R-11, what the marks measured, as one TAP comment line whether the
@@ -2405,7 +2420,8 @@ panel_todo_empty() {
 # opened again (tasks::today_changed's `home::refresh`). Says each fault.
 home_follows_verdict() {
   local bad=0
-  if [ "$1" != false ]; then echo "Home showed Llamar al banco before it was asked (${1:-unread})"; bad=1; fi
+  if [ "$1" = none ]; then echo "Home's Today did not open"; bad=1
+  elif [ "$1" != false ]; then echo "Home showed Llamar al banco before it was asked (${1:-unread})"; bad=1; fi
   if [ "$2" != true ]; then echo "no task titled Llamar al banco in the store 15 s after the ask"; bad=1
   elif [ "$3" != true ]; then echo "Home's Today, left open, did not show the task the ask box added"; bad=1; fi
   return "$bad"
