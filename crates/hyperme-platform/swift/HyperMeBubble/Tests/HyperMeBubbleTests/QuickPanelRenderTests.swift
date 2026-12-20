@@ -1,7 +1,8 @@
-// Spec 1049, AC-11 (To do's and Dictations' parts): the quick panel rendered offscreen on To do with
-// content, empty, with a grown mail row, the offer in its row's note place, the error line with
-// Retry, and with a mail row selected under Reduce motion; on Dictations with content, empty, and a
-// failed dictation with Retry selected; at the default size (420 by 520) and the smallest (360 by 400),
+// Spec 1049, AC-11 (To do's, Dictations' and Chat's parts): the quick panel rendered offscreen on To
+// do with content, empty, with a grown mail row, the offer in its row's note place, the error line
+// with Retry, and with a mail row selected under Reduce motion; on Dictations with content, empty,
+// and a failed dictation with Retry selected; on Chat with a thread, empty, an answer streaming and a
+// failed answer with the ask's Retry; at the default size (420 by 520) and the smallest (360 by 400),
 // against reference images (compared as OffscreenRender.swift compares; drawn by AppKit's
 // `cacheDisplay`, the panel being a tree of views). The panel's material is drawn as a flat colour
 // (the pill's background), since an `NSVisualEffectView` does not render offscreen faithfully; the
@@ -36,6 +37,14 @@ final class QuickPanelRenderTests: XCTestCase {
     private static func dictations(_ edit: (NSMutableDictionary) -> Void = { _ in }) throws -> [UInt8] {
         let object = try XCTUnwrap(JSONSerialization.jsonObject(
             with: Data(golden("v1-dictations.json")), options: [.mutableContainers]) as? NSMutableDictionary)
+        edit(object)
+        return Array(try JSONSerialization.data(withJSONObject: object))
+    }
+
+    /// A golden model of `name` with `edit` applied to its JSON object.
+    private static func model(_ name: String, _ edit: (NSMutableDictionary) -> Void = { _ in }) throws -> [UInt8] {
+        let object = try XCTUnwrap(JSONSerialization.jsonObject(
+            with: Data(golden(name)), options: [.mutableContainers]) as? NSMutableDictionary)
         edit(object)
         return Array(try JSONSerialization.data(withJSONObject: object))
     }
@@ -93,6 +102,25 @@ final class QuickPanelRenderTests: XCTestCase {
                 $0["rows"] = NSArray(array: [($0["rows"] as? NSArray)?.lastObject].compactMap { $0 })
                 $0["selected"] = "dictation:39"
                 $0["info"] = NSNull()
+            }),
+            // Chat (5.7): a thread opened at its newest turn, a link drawn as a link, a mail turn's
+            // address as plain text, "Older chats in HyperMe" and New, "Copied" after a click.
+            ("chat", try model("v1-chat.json") { $0["info"] = "Copied" }),
+            // No chats yet: spec 391 R-22's line.
+            ("chat-empty", try model("v1-chat-empty.json")),
+            // A question answered as it streams, "Writing…" under the box: no New.
+            ("chat-streaming", try model("v1-chat-streaming.json") {
+                ($0["ask"] as? NSMutableDictionary)?["line"] = "Writing…"
+            }),
+            // A failed answer in the warning colour, and the ask's red line with Retry.
+            ("chat-failed", try model("v1-chat.json") {
+                let turns = ($0["chat"] as? NSMutableDictionary)?["turns"] as? NSMutableArray
+                turns?.add([
+                    "id": "turn:9", "question": "And what changed since last week?",
+                    "answer": "The model did not answer in time.", "state": "failed", "links": [], "plain": false,
+                ] as NSDictionary)
+                $0["note"] = "The question could not be sent."
+                $0["retry"] = true
             }),
         ]
     }

@@ -148,3 +148,11 @@ panel-dictations-empty-420x520.png
 panel-dictations-empty-360x400.png
 panel-dictations-failed-420x520.png
 panel-dictations-failed-360x400.png
+panel-chat-420x520.png
+panel-chat-360x400.png
+panel-chat-empty-420x520.png
+panel-chat-empty-360x400.png
+panel-chat-streaming-420x520.png
+panel-chat-streaming-360x400.png
+panel-chat-failed-420x520.png
+panel-chat-failed-360x400.png
