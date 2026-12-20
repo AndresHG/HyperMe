@@ -827,9 +827,15 @@ final class QuickPanelRowList: NSView {
         }
     }
 
-    /// A new opening (5.4, R-32): the last opening's growth, hover and their timers are forgotten,
-    /// so its first frame shows every mail row at rest (live run 50623601575 found one still grown).
+    /// A new opening (5.4, R-32): the last opening's selection, growth, hover, folding rows, motions
+    /// and their timers are forgotten, so its first frame shows every row at rest (live run
+    /// 50623601575 found one still grown; its review, a selection's colour fading).
     func reopened() {
+        finishes.values.forEach { $0() }
+        finishes = [:]
+        for view in folding { view.removeFromSuperview() }
+        folding = []
+        selected = nil
         growTimer?.cancel()
         growTimer = nil
         collapseTimers.values.forEach { $0() }
@@ -841,6 +847,13 @@ final class QuickPanelRowList: NSView {
         for view in rows where view.grown {
             view.setGrown(false)
             view.secondLine?.isHidden = true
+        }
+        for view in stack.arrangedSubviews {
+            view.layer?.removeAllAnimations()
+        }
+        for view in rows {
+            view.secondLine?.layer?.removeAllAnimations()
+            view.doneCircle?.fill.removeAllAnimations()
         }
         paintHighlights()
     }
@@ -1027,8 +1040,17 @@ final class QuickPanelRowList: NSView {
     }
 
     /// Runs `end` after `delay`, on the list's clock.
+    /// Ends of motions still to run, so a new opening can drop the last one's (review of PR 1149).
+    private var finishes: [Int: () -> Void] = [:]
+    private var finishCount = 0
+
     private func finish(after delay: TimeInterval, _ end: @escaping @MainActor () -> Void) {
-        _ = schedule(delay, end)
+        finishCount += 1
+        let n = finishCount
+        finishes[n] = schedule(delay) { [weak self] in
+            self?.finishes[n] = nil
+            end()
+        }
     }
 
     // MARK: Presses
