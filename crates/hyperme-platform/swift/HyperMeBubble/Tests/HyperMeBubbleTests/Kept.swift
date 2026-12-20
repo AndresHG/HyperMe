@@ -4,6 +4,10 @@
 // reproduced: a test let go of a controller whose panel had just been ordered in, out or moved, and
 // the panel was freed while the window server's transaction for it was still finishing. The app
 // keeps its bubble and quick panel for its whole life, so it never frees them like that.
+// The crash report's main thread was inside the glide test's own wait, with that test's
+// controller alive: the freed object, if it was ours, came from an earlier test's panel. Keeping
+// every controller is the part that bears on it; the glide test's wait in its `defer` only keeps
+// its glide from running into the next test.
 import AppKit
 
 @MainActor

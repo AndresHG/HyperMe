@@ -1,7 +1,8 @@
 // Spec 391, AC-20 (flags, events, commands, click and drag), AC-2 (the panel's flags) and Hyper in
 // the bubble (R-46, R-47, R-51, AC-22: the drawn state shown through Hyper).
 // Run by `swift test` in CI's macOS job. Presses are fed to the controller directly, so no real
-// mouse or window server event is needed; the panel is created but never ordered in.
+// mouse or window server event is needed. Some tests order the panel in, off every screen; every
+// controller is kept until the run ends (#1137, Kept.swift).
 import AppKit
 import XCTest
 
