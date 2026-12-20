@@ -28,7 +28,7 @@ final class HandsFreeTests: XCTestCase {
     private func makeController(activity: BubbleActivity) -> BubbleController {
         _ = NSApplication.shared
         events = []
-        let controller = BubbleController(emit: { [unowned self] event in self.events.append(event) })
+        let controller = kept(BubbleController(emit: { [unowned self] event in self.events.append(event) }))
         controller.view.reduceMotion = { false }
         controller.apply(.place(x: origin.x, y: origin.y, glideMs: 0))
         controller.apply(.show(true))
