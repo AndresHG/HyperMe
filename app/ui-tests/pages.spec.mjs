@@ -1740,6 +1740,53 @@ for (const name of ['speech', 'language']) {
   });
 }
 
+// #1146 (the owner's sitting, 20 December 2026): a provider picked without a key, its key pasted
+// and "Save and test" pressed. The page stays on that provider the whole time (it once showed the
+// provider in use for a moment, and back), and the green "Works · answered in … ms" line stays
+// once the provider is the one in use. The app's answer to the view comes a moment after the
+// choice, as a real one does.
+test('settings-language-saved-key-keeps-its-works-line', async ({ page }) => {
+  await page.addInitScript(() => {
+    let chosen = false;
+    const openrouter = { id: 'openrouter', name: 'OpenRouter', recommended: false, key_required: true, has_key: false,
+      has_key_page: true, key_note: null, models: [{ id: 'openai/gpt-oss-120b', reasoning_effort: ['off'] }] };
+    window.__mockOverrides = {
+      key_set: () => { openrouter.has_key = true; return null; },
+      key_test: () => 412,
+      provider_choose: () => { chosen = true; return 'chosen'; },
+      settings_view: () => new Promise((done) => setTimeout(() => {
+        const view = structuredClone(window.__fixtureSettings);
+        view.roles = view.roles.map((r) => r.role !== 'cleanup' ? r : {
+          ...r, providers: [...r.providers, structuredClone(openrouter)],
+          ...(chosen ? { provider: 'openrouter', model: 'openai/gpt-oss-120b' } : {}),
+        });
+        done(view);
+      }, 100)),
+    };
+  });
+  await open(page, 'home.html#home');
+  await page.evaluate(() => window.openSettings('language'));
+  const section = page.locator('#language');
+  await section.getByRole('tab', { name: /OpenRouter/ }).click();
+  await section.getByLabel('OpenRouter key').fill('test-key');
+  // Every state the page passes through, as "<the selected tab>|<the key's state line>".
+  await page.evaluate(() => {
+    const sec = document.querySelector('#language');
+    const tab = () => sec.querySelector('.providers [aria-selected=true]')?.textContent.trim() ?? '';
+    const line = () => document.getElementById('role-state-cleanup')?.textContent ?? '';
+    window.__keyLog = [];
+    const note = () => { const v = `${tab()}|${line()}`; if (window.__keyLog.at(-1) !== v) window.__keyLog.push(v); };
+    new MutationObserver(note).observe(sec, { subtree: true, childList: true, characterData: true, attributes: true });
+    note();
+  });
+  await section.getByRole('button', { name: 'Save and test' }).click();
+  await expect(section.locator('button.model[aria-checked=true]')).toContainText('Active');
+  await page.waitForTimeout(300);
+  await expect(page.locator('#role-state-cleanup')).toHaveText('Works · answered in 412 ms');
+  const log = await page.evaluate(() => window.__keyLog);
+  expect(log.filter((s) => !s.split('|')[0].includes('OpenRouter'))).toEqual([]);
+});
+
 // #1043, AC-5: AssemblyAI chosen for speech, with no key yet. The line on what AssemblyAI may do
 // with the audio shows under the key, with its link to AssemblyAI's own data settings.
 test('settings-speech-assemblyai', async ({ page }) => {

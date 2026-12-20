@@ -120,12 +120,14 @@ finish() {
 # command is pressed when its test asks (/rig/press). Spec 1037's `nokey`, no press: Automatic's
 # config as `auto`'s, whose scored stand-in's key is never saved; its test picks that stand-in while
 # the app runs (the rig refuses to start on a task sent elsewhere than the cleanup stand-in), so a
-# typed command shows "Commands have no key" (#1086). Spec 1049's `dictations` (AC-7, slice 4), no
-# timed press and no Google account: its test presses three times (/rig/press); the speech stand-in
-# answers the first two sessions with the short and the long words and later ones with the retried
-# words, 3 s after each end of speech so "Retrying…" stays long enough to read, and the cleanup
-# stand-in answers each by its words (`said_has`, newest first, since a request may also carry the
-# text before the cursor, an earlier dictation's). Every start scripts the two add_tasks calls of
+# typed command shows "Commands have no key" (#1086). #1146's `keysave`, no press: the same
+# Automatic config, whose scored stand-in's key its one test saves on the Language model page.
+# Spec 1049's `dictations` (AC-7, slice 4), no timed press and no Google account: its test presses
+# three times (/rig/press); the speech stand-in answers the first two sessions with the short and
+# the long words and later ones with the retried words, 3 s after each end of speech so
+# "Retrying…" stays long enough to read, and the cleanup stand-in answers each by its words
+# (`said_has`, newest first, since a request may also carry the text before the cursor, an earlier
+# dictation's). Every start scripts the two add_tasks calls of
 # #1027.
 scenario() {
   local dir="$work" text="$cleaned" said="remind me to water the plants on friday" delay=120
@@ -280,7 +282,7 @@ start_app() {
   launch "$file" || return 1
   # Spec 1037, AC-6c: `auto`'s first launch writes the rig's config; it is made Automatic
   # (automatic_config) and the app starts again on it, as a restart keeps a config (rig.rs).
-  if [ "$1" = auto ] || [ "$1" = nokey ]; then
+  if [ "$1" = auto ] || [ "$1" = nokey ] || [ "$1" = keysave ]; then
     keep_keychain "$1"
     stop
     automatic_config "$data_dir/config.toml" || { say "#   no cleanup stand-in in $data_dir/config.toml"; return 1; }

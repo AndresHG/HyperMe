@@ -63,6 +63,10 @@ tests="$tests the_no_key_card_opens_the_key_box"
 # #1086 (the owner, again "Sí, con botón"): "Commands could not start" opens Advanced at the
 # Voice commands model, with "Show advanced" off; after the no-key test, in the same start.
 tests="$tests the_could_not_start_card_opens_advanced"
+# #1146: a key saved on the Language model page keeps its Works line, in a start of its own
+# (`keysave`, Automatic's config as `auto`'s) whose scored stand-in has no key until the test
+# saves it: no other start's test then sees that key.
+tests="$tests a_saved_key_keeps_its_works_line"
 # Spec 1049 AC-7 (its tab part): the native quick panel, read through accessibility, in a start of
 # its own (`panel`), since its clicks on Hyper open today's web sheet. Added red in slice 1; slice
 # 3 makes it pass.
@@ -426,6 +430,72 @@ EOF
 free_port() {
   python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])'
 }
+# #1146 (the owner's sitting, 20 December 2026): in Settings → Language model, a provider picked
+# without a key, its key pasted and "Save and test" pressed: the page stays on that provider the
+# whole time (no flip to the one in use and back), the green "Works · answered in … ms" line stays
+# after the provider becomes active, and that line is the same element throughout. In `keysave`,
+# whose scored stand-in has no key until this test; it ends with cleanup back on the rig's own.
+language_tab() { # <provider name>: clicks its tab on the Language model page
+  js home "const b = [...document.querySelectorAll('#language .providers button.prov')]
+    .find(x => x.textContent.includes($(jq -n --arg n "$1" '$n'))); if (b) b.click(); return !!b"
+}
+key_input_shown() {
+  [ "$(js home "return !!document.querySelector('#language input[aria-label=' + JSON.stringify($(jq -n --arg n "$scored_name key" '$n')) + ']')")" = true ]
+}
+scored_active_for_cleanup() {
+  [ "$(js home "const m = document.querySelector('#language button.model[aria-checked=true]');
+    return !!m && m.textContent.includes('Active') && m.textContent.includes($(jq -n --arg n "$scored_model" '$n'))")" = true ]
+}
+a_saved_key_keeps_its_works_line() {
+  local log line same why=""
+  open_home home
+  if ! until_n 10 settings_place language "!!document.querySelector('#language .providers')"; then
+    why="Settings → Language model shows no provider tabs"
+  elif [ "$(language_tab "$scored_name")" != true ]; then
+    why="the Language model page has no $scored_name tab"
+  elif ! until_n 10 key_input_shown; then
+    why="picking $scored_name showed no key box"
+  fi
+  if [ -z "$why" ]; then
+    # Every state the page passes through, as "<the selected tab>|<the key's state line>", and
+    # the line's element, to tell a flip or a remount from a plain update.
+    js home "const sec = document.querySelector('#language');
+      const tab = () => sec.querySelector('.providers [aria-selected=true]')?.textContent.trim() ?? '';
+      const line = () => document.getElementById('role-state-cleanup')?.textContent ?? '';
+      window.__keyLog = []; window.__keyLine = document.getElementById('role-state-cleanup');
+      const note = () => { const v = tab() + '|' + line(); if (window.__keyLog.at(-1) !== v) window.__keyLog.push(v); };
+      window.__keyObs?.disconnect();
+      window.__keyObs = new MutationObserver(note);
+      window.__keyObs.observe(sec, {subtree: true, childList: true, characterData: true, attributes: true});
+      note();
+      const i = sec.querySelector('input[type=password]');
+      i.value = 'rig-test-key'; i.dispatchEvent(new Event('input', {bubbles: true}));
+      [...sec.querySelectorAll('button.main')].find(b => b.textContent.includes('Save and test')).click();
+      return true" > /dev/null
+    if ! until_n 20 scored_active_for_cleanup; then
+      why="after Save and test, $scored_model never became the Active model"
+    else
+      sleep 1
+      log=$(js home "window.__keyObs.disconnect(); return window.__keyLog")
+      line=$(js home "return document.getElementById('role-state-cleanup')?.textContent ?? null" | jq -r '. // empty')
+      same=$(js home "return window.__keyLine === document.getElementById('role-state-cleanup')")
+      if echo "$log" | jq -e --arg n "$scored_name" 'any(.[]; (split("|")[0] | contains($n)) | not)' > /dev/null; then
+        why="the page left $scored_name while saving: $log"
+      elif [ "${line#Works · answered in }" = "$line" ]; then
+        why="after the key was saved the line read '$line', not 'Works · answered in … ms' (states: $log)"
+      elif [ "$same" != true ]; then
+        why="the state line was drawn again while saving (states: $log)"
+      else
+        shot home language-key-saved
+      fi
+    fi
+  fi
+  invoke back provider_choose "{\"role\":\"cleanup\",\"provider\":\"rig-cleanup\",\"model\":\"rig\"}"
+  answer back > /dev/null
+  gone_home
+  report a_saved_key_keeps_its_works_line "$why"
+}
+
 # The Privacy row for voice commands, as the page shows it: "<provider> | <its small line>".
 commands_row() {
   js home "const r = [...document.querySelectorAll('#privacy .row .what')]
@@ -3489,6 +3559,7 @@ start_of() {
     a_sign_in_without_compose_reads_drafts_as_off) echo grant ;;
     a_limit_is_cleaned_by_the_fallback) echo limit ;;
     a_limit_without_fallback_says_so) echo limitraw ;;
+    a_saved_key_keeps_its_works_line) echo keysave ;;
     privacy_names_the_automatic_commands_provider | a_commands_test_checks_the_model_picked) echo auto ;;
     a_spoken_command_reaches_only_the_commands_host | the_commands_model_is_set_under_advanced) echo auto ;;
     the_no_key_card_opens_the_key_box | the_could_not_start_card_opens_advanced) echo nokey ;;
