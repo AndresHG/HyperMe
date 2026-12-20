@@ -212,6 +212,18 @@ tabs_case 0 "AC-7: three tabs, To do shown, count 4 and the seeded rows in order
 tabs_case 1 "AC-7: To do's rows in another order are red" 1 4 "event task waiting task mail"
 tabs_case 1 "AC-7: a count that is not 4 is red" 1 5 "event waiting task task mail"
 tabs_case 1 "AC-7: To do not the tab shown is red" 0 4 "event waiting task task mail"
+order_case() { # <want 0|1> <case> <task ids in the tree's order>
+  local want=$1 name=$2 got=0 k
+  (
+    setup tabs > /dev/null
+    for k in $3; do printf '{"depth":2,"id":"row:task:%s","role":"AXRow"}\n' "$k"; done > "$work/tree.jsonl"
+    panel_task_order_verdict "$work/tree.jsonl" 5 9
+  ) > "$scratch/tabs.out" 2>&1 || got=1
+  if [ "$got" = "$want" ]; then pass "$name"; else fail "$name (said: $(tr '\n' ' ' < "$scratch/tabs.out"))"; fi
+}
+order_case 0 "AC-7 (5.7): the overdue task's row, then the GitHub task's" "5 9"
+order_case 1 "AC-7 (5.7): the GitHub task before the overdue task is red" "9 5"
+order_case 1 "AC-7 (5.7): a task row missing is red" "5"
 empty_tree() { (setup tabs > /dev/null && : > "$work/tree.jsonl" && panel_tabs_verdict "$work/tree.jsonl") > /dev/null 2>&1; }
 if empty_tree; then fail "AC-7: a tree with nothing in it is red"; else pass "AC-7: a tree with nothing in it is red"; fi
 
@@ -334,6 +346,11 @@ verdict_is 0 "AC-8 (7.6): ⌘Z on a reopened task says so, and a second ⌘Z lea
 verdict_is 1 "AC-8 (7.6): no note after the failed ⌘Z is red" undo_gone "" "done"
 verdict_is 1 "AC-8 (7.6): a second ⌘Z that undid the tick again is red (the entry stayed)" undo_gone "Only a done task can be undone" open
 
+yesclick() { setup s3 > /dev/null && panel_yes_click_verdict "$@"; }
+verdict_is 0 "AC-8: a click on the offer's Yes that closed the issue once more is green" yesclick 1 2
+verdict_is 1 "AC-8: the Yes click sent but no close recorded is red" yesclick 1 1
+verdict_is 1 "AC-8: a Yes click that closed the issue twice is red" yesclick 1 3
+verdict_is 1 "AC-8: closes not read is red" yesclick "" 1
 follows() { setup s3 > /dev/null && home_follows_verdict "$@"; }
 verdict_is 0 "spec 92 R-21: Home, left open, shows the task the ask box added" follows false true true
 verdict_is 1 "spec 92 R-21: Home not showing it is red (today_changed did nothing)" follows false true false

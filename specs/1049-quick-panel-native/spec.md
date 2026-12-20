@@ -732,7 +732,8 @@ and while the panel shrinks the offset is the one geometry gives for that frame.
   the row and ⌘Z brings it back, a new reply on that thread shows it again, and Open in HyperMe
   opens Home on that thread. [check: e2e::panel_join_and_review, e2e::panel_mail_more_menu,
   e2e::panel_mail_row_actions, e2e::panel_draft_takes_the_frame, e2e::panel_tick_and_undo,
-  e2e::panel_github_close_needs_yes, quick_panel::tests::offer_arm_and_held_key]
+  e2e::panel_github_close_needs_yes, e2e::panel_github_yes_click_closes,
+  quick_panel::tests::offer_arm_and_held_key]
 - AC-9 (R-1, spec 391 R-24, R-25): live: the fixture app stays in front with its selection through
   open, hover, panel keys, a resize from the grip, a drag of Hyper and Esc; ↵ with nothing selected
   reaches neither the fixture nor a row; the first letter typed into the fixture releases the panel

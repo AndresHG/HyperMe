@@ -76,6 +76,7 @@ tests="$tests panel_header panel_event_card_says_when panel_retry_after_a_failed
 # Spec 1049 AC-8, in the same start, in this order: the store's tasks are ticked and the issue
 # closed as they go, and Draft, last, leaves a card that clear_pill ends.
 tests="$tests panel_join_and_review panel_undo_after_a_reopen panel_tick_and_undo panel_github_close_needs_yes"
+tests="$tests panel_github_yes_click_closes"
 tests="$tests panel_mail_row_actions panel_mail_more_menu panel_draft_takes_the_frame panel_mail_summarise"
 # Spec 92 R-21 (tasks::today_changed): Home's Today, open, shows a task typed in the ask box.
 tests="$tests home_follows_a_typed_task"
@@ -1164,6 +1165,21 @@ panel_tabs_verdict() {
   return "$bad"
 }
 
+# panel_task_order_verdict <tree> <overdue task id> <GitHub task id>: AC-7 (5.7's order): To do's two
+# task rows are the overdue task, then the GitHub task, by their ids in the store. Says the fault.
+panel_task_order_verdict() {
+  local order
+  order=$(jq -rs '[.[] | select((.id // "") | startswith("row:task:")) | .id] | join(" ")' "$1" 2> /dev/null)
+  if [ -z "$2" ] || [ -z "$3" ]; then
+    echo "the seed's tasks are not in the store (overdue: '${2}', GitHub: '${3}')"
+    return 1
+  fi
+  if [ "$order" != "row:task:$2 row:task:$3" ]; then
+    echo "To do's task rows are '${order}', not the overdue task (row:task:$2) then the GitHub task (row:task:$3)"
+    return 1
+  fi
+}
+
 # panel_ring_verdict <lit before> <lit after>: AC-7's "showing To do clears both parts of the
 # ring", from /rig/marks' `lit` (the whole mark: Today's new items and the waiting items) read
 # before the click on Hyper and after To do showed. On before, off after; says the fault.
@@ -1254,7 +1270,7 @@ PANEL_TAB_READ_TASK="Water the plants"
 # closed on Chat it reopens on Chat, twice (panel_tab_memory). It ends closed on To do, whatever
 # failed (panel_close_on_todo).
 panel_tabs_show_the_seed() {
-  local t=panel_tabs_show_the_seed sent why before ring opened id
+  local t=panel_tabs_show_the_seed sent why before ring opened id order
   mkdir -p "$work/panel"
   if [ -z "${RIG_READER:-}" ]; then
     not_ok "$t" "no accessibility reader (RIG_READER is not set)"
@@ -1280,6 +1296,9 @@ panel_tabs_show_the_seed() {
       panel_read
       panel_keep seed
       why=$(panel_tabs_verdict "$work/panel/tree.jsonl")
+      order=$(panel_task_order_verdict "$work/panel/tree.jsonl" \
+        "$(task_db "SELECT id FROM task WHERE title = 'Renew the passport' ORDER BY id LIMIT 1")" \
+        "$(github_task)") || why="${why:+$why; }$order"
       ring=$(panel_ring_verdict "$before" "$opened") || why="${why:+$why; }on opening, $ring"
       if [ -z "$why" ]; then
         rig_post /rig/panel/2 '{"n":1}' > /dev/null
@@ -1976,6 +1995,48 @@ panel_github_close_needs_yes() {
   report "$t" "$why"
 }
 info_shown() { panel_read && [ "$(panel_text "$work/panel/tree.jsonl" info)" = "$PANEL_STILL_CLOSED" ]; }
+# panel_yes_click_verdict <closes before> <closes after>: AC-8: the offer's Yes, sent as Swift sends
+# a click on it, closed the seeded issue at the stand-in exactly once more. Says the fault.
+panel_yes_click_verdict() {
+  if [ -z "$1" ] || [ -z "$2" ]; then echo "the GitHub stand-in's closes were not read ('${1}', '${2}')"; return 1; fi
+  if [ "$2" != $(($1 + 1)) ]; then
+    echo "a click on the offer's Yes closed $PANEL_GITHUB_CLOSED $(($2 - $1)) times, not once"
+    return 1
+  fi
+}
+closes_changed() { [ "$(closes_of_the_issue)" != "$1" ]; }
+offer_shown() { panel_read && [ "$(panel_offer_state "$work/panel/tree.jsonl" "$1")" != none ]; }
+# AC-8 (5.6), after panel_github_close_needs_yes left the GitHub task open: ticked again, its offer
+# shows; a click on Yes (the `offer_yes` intent, as Swift sends it) closes the issue at the stand-in
+# once more, and only once. ⌘Z then opens the task again, so it is left open as before.
+panel_github_yes_click_closes() {
+  local t=panel_github_yes_click_closes why id row before
+  id=$(github_task)
+  row="task:$id"
+  if why=$(panel_open); then
+    before=$(closes_of_the_issue)
+    if [ -z "$id" ] || ! panel_has "$work/panel/tree.jsonl" "row:$row"; then
+      why="no row for the GitHub task ${id:-(none open in the store)}"
+    elif ! panel_intent "$row" "done" || ! until_n 5 task_is "$id" "done"; then
+      why="the tick on $row left it $(task_status "$id")"
+    elif ! until_n 5 offer_shown "$row"; then
+      panel_keep "$t-no-offer"
+      why="no offer under $row after the tick"
+    elif ! panel_intent "$row" offer_yes; then
+      why="the offer's Yes reached no panel"
+    else
+      until_n 10 closes_changed "$before"
+      sleep 1
+      panel_keep "$t"
+      why=$(panel_yes_click_verdict "$before" "$(closes_of_the_issue)")
+    fi
+    if [ -n "$id" ] && ! task_is "$id" open; then
+      if ! panel_keys cmd-z || ! until_n 5 task_is "$id" open; then task_act "$id" undone; fi
+    fi
+  fi
+  panel_close
+  report "$t" "$why"
+}
 # until_fast <tenths of a second> <command...>: as until_n, every 0.05 s for the 400 ms rule.
 until_fast() {
   local limit=$(($1 * 2))
@@ -2982,7 +3043,7 @@ start_of() {
     panel_tabs_show_the_seed | panel_todo_follows_a_change | no_web_sheet_with_the_native_panel) echo panel ;;
     panel_header | panel_event_card_says_when | panel_retry_after_a_failed_read) echo panel ;;
     panel_join_and_review | panel_tick_and_undo | panel_github_close_needs_yes) echo panel ;;
-    panel_undo_after_a_reopen) echo panel ;;
+    panel_undo_after_a_reopen | panel_github_yes_click_closes) echo panel ;;
     panel_mail_row_actions | panel_mail_more_menu | panel_mail_summarise) echo panel ;;
     panel_draft_takes_the_frame | home_follows_a_typed_task) echo panel ;;
     panel_todo_ten_rows) echo panel-twelve ;;
