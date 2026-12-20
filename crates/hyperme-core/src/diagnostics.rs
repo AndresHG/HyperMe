@@ -65,7 +65,24 @@ pub struct TraceRow {
     pub cleanup: Option<(String, String)>,
     /// From key release to the text pasted, for a pasted or copied dictation with a capture.
     pub release_to_text_us: Option<u64>,
+    /// The stages, without the output's mute and restore, which are in `output`.
     pub stages: Vec<StageTime>,
+    /// The output's mute and restore, in the order they happened (#1075).
+    pub output: Vec<OutputMark>,
+}
+
+/// The output muted or given back in one trace (#1075), for Report a problem: when, whether it
+/// worked, and the output's kind and sample rate then. Never its name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OutputMark {
+    /// True for the restore, false for the mute.
+    pub restore: bool,
+    /// From key-down.
+    pub at_us: u64,
+    /// Muted (the mute) or every switch given back (the restore).
+    pub ok: Option<bool>,
+    pub kind: Option<String>,
+    pub rate_hz: Option<u64>,
 }
 
 /// The percentiles of one window, or why there are none.
