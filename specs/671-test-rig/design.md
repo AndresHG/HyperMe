@@ -854,6 +854,8 @@ Where the build differs from the plan above, and why:
   only a red check the retry runs again starts it (`needs_retry`), and the soak, idle and budgets
   keep the first try's line, red or not measured, in the issue, the summary and the ledger. A hand
   start without the soak is judged without those three (`judged_quarantine`); a night never is.
+  Its report's exit line leaves them out too (`live_close`, and `merge_reports` after a retry;
+  issue 1156), so the ledger reads its other checks as they ran; the three stay `# SKIP`, not run.
   A broken quarantine list is named in the issue (`live::quarantine_list: failed`).
 - **Run 3, the soak (AC-8b-1).** 30 scripted dictations a minute apart into the fixture, in one
   rig build. The app's physical footprint with its WebKit helpers (`scripts/sample-lib.sh`, as
