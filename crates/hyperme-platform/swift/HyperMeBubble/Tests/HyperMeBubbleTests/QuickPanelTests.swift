@@ -1039,6 +1039,13 @@ final class QuickPanelTests: XCTestCase {
         XCTAssertEqual(view.infoLabel.textColor, Tokens.Color.pillLabelSecondary)
         XCTAssertLessThan(view.infoLabel.frame.maxY, view.rowList.frame.minY + 1)
         XCTAssertGreaterThan(view.infoLabel.frame.minY, view.askField.frame.maxY - 1)
+        // The design pass (PR #1143): the quiet line starts on the rows' text edge, as the empty
+        // line does (DESIGN.md check 2).
+        c.apply(.update(todo { $0["rows"] = NSArray(); $0["info"] = "Copied" }))
+        layout(c)
+        XCTAssertFalse(view.emptyLabel.isHidden)
+        XCTAssertEqual(view.infoLabel.convert(view.infoLabel.bounds, to: view).minX,
+                       view.emptyLabel.convert(view.emptyLabel.bounds, to: view).minX, accuracy: 0.5)
         c.apply(.update(todoModel))
         XCTAssertTrue(view.infoLabel.isHidden)
         c.apply(.close(cause: 0))
