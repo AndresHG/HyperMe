@@ -269,10 +269,17 @@ test('home-today-rows-wide-and-small', async ({ page }) => {
     // 720 (layoutProblems skips empty boxes).
     expect(await rows.evaluateAll((all) => all.filter((r) => r.querySelector('.title').clientWidth < 32).map((r) => r.textContent.trim())), JSON.stringify(size)).toEqual([]);
     const mail = rows.last();
-    const text = await mail.locator('.text').boundingBox();
+    // The text's place within its row, read in one go: the row itself may move between the two
+    // readings (the page scrolled or settled, #1113), which is not what this checks.
+    const inRow = () => mail.evaluate((row) => {
+      const r = row.getBoundingClientRect();
+      const t = row.querySelector('.text').getBoundingClientRect();
+      return { x: t.x - r.x, y: t.y - r.y, width: t.width, height: t.height };
+    });
+    const text = await inRow();
     await mail.hover();
     await expect(mail.getByRole('button', { name: 'Reply', exact: true })).toBeVisible();
-    expect(await mail.locator('.text').boundingBox()).toEqual(text);
+    expect(await inRow(), JSON.stringify(size)).toEqual(text);
     // The opened actions stay inside their row (they spilled past it at 720, design pass on #1033).
     const box = await mail.boundingBox();
     for (const act of await mail.locator('.act').all()) {
