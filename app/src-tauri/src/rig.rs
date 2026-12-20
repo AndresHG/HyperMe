@@ -497,6 +497,22 @@ fn panel_request(request: &str, app: Option<&tauri::AppHandle>) -> Option<(&'sta
             json!({"thread": thread, "accounts": accounts}).to_string(),
         ));
     }
+    // Issue #1138: someone at GitHub opens a closed issue again (`github::reopen`), seen at the
+    // app's next pull. 202 when the stand-in's seed held it closed; 404 otherwise.
+    if let Some(issue) = line
+        .strip_prefix("POST /rig/github/reopen/")
+        .and_then(|rest| rest.split(' ').next())
+        .and_then(|path| path.rsplit_once('/'))
+        .filter(|(repo, number)| repo.contains('/') && number.parse::<u64>().is_ok())
+        .map(|(repo, number)| format!("{repo}#{number}"))
+    {
+        let status = if github::reopen(&issue) {
+            "202 Accepted"
+        } else {
+            "404 Not Found"
+        };
+        return Some((status, json!({"reopened": issue}).to_string()));
+    }
     let sent = if line.starts_with("POST /rig/bubble-click ") {
         Some("click")
     } else if line.starts_with("POST /rig/shortcut ") {
@@ -2759,6 +2775,20 @@ reasoning = ["off"]
         assert_eq!(status, "404 Not Found");
         assert_eq!(body, r#"{"accounts":0,"thread":"thread-in-no-seed"}"#);
         assert!(panel_request(&post("/rig/google/reply/"), None).is_none());
+    }
+
+    /// Issue #1138: `POST /rig/github/reopen/<owner>/<repo>/<number>` names the issue as the
+    /// stand-in does, and says 404 with no stand-in GitHub server holding it closed; a path that
+    /// names no issue is not the reopen's.
+    #[test]
+    fn a_reopen_names_one_issue() {
+        let post = |path: &str| format!("POST {path} HTTP/1.1\r\ncontent-length: 0\r\n\r\n");
+        let (status, body) =
+            panel_request(&post("/rig/github/reopen/no-such/repo/7"), None).unwrap();
+        assert_eq!(status, "404 Not Found");
+        assert_eq!(body, r#"{"reopened":"no-such/repo#7"}"#);
+        assert!(panel_request(&post("/rig/github/reopen/repo/7"), None).is_none());
+        assert!(panel_request(&post("/rig/github/reopen/o/r/x"), None).is_none());
     }
 
     /// Spec 975 AC-16a (R-16, R-17): without a scenario the app's handle is not kept, so there is

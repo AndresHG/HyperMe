@@ -129,6 +129,16 @@ pub fn closed() -> serde_json::Value {
     serde_json::json!({ "closed": closed })
 }
 
+/// `POST /rig/github/reopen/<owner>/<repo>/<number>`: the stand-in opens that closed issue again,
+/// as someone at GitHub would (issue #1138). False without a stand-in, or when its seed holds no
+/// such closed issue.
+pub fn reopen(name: &str) -> bool {
+    let running = RUNNING.lock().unwrap_or_else(|p| p.into_inner());
+    running
+        .as_ref()
+        .is_some_and(|(standin, _)| standin.github_reopen(name))
+}
+
 /// Moves the GitHub preset's issues server to `to`, and nothing else.
 pub fn rehome(registry: &mut Registry, to: &str) -> Result<(), String> {
     let github = registry.get_mut(GITHUB).ok_or("no GitHub preset loaded")?;

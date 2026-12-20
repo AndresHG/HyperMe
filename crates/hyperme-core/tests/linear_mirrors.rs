@@ -571,6 +571,21 @@ async fn ticking_a_linear_mirror_done_offers_to_close_it() {
     );
 }
 
+/// Issue #1138: a mirrored Linear issue already completed at Linear is known before the offer;
+/// one still started, or a read that fails, is not.
+#[tokio::test]
+async fn a_linear_issue_already_completed_is_known_before_the_offer() {
+    let store = MemoryTaskStore::default();
+    let task = mirrored_task(&store).await;
+    let fake = FakeLinear::default();
+    fake.read("uuid-0042", Read::Is("completed", Some("me")));
+    assert!(sync::issue_is_closed(&fake, &task, &pull()).await);
+    fake.read("uuid-0042", Read::Is("started", Some("me")));
+    assert!(!sync::issue_is_closed(&fake, &task, &pull()).await);
+    fake.read("uuid-0042", Read::Fails);
+    assert!(!sync::issue_is_closed(&fake, &task, &pull()).await);
+}
+
 /// R-24, R-9: no offer without the account's write switch.
 #[tokio::test]
 async fn no_close_offer_without_write() {

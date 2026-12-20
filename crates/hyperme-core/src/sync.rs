@@ -2532,26 +2532,10 @@ pub async fn pull_issues<C: ToolCaller, T: TaskStore>(
         if *name != pull.server || owner.as_deref() != Some(account) || seen.contains(reference) {
             continue;
         }
-        let mut args = serde_json::Map::new();
-        for (key, value) in &pull.check_args {
-            args.insert(key.clone(), value.clone());
-        }
-        match &pull.check_id {
-            // The stored reference names the issue (Linear's uuid).
-            Some(arg) => {
-                args.insert(arg.clone(), Value::String(reference.clone()));
-            }
-            // GitHub's owner, repository and number, from the link.
-            None => {
-                let Some((repo_owner, repo, number)) = url.as_deref().and_then(issue_ref) else {
-                    report.unchecked += 1;
-                    continue;
-                };
-                args.insert("owner".to_owned(), Value::String(repo_owner));
-                args.insert("repo".to_owned(), Value::String(repo));
-                args.insert("issue_number".to_owned(), Value::from(number));
-            }
-        }
+        let Some(args) = check_arguments(pull, reference, url.as_deref()) else {
+            report.unchecked += 1;
+            continue;
+        };
         if reads == MAX_READS {
             report.unchecked += 1;
             continue;
@@ -2607,6 +2591,62 @@ pub async fn pull_issues<C: ToolCaller, T: TaskStore>(
         }
     }
     Ok(report)
+}
+
+/// The arguments of the pull's check tool for the issue a task mirrors: `check_args`, and the
+/// issue named by Linear's stored uuid (`check_id`) or by GitHub's owner, repository and number
+/// from the link. `None` when a GitHub link names no issue.
+fn check_arguments(
+    pull: &Pull,
+    reference: &str,
+    url: Option<&str>,
+) -> Option<serde_json::Map<String, Value>> {
+    let mut args = serde_json::Map::new();
+    for (key, value) in &pull.check_args {
+        args.insert(key.clone(), value.clone());
+    }
+    match &pull.check_id {
+        // The stored reference names the issue (Linear's uuid).
+        Some(arg) => {
+            args.insert(arg.clone(), Value::String(reference.to_owned()));
+        }
+        // GitHub's owner, repository and number, from the link.
+        None => {
+            let (owner, repo, number) = issue_ref(url?)?;
+            args.insert("owner".to_owned(), Value::String(owner));
+            args.insert("repo".to_owned(), Value::String(repo));
+            args.insert("issue_number".to_owned(), Value::from(number));
+        }
+    }
+    Some(args)
+}
+
+/// Whether the issue `task` mirrors is closed at the source now, read once with the pull's
+/// check tool, so a done task is not offered a close that is already done (issue #1138). `false`
+/// when the answer does not say it: no check tool, a failed read, any other state. The offer then
+/// shows, as before.
+pub async fn issue_is_closed<C: ToolCaller>(
+    caller: &C,
+    task: &crate::tasks::Task,
+    pull: &Pull,
+) -> bool {
+    let Source::Mirror { reference, url, .. } = &task.source else {
+        return false;
+    };
+    let Some(check) = &pull.check_tool else {
+        return false;
+    };
+    let Some(args) = check_arguments(pull, reference, url.as_deref()) else {
+        return false;
+    };
+    let Ok(issue) = caller.call(&pull.server, check, Value::Object(args)).await else {
+        return false;
+    };
+    let verdict = match &pull.done {
+        None => github_verdict(&issue, None),
+        Some(done) => done_verdict(&issue, pull, done),
+    };
+    matches!(verdict, Verdict::Done)
 }
 
 /// The issues of every page of a pull, whether they are all of them (`whole`), and the count

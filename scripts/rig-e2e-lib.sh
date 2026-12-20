@@ -86,7 +86,7 @@ tests="$tests panel_reads_again_on_the_minute"
 # Spec 1049 AC-8, in the same start, in this order: the store's tasks are ticked and the issue
 # closed as they go, and Draft, last, leaves a card that clear_pill ends.
 tests="$tests panel_join_and_review panel_undo_after_a_reopen panel_tick_and_undo panel_github_close_needs_yes"
-tests="$tests panel_github_yes_click_closes"
+tests="$tests panel_closed_issue_offers_nothing panel_github_yes_click_closes"
 tests="$tests panel_mail_row_actions panel_mail_more_menu panel_draft_takes_the_frame panel_mail_summarise"
 # Spec 92 R-21 (tasks::today_changed): Home's Today, open, shows a task typed in the ask box.
 tests="$tests home_follows_a_typed_task"
@@ -1531,6 +1531,7 @@ panel_has_task_row() { [ -n "$1" ] && panel_read && panel_has "$work/panel/tree.
 #   GET /rig/opened            every address the app opened (Reply, Join), oldest first: ["…"]
 #   GET /rig/github            the issues the stand-in GitHub server closed: {"closed": ["o/r#7"]}
 #   POST /rig/google/reply/<t> a new reply on thread <t> while the app runs (seen at the next pull)
+#   POST /rig/github/reopen/<o>/<r>/<n>  the stand-in opens that closed issue again (202, or 404)
 # Their records: <data>/google-calls.jsonl and <data>/github-calls.jsonl.
 PANEL_GITHUB_ACCOUNT="github:rig"
 PANEL_GITHUB_ISSUE="https://github.com/rig-example/demo/issues/7"
@@ -1587,6 +1588,10 @@ joined() { opened "$PANEL_EVENT_LINK"; }
 reply_opened() { rig_opened | grep -q "^https://mail\.google\.com/.*#all/$1\$"; }
 # github_closed: the issues the stand-in GitHub server closed, one a line (`owner/repo#number`).
 github_closed() { rig_get /rig/github | jq -r '.closed[]?' 2> /dev/null; }
+# github_reopen: the stand-in opens the seeded issue again, as someone at GitHub would (202).
+github_reopen() {
+  [ "$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 -X POST "$(rig_url /rig/github/reopen/rig-example/demo/7)")" = 202 ]
+}
 # issue_closed: the seeded issue was closed at the stand-in; `! issue_closed` before a yes.
 issue_closed() { github_closed | grep -qxF "$PANEL_GITHUB_CLOSED"; }
 # google_reply <thread>: a new reply on that thread at the stand-in; then pull (review gmail).
@@ -2245,7 +2250,45 @@ panel_yes_click_verdict() {
 }
 closes_changed() { [ "$(closes_of_the_issue)" != "$1" ]; }
 offer_shown() { panel_read && [ "$(panel_offer_state "$work/panel/tree.jsonl" "$1")" != none ]; }
-# AC-8 (5.6), after panel_github_close_needs_yes left the GitHub task open: ticked again, its offer
+# panel_closed_offer_verdict <tree> <row id> <task status> <closes before> <closes after>: issue
+# #1138: the GitHub task ticked while its issue is closed at the stand-in is done, and nothing is
+# offered under its row, and nothing new was sent to GitHub. Says each fault.
+panel_closed_offer_verdict() {
+  local bad=0 state
+  state=$(panel_offer_state "$1" "$2")
+  if [ "$3" != "done" ]; then echo "the tick left $2 ${3:-(unread)}, not done"; bad=1; fi
+  if [ "$state" != none ]; then echo "an offer ($state) shows under $2 for an issue already closed"; bad=1; fi
+  if [ "$4" != "$5" ]; then echo "the GitHub stand-in's closes changed with the tick ('$4' then '$5')"; bad=1; fi
+  return "$bad"
+}
+# Issue #1138, after panel_github_close_needs_yes left rig-example/demo#7 closed at the stand-in and
+# its task open: ticked again, the task is done and no offer shows, which is a read of the issue
+# before the offer, not the task alone. ⌘Z opens the task again, as before.
+panel_closed_issue_offers_nothing() {
+  local t=panel_closed_issue_offers_nothing why id row before
+  id=$(github_task)
+  row="task:$id"
+  if why=$(panel_open); then
+    before=$(github_closed)
+    if [ -z "$id" ] || ! issue_closed; then
+      why="no GitHub task open (${id:-none}) or its issue not closed at the stand-in (closed: $(github_closed | tr '\n' ' '))"
+    elif ! panel_intent "$row" "done" || ! until_n 5 task_is "$id" "done"; then
+      why="the tick on $row left it $(task_status "$id")"
+    else
+      sleep 2
+      panel_read
+      panel_keep "$t"
+      why=$(panel_closed_offer_verdict "$work/panel/tree.jsonl" "$row" "$(task_status "$id")" "$before" "$(github_closed)")
+    fi
+    if [ -n "$id" ] && ! task_is "$id" open; then
+      if ! panel_keys cmd-z || ! until_n 5 task_is "$id" open; then task_act "$id" undone; fi
+    fi
+  fi
+  panel_close
+  report "$t" "$why"
+}
+# AC-8 (5.6), after panel_github_close_needs_yes left the GitHub task open: the issue is opened
+# again at the stand-in (someone reopened it at GitHub, #1138), and ticked again, its offer
 # shows; a click on Yes (the `offer_yes` intent, as Swift sends it) closes the issue at the stand-in
 # once more, and only once. ⌘Z then opens the task again, so it is left open as before.
 panel_github_yes_click_closes() {
@@ -2256,6 +2299,8 @@ panel_github_yes_click_closes() {
     before=$(closes_of_the_issue)
     if [ -z "$id" ] || ! panel_has "$work/panel/tree.jsonl" "row:$row"; then
       why="no row for the GitHub task ${id:-(none open in the store)}"
+    elif ! github_reopen; then
+      why="the stand-in did not open $PANEL_GITHUB_CLOSED again"
     elif ! panel_intent "$row" "done" || ! until_n 5 task_is "$id" "done"; then
       why="the tick on $row left it $(task_status "$id")"
     elif ! until_n 5 offer_shown "$row"; then
@@ -3809,7 +3854,7 @@ start_of() {
     panel_tabs_show_the_seed | panel_todo_follows_a_change | no_web_sheet_with_the_native_panel) echo panel ;;
     panel_header | panel_event_card_says_when | panel_retry_after_a_failed_read) echo panel ;;
     panel_join_and_review | panel_tick_and_undo | panel_github_close_needs_yes) echo panel ;;
-    panel_undo_after_a_reopen | panel_github_yes_click_closes) echo panel ;;
+    panel_undo_after_a_reopen | panel_closed_issue_offers_nothing | panel_github_yes_click_closes) echo panel ;;
     panel_mail_row_actions | panel_mail_more_menu | panel_mail_summarise) echo panel ;;
     panel_draft_takes_the_frame | home_follows_a_typed_task | panel_reads_again_on_the_minute) echo panel ;;
     panel_date_turns) echo dayturn ;;
