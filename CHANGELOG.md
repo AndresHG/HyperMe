@@ -6,7 +6,7 @@ All notable changes to HyperMe are recorded here. The format follows
 
 ## [Unreleased]
 
-## [0.3.3] - not yet released
+## [0.3.3] - 2026-12-20
 
 The first part of the owner's feedback list: voice commands pick their own model and catch more
 ways the name is heard, speech expects English and Spanish, cleanup keeps working past a
