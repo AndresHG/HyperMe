@@ -3010,10 +3010,10 @@ panel_dictation_actions() {
 
 # --- Spec 1049 slice 5: Chat and the ask box (AC-7's Chat part, AC-10, AC-10a, #1107) ----------
 #
-# The `chat` start (scripts/rig-e2e.sh), no Google account: its first test asks three questions in
-# one thread through the box's own command (`sheet_ask`, chat_seed), so Chat has a thread whose
-# newest answer holds a link; the cleanup stand-in answers each by its words, newest first, and
-# streams the fourth a word at a time, CHAT_PIECE_MS apart (rig.rs, `piece_ms`). Its speech
+# The `chat` start (scripts/rig-e2e.sh), no Google account: its first test asks five questions in
+# one thread through the box's own command (`sheet_ask`, chat_seed), so Chat has a thread longer
+# than the panel whose newest answer holds a link; the cleanup stand-in answers each by its words,
+# newest first, and streams another question's answer a word at a time, CHAT_PIECE_MS apart (rig.rs, `piece_ms`). Its speech
 # stand-in says BOX_SAID 1.5 s after each end of speech, so "Writing…" stays long enough to read.
 # The `cards` start has one task due a few minutes after it starts (rig.rs, `due_at`), whose nudge
 # rises ten minutes ahead of it, at the time in <work>/cards/nudge.at.
@@ -3033,9 +3033,15 @@ CHAT_A1="The tallest lighthouse in the world is the Jeddah Light in Saudi Arabia
 CHAT_Q2="when do the tides turn each day"
 # shellcheck disable=SC2034 # the cleanup stand-in's scripted answer (scripts/rig-e2e.sh)
 CHAT_A2="Most coasts see two high tides and two low tides every day, about twelve hours and twenty five minutes apart, so the tide turns roughly every six hours and the times move a little less than an hour later from one day to the next."
-CHAT_Q3="where can I read about leap years"
+CHAT_Q3="how far away is the moon from the earth"
+# shellcheck disable=SC2034 # the cleanup stand-in's scripted answer (scripts/rig-e2e.sh)
+CHAT_A3="The moon is about three hundred and eighty four thousand kilometres from the earth on average, a little closer at its nearest point and a little farther at its farthest, so its light takes a bit more than one second to reach us."
+CHAT_Q4="what is the longest river in europe"
+# shellcheck disable=SC2034 # the cleanup stand-in's scripted answer (scripts/rig-e2e.sh)
+CHAT_A4="The longest river in Europe is the Volga, which runs for about three thousand five hundred kilometres through Russia from the hills north west of Moscow down to the Caspian Sea, and carries more water than any other river on the continent."
+CHAT_Q5="where can I read about leap years"
 CHAT_LINK="https://docs.example.com/leap-years"
-CHAT_A3="You can read about leap years at $CHAT_LINK and in any good almanac."
+CHAT_A5="You can read about leap years at $CHAT_LINK and in any good almanac."
 CHAT_STREAM_Q="how many days are in a leap year"
 CHAT_STREAM_A="A leap year has three hundred and sixty six days, one more than a common year, because February gets a twenty ninth day to keep the calendar in step with the seasons."
 # shellcheck disable=SC2034 # the cleanup stand-in's scripted answer (scripts/rig-e2e.sh)
@@ -3070,6 +3076,19 @@ real_gesture() { [ -n "${RIG_GESTURE:-}" ] && "$RIG_GESTURE" "$@" > /dev/null 2>
 panel_event() { rig_post "/rig/panel/$1" "${2:-}" | jq -e '.delivered == true' > /dev/null 2>&1; }
 # ask_edit <text> <caret>: the box's text and caret as Swift reports an edit (`ask_edited`).
 ask_edit() { panel_event 3 "$(jq -cn --arg t "$1" --argjson c "$2" '{text: $t, caret: $c}')"; }
+# box_type <text> [lefts]: <text> typed into the box that has the cursor with real keys (the
+# gesture helper's `type`), then the caret moved <lefts> characters back with ←, as a hand does;
+# Swift reports each edit and move itself. `ask_edit` only tells Rust, which redraws nothing for
+# an edit Swift would already show (run 50668125428: the box stayed empty). Fails without the
+# helper.
+box_type() {
+  local n
+  real_gesture type "$1" hid || return 1
+  for ((n = 0; n < ${2:-0}; n++)); do real_gesture key left hid || return 1; done
+}
+# box_retype <text>: the box's whole text replaced by <text>, typed with real keys (⌘A, then
+# `type`), the caret at its end.
+box_retype() { real_gesture key cmd_a hid && real_gesture type "$1" hid; }
 # ask_submit <text>: ↵ in the box (`ask_submit`), not a held key's repeat.
 ask_submit() { panel_event 4 "$(jq -cn --arg t "$1" '{text: $t, repeat: false}')"; }
 # box_text: the box's text in the last tree read.
@@ -3100,11 +3119,13 @@ asked_count() {
   body=$(rig_get /rig/said)
   [ -n "$body" ] && printf '%s' "$body" | jq -er --arg w "$1" '[.[] | .[] | .[] | select(contains($w))] | length' 2> /dev/null
 }
-# chat_seed: CHAT_Q1 to CHAT_Q3 asked in one thread through the box's command, each waited for
-# answered in the store. Prints why and fails when one was not.
+# chat_seed: CHAT_Q1 to CHAT_Q5 asked in one thread through the box's command, each waited for
+# answered in the store. Prints why and fails when one was not. Five turns are more than the
+# 420x520 panel shows at once (run 50668125428: three fitted whole), so a Chat opened at its
+# newest turn has the oldest scrolled out of view.
 chat_seed() {
   local thread=null q got
-  for q in "$CHAT_Q1" "$CHAT_Q2" "$CHAT_Q3"; do
+  for q in "$CHAT_Q1" "$CHAT_Q2" "$CHAT_Q3" "$CHAT_Q4" "$CHAT_Q5"; do
     invoke seed sheet_ask "{\"thread\":$thread,\"text\":$(jq -n --arg t "$q" '$t')}"
     got=$(answer seed)
     thread=$(echo "$got" | jq -r '.ok.thread // empty' 2> /dev/null)
@@ -3176,18 +3197,18 @@ panel_chat_empty() {
   panel_close
   report "$t" "$why"
 }
-# AC-7 (5.7, the owner's answers of 20 December 2026; `chat`): a thread of three turns, asked
+# AC-7 (5.7, the owner's answers of 20 December 2026; `chat`): a thread of five turns, longer than the panel, asked
 # through the box's own command; the panel opened on Chat shows it scrolled to the newest turn,
 # with New and "Older chats in HyperMe".
 panel_chat_shows_the_thread() {
   local t=panel_chat_shows_the_thread why newest oldest
   if why=$(chat_seed) && why=$(panel_chat); then
-    newest=$(chat_turn_of "$CHAT_Q3")
+    newest=$(chat_turn_of "$CHAT_Q5")
     oldest=$(chat_turn_of "$CHAT_Q1")
     sleep 0.5
     panel_read
     panel_keep "$t"
-    why=$(panel_chat_thread_verdict "$work/panel/tree.jsonl" "$newest" "$oldest" "$CHAT_A3")
+    why=$(panel_chat_thread_verdict "$work/panel/tree.jsonl" "$newest" "$oldest" "$CHAT_A5")
   fi
   panel_close
   report "$t" "$why"
@@ -3210,18 +3231,18 @@ panel_link_verdict() {
 panel_chat_click_copies() {
   local t=panel_chat_click_copies why turn was="" kept=no marker at still
   marker="rig clipboard $RANDOM$RANDOM"
-  turn=$(chat_turn_of "$CHAT_Q3")
+  turn=$(chat_turn_of "$CHAT_Q5")
   if [ -z "$turn" ]; then
-    why="no turn asked '$CHAT_Q3' in the store (panel_chat_shows_the_thread seeds it)"
+    why="no turn asked '$CHAT_Q5' in the store (panel_chat_shows_the_thread seeds it)"
   elif why=$(panel_chat); then
     was=$(clip)
     kept=yes
     printf '%s' "$marker" | pbcopy
     if ! panel_intent "turn:$turn" copy; then
       why="a click on turn:$turn's answer reached no panel"
-    elif ! until_n 2 clip_is "$CHAT_A3" || ! until_n 3 info_is "$PANEL_COPIED"; then
+    elif ! until_n 2 clip_is "$CHAT_A5" || ! until_n 3 info_is "$PANEL_COPIED"; then
       panel_keep "$t-copy"
-      why="a click on turn:$turn's answer: $(panel_copy_verdict "$(clip)" "$CHAT_A3" "$(panel_text "$work/panel/tree.jsonl" info)")"
+      why="a click on turn:$turn's answer: $(panel_copy_verdict "$(clip)" "$CHAT_A5" "$(panel_text "$work/panel/tree.jsonl" info)")"
     elif ! printf '%s' "$marker" | pbcopy || ! panel_intent "turn:$turn/link:0" open; then
       why="a click on turn:$turn's link reached no panel"
     else
@@ -3356,11 +3377,11 @@ panel_box_cancel_verdict() {
   if [ "$4" != "$5" ]; then echo "a dictation was done after Esc while listening (newest done ${4:-none}, then ${5:-none})"; bad=1; fi
   return "$bad"
 }
-# AC-10 (`chat`): the box takes the cursor (`ask_focus`), its text "Note:  end" with the caret
-# after "Note: "; a scripted dictation (/rig/press) says "Listening…" then "Writing…" under the
-# box, a ↵ while "Writing…" shows sends nothing, and the cleaned words land at the caret. Then
-# "Keep this", a second press and Esc in the box (`ask_escape`) while listening: the dictation
-# is cancelled and nothing lands.
+# AC-10 (`chat`): the box takes the cursor (`ask_focus`), "Note:  end" is typed into it with real
+# keys and the caret moved back after "Note: " with ←; a scripted dictation (/rig/press) says
+# "Listening…" then "Writing…" under the box, a ↵ while "Writing…" shows sends nothing, and the
+# cleaned words land at the caret. Then "Keep this" typed over the whole text (⌘A), a second press
+# and Esc in the box (`ask_escape`) while listening: the dictation is cancelled and nothing lands.
 panel_dictation_into_box() {
   local t=panel_dictation_into_box why before was text="Note:  end"
   if why=$(panel_open); then
@@ -3368,8 +3389,11 @@ panel_dictation_into_box() {
       why="ask_focus reached no panel"
     elif ! until_n 5 box_focused; then
       why="the box did not take the cursor after ask_focus"
-    elif ! ask_edit "$text" 6 || ! until_n 3 box_text_is "$text"; then
-      why="the box says '$(box_text)', not the edited '$text'"
+    elif ! box_type "$text" 4; then
+      why="no real keys typed '$text' into the box (RIG_GESTURE: ${RIG_GESTURE:-not set})"
+    elif ! until_n 3 box_text_is "$text"; then
+      panel_keep "$t-typed"
+      why="the box says '$(box_text)', not the typed '$text'"
     elif ! press; then
       why="the rig sent no press"
     elif ! until_fast 15 box_line_is "$BOX_LISTENING"; then
@@ -3390,8 +3414,10 @@ panel_dictation_into_box() {
     if [ -z "$why" ]; then
       until_n 20 pill_settled
       was=$(newest_done)
-      if ! ask_edit "Keep this" 9 || ! until_n 3 box_text_is "Keep this"; then
-        why="the box says '$(box_text)', not the edited 'Keep this'"
+      if ! box_retype "Keep this"; then
+        why="no real keys typed 'Keep this' into the box (RIG_GESTURE: ${RIG_GESTURE:-not set})"
+      elif ! until_n 3 box_text_is "Keep this"; then
+        why="the box says '$(box_text)', not the typed 'Keep this'"
       elif ! press || ! until_fast 15 box_line_is "$BOX_LISTENING"; then
         why="the second press never said $BOX_LISTENING"
       elif ! panel_event 12; then
