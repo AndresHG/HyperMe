@@ -42,6 +42,17 @@ work=$(cd "$2" && pwd -P)
 # #820: an installed HyperMe reached by any path refuses to start.
 export HYPERME_REQUIRE_TEST_COPY=1
 
+# Spec 1049 AC-7: HyperMe's day starts at 04:00 (spec 92), so a run that starts between midnight and
+# 04:00 would see the day before's date and calendar, and the seed's event later today (rig/google.rs,
+# `later_today`) would fall outside it. The hosted runner keeps UTC; the run takes a fixed zone in
+# which it starts near noon, for the app, the stand-ins and the checks' own `date` alike, so its
+# day is the calendar day for hours. How To do behaves between midnight and 04:00 is a question for
+# Home's Today, not this run.
+utc_hour=$((10#$(date -u +%H)))
+offset=$((12 - utc_hour))
+if [ "$offset" -gt 0 ]; then export TZ="Etc/GMT-${offset}"; else export TZ="Etc/GMT+$((-offset))"; fi
+echo "# local zone for this run: $TZ ($(date '+%F %H:%M'))"
+
 # A port of this run's own, so another server on a fixed port cannot answer for the driver.
 port=$((20000 + RANDOM % 20000))
 base="http://127.0.0.1:$port"
