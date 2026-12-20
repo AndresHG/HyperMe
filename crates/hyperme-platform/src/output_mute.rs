@@ -2,15 +2,23 @@
 //! mute property on the default output device. Nothing is paused, so nothing can start playing
 //! by mistake, and it works for every app. The device and channels muted are remembered, so the
 //! unmute gives back exactly what was taken, even if the default output changed meanwhile.
+//! For the dictation's trace it also reads the output's kind and sample rate (#1075), never its
+//! name.
 
 use std::ffi::c_void;
 use std::ptr::NonNull;
 
-use hyperme_core::microphones::OutputMute;
+use hyperme_core::microphones::{OutputInfo, OutputMute};
 use objc2_core_audio::{
     AudioObjectGetPropertyData, AudioObjectHasProperty, AudioObjectID,
     AudioObjectIsPropertySettable, AudioObjectPropertyAddress, AudioObjectSetPropertyData,
-    kAudioDevicePropertyMute, kAudioHardwarePropertyDefaultOutputDevice,
+    kAudioDevicePropertyMute, kAudioDevicePropertyNominalSampleRate,
+    kAudioDevicePropertyTransportType, kAudioDeviceTransportTypeAggregate,
+    kAudioDeviceTransportTypeAirPlay, kAudioDeviceTransportTypeBluetooth,
+    kAudioDeviceTransportTypeBluetoothLE, kAudioDeviceTransportTypeBuiltIn,
+    kAudioDeviceTransportTypeDisplayPort, kAudioDeviceTransportTypeHDMI,
+    kAudioDeviceTransportTypeThunderbolt, kAudioDeviceTransportTypeUSB,
+    kAudioDeviceTransportTypeVirtual, kAudioHardwarePropertyDefaultOutputDevice,
     kAudioObjectPropertyElementMain, kAudioObjectPropertyScopeGlobal,
     kAudioObjectPropertyScopeOutput, kAudioObjectSystemObject,
 };
@@ -24,6 +32,59 @@ const CHANNELS: [u32; 2] = [1, 2];
 pub struct SystemOutputMute {
     /// The device and elements the last `mute` switched on.
     taken: Option<(AudioObjectID, Vec<u32>)>,
+    /// The device the last `mute` looked at, for [`OutputMute::info`].
+    looked_at: Option<AudioObjectID>,
+}
+
+/// The name a trace keeps for a Core Audio transport type (#1075).
+fn kind_name(transport: u32) -> &'static str {
+    #[allow(non_upper_case_globals)]
+    match transport {
+        kAudioDeviceTransportTypeBuiltIn => "built_in",
+        kAudioDeviceTransportTypeBluetooth | kAudioDeviceTransportTypeBluetoothLE => "bluetooth",
+        kAudioDeviceTransportTypeUSB => "usb",
+        kAudioDeviceTransportTypeHDMI => "hdmi",
+        kAudioDeviceTransportTypeDisplayPort => "displayport",
+        kAudioDeviceTransportTypeThunderbolt => "thunderbolt",
+        kAudioDeviceTransportTypeAirPlay => "airplay",
+        kAudioDeviceTransportTypeVirtual => "virtual",
+        kAudioDeviceTransportTypeAggregate => "aggregate",
+        _ => "other",
+    }
+}
+
+/// A global property of `device` read as `T`, or `None` when the read fails.
+#[allow(unsafe_code)]
+fn global<T: Default>(device: AudioObjectID, selector: u32) -> Option<T> {
+    let mut address = address(
+        selector,
+        kAudioObjectPropertyScopeGlobal,
+        kAudioObjectPropertyElementMain,
+    );
+    let mut value = T::default();
+    let mut size = size_of::<T>() as u32;
+    // SAFETY: the address, size and output buffer are valid for the call, and the buffer is
+    // the size given.
+    let status = unsafe {
+        AudioObjectGetPropertyData(
+            device,
+            NonNull::from(&mut address),
+            0,
+            std::ptr::null(),
+            NonNull::from(&mut size),
+            NonNull::from(&mut value).cast::<c_void>(),
+        )
+    };
+    (status == 0 && size == size_of::<T>() as u32).then_some(value)
+}
+
+fn info_of(device: AudioObjectID) -> OutputInfo {
+    OutputInfo {
+        kind: global::<u32>(device, kAudioDevicePropertyTransportType).map(kind_name),
+        rate_hz: global::<f64>(device, kAudioDevicePropertyNominalSampleRate)
+            .filter(|r| r.is_finite() && *r > 0.0)
+            .map(|r| r.round() as u64),
+    }
 }
 
 fn address(selector: u32, scope: u32, element: u32) -> AudioObjectPropertyAddress {
@@ -125,7 +186,8 @@ fn set_muted(device: AudioObjectID, element: u32, on: bool) -> bool {
 
 impl OutputMute for SystemOutputMute {
     fn mute(&mut self) -> bool {
-        let Some(device) = default_output() else {
+        self.looked_at = default_output();
+        let Some(device) = self.looked_at else {
             return false;
         };
         // Only the switches that are off now: one the user had on stays theirs.
@@ -150,12 +212,38 @@ impl OutputMute for SystemOutputMute {
         true
     }
 
-    fn unmute(&mut self) {
-        if let Some((device, elements)) = self.taken.take() {
-            for element in elements {
-                // A device unplugged meanwhile fails here, which is fine.
-                set_muted(device, element, false);
-            }
-        }
+    fn unmute(&mut self) -> bool {
+        let Some((device, elements)) = self.taken.take() else {
+            return true;
+        };
+        // A device unplugged meanwhile fails here; the trace says so (#1075). Every switch is
+        // tried, even after one fails.
+        let failed = elements
+            .into_iter()
+            .filter(|&element| !set_muted(device, element, false))
+            .count();
+        failed == 0
+    }
+
+    fn info(&self) -> OutputInfo {
+        self.looked_at
+            .or_else(default_output)
+            .map(info_of)
+            .unwrap_or_default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// #1075: the trace names how the output is connected, from Core Audio's transport type.
+    #[test]
+    fn transport_types_have_short_names() {
+        assert_eq!(kind_name(kAudioDeviceTransportTypeBluetooth), "bluetooth");
+        assert_eq!(kind_name(kAudioDeviceTransportTypeBluetoothLE), "bluetooth");
+        assert_eq!(kind_name(kAudioDeviceTransportTypeBuiltIn), "built_in");
+        assert_eq!(kind_name(kAudioDeviceTransportTypeVirtual), "virtual");
+        assert_eq!(kind_name(0), "other");
     }
 }

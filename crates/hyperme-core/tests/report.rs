@@ -1,7 +1,7 @@
 //! Spec 200 (Report a problem), slice 5: the bundle text and the issue link, built from plain
 //! values. Nothing here reads a file or the network.
 
-use hyperme_core::diagnostics::{StageTime, TraceRow, compute};
+use hyperme_core::diagnostics::{OutputMark, StageTime, TraceRow, compute};
 use hyperme_core::report::{
     ISSUE_URL_MAX, MAX_BYTES, Parts, System, build, issue_url, settings_lines,
 };
@@ -50,6 +50,7 @@ fn row(ago_ms: i64, outcome: &str) -> TraceRow {
             StageTime::new("cleanup", 110_000),
             StageTime::new("insert", 9_000),
         ],
+        output: Vec::new(),
     }
 }
 
@@ -293,4 +294,39 @@ fn only_issue_links_are_opened_and_a_broken_config_shows_nothing() {
     assert!(!hyperme_core::report::is_issue_url("file:///etc/passwd"));
     let broken = hyperme_core::report::config_table("not [valid");
     assert!(settings_lines(&broken).is_empty());
+}
+
+/// #1075: a dictation whose output was muted shows when the mute and the restore happened, with
+/// the output's kind and sample rate, and says so when one did not work.
+#[test]
+fn issue1075_the_output_mute_and_restore_are_on_the_dictations_line() {
+    let mut f = Fixture::new();
+    f.traces.truncate(2);
+    f.traces[0].output = vec![
+        OutputMark {
+            restore: false,
+            at_us: 251_400,
+            ok: Some(true),
+            kind: Some("bluetooth".into()),
+            rate_hz: Some(48_000),
+        },
+        OutputMark {
+            restore: true,
+            at_us: 5_230_900,
+            ok: Some(false),
+            kind: Some("bluetooth".into()),
+            rate_hz: Some(24_000),
+        },
+    ];
+    let view = compute(&f.traces, NOW);
+    let text = build(&f.parts(), &view).text;
+    let lines: Vec<&str> = text.lines().filter(|l| l.contains("sound:")).collect();
+    assert_eq!(lines.len(), 1, "{text}");
+    assert!(
+        lines[0].ends_with(
+            "  sound: muted at 251 ms (bluetooth 48000 Hz), not restored at 5230 ms (bluetooth 24000 Hz)"
+        ),
+        "{}",
+        lines[0]
+    );
 }

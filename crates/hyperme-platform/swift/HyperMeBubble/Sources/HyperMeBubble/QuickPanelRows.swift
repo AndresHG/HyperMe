@@ -712,7 +712,8 @@ final class QuickPanelRowList: NSView {
     // MARK: Drawing
 
     func draw(_ model: PanelModel) {
-        let animated = window != nil
+        let animated = window != nil && !restNext
+        restNext = false
         let reduced = reduceMotion()
         let previous = stack.arrangedSubviews
         let wasEmpty = rows.isEmpty
@@ -825,6 +826,40 @@ final class QuickPanelRowList: NSView {
                 }
             }
         }
+    }
+
+    /// A new opening (5.4, R-32): the last opening's selection, growth, hover, folding rows, motions
+    /// and their timers are forgotten, so its first frame shows every row at rest (live run
+    /// 50623601575 found one still grown; its review, a selection's colour fading).
+    func reopened() {
+        finishes.values.forEach { $0() }
+        finishes = [:]
+        for view in folding { view.removeFromSuperview() }
+        folding = []
+        selected = nil
+        growTimer?.cancel()
+        growTimer = nil
+        collapseTimers.values.forEach { $0() }
+        collapseTimers = [:]
+        readyToGrow = []
+        readyToCollapse = []
+        pointerRow = nil
+        moving = false
+        // A row collapsing at the close is no longer grown but still shows its second line.
+        for view in rows {
+            if view.grown { view.setGrown(false) }
+            view.secondLine?.isHidden = true
+        }
+        // The opening's first draw snaps: no fold, fill or fade from what changed while closed.
+        restNext = true
+        for view in stack.arrangedSubviews {
+            view.layer?.removeAllAnimations()
+        }
+        for view in rows {
+            view.secondLine?.layer?.removeAllAnimations()
+            view.doneCircle?.fill.removeAllAnimations()
+        }
+        paintHighlights()
     }
 
     /// The row drawn selected: the model's selection while the panel keys are held.
@@ -1008,9 +1043,20 @@ final class QuickPanelRowList: NSView {
         (window?.contentView ?? scroll).layoutSubtreeIfNeeded()
     }
 
+    /// Ends of motions still to run, so a new opening can drop the last one's (review of PR 1149).
+    private var finishes: [Int: () -> Void] = [:]
+    /// The next draw is an opening's first frame: drawn at rest (review of PR 1149).
+    private var restNext = false
+    private var finishCount = 0
+
     /// Runs `end` after `delay`, on the list's clock.
     private func finish(after delay: TimeInterval, _ end: @escaping @MainActor () -> Void) {
-        _ = schedule(delay, end)
+        finishCount += 1
+        let n = finishCount
+        finishes[n] = schedule(delay) { [weak self] in
+            self?.finishes[n] = nil
+            end()
+        }
     }
 
     // MARK: Presses
