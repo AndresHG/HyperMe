@@ -57,6 +57,23 @@ live::panel_paste_again
 # Spec 1049 AC-7 (slice 4): a real double-click on the newest dictation puts its text on the
 # clipboard and opens Home at History's item (#history/<id>); the panel closes.
 live::panel_double_click_opens_history
+# Spec 1049 AC-9 (slice 5): the panel opened over the fixture, hovered, and real ↓ ↵ Esc: the
+# fixture stays active and key, its caret where it was, and none of those keys reach it.
+live::panel_focus_stays
+# Spec 1049 5.4 (slice 5): a real letter typed with the panel open reaches the fixture and lets the
+# panel's keys go ("Click to choose"); a real ↓ after it reaches the fixture too.
+live::panel_keys_release
+# Spec 1049 AC-10, #1107 (slice 5): a real click in the ask box gives it the cursor; real letters
+# land in it, not in the fixture; ⌘2 shows Chat with the text and cursor kept; Tab and ⌘4 do
+# nothing; Esc lets the box go with its text kept; a second Esc closes; after three closes and
+# opens the box still takes the cursor.
+live::panel_ask_box_cursor
+# Spec 1049 #1107 (slice 5): a real ⌥Space over the fixture opens the panel with the cursor in the
+# box; Esc gives the keyboard back, and a real letter lands in the fixture's field.
+live::panel_esc_gives_the_keyboard_back
+# Spec 1049 5.5 (slice 5): a real click in the fixture's field closes the panel and puts the caret
+# there.
+live::panel_click_outside
 # Design 9: idle after the soak under wide limits on a shared runner (130 MB, 2% of one core).
 live::idle
 # Design 4.1: the budget report on the soak's own traces measures key-down (--require key_down).
