@@ -18,6 +18,7 @@
 The open row is n/a because the panel was not open for the whole 100 s window after step 3's
 Return, so the script took no reading. The same script reads that row when the panel stays open:
 56.9 MB and 0.06 % in the hosted machine pass under es_ES (run 50629225294).
+The second run (2026-12-20-quick-panel-web-his-mac-2.md) reads it: 85.2 MB.
 
 | Closed by | Times |
 | --- | --- |
