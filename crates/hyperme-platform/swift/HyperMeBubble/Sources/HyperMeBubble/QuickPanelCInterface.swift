@@ -93,3 +93,10 @@ public func hmPanelClose(_ cause: UInt8) {
 public func hmPanelFocusBox(_ on: Bool) {
     MainActor.assumeIsolated { sharedPanelController?.apply(.focusBox(on)) }
 }
+
+/// The panel is the key window now; false while it is closed. A dictation's start asks it: the box
+/// holds the keyboard only while its panel is key (review of PR 568, #1107).
+@_cdecl("hm_panel_is_key")
+public func hmPanelIsKey() -> Bool {
+    MainActor.assumeIsolated { sharedPanelController?.panel?.isKeyWindow == true }
+}

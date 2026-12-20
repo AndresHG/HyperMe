@@ -112,6 +112,19 @@ pub fn latch(view: Option<&str>, held: Target, from_mic: bool) -> Target {
     }
 }
 
+/// Review of PR 568, spec 1049 AC-10, #1107: at a dictation's start the field holding the
+/// keyboard (`held`) still holds it only while its own window is key (`pill_key`: the pill's
+/// panel, `native_key`: the native quick panel); a stale one lets go, so the words go to the app
+/// in front. The native panel's box (`native_box`) is on the native panel, not the pill's; the
+/// web sheet's box and a draft's Edit form are on the pill's panel.
+pub fn field_stale(held: Target, native_box: bool, pill_key: bool, native_key: bool) -> bool {
+    match held {
+        Target::App => false,
+        Target::AskBox if native_box => !native_key,
+        Target::AskBox | Target::EditForm => !pill_key,
+    }
+}
+
 /// What a click on the ask box's microphone does (R-16, R-23).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mic {
@@ -678,6 +691,24 @@ mod tests {
         assert_eq!(latch(Some("card"), Target::App, false), Target::App);
         // A box cursor without the sheet on screen is stale: the app in front.
         assert_eq!(latch(None, Target::AskBox, false), Target::App);
+    }
+
+    /// Spec 1049 AC-10, #1107 (E2E run 50668125428: a dictation into the native box went to the
+    /// app in front and closed the panel): the native panel's box holds the keyboard while the
+    /// native panel is key, whatever the pill's panel is; the web sheet's box and the Edit form
+    /// hold it while the pill's panel is key; nothing is stale when no field holds it.
+    #[test]
+    fn a_field_holds_the_keyboard_while_its_own_window_is_key() {
+        use Target::*;
+        assert!(!field_stale(AskBox, true, false, true));
+        assert!(field_stale(AskBox, true, true, false));
+        assert!(field_stale(AskBox, true, false, false));
+        assert!(!field_stale(AskBox, false, true, false));
+        assert!(field_stale(AskBox, false, false, true));
+        assert!(!field_stale(EditForm, true, true, false));
+        assert!(field_stale(EditForm, true, false, true));
+        assert!(!field_stale(App, true, false, false));
+        assert!(!field_stale(App, false, false, false));
     }
 
     /// Issue 561, AC-2, AC-3, AC-12 (R-23): words go to the latched field while it shows, are

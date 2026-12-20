@@ -45,6 +45,7 @@ mod mac {
         "hm_panel_place",
         "hm_panel_close",
         "hm_panel_focus_box",
+        "hm_panel_is_key",
     ];
 
     pub fn link() {

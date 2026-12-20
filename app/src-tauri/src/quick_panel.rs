@@ -1694,6 +1694,12 @@ pub mod mac {
         }
     }
 
+    /// The native panel is the key window now. On the main thread only (elsewhere, or before
+    /// the panel's C side was registered, false); it registers nothing.
+    pub fn key_on_main() -> bool {
+        NATIVE.with(Cell::get).is_some_and(|native| native.is_key())
+    }
+
     /// A drag of Hyper started (R-6): the open panel stays and its idle clock waits. Returns
     /// whether the native panel is open, so the caller does not close it.
     pub fn drag_started() -> bool {

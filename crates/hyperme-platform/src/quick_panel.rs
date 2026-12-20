@@ -65,6 +65,7 @@ pub mod macos {
         fn hm_panel_place(x: f64, y: f64, w: f64, h: f64, side: u8, hop: bool);
         fn hm_panel_close(cause: u8);
         fn hm_panel_focus_box(on: bool);
+        fn hm_panel_is_key() -> bool;
     }
 
     type Sink = Box<dyn Fn(u8, Vec<u8>) + Send + Sync>;
@@ -137,6 +138,12 @@ pub mod macos {
         pub fn focus_box(&self, on: bool) {
             // SAFETY: main thread.
             unsafe { hm_panel_focus_box(on) }
+        }
+
+        /// The panel is the key window now (false while it is closed).
+        pub fn is_key(&self) -> bool {
+            // SAFETY: main thread.
+            unsafe { hm_panel_is_key() }
         }
     }
 }

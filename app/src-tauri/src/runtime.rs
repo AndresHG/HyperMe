@@ -1302,11 +1302,18 @@ async fn show_statuses(app: AppHandle, mut statuses: mpsc::UnboundedReceiver<Sta
         // Review of PR 568: a field counts only while the panel really is key. An Edit form whose
         // panel lost the keyboard to another app (a click there) lets go of it now, so the words
         // go to that app; the box lets go on its own blur, and this catches one it missed.
-        if status == Status::Recording
-            && held_field() != crate::sheet_panel::Target::App
-            && !panel_key_now(app.clone()).await
-        {
-            release_stale_field(&app);
+        // Spec 1049 AC-10, #1107: the native panel's box counts while the native panel is key,
+        // not the pill's panel (E2E run 50668125428: the box let go at every dictation into it).
+        if status == Status::Recording && held_field() != crate::sheet_panel::Target::App {
+            let keys = panels_key_now(app.clone()).await;
+            if crate::sheet_panel::field_stale(
+                held_field(),
+                crate::quick_panel::mac::enabled(),
+                keys.pill,
+                keys.native,
+            ) {
+                release_stale_field(&app);
+            }
         }
         let hyper_shown = crate::native_bubble::mac::draws_dictation();
         let change = crate::status_panel::one_status(&app, &status, idle_box, hyper_shown);
@@ -3991,32 +3998,55 @@ pub fn pasting(on: bool) {
     });
 }
 
-/// Whether the pill's panel is the key window now (issue 561): `false` at once when nothing is
-/// on it, so a dictation at rest never waits on the main thread; otherwise asked there. Not
-/// knowing (no answer in time) counts as key, so the words are only copied.
+/// Which of HyperMe's panels is the key window now: the pill's, and the native quick panel
+/// (spec 1049), whose ask box is on its own window.
+#[derive(Debug, Clone, Copy)]
+struct PanelsKey {
+    pill: bool,
+    native: bool,
+}
+
+/// Whether one of HyperMe's panels (the pill's, or the native quick panel) is the key window now
+/// (issue 561), so a paste would land in it: `false` at once when nothing is on them, so a
+/// dictation at rest never waits on the main thread; otherwise asked there. Not knowing (no
+/// answer in time) counts as key, so the words are only copied.
 async fn panel_key_now(app: AppHandle) -> bool {
+    let keys = panels_key_now(app).await;
+    keys.pill || keys.native
+}
+
+/// Each panel's key state, as [`panel_key_now`] asks it; not knowing counts as key for both.
+async fn panels_key_now(app: AppHandle) -> PanelsKey {
     use tauri_nspanel::NSWindow;
+    const UNKNOWN: PanelsKey = PanelsKey {
+        pill: true,
+        native: true,
+    };
     if !PANEL_SHOWING.load(Ordering::SeqCst) {
-        return false;
+        return PanelsKey {
+            pill: false,
+            native: false,
+        };
     }
     let (tx, rx) = tokio::sync::oneshot::channel();
     let handle = app.clone();
     let asked = app.run_on_main_thread(move || {
-        let key = handle
+        let pill = handle
             .get_webview_panel(PILL)
             .map(|panel| {
                 let window: &NSWindow = panel.as_panel();
                 window.isKeyWindow()
             })
             .unwrap_or(false);
-        let _ = tx.send(key);
+        let native = crate::quick_panel::mac::key_on_main();
+        let _ = tx.send(PanelsKey { pill, native });
     });
     if asked.is_err() {
-        return true;
+        return UNKNOWN;
     }
     match tokio::time::timeout(PANEL_KEY_WAIT, rx).await {
-        Ok(Ok(key)) => key,
-        _ => true,
+        Ok(Ok(keys)) => keys,
+        _ => UNKNOWN,
     }
 }
 
