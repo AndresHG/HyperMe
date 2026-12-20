@@ -18,7 +18,7 @@
 #                                     written in 5 s is a fault even if it comes later
 #   recorded_count                    every dictation row in any state plus every trace row of the
 #                                     run's store, or empty when unreadable
-#   live_close <list>                 the report's last line, `# exit N`, never 0 when the verdict
+#   live_close <list> [no soak]       the report's last line, `# exit N`, never 0 when the verdict
 #                                     failed (an empty list included)
 #   bubble_centre <windows> <pid>     the bubble's centre, `x y`, from scripts/rig-windows.swift's
 #                                     list: the app's one small square window above normal ones
@@ -675,8 +675,12 @@ recorded_count() {
 # ledger never reads such a run as green (review 1 of PR 959).
 # A check awaiting a slice (rig/awaiting-checks.txt) that reported its `not ok` does not turn the
 # exit line red: the verdict alone decides then (spec 1049, slice 1).
-live_close() {
-  if ! live_verdict "$1" > /dev/null; then
+# Issue 1156: <no soak> `true` for a run started with --no-soak, which was not asked for the soak,
+# idle or budgets: the verdict leaves those three out, as the workflow's does (judged_quarantine),
+# so their `# SKIP` lines (not run, never passed) do not turn the exit line red. They must still be
+# reported once. A run with the soak (the default, `false`) never leaves them out.
+live_close() { # <list> [no soak: true|false]
+  if ! live_verdict "$1" "$(judged_quarantine "${2:-false}" "")" > /dev/null; then
     [ "$failures" -ne 0 ] || failures=1
   else
     failures=0
@@ -889,7 +893,9 @@ budgets_verdict() {
 # checks; <first> and <retry> are the two runs' reports. Each check's line comes from the first run
 # when it was `ok` there, else from the retry when the retry reported it, else the first's. Reason
 # lines are left out (the evidence keeps both reports). `# exit N` last, from the merged lines.
-merge_reports() { # <checks> <first> <retry>
+# Issue 1156: <no soak> `true` for a hand start without the soak: a skip of the three checks it was
+# not asked for does not turn the exit line red (as in live_close); any other line of them does.
+merge_reports() { # <checks> <first> <retry> [no soak: true|false]
   local t line first retry n bad=0
   echo "# live"
   for t in $(live_names "$1"); do
@@ -919,7 +925,11 @@ merge_reports() { # <checks> <first> <retry>
     if [ "$line" = "not ok $t" ] && { [ "$line" = "$first" ] && not_reported "$2" "$t" || { [ "$line" = "$retry" ] && not_reported "$3" "$t"; }; }; then
       echo "#   reported 0 times, not once"
     fi
-    case "$line" in "ok $t") ;; *) bad=1 ;; esac
+    case "$line" in
+      "ok $t") ;;
+      "ok $t # SKIP "*) [ "${4:-false}" = true ] && [[ " $RETRY_LEAVES_OUT " == *" $t "* ]] || bad=1 ;;
+      *) bad=1 ;;
+    esac
   done
   echo "# exit $bad"
 }

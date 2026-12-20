@@ -260,8 +260,9 @@ expect 0 "the live workflow has a concurrency group of its own, apart from e2e-<
 # shellcheck disable=SC2016 # written as is
 night_soaks() {
   grep -qx "          NO_SOAK: \${{ github.event_name == 'workflow_dispatch' && !inputs.soak }}" "$1" \
-    && [ "$(grep -c 'NO_SOAK' "$1")" -eq 3 ] && grep -qx '          if \[ "\$NO_SOAK" = true \]; then soak_arg=(--no-soak); else soak_arg=(); fi' "$1" \
-    && grep -qF 'judged_quarantine \"\$1\" \"\$2\"" judged "$NO_SOAK" "$q")' "$1"
+    && [ "$(grep -c 'NO_SOAK' "$1")" -eq 4 ] && grep -qx '          if \[ "\$NO_SOAK" = true \]; then soak_arg=(--no-soak); else soak_arg=(); fi' "$1" \
+    && grep -qF 'judged_quarantine \"\$1\" \"\$2\"" judged "$NO_SOAK" "$q")' "$1" \
+    && grep -qF 'merge "$first" "$RUNNER_TEMP/live-retry/live.tap" "$NO_SOAK" > "$v/live.tap"' "$1"
 }
 # Review fixes of PR 962, wired: the retry only when needs_retry says so; the night judged on a copy
 # with the judged exclusions; the broken list passed to the issue body.
@@ -435,6 +436,32 @@ skip_counted() { soak_run "ok one" "ok soak # SKIP not measured: x"; ! grep -q "
 expect 0 "AC-8b-1: a soak not measured counts as reported, once" skip_counted
 soak_exit() { tap="$scratch/e.tap"; echo "# live" > "$tap"; echo "ok one" >> "$tap"; failures=0; report_measured soak 3 "not measured: x" > /dev/null; live_close "$scratch/checks-soak.txt" > /dev/null; [ "$(tail -1 "$tap")" = "# exit 1" ]; }
 expect 0 "AC-8b-1: a run whose soak was not measured ends its report non-zero" soak_exit
+# Issue 1156: a run started with --no-soak was not asked for the soak, idle or budgets. Its exit
+# line leaves those three out, as the workflow's verdict does (judged_quarantine), so the ledger
+# reads its checks as they ran; the three stay `# SKIP` (not run, never passed).
+printf 'live::one\nlive::soak\nlive::idle\nlive::budgets\n' > "$scratch/checks-ns.txt"
+no_soak_close() { # <no soak: true|false> <line of one>: the exit line
+  tap="$scratch/ns.tap"
+  printf '# live\n%s\n' "$2" > "$tap"
+  failures=0
+  for c in soak idle budgets; do report_measured "$c" 3 "not measured: not run (--no-soak)" > /dev/null; done
+  live_close "$scratch/checks-ns.txt" "$1" > /dev/null
+  tail -1 "$tap"
+}
+no_soak_green() { [ "$(no_soak_close true "ok one")" = "# exit 0" ] && grep -qx "ok soak # SKIP not measured: not run (--no-soak)" "$scratch/ns.tap"; }
+expect 0 "issue 1156: a run without the soak, every check it ran ok, ends '# exit 0' and keeps the three skips" no_soak_green
+no_soak_red() { [ "$(no_soak_close true "not ok one")" = "# exit 1" ]; }
+expect 0 "issue 1156: a run without the soak with a red check still ends '# exit 1'" no_soak_red
+night_unmeasured() { [ "$(no_soak_close false "ok one")" = "# exit 1" ]; }
+expect 0 "issue 1156: a run with the soak whose soak was not measured still ends '# exit 1'" night_unmeasured
+no_soak_unreported() {
+  tap="$scratch/ns2.tap"
+  printf '# live\nok one\n' > "$tap"
+  failures=0
+  live_close "$scratch/checks-ns.txt" true > /dev/null
+  [ "$(tail -1 "$tap")" != "# exit 0" ]
+}
+expect 0 "issue 1156: a run without the soak that does not report the three at all ends non-zero" no_soak_unreported
 expect 1 "AC-8b-1: a soak reported both ok and not measured is red" soak_run "ok one" "ok soak" "ok soak # SKIP not measured: x"
 
 # --- AC-32: the tracking issue ------------------------------------------------------------------
@@ -1132,6 +1159,14 @@ expect 0 "R-10: all ok after the retry ends '# exit 0'" merged_green
 printf '# live\nok one\n# exit 1\n' > "$scratch/m4.tap"
 merged_missing() { merge_reports "$scratch/checks-m.txt" "$scratch/m1.tap" "$scratch/m4.tap" | grep -qx "not ok two"; }
 expect 0 "R-10: a check red first and missing on the retry keeps its red line" merged_missing
+# Issue 1156: a hand start without the soak that needed the retry: its merged report leaves the
+# three skips out of its exit line too, and only then.
+printf 'live::one\nlive::soak\n' > "$scratch/checks-mn.txt"
+printf '# live\nnot ok one\nok soak # SKIP not measured: not run (--no-soak)\n# exit 1\n' > "$scratch/mn1.tap"
+printf '# live\nok one\nok soak # SKIP not measured: not run on the retry (design 9)\n# exit 0\n' > "$scratch/mn2.tap"
+merged_no_soak() { [ "$(merge_reports "$scratch/checks-mn.txt" "$scratch/mn1.tap" "$scratch/mn2.tap" "$1" | tr '\n' '|')" = "$2" ]; }
+expect 0 "issue 1156: a run without the soak, ok after the retry, ends its merged report '# exit 0'" merged_no_soak true "# live|ok one|ok soak # SKIP not measured: not run (--no-soak)|# exit 0|"
+expect 0 "issue 1156: a night with the soak not measured ends its merged report '# exit 1'" merged_no_soak false "# live|ok one|ok soak # SKIP not measured: not run (--no-soak)|# exit 1|"
 
 # --- The night's word for the tracking issue: red, green, or unreliable (green only on retry) ---
 printf 'live::one\nlive::two\n' > "$scratch/checks-n.txt"

@@ -189,7 +189,8 @@ finish() {
   stop
   [ -n "$fixture_pid" ] && kill "$fixture_pid" 2> /dev/null
   [ -n "$tone_pid" ] && kill "$tone_pid" 2> /dev/null
-  live_close "$checks"
+  # Issue 1156: a run without the soak leaves the three checks it never ran out of its exit line.
+  if [ "$soak" = 1 ]; then live_close "$checks" false; else live_close "$checks" true; fi
   if [ "$failures" -ne 0 ]; then
     echo "--- the app's output (last 40 lines) ---" >&2
     tail -40 "$work"/app*.out >&2
