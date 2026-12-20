@@ -1185,6 +1185,36 @@ panel_tab_read_verdict() {
   if [ "$3" != false ]; then echo "the ring is on after To do's tab event (lit: '${3}')"; bad=1; fi
   return "$bad"
 }
+# panel_tab_memory_verdict <tab shown on the first reopening> <on the second>: spec 391 R-14 as the
+# panel keeps it (slice 3's own step; AC-7's e2e::panel_opens_on_the_right_tab is slice 5's): the
+# panel closed on Chat opens on Chat again today, and closed again with no tab event (the slot's
+# own tab) still opens on Chat. Says each fault.
+panel_tab_memory_verdict() {
+  local bad=0
+  if [ "$1" != tab:chat ]; then echo "closed on Chat, the panel opened again on '${1}', not Chat"; bad=1; fi
+  if [ "$2" != tab:chat ]; then echo "closed again with no tab event, it opened on '${2}', not Chat"; bad=1; fi
+  return "$bad"
+}
+# panel_tab_memory: with the ring off, Chat's tab event, a close and a reopening, a close with no
+# tab event and a reopening; panel_tab_memory_verdict on what each reopening showed. Leaves the
+# panel open on To do.
+panel_tab_memory() {
+  local first=none second=none
+  rig_post /rig/panel/2 '{"n":1}' > /dev/null
+  sleep 0.5
+  rig_post /rig/bubble-click > /dev/null
+  until_n 5 panel_gone
+  rig_post /rig/bubble-click > /dev/null
+  if until_n 10 panel_read; then first=$(panel_shown_tab "$work/panel/tree.jsonl"); fi
+  panel_keep panel_tab_memory-first
+  rig_post /rig/bubble-click > /dev/null
+  until_n 5 panel_gone
+  rig_post /rig/bubble-click > /dev/null
+  if until_n 10 panel_read; then second=$(panel_shown_tab "$work/panel/tree.jsonl"); fi
+  panel_keep panel_tab_memory-second
+  rig_post /rig/panel/2 '{"n":0}' > /dev/null
+  panel_tab_memory_verdict "$first" "$second"
+}
 # seed_today_task <title>: an open task for today written straight into the store, as no command
 # writes one, so no change notice reaches the panel.
 seed_today_task() {
@@ -1202,8 +1232,8 @@ PANEL_TAB_READ_TASK="Water the plants"
 # before any tab event); the tab event for To do reaches it (`delivered: true`, through
 # `quick_panel::mac::deliver`; #1107); the reader finds three tabs and To do's seeded rows in order
 # with its count, To do shown. Then Chat's tab event, a task written into the store, and To do's
-# tab event: To do reads again and shows it, the ring still off (panel_tab_read_verdict). A
-# second click closes it.
+# tab event: To do reads again and shows it, the ring still off (panel_tab_read_verdict). Then
+# closed on Chat it reopens on Chat, twice (panel_tab_memory). A last click closes it on To do.
 panel_tabs_show_the_seed() {
   local t=panel_tabs_show_the_seed sent why before ring opened id
   mkdir -p "$work/panel"
@@ -1243,6 +1273,9 @@ panel_tabs_show_the_seed() {
         panel_keep "$t-tab-read"
         why=$(panel_tab_read_verdict "$work/panel/tree.jsonl" "$id" "$(ring_lit)")
         unseed_task "$PANEL_TAB_READ_TASK"
+      fi
+      if [ -z "$why" ]; then
+        why=$(panel_tab_memory)
       fi
       if [ -z "$why" ]; then ok "$t"; else not_ok "$t" "$why"; fi
     fi

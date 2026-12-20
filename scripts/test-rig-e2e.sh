@@ -319,6 +319,12 @@ verdict_is 1 "AC-7 (5.7): no row of that task after To do's tab event is red (ta
 verdict_is 1 "AC-7 (5.7): the ring on after To do's tab event is red" on_tree '{"id":"row:task:7"}\n' panel_tab_read_verdict 7 true
 verdict_is 1 "AC-7 (5.7): no task written is red" on_tree '{"id":"row:task:7"}\n' panel_tab_read_verdict '' false
 
+mem() { setup s3 > /dev/null && panel_tab_memory_verdict "$@"; }
+verdict_is 0 "R-14 (slice 3): closed on Chat, it reopens on Chat twice" mem tab:chat tab:chat
+verdict_is 1 "R-14 (slice 3): reopening on To do after closing on Chat is red (closed_on, last_closed)" mem tab:todo tab:todo
+verdict_is 1 "R-14 (slice 3): the second reopening on To do is red (the slot's tab, mac::open)" mem tab:chat tab:todo
+verdict_is 1 "R-14 (slice 3): no panel read on reopening is red" mem none none
+
 no_sheet() { setup s3 > /dev/null && no_web_sheet_verdict "$@"; }
 views='[{"kind":"hidden","label":null},{"kind":"card","label":"x"}]'
 verdict_is 0 "#1107: no sheet or ask view, no sheet drawn, pill_view gives none" no_sheet "$views" false false '{"ok":null}' '{"ok":{"kind":"card"}}'
