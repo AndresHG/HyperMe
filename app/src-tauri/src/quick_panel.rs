@@ -2272,7 +2272,8 @@ pub mod mac {
         let Some(k) = super::panel_key(key) else {
             return is_open();
         };
-        let fresh = super::reads_dictations_first(None, Some(k)).then(|| dictations_first(app));
+        let fresh = (is_open() && super::reads_dictations_first(None, Some(k)))
+            .then(|| dictations_first(app));
         let (done, menu) = {
             let mut guard = panel();
             let Some(p) = guard.as_mut().filter(|p| p.open) else {
@@ -2315,8 +2316,8 @@ pub mod mac {
     /// One decoded event from Swift or the rig (AC-2): handled by [`Panel::on_event`], then what
     /// the runtime does with it. Returns whether an open panel took it.
     pub fn deliver(app: &AppHandle, event: PanelEvent) -> bool {
-        let fresh =
-            super::reads_dictations_first(Some(&event), None).then(|| dictations_first(app));
+        let fresh = (is_open() && super::reads_dictations_first(Some(&event), None))
+            .then(|| dictations_first(app));
         let (done, menu) = {
             let mut guard = panel();
             let Some(p) = guard.as_mut().filter(|p| p.open) else {
@@ -3977,8 +3978,6 @@ mod tests {
         );
     }
 
-    /// Three dictations, as the golden file and the wiring test use them: a done one with a long
-    /// text, a second done one, and a failed one with its audio.
     /// Spec 1049 5.7, AC-7 (review of PR 1143): a switch to Dictations, by a click on its tab or
     /// ⌘3, reads it before the switch draws: the first frame shows the new read, never the rows
     /// of an older one, so no key acts on them. A read that a later one overtook is dropped.
@@ -4023,6 +4022,8 @@ mod tests {
         assert_eq!(*fake.drawn.borrow(), [vec!["dictation:42".to_owned()]]);
     }
 
+    /// Three dictations, as the golden file and the wiring test use them: a done one with a long
+    /// text, a second done one, and a failed one with its audio.
     fn three_dictations() -> Dictations {
         use panel_dictations::Dictation;
         let done = |id, at: &str, text: &str| Dictation {
