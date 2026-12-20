@@ -725,6 +725,79 @@ final class QuickPanelTests: XCTestCase {
         c.apply(.close(cause: 0))
     }
 
+    /// AC-8 (5.4, 5.6, R-32): an opening starts with nothing selected, as Rust opens it, so its
+    /// first frame shows no row grown, coloured or moving from the last opening, whether a mail
+    /// row was grown by the keys or by the pointer, or was still growing when the panel closed.
+    /// Live run 50623601575 read the tree at once and found mail:1 still grown, collapsing 120 ms
+    /// later; its review found the old selection's colour fading out on the first frame.
+    func testAnOpeningShowsNoRowGrownFromTheLastOne() throws {
+        let (c, list) = try todoPanel()
+        let mail = try XCTUnwrap(list.row("mail:14"))
+        let opening = todo { $0["selected"] = NSNull() }
+        let atRest = {
+            XCTAssertFalse(mail.grown)
+            XCTAssertEqual(mail.secondLine?.isHidden, true)
+            XCTAssertEqual(mail.rowHeight, Tokens.Size.rowHeight)
+            XCTAssertEqual(mail.layer?.backgroundColor, mail.restColor.cgColor)
+            XCTAssertNil(mail.layer?.animationKeys(), "no motion carried over")
+            XCTAssertFalse(list.moving)
+        }
+
+        // Selected by the keys, and still growing when the panel closes.
+        c.apply(.update(todo { $0["selected"] = "mail:14" }))
+        XCTAssertTrue(mail.grown)
+        XCTAssertNotNil(mail.layer?.animation(forKey: QuickPanelRowList.motionKey))
+        c.apply(.close(cause: 0))
+        c.apply(.open(model: opening, frame: frame, side: 1, parented: false))
+        atRest()
+        clock.advance(1)
+        atRest()
+
+        // Grown by the pointer.
+        mail.mouseEntered(with: NSEvent())
+        clock.advance(1)
+        XCTAssertTrue(mail.grown)
+        c.apply(.close(cause: 0))
+        c.apply(.open(model: opening, frame: frame, side: 1, parented: false))
+        atRest()
+        clock.advance(1)
+        XCTAssertFalse(mail.grown, "no timer left to grow it again")
+
+        // Still collapsing when the panel closes: no longer grown, but its second line was shown.
+        mail.mouseEntered(with: NSEvent())
+        clock.advance(1)
+        mail.mouseExited(with: NSEvent())
+        clock.advance(QuickPanelMotion.mailCollapseDelay + 0.01)
+        XCTAssertFalse(mail.grown)
+        XCTAssertEqual(mail.secondLine?.isHidden, false)
+        c.apply(.close(cause: 0))
+        c.apply(.open(model: opening, frame: frame, side: 1, parented: false))
+        atRest()
+
+        // Ticked when it closed, gone by the next opening: it leaves at once, with no fold; a row
+        // done while the panel was closed shows its circle filled, with no fill motion.
+        let task = try XCTUnwrap(list.row("task:12"))
+        c.apply(.update(todo {
+            $0["selected"] = NSNull()
+            (($0["rows"] as? NSMutableArray)?[2] as? NSMutableDictionary)?["done"] = true
+        }))
+        c.apply(.close(cause: 0))
+        c.apply(.open(model: todo {
+            $0["selected"] = NSNull()
+            ($0["rows"] as? NSMutableArray)?.removeObject(at: 2)
+            for case let row as NSMutableDictionary in ($0["rows"] as? NSMutableArray) ?? []
+            where row["id"] as? String == "task:15" { row["done"] = true }
+        }, frame: frame, side: 1, parented: false))
+        XCTAssertEqual(list.row("task:15")?.doneCircle?.filled, true)
+        XCTAssertTrue(list.folding.isEmpty)
+        XCTAssertNil(task.superview)
+        for view in list.rows {
+            XCTAssertNil(view.layer?.animationKeys(), view.row.id)
+            XCTAssertNil(view.doneCircle?.fill.animationKeys(), view.row.id)
+        }
+        c.apply(.close(cause: 0))
+    }
+
     /// AC-8 (R-10, 5.6, 7.3): the pointer resting 250 ms on a mail row grows it; leaving collapses
     /// it 120 ms later; while it grows, hover changes wait; crossing to its buttons never collapses
     /// it; a short pass never grows it; hover never moves the selection. Tracked while another app
