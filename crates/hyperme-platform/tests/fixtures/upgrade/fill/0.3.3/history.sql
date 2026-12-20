@@ -1,6 +1,6 @@
 -- db: history/history.sqlite3
 -- Invented dictations, an edit, a chat, a command, usage and traces (T-8, #930), in 0.2.0's
--- schema, which 0.3.0, 0.3.1 and 0.3.2 kept. No audio files: audio_bytes is 0. Times are Unix ms in November 2026.
+-- schema, which 0.3.0 to 0.3.3 kept. No audio files: audio_bytes is 0. Times are Unix ms in November 2026.
 INSERT INTO dictations (id, started_ms, finished_ms, app, language, text, state, message,
                         audio_bytes, transcript, first_text, kind, instruction, original)
 VALUES

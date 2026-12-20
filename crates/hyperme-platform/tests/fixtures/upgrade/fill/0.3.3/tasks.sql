@@ -48,7 +48,8 @@ VALUES
   ('weekly-review', 'prompt', 'at 08:30 1111100', 1, 60, '', 'List what I finished this week.',
    1795336800000, 'ok', 0, NULL);
 -- A mail thread hidden with the quick panel's Not now (mail_not_now, added in 0.3.3): an update
--- must keep it hidden until a newer message arrives. Time in Unix seconds, November 2026.
+-- must keep it hidden until a newer message arrives, whatever the account's features. Its mark is
+-- sender, newline, snippet, as 0.3.3 writes it. Time in Unix seconds, November 2026.
 INSERT INTO mail_not_now (account, thread, received_at, mark)
 VALUES
-  ('google:work', 'thread-invented-1', 1795455000, 'Sam Example: Notes from the workshop');
+  ('google:work', 'thread-invented-1', 1795455000, 'sam@example.com' || char(10) || 'Notes from the workshop');
