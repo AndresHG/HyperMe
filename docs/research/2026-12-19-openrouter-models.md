@@ -216,11 +216,13 @@ charged cost is the sum of `usage.cost` on the general set.
   accepted fields.
 - **Which setups.** To stay under the USD 5 of Ultra credits, only the six setups with 80 % or
   more right on the bench's checks were judged (coordinator, 19 December 2026).
-  - The other four wait for the owner's answer: Gemma, Gemini Flash-Lite, gpt-oss-120b and
-    gpt-oss-20b, about USD 1.6 more.
+  - The owner then allowed up to USD 6 of Ultra in all. Gemma and Gemini Flash-Lite were judged
+    in a second pass, which cost USD 2.19, more than the estimate: with two setups per case, each
+    prompt's fixed part is shared by fewer answers. That passed the USD 6, so gpt-oss-120b and
+    gpt-oss-20b were not judged. Their bench scores (61 to 70 % right) already put them lowest.
   - Their rows can be added by judging their calls alone with the same command (`--calls` on
     their lines of `split-3.jsonl`). Judging them alone keeps the six rows below as they are, but
-    those four rows come from a separate pass, so compare them as such.
+    the rows marked "second pass" come from a separate pass, so compare them as such.
 
 | Setup | Judged (right route) | Fields, mean of 1 to 5 | Accepted / judged | Accepted of 480 | Accepted, English / Spanish (of 241 / 239) | vs Haiku: only setup / only Haiku accepted, p |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -230,10 +232,10 @@ charged cost is the sum of `usage.cost` on the general set.
 | GLM 5.3 Flash | 442 | 4.33 | 363 / 442 | 363 (75.6 %) | 188 / 175 | 26 / 80, 1e-7 |
 | DeepSeek v4.1 Flash | 426 | 4.39 | 352 / 426 | 352 (73.3 %) | 177 / 175 | 18 / 83, 4e-11 |
 | Qwen4 35b | 408 | 4.22 | 317 / 408 | 317 (66.0 %) | 160 / 157 | 32 / 132, 1e-15 |
-| Gemma 4 26b | not judged yet | | | | | |
-| Gemini 3.5 Flash-Lite | not judged yet | | | | | |
-| gpt-oss-120b | not judged yet | | | | | |
-| gpt-oss-20b | not judged yet | | | | | |
+| Gemma 4 26b (second pass) | 387 | 4.45 | 326 / 387 | 326 (67.9 %) | 164 / 162 | 23 / 114, 1e-15 |
+| Gemini 3.5 Flash-Lite (second pass) | 376 | 4.54 | 325 / 376 | 325 (67.7 %) | 160 / 165 | 25 / 117, 2e-15 |
+| gpt-oss-120b | not judged | | | | | |
+| gpt-oss-20b | not judged | | | | | |
 
 ### Second judge: GPT-6.2 Sol on a sample
 
@@ -265,6 +267,8 @@ clips). The judge's scale is 1 to 5, and its intervals are 95 % against today's 
 | gpt-oss-20b today (Groq direct, A2) | 2.62 | baseline | 316 / 604 | 0 | – | 481 / 770 | 4 | – |
 | gpt-oss-120b (Groq direct, A2) | 3.07 | +0.2 to +0.7 | 623 / 982 | 0 | – | 749 / 1,145 | 17 | – |
 | Qwen 3.8 27b, preview (Groq direct, A2) | 3.10 | +0.2 to +0.7 | 344 / 675 | 0 | – | 480 / 860 | 6 | – |
+| gpt-oss-20b today, re-timed 19 Dec (Groq direct) | not judged | – | 253 / 436 | 0 | – | 414 / 656 | 2 | – |
+| Qwen 3.8 27b, re-timed 19 Dec (Groq direct) | not judged | – | 331 / 726 | 0 | – | 513 / 902 | 7 | – |
 | gpt-oss-20b (Groq via OpenRouter) | 2.50 | -0.3 to +0.0, tie | 359 / 589 | 0 | – | 543 / 778 | 3 | 0.131 |
 | gpt-oss-120b (Cerebras) | 3.10 | +0.3 to +0.7 | 384 / 547 | 0 | – | 533 / 719 | 2 | 0.325 |
 | Gemini 3.5 Flash-Lite (Google AI Studio) | 2.86 | +0.0 to +0.5 | 529 / 750 | 0 | – | 711 / 981 | 9 | 0.366 |
@@ -281,6 +285,8 @@ With AssemblyAI (208 / 329 ms), the totals are:
 | 20b today (Groq direct) | 537 / 842 | 7 |
 | 120b (Groq direct) | 835 / 1,259 | 22 |
 | Qwen 3.8 27b (Groq direct) | 558 / 939 | 10 |
+| 20b today, re-timed 19 Dec (Groq direct) | 508 / 737 | 3 |
+| Qwen 3.8 27b, re-timed 19 Dec (Groq direct) | 562 / 1,021 | 8 |
 | gpt-oss-20b (Groq via OpenRouter) | 613 / 825 | 7 |
 | gpt-oss-120b (Cerebras) | 611 / 809 | 5 |
 | Gemini 3.5 Flash-Lite | 764 / 1,058 | 17 |
@@ -312,9 +318,19 @@ With AssemblyAI (208 / 329 ms), the totals are:
 - **A2's Groq rows in this pass.** The judge scored A2's three Groq runs again in this pass:
   2.62, 3.07 and 3.10, against 2.52, 2.98 and 3.07 in A2's own pass. The order is the same, but
   compare within this table.
-- **Groq re-timing.** Timing today's 20b and Qwen on Groq again in this sitting needs the free
-  Groq quota. That waits for the window before its daily reset (standing rule) and is not in
-  this table yet.
+- **Groq re-timing (the two "re-timed 19 Dec" rows).** Today's 20b and Qwen 3.8 ran again on
+  Groq direct, one after the other in one sitting on 19 December, 21:52 to 22:02 CET. This was
+  the free quota's window before its daily reset, and 56 requests per model were left after it.
+  The run used A2's configs and 7 s pacing on the same 42 saved transcripts, with
+  hyperme-quality from this branch. There were no fallbacks and no failures.
+  - 20b: cleanup 253 / 436 ms, total 414 / 656 with Speechmatics, 2 of 42 over 800 ms.
+  - Qwen: cleanup 331 / 726 ms, total 513 / 902, 7 of 42 over 800 ms.
+  - In A2's earlier sittings, which were separate, the two were level at p50 (316 and 344 ms).
+    Side by side, Qwen is about 80 ms slower at p50 and about 290 ms slower at p90.
+  - The re-time is timing only, with no judge run, so Ultra was not used. The judge scores stay
+    the ones above.
+  - This sitting is still not the OpenRouter sitting (05:16 to 05:38). It is in the evening, not
+    at dawn, so it does not measure OpenRouter's overhead either.
 
 ## Reading
 
@@ -333,8 +349,8 @@ What the numbers say, for the owner to weigh. No default changes here.
     the mail thread it gets 174 right against Haiku's 179, with 7 past the deadline.
 - **Every other model is below Haiku direct** on the bench's check, with the day counted or not.
   - All are at p < 0.001 except GLM, whose p is 0.014 with the day not counted.
-  - Of these, the fields judge has only GLM, DeepSeek, Qwen4 and Haiku via OpenRouter so far.
-    All four are below Haiku there too, at p < 0.001.
+  - The fields judge has every one of these but gpt-oss-120b and 20b. All are below Haiku there
+    too, at p < 0.001.
   - GLM 5.3 Flash and DeepSeek v4.1 Flash come closest: 73 to 76 % accepted against 87 %, at
     p50 0.7 to 0.85 s.
   - The open gpt-oss models are the fastest (p50 0.28 to 0.39 s) and the least right: 61 % and
@@ -351,9 +367,14 @@ What the numbers say, for the owner to weigh. No default changes here.
     (20b today: 4).
   - It costs about 2.5 times 20b's charged cost: USD 0.33 against 0.13 per 1,000 dictations.
   - Its score ties A2's Groq 120b and Qwen 3.8 rows (3.07 and 3.10).
-  - The times can't be compared yet. Groq's rows (120b 623 / 982, Qwen 344 / 675) were timed in
-    A2's daytime sittings on 17 and 18 December; these rows at 05:16 to 05:38 on 19 December.
-    The Groq re-time in the same sitting is still to come.
+  - Its times come from another sitting than Groq's rows, so they compare only roughly:
+    - Groq's 120b (623 / 982) and Qwen (344 / 675) were timed in A2's daytime sittings on 17
+      and 18 December.
+    - These rows were timed at 05:16 to 05:38 on 19 December.
+    - The evening re-time of 20b and Qwen on Groq direct (19 December, one sitting) gave 20b
+      253 / 436 and Qwen 331 / 726.
+    - Groq's own timings spread by about 60 ms at p50 between sittings, so a gap of that size
+      between hosts is not a finding.
 - **GLM, DeepSeek and Gemma score highest (3.12 to 3.21) but are too slow for 800 ms.** Their
   totals are 0.95 to 1.4 s at p50, and at the app's 1.5 s deadline they fall back to the raw
   transcript on 3 to 16 of 42 dictations.
@@ -410,7 +431,16 @@ about 120) against the 933 answers after 02:09 (load about 5).
 ## Spend
 
 The owner's cap for paid calls in this study is USD 10, with a stop at 8 (18 December 2026). The
-Ultra credits for the judge were kept under USD 5 (coordinator, 19 December 2026).
+The owner allowed up to USD 6 of Ultra credits for the judges (19 December 2026). The second
+fields pass took the total past it, to USD 6.49, and judging stopped there.
+
+**Lesson: the overspend.** The second pass was estimated at about USD 0.8 and cost USD 2.19.
+- The estimate scaled the six-setup pass by the number of answers.
+- The judge's prompt carries a fixed part for each case (the rules, the case, the expected
+  fields) whatever the number of setups. Six setups shared it; two setups paid almost the same
+  fixed part for a third of the answers.
+- Before a judge pass, estimate from a `--limit 20` run of that same set of setups, not from
+  another pass. Run passes in pieces small enough that the last piece cannot cross the limit.
 
 | Item | Paid by | USD |
 | --- | --- | --- |
@@ -420,7 +450,8 @@ Ultra credits for the judge were kept under USD 5 (coordinator, 19 December 2026
 | **Total on API keys** (cap USD 10) | | **about 5.2** |
 | Fields judge: 20-case cost check and the 6 setups (Opus 5.5) | Ultra credits | 0.17 + 3.13 |
 | Cleanup judge, 11 runs (Opus 5.5) | Ultra credits | 1.00 |
-| **Total on Ultra credits** | | **4.30** |
+| Fields judge, second pass: Gemma and Gemini Flash-Lite (Opus 5.5) | Ultra credits | 2.19 |
+| **Total on Ultra credits** (owner's limit USD 6) | | **6.49** |
 
 - The stalled first run cost about USD 0.17 on OpenRouter, and none of its answers are used. It
   stopped when the Mac went to sleep on battery; the rerun kept the Mac awake.
