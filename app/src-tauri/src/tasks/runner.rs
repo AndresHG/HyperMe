@@ -71,6 +71,20 @@ pub(crate) fn today_of(zone: &dyn Zone, rules: &DayRules, at: UtcDateTime) -> (D
     (today, ms(began))
 }
 
+/// When the day [`today_of`] counts at `at` ends: the next day's start, with the zone's offset a
+/// day on (a change of clock in between moves it), as Unix ms. The quick panel reads To do again
+/// then, so its header's date is today's (spec 1049 AC-7).
+pub(crate) fn next_day_start(
+    zone: &dyn Zone,
+    rules: &DayRules,
+    at: UtcDateTime,
+) -> Result<i64, String> {
+    let (today, _) = today_of(zone, rules, at);
+    let next = today.next_day().ok_or("today is the last day")?;
+    let offset = zone.offset_at(at + time::Duration::DAY);
+    Ok(ms(rules.starts_at(next).assume_offset(offset).to_utc()))
+}
+
 /// Today as Home shows it, from the store at `now` (R-10, R-21).
 pub(super) async fn load_today(
     store: &SqliteTaskStore,

@@ -2489,3 +2489,30 @@ fn issue902_the_day_answer_and_chat_see_every_todo_of_today() {
     assert!(listed.contains("Planned tomorrow"), "{listed}");
     assert!(!listed.contains("Typed to-do"), "{listed}");
 }
+
+/// Spec 1049 AC-7 (the header's date, frames A and C): today ends at the next day's start, in
+/// the offset the zone has a day on. At 14:00 UTC on Saturday 24 October 2026 the Mac is on UTC+2
+/// until 01:00 UTC on Sunday, then UTC+1: Sunday's 04:00 is 03:00 UTC, not 02:00.
+#[test]
+fn today_ends_at_the_next_day_start_in_the_offset_then() {
+    struct Autumn;
+    impl hyperme_core::schedule::Zone for Autumn {
+        fn offset_at(&self, at: UtcDateTime) -> UtcOffset {
+            let change = time::macros::utc_datetime!(2026-10-25 01:00);
+            UtcOffset::from_hms(if at < change { 2 } else { 1 }, 0, 0).unwrap()
+        }
+    }
+    let at = time::macros::utc_datetime!(2026-10-24 14:00);
+    let end = time::macros::utc_datetime!(2026-10-25 03:00);
+    assert_eq!(
+        next_day_start(&Autumn, &DayRules::default(), at),
+        Ok(ms(end))
+    );
+    // Before the day start, today is still yesterday: at 01:00 local it ends at 04:00 the same date.
+    let early = time::macros::utc_datetime!(2026-11-17 00:00);
+    let ends = time::macros::utc_datetime!(2026-11-17 03:00);
+    assert_eq!(
+        next_day_start(&FixedClock(early), &DayRules::default(), early),
+        Ok(ms(ends))
+    );
+}

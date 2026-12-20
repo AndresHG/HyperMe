@@ -317,7 +317,32 @@ fn marks(app: Option<&tauri::AppHandle>) -> Option<serde_json::Value> {
     Some(serde_json::json!({
         "lit": crate::waiting_mark::on(),
         "parked": crate::runtime::draft_is_parked(app),
+        "todo_reads": todo_reads(),
     }))
+}
+
+/// Spec 1049 AC-7 (frames A and C): when the quick panel's last reads of To do that it took
+/// began, as Unix ms, oldest first, so a test sees the read the panel makes by itself on the
+/// minute.
+static TODO_READS: std::sync::Mutex<Vec<u64>> = std::sync::Mutex::new(Vec::new());
+
+/// How many of the panel's reads [`TODO_READS`] keeps.
+const TODO_READS_KEPT: usize = 32;
+
+/// Under a scenario, keeps when a read of To do the quick panel took began (`at`, Unix ms).
+pub fn note_todo_read(at: u64) {
+    if scenario().is_none() {
+        return;
+    }
+    let mut reads = TODO_READS.lock().unwrap_or_else(|p| p.into_inner());
+    reads.push(at);
+    let over = reads.len().saturating_sub(TODO_READS_KEPT);
+    reads.drain(..over);
+}
+
+/// The reads [`note_todo_read`] kept, for `/rig/marks`.
+fn todo_reads() -> Vec<u64> {
+    TODO_READS.lock().unwrap_or_else(|p| p.into_inner()).clone()
 }
 
 /// Spec 1049 AC-8: the addresses the app asked the system to open under a scenario, in order

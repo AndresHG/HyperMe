@@ -73,6 +73,8 @@ tests="$tests panel_todo_follows_a_change no_web_sheet_with_the_native_panel"
 # Spec 1049 AC-7 (frames A and C, review of slice 3): the header's date and Open in HyperMe, the
 # event card's "in …" line, and Retry only after a read of To do that failed (`panel`).
 tests="$tests panel_header panel_event_card_says_when panel_retry_after_a_failed_read"
+# Spec 1049 AC-7 (frames A and C): while the panel shows, To do reads again by itself on the minute.
+tests="$tests panel_reads_again_on_the_minute"
 # Spec 1049 AC-8, in the same start, in this order: the store's tasks are ticked and the issue
 # closed as they go, and Draft, last, leaves a card that clear_pill ends.
 tests="$tests panel_join_and_review panel_undo_after_a_reopen panel_tick_and_undo panel_github_close_needs_yes"
@@ -1180,6 +1182,30 @@ panel_task_order_verdict() {
   fi
 }
 
+# panel_mail_age <tree>: the age line of the first mail row (the row's text that is not its
+# title), as the reader prints it; empty when there is none.
+panel_mail_age() {
+  jq -rs '. as $a
+    | ([range(0; length) | select(($a[.].id // "") | startswith("row:mail:"))] | first) as $i
+    | if $i == null then empty else
+        $a[$i] as $r
+        | $a[$i + 1:] | (map(.depth <= $r.depth) | index(true)) as $end | .[:($end // length)]
+        | map(select(.role == "AXStaticText" and (.value // "") != ($r.title // "")) | .value // "")
+        | last // empty
+      end' "$1" 2> /dev/null
+}
+# panel_mail_age_verdict <tree>: AC-7 (frames A and C): the seed's mail row says its thread's age
+# as the mockups write it (now, 12 min, 2 h, yesterday: the seed's newest message is no older than
+# the day before), not a date from the thread's time read wrong. Says the fault.
+panel_mail_age_verdict() {
+  local age
+  age=$(panel_mail_age "$1")
+  if ! printf '%s\n' "$age" | grep -Eqx 'now|[0-9]+ min|[0-9]+ h|yesterday'; then
+    echo "the mail row's age says '${age}', not now, minutes, hours or yesterday"
+    return 1
+  fi
+}
+
 # panel_ring_verdict <lit before> <lit after>: AC-7's "showing To do clears both parts of the
 # ring", from /rig/marks' `lit` (the whole mark: Today's new items and the waiting items) read
 # before the click on Hyper and after To do showed. On before, off after; says the fault.
@@ -1299,6 +1325,7 @@ panel_tabs_show_the_seed() {
       order=$(panel_task_order_verdict "$work/panel/tree.jsonl" \
         "$(task_db "SELECT id FROM task WHERE title = 'Renew the passport' ORDER BY id LIMIT 1")" \
         "$(github_task)") || why="${why:+$why; }$order"
+      order=$(panel_mail_age_verdict "$work/panel/tree.jsonl") || why="${why:+$why; }$order"
       ring=$(panel_ring_verdict "$before" "$opened") || why="${why:+$why; }on opening, $ring"
       if [ -z "$why" ]; then
         rig_post /rig/panel/2 '{"n":1}' > /dev/null
@@ -1725,6 +1752,36 @@ panel_event_card_says_when() {
   if why=$(panel_open); then
     panel_keep "$t"
     why=$(panel_soon_verdict "$work/panel/tree.jsonl")
+  fi
+  panel_close
+  report "$t" "$why"
+}
+
+# panel_minute_read_verdict <reads> <minute>: AC-7 (frames A and C): among the panel's reads of To
+# do (/rig/marks' `todo_reads`, a JSON array of the Unix ms each began), one began on the minute
+# (Unix ms), within 1.5 s after it: To do read again by itself, as its "in …" line asks. Says the fault.
+panel_minute_read_verdict() {
+  if ! jq -e --argjson m "$2" 'type == "array" and any(.[]; . >= $m and . <= $m + 1500)' <<< "$1" > /dev/null 2>&1; then
+    echo "no read of To do began within 1.5 s after the minute ($2); the reads began at: ${1:-none}"
+    return 1
+  fi
+}
+# AC-7 (frames A and C): with the event's "in …" line on To do and nothing else done, To do reads
+# again by itself on the next minute (panel_todo::read_again_at, quick_panel's read_again). The
+# minute is at least 3 s away, so the panel's own read on opening is not taken for it.
+panel_reads_again_on_the_minute() {
+  local t=panel_reads_again_on_the_minute why now minute
+  if why=$(panel_open); then
+    panel_keep "$t"
+    if [ -z "$(panel_text "$work/panel/tree.jsonl" soon:event:next)" ]; then
+      why="no 'in …' line on the event row, so To do has no minute to read again at"
+    else
+      now=$(now_ms)
+      minute=$(((now / 60000 + 1) * 60000))
+      [ $((minute - now)) -ge 3000 ] || minute=$((minute + 60000))
+      sleep "$(awk -v ms=$((minute - now + 2000)) 'BEGIN { printf "%.3f", ms / 1000 }')"
+      why=$(panel_minute_read_verdict "$(rig_get /rig/marks | jq -c '.todo_reads' 2> /dev/null)" "$minute")
+    fi
   fi
   panel_close
   report "$t" "$why"

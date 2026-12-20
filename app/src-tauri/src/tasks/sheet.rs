@@ -140,11 +140,7 @@ pub(crate) fn needs_ok_now(app: &tauri::AppHandle) -> Vec<ConnectorWait> {
 pub(crate) fn next_day_starts_ms(app: &tauri::AppHandle) -> Result<i64, String> {
     use hyperme_platform::presence::MacClock;
     let (_, rules) = state(app)?;
-    let now = UtcDateTime::now();
-    let (today, _) = today_of(&MacClock, &rules, now);
-    let next = today.next_day().ok_or("today is the last day")?;
-    let offset = MacClock.offset_at(now + time::Duration::DAY);
-    Ok(ms(rules.starts_at(next).assume_offset(offset).to_utc()))
+    next_day_start(&MacClock, &rules, UtcDateTime::now())
 }
 
 /// When today began as [`today_now`] counts it, as Unix milliseconds, and the local offset now:

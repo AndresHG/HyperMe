@@ -1636,6 +1636,8 @@ pub mod mac {
     /// slice 3: a late, older read never replaces a newer one).
     async fn read_todo(app: &AppHandle, opening: u64) {
         let n = todo().todo.next_read();
+        #[cfg(feature = "rig")]
+        let began = now_ms();
         let read = read(app).await;
         {
             let guard = panel();
@@ -1649,6 +1651,8 @@ pub mod mac {
             read_again(app, opening, read.again);
             let list = read.keep(&mut t);
             t.todo.read(list, now_ms());
+            #[cfg(feature = "rig")]
+            crate::rig::note_todo_read(began);
         }
         draw(app);
     }

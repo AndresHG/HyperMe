@@ -718,7 +718,9 @@ and while the panel shrinks the offset is the one geometry gives for that frame.
   Dictations say spec 391 R-22's lines; the panel opens on To do while the ring is on and the first time each day, otherwise on
   the last tab; a dictation's line is cut to one line; Chat shows the thread, New and "Older chats in HyperMe"; a click on a
   dictation puts its text on the clipboard at once, ⌘↵ pastes it again into the fixture, a failed
-  one shows Retry, a double-click opens History at it, and ↵ on a selected one copies it. [check: e2e::panel_tabs_show_the_seed,
+  one shows Retry, a double-click opens History at it, and ↵ on a selected one copies it; a mail
+  row says its thread's age (frames A and C), and while the panel shows, To do reads again by
+  itself on the minute. [check: e2e::panel_tabs_show_the_seed, e2e::panel_reads_again_on_the_minute,
   e2e::panel_opens_on_the_right_tab, e2e::panel_dictation_actions, live::panel_paste_again]
 - AC-8 (R-10, R-11, R-13, R-14a): end to end: a hovered and a selected mail row show Reply, Draft
   and ⋯; Reply opens the thread's Gmail address (the rig records the URL opened); Draft closes the

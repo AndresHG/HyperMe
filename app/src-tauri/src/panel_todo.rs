@@ -966,6 +966,9 @@ mod tests {
             "a clock ahead"
         );
         assert_eq!(mail_age(now - 12 * MIN, now, day_start, offset), "12 min");
+        // The edges: a minute is "1 min", an hour "1 h".
+        assert_eq!(mail_age(now - MIN, now, day_start, offset), "1 min");
+        assert_eq!(mail_age(now - HOUR, now, day_start, offset), "1 h");
         assert_eq!(
             mail_age(now - 2 * HOUR - 10 * MIN, now, day_start, offset),
             "2 h"
@@ -1705,6 +1708,11 @@ mod tests {
         assert_eq!(long_day("today"), None);
         assert_eq!(in_minutes(45), "in 45 min");
         assert_eq!(in_minutes(90), "in 1 h 30 min");
+        assert_eq!(
+            in_minutes(60),
+            "in 1 h 0 min",
+            "an hour, as Home's duration says it"
+        );
         let list = build(
             &Source {
                 event: Some(event(None)),
@@ -1779,6 +1787,15 @@ mod tests {
             "Close in Linear?"
         );
         assert_eq!(short_question("Close it?"), "Close it?");
+        // No number after '#', and a name with a space, are not references: no name is shown.
+        assert_eq!(
+            short_question("Close repo# in GitHub too?"),
+            "Close in GitHub?"
+        );
+        assert_eq!(
+            short_question("Close bug 7 in Linear too?"),
+            "Close in Linear?"
+        );
         let mut todo = todo_with(vec![line(1, &[])]);
         todo.offer = Some(Offer {
             task: 1,

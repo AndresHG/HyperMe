@@ -224,6 +224,38 @@ order_case() { # <want 0|1> <case> <task ids in the tree's order>
 order_case 0 "AC-7 (5.7): the overdue task's row, then the GitHub task's" "5 9"
 order_case 1 "AC-7 (5.7): the GitHub task before the overdue task is red" "9 5"
 order_case 1 "AC-7 (5.7): a task row missing is red" "5"
+age_case() { # <want 0|1> <case> <age line>
+  local want=$1 name=$2 got=0
+  (
+    setup tabs > /dev/null
+    {
+      printf '{"depth":2,"id":"row:task:1","role":"AXGroup","title":"Renew the passport"}\n'
+      printf '{"depth":3,"id":null,"role":"AXStaticText","value":"overdue"}\n'
+      printf '{"depth":2,"id":"row:mail:2","role":"AXGroup","title":"Sam Rivera · Lunch"}\n'
+      printf '{"depth":3,"id":null,"role":"AXStaticText","value":"Sam Rivera · Lunch"}\n'
+      [ -z "$3" ] || printf '{"depth":3,"id":null,"role":"AXStaticText","value":"%s"}\n' "$3"
+      printf '{"depth":2,"id":"click-to-choose","role":"AXStaticText","value":"Click to choose"}\n'
+    } > "$work/tree.jsonl"
+    panel_mail_age_verdict "$work/tree.jsonl"
+  ) > "$scratch/tabs.out" 2>&1 || got=1
+  if [ "$got" = "$want" ]; then pass "$name"; else fail "$name (said: $(tr '\n' ' ' < "$scratch/tabs.out"))"; fi
+}
+age_case 0 "AC-7: a mail row that says now" "now"
+age_case 0 "AC-7: a mail row that says 12 min" "12 min"
+age_case 0 "AC-7: a mail row that says 2 h" "2 h"
+age_case 0 "AC-7: a mail row that says yesterday" "yesterday"
+age_case 1 "AC-7: a mail row dated from a thread time read wrong (1 Jan) is red" "1 Jan"
+age_case 1 "AC-7: a mail row with no age is red (Click to choose is not its age)" ""
+minute_case() { # <want 0|1> <case> <reads json>
+  local want=$1 name=$2 got=0
+  (setup tabs > /dev/null && panel_minute_read_verdict "$3" 1800000060000) > "$scratch/tabs.out" 2>&1 || got=1
+  if [ "$got" = "$want" ]; then pass "$name"; else fail "$name (said: $(tr '\n' ' ' < "$scratch/tabs.out"))"; fi
+}
+minute_case 0 "AC-7: a read that began 5 ms after the minute" "[1800000010000,1800000060005]"
+minute_case 1 "AC-7: no read after the opening's is red" "[1800000010000]"
+minute_case 1 "AC-7: a read just before the minute is red" "[1800000010000,1800000059995]"
+minute_case 1 "AC-7: a read 5 s after the minute is red" "[1800000010000,1800000065000]"
+minute_case 1 "AC-7: no reads at all (null) is red" "null"
 empty_tree() { (setup tabs > /dev/null && : > "$work/tree.jsonl" && panel_tabs_verdict "$work/tree.jsonl") > /dev/null 2>&1; }
 if empty_tree; then fail "AC-7: a tree with nothing in it is red"; else pass "AC-7: a tree with nothing in it is red"; fi
 
