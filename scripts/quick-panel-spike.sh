@@ -205,7 +205,8 @@ mkdir -p "$HOME/Library/Application Support/HyperMe Dev"
 [ -f "$HOME/Library/Application Support/HyperMe Dev/config.toml" ] ||
   : > "$HOME/Library/Application Support/HyperMe Dev/config.toml"
 mkfifo "$gate_in"
-sh "$root/scripts/gate-391.sh" --only sheet --out "$work/gate-sheet.md" "$gate_bin" < "$gate_in" > "$work/gate.out" 2> "$gate_err" &
+# Under the owner's language (es_ES, a comma decimal mark): run A failed there at once.
+LC_ALL=es_ES.UTF-8 sh "$root/scripts/gate-391.sh" --only sheet --out "$work/gate-sheet.md" "$gate_bin" < "$gate_in" > "$work/gate.out" 2> "$gate_err" &
 gate_pid=$!
 exec 3> "$gate_in"
 # shellcheck disable=SC2329 # called through until_n
