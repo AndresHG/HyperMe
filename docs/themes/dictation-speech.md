@@ -254,6 +254,16 @@ how Hyper shows that it is listening ([hyper-panel-look.md](hyper-panel-look.md)
   running out mid-session is not tested yet, with the release-to-text time above
   ([#1053](https://github.com/AndresHG/hyperme/issues/1053)). The live check on the owner's key
   waits on him ([#1051](https://github.com/AndresHG/hyperme/issues/1051)).
+- Sound very quiet for a few seconds after a dictation, with a Bluetooth headset
+  ([#1075](https://github.com/AndresHG/hyperme/issues/1075)): not reproduced on 0.3.2 on
+  20 December 2026, with the headset's conversation feature already off and HyperMe's mute on or
+  off. Three causes stay open: HyperMe's mute given back late on a Bluetooth output, the
+  headset's own microphone in use (lid closed or the Mac's microphone unavailable), or the
+  headset's adaptive sound. Each dictation's trace now holds the mute and the restore
+  (`output_mute`, `output_restore`: whether each worked, the output's kind and sample rate, never
+  its name), and Report a problem shows them on the dictation's line, so the next report tells
+  the causes apart. A sample rate of 16 or 24 kHz on a Bluetooth output means its microphone was
+  in use.
 - Provider follow-ups: a model per task ([#620](https://github.com/AndresHG/hyperme/issues/620)),
   self-hosted providers ([#261](https://github.com/AndresHG/hyperme/issues/261)).
 

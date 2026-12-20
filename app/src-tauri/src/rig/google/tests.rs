@@ -378,8 +378,14 @@ fn the_seed_is_dated_to_the_run() {
 }
 
 fn panel_seed() -> Seed {
+    rig_seed("panel.toml")
+}
+
+fn rig_seed(name: &str) -> Seed {
     let file = std::fs::canonicalize(
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../rig/google/panel.toml"),
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../rig/google")
+            .join(name),
     )
     .unwrap();
     seed(&google(file)).unwrap()
@@ -410,6 +416,41 @@ fn an_event_is_placed_later_today() {
     let late = later_today(seed, datetime!(2027-01-15 22:40 UTC), offset!(+1)).unwrap();
     assert_eq!(at(&late.events[0].start), datetime!(2027-01-15 23:50 +1));
     assert_eq!(at(&late.events[0].end), datetime!(2027-01-15 23:59 +1));
+}
+
+/// Spec 1049 AC-7 (Join on the event to come), issue #1154: at any hour a run starts, in any zone,
+/// each panel seed's event with the meeting link is the next one to come: no other event is under
+/// way or starts before it. The seed's other event, dated to the run, landed at 15:00 UTC on the
+/// run's day, so from 14:00 to 16:00 UTC Join opened nothing.
+#[test]
+fn the_event_with_the_link_is_always_the_next() {
+    use time::macros::{datetime, offset};
+    let at =
+        |s: &str| OffsetDateTime::parse(s, &time::format_description::well_known::Rfc3339).unwrap();
+    for (name, offset) in ["panel.toml", "panel-http.toml"].into_iter().flat_map(|n| {
+        [
+            offset!(-10),
+            offset!(-2),
+            offset!(UTC),
+            offset!(+1),
+            offset!(+9),
+        ]
+        .map(|o| (n, o))
+    }) {
+        for minutes in (0..24 * 60).step_by(10) {
+            let now = datetime!(2027-01-15 00:00 UTC) + time::Duration::minutes(minutes);
+            let seed = later_today(dated_to(rig_seed(name), now).unwrap(), now, offset).unwrap();
+            let link = seed.events.iter().find(|e| e.later_today).unwrap();
+            for other in seed.events.iter().filter(|e| !e.later_today) {
+                assert!(
+                    at(&other.end) <= now,
+                    "{name} at {now} ({offset}): {} is still to come or under way",
+                    other.id
+                );
+            }
+            assert!(at(&link.start) > now, "{name} at {now} ({offset})");
+        }
+    }
 }
 
 /// Spec 1049 AC-7 ("a connector's approval"): a scenario's approval script naming an account

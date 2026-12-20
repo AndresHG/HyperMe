@@ -17,7 +17,7 @@
 # A test may join before the code it tests, failing: it then goes on rig/awaiting-checks.txt with
 # the slice that will make it pass, and must report `not ok` once until that slice takes it off
 # (e2e_verdict, below).
-tests="a_dictation_reaches_history a_dock_click_keeps_the_correction home_opens_once a_setting_reaches_the_config a_typed_question_reaches_chat"
+tests="a_dictation_reaches_history a_dictation_traces_the_output_mute a_dock_click_keeps_the_correction home_opens_once a_setting_reaches_the_config a_typed_question_reaches_chat"
 # #1029: Today's rows read the stand-in's mail as "Sender · Subject" and carry their source tags.
 tests="$tests todays_rows_show_sender_subject_and_source"
 # #1027: a task typed after the name, in English and in Spanish, through the scenario's
@@ -268,6 +268,27 @@ a_dictation_reaches_history() {
     not_ok "a_dictation_reaches_history" "no done dictation with the cleaned text in the history store"
   fi
   if home_is_open; then gone_home; fi
+}
+
+# #1075: with "Mute audio while dictating" on (the default), the scripted press's trace holds the
+# output's mute and its restore, each with whether it worked, the output's kind and its sample
+# rate, and no other field (never the output's name), the restore after the mute.
+output_span() { # name ok-field -> its fields, when it worked and has a kind and a rate
+  sql "SELECT s.fields FROM span s WHERE s.name = '$1' AND json_extract(s.fields, '\$.$2') = 1
+       AND json_extract(s.fields, '\$.output') <> '' AND json_extract(s.fields, '\$.rate_hz') > 0
+       AND (SELECT count(*) FROM json_each(s.fields)) = 3 LIMIT 1"
+}
+mute_then_restore() {
+  [ "$(sql "SELECT count(*) FROM span m JOIN span r ON r.trace_id = m.trace_id
+            WHERE m.name = 'output_mute' AND r.name = 'output_restore' AND r.start_us >= m.start_us")" -ge 1 ] 2> /dev/null
+}
+output_traced() { [ -n "$(output_span output_mute applied)" ] && [ -n "$(output_span output_restore restored)" ] && mute_then_restore; }
+a_dictation_traces_the_output_mute() {
+  if until_n 30 output_traced; then
+    ok "a_dictation_traces_the_output_mute"
+  else
+    not_ok "a_dictation_traces_the_output_mute" "the output spans: $(sql "SELECT group_concat(name || ' ' || fields, ' | ') FROM span WHERE name LIKE 'output_%'")"
+  fi
 }
 
 # --- Issue #1036: cleanup at the provider's limit -----------------------------------------------

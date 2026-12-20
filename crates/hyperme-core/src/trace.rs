@@ -92,6 +92,12 @@ pub const INSERT: &str = "insert";
 pub const FIRST_TOKEN: &str = "first_token";
 /// Saving the finished dictation to the history, after the paste or copy (#195).
 pub const HISTORY_WRITE: &str = "history_write";
+/// "Mute audio while dictating" muting the output, after the start sound (#1075): whether it
+/// muted, and the output's kind and sample rate. Never its name.
+pub const OUTPUT_MUTE: &str = "output_mute";
+/// The output given back at the stop (#1075): whether every switch went back, the kind and
+/// sample rate then.
+pub const OUTPUT_RESTORE: &str = "output_restore";
 
 /// The root span of one question to Chat (spec 271, R-23); its kind in the trace store.
 pub const QUESTION: &str = "question";
@@ -178,6 +184,22 @@ pub const SCHEMA: &[(&str, &[(&str, Kind)])] = &[
     ),
     (INSERT, &[]),
     (HISTORY_WRITE, &[]),
+    (
+        OUTPUT_MUTE,
+        &[
+            ("applied", Kind::Bool),
+            ("output", Kind::Name),
+            ("rate_hz", Kind::U64),
+        ],
+    ),
+    (
+        OUTPUT_RESTORE,
+        &[
+            ("restored", Kind::Bool),
+            ("output", Kind::Name),
+            ("rate_hz", Kind::U64),
+        ],
+    ),
     (
         QUESTION,
         &[
@@ -711,6 +733,12 @@ impl DictationTrace {
     /// The key no other trace has (`trace_key`).
     pub fn key(&self) -> u64 {
         self.key
+    }
+
+    /// Runs `f` inside the dictation's root, so what it starts joins this trace: the output's
+    /// mute and restore (#1075).
+    pub fn in_scope<T>(&self, f: impl FnOnce() -> T) -> T {
+        self.root.in_scope(f)
     }
 
     pub fn history_id(&self, id: i64) {
