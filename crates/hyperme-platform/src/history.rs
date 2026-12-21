@@ -298,7 +298,14 @@ impl SqliteHistory {
             dir: dir.to_owned(),
             db,
             settings,
-            chat: ChatSettings::default(),
+            // Chat's own days are not known yet: the caller sets them with
+            // `set_chat_settings`, which cleans up again. Until then no thread is old enough to
+            // go, or a Chat kept longer than the default lost its threads at every launch
+            // (issue 1183).
+            chat: ChatSettings {
+                keep: true,
+                retention: Retention::Unlimited,
+            },
             open_thread: None,
             writers: HashMap::new(),
             now: Box::new(now),

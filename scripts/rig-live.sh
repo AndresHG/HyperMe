@@ -85,6 +85,62 @@ mkdir -p "$work/look" "$work/run3"
 swiftc -O "$root/scripts/rig-windows.swift" -o "$work/rig-windows" 2> "$work/rig-windows-build.txt" \
   || say "#   scripts/rig-windows.swift did not compile; the window list and captures are not taken"
 rw() { "$work/rig-windows" "$@"; }
+# Every real click, double-click and drag goes through `logged_gesture`: before and after it, the
+# window under the point, the app in front, and whether macOS's "Click wallpaper to reveal desktop"
+# window is up (clicks.tsv). After each check, the same for the screen (after-checks.tsv). On the
+# night of 21 December 2026 something clicked the wallpaper; macOS revealed the desktop and every
+# later panel check was red (Finder in front, the fixture pushed off screen). These name the click.
+gesture_bin=$gesture
+clicks="$work/clicks.tsv"
+after_checks="$work/after-checks.tsv"
+printf 'ms\tafter check\tgesture\tfront app\twindow at the start\twindow at the end\tprompt before\tprompt after\n' > "$clicks"
+printf 'ms\tcheck\tfront app\tprompt\tfixture frame\n' > "$after_checks"
+last_check=start
+last_prompt=down
+last_gesture="the start"
+front_app() { lsappinfo info -only name "$(lsappinfo front 2> /dev/null)" 2> /dev/null | sed -n 's/.*="\(.*\)"$/\1/p'; }
+# shellcheck disable=SC2329 # called as "$gesture"
+logged_gesture() {
+  local status=0 out x y at end before after front
+  case "${1:-}" in
+    click | doubleclick | drag | title | dock | minimise) ;;
+    *)
+      "$gesture_bin" "$@"
+      return
+      ;;
+  esac
+  rw list > "$work/gesture-before.tsv" 2> /dev/null
+  before=$(desktop_prompt "$work/gesture-before.tsv")
+  front=$(front_app)
+  # title, dock and minimise find their own point and print it, as the callers read it.
+  out=$("$gesture_bin" "$@") || status=$?
+  [ -n "$out" ] && printf '%s\n' "$out"
+  case "$1" in
+    title | dock | minimise) read -r x y <<< "$(printf '%s\n' "$out" | tail -1)" ;;
+    *) x=${2:-} y=${3:-} ;;
+  esac
+  rw list > "$work/gesture-after.tsv" 2> /dev/null
+  after=$(desktop_prompt "$work/gesture-after.tsv")
+  at=$(window_at "$work/gesture-before.tsv" "${x:-}" "${y:-}")
+  end=-
+  [ "$1" = drag ] && end=$(window_at "$work/gesture-after.tsv" "$4" "$5")
+  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$(now_ms)" "$last_check" "$* -> ${x:-?} ${y:-?}" "$front" "$at" "$end" "$before" "$after" >> "$clicks"
+  # To the report only: some callers keep this command's output as the point it clicked.
+  if [ "$before" = down ] && [ "$after" = up ]; then
+    echo "#   the desktop's 'Click wallpaper to reveal desktop' window came up with: $* (after $last_check; at the start over $at; at the end $end; $front in front)" >> "$tap"
+  elif [ "$last_prompt" = down ] && [ "$before" = up ]; then
+    # Up before this gesture, down after the last one: it came up late, or with no gesture.
+    echo "#   the desktop's 'Click wallpaper to reveal desktop' window came up between: $last_gesture and $* (after $last_check)" >> "$tap"
+  fi
+  last_prompt=$after last_gesture=$*
+  return "$status"
+}
+gesture=logged_gesture
+live_after_check() {
+  rw list > "$work/after-check.tsv" 2> /dev/null
+  printf '%s\t%s\t%s\t%s\t%s\n' "$(now_ms)" "$1" "$(front_app)" "$(desktop_prompt "$work/after-check.tsv")" "$(fixture_frame "$work/after-check.tsv")" >> "$after_checks"
+  last_check=$1
+}
 # #1107: the accessibility reader, compiled once, reads the native panel's tabs and their frames
 # (panel_read, panel_point in scripts/rig-e2e-lib.sh), as the end to end job does.
 if swiftc -O "$root/rig/probe/Reader.swift" -o "$work/reader" 2> "$work/reader-build.txt"; then
