@@ -449,6 +449,8 @@ pub enum Do {
     Summarise(TaskId),
     /// Open in HyperMe at this task (⋯).
     Open(TaskId),
+    /// ⌘↑ on a selected waiting item (Q-8, 4.3): its own place, as Review, then the panel closes.
+    OpenWaiting(String),
     /// "n more in HyperMe" or the header's "Open in HyperMe": Home at To do's place
     /// (`sheet_pop_out`), as ⌘↑.
     PopOut,

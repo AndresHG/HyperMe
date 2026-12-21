@@ -1048,6 +1048,7 @@ impl Panel {
             ) {
                 PopOutTo::Row(id) => Then::Todo(Do::Open(id)),
                 PopOutTo::Dictation(id) => Then::Dictations(Act::History(id)),
+                PopOutTo::Waiting(row) => Then::Todo(Do::OpenWaiting(row)),
                 PopOutTo::Page => Then::PopOut,
             },
             PanelKey::Todo(k) if self.tab == 0 => {
@@ -1257,7 +1258,7 @@ pub fn panel_key(key: CardKey) -> Option<PanelKey> {
 }
 
 /// What ⌘↑ opens in Home (spec 391 R-27, spec 1049 AC-10a, Q-8).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PopOutTo {
     /// The tab's place: To do's Home page, History, or Chat on the thread shown.
     Page,
@@ -1265,12 +1266,14 @@ pub enum PopOutTo {
     Row(panel_todo::TaskId),
     /// History at the selected dictation, as a double-click on it ([`Act::History`]).
     Dictation(panel_dictations::DictationId),
+    /// The selected waiting item's own place, as its Review (4.3's table), then the panel closes.
+    Waiting(String),
 }
 
 /// What ⌘↑ opens on `tab` (0 To do, 1 Chat, 2 Dictations), given To do's selected row's target
 /// and Dictations' selected dictation (Q-8): a task or a mail thread selected on To do opens that
-/// row, a dictation selected on Dictations opens History at it; a row with no place of its own
-/// (the event line, a waiting item), no selection, and Chat open the tab's place.
+/// row, a waiting item selected opens its own place (4.3's table), a dictation selected on
+/// Dictations opens History at it; the event line, no selection, and Chat open the tab's place.
 pub fn pop_out_to(
     tab: u8,
     todo: Option<&panel_todo::Target>,
@@ -1279,6 +1282,7 @@ pub fn pop_out_to(
     use panel_todo::Target;
     match (tab, todo, dictation) {
         (0, Some(Target::Task(id) | Target::Mail(id)), _) => PopOutTo::Row(*id),
+        (0, Some(Target::Waiting(row)), _) => PopOutTo::Waiting(row.clone()),
         (2, _, Some(id)) => PopOutTo::Dictation(id),
         _ => PopOutTo::Page,
     }
@@ -2683,6 +2687,16 @@ pub mod mac {
                 let place = todo().places.get(&row).cloned();
                 match place {
                     Some(place) => crate::sheet::sheet_review(app.clone(), place),
+                    None => Ok(()),
+                }
+            }
+            // Q-8: ⌘↑ on a waiting item opens its place as Review does, then the panel closes as
+            // every ⌘↑ does. Same lock order as Review.
+            Do::OpenWaiting(row) => {
+                let place = todo().places.get(&row).cloned();
+                match place {
+                    Some(place) => crate::sheet::sheet_review(app.clone(), place)
+                        .map(|()| crate::runtime::close_sheet(app, Close::Page)),
                     None => Ok(()),
                 }
             }
@@ -5825,7 +5839,7 @@ mod tests {
 
     /// Spec 1049 AC-10a, Q-8 (yes): ⌘↑ opens the selected task or mail thread, or History at the
     /// selected dictation; with nothing selected, on a row with no place of its own (the event
-    /// line, a waiting item), or on Chat, it opens the tab's place.
+    /// line), or on Chat, it opens the tab's place; a waiting item opens its own place (4.3).
     #[test]
     fn pop_out_opens_the_selected_row() {
         use panel_todo::Target;
@@ -5837,7 +5851,10 @@ mod tests {
         assert_eq!(pop_out_to(0, Some(&mail), Some(40)), PopOutTo::Row(14));
         assert_eq!(pop_out_to(0, None, Some(40)), PopOutTo::Page);
         assert_eq!(pop_out_to(0, Some(&event), None), PopOutTo::Page);
-        assert_eq!(pop_out_to(0, Some(&waiting), None), PopOutTo::Page);
+        assert_eq!(
+            pop_out_to(0, Some(&waiting), None),
+            PopOutTo::Waiting("waiting:0".into())
+        );
         assert_eq!(
             pop_out_to(2, Some(&task), Some(40)),
             PopOutTo::Dictation(40)

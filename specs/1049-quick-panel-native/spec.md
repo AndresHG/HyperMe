@@ -773,7 +773,8 @@ and while the panel shrinks the offset is the one geometry gives for that frame.
   closes it and reaches the fixture; a morning card due while it is open does not show, rings Hyper,
   and rises after it closes; a Draft parked by a click on Hyper comes back when the panel closes;
   ⌘↑ opens Home on the tab's place, and with a task, a mail thread or a dictation selected on that
-  row's place, as its Open in HyperMe or its double-click does (Q-8: yes). [check:
+  row's place, as its Open in HyperMe or its double-click does, and with a waiting item selected
+  on that item's own place, as its Review does (Q-8: yes; 4.3's table). [check:
   e2e::panel_idle_close, live::panel_click_outside, e2e::panel_holds_cards,
   e2e::panel_parked_draft_returns, e2e::panel_pop_out, e2e::panel_pop_out_opens_the_row,
   quick_panel::tests::pop_out_opens_the_selected_row]
