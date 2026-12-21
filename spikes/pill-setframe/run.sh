@@ -8,8 +8,8 @@
 #
 # Per frame the capsule's box is compared with where the pin puts it in a frame of that image's
 # own size (160 x 40 pt, 4 pt margin): x 4, (w - 160) / 2 or w - 164; y 4, (h - 40) / 2 or h - 44.
-# "Displaced" is a box more than 1 pt from that; "blank" a complete frame with no capsule. "Lag" is
-# an image whose size differs from the window server's frame when the frame reached the sampler. Runs only on a GitHub-hosted macOS runner.
+# The rule and what counts as not clean are in analyse.sh. Runs only on a GitHub-hosted macOS
+# runner.
 set -uo pipefail
 
 root=$(cd "$(dirname "$0")/../.." && pwd -P)
@@ -39,25 +39,34 @@ rows="$work/rows.md"
 display=""
 
 for pin in start centre end top bottom; do
-  "$spike" "$pin" > "$work/$pin.steps" 2> "$work/$pin.err" &
+  rm -f "$work/$pin.go" "$work/$pin.stop"
+  "$spike" "$pin" "$work/$pin" > "$work/$pin.steps" 2> "$work/$pin.err" &
   sp=$!
-  id="" painted=""
-  # The window, then the page's first paint (WebKit's first paint took up to 2 s in run 50878297073).
+  id=""
   for _ in $(seq 1 150); do
     id=$(sed -n 's/^window \([0-9][0-9]*\)$/\1/p' "$work/$pin.steps")
-    painted=$(sed -n 's/^painted //p' "$work/$pin.steps")
-    [ -n "$id" ] && [ -n "$painted" ] && break
+    [ -n "$id" ] && break
     sleep 0.1
   done
-  if [ -n "$id" ] && [ -n "$painted" ]; then
-    # From just after the paint to past the eighth step (4 s after it).
-    "$rw" pixels "$id" 4.6 "$work/$pin.tsv" > "$work/$pin.out" 2>&1 || echo "$pin: the sampler exited $?" >> "$work/detail.txt"
+  if [ -n "$id" ]; then
+    # The sampler first; the spike's go once its first line has arrived (it waits for the page's
+    # paint after that, then steps from 0.5 to 4 s). 8 s leaves 3.5 s for the paint; a stream that
+    # ends before the last step's window is seen makes the pin inconclusive, never a pass.
+    "$rw" pixels "$id" 8 "$work/$pin.tsv" > "$work/$pin.out" 2>&1 &
+    rp=$!
+    for _ in $(seq 1 100); do [ -s "$work/$pin.tsv" ] && break; sleep 0.05; done
+    [ -s "$work/$pin.tsv" ] || echo "$pin: no line from the sampler in 5 s; go anyway" >> "$work/detail.txt"
+    touch "$work/$pin.go"
+    wait "$rp" || echo "$pin: the sampler exited $?" >> "$work/detail.txt"
   else
-    echo "$pin: window '${id}', painted '${painted}' after 15 s: $(head -c 200 "$work/$pin.err")" >> "$work/detail.txt"
+    echo "$pin: no window after 15 s: $(head -c 200 "$work/$pin.err")" >> "$work/detail.txt"
   fi
-  wait "$sp" 2> /dev/null
-  [ -r "$work/$pin.tsv" ] || { echo "| $pin | - | 0 | 0 | 0 | 0.0 | 0 | 0 | 0 | 0 | 0 | 0.0 | - | - | inconclusive (no samples) |" >> "$rows"; continue; }
-  [ -n "$display" ] || display=$(head -1 "$work/$pin.tsv" | grep -o 'display=.*' | sed 's/ reason=.*//; s/ stopped=.*//')
+  # Only now may the window close; the spike's own exit status goes in its steps file.
+  touch "$work/$pin.stop"
+  wait "$sp"
+  echo "exit $?" >> "$work/$pin.steps"
+  [ -r "$work/$pin.tsv" ] || { echo "| $pin | - | 0 | 0 | 0 | 0.0 | 0 | 0 | 0 | 0 | 0 | 0 | 0.0 | 0.0 | 0.0 | - | - | inconclusive (no samples) |" >> "$rows"; continue; }
+  [ -n "$display" ] || display="$(head -1 "$work/$pin.tsv" | grep -o 'display=.*' | sed 's/ reason=.*//; s/ stopped=.*//'); $(grep -h '^# vsync ' "$work/$pin.tsv" | sed 's/^# //')"
   spike_pin "$pin" "$work/$pin.tsv" "$work/$pin.steps" >> "$rows" 2>> "$work/detail.txt"
 done
 overall=$(spike_overall < "$rows")
@@ -70,7 +79,7 @@ overall=$(spike_overall < "$rows")
   echo
   echo "**Spike: $overall.**"
   echo
-  echo "Rule, fixed before the run: a pin is conclusive only with at least $SPIKE_RUN consecutive complete frames within $SPIKE_AFTER_MS ms after every step, and no gap over $SPIKE_GAP_MS ms between any two lines, idle included, from the stream's first line to the end of the sample. The counts below answer R-7 only when every pin is conclusive."
+  echo "Rule, fixed before the run (spikes/pill-setframe/analyse.sh): a pin is conclusive only when the display ticks $SPIKE_HZ_MIN to $SPIKE_HZ_MAX times a second with no tick gap over $SPIKE_TICK_GAP_MS ms (period P); after each of exactly $SPIKE_STEPS steps, grow and shrink in turn, the first complete frame comes within 1.25 P and no gap between complete frames (the one across the step included; idle lines never count) exceeds 1.25 P up to $SPIKE_WINDOW_MS ms after it; the stream is ScreenCaptureKit's and never stopped; the spike exited 0; and before the first step the screen rect agrees with the window frame within 1 pt. The counts (from the first step on) answer R-7 only when every pin is conclusive; a frame is not clean when displaced, misplaced on screen (lag is clean only when its screen rect puts it right), blank or cut."
   echo
   echo "## The sampler on its fixture (live::pixel_sampler)"
   echo
@@ -82,11 +91,11 @@ overall=$(spike_overall < "$rows")
   echo
   echo "## One setFrame:display: per step, eight steps a pin"
   echo
-  echo "| Pin | Mode | Lines | Complete | Displaced | Worst (pt) | Blank | Cut | Lag | Steps | Fewest consecutive complete after a step | Longest gap between lines (ms) | Display ticks a second | Display's longest gap (ms) | Sample |"
-  echo "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |"
+  echo "| Pin | Mode | Lines | Complete | Displaced | Worst (pt) | Blank | Cut | Misplaced | Lag | Not clean before step 1 | Steps | Slowest first complete after a step (ms) | Longest gap between complete frames (ms) | Limit 1.25 P (ms) | Display ticks a second | Display's longest gap (ms) | Sample |"
+  echo "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |"
   cat "$rows"
   echo
-  echo "Displaced or blank frames and other notes (pin, ms, detail):"
+  echo "Frames that are not clean, and other notes (pin, ms, detail):"
   echo
   echo '```'
   cat "$work/detail.txt"
