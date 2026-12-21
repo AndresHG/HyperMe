@@ -105,7 +105,11 @@ jobs:
       # in scripts/rig-live.sh's `front`). Off, as "Only in Stage Manager", so a stray click costs
       # one check, never the rest of the night.
       - name: No desktop on a click on the wallpaper
-        run: defaults write com.apple.WindowManager EnableStandardClickToShowDesktop -bool false
+        run: |
+          defaults write com.apple.WindowManager EnableStandardClickToShowDesktop -bool false
+          # WindowManager reads it again on its start; launchd starts it again at once.
+          killall WindowManager || true
+          echo "Click wallpaper to reveal desktop: $(defaults read com.apple.WindowManager EnableStandardClickToShowDesktop) (0 = only in Stage Manager)" | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Build the rig build with the driver, the fixture and the gesture helper
         run: |
