@@ -90,6 +90,16 @@ how Hyper shows that it is listening ([hyper-panel-look.md](hyper-panel-look.md)
   exactly the samples the policy delivers. Key-down before and after slice 1 on his Mac (AC-7)
   is `scripts/keydown-turns.sh`, run by the coordinator in the sitting.
 
+- Long dictations are laid out in paragraphs after the model (issue
+  [#1179](https://github.com/AndresHG/hyperme/issues/1179), owner's feedback 8, 41 and 55): the
+  cleanup models almost never break a long text themselves, and a stronger prompt rule did not move
+  the default model. `AppStyle::finish` splits a prose line of 60 or more words at sentence ends,
+  before a turn word or a question once a paragraph has 30 words, at the next sentence once it has
+  60, never leaving fewer than 25 words after a break; never in code editors or terminals, never a
+  list item, only whitespace. Against the 90 references the owner approved on 21 December 2026,
+  break F1 went from 0.04 to 0.71 on the default model, punctuation unchanged
+  ([results](../results/2026-12-21-cleanup-paragraphs.md)). Chat apps get it too: default and veto.
+
 ## Rules
 
 - The choice of microphone is one pure function, `hyperme_core::microphones::choose` (next to

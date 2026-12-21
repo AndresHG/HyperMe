@@ -157,3 +157,235 @@ pub fn names(output: &str, gold: &str, names: &[String]) -> NameScore {
     }
     score
 }
+
+/// Hits of one layout mark against a reference: how many the output has right, how many it
+/// placed, and how many the reference has.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Counts {
+    pub right: usize,
+    pub found: usize,
+    pub expected: usize,
+}
+
+impl Counts {
+    /// F1 of precision `right / found` and recall `right / expected`. Nothing expected and
+    /// nothing found is a perfect 1.
+    pub fn f1(&self) -> f64 {
+        if self.found + self.expected == 0 {
+            return 1.0;
+        }
+        2.0 * self.right as f64 / (self.found + self.expected) as f64
+    }
+}
+
+impl AddAssign for Counts {
+    fn add_assign(&mut self, other: Self) {
+        self.right += other.right;
+        self.found += other.found;
+        self.expected += other.expected;
+    }
+}
+
+/// Layout of one output against a reference text (issue 1179): paragraph breaks, and the
+/// commas, full stops, question marks and capitals of the words both texts share. Words are
+/// never scored: the reference keeps the raw words on purpose, so a word only one text has is
+/// skipped, and its marks with it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Layout {
+    /// A break of the output is right when a reference break is within one sentence of it.
+    pub breaks: Counts,
+    /// `,`, `;` or `:` after a word.
+    pub commas: Counts,
+    /// `.`, `!` or `…` after a word.
+    pub stops: Counts,
+    /// `?` after a word.
+    pub questions: Counts,
+    /// A word that starts with a capital letter.
+    pub capitals: Counts,
+}
+
+impl AddAssign for Layout {
+    fn add_assign(&mut self, other: Self) {
+        self.breaks += other.breaks;
+        self.commas += other.commas;
+        self.stops += other.stops;
+        self.questions += other.questions;
+        self.capitals += other.capitals;
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Mark {
+    None,
+    Comma,
+    Stop,
+    Question,
+}
+
+/// One word with the layout around it.
+#[derive(Debug)]
+struct Token {
+    word: String,
+    capital: bool,
+    mark: Mark,
+    /// The first word of a paragraph other than the first.
+    starts_paragraph: bool,
+}
+
+/// A line that is a list item: its break is the list's, not a paragraph's.
+fn list_item(line: &str) -> bool {
+    let line = line.trim_start();
+    if ["- ", "* ", "• "].iter().any(|m| line.starts_with(m)) {
+        return true;
+    }
+    let digits = line.chars().take_while(char::is_ascii_digit).count();
+    digits > 0 && matches!(line[digits..].chars().next(), Some('.' | ')'))
+}
+
+fn tokens(text: &str) -> Vec<Token> {
+    let mut out: Vec<Token> = Vec::new();
+    let mut new_paragraph = false;
+    for line in text.lines() {
+        if line.trim().is_empty() {
+            continue;
+        }
+        let item = list_item(line);
+        // Any line that is not a list item starts a paragraph, after a blank line or not.
+        new_paragraph |= !out.is_empty() && !item;
+        for (n, chunk) in line.split_whitespace().enumerate() {
+            let core = chunk.trim_matches(|c: char| !c.is_alphanumeric());
+            if core.is_empty() || (n == 0 && item && chunk.ends_with(['.', ')'])) {
+                // A list marker ("-", "1.") or a lone dash.
+                continue;
+            }
+            let start = chunk.len()
+                - chunk
+                    .trim_start_matches(|c: char| !c.is_alphanumeric())
+                    .len();
+            let tail = &chunk[start + core.len()..];
+            let mark = if tail.contains('?') {
+                Mark::Question
+            } else if tail.contains(['.', '!', '…']) {
+                Mark::Stop
+            } else if tail.contains([',', ';', ':']) {
+                Mark::Comma
+            } else {
+                Mark::None
+            };
+            out.push(Token {
+                word: core.to_lowercase(),
+                capital: core.chars().next().is_some_and(char::is_uppercase),
+                mark,
+                starts_paragraph: std::mem::take(&mut new_paragraph),
+            });
+        }
+    }
+    out
+}
+
+/// The pairs of positions of a longest common subsequence of two word lists.
+fn align(a: &[Token], b: &[Token]) -> Vec<(usize, usize)> {
+    let (n, m) = (a.len(), b.len());
+    let mut table = vec![vec![0u32; m + 1]; n + 1];
+    for i in (0..n).rev() {
+        for j in (0..m).rev() {
+            table[i][j] = if a[i].word == b[j].word {
+                table[i + 1][j + 1] + 1
+            } else {
+                table[i + 1][j].max(table[i][j + 1])
+            };
+        }
+    }
+    let (mut i, mut j, mut pairs) = (0, 0, Vec::new());
+    while i < n && j < m {
+        if a[i].word == b[j].word {
+            pairs.push((i, j));
+            i += 1;
+            j += 1;
+        } else if table[i + 1][j] >= table[i][j + 1] {
+            i += 1;
+        } else {
+            j += 1;
+        }
+    }
+    pairs
+}
+
+/// Scores the layout of `output` against `reference` (see [`Layout`]).
+pub fn layout(output: &str, reference: &str) -> Layout {
+    let (out, re) = (tokens(output), tokens(reference));
+    let pairs = align(&out, &re);
+    let mut score = Layout::default();
+    for &(i, j) in &pairs {
+        let (o, r) = (&out[i], &re[j]);
+        for (counts, mark) in [
+            (&mut score.commas, Mark::Comma),
+            (&mut score.stops, Mark::Stop),
+            (&mut score.questions, Mark::Question),
+        ] {
+            *counts += Counts {
+                right: usize::from(o.mark == mark && r.mark == mark),
+                found: usize::from(o.mark == mark),
+                expected: usize::from(r.mark == mark),
+            };
+        }
+        score.capitals += Counts {
+            right: usize::from(o.capital && r.capital),
+            found: usize::from(o.capital),
+            expected: usize::from(r.capital),
+        };
+    }
+    // A position in the reference, in half sentences: 2k at the start of its sentence k, 2k + 1
+    // inside it. Two breaks match when they are at most one sentence apart.
+    let mut sentence = Vec::with_capacity(re.len() + 1);
+    let mut k = 0;
+    for (j, token) in re.iter().enumerate() {
+        let start = j == 0 || matches!(re[j - 1].mark, Mark::Stop | Mark::Question);
+        sentence.push(2 * k + usize::from(!start));
+        if matches!(token.mark, Mark::Stop | Mark::Question) {
+            k += 1;
+        }
+    }
+    sentence.push(2 * k);
+    let expected: Vec<usize> = (0..re.len())
+        .filter(|&j| re[j].starts_paragraph)
+        .map(|j| sentence[j])
+        .collect();
+    // An output break before a word the reference lacks counts at the next shared word.
+    let found: Vec<usize> = (0..out.len())
+        .filter(|&i| out[i].starts_paragraph)
+        .map(|i| {
+            let j = pairs
+                .iter()
+                .find(|&&(oi, _)| oi >= i)
+                .map_or(re.len(), |&(_, rj)| rj);
+            sentence[j]
+        })
+        .collect();
+    let mut candidates: Vec<(usize, usize, usize)> = Vec::new();
+    for (a, &f) in found.iter().enumerate() {
+        for (b, &e) in expected.iter().enumerate() {
+            let distance = f.abs_diff(e);
+            if distance <= 2 {
+                candidates.push((distance, a, b));
+            }
+        }
+    }
+    candidates.sort_unstable();
+    let (mut used_found, mut used_expected) =
+        (vec![false; found.len()], vec![false; expected.len()]);
+    let mut right = 0;
+    for (_, a, b) in candidates {
+        if !used_found[a] && !used_expected[b] {
+            used_found[a] = true;
+            used_expected[b] = true;
+            right += 1;
+        }
+    }
+    score.breaks = Counts {
+        right,
+        found: found.len(),
+        expected: expected.len(),
+    };
+    score
+}
