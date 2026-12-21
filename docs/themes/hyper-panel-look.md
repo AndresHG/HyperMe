@@ -43,6 +43,17 @@ Not here: what a card or a page does, which belongs to the theme of its feature.
 rules came out of specs 391 and 577 and the look reviews, and are not in it yet
 ([#683](https://github.com/AndresHG/hyperme/issues/683) moves them there):
 
+- **Motion moves with transform and opacity only, on the tokens** (owner, 21 December 2026,
+  feedback item 49, [#1190](https://github.com/AndresHG/hyperme/issues/1190)): every transition
+  and animation runs over `--duration` or `--duration-fast` with `--easing`, so Reduce motion
+  stops it; no layout property (`left`, `width`, `height`, margins) is animated; a size that must
+  change without a transform changes at once. Colour and shadow fades are allowed, on the same
+  tokens. Two named exceptions: the walkthrough's microphone level bars grow by `height`, on the
+  tokens, because a scaled bar flattens its round ends and one drawn in parts shows seams while it
+  moves (review of #1195; 24 small bars on a screen shown once); and a looping indicator (the busy
+  dot) has no token for its period and stops under Reduce motion. The
+  page checks `motion-*` in `app/ui-tests/pages.spec.mjs` hold the walkthrough, the shared
+  controls and Chat's field to it; the pill's motion is rewritten by its own thread.
 - **The big panel beside Hyper is drawn as the quick sheet** (`.sheet-frame`, dark scheme),
   never as a wider pill card.
 - **Opening the panel**: the frame is cut, then the sheet rises. No size morph between a card

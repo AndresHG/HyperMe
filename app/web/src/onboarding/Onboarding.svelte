@@ -74,7 +74,7 @@
 <style>
   footer { display: flex; align-items: center; gap: var(--space-4); padding: var(--space-4) var(--space-8) var(--space-5); }
   .dots { display: flex; gap: var(--space-2); flex: 1; }
-  .dots span { width: 6px; height: 6px; border-radius: var(--radius-small); background: var(--color-control-border); transition: width 200ms, background 200ms; }
+  .dots span { width: 6px; height: 6px; border-radius: var(--radius-small); background: var(--color-control-border); transition: background var(--duration) var(--easing); }
   .dots span.done { background: var(--color-focus-ring); }
   .dots span.on { width: 18px; background: var(--color-accent); }
 </style>

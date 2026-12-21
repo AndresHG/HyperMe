@@ -564,7 +564,7 @@
   .ask .note { margin: 0; padding: var(--space-3); text-align: center; border: var(--border-width) solid var(--color-separator); border-radius: var(--radius-card); background: var(--color-card-bg); }
   .composer { display: flex; align-items: flex-end; gap: var(--space-2); padding: var(--space-2); border: var(--border-width) solid var(--color-control-border); border-radius: var(--radius-card); background: var(--color-card-bg); }
   .composer:focus-within { border-color: var(--color-accent); box-shadow: 0 0 0 var(--focus-ring-width) var(--color-focus-ring); }
-  textarea { flex: 1; resize: none; transition: height var(--duration) var(--easing); user-select: text; -webkit-user-select: text; border: 0; outline: none; background: transparent; color: var(--color-label); font: inherit; line-height: var(--leading-body); padding: var(--space-1); margin: 0; }
+  textarea { flex: 1; resize: none; user-select: text; -webkit-user-select: text; border: 0; outline: none; background: transparent; color: var(--color-label); font: inherit; line-height: var(--leading-body); padding: var(--space-1); margin: 0; }
   textarea:focus-visible { outline: none; }
   .hint { margin: var(--space-1) 0 0; text-align: center; color: var(--color-label-secondary); font-size: var(--text-subheadline); }
   .turns { user-select: text; -webkit-user-select: text; }
