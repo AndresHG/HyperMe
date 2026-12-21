@@ -1,11 +1,11 @@
 # The pill moves in and out, in one step, from Hyper's side (issue 1192)
 
-**Status:** draft, 21 December 2026, revised after the re-check.
+**Status:** approved by the owner, 21 December 2026 ("Sí, así", by button through the coordinator), with
+D-1 and D-4 as written. Slice 0 comes first, and if its spike fails, the spec goes back to the gates.
 
 - **Behaviour approved** by the owner on 21 December 2026, through the coordinator, for feedback item 49:
   "Eso y también lo pequeño".
-- **Needs approval** before production code. Size L: it touches the live dictation path, the keyboard
-  hand-back, and the page–Rust interface.
+- Size L: it touches the live dictation path, the keyboard hand-back, and the page–Rust interface.
 - **Gates.** All three passes are posted in the comments of issue 1192:
   - the architect pass on the first design, tagged [A1] to [A10] below;
   - the critic pass, tagged [C1] to [C11];
@@ -98,8 +98,9 @@ instead of moving.
 ### Slice 0: before production code [R6, R7]
 
 1. **Spike: one `setFrame` and WebKit's layout.**
-   - **What runs:** a throwaway build on the pinned runner, unattended, as the live checks run, because the
-     sampler needs the Screen Recording grant there [N8]. It resizes
+   - **What runs:** a throwaway build on a GitHub-hosted `macos-26` runner, where the live checks run. The
+     rig refuses any other machine, the owner's Mac included (`rig/probe/guard.sh`, `docs/RUNNER.md`)
+     [N8]. It resizes
      the pill panel with one `setFrame:display:` for each pin (start, centre, end; top, bottom). The sampler
      (item 2) records the frames that follow.
    - **Result:** the numbers go into `docs/results/`. The spike's code is not merged.
@@ -111,8 +112,11 @@ instead of moving.
    - `scripts/rig-windows.swift` gains a `pixels` mode. It uses ScreenCaptureKit on the pill panel's window
      only, captures every display frame for a given time, and reports for each frame whether a capsule
      pixel touches the window's edge.
-   - It needs the Screen Recording grant on the pinned runner. The rig's setup grants it, the way
-     Accessibility is granted (spec 671).
+   - It needs screen capture. GitHub's runner image grants that to the job's shell (spec 671, section 6
+     notes), and `rig-live.sh` already captures windows with `screencapture -l`. The sampler is started
+     from the job's shell like that tool. Its first run shows whether a ScreenCaptureKit binary inherits
+     the grant. If it does not, it falls back to `screencapture -l` frames at the rate they come, and says
+     so with the numbers. No grant is asked of the owner.
    - `live::pill_never_cut` (AC-3) needs it. Per rule 976 item 1, it is built before the slices that need it.
 
 ### The payload [A1, C1]
