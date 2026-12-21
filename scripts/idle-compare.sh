@@ -13,8 +13,8 @@
 # wake-ups, waits --seconds (default 600), reads them again and stops the process it started, by
 # its pid. Rounds alternate before, after, after, before, ... so a drift of the machine falls on
 # both sides; --rounds (default 3) is the count per side. CPU is the processor time used in the
-# window over the window's length, not ps's decaying average. Only the main process is read: a
-# copy with no window has no web helpers (as in #839).
+# window over the window's length, not ps's decaying average. The verdict reads the main process;
+# the copy's WebKit helpers (the hidden pill's page, GPU, Networking) are read with --whole.
 #
 # The verdict is red (exit 1) when the after build's mean CPU or end footprint is above the
 # before build's by more than the before build's measured spread (its largest round minus its
