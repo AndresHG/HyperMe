@@ -1174,7 +1174,10 @@ night_word() { # <checks> <final report> <unreliable> <quarantined>
 # height], ...]], ...]}, every position in points from the scroller's top, the entries being the
 # rows and day headings in view. <down> a flick towards the end over rows not yet drawn; <up> the
 # same flick back over the rows it measured; <cold> the same flick up from deep in the list, over
-# rows never drawn, whose heights the list only estimated. In every frame the rows neither overlap
+# rows never drawn, whose heights the list only estimated; <seen> the keys of the rows drawn before
+# the cold flick while the list loaded (a JSON list): with the warm flicks' rows, no more than
+# FLICK_MAX_WARM of the rows that come into view during the cold flick may be among them, or the
+# flick was not cold and is not measured. In every frame the rows neither overlap
 # nor leave a gap in the viewport; between frames the first row in view never moves against the
 # flick (FLICK_SLACK_PT); <cold> covers at least FLICK_MIN_SHARE of <up>'s distance, so measuring
 # rows on the way does not cut the momentum short. A flick that moved under FLICK_MIN_PT, or a
@@ -1182,6 +1185,7 @@ night_word() { # <checks> <final report> <unreliable> <quarantined>
 FLICK_SLACK_PT=0.5
 FLICK_MIN_PT=200
 FLICK_MIN_SHARE=0.9
+FLICK_MAX_WARM=0.1
 flick_stats() { # <recording> <direction 1|-1>
   jq -c --argjson dir "$2" --argjson slack "$FLICK_SLACK_PT" '
     def tops: map({key: .[0], value: .[1]}) | from_entries;
@@ -1205,8 +1209,22 @@ flick_stats() { # <recording> <direction 1|-1>
        against: ([$pairs[] | select(.moved != null and .moved * $dir < -$slack)] | first),
        bad: ($bad | first), badcount: ($bad | length)}' "$1" 2> /dev/null
 }
-flick_verdict() { # <down> <up> <cold>
-  local name file dir stats red=0 moved=() i=0
+flick_verdict() { # <down> <up> <cold> <seen>
+  local name file dir stats red=0 moved=() i=0 cold
+  [ -r "${4:-}" ] || { echo "not measured: no list of the rows drawn before at '${4:-}'"; return 3; }
+  [ -r "$1" ] && [ -r "$2" ] && [ -r "$3" ] && cold=$(jq -rn --slurpfile seen "$4" --slurpfile down "$1" --slurpfile up "$2" --slurpfile cold "$3" --argjson most "$FLICK_MAX_WARM" '
+    ([$seen[0][], ($down[0], $up[0] | .frames[][5][][0])] | map({key: ., value: true}) | from_entries) as $warm
+    | ($cold[0].frames) as $f
+    | ([$f[0][5][][0]] | map({key: ., value: true}) | from_entries) as $first
+    | ([$f[][5][][0] | select(startswith("r") and ($first[.] | not))] | unique) as $entered
+    | ([$entered[] | select($warm[.])] | length) as $n
+    | if ($entered | length) < 10 then "not measured: only \($entered | length) rows came into view during the cold flick"
+      elif $n > $most * ($entered | length) then "not measured: \($n) of the \($entered | length) rows the cold flick brought into view were drawn before: it was not cold"
+      else "cold: \($n) of the \($entered | length) rows it brought into view were drawn before" end' 2> /dev/null)
+  if [ -n "${cold:-}" ]; then
+    echo "$cold"
+    case $cold in "not measured"*) return 3 ;; esac
+  fi
   for name in down up cold; do
     file=$1
     shift

@@ -565,9 +565,23 @@ async function openLongHistory(page) {
   await page.addInitScript(() => {
     const counts = { offsetTop: 0, scrollHeight: 0, dayLabels: 0 };
     window.__counts = counts;
+    // Reads are also counted per animation frame (`perFrame[key]` holds the most in any one frame).
+    let frame = 0;
+    const tick = () => { frame += 1; requestAnimationFrame(tick); };
+    requestAnimationFrame(tick);
+    const inFrame = {};
+    counts.perFrame = {};
     const count = (proto, name, key, when) => {
       const d = Object.getOwnPropertyDescriptor(proto, name);
-      Object.defineProperty(proto, name, { ...d, get() { if (when(this)) counts[key] += 1; return d.get.call(this); } });
+      Object.defineProperty(proto, name, { ...d, get() {
+        if (when(this)) {
+          counts[key] += 1;
+          const at = inFrame[key]?.frame === frame ? inFrame[key] : (inFrame[key] = { frame, n: 0 });
+          at.n += 1;
+          counts.perFrame[key] = Math.max(counts.perFrame[key] ?? 0, at.n);
+        }
+        return d.get.call(this);
+      } });
     };
     count(HTMLElement.prototype, 'offsetTop', 'offsetTop', (el) => el.id === 'list');
     count(Element.prototype, 'scrollHeight', 'scrollHeight', (el) => el.tagName === 'MAIN');
@@ -595,11 +609,15 @@ async function openLongHistory(page) {
     });
     window.__mockOverrides = { home_page: ({ before }) => (before ? [] : all) };
   });
-  await open(page, 'home.html#history');
+  // `#history/0` opens History as `#history` does (no dictation 0), but names no element: with
+  // `#history`, WebKit keeps the scroll on the fragment's target, <section id="history">, while
+  // layout changes, and under load it put the list back at the section's top after each scroll
+  // (#1203).
+  await open(page, 'home.html#history/0');
   await expect(page.locator('.row[data-id="2000"]')).toBeVisible();
 }
 const frames = (page, n = 2) => page.evaluate((n) => new Promise((done) => { const step = (k) => (k ? requestAnimationFrame(() => step(k - 1)) : done()); step(n); }), n);
-const resetCounts = (page) => page.evaluate(() => { for (const k in window.__counts) window.__counts[k] = 0; });
+const resetCounts = (page) => page.evaluate(() => { for (const k in window.__counts) window.__counts[k] = k === 'perFrame' ? {} : 0; });
 
 // #1191 AC-1: many scroll events in one frame read the viewport once in that frame, not once each.
 test('history-scroll-one-read-per-frame', async ({ page }) => {
@@ -611,9 +629,10 @@ test('history-scroll-one-read-per-frame', async ({ page }) => {
     for (let i = 0; i < 20; i++) main.dispatchEvent(new Event('scroll'));
   });
   await frames(page);
-  const counts = await page.evaluate(() => window.__counts);
-  expect(counts.offsetTop).toBeLessThanOrEqual(1);
-  expect(counts.scrollHeight).toBeLessThanOrEqual(1);
+  // Under load another frame may measure as well (a row resized), so the count is per frame.
+  const { perFrame } = await page.evaluate(() => window.__counts);
+  expect(perFrame.offsetTop ?? 0).toBeLessThanOrEqual(1);
+  expect(perFrame.scrollHeight ?? 0).toBeLessThanOrEqual(1);
 });
 
 // #1191 AC-2, AC-3: scrolling through a long list already shown formats no day label again, while
@@ -624,18 +643,19 @@ test('history-scroll-no-relabel', async ({ page }) => {
   await frames(page);
   await resetCounts(page);
   const main = page.locator('main');
+  // What is drawn at the viewport's top (a row or a day heading), and whether only the rows near
+  // the viewport are in the page.
+  const shown = () => page.evaluate(() => {
+    const m = document.querySelector('main').getBoundingClientRect();
+    const covered = [...document.querySelectorAll('#list .row, #list .day')].some((r) => { const b = r.getBoundingClientRect(); return b.top <= m.top + 1 && b.bottom > m.top; });
+    return { few: document.querySelectorAll('#list .row').length < 60, covered };
+  });
+  // Each step is polled: under load the list can draw a frame or two after the scroll.
   for (let i = 0; i < 15; i++) {
     await main.evaluate((m) => { m.scrollTop += 400; });
-    await frames(page);
+    await expect.poll(shown).toEqual({ few: true, covered: true });
   }
   expect((await page.evaluate(() => window.__counts)).dayLabels).toBe(0);
-  const shown = await page.evaluate(() => {
-    const m = document.querySelector('main').getBoundingClientRect();
-    const rows = [...document.querySelectorAll('#list .row')];
-    return { count: rows.length, covered: rows.some((r) => { const b = r.getBoundingClientRect(); return b.top <= m.top + 1 && b.bottom > m.top; }) };
-  });
-  expect(shown.count).toBeLessThan(60);
-  expect(shown.covered).toBe(true);
 });
 
 // #1191 AC-4: scrolling up through rows that were never drawn, whose measured height differs from

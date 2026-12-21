@@ -9,7 +9,7 @@
   // once; the rows near the viewport are found by a binary search; a row above the viewport that
   // measures taller or shorter than its estimate moves the scroll by as much, so what is in view
   // stays put; rows are placed with a transform.
-  import { tick } from 'svelte';
+  import { tick, untrack } from 'svelte';
   import { SvelteMap } from 'svelte/reactivity';
   import type { Item } from '../lib/ipc';
   import { dayLabel, startOfDay } from '../lib/format';
@@ -177,7 +177,9 @@
   }
 
   $effect(() => {
-    measure();
+    // Untracked: measure() reads the view it may write, and a dependency on it would run this
+    // again (a second read in the frame, and the listeners added anew) each time the view moves.
+    untrack(measure);
     scroller.addEventListener('scroll', measureSoon, { passive: true });
     window.addEventListener('resize', measureSoon);
     return () => {

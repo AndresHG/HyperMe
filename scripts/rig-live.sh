@@ -783,8 +783,9 @@ report_check home_on_screen home_on_screen_verdict "$home_frame" "40 720 480"
 
 # --- Run 2f: real trackpad flicks in History and on the calendar (#1191) -----------------------
 
-# A start of its own with 1,000 dictations of many lengths seeded in its history, so the list is
-# long and most rows are drawn for the first time during a flick; Home opens on History
+# A start of its own with 1,000 dictations of many lengths seeded in its history (30 to 120 words,
+# so a page of 50 is several thousand points tall), so the list is long and the flick up from deep
+# in it crosses rows never drawn; Home opens on History
 # (HYPERME_OPEN_HOME) at a place on the display, brought forward with a real click on its title.
 # The page records itself once a frame while `gesture scroll` posts a flick (the finger's phases,
 # then the momentum's): down over rows not yet drawn, back up over the rows it measured, and up
@@ -798,6 +799,7 @@ flick_down="$flick/down.json"
 flick_up="$flick/up.json"
 flick_cold="$flick/cold.json"
 flick_cal="$flick/calendar.json"
+flick_seen="$flick/seen.json"
 # The history store as crates/hyperme-platform/src/history.rs makes it; the app adds the rest.
 {
   echo "CREATE TABLE dictations (id INTEGER PRIMARY KEY, started_ms INTEGER NOT NULL, finished_ms INTEGER, app TEXT, language TEXT, text TEXT, state TEXT NOT NULL CHECK (state IN ('recording', 'done', 'failed')), message TEXT, audio_bytes INTEGER NOT NULL DEFAULT 0);"
@@ -805,7 +807,7 @@ flick_cal="$flick/calendar.json"
   awk -v now="$(($(date +%s) * 1000))" 'BEGIN {
     split("send the weekly update to the team before lunch and mention the release moved to thursday", w, " ")
     for (i = 0; i < 1000; i++) {
-      n = 3 + (i * 37) % 60; text = ""
+      n = 30 + (i * 37) % 90; text = ""
       for (k = 0; k < n; k++) text = text (k ? " " : "") w[(i + k) % 16 + 1]
       at = now - i * 17 * 60000
       printf "INSERT INTO dictations VALUES (%d, %d, %d, %s, %s, %s, %s, NULL, 0);\n", 1000 - i, at, at + 4000, "\x27Notes\x27", "\x27en\x27", "\x27" text ".\x27", "\x27done\x27"
@@ -854,8 +856,23 @@ flick_record() {
     return JSON.stringify({posted: $(jq -n --arg p "$posted" '$p'), wheel: r.wheel, frames: r.frames})" | jq -r . > "$4"
 }
 flick_scroll_to() { js home "const m = document.querySelector('main'); m.scrollTop = $1; return m.scrollTop" > /dev/null; sleep 1; }
+# History's list is showing: Home on History with its rows drawn (run 2f dictates nothing, so
+# on_history's wait for the cleaned text never holds here).
 # shellcheck disable=SC2329 # called through until_n
-history_long() { [ "$(js home "const m = document.querySelector('main'); m.scrollTop = m.scrollHeight; return m.scrollHeight > 46000")" = true ]; }
+history_shown() { [ "$(js home "return location.hash.startsWith('#history') && !!document.querySelector('#list .row')")" = true ]; }
+# Pages of 50 come as the end comes near. Each try first notes the rows drawn where the last one
+# stopped (they are measured now) and that stop, then goes to the end again.
+# shellcheck disable=SC2329 # called through until_n
+history_long() { [ "$(js home "const m = document.querySelector('main'); const w = window.__flickSeen = window.__flickSeen || {ids: [], stops: []};
+  for (const r of document.querySelectorAll('#list .row')) w.ids.push('r' + r.dataset.id);
+  w.stops.push(m.scrollTop); m.scrollTop = m.scrollHeight; return m.scrollHeight > 46000")" = true ]; }
+# The cold flick's start: just above a loading stop deep in the list, so neither that stop's rows
+# nor the one before's are drawn while the flick runs (the overscan is 600 pt each way), or empty
+# when no stop is deep enough.
+cold_start() {
+  js home "const m = document.querySelector('main'); const vh = m.clientHeight; const s = [...new Set(window.__flickSeen.stops)].sort((a, b) => a - b);
+    for (let k = s.length - 1; k > 0; k--) { const at = s[k] - vh - 1300; if (at > 20000 && at - 3300 > s[k - 1] + vh + 600) return at; } return ''" | jq -r .
+}
 # shellcheck disable=SC2329 # called through until_n
 grid_shown() { [ "$(js home "return !!document.querySelector('.grid .hour')")" = true ]; }
 calendar_why=""
@@ -873,7 +890,7 @@ seed = \"$root/rig/google/panel.toml\"
 [[google.accounts]]
 label = \"rig\"
 features = [\"gmail\", \"calendar\"]"; then
-  if ! until_n 20 home_is_open || ! until_n 15 on_history; then
+  if ! until_n 20 home_is_open || ! until_n 15 history_shown; then
     say "#   run 2f: Home did not open on History"
   else
     "$gesture" title "$pid" > "$flick/title.txt" 2>&1 || say "#   run 2f: Home's title strip not clicked: $(tail -1 "$flick/title.txt")"
@@ -883,8 +900,15 @@ features = [\"gmail\", \"calendar\"]"; then
     flick_scroll_to 2000
     flick_record "$history_recorder" main 1500 "$flick_down" || say "#   run 2f: the flick down was not recorded"
     flick_record "$history_recorder" main -1500 "$flick_up" || say "#   run 2f: the flick back up was not recorded"
-    flick_scroll_to 40000
-    flick_record "$history_recorder" main -1500 "$flick_cold" || say "#   run 2f: the flick up from deep in the list was not recorded"
+    # The rows drawn so far, for the verdict to say how cold the cold flick was.
+    { js home "return JSON.stringify(window.__flickSeen.ids)" | jq -r .; } > "$flick_seen" 2> /dev/null
+    cold=$(cold_start)
+    if [ -z "$cold" ] || [ "$cold" = null ]; then
+      say "#   run 2f: no loading stop deep enough for a cold flick: $(js home 'return JSON.stringify(window.__flickSeen.stops)')"
+    else
+      flick_scroll_to "$cold"
+      flick_record "$history_recorder" main -1500 "$flick_cold" || say "#   run 2f: the flick up from deep in the list was not recorded"
+    fi
     js home "location.hash = 'calendar'; return true" > /dev/null
     if until_n 15 grid_shown; then
       flick_record "$calendar_recorder" .grid 60 "$flick_cal" || calendar_why="not recorded"
@@ -899,7 +923,7 @@ else
 fi
 [ -n "$calendar_why" ] && say "#   run 2f: calendar: $calendar_why"
 data_dir=""
-report_check history_flick_keeps_place flick_verdict "$flick_down" "$flick_up" "$flick_cold"
+report_check history_flick_keeps_place flick_verdict "$flick_down" "$flick_up" "$flick_cold" "$flick_seen"
 report_check calendar_flick_settles calendar_flick_verdict "$flick_cal"
 
 # --- Run 2d: a hovered mail row and the panel's keys (spec 1049 slice 3, AC-8, R-10, 5.4, 5.6) -

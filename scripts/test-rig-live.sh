@@ -1104,17 +1104,18 @@ held 3 "issue 561: a run with no paste step outcome is not measured" 'rm paste/o
 
 
 # --- #1191: a real trackpad flick in History and on the calendar (made-up recordings) ----------
-# flick_file <file> <dir 1|-1> <points a frame> <frames> [overlap|gap|against|still]: a list of
-# rows 70 pt tall moving <points a frame> towards the end times <dir>, through a 600 pt viewport.
+# flick_file <file> <dir 1|-1> <points a frame> <frames> [overlap|gap|against] [first key]: a
+# list of rows 70 pt tall moving <points a frame> towards the end times <dir>, through a 600 pt
+# viewport; the rows' keys count from <first key> (0).
 flick_file() {
-  jq -n --argjson dir "$2" --argjson step "$3" --argjson n "$4" --arg fault "${5:-}" '
+  jq -n --argjson dir "$2" --argjson step "$3" --argjson n "$4" --arg fault "${5:-}" --argjson base "${6:-0}" '
     {posted: "posted 59 scroll events", wheel: 59,
      frames: [range(0; $n) as $i
        | ($dir * $step * $i) as $s
        | ($s - ($s / 70 | floor) * 70) as $off
        | [$i * 16, $s, 600, -100000, 100000,
           [range(-1; 10) as $k
-            | ((($s / 70 | floor) + $k) | tostring) as $key
+            | ((($s / 70 | floor) + $k + $base) | tostring) as $key
             | [("r" + $key), ($k * 70 - $off), 70]
             | if $fault == "overlap" and $k == 3 then .[1] -= 10
               elif $fault == "gap" and $k == 3 then .[1] += 10
@@ -1122,24 +1123,34 @@ flick_file() {
               else . end
             | select(.[1] + .[2] > 0 and .[1] < 600)]]]}' > "$1"
 }
-flick_case() { # <cold points a frame> [fault for up]
+flick_case() { # <cold points a frame> [fault for up] [seen keys, a JSON list]
   flick_file down.json 1 30 40
   flick_file up.json -1 30 40 "${2:-}"
-  flick_file cold.json -1 "$1" 40
-  flick_verdict down.json up.json cold.json
+  flick_file cold.json -1 "$1" 40 "" 1000
+  echo "${3:-[]}" > seen.json
+  flick_verdict down.json up.json cold.json seen.json
 }
-flick_status() { flick_case "$@" > /dev/null; }
-expect 0 "#1191: flicks that move with the scroll, rows whole, cold as far as warm, are green" flick_case 30
-expect 0 "#1191: a cold flick at 90% of the warm one is green" flick_case 27
-expect 1 "#1191: a cold flick cut to 80% of the warm one is red" flick_case 24
-expect 1 "#1191: rows overlapping in a frame are red" flick_case 30 overlap
-expect 1 "#1191: a blank between rows is red" flick_case 30 gap
-flick_against() { ! flick_case 30 against > against.out && grep -q "against the flick" against.out; }
-expect 0 "#1191: the row in view moving against the flick is red" flick_against
-flick_not_measured() { flick_status 30; flick_file up.json -1 1 40; flick_verdict down.json up.json cold.json > /dev/null; [ $? -eq 3 ]; }
+# flick_is <status> <words the verdict must say> <flick_case args...>: that exact status (0 green,
+# 1 red, 3 not measured) and those words, so a crash or a skip never passes for red.
+flick_is() {
+  local want=$1 words=$2 got=0
+  shift 2
+  flick_case "$@" > flick.out || got=$?
+  [ "$got" -eq "$want" ] && grep -q "$words" flick.out
+}
+expect 0 "#1191: flicks that move with the scroll, rows whole, cold as far as warm, are green" flick_is 0 "cold: 0 of" 30
+expect 0 "#1191: a cold flick at 90% of the warm one is green" flick_is 0 "cold: 0 of" 27
+expect 0 "#1191: a cold flick cut to 80% of the warm one is red" flick_is 1 "cut the momentum short" 24
+expect 0 "#1191: rows overlapping in a frame are red" flick_is 1 "overlap r" 30 overlap
+expect 0 "#1191: a blank between rows is red" flick_is 1 "gap r" 30 gap
+expect 0 "#1191: the row in view moving against the flick is red" flick_is 1 "against the flick" 30 against
+expect 0 "#1191: a cold flick over rows drawn before is not measured" flick_is 3 "it was not cold" 30 "" '["r990","r991","r992","r993","r994","r995","r996","r997","r998","r999","r980","r981","r982"]'
+flick_not_measured() { flick_case 30 > /dev/null; flick_file up.json -1 1 40; flick_verdict down.json up.json cold.json seen.json > /dev/null; [ $? -eq 3 ]; }
 expect 0 "#1191: a flick that did not land is not measured" flick_not_measured
-flick_missing() { flick_verdict down.json nothing.json cold.json > /dev/null; [ $? -eq 3 ]; }
+flick_missing() { flick_verdict down.json nothing.json cold.json seen.json > /dev/null; [ $? -eq 3 ]; }
 expect 0 "#1191: a recording not kept is not measured" flick_missing
+flick_no_seen() { flick_verdict down.json up.json cold.json none.json > /dev/null; [ $? -eq 3 ]; }
+expect 0 "#1191: no list of the rows drawn before is not measured" flick_no_seen
 # cal_file <file> <tops...>: the window's top in hours, one a frame, start the floor of each.
 cal_file() {
   local f=$1
