@@ -5327,7 +5327,7 @@ test('calendar-week', async ({ page }) => {
 // `color(srgb r g b [/ a])` for a `color-mix`), from 0 to 1; null for any other form, so a test
 // that reads it fails on a colour it cannot judge rather than passing it (#1171).
 function alphaOf(css) {
-  const n = String.raw`(-?[\d.]+(?:e-?\d+)?)`;
+  const n = String.raw`(-?[\d.]+(?:[eE][-+]?\d+)?)`;
   const rgb = new RegExp(String.raw`^rgba?\(\s*${n},\s*${n},\s*${n}\s*(?:,\s*${n}\s*)?\)$`).exec(css);
   if (rgb) return rgb[4] === undefined ? 1 : Number(rgb[4]);
   const srgb = new RegExp(String.raw`^color\(srgb\s+${n}\s+${n}\s+${n}\s*(?:/\s*${n}\s*)?\)$`).exec(css);
@@ -5341,8 +5341,8 @@ function alphaOf(css) {
 // 0,0,0,0 on the Look runner for blocks whose computed colour was opaque.
 test('calendar-blocks-paint-one-colour', async ({ page }) => {
   // The judge itself: an opaque colour reads 1, a tint its alpha, and an unknown form null.
-  expect(['rgb(1, 2, 3)', 'rgba(1, 2, 3, 0.5)', 'color(srgb 0.1 0.2 0.3)', 'color(srgb 0.1 0.2 0.3 / 0.4)', 'transparent', 'color(display-p3 0.1 0.2 0.3)'].map(alphaOf))
-    .toEqual([1, 0.5, 1, 0.4, null, null]);
+  expect(['rgb(1, 2, 3)', 'rgba(1, 2, 3, 0.5)', 'rgba(0, 0, 0, 0)', 'color(srgb 0.1 2e-7 0.3)', 'color(srgb 0.1 0.2 0.3 / 0.4)', 'rgb(1 2 3 / 0.5)', 'color(display-p3 0.1 0.2 0.3)'].map(alphaOf))
+    .toEqual([1, 0.5, 0, 1, 0.4, null, null]);
   await page.addInitScript((overrides) => {
     window.__mockOverrides = overrides;
   }, withWeek(withCalendar));
