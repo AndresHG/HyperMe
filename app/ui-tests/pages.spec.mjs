@@ -453,7 +453,7 @@ test('settings-commands-points-to-advanced', async ({ page }) => {
   await page.evaluate(() => window.openSettings('commands'));
   const here = page.locator('#commands-model-here');
   await expect(here).toHaveText('Model: Automatic (Anthropic claude-haiku-5-5) · Change in Advanced');
-  await expect(page.locator('#page-commands [role="radiogroup"]')).toHaveCount(0);
+  await expect(page.locator('#commands [role="radiogroup"]')).toHaveCount(0);
   await here.getByRole('link', { name: 'Change in Advanced' }).click();
   await expect(page.locator('#commands-model')).toBeVisible();
   await expect(page.locator('.settings nav a[href="#advanced"]')).toBeVisible();

@@ -690,7 +690,7 @@ the_commands_model_is_set_under_advanced() {
   if [ -z "$why" ]; then
     if ! until_n 10 settings_place commands "!!document.querySelector('#commands-model-here')"; then
       why="the Voice commands page has no line pointing to Advanced"
-    elif [ "$(js home "return !!document.querySelector('#page-commands .models')")" != false ]; then
+    elif [ "$(js home "return !!document.querySelector('#commands .models')")" != false ]; then
       why="the Voice commands page still shows a model menu"
     fi
   fi
@@ -723,7 +723,7 @@ keyless_pick() {
   [ "$(answer pick | jq -r 'has("ok")' 2> /dev/null)" = true ]
 }
 key_box_shown() {
-  [ "$(js home "const p = document.querySelector('#page-commands');
+  [ "$(js home "const p = document.querySelector('#commands');
     return !!p && p.classList.contains('on') && !!p.querySelector('input[aria-label=' + JSON.stringify($(jq -n --arg n "$scored_name key" '$n')) + ']')")" = true ]
 }
 the_no_key_card_opens_the_key_box() {
