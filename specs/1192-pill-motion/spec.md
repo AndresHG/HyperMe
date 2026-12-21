@@ -590,7 +590,7 @@ Master never breaks between slices [H-C2, I-A6, I-C5]:
     entry's answer, after a grow and after a shrink's answer, compared with approved images in `rig/look/`
     as `native_look` compares its own;
   - the shadow while a motion runs (the moment it lags, D-9) has no machine check: "not automated yet,
-    #<issue>". The issue is still to be filed.
+    #1211".
 - **AC-11** The keyboard: while a step waits, the hand-back passes the key on and never orders the panel
   out. Keystrokes typed during a sheet's exit reach the app that had them.
   [check: pill::tests::key_back_passes_on_while_leaving, live::keys_reach_the_app_during_a_sheet_exit]
@@ -774,7 +774,7 @@ No new crate. `NSAnimationContext` is not needed: the page draws the motion.
   - The shadow is computed again twice during each motion, timed from the motion's start as today (40 and
     220 ms), and after each step (R-12). It may lag a moment and catch up.
   - The design pass judges it on the live check's images after each step (AC-10).
-  - The moment it lags has no machine check: "not automated yet, #<issue>", with the issue still to be filed
+  - The moment it lags has no machine check: "not automated yet, #1211"
     [I-C9].
   - The other option, computing it at every frame of a motion, was not measured.
 - **D-10** The click strips: the owner's answer (22 December 2026, by button through the coordinator), "Sí,
