@@ -1369,6 +1369,14 @@ fn rereads_chat(panel: Option<(u64, bool, u8)>) -> Option<u64> {
         .map(|(opening, _, _)| opening)
 }
 
+/// #1142, spec 1049 AC-7: how long To do's re-read at `at` (Unix ms; it reads 5 ms after) still
+/// waits at `now` on the wall clock, at most a second at a time, so a Mac that slept past `at`
+/// reads within a second of waking; `None` once it is time.
+pub fn reread_wait(at: u64, now: u64) -> Option<u64> {
+    let left = (at + 5).saturating_sub(now);
+    (left > 0).then(|| left.min(1_000))
+}
+
 /// How long a streaming answer's queued draw sleeps first: the [`Coalesce::changed`] wait, or no
 /// sleep when the draw is due now (AC-10, R-22a).
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
@@ -1510,7 +1518,8 @@ pub mod mac {
     }
 
     /// The rig's `GET /rig/panel-selection` (spec 1049 AC-10a, Q-8): the open panel's selected
-    /// row, as its model sends it and ⌘↑ acts on it (To do's or Dictations', none on Chat);
+    /// row, as its model sends it (To do's or Dictations', none on Chat); ⌘↑ opens that row's own
+    /// place, or the page for the event line (4.3's table);
     /// `None` while no panel shows. The rig's keys go around the key holder, so the row is not
     /// drawn selected there (`held` is false); this is the selection itself. PANEL, then TODO.
     #[cfg(feature = "rig")]
@@ -1784,6 +1793,12 @@ pub mod mac {
     /// The native panel is the key window now. On the main thread only (elsewhere, or before
     /// the panel's C side was registered, false); it registers nothing.
     pub fn key_on_main() -> bool {
+        // Off the main thread NATIVE is that thread's own, always empty: a caller there would
+        // read "not key" and pass the keyboard on wrongly, so debug builds stop it (#1163).
+        debug_assert!(
+            tauri_nspanel::objc2::MainThreadMarker::new().is_some(),
+            "key_on_main off the main thread"
+        );
         NATIVE.with(Cell::get).is_some_and(|native| native.is_key())
     }
 
@@ -2201,10 +2216,14 @@ pub mod mac {
         }
         let app = app.clone();
         tauri::async_runtime::spawn(async move {
-            tokio::time::sleep(std::time::Duration::from_millis(
-                at.saturating_sub(crate::runtime::unix_ms()) + 5,
-            ))
-            .await;
+            // On the wall clock, a second at a time (#1142): a sleeping Mac stops the timer's
+            // clock, so one long sleep would read the day's turn as late as the Mac slept.
+            while let Some(ms) = super::reread_wait(at, crate::runtime::unix_ms()) {
+                if *NEXT.lock().unwrap_or_else(|p| p.into_inner()) != next {
+                    return;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(ms)).await;
+            }
             if *NEXT.lock().unwrap_or_else(|p| p.into_inner()) == next {
                 read_todo(&app, opening).await;
             }
@@ -5204,6 +5223,16 @@ mod tests {
 
     /// Spec 1049 AC-7 (5.7, 7.6): Retry on a failed read of Chat reads again for the opening that
     /// shows Chat, and for nothing when the panel is closed or shows another tab.
+    /// #1142, AC-7: the re-read waits on the wall clock a second at a time, so after a sleep
+    /// past its time it reads at once rather than as late as the Mac slept.
+    #[test]
+    fn the_reread_waits_on_the_wall_clock() {
+        assert_eq!(reread_wait(100_000, 10_000), Some(1_000));
+        assert_eq!(reread_wait(100_000, 99_700), Some(305));
+        assert_eq!(reread_wait(100_000, 100_005), None);
+        assert_eq!(reread_wait(100_000, 3_700_000), None);
+    }
+
     #[test]
     fn retry_reads_chat_again_only_on_chat() {
         assert_eq!(rereads_chat(Some((7, true, 1))), Some(7));

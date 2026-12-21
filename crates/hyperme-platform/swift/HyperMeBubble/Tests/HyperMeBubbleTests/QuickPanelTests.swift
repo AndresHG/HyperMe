@@ -2153,6 +2153,44 @@ extension QuickPanelTests {
         c.apply(.close(cause: 0))
     }
 
+    /// #1163, 5.5: after ↵ the answer's frames carry Rust's cleared box again. A letter typed
+    /// between them is not drawn over by the next frame, and its echo is drawn, so the box never
+    /// shows nothing while Rust holds the letter. The issue's own order (the letter before the
+    /// clear) ends on the letter too.
+    func testAFrameRepeatingTheClearedBoxKeepsALetterTypedAfterReturn() throws {
+        let ask: (String, Int) -> [UInt8] = { text, caret in
+            self.todo { ($0["ask"] as! NSMutableDictionary).addEntries(from: ["text": text, "caret": caret]) }
+        }
+        let (c, field, editor) = try boxWithCursor()
+        let newline = #selector(NSResponder.insertNewline(_:))
+        field.currentEvent = { self.returnKey() }
+        editor.insertText("hello", replacementRange: NSRange(location: NSNotFound, length: 0))
+        XCTAssertTrue(field.control(field, textView: editor, doCommandBy: newline))
+        c.apply(.update(ask("", 0)))
+        XCTAssertEqual(editor.string, "", "Rust's clear after ↵ is drawn")
+        editor.insertText("x", replacementRange: NSRange(location: NSNotFound, length: 0))
+        c.apply(.update(ask("", 0)))
+        XCTAssertEqual(editor.string, "x", "a frame with the cleared box again does not drop the x")
+        c.apply(.update(ask("x", 1)))
+        XCTAssertEqual(editor.string, "x")
+        // The issue's order: hello, ↵, x, then the clear and the letter.
+        editor.string = ""
+        c.apply(.update(ask("", 0)))
+        editor.insertText("hello", replacementRange: NSRange(location: NSNotFound, length: 0))
+        XCTAssertTrue(field.control(field, textView: editor, doCommandBy: newline))
+        editor.insertText("x", replacementRange: NSRange(location: NSNotFound, length: 0))
+        c.apply(.update(ask("", 0)))
+        c.apply(.update(ask("x", 1)))
+        XCTAssertEqual(editor.string, "x")
+        // Rust's clear after ↵ is drawn even when Rust's text before ↵ was already empty.
+        c.apply(.update(ask("", 0)))
+        editor.insertText("q", replacementRange: NSRange(location: NSNotFound, length: 0))
+        XCTAssertTrue(field.control(field, textView: editor, doCommandBy: newline))
+        c.apply(.update(ask("", 0)))
+        XCTAssertEqual(editor.string, "", "the clear after ↵ is drawn")
+        c.apply(.close(cause: 0))
+    }
+
     /// A key-down of Return for the box's `currentEvent`.
     private func returnKey(shift: Bool = false, repeated: Bool = false) -> NSEvent? {
         NSEvent.keyEvent(

@@ -2147,8 +2147,18 @@ fn hold_card_keys(app: &AppHandle) {
 /// Now, in Unix ms: a draft panel state's key window is read against it (spec 577 R-10, R-12a),
 /// and the quick panel's ages and re-reads (spec 1049 AC-7).
 pub(crate) fn unix_ms() -> u64 {
-    (time::UtcDateTime::now().unix_timestamp_nanos() / 1_000_000) as u64
+    #[cfg(feature = "rig")]
+    let ahead = RIG_CLOCK_AHEAD.load(Ordering::Relaxed);
+    #[cfg(not(feature = "rig"))]
+    let ahead = 0;
+    (time::UtcDateTime::now().unix_timestamp_nanos() / 1_000_000) as u64 + ahead
 }
+
+/// #1142: how far a rig run's wall clock ([`unix_ms`]) is set ahead (`POST /rig/clock-ahead/<ms>`),
+/// as a Mac that slept sees it on waking: the timers' own clock does not move.
+#[cfg(feature = "rig")]
+pub(crate) static RIG_CLOCK_AHEAD: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(0);
 
 /// A key the card took, or the keys let go or lost.
 fn card_key_event(app: &AppHandle, serial: u64, event: hyperme_platform::card_keys::CardEvent) {

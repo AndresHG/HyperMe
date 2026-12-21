@@ -94,6 +94,11 @@ final class QuickPanelAskField: NSTextField, NSTextFieldDelegate {
     /// Texts sent and not yet seen back in a model, oldest first: a model that brings one back is
     /// late, and drawing it would undo what was typed since.
     private(set) var unseen: [String] = []
+    /// Rust's text as last taken into the box. A model that brings it again while texts are unseen
+    /// is late too: Rust has not read them yet (a frame of the answer streaming after ↵ carries
+    /// the cleared box again), so the letters typed since are kept (#1163). ↵ forgets it, so
+    /// Rust's clear after ↵ is drawn even when the box was empty before.
+    private var taken: String?
     /// Set while Rust's text is put in the box, so that is not reported back.
     private var applying = false
 
@@ -114,6 +119,7 @@ final class QuickPanelAskField: NSTextField, NSTextFieldDelegate {
             // `unseen` is kept: a late model with the text from before ↵ must not undo what is
             // typed after it; Rust's clear was never sent, so it is drawn (review of PR 1160).
             let event = currentEvent()
+            taken = nil
             onSubmit?(textView.string, event?.type == .keyDown && event?.isARepeat == true)
             return true
         default:
@@ -144,27 +150,31 @@ final class QuickPanelAskField: NSTextField, NSTextFieldDelegate {
     }
 
     /// Rust's text and caret (5.5): drawn unless the model is late (it brings back a text this box
-    /// sent, typed over since). With the cursor in the box the caret moves there; the cursor stays.
+    /// sent, typed over since, or Rust's own text again before Rust read what was typed). With the cursor in the box the caret moves there; the cursor stays.
     func apply(text: String, caret: Int) {
         guard let editor = currentEditor() else {
             unseen = []
+            taken = text
             reported = nil
             if stringValue != text { stringValue = text }
             return
         }
         if editor.string == text {
             unseen = []
+            taken = text
             return
         }
         if let k = unseen.firstIndex(of: text) {
             unseen.removeFirst(k + 1)
             return
         }
+        if !unseen.isEmpty, text == taken { return }
         applying = true
         editor.string = text
         editor.selectedRange = NSRange(location: min(max(caret, 0), (text as NSString).length), length: 0)
         applying = false
         unseen = []
+        taken = text
         reported = (text, editor.selectedRange.location)
         onTextChange?()
     }

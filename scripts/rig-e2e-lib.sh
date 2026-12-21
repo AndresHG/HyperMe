@@ -84,7 +84,7 @@ tests="$tests panel_todo_follows_a_change no_web_sheet_with_the_native_panel"
 # event card's "in …" line, and Retry only after a read of To do that failed (`panel`).
 tests="$tests panel_header panel_event_card_says_when panel_retry_after_a_failed_read"
 # Spec 1049 AC-7 (frames A and C): while the panel shows, To do reads again by itself on the minute.
-tests="$tests panel_reads_again_on_the_minute"
+tests="$tests panel_reads_again_on_the_minute panel_rereads_after_a_sleep"
 # Spec 1049 AC-8, in the same start, in this order: the store's tasks are ticked and the issue
 # closed as they go, and Draft, last, leaves a card that clear_pill ends.
 tests="$tests panel_join_and_review"
@@ -1943,6 +1943,51 @@ panel_reads_again_on_the_minute() {
       [ $((minute - now)) -ge 3000 ] || minute=$((minute + 60000))
       sleep "$(awk -v ms=$((minute - now + 2000)) 'BEGIN { printf "%.3f", ms / 1000 }')"
       why=$(panel_minute_read_verdict "$(rig_get /rig/marks | jq -c '.todo_reads' 2> /dev/null)" "$minute")
+    fi
+  fi
+  panel_close
+  report "$t" "$why"
+}
+
+# panel_wake_read_verdict <last read before> <last read after> <real ms when read> <real minute>:
+# #1142, AC-7: after the wall clock passed To do's next re-read while the timers' clock did not,
+# a newer read of To do began, and the real minute had not come yet (else it proves nothing).
+# Says the fault.
+panel_wake_read_verdict() {
+  case "$1:$2" in *[!0-9:]* | :* | *:) echo "the reads of To do were not read (before '${1}', after '${2}')"; return 1 ;; esac
+  if [ "$3" -ge "$4" ]; then echo "the real minute came before the check ended, so the read proves nothing"; return 1; fi
+  if [ "$2" -le "$1" ]; then
+    echo "no read of To do began within 3 s of the wall clock passing its minute (last read at $2)"
+    return 1
+  fi
+}
+# panel_last_read: when the newest read of To do began (/rig/marks' `todo_reads`, the app's Unix
+# ms); empty when the rig gave none.
+panel_last_read() { rig_get /rig/marks | jq -r '.todo_reads | max // empty' 2> /dev/null; }
+# #1142, AC-7: a Mac that slept past To do's next re-read reads it on waking, not as late as it
+# slept. The rig sets the app's wall clock 2 s past the next minute (`POST /rig/clock-ahead`) while
+# the timers' own clock stays, as waking from a sleep does; the real minute is at least 20 s away.
+panel_rereads_after_a_sleep() {
+  local t=panel_rereads_after_a_sleep why now minute before after checked
+  if why=$(panel_open); then
+    panel_keep "$t"
+    if [ -z "$(panel_text "$work/panel/tree.jsonl" soon:event:next)" ]; then
+      why="no 'in …' line on the event row, so To do has no minute to read again at"
+    else
+      now=$(now_ms)
+      minute=$(((now / 60000 + 1) * 60000))
+      [ $((minute - now)) -ge 20000 ] || minute=$((minute + 60000))
+      sleep 1
+      before=$(panel_last_read)
+      if ! rig_post "/rig/clock-ahead/$((minute - $(now_ms) + 2000))" | jq -e '.ahead > 0' > /dev/null 2>&1; then
+        why="the rig did not set the wall clock ahead"
+      else
+        sleep 3
+        after=$(panel_last_read)
+        checked=$(now_ms)
+        why=$(panel_wake_read_verdict "$before" "$after" "$checked" "$minute")
+      fi
+      rig_post /rig/clock-ahead/0 > /dev/null 2>&1
     fi
   fi
   panel_close
@@ -4974,6 +5019,7 @@ start_of() {
     panel_undo_after_a_reopen | panel_closed_issue_offers_nothing | panel_github_yes_click_closes) echo panel ;;
     panel_mail_row_actions | panel_mail_more_menu | panel_mail_summarise) echo panel ;;
     panel_draft_takes_the_frame | home_follows_a_typed_task | panel_reads_again_on_the_minute) echo panel ;;
+    panel_rereads_after_a_sleep) echo panel ;;
     panel_parked_draft_returns) echo panel ;;
     # Spec 1049 AC-10a, Q-8: ⌘↑ on the selected waiting item and mail row, after panel_join_and_review.
     panel_pop_out_opens_waiting_and_mail) echo panel ;;

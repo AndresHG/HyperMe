@@ -843,6 +843,12 @@ verdict_is 1 "AC-10a: a panel still open well after the pointer left is red" idl
 # idle_ms_is <start> <ms>: the quiet time scripts/rig-e2e.sh hands that start's app.
 idle_ms_is() { setup s5 > /dev/null && [ "$(sheet_idle_ms_of "$1")" = "$2" ]; }
 verdict_is 0 "AC-10a: the idle start's app gets a quiet time of PANEL_IDLE_S" idle_ms_is idle 10000
+# #1142, AC-7: panel_wake_read_verdict <last read before> <after> <real ms when read> <real minute>.
+verdict_is 0 "#1142: a read of To do after the wall clock passed its minute is ok" bash -c "tap=/dev/null; . '$root/scripts/rig-e2e-lib.sh' 2> /dev/null; panel_wake_read_verdict 1000 64000 30000 60000"
+verdict_is 1 "#1142: no newer read after the wall clock passed the minute is red" bash -c "tap=/dev/null; . '$root/scripts/rig-e2e-lib.sh' 2> /dev/null; panel_wake_read_verdict 1000 1000 30000 60000"
+verdict_is 1 "#1142: unread reads are red" bash -c "tap=/dev/null; . '$root/scripts/rig-e2e-lib.sh' 2> /dev/null; panel_wake_read_verdict '' 64000 30000 60000"
+verdict_is 1 "#1142: the real minute coming first proves nothing" bash -c "tap=/dev/null; . '$root/scripts/rig-e2e-lib.sh' 2> /dev/null; panel_wake_read_verdict 1000 64000 60500 60000"
+
 verdict_is 0 "AC-10a: every other start keeps two minutes (no override)" idle_ms_is chat ""
 verdict_is 0 "AC-10a: the cards start keeps two minutes, its panel open about a minute" idle_ms_is cards ""
 

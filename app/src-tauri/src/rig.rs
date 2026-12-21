@@ -525,8 +525,13 @@ static SPEECH_FAULT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBo
 ///   [`rig_keys`]. 202, `{"keys": […], "delivered": true}`; 409 with `"delivered": false` when no
 ///   native panel is open; 400 when a name is no panel key. It goes around the holder itself
 ///   (whether the keys are held is the live job's, with real key events).
-/// - `GET /rig/panel-selection` (spec 1049 AC-10a, Q-8): the open native panel's selected row, the
-///   one ⌘↑ acts on (`quick_panel::mac::rig_selection`): 200, `{"open": true, "selected": <row id
+/// - `POST /rig/clock-ahead/<ms>` (#1142): sets the app's wall clock (`runtime::unix_ms`) that
+///   many milliseconds ahead of the real one, as a Mac that slept sees it on waking, while the
+///   timers' own clock does not move; 0 sets it back. 200, `{"ahead": <ms>}`; 400 when `<ms>` is
+///   not a whole number of milliseconds.
+/// - `GET /rig/panel-selection` (spec 1049 AC-10a, Q-8): the open native panel's selected row
+///   (`quick_panel::mac::rig_selection`), from which ⌘↑ picks its place: that row's own place for a
+///   task, a mail thread, a waiting item or a dictation, the page for the event line: 200, `{"open": true, "selected": <row id
 ///   or null>}`; 409, `{"open": false}`, when no native panel shows.
 fn panel_request(request: &str, app: Option<&tauri::AppHandle>) -> Option<(&'static str, String)> {
     use serde_json::json;
@@ -662,6 +667,22 @@ fn panel_request(request: &str, app: Option<&tauri::AppHandle>) -> Option<(&'sta
             }
         });
         return Some(("202 Accepted", json!({"sent": sent}).to_string()));
+    }
+    if let Some(ms) = line
+        .strip_prefix("POST /rig/clock-ahead/")
+        .and_then(|rest| rest.split(' ').next())
+    {
+        return Some(match ms.parse::<u64>() {
+            Ok(ms) => {
+                crate::runtime::RIG_CLOCK_AHEAD.store(ms, std::sync::atomic::Ordering::Relaxed);
+                ("200 OK", json!({"ahead": ms}).to_string())
+            }
+            Err(_) => (
+                "400 Bad Request",
+                json!({"error": "the time ahead is not a whole number of milliseconds"})
+                    .to_string(),
+            ),
+        });
     }
     if line.starts_with("GET /rig/panel-selection ") {
         return Some(
@@ -2838,6 +2859,27 @@ reasoning = ["off"]
             panel_request(&post("/v1/chat/completions", "{}"), None),
             None
         );
+    }
+
+    /// #1142: `POST /rig/clock-ahead/<ms>` moves the app's wall clock ahead by that much and 0
+    /// sets it back; anything but a whole number of milliseconds is refused.
+    #[test]
+    fn the_rig_sets_the_wall_clock_ahead() {
+        let before = crate::runtime::unix_ms();
+        let (status, body) =
+            panel_request("POST /rig/clock-ahead/3600000 HTTP/1.1\r\n\r\n", None).unwrap();
+        assert_eq!((status, body.as_str()), ("200 OK", r#"{"ahead":3600000}"#));
+        assert!(crate::runtime::unix_ms() >= before + 3_600_000);
+        panel_request("POST /rig/clock-ahead/0 HTTP/1.1\r\n\r\n", None).unwrap();
+        assert!(crate::runtime::unix_ms() < before + 3_600_000);
+        for bad in ["-5", "1.5", "", "soon"] {
+            let request = format!("POST /rig/clock-ahead/{bad} HTTP/1.1\r\n\r\n");
+            assert_eq!(
+                panel_request(&request, None).unwrap().0,
+                "400 Bad Request",
+                "{bad:?}"
+            );
+        }
     }
 
     /// Spec 1049 AC-10a, Q-8: `GET /rig/panel-selection` with no native panel showing says so,
