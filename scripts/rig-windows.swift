@@ -35,13 +35,17 @@
 //       alone with ScreenCaptureKit (an SCStream filtered to it, without its shadow) at every
 //       display frame, and writes one line a frame the stream delivers, tab-separated:
 //         ms status x y w h content_w content_h scale bbox_x bbox_y bbox_w bbox_h l r t b cut
+//           screen_x screen_y screen_w screen_h
 //       ms since the start (the frame's display time), `complete` or `idle` (no new pixels: the
-//       rest of the line is `-` but the window's frame), the window's frame as the window server
-//       has it at that frame (top-left points), the frame's own size in points (what the image
+//       rest of the line is `-` but the window's frame and screen rect), the window's frame as the
+//       window server has it when the frame reaches the sampler (top-left points; it can be
+//       later than the image), the frame's own size in points (what the image
 //       shows, which may lag the window server's), pixels per point, the bounding box of pixels
 //       whose alpha is above N (default 32 of 255) in points from the window's top-left, the
 //       number of such pixels in the outermost column or row on each side (left, right, top,
-//       bottom), and `cut`: 1 when any side named by --sides (default all four) has one, else 0.
+//       bottom), `cut`: 1 when any side named by --sides (default all four) has one, else 0, and
+//       last the frame's own on-screen rect (ScreenCaptureKit's SCStreamFrameInfo.screenRect, in
+//       its own coordinates; `-` on the fallback), which belongs to the image itself.
 //       First line: `# pixels window=N mode=sck ... start_ns=T` (T, the uptime nanoseconds that ms
 //       counts from, so other logs on that clock line up) or `mode=screencapture ... reason=...`; last,
 //       `# cost frames=N complete=C seconds=S cpu_ms=C`, also printed. If ScreenCaptureKit is
@@ -278,6 +282,9 @@ final class PixelLog {
     let start = DispatchTime.now().uptimeNanoseconds
     let lock = NSLock()
     var frames = 0, complete = 0, closed = false
+    /// False once the sampler has given ScreenCaptureKit up for the fallback: a late frame of
+    /// that stream is dropped, so it never lands among the fallback's lines.
+    var streamOpen = true
 
     init?(_ path: String, sides: String) {
         FileManager.default.createFile(atPath: path, contents: nil)
@@ -287,7 +294,10 @@ final class PixelLog {
     }
 
     /// One frame's line. `nanos` is its time on the uptime clock; `reading` nil for an idle frame.
-    func frame(nanos: UInt64, frame: CGRect?, content: CGSize?, scale: Double, reading: Reading?) {
+    /// `screen` is the frame's own on-screen rect (ScreenCaptureKit's screenRect), nil when the
+    /// frame has none; `stream` is true for a ScreenCaptureKit frame.
+    func frame(nanos: UInt64, frame: CGRect?, content: CGSize?, scale: Double, reading: Reading?,
+               screen: CGRect? = nil, stream: Bool = false) {
         let ms = Double(Int64(nanos) - Int64(start)) / 1e6
         var cells = [String(format: "%.1f", ms), reading == nil ? "idle" : "complete"]
         if let f = frame {
@@ -309,16 +319,24 @@ final class PixelLog {
         } else {
             cells += Array(repeating: "-", count: 12)
         }
+        if let s = screen {
+            cells += [s.minX, s.minY, s.width, s.height].map { String(format: "%.1f", $0) }
+        } else {
+            cells += ["-", "-", "-", "-"]
+        }
         lock.lock()
         defer { lock.unlock() }
-        // A late frame of a stream being stopped is dropped once the log is closed.
-        guard !closed else { return }
+        // A late frame of a stream being stopped is dropped once the log is closed, or once the
+        // sampler has fallen back.
+        guard !closed, !(stream && !streamOpen) else { return }
         frames += 1
         if reading != nil { complete += 1 }
         file.write((cells.joined(separator: "\t") + "\n").data(using: .utf8)!)
     }
 
     var count: Int { lock.lock(); defer { lock.unlock() }; return frames }
+
+    func closeStream() { lock.lock(); streamOpen = false; lock.unlock() }
 
     func close(_ last: String) {
         lock.lock()
@@ -334,7 +352,9 @@ final class Sampler: NSObject, SCStreamOutput, SCStreamDelegate {
     let log: PixelLog
     let id: CGWindowID
     let above: UInt8
-    var stopped: Error?
+    private var stoppedError: Error?
+    private let stopLock = NSLock()
+    var stopped: Error? { stopLock.lock(); defer { stopLock.unlock() }; return stoppedError }
     var timebase = mach_timebase_info_data_t()
 
     init(log: PixelLog, id: CGWindowID, above: UInt8) {
@@ -344,7 +364,11 @@ final class Sampler: NSObject, SCStreamOutput, SCStreamDelegate {
         mach_timebase_info(&timebase)
     }
 
-    func stream(_ stream: SCStream, didStopWithError error: Error) { stopped = error }
+    func stream(_ stream: SCStream, didStopWithError error: Error) {
+        stopLock.lock()
+        stoppedError = error
+        stopLock.unlock()
+    }
 
     func stream(_ stream: SCStream, didOutputSampleBuffer sample: CMSampleBuffer, of type: SCStreamOutputType) {
         guard type == .screen,
@@ -356,7 +380,10 @@ final class Sampler: NSObject, SCStreamOutput, SCStreamDelegate {
         if let t = info[.displayTime] as? UInt64 {
             nanos = t * UInt64(timebase.numer) / UInt64(timebase.denom)
         }
+        // The window server's frame is read when this callback runs, which can be after the image
+        // was composed; screenRect is the frame's own on-screen rect, as ScreenCaptureKit gives it.
         let frame = bounds([id])[id]
+        let screen = (info[.screenRect]).flatMap { CGRect(dictionaryRepresentation: $0 as! CFDictionary) }
         switch status {
         // The stream's first frame comes as `started`, with pixels like any complete one.
         case .complete, .started:
@@ -381,9 +408,9 @@ final class Sampler: NSObject, SCStreamOutput, SCStreamDelegate {
             // BGRA: alpha is the fourth byte.
             let reading = read(UnsafePointer(start), stride: stride, width: w, height: h, alphaAt: 3, above: above)
             log.frame(nanos: nanos, frame: frame, content: CGSize(width: Double(w) / scale, height: Double(h) / scale),
-                      scale: scale, reading: reading)
+                      scale: scale, reading: reading, screen: screen, stream: true)
         case .idle:
-            log.frame(nanos: nanos, frame: frame, content: nil, scale: 1, reading: nil)
+            log.frame(nanos: nanos, frame: frame, content: nil, scale: 1, reading: nil, screen: screen, stream: true)
         default:
             return
         }
@@ -485,7 +512,6 @@ func pixels(target: String, seconds: Double, out: String, alpha: UInt8, sides: S
         let (stream, why) = startStream(id, sampler: sampler)
         reason = why
         if let stream {
-            // The mode line goes first: frames wait until it is written.
             header = "# pixels window=\(id) mode=sck alpha=\(alpha) sides=\(sides) start_ns=\(log.start)"
             // A stream that sends nothing in its first second is as good as refused.
             spin(until: min(deadline, DispatchTime.now().uptimeNanoseconds + 1_000_000_000)) { log.count > 0 }
@@ -496,6 +522,7 @@ func pixels(target: String, seconds: Double, out: String, alpha: UInt8, sides: S
                 spin(until: DispatchTime.now().uptimeNanoseconds + 2_000_000_000) { done }
                 if let e = sampler.stopped { header += " stopped=\"\(e.localizedDescription)\"" }
             } else {
+                log.closeStream()
                 var done = false
                 stream.stopCapture { _ in done = true }
                 spin(until: DispatchTime.now().uptimeNanoseconds + 2_000_000_000) { done }
