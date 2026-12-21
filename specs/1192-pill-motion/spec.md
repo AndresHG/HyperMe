@@ -222,11 +222,10 @@ pub struct Motion {
   others animate only `opacity`, for 120 ms.
   [check: pages::pill-motion-entry, pages::pill-motion-recording-visible-first-frame]
 - **AC-2** Exit, with and without a bubble [C10]:
+  [check: pages::pill-motion-exit, pill::motion::an_exit_waits_for_the_page, pill::motion::the_wait_ends_at_settle_wait, pill::motion::a_leaving_panel_stays_in_and_ignores_the_mouse, pill::motion::a_click_while_leaving_does_nothing, live::pill_exit_takes_no_click]
   - the reverse of AC-1;
   - the panel is not moved, resized or ordered out until `pill_settled` for that serial or `SETTLE_WAIT`;
   - during the exit the panel ignores the mouse and a click acts on nothing.
-
-  [check: pages::pill-motion-exit, pill::motion::an_exit_waits_for_the_page, pill::motion::the_wait_ends_at_settle_wait, pill::motion::a_leaving_panel_stays_in_and_ignores_the_mouse, pill::motion::a_click_while_leaving_does_nothing, live::pill_exit_takes_no_click]
 - **AC-3** Width: between two states the capsule's width animates from the last drawn width, pinned. A grow
   resizes before the paint, a shrink after the answer. The pixel sampler (slice 0) samples the panel's frame
   and pixels every frame and never finds the capsule cut by the edge.
@@ -243,20 +242,18 @@ pub struct Motion {
   smaller card.
   [check: pill::motion::a_card_leaves_before_the_panel_shrinks, pill::motion::a_smaller_card_waits, pages::pill-motion-card-leaves]
 - **AC-7** Stale answers and views during a wait:
+  [check: pill::motion::a_stale_answer_changes_nothing, pill::motion::a_recording_drops_the_wait, pill::motion::a_view_during_an_exit_is_a_change, pages::pill-motion-interrupted-exit]
   - an answer for an older serial, one after a newer view, and one after a recording came change nothing,
     and the newer view's own frame stays;
   - a view during an exit continues from what the page draws, with no restart from 0 (R-14).
-
-  [check: pill::motion::a_stale_answer_changes_nothing, pill::motion::a_recording_drops_the_wait, pill::motion::a_view_during_an_exit_is_a_change, pages::pill-motion-interrupted-exit]
 - **AC-8** When the native panel takes the slot, the pill goes at once (`at_once`), with no wait.
   [check: pill::motion::the_native_panel_takes_the_slot_at_once]
 - **AC-9** Key-down to recording keeps its meaning and its budget:
+  [check: pill::motion::the_engine_never_waits, pages::pill-motion-recording-visible-first-frame, live::pill_drawn_after_key_down]
   - the engine never waits on the page;
   - the recording state's first frame is drawn at full opacity, so `pill_drawn`'s mark for `measure-pill.sh`
     still marks the first frame that shows the dictation (spec 391 R-50);
   - the existing key-down checks stay green.
-
-  [check: pill::motion::the_engine_never_waits, pages::pill-motion-recording-visible-first-frame, live::pill_drawn_after_key_down]
 - **AC-10** The shadow is computed again after each applied step and each entry's answer, and it is off
   from the start of each exit.
   [check: pill::motion::the_shadow_is_computed_again_after_a_step, pill::motion::the_shadow_is_off_during_an_exit]
