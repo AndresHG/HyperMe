@@ -116,7 +116,8 @@ fn each_version_opens() {
         let before = pristine(&v, "before");
         let scratch = pristine(&v, "after");
         let mut kept = check::Kept::default();
-        let result = check::open_stores(&scratch)
+        let result = check::made_at(&before)
+            .and_then(|at| check::open_stores(&scratch, at))
             .and_then(|()| check::rows_kept(&before, &scratch, &[], &mut kept))
             .and_then(|()| {
                 check::settings_kept(&upgrade().join(format!("fill/{v}")), &scratch, &mut kept)
@@ -131,6 +132,34 @@ fn each_version_opens() {
             kept.rows > 0 && kept.settings > 0 && kept.accounts > 0 && kept.jobs > 0,
             "{v}: a check found nothing to hold: {kept:?}"
         );
+    }
+}
+
+/// Issue 1183, a date bomb: the 0.3.3 fixture's chats were deleted on 21 December 2026, 30 days
+/// after they were made, though its Chat keeps threads without limit. Every fixture keeps
+/// everything when opened at the time it was made and when opened 31 days or a year later, as
+/// the wall clock will.
+#[test]
+fn fixtures_keep_their_rows_whatever_the_date() {
+    const DAY_MS: i64 = 24 * 60 * 60 * 1000;
+    for v in released() {
+        let before = pristine(&v, "time-before");
+        let at = check::made_at(&before).unwrap();
+        for (what, now) in [
+            ("then", at),
+            ("31d", at + 31 * DAY_MS),
+            ("1y", at + 365 * DAY_MS),
+        ] {
+            let scratch = pristine(&v, &format!("time-{what}"));
+            let mut kept = check::Kept::default();
+            let result = check::open_stores(&scratch, now)
+                .and_then(|()| check::rows_kept(&before, &scratch, &[], &mut kept));
+            let _ = std::fs::remove_dir_all(&scratch);
+            if let Err(why) = result {
+                panic!("{v} opened {what} after it was made: {why}");
+            }
+        }
+        let _ = std::fs::remove_dir_all(&before);
     }
 }
 

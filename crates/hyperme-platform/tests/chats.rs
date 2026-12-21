@@ -176,6 +176,27 @@ fn threads_follow_chats_own_days() {
     assert!(store.question_audio(old_turn).is_err());
 }
 
+/// Issue 1183: opening the history never applies a default to Chat's days. A thread older than
+/// 30 days survives the launch when Chat keeps threads without limit.
+#[test]
+fn a_launch_keeps_threads_older_than_the_default_days() {
+    let dir = temp_dir("launch-keeps");
+    let settings = history(true, Retention::Unlimited, 1024);
+    let (mut store, _) = open_store(&dir, settings, chats(true, Retention::Unlimited));
+    let (thread, turn) = store.ask(None, "Old question", None).unwrap();
+    store.answered(turn, "Old answer", None).unwrap();
+    drop(store);
+
+    let later = 200 * DAY_MS;
+    let mut store = SqliteHistory::open_with_clock(&dir, settings, move || later).unwrap();
+    store
+        .set_chat_settings(chats(true, Retention::Unlimited))
+        .unwrap();
+    let threads = store.threads(None, 50).unwrap();
+    assert_eq!(threads.len(), 1);
+    assert_eq!(threads[0].id, thread);
+}
+
 /// AC-10, R-19a: the size limit removes the oldest items, dictations and threads alike.
 #[test]
 fn the_size_limit_removes_the_oldest_items_of_either_kind() {
