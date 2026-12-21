@@ -1,64 +1,26 @@
 name: Live rig
 
-# Spec 671, slice 8a (T-7 of docs/plans/2026-12-10-test-system.md): the live job. On a
-# GitHub-hosted Mac a rig build dictates 20 times into a fixture app in front, once into its
-# secure field, answers one spoken question on a card, and a helper posts real gestures at the
-# bubble (scripts/rig-live.sh). Checks, listed in rig/live-checks.txt: the fixture keeps the front
-# and its selection, each dictation lands once, the clipboard comes back, the secure field records
-# nothing, at least 20 dictations are traced (AC-29, AC-30).
-#
-# Slice 8b adds the schedule (the owner's yes to Q-1 is in spec 671 section 12; AC-33's guard in
-# scripts/test-rig-guards.sh reads it), the native look (AC-31), the soak (AC-8b-1), idle and the
-# budget report (design 9, 4.1), the one retry and the quarantine (R-10). A red night opens or adds
-# to the tracking issue through live-report.yml, which alone may write (AC-32); this workflow
-# reads only. scripts/nightly-jobs.txt lists it for the version gate's R-3 and the morning report.
-# It never runs on a pull request: macOS runners are scarce (issue 953), so its own scripts are
-# tested offline by live-tools.yml on Linux, and its guards by rig-build.yml.
-#
-# The night: the checks once (about 45 minutes with the soak). When that is red, once more without
-# the soak (about 10 minutes), and the night is judged on the two merged (scripts/rig-live-lib.sh,
-# merge_reports): a check red first and ok on the retry makes the night "unreliable", which is a
-# green run that still lists the check in the tracking issue; a check red twice makes it red.
-#
-# Cost cap: 0 USD. No secret, no key and no provider: speech and cleanup are the rig's loopback
-# stand-ins (spec 671 R-1, rig.rs); the repository is public, so the runner's minutes are free
-# (spec 671 section 9). scripts/test-rig-live.sh fails if this file names a secret or a trigger
-# other than a hand start (and, from 8b, the schedule).
+# THROWAWAY: branch spike/1192-setframe only, never merged (spec 1192, slice 0, R-7 and D-5).
+# A workflow_dispatch needs a file that exists on master, so this branch replaces live.yml's
+# body with the spike and is dispatched with `--ref spike/1192-setframe`. live-report.yml reads
+# only scheduled runs of master, so this run opens and closes no tracking issue.
+# No secret, no key, no provider; it builds only Swift helpers (no app).
 
 on:
-  schedule:
-    # 03:00 UTC: away from midnight, so the soak's traces fall in one day for the budget report.
-    - cron: "0 3 * * *"
   workflow_dispatch:
-    inputs:
-      soak:
-        # Off: the checks of runs 1 and 2 in about 10 minutes, to try a change; a night always soaks.
-        description: Run the soak, idle and the budget report (about 35 minutes more)
-        type: boolean
-        default: true
 
 permissions:
   contents: read
 
-# Its own group: never shares e2e's `e2e-<pull request>` (issue 953), and a second start waits for
-# the first rather than cancelling it.
 concurrency:
   group: live-rig
   cancel-in-progress: false
 
-env:
-  CARGO_TERM_COLOR: always
-  CARGO_INCREMENTAL: 0
-  RIG_HEAD: ${{ github.sha }}
-
 jobs:
-  live:
-    name: Live rig (macos-26)
-    # The image the probe read (docs/results/2026-12-09-rig-probe.md): a binary started from the
-    # job's shell may post events, read focus, capture windows and record from the default input.
+  spike:
+    name: Pill setFrame spike (macos-26)
     runs-on: macos-26
-    # The first try with its soak, the retry, and the builds.
-    timeout-minutes: 120
+    timeout-minutes: 20
     defaults:
       run:
         shell: bash
@@ -66,168 +28,20 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-
-      - uses: dtolnay/rust-toolchain@stable
-
-      # The app's build script builds its pages with Vite.
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: app/web/package-lock.json
-
-      # e2e's cache: the same build with the same features.
-      - uses: Swatinem/rust-cache@v2
-        with:
-          shared-key: e2e
-          save-if: false
-
-      - name: Report folder for the ledger
-        run: sh scripts/rig-ledger.sh --ci-folder live
-
-      # The virtual input (design 9): BlackHole, a tool on the runner, never linked or bundled
-      # (GPL-3.0, spec 671 R-2), made the default input and output with switchaudio-osx (MIT).
-      # It appears once the audio daemon restarts (the probe, design 8.1). A failure here leaves
-      # live::virtual_input not ok, and the run red.
-      - name: The virtual input
-        continue-on-error: true
+      - name: Build the sampler, its fixture and the spike
         run: |
-          brew install --cask blackhole-2ch
-          brew install switchaudio-osx
-          sudo killall coreaudiod || true
-          for _ in $(seq 1 20); do grep -qx "BlackHole 2ch" <<< "$(SwitchAudioSource -a -t input)" && break; sleep 1; done
-          SwitchAudioSource -t input -s "BlackHole 2ch"
-          SwitchAudioSource -t output -s "BlackHole 2ch"
-
-      # macOS 14 and later reveal the desktop on a click on the wallpaper: every window is pushed
-      # off screen until a click brings one back. One stray click turned every later panel check
-      # red on the night of 21 December 2026 (run 50778756967; the click was the rig's own, fixed
-      # in scripts/rig-live.sh's `front`). Off, as "Only in Stage Manager", so a stray click costs
-      # one check, never the rest of the night.
-      - name: No desktop on a click on the wallpaper
+          swiftc -O scripts/rig-windows.swift -o "$RUNNER_TEMP/rig-windows"
+          swiftc -O rig/fixture/Capsule.swift -o "$RUNNER_TEMP/capsule"
+          swiftc -O spikes/pill-setframe/Spike.swift -o "$RUNNER_TEMP/spike"
+      - name: The sampler's own check, then one setFrame per pin
         run: |
-          defaults write com.apple.WindowManager EnableStandardClickToShowDesktop -bool false
-          # WindowManager reads it again on its start; launchd starts it again at once.
-          killall WindowManager || true
-          echo "Click wallpaper to reveal desktop: $(defaults read com.apple.WindowManager EnableStandardClickToShowDesktop) (0 = only in Stage Manager)" | tee -a "$GITHUB_STEP_SUMMARY"
-
-      - name: Build the rig build with the driver, the fixture and the gesture helper
-        run: |
-          start=$(date +%s)
-          TAURI_CONFIG="$(cat app/src-tauri/rig/tauri.rig.json)" \
-            cargo build -p hyperme-app --features rig,custom-protocol --locked
-          swiftc -O rig/fixture/Fixture.swift -o "$RUNNER_TEMP/fixture"
-          swiftc -O rig/fixture/Gesture.swift -o "$RUNNER_TEMP/gesture"
-          # The budget report (design 4.1), found by scripts/sample-lib.sh in target/debug.
-          cargo build -p hyperme-quality --locked
-          echo "Builds: $(( $(date +%s) - start )) s" | tee -a "$GITHUB_STEP_SUMMARY"
-
-      - name: The live checks (spec 671, AC-29 to AC-31, AC-8b-1)
-        env:
-          # A hand start may leave the soak out; a scheduled night never does.
-          NO_SOAK: ${{ github.event_name == 'workflow_dispatch' && !inputs.soak }}
-        run: |
-          start=$(date +%s)
-          v="$RUNNER_TEMP/verdict"
-          mkdir -p "$v"
-          checks=rig/live-checks.txt
-          # R-10: the quarantined live checks; a list that fails its own check makes the night red.
-          if ! sh scripts/ci-quarantine.sh live > "$v/quarantined.txt"; then
-            echo "The quarantine list fails its check (scripts/ci-quarantine.sh check)." | tee -a "$GITHUB_STEP_SUMMARY"
-            : > "$v/quarantined.txt"
-            echo "live::quarantine_list" >> "$v/broken.txt"
-          fi
-          q=$(cat "$v/quarantined.txt")
-          # The checks the verdict leaves out: the quarantine, and on a hand start without the soak
-          # the three checks it never ran (design 9.2).
-          lib='. scripts/rig-e2e-lib.sh; . scripts/rig-live-lib.sh'
-          if [ "$NO_SOAK" = true ]; then soak_arg=(--no-soak); else soak_arg=(); fi
-          bash scripts/rig-live.sh target/debug/hyperme "$RUNNER_TEMP/fixture" "$RUNNER_TEMP/gesture" \
-            "$RUNNER_TEMP/live" "${soak_arg[@]}" || true
-          first="$RUNNER_TEMP/live/live.tap"
-          cp "$first" "$v/live.tap"
-          : > "$v/unreliable.txt"
-          judged=$(bash -c "$lib; judged_quarantine \"\$1\" \"\$2\"" judged "$NO_SOAK" "$q")
-          # Judged on a copy: a verdict appends its reasons to the report it reads.
-          cp "$v/live.tap" "$v/judge.tap"
-          # Only a red check the retry runs again starts it: a red soak stays as it was (design 9).
-          if bash -c "$lib; needs_retry $checks \"\$1\" \"\$2\"" retry "$v/judge.tap" "$q"; then
-            echo "Red at the first try: once more, without the soak (design 9)." >> "$GITHUB_STEP_SUMMARY"
-            bash scripts/rig-live.sh target/debug/hyperme "$RUNNER_TEMP/fixture" "$RUNNER_TEMP/gesture" \
-              "$RUNNER_TEMP/live-retry" --no-soak || true
-            bash -c "$lib; merge_reports $checks \"\$1\" \"\$2\" \"\$3\"" merge "$first" "$RUNNER_TEMP/live-retry/live.tap" "$NO_SOAK" > "$v/live.tap"
-            bash -c "$lib; unreliable_checks \"\$1\" \"\$2\"" unreliable "$first" "$RUNNER_TEMP/live-retry/live.tap" > "$v/unreliable.txt"
-          fi
-          cp "$v/live.tap" "$v/judge.tap"
-          word=$(bash -c "$lib; night_word $checks \"\$1\" \"\$2\" \"\$3\"" night "$v/judge.tap" "$v/unreliable.txt" "$judged")
-          [ ! -s "$v/broken.txt" ] || word=red
-          echo "$word" > "$v/night.txt"
-          touch "$v/broken.txt"
-          bash -c "$lib; tracking_body \"\$1\" \"\$2\" \"\$3\"" body "$v/live.tap" "$v/unreliable.txt" "$v/broken.txt" > "$v/body.md"
-          cp "$v/live.tap" target/rig-reports/live/live.tap
-          { echo "Night: $word"; echo '```'; cat "$v/live.tap"; echo '```'; cat "$v/body.md"; } >> "$GITHUB_STEP_SUMMARY"
-          echo "Live checks: $(( $(date +%s) - start )) s" >> "$GITHUB_STEP_SUMMARY"
-          [ "$word" != red ]
-
-      # For live-report.yml (AC-32): the night's word and the tracking issue's words, names and
-      # numbers only.
-      - name: Keep the night's verdict
+          bash spikes/pill-setframe/run.sh "$RUNNER_TEMP/rig-windows" "$RUNNER_TEMP/capsule" "$RUNNER_TEMP/spike" "$RUNNER_TEMP/spike-out"
+          cat "$RUNNER_TEMP/spike-out/report.md" >> "$GITHUB_STEP_SUMMARY"
+      - name: Keep the numbers
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: live-verdict
-          path: |
-            ${{ runner.temp }}/verdict/night.txt
-            ${{ runner.temp }}/verdict/body.md
+          name: pill-setframe-spike
+          path: ${{ runner.temp }}/spike-out
           retention-days: 14
-          if-no-files-found: error
-
-      - name: Keep the run's evidence
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: live-evidence
-          path: |
-            ${{ runner.temp }}/verdict
-            ${{ runner.temp }}/live-retry/*.tap
-            # The clicks and the screen after each check, on the retry too (clicks.tsv,
-            # after-checks.tsv; the red nights of 21 December 2026).
-            ${{ runner.temp }}/live-retry/*.tsv
-            ${{ runner.temp }}/live/look
-            ${{ runner.temp }}/live/run3/budgets.*
-            ${{ runner.temp }}/live/run3/memory.txt
-            ${{ runner.temp }}/live-retry/look
-            ${{ runner.temp }}/live/run3/logs
-            ${{ runner.temp }}/live/*.tap
-            ${{ runner.temp }}/live/*.log
-            ${{ runner.temp }}/live/*.txt
-            ${{ runner.temp }}/live/*.tsv
-            ${{ runner.temp }}/live/*.out
-            ${{ runner.temp }}/live/logs
-            ${{ runner.temp }}/live/run2/logs
-            ${{ runner.temp }}/live/tab-click
-            # The pixel sampler's runs on its fixture (spec 1192, slice 0).
-            ${{ runner.temp }}/live/pixels
-            ${{ runner.temp }}/live/hover/*.jsonl
-            ${{ runner.temp }}/live/menu-keys
-            # The ask box's run: the app's logs and the panel's trees (panel_ask_box_cursor,
-            # panel_click_outside), on the retry too.
-            ${{ runner.temp }}/live/ask-box/logs
-            ${{ runner.temp }}/live/ask-box/*/*.jsonl
-            ${{ runner.temp }}/live/ask-box/*/*.txt
-            ${{ runner.temp }}/live-retry/ask-box/logs
-            ${{ runner.temp }}/live-retry/ask-box/*/*.jsonl
-            ${{ runner.temp }}/live-retry/ask-box/*/*.txt
-          retention-days: 7
           if-no-files-found: warn
-
-      # Also on a red run: the ledger reads a failed check as failed, never as missing.
-      - name: Keep the report for the ledger
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: rig-reports-live
-          path: target/rig-reports/live
-          retention-days: 14
-          if-no-files-found: error
-          overwrite: true
