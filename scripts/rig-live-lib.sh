@@ -653,10 +653,11 @@ panel_key_holds_paste_verdict() {
 # The window a click at <x> <y> lands on, from a window list (`rig-windows list`: number, pid,
 # owner, layer, on screen, x, y, w, h, title, front to back): the first window on screen that
 # holds the point, as "<owner> (<pid>) layer <layer> '<title>'". Prints "none" when no window holds
-# it, and "unknown" when the point is not two whole numbers. A click on the wallpaper lands on the Dock's or Finder's desktop windows (red live nights of
+# it, and "unknown" when the point is not two numbers (Hyper's centre can be a half point). A click on the wallpaper lands on the Dock's or Finder's desktop windows (red live nights of
 # 21 December 2026: something clicked the wallpaper and macOS revealed the desktop).
 window_at() {
-  case "$2:$3" in *[!0-9:-]* | :* | *:) echo unknown; return ;; esac
+  case "$2:$3" in *[!0-9.:-]* | :* | *:) echo unknown; return ;; esac
+  [ -r "$1" ] || { echo none; return; }
   awk -F'\t' -v x="$2" -v y="$3" '$5 == 1 && x >= $6 && x < $6 + $8 && y >= $7 && y < $7 + $9 {
     printf "%s (%s) layer %s '"'"'%s'"'"'\n", $3, $2, $4, $10; found = 1; exit
   } END { if (!found) print "none" }' "$1" 2> /dev/null || echo none
@@ -674,6 +675,7 @@ desktop_prompt() {
 
 # The fixture's window frame in a window list, "<x>,<y> <w>x<h>", or "none".
 fixture_frame() {
+  [ -r "$1" ] || { echo none; return; }
   awk -F'\t' '$10 == "Rig live fixture" { printf "%s,%s %sx%s\n", $6, $7, $8, $9; found = 1; exit } END { if (!found) print "none" }' "$1" 2> /dev/null || echo none
 }
 

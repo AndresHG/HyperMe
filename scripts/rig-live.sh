@@ -96,6 +96,8 @@ after_checks="$work/after-checks.tsv"
 printf 'ms\tafter check\tgesture\tfront app\twindow at the start\twindow at the end\tprompt before\tprompt after\n' > "$clicks"
 printf 'ms\tcheck\tfront app\tprompt\tfixture frame\n' > "$after_checks"
 last_check=start
+last_prompt=down
+last_gesture="the start"
 front_app() { lsappinfo info -only name "$(lsappinfo front 2> /dev/null)" 2> /dev/null | sed -n 's/.*="\(.*\)"$/\1/p'; }
 # shellcheck disable=SC2329 # called as "$gesture"
 logged_gesture() {
@@ -115,7 +117,7 @@ logged_gesture() {
   [ -n "$out" ] && printf '%s\n' "$out"
   case "$1" in
     title | dock | minimise) read -r x y <<< "$(printf '%s\n' "$out" | tail -1)" ;;
-    *) x=$2 y=$3 ;;
+    *) x=${2:-} y=${3:-} ;;
   esac
   rw list > "$work/gesture-after.tsv" 2> /dev/null
   after=$(desktop_prompt "$work/gesture-after.tsv")
@@ -126,7 +128,11 @@ logged_gesture() {
   # To the report only: some callers keep this command's output as the point it clicked.
   if [ "$before" = down ] && [ "$after" = up ]; then
     echo "#   the desktop's 'Click wallpaper to reveal desktop' window came up with: $* (after $last_check; at the start over $at; at the end $end; $front in front)" >> "$tap"
+  elif [ "$last_prompt" = down ] && [ "$before" = up ]; then
+    # Up before this gesture, down after the last one: it came up late, or with no gesture.
+    echo "#   the desktop's 'Click wallpaper to reveal desktop' window came up between: $last_gesture and $* (after $last_check)" >> "$tap"
   fi
+  last_prompt=$after last_gesture=$*
   return "$status"
 }
 gesture=logged_gesture

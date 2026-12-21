@@ -1455,7 +1455,9 @@ expect 0 "21 Dec: a window's right edge is outside it" at_edge
 at_none() { [ "$(window_at "$scratch/list.tsv" 2000 10)" = none ]; }
 expect 0 "21 Dec: a point no window holds is none" at_none
 at_unknown() { [ "$(window_at "$scratch/list.tsv" "" 10)" = unknown ] && [ "$(window_at "$scratch/list.tsv" 1a 10)" = unknown ]; }
-expect 0 "21 Dec: a point that is not two whole numbers is unknown" at_unknown
+expect 0 "21 Dec: a point that is not two numbers is unknown" at_unknown
+at_half() { [ "$(window_at "$scratch/list.tsv" 100.5 120.5)" = "fixture (7339) layer 0 'Rig live fixture'" ]; }
+expect 0 "21 Dec: a half point (Hyper's centre) is placed, not unknown" at_half
 prompt_down() { [ "$(desktop_prompt "$scratch/list.tsv")" = down ]; }
 expect 0 "21 Dec: no education window, the prompt is down" prompt_down
 printf '107\t23673\tWindowManagerShowDesktopEducati\t0\t1\t12\t40\t392\t148\t\n' >> "$scratch/list.tsv"
