@@ -3684,7 +3684,9 @@ panel_box_cancel_verdict() {
   if [ "$4" != "$5" ]; then echo "a dictation was done after Esc while listening (newest done ${4:-none}, then ${5:-none})"; bad=1; fi
   return "$bad"
 }
-# AC-10 (`chat`): the box takes the cursor (`ask_focus`), "Note:  end" is typed into it with real
+# AC-10 (`chat`): a real click on the box gives it the cursor (Swift's `ask_focus`, then Rust's
+# `focus_box`; the live night of 21 December 2026: a first click on the box of a panel that is not
+# key never reached it, and the rig's own `ask_focus` hid that), "Note:  end" is typed into it with real
 # keys and the caret moved back after "Note: " with ←; a scripted dictation (/rig/press) says
 # "Listening…" then "Writing…" under the box, a ↵ while "Writing…" shows sends nothing, and the
 # cleaned words land at the caret. Then "Keep this" typed over the whole text (⌘A), a second press
@@ -3692,10 +3694,13 @@ panel_box_cancel_verdict() {
 panel_dictation_into_box() {
   local t=panel_dictation_into_box why before was text="Note:  end"
   if why=$(panel_open); then
-    if ! panel_event 5; then
-      why="ask_focus reached no panel"
+    if ! at=$(panel_point "$work/panel/tree.jsonl" ask); then
+      why="no ask box with a frame to click"
+    elif ! real_gesture click "${at% *}" "${at#* }"; then
+      why="no real click on the ask box (RIG_GESTURE: ${RIG_GESTURE:-not set})"
     elif ! until_n 5 box_focused; then
-      why="the box did not take the cursor after ask_focus"
+      panel_keep "$t-clicked"
+      why="a real click on the ask box did not give it the cursor"
     elif ! box_type "$text" 4; then
       why="no real keys typed '$text' into the box (RIG_GESTURE: ${RIG_GESTURE:-not set})"
     elif ! until_n 3 box_text_is "$text"; then
