@@ -1438,5 +1438,31 @@ expect 0 "AC-32: the issue links the run" links_run
 title_shared() { grep -qx 'live.yml Nightly rig is red' "$here/scripts/nightly-jobs.txt" && grep -q '^title="Nightly rig is red"$' "$here/scripts/live-report.sh"; }
 expect 0 "AC-32: R-3 reads the title live-report.sh writes (scripts/nightly-jobs.txt)" title_shared
 
+# --- The red nights of 21 December 2026: where each real click lands (window_at, desktop_prompt,
+# fixture_frame, read by logged_gesture and live_after_check in scripts/rig-live.sh) -------------
+# A window list as `rig-windows list` prints it, front to back: the fixture's window first, then a
+# floating window off screen, then Finder's desktop window under everything.
+printf '%s\n' \
+  "$(printf '30\t7339\tfixture\t0\t1\t92\t100\t600\t232\tRig live fixture')" \
+  "$(printf '31\t9\thidden\t0\t0\t0\t0\t1024\t768\tOff')" \
+  "$(printf '12\t350\tFinder\t0\t1\t0\t0\t1024\t768\t')" > "$scratch/list.tsv"
+at_fixture() { [ "$(window_at "$scratch/list.tsv" 100 120)" = "fixture (7339) layer 0 'Rig live fixture'" ]; }
+expect 0 "21 Dec: a click on the fixture names the fixture's window, the first that holds it" at_fixture
+at_desktop() { [ "$(window_at "$scratch/list.tsv" 900 700)" = "Finder (350) layer 0 ''" ]; }
+expect 0 "21 Dec: a click on the wallpaper names the desktop's window; one off screen never counts" at_desktop
+at_edge() { [ "$(window_at "$scratch/list.tsv" 692 120)" = "Finder (350) layer 0 ''" ]; }
+expect 0 "21 Dec: a window's right edge is outside it" at_edge
+at_none() { [ "$(window_at "$scratch/list.tsv" 2000 10)" = none ]; }
+expect 0 "21 Dec: a point no window holds is none" at_none
+at_unknown() { [ "$(window_at "$scratch/list.tsv" "" 10)" = unknown ] && [ "$(window_at "$scratch/list.tsv" 1a 10)" = unknown ]; }
+expect 0 "21 Dec: a point that is not two whole numbers is unknown" at_unknown
+prompt_down() { [ "$(desktop_prompt "$scratch/list.tsv")" = down ]; }
+expect 0 "21 Dec: no education window, the prompt is down" prompt_down
+printf '107\t23673\tWindowManagerShowDesktopEducati\t0\t1\t12\t40\t392\t148\t\n' >> "$scratch/list.tsv"
+prompt_up() { [ "$(desktop_prompt "$scratch/list.tsv")" = up ]; }
+expect 0 "21 Dec: the education window on screen, the prompt is up" prompt_up
+frame_of() { [ "$(fixture_frame "$scratch/list.tsv")" = "92,100 600x232" ] && [ "$(fixture_frame "$scratch/none.tsv")" = none ]; }
+expect 0 "21 Dec: the fixture's frame, or none with no list" frame_of
+
 echo "# $total failed"
 [ "$total" -eq 0 ]
