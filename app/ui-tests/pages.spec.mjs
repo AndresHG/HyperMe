@@ -2,7 +2,6 @@
 // text runs past its box unless it is cut with an ellipsis, and no two pieces of text overlap.
 // Run: npm test. Update the approved images after a change you mean: npm run update.
 import { test, expect } from '@playwright/test';
-import { appendFileSync } from 'node:fs';
 
 // Text that runs out of its box or lies on other text, in the page `root`, inside the elements
 // that `scope` selects (a sheet, over a page whose text it covers).
@@ -3336,11 +3335,24 @@ test('pill', async ({ page }) => {
 
 // Issue 1194: the voice bars draw once per display frame while recording (AC-1, no 30 fps cap),
 // nothing while still (AC-2), and a recording takes the display's current resolution (AC-3).
-test('pill-voice-rate', async ({ page }, testInfo) => {
+test('pill-voice-rate', async ({ page }) => {
+  // The page gets frames 8.3 ms apart by their timestamps (120 Hz), whatever the machine's display
+  // runs at (a hosted VM gives about 23 a second). A cap that reads the frame time, such as the old
+  // 30 fps one, then draws one frame in four on any machine; drawing once a frame draws them all.
+  await page.addInitScript(() => {
+    let now = performance.now();
+    const due = new Map();
+    let id = 0;
+    window.requestAnimationFrame = (cb) => {
+      const n = ++id;
+      due.set(n, setTimeout(() => { due.delete(n); now += 1000 / 120; cb(now); }, 8));
+      return n;
+    };
+    window.cancelAnimationFrame = (n) => { clearTimeout(due.get(n)); due.delete(n); };
+  });
   await open(page, 'pill.html', { width: 120, height: 32 });
-  // Every redraw clears the canvas first: count the clears, and the display frames the page got in
-  // the same time, so the check holds at whatever rate the machine's display runs (a hosted VM gives
-  // about 23 a second). Once a frame means at least 90% of frames drawn; a 30 fps cap draws half.
+  // Every redraw clears the canvas first: count the clears against the frames the page got in the
+  // same time. Once a frame means a redraw in at least 90% of them.
   const draws = (ms) => page.evaluate((ms) => new Promise((r) => {
     const ctx = document.querySelector('#pill canvas').getContext('2d');
     let n = 0, frames = 0, on = true;
@@ -3353,21 +3365,14 @@ test('pill-voice-rate', async ({ page }, testInfo) => {
   const onceAFrame = ({ n, frames }) => { expect(frames).toBeGreaterThan(5); expect(n).toBeGreaterThanOrEqual(Math.floor(0.9 * frames)); };
   await page.evaluate(() => window.__mockEmit('pill', { kind: 'recording', label: '', hide_after_ms: null, retry: false }));
   await page.evaluate(() => { for (let i = 0; i < 20; i++) setTimeout(() => window.__mockEmit('level', (i % 5) / 5), i * 50); });
-  const recording = await draws(1000);
-  onceAFrame(recording);
-  // Under about 45 Hz a 30 fps cap also draws in every frame, so this display cannot tell the fix
-  // from the bug: say so where the run is read, rather than let green stand for it.
-  if (recording.frames < 45) {
-    const note = `pill-voice-rate: 30 fps cap not checkable at ${recording.frames} Hz (once a frame checked only)`;
-    testInfo.annotations.push({ type: 'not checkable', description: note });
-    console.log(note);
-    if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `> ${note}\n`);
-  }
+  onceAFrame(await draws(1000));
   await page.evaluate(() => window.__mockEmit('pill', { kind: 'working', label: '', hide_after_ms: null, retry: false }));
   onceAFrame(await draws(500));
   await page.evaluate(() => window.__mockEmit('pill', { kind: 'done', label: 'Pasted', hide_after_ms: null, retry: false }));
   await page.waitForTimeout(100);
-  expect((await draws(500)).n).toBe(0);
+  const still = await draws(500);
+  expect(still.frames).toBeGreaterThan(5);
+  expect(still.n).toBe(0);
   // A screen of another resolution: the next recording sizes the canvas for it.
   await page.evaluate(() => Object.defineProperty(window, 'devicePixelRatio', { value: 3, configurable: true }));
   await page.evaluate(() => window.__mockEmit('pill', { kind: 'recording', label: '', hide_after_ms: null, retry: false }));
