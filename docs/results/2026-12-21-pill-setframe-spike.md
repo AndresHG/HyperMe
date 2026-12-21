@@ -69,35 +69,71 @@ Red:
 
 ## The rule for the rerun, fixed before it runs
 
-A pin's sample is **conclusive** only when both of these hold:
+The first rule written here (3 consecutive complete frames within 50 ms of each step, no gap over
+20 ms between any two lines, idle ones included) could say "conclusive" when the first frames
+after a step were never seen (review of `1eface2`). The coordinator accepted this one in its
+place before any rerun. A pin's sample is **conclusive** only when all of these hold:
 
-1. after every step, at least **3** consecutive complete frames (no idle frame between them)
-   fall within **50 ms** of it;
-2. no gap over **20 ms** between any two lines the stream sent, idle ones included, from the
-   stream's first line to the end of the sample.
+1. **The display.** The sampler's `# vsync` line says 55 to 65 ticks a second, with no gap
+   between ticks over 20 ms. Its period P is 1000 / ticks a second. Otherwise the pin is
+   inconclusive and the verdict names the display as the cause.
+2. **Every frame after every step, complete frames only.** Idle lines never count. After each
+   step:
+   - the first complete frame comes within 1.25 P of it;
+   - no gap between two complete frames exceeds 1.25 P, from the step to 100 ms after it. The
+     gap across the step itself counts too, from the last complete frame before it to the first
+     after.
+
+   A miss names the stream as the cause.
+3. **Steps and stops.**
+   - Exactly eight steps, grow and shrink in turn.
+   - The spike exited 0.
+   - The stream is ScreenCaptureKit's, and its mode line has no `stopped=`.
+4. **The screen rect.** Before the first step, each complete frame's capsule on screen (the
+   frame's screen rect plus its box) is within 1 pt of where the window server's frame puts it.
+   Otherwise the two do not share coordinates.
 
 Otherwise it is **inconclusive**, whatever it saw.
 
-- The spike's answer is the displaced, blank and cut counts, and only when all five pins are
-  conclusive: "conclusive: clean" or "conclusive: not clean".
-- The lag column, an image whose size differs from the window server's frame, is reported but
-  not judged, because that frame is read when the image reaches the sampler.
-- 3 is the number of display frames 60 Hz fits into 50 ms. The first two after a step are where
-  one `setFrame:display:` would show an old layout.
-- `spikes/pill-setframe/analyse.sh` applies the rule, and `test-analyse.sh` holds it with 12
-  offline cases.
+- **The answer.** The spike's answer comes only when the five pins are each conclusive and
+  each reported once: "conclusive: clean" or "conclusive: not clean".
+- **Not clean.** From the first step on, a frame is not clean when it is:
+  - displaced: its box is more than 1 pt from where the pin puts it in an image of its own size;
+  - misplaced: its capsule on screen is more than 1 pt from where the pin puts it in the
+    window frame. A frame of the old size (lag) is clean only when its screen rect puts it
+    right;
+  - blank; or
+  - cut.
+- **Before the first step.** Frames before it are counted apart.
+- **Where it lives.** `spikes/pill-setframe/analyse.sh` applies the rule. `test-analyse.sh`
+  holds it with 29 offline cases, one for each hole the review built:
+  - complete frames only 30 ms after a step;
+  - a 59.9 Hz display;
+  - jitter;
+  - three steps;
+  - 120 Hz with the first frame dropped;
+  - a dropped first frame at 60 Hz;
+  - lag at the wrong screen x;
+  - an early stop;
+  - `stopped=`;
+  - duplicate pins.
 
 ## What changed for the rerun (not run)
 
-- **Sampler (PR 1201, `fa79dbb`):**
-  - `minimumFrameInterval` is 1/120, so idle lines no longer come every 4.5 ms;
-  - the mode line names the main display's size, scale, AppKit's frame rate and the display
-    mode's refresh;
-  - a display link counts the display's own ticks while sampling (`# vsync`). That separates a
-    stalled display from a stalled stream.
-- **Harness (`spike/1192-setframe`, `1eface2`):**
-  - it waits for the page's second animation frame before its first step;
+- **Sampler (PR 1201, `602af4e`):**
+  - `minimumFrameInterval` is 1/240, and the mode line names it (`interval=`);
+  - the mode line names the captured window's display: its size, scale, AppKit's frame rate
+    and the display mode's refresh;
+  - a display link on that display counts its own ticks while sampling (`# vsync`). That
+    separates a stalled display from a stalled stream;
+  - `# cost` gives the sample's seconds to the millisecond.
+- **Harness (`spike/1192-setframe`):**
+  - a 2 × 2 pt native marker sits above the web view. It is a layer-backed view whose colour a
+    CADisplayLink changes at every display tick, at 2 to 4% alpha (under the sampler's
+    threshold of 32 of 255). Every display frame is then complete, and the marker is never in
+    the box or counted as a cut. The page has no animation loop;
+  - the spike steps only after two things: run.sh's go (the sampler's first line has arrived),
+    then the page's first paint;
   - it makes eight steps, 0.5 s apart;
-  - a 4 × 4 px marker changes colour at every animation frame, at 2 to 4% alpha (under the
-    sampler's threshold of 32 of 255). Every frame WebKit draws is then complete, and the marker
-    is never in the box or counted as a cut.
+  - it stays on screen until run.sh's stop, after the sampler has ended;
+  - run.sh records the spike's exit status.
