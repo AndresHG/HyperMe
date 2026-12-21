@@ -55,6 +55,8 @@
 <style>
   .meter-card { padding: var(--space-6) var(--space-6) var(--space-5); display: flex; flex-direction: column; gap: var(--space-4); align-items: center; }
   .bars { display: flex; align-items: center; gap: var(--space-1); height: 60px; }
-  .bars i { display: block; width: 5px; height: 6px; border-radius: var(--radius-small); background: var(--color-control-border); transition: height 60ms linear, background 160ms; }
+  /* The one size animated by layout (#1190, AC-2): a bar grows by its height so its round ends
+     stay round, which a scaled bar, or one drawn in parts, could not keep while it moves. */
+  .bars i { display: block; width: 5px; height: 6px; border-radius: var(--radius-small); background: var(--color-control-border); transition: height var(--duration-fast) var(--easing), background var(--duration-fast) var(--easing); }
   .bars.live i { background: var(--color-accent); }
 </style>

@@ -54,6 +54,9 @@ tests="$tests chat_answers_in_the_language_of_the_question"
 # Issue #1036: the cleanup model at its limit (429), with a cleanup fallback (`limit`) and without
 # one (`limitraw`), each in a start of its own.
 tests="$tests a_limit_is_cleaned_by_the_fallback a_limit_without_fallback_says_so"
+# Issue 1179, AC-6: a long dictation the cleanup returns as one block is pasted in paragraphs, in
+# a start of its own (`paragraphs`).
+tests="$tests a_long_dictation_is_pasted_in_paragraphs"
 # Spec 1037 AC-6c: Automatic names the Commands model in Privacy, in a start of its own (`auto`)
 # whose config the run makes Automatic before the app reads it (automatic_config).
 tests="$tests privacy_names_the_automatic_commands_provider a_commands_test_checks_the_model_picked"
@@ -387,6 +390,33 @@ a_limit_without_fallback_says_so() {
     shot pill limit-without-fallback
     ok "a_limit_without_fallback_says_so"
   fi
+}
+
+# --- Issue 1179: a long dictation is laid out in paragraphs -----------------------------------
+#
+# The `paragraphs` start: one timed press of PARAGRAPHS_SAID; the cleanup stand-in answers with
+# PARAGRAPHS_BLOCK, one line of 63 words, as the cleanup models answer a long dictation. The app
+# lays it out (crates/hyperme-core/src/tone.rs, `paragraphs`): the text pasted, and kept in
+# History, is PARAGRAPHS_LAID, with a blank line before "Also" and the words and marks unchanged.
+# shellcheck disable=SC2034 # the speech stand-in's words (scripts/rig-e2e.sh)
+PARAGRAPHS_SAID="the launch review went well and the team agreed on the date also the budget is open"
+PARAGRAPHS_ONE="The launch review went well and the team agreed on the date. Marketing will send the first emails next Monday, and support has the answers ready for the most common questions about the new plans and prices."
+PARAGRAPHS_TWO="Also, the budget for the second half is still open. Finance asked for the final numbers by Friday, so please send yours before Thursday at noon."
+# shellcheck disable=SC2034 # the cleanup stand-in's scripted answer (scripts/rig-e2e.sh)
+PARAGRAPHS_BLOCK="$PARAGRAPHS_ONE $PARAGRAPHS_TWO"
+PARAGRAPHS_LAID="$PARAGRAPHS_ONE
+
+$PARAGRAPHS_TWO"
+newest_done_text() { sql "SELECT text FROM dictations WHERE state = 'done' ORDER BY id DESC LIMIT 1"; }
+laid_out() { [ "$(newest_done_text)" = "$PARAGRAPHS_LAID" ]; }
+
+# AC-6: the press's dictation is done, and its text is the stand-in's block in two paragraphs.
+a_long_dictation_is_pasted_in_paragraphs() {
+  local why=""
+  if ! until_n 90 laid_out; then
+    why="the newest done dictation (app '$(sql "SELECT app FROM dictations ORDER BY id DESC LIMIT 1")') says '$(newest_done_text)', not the block in two paragraphs"
+  fi
+  report a_long_dictation_is_pasted_in_paragraphs "$why"
 }
 
 # Issue 1021, AC-5: the scripted press dictates "Kyper, add buy oat milk to my list" through the
@@ -5016,6 +5046,7 @@ start_of() {
     a_sign_in_without_compose_reads_drafts_as_off) echo grant ;;
     a_limit_is_cleaned_by_the_fallback) echo limit ;;
     a_limit_without_fallback_says_so) echo limitraw ;;
+    a_long_dictation_is_pasted_in_paragraphs) echo paragraphs ;;
     a_saved_key_keeps_its_works_line) echo keysave ;;
     privacy_names_the_automatic_commands_provider | a_commands_test_checks_the_model_picked) echo auto ;;
     a_spoken_command_reaches_only_the_commands_host | the_commands_model_is_set_under_advanced) echo auto ;;

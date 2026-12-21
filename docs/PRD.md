@@ -109,7 +109,7 @@ agents ([RESEARCH.md](RESEARCH.md) section 2).
 | J-4 | start or plan my day, or remember something mid-task | see what's next and what's pending, and add to it by voice | nothing slips | 4 |
 | J-5 | face my inbox | get it triaged and replies drafted | mail takes minutes, and nothing is sent without me | 4 |
 | J-6 | finish a meeting | get notes, action points and proposed tickets | the meeting becomes work, not a document | 5 |
-| J-7 | want code written or a bug looked at | say it and have the task handed to Claude Code | I start the work without switching apps; the agent does the coding, not HyperMe | later |
+| J-7 | want code written or a bug looked at | say it and have the task handed to Claude Code | I start the work without switching apps; the agent does the coding, not HyperMe | 0.5 (owner, 21 December 2026) |
 | J-8 | use it every day | have it learn my words, names, people, projects and style | it gets better the more I use it | 2 (dictionary), 3 onward |
 
 ## 6. Principles
@@ -254,7 +254,7 @@ designed: a design proposal will compare how other assistants build memory, befo
 
 A free local mode with speech and cleanup models you download in the app, so no key is
 needed (owner, Q-5); handing a task to Claude Code by voice ("Hyper, create this and send it to
-Claude Code"), a trigger and nothing more, through MCP or the agent's own interface (owner, Q-6). Not urgent: it waits until the first-wave commands (tasks, reminders, email drafts) are working; then it is one action that starts Claude Code (cloud or this Mac) or Codex through their own command line on the user's own login, behind the preview card, then shows an Open link; no embedded interface (owner, 27 November 2026, [research](research/2026-11-27-paid-accounts-and-agent-sessions.md)). Deep runs, which bring a read-only result back from the user's own agent into a HyperMe card, moved to 0.4 (owner, 2 December 2026, DD-7, [research](research/2026-12-02-deep-drafts.md)); only coding hand-offs stay here. Linux and Windows; a wake word; spoken answers (text-to-speech), not for now, maybe in the future
+Claude Code"), a trigger and nothing more at first (since 21 December 2026 this is full delegation in 0.5, no longer Later: see [RELEASES.md](RELEASES.md)), through MCP or the agent's own interface (owner, Q-6). Not urgent: it waits until the first-wave commands (tasks, reminders, email drafts) are working; then it is one action that starts Claude Code (cloud or this Mac) or Codex through their own command line on the user's own login, behind the preview card, then shows an Open link; no embedded interface (owner, 27 November 2026, [research](research/2026-11-27-paid-accounts-and-agent-sessions.md)). Deep runs, which bring a read-only result back from the user's own agent into a HyperMe card, moved to 0.4 (owner, 2 December 2026, DD-7, [research](research/2026-12-02-deep-drafts.md)). Linux and Windows; a wake word; spoken answers (text-to-speech), not for now, maybe in the future
 (owner, Q-14). Jira is not on the roadmap; it may come later, and an MCP server the user
 adds already works (owner, 26 November 2026).
 
@@ -342,7 +342,7 @@ Asked in the interview of 26 November 2026. Recommendations first.
 | Q-3 | One key or two | One key; "Hyper, …" routes to commands; optional command key | Decided 26 November 2026: one key, "Hyper" prefix. 27 November 2026: the name must come in the first words; no intent detection without it ([research](research/2026-11-27-voice-commands.md)) |
 | Q-4 | First outside user | Developers who dictate into coding agents and chat | Decided 26 November 2026: people in tech companies, developers first, product owners and data people too |
 | Q-5 | Keys model for outside users | Bring your own keys only in version 1 | Decided 26 November 2026: own keys with a recommended setup and cost estimate; other providers in Advanced; a local mode in a later version |
-| Q-6 | Email (phase 4) before meetings (phase 5) | Keep email first | Decided 26 November 2026: daily tasks and email first, meetings next or in parallel; coding agents move to later, as a hand-off only. Amended 2 December 2026 (DD-7): deep runs, read-only results from the user's own agent, come in 0.4; coding hand-offs stay in Later |
+| Q-6 | Email (phase 4) before meetings (phase 5) | Keep email first | Decided 26 November 2026: daily tasks and email first, meetings next or in parallel; coding agents move to later, as a hand-off only. Amended 2 December 2026 (DD-7): deep runs, read-only results from the user's own agent, come in 0.4; coding hand-offs stay in Later. Amended 21 December 2026: full delegation of a task to Claude Code or Codex, coding included, moves to 0.5 with Hyper's own agent |
 | Q-7 | Mail and calendar provider | Google first | Decided 26 November 2026: Google first, Microsoft 365 later |
 | Q-8 | Ticket creation: wait for Enter or fire at once | Wait for Enter, per-tool relaxing later | Decided 26 November 2026: wait for Enter |
 | Q-9 | Adoption measure | Downloads, stars, 10 outside weekly users in three months | Decided 26 November 2026: as recommended |

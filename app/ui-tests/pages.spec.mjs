@@ -2130,6 +2130,238 @@ test('this-copy-asks-again-after-a-failure', async ({ page }) => {
   await expect(page.locator('#host-note')).toContainText('switch HyperMe Dev on');
 });
 
+// #1190 (owner's feedback item 49): motion follows the tokens (docs/DESIGN.md, "Motion" and
+// "Accessibility"). `motions` lists every transition and animation that runs under `scope`, on
+// elements and their ::before and ::after, as the engine computes them; `motionProblems` names
+// each one that moves a layout property or runs on its own duration or easing. Two exceptions,
+// named in AC-2: the microphone's level bars grow by `height` (on the tokens), the only way to keep
+// their round ends whole while they move (review of #1195); and a looping indicator (the
+// walkthrough's busy dot) has no token for its period, so only Reduce motion
+// holds it (AC-3). Colour and shadow fades are paint, not motion, and stay on the tokens too.
+const LAYOUT = /^(all|left|right|top|bottom|inset.*|width|height|min-.*|max-.*|margin.*|padding.*|flex.*|gap|grid.*)$/;
+const motions = (page, scope) => page.evaluate((scope) => {
+  const list = (v) => v.split(/,(?![^(]*\))/).map((x) => x.trim());
+  const out = [];
+  for (const el of document.querySelectorAll(`${scope}, ${scope} *`)) {
+    for (const pseudo of [null, '::before', '::after']) {
+      const s = getComputedStyle(el, pseudo);
+      if (pseudo && s.content === 'none') continue;
+      const bar = !pseudo && el.matches('.bars > i');
+      const what = `${el.tagName.toLowerCase()}${el.id ? `#${el.id}` : ''}${typeof el.className === 'string' && el.className.trim() ? `.${el.className.trim().split(/\s+/).join('.')}` : ''}${pseudo ?? ''}`;
+      const durations = list(s.transitionDuration);
+      const easings = list(s.transitionTimingFunction);
+      list(s.transitionProperty).forEach((name, i) => {
+        const duration = durations[i % durations.length];
+        if (parseFloat(duration) > 0) out.push({ what, kind: 'transition', name, duration, easing: easings[i % easings.length], loops: false, bar });
+      });
+      if (s.animationName !== 'none') {
+        const aDurations = list(s.animationDuration);
+        const aEasings = list(s.animationTimingFunction);
+        const counts = list(s.animationIterationCount);
+        list(s.animationName).forEach((name, i) => {
+          const duration = aDurations[i % aDurations.length];
+          if (parseFloat(duration) > 0) out.push({ what, kind: 'animation', name, duration, easing: aEasings[i % aEasings.length], loops: counts[i % counts.length] === 'infinite' });
+        });
+      }
+    }
+  }
+  return out;
+}, scope);
+const motionTokens = (page) => page.evaluate(() => {
+  const probe = document.createElement('i');
+  probe.style.transition = 'opacity var(--duration) var(--easing)';
+  probe.style.animation = 'none var(--duration-fast)';
+  document.body.append(probe);
+  const s = getComputedStyle(probe);
+  const tokens = { durations: [s.transitionDuration, s.animationDuration], easing: s.transitionTimingFunction };
+  probe.remove();
+  return tokens;
+});
+async function motionProblems(page, scope) {
+  const { durations, easing } = await motionTokens(page);
+  return (await motions(page, scope)).flatMap((m) => {
+    const problems = [];
+    if (m.kind === 'transition' && LAYOUT.test(m.name) && !(m.bar && m.name === 'height')) problems.push(`${m.what} animates ${m.name}`);
+    if (!m.loops && !durations.includes(m.duration)) problems.push(`${m.what} ${m.kind} ${m.name} runs ${m.duration}, not a token (${durations})`);
+    if (!m.loops && m.easing !== easing) problems.push(`${m.what} ${m.kind} ${m.name} eases ${m.easing}, not --easing`);
+    return problems;
+  });
+}
+const WALKTHROUGH = ['welcome', 'microphone', 'permissions', 'keys', 'try'];
+
+// #1190 AC-1: the switch knob moves with transform, on --duration-fast and --easing: the shared
+// Switch (the gallery) and the native checkbox drawn as a switch (Settings, `ui-native`).
+test('motion-switch-on-tokens', async ({ page }) => {
+  await open(page, 'gallery.html', { width: 760, height: 720 });
+  const knob = (await motions(page, 'main')).filter((m) => m.what.startsWith('input.switch') && m.what.endsWith('::after'));
+  expect(knob.length).toBeGreaterThan(0);
+  expect([...new Set(knob.map((m) => m.name))]).toEqual(['transform']);
+  expect(await motionProblems(page, 'main')).toEqual([]);
+  await open(page, 'home.html#home');
+  await page.evaluate(() => window.openSettings('general'));
+  await expect(page.locator('#general input[type="checkbox"]').first()).toBeVisible();
+  const native = (await motions(page, '#general')).filter((m) => m.what.startsWith('input') && m.what.endsWith('::after'));
+  expect(native.length).toBeGreaterThan(0);
+  expect([...new Set(native.map((m) => m.name))]).toEqual(['transform']);
+  expect(await motionProblems(page, '#general')).toEqual([]);
+});
+
+// Review of #1195, AC-1: the knob rests where it did before it moved with transform: 2 px from the
+// track's left end when off and from its right end when on, in the gallery's Switch and in a
+// Settings `ui-native` checkbox. Its place is read from the engine (layout plus transform), both
+// states set without a change event, so nothing is saved.
+const knobGaps = (locator) => locator.evaluate((el) => {
+  const was = el.checked;
+  const gaps = {};
+  for (const state of [false, true]) {
+    el.checked = state;
+    const k = getComputedStyle(el, '::after');
+    const x = parseFloat(k.left) + new DOMMatrixReadOnly(k.transform === 'none' ? undefined : k.transform).m41;
+    gaps[state ? 'on' : 'off'] = { left: x, right: el.clientWidth - x - parseFloat(k.width) };
+  }
+  el.checked = was;
+  return gaps;
+});
+const KNOB_AT_REST = { off: { left: 2, right: 14 }, on: { left: 14, right: 2 } };
+
+test('motion-switch-knob-rests', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await open(page, 'gallery.html', { width: 760, height: 720 });
+  expect(await knobGaps(page.locator('main input.switch').first())).toEqual(KNOB_AT_REST);
+  await open(page, 'home.html#home');
+  await page.evaluate(() => window.openSettings('general'));
+  const box = page.locator('#general input[type="checkbox"]').first();
+  await expect(box).toBeVisible();
+  expect(await knobGaps(box)).toEqual(KNOB_AT_REST);
+});
+
+// #1190 AC-2: every screen of the walkthrough moves on the tokens and never animates layout: the
+// screens enter, the dots, the level bars (transform: scaleY), the fields' focus ring, the buttons.
+test('motion-onboarding-on-tokens', async ({ page }) => {
+  for (const step of WALKTHROUGH) {
+    await open(page, `onboarding.html?${step}#${step}`, { width: 640, height: 620 }); // a new load each time
+    await expect(page.locator(`[data-step="${step}"]`)).toBeVisible();
+    expect(await motionProblems(page, 'body'), step).toEqual([]);
+  }
+  await open(page, 'onboarding.html#microphone', { width: 640, height: 620 });
+  // The level bars grow by their height (the named exception), with their colour, on the tokens.
+  const meter = (await motions(page, '.bars')).filter((m) => m.bar);
+  expect(meter.length).toBeGreaterThan(0);
+  expect([...new Set(meter.map((m) => m.name))]).toEqual(['height', 'background']);
+});
+
+// Review of #1195: the level bars keep round ends at rest, at a level, and while they move. One bar
+// is photographed at 2x and read pixel by pixel: on the centre column the bar's top and bottom rows
+// are found; on those rows the bar's edge columns must be much fainter than its centre (a round
+// end), and between them the centre column has no faint row (no seam). The frame mid-move is the
+// one a speaker nearly always sees (a level arrives per audio frame): the bars' transitions are
+// held 60 ms in with the Web Animations API, and every bar is read.
+async function barEnds(page, index, s) {
+  const box = await page.locator('.bars > i').nth(index).boundingBox();
+  const y = Math.floor(box.y) - 2;
+  const clip = { x: Math.round(box.x) - 2, y, width: 9, height: Math.ceil(box.y + box.height) + 2 - y };
+  const png = (await page.screenshot({ clip })).toString('base64');
+  return page.evaluate(async ({ png, s }) => {
+    const img = new Image();
+    img.src = `data:image/png;base64,${png}`;
+    await img.decode();
+    const c = document.createElement('canvas');
+    c.width = img.width; c.height = img.height;
+    const g = c.getContext('2d');
+    g.drawImage(img, 0, 0);
+    const d = g.getImageData(0, 0, c.width, c.height).data;
+    const px = (x, y) => { const i = (y * c.width + x) * 4; return [d[i], d[i + 1], d[i + 2]]; };
+    const bg = px(0, 0);
+    const ink = (x, y) => px(x, y).reduce((sum, v, i) => sum + Math.abs(v - bg[i]), 0);
+    const [left, right, centre] = [2 * s, 7 * s - 1, Math.floor(4.5 * s)]; // the bar spans clip x 2 to 7
+    const rows = [];
+    for (let y = 0; y < c.height; y++) if (ink(centre, y) > 6) rows.push(y);
+    const top = rows[0], bottom = rows[rows.length - 1];
+    const full = Math.max(...rows.map((y) => ink(centre, y)));
+    const inner = rows.filter((y) => y > top + s && y < bottom - s);
+    return {
+      height: (bottom - top + 1) / s,
+      ends: [top, bottom].map((y) => Math.max(ink(left, y), ink(right, y)) / ink(centre, y)),
+      seam: inner.some((y) => ink(centre, y) < 0.85 * full),
+    };
+  }, { png, s });
+}
+
+test.describe('at 2x', () => {
+  test.use({ deviceScaleFactor: 2 });
+
+  test('onboarding-microphone-bars-round', async ({ page }) => {
+    const s = 2;
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await open(page, 'onboarding.html#microphone', { width: 640, height: 620 });
+    await expect(page.locator('.bars > i')).toHaveCount(24);
+    const rest = await barEnds(page, 12, s);
+    expect(rest.height).toBeGreaterThanOrEqual(6);
+    expect(rest.height).toBeLessThanOrEqual(6.5);
+    for (const end of rest.ends) expect(end, 'a bar at rest has round ends').toBeLessThan(0.6);
+    expect(rest.seam, 'a bar at rest has no seam').toBe(false);
+    await page.evaluate(() => window.__mockEmit('onboarding-level', [0.6, false]));
+    await expect(page.locator('.bars.live')).toHaveCount(1);
+    await expect.poll(async () => (await barEnds(page, 12, s)).height).toBeGreaterThan(20);
+    const live = await barEnds(page, 12, s);
+    for (const end of live.ends) expect(end, 'a bar at level 0.6 has round ends').toBeLessThan(0.6);
+    expect(live.seam, 'a bar at level 0.6 has no seam').toBe(false);
+
+    // Mid-move, with motion on: the next level starts every bar's transition, held 60 ms in.
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await page.evaluate(() => window.__mockEmit('onboarding-level', [0.2, false]));
+    const held = await page.evaluate(async () => {
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      const moving = document.querySelector('.bars').getAnimations({ subtree: true });
+      for (const a of moving) { a.pause(); a.currentTime = 60; }
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      return moving.length;
+    });
+    expect(held, 'the bars are moving').toBeGreaterThan(0);
+    // Every bar: each lands on its own fraction of a pixel.
+    for (let i = 0; i < 24; i++) {
+      const moving = await barEnds(page, i, s);
+      for (const end of moving.ends) expect(end, `moving bar ${i} has round ends`).toBeLessThan(0.6);
+      expect(moving.seam, `moving bar ${i} has no seam`).toBe(false);
+    }
+  });
+});
+
+// #1190 AC-3: with Reduce motion, nothing in the walkthrough or the shared controls moves: every
+// duration is 0 and the busy dot holds still.
+test('motion-reduce-stops-everything', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  for (const step of WALKTHROUGH) {
+    await open(page, `onboarding.html?${step}#${step}`, { width: 640, height: 620 }); // a new load each time
+    await expect(page.locator(`[data-step="${step}"]`)).toBeVisible();
+    expect(await motions(page, 'body'), step).toEqual([]);
+  }
+  await open(page, 'onboarding.html#microphone', { width: 640, height: 620 });
+  await expect(page.locator('#mic-state.busy')).toBeVisible();
+  expect(await page.locator('#mic-state').evaluate((el) => getComputedStyle(el, '::before').animationName)).toBe('none');
+  await open(page, 'gallery.html', { width: 760, height: 720 });
+  expect(await motions(page, 'main')).toEqual([]);
+});
+
+// #1190 AC-4: Chat's field takes its new height at once: grow() measures with `height: auto`, so a
+// height transition only snapped or flickered in WebKit.
+test('motion-chat-field-no-height', async ({ page }) => {
+  await page.addInitScript(() => {
+    window.__mockOverrides = {
+      home_sections: [{ id: 'chat', title: 'Chat', page: 'home.html', shortcut: '⌘2' }],
+      chat_info: { keep_chats: true, provider: 'groq', model: 'openai/gpt-oss-20b' },
+      chat_threads: [],
+    };
+  });
+  await open(page, 'home.html#chat');
+  const field = page.locator('#chat .composer textarea');
+  await expect(field).toBeVisible();
+  expect(await motionProblems(page, '#chat .composer')).toEqual([]);
+  const before = await field.evaluate((el) => el.offsetHeight);
+  await field.fill('one\ntwo\nthree');
+  expect(await field.evaluate((el) => el.offsetHeight)).toBeGreaterThan(before);
+});
+
 // The shared controls (app/web/src/lib/ui), in a gallery built only for these checks.
 for (const [name, query] of [['controls', ''], ['controls-menu', '?menu'], ['controls-sheet', '?sheet']]) {
   test(name, async ({ page }) => {

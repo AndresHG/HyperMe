@@ -103,7 +103,8 @@ finish() {
 # every sign-in granted mail and calendar but not compose (#990); `lang`, the cleanup stand-in
 # answering by the language Chat's rules name (#971). Their cleanup words are a reply, which a
 # Draft's preview shows. Issue #1036's `limit` (two presses, the cleanup model answering
-# 429, a cleanup fallback) and `limitraw` (one press, no fallback). Spec 1049's `panel`, no press:
+# 429, a cleanup fallback) and `limitraw` (one press, no fallback). Issue 1179's `paragraphs`: one
+# press whose cleanup answers a long block, which the app pastes in paragraphs. Spec 1049's `panel`, no press:
 # the quick panel's tests click Hyper, which must not leave a sheet open for another start's
 # tests. Its seed is To do's of AC-7 (panel_seed_ready waits for it): rig/google/panel.toml (one
 # thread waiting, an event later today with a meeting link), a second Google account `work` whose
@@ -148,6 +149,11 @@ scenario() {
   if [ "$1" = assemblyai ]; then text="$cleaned"; fi
   # Issue #1036: the cleanup model at its limit; `limit` with a fallback, `limitraw` without.
   case "$1" in limit | limitraw) said="please send the numbers to the team" ;; esac
+  # Issue 1179: a long dictation whose cleanup comes back as one block.
+  if [ "$1" = paragraphs ]; then
+    said=$PARAGRAPHS_SAID
+    text=$PARAGRAPHS_BLOCK
+  fi
   if [ "$1" = name ]; then
     said="$near_name"
     text="$near_name_cleaned"
@@ -198,7 +204,7 @@ scenario() {
       limit) printf 'limited = true\nfallback = "Sent by the fallback: the numbers, to the team."\n' ;;
       limitraw) echo "limited = true" ;;
     esac
-    if [ "$1" = main ] || [ "$1" = name ] || [ "$1" = limitraw ] || [ "$1" = languages ] || [ "$1" = assemblyai ]; then
+    if [ "$1" = main ] || [ "$1" = name ] || [ "$1" = limitraw ] || [ "$1" = languages ] || [ "$1" = assemblyai ] || [ "$1" = paragraphs ]; then
       printf '[[keys]]\nat_ms = 20000\nhold_ms = 1600\n'
     fi
     if [ "$1" = dictations ]; then

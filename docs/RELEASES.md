@@ -12,7 +12,7 @@ grows, as most open-source apps do while they move fast:
 - **0.N.0**: one minor version per phase. The phase's gate is the release check.
 - **0.N.x**: a patch: fixes, and small additions that serve the version's goal (see Triage).
 - **0.N.0-alpha.K**: a trial build, an unsigned draft release that only the owner installs.
-- **1.0.0**: when the full copilot (0.1 to 0.4) is stable: config, stored data and the MCP surface
+- **1.0.0**: when the full copilot (0.1 to 0.5) is stable: config, stored data and the MCP surface
   stop breaking between versions. After 1.0, a new major means a breaking change, never just new
   features.
 
@@ -30,10 +30,11 @@ In conversation, "version 3" means 0.3.
 | **0.3.3** | patch | The first part of the owner's feedback list: voice commands pick their own model (spec 1037) and catch near forms of the name (#1021), speech expects English and Spanish (#1025), cleanup survives a provider's limit (#1036), AssemblyAI as a speech provider (#1043), Chat in the question's language (#971), Today's rows (#1029), History's correction box (#1050), Home on a display (#1061) and the Dock (#1028), the sound's mute in Report a problem (#1075), and fixes to saving a provider's key (#1146), to menus, Today's mark and the calendar; the native quick panel (spec 1049) stays hidden | `scripts/version-gate.sh` green on the candidate; every hands-on step run by a machine first | **Candidate 493a116** (PR 1144; b203b85 and dd7bad9 before it), gate run 20 December 2026; not released ([steps](results/0-3-3-hands-on-steps.md), [record](results/candidates/493a1161b96ac95909e8dccba79edc1983c87af3.md)) |
 | after 0.3.1 | patch | The test system, before the owner's feedback list: driving the built app end to end on a hosted Mac (spec 671 slices 6 to 8), the look of the native app (slice 4), and a read-only check of each connector and provider against the real service (owner, 9 December 2026, by button: "Sí, antes del feedback"). Its list is frozen when it starts: thirteen threads with their criteria and checks, what is cut, and the audit, in [the test-system plan](plans/2026-12-10-test-system.md) (draft, 10 December 2026) | The audit of how we build, shown to the owner; the plan's seeded-fault audit; `scripts/version-gate.sh` green on the candidate; no step reaches him that a machine has not run | No date |
 | **0.4** | 5 | Meetings: on-device live transcript, "Transcribe?" on a call, notes to proposed tickets, the Meetings page; deep runs: a reply draft, call summary or Chat question handed to the user's own Claude Code or Codex, read-only, result back behind Enter (decided 2 December 2026) | Tickets from a real meeting accepted with few edits | April 2027 |
-| **1.0** | | The four above, stable | A month with no breaking change | after 0.4 |
-| Later | | Memory ("Hyper, remember …"), self-learning facts, the graph view and contexts; a Claude Code or Codex hand-off, local speech models and self-hosted providers on your own network (#261), research on cleaning text while the user speaks, with the speed pass (#220), Linux and Windows, Microsoft 365 | | |
+| **0.5** | 6 | Agents (owner, 21 December 2026, by button: 0.4 meetings, 0.5 agents, 0.5 before 1.0): Hyper's own agent, "Hyper, do something" when no fixed command fits (feedback items 33 and 43; research in draft PR #928), on the small in-process tool-calling loop, no agent framework; and full delegation of a task to the user's own Claude Code or Codex, coding work included (it leaves Later) | To be specified, in the version's own spec | No date |
+| **1.0** | | The five above (0.1 to 0.5), stable | A month with no breaking change | after 0.5 |
+| Later | | Memory ("Hyper, remember …"), self-learning facts; a personal knowledge base is a priority, its definition starting soon: facts extracted from meetings, sessions and mail, and entities (people, companies), building on [the entities and graph research](research/2026-11-29-entities-and-graph.md); its version, before or after 1.0, is decided in that definition (owner, 21 December 2026); the graph view and contexts; local speech models and self-hosted providers on your own network (#261), research on cleaning text while the user speaks, with the speed pass (#220), Linux and Windows, Microsoft 365 | | |
 
-Order set by the owner on 27 November 2026: dictation first, then voice commands and the to-do list, then email and meetings; memory, facts, the graph and contexts after 1.0.
+Order set by the owner on 27 November 2026: dictation first, then voice commands and the to-do list, then email and meetings; memory, facts, the graph and contexts after 1.0; agents (0.5) before 1.0 (owner, 21 December 2026).
 
 Work that is merged before its version stays off or hidden in the releases before it, and ships
 with its version.
@@ -66,6 +67,8 @@ gantt
   0.4.0 release :milestone, 2027-04-16, 0d
 ```
 
+0.5 Agents is not drawn: it has no date (owner, 21 December 2026).
+
 A bar names features. A big optimization (for example halving idle memory) gets its own bar;
 routine tuning does not.
 
@@ -79,7 +82,7 @@ When the owner asks for something new, the answer names its version, with a reco
 1. A fix for something released goes in the next patch.
 2. It serves the current version's goal and does not move its date: this version, or its next
    patch if the version is out.
-3. It belongs to a later phase: that version's milestone.
+3. It belongs to a later phase: that version's milestone. Hyper's own agent ("do something" when no fixed command fits) and handing a task, coding included, to Claude Code or Codex belong to 0.5 (an issue labelled for it until its milestone exists).
 4. It fits no phase: Later, as an issue without a milestone.
 
 When a choice moves a date or changes a version's goal, the owner decides.
