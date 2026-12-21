@@ -4,7 +4,13 @@ Spec 1192, R-7 and D-5: after one `setFrame:display:` on the pill panel, does We
 layout displaced for any frame? Numbers only.
 
 **Run 1: inconclusive.** It saw nothing wrong, but it sampled too sparsely to prove R-7 either way.
-It is neither a pass nor a fail. A rerun with the rule below was prepared and has not run yet.
+
+**Run 2, with the rule below: inconclusive at all 5 pins.** The VM's display missed ticks inside
+the step windows (gaps of 33 to 48 ms at three pins), and complete frames came up to 0.4 to 14 ms
+past the 1.25 P limit at all five. By the coordinator's rule, set before the run, an inconclusive
+rerun because of the VM's display sends spec 1192 back to the gates, with no third variant. One
+frame at the end pin was misplaced by 120 pt; being inconclusive, the run does not count it for or
+against R-7.
 
 ## Run 1
 
@@ -145,7 +151,7 @@ Otherwise it is **inconclusive**, whatever it saw.
   - the reviews' earlier holes: late frames, 59.9 Hz, jitter, three steps, 120 Hz, an early
     stop, `stopped=` and duplicate pins.
 
-## What changed for the rerun (not run)
+## What changed for run 2
 
 - **Sampler (PR 1201, `602af4e` and `3c20b1c`):**
   - `minimumFrameInterval` is 1/240, and the mode line names it (`interval=`);
@@ -165,3 +171,31 @@ Otherwise it is **inconclusive**, whatever it saw.
   - it makes eight steps, 0.5 s apart, each logged as `step` and `stepped`;
   - it stays on screen until run.sh's stop, after the sampler has ended;
   - run.sh records the spike's exit status.
+
+## Run 2
+
+- Run: `live.yml` on `spike/1192-setframe` at `e9f1bfb`, run 50900645137, attempt 3, 21 December
+  2026. Attempts 1 and 2 never started: no hosted Mac took the job (0 steps, no runner).
+- Runner: macOS 26.7.3 (25G342), Apple M1 (Virtual), image macos26 20261215.0569.1.
+- Display: 1024 × 768, scale 1.00, 60 fps, refresh 60.0, interval 1/240; 471 vsync ticks in
+  8.02 s (58.6 a second), longest tick gap 93.3 ms.
+
+### One setFrame:display: per step
+
+| Pin | Lines | Complete | Displaced | Misplaced | Blank | Cut | Blocked | Largest B (ms) | First frame on tick (8 steps) | Slowest first frame after stepped (ms) | Longest gap in a window (ms) | Limit 1.25 P (ms) | Longest tick gap in a window (ms) | Verdict |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| start | 520 | 430 | 0 | 0 | 0 | 0 | 0 | 1.7 | 2,2,2,2,2,2,2,2 | 16.7 | 23.1 | 21.3 | 16.7 | inconclusive: step 4, a 21.7 ms gap between complete frames |
+| centre | 470 | 449 | 0 | 0 | 0 | 0 | 0 | 1.6 | 2,1,2,2,2,2,2,2 | 15.3 | 23.0 | 21.6 | 16.7 | inconclusive: step 7, a 23.0 ms gap |
+| end | 460 | 453 | 1 | 1 | 0 | 0 | 0 | 3.1 | 1,2,2,1,2,2,2,2 | 12.9 | 33.3 | 21.6 | 48.3 | inconclusive: step 2, a 48.3 ms tick gap and a 28.9 ms gap |
+| top | 463 | 448 | 0 | 0 | 0 | 0 | 0 | 1.2 | 2,1,2,2,1,2,2,2 | 14.8 | 35.4 | 21.6 | 42.3 | inconclusive: step 8, a 36.3 ms tick gap; step 1, a 22.2 ms gap |
+| bottom | 487 | 451 | 0 | 0 | 1 | 0 | 0 | 1.7 | 2,2,2,1,2,2,1,1 | 15.1 | 23.3 | 21.6 | 33.0 | inconclusive: step 4, a 33.0 ms tick gap and a 23.3 ms gap |
+
+- **B** (setFrame's block of the main thread) was 0.5 to 3.1 ms in all 40 steps, never over P.
+- **The misplaced frame**, end pin at 1,639.9 ms: the capsule box sat at x 36 in a 320 pt image,
+  120 pt left of the pinned point (on screen at 328, 364 against 448, 364), with the window
+  already at its grown size and place.
+- **Before step 1**, 23 to 48 frames a pin had no capsule yet (the page's first paint); these
+  are outside the judged steps.
+- **The sampler on its fixture** (`live::pixel_sampler`): red (1). Slide 51 frames in 2.38 s
+  (21.0 a second), a gap of 1,222.3 ms; 58.0 vsync ticks a second, longest 59.3 ms.
+
