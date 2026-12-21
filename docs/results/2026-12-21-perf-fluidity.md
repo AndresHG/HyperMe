@@ -17,33 +17,39 @@ go to the coordinator, who brings them to the owner before any fix starts.
 
 | Budget | Target | Measured | Source | Verdict |
 | --- | --- | --- | --- | --- |
-| Idle memory | under 100 MB | 20.0 MB (main process only, no window) | `idle-check.yml`, run 50649332003, 3 rounds of 600 s | holds for the main process; whole app not measured since 27 Nov (below) |
+| Idle memory | under 100 MB | 20.0 MB (main process only, no window) | `idle-check.yml`, run 50649332003, 3 rounds of 180 s a side | holds for the main process; whole app not measured since 27 Nov (below) |
 | Idle CPU | near 0% | 0.019% (rounds 0.011 to 0.033%), 0.43 wake-ups/s | same run | holds |
 | Key-down to recording | under 50 ms | median 73 ms, 90th 124 ms, none of 47 under 50 ms (minimum 57 ms); 0% over 150 ms | `timing.tsv` `first_audio_ms`, last 7 days | missed by every dictation |
-| Key release to cleaned text | under 800 ms | median 539 ms, 90th 969 ms, 21% over 800 ms | `timing.tsv` `total_ms`, last 7 days (47 dictations) | median holds, tail misses |
+| Key release to cleaned text | under 800 ms | median 539 ms, 90th 969 ms, 21.3% over 800 ms | `timing.tsv` `total_ms`, last 7 days (47 dictations) | median holds, tail misses |
 
-The same log over 30 days (486 dictations): key-down median 83 ms, 90th 259 ms, 20% over 150 ms.
-Release to text: median 562 ms, 90th 867 ms, 13% over 800 ms.
+The same log over 30 days (486 dictations): key-down median 83 ms, 90th 259 ms, 20.6% over 150 ms.
+Release to text: median 562 ms, 90th 867 ms, 13.4% over 800 ms.
 
 By provider, last 7 days:
 
 | Speech + cleanup | Dictations | Key-down median / 90th ms | Release to text median / 90th ms | Over 800 ms |
 | --- | --- | --- | --- | --- |
-| Speechmatics + Groq | 44 | 67 / 124 | 531 / 842 | 15% |
-| Speechmatics + Anthropic | 1 | 76 | 952 | - |
-| AssemblyAI + Anthropic | 2 | 83 | 2451 | 100% (both about 100 words) |
+| Speechmatics + Groq | 44 | 67 / 124 | 531 / 842 | 15.9% |
+| Speechmatics + Anthropic | 1 | 76 (one dictation) | 952 (one dictation) | - |
+| AssemblyAI + Anthropic | 2 | 61 and 83 (the two dictations) | 2365 and 2451 (the two) | both, each about 100 words |
 
-Dictations of 40 words or fewer, last 7 days (18): release to text median 347 ms, 90th 815 ms.
+Dictations of 40 words or fewer, last 7 days (18): release to text median 324 ms, 90th 815 ms.
+
+Percentiles are nearest rank, as the budget report and Diagnostics count them. The log was cut at
+18:37 local time on 21 December 2026, when this file was written; AssemblyAI dictations logged
+later that evening move the 7-day tail a lot, so read these as that moment's numbers.
 
 Notes:
 - `first_audio_ms` is key-down to the first captured frame. The budget report's key-down measure
   is the trace store's microphone span. They are close, not the same.
 - The idle check starts the binary with no window, so the WebKit helpers (GPU, Networking, one
-  WebContent per open page) are left out. The last whole-app numbers are from 26 and 27 November:
-  - about 78 MB in all, with Home closed (`2026-11-27-diagnostics-live.md`);
-  - 109 MB with a second WebContent process (`2026-11-27-idle-memory-hands-free.md`).
-  The native bubble, the native quick panel (spec 1049) and the pages added since have not been
-  measured together.
+  WebContent per open page) are left out. The last whole-app footprint is from 27 November
+  (`2026-11-27-idle-memory-hands-free.md`, build 442e2af): 60.5 MB in all with the pill page
+  loaded and no other window, 0.04% CPU; `2026-11-27-diagnostics-live.md` has about 60 MB with
+  Settings closed (its 77.8 MB is RSS, which counts shared pages and is not the budget's measure).
+  An earlier build, after dictation, summed to 109 MB with a second WebContent process that was
+  never identified. The native bubble, the native quick panel (spec 1049) and the pages added
+  since have not been measured together.
 - The nightly budget report (`scripts/budget-nightly.sh`) is not installed on this Mac. There is
   no report tool in `HyperMe Dev/tools` and no `Logs/HyperMe/budgets`, so no report has read the
   trace store here.
