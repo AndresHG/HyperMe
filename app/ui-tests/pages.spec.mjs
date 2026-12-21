@@ -633,10 +633,17 @@ test('history-hash-scrolls', async ({ page }) => {
     await p.setViewportSize({ width: 900, height: 600 });
     await p.goto(url, { waitUntil: 'domcontentloaded' });
   });
+  // A row counts as visible once it is laid out, which can be before WebKit has drawn it. On the
+  // hosted Mac (run 50917608546) a wheel sent that early scrolled nothing: 0 after the first wheel,
+  // where the old bug gives the section's top, 32. So the list is drawn first, as the other History
+  // scroll tests do, and the mouse is over a list that can scroll.
+  await frames(page, 2);
   expect(await page.evaluate(() => document.readyState)).not.toBe('complete');
   const main = page.locator('main');
   const box = await main.boundingBox();
-  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  const at = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  expect(await main.evaluate((m, at) => m.scrollHeight > m.clientHeight + 1500 && m.contains(document.elementFromPoint(at.x, at.y)), at), 'the mouse is over a list that can scroll').toBe(true);
+  await page.mouse.move(at.x, at.y);
   for (let i = 1; i <= 3; i++) {
     const from = await main.evaluate((m) => m.scrollTop);
     await page.mouse.wheel(0, 500);
