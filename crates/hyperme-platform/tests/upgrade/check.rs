@@ -73,7 +73,7 @@ fn walk(root: &Path, dir: &Path, found: &mut Vec<PathBuf>) {
 
 /// Opens every store of `data` with the current code, as the app does at launch: each one runs
 /// its migrations. The history is opened with the folder's own settings.
-pub fn open_stores(data: &Path) -> Result<(), String> {
+pub fn open_stores(data: &Path, now_ms: i64) -> Result<(), String> {
     let config = load_config(data)?;
     if data.join(TASKS).exists() {
         let store =
@@ -86,9 +86,10 @@ pub fn open_stores(data: &Path) -> Result<(), String> {
         }
     }
     if data.join(HISTORY).exists() {
-        let store = SqliteHistory::open(
+        let store = SqliteHistory::open_with_clock(
             &data.join("history"),
             HistorySettings::from_config(&config.history),
+            move || now_ms,
         )
         .map_err(|e| format!("{HISTORY}: {e}"))?;
         let items = store.items().map_err(|e| format!("{HISTORY} items: {e}"))?;
@@ -100,6 +101,38 @@ pub fn open_stores(data: &Path) -> Result<(), String> {
         DictionaryStore::open(&data.join(DICTIONARY)).map_err(|e| format!("{DICTIONARY}: {e}"))?;
     }
     Ok(())
+}
+
+/// When the job made the folder: the newest time its history holds (a dictation's start or end,
+/// a chat thread's last change), in milliseconds since the Unix epoch. The stores open at this
+/// time, as on the Mac of a user who updates that day, so retention runs as it would for them and
+/// not by the date the test happens to run (issue 1183: the 0.3.3 fixture's chats passed their 30
+/// days on 21 December 2026 and every branch went red). Fails on a folder with no such time.
+pub fn made_at(data: &Path) -> Result<i64, String> {
+    let db = Connection::open_with_flags(data.join(HISTORY), OpenFlags::SQLITE_OPEN_READ_ONLY)
+        .map_err(|e| format!("{HISTORY}: {e}"))?;
+    let has = |table: &str| {
+        db.query_row(
+            "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = ?1",
+            [table],
+            |r| r.get::<_, i64>(0),
+        )
+        .is_ok_and(|n| n > 0)
+    };
+    let mut queries =
+        vec!["SELECT max(max(started_ms), max(coalesce(finished_ms, 0))) FROM dictations"];
+    if has("chat_threads") {
+        queries.push("SELECT max(updated_ms) FROM chat_threads");
+    }
+    queries
+        .iter()
+        .filter_map(|q| {
+            db.query_row(q, [], |r| r.get::<_, Option<i64>>(0))
+                .ok()
+                .flatten()
+        })
+        .max()
+        .ok_or_else(|| format!("{HISTORY}: no time to open it at"))
 }
 
 /// The folder's config, read by the current code.

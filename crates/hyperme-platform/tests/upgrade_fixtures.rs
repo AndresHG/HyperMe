@@ -116,7 +116,8 @@ fn each_version_opens() {
         let before = pristine(&v, "before");
         let scratch = pristine(&v, "after");
         let mut kept = check::Kept::default();
-        let result = check::open_stores(&scratch)
+        let result = check::made_at(&before)
+            .and_then(|at| check::open_stores(&scratch, at))
             .and_then(|()| check::rows_kept(&before, &scratch, &[], &mut kept))
             .and_then(|()| {
                 check::settings_kept(&upgrade().join(format!("fill/{v}")), &scratch, &mut kept)
@@ -132,6 +133,42 @@ fn each_version_opens() {
             "{v}: a check found nothing to hold: {kept:?}"
         );
     }
+}
+
+/// Issue 1183: the check opens each fixture at the time it was made, so retention runs as it
+/// would for a user updating then, and the date the test runs changes nothing. The same fixture
+/// opened 31 days later, as the wall clock did on 21 December 2026, loses rows to the 30-day
+/// retention: the check sees it, so retention is really running.
+#[test]
+fn fixtures_open_at_their_own_time() {
+    const DAY_MS: i64 = 24 * 60 * 60 * 1000;
+    let mut lost_later = Vec::new();
+    for v in released() {
+        let before = pristine(&v, "time-before");
+        let at = check::made_at(&before).unwrap();
+        // Made between the first fixture (0.1.0, December 2026) and now.
+        assert!(at > 1_795_000_000_000, "{v}: made at {at}");
+        let mut outcome = Vec::new();
+        for (what, now) in [("then", at), ("later", at + 31 * DAY_MS)] {
+            let scratch = pristine(&v, &format!("time-{what}"));
+            let mut kept = check::Kept::default();
+            let result = check::open_stores(&scratch, now)
+                .and_then(|()| check::rows_kept(&before, &scratch, &[], &mut kept));
+            let _ = std::fs::remove_dir_all(&scratch);
+            outcome.push(result);
+        }
+        let _ = std::fs::remove_dir_all(&before);
+        if let Err(why) = &outcome[0] {
+            panic!("{v} at its own time: {why}");
+        }
+        if outcome[1].is_err() {
+            lost_later.push(v);
+        }
+    }
+    assert!(
+        lost_later.iter().any(|v| v == "0.3.3"),
+        "no fixture lost rows 31 days on: {lost_later:?}"
+    );
 }
 
 /// AC-2, the checker itself: a dropped column, a lost row, a changed setting and a lost connector
