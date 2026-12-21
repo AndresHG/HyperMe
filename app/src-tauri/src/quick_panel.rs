@@ -2694,11 +2694,16 @@ pub mod mac {
             // Q-8: ⌘↑ on a waiting item opens its place as Review does, then the panel closes as
             // every ⌘↑ does. The place came with the command (`key`), so no TODO lock is taken
             // here before `sheet_review`. With no place, To do's page, as `Then::PopOut`.
-            Do::OpenWaiting { place, .. } => match place {
+            Do::OpenWaiting { row, place } => match place {
                 Some(place) => crate::sheet::sheet_review(app.clone(), place.into())
                     .map(|()| crate::runtime::close_sheet(app, Close::Page)),
-                None => crate::sheet::sheet_pop_out(app.clone(), sheet_tab(0), None)
-                    .map(|()| crate::runtime::close_sheet(app, Close::Page)),
+                None => {
+                    // Every waiting row has a place (`source_of` builds both from one read); one
+                    // without is a gap there, said here rather than hidden by the page.
+                    tracing::warn!(row, "quick panel: ⌘↑ on a waiting item with no place");
+                    crate::sheet::sheet_pop_out(app.clone(), sheet_tab(0), None)
+                        .map(|()| crate::runtime::close_sheet(app, Close::Page))
+                }
             },
             Do::Reply(id) => {
                 let done = crate::tasks::tasks_reply(app.clone(), id).await;

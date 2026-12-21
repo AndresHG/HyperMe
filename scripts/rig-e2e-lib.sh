@@ -3887,10 +3887,12 @@ panel_pop_out_opens_the_row() {
 }
 
 # panel_pop_out_waiting_mail_verdict <waiting: "<Settings at the account> <address> <gone>"> <mail:
-# "<address> <gone>">: AC-10a, Q-8 (4.3's table): ⌘↑ with the waiting item selected opens its own
-# place, Settings at its account's page (review_shows_connectors), not To do's page alone (`#home`
-# with no Settings), and closes the panel; with the mail thread selected it opens Home's Today
-# (`#home`, as its Open in HyperMe) and closes the panel. Says each fault.
+# "<Settings at the account> <address> <gone>">: AC-10a, Q-8 (4.3's table): ⌘↑ with the waiting
+# item selected opens its own place, Settings at its account's page (review_shows_connectors), not
+# To do's page alone (`#home` with no Settings), and closes the panel; with the mail thread selected
+# it opens Home's Today (`#home`, as its Open in HyperMe), not Settings, and closes the panel. Home
+# has no place for one thread yet (#1174), so the row and the page both read `#home` here; the unit
+# test `the_pop_out_key_opens_the_selected_row` tells them apart. Says each fault.
 panel_pop_out_waiting_mail_verdict() {
   local settings hash gone bad=0
   read -r settings hash gone <<< "$1"
@@ -3902,10 +3904,11 @@ panel_pop_out_waiting_mail_verdict() {
     echo "⌘↑ on the waiting item opened '${hash}', not its account's page in Settings"; bad=1
   fi
   if [ -n "$1" ] && [ "$gone" != yes ]; then echo "the panel still open after ⌘↑ on the waiting item"; bad=1; fi
-  read -r hash gone <<< "$2"
+  read -r settings hash gone <<< "$2"
   if [ -z "$2" ]; then
     echo "the mail row's ⌘↑ was not read"; bad=1
   else
+    if [ "$settings" != no ]; then echo "⌘↑ on the mail row opened Settings ('${settings}'), not Home's Today"; bad=1; fi
     if [ "$hash" != "#home" ]; then echo "⌘↑ on the mail row opened '${hash}', not Home's Today (#home)"; bad=1; fi
     if [ "$gone" != yes ]; then echo "the panel still open after ⌘↑ on the mail row"; bad=1; fi
   fi
@@ -3914,10 +3917,14 @@ panel_pop_out_waiting_mail_verdict() {
 # AC-10a, Q-8 (`panel`, after panel_join_and_review): ⌘↑ with a row selected opens that row's own
 # place: the `work` account's "Needs your OK" selected with ↓ opens Settings at that account's page,
 # as its Review does; the mail thread T-1 selected opens Home's Today, as its Open in HyperMe does.
-# The tree shows each row selected before ⌘↑; the panel closes each time.
+# The tree shows each row selected before ⌘↑; the panel closes each time. Home is closed before
+# each ⌘↑ (the step before leaves Settings open), so what shows after it is what ⌘↑ opened.
 panel_pop_out_opens_waiting_and_mail() {
   local t=panel_pop_out_opens_waiting_and_mail why="" waiting="" mail="" got_waiting="" got_mail=""
-  if why=$(panel_open); then
+  if home_is_open; then gone_home; fi
+  if home_is_open; then
+    why="Home was still open before ⌘↑ on the waiting item, so its Settings would prove nothing"
+  elif why=$(panel_open); then
     waiting=$(panel_row "$work/panel/tree.jsonl" waiting)
     if [ "$waiting" != "waiting:connector:$PANEL_OK_ACCOUNT" ]; then
       why="the waiting row is '${waiting}', not $PANEL_OK_ACCOUNT's (rows: $(panel_rows "$work/panel/tree.jsonl" | tr '\n' ' '))"
@@ -3932,7 +3939,9 @@ panel_pop_out_opens_waiting_and_mail() {
   fi
   if home_is_open; then gone_home; fi
   panel_close
-  if [ -z "$why" ] && why=$(panel_open); then
+  if [ -z "$why" ] && home_is_open; then
+    why="Home was still open before ⌘↑ on the mail row, so its address would prove nothing"
+  elif [ -z "$why" ] && why=$(panel_open); then
     mail=$(panel_row "$work/panel/tree.jsonl" mail)
     if [ -z "$mail" ]; then
       why="no mail row (rows: $(panel_rows "$work/panel/tree.jsonl" | tr '\n' ' '))"
@@ -3942,7 +3951,7 @@ panel_pop_out_opens_waiting_and_mail() {
       why="⌘↑ reached no panel with the mail row selected"
     else
       until_n 10 home_is_open && until_n 5 home_at "#home"
-      got_mail="$(home_hash | grep . || echo none) $(until_n 5 panel_gone && echo yes || echo no)"
+      got_mail="$(review_shows_connectors && echo yes || echo no) $(home_hash | grep . || echo none) $(until_n 5 panel_gone && echo yes || echo no)"
     fi
   fi
   if home_is_open; then gone_home; fi

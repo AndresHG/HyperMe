@@ -756,14 +756,15 @@ verdict_is 1 "AC-10a, Q-8: the panel still open after ⌘↑ on a selected row i
 verdict_is 1 "AC-10a, Q-8: no dictation selected proves nothing" pop_row "#home yes|#history/ yes|" ""
 
 waiting_mail() { setup s5 > /dev/null && panel_pop_out_waiting_mail_verdict "$@"; }
-verdict_is 0 "AC-10a, Q-8: ⌘↑ on the waiting item opens its account's page, on the mail row Home's Today, closing the panel" waiting_mail "yes #home yes" "#home yes"
-verdict_is 1 "AC-10a, Q-8: ⌘↑ on the waiting item opening To do's page only (#home) is red" waiting_mail "no #home yes" "#home yes"
-verdict_is 1 "AC-10a, Q-8: ⌘↑ on the waiting item opening nothing is red" waiting_mail "no none yes" "#home yes"
-verdict_is 1 "AC-10a, Q-8: the panel still open after ⌘↑ on the waiting item is red" waiting_mail "yes #home no" "#home yes"
-verdict_is 1 "AC-10a, Q-8: the panel still open after ⌘↑ on the mail row is red" waiting_mail "yes #home yes" "#home no"
-verdict_is 1 "AC-10a, Q-8: ⌘↑ on the mail row opening elsewhere than Home's Today is red" waiting_mail "yes #home yes" "#chat yes"
-verdict_is 1 "AC-10a, Q-8: an unread waiting ⌘↑ proves nothing" waiting_mail "" "#home yes"
+verdict_is 0 "AC-10a, Q-8: ⌘↑ on the waiting item opens its account's page, on the mail row Home's Today, closing the panel" waiting_mail "yes #home yes" "no #home yes"
+verdict_is 1 "AC-10a, Q-8: ⌘↑ on the waiting item opening To do's page only (#home) is red" waiting_mail "no #home yes" "no #home yes"
+verdict_is 1 "AC-10a, Q-8: ⌘↑ on the waiting item opening nothing is red" waiting_mail "no none yes" "no #home yes"
+verdict_is 1 "AC-10a, Q-8: the panel still open after ⌘↑ on the waiting item is red" waiting_mail "yes #home no" "no #home yes"
+verdict_is 1 "AC-10a, Q-8: the panel still open after ⌘↑ on the mail row is red" waiting_mail "yes #home yes" "no #home no"
+verdict_is 1 "AC-10a, Q-8: ⌘↑ on the mail row opening elsewhere than Home's Today is red" waiting_mail "yes #home yes" "no #chat yes"
+verdict_is 1 "AC-10a, Q-8: an unread waiting ⌘↑ proves nothing" waiting_mail "" "no #home yes"
 verdict_is 1 "AC-10a, Q-8: an unread mail ⌘↑ proves nothing" waiting_mail "yes #home yes" ""
+verdict_is 1 "AC-10a, Q-8: ⌘↑ on the mail row opening Settings is red" waiting_mail "yes #home yes" "yes #home yes"
 
 # panel_select_sure with the ↓ keys stood in: the tree's lines, then the row wanted.
 sure_of() {
