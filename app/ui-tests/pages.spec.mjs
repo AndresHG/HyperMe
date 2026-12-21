@@ -3101,6 +3101,33 @@ test('pill', async ({ page }) => {
   await expect(page).toHaveScreenshot('pill.png');
 });
 
+// Issue 1194: the voice bars draw once per display frame while recording (AC-1, no 30 fps cap),
+// nothing while still (AC-2), and a recording takes the display's current resolution (AC-3).
+test('pill-voice-rate', async ({ page }) => {
+  await open(page, 'pill.html', { width: 120, height: 32 });
+  // Every redraw clears the canvas first: count the clears.
+  const draws = (ms) => page.evaluate((ms) => new Promise((r) => {
+    const ctx = document.querySelector('#pill canvas').getContext('2d');
+    let n = 0;
+    const clear = ctx.clearRect;
+    ctx.clearRect = function (...a) { n++; return clear.apply(this, a); };
+    setTimeout(() => { ctx.clearRect = clear; r(n); }, ms);
+  }), ms);
+  await page.evaluate(() => window.__mockEmit('pill', { kind: 'recording', label: '', hide_after_ms: null, retry: false }));
+  await page.evaluate(() => { for (let i = 0; i < 20; i++) setTimeout(() => window.__mockEmit('level', (i % 5) / 5), i * 50); });
+  expect(await draws(1000)).toBeGreaterThan(50);
+  await page.evaluate(() => window.__mockEmit('pill', { kind: 'working', label: '', hide_after_ms: null, retry: false }));
+  expect(await draws(500)).toBeGreaterThan(25);
+  await page.evaluate(() => window.__mockEmit('pill', { kind: 'done', label: 'Pasted', hide_after_ms: null, retry: false }));
+  await page.waitForTimeout(100);
+  expect(await draws(500)).toBe(0);
+  // A screen of another resolution: the next recording sizes the canvas for it.
+  await page.evaluate(() => Object.defineProperty(window, 'devicePixelRatio', { value: 3, configurable: true }));
+  await page.evaluate(() => window.__mockEmit('pill', { kind: 'recording', label: '', hide_after_ms: null, retry: false }));
+  const size = await page.locator('#pill canvas').evaluate((c) => [c.width, c.height, c.style.width]);
+  expect(size).toEqual([3 * parseFloat(size[2]), 3 * 20, size[2]]);
+});
+
 // #723, the owner's answer on #832: a dictation that moved away from a silent microphone says so on
 // its closing pill, drawn as "Raw text" is, at the width pill.rs gives it (`width_for`: 60 pt and
 // 7.2 pt a character, at most 420). The longest line, the display's with a full headset name,
