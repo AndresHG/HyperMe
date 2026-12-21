@@ -382,6 +382,10 @@ pixels_verdict() { # <folder>
   for f in inset overflow slide fallback; do
     [ -r "$d/$f.tsv" ] || { echo "not measured: no samples at '$d/$f.tsv'"; return 3; }
   done
+  # The captured display as the sampler named it, and its own refresh while the slide was
+  # sampled (run 50878297073 could not tell a stalled display from a stalled stream).
+  sed -n '1s/^# pixels .* \(display=[^"]*\)$/slide \1/p; 1s/^# pixels .* \(display=.*\) reason=.*$/slide \1/p' "$d/slide.tsv" | sed 's/ stopped=.*//'
+  grep -h '^# vsync ' "$d/slide.tsv" | sed 's/^# /slide /'
   awk -F'\t' -v W="$PIXELS_W" -v H="$PIXELS_H" -v I="$PIXELS_INSET" -v S="$PIXELS_SLIDE" -v minfps="$PIXELS_MIN_FPS" -v maxgap="$PIXELS_MAX_GAP_MS" '
     function abs(v) { return v < 0 ? -v : v }
     function near(a, b, tol) { return a != "-" && abs(a - b) <= tol }
