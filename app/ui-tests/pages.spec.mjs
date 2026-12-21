@@ -2017,6 +2017,35 @@ test('motion-switch-on-tokens', async ({ page }) => {
   expect(await motionProblems(page, '#general')).toEqual([]);
 });
 
+// Review of #1195, AC-1: the knob rests where it did before it moved with transform: 2 px from the
+// track's left end when off and from its right end when on, in the gallery's Switch and in a
+// Settings `ui-native` checkbox. Its place is read from the engine (layout plus transform), both
+// states set without a change event, so nothing is saved.
+const knobGaps = (locator) => locator.evaluate((el) => {
+  const was = el.checked;
+  const gaps = {};
+  for (const state of [false, true]) {
+    el.checked = state;
+    const k = getComputedStyle(el, '::after');
+    const x = parseFloat(k.left) + new DOMMatrixReadOnly(k.transform === 'none' ? undefined : k.transform).m41;
+    gaps[state ? 'on' : 'off'] = { left: x, right: el.clientWidth - x - parseFloat(k.width) };
+  }
+  el.checked = was;
+  return gaps;
+});
+const KNOB_AT_REST = { off: { left: 2, right: 14 }, on: { left: 14, right: 2 } };
+
+test('motion-switch-knob-rests', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await open(page, 'gallery.html', { width: 760, height: 720 });
+  expect(await knobGaps(page.locator('main input.switch').first())).toEqual(KNOB_AT_REST);
+  await open(page, 'home.html#home');
+  await page.evaluate(() => window.openSettings('general'));
+  const box = page.locator('#general input[type="checkbox"]').first();
+  await expect(box).toBeVisible();
+  expect(await knobGaps(box)).toEqual(KNOB_AT_REST);
+});
+
 // #1190 AC-2: every screen of the walkthrough moves on the tokens and never animates layout: the
 // screens enter, the dots, the level bars (transform: scaleY), the fields' focus ring, the buttons.
 test('motion-onboarding-on-tokens', async ({ page }) => {
@@ -2026,9 +2055,60 @@ test('motion-onboarding-on-tokens', async ({ page }) => {
     expect(await motionProblems(page, 'body'), step).toEqual([]);
   }
   await open(page, 'onboarding.html#microphone', { width: 640, height: 620 });
-  const meter = (await motions(page, '.bars')).filter((m) => /^i[.#]|^i$/.test(m.what));
-  // The bars grow with transform; only their colour fades besides.
+  // The bars' parts (body and caps) grow with transform; only their colour fades besides.
+  const meter = (await motions(page, '.bars')).filter((m) => m.what !== 'div.bars' && !m.what.startsWith('div.bars.'));
+  expect(meter.length).toBeGreaterThan(0);
   expect([...new Set(meter.map((m) => m.name))]).toEqual(['transform', 'background']);
+});
+
+// Review of #1195: the level bars keep round ends, at rest and while the level moves. One bar is
+// photographed at 1:1 and read pixel by pixel: on the centre column the bar's top and bottom rows
+// are found; on those rows the bar's edge columns must be much fainter than its centre (a round
+// end), and between them the centre column has no faint row (no seam where the parts meet).
+// Reduce motion makes the bars take their size at once.
+async function barEnds(page, index) {
+  const box = await page.locator('.bars > i').nth(index).boundingBox();
+  const clip = { x: Math.round(box.x) - 2, y: Math.round(box.y), width: 9, height: Math.round(box.height) };
+  const png = (await page.screenshot({ clip })).toString('base64');
+  return page.evaluate(async (png) => {
+    const img = new Image();
+    img.src = `data:image/png;base64,${png}`;
+    await img.decode();
+    const c = document.createElement('canvas');
+    c.width = img.width; c.height = img.height;
+    const g = c.getContext('2d');
+    g.drawImage(img, 0, 0);
+    const d = g.getImageData(0, 0, c.width, c.height).data;
+    const px = (x, y) => { const i = (y * c.width + x) * 4; return [d[i], d[i + 1], d[i + 2]]; };
+    const bg = px(0, 0);
+    const ink = (x, y) => px(x, y).reduce((s, v, i) => s + Math.abs(v - bg[i]), 0);
+    const centre = 4; // the bar spans columns 2 to 6
+    const rows = [];
+    for (let y = 0; y < c.height; y++) if (ink(centre, y) > 6) rows.push(y);
+    const top = rows[0], bottom = rows[rows.length - 1];
+    const full = Math.max(...rows.map((y) => ink(centre, y)));
+    const inner = rows.filter((y) => y > top + 1 && y < bottom - 1);
+    return {
+      height: bottom - top + 1,
+      ends: [top, bottom].map((y) => Math.max(ink(2, y), ink(6, y)) / ink(centre, y)),
+      seam: inner.some((y) => ink(centre, y) < 0.85 * full),
+    };
+  }, png);
+}
+
+test('onboarding-microphone-bars-round', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await open(page, 'onboarding.html#microphone', { width: 640, height: 620 });
+  await expect(page.locator('.bars > i')).toHaveCount(24);
+  const rest = await barEnds(page, 12);
+  expect(rest.height).toBe(6);
+  for (const end of rest.ends) expect(end, 'a bar at rest has round ends').toBeLessThan(0.6);
+  await page.evaluate(() => window.__mockEmit('onboarding-level', [0.6, false]));
+  await expect(page.locator('.bars.live')).toHaveCount(1);
+  await expect.poll(async () => (await barEnds(page, 12)).height).toBeGreaterThan(20);
+  const live = await barEnds(page, 12);
+  for (const end of live.ends) expect(end, 'a bar at level 0.6 has round ends').toBeLessThan(0.6);
+  expect(live.seam).toBe(false);
 });
 
 // #1190 AC-3: with Reduce motion, nothing in the walkthrough or the shared controls moves: every

@@ -70,6 +70,8 @@ textarea.ui-field, :where(.ui-native) textarea { height: auto; padding: var(--sp
   transition: transform var(--duration-fast) var(--easing);
 }
 .ui-switch:checked, :where(.ui-native) input[type=checkbox]:not(.ui-checkbox):checked { background: var(--color-accent); box-shadow: none; }
+/* The knob slides by the track's width (--space-8) less the knob and both 2 px insets: if the track's
+   width changes, change this too. */
 .ui-switch:checked::after, :where(.ui-native) input[type=checkbox]:not(.ui-checkbox):checked::after { transform: translateX(calc(var(--space-8) - var(--space-4) - 4px)); }
 
 /* Segmented control: radio inputs in labels inside `.ui-segmented`. */
