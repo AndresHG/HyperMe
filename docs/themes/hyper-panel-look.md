@@ -48,7 +48,10 @@ rules came out of specs 391 and 577 and the look reviews, and are not in it yet
   and animation runs over `--duration` or `--duration-fast` with `--easing`, so Reduce motion
   stops it; no layout property (`left`, `width`, `height`, margins) is animated; a size that must
   change without a transform changes at once. Colour and shadow fades are allowed, on the same
-  tokens. A looping indicator has no token for its period and stops under Reduce motion. The
+  tokens. Two named exceptions: the walkthrough's microphone level bars grow by `height`, on the
+  tokens, because a scaled bar flattens its round ends and one drawn in parts shows seams while it
+  moves (review of #1195; 24 small bars on a screen shown once); and a looping indicator (the busy
+  dot) has no token for its period and stops under Reduce motion. The
   page checks `motion-*` in `app/ui-tests/pages.spec.mjs` hold the walkthrough, the shared
   controls and Chat's field to it; the pill's motion is rewritten by its own thread.
 - **The big panel beside Hyper is drawn as the quick sheet** (`.sheet-frame`, dark scheme),

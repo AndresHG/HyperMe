@@ -1947,8 +1947,10 @@ test('this-copy-asks-again-after-a-failure', async ({ page }) => {
 // #1190 (owner's feedback item 49): motion follows the tokens (docs/DESIGN.md, "Motion" and
 // "Accessibility"). `motions` lists every transition and animation that runs under `scope`, on
 // elements and their ::before and ::after, as the engine computes them; `motionProblems` names
-// each one that moves a layout property or runs on its own duration or easing. A looping
-// indicator (the walkthrough's busy dot) has no token for its period, so only Reduce motion
+// each one that moves a layout property or runs on its own duration or easing. Two exceptions,
+// named in AC-2: the microphone's level bars grow by `height` (on the tokens), the only way to keep
+// their round ends whole while they move (review of #1195); and a looping indicator (the
+// walkthrough's busy dot) has no token for its period, so only Reduce motion
 // holds it (AC-3). Colour and shadow fades are paint, not motion, and stay on the tokens too.
 const LAYOUT = /^(all|left|right|top|bottom|inset.*|width|height|min-.*|max-.*|margin.*|padding.*|flex.*|gap|grid.*)$/;
 const motions = (page, scope) => page.evaluate((scope) => {
@@ -1958,12 +1960,13 @@ const motions = (page, scope) => page.evaluate((scope) => {
     for (const pseudo of [null, '::before', '::after']) {
       const s = getComputedStyle(el, pseudo);
       if (pseudo && s.content === 'none') continue;
+      const bar = !pseudo && el.matches('.bars > i');
       const what = `${el.tagName.toLowerCase()}${el.id ? `#${el.id}` : ''}${typeof el.className === 'string' && el.className.trim() ? `.${el.className.trim().split(/\s+/).join('.')}` : ''}${pseudo ?? ''}`;
       const durations = list(s.transitionDuration);
       const easings = list(s.transitionTimingFunction);
       list(s.transitionProperty).forEach((name, i) => {
         const duration = durations[i % durations.length];
-        if (parseFloat(duration) > 0) out.push({ what, kind: 'transition', name, duration, easing: easings[i % easings.length], loops: false });
+        if (parseFloat(duration) > 0) out.push({ what, kind: 'transition', name, duration, easing: easings[i % easings.length], loops: false, bar });
       });
       if (s.animationName !== 'none') {
         const aDurations = list(s.animationDuration);
@@ -1992,7 +1995,7 @@ async function motionProblems(page, scope) {
   const { durations, easing } = await motionTokens(page);
   return (await motions(page, scope)).flatMap((m) => {
     const problems = [];
-    if (m.kind === 'transition' && LAYOUT.test(m.name)) problems.push(`${m.what} animates ${m.name}`);
+    if (m.kind === 'transition' && LAYOUT.test(m.name) && !(m.bar && m.name === 'height')) problems.push(`${m.what} animates ${m.name}`);
     if (!m.loops && !durations.includes(m.duration)) problems.push(`${m.what} ${m.kind} ${m.name} runs ${m.duration}, not a token (${durations})`);
     if (!m.loops && m.easing !== easing) problems.push(`${m.what} ${m.kind} ${m.name} eases ${m.easing}, not --easing`);
     return problems;
@@ -2055,22 +2058,24 @@ test('motion-onboarding-on-tokens', async ({ page }) => {
     expect(await motionProblems(page, 'body'), step).toEqual([]);
   }
   await open(page, 'onboarding.html#microphone', { width: 640, height: 620 });
-  // The bars' parts (body and caps) grow with transform; only their colour fades besides.
-  const meter = (await motions(page, '.bars')).filter((m) => m.what !== 'div.bars' && !m.what.startsWith('div.bars.'));
+  // The level bars grow by their height (the named exception), with their colour, on the tokens.
+  const meter = (await motions(page, '.bars')).filter((m) => m.bar);
   expect(meter.length).toBeGreaterThan(0);
-  expect([...new Set(meter.map((m) => m.name))]).toEqual(['transform', 'background']);
+  expect([...new Set(meter.map((m) => m.name))]).toEqual(['height', 'background']);
 });
 
-// Review of #1195: the level bars keep round ends, at rest and while the level moves. One bar is
-// photographed at 1:1 and read pixel by pixel: on the centre column the bar's top and bottom rows
+// Review of #1195: the level bars keep round ends at rest, at a level, and while they move. One bar
+// is photographed at 2x and read pixel by pixel: on the centre column the bar's top and bottom rows
 // are found; on those rows the bar's edge columns must be much fainter than its centre (a round
-// end), and between them the centre column has no faint row (no seam where the parts meet).
-// Reduce motion makes the bars take their size at once.
-async function barEnds(page, index) {
+// end), and between them the centre column has no faint row (no seam). The frame mid-move is the
+// one a speaker nearly always sees (a level arrives per audio frame): the bars' transitions are
+// held 60 ms in with the Web Animations API, and every bar is read.
+async function barEnds(page, index, s) {
   const box = await page.locator('.bars > i').nth(index).boundingBox();
-  const clip = { x: Math.round(box.x) - 2, y: Math.round(box.y), width: 9, height: Math.round(box.height) };
+  const y = Math.floor(box.y) - 2;
+  const clip = { x: Math.round(box.x) - 2, y, width: 9, height: Math.ceil(box.y + box.height) + 2 - y };
   const png = (await page.screenshot({ clip })).toString('base64');
-  return page.evaluate(async (png) => {
+  return page.evaluate(async ({ png, s }) => {
     const img = new Image();
     img.src = `data:image/png;base64,${png}`;
     await img.decode();
@@ -2081,34 +2086,59 @@ async function barEnds(page, index) {
     const d = g.getImageData(0, 0, c.width, c.height).data;
     const px = (x, y) => { const i = (y * c.width + x) * 4; return [d[i], d[i + 1], d[i + 2]]; };
     const bg = px(0, 0);
-    const ink = (x, y) => px(x, y).reduce((s, v, i) => s + Math.abs(v - bg[i]), 0);
-    const centre = 4; // the bar spans columns 2 to 6
+    const ink = (x, y) => px(x, y).reduce((sum, v, i) => sum + Math.abs(v - bg[i]), 0);
+    const [left, right, centre] = [2 * s, 7 * s - 1, Math.floor(4.5 * s)]; // the bar spans clip x 2 to 7
     const rows = [];
     for (let y = 0; y < c.height; y++) if (ink(centre, y) > 6) rows.push(y);
     const top = rows[0], bottom = rows[rows.length - 1];
     const full = Math.max(...rows.map((y) => ink(centre, y)));
-    const inner = rows.filter((y) => y > top + 1 && y < bottom - 1);
+    const inner = rows.filter((y) => y > top + s && y < bottom - s);
     return {
-      height: bottom - top + 1,
-      ends: [top, bottom].map((y) => Math.max(ink(2, y), ink(6, y)) / ink(centre, y)),
+      height: (bottom - top + 1) / s,
+      ends: [top, bottom].map((y) => Math.max(ink(left, y), ink(right, y)) / ink(centre, y)),
       seam: inner.some((y) => ink(centre, y) < 0.85 * full),
     };
-  }, png);
+  }, { png, s });
 }
 
-test('onboarding-microphone-bars-round', async ({ page }) => {
-  await page.emulateMedia({ reducedMotion: 'reduce' });
-  await open(page, 'onboarding.html#microphone', { width: 640, height: 620 });
-  await expect(page.locator('.bars > i')).toHaveCount(24);
-  const rest = await barEnds(page, 12);
-  expect(rest.height).toBe(6);
-  for (const end of rest.ends) expect(end, 'a bar at rest has round ends').toBeLessThan(0.6);
-  await page.evaluate(() => window.__mockEmit('onboarding-level', [0.6, false]));
-  await expect(page.locator('.bars.live')).toHaveCount(1);
-  await expect.poll(async () => (await barEnds(page, 12)).height).toBeGreaterThan(20);
-  const live = await barEnds(page, 12);
-  for (const end of live.ends) expect(end, 'a bar at level 0.6 has round ends').toBeLessThan(0.6);
-  expect(live.seam).toBe(false);
+test.describe('at 2x', () => {
+  test.use({ deviceScaleFactor: 2 });
+
+  test('onboarding-microphone-bars-round', async ({ page }) => {
+    const s = 2;
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await open(page, 'onboarding.html#microphone', { width: 640, height: 620 });
+    await expect(page.locator('.bars > i')).toHaveCount(24);
+    const rest = await barEnds(page, 12, s);
+    expect(rest.height).toBeGreaterThanOrEqual(6);
+    expect(rest.height).toBeLessThanOrEqual(6.5);
+    for (const end of rest.ends) expect(end, 'a bar at rest has round ends').toBeLessThan(0.6);
+    expect(rest.seam, 'a bar at rest has no seam').toBe(false);
+    await page.evaluate(() => window.__mockEmit('onboarding-level', [0.6, false]));
+    await expect(page.locator('.bars.live')).toHaveCount(1);
+    await expect.poll(async () => (await barEnds(page, 12, s)).height).toBeGreaterThan(20);
+    const live = await barEnds(page, 12, s);
+    for (const end of live.ends) expect(end, 'a bar at level 0.6 has round ends').toBeLessThan(0.6);
+    expect(live.seam, 'a bar at level 0.6 has no seam').toBe(false);
+
+    // Mid-move, with motion on: the next level starts every bar's transition, held 60 ms in.
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await page.evaluate(() => window.__mockEmit('onboarding-level', [0.2, false]));
+    const held = await page.evaluate(async () => {
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      const moving = document.querySelector('.bars').getAnimations({ subtree: true });
+      for (const a of moving) { a.pause(); a.currentTime = 60; }
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      return moving.length;
+    });
+    expect(held, 'the bars are moving').toBeGreaterThan(0);
+    // Every bar: each lands on its own fraction of a pixel.
+    for (let i = 0; i < 24; i++) {
+      const moving = await barEnds(page, i, s);
+      for (const end of moving.ends) expect(end, `moving bar ${i} has round ends`).toBeLessThan(0.6);
+      expect(moving.seam, `moving bar ${i} has no seam`).toBe(false);
+    }
+  });
 });
 
 // #1190 AC-3: with Reduce motion, nothing in the walkthrough or the shared controls moves: every
