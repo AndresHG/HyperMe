@@ -953,10 +953,19 @@ final class QuickPanelTests: XCTestCase {
     }
 
     /// Spec 1049 AC-10a, Q-8: the row drawn selected is selected to accessibility, which the rig's
-    /// reader reads before ⌘↑; no other row is, and none once the keys let go.
+    /// reader reads before ⌘↑; no other row is, and none once the keys let go. Read as the
+    /// accessibility server reads it (AXSelected named and answered), not through the Swift getter,
+    /// which answered while a reader in another process got nothing (CI run 50717202416).
     func testTheRowDrawnSelectedIsSelectedToAccessibility() throws {
         let (c, list) = try todoPanel()
-        let selected = { list.rows.filter { $0.isAccessibilitySelected() }.map(\.row.id) }
+        for view in list.rows {
+            XCTAssertTrue(view.accessibilityAttributeNames().contains(.selected))
+        }
+        let selected = {
+            list.rows
+                .filter { ($0.accessibilityAttributeValue(.selected) as? NSNumber)?.boolValue == true }
+                .map(\.row.id)
+        }
         XCTAssertEqual(selected(), ["task:12"])
         c.apply(.update(todo { $0["selected"] = "waiting:connector:gmail" }))
         XCTAssertEqual(selected(), ["waiting:connector:gmail"])

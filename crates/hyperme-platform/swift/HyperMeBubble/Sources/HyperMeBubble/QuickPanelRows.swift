@@ -199,6 +199,17 @@ final class QuickPanelRowView: NSView {
 
     override var isFlipped: Bool { true }
     override func isAccessibilitySelected() -> Bool { drawnSelected }
+    // A group's attribute list has no AXSelected, so another process reading the row got nothing
+    // (CI run 50717202416) though `isAccessibilitySelected` is overridden; a reader asks through
+    // these two, so the row names the attribute and answers it.
+    override func accessibilityAttributeNames() -> [NSAccessibility.Attribute] {
+        let names = super.accessibilityAttributeNames()
+        return names.contains(.selected) ? names : names + [.selected]
+    }
+    override func accessibilityAttributeValue(_ attribute: NSAccessibility.Attribute) -> Any? {
+        attribute == .selected
+            ? NSNumber(value: drawnSelected) : super.accessibilityAttributeValue(attribute)
+    }
 
     /// The source icon's side (5.6).
     static let iconSize: CGFloat = 14
