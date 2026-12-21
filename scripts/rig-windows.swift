@@ -51,7 +51,8 @@
 //       that clock line up; the captured window's display: its size, scale, AppKit's frame rate
 //       and its mode's refresh; the stream's minimum frame interval) or
 //       `mode=screencapture ... reason=...`. Last, `# vsync ticks=N seconds=S per_second=P
-//       longest_gap_ms=G` (that display's own refresh while sampling, from a display link)
+//       longest_gap_ms=G` (that display's own refresh while sampling, from a display link), then
+//       `# vsync_ms T1 T2 ...` (each of its ticks on the ms clock of the frames)
 //       and `# cost frames=N complete=C seconds=S cpu_ms=C` (S to the millisecond, the end of the
 //       sample on the ms clock), both also printed. If ScreenCaptureKit is
 //       refused, cannot start or sends no frame in 1 s, it falls back to `screencapture -l` at the
@@ -507,16 +508,24 @@ func screencaptures(_ id: CGWindowID, log: PixelLog, until deadline: UInt64, abo
 /// stretches of about 1 s with no line at all).
 final class VSync: NSObject {
     var ticks = 0, first = 0.0, last = 0.0, worst = 0.0
+    /// Each tick on the frames' ms clock, so a gap can be judged where it falls.
+    var times: [String] = []
+    let startMs: Double
+    init(start: UInt64) { startMs = Double(start) / 1e6 }
     @objc func tick(_ link: CADisplayLink) {
+        // CADisplayLink's timestamp is CACurrentMediaTime: mach time in seconds, the clock that
+        // DispatchTime's uptime and the frames' display times count on.
         let t = link.timestamp
         if ticks > 0 { worst = max(worst, t - last) } else { first = t }
         last = t
         ticks += 1
+        times.append(String(format: "%.1f", t * 1000 - startMs))
     }
     var line: String {
         let span = last - first
         return String(format: "# vsync ticks=%d seconds=%.2f per_second=%.1f longest_gap_ms=%.1f",
                       ticks, span, span > 0 ? Double(ticks - 1) / span : 0, worst * 1000)
+            + "\n# vsync_ms " + times.joined(separator: " ")
     }
 }
 
@@ -553,7 +562,7 @@ func pixels(target: String, seconds: Double, out: String, alpha: UInt8, sides: S
     }
     let cpuStart = cpuMs()
     let deadline = log.start + UInt64(seconds * 1e9)
-    let vsync = VSync()
+    let vsync = VSync(start: log.start)
     var link: CADisplayLink?
     // The display link and the mode line's fields are the captured window's own display.
     let display = bounds([id])[id].flatMap(screen(of:))
