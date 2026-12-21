@@ -1103,6 +1103,59 @@ held 3 "issue 561: a run whose paste step did not paste is not measured" 'echo c
 held 3 "issue 561: a run with no paste step outcome is not measured" 'rm paste/outcome.txt'
 
 
+# --- #1191: a real trackpad flick in History and on the calendar (made-up recordings) ----------
+# flick_file <file> <dir 1|-1> <points a frame> <frames> [overlap|gap|against|still]: a list of
+# rows 70 pt tall moving <points a frame> towards the end times <dir>, through a 600 pt viewport.
+flick_file() {
+  jq -n --argjson dir "$2" --argjson step "$3" --argjson n "$4" --arg fault "${5:-}" '
+    {posted: "posted 59 scroll events", wheel: 59,
+     frames: [range(0; $n) as $i
+       | ($dir * $step * $i) as $s
+       | ($s - ($s / 70 | floor) * 70) as $off
+       | [$i * 16, $s, 600, -100000, 100000,
+          [range(-1; 10) as $k
+            | ((($s / 70 | floor) + $k) | tostring) as $key
+            | [("r" + $key), ($k * 70 - $off), 70]
+            | if $fault == "overlap" and $k == 3 then .[1] -= 10
+              elif $fault == "gap" and $k == 3 then .[1] += 10
+              elif $fault == "against" and $i == 5 then .[1] += $dir * 50
+              else . end
+            | select(.[1] + .[2] > 0 and .[1] < 600)]]]}' > "$1"
+}
+flick_case() { # <cold points a frame> [fault for up]
+  flick_file down.json 1 30 40
+  flick_file up.json -1 30 40 "${2:-}"
+  flick_file cold.json -1 "$1" 40
+  flick_verdict down.json up.json cold.json
+}
+flick_status() { flick_case "$@" > /dev/null; }
+expect 0 "#1191: flicks that move with the scroll, rows whole, cold as far as warm, are green" flick_case 30
+expect 0 "#1191: a cold flick at 90% of the warm one is green" flick_case 27
+expect 1 "#1191: a cold flick cut to 80% of the warm one is red" flick_case 24
+expect 1 "#1191: rows overlapping in a frame are red" flick_case 30 overlap
+expect 1 "#1191: a blank between rows is red" flick_case 30 gap
+flick_against() { ! flick_case 30 against > against.out && grep -q "against the flick" against.out; }
+expect 0 "#1191: the row in view moving against the flick is red" flick_against
+flick_not_measured() { flick_status 30; flick_file up.json -1 1 40; flick_verdict down.json up.json cold.json > /dev/null; [ $? -eq 3 ]; }
+expect 0 "#1191: a flick that did not land is not measured" flick_not_measured
+flick_missing() { flick_verdict down.json nothing.json cold.json > /dev/null; [ $? -eq 3 ]; }
+expect 0 "#1191: a recording not kept is not measured" flick_missing
+# cal_file <file> <tops...>: the window's top in hours, one a frame, start the floor of each.
+cal_file() {
+  local f=$1
+  shift
+  printf '%s\n' "$@" | jq -s '{posted: "posted 59 scroll events", frames: [to_entries[] | [.key * 16, (.value | floor), .value]]}' > "$f"
+}
+cal_status() { cal_file cal.json "$@"; calendar_flick_verdict cal.json > /dev/null; echo $?; }
+cal_is() { [ "$(cal_status "${@:2}")" = "$1" ]; }
+expect 0 "#1191: a calendar flick that moves by the point and settles on 9 is green" cal_is 0 8 8 8.2 8.5 8.8 9.1 9.3 9.2 9 9
+expect 0 "#1191: a calendar flick that moves only in whole hours is red" cal_is 1 8 8 9 9 10 10 10
+expect 0 "#1191: a jump of an hour between frames is red" cal_is 1 8 8.2 8.3 9.3 9.4 9.2 9
+expect 0 "#1191: a window left between hours is red" cal_is 1 8 8.2 8.4 8.5 8.6 8.6
+expect 0 "#1191: a calendar flick that did not move is not measured" cal_is 3 8 8 8 8 8 8
+cal_missing() { calendar_flick_verdict none.json > /dev/null; [ $? -eq 3 ]; }
+expect 0 "#1191: a calendar recording not kept is not measured" cal_missing
+
 # rig-live.sh writes no bare `ok`: every listed check comes from report_check with its own
 # verdict (the one this file tests for it), once. A listed check missing here is refused too.
 verdict_for() {
@@ -1132,6 +1185,8 @@ verdict_for() {
     panel_click_outside) echo panel_click_outside_verdict ;;
     panel_dictation_pastes) echo panel_dictation_pastes_verdict ;;
     panel_key_holds_the_paste) echo panel_key_holds_paste_verdict ;;
+    history_flick_keeps_place) echo flick_verdict ;;
+    calendar_flick_settles) echo calendar_flick_verdict ;;
     *) return 1 ;;
   esac
 }

@@ -125,6 +125,7 @@ Card against Today after the 18:04 sync: at 18:13, after the 17:34 sync (the 18:
   scroll moves the drawn window by the point (`drag` in `CalendarGrid.svelte`), shifting `start`
   each whole hour, and a 150 ms pause ends the gesture, which glides to the nearer whole hour.
   Only the window's position moves: no scroller, no transform, no layer (#478, `calendar-grid-layers`).
+  A real trackpad flick checks it nightly (`live::calendar_flick_settles`).
 - **Mail examples are always invented.** A real mail topic, sender or sentence, and dictated
   text, never appear in an issue, a pull request, a test, a fixture or a log. The harness's
   threads are invented and sit on `example.test` (`crates/hyperme-quality/sets/mail`).

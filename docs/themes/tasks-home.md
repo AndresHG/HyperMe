@@ -98,7 +98,8 @@ the Commands page's content ([commands-router.md](commands-router.md)), and the 
   never when a row is measured; the rows in view come from a binary search over their tops; a row
   above the viewport whose measured height differs from its estimate scrolls by the difference, so
   what is in view stays put; rows sit on a `translateY`. Page checks count the reads and labels
-  (`history-scroll-*`); keep them when changing the list.
+  (`history-scroll-*`), and a real trackpad flick runs it nightly (`live::history_flick_keeps_place`,
+  `scripts/rig-live.sh` run 2f); keep them when changing the list.
 - Home's reports to Rust that a later decision reads (`home_draft_changed`, which Quit reads)
   are synchronous commands, so they land in the order sent; an async one can land late
   ([#634](https://github.com/AndresHG/hyperme/issues/634)).

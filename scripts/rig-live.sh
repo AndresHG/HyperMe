@@ -781,6 +781,127 @@ data_dir=""
 report_check dock_click_keeps_home dock_verdict "$dock_open" "$dock_minimised" "$dock_closed" "$dock_switched" "$dock_clicked"
 report_check home_on_screen home_on_screen_verdict "$home_frame" "40 720 480"
 
+# --- Run 2f: real trackpad flicks in History and on the calendar (#1191) -----------------------
+
+# A start of its own with 1,000 dictations of many lengths seeded in its history, so the list is
+# long and most rows are drawn for the first time during a flick; Home opens on History
+# (HYPERME_OPEN_HOME) at a place on the display, brought forward with a real click on its title.
+# The page records itself once a frame while `gesture scroll` posts a flick (the finger's phases,
+# then the momentum's): down over rows not yet drawn, back up over the rows it measured, and up
+# from deep in the list over rows never drawn (flick_verdict). Then the calendar's grid gets a
+# flick of its own (calendar_flick_verdict). Recordings and the helper's events in flick/.
+flick="$work/flick"
+data_dir="$flick/data"
+mkdir -p "$data_dir/history"
+printf '{"x":60,"y":40,"width":900,"height":680}' > "$data_dir/home-window.json"
+flick_down="$flick/down.json"
+flick_up="$flick/up.json"
+flick_cold="$flick/cold.json"
+flick_cal="$flick/calendar.json"
+# The history store as crates/hyperme-platform/src/history.rs makes it; the app adds the rest.
+{
+  echo "CREATE TABLE dictations (id INTEGER PRIMARY KEY, started_ms INTEGER NOT NULL, finished_ms INTEGER, app TEXT, language TEXT, text TEXT, state TEXT NOT NULL CHECK (state IN ('recording', 'done', 'failed')), message TEXT, audio_bytes INTEGER NOT NULL DEFAULT 0);"
+  echo "BEGIN;"
+  awk -v now="$(($(date +%s) * 1000))" 'BEGIN {
+    split("send the weekly update to the team before lunch and mention the release moved to thursday", w, " ")
+    for (i = 0; i < 1000; i++) {
+      n = 3 + (i * 37) % 60; text = ""
+      for (k = 0; k < n; k++) text = text (k ? " " : "") w[(i + k) % 16 + 1]
+      at = now - i * 17 * 60000
+      printf "INSERT INTO dictations VALUES (%d, %d, %d, %s, %s, %s, %s, NULL, 0);\n", 1000 - i, at, at + 4000, "\x27Notes\x27", "\x27en\x27", "\x27" text ".\x27", "\x27done\x27"
+    }
+  }'
+  echo "COMMIT;"
+} > "$flick/seed.sql"
+flick_ready=""
+sqlite3 "$data_dir/history/history.sqlite3" < "$flick/seed.sql" 2> "$flick/seed.txt" || flick_ready="the history could not be seeded: $(head -1 "$flick/seed.txt")"
+# flick_point <selector>: the global point at the middle of that element of Home's page: Home's
+# window frame from the gesture helper, its title strip the frame's height less the page's.
+flick_point() {
+  local fx fy fh rest at
+  read -r fx fy _ fh rest <<< "$("$gesture" frame "$pid" 2> /dev/null)"
+  at=$(js home "const b = document.querySelector('$1')?.getBoundingClientRect(); return b ? [b.left + b.width / 2, b.top + b.height / 2, innerHeight].join(' ') : ''" | jq -r .)
+  [ -n "$at" ] && [[ "${fh:-}" =~ ^[0-9]+$ ]] || return 1
+  # shellcheck disable=SC2086 # three numbers
+  set -- $at
+  awk -v fx="$fx" -v fy="$fy" -v fh="$fh" -v x="$1" -v y="$2" -v ih="$3" 'BEGIN { printf "%d %d\n", fx + x, fy + (fh - ih) + y }'
+}
+# The page's own record of a flick, once a frame (a readout for this check only): History's rows
+# and day headings in view, or the calendar window's top in hours.
+history_recorder="const main = document.querySelector('main'); const r = window.__flick = {frames: [], wheel: 0, on: true};
+  r.count = () => r.wheel++; main.addEventListener('wheel', r.count, {passive: true});
+  const tick = () => { if (!r.on) return; const m = main.getBoundingClientRect(); const l = document.getElementById('list').getBoundingClientRect(); const els = [];
+    for (const e of document.querySelectorAll('#list .row, #list .day')) { const b = e.getBoundingClientRect(); const top = b.top - m.top;
+      if (top + b.height > 0 && top < m.height) els.push([e.dataset.id ? 'r' + e.dataset.id : 'd' + e.textContent, Math.round(top * 10) / 10, Math.round(b.height * 10) / 10]); }
+    r.frames.push([Math.round(performance.now()), Math.round(main.scrollTop), Math.round(m.height), Math.round(l.top - m.top), Math.round(l.bottom - m.top), els]); requestAnimationFrame(tick); };
+  requestAnimationFrame(tick); return true"
+calendar_recorder="const g = document.querySelector('.grid'); const r = window.__flick = {frames: [], wheel: 0, on: true}; r.count = () => r.wheel++; g.addEventListener('wheel', r.count, {passive: true});
+  const tick = () => { if (!r.on) return; const P = g.clientHeight / Number(g.dataset.hours); const h = g.querySelector('.hour');
+    const top = h ? parseInt(h.textContent, 10) - parseFloat(h.style.top) / P : Number(g.dataset.start);
+    r.frames.push([Math.round(performance.now()), Number(g.dataset.start), Math.round(top * 1000) / 1000]); requestAnimationFrame(tick); };
+  requestAnimationFrame(tick); return true"
+# flick_record <recorder> <selector> <dy> <out>: the recorder on, a flick at the middle of that
+# element, 2 s for the momentum and the settle, the recorder off; the recording in <out>.
+flick_record() {
+  local at posted
+  at=$(flick_point "$2") || { echo "no point for $2"; return 1; }
+  js home "$1" > /dev/null
+  # shellcheck disable=SC2086 # the point's "x y"
+  "$gesture" scroll $at "$3" 0.125 > "$4.events" 2>&1 || { echo "gesture scroll: $(tail -1 "$4.events")"; return 1; }
+  sleep 2
+  posted=$(tail -1 "$4.events")
+  js home "const r = window.__flick; r.on = false; (document.querySelector('main')).removeEventListener('wheel', r.count); document.querySelector('.grid')?.removeEventListener('wheel', r.count);
+    return JSON.stringify({posted: $(jq -n --arg p "$posted" '$p'), wheel: r.wheel, frames: r.frames})" | jq -r . > "$4"
+}
+flick_scroll_to() { js home "const m = document.querySelector('main'); m.scrollTop = $1; return m.scrollTop" > /dev/null; sleep 1; }
+# shellcheck disable=SC2329 # called through until_n
+history_long() { [ "$(js home "const m = document.querySelector('main'); m.scrollTop = m.scrollHeight; return m.scrollHeight > 46000")" = true ]; }
+# shellcheck disable=SC2329 # called through until_n
+grid_shown() { [ "$(js home "return !!document.querySelector('.grid .hour')")" = true ]; }
+calendar_why=""
+if [ -n "$flick_ready" ]; then
+  say "#   run 2f: $flick_ready"
+elif HYPERME_OPEN_HOME=history HYPERME_NO_WALKTHROUGH=1 start_app flick "data_dir = \"$data_dir\"
+logs_dir = \"$flick/logs\"
+[speech]
+transcript = \"remind me to water the plants on friday\"
+delay_ms = 120
+[cleanup]
+text = \"$cleaned\"
+[google]
+seed = \"$root/rig/google/panel.toml\"
+[[google.accounts]]
+label = \"rig\"
+features = [\"gmail\", \"calendar\"]"; then
+  if ! until_n 20 home_is_open || ! until_n 15 on_history; then
+    say "#   run 2f: Home did not open on History"
+  else
+    "$gesture" title "$pid" > "$flick/title.txt" 2>&1 || say "#   run 2f: Home's title strip not clicked: $(tail -1 "$flick/title.txt")"
+    sleep 1
+    # Pages of 50 come as the end comes near: the list long enough for a flick from deep in it.
+    until_n 30 history_long || say "#   run 2f: the list did not reach 46,000 pt"
+    flick_scroll_to 2000
+    flick_record "$history_recorder" main 1500 "$flick_down" || say "#   run 2f: the flick down was not recorded"
+    flick_record "$history_recorder" main -1500 "$flick_up" || say "#   run 2f: the flick back up was not recorded"
+    flick_scroll_to 40000
+    flick_record "$history_recorder" main -1500 "$flick_cold" || say "#   run 2f: the flick up from deep in the list was not recorded"
+    js home "location.hash = 'calendar'; return true" > /dev/null
+    if until_n 15 grid_shown; then
+      flick_record "$calendar_recorder" .grid 60 "$flick_cal" || calendar_why="not recorded"
+    else
+      calendar_why="no hour grid on Calendar in 15 s"
+    fi
+  fi
+  stop
+else
+  stop
+  say "#   run 2f: the rig build's driver did not answer in 60 s"
+fi
+[ -n "$calendar_why" ] && say "#   run 2f: calendar: $calendar_why"
+data_dir=""
+report_check history_flick_keeps_place flick_verdict "$flick_down" "$flick_up" "$flick_cold"
+report_check calendar_flick_settles calendar_flick_verdict "$flick_cal"
+
 # --- Run 2d: a hovered mail row and the panel's keys (spec 1049 slice 3, AC-8, R-10, 5.4, 5.6) -
 
 # A start of its own with the panel's Google seed (rig/google/panel.toml: thread-t1 waits for a

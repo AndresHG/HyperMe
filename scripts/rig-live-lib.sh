@@ -1167,3 +1167,116 @@ night_word() { # <checks> <final report> <unreliable> <quarantined>
     echo green
   fi
 }
+
+# #1191: a real trackpad flick in History (`gesture scroll`), recorded by the page once a frame
+# while it ran. Each recording is JSON: {"posted": the helper's last line, "wheel": wheel events
+# the page saw, "frames": [[ms, scrollTop, viewport height, list top, list bottom, [[key, top,
+# height], ...]], ...]}, every position in points from the scroller's top, the entries being the
+# rows and day headings in view. <down> a flick towards the end over rows not yet drawn; <up> the
+# same flick back over the rows it measured; <cold> the same flick up from deep in the list, over
+# rows never drawn, whose heights the list only estimated. In every frame the rows neither overlap
+# nor leave a gap in the viewport; between frames the first row in view never moves against the
+# flick (FLICK_SLACK_PT); <cold> covers at least FLICK_MIN_SHARE of <up>'s distance, so measuring
+# rows on the way does not cut the momentum short. A flick that moved under FLICK_MIN_PT, or a
+# recording with too few frames, is not measured.
+FLICK_SLACK_PT=0.5
+FLICK_MIN_PT=200
+FLICK_MIN_SHARE=0.9
+flick_stats() { # <recording> <direction 1|-1>
+  jq -c --argjson dir "$2" --argjson slack "$FLICK_SLACK_PT" '
+    def tops: map({key: .[0], value: .[1]}) | from_entries;
+    .frames as $f
+    | [range(1; $f | length) as $i
+        | ($f[$i - 1][5] | tops) as $a | ($f[$i][5] | tops) as $b
+        | ([$f[$i - 1][5][] | select(.[1] >= 0) | .[0] | select($b[.] != null)] | first) as $k
+        | if $k == null then {lost: $i} else {i: $i, moved: ($a[$k] - $b[$k])} end] as $pairs
+    | [$f | to_entries[] | .key as $i | .value as $fr
+        | ($fr[5] | sort_by(.[1])) as $e
+        | ([$fr[3], 0] | max) as $lo | ([$fr[4], $fr[2]] | min) as $hi
+        | [range(1; $e | length) as $j | select($e[$j][1] < $e[$j - 1][1] + $e[$j - 1][2] - $slack) | "\($e[$j - 1][0]) and \($e[$j][0])"] as $over
+        | [range(1; $e | length) as $j | select($e[$j][1] > $e[$j - 1][1] + $e[$j - 1][2] + $slack) | "\($e[$j - 1][0]) and \($e[$j][0])"] as $gaps
+        | (if ($e | length) == 0 then $hi > $lo
+           else ($e[0][1] > $lo + $slack) or ($e[-1][1] + $e[-1][2] < $hi - $slack) end) as $edge
+        | select(($over | length) > 0 or ($gaps | length) > 0 or $edge)
+        | {frame: $i, over: $over, gaps: $gaps, edge: $edge}] as $bad
+    | {frames: ($f | length), wheel: .wheel, posted: .posted,
+       moved: ([$pairs[] | .moved // 0] | add // 0),
+       lost: ([$pairs[] | select(.lost)] | length),
+       against: ([$pairs[] | select(.moved != null and .moved * $dir < -$slack)] | first),
+       bad: ($bad | first), badcount: ($bad | length)}' "$1" 2> /dev/null
+}
+flick_verdict() { # <down> <up> <cold>
+  local name file dir stats red=0 moved=() i=0
+  for name in down up cold; do
+    file=$1
+    shift
+    dir=-1
+    [ "$name" = down ] && dir=1
+    [ -r "$file" ] || { echo "not measured: no $name recording at '$file'"; return 3; }
+    stats=$(flick_stats "$file" "$dir") || stats=""
+    [ -n "$stats" ] || { echo "not measured: the $name recording could not be read"; return 3; }
+    jq -r --arg n "$name" '"\($n): \(.frames) frames, \(.moved | . * 10 | round / 10) pt moved, \(.wheel) wheel events seen by the page; \(.posted)"' <<< "$stats"
+    if [ "$(jq '.frames' <<< "$stats")" -lt 5 ]; then
+      echo "not measured: the $name recording has under 5 frames"
+      return 3
+    fi
+    moved[i]=$(jq '.moved' <<< "$stats")
+    if awk -v m="${moved[i]}" -v d="$dir" -v min="$FLICK_MIN_PT" 'BEGIN { exit !(m * d < min) }'; then
+      if awk -v m="${moved[i]}" -v d="$dir" -v min="$FLICK_MIN_PT" 'BEGIN { exit !(m * d <= -min) }'; then
+        echo "$name: the list scrolled the other way (${moved[i]} pt)"
+        red=1
+      else
+        echo "not measured: the $name flick moved the list ${moved[i]} pt, under $FLICK_MIN_PT: it did not land"
+        return 3
+      fi
+    fi
+    if [ "$(jq '.against != null' <<< "$stats")" = true ]; then
+      jq -r --arg n "$name" '"\($n): the row in view moved \(.against.moved) pt against the flick at frame \(.against.i)"' <<< "$stats"
+      red=1
+    fi
+    if [ "$(jq '.bad != null' <<< "$stats")" = true ]; then
+      jq -r --arg n "$name" '"\($n): \(.badcount) frames with rows overlapping or a blank, first at frame \(.bad.frame): overlap \(.bad.over | join("; ")); gap \(.bad.gaps | join("; ")); edge uncovered \(.bad.edge)"' <<< "$stats"
+      red=1
+    fi
+    i=$((i + 1))
+  done
+  if awk -v up="${moved[1]}" -v cold="${moved[2]}" -v share="$FLICK_MIN_SHARE" 'BEGIN { exit !(-cold < share * -up) }'; then
+    echo "the flick over rows never drawn covered ${moved[2]} pt, under $FLICK_MIN_SHARE of the ${moved[1]} pt over measured rows: measuring them cut the momentum short"
+    red=1
+  fi
+  return "$red"
+}
+
+# #1191 (spec 232 R-3c): a real trackpad flick over the calendar's hour grid, recorded once a frame
+# as JSON {"posted": the helper's last line, "frames": [[ms, data-start, window top in hours], ...]},
+# the window's top read from the first hour label's place. The window moves by the point (some
+# frame between whole hours), never by a jump over FLICK_HOUR_JUMP of an hour between frames, and
+# ends on a whole hour, the one `data-start` names. A flick that moved it under a tenth of an
+# hour, or too few frames, is not measured.
+FLICK_HOUR_JUMP=0.5
+calendar_flick_verdict() { # <recording>
+  [ -r "$1" ] || { echo "not measured: no recording at '$1'"; return 3; }
+  local why status
+  why=$(jq -r --argjson jump "$FLICK_HOUR_JUMP" '
+    .frames as $f
+    | ($f | length) as $n
+    | if $n < 5 then "not measured: under 5 frames"
+      else
+        ([$f[] | .[2] - $f[0][2] | fabs] | max) as $far
+        | ([$f[] | .[2] | . - floor | select(. > 0.05 and . < 0.95)] | length) as $between
+        | ([range(1; $n) as $i | {i: $i, d: ($f[$i][2] - $f[$i - 1][2] | fabs)} | select(.d > $jump)] | first) as $hop
+        | $f[-1] as $last
+        | "\($n) frames, the window moved up to \($far * 100 | round / 100) h, \($between) frames between whole hours, ended at \($last[2]) with start \($last[1]); \(.posted)",
+          (if $far < 0.1 then "not measured: the flick moved the window under a tenth of an hour"
+           elif $between == 0 then "the window moved only in whole hours"
+           elif $hop != null then "the window jumped \($hop.d * 100 | round / 100) h between frames at frame \($hop.i)"
+           elif (($last[2] - ($last[2] | round)) | fabs) > 0.02 then "the window did not settle on a whole hour"
+           elif ($last[2] | round) != $last[1] then "the window settled at \($last[2]) but its start says \($last[1])"
+           else empty end)
+      end' "$1" 2> /dev/null) || { echo "not measured: the recording could not be read"; return 3; }
+  echo "$why"
+  status=0
+  if grep -q '^not measured' <<< "$why"; then status=3
+  elif [ "$(wc -l <<< "$why")" -gt 1 ]; then status=1; fi
+  return "$status"
+}
