@@ -728,6 +728,7 @@ verdict_is 0 "R-14a: a dictation for the app with no app in front ends copied" w
 verdict_is 1 "R-14a: ↵ during a dictation that asked Chat is red" wait_box 6 7 8 "" pasted
 verdict_is 1 "R-14a: an idle ↵ that asked nothing proves nothing" wait_box 6 6 6 "" pasted
 verdict_is 1 "R-14a: unread turns prove nothing" wait_box "" 6 7 "" pasted
+verdict_is 1 "R-14a: a box that could not be read after the dictation is red" wait_box 6 6 7 "<unread>" pasted
 verdict_is 1 "R-14a: the dictation's words in the box (not the app) are red" wait_box 6 6 7 "The meeting moved to Friday." pasted
 verdict_is 1 "R-14a: a dictation that failed is red" wait_box 6 6 7 "" failed
 verdict_is 1 "R-14a: an unread outcome is red" wait_box 6 6 7 "" ""

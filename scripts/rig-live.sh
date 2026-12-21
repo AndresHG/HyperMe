@@ -120,6 +120,13 @@ secure_of() { grep "^state $1 " "$flog" | tail -1 | sed -n 's/.* secure=\([0-9]*
 done_count() { # the scenario's done dictations with the cleaned text, or empty when unreadable
   sql "SELECT count(*) FROM dictations WHERE state = 'done' AND text = '$cleaned'"
 }
+# outcome_of_newest: the outcome of the newest done dictation's own trace, empty until the trace
+# store (a thread of its own) has written it; the newest trace row can still be an older one's.
+outcome_of_newest() {
+  sql "SELECT outcome FROM trace WHERE kind = 'dictation' AND history_id = (SELECT max(id) FROM dictations WHERE state = 'done') ORDER BY id DESC LIMIT 1"
+}
+# shellcheck disable=SC2329 # called through until_n
+newest_traced() { [ -n "$(outcome_of_newest)" ]; }
 # The quick sheet: the web sheet in the pill's page, or (spec 1049, R-17a, HYPERME_NATIVE_PANEL=1)
 # the app's window named "Quick panel" on screen, as the window server lists it.
 # shellcheck disable=SC2329 # called by sheet_open
@@ -1041,7 +1048,8 @@ title = \"Water the plants\""; then
       # about 5 s (six reads); the verdict reads the last value.
       until_n 3 field_holds || say "#   run 2e: the fixture's field did not hold the dictated words about 5 s after it was done"
       keep "$d" after
-      sql "SELECT outcome FROM trace WHERE kind = 'dictation' ORDER BY id DESC LIMIT 1" > "$d/outcome.txt" 2>&1 || true
+      until_n 5 newest_traced || say "#   run 2e: the dictation's trace was not written 5 s after it was done"
+      outcome_of_newest > "$d/outcome.txt" 2>&1 || true
     fi
     close_panel
 
@@ -1057,10 +1065,13 @@ title = \"Water the plants\""; then
       dictated_again() { [ "$(done_count)" -gt "${was:-0}" ] 2> /dev/null; }
       rig_post /rig/press > "$d/press.json"
       if until_n 30 dictated_again; then echo yes > "$d/dictated"; else say "#   run 2e: no done dictation 30 s after the press with a key panel"; fi
+      # The trace is written after the paste or copy is decided, so once it is there a paste that
+      # was going to land has had its turn; the field is read after it, then once more a second on.
+      until_n 5 newest_traced || say "#   run 2e: the dictation's trace was not written 5 s after it was done"
+      outcome_of_newest > "$d/outcome.txt" 2>&1 || true
       sleep 1
       fx "value $d/value.txt"
       sleep 1
-      sql "SELECT outcome FROM trace WHERE kind = 'dictation' ORDER BY id DESC LIMIT 1" > "$d/outcome.txt" 2>&1 || true
     fi
     rig_post /rig/panels-key/off > /dev/null
   else

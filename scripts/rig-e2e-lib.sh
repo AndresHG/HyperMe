@@ -3552,7 +3552,8 @@ panel_dictation_into_box() {
 # ran asked Chat nothing (no new turn), and the same ↵ once it was over asked (a new turn), so the
 # wait came from the dictation; the dictation went to the app, not the box (its words are not in
 # the box, and it ended pasted or copied; a dictation into the box ends `pasted` too, so the box's
-# text is what tells them apart). Says each fault.
+# text is what tells them apart, and a box that could not be read, `<unread>`, is a fault). Says
+# each fault.
 panel_box_wait_verdict() {
   local bad=0
   if ! [ "${1:-x}" -ge 0 ] 2> /dev/null || ! [ "${2:-x}" -ge 0 ] 2> /dev/null || ! [ "${3:-x}" -ge 0 ] 2> /dev/null; then
@@ -3561,10 +3562,18 @@ panel_box_wait_verdict() {
   fi
   if [ "$2" != "$1" ]; then echo "↵ while a dictation ran asked Chat: $1 turns before, $2 after"; bad=1; fi
   if ! [ "$3" -gt "$2" ]; then echo "↵ once the dictation was over asked nothing ($2 turns, then $3), so the wait proves nothing"; bad=1; fi
-  if [[ "$4" == *"$BOX_WORDS"* ]]; then echo "the dictation's words landed in the box ('$4'), not in the app"; bad=1; fi
+  if [ "$4" = "<unread>" ]; then
+    echo "the panel could not be read after the dictation, so where its words went is not known"
+    bad=1
+  elif [[ "$4" == *"$BOX_WORDS"* ]]; then echo "the dictation's words landed in the box ('$4'), not in the app"; bad=1; fi
   case "$5" in pasted | copied) ;; *) echo "the dictation ended '${5}', not pasted or copied"; bad=1 ;; esac
   return "$bad"
 }
+# outcome_of <dictation id>: the outcome of that dictation's own trace, empty until it is written
+# (the trace store writes on a thread of its own, so the newest trace can still be an older one's).
+outcome_of() { sql "SELECT outcome FROM trace WHERE kind = 'dictation' AND history_id = ${1:-0} ORDER BY id DESC LIMIT 1"; }
+# traced <dictation id>: that dictation's trace is written.
+traced() { [ -n "$(outcome_of "$1")" ]; }
 # dictating: /rig/marks says a dictation runs (the runtime's `busy`).
 dictating() { rig_get /rig/marks | jq -e '.busy == true' > /dev/null 2>&1; }
 # 7.6, R-14a (`chat`, last): with the panel open and the box not holding the cursor, a press of the
@@ -3574,7 +3583,7 @@ dictating() { rig_get /rig/marks | jq -e '.busy == true' > /dev/null 2>&1; }
 # native panel is open, so no pill view says "recording"); when that is never seen the test is not
 # measured, which the end to end report can only say as `not ok` with "not measured".
 panel_box_waits_for_a_dictation() {
-  local t=panel_box_waits_for_a_dictation why was before during after box outcome
+  local t=panel_box_waits_for_a_dictation why was before during after box outcome id
   was=$(newest_done)
   before=$(chat_turns_now)
   if why=$(panel_open); then
@@ -3590,9 +3599,10 @@ panel_box_waits_for_a_dictation() {
       until_n 20 pill_settled
       sleep 2
       during=$(chat_turns_now)
-      panel_read
-      box=$(box_text)
-      outcome=$(sql "SELECT outcome FROM trace WHERE kind = 'dictation' ORDER BY id DESC LIMIT 1")
+      if panel_read; then box=$(box_text); else box="<unread>"; fi
+      id=$(newest_done)
+      until_n 5 traced "$id"
+      outcome=$(outcome_of "$id")
       ask_submit "$CHAT_WAIT_Q"
       until_n 30 turn_answered "$(sql "SELECT max(thread_id) FROM chat_turns")" "$CHAT_WAIT_Q"
       after=$(chat_turns_now)
