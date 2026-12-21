@@ -1351,4 +1351,22 @@ if [ -z "$leaked" ]; then
 else
   fail "no test leaves a global why"
 fi
+# Issue 1179, AC-6: the paragraphs test is ok only when the newest done text is the block laid out
+# in two paragraphs; the block as one line is red.
+for stored in laid block; do
+  out=$(
+    setup "paragraphs-$stored" > /dev/null
+    if [ "$stored" = laid ]; then text=$PARAGRAPHS_LAID; else text=$PARAGRAPHS_BLOCK; fi
+    sql() { echo "$text"; }
+    a_long_dictation_is_pasted_in_paragraphs > /dev/null 2>&1
+    cat "$tap"
+  )
+  want="not ok"
+  [ "$stored" = laid ] && want=ok
+  if grep -q "^$want a_long_dictation_is_pasted_in_paragraphs\$" <<< "$out"; then
+    pass "the paragraphs test says $want for the $stored text"
+  else
+    fail "the paragraphs test says $want for the $stored text (it printed: $(echo "$out" | tr '\n' ' '))"
+  fi
+done
 exit "$total_failures"

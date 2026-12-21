@@ -33,6 +33,9 @@ usage:
   hyperme-quality mail --set crates/hyperme-quality/sets/mail [--config FILE] [--drafts 20]
                        [--summaries 10] [--pace-ms N] [--network TEXT] [--out FILE] [--dry-run]
                        [--judge-model MODEL [--judge-provider ID] [--judge-price IN,OUT]]
+  hyperme-quality layout --pasted FILE --reference FILE [--finish APP]
+                       (paragraph breaks and punctuation against a reference; issue 1179;
+                       --finish shapes each text first as this build would for APP)
   hyperme-quality mic-start --help   (how late the microphone starts; spec 671, AC-8)
   hyperme-quality budgets --help     (the speed budgets from the trace store, read-only; spec 671)
 
@@ -57,6 +60,7 @@ fn main() -> ExitCode {
         Some("import") => not_run(&args[1..]).and_then(|o| import(&o)),
         Some("edit") => not_run(&args[1..]).and_then(|o| edit(&o)),
         Some("mail") => not_run(&args[1..]).and_then(|o| mail(&o)),
+        Some("layout") => layout(&args[1..]),
         Some("mic-start") => hyperme_quality::micstart::main(&args[1..]),
         // Its own exit codes: 0 green, 1 red, 2 could not read, 3 no data (spec 671, design 4.1).
         Some("budgets") => return hyperme_quality::budgets::main(&args[1..]),
@@ -69,6 +73,65 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// `layout`: scores the pasted texts of a run (`--pasted`) against a reference file of the same
+/// shape on paragraph breaks and punctuation only, per language and in all (issue 1179). Prints
+/// numbers only; both files stay outside the repository. `--finish APP` first shapes each text
+/// as this build does after the model for that app, to score an earlier run's texts again
+/// without calling a model.
+fn layout(args: &[String]) -> Result<(), String> {
+    use hyperme_core::tone::AppStyle;
+    use hyperme_quality::score::{Layout, layout};
+    let (mut pasted, mut reference, mut finish) = (None, None, None);
+    let mut rest = args.iter();
+    while let Some(flag) = rest.next() {
+        let value = rest
+            .next()
+            .ok_or_else(|| format!("{flag} needs a value\n\n{USAGE}"))?;
+        match flag.as_str() {
+            "--pasted" => pasted = Some(PathBuf::from(value)),
+            "--reference" => reference = Some(PathBuf::from(value)),
+            "--finish" => finish = Some(AppStyle::for_app(Some(value))),
+            _ => return Err(format!("unknown option {flag}\n\n{USAGE}")),
+        }
+    }
+    let read = |path: Option<PathBuf>, flag: &str| {
+        set::read_raw(&path.ok_or_else(|| format!("{flag} is required\n\n{USAGE}"))?)
+    };
+    let (pasted, reference) = (read(pasted, "--pasted")?, read(reference, "--reference")?);
+    let mut groups: BTreeMap<&str, (usize, Layout, f64)> = BTreeMap::new();
+    for (name, text) in &pasted {
+        let Some(want) = reference.get(name) else {
+            continue;
+        };
+        let text = finish.map_or_else(|| text.clone(), |style| style.finish(text));
+        let score = layout(&text, want);
+        let lang = Lang::of_sample(name).map_or("xx", Lang::code);
+        for key in [lang, "all"] {
+            let group = groups.entry(key).or_default();
+            group.0 += 1;
+            group.1 += score;
+            group.2 += score.breaks.f1();
+        }
+    }
+    println!(
+        "| Set | n | Break F1 | Mean break F1 | Break ratio | Comma F1 | Stop F1 | Question F1 | Capital F1 |"
+    );
+    println!("| --- | --- | --- | --- | --- | --- | --- | --- | --- |");
+    for (key, (n, s, f1_sum)) in &groups {
+        println!(
+            "| {key} | {n} | {:.2} | {:.2} | {:.2} | {:.2} | {:.2} | {:.2} | {:.2} |",
+            s.breaks.f1(),
+            f1_sum / *n as f64,
+            s.breaks.found as f64 / s.breaks.expected.max(1) as f64,
+            s.commas.f1(),
+            s.stops.f1(),
+            s.questions.f1(),
+            s.capitals.f1(),
+        );
+    }
+    Ok(())
 }
 
 #[derive(Debug, Default)]
