@@ -3700,7 +3700,9 @@ panel_dictation_into_box() {
       why="no real click on the ask box (RIG_GESTURE: ${RIG_GESTURE:-not set})"
     elif ! until_n 5 box_focused; then
       panel_keep "$t-clicked"
-      why="a real click on the ask box did not give it the cursor (Rust: $(grep -o 'ask_focus_[a-z]*' "$work/perf.log" 2> /dev/null | tail -1 | grep . || echo 'no ask_focus'))"
+      rw list > "$work/panel/$t-windows.tsv" 2> /dev/null
+      cp "$work/perf.log" "$work/panel/$t-perf.log" 2> /dev/null
+      why="a real click on the ask box at $at did not give it the cursor (Rust: $(grep -o -E 'ask_focus_[a-z]*|panel_event_5' "$work/perf.log" 2> /dev/null | tail -1 | grep . || echo 'no ask_focus'); in front at that point: $(awk -F'\t' -v x="${at% *}" -v y="${at#* }" '$5 == 1 && x >= $6 && x < $6 + $8 && y >= $7 && y < $7 + $9 { print $3 " " $6 "," $7 " " $8 "x" $9 " " $10; exit }' "$work/panel/$t-windows.tsv" 2> /dev/null | grep . || echo unknown))"
     elif ! box_type "$text" 4; then
       why="no real keys typed '$text' into the box (RIG_GESTURE: ${RIG_GESTURE:-not set})"
     elif ! until_n 3 box_text_is "$text"; then

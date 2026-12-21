@@ -1616,6 +1616,8 @@ pub mod mac {
         let app = app.clone();
         tauri::async_runtime::spawn(async move {
             while let Some((kind, bytes)) = rx.recv().await {
+                // Each event Swift sent, for the e2e's evidence (`HYPERME_PERF_LOG` only).
+                hyperme_platform::perf_marks::mark(&format!("panel_event_{kind}"));
                 match super::decode(kind, &bytes) {
                     Ok(event) => {
                         deliver(&app, event);
