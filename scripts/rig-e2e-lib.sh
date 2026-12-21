@@ -97,6 +97,9 @@ tests="$tests home_follows_a_typed_task"
 # Spec 1049 AC-7 (frames A and C): at the day's turn, To do reads again by itself and its header
 # says the new day (`dayturn`, after the `panel` start's checks).
 tests="$tests panel_date_turns"
+# Spec 1049 AC-7 (the opening tab, 5.7): To do while the ring is on and the first time each day,
+# otherwise the last tab, in a start of its own (`tabturn`) whose day turns while the panel is closed.
+tests="$tests panel_opens_on_the_right_tab"
 # Spec 1049 AC-7 (twelve rows): ten, the event line and "2 more in HyperMe" (`panel-twelve`).
 tests="$tests panel_todo_ten_rows"
 # Spec 391 R-14 and R-17 on the web sheet (`websheet`, no native panel): its tab kept, its Waiting.
@@ -121,6 +124,8 @@ tests="$tests panel_dictations_follow_new_ones"
 # box while a dictation for the app runs.
 tests="$tests panel_chat_shows_the_thread panel_chat_click_copies panel_chat_retry_reads_again"
 tests="$tests panel_ask_reaches_chat panel_ask_command_card panel_dictation_into_box panel_pop_out"
+# Spec 1049 AC-10a, Q-8: ⌘↑ with a task, then a dictation selected opens that row (`chat`).
+tests="$tests panel_pop_out_opens_the_row"
 tests="$tests panel_box_waits_for_a_dictation"
 # The box's claim and the idle close, in a start of their own (`idle`) whose quiet time is
 # PANEL_IDLE_S, not two minutes (HYPERME_RIG_SHEET_IDLE_MS, rig builds only).
@@ -1381,7 +1386,7 @@ panel_tab_read_verdict() {
   return "$bad"
 }
 # panel_tab_memory_verdict <tab shown on the first reopening> <on the second>: spec 391 R-14 as the
-# panel keeps it (slice 3's own step; AC-7's e2e::panel_opens_on_the_right_tab is slice 5's): the
+# panel keeps it (slice 3's own step; AC-7's whole rule is e2e::panel_opens_on_the_right_tab): the
 # panel closed on Chat opens on Chat again today, and closed again with no tab event (the slot's
 # own tab) still opens on Chat. Says each fault.
 panel_tab_memory_verdict() {
@@ -1729,6 +1734,7 @@ panel_keys() { rig_post "/rig/key/$1" | jq -e '.delivered == true' > /dev/null 2
 # ring_lit: /rig/marks' `lit`, true or false; empty when the rig did not answer.
 ring_lit() { rig_get /rig/marks | jq -r '.lit | select(type == "boolean")' 2> /dev/null; }
 ring_off() { [ "$(ring_lit)" = false ]; }
+ring_is_lit() { [ "$(ring_lit)" = true ]; }
 # thread_said: how many model requests, on any of the stand-in's ports, carried the seeded
 # thread's words; empty when the rig gave no JSON answer.
 thread_said() {
@@ -1987,6 +1993,89 @@ panel_date_turns() {
         why=$(panel_date_turn_verdict "$before" "$after" "$(rig_get /rig/marks | jq -c '.todo_reads' 2> /dev/null)" \
           "$((turn * 1000))" "$(panel_long_day $((turn - 86400)))" "$(panel_long_day "$turn")")
       fi
+    fi
+  fi
+  panel_close
+  report "$t" "$why"
+}
+
+# panel_opening_tab <name>: a click on Hyper with the panel closed; the tab it opened on, as
+# panel_shown_tab reads it, or `none` when no panel showed within 10 s. The tree is kept as <name>.
+panel_opening_tab() {
+  rig_post /rig/bubble-click > /dev/null
+  if until_n 10 panel_read; then panel_shown_tab "$work/panel/tree.jsonl"; else echo none; fi
+  panel_keep "$1"
+}
+# panel_close_on_chat: the open panel shows Chat (its tab event) and closes with a click on Hyper.
+panel_close_on_chat() {
+  rig_post /rig/panel/2 '{"n":1}' > /dev/null
+  sleep 0.5
+  rig_post /rig/bubble-click > /dev/null
+  until_n 5 panel_gone
+}
+# panel_opening_tab_verdict <ring before (a)> <tab (a)> <ring after the typed task> <tab (b)> <ring
+# before (c)> <tab (c)>: AC-7 (5.7, spec 391 R-14): closed on Chat with the ring off, the panel
+# opened on Chat (a); closed on Chat with the ring lit by a typed task, on To do (b); closed on Chat
+# the day before, its first opening of the new day with the ring off was on To do (c). A ring that
+# was not off before (a) or (c) proves nothing there. Says each fault.
+panel_opening_tab_verdict() {
+  local bad=0
+  if [ "$1" != false ]; then
+    echo "the ring was not off before the opening with Chat the last tab (lit: '${1}')"; bad=1
+  elif [ "$2" != tab:chat ]; then
+    echo "closed on Chat with the ring off, the panel opened on '${2}', not Chat"; bad=1
+  fi
+  if [ "$3" != true ]; then
+    echo "the typed task did not light the ring (lit: '${3}')"; bad=1
+  elif [ "$4" != tab:todo ]; then
+    echo "closed on Chat with the ring on, the panel opened on '${4}', not To do"; bad=1
+  fi
+  if [ "$5" != false ]; then
+    echo "the ring was not off after the day's turn (lit: '${5}'), so the new day's opening proves nothing"; bad=1
+  elif [ "$6" != tab:todo ]; then
+    echo "closed on Chat the day before, the first opening of the new day was on '${6}', not To do"; bad=1
+  fi
+  return "$bad"
+}
+# AC-7 (5.7, spec 391 R-14; `tabturn`, whose day starts 2 to 3 minutes after its scenario is
+# written, as `dayturn`'s): the panel opens on To do while the ring is on and the first time each
+# day, otherwise on the last tab. (a) Closed on Chat with the ring off, it opens on Chat. (b) A task
+# typed in the ask box (the scenario's scripted add_tasks call, which calls tasks::today_changed)
+# lights the ring; closed on Chat, it opens on To do. The task then leaves the store, so the day's
+# turn finds nothing new. (c) Closed on Chat before the day's turn, the first opening 3 s after it
+# is on To do. The ring is read before (a) and (c), so a ring lit by anything else never passes.
+panel_opens_on_the_right_tab() {
+  local t=panel_opens_on_the_right_tab why="" turn now ring_a="" tab_a=none lit_b="" tab_b=none ring_c="" tab_c=none
+  turn=$(cat "$work/tabturn/turn.at" 2> /dev/null)
+  if [ -z "$turn" ]; then
+    report "$t" "no day's turn written for the start (tabturn/turn.at)"
+    return
+  fi
+  if why=$(panel_open); then
+    panel_close_on_chat
+    ring_a=$(ring_lit)
+    tab_a=$(panel_opening_tab "$t-ring-off")
+    # Closed with no tab event: Chat is still its tab.
+    rig_post /rig/bubble-click > /dev/null
+    until_n 5 panel_gone
+    unseed_task "Call the bank"
+    invoke tabturn_task sheet_ask "{\"thread\":null,\"text\":$(jq -n --arg t "$PANEL_ASK_COMMAND" '$t')}"
+    answer tabturn_task > /dev/null
+    until_n 15 task_titled "Call the bank"
+    until_n 10 ring_is_lit
+    lit_b=$(ring_lit)
+    clear_pill
+    tab_b=$(panel_opening_tab "$t-ring-on")
+    unseed_task "Call the bank"
+    panel_close_on_chat
+    now=$(now_ms)
+    if [ $((turn * 1000 - now)) -lt 2000 ]; then
+      why="the panel closed on Chat only $(((turn * 1000 - now) / 1000)) s before the day's turn, too late to see it"
+    else
+      sleep "$(awk -v ms=$((turn * 1000 - now + 3000)) 'BEGIN { printf "%.3f", ms / 1000 }')"
+      ring_c=$(ring_lit)
+      tab_c=$(panel_opening_tab "$t-new-day")
+      why=$(panel_opening_tab_verdict "$ring_a" "$tab_a" "$lit_b" "$tab_b" "$ring_c" "$tab_c")
     fi
   fi
   panel_close
@@ -3692,6 +3781,63 @@ panel_pop_out() {
   report "$t" "$why"
 }
 
+# panel_pop_out_row_verdict <"hash gone|" for a task, then a dictation> <dictation id>: AC-10a,
+# Q-8: ⌘↑ with a task selected opens Home at that task's place, as its Open in HyperMe does (Home's
+# Today, `#home`: Home has no place of one task), and with a dictation selected opens History at it
+# (`#history/<id>`, not History's list, which ⌘↑ with nothing selected opens); the panel closes each
+# time. Says each fault.
+panel_pop_out_row_verdict() {
+  local want="#home yes|#history/$2 yes|"
+  if [ -z "$2" ] || [ "$1" != "$want" ]; then
+    echo "⌘↑ with a task, then a dictation selected opened '${1}' (address, panel gone), not '$want'"
+    return 1
+  fi
+}
+# AC-10a, Q-8 (`chat`, after panel_pop_out): ⌘↑ with a row selected opens that row: the task
+# panel_ask_command_card typed ("Call the bank") selected with ↓ on To do, then the newest
+# dictation selected with ↓ on Dictations.
+panel_pop_out_opens_the_row() {
+  local t=panel_pop_out_opens_the_row why="" got="" task dictation=""
+  task=$(task_id "Call the bank")
+  if [ -z "$task" ]; then
+    report "$t" "no task titled Call the bank in the store (panel_ask_command_card's)"
+    return
+  fi
+  if why=$(panel_open) && why=$(panel_select "task:$task"); then
+    if ! panel_keys cmd-up; then
+      why="⌘↑ reached no panel with the task selected"
+    else
+      until_n 10 home_is_open && until_n 5 home_at "#home"
+      got="$(home_hash) $(until_n 5 panel_gone && echo yes || echo no)|"
+    fi
+  fi
+  if home_is_open; then gone_home; fi
+  panel_close
+  if [ -z "$why" ] && why=$(panel_open); then
+    if ! panel_event 2 '{"n":2}'; then
+      why="Dictations' tab event reached no panel"
+    else
+      sleep 0.5
+      panel_read
+      if ! dictation=$(panel_row "$work/panel/tree.jsonl" dictation); then
+        why="no dictation row on Dictations (rows: $(panel_rows "$work/panel/tree.jsonl" | tr '\n' ' '))"
+      elif ! why=$(panel_select "$dictation"); then
+        :
+      elif ! panel_keys cmd-up; then
+        why="⌘↑ reached no panel with the dictation selected"
+      else
+        dictation=${dictation#dictation:}
+        until_n 10 home_is_open && until_n 5 home_at "#history/$dictation"
+        got="$got$(home_hash) $(until_n 5 panel_gone && echo yes || echo no)|"
+      fi
+    fi
+  fi
+  if home_is_open; then gone_home; fi
+  panel_close
+  [ -n "$why" ] || why=$(panel_pop_out_row_verdict "$got" "$dictation")
+  report "$t" "$why"
+}
+
 # panel_idle_verdict <open before the quiet time> <gone after it> <open with the pointer over it>
 # <gone after it left>: AC-10a (R-26): a panel left alone is still open short of its quiet time
 # and has closed by itself after it; with the pointer over it it stays open past its quiet time,
@@ -4701,6 +4847,8 @@ start_of() {
     panel_draft_takes_the_frame | home_follows_a_typed_task | panel_reads_again_on_the_minute) echo panel ;;
     panel_parked_draft_returns) echo panel ;;
     panel_date_turns) echo dayturn ;;
+    # Spec 1049 AC-7 (the opening tab): a day that turns while the panel is closed.
+    panel_opens_on_the_right_tab) echo tabturn ;;
     panel_todo_ten_rows) echo panel-twelve ;;
     panel_join_refused_says_why) echo panel-http ;;
     web_sheet_keeps_its_tab_and_waiting) echo websheet ;;
@@ -4708,6 +4856,8 @@ start_of() {
     panel_dictation_actions | panel_dictations_follow_new_ones) echo dictations ;;
     panel_chat_shows_the_thread | panel_chat_click_copies | panel_ask_reaches_chat) echo chat ;;
     panel_ask_command_card | panel_dictation_into_box | panel_pop_out) echo chat ;;
+    # Spec 1049 AC-10a, Q-8: ⌘↑ on a selected row, after panel_pop_out.
+    panel_pop_out_opens_the_row) echo chat ;;
     panel_chat_retry_reads_again | panel_box_waits_for_a_dictation) echo chat ;;
     panel_box_takes_a_dictation | panel_idle_close) echo idle ;;
     panel_holds_cards) echo cards ;;

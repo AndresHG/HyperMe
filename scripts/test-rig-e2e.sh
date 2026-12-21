@@ -747,6 +747,24 @@ verdict_is 1 "AC-10a: ⌘↑ on Dictations opening Today is red" pop "#home yes|
 verdict_is 1 "AC-10a: the panel still open after ⌘↑ is red" pop "#home no|#history yes|#chat/4 yes|" 4
 verdict_is 1 "AC-10a: no thread in the store proves nothing" pop "#home yes|#history yes|#chat/ yes|" ""
 
+pop_row() { setup s5 > /dev/null && panel_pop_out_row_verdict "$@"; }
+verdict_is 0 "AC-10a, Q-8: ⌘↑ opens the selected task's place and History at the selected dictation, closing the panel" pop_row "#home yes|#history/7 yes|" 7
+verdict_is 1 "AC-10a, Q-8: ⌘↑ on a selected dictation opening History's list, not the dictation, is red" pop_row "#home yes|#history yes|" 7
+verdict_is 1 "AC-10a, Q-8: ⌘↑ on a selected dictation opening another dictation is red" pop_row "#home yes|#history/6 yes|" 7
+verdict_is 1 "AC-10a, Q-8: ⌘↑ on a selected task opening elsewhere than Home's Today is red" pop_row "#chat yes|#history/7 yes|" 7
+verdict_is 1 "AC-10a, Q-8: the panel still open after ⌘↑ on a selected row is red" pop_row "#home yes|#history/7 no|" 7
+verdict_is 1 "AC-10a, Q-8: no dictation selected proves nothing" pop_row "#home yes|#history/ yes|" ""
+
+opening() { setup s5 > /dev/null && panel_opening_tab_verdict "$@"; }
+verdict_is 0 "AC-7 (5.7): Chat with the ring off, To do with the ring on, To do at a new day" opening false tab:chat true tab:todo false tab:todo
+verdict_is 1 "AC-7 (5.7): To do with the ring off and Chat the last tab is red (opening_tab, last_closed)" opening false tab:todo true tab:todo false tab:todo
+verdict_is 1 "AC-7 (5.7): Chat with the ring on is red (the ring not read on opening)" opening false tab:chat true tab:chat false tab:todo
+verdict_is 1 "AC-7 (5.7): Chat at the first opening of a new day is red (the day not compared)" opening false tab:chat true tab:todo false tab:chat
+verdict_is 1 "AC-7 (5.7): a ring on before the Chat opening proves nothing" opening true tab:chat true tab:todo false tab:todo
+verdict_is 1 "AC-7 (5.7): a typed task that lit no ring proves nothing" opening false tab:chat false tab:todo false tab:todo
+verdict_is 1 "AC-7 (5.7): a ring on at the new day proves nothing" opening false tab:chat true tab:todo true tab:todo
+verdict_is 1 "AC-7 (5.7): no panel at an opening is red" opening false none true tab:todo false tab:todo
+
 idle() { setup s5 > /dev/null && panel_idle_verdict "$@"; }
 verdict_is 0 "AC-10a: alone it closes after its quiet time; the pointer over it holds it; it closes once the pointer leaves" idle yes yes yes yes
 verdict_is 1 "AC-10a: a panel gone before its quiet time is red" idle no yes yes yes

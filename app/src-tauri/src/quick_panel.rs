@@ -785,7 +785,8 @@ pub enum Then {
     /// Esc in the box otherwise: the keyboard goes back, the text kept, and the panel keys are
     /// held again, so a second Esc closes (5.4).
     Escape,
-    /// ⌘↑: Home at the tab's place (spec 391 R-27).
+    /// ⌘↑ with no row of its own selected, or the header's "Open in HyperMe" and "n more in
+    /// HyperMe": Home at the tab's place (spec 391 R-27; [`pop_out_to`]).
     PopOut,
     /// The ask box let go: the keyboard goes back as the web box's release does.
     Release,
@@ -1038,7 +1039,17 @@ impl Panel {
         }
         match key {
             PanelKey::Tab(n) => self.show_tab(n, (todo, dictations, chat), now_ms, renderer),
-            PanelKey::PopOut => Then::PopOut,
+            // Q-8: the selected row's own place, as its ⋯ Open in HyperMe or a double-click on a
+            // dictation; the header's and "n more"'s clicks stay on the page (`todo_then`).
+            PanelKey::PopOut => match pop_out_to(
+                self.tab,
+                todo.selected_target(now_ms).as_ref(),
+                dictations.selected_dictation(),
+            ) {
+                PopOutTo::Row(id) => Then::Todo(Do::Open(id)),
+                PopOutTo::Dictation(id) => Then::Dictations(Act::History(id)),
+                PopOutTo::Page => Then::PopOut,
+            },
             PanelKey::Todo(k) if self.tab == 0 => {
                 let done = todo.key(k, now_ms);
                 self.todo_then(done, (todo, dictations, chat), now_ms, renderer)
@@ -1220,7 +1231,7 @@ impl Panel {
 pub enum PanelKey {
     /// ⌘1 to ⌘3: the tab, from 0.
     Tab(u8),
-    /// ⌘↑: Home at the tab's place.
+    /// ⌘↑: Home at the selected row's place, else at the tab's ([`pop_out_to`]).
     PopOut,
     /// ↑, ↓, ↵, ⌘↵, ⇧↵ and ⌘Z: To do's rows.
     Todo(panel_todo::Key),
@@ -1243,6 +1254,34 @@ pub fn panel_key(key: CardKey) -> Option<PanelKey> {
         CardKey::CmdDigit(n @ 1..=TABS) => PanelKey::Tab(n - 1),
         _ => return None,
     })
+}
+
+/// What ⌘↑ opens in Home (spec 391 R-27, spec 1049 AC-10a, Q-8).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PopOutTo {
+    /// The tab's place: To do's Home page, History, or Chat on the thread shown.
+    Page,
+    /// The selected task's or mail thread's place, as its ⋯ Open in HyperMe ([`Do::Open`]).
+    Row(panel_todo::TaskId),
+    /// History at the selected dictation, as a double-click on it ([`Act::History`]).
+    Dictation(panel_dictations::DictationId),
+}
+
+/// What ⌘↑ opens on `tab` (0 To do, 1 Chat, 2 Dictations), given To do's selected row's target
+/// and Dictations' selected dictation (Q-8): a task or a mail thread selected on To do opens that
+/// row, a dictation selected on Dictations opens History at it; a row with no place of its own
+/// (the event line, a waiting item), no selection, and Chat open the tab's place.
+pub fn pop_out_to(
+    tab: u8,
+    todo: Option<&panel_todo::Target>,
+    dictation: Option<panel_dictations::DictationId>,
+) -> PopOutTo {
+    use panel_todo::Target;
+    match (tab, todo, dictation) {
+        (0, Some(Target::Task(id) | Target::Mail(id)), _) => PopOutTo::Row(*id),
+        (2, _, Some(id)) => PopOutTo::Dictation(id),
+        _ => PopOutTo::Page,
+    }
 }
 
 /// The `pill_drawn` kind the pill's page reports on a Draft's first frame (R-11).
@@ -5782,5 +5821,88 @@ mod tests {
         assert!(panel.holds_pointer((f.x, f.y)));
         assert!(!panel.holds_pointer((f.right(), f.y + 1.0)));
         assert!(!panel.holds_pointer((f.x + 1.0, f.bottom())));
+    }
+
+    /// Spec 1049 AC-10a, Q-8 (yes): ⌘↑ opens the selected task or mail thread, or History at the
+    /// selected dictation; with nothing selected, on a row with no place of its own (the event
+    /// line, a waiting item), or on Chat, it opens the tab's place.
+    #[test]
+    fn pop_out_opens_the_selected_row() {
+        use panel_todo::Target;
+        let task = Target::Task(12);
+        let mail = Target::Mail(14);
+        let event = Target::Event(Some("https://meet.example.com/x".into()));
+        let waiting = Target::Waiting("waiting:0".into());
+        assert_eq!(pop_out_to(0, Some(&task), None), PopOutTo::Row(12));
+        assert_eq!(pop_out_to(0, Some(&mail), Some(40)), PopOutTo::Row(14));
+        assert_eq!(pop_out_to(0, None, Some(40)), PopOutTo::Page);
+        assert_eq!(pop_out_to(0, Some(&event), None), PopOutTo::Page);
+        assert_eq!(pop_out_to(0, Some(&waiting), None), PopOutTo::Page);
+        assert_eq!(
+            pop_out_to(2, Some(&task), Some(40)),
+            PopOutTo::Dictation(40)
+        );
+        assert_eq!(pop_out_to(2, Some(&task), None), PopOutTo::Page);
+        assert_eq!(pop_out_to(1, Some(&task), Some(40)), PopOutTo::Page);
+    }
+
+    /// Spec 1049 AC-10a, Q-8: the key ⌘↑ asks for the command the row's own Open uses: To do's
+    /// [`Do::Open`] (its ⋯ Open in HyperMe) on a selected task or mail row, Dictations'
+    /// [`Act::History`] (its double-click) on a selected dictation, and the tab's place with
+    /// nothing selected. The header's "Open in HyperMe", a click, stays the page's with a row
+    /// selected.
+    #[test]
+    fn the_pop_out_key_opens_the_selected_row() {
+        use panel_todo::{Line, Source, build};
+        let line = |id, reply| Line {
+            id,
+            title: "Lunch on Thursday?".into(),
+            marks: Vec::new(),
+            reply,
+            source: if reply { "mail" } else { "you" }.into(),
+            sender: None,
+        };
+        let mut todo = Todo::default();
+        todo.read(
+            build(
+                &Source {
+                    lines: vec![line(12, false), line(14, true)],
+                    ..Source::default()
+                },
+                &std::collections::HashSet::new(),
+            ),
+            0,
+        );
+        let mut d = three_dictations();
+        let fake = Fake::default();
+        let mut panel = open_panel();
+        let key = |panel: &mut Panel, todo: &mut Todo, d: &mut Dictations| {
+            panel.on_key(PanelKey::PopOut, (todo, d, &mut Chat::default()), 0, &fake)
+        };
+        assert_eq!(key(&mut panel, &mut todo, &mut d), Then::PopOut);
+        todo.selected = Some(0);
+        assert_eq!(key(&mut panel, &mut todo, &mut d), Then::Todo(Do::Open(12)));
+        todo.selected = Some(1);
+        assert_eq!(key(&mut panel, &mut todo, &mut d), Then::Todo(Do::Open(14)));
+        assert_eq!(
+            panel.on_event(
+                &intent("home", "open"),
+                FLIP,
+                || true,
+                (&mut todo, &mut d, &mut Chat::default(), 0),
+                &fake
+            ),
+            Then::PopOut,
+            "the header's Open in HyperMe stays the page's"
+        );
+        panel.tab = 2;
+        assert_eq!(key(&mut panel, &mut todo, &mut d), Then::PopOut);
+        d.selected = Some(1);
+        assert_eq!(
+            key(&mut panel, &mut todo, &mut d),
+            Then::Dictations(Act::History(40))
+        );
+        panel.tab = 1;
+        assert_eq!(key(&mut panel, &mut todo, &mut d), Then::PopOut);
     }
 }

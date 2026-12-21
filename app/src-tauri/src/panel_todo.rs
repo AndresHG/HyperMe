@@ -587,6 +587,14 @@ impl Todo {
             .map(|(r, _)| r.id.clone())
     }
 
+    /// What the selected row acts on at `now_ms`, for ⌘↑ (Q-8, [`crate::quick_panel::pop_out_to`]).
+    pub fn selected_target(&self, now_ms: u64) -> Option<Target> {
+        let rows = self.rows(now_ms);
+        self.selected
+            .and_then(|i| rows.into_iter().nth(i))
+            .map(|(_, t)| t)
+    }
+
     /// A mail row is selected at `now_ms`: only then is ⇧↵ the panel's (its ⋯ menu); otherwise
     /// it reaches the app in front.
     pub fn mail_selected(&self, now_ms: u64) -> bool {

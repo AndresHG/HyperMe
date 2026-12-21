@@ -114,7 +114,9 @@ finish() {
 # `websheet` is `panel` launched without HYPERME_NATIVE_PANEL: the web quick sheet the owner uses
 # until slice 7 turns the native panel on. `empty`, no press and no Google account: To do has
 # nothing (AC-7's empty line). `dayturn`, no press, no Google account and one overdue task, with
-# the day starting 3 to 4 minutes after the scenario is written (the header's date turn). `hidden`, no press, with Hyper hidden ("Show while
+# the day starting 3 to 4 minutes after the scenario is written (the header's date turn).
+# `tabturn`, no press, no Google account and no task, with the day starting 2 to 3 minutes after
+# the scenario is written (the opening tab at a new day, AC-7). `hidden`, no press, with Hyper hidden ("Show while
 # idle" off, AC-10b). Spec 1037's
 # `auto`, no timed press: its config is made Automatic after its first launch (start_app), and its
 # command is pressed when its test asks (/rig/press). Spec 1037's `nokey`, no press: Automatic's
@@ -138,7 +140,7 @@ finish() {
 # quiet time of PANEL_IDLE_S (HYPERME_RIG_SHEET_IDLE_MS). Every start scripts the two add_tasks
 # calls of #1027.
 scenario() {
-  local dir="$work" text="$cleaned" said="remind me to water the plants on friday" delay=120
+  local dir="$work" text="$cleaned" said="remind me to water the plants on friday" delay=120 lead
   if [ "$1" != main ]; then
     dir="$work/$1"
     text="$reply"
@@ -171,8 +173,12 @@ scenario() {
     if [ "$1" = hidden ]; then echo "hide_hyper = true"; fi
     # Spec 1049 AC-7 (`dayturn`): the day starts on a whole minute 3 to 4 minutes from now, local,
     # so the panel's header can be seen to turn; panel_date_turns reads the time from turn.at.
-    if [ "$1" = dayturn ]; then
-      turn=$((($(date +%s) + 180) / 60 * 60 + 60))
+    # `tabturn`'s starts 2 to 3 minutes from now: its panel is closed across the turn, so it needs
+    # no minute open before it; panel_opens_on_the_right_tab reads the time from turn.at.
+    if [ "$1" = dayturn ] || [ "$1" = tabturn ]; then
+      lead=180
+      if [ "$1" = tabturn ]; then lead=120; fi
+      turn=$((($(date +%s) + lead) / 60 * 60 + 60))
       echo "$turn" > "$dir/turn.at"
       echo "day_start = \"$(python3 -c 'import sys, time; print(time.strftime("%H:%M", time.localtime(int(sys.argv[1]))))' "$turn")\""
     fi
@@ -255,8 +261,9 @@ scenario() {
       printf '[[tasks]]\ntitle = "%s"\ndue_at = %s\n' "$CARD_TASK" "$due"
     fi
     # Spec 1049 AC-7's empty To do (`empty`): no Google account, so no event, no mail and nothing
-    # waiting; no task either. Nor `dayturn`'s, `dictations`', `chat`'s, `idle`'s or `cards`'.
-    if [ "$1" != empty ] && [ "$1" != dayturn ] && [ "$1" != dictations ] && [ "$1" != chat ] && [ "$1" != idle ] && [ "$1" != cards ]; then
+    # waiting; no task either. Nor `dayturn`'s, `tabturn`'s, `dictations`', `chat`'s, `idle`'s or
+    # `cards`'.
+    if [ "$1" != empty ] && [ "$1" != dayturn ] && [ "$1" != tabturn ] && [ "$1" != dictations ] && [ "$1" != chat ] && [ "$1" != idle ] && [ "$1" != cards ]; then
     echo "[google]"
     case "$1" in
       panel | panel-twelve | websheet) echo "seed = \"$root/rig/google/panel.toml\"" ;;

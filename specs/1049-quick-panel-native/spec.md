@@ -772,9 +772,11 @@ and while the panel shrinks the offset is the one geometry gives for that frame.
   the panel, a pointer over it or a drag delays it, and it counts from the drop; a click outside
   closes it and reaches the fixture; a morning card due while it is open does not show, rings Hyper,
   and rises after it closes; a Draft parked by a click on Hyper comes back when the panel closes;
-  ⌘↑ opens Home on the tab's place (and on the selected row's, if Q-8 is yes). [check:
+  ⌘↑ opens Home on the tab's place, and with a task, a mail thread or a dictation selected on that
+  row's place, as its Open in HyperMe or its double-click does (Q-8: yes). [check:
   e2e::panel_idle_close, live::panel_click_outside, e2e::panel_holds_cards,
-  e2e::panel_parked_draft_returns, e2e::panel_pop_out]
+  e2e::panel_parked_draft_returns, e2e::panel_pop_out, e2e::panel_pop_out_opens_the_row,
+  quick_panel::tests::pop_out_opens_the_selected_row]
 - AC-10b (R-14c): ⌥Space with "Show while idle" off opens the panel with the cursor in the box,
   with no parent window and Hyper still hidden. [check: e2e::panel_shortcut_hyper_hidden]
 
