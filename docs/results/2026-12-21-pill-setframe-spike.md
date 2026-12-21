@@ -69,71 +69,93 @@ Red:
 
 ## The rule for the rerun, fixed before it runs
 
-The first rule written here (3 consecutive complete frames within 50 ms of each step, no gap over
-20 ms between any two lines, idle ones included) could say "conclusive" when the first frames
-after a step were never seen (review of `1eface2`). The coordinator accepted this one in its
-place before any rerun. A pin's sample is **conclusive** only when all of these hold:
+**Why this is the third version.** The first rule written here (3 consecutive complete frames
+within 50 ms of each step, no gap over 20 ms between any two lines) could say "conclusive" when
+the first frames after a step were never seen (review of `1eface2`). The second closed those
+holes, but an honest run would almost surely have come out inconclusive: it took no account of
+the time `setFrame:display:` blocks the main thread, and it failed a whole pin for one late tick
+anywhere in the sample (review of `511dcda`). The coordinator accepted this one before any rerun,
+as the last change to the rule.
 
-1. **The display.** The sampler's `# vsync` line says 55 to 65 ticks a second, with no gap
-   between ticks over 20 ms. Its period P is 1000 / ticks a second. Otherwise the pin is
-   inconclusive and the verdict names the display as the cause.
-2. **Every frame after every step, complete frames only.** Idle lines never count. After each
-   step:
-   - the first complete frame comes within 1.25 P of it;
-   - no gap between two complete frames exceeds 1.25 P, from the step to 100 ms after it. The
-     gap across the step itself counts too, from the last complete frame before it to the first
-     after.
+**Terms.**
+- Each step has two times from the spike: `step`, just before `setFrame:display:`, and
+  `stepped`, just after it returned.
+- **B** is the time between them. The main thread, and so the marker, was blocked for that long.
+- **P** is the display's period: 1000 / its ticks a second (`# vsync`).
+- A step's **window** runs from `step` to 100 ms after `stepped`.
 
-   A miss names the stream as the cause.
+A pin's sample is **conclusive** only when all of these hold:
+
+1. **The display.**
+   - It ticks 55 to 65 times a second over the whole sample.
+   - Inside every step's window, no gap between two ticks exceeds 20 ms. The tick times come
+     from the sampler's `# vsync_ms` line.
+   - Otherwise the verdict names the display as the cause.
+2. **Every frame after every step, complete frames only.** Idle lines never count.
+   - The first complete frame after `stepped` comes within 1.25 P of it. So it comes within
+     B + 1.25 P of the step, and the gap across the step is at most the time from the last
+     complete frame before it to `stepped`, plus 1.25 P.
+   - From that frame to the end of the window, no gap between complete frames exceeds 1.25 P.
+   - Otherwise the verdict names the stream as the cause.
 3. **Steps and stops.**
-   - Exactly eight steps, grow and shrink in turn.
+   - Exactly eight steps, grow and shrink in turn, each with its `stepped`.
    - The spike exited 0.
    - The stream is ScreenCaptureKit's, and its mode line has no `stopped=`.
-4. **The screen rect.** Before the first step, each complete frame's capsule on screen (the
-   frame's screen rect plus its box) is within 1 pt of where the window server's frame puts it.
-   Otherwise the two do not share coordinates.
+4. **The pinned point.**
+   - It is measured once, from the window server's frame of the first complete frame before the
+     first step, in top-left points:
+     - x: maxX − 164 for end, minX + 4 for start, and midX − 80 for centre, top and bottom;
+     - y: minY + 4 for top, maxY − 44 for bottom, and midY − 20 for the others.
+   - Before the first step, every complete frame's capsule on screen (its screen rect plus its
+     box) is within 1 pt of that point. Otherwise the screen rect and the window frame do not
+     share coordinates.
 
 Otherwise it is **inconclusive**, whatever it saw.
 
-- **The answer.** The spike's answer comes only when the five pins are each conclusive and
-  each reported once: "conclusive: clean" or "conclusive: not clean".
-- **Not clean.** From the first step on, a frame is not clean when it is:
-  - displaced: its box is more than 1 pt from where the pin puts it in an image of its own size;
-  - misplaced: its capsule on screen is more than 1 pt from where the pin puts it in the
-    window frame. A frame of the old size (lag) is clean only when its screen rect puts it
-    right;
-  - blank; or
-  - cut.
-- **Before the first step.** Frames before it are counted apart.
+- **The answer.** The spike's answer comes only when the five pins are each conclusive and each
+  reported once: "conclusive: clean" or "conclusive: not clean", naming what was not clean.
+- **Not clean, from the first step on:**
+  - **displaced:** a frame's box is more than 1 pt from where the pin puts it in an image of its
+    own size;
+  - **misplaced:** a frame's capsule on screen is more than 1 pt from the pinned point. Lag
+    frames count too, and a frame without a screen rect is misplaced;
+  - **blank** or **cut** frames;
+  - **blocked:** a step whose B is over P. A block longer than one display frame is the stall
+    the spike looks for, never an allowance.
+- **What no rule can see.** A frame composed and dropped during the block itself.
+- **Reported, not judged.**
+  - B for every step, and the largest B per pin. The rerun's results list both.
+  - Frames before the first step, counted apart.
+  - The longest gap between complete frames outside the windows.
 - **Where it lives.** `spikes/pill-setframe/analyse.sh` applies the rule. `test-analyse.sh`
-  holds it with 29 offline cases, one for each hole the review built:
-  - complete frames only 30 ms after a step;
-  - a 59.9 Hz display;
-  - jitter;
-  - three steps;
-  - 120 Hz with the first frame dropped;
-  - a dropped first frame at 60 Hz;
-  - lag at the wrong screen x;
-  - an early stop;
-  - `stopped=`;
-  - duplicate pins.
+  holds it with 43 offline cases, plus run 1's own files, which are still inconclusive. Among
+  the cases:
+  - blocks of 2, 5 and 10 ms and of P − 0.5 ms: clean;
+  - blocks of P + 0.5 ms and 20 ms: not clean (blocked);
+  - a frame dropped after the block: inconclusive;
+  - a 35 ms tick gap outside every window: conclusive. Inside a window: inconclusive;
+  - a mid-transition frame with the new origin and the old size: not clean;
+  - lag at the wrong screen x: not clean;
+  - the reviews' earlier holes: late frames, 59.9 Hz, jitter, three steps, 120 Hz, an early
+    stop, `stopped=` and duplicate pins.
 
 ## What changed for the rerun (not run)
 
-- **Sampler (PR 1201, `602af4e`):**
+- **Sampler (PR 1201, `602af4e` and `3c20b1c`):**
   - `minimumFrameInterval` is 1/240, and the mode line names it (`interval=`);
   - the mode line names the captured window's display: its size, scale, AppKit's frame rate
     and the display mode's refresh;
-  - a display link on that display counts its own ticks while sampling (`# vsync`). That
-    separates a stalled display from a stalled stream;
+  - a display link on that display counts its ticks while sampling (`# vsync`) and writes each
+    tick's time on the frames' clock (`# vsync_ms`);
   - `# cost` gives the sample's seconds to the millisecond.
 - **Harness (`spike/1192-setframe`):**
   - a 2 × 2 pt native marker sits above the web view. It is a layer-backed view whose colour a
-    CADisplayLink changes at every display tick, at 2 to 4% alpha (under the sampler's
-    threshold of 32 of 255). Every display frame is then complete, and the marker is never in
-    the box or counted as a cut. The page has no animation loop;
+    CADisplayLink on the main thread changes at every display tick, at 2 to 4% alpha (under the
+    sampler's threshold of 32 of 255). Every display frame is then complete, unless the main
+    thread is blocked, and the marker is never in the box or counted as a cut. The page has no
+    animation loop;
   - the spike steps only after two things: run.sh's go (the sampler's first line has arrived),
     then the page's first paint;
-  - it makes eight steps, 0.5 s apart;
+  - it makes eight steps, 0.5 s apart, each logged as `step` and `stepped`;
   - it stays on screen until run.sh's stop, after the sampler has ended;
   - run.sh records the spike's exit status.
