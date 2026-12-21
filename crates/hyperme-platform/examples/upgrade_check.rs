@@ -32,7 +32,8 @@ fn migrated(after: &Path) -> Result<(), String> {
         std::env::temp_dir().join(format!("hyperme-upgrade-check-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&scratch);
     check::copy_folder(after, &scratch).map_err(|e| e.to_string())?;
-    let opened = check::open_stores(&scratch);
+    // At the folder's own time, as the tests open fixtures (issue 1183).
+    let opened = check::made_at(after).and_then(|at| check::open_stores(&scratch, at));
     let mut behind = Vec::new();
     for rel in [check::TASKS, check::DICTIONARY] {
         let (a, s) = (after.join(rel), scratch.join(rel));
