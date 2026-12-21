@@ -2354,9 +2354,9 @@ test('motion-chat-field-no-height', async ({ page }) => {
     };
   });
   await open(page, 'home.html#chat');
-  const field = page.locator('#chat .composer textarea');
+  const field = page.locator('#page-chat .composer textarea');
   await expect(field).toBeVisible();
-  expect(await motionProblems(page, '#chat .composer')).toEqual([]);
+  expect(await motionProblems(page, '#page-chat .composer')).toEqual([]);
   const before = await field.evaluate((el) => el.offsetHeight);
   await field.fill('one\ntwo\nthree');
   expect(await field.evaluate((el) => el.offsetHeight)).toBeGreaterThan(before);
