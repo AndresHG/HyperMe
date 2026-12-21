@@ -11,7 +11,15 @@ Dependencies pulled in through Cargo are not listed here: their licences are che
 
 | Source | Commit | Licence | Used in |
 | --- | --- | --- | --- |
-| None yet | | | |
+| [simple-icons/simple-icons](https://github.com/simple-icons/simple-icons) (the GitHub and Linear icon paths) | f2d2ed1f1615f6a07958b923cad9454c6961e352 | CC0-1.0 | `app/web/src/home/Icon.svelte` |
+
+## Trademarks
+
+GitHub and the Invertocat are trademarks of GitHub, Inc.; Linear and its logomark are
+trademarks of Linear. HyperMe shows each mark, unaltered and in one colour, only on a to-do
+mirrored from that service, to say where it came from; neither company endorses HyperMe. Their
+guidelines: [GitHub](https://brand.github.com/foundations/logo), [Linear](https://linear.app/brand)
+(#1167).
 
 ## Fonts
 

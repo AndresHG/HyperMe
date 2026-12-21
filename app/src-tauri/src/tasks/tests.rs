@@ -1975,6 +1975,73 @@ fn every_row_carries_its_source() {
     assert_eq!(ship.source.label, "Linear", "Later's rows too");
 }
 
+/// #1167 AC-1, AC-2: a row mirrored from an issue pull (GitHub's, Linear's) carries the issue's
+/// page, in Today and in Later, and the command that opens it reads the same link; a mail task,
+/// the user's own, a mirror whose pull is gone, and a link that is not https carry none.
+#[test]
+fn an_issue_row_carries_its_page() {
+    let at = local(FRI, 7, 40);
+    let store = mail_store("issue_links", at);
+    let clock = FixedClock(at);
+    let mirror = |title: &str, name: &str, url: &str, planned: Date| NewTask {
+        source: Source::Mirror {
+            name: name.into(),
+            account: None,
+            reference: title.to_owned(),
+            url: Some(url.to_owned()),
+            untrusted: true,
+        },
+        ..task(title, planned, day(FRI))
+    };
+    let github = "https://github.com/o/r/issues/7";
+    let linear = "https://linear.app/acme/issue/MOB-42/plan-the-sprint";
+    for (title, name, url) in [
+        ("Fix the login page", "issues", github),
+        ("Plan the sprint", "linear", linear),
+        ("From a removed server", "custom", "https://example.com/1"),
+        ("Plain http", "issues", "http://github.com/o/r/issues/8"),
+    ] {
+        block_on(store.upsert_mirror(mirror(title, name, url, day(FRI)), None)).unwrap();
+    }
+    let ship = "https://linear.app/acme/issue/MOB-43/ship";
+    block_on(store.upsert_mirror(mirror("Ship the release", "linear", ship, day(28)), None))
+        .unwrap();
+    let labels = labels(&store);
+
+    let view = block_on(load_today(&store, &clock, &DayRules::default(), at)).unwrap();
+    let page = today_page(&view, &[], at, &clock, &labels);
+    let link = |title: &str| {
+        let row = page.lines.iter().find(|l| l.title == title).unwrap();
+        row.link.clone()
+    };
+    assert_eq!(link("Fix the login page").as_deref(), Some(github));
+    assert_eq!(link("Plan the sprint").as_deref(), Some(linear));
+    for title in ["To-do 1", "t1", "From a removed server", "Plain http"] {
+        assert_eq!(link(title), None, "{title}");
+    }
+
+    let later = block_on(load_later(
+        &store,
+        &clock,
+        &DayRules::default(),
+        at,
+        &labels,
+    ))
+    .unwrap();
+    let row = later
+        .iter()
+        .flat_map(|d| &d.lines)
+        .find(|l| l.title == "Ship the release")
+        .unwrap();
+    assert_eq!(row.link.as_deref(), Some(ship), "Later's rows too");
+
+    // AC-2: the command reads the stored task's link the same way, by id.
+    for line in &page.lines {
+        let task = block_on(store.task(line.id)).unwrap().unwrap();
+        assert_eq!(labels.issue_link(&task.source), line.link, "{}", line.title);
+    }
+}
+
 /// Spec 381 AC-3, R-5: a Reply task's link is its thread in Gmail from the mail pull's link, in
 /// the thread's own account once its address is known; a task that mirrors something else has
 /// none.

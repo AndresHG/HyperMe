@@ -535,6 +535,12 @@ export const commands = {
 	 */
 	tasksReply: (id: number, options?: InvokeOptions) => __TAURI_INVOKE<null>("tasks_reply", { id }, options),
 	/**
+	 *  Open on a task mirrored from an issue in Today (#1167, AC-2): the issue's page at its source
+	 *  (GitHub, Linear) in the browser, read from the stored task by id, never from the page.
+	 *  Nothing is sent and nothing is created, so there is no preview.
+	 */
+	tasksOpenIssue: (id: number, options?: InvokeOptions) => __TAURI_INVOKE<null>("tasks_open_issue", { id }, options),
+	/**
 	 *  Draft on a Reply task in Today (spec 381 R-9, R-11): reads its thread, writes a reply and
 	 *  shows the preview card on the pill. Nothing is created before ↵, and a saved draft leaves
 	 *  the task open (spec 97, R-27).
@@ -2340,6 +2346,11 @@ export type LineRow_Deserialize = {
 	source: SourceTag,
 	/**  A mail task's sender, shown before its subject (#1029, AC-1). */
 	sender?: string | null,
+	/**
+	 *  The issue's page at its source, for a task mirrored from an issue pull (GitHub's,
+	 *  Linear's): the row's Open button (#1167, AC-1). Always `https://`.
+	 */
+	link?: string | null,
 };
 
 /**  One task line in Today. */
@@ -2360,6 +2371,11 @@ export type LineRow_Serialize = {
 	source: SourceTag,
 	/**  A mail task's sender, shown before its subject (#1029, AC-1). */
 	sender: string | null,
+	/**
+	 *  The issue's page at its source, for a task mirrored from an issue pull (GitHub's,
+	 *  Linear's): the row's Open button (#1167, AC-1). Always `https://`.
+	 */
+	link: string | null,
 };
 
 /**  A server found on this Mac, for the page (R-22). */
