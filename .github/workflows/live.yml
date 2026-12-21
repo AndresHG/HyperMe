@@ -33,6 +33,8 @@ jobs:
           swiftc -O scripts/rig-windows.swift -o "$RUNNER_TEMP/rig-windows"
           swiftc -O rig/fixture/Capsule.swift -o "$RUNNER_TEMP/capsule"
           swiftc -O spikes/pill-setframe/Spike.swift -o "$RUNNER_TEMP/spike"
+      - name: The spike's analysis, offline
+        run: bash spikes/pill-setframe/test-analyse.sh
       - name: The sampler's own check, then one setFrame per pin
         run: |
           bash spikes/pill-setframe/run.sh "$RUNNER_TEMP/rig-windows" "$RUNNER_TEMP/capsule" "$RUNNER_TEMP/spike" "$RUNNER_TEMP/spike-out"

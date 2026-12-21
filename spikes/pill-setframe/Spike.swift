@@ -8,10 +8,18 @@
 //
 // PIN is start, centre or end (the capsule pinned left, centred or right by flex, the panel's
 // height fixed) or top or bottom (pinned by align-items, the width fixed). The capsule is
-// 160 x 40 px with 4 px of margin on every side. The panel shows at its small frame, then every
-// second makes one `setFrame:display:` to its large frame and back, keeping the pinned side still
-// on screen: 1 s grow, 2 s shrink, 3 s grow, 4 s shrink, and quits at 5 s. Each step writes
-// `step <uptime ns> grow|shrink x y w h` (AppKit points) to stdout, and `window <number>` first.
+// 160 x 40 px with 4 px of margin on every side. The panel shows at its small frame and waits for
+// the page's first paint (run 50878297073: WebKit's first paint came up to 2 s after the window,
+// so its first steps resized a blank page). It writes `window <number>`, then `painted <uptime
+// ns>`; from then, every 0.5 s, one `setFrame:display:` to its large frame and back, keeping the
+// pinned side still on screen, eight steps (grow, shrink, ...), each written as
+// `step <uptime ns> grow|shrink x y w h` (AppKit points), and it quits 1.5 s after the last.
+//
+// A 4 x 4 px marker in the top-left corner changes its colour at every animation frame, at an
+// alpha of 2 to 4% (5 to 10 of 255), under the sampler's threshold of 32: it is never in the box
+// or a cut, but every frame WebKit draws changes pixels, so ScreenCaptureKit sends each composed
+// frame as complete rather than idle, and a frame after a step is seen even when the capsule's
+// own pixels do not change (run 50878297073 saw about one complete frame per step).
 //
 // Runs only on a GitHub-hosted macOS runner (rig/probe/guard.sh's checks).
 
@@ -40,7 +48,18 @@ let html = """
 html, body { margin: 0; height: 100%; background: transparent; overflow: hidden; }
 body { display: flex; justify-content: \(pin.0); align-items: \(pin.1); box-sizing: border-box; padding: 4px; }
 #capsule { width: 160px; height: 40px; flex: none; border-radius: 20px; background: rgb(20, 20, 24); }
-</style></head><body><div id="capsule"></div></body></html>
+#marker { position: fixed; left: 0; top: 0; width: 4px; height: 4px; }
+</style></head><body><div id="marker"></div><div id="capsule"></div><script>
+let n = 0;
+const marker = document.getElementById("marker");
+function frame() {
+  n += 1;
+  marker.style.background = n % 2 ? "rgba(0, 0, 0, 0.02)" : "rgba(0, 0, 255, 0.04)";
+  if (n === 2) window.webkit.messageHandlers.painted.postMessage(n);
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+</script></body></html>
 """
 
 func say(_ line: String) {
@@ -61,7 +80,20 @@ panel.hasShadow = false
 panel.level = .floating
 panel.isFloatingPanel = true
 panel.becomesKeyOnlyIfNeeded = true
-let web = WKWebView(frame: NSRect(origin: .zero, size: small), configuration: WKWebViewConfiguration())
+/// The page's second animation frame: it has drawn, so the steps can start.
+final class Painted: NSObject, WKScriptMessageHandler {
+    var done = false
+    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard !done else { return }
+        done = true
+        say("painted \(DispatchTime.now().uptimeNanoseconds)")
+        startSteps()
+    }
+}
+let painted = Painted()
+let configuration = WKWebViewConfiguration()
+configuration.userContentController.add(painted, name: "painted")
+let web = WKWebView(frame: NSRect(origin: .zero, size: small), configuration: configuration)
 web.setValue(false, forKey: "drawsBackground")
 web.autoresizingMask = [.width, .height]
 panel.contentView = web
@@ -83,15 +115,21 @@ func anchored(_ from: NSRect, _ size: NSSize) -> NSRect {
     return r
 }
 
-DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { say("window \(panel.windowNumber)") }
-for (i, grow) in [true, false, true, false].enumerated() {
-    DispatchQueue.main.asyncAfter(deadline: .now() + Double(i + 1)) {
+DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { say("window \(panel.windowNumber)") }
+// No first paint in 15 s: quit, and the job says so.
+DispatchQueue.main.asyncAfter(deadline: .now() + 15) { if !painted.done { exit(3) } }
+
+func startSteps() {
+  for i in 0..<8 {
+    let grow = i % 2 == 0
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.5 * Double(i + 1)) {
         let to = anchored(panel.frame, grow ? large : small)
         let t = DispatchTime.now().uptimeNanoseconds
         // The one step: one setFrame:display:, on the main thread.
         panel.setFrame(to, display: true)
         say(String(format: "step %llu %@ %.1f %.1f %.1f %.1f", t, grow ? "grow" : "shrink", to.minX, to.minY, to.width, to.height))
     }
+  }
+  DispatchQueue.main.asyncAfter(deadline: .now() + 5.5) { exit(0) }
 }
-DispatchQueue.main.asyncAfter(deadline: .now() + 5) { exit(0) }
 app.run()
