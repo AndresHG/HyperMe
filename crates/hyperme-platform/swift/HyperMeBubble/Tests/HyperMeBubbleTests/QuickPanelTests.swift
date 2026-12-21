@@ -174,6 +174,7 @@ final class QuickPanelTests: XCTestCase {
             XCTAssertEqual(model.ask.caret, ask["caret"] as? Int)
             XCTAssertEqual(model.ask.phase, ask["phase"] as? String)
             XCTAssertEqual(model.ask.line, ask["line"] as? String)
+            XCTAssertEqual(model.ask.rev, ask["rev"] as? Int)
             // Slice 5: Chat's thread on tab 1, null elsewhere.
             XCTAssertEqual(model.chat == nil, raw["chat"] is NSNull, file.lastPathComponent)
             XCTAssertEqual(model.chat != nil, model.tab == 1, file.lastPathComponent)

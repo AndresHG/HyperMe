@@ -984,10 +984,17 @@ impl Panel {
                 Then::Touch
             }
             ChatAct::Ask { text, thread } => {
-                // Retry asks the failed words again; what the box holds now stays.
-                let held = (std::mem::take(&mut chat.ask.text), chat.ask.caret);
+                // Retry asks the failed words again; what the box holds now stays, and so does
+                // its `rev`: the text did not change, so a model from before a letter typed just
+                // now is still taken for late (review of #1175).
+                let held = (
+                    std::mem::take(&mut chat.ask.text),
+                    chat.ask.caret,
+                    chat.ask.rev,
+                );
                 chat.asked(&text, thread);
                 chat.ask.edited(held.0, held.1);
+                chat.ask.rev = held.2;
                 renderer.update(&model_bytes(&self.model(todo, dictations, chat, now_ms)));
                 Then::Ask { text, thread }
             }
@@ -5443,6 +5450,7 @@ mod tests {
         chat.asked("Lunch?", None);
         chat.ask_failed("Lunch?", None, "No connection".into());
         chat.ask.edited("typed since".into(), 5);
+        let rev = chat.ask.rev;
         assert_eq!(
             on(&mut panel, &intent("ask", "retry"), &mut chat),
             Then::Ask {
@@ -5451,6 +5459,10 @@ mod tests {
             }
         );
         assert_eq!((chat.ask.text.as_str(), chat.ask.caret), ("typed since", 5));
+        assert_eq!(
+            chat.ask.rev, rev,
+            "#1163: Retry leaves the box's text, so its rev stays"
+        );
         assert!(chat.ask.sending);
         // 5.7: ↑ ↓ ↵ ⌘↵ do nothing on Chat.
         let before = chat.clone();
