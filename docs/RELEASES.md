@@ -34,7 +34,7 @@ In conversation, "version 3" means 0.3.
 | **1.0** | | The five above (0.1 to 0.5), stable | A month with no breaking change | after 0.5 |
 | Later | | Memory ("Hyper, remember …"), self-learning facts; a personal knowledge base is a priority, its definition starting soon: facts extracted from meetings, sessions and mail, and entities (people, companies), building on [the entities and graph research](research/2026-11-29-entities-and-graph.md); its version, before or after 1.0, is decided in that definition (owner, 21 December 2026); the graph view and contexts; local speech models and self-hosted providers on your own network (#261), research on cleaning text while the user speaks, with the speed pass (#220), Linux and Windows, Microsoft 365 | | |
 
-Order set by the owner on 27 November 2026: dictation first, then voice commands and the to-do list, then email and meetings; memory, facts, the graph and contexts after 1.0.
+Order set by the owner on 27 November 2026: dictation first, then voice commands and the to-do list, then email and meetings; memory, facts, the graph and contexts after 1.0; agents (0.5) before 1.0 (owner, 21 December 2026).
 
 Work that is merged before its version stays off or hidden in the releases before it, and ships
 with its version.

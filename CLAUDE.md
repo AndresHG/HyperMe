@@ -170,7 +170,8 @@ passes, update this section and record the evidence in `docs/results/`.
   files on the user's Mac), self-learning facts, the graph and contexts come after 1.0. The near
   versions are dictation (0.1), voice commands and the to-do list (0.2), email (0.3), meetings
   (0.4) (owner, 27 November 2026; replaces "memory starts in phase 3"), and agents (0.5) (owner,
-  21 December 2026). See `docs/RELEASES.md` and
+  21 December 2026). A personal knowledge base is a priority; its version, before or after 1.0, is
+  decided in its definition (owner, 21 December 2026). See `docs/RELEASES.md` and
   `docs/PRD.md` section 7.5.
 - 0.5 is agents (owner, 21 December 2026, by button), before 1.0, which now means 0.1 to 0.5 stable: Hyper's own agent ("Hyper, do something" when no fixed command fits, on the small in-process
   loop above, no framework) and full delegation of a task, coding work included, to the user's own
