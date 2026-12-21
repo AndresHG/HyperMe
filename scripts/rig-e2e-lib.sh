@@ -2477,18 +2477,25 @@ panel_mail_buttons_verdict() {
   for a in reply draft more; do panel_has "$1" "$a:$2" || missing="$missing $a"; done
   if [ -n "$missing" ]; then echo "the selected $2 does not show:$missing"; return 1; fi
 }
-# panel_selected <tree>: the model ids of the rows drawn selected, one a line: a row's `selected`,
-# as the reader prints its accessibility (Swift's QuickPanelRowView, its highlight).
-panel_selected() { jq -r 'select((.id // "") | startswith("row:")) | select(.selected == true) | .id[4:]' "$1" 2> /dev/null; }
-# panel_select_sure <row id>: panel_select, then the tree says that row alone is selected; prints
-# why and fails otherwise (AC-10a, Q-8: ⌘↑ acts on the row the tree shows selected).
+# panel_selection: the open panel's selected row as the rig answers it (`GET /rig/panel-selection`,
+# the row ⌘↑ acts on); empty with none selected, "<no panel>" when none shows, "<unread>" when the
+# rig gave no answer. The rig's keys go around the key holder (rig.rs, `POST /rig/key`), so the
+# row is never drawn selected here (the model's `held` is false): the highlight is the live job's.
+panel_selection() {
+  local body
+  body=$(rig_get /rig/panel-selection)
+  [ -n "$body" ] || { echo "<unread>"; return; }
+  printf '%s' "$body" | jq -r 'if .open == true then (.selected // "") elif .open == false then "<no panel>" else "<unread>" end' 2> /dev/null \
+    || echo "<unread>"
+}
+# panel_select_sure <row id>: panel_select, then the panel's selection is that row; prints why and
+# fails otherwise (AC-10a, Q-8: ⌘↑ acts on the row selected).
 panel_select_sure() {
   local sel
   panel_select "$1" || return 1
-  sel=$(panel_selected "$work/panel/tree.jsonl" | tr '\n' ' ')
-  sel=${sel% }
+  sel=$(panel_selection)
   if [ "$sel" != "$1" ]; then
-    echo "after ↓ the tree shows '${sel}' selected, not $1 (the reader read $1 as $(jq -c --arg id "row:$1" 'select(.id == $id) | {role, selected}' "$work/panel/tree.jsonl" 2> /dev/null | head -1))"
+    echo "after ↓ the panel's selection is '${sel}', not $1"
     return 1
   fi
 }

@@ -897,12 +897,13 @@ expect 0 "AC-8: no tree after a click on Hyper is not measured" hover_status_non
 # menu_keys_files <folder> [fault]: what rig-live.sh keeps for a run where every step happened;
 # a fault changes one of them as that step failing would.
 menu_keys_files() {
-  local d=$1 row='{"depth":2,"id":"row:mail:14","frame":[520,340,400,28]}' more='{"depth":3,"id":"more:mail:14"}'
-  local task='{"depth":2,"id":"row:task:3","frame":[520,312,400,28]}'
+  local d=$1 row='{"depth":2,"id":"row:mail:14","selected":false,"frame":[520,340,400,28]}' more='{"depth":3,"id":"more:mail:14"}'
+  local task='{"depth":2,"id":"row:task:3","selected":false,"frame":[520,312,400,28]}'
+  local drawn='{"depth":2,"id":"row:mail:14","selected":true,"frame":[520,340,400,28]}'
   local menu='{"depth":0,"role":"AXMenu"}\n{"depth":1,"role":"AXMenuItem","title":"Summarise in Chat"}\n{"depth":1,"role":"AXMenuItem","title":"Open in HyperMe"}\n{"depth":1,"role":"AXMenuItem","title":"Not now"}\n'
   mkdir -p "$d"
   printf '%s\n%s\n' "$task" "$row" > "$d/opened.jsonl"
-  printf '%s\n%s\n%s\n' "$task" "$row" "$more" > "$d/selected.jsonl"
+  printf '%s\n%s\n%s\n' "$task" "$drawn" "$more" > "$d/selected.jsonl"
   printf '%b' "$menu" > "$d/menu.jsonl"
   printf '%s\n' "$task" > "$d/chose.jsonl"
   printf '%s\n%s\n%s\n' "$task" "$row" "$more" > "$d/undone.jsonl"
@@ -935,6 +936,10 @@ menu_keys_files() {
     no_letgo) printf '%s\n%s\n' "$task" "$row" > "$d/letgo.jsonl" ;;
     no_letgo_read) rm "$d/letgo.jsonl" ;;
     nomail) sed -i.bak 's/row:mail:14/row:task:14/' "$d/opened.jsonl" ;;
+    not_drawn) printf '%s\n%s\n%s\n' "$task" "$row" "$more" > "$d/selected.jsonl" ;;
+    two_drawn) printf '%s\n%s\n%s\n' "${task/false/true}" "$drawn" "$more" > "$d/selected.jsonl" ;;
+    drawn_at_open) printf '%s\n%s\n' "$task" "$drawn" > "$d/opened.jsonl" ;;
+    drawn_after_letgo) printf '%s\n%s\n{"depth":2,"id":"click-to-choose"}\n' "$task" "$drawn" > "$d/letgo.jsonl" ;;
   esac
 }
 menu_keys_status() { # <want status> [fault]
@@ -945,7 +950,7 @@ menu_keys_status() { # <want status> [fault]
   [ "$got" = "$1" ]
 }
 expect 0 "AC-8: real ↓, ⇧↵, ↓ ↓ ↓ ↵, ⌘Z and Esc on the panel, none in the fixture, ⇧↵ with nothing selected in it, is ok" menu_keys_status 0
-for fault in selected_at_open no_select no_menu not_hidden not_undone no_menu2 menu_stays panel_closed leaked not_passed passed_twice menu_on_nothing click_at_open click_when_selected no_letgo no_letgo_read letter_swallowed letter_twice no_keys_log nomail; do
+for fault in selected_at_open no_select no_menu not_hidden not_undone no_menu2 menu_stays panel_closed leaked not_passed passed_twice menu_on_nothing click_at_open click_when_selected no_letgo no_letgo_read letter_swallowed letter_twice no_keys_log nomail not_drawn two_drawn drawn_at_open drawn_after_letgo; do
   expect 0 "AC-8: the panel's keys with '$fault' is red" menu_keys_status 1 "$fault"
 done
 menu_keys_none() { local got=0; menu_keys_verdict "$scratch/no-menu-keys" > /dev/null 2>&1 || got=$?; [ "$got" = 3 ]; }

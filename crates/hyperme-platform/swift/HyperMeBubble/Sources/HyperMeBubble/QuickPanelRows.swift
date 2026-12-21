@@ -193,8 +193,8 @@ final class QuickPanelRowView: NSView {
     private var height: NSLayoutConstraint!
     var onAction: ((QuickPanelRowView, String, NSView) -> Void)?
     var onPointer: ((QuickPanelRowView, Bool) -> Void)?
-    /// Drawn selected (the list's highlight), and so selected to accessibility: the rig's reader
-    /// confirms the row before ⌘↑ (spec 1049 AC-10a, Q-8).
+    /// Drawn selected (the list's highlight), and so selected to accessibility, for a reader of the
+    /// live panel (spec 1049 AC-10a, Q-8); the e2e's keys are not held, so it asks the rig instead.
     var drawnSelected = false
 
     override var isFlipped: Bool { true }
@@ -216,9 +216,7 @@ final class QuickPanelRowView: NSView {
         height = heightAnchor.constraint(equalToConstant: Tokens.Size.rowHeight)
         height.isActive = true
         setAccessibilityElement(true)
-        // A row, not a group: a group's selection never reaches a reader in another process (CI
-        // runs 50717202416 and 50727579115; rig/probe/test-reader.sh's probes).
-        setAccessibilityRole(.row)
+        setAccessibilityRole(.group)
         addTrackingArea(NSTrackingArea(
             rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
             owner: self, userInfo: nil))

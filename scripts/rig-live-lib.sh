@@ -222,7 +222,8 @@ hover_verdict() { # <folder>
 #   opened.jsonl      after a real click on Hyper: a mail row with nothing selected, and no
 #                     "Click to choose" (`click-to-choose`), the keys being held;
 #   selected.jsonl    after real ↓ to it: it is selected (grown with its ⋯), still no "Click to
-#                     choose";
+#                     choose", and drawn selected alone (AC-10a, Q-8: a reader reads it selected;
+#                     none on open, none once the keys let go);
 #   menu.jsonl        after ⇧↵: the ⋯ menu with its three items;
 #   chose.jsonl       after ↓ ↓ ↓ ↵ in the menu: Not now hid the row;
 #   undone.jsonl      after ⌘Z: the row is back;
@@ -237,6 +238,11 @@ hover_verdict() { # <folder>
 #                     real ⇧↵: the fixture got exactly that one Return, and no menu opened.
 # Not measured (3) without the first tree (no reader, no seed, or no Hyper to click); red for each
 # step that did not happen, said in order.
+# drawn_selected <tree>: the ids of the rows a reader reads selected (the row drawn selected), on one
+# line, space-separated; empty when none.
+drawn_selected() {
+  jq -r 'select((.id // "") | startswith("row:")) | select(.selected == true) | .id' "$1" 2> /dev/null | tr '\n' ' ' | sed 's/ $//'
+}
 menu_keys_verdict() { # <folder>
   local d=$1 mail got
   [ -r "$d/opened.jsonl" ] || { echo "not measured: no tree of the panel at '$d' (no reader, no seed, or no Hyper to click)"; return 3; }
@@ -246,6 +252,12 @@ menu_keys_verdict() { # <folder>
   fi
   if panel_has "$d/opened.jsonl" "more:$mail"; then echo "$mail was selected before any ↓"; return 1; fi
   panel_has "$d/selected.jsonl" "more:$mail" || { echo "real ↓ did not select $mail"; return 1; }
+  # AC-10a, Q-8: under held keys the row ↓ chose is drawn selected, alone, as a reader sees it (the
+  # e2e's keys are not held, so only this run sees the highlight); none on open.
+  got=$(drawn_selected "$d/opened.jsonl")
+  [ -z "$got" ] || { echo "the tree shows $got drawn selected before any ↓"; return 1; }
+  got=$(drawn_selected "$d/selected.jsonl")
+  [ "$got" = "row:$mail" ] || { echo "after a real ↓ the tree shows '${got}' drawn selected, not row:$mail"; return 1; }
   # 5.4: the keys are held on open and after a panel key, so "Click to choose" does not show.
   for got in opened selected; do
     if panel_has "$d/$got.jsonl" click-to-choose; then echo "the panel said Click to choose in $got.jsonl, with its keys held"; return 1; fi
@@ -255,6 +267,8 @@ menu_keys_verdict() { # <folder>
   if panel_has "$d/chose.jsonl" "row:$mail"; then echo "↓ ↓ ↓ ↵ in the menu did not hide $mail (Not now)"; return 1; fi
   panel_has "$d/undone.jsonl" "row:$mail" || { echo "a real ⌘Z after Not now did not bring $mail back"; return 1; }
   panel_has "$d/letgo.jsonl" click-to-choose || { echo "after a real letter typed into the app in front, the panel did not say Click to choose (the keys let go)"; return 1; }
+  got=$(drawn_selected "$d/letgo.jsonl")
+  [ -z "$got" ] || { echo "the tree still shows $got drawn selected once the keys let go"; return 1; }
   got=$(panel_menu_verdict "$d/menu2.jsonl") || { echo "on the second opening, after ⇧↵ on $mail: ${got:-no menu read}"; return 1; }
   if [ -n "$(jq -c 'select(.role == "AXMenu")' "$d/menu-after-escape.jsonl" 2> /dev/null)" ]; then
     echo "the ⋯ menu still open after a real Esc"

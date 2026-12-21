@@ -1509,6 +1509,22 @@ pub mod mac {
         panel().is_some_and(|p| p.open)
     }
 
+    /// The rig's `GET /rig/panel-selection` (spec 1049 AC-10a, Q-8): the open panel's selected
+    /// row, as its model sends it and ⌘↑ acts on it (To do's or Dictations', none on Chat);
+    /// `None` while no panel shows. The rig's keys go around the key holder, so the row is not
+    /// drawn selected there (`held` is false); this is the selection itself. PANEL, then TODO.
+    #[cfg(feature = "rig")]
+    pub fn rig_selection() -> Option<Option<String>> {
+        let guard = panel();
+        let tab = guard.as_ref().filter(|p| p.open)?.tab;
+        let state = todo();
+        Some(match tab {
+            0 => state.todo.selected_id(now_ms()),
+            2 => state.dictations.selected_id(),
+            _ => None,
+        })
+    }
+
     /// The side the open panel lies on, as Swift last placed it; `None` while closed.
     pub fn side() -> Option<PanelSide> {
         panel().filter(|p| p.open).map(|p| p.side)

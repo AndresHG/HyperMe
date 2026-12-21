@@ -525,6 +525,9 @@ static SPEECH_FAULT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBo
 ///   [`rig_keys`]. 202, `{"keys": […], "delivered": true}`; 409 with `"delivered": false` when no
 ///   native panel is open; 400 when a name is no panel key. It goes around the holder itself
 ///   (whether the keys are held is the live job's, with real key events).
+/// - `GET /rig/panel-selection` (spec 1049 AC-10a, Q-8): the open native panel's selected row, the
+///   one ⌘↑ acts on (`quick_panel::mac::rig_selection`): 200, `{"open": true, "selected": <row id
+///   or null>}`; 409, `{"open": false}`, when no native panel shows.
 fn panel_request(request: &str, app: Option<&tauri::AppHandle>) -> Option<(&'static str, String)> {
     use serde_json::json;
     let line = request.lines().next().unwrap_or("");
@@ -659,6 +662,17 @@ fn panel_request(request: &str, app: Option<&tauri::AppHandle>) -> Option<(&'sta
             }
         });
         return Some(("202 Accepted", json!({"sent": sent}).to_string()));
+    }
+    if line.starts_with("GET /rig/panel-selection ") {
+        return Some(
+            match app.and_then(|_| crate::quick_panel::mac::rig_selection()) {
+                Some(selected) => (
+                    "200 OK",
+                    json!({"open": true, "selected": selected}).to_string(),
+                ),
+                None => ("409 Conflict", json!({"open": false}).to_string()),
+            },
+        );
     }
     if let Some(names) = line
         .strip_prefix("POST /rig/key/")
@@ -2824,6 +2838,16 @@ reasoning = ["off"]
             panel_request(&post("/v1/chat/completions", "{}"), None),
             None
         );
+    }
+
+    /// Spec 1049 AC-10a, Q-8: `GET /rig/panel-selection` with no native panel showing says so,
+    /// never a selection, so the e2e's check before ⌘↑ cannot pass on a panel that is gone.
+    #[test]
+    fn the_panel_selection_with_no_panel_says_none_is_open() {
+        let (status, body) =
+            panel_request("GET /rig/panel-selection HTTP/1.1\r\n\r\n", None).unwrap();
+        assert_eq!(status, "409 Conflict");
+        assert_eq!(body, r#"{"open":false}"#);
     }
 
     /// Spec 1049 slice 3 (AC-8): `POST /rig/key/<keys>` names the panel keys of 5.4, in order,

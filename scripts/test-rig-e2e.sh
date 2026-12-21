@@ -766,18 +766,20 @@ verdict_is 1 "AC-10a, Q-8: an unread waiting ⌘↑ proves nothing" waiting_mail
 verdict_is 1 "AC-10a, Q-8: an unread mail ⌘↑ proves nothing" waiting_mail "yes #home yes" ""
 verdict_is 1 "AC-10a, Q-8: ⌘↑ on the mail row opening Settings is red" waiting_mail "yes #home yes" "yes #home yes"
 
-# panel_select_sure with the ↓ keys stood in: the tree's lines, then the row wanted.
+# panel_select_sure with the ↓ keys stood in: the rig's answer to GET /rig/panel-selection, then
+# the row wanted.
 sure_of() {
   setup s5 > /dev/null
-  mkdir -p "$work/panel"
-  printf '%b' "$1" > "$work/panel/tree.jsonl"
+  local answer=$1
   panel_select() { :; }
+  rig_get() { printf '%s' "$answer"; }
   panel_select_sure "$2"
 }
-q8_rows='{"id":"row:event:next"}\n{"id":"row:waiting:connector:google:work"'
-verdict_is 0 "AC-10a, Q-8: the tree shows the row wanted selected before ⌘↑" sure_of "$q8_rows"',"selected":true}\n{"id":"row:mail:14","selected":false}\n' waiting:connector:google:work
-verdict_is 1 "AC-10a, Q-8: another row selected is red" sure_of "$q8_rows"'}\n{"id":"row:mail:14","selected":true}\n' waiting:connector:google:work
-verdict_is 1 "AC-10a, Q-8: no row selected is red" sure_of "$q8_rows"'}\n{"id":"row:mail:14"}\n' mail:14
+verdict_is 0 "AC-10a, Q-8: the panel's selection is the row wanted before ⌘↑" sure_of '{"open":true,"selected":"waiting:connector:google:work"}' waiting:connector:google:work
+verdict_is 1 "AC-10a, Q-8: another row selected is red" sure_of '{"open":true,"selected":"mail:14"}' waiting:connector:google:work
+verdict_is 1 "AC-10a, Q-8: no row selected is red" sure_of '{"open":true,"selected":null}' mail:14
+verdict_is 1 "AC-10a, Q-8: no panel showing is red" sure_of '{"open":false}' task:1
+verdict_is 1 "AC-10a, Q-8: no answer from the rig is red" sure_of '' task:1
 
 # panel_close_on_chat with the rig stood in: <Chat's tab event delivered> <the tab the tree shows>
 # <the panel gone after the click on Hyper>.

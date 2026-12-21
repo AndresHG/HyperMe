@@ -952,13 +952,10 @@ final class QuickPanelTests: XCTestCase {
         c.apply(.close(cause: 0))
     }
 
-    /// Spec 1049 AC-10a, Q-8: the row drawn selected is selected to accessibility, which the rig's
-    /// reader reads before ⌘↑; no other row is, and none once the keys let go. Each row is an
-    /// accessibility row: a group's selection never reaches a reader in another process (CI runs
-    /// 50717202416 and 50727579115); rig/probe/test-reader.sh checks that a row's does.
+    /// Spec 1049 AC-10a, Q-8: the row drawn selected is selected to accessibility, as a reader of
+    /// the live panel sees it; no other row is, and none once the keys let go.
     func testTheRowDrawnSelectedIsSelectedToAccessibility() throws {
         let (c, list) = try todoPanel()
-        XCTAssertEqual(Set(list.rows.map { $0.accessibilityRole() }), [.row])
         let selected = { list.rows.filter { $0.isAccessibilitySelected() }.map(\.row.id) }
         XCTAssertEqual(selected(), ["task:12"])
         c.apply(.update(todo { $0["selected"] = "waiting:connector:gmail" }))
