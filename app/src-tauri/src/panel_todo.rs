@@ -450,7 +450,13 @@ pub enum Do {
     /// Open in HyperMe at this task (⋯).
     Open(TaskId),
     /// ⌘↑ on a selected waiting item (Q-8, 4.3): its own place, as Review, then the panel closes.
-    OpenWaiting(String),
+    /// `place` is looked up from the caller's places while To do's state is still held (the
+    /// runtime's `key`), so no later read can drop it; with none found the panel opens To do's
+    /// page instead, and still closes.
+    OpenWaiting {
+        row: String,
+        place: Option<hyperme_core::sheet::Place>,
+    },
     /// "n more in HyperMe" or the header's "Open in HyperMe": Home at To do's place
     /// (`sheet_pop_out`), as ⌘↑.
     PopOut,

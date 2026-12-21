@@ -87,7 +87,11 @@ tests="$tests panel_header panel_event_card_says_when panel_retry_after_a_failed
 tests="$tests panel_reads_again_on_the_minute"
 # Spec 1049 AC-8, in the same start, in this order: the store's tasks are ticked and the issue
 # closed as they go, and Draft, last, leaves a card that clear_pill ends.
-tests="$tests panel_join_and_review panel_undo_after_a_reopen panel_tick_and_undo panel_github_close_needs_yes"
+tests="$tests panel_join_and_review"
+# Spec 1049 AC-10a, Q-8: ⌘↑ with the waiting item, then the mail thread selected opens that row's
+# own place (`panel`, its seeded approval and thread T-1 still there).
+tests="$tests panel_pop_out_opens_waiting_and_mail"
+tests="$tests panel_undo_after_a_reopen panel_tick_and_undo panel_github_close_needs_yes"
 tests="$tests panel_closed_issue_offers_nothing panel_github_yes_click_closes"
 tests="$tests panel_mail_row_actions panel_mail_more_menu panel_draft_takes_the_frame"
 # Spec 1049 AC-10a (slice 5): a Draft parked by a click on Hyper comes back when the panel closes.
@@ -2001,17 +2005,35 @@ panel_date_turns() {
 
 # panel_opening_tab <name>: a click on Hyper with the panel closed; the tab it opened on, as
 # panel_shown_tab reads it, or `none` when no panel showed within 10 s. The tree is kept as <name>.
+# With the panel still open it clicks nothing (the click would close it): prints `still open` and
+# fails.
 panel_opening_tab() {
+  if panel_read; then
+    panel_keep "$1"
+    echo "still open"
+    return 1
+  fi
   rig_post /rig/bubble-click > /dev/null
   if until_n 10 panel_read; then panel_shown_tab "$work/panel/tree.jsonl"; else echo none; fi
   panel_keep "$1"
 }
-# panel_close_on_chat: the open panel shows Chat (its tab event) and closes with a click on Hyper.
+chat_is_shown() { panel_read && [ "$(panel_shown_tab "$work/panel/tree.jsonl")" = tab:chat ]; }
+# panel_close_on_chat: the open panel shows Chat (its tab event, delivered, and the tree says so)
+# and closes with a click on Hyper. Prints why and fails at the first step that did not happen.
 panel_close_on_chat() {
-  rig_post /rig/panel/2 '{"n":1}' > /dev/null
-  sleep 0.5
+  if ! panel_event 2 '{"n":1}'; then
+    echo "Chat's tab event reached no panel"
+    return 1
+  fi
+  if ! until_n 5 chat_is_shown; then
+    echo "after Chat's tab event the panel shows '$(panel_shown_tab "$work/panel/tree.jsonl")', not Chat"
+    return 1
+  fi
   rig_post /rig/bubble-click > /dev/null
-  until_n 5 panel_gone
+  if ! until_n 5 panel_gone; then
+    echo "a click on Hyper left the panel open on Chat"
+    return 1
+  fi
 }
 # panel_opening_tab_verdict <ring before (a)> <tab (a)> <ring after the typed task> <tab (b)> <ring
 # before (c)> <tab (c)>: AC-7 (5.7, spec 391 R-14): closed on Chat with the ring off, the panel
@@ -2051,8 +2073,11 @@ panel_opens_on_the_right_tab() {
     report "$t" "no day's turn written for the start (tabturn/turn.at)"
     return
   fi
-  if why=$(panel_open); then
-    panel_close_on_chat
+  if ! why=$(panel_open); then
+    :
+  elif ! why=$(panel_close_on_chat); then
+    why="before (a): $why"
+  else
     ring_a=$(ring_lit)
     tab_a=$(panel_opening_tab "$t-ring-off")
     # Closed with no tab event: Chat is still its tab.
@@ -2067,15 +2092,20 @@ panel_opens_on_the_right_tab() {
     clear_pill
     tab_b=$(panel_opening_tab "$t-ring-on")
     unseed_task "Call the bank"
-    panel_close_on_chat
-    now=$(now_ms)
-    if [ $((turn * 1000 - now)) -lt 2000 ]; then
-      why="the panel closed on Chat only $(((turn * 1000 - now) / 1000)) s before the day's turn, too late to see it"
+    if [ "$tab_b" = "still open" ]; then
+      why="the panel was still open before (b)'s opening, so (b) proves nothing"
+    elif ! why=$(panel_close_on_chat); then
+      why="before (c): $why"
     else
-      sleep "$(awk -v ms=$((turn * 1000 - now + 3000)) 'BEGIN { printf "%.3f", ms / 1000 }')"
-      ring_c=$(ring_lit)
-      tab_c=$(panel_opening_tab "$t-new-day")
-      why=$(panel_opening_tab_verdict "$ring_a" "$tab_a" "$lit_b" "$tab_b" "$ring_c" "$tab_c")
+      now=$(now_ms)
+      if [ $((turn * 1000 - now)) -lt 2000 ]; then
+        why="the panel closed on Chat only $(((turn * 1000 - now) / 1000)) s before the day's turn, too late to see it"
+      else
+        sleep "$(awk -v ms=$((turn * 1000 - now + 3000)) 'BEGIN { printf "%.3f", ms / 1000 }')"
+        ring_c=$(ring_lit)
+        tab_c=$(panel_opening_tab "$t-new-day")
+        why=$(panel_opening_tab_verdict "$ring_a" "$tab_a" "$lit_b" "$tab_b" "$ring_c" "$tab_c")
+      fi
     fi
   fi
   panel_close
@@ -2446,6 +2476,21 @@ panel_mail_buttons_verdict() {
   local a missing=""
   for a in reply draft more; do panel_has "$1" "$a:$2" || missing="$missing $a"; done
   if [ -n "$missing" ]; then echo "the selected $2 does not show:$missing"; return 1; fi
+}
+# panel_selected <tree>: the model ids of the rows drawn selected, one a line: a row's `selected`,
+# as the reader prints its accessibility (Swift's QuickPanelRowView, its highlight).
+panel_selected() { jq -r 'select((.id // "") | startswith("row:")) | select(.selected == true) | .id[4:]' "$1" 2> /dev/null; }
+# panel_select_sure <row id>: panel_select, then the tree says that row alone is selected; prints
+# why and fails otherwise (AC-10a, Q-8: ⌘↑ acts on the row the tree shows selected).
+panel_select_sure() {
+  local sel
+  panel_select "$1" || return 1
+  sel=$(panel_selected "$work/panel/tree.jsonl" | tr '\n' ' ')
+  sel=${sel% }
+  if [ "$sel" != "$1" ]; then
+    echo "after ↓ the tree shows '${sel}' selected, not $1"
+    return 1
+  fi
 }
 # panel_select <row id>: the panel's rows read and that row selected with ↓ from no selection, read
 # again; prints why and fails when it cannot be.
@@ -3803,7 +3848,10 @@ panel_pop_out_opens_the_row() {
     report "$t" "no task titled Call the bank in the store (panel_ask_command_card's)"
     return
   fi
-  if why=$(panel_open) && why=$(panel_select "task:$task"); then
+  # The task half proves only that ⌘↑ lands on Home's Today and closes the panel: Home has no
+  # place of one task (#1174), so the row's place and the page's are the same address here. The
+  # unit test (quick_panel::tests::the_pop_out_key_opens_the_selected_row) tells the row from the page.
+  if why=$(panel_open) && why=$(panel_select_sure "task:$task"); then
     if ! panel_keys cmd-up; then
       why="⌘↑ reached no panel with the task selected"
     else
@@ -3835,6 +3883,71 @@ panel_pop_out_opens_the_row() {
   if home_is_open; then gone_home; fi
   panel_close
   [ -n "$why" ] || why=$(panel_pop_out_row_verdict "$got" "$dictation")
+  report "$t" "$why"
+}
+
+# panel_pop_out_waiting_mail_verdict <waiting: "<Settings at the account> <address> <gone>"> <mail:
+# "<address> <gone>">: AC-10a, Q-8 (4.3's table): ⌘↑ with the waiting item selected opens its own
+# place, Settings at its account's page (review_shows_connectors), not To do's page alone (`#home`
+# with no Settings), and closes the panel; with the mail thread selected it opens Home's Today
+# (`#home`, as its Open in HyperMe) and closes the panel. Says each fault.
+panel_pop_out_waiting_mail_verdict() {
+  local settings hash gone bad=0
+  read -r settings hash gone <<< "$1"
+  if [ -z "$1" ]; then
+    echo "the waiting item's ⌘↑ was not read"; bad=1
+  elif [ "$settings" != yes ] && [ "$hash" = "#home" ]; then
+    echo "⌘↑ on the waiting item opened To do's page (#home), not its account's page in Settings"; bad=1
+  elif [ "$settings" != yes ]; then
+    echo "⌘↑ on the waiting item opened '${hash}', not its account's page in Settings"; bad=1
+  fi
+  if [ -n "$1" ] && [ "$gone" != yes ]; then echo "the panel still open after ⌘↑ on the waiting item"; bad=1; fi
+  read -r hash gone <<< "$2"
+  if [ -z "$2" ]; then
+    echo "the mail row's ⌘↑ was not read"; bad=1
+  else
+    if [ "$hash" != "#home" ]; then echo "⌘↑ on the mail row opened '${hash}', not Home's Today (#home)"; bad=1; fi
+    if [ "$gone" != yes ]; then echo "the panel still open after ⌘↑ on the mail row"; bad=1; fi
+  fi
+  return "$bad"
+}
+# AC-10a, Q-8 (`panel`, after panel_join_and_review): ⌘↑ with a row selected opens that row's own
+# place: the `work` account's "Needs your OK" selected with ↓ opens Settings at that account's page,
+# as its Review does; the mail thread T-1 selected opens Home's Today, as its Open in HyperMe does.
+# The tree shows each row selected before ⌘↑; the panel closes each time.
+panel_pop_out_opens_waiting_and_mail() {
+  local t=panel_pop_out_opens_waiting_and_mail why="" waiting="" mail="" got_waiting="" got_mail=""
+  if why=$(panel_open); then
+    waiting=$(panel_row "$work/panel/tree.jsonl" waiting)
+    if [ "$waiting" != "waiting:connector:$PANEL_OK_ACCOUNT" ]; then
+      why="the waiting row is '${waiting}', not $PANEL_OK_ACCOUNT's (rows: $(panel_rows "$work/panel/tree.jsonl" | tr '\n' ' '))"
+    elif ! why=$(panel_select_sure "$waiting"); then
+      :
+    elif ! panel_keep "$t-waiting" || ! panel_keys cmd-up; then
+      why="⌘↑ reached no panel with the waiting item selected"
+    else
+      until_n 10 home_is_open && until_n 10 review_shows_connectors
+      got_waiting="$(review_shows_connectors && echo yes || echo no) $(home_hash | grep . || echo none) $(until_n 5 panel_gone && echo yes || echo no)"
+    fi
+  fi
+  if home_is_open; then gone_home; fi
+  panel_close
+  if [ -z "$why" ] && why=$(panel_open); then
+    mail=$(panel_row "$work/panel/tree.jsonl" mail)
+    if [ -z "$mail" ]; then
+      why="no mail row (rows: $(panel_rows "$work/panel/tree.jsonl" | tr '\n' ' '))"
+    elif ! why=$(panel_select_sure "$mail"); then
+      :
+    elif ! panel_keep "$t-mail" || ! panel_keys cmd-up; then
+      why="⌘↑ reached no panel with the mail row selected"
+    else
+      until_n 10 home_is_open && until_n 5 home_at "#home"
+      got_mail="$(home_hash | grep . || echo none) $(until_n 5 panel_gone && echo yes || echo no)"
+    fi
+  fi
+  if home_is_open; then gone_home; fi
+  panel_close
+  [ -n "$why" ] || why=$(panel_pop_out_waiting_mail_verdict "$got_waiting" "$got_mail")
   report "$t" "$why"
 }
 
@@ -4846,6 +4959,8 @@ start_of() {
     panel_mail_row_actions | panel_mail_more_menu | panel_mail_summarise) echo panel ;;
     panel_draft_takes_the_frame | home_follows_a_typed_task | panel_reads_again_on_the_minute) echo panel ;;
     panel_parked_draft_returns) echo panel ;;
+    # Spec 1049 AC-10a, Q-8: ⌘↑ on the selected waiting item and mail row, after panel_join_and_review.
+    panel_pop_out_opens_waiting_and_mail) echo panel ;;
     panel_date_turns) echo dayturn ;;
     # Spec 1049 AC-7 (the opening tab): a day that turns while the panel is closed.
     panel_opens_on_the_right_tab) echo tabturn ;;

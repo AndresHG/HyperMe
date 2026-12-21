@@ -755,6 +755,71 @@ verdict_is 1 "AC-10a, Q-8: ⌘↑ on a selected task opening elsewhere than Home
 verdict_is 1 "AC-10a, Q-8: the panel still open after ⌘↑ on a selected row is red" pop_row "#home yes|#history/7 no|" 7
 verdict_is 1 "AC-10a, Q-8: no dictation selected proves nothing" pop_row "#home yes|#history/ yes|" ""
 
+waiting_mail() { setup s5 > /dev/null && panel_pop_out_waiting_mail_verdict "$@"; }
+verdict_is 0 "AC-10a, Q-8: ⌘↑ on the waiting item opens its account's page, on the mail row Home's Today, closing the panel" waiting_mail "yes #home yes" "#home yes"
+verdict_is 1 "AC-10a, Q-8: ⌘↑ on the waiting item opening To do's page only (#home) is red" waiting_mail "no #home yes" "#home yes"
+verdict_is 1 "AC-10a, Q-8: ⌘↑ on the waiting item opening nothing is red" waiting_mail "no none yes" "#home yes"
+verdict_is 1 "AC-10a, Q-8: the panel still open after ⌘↑ on the waiting item is red" waiting_mail "yes #home no" "#home yes"
+verdict_is 1 "AC-10a, Q-8: the panel still open after ⌘↑ on the mail row is red" waiting_mail "yes #home yes" "#home no"
+verdict_is 1 "AC-10a, Q-8: ⌘↑ on the mail row opening elsewhere than Home's Today is red" waiting_mail "yes #home yes" "#chat yes"
+verdict_is 1 "AC-10a, Q-8: an unread waiting ⌘↑ proves nothing" waiting_mail "" "#home yes"
+verdict_is 1 "AC-10a, Q-8: an unread mail ⌘↑ proves nothing" waiting_mail "yes #home yes" ""
+
+# panel_select_sure with the ↓ keys stood in: the tree's lines, then the row wanted.
+sure_of() {
+  setup s5 > /dev/null
+  mkdir -p "$work/panel"
+  printf '%b' "$1" > "$work/panel/tree.jsonl"
+  panel_select() { :; }
+  panel_select_sure "$2"
+}
+q8_rows='{"id":"row:event:next"}\n{"id":"row:waiting:connector:google:work"'
+verdict_is 0 "AC-10a, Q-8: the tree shows the row wanted selected before ⌘↑" sure_of "$q8_rows"',"selected":true}\n{"id":"row:mail:14","selected":false}\n' waiting:connector:google:work
+verdict_is 1 "AC-10a, Q-8: another row selected is red" sure_of "$q8_rows"'}\n{"id":"row:mail:14","selected":true}\n' waiting:connector:google:work
+verdict_is 1 "AC-10a, Q-8: no row selected is red" sure_of "$q8_rows"'}\n{"id":"row:mail:14"}\n' mail:14
+
+# panel_close_on_chat with the rig stood in: <Chat's tab event delivered> <the tab the tree shows>
+# <the panel gone after the click on Hyper>.
+close_chat_of() {
+  setup s5 > /dev/null
+  mkdir -p "$work/panel"
+  rm -f "$work/clicked"
+  local delivered=$1 shown=$2 gone=$3
+  panel_event() { [ "$delivered" = yes ]; }
+  panel_read() {
+    if [ "$gone" = yes ] && [ -e "$work/clicked" ]; then return 1; fi
+    printf '{"id":"%s","value":1}\n' "$shown" > "$work/panel/tree.jsonl"
+  }
+  rig_post() { touch "$work/clicked"; }
+  panel_close_on_chat
+}
+verdict_is 0 "AC-7 (5.7): Chat shown, then closed by the click on Hyper" close_chat_of yes tab:chat yes
+verdict_is 1 "AC-7 (5.7): Chat's tab event that reached no panel is red" close_chat_of no tab:chat yes
+verdict_is 1 "AC-7 (5.7): a panel not on Chat after its tab event is red" close_chat_of yes tab:todo yes
+verdict_is 1 "AC-7 (5.7): a panel still open after the click on Hyper is red" close_chat_of yes tab:chat no
+
+# panel_opening_tab with the rig stood in: <the panel open before>; 0 when it did right: open, no
+# click and `still open`; closed, the click and the tab it opened on.
+opening_of() {
+  setup s5 > /dev/null
+  mkdir -p "$work/panel"
+  rm -f "$work/clicked"
+  local open=$1 said rc=0
+  panel_read() {
+    if [ "$open" != yes ] && [ ! -e "$work/clicked" ]; then return 1; fi
+    printf '{"id":"tab:chat","value":1}\n' > "$work/panel/tree.jsonl"
+  }
+  rig_post() { touch "$work/clicked"; }
+  said=$(panel_opening_tab "opening-$open") || rc=1
+  if [ "$open" = yes ]; then
+    [ "$rc" = 1 ] && [ "$said" = "still open" ] && [ ! -e "$work/clicked" ]
+  else
+    [ "$rc" = 0 ] && [ "$said" = tab:chat ] && [ -e "$work/clicked" ]
+  fi
+}
+verdict_is 0 "AC-7 (5.7): with the panel still open the opening clicks nothing and says so" opening_of yes
+verdict_is 0 "AC-7 (5.7): with the panel closed the opening clicks Hyper and reads its tab" opening_of no
+
 opening() { setup s5 > /dev/null && panel_opening_tab_verdict "$@"; }
 verdict_is 0 "AC-7 (5.7): Chat with the ring off, To do with the ring on, To do at a new day" opening false tab:chat true tab:todo false tab:todo
 verdict_is 1 "AC-7 (5.7): To do with the ring off and Chat the last tab is red (opening_tab, last_closed)" opening false tab:todo true tab:todo false tab:todo

@@ -952,6 +952,19 @@ final class QuickPanelTests: XCTestCase {
         c.apply(.close(cause: 0))
     }
 
+    /// Spec 1049 AC-10a, Q-8: the row drawn selected is selected to accessibility, which the rig's
+    /// reader reads before ⌘↑; no other row is, and none once the keys let go.
+    func testTheRowDrawnSelectedIsSelectedToAccessibility() throws {
+        let (c, list) = try todoPanel()
+        let selected = { list.rows.filter { $0.isAccessibilitySelected() }.map(\.row.id) }
+        XCTAssertEqual(selected(), ["task:12"])
+        c.apply(.update(todo { $0["selected"] = "waiting:connector:gmail" }))
+        XCTAssertEqual(selected(), ["waiting:connector:gmail"])
+        c.apply(.update(todo { $0["held"] = false }))
+        XCTAssertEqual(selected(), [])
+        c.apply(.close(cause: 0))
+    }
+
     /// R-14a (7.6, frame C), AC-7: the model's note is the red error line under the rows, one
     /// line cut with "…" and its whole text in the tooltip; when To do could not be read (`retry`) Retry, the main
     /// button, sits at its end sending `note` / `retry`; a failed action's note has no Retry; null

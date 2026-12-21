@@ -193,8 +193,12 @@ final class QuickPanelRowView: NSView {
     private var height: NSLayoutConstraint!
     var onAction: ((QuickPanelRowView, String, NSView) -> Void)?
     var onPointer: ((QuickPanelRowView, Bool) -> Void)?
+    /// Drawn selected (the list's highlight), and so selected to accessibility: the rig's reader
+    /// confirms the row before ⌘↑ (spec 1049 AC-10a, Q-8).
+    var drawnSelected = false
 
     override var isFlipped: Bool { true }
+    override func isAccessibilitySelected() -> Bool { drawnSelected }
 
     /// The source icon's side (5.6).
     static let iconSize: CGFloat = 14
@@ -912,6 +916,7 @@ final class QuickPanelRowList: NSView {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         for view in rows {
+            view.drawnSelected = view.row.id == highlighted
             let color: NSColor =
                 view.row.id == highlighted ? Tokens.Color.accentSelected
                 : view.row.id == pointerRow && !view.isEvent ? Tokens.Color.hover : view.restColor

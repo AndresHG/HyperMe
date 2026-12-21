@@ -1048,7 +1048,8 @@ impl Panel {
             ) {
                 PopOutTo::Row(id) => Then::Todo(Do::Open(id)),
                 PopOutTo::Dictation(id) => Then::Dictations(Act::History(id)),
-                PopOutTo::Waiting(row) => Then::Todo(Do::OpenWaiting(row)),
+                // The place is the caller's: it fills it in while To do's state is held.
+                PopOutTo::Waiting(row) => Then::Todo(Do::OpenWaiting { row, place: None }),
                 PopOutTo::Page => Then::PopOut,
             },
             PanelKey::Todo(k) if self.tab == 0 => {
@@ -2691,15 +2692,14 @@ pub mod mac {
                 }
             }
             // Q-8: ⌘↑ on a waiting item opens its place as Review does, then the panel closes as
-            // every ⌘↑ does. Same lock order as Review.
-            Do::OpenWaiting(row) => {
-                let place = todo().places.get(&row).cloned();
-                match place {
-                    Some(place) => crate::sheet::sheet_review(app.clone(), place)
-                        .map(|()| crate::runtime::close_sheet(app, Close::Page)),
-                    None => Ok(()),
-                }
-            }
+            // every ⌘↑ does. The place came with the command (`key`), so no TODO lock is taken
+            // here before `sheet_review`. With no place, To do's page, as `Then::PopOut`.
+            Do::OpenWaiting { place, .. } => match place {
+                Some(place) => crate::sheet::sheet_review(app.clone(), place.into())
+                    .map(|()| crate::runtime::close_sheet(app, Close::Page)),
+                None => crate::sheet::sheet_pop_out(app.clone(), sheet_tab(0), None)
+                    .map(|()| crate::runtime::close_sheet(app, Close::Page)),
+            },
             Do::Reply(id) => {
                 let done = crate::tasks::tasks_reply(app.clone(), id).await;
                 todo().todo.settled(id);
@@ -2862,12 +2862,16 @@ pub mod mac {
                 t.chat.read(thread);
             }
             let now = now_ms();
-            let done = p.on_key(
+            let mut done = p.on_key(
                 k,
                 (&mut t.todo, &mut t.dictations, &mut t.chat),
                 now,
                 &Main(app.clone()),
             );
+            // Q-8: a waiting item's place is taken now, under TODO, and travels in the command.
+            if let Then::Todo(Do::OpenWaiting { row, place }) = &mut done {
+                *place = t.places.get(row).cloned().map(Into::into);
+            }
             note_shift_return(p, &t.todo, now);
             (done, t.todo.menu.is_some())
         };
@@ -5864,13 +5868,14 @@ mod tests {
     }
 
     /// Spec 1049 AC-10a, Q-8: the key ⌘↑ asks for the command the row's own Open uses: To do's
-    /// [`Do::Open`] (its ⋯ Open in HyperMe) on a selected task or mail row, Dictations'
+    /// [`Do::Open`] (its ⋯ Open in HyperMe) on a selected task or mail row, [`Do::OpenWaiting`]
+    /// (its Review's place, which the runtime fills in) on a selected waiting item, Dictations'
     /// [`Act::History`] (its double-click) on a selected dictation, and the tab's place with
     /// nothing selected. The header's "Open in HyperMe", a click, stays the page's with a row
     /// selected.
     #[test]
     fn the_pop_out_key_opens_the_selected_row() {
-        use panel_todo::{Line, Source, build};
+        use panel_todo::{Line, Source, Wait, WaitFrom, build};
         let line = |id, reply| Line {
             id,
             title: "Lunch on Thursday?".into(),
@@ -5883,6 +5888,11 @@ mod tests {
         todo.read(
             build(
                 &Source {
+                    waiting: vec![Wait {
+                        id: "waiting:connector:test@example.com".into(),
+                        from: WaitFrom::Connector,
+                        summary: "Gmail asks before it sends".into(),
+                    }],
                     lines: vec![line(12, false), line(14, true)],
                     ..Source::default()
                 },
@@ -5897,9 +5907,18 @@ mod tests {
             panel.on_key(PanelKey::PopOut, (todo, d, &mut Chat::default()), 0, &fake)
         };
         assert_eq!(key(&mut panel, &mut todo, &mut d), Then::PopOut);
+        // The rows: the waiting item, then the task, then the mail thread (5.7).
         todo.selected = Some(0);
-        assert_eq!(key(&mut panel, &mut todo, &mut d), Then::Todo(Do::Open(12)));
+        assert_eq!(
+            key(&mut panel, &mut todo, &mut d),
+            Then::Todo(Do::OpenWaiting {
+                row: "waiting:connector:test@example.com".into(),
+                place: None,
+            })
+        );
         todo.selected = Some(1);
+        assert_eq!(key(&mut panel, &mut todo, &mut d), Then::Todo(Do::Open(12)));
+        todo.selected = Some(2);
         assert_eq!(key(&mut panel, &mut todo, &mut d), Then::Todo(Do::Open(14)));
         assert_eq!(
             panel.on_event(

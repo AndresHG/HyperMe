@@ -777,7 +777,9 @@ and while the panel shrinks the offset is the one geometry gives for that frame.
   on that item's own place, as its Review does (Q-8: yes; 4.3's table). [check:
   e2e::panel_idle_close, live::panel_click_outside, e2e::panel_holds_cards,
   e2e::panel_parked_draft_returns, e2e::panel_pop_out, e2e::panel_pop_out_opens_the_row,
-  quick_panel::tests::pop_out_opens_the_selected_row]
+  e2e::panel_pop_out_opens_waiting_and_mail, quick_panel::tests::pop_out_opens_the_selected_row,
+  quick_panel::tests::the_pop_out_key_opens_the_selected_row,
+  QuickPanelTests::testTheRowDrawnSelectedIsSelectedToAccessibility]
 - AC-10b (R-14c): ⌥Space with "Show while idle" off opens the panel with the cursor in the box,
   with no parent window and Hyper still hidden. [check: e2e::panel_shortcut_hyper_hidden]
 
