@@ -99,6 +99,18 @@ jobs:
           SwitchAudioSource -t input -s "BlackHole 2ch"
           SwitchAudioSource -t output -s "BlackHole 2ch"
 
+      # macOS 14 and later reveal the desktop on a click on the wallpaper: every window is pushed
+      # off screen until a click brings one back. One stray click turned every later panel check
+      # red on the night of 21 December 2026 (run 50778756967; the click was the rig's own, fixed
+      # in scripts/rig-live.sh's `front`). Off, as "Only in Stage Manager", so a stray click costs
+      # one check, never the rest of the night.
+      - name: No desktop on a click on the wallpaper
+        run: |
+          defaults write com.apple.WindowManager EnableStandardClickToShowDesktop -bool false
+          # WindowManager reads it again on its start; launchd starts it again at once.
+          killall WindowManager || true
+          echo "Click wallpaper to reveal desktop: $(defaults read com.apple.WindowManager EnableStandardClickToShowDesktop) (0 = only in Stage Manager)" | tee -a "$GITHUB_STEP_SUMMARY"
+
       - name: Build the rig build with the driver, the fixture and the gesture helper
         run: |
           start=$(date +%s)
@@ -196,6 +208,14 @@ jobs:
             ${{ runner.temp }}/live/tab-click
             ${{ runner.temp }}/live/hover/*.jsonl
             ${{ runner.temp }}/live/menu-keys
+            # The ask box's run: the app's logs and the panel's trees (panel_ask_box_cursor,
+            # panel_click_outside), on the retry too.
+            ${{ runner.temp }}/live/ask-box/logs
+            ${{ runner.temp }}/live/ask-box/*/*.jsonl
+            ${{ runner.temp }}/live/ask-box/*/*.txt
+            ${{ runner.temp }}/live-retry/ask-box/logs
+            ${{ runner.temp }}/live-retry/ask-box/*/*.jsonl
+            ${{ runner.temp }}/live-retry/ask-box/*/*.txt
           retention-days: 7
           if-no-files-found: warn
 
