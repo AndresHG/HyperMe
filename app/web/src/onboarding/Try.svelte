@@ -50,7 +50,7 @@
   textarea {
     width: 100%; height: 160px; padding: var(--space-4); border-radius: var(--radius-sheet); resize: none;
     background: var(--color-content-bg); color: var(--color-label); border: 1px solid var(--color-control-border);
-    font: var(--text-title3)/1.5 var(--font-system); transition: border-color 120ms, box-shadow 120ms;
+    font: var(--text-title3)/1.5 var(--font-system); transition: border-color var(--duration-fast) var(--easing), box-shadow var(--duration-fast) var(--easing);
   }
   textarea:focus { outline: 0; border-color: var(--color-accent); box-shadow: 0 0 0 3px var(--color-accent-soft); }
   kbd { font: 600 var(--text-subheadline) var(--font-system); padding: 0 var(--space-2); border-radius: var(--radius-small); background: var(--color-content-bg); border: 1px solid var(--color-control-border); border-bottom-width: 2px; color: var(--color-label); }

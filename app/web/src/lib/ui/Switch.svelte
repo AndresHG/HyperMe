@@ -17,8 +17,8 @@
   .switch::after {
     content: ''; position: absolute; top: 2px; left: 2px; width: var(--space-4); height: var(--space-4);
     border-radius: var(--radius-capsule); background: var(--color-on-accent); box-shadow: var(--shadow-card);
-    transition: left var(--duration-fast) var(--easing);
+    transition: transform var(--duration-fast) var(--easing);
   }
   .switch:checked { background: var(--color-accent); box-shadow: none; }
-  .switch:checked::after { left: calc(100% - var(--space-4) - 2px); }
+  .switch:checked::after { transform: translateX(calc(var(--space-8) - var(--space-4) - 4px)); }
 </style>

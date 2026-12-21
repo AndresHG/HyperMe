@@ -47,7 +47,7 @@
   <h1>Check your microphone</h1>
   <p class="lead">{name ? `Say a few words. If macOS asks whether ${name} can use the microphone, allow it.` : 'Say a few words.'}</p>
   <div class="card meter-card">
-    <div class="bars" class:live aria-hidden="true">{#each heights as h, i (i)}<i style:height="{h}px"></i>{/each}</div>
+    <div class="bars" class:live aria-hidden="true">{#each heights as h, i (i)}<i style:transform="scaleY({h / 60})"></i>{/each}</div>
     <Status id="mic-state" {tone} {text} />
   </div>
 </section>
@@ -55,6 +55,6 @@
 <style>
   .meter-card { padding: var(--space-6) var(--space-6) var(--space-5); display: flex; flex-direction: column; gap: var(--space-4); align-items: center; }
   .bars { display: flex; align-items: center; gap: var(--space-1); height: 60px; }
-  .bars i { display: block; width: 5px; height: 6px; border-radius: var(--radius-small); background: var(--color-control-border); transition: height 60ms linear, background 160ms; }
+  .bars i { display: block; width: 5px; height: 60px; border-radius: var(--radius-small); background: var(--color-control-border); transition: transform var(--duration-fast) var(--easing), background var(--duration-fast) var(--easing); }
   .bars.live i { background: var(--color-accent); }
 </style>
