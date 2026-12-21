@@ -67,6 +67,9 @@ final class QuickPanelController {
     /// The global mouse-down monitor, only while the panel shows.
     private var outside: Any?
     var watchingOutside: Bool { outside != nil }
+    /// The press on the ask box, seen before AppKit dispatches it (`pressedInPanel`).
+    private var presses: Any?
+    var watchingPresses: Bool { presses != nil }
     /// Set while Swift itself moves the keyboard away, so that is not reported as `ask_release`.
     private var releasing = false
 
@@ -146,6 +149,7 @@ final class QuickPanelController {
             panel.parent?.removeChildWindow(panel)
         }
         watchOutside(true)
+        watchPresses(true)
         emitPlaced(side)
     }
 
@@ -178,6 +182,7 @@ final class QuickPanelController {
     private func close() {
         guard let panel, panel.isVisible || panel.parent != nil else { return }
         watchOutside(false)
+        watchPresses(false)
         releasing = true
         panel.allowsKey = false
         panel.parent?.removeChildWindow(panel)
@@ -219,6 +224,41 @@ final class QuickPanelController {
             NSEvent.removeMonitor(monitor)
             outside = nil
         }
+    }
+
+    /// A local monitor: it sees the app's own presses before the panel dispatches them.
+    private func watchPresses(_ on: Bool) {
+        if on, presses == nil {
+            presses = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown]) { [weak self] event in
+                let window = event.windowNumber, at = event.locationInWindow
+                let taken = MainActor.assumeIsolated { self?.takesPress(window: window, at: at) ?? false }
+                return taken ? nil : event
+            }
+        } else if !on, let monitor = presses {
+            NSEvent.removeMonitor(monitor)
+            presses = nil
+        }
+    }
+
+    /// A press on the ask box while the panel may not be key is the box's request (`ask_focus`,
+    /// 5.4), sent from here and taken: AppKit never handed that press to the field of a panel that
+    /// is not key, so Rust never heard it (e2e::panel_dictation_into_box, "no ask_focus", and
+    /// live::panel_ask_box_cursor, 21 December 2026). Once the box may take the cursor, a press
+    /// goes on to the field as AppKit's own (the caret where it lands). Any other press goes on.
+    func pressedInPanel(_ event: NSEvent) -> NSEvent? {
+        takesPress(window: event.windowNumber, at: event.locationInWindow) ? nil : event
+    }
+
+    /// Whether the press in window `window`, at `at` in its coordinates, is the box's request
+    /// (and sends it).
+    private func takesPress(window: Int, at: NSPoint) -> Bool {
+        guard let panel, window == panel.windowNumber, !panel.allowsKey else { return false }
+        let field = panel.panelView.askField
+        guard !field.isHiddenOrHasHiddenAncestor, field.bounds.contains(field.convert(at, from: nil)) else {
+            return false
+        }
+        emit(.askFocus)
+        return true
     }
 
     func clickedOutside() {
