@@ -509,13 +509,21 @@
     search?.focus();
   }
 
-  // Pages load as the end of the list comes near.
+  // Pages load as the end of the list comes near, checked at most once a frame (#1191).
   $effect(() => {
+    let frame = 0;
     const onScroll = () => {
-      if (scroller.scrollTop + scroller.clientHeight > scroller.scrollHeight - 600) loadMore();
+      if (frame) return;
+      frame = requestAnimationFrame(() => {
+        frame = 0;
+        if (scroller.scrollTop + scroller.clientHeight > scroller.scrollHeight - 600) loadMore();
+      });
     };
     scroller.addEventListener('scroll', onScroll, { passive: true });
-    return () => scroller.removeEventListener('scroll', onScroll);
+    return () => {
+      cancelAnimationFrame(frame);
+      scroller.removeEventListener('scroll', onScroll);
+    };
   });
 
   // A dictation made while Home is open goes on top of the list (AC-15).

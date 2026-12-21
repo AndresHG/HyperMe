@@ -557,6 +557,121 @@ test('connect-dialog-example', async ({ page }) => {
   await expect(say).toHaveText('You’ll say it: “Hyper, what’s on my personal calendar?”');
 });
 
+// #1191 (feedback 49): History with 2,000 dictations in one page, of lengths that make many rows
+// taller or shorter than their estimate, and counters on what a scroll may cost: reads of the
+// list's `offsetTop` and of the scroller's `scrollHeight` (each can force a layout), and day labels
+// formatted (Intl). Counted in the page, before it loads; nothing in the app is there for the test.
+async function openLongHistory(page) {
+  await page.addInitScript(() => {
+    const counts = { offsetTop: 0, scrollHeight: 0, dayLabels: 0 };
+    window.__counts = counts;
+    const count = (proto, name, key, when) => {
+      const d = Object.getOwnPropertyDescriptor(proto, name);
+      Object.defineProperty(proto, name, { ...d, get() { if (when(this)) counts[key] += 1; return d.get.call(this); } });
+    };
+    count(HTMLElement.prototype, 'offsetTop', 'offsetTop', (el) => el.id === 'list');
+    count(Element.prototype, 'scrollHeight', 'scrollHeight', (el) => el.tagName === 'MAIN');
+    // Only the day label's formatter names the weekday; a row's time does not. Wrapped where the
+    // page reads Intl.DateTimeFormat, whichever one the clock's stand-in put there.
+    let Current = Intl.DateTimeFormat;
+    function Counted(...args) {
+      const f = new Current(...args);
+      if (!f.resolvedOptions().weekday) return f;
+      return new Proxy(f, {
+        get(t, k) {
+          if (k === 'format') return (d) => { counts.dayLabels += 1; return t.format(d); };
+          const v = Reflect.get(t, k);
+          return typeof v === 'function' ? v.bind(t) : v;
+        },
+      });
+    }
+    Object.defineProperty(Intl, 'DateTimeFormat', { configurable: true, get: () => Counted, set: (v) => { Current = v; } });
+    const words = 'send the weekly update to the team before lunch and mention the release moved to thursday'.split(' ');
+    const now = Date.now();
+    const all = Array.from({ length: 2000 }, (_, i) => {
+      const n = 3 + ((i * 37) % 60);
+      const text = Array.from({ length: n }, (_, k) => words[(i + k) % words.length]).join(' ') + '.';
+      return { id: 2000 - i, started_ms: now - i * 17 * 60000, app: 'Notes', language: 'en', text, state: 'done', message: null, has_audio: true, sample: false, audio_ms: 4000, heard: text, actions: [{ id: 'copy', label: 'Copy', key: '⌘C' }] };
+    });
+    window.__mockOverrides = { home_page: ({ before }) => (before ? [] : all) };
+  });
+  await open(page, 'home.html#history');
+  await expect(page.locator('.row[data-id="2000"]')).toBeVisible();
+}
+const frames = (page, n = 2) => page.evaluate((n) => new Promise((done) => { const step = (k) => (k ? requestAnimationFrame(() => step(k - 1)) : done()); step(n); }), n);
+const resetCounts = (page) => page.evaluate(() => { for (const k in window.__counts) window.__counts[k] = 0; });
+
+// #1191 AC-1: many scroll events in one frame read the viewport once in that frame, not once each.
+test('history-scroll-one-read-per-frame', async ({ page }) => {
+  await openLongHistory(page);
+  await frames(page);
+  await resetCounts(page);
+  await page.evaluate(() => {
+    const main = document.querySelector('main');
+    for (let i = 0; i < 20; i++) main.dispatchEvent(new Event('scroll'));
+  });
+  await frames(page);
+  const counts = await page.evaluate(() => window.__counts);
+  expect(counts.offsetTop).toBeLessThanOrEqual(1);
+  expect(counts.scrollHeight).toBeLessThanOrEqual(1);
+});
+
+// #1191 AC-2, AC-3: scrolling through a long list already shown formats no day label again, while
+// rows mount and are measured; only the rows near the viewport are in the page, and the one at the
+// top of the viewport is there.
+test('history-scroll-no-relabel', async ({ page }) => {
+  await openLongHistory(page);
+  await frames(page);
+  await resetCounts(page);
+  const main = page.locator('main');
+  for (let i = 0; i < 15; i++) {
+    await main.evaluate((m) => { m.scrollTop += 400; });
+    await frames(page);
+  }
+  expect((await page.evaluate(() => window.__counts)).dayLabels).toBe(0);
+  const shown = await page.evaluate(() => {
+    const m = document.querySelector('main').getBoundingClientRect();
+    const rows = [...document.querySelectorAll('#list .row')];
+    return { count: rows.length, covered: rows.some((r) => { const b = r.getBoundingClientRect(); return b.top <= m.top + 1 && b.bottom > m.top; }) };
+  });
+  expect(shown.count).toBeLessThan(60);
+  expect(shown.covered).toBe(true);
+});
+
+// #1191 AC-4: scrolling up through rows that were never drawn, whose measured height differs from
+// their estimate, the row in view moves only by the scroll itself.
+test('history-scroll-up-keeps-place', async ({ page }) => {
+  await openLongHistory(page);
+  const main = page.locator('main');
+  await main.evaluate((m) => { m.scrollTop = 60000; });
+  await frames(page, 4);
+  const firstInView = () => page.evaluate(() => {
+    const top = document.querySelector('main').getBoundingClientRect().top;
+    const row = [...document.querySelectorAll('#list .row')].map((r) => [r, r.getBoundingClientRect().top]).filter(([, t]) => t >= top).sort((a, b) => a[1] - b[1])[0];
+    return { id: row[0].dataset.id, y: row[1] };
+  });
+  const yOf = (id) => page.locator(`.row[data-id="${id}"]`).evaluate((r) => r.getBoundingClientRect().top);
+  for (let i = 0; i < 8; i++) {
+    const before = await firstInView();
+    const scrolled = await main.evaluate((m) => { const from = m.scrollTop; m.scrollTop -= 300; return from - m.scrollTop; });
+    await frames(page, 3);
+    // Rows mounted above measure and correct the scroll; the row stays where the scroll put it.
+    const shift = (await yOf(before.id)) - before.y;
+    expect(Math.abs(shift - scrolled), `step ${i}: moved ${shift} for a scroll of ${scrolled}`).toBeLessThanOrEqual(1);
+  }
+});
+
+// #1191 AC-5: rows and day headings are placed with a transform, not `top`.
+test('history-rows-translate', async ({ page }) => {
+  await openLongHistory(page);
+  const placed = await page.evaluate(() => [...document.querySelectorAll('#list .row, #list .day')].map((el) => ({ top: el.style.top, transform: el.style.transform })));
+  expect(placed.length).toBeGreaterThan(3);
+  for (const p of placed) {
+    expect(p.top).toBe('');
+    expect(p.transform).toMatch(/^translateY\(-?\d+(\.\d+)?px\)$/);
+  }
+});
+
 // Spec 267, AC-10 (R-4, R-6), as amended for #370 (AC-1, AC-3): Correct (⌘E) opens the
 // dictation's details with the whole text selected in an editor, never in the list row; Esc
 // cancels; ⌘↵ saves, the first save asks once, in a modal, before anything is kept; the details
@@ -5164,6 +5279,54 @@ test('calendar-hour-window-shift', async ({ page }) => {
   await page.keyboard.press('ArrowRight');
   await expect.poll(start).toBe(8);
 });
+
+// #1191 AC-6, AC-7 (R-3c, kept with AC-21 and AC-22): a trackpad scroll of less than an hour moves
+// the hours and the items by as many points while the gesture lasts, drawing only what the grid
+// shows; when it ends the window settles on the nearer whole hour; at 00:00 it does not move up.
+test('calendar-hour-window-smooth-scroll', async ({ page }) => {
+  await openWeekAt(page, '2026-11-27T11:20:00+01:00');
+  // The clock held, so the gesture's end comes only when the test says.
+  await page.clock.pauseAt(new Date('2026-11-27T11:20:30+01:00'));
+  const { hour } = await hourWindow(page);
+  const drawn = () => page.locator('.grid').evaluate((g) => ({
+    room: g.clientHeight,
+    labels: Object.fromEntries([...g.querySelectorAll('.hour')].map((el) => [el.textContent, parseFloat(el.style.top)])),
+    blocks: [...g.querySelectorAll('.block')].map((el) => ({ key: el.dataset.key, top: parseFloat(el.style.top), height: parseFloat(el.style.height) })),
+  }));
+  const rest = await drawn();
+  expect(rest.labels['09:00']).toBeCloseTo(hour, 1);
+  await page.locator('.grid').hover();
+  const delta = Math.round(hour * 0.4);
+  await page.mouse.wheel(0, delta);
+  // Mid-gesture: still the 08:00 window, everything drawn `delta` points higher, nothing outside.
+  await expect.poll(() => drawn().then((d) => d.labels['09:00'])).toBeCloseTo(hour - delta, 0);
+  const mid = await drawn();
+  expect((await hourWindow(page)).start).toBe(8);
+  for (const top of Object.values(mid.labels)) expect(top > 0 && top < mid.room).toBe(true);
+  for (const b of mid.blocks) {
+    expect(b.top).toBeGreaterThanOrEqual(-0.5);
+    expect(b.top + b.height).toBeLessThanOrEqual(mid.room + 0.5);
+    const before = rest.blocks.find((r) => r.key === b.key);
+    if (before && before.top >= delta && before.top + before.height <= rest.room) expect(b.top).toBeCloseTo(before.top - delta, 0);
+  }
+  // The gesture ends: 0.4 of an hour settles back on 08:00.
+  await page.clock.runFor(1000);
+  await expect.poll(() => drawn().then((d) => d.labels['09:00'])).toBeCloseTo(hour, 1);
+  expect((await hourWindow(page)).start).toBe(8);
+  // 0.6 of an hour settles on the next one.
+  await page.mouse.wheel(0, Math.round(hour * 0.6));
+  await page.clock.runFor(1000);
+  await expect.poll(start(page)).toBe(9);
+  expect((await drawn()).labels['10:00']).toBeCloseTo(hour, 1);
+  // At 00:00 a scroll up moves nothing.
+  for (let i = 0; i < 12; i++) await page.keyboard.press('Shift+ArrowUp');
+  expect((await hourWindow(page)).start).toBe(0);
+  await page.mouse.wheel(0, -delta);
+  expect((await drawn()).labels['01:00']).toBeCloseTo(hour, 1);
+  await page.clock.runFor(1000);
+  expect((await hourWindow(page)).start).toBe(0);
+});
+const start = (page) => () => hourWindow(page).then((w) => w.start);
 
 // AC-23 (R-3d, R-22a): items wholly outside the window are counted at the column's edge, not drawn;
 // one partly inside is cut at the edge; a note shows its nearest item; ↓ to a hidden item shows it.
