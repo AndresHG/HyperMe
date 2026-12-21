@@ -239,7 +239,7 @@ fn list_item(line: &str) -> bool {
         return true;
     }
     let digits = line.chars().take_while(char::is_ascii_digit).count();
-    digits > 0 && matches!(line[digits..].chars().next(), Some('.' | ')'))
+    digits > 0 && (line[digits..].starts_with(". ") || line[digits..].starts_with(") "))
 }
 
 fn tokens(text: &str) -> Vec<Token> {
@@ -362,24 +362,16 @@ pub fn layout(output: &str, reference: &str) -> Layout {
             sentence[j]
         })
         .collect();
-    let mut candidates: Vec<(usize, usize, usize)> = Vec::new();
-    for (a, &f) in found.iter().enumerate() {
-        for (b, &e) in expected.iter().enumerate() {
-            let distance = f.abs_diff(e);
-            if distance <= 2 {
-                candidates.push((distance, a, b));
-            }
+    // Both lists run in order along the reference, so matching each found break to the first
+    // unused expected one within one sentence is a largest matching.
+    let (mut right, mut next) = (0, 0);
+    for &f in &found {
+        while next < expected.len() && expected[next] + 2 < f {
+            next += 1;
         }
-    }
-    candidates.sort_unstable();
-    let (mut used_found, mut used_expected) =
-        (vec![false; found.len()], vec![false; expected.len()]);
-    let mut right = 0;
-    for (_, a, b) in candidates {
-        if !used_found[a] && !used_expected[b] {
-            used_found[a] = true;
-            used_expected[b] = true;
+        if next < expected.len() && expected[next] <= f + 2 {
             right += 1;
+            next += 1;
         }
     }
     score.breaks = Counts {

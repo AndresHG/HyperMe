@@ -19,7 +19,7 @@ The change is a step after the model (`AppStyle::finish`), so "after" is the sam
 through this build's step (`layout --finish Claude`). Only whitespace changes, so punctuation is
 identical by construction.
 
-| Cleanup | Set | Break F1 | Break ratio | Comma F1 | Stop F1 | Question F1 | Capital F1 |
+| Cleanup | Set | Break F1 (pooled) | Break ratio | Comma F1 | Stop F1 | Question F1 | Capital F1 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | Groq gpt-oss-20b (default), before | all 90 | 0.04 | 0.06 | 0.81 | 0.93 | 0.83 | 0.95 |
 | Groq gpt-oss-20b (default), after | all 90 | 0.71 | 0.82 | 0.81 | 0.93 | 0.83 | 0.95 |
