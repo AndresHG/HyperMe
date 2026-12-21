@@ -2,6 +2,7 @@
 // text runs past its box unless it is cut with an ellipsis, and no two pieces of text overlap.
 // Run: npm test. Update the approved images after a change you mean: npm run update.
 import { test, expect } from '@playwright/test';
+import { appendFileSync } from 'node:fs';
 
 // Text that runs out of its box or lies on other text, in the page `root`, inside the elements
 // that `scope` selects (a sheet, over a page whose text it covers).
@@ -3335,7 +3336,7 @@ test('pill', async ({ page }) => {
 
 // Issue 1194: the voice bars draw once per display frame while recording (AC-1, no 30 fps cap),
 // nothing while still (AC-2), and a recording takes the display's current resolution (AC-3).
-test('pill-voice-rate', async ({ page }) => {
+test('pill-voice-rate', async ({ page }, testInfo) => {
   await open(page, 'pill.html', { width: 120, height: 32 });
   // Every redraw clears the canvas first: count the clears, and the display frames the page got in
   // the same time, so the check holds at whatever rate the machine's display runs (a hosted VM gives
@@ -3352,7 +3353,16 @@ test('pill-voice-rate', async ({ page }) => {
   const onceAFrame = ({ n, frames }) => { expect(frames).toBeGreaterThan(5); expect(n).toBeGreaterThanOrEqual(Math.floor(0.9 * frames)); };
   await page.evaluate(() => window.__mockEmit('pill', { kind: 'recording', label: '', hide_after_ms: null, retry: false }));
   await page.evaluate(() => { for (let i = 0; i < 20; i++) setTimeout(() => window.__mockEmit('level', (i % 5) / 5), i * 50); });
-  onceAFrame(await draws(1000));
+  const recording = await draws(1000);
+  onceAFrame(recording);
+  // Under about 45 Hz a 30 fps cap also draws in every frame, so this display cannot tell the fix
+  // from the bug: say so where the run is read, rather than let green stand for it.
+  if (recording.frames < 45) {
+    const note = `pill-voice-rate: 30 fps cap not checkable at ${recording.frames} Hz (once a frame checked only)`;
+    testInfo.annotations.push({ type: 'not checkable', description: note });
+    console.log(note);
+    if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `> ${note}\n`);
+  }
   await page.evaluate(() => window.__mockEmit('pill', { kind: 'working', label: '', hide_after_ms: null, retry: false }));
   onceAFrame(await draws(500));
   await page.evaluate(() => window.__mockEmit('pill', { kind: 'done', label: 'Pasted', hide_after_ms: null, retry: false }));
