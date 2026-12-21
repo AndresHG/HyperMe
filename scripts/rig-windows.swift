@@ -42,7 +42,8 @@
 //       whose alpha is above N (default 32 of 255) in points from the window's top-left, the
 //       number of such pixels in the outermost column or row on each side (left, right, top,
 //       bottom), and `cut`: 1 when any side named by --sides (default all four) has one, else 0.
-//       First lines: `# pixels window=N mode=sck` or `mode=screencapture reason=...`; last,
+//       First line: `# pixels window=N mode=sck ... start_ns=T` (T, the uptime nanoseconds that ms
+//       counts from, so other logs on that clock line up) or `mode=screencapture ... reason=...`; last,
 //       `# cost frames=N complete=C seconds=S cpu_ms=C`, also printed. If ScreenCaptureKit is
 //       refused, cannot start or sends no frame in 1 s, it falls back to `screencapture -l` at the
 //       rate that comes and says so in the mode line; --fallback forces that (its own check).
@@ -485,7 +486,7 @@ func pixels(target: String, seconds: Double, out: String, alpha: UInt8, sides: S
         reason = why
         if let stream {
             // The mode line goes first: frames wait until it is written.
-            header = "# pixels window=\(id) mode=sck alpha=\(alpha) sides=\(sides)"
+            header = "# pixels window=\(id) mode=sck alpha=\(alpha) sides=\(sides) start_ns=\(log.start)"
             // A stream that sends nothing in its first second is as good as refused.
             spin(until: min(deadline, DispatchTime.now().uptimeNanoseconds + 1_000_000_000)) { log.count > 0 }
             if log.count > 0 || DispatchTime.now().uptimeNanoseconds >= deadline {
@@ -504,7 +505,7 @@ func pixels(target: String, seconds: Double, out: String, alpha: UInt8, sides: S
         }
     }
     if header.isEmpty {
-        header = "# pixels window=\(id) mode=screencapture alpha=\(alpha) sides=\(sides) reason=\"\(reason)\""
+        header = "# pixels window=\(id) mode=screencapture alpha=\(alpha) sides=\(sides) start_ns=\(log.start) reason=\"\(reason)\""
         screencaptures(id, log: log, until: deadline, above: alpha)
     }
     let wall = Double(DispatchTime.now().uptimeNanoseconds - log.start) / 1e9
