@@ -866,12 +866,12 @@ history_shown() { [ "$(js home "return location.hash.startsWith('#history') && !
 history_long() { [ "$(js home "const m = document.querySelector('main'); const w = window.__flickSeen = window.__flickSeen || {ids: [], stops: []};
   for (const r of document.querySelectorAll('#list .row')) w.ids.push('r' + r.dataset.id);
   w.stops.push(m.scrollTop); m.scrollTop = m.scrollHeight; return m.scrollHeight > 46000")" = true ]; }
-# The cold flick's start: just above a loading stop deep in the list, so neither that stop's rows
-# nor the one before's are drawn while the flick runs (the overscan is 600 pt each way), or empty
-# when no stop is deep enough.
+# The cold flick's start <travel>: just above a loading stop deep in the list, so neither that
+# stop's rows nor the one before's are drawn while a flick of <travel> points runs (the overscan
+# is 600 pt each way), or empty when no stop is deep enough.
 cold_start() {
   js home "const m = document.querySelector('main'); const vh = m.clientHeight; const s = [...new Set(window.__flickSeen.stops)].sort((a, b) => a - b);
-    for (let k = s.length - 1; k > 0; k--) { const at = s[k] - vh - 1300; if (at > 20000 && at - 3300 > s[k - 1] + vh + 600) return at; } return ''" | jq -r .
+    for (let k = s.length - 1; k > 0; k--) { const at = s[k] - vh - 1300; if (at > 20000 && at - $1 > s[k - 1] + vh + 600) return at; } return ''" | jq -r .
 }
 # shellcheck disable=SC2329 # called through until_n
 grid_shown() { [ "$(js home "return !!document.querySelector('.grid .hour')")" = true ]; }
@@ -902,7 +902,9 @@ features = [\"gmail\", \"calendar\"]"; then
     flick_record "$history_recorder" main -1500 "$flick_up" || say "#   run 2f: the flick back up was not recorded"
     # The rows drawn so far, for the verdict to say how cold the cold flick was.
     { js home "return JSON.stringify(window.__flickSeen.ids)" | jq -r .; } > "$flick_seen" 2> /dev/null
-    cold=$(cold_start)
+    # As far as the flick up went, and half as far again (the cold one may glide further).
+    travel=$(jq '.frames | (.[0][1] - .[-1][1]) | fabs * 1.5 | round' "$flick_up" 2> /dev/null || echo 3300)
+    cold=$(cold_start "${travel:-3300}")
     if [ -z "$cold" ] || [ "$cold" = null ]; then
       say "#   run 2f: no loading stop deep enough for a cold flick: $(js home 'return JSON.stringify(window.__flickSeen.stops)')"
     else

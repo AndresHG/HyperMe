@@ -565,7 +565,7 @@
 
 <svelte:window {onkeydown} />
 
-<section id="history" aria-labelledby="history-title">
+<section id="page-history" aria-labelledby="history-title">
   <header>
     <div>
       <h1 id="history-title">History</h1>

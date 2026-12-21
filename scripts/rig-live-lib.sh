@@ -1175,9 +1175,11 @@ night_word() { # <checks> <final report> <unreliable> <quarantined>
 # rows and day headings in view. <down> a flick towards the end over rows not yet drawn; <up> the
 # same flick back over the rows it measured; <cold> the same flick up from deep in the list, over
 # rows never drawn, whose heights the list only estimated; <seen> the keys of the rows drawn before
-# the cold flick while the list loaded (a JSON list): with the warm flicks' rows, no more than
-# FLICK_MAX_WARM of the rows that come into view during the cold flick may be among them, or the
-# flick was not cold and is not measured. In every frame the rows neither overlap
+# the cold flick while the list loaded (a JSON list). With the warm flicks' rows, those are the
+# rows drawn before the cold flick reached them: the cold stretch is the flick's travel until the
+# first of them comes into view, and it must be at least FLICK_MIN_COLD of the flick's measured
+# travel, or the flick was not cold and is not measured (a long momentum that ends over warm rows
+# is still measured). In every frame the rows neither overlap
 # nor leave a gap in the viewport; between frames the first row in view never moves against the
 # flick (FLICK_SLACK_PT); <cold> covers at least FLICK_MIN_SHARE of <up>'s distance, so measuring
 # rows on the way does not cut the momentum short. A flick that moved under FLICK_MIN_PT, or a
@@ -1185,7 +1187,7 @@ night_word() { # <checks> <final report> <unreliable> <quarantined>
 FLICK_SLACK_PT=0.5
 FLICK_MIN_PT=200
 FLICK_MIN_SHARE=0.9
-FLICK_MAX_WARM=0.1
+FLICK_MIN_COLD=0.5
 flick_stats() { # <recording> <direction 1|-1>
   jq -c --argjson dir "$2" --argjson slack "$FLICK_SLACK_PT" '
     def tops: map({key: .[0], value: .[1]}) | from_entries;
@@ -1212,15 +1214,16 @@ flick_stats() { # <recording> <direction 1|-1>
 flick_verdict() { # <down> <up> <cold> <seen>
   local name file dir stats red=0 moved=() i=0 cold
   [ -r "${4:-}" ] || { echo "not measured: no list of the rows drawn before at '${4:-}'"; return 3; }
-  [ -r "$1" ] && [ -r "$2" ] && [ -r "$3" ] && cold=$(jq -rn --slurpfile seen "$4" --slurpfile down "$1" --slurpfile up "$2" --slurpfile cold "$3" --argjson most "$FLICK_MAX_WARM" '
+  [ -r "$1" ] && [ -r "$2" ] && [ -r "$3" ] && cold=$(jq -rn --slurpfile seen "$4" --slurpfile down "$1" --slurpfile up "$2" --slurpfile cold "$3" --argjson least "$FLICK_MIN_COLD" '
     ([$seen[0][], ($down[0], $up[0] | .frames[][5][][0])] | map({key: ., value: true}) | from_entries) as $warm
     | ($cold[0].frames) as $f
     | ([$f[0][5][][0]] | map({key: ., value: true}) | from_entries) as $first
-    | ([$f[][5][][0] | select(startswith("r") and ($first[.] | not))] | unique) as $entered
-    | ([$entered[] | select($warm[.])] | length) as $n
-    | if ($entered | length) < 10 then "not measured: only \($entered | length) rows came into view during the cold flick"
-      elif $n > $most * ($entered | length) then "not measured: \($n) of the \($entered | length) rows the cold flick brought into view were drawn before: it was not cold"
-      else "cold: \($n) of the \($entered | length) rows it brought into view were drawn before" end' 2> /dev/null)
+    | ([$f | to_entries[] | select(any(.value[5][][0]; startswith("r") and ($first[.] | not) and $warm[.])) | .key] | first) as $hit
+    | (($f[-1][1] - $f[0][1]) | fabs) as $travel
+    | ((if $hit == null then $f[-1][1] else $f[$hit][1] end) - $f[0][1] | fabs) as $coldpt
+    | if $travel == 0 then "not measured: the cold flick did not move the list"
+      elif $coldpt < $least * $travel then "not measured: the cold flick reached rows drawn before after \($coldpt) of its \($travel) pt: it was not cold"
+      else "cold for \($coldpt) of its \($travel) pt" end' 2> /dev/null)
   if [ -n "${cold:-}" ]; then
     echo "$cold"
     case $cold in "not measured"*) return 3 ;; esac

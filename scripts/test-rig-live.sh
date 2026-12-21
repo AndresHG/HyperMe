@@ -1138,13 +1138,15 @@ flick_is() {
   flick_case "$@" > flick.out || got=$?
   [ "$got" -eq "$want" ] && grep -q "$words" flick.out
 }
-expect 0 "#1191: flicks that move with the scroll, rows whole, cold as far as warm, are green" flick_is 0 "cold: 0 of" 30
-expect 0 "#1191: a cold flick at 90% of the warm one is green" flick_is 0 "cold: 0 of" 27
+expect 0 "#1191: flicks that move with the scroll, rows whole, cold as far as warm, are green" flick_is 0 "cold for" 30
+expect 0 "#1191: a cold flick at 90% of the warm one is green" flick_is 0 "cold for" 27
 expect 0 "#1191: a cold flick cut to 80% of the warm one is red" flick_is 1 "cut the momentum short" 24
 expect 0 "#1191: rows overlapping in a frame are red" flick_is 1 "overlap r" 30 overlap
 expect 0 "#1191: a blank between rows is red" flick_is 1 "gap r" 30 gap
 expect 0 "#1191: the row in view moving against the flick is red" flick_is 1 "against the flick" 30 against
 expect 0 "#1191: a cold flick over rows drawn before is not measured" flick_is 3 "it was not cold" 30 "" '["r990","r991","r992","r993","r994","r995","r996","r997","r998","r999","r980","r981","r982"]'
+# Rows drawn before only where the momentum ends (the last fifth of the travel): still measured.
+expect 0 "#1191: a cold flick that ends over rows drawn before is measured" flick_is 0 "cold for" 30 "" '["r985","r984"]'
 flick_not_measured() { flick_case 30 > /dev/null; flick_file up.json -1 1 40; flick_verdict down.json up.json cold.json seen.json > /dev/null; [ $? -eq 3 ]; }
 expect 0 "#1191: a flick that did not land is not measured" flick_not_measured
 flick_missing() { flick_verdict down.json nothing.json cold.json seen.json > /dev/null; [ $? -eq 3 ]; }

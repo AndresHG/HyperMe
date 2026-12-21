@@ -118,7 +118,7 @@ test('home-today-and-hints', async ({ page }) => {
   await open(page, 'home.html#home');
   await expect(page.locator('#today-root')).toBeVisible();
   await expect(page.locator('nav .hint')).toContainText('Say "Hyper, …" for a command.');
-  await expect(page.locator('#home header')).toContainText('Say "Hyper, add a task…"');
+  await expect(page.locator('#page-home header')).toContainText('Say "Hyper, add a task…"');
 });
 
 // #1029 AC-1, AC-4, AC-6, AC-7, AC-8 (as the owner picked on #1048): Today's rows in Home at the
@@ -453,7 +453,7 @@ test('settings-commands-points-to-advanced', async ({ page }) => {
   await page.evaluate(() => window.openSettings('commands'));
   const here = page.locator('#commands-model-here');
   await expect(here).toHaveText('Model: Automatic (Anthropic claude-haiku-5-5) · Change in Advanced');
-  await expect(page.locator('#commands [role="radiogroup"]')).toHaveCount(0);
+  await expect(page.locator('#page-commands [role="radiogroup"]')).toHaveCount(0);
   await here.getByRole('link', { name: 'Change in Advanced' }).click();
   await expect(page.locator('#commands-model')).toBeVisible();
   await expect(page.locator('.settings nav a[href="#advanced"]')).toBeVisible();
@@ -561,7 +561,7 @@ test('connect-dialog-example', async ({ page }) => {
 // taller or shorter than their estimate, and counters on what a scroll may cost: reads of the
 // list's `offsetTop` and of the scroller's `scrollHeight` (each can force a layout), and day labels
 // formatted (Intl). Counted in the page, before it loads; nothing in the app is there for the test.
-async function openLongHistory(page) {
+async function openLongHistory(page, opener = open) {
   await page.addInitScript(() => {
     const counts = { offsetTop: 0, scrollHeight: 0, dayLabels: 0 };
     window.__counts = counts;
@@ -609,15 +609,49 @@ async function openLongHistory(page) {
     });
     window.__mockOverrides = { home_page: ({ before }) => (before ? [] : all) };
   });
-  // `#history/0` opens History as `#history` does (no dictation 0), but names no element: with
-  // `#history`, WebKit keeps the scroll on the fragment's target, <section id="history">, while
-  // layout changes, and under load it put the list back at the section's top after each scroll
-  // (#1203).
-  await open(page, 'home.html#history/0');
+  await opener(page, 'home.html#history');
   await expect(page.locator('.row[data-id="2000"]')).toBeVisible();
 }
 const frames = (page, n = 2) => page.evaluate((n) => new Promise((done) => { const step = (k) => (k ? requestAnimationFrame(() => step(k - 1)) : done()); step(n); }), n);
 const resetCounts = (page) => page.evaluate(() => { for (const k in window.__counts) window.__counts[k] = k === 'perFrame' ? {} : 0; });
+
+// #1203: Home opens a section by its hash, and no element may carry that hash as its id. When
+// History's section was `id="history"`, WebKit kept the scroll on the fragment's target, on each
+// layout, until the page finished loading: under CPU load the wheel and ↓ were put back at the
+// section's top while the list measured its rows. An image that takes 8 s holds the page's load
+// open here, as the load did.
+test('history-hash-scrolls', async ({ page }) => {
+  await page.route('**/slow-load.png', async (route) => {
+    await new Promise((r) => setTimeout(r, 8000));
+    await route.fulfill({ status: 404 }).catch(() => {});
+  });
+  await page.addInitScript(() => {
+    document.addEventListener('DOMContentLoaded', () => { const img = document.createElement('img'); img.src = '/slow-load.png'; img.alt = ''; img.hidden = true; document.body.append(img); });
+  });
+  await openLongHistory(page, async (p, url) => {
+    await p.clock.setFixedTime(new Date('2026-11-27T09:30:00+01:00'));
+    await p.setViewportSize({ width: 900, height: 600 });
+    await p.goto(url, { waitUntil: 'domcontentloaded' });
+  });
+  expect(await page.evaluate(() => document.readyState)).not.toBe('complete');
+  const main = page.locator('main');
+  const box = await main.boundingBox();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  for (let i = 1; i <= 3; i++) {
+    const from = await main.evaluate((m) => m.scrollTop);
+    await page.mouse.wheel(0, 500);
+    await expect.poll(() => main.evaluate((m) => m.scrollTop), { message: `wheel ${i}`, timeout: 1500 }).toBeGreaterThan(from + 400);
+  }
+  // ↓ walks the rows down from the first; the selected row stays in view as the list scrolls.
+  await main.evaluate((m) => { m.scrollTop = 0; });
+  await page.keyboard.press('ArrowDown');
+  await expect(page.locator('.row[data-id="2000"]')).toHaveClass(/sel/);
+  const before = await main.evaluate((m) => m.scrollTop);
+  for (let i = 0; i < 12; i++) await page.keyboard.press('ArrowDown');
+  await expect(page.locator('.row.sel')).toBeInViewport();
+  expect(await main.evaluate((m) => m.scrollTop)).toBeGreaterThan(before + 400);
+  expect(await page.evaluate(() => document.readyState), 'the page still loading throughout').not.toBe('complete');
+});
 
 // #1191 AC-1: many scroll events in one frame read the viewport once in that frame, not once each.
 test('history-scroll-one-read-per-frame', async ({ page }) => {
@@ -2343,7 +2377,7 @@ test('home-dictation-key', async ({ page }) => {
   await open(page, 'home.html#chat');
   const sidebar = page.locator('nav .hint');
   await expect(sidebar).toHaveText('Hold Right Option to dictate. Say "Hyper, …" for a command.');
-  await expect(page.locator('#chat .hint', { hasText: 'to dictate' })).toHaveText('↵ to send · ⇧↵ for a new line · hold Right Option to dictate');
+  await expect(page.locator('#page-chat .hint', { hasText: 'to dictate' })).toHaveText('↵ to send · ⇧↵ for a new line · hold Right Option to dictate');
   await page.evaluate(() => window.openSettings('shortcuts'));
   await page.evaluate(() => { window.__mockOverrides.home_info = { ...window.__mockOverrides.home_info, dictation_key: '⌃⌥Space' }; });
   await page.evaluate(() => window.closeSettings());
@@ -2387,16 +2421,16 @@ test('home-chat', async ({ page, baseURL }) => {
   await expect(page.locator('nav a[data-id="chat"]')).toContainText('Chat');
   // Layout amendment of 5 December 2026 (L-1, L-2): no list of chats beside Home's sidebar; it
   // opens from the Chats button.
-  await expect(page.locator('#chat [role="listbox"]')).toHaveCount(0);
+  await expect(page.locator('#page-chat [role="listbox"]')).toHaveCount(0);
   await page.locator('#chat-list-button').click();
-  const list = page.locator('#chat [role="listbox"]');
+  const list = page.locator('#page-chat [role="listbox"]');
   await expect(list.locator('h2').first()).toHaveText(/Today/);
   await expect(list.locator('.thread').first()).toContainText('¿Cuándo es el dentista?');
   await page.keyboard.press('Escape');
   await expect(list).toHaveCount(0);
   await expect(page.locator('#chat-list-button')).toBeFocused();
   // Plain text, never HTML: the tag shows as text and nothing runs; the link is a link.
-  const answer = page.locator('#chat .answer').first();
+  const answer = page.locator('#page-chat .answer').first();
   await expect(answer).toContainText('<img src=x onerror=');
   await expect(answer.locator('img')).toHaveCount(0);
   await expect(answer.locator('a')).toHaveText('https://example.com/cita');
@@ -2413,20 +2447,20 @@ test('home-chat', async ({ page, baseURL }) => {
   await expect(list.locator('.thread')).toHaveCount(2);
   // The list with its search, over the page (L-2).
   await expect(page).toHaveScreenshot('home-chat-list.png');
-  expect(await layoutProblems(page, '#chat .popover')).toEqual([]);
+  expect(await layoutProblems(page, '#page-chat .popover')).toEqual([]);
   // Arrows and ↵ open a chat from the search field; the list closes (L-2).
   await page.keyboard.press('ArrowDown');
   await page.keyboard.press('Enter');
   await expect(list).toHaveCount(0);
   // A thread of 20 turns takes no more; the newest turn is in view (L-3).
-  await expect(page.locator('#chat .ask .note')).toHaveText('Start a new question to keep going');
-  await expect(page.locator('#chat textarea')).toHaveCount(0);
-  await expect(page.locator('#chat .answer', { hasText: 'Answer 20' })).toBeInViewport();
+  await expect(page.locator('#page-chat .ask .note')).toHaveText('Start a new question to keep going');
+  await expect(page.locator('#page-chat textarea')).toHaveCount(0);
+  await expect(page.locator('#page-chat .answer', { hasText: 'Answer 20' })).toBeInViewport();
   await expect(page).toHaveScreenshot('home-chat.png');
   expect(await layoutProblems(page)).toEqual([]);
   // The conversation has most of the width: at 900 points its column is the whole content area,
   // and at 1400 it stays a readable 720 points, centred (L-3).
-  const column = () => page.locator('#chat .column').boundingBox();
+  const column = () => page.locator('#page-chat .column').boundingBox();
   expect((await column()).width).toBeGreaterThan(600);
   await page.setViewportSize({ width: 1400, height: 800 });
   await expect.poll(async () => (await column()).width).toBe(720);
@@ -2437,15 +2471,15 @@ test('home-chat', async ({ page, baseURL }) => {
   expect(await layoutProblems(page)).toEqual([]);
   // New question: the page offers the recent chats and the field (L-4).
   await page.keyboard.press('Meta+n');
-  await expect(page.locator('#chat .landing .recent .thread')).toHaveCount(2);
+  await expect(page.locator('#page-chat .landing .recent .thread')).toHaveCount(2);
   // By day, like the Chats list: each row the name and the time (owner, 6 December 2026).
-  await expect(page.locator('#chat .landing .recent h2')).toHaveText(['Today', 'Yesterday']);
-  await expect(page.locator('#chat .landing .recent .thread .time').first()).toHaveText('10:29');
-  await expect(page.locator('#chat textarea')).toHaveAttribute('placeholder', 'Ask a question');
+  await expect(page.locator('#page-chat .landing .recent h2')).toHaveText(['Today', 'Yesterday']);
+  await expect(page.locator('#page-chat .landing .recent .thread .time').first()).toHaveText('10:29');
+  await expect(page.locator('#page-chat textarea')).toHaveAttribute('placeholder', 'Ask a question');
   await expect(page).toHaveScreenshot('home-chat-new.png');
   expect(await layoutProblems(page)).toEqual([]);
-  await page.locator('#chat .landing .recent .thread', { hasText: 'Peru' }).click();
-  await expect(page.locator('#chat .ask .note')).toHaveText('Start a new question to keep going');
+  await page.locator('#page-chat .landing .recent .thread', { hasText: 'Peru' }).click();
+  await expect(page.locator('#page-chat .ask .note')).toHaveText('Start a new question to keep going');
   await page.setViewportSize({ width: 900, height: 600 });
   expect(outside).toEqual([]);
   // Leaving the page lets go of the open thread (with Keep chats off it goes, R-20).
@@ -2484,17 +2518,17 @@ test('home-chat-mail', async ({ page }) => {
   await open(page, 'home.html#chat/5');
   // The list of chats is the Chats pop-up (spec 271, L-2).
   await page.locator('#chat-list-button').click();
-  const list = page.locator('#chat [role="listbox"]');
+  const list = page.locator('#page-chat [role="listbox"]');
   await expect(list.locator('.thread').first()).toContainText('Alex Rivera · Invoice 1042');
   await expect(list.locator('.thread.on')).toContainText('Alex Rivera · Invoice 1042');
   await page.keyboard.press('Escape');
   await expect(list).toHaveCount(0);
-  const answer = page.locator('#chat .answer').first();
+  const answer = page.locator('#page-chat .answer').first();
   await expect(answer).toContainText('<b>Pay here</b>: [portal](https://pay.example.test/1042)');
   await expect(answer.locator('a, b')).toHaveCount(0);
-  await expect(page.locator('#chat .answer').nth(1)).toHaveText('Draft saved in Gmail');
+  await expect(page.locator('#page-chat .answer').nth(1)).toHaveText('Draft saved in Gmail');
   // R-23a: a draft's line offers no Regenerate or Switch model.
-  await expect(page.locator('#chat .turns button', { hasText: 'Regenerate' })).toHaveCount(0);
+  await expect(page.locator('#page-chat .turns button', { hasText: 'Regenerate' })).toHaveCount(0);
   await expect(page).toHaveScreenshot('home-chat-mail.png');
   expect(await layoutProblems(page)).toEqual([]);
   // A search that leaves the open mail thread out of the list changes nothing in it: still no
@@ -2503,14 +2537,14 @@ test('home-chat-mail', async ({ page }) => {
   await page.locator('#chat-search input').fill('Peru');
   await expect(list.locator('.thread')).toHaveCount(1);
   await expect(answer.locator('a, b')).toHaveCount(0);
-  await expect(page.locator('#chat .turns button', { hasText: 'Regenerate' })).toHaveCount(0);
+  await expect(page.locator('#page-chat .turns button', { hasText: 'Regenerate' })).toHaveCount(0);
   await page.locator('#chat-search input').fill('');
   // The cleared search reloads the list after its debounce and moves the rows; wait for it, or
   // the click lands on a row that moved (#601).
   await expect(list.locator('.thread')).toHaveCount(2);
   // Another thread keeps its links (spec 271, R-18).
   await list.locator('.thread', { hasText: 'Peru' }).click();
-  await expect(page.locator('#chat .answer a')).toHaveText('https://example.com/peru');
+  await expect(page.locator('#page-chat .answer a')).toHaveText('https://example.com/peru');
 });
 
 // Spec 381 slice 5 (AC-14, R-21): two threads fit "summarize the mail from Alex": the card shows
@@ -2547,24 +2581,24 @@ test('home-chat-new-question-streams', async ({ page }) => {
     };
   });
   await open(page, 'home.html#chat', { width: 900, height: 600 });
-  await expect(page.locator('#chat .answer')).toHaveText('Lima');
+  await expect(page.locator('#page-chat .answer')).toHaveText('Lima');
   await page.keyboard.press('Meta+n');
-  await expect(page.locator('#chat .landing')).toBeVisible();
-  await page.locator('#chat textarea').fill('When is the offsite?');
-  await page.locator('#chat textarea').press('Enter');
-  await expect(page.locator('#chat .landing')).toHaveCount(0);
-  await expect(page.locator('#chat .turns')).toContainText('When is the offsite?');
+  await expect(page.locator('#page-chat .landing')).toBeVisible();
+  await page.locator('#page-chat textarea').fill('When is the offsite?');
+  await page.locator('#page-chat textarea').press('Enter');
+  await expect(page.locator('#page-chat .landing')).toHaveCount(0);
+  await expect(page.locator('#page-chat .turns')).toContainText('When is the offsite?');
   // The first progress names the new thread: the answer keeps streaming in view.
   await page.evaluate(() => window.__mockEmit('chat://progress', [2, 'At the lake']));
-  await expect(page.locator('#chat .turns .answer').last()).toHaveText('At the lake');
+  await expect(page.locator('#page-chat .turns .answer').last()).toHaveText('At the lake');
   await page.evaluate(() => window.__mockEmit('chat://progress', [2, 'At the lake, Fri']));
-  await expect(page.locator('#chat .turns .answer').last()).toHaveText('At the lake, Fri');
-  await expect(page.locator('#chat .landing')).toHaveCount(0);
+  await expect(page.locator('#page-chat .turns .answer').last()).toHaveText('At the lake, Fri');
+  await expect(page.locator('#page-chat .landing')).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'New question (⌘N)' })).toBeEnabled();
   // Done: the thread opens with its saved answer.
   await page.evaluate(() => window.__finish());
-  await expect(page.locator('#chat .turns .answer')).toHaveText('At the lake, Friday');
-  await expect(page.locator('#chat .landing')).toHaveCount(0);
+  await expect(page.locator('#page-chat .turns .answer')).toHaveText('At the lake, Friday');
+  await expect(page.locator('#page-chat .landing')).toHaveCount(0);
 });
 
 // Issue 644 AC-2 (review of PR 649): a mail summary typed in a new Chat whose card shows instead
@@ -2583,17 +2617,17 @@ test('home-chat-typed-mail-card-announces-nothing', async ({ page }) => {
     };
   });
   await open(page, 'home.html#chat', { width: 900, height: 600 });
-  await expect(page.locator('#chat .answer')).toHaveText('Lima');
+  await expect(page.locator('#page-chat .answer')).toHaveText('Lima');
   await page.keyboard.press('Meta+n');
-  await page.locator('#chat textarea').fill('resume el correo de Northwind');
-  await page.locator('#chat textarea').press('Enter');
+  await page.locator('#page-chat textarea').fill('resume el correo de Northwind');
+  await page.locator('#page-chat textarea').press('Enter');
   const reloads = () => page.evaluate(() => window.__mockInvokes.filter((i) => i.cmd === 'chat_threads').length);
   const before = await reloads();
   await page.evaluate(() => window.__finish());
   await expect.poll(reloads).toBeGreaterThan(before);
-  await expect(page.locator('#chat p.sr[aria-live]')).toHaveText('');
-  await expect(page.locator('#chat .landing')).toBeVisible();
-  await expect(page.locator('#chat textarea')).toHaveValue('');
+  await expect(page.locator('#page-chat p.sr[aria-live]')).toHaveText('');
+  await expect(page.locator('#page-chat .landing')).toBeVisible();
+  await expect(page.locator('#page-chat textarea')).toHaveValue('');
 });
 
 // L-2, L-4, review of PR 511: ↵ right after a search was sent, before it answers, opens a row of
@@ -2615,16 +2649,16 @@ test('home-chat-list-enter-waits-for-search', async ({ page }) => {
     };
   });
   await open(page, 'home.html#chat', { width: 900, height: 600 });
-  await expect(page.locator('#chat .answer')).toHaveText('Answer 1');
+  await expect(page.locator('#page-chat .answer')).toHaveText('Answer 1');
   await page.keyboard.press('Meta+n');
-  await expect(page.locator('#chat .landing .recent .thread')).toHaveCount(5);
-  await page.locator('#chat .landing .all').click();
+  await expect(page.locator('#page-chat .landing .recent .thread')).toHaveCount(5);
+  await page.locator('#page-chat .landing .all').click();
   await page.locator('#chat-search input').pressSequentially('piano');
   // The search of the whole word is sent and has not answered.
   await expect.poll(() => page.evaluate(() => window.__mockInvokes.filter((i) => i.cmd === 'chat_search').at(-1)?.args?.query)).toBe('piano');
   await page.keyboard.press('Enter');
   await page.evaluate(() => window.__answerSearch());
-  await expect(page.locator('#chat .answer')).toHaveText('Answer 7');
+  await expect(page.locator('#page-chat .answer')).toHaveText('Answer 7');
   // The recent chats behind a search keep every chat.
   await page.keyboard.press('Meta+n');
   await page.locator('#chat-list-button').click();
@@ -2633,9 +2667,9 @@ test('home-chat-list-enter-waits-for-search', async ({ page }) => {
   // whole word, or the answer goes to an older one and is dropped (it timed out on a slower Mac).
   await expect.poll(() => page.evaluate(() => window.__mockInvokes.filter((i) => i.cmd === 'chat_search').at(-1)?.args?.query)).toBe('garden');
   await page.evaluate(() => window.__answerSearch());
-  await expect(page.locator('#chat [role="listbox"] [role="option"]')).toHaveCount(1);
-  await expect(page.locator('#chat .landing .recent .thread')).toHaveCount(5);
-  await expect(page.locator('#chat .landing .recent .thread').first()).toContainText('About the dentist');
+  await expect(page.locator('#page-chat [role="listbox"] [role="option"]')).toHaveCount(1);
+  await expect(page.locator('#page-chat .landing .recent .thread')).toHaveCount(5);
+  await expect(page.locator('#page-chat .landing .recent .thread').first()).toContainText('About the dentist');
 });
 
 // #1098: a menu whose only item is destructive (Chat's "Delete chat…") draws no separator above
@@ -2654,7 +2688,7 @@ test('home-chat-more-menu-no-lone-separator', async ({ page }) => {
     };
   });
   await open(page, 'home.html#chat/1', { width: 720, height: 480 });
-  await expect(page.locator('#chat .answer').first()).toHaveText('Lima.');
+  await expect(page.locator('#page-chat .answer').first()).toHaveText('Lima.');
   await page.getByRole('button', { name: 'More actions for this chat' }).click();
   const item = page.getByRole('menu', { name: 'Chat actions' }).getByRole('menuitem', { name: 'Delete chat…' });
   await expect(item).toBeVisible();
@@ -2688,20 +2722,20 @@ test('home-chat-thread', async ({ page }) => {
   });
   const turnsAsked = (id) => page.evaluate((id) => window.__mockInvokes.filter((c) => c.cmd === 'chat_turns' && c.args.thread === id).length, id);
   await open(page, 'home.html#chat/1');
-  const list = page.locator('#chat [role="listbox"]');
+  const list = page.locator('#page-chat [role="listbox"]');
   // The list of chats opens from the Chats button (layout amendment, L-2).
   const showList = () => page.locator('#chat-list-button').click();
   await showList();
   await expect(list.locator('.thread.on')).toContainText('Capital of Peru?');
-  await expect(page.locator('#chat .answer').first()).toHaveText('Lima.');
+  await expect(page.locator('#page-chat .answer').first()).toHaveText('Lima.');
   // The user goes to the newer thread; a later card of thread 1 opens it again, with the same
   // address, and the thread left goes as R-20 says with Keep chats off.
   await list.locator('.thread', { hasText: 'Typed later' }).click();
-  await expect(page.locator('#chat .answer').first()).toHaveText('Newer.');
+  await expect(page.locator('#page-chat .answer').first()).toHaveText('Newer.');
   await page.evaluate(() => window.openAt('chat/1'));
   await showList();
   await expect(list.locator('.thread.on')).toContainText('Capital of Peru?');
-  await expect(page.locator('#chat .answer').first()).toHaveText('Lima.');
+  await expect(page.locator('#page-chat .answer').first()).toHaveText('Lima.');
   await expect.poll(() => page.evaluate(() => window.__mockInvokes.filter((c) => c.cmd === 'chat_close').map((c) => c.args.thread))).toContain(2);
   // The card's answer finished after it was opened here: Chat reads the thread again.
   const before = await turnsAsked(1);
@@ -2712,7 +2746,7 @@ test('home-chat-thread', async ({ page }) => {
   await page.evaluate(() => window.openAt('chat/99'));
   await showList();
   await expect(list.locator('.thread.on')).toContainText('Typed later');
-  expect(await layoutProblems(page, '#chat .popover')).toEqual([]);
+  expect(await layoutProblems(page, '#page-chat .popover')).toEqual([]);
   await page.keyboard.press('Escape');
   expect(await layoutProblems(page)).toEqual([]);
 });
@@ -2751,11 +2785,11 @@ test('home-chat-thread-past-200', async ({ page }) => {
         : [],
     };
   });
-  const list = page.locator('#chat [role="listbox"]');
+  const list = page.locator('#page-chat [role="listbox"]');
   const showList = () => page.locator('#chat-list-button').click();
   // AC-1: thread 7 is the 244th newest, past the page of 200.
   await open(page, 'home.html#chat/7');
-  await expect(page.locator('#chat .answer').first()).toHaveText('Answer 7');
+  await expect(page.locator('#page-chat .answer').first()).toHaveText('Answer 7');
   await showList();
   await expect(list.locator('.thread.on')).toHaveCount(1);
   await expect(list.locator('.thread.on')).toContainText('Question 7');
@@ -2771,7 +2805,7 @@ test('home-chat-thread-past-200', async ({ page }) => {
   // Review of PR 771 by the verifier: picking another thread drops the older row at once, so
   // the list is the newest 200 again, without waiting for a reload.
   await list.locator('.thread', { hasText: /^Question 250\b/ }).click();
-  await expect(page.locator('#chat .answer').first()).toHaveText('Answer 250');
+  await expect(page.locator('#page-chat .answer').first()).toHaveText('Answer 250');
   await showList();
   await expect(list.locator('.thread.on')).toContainText('Question 250');
   await expect(list.locator('.thread', { hasText: /^Question 7\b/ })).toHaveCount(0);
@@ -2779,7 +2813,7 @@ test('home-chat-thread-past-200', async ({ page }) => {
   await page.keyboard.press('Escape');
   // AC-2: a thread already deleted opens the newest.
   await page.evaluate(() => window.openAt('chat/9999'));
-  await expect(page.locator('#chat .answer').first()).toHaveText('Answer 250');
+  await expect(page.locator('#page-chat .answer').first()).toHaveText('Answer 250');
   await showList();
   await expect(list.locator('.thread.on')).toContainText('Question 250');
   await expect(list.locator('.thread', { hasText: /^Question 7\b/ })).toHaveCount(0);
@@ -2813,17 +2847,17 @@ test('home-chat-thread-past-200-follow-up', async ({ page }) => {
       },
     };
   });
-  const list = page.locator('#chat [role="listbox"]');
+  const list = page.locator('#page-chat [role="listbox"]');
   const showList = () => page.locator('#chat-list-button').click();
   await open(page, 'home.html#chat/7');
-  await expect(page.locator('#chat .answer').first()).toHaveText('Answer 7');
+  await expect(page.locator('#page-chat .answer').first()).toHaveText('Answer 7');
   const field = page.getByPlaceholder('Ask a follow-up');
   await field.fill('And then?');
   await field.press('Enter');
   await expect.poll(() => page.evaluate(() => window.__mockInvokes.filter((c) => c.cmd === 'chat_threads').length)).toBe(2);
   await showList();
   await list.locator('.thread', { hasText: /^Question 250\b/ }).click();
-  await expect(page.locator('#chat .answer').first()).toHaveText('Answer 250');
+  await expect(page.locator('#page-chat .answer').first()).toHaveText('Answer 250');
   await showList();
   await expect(list.locator('.thread').first()).toContainText('Question 7');
   await expect(list.locator('.thread')).toHaveCount(200);
@@ -2852,9 +2886,9 @@ test('home-chat-list-keys', async ({ page }) => {
   });
   await open(page, 'home.html#chat');
   const button = page.locator('#chat-list-button');
-  const list = page.locator('#chat [role="listbox"]');
+  const list = page.locator('#page-chat [role="listbox"]');
   const search = page.locator('#chat-search input');
-  await expect(page.locator('#chat .answer')).toHaveText('Answer 1');
+  await expect(page.locator('#page-chat .answer')).toHaveText('Answer 1');
 
   // A combobox over a listbox, the active row named by aria-activedescendant.
   await button.click();
@@ -2871,7 +2905,7 @@ test('home-chat-list-keys', async ({ page }) => {
   // A click on a day label keeps the list; a click outside closes it.
   await list.locator('h2').first().click();
   await expect(list).toHaveCount(1);
-  await page.locator('#chat h1').click();
+  await page.locator('#page-chat h1').click();
   await expect(list).toHaveCount(0);
   // Tab out of the search closes the list too, so Esc never meets a list left open.
   await button.click();
@@ -2882,21 +2916,21 @@ test('home-chat-list-keys', async ({ page }) => {
   await search.pressSequentially('piano');
   await page.keyboard.press('Enter');
   await expect(list).toHaveCount(0);
-  await expect(page.locator('#chat .answer')).toHaveText('Answer 7');
+  await expect(page.locator('#page-chat .answer')).toHaveText('Answer 7');
   // ⌘N closes an open list and starts a new question; more than five chats offer All chats….
   await button.click();
   await page.keyboard.press('Meta+n');
   await expect(list).toHaveCount(0);
-  await expect(page.locator('#chat .landing .recent .thread')).toHaveCount(5);
+  await expect(page.locator('#page-chat .landing .recent .thread')).toHaveCount(5);
   // Already in a new question: its button rests; the send button is the page's one violet action.
   await expect(page.getByRole('button', { name: 'New question (⌘N)' })).toBeDisabled();
-  await page.locator('#chat .landing .all').click();
+  await page.locator('#page-chat .landing .all').click();
   await expect(list.locator('[role="option"]')).toHaveCount(7);
   await page.keyboard.press('Escape');
   await expect(button).toBeFocused();
 
   // The field grows line by line up to six lines, then scrolls.
-  const textarea = page.locator('#chat textarea');
+  const textarea = page.locator('#page-chat textarea');
   const one = (await textarea.boundingBox()).height;
   await textarea.fill('1\n2\n3');
   await textarea.dispatchEvent('input');
@@ -2914,22 +2948,22 @@ test('home-chat-list-keys', async ({ page }) => {
   await textarea.fill('');
   await textarea.dispatchEvent('input');
   await page.setViewportSize({ width: 720, height: 480 });
-  await page.locator('#chat .landing .recent .thread').first().click();
+  await page.locator('#page-chat .landing .recent .thread').first().click();
   expect(await layoutProblems(page)).toEqual([]);
   await button.click();
-  const box = await page.locator('#chat .popover').boundingBox();
+  const box = await page.locator('#page-chat .popover').boundingBox();
   expect(box.y + box.height).toBeLessThanOrEqual(480);
   expect(box.x).toBeGreaterThanOrEqual(0);
-  expect(await layoutProblems(page, '#chat .popover')).toEqual([]);
+  expect(await layoutProblems(page, '#page-chat .popover')).toEqual([]);
   await expect(page).toHaveScreenshot('home-chat-narrow.png');
   // At every size the list's right edge lines up with the Chats button's, and it opens below the
   // header's buttons, never over them (style coordinator, PR 511).
   for (const size of [{ width: 720, height: 480 }, { width: 900, height: 600 }, { width: 1400, height: 800 }]) {
     await page.setViewportSize(size);
     const b = await button.boundingBox();
-    const pop = await page.locator('#chat .popover').boundingBox();
+    const pop = await page.locator('#page-chat .popover').boundingBox();
     expect(Math.abs(pop.x + pop.width - (b.x + b.width))).toBeLessThan(1);
-    for (const control of await page.locator('#chat header .tools > *').all()) {
+    for (const control of await page.locator('#page-chat header .tools > *').all()) {
       const c = await control.boundingBox();
       if (c) expect(pop.y).toBeGreaterThanOrEqual(c.y + c.height);
     }
@@ -2975,8 +3009,8 @@ test('home-commands', async ({ page }) => {
     };
   });
   await open(page, 'home.html#commands');
-  const rows = page.locator('#commands .row');
-  await expect(page.locator('#commands h2').first()).toHaveText(/Today/);
+  const rows = page.locator('#page-commands .row');
+  await expect(page.locator('#page-commands h2').first()).toHaveText(/Today/);
   await expect(rows).toHaveCount(4);
   await expect(rows.nth(0)).toContainText('remind me to call the dentist');
   await expect(rows.nth(0)).toContainText('Task · Call the dentist');
@@ -4315,9 +4349,9 @@ test('sheet-pieces-are-home-pieces', async ({ page }) => {
   const homeMeetShot = await homeMeet.screenshot();
   await page.goto('home.html#chat');
   await page.waitForLoadState('networkidle');
-  const homeQuestion = await page.locator('#chat [data-piece="chat-turn"] .question').first().screenshot();
-  const homeAnswer = await page.locator('#chat [data-piece="chat-turn"] .answer').nth(1).screenshot();
-  const answerW = await width(page.locator('#chat [data-piece="chat-turn"]').nth(1));
+  const homeQuestion = await page.locator('#page-chat [data-piece="chat-turn"] .question').first().screenshot();
+  const homeAnswer = await page.locator('#page-chat [data-piece="chat-turn"] .answer').nth(1).screenshot();
+  const answerW = await width(page.locator('#page-chat [data-piece="chat-turn"]').nth(1));
   // A History row's text and app (review of PR 425), on a plain background: History's rows are
   // cards and the sheet's are not, so only the piece's own drawing is compared.
   const plain = '.row, .dictation { background: transparent !important; }';
@@ -4325,7 +4359,7 @@ test('sheet-pieces-are-home-pieces', async ({ page }) => {
   await page.waitForLoadState('networkidle');
   await page.addStyleTag({ content: plain });
   await page.mouse.move(0, 0);
-  const homeBody = page.locator('#history .row[data-id="14"] .body');
+  const homeBody = page.locator('#page-history .row[data-id="14"] .body');
   const bodyW = await width(homeBody);
   const homeBodyShot = await homeBody.screenshot();
 
@@ -5749,7 +5783,7 @@ test('calendar-week-keys-in-a-field', async ({ page }) => {
   await page.evaluate(() => {
     const field = document.createElement('input');
     field.id = 'probe';
-    document.querySelector('#calendar').append(field);
+    document.querySelector('#page-calendar').append(field);
     field.focus();
   });
   for (const key of ['d', 'w', 't', 'j', 'k']) await page.keyboard.press(key);
@@ -5838,9 +5872,9 @@ test('calendar-quick-leave-starts-nothing', async ({ page }) => {
   await page.clock.setFixedTime(new Date('2026-11-27T09:30:00+01:00'));
   await page.setViewportSize({ width: 1100, height: 800 });
   await page.goto('home.html#calendar');
-  await expect(page.locator('#calendar')).toHaveCount(1);
+  await expect(page.locator('#page-calendar')).toHaveCount(1);
   await page.locator('nav a[data-id="history"]').click();
-  await expect(page.locator('#calendar')).toHaveCount(0);
+  await expect(page.locator('#page-calendar')).toHaveCount(0);
   await page.waitForTimeout(2000);
   expect(await calendarCalls(page)).toEqual([]);
 });
@@ -6057,7 +6091,7 @@ test('calendar-week-failed-read-is-not-loading', async ({ page }) => {
   await open(page, 'home.html#calendar', { width: 1100, height: 800 });
   await expect(page.locator('.week .block').first()).toBeVisible();
   await page.keyboard.press('ArrowRight');
-  await expect(page.locator('#calendar .error')).toContainText('Could not read the calendar');
+  await expect(page.locator('#page-calendar .error')).toContainText('Could not read the calendar');
   await expect(page.locator('.week .head .date')).toHaveText(['30', '1', '2', '3', '4', '5', '6']);
   await expect(page.locator('.grid .loading')).toHaveCount(0);
   await expect(page.locator('#calendar-status')).toHaveCount(0);
