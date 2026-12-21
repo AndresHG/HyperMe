@@ -94,6 +94,18 @@ prompt, the cleanup deadline and the raw fallback are the app's, and only the cl
 live. `stt_ms` is 0 and `total_ms` is the cleanup alone. The results file says the transcripts
 were reused and from which file. Confirm a winner with one live run.
 
+## Layout against a reference
+
+```bash
+cargo run --release -p hyperme-quality -- layout --pasted pasted.json --reference reference.json
+```
+
+Scores the texts of a run's `--pasted` file against a reference file of the same shape on layout
+only (issue 1179): paragraph-break F1 within one sentence, the ratio of breaks to the reference's,
+and comma, full stop, question mark and capital F1 on the words both texts share. Words are never
+scored. `--finish APP` first shapes each text as this build does after the model for that app, to
+score an earlier run's texts again without a model call. Both files stay outside the repository.
+
 ## The stand-in speech provider (for the harness's own tests)
 
 A config whose `[speech]` provider is `stand-in` replays through the harness's stand-in instead

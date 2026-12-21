@@ -166,8 +166,9 @@ impl AppStyle {
     }
 
     /// Shapes the cleaned text after the model, where a rule is certain enough to need no
-    /// model: list markers made plain (`- `), extra blank lines dropped, a terminal's text on
-    /// one line, and a chat message's final full stop dropped when it is one short paragraph.
+    /// model: list markers made plain (`- `), extra blank lines dropped, a long line laid out
+    /// in paragraphs outside code editors and terminals, a terminal's text on one line, and a
+    /// chat message's final full stop dropped when it is one short paragraph.
     pub fn finish(self, text: &str) -> String {
         let mut lines: Vec<String> = Vec::new();
         for line in text.trim().lines() {
@@ -191,6 +192,9 @@ impl AppStyle {
             lines.pop();
         }
         even_lists(&mut lines);
+        if !matches!(self, AppStyle::Code | AppStyle::Terminal) {
+            lines = lines.into_iter().flat_map(paragraphs).collect();
+        }
         match self {
             AppStyle::Terminal => {
                 let line = lines
@@ -232,6 +236,171 @@ impl AppStyle {
             _ => lines.join("\n"),
         }
     }
+}
+
+/// From this many words a prose line is laid out in paragraphs (issue 1179). The cleanup
+/// models rarely break a long dictation themselves: on 90 long dictations the default one
+/// broke 6 in 100 of the places the owner's approved references do.
+const PARAGRAPH_WORDS: usize = 60;
+/// A paragraph that holds this many words ends before a turn: a sentence that opens with a
+/// [`TURN_WORDS`] word or a Spanish question, or one after a question.
+const PARAGRAPH_TURN: usize = 30;
+/// A paragraph that holds this many words ends at the next sentence.
+const PARAGRAPH_MOST: usize = 60;
+/// No break leaves fewer words than this after it.
+const PARAGRAPH_TAIL: usize = 25;
+
+/// Words that open a new turn of what is said, in English and Spanish, lower case.
+const TURN_WORDS: &[&str] = &[
+    "also",
+    "but",
+    "so",
+    "then",
+    "now",
+    "anyway",
+    "however",
+    "another",
+    "finally",
+    "next",
+    "additionally",
+    "okay",
+    "ok",
+    "by the way",
+    "on the other hand",
+    "and then",
+    "the other thing",
+    "one more thing",
+    "in any case",
+    "lastly",
+    "first",
+    "second",
+    "third",
+    "además",
+    "por otro lado",
+    "entonces",
+    "luego",
+    "después",
+    "bueno",
+    "pero",
+    "otra cosa",
+    "por último",
+    "finalmente",
+    "y luego",
+    "vale",
+    "ahora",
+    "también",
+    "por cierto",
+    "en cualquier caso",
+    "y también",
+    "otro tema",
+    "lo otro",
+    "sin embargo",
+    "así que",
+    "primero",
+    "segundo",
+    "tercero",
+];
+
+/// Titles whose full stop never ends a sentence.
+const TITLES: &[&str] = &[
+    "mr", "mrs", "ms", "dr", "prof", "st", "vs", "sr", "sra", "srta", "dña", "ud", "uds",
+];
+
+/// The sentences of a line: each ends in `.`, `?`, `!` or `…` followed by a space and a word
+/// that starts with a capital, a digit, `¿`, `¡` or a quote.
+fn sentences(line: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    let mut start = 0;
+    let mut chars = line.char_indices().peekable();
+    while let Some((at, c)) = chars.next() {
+        if !matches!(c, '.' | '?' | '!' | '…') || !chars.peek().is_some_and(|(_, n)| *n == ' ') {
+            continue;
+        }
+        let end = at + c.len_utf8();
+        let next = line[end..].trim_start();
+        let opens = next.chars().next().is_some_and(|n| {
+            n.is_uppercase() || n.is_ascii_digit() || matches!(n, '¿' | '¡' | '"' | '“')
+        });
+        let word = line[start..at]
+            .rsplit(' ')
+            .next()
+            .unwrap_or_default()
+            .trim_start_matches(|w: char| !w.is_alphanumeric())
+            .to_lowercase();
+        // "Mr.", an initial ("J."), a dotted abbreviation ("e.g.", "U.S."), or "No. 5".
+        let short = c == '.'
+            && (TITLES.contains(&word.as_str())
+                || word.chars().count() == 1
+                || word.contains('.')
+                || (word == "no" && next.starts_with(|n: char| n.is_ascii_digit())));
+        if opens && !short {
+            out.push(line[start..end].trim());
+            start = line.len() - next.len();
+        }
+    }
+    out.push(line[start..].trim());
+    out.retain(|s| !s.is_empty());
+    out
+}
+
+/// Whether a sentence opens a new turn (see [`PARAGRAPH_TURN`]).
+fn turns(sentence: &str) -> bool {
+    let start = sentence
+        .trim_start_matches(['¿', '¡', '"', '“'])
+        .to_lowercase();
+    sentence.starts_with('¿')
+        || TURN_WORDS.iter().any(|w| {
+            start
+                .strip_prefix(w)
+                .is_some_and(|rest| rest.starts_with([' ', ',']))
+        })
+}
+
+/// A long prose line as paragraphs with a blank line between them (issue 1179); any other
+/// line as it is. Only whitespace changes.
+fn paragraphs(line: String) -> Vec<String> {
+    let count = |s: &str| s.split_whitespace().count();
+    // An indented line keeps its indent: it is left as it is.
+    if item(&line).is_some()
+        || line.starts_with(char::is_whitespace)
+        || count(&line) < PARAGRAPH_WORDS
+    {
+        return vec![line];
+    }
+    let all = sentences(&line);
+    let mut parts: Vec<Vec<&str>> = vec![Vec::new()];
+    let mut held = 0;
+    for (i, &sentence) in all.iter().enumerate() {
+        let rest: usize = all[i..].iter().map(|s| count(s)).sum();
+        let after_question = parts
+            .last()
+            .and_then(|p| p.last())
+            .is_some_and(|s| s.ends_with('?'));
+        // `held` is 0 only at a paragraph's first sentence, which the sizes below never break.
+        if rest >= PARAGRAPH_TAIL
+            && (held >= PARAGRAPH_MOST
+                || (held >= PARAGRAPH_TURN && (turns(sentence) || after_question)))
+        {
+            parts.push(Vec::new());
+            held = 0;
+        }
+        if let Some(part) = parts.last_mut() {
+            part.push(sentence);
+        }
+        held += count(sentence);
+    }
+    if parts.len() == 1 {
+        // No break: the line as it came, spacing and all.
+        return vec![line];
+    }
+    let mut out = Vec::new();
+    for part in parts {
+        if !out.is_empty() {
+            out.push(String::new());
+        }
+        out.push(part.join(" "));
+    }
+    out
 }
 
 /// The list item a line holds, after its `- ` or `1.` marker, if it is one.
@@ -390,5 +559,130 @@ mod tests {
             "Three things:\n- milk\n- eggs\n  - bread"
         );
         assert_eq!(AppStyle::Other.finish("1. one\n2. two"), "1. one\n2. two");
+    }
+
+    /// Issue 1179: invented sentences, each its opening words then filler words up to its
+    /// count, ending in a full stop, joined as one line.
+    fn block(sentences: &[(&str, usize)]) -> String {
+        sentences
+            .iter()
+            .map(|(start, words)| {
+                let filler = vec!["word"; words - start.split_whitespace().count()].join(" ");
+                format!("{start} {filler}.")
+            })
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
+    /// Issue 1179, AC-2: a long block breaks before a turn word once a paragraph holds about
+    /// 30 words, and after about 60 words at the next sentence without one.
+    #[test]
+    fn a_long_block_is_laid_out_in_paragraphs() {
+        let text = block(&[
+            ("We met today", 20),
+            ("The plan holds", 15),
+            ("Also the budget", 20),
+            ("It is low", 15),
+        ]);
+        let laid = AppStyle::Other.finish(&text);
+        assert_eq!(laid.matches("\n\n").count(), 1, "{laid}");
+        assert!(laid.contains(".\n\nAlso the budget"), "{laid}");
+
+        let plain = block(&[
+            ("One", 20),
+            ("Two", 20),
+            ("Three", 25),
+            ("Four", 15),
+            ("Five", 15),
+        ]);
+        let laid = AppStyle::Notes.finish(&plain);
+        assert!(laid.contains(".\n\nFour"), "{laid}");
+
+        let spanish = block(&[
+            ("Hoy vimos el plan", 35),
+            ("Por otro lado el presupuesto", 30),
+        ]);
+        assert!(
+            AppStyle::Mail
+                .finish(&spanish)
+                .contains(".\n\nPor otro lado")
+        );
+        let question = format!(
+            "{} ¿Lo vemos mañana a las diez y lo cerramos ya con todo el equipo antes de comer?",
+            block(&[("Hoy vimos el plan", 35)])
+        );
+        let question = format!("{question} {}", block(&[("Luego", 20)]));
+        assert!(AppStyle::Other.finish(&question).contains(".\n\n¿Lo vemos"));
+        let english = format!(
+            "{} Can we close it today with the whole team before lunch? {}",
+            block(&[("We saw the plan", 35)]),
+            block(&[("Maybe", 28)])
+        );
+        assert!(AppStyle::Other.finish(&english).contains("lunch?\n\nMaybe"));
+    }
+
+    /// Issue 1179, AC-3: an initial, a dotted abbreviation or "No. 5" never ends a paragraph,
+    /// and a line with no break, or an indented one, keeps its spacing.
+    #[test]
+    fn abbreviations_and_unbroken_lines_stay_as_they_are() {
+        // 65 words with no full stop, so the next sentence end is where a break would fall.
+        let lead = block(&[("We met", 65)]).trim_end_matches('.').to_owned();
+        let tail = block(&[("Rest", 30)]);
+        for (abbreviation, next) in [
+            ("e.g.", "The"),
+            ("with J.", "Smith"),
+            ("in the U.S.", "Army"),
+            ("(Mr.", "Smith)"),
+            ("No.", "5"),
+        ] {
+            let text = format!("{lead} {abbreviation} {next} {tail}");
+            let laid = AppStyle::Other.finish(&text);
+            assert!(!laid.contains(&format!("{abbreviation}\n")), "{laid}");
+        }
+        // A plain sentence end there does break, before a digit too; a lower-case word does not.
+        let text = format!("{lead}. 5 {tail}");
+        assert!(AppStyle::Other.finish(&text).contains(".\n\n5 "));
+        let text = format!("{lead}. and {tail}");
+        assert!(!AppStyle::Other.finish(&text).contains('\n'));
+        // The 60-word edge: 59 words stay one line, 60 break before the turn word.
+        let under = block(&[("We met", 30), ("Also this", 29)]);
+        assert_eq!(AppStyle::Other.finish(&under), under);
+        let at = block(&[("We met", 30), ("Also this", 30)]);
+        assert!(AppStyle::Other.finish(&at).contains(".\n\nAlso this"));
+        let spaced = block(&[("We met", 40), ("Plain", 24)]).replace(". ", ".  ");
+        assert_eq!(AppStyle::Other.finish(&spaced), spaced);
+        let indented = format!(
+            "Notes:\n    {}",
+            block(&[("We met", 35), ("Also this", 35)])
+        );
+        assert_eq!(AppStyle::Notes.finish(&indented), indented);
+    }
+
+    /// Issue 1179, AC-3: short texts, a short tail, list items, code editors and terminals are
+    /// left alone, and only whitespace ever changes.
+    #[test]
+    fn paragraphs_change_only_whitespace_and_only_where_they_may() {
+        let short = block(&[("We met today", 25), ("Also the budget", 25)]);
+        assert_eq!(AppStyle::Other.finish(&short), short);
+        let tail = block(&[("We met today", 40), ("Also the budget", 24)]);
+        assert_eq!(AppStyle::Other.finish(&tail), tail);
+        let long = block(&[
+            ("We met today", 35),
+            ("Also the budget", 30),
+            ("Then Mr. Smith left", 30),
+        ]);
+        assert_eq!(AppStyle::Code.finish(&long), long);
+        assert!(!AppStyle::Terminal.finish(&long).contains('\n'));
+        let item = format!("- {long}");
+        assert_eq!(AppStyle::Notes.finish(&item), item);
+        let laid = AppStyle::Chat.finish(&long);
+        assert!(laid.contains("\n\n"), "{laid}");
+        assert!(!laid.contains("Mr.\n"), "{laid}");
+        assert_eq!(
+            laid.split_whitespace().collect::<Vec<_>>(),
+            long.split_whitespace().collect::<Vec<_>>()
+        );
+        let broken = format!("{}\n\n{}", block(&[("Hello", 40)]), block(&[("Bye", 40)]));
+        assert_eq!(AppStyle::Other.finish(&broken), broken);
     }
 }
