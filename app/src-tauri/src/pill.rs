@@ -364,7 +364,7 @@ pub fn panel_sync(showing: bool, native_bubble: bool) -> PanelSync {
 /// took them, over the ask box's middle, and a real click on the box never reached it
 /// (e2e::panel_dictation_into_box, live::panel_ask_box_cursor, 21 December 2026).
 pub fn page_draws(kind: Option<&str>, native_panel: bool) -> bool {
-    kind.is_some_and(|k| !(native_panel && k == crate::sheet_panel::KIND))
+    kind.is_some_and(|k| !(native_panel && k == "sheet"))
 }
 
 /// How the pill's panel gives the keyboard back to the app in front (spec 391, R-24).
@@ -2595,7 +2595,7 @@ mod tests {
     /// the native panel; the web sheet, a pill or a card on the panel still take clicks.
     #[test]
     fn the_pill_panel_lets_clicks_through_while_the_native_panel_is_the_sheet() {
-        let native = panel_sync(page_draws(Some(crate::sheet_panel::KIND), true), true);
+        let native = panel_sync(page_draws(Some("sheet"), true), true);
         assert_eq!(
             native,
             PanelSync {
@@ -2603,11 +2603,7 @@ mod tests {
                 ignores_mouse: Some(true)
             }
         );
-        for (kind, native_panel) in [
-            (crate::sheet_panel::KIND, false),
-            ("listening", true),
-            ("card", true),
-        ] {
+        for (kind, native_panel) in [("sheet", false), ("listening", true), ("card", true)] {
             assert_eq!(
                 panel_sync(page_draws(Some(kind), native_panel), true).ignores_mouse,
                 Some(false),
@@ -4022,7 +4018,7 @@ mod draft_card_tests {
         assert!(!held_may_rise(None, true));
         assert!(!held_may_rise(Some("card"), true));
         assert!(!held_may_rise(Some("card"), false));
-        assert!(!held_may_rise(Some(crate::sheet_panel::KIND), false));
+        assert!(!held_may_rise(Some("sheet"), false));
     }
 
     /// Spec 577 AC-15 (R-4, R-17): after Hyper is dragged, the Draft's frame is the sheet's
