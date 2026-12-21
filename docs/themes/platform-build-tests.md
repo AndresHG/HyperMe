@@ -589,6 +589,15 @@ A hand start without the soak (`--no-soak`) ends its report `# exit 0` when ever
 is ok: soak, idle and budgets stay `# SKIP` (not run, never passed) and do not turn the exit line
 red, so the version gate's R-1 can read its live steps (issue 1156).
 
+**The pixel sampler** (spec 1192 slice 0, issue 1200): `rig-windows pixels` captures one window
+with ScreenCaptureKit at every display frame and writes, per frame, the window's frame, the
+image's own size, the box of its non-transparent pixels and whether any of them touches an edge
+(a cut). If ScreenCaptureKit is refused it falls back to `screencapture -l` and says so in its
+first line. `live::pixel_sampler` holds it to its own fixture (`rig/fixture/Capsule.swift`,
+`scripts/rig-pixels.sh`) before the app starts: no cut inside, a cut past the edges, the box that
+follows a sliding capsule, 30 frames a second or more, and the forced fallback. The pill's checks
+of spec 1192 (`live::pill_never_cut`, `live::pill_frame_in_one_step`) read the same file.
+
 **Checks added red** (spec 1049 slice 1, approved by the coordinator on 18 December 2026): a live
 or end to end check may join before the code it checks, failing. It then also goes on
 `rig/awaiting-checks.txt` with the spec and slice that will make it pass. While it is listed, its

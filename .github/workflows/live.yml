@@ -206,6 +206,8 @@ jobs:
             ${{ runner.temp }}/live/logs
             ${{ runner.temp }}/live/run2/logs
             ${{ runner.temp }}/live/tab-click
+            # The pixel sampler's runs on its fixture (spec 1192, slice 0).
+            ${{ runner.temp }}/live/pixels
             ${{ runner.temp }}/live/hover/*.jsonl
             ${{ runner.temp }}/live/menu-keys
             # The ask box's run: the app's logs and the panel's trees (panel_ask_box_cursor,

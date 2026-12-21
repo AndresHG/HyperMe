@@ -335,6 +335,15 @@ playing=0
 kill -0 "$tone_pid" 2> /dev/null && playing=1
 report_check virtual_input input_verdict "$input" "$output" "$playing"
 
+# --- The pixel sampler on its own fixture (spec 1192, slice 0; issue 1200) ----------------------
+# Before any app starts, so nothing else is on screen over the fixture's window.
+if swiftc -O "$root/rig/fixture/Capsule.swift" -o "$work/capsule" 2> "$work/capsule-build.txt"; then
+  bash "$root/scripts/rig-pixels.sh" "$work/rig-windows" "$work/capsule" "$work/pixels" | tee -a "$tap"
+else
+  say "#   rig/fixture/Capsule.swift did not compile; the pixel sampler is not checked"
+fi
+report_check pixel_sampler pixels_verdict "$work/pixels"
+
 # --- Run 1: dictations, the secure field, the bubble and the quick sheet ----------------------
 
 keys=""

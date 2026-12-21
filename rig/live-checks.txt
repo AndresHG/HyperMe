@@ -10,6 +10,10 @@
 
 # The tone plays into the virtual input, which is the default input (design 9).
 live::virtual_input
+# Spec 1192 slice 0 (issue 1200): `rig-windows pixels` on its capsule fixture sees a cut where
+# there is one and none where there is none, the content's box, and every display frame, with
+# ScreenCaptureKit; its forced fallback (`screencapture -l`) also reads frames (AC-3, AC-5).
+live::pixel_sampler
 # AC-29: at least 20 scripted dictations reached the run's trace store, each with the cleaned text.
 live::dictations_traced
 # AC-30: the fixture app in front, key and holding its selection after the bubble shown, a click

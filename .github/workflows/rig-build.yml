@@ -36,6 +36,7 @@ on:
       - "scripts/quick-panel-spike.sh"
       - "spikes/quickpanel-child/**"
       - "scripts/rig-live.sh"
+      - "scripts/rig-pixels.sh"
       - "rig/fixture/**"
       - "scripts/release-symbols.sh"
       - "scripts/rig-ledger.sh"

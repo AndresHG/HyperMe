@@ -126,6 +126,19 @@ else
   not_ok "the gesture helper and the live fixture refuse off a hosted runner (not run: they could not be built here: $(head -c 200 "$scratch/swiftc.out" 2> /dev/null))"
 fi
 
+# Spec 1192, slice 0 (issue 1200): the pixel sampler's check (it starts the capsule fixture) and
+# the fixture (it opens a window). The script is called with no arguments: past a broken guard it
+# stops at its usage (exit 2, no REFUSED); the fixture is given none either (exit 64).
+expect_refused "scripts/rig-pixels.sh refuses off a hosted runner and opens nothing" \
+  "$scratch/pixels" bash "$root/scripts/rig-pixels.sh"
+if command -v swiftc > /dev/null 2>&1 \
+  && swiftc -O "$root/rig/fixture/Capsule.swift" -o "$scratch/capsule" > "$scratch/capsule-swiftc.out" 2>&1; then
+  expect_refused "the capsule fixture refuses off a hosted runner and opens no window" \
+    "$scratch/capsule-ran" "$scratch/capsule"
+else
+  not_ok "the capsule fixture refuses off a hosted runner (not run: it could not be built here: $(head -c 200 "$scratch/capsule-swiftc.out" 2> /dev/null))"
+fi
+
 # Spec 1049, slice 0: the quick panel spike's job script (it starts a rig build and runs the
 # gesture helper), the spike (it posts a drag and keys) and its idle programs (they open a window).
 # Called with no arguments, and the spike with none either: past a broken guard each stops at its
