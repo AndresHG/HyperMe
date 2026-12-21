@@ -528,7 +528,7 @@ static SPEECH_FAULT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBo
 /// - `POST /rig/clock-ahead/<ms>` (#1142): sets the app's wall clock (`runtime::unix_ms`) that
 ///   many milliseconds ahead of the real one, as a Mac that slept sees it on waking, while the
 ///   timers' own clock does not move; 0 sets it back. 200, `{"ahead": <ms>}`; 400 when `<ms>` is
-///   not a whole number of milliseconds.
+///   not a whole number of milliseconds up to a day.
 /// - `GET /rig/panel-selection` (spec 1049 AC-10a, Q-8): the open native panel's selected row
 ///   (`quick_panel::mac::rig_selection`), from which ⌘↑ picks its place: that row's own place for a
 ///   task, a mail thread, a waiting item or a dictation, the page for the event line: 200, `{"open": true, "selected": <row id
@@ -672,14 +672,14 @@ fn panel_request(request: &str, app: Option<&tauri::AppHandle>) -> Option<(&'sta
         .strip_prefix("POST /rig/clock-ahead/")
         .and_then(|rest| rest.split(' ').next())
     {
-        return Some(match ms.parse::<u64>() {
-            Ok(ms) => {
+        return Some(match ms.parse::<u64>().ok().filter(|&ms| ms <= 86_400_000) {
+            Some(ms) => {
                 crate::runtime::RIG_CLOCK_AHEAD.store(ms, std::sync::atomic::Ordering::Relaxed);
                 ("200 OK", json!({"ahead": ms}).to_string())
             }
-            Err(_) => (
+            None => (
                 "400 Bad Request",
-                json!({"error": "the time ahead is not a whole number of milliseconds"})
+                json!({"error": "the time ahead is not a whole number of milliseconds up to a day"})
                     .to_string(),
             ),
         });
@@ -2862,7 +2862,9 @@ reasoning = ["off"]
     }
 
     /// #1142: `POST /rig/clock-ahead/<ms>` moves the app's wall clock ahead by that much and 0
-    /// sets it back; anything but a whole number of milliseconds is refused.
+    /// sets it back; anything but a whole number of milliseconds up to a day is refused. The clock
+    /// is the process's own: nextest gives each test its process, and no other test of the `rig`
+    /// feature reads `unix_ms` against the real time (review of #1175).
     #[test]
     fn the_rig_sets_the_wall_clock_ahead() {
         let before = crate::runtime::unix_ms();
@@ -2872,7 +2874,7 @@ reasoning = ["off"]
         assert!(crate::runtime::unix_ms() >= before + 3_600_000);
         panel_request("POST /rig/clock-ahead/0 HTTP/1.1\r\n\r\n", None).unwrap();
         assert!(crate::runtime::unix_ms() < before + 3_600_000);
-        for bad in ["-5", "1.5", "", "soon"] {
+        for bad in ["-5", "1.5", "", "soon", "86400001", "18446744073709551615"] {
             let request = format!("POST /rig/clock-ahead/{bad} HTTP/1.1\r\n\r\n");
             assert_eq!(
                 panel_request(&request, None).unwrap().0,

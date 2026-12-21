@@ -1966,7 +1966,8 @@ panel_wake_read_verdict() {
 panel_last_read() { rig_get /rig/marks | jq -r '.todo_reads | max // empty' 2> /dev/null; }
 # #1142, AC-7: a Mac that slept past To do's next re-read reads it on waking, not as late as it
 # slept. The rig sets the app's wall clock 2 s past the next minute (`POST /rig/clock-ahead`) while
-# the timers' own clock stays, as waking from a sleep does; the real minute is at least 20 s away.
+# the timers' own clock stays, as waking from a sleep does; the real minute is at least 20 s away,
+# and the verdict is red if it came before the check ended.
 panel_rereads_after_a_sleep() {
   local t=panel_rereads_after_a_sleep why now minute before after checked
   if why=$(panel_open); then
@@ -1976,7 +1977,13 @@ panel_rereads_after_a_sleep() {
     else
       now=$(now_ms)
       minute=$(((now / 60000 + 1) * 60000))
-      [ $((minute - now)) -ge 20000 ] || minute=$((minute + 60000))
+      # A real minute under 20 s away would fire the app's own timer inside the check and pass it
+      # on a build without the fix: wait until it has passed and its read is done, then take the
+      # next one (review of #1175).
+      if [ $((minute - now)) -lt 20000 ]; then
+        sleep "$(awk -v ms=$((minute - now + 1500)) 'BEGIN { printf "%.3f", ms / 1000 }')"
+        minute=$((minute + 60000))
+      fi
       sleep 1
       before=$(panel_last_read)
       if ! rig_post "/rig/clock-ahead/$((minute - $(now_ms) + 2000))" | jq -e '.ahead > 0' > /dev/null 2>&1; then

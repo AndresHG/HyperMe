@@ -364,6 +364,9 @@ pub struct Ask {
     pub phase: String,
     /// The line under the box: "", "Listening…" or "Writing…".
     pub line: String,
+    /// Moves with each change Rust makes to `text` on its own ([`panel_chat::AskBox::rev`]):
+    /// Swift draws a model with a new one and may take one with the same one for late.
+    pub rev: u32,
 }
 
 /// The model's version.
@@ -456,6 +459,7 @@ pub fn model(
             caret: chat.ask.caret,
             phase: chat.ask.phase.name().to_owned(),
             line: chat.ask.line.clone(),
+            rev: chat.ask.rev,
         },
     }
 }
@@ -2218,8 +2222,12 @@ pub mod mac {
         tauri::async_runtime::spawn(async move {
             // On the wall clock, a second at a time (#1142): a sleeping Mac stops the timer's
             // clock, so one long sleep would read the day's turn as late as the Mac slept.
+            // It ends when the panel no longer shows at `opening` (a reopening reads To do anyway),
+            // so a closed panel never wakes once a second until the day's turn (review of #1175).
             while let Some(ms) = super::reread_wait(at, crate::runtime::unix_ms()) {
-                if *NEXT.lock().unwrap_or_else(|p| p.into_inner()) != next {
+                let shows =
+                    super::takes_read(panel().as_ref().map(|p| (p.opening, p.open)), opening);
+                if !shows || *NEXT.lock().unwrap_or_else(|p| p.into_inner()) != next {
                     return;
                 }
                 tokio::time::sleep(std::time::Duration::from_millis(ms)).await;
@@ -3639,6 +3647,7 @@ mod tests {
                 caret: 0,
                 phase: "idle".into(),
                 line: String::new(),
+                rev: 0,
             },
         };
         holds_golden(&model, "v1-todo.json");
@@ -5221,8 +5230,6 @@ mod tests {
         assert_eq!(opening_reads(2), (true, false));
     }
 
-    /// Spec 1049 AC-7 (5.7, 7.6): Retry on a failed read of Chat reads again for the opening that
-    /// shows Chat, and for nothing when the panel is closed or shows another tab.
     /// #1142, AC-7: the re-read waits on the wall clock a second at a time, so after a sleep
     /// past its time it reads at once rather than as late as the Mac slept.
     #[test]
@@ -5233,6 +5240,8 @@ mod tests {
         assert_eq!(reread_wait(100_000, 3_700_000), None);
     }
 
+    /// Spec 1049 AC-7 (5.7, 7.6): Retry on a failed read of Chat reads again for the opening that
+    /// shows Chat, and for nothing when the panel is closed or shows another tab.
     #[test]
     fn retry_reads_chat_again_only_on_chat() {
         assert_eq!(rereads_chat(Some((7, true, 1))), Some(7));

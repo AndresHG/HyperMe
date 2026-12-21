@@ -132,8 +132,11 @@ struct PanelAsk: Decodable, Equatable {
     var phase: String
     /// The line under the box: "", "Listening…" or "Writing…" (`BoxPhase::line`).
     var line: String
+    /// Moves with each change Rust makes to `text` on its own (dictated words, the box emptied, a
+    /// failed question back), never with Swift's edits (#1163).
+    var rev: Int
 
-    private enum CodingKeys: String, CodingKey, CaseIterable { case placeholder, text, caret, phase, line }
+    private enum CodingKeys: String, CodingKey, CaseIterable { case placeholder, text, caret, phase, line, rev }
 
     init(from decoder: Decoder) throws {
         try refuseUnknown(decoder, CodingKeys.self)
@@ -143,6 +146,7 @@ struct PanelAsk: Decodable, Equatable {
         caret = try c.decode(Int.self, forKey: .caret)
         phase = try oneOf(c.decode(String.self, forKey: .phase), ["idle", "listening", "writing", "working"], "phase")
         line = try c.decode(String.self, forKey: .line)
+        rev = try c.decode(Int.self, forKey: .rev)
     }
 }
 
