@@ -6,7 +6,7 @@ go to the coordinator, who brings them to the owner before any fix starts.
 
 - Date: 21 December 2026.
 - Machine: MacBookPro18,3, macOS 26.6.2, for the page frames and the timing log. GitHub-hosted
-  `macos-26` (arm64, 3 cores) for idle.
+  `macos-26` (arm64) for idle.
 - Network: the frames used none. The timing log covers whatever network the owner was on when
   he dictated. Idle used the runner's network, and no provider was called.
 - Build: master at `b733d0f`, for the pages. Idle is from the 0.3.3 candidate (`493a116`).
@@ -22,8 +22,8 @@ go to the coordinator, who brings them to the owner before any fix starts.
 | Key-down to recording | under 50 ms | median 73 ms, 90th 124 ms, none of 47 under 50 ms (minimum 57 ms); 0% over 150 ms | `timing.tsv` `first_audio_ms`, last 7 days | missed by every dictation |
 | Key release to cleaned text | under 800 ms | median 539 ms, 90th 969 ms, 21.3% over 800 ms | `timing.tsv` `total_ms`, last 7 days (47 dictations) | median holds, tail misses |
 
-The same log over 30 days (486 dictations): key-down median 83 ms, 90th 259 ms, 20.6% over 150 ms.
-Release to text: median 562 ms, 90th 867 ms, 13.4% over 800 ms.
+The whole log, 29 November to 18:37 on 21 December, about 22 days (488 dictations; 487 with a key-down time): key-down median 83 ms, 90th 264 ms, 20.9% over 150 ms.
+Release to text: median 562 ms, 90th 867 ms, 13.3% over 800 ms.
 
 By provider, last 7 days:
 
