@@ -3337,22 +3337,27 @@ test('pill', async ({ page }) => {
 // nothing while still (AC-2), and a recording takes the display's current resolution (AC-3).
 test('pill-voice-rate', async ({ page }) => {
   await open(page, 'pill.html', { width: 120, height: 32 });
-  // Every redraw clears the canvas first: count the clears.
+  // Every redraw clears the canvas first: count the clears, and the display frames the page got in
+  // the same time, so the check holds at whatever rate the machine's display runs (a hosted VM gives
+  // about 23 a second). Once a frame means at least 90% of frames drawn; a 30 fps cap draws half.
   const draws = (ms) => page.evaluate((ms) => new Promise((r) => {
     const ctx = document.querySelector('#pill canvas').getContext('2d');
-    let n = 0;
+    let n = 0, frames = 0, on = true;
     const clear = ctx.clearRect;
     ctx.clearRect = function (...a) { n++; return clear.apply(this, a); };
-    setTimeout(() => { ctx.clearRect = clear; r(n); }, ms);
+    const tick = () => { if (on) { frames++; requestAnimationFrame(tick); } };
+    requestAnimationFrame(tick);
+    setTimeout(() => { on = false; ctx.clearRect = clear; r({ n, frames }); }, ms);
   }), ms);
+  const onceAFrame = ({ n, frames }) => { expect(frames).toBeGreaterThan(5); expect(n).toBeGreaterThanOrEqual(Math.floor(0.9 * frames)); };
   await page.evaluate(() => window.__mockEmit('pill', { kind: 'recording', label: '', hide_after_ms: null, retry: false }));
   await page.evaluate(() => { for (let i = 0; i < 20; i++) setTimeout(() => window.__mockEmit('level', (i % 5) / 5), i * 50); });
-  expect(await draws(1000)).toBeGreaterThan(50);
+  onceAFrame(await draws(1000));
   await page.evaluate(() => window.__mockEmit('pill', { kind: 'working', label: '', hide_after_ms: null, retry: false }));
-  expect(await draws(500)).toBeGreaterThan(25);
+  onceAFrame(await draws(500));
   await page.evaluate(() => window.__mockEmit('pill', { kind: 'done', label: 'Pasted', hide_after_ms: null, retry: false }));
   await page.waitForTimeout(100);
-  expect(await draws(500)).toBe(0);
+  expect((await draws(500)).n).toBe(0);
   // A screen of another resolution: the next recording sizes the canvas for it.
   await page.evaluate(() => Object.defineProperty(window, 'devicePixelRatio', { value: 3, configurable: true }));
   await page.evaluate(() => window.__mockEmit('pill', { kind: 'recording', label: '', hide_after_ms: null, retry: false }));
