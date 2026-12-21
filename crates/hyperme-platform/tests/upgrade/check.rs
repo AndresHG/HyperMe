@@ -19,7 +19,7 @@ use hyperme_core::config::Config;
 use hyperme_core::config_file::ConfigFile;
 use hyperme_core::scheduler::{self, Job, JobStore};
 use hyperme_platform::dictionary_store::DictionaryStore;
-use hyperme_platform::history::{HistorySettings, SqliteHistory};
+use hyperme_platform::history::{ChatSettings, HistorySettings, SqliteHistory};
 use hyperme_platform::task_store::SqliteTaskStore;
 use rusqlite::types::Value;
 use rusqlite::{Connection, OpenFlags};
@@ -86,12 +86,15 @@ pub fn open_stores(data: &Path, now_ms: i64) -> Result<(), String> {
         }
     }
     if data.join(HISTORY).exists() {
-        let store = SqliteHistory::open_with_clock(
+        let mut store = SqliteHistory::open_with_clock(
             &data.join("history"),
             HistorySettings::from_config(&config.history),
             move || now_ms,
         )
         .map_err(|e| format!("{HISTORY}: {e}"))?;
+        store
+            .set_chat_settings(ChatSettings::from_config(&config.history))
+            .map_err(|e| format!("{HISTORY} chat settings: {e}"))?;
         let items = store.items().map_err(|e| format!("{HISTORY} items: {e}"))?;
         if items.is_empty() {
             return Err(format!("{HISTORY}: no dictation read back"));
