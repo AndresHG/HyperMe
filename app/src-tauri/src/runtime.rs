@@ -3591,6 +3591,11 @@ fn writing_shown(shared: &Shared) -> bool {
 /// once when it is asked from the main thread, which may hold the lock).
 static PANEL_SHOWING: AtomicBool = AtomicBool::new(false);
 
+/// Whether the pill's page draws anything ([`pill::page_draws`]): changed with `Shared::view`
+/// and read by `sync_panel` for the panel's mouse setting only. Unlike [`PANEL_SHOWING`] it is
+/// false while the native quick panel is the slot's sheet, which the keyboard rules still count.
+static PAGE_DRAWS: AtomicBool = AtomicBool::new(false);
+
 /// Whether the quick sheet is on the panel, changed with `Shared::view` and read on the main
 /// thread without the lock, so the bubble's "sheet open" follows what shows whatever order the
 /// queued updates run in (as `sync_panel` does for the panel).
@@ -3615,6 +3620,13 @@ fn set_view(shared: &mut Shared, view: Option<View>) -> bool {
         timer.abort();
     }
     PANEL_SHOWING.store(view.is_some(), Ordering::SeqCst);
+    PAGE_DRAWS.store(
+        pill::page_draws(
+            view.as_ref().map(|v| v.kind),
+            crate::quick_panel::mac::enabled(),
+        ),
+        Ordering::SeqCst,
+    );
     // Spec 391, R-3: whatever opens beside the native bubble (a pill, a card, the sheet) takes
     // its hover label away (review of PR 456).
     if view.is_some() {
@@ -3858,7 +3870,8 @@ fn give_keyboard_back(app: &AppHandle) {
                 // native bubble, R-52), so the outcome does not depend on a sync queued after
                 // this one.
                 let native = crate::native_bubble::mac::active();
-                pill::apply_sync(&PillPanel(panel), pill::panel_sync(showing, native));
+                let draws = PAGE_DRAWS.load(Ordering::SeqCst);
+                pill::apply_sync(&PillPanel(panel), pill::panel_sync(draws, native));
             }
         }
     });
@@ -4166,9 +4179,9 @@ impl pill::PanelOps for PillPanel<'_> {
 /// running in either order ends the same way.
 fn sync_panel(app: &AppHandle) {
     on_panel(app, |panel| {
-        let showing = PANEL_SHOWING.load(Ordering::SeqCst);
+        let draws = PAGE_DRAWS.load(Ordering::SeqCst);
         let native = crate::native_bubble::mac::active();
-        pill::apply_sync(&PillPanel(panel), pill::panel_sync(showing, native));
+        pill::apply_sync(&PillPanel(panel), pill::panel_sync(draws, native));
     });
 }
 

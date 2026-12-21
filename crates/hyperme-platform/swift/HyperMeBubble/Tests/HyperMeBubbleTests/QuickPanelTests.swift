@@ -417,38 +417,6 @@ final class QuickPanelTests: XCTestCase {
         c.apply(.close(cause: 0))
     }
 
-    /// A press on the box of a panel that may not be key reaches Rust as one `ask_focus`, from the
-    /// controller's own monitor, before AppKit decides whether the field gets it (it did not, on a
-    /// real click: e2e::panel_dictation_into_box said "no ask_focus", live::panel_ask_box_cursor
-    /// was red, 21 December 2026). A press elsewhere goes on untouched, and so does one on the box
-    /// once Rust let it take the cursor; closed, the panel watches no press.
-    func testAPressOnTheBoxIsARequestBeforeAppKitDispatchesIt() throws {
-        let c = makeController()
-        open(c)
-        let panel = try XCTUnwrap(c.panel)
-        XCTAssertTrue(c.watchingPresses)
-        panel.contentView?.layoutSubtreeIfNeeded()
-        let field = panel.panelView.askField
-        let mid = field.convert(NSPoint(x: field.bounds.midX, y: field.bounds.midY), to: nil)
-        func down(_ at: NSPoint) throws -> NSEvent {
-            try XCTUnwrap(NSEvent.mouseEvent(
-                with: .leftMouseDown, location: at, modifierFlags: [], timestamp: 0,
-                windowNumber: panel.windowNumber, context: nil, eventNumber: 0, clickCount: 1,
-                pressure: 1))
-        }
-        events = []
-        XCTAssertNil(c.pressedInPanel(try down(mid)), "the press on the box is taken")
-        XCTAssertEqual(events.map(\.kind), [5])
-        XCTAssertEqual(events[0].json, "")
-        XCTAssertNotNil(c.pressedInPanel(try down(NSPoint(x: 2, y: 2))), "a press elsewhere goes on")
-        panel.allowsKey = true
-        XCTAssertNotNil(c.pressedInPanel(try down(mid)), "with the cursor allowed it goes to the field")
-        panel.allowsKey = false
-        XCTAssertEqual(events.map(\.kind), [5])
-        c.apply(.close(cause: 0))
-        XCTAssertFalse(c.watchingPresses)
-    }
-
     /// The box loses the cursor some other way (the panel resigns key, ⌘Tab): `ask_release`, and
     /// the panel is no longer allowed to be key. When Rust takes it back, nothing is reported.
     func testResigningKeyReportsAskRelease() throws {

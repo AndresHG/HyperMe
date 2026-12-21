@@ -358,6 +358,15 @@ pub fn panel_sync(showing: bool, native_bubble: bool) -> PanelSync {
     }
 }
 
+/// Whether the pill's page draws anything for a view of `kind` (`None`: no view). The native
+/// quick panel as the slot's sheet (spec 1049 R-14b) leaves the page empty: Swift draws the
+/// panel. Then the empty, transparent panel beside Hyper lets clicks through as at rest; it
+/// took them, over the ask box's middle, and a real click on the box never reached it
+/// (e2e::panel_dictation_into_box, live::panel_ask_box_cursor, 21 December 2026).
+pub fn page_draws(kind: Option<&str>, native_panel: bool) -> bool {
+    kind.is_some_and(|k| !(native_panel && k == crate::sheet_panel::KIND))
+}
+
 /// How the pill's panel gives the keyboard back to the app in front (spec 391, R-24).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum KeyBack {
@@ -2581,6 +2590,34 @@ mod tests {
     /// panel ordered out, 112 ms with the bead keeping it on screen), so with the native bubble
     /// the empty panel stays on screen at rest, letting clicks through. Without the native bubble
     /// the mouse setting is never touched (review of PR 413), and the panel goes as before.
+    /// Spec 1049 R-14b, #1181: while the native quick panel is the slot's sheet the pill's
+    /// panel draws nothing and lets clicks through, so a click on the ask box under it reaches
+    /// the native panel; the web sheet, a pill or a card on the panel still take clicks.
+    #[test]
+    fn the_pill_panel_lets_clicks_through_while_the_native_panel_is_the_sheet() {
+        let native = panel_sync(page_draws(Some(crate::sheet_panel::KIND), true), true);
+        assert_eq!(
+            native,
+            PanelSync {
+                ordered_in: true,
+                ignores_mouse: Some(true)
+            }
+        );
+        for (kind, native_panel) in [
+            (crate::sheet_panel::KIND, false),
+            ("listening", true),
+            ("card", true),
+        ] {
+            assert_eq!(
+                panel_sync(page_draws(Some(kind), native_panel), true).ignores_mouse,
+                Some(false),
+                "{kind}, native panel {native_panel}"
+            );
+        }
+        assert!(!page_draws(None, true));
+        assert!(!page_draws(None, false));
+    }
+
     #[test]
     fn with_the_native_bubble_the_empty_panel_stays_on_screen_at_rest() {
         let rest = panel_sync(false, true);
