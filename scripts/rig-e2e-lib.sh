@@ -24,6 +24,8 @@ tests="$tests todays_rows_show_sender_subject_and_source"
 # inside Home, open under their button, are never seen at its corner and draw no lone separator
 # (#1093, #1099, #1116, #1098). After the dictation, the chat and Today's rows the tests above made.
 tests="$tests a_correction_box_fits_its_text a_menu_opens_inside_home a_one_item_menu_has_no_separator"
+# #1167: Open on a GitHub or Linear row opens its issue's page (the rig records it).
+tests="$tests todays_issue_rows_open_their_page"
 # #1027: a task typed after the name, in English and in Spanish, through the scenario's
 # scripted add_tasks calls (rig.rs, ScriptedCall).
 tests="$tests a_typed_task_starts_with_a_capital a_spanish_typed_task_starts_with_a_capital"
@@ -3869,13 +3871,15 @@ home_follows_a_typed_task() {
 
 # --- #1029: task rows (feedback theme C) --------------------------------------------------------
 #
-# seed_mirror <server> <reference> <title>: an open task mirrored from <server>, written into the
-# scenario's task store as a pull writes one (source = the pull's server). The rig has no GitHub or
-# Linear stand-in: the row's tag comes from the registry's presets, which this reaches unchanged.
+# seed_mirror <server> <reference> <title> [url]: an open task mirrored from <server>, written into
+# the scenario's task store as a pull writes one (source = the pull's server; source_url = the
+# item's link, #1167). The rig has no GitHub or Linear stand-in: the row's tag comes from the
+# registry's presets, which this reaches unchanged.
 seed_mirror() {
-  local db="${data_dir:-$work/data}/hyperme.sqlite3"
-  sqlite3 "$db" ".timeout 5000" "INSERT OR IGNORE INTO task (title, source, source_ref, created_at, arrived_day, source_untrusted)
-    VALUES ('$3', '$1', '$2', $(($(date +%s) * 1000)), '$(date +%F)', 1)" 2>&1
+  local db="${data_dir:-$work/data}/hyperme.sqlite3" url=NULL
+  [ -z "${4:-}" ] || url="'$4'"
+  sqlite3 "$db" ".timeout 5000" "INSERT OR IGNORE INTO task (title, source, source_ref, source_url, created_at, arrived_day, source_untrusted)
+    VALUES ('$3', '$1', '$2', $url, $(($(date +%s) * 1000)), '$(date +%F)', 1)" 2>&1
 }
 # row_of <title>: the Today row with that title in Home, as "sender|title|tag|Reply buttons".
 row_of() {
@@ -3921,6 +3925,56 @@ todays_rows_show_sender_subject_and_source() {
     gone_home
   fi
   report todays_rows_show_sender_subject_and_source "$why"
+}
+
+# --- #1167: Open on an issue's row ---------------------------------------------------------------
+#
+E2E_GITHUB_PAGE="https://github.com/rig-example/demo/issues/41"
+E2E_LINEAR_PAGE="https://linear.app/rig-example/issue/RIG-42/review-the-roadmap"
+# open_button_of <title>: the Today row's Open button, as "its VoiceOver name", or "none".
+open_button_of() {
+  js home "const r = [...document.querySelectorAll('#today-root .tasks [data-piece=\"task-row\"]')]
+    .find(r => (r.querySelector('.title') || {}).textContent === $(jq -n --arg t "$1" '$t'));
+    if (!r) return 'no row';
+    const b = [...r.querySelectorAll('button')].find(b => b.textContent === 'Open');
+    return b ? b.getAttribute('aria-label') : 'none'" | jq -r '.'
+}
+# click_open <title>: clicks that row's Open button, as a pointer would after the row grows.
+click_open() {
+  js home "const r = [...document.querySelectorAll('#today-root .tasks [data-piece=\"task-row\"]')]
+    .find(r => (r.querySelector('.title') || {}).textContent === $(jq -n --arg t "$1" '$t'));
+    const b = r && [...r.querySelectorAll('button')].find(b => b.textContent === 'Open');
+    if (!b) return false;
+    b.click();
+    return true" | grep -qx true
+}
+issue_rows_shown() {
+  [ "$(open_button_of 'Triage the login bug')" = "Open in GitHub: Triage the login bug" ] &&
+    [ "$(open_button_of 'Review the roadmap')" = "Open in Linear: Review the roadmap" ] &&
+    [ "$(open_button_of 'Book the dentist')" = none ]
+}
+# #1167 AC-3 (AC-1, AC-2 through the app): a GitHub and a Linear mirror in Home's Today show Open,
+# named "Open in GitHub" and "Open in Linear"; each click opens exactly its issue's page (the rig
+# records it, no browser opens); a task added in Home shows no Open.
+todays_issue_rows_open_their_page() {
+  local t=todays_issue_rows_open_their_page why=""
+  why="$(seed_mirror issues "$E2E_GITHUB_PAGE" "Triage the login bug" "$E2E_GITHUB_PAGE")$(seed_mirror linear e2e-linear-42 "Review the roadmap" "$E2E_LINEAR_PAGE")"
+  [ -z "$why" ] || why="the task store refused a seeded issue: $why"
+  if [ -z "$why" ]; then
+    invoke add tasks_add '{"title":"Book the dentist"}'
+    answer add > /dev/null
+    open_home home
+    if ! until_n 20 issue_rows_shown; then
+      why="Open buttons: GitHub '$(open_button_of 'Triage the login bug')', Linear '$(open_button_of 'Review the roadmap')', yours '$(open_button_of 'Book the dentist')'"
+    elif ! click_open "Triage the login bug" || ! until_n 10 opened "$E2E_GITHUB_PAGE"; then
+      why="Open on the GitHub row opened no $E2E_GITHUB_PAGE (opened: $(rig_opened | tr '\n' ' '))"
+    elif ! click_open "Review the roadmap" || ! until_n 10 opened "$E2E_LINEAR_PAGE"; then
+      why="Open on the Linear row opened no $E2E_LINEAR_PAGE (opened: $(rig_opened | tr '\n' ' '))"
+    fi
+    shot home "$t"
+    gone_home
+  fi
+  report "$t" "$why"
 }
 
 # #1050 (rule 976, #1150): History's correction box fits its text in the running app. box_lines:

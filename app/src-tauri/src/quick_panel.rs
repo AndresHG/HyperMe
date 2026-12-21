@@ -3026,6 +3026,7 @@ pub mod mac {
                     label: String::new(),
                 },
                 sender: reply.then(|| "Sam".to_owned()),
+                link: None,
             }
         }
 

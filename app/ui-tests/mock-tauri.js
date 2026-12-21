@@ -195,8 +195,9 @@
       lines: [
         // #1029: a mail task (sender, then subject, Reply and Draft), a GitHub and a Linear
         // mirror, and one added by hand, each with its source tag.
-        { id: 1, title: 'Review the design tokens pull request', marks: ['new'], rolled: 0, source: { key: 'github', label: 'GitHub' } },
-        { id: 2, title: 'Send the weekly update', marks: ['due today'], rolled: 0, source: { key: 'linear', label: 'Linear' } },
+        // #1167: the two mirrors carry their issue's page, so they offer Open.
+        { id: 1, title: 'Review the design tokens pull request', marks: ['new'], rolled: 0, source: { key: 'github', label: 'GitHub' }, link: 'https://github.com/example/app/issues/12' },
+        { id: 2, title: 'Send the weekly update', marks: ['due today'], rolled: 0, source: { key: 'linear', label: 'Linear' }, link: 'https://linear.app/example/issue/OPS-7/send-the-weekly-update' },
         { id: 3, title: 'Book the team offsite room', marks: [], rolled: 0, source: { key: 'you', label: 'You' } },
         { id: 4, title: 'Slides for the quarterly planning review', sender: 'Alexandra Moreno-Villanueva', marks: [], rolled: 0, reply: true, source: { key: 'mail', label: 'Mail' } },
       ],

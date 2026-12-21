@@ -54,6 +54,15 @@
     }
   }
 
+  // #1167: Open shows a GitHub or Linear issue's page in the browser; nothing is sent.
+  async function openIssue(id: number) {
+    try {
+      await commands.tasksOpenIssue(id);
+    } catch (e) {
+      error = String(e);
+    }
+  }
+
   // Spec 381 R-11: Draft writes a reply on the pill's card; nothing is saved before ↵.
   async function draftReply(id: number) {
     try {
@@ -134,7 +143,7 @@
       <div>
         <h2 class="tasks-title">Today · {page.done_today ? page.done_today + ' done, ' : ''}{left === 1 ? '1 to go' : left + ' to go'}</h2>
         <div class="tasks">
-          {#each page.lines as line (line.id)}<TaskRow {line} act={(action, value) => act(line.id, action, value)} reply={() => reply(line.id)} draft={() => draftReply(line.id)} />{/each}
+          {#each page.lines as line (line.id)}<TaskRow {line} act={(action, value) => act(line.id, action, value)} reply={() => reply(line.id)} draft={() => draftReply(line.id)} open={() => openIssue(line.id)} />{/each}
           <div class="adder">
             <span>+</span>
             <input class="add" bind:this={adder} bind:value={draft} placeholder="New task" aria-label="New task for today" onkeydown={add} />
@@ -187,7 +196,7 @@
             {#each laterShown as d (d.day)}
               <h3>{d.label}</h3>
               <div class="tasks">
-                {#each d.lines as line (line.id)}<TaskRow {line} actions={['done', 'rename', 'drop']} act={(action, value) => act(line.id, action, value)} />{/each}
+                {#each d.lines as line (line.id)}<TaskRow {line} actions={['done', 'rename', 'drop']} act={(action, value) => act(line.id, action, value)} open={() => openIssue(line.id)} />{/each}
               </div>
             {/each}
             {#if laterCount > LATER_ROWS}
