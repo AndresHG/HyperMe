@@ -749,7 +749,7 @@ pixels_case() {
     if (spoil != "missing") {
       f = d "/slide.tsv"
       if (spoil == "slidesck") print "# pixels window=9 mode=screencapture alpha=32 sides=lrtb reason=\"no frame in 1 s\"" > f
-      else print "# pixels window=9 mode=sck alpha=32 sides=lrtb" > f
+      else print "# pixels window=9 mode=sck alpha=32 sides=lrtb start_ns=1000 display=1920x1080 scale=2.00 fps=60 refresh=60.0 interval=1/240" > f
       step = (spoil == "slow") ? 50 : 16.7
       n = int(3000 / step)
       for (i = 0; i < n; i++) {
@@ -766,6 +766,8 @@ pixels_case() {
         if (spoil == "nocut") cut = 0
         printf line, t, sprintf("%.1f", x), 6, sprintf("%.1f", w), 52, 0, cut ? 52 : 0, 0, 0, cut > f
       }
+      print "# vsync ticks=180 seconds=2.98 per_second=60.1 longest_gap_ms=17.0" > f
+      print "# cost frames=179 complete=179 seconds=2.983 cpu_ms=60" > f
     }
     f = d "/fallback.tsv"
     if (spoil == "noforce") print "# pixels window=10 mode=sck alpha=32 sides=lrtb" > f
@@ -781,6 +783,8 @@ pixels_status() { # <want status> <spoil>
 }
 pixels_good() { pixels_status 0 good && grep -q '^scale 2.00: inset 4 frames, overflow 3 of 3 cut, slide 179 frames' "$scratch/pixels.out"; }
 expect 0 "1192 AC-3: the sampler that sees each case as drawn is green, and states its numbers" pixels_good
+said_display() { pixels_status 0 good && grep -qx 'slide display=1920x1080 scale=2.00 fps=60 refresh=60.0 interval=1/240' "$scratch/pixels.out" && grep -qx 'slide vsync ticks=180 seconds=2.98 per_second=60.1 longest_gap_ms=17.0' "$scratch/pixels.out"; }
+expect 0 "1192 AC-3: the verdict names the captured display, the stream's interval and the display's own refresh" said_display
 refused_said() { pixels_status 1 refused && grep -q '^inset: ScreenCaptureKit was not used: "shareable content refused"' "$scratch/pixels.out"; }
 expect 0 "1192 AC-3: ScreenCaptureKit refused is red, with the reason the sampler gave" refused_said
 expect 0 "1192 AC-3: a cut seen where the capsule is inside every edge is red" pixels_status 1 insetcut
