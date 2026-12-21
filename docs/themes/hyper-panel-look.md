@@ -139,7 +139,10 @@ rules came out of specs 391 and 577 and the look reviews, and are not in it yet
 
 Gate results: `docs/results/2026-12-05-hyper-gate-96.md` and the files beside it. The web quick
 panel's baseline, which spec 1049 R-18 to R-21 are held against:
-`docs/results/2026-12-18-quick-panel-slice-0.md` (`scripts/quick-panel-spike.sh`).
+`docs/results/2026-12-18-quick-panel-slice-0.md` (`scripts/quick-panel-spike.sh`). The
+performance and fluidity review of feedback item 49 (21 December 2026) has the frames of the web
+pages and the pill in headless WebKit, and the budgets again:
+`docs/results/2026-12-21-perf-fluidity.md`. Its findings wait on the owner before any fix starts.
 
 ## Links
 
