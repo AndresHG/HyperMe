@@ -22,7 +22,7 @@ itself; a later version may hand a task to Claude Code ([docs/PRD.md](docs/PRD.m
 - `docs/SPEC.md`: requirements, architecture, budgets and safety rules
 - `docs/SPEED_TEST.md`: Phase 0, the first thing to build
 - `docs/ROADMAP.md`: the phases and their gates, and the gap to Wispr Flow (adopted 25 November 2026)
-- `docs/RELEASES.md`: version numbering, what each version (0.1 to 0.4) brings and when, and
+- `docs/RELEASES.md`: version numbering, what each version (0.1 to 0.5) brings and when, and
   triage of new asks into versions (adopted 27 November 2026)
 - `docs/plans/2026-11-26-phases-1-2.md`: phases 1 and 2 cut into chunks for parallel threads
 - `docs/plans/2026-11-29-v0-2.md`: how 0.2 is delivered: the 0.2 preview switch (removed on
@@ -169,8 +169,12 @@ passes, update this section and record the evidence in `docs/results/`.
 - Memory ("Hyper, remember …", proposed facts approved by the user, kept in a folder of Markdown
   files on the user's Mac), self-learning facts, the graph and contexts come after 1.0. The near
   versions are dictation (0.1), voice commands and the to-do list (0.2), email (0.3), meetings
-  (0.4) (owner, 27 November 2026; replaces "memory starts in phase 3"). See `docs/RELEASES.md` and
+  (0.4) (owner, 27 November 2026; replaces "memory starts in phase 3"), and agents (0.5) (owner,
+  21 December 2026). See `docs/RELEASES.md` and
   `docs/PRD.md` section 7.5.
+- 0.5 is agents (owner, 21 December 2026, by button), before 1.0, which now means 0.1 to 0.5 stable: Hyper's own agent ("Hyper, do something" when no fixed command fits, on the small in-process
+  loop above, no framework) and full delegation of a task, coding work included, to the user's own
+  Claude Code or Codex. Its gate is to be specified. See `docs/RELEASES.md`.
 - Deep runs (owner, 2 December 2026; 0.4): a heavy task (a reply draft, a call summary, a Chat
   question) may be handed, when the user starts it, to the user's own Claude Code or Codex on their
   own login, in a project they chose. The material of that one task and the user's words may go to
@@ -209,7 +213,7 @@ passes, update this section and record the evidence in `docs/results/`.
   is the only plan sign-in; there is no Claude sign-in, so Claude subscribers use an Anthropic key, paid
   by their plan's monthly API credits on Max, Ultra and Team. Launching a Claude Code or Codex task by
   voice uses their own command line on the user's login, never an embedded interface; deep runs
-  bring a read-only result back in 0.4 (below), and coding hand-offs stay in Later. See
+  bring a read-only result back in 0.4 (below), and full delegation, coding hand-offs included, moved to 0.5 (owner, 21 December 2026). See
   `docs/research/2026-11-27-paid-accounts-and-agent-sessions.md`.
 - HyperMe stays standalone (owner, 27 November 2026): it is the one that learns and grows
   (facts, notes, memory, contexts), and other tools may read that memory through its MCP server.
