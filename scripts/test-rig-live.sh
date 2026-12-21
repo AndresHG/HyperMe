@@ -1458,8 +1458,12 @@ at_unknown() { [ "$(window_at "$scratch/list.tsv" "" 10)" = unknown ] && [ "$(wi
 expect 0 "21 Dec: a point that is not two numbers is unknown" at_unknown
 at_half() { [ "$(window_at "$scratch/list.tsv" 100.5 120.5)" = "fixture (7339) layer 0 'Rig live fixture'" ]; }
 expect 0 "21 Dec: a half point (Hyper's centre) is placed, not unknown" at_half
+at_below() { [ "$(window_at "$scratch/list.tsv" 100 400)" = "Finder (350) layer 0 ''" ]; }
+expect 0 "21 Dec: a point within a window's width but below it is outside it" at_below
+printf '108\t23673\tWindowManagerShowDesktopEducati\t0\t0\t12\t40\t392\t148\t\n' >> "$scratch/list.tsv"
+printf '109\t5\tNot WindowManagerShowDesktopEducati\t0\t1\t0\t0\t9\t9\t\n' >> "$scratch/list.tsv"
 prompt_down() { [ "$(desktop_prompt "$scratch/list.tsv")" = down ]; }
-expect 0 "21 Dec: no education window, the prompt is down" prompt_down
+expect 0 "21 Dec: an education window off screen, or another owner naming it, is not the prompt" prompt_down
 printf '107\t23673\tWindowManagerShowDesktopEducati\t0\t1\t12\t40\t392\t148\t\n' >> "$scratch/list.tsv"
 prompt_up() { [ "$(desktop_prompt "$scratch/list.tsv")" = up ]; }
 expect 0 "21 Dec: the education window on screen, the prompt is up" prompt_up
