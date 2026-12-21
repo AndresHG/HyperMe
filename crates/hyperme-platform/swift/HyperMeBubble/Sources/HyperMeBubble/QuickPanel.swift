@@ -94,6 +94,11 @@ final class QuickPanelAskField: NSTextField, NSTextFieldDelegate {
     /// Texts sent and not yet seen back in a model, oldest first: a model that brings one back is
     /// late, and drawing it would undo what was typed since.
     private(set) var unseen: [String] = []
+    /// Rust's text and `rev` as last taken into the box. A model with a new `rev` is a change Rust
+    /// made on its own and is drawn. One with the same `rev` that brings that text again while
+    /// texts are unseen is late: Rust has not read them yet (a frame of the answer streaming after
+    /// ↵ carries the cleared box again), so the letters typed since are kept (#1163).
+    private var taken: (text: String, rev: Int)?
     /// Set while Rust's text is put in the box, so that is not reported back.
     private var applying = false
 
@@ -144,27 +149,34 @@ final class QuickPanelAskField: NSTextField, NSTextFieldDelegate {
     }
 
     /// Rust's text and caret (5.5): drawn unless the model is late (it brings back a text this box
-    /// sent, typed over since). With the cursor in the box the caret moves there; the cursor stays.
-    func apply(text: String, caret: Int) {
+    /// sent, typed over since, or Rust's own text again before Rust read what was typed); a change
+    /// Rust made on its own (a new `rev`) is always drawn. With the cursor in the box the caret moves there; the cursor stays.
+    func apply(text: String, caret: Int, rev: Int) {
         guard let editor = currentEditor() else {
             unseen = []
+            taken = (text, rev)
             reported = nil
             if stringValue != text { stringValue = text }
             return
         }
         if editor.string == text {
             unseen = []
+            taken = (text, rev)
             return
         }
-        if let k = unseen.firstIndex(of: text) {
-            unseen.removeFirst(k + 1)
-            return
+        if rev == taken?.rev {
+            if let k = unseen.firstIndex(of: text) {
+                unseen.removeFirst(k + 1)
+                return
+            }
+            if !unseen.isEmpty, text == taken?.text { return }
         }
         applying = true
         editor.string = text
         editor.selectedRange = NSRange(location: min(max(caret, 0), (text as NSString).length), length: 0)
         applying = false
         unseen = []
+        taken = (text, rev)
         reported = (text, editor.selectedRange.location)
         onTextChange?()
     }
@@ -469,7 +481,7 @@ final class QuickPanelView: NSView {
                 .font: NSFont.systemFont(ofSize: Tokens.Text.body),
             ])
         // Rust's text and caret, without taking the cursor (5.5).
-        askField.apply(text: model.ask.text, caret: model.ask.caret)
+        askField.apply(text: model.ask.text, caret: model.ask.caret, rev: model.ask.rev)
         askLine.stringValue = model.ask.line
         askLine.toolTip = model.ask.line.isEmpty ? nil : model.ask.line
         askLine.isHidden = model.ask.line.isEmpty

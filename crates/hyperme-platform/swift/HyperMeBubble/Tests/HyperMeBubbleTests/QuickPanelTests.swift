@@ -174,6 +174,7 @@ final class QuickPanelTests: XCTestCase {
             XCTAssertEqual(model.ask.caret, ask["caret"] as? Int)
             XCTAssertEqual(model.ask.phase, ask["phase"] as? String)
             XCTAssertEqual(model.ask.line, ask["line"] as? String)
+            XCTAssertEqual(model.ask.rev, ask["rev"] as? Int)
             // Slice 5: Chat's thread on tab 1, null elsewhere.
             XCTAssertEqual(model.chat == nil, raw["chat"] is NSNull, file.lastPathComponent)
             XCTAssertEqual(model.chat != nil, model.tab == 1, file.lastPathComponent)
@@ -2136,20 +2137,70 @@ extension QuickPanelTests {
     /// Review of PR 1160: a late model that still carries the text sent before ↵ does not undo
     /// what was typed just after ↵; Rust's own clear, never sent by the box, is drawn.
     func testALateModelAfterReturnKeepsWhatWasTypedSince() throws {
-        let ask: (String, Int) -> [UInt8] = { text, caret in
-            self.todo { ($0["ask"] as! NSMutableDictionary).addEntries(from: ["text": text, "caret": caret]) }
+        let ask: (String, Int, Int) -> [UInt8] = { text, caret, rev in
+            self.todo { ($0["ask"] as! NSMutableDictionary).addEntries(from: ["text": text, "caret": caret, "rev": rev]) }
         }
         let (c, field, editor) = try boxWithCursor()
         editor.insertText("hello", replacementRange: NSRange(location: NSNotFound, length: 0))
         field.currentEvent = { self.returnKey() }
         XCTAssertTrue(field.control(field, textView: editor, doCommandBy: #selector(NSResponder.insertNewline(_:))))
         editor.insertText("x", replacementRange: NSRange(location: NSNotFound, length: 0))
-        c.apply(.update(ask("hello", 5)))
+        c.apply(.update(ask("hello", 5, 0)))
         XCTAssertEqual(editor.string, "hellox", "the late model does not drop the x")
-        c.apply(.update(ask("", 0)))
+        c.apply(.update(ask("", 0, 1)))
         XCTAssertEqual(editor.string, "", "Rust's clear is drawn")
-        c.apply(.update(ask("x", 1)))
+        c.apply(.update(ask("x", 1, 1)))
         XCTAssertEqual(editor.string, "x")
+        c.apply(.close(cause: 0))
+    }
+
+    /// #1163, 5.5: after ↵ the answer's frames carry Rust's cleared box again. A letter typed
+    /// between them is not drawn over by the next frame, and its echo is drawn, so the box never
+    /// shows nothing while Rust holds the letter. A change Rust makes on its own (a new `rev`: the
+    /// clear after ↵, dictated words) is always drawn, even when it equals Rust's text before, and a
+    /// ↵ that waits does not let a frame draw over a letter.
+    func testAFrameRepeatingTheClearedBoxKeepsALetterTypedAfterReturn() throws {
+        let ask: (String, Int, Int) -> [UInt8] = { text, caret, rev in
+            self.todo { ($0["ask"] as! NSMutableDictionary).addEntries(from: ["text": text, "caret": caret, "rev": rev]) }
+        }
+        let type: (NSTextView, String) -> Void = { editor, text in
+            editor.insertText(text, replacementRange: NSRange(location: NSNotFound, length: 0))
+        }
+        let (c, field, editor) = try boxWithCursor()
+        let newline = #selector(NSResponder.insertNewline(_:))
+        field.currentEvent = { self.returnKey() }
+        type(editor, "hello")
+        XCTAssertTrue(field.control(field, textView: editor, doCommandBy: newline))
+        c.apply(.update(ask("", 0, 1)))
+        XCTAssertEqual(editor.string, "", "Rust's clear after ↵ is drawn")
+        type(editor, "x")
+        c.apply(.update(ask("", 0, 1)))
+        XCTAssertEqual(editor.string, "x", "a frame with the cleared box again does not drop the x")
+        c.apply(.update(ask("x", 1, 1)))
+        XCTAssertEqual(editor.string, "x")
+        // A ↵ that waits (Rust clears nothing, its `rev` stays): a frame from before the next
+        // letter does not draw over it.
+        XCTAssertTrue(field.control(field, textView: editor, doCommandBy: newline))
+        type(editor, "y")
+        c.apply(.update(ask("x", 1, 1)))
+        XCTAssertEqual(editor.string, "xy", "a frame from before y does not drop it")
+        c.apply(.update(ask("xy", 2, 1)))
+        // Rust's clear after ↵ is drawn even when the box was empty before it.
+        c.apply(.update(ask("", 0, 2)))
+        XCTAssertEqual(editor.string, "")
+        type(editor, "q")
+        XCTAssertTrue(field.control(field, textView: editor, doCommandBy: newline))
+        c.apply(.update(ask("", 0, 3)))
+        XCTAssertEqual(editor.string, "", "the clear after ↵ is drawn")
+        // A failed question's words back (Rust), deleted by the user, then dictated again: the
+        // dictation equals Rust's text before, and is drawn (review of #1175).
+        c.apply(.update(ask("Hi", 2, 4)))
+        XCTAssertEqual(editor.string, "Hi")
+        editor.selectAll(nil)
+        editor.deleteBackward(nil)
+        XCTAssertEqual(editor.string, "")
+        c.apply(.update(ask("Hi", 2, 5)))
+        XCTAssertEqual(editor.string, "Hi", "dictated words equal to Rust's text before are drawn")
         c.apply(.close(cause: 0))
     }
 
@@ -2228,31 +2279,31 @@ extension QuickPanelTests {
     /// drawn over what was typed since; without the cursor the text is simply drawn; when the box
     /// takes the cursor the caret is Rust's.
     func testRustsTextReachesTheBoxWithoutTakingTheCursor() throws {
-        let ask: (String, Int) -> [UInt8] = { text, caret in
-            self.todo { ($0["ask"] as! NSMutableDictionary).addEntries(from: ["text": text, "caret": caret]) }
+        let ask: (String, Int, Int) -> [UInt8] = { text, caret, rev in
+            self.todo { ($0["ask"] as! NSMutableDictionary).addEntries(from: ["text": text, "caret": caret, "rev": rev]) }
         }
         let (c, field, editor) = try boxWithCursor()
         editor.insertText("a", replacementRange: NSRange(location: NSNotFound, length: 0))
         editor.insertText("b", replacementRange: NSRange(location: NSNotFound, length: 0))
         events = []
-        c.apply(.update(ask("a", 1)))
+        c.apply(.update(ask("a", 1, 0)))
         XCTAssertEqual(editor.string, "ab", "a late model is not drawn")
-        c.apply(.update(ask("ab", 2)))
+        c.apply(.update(ask("ab", 2, 0)))
         XCTAssertEqual(editor.string, "ab")
         editor.setSelectedRange(NSRange(location: 1, length: 0))
         events = []
-        c.apply(.update(ask("a hello b", 8)))
+        c.apply(.update(ask("a hello b", 8, 1)))
         XCTAssertEqual(editor.string, "a hello b")
         XCTAssertEqual(editor.selectedRange(), NSRange(location: 8, length: 0))
         XCTAssertTrue(c.panel?.firstResponder === editor, "the cursor stays in the box")
         XCTAssertTrue(events.isEmpty, "Rust's own text is not sent back")
         XCTAssertEqual(keyCalls, 1)
         // Rust clears it after a question.
-        c.apply(.update(ask("", 0)))
+        c.apply(.update(ask("", 0, 2)))
         XCTAssertEqual(editor.string, "")
         c.apply(.focusBox(false))
         XCTAssertNil(field.currentEditor())
-        c.apply(.update(ask("kept", 2)))
+        c.apply(.update(ask("kept", 2, 3)))
         XCTAssertEqual(field.stringValue, "kept")
         c.apply(.focusBox(true))
         XCTAssertEqual((field.currentEditor() as? NSTextView)?.selectedRange(), NSRange(location: 2, length: 0))

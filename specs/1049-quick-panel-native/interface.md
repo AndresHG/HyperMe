@@ -131,7 +131,7 @@ model without one ever crosses, and Swift requires every key. Slice 3 (To do) ad
   "retry": false,
   "info": null,
   "chat": null,
-  "ask": {"placeholder": "Ask Hyper", "text": "", "caret": 0, "phase": "idle", "line": ""}
+  "ask": {"placeholder": "Ask Hyper", "text": "", "caret": 0, "phase": "idle", "line": "", "rev": 0}
 }
 ```
 
@@ -226,7 +226,9 @@ dictation into the box is written); `quick_panel::tests::golden_model_chat*`.
   - `note` and `retry` on Chat: "Couldn't read your chats." with Retry, or a failed question's
     reason with Retry (the box gets its words back when it is empty); a failed copy or link has no
     Retry. `info`: "Copied".
-- `ask`: `{"placeholder", "text", "caret", "phase", "line"}`. `caret` is a UTF-16 offset.
+- `ask`: `{"placeholder", "text", "caret", "phase", "line", "rev"}`. `caret` is a UTF-16 offset.
+  `rev` counts the changes Rust makes to `text` on its own (dictated words, the box emptied, a
+  failed question's words back), never Swift's edits (#1163).
   `phase` is `idle`, `listening`, `writing` or `working` (`sheet_panel::BoxPhase` of a dictation
   into the box); `line` is the web sheet's line under the box (`sheet_panel::sheet_line`, spec 391
   R-26, Q-1 "Keep it open"), in the secondary label colour as the web sheet draws it: "",
@@ -235,9 +237,11 @@ dictation into the box is written); `quick_panel::tests::golden_model_chat*`.
   tab, under a tab's own note, until the next dictation's status or the next opening.
   Rust puts dictated words at `caret` (a space on each side where needed) and sends the new text
   and caret; it empties the box after a send and when the panel closes. Swift keeps the texts it has
-  sent in `ask_edited` and not yet seen come back. A model whose `text` is one of them is late and
-  is not drawn, so a model drawn while an edit is on its way never undoes typing. Any other `text`
-  (dictated words, the box emptied) is drawn with the caret at `caret`. On `focus_box(true)` the
+  sent in `ask_edited` and not yet seen come back. A model with a new `rev` is drawn. With the same
+  `rev`, a model whose `text` is one of them, or Rust's text as last drawn while any are unseen (a
+  frame of a streaming answer from before Rust read an edit), is late and is not drawn, so a
+  model drawn while an edit is on its way never undoes typing. Any other `text` is drawn with the
+  caret at `caret`. On `focus_box(true)` the
   box takes the cursor at `caret` and reports nothing for that change.
 
 Intents on Chat (kind 1):

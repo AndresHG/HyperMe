@@ -120,6 +120,10 @@ pub struct AskBox {
     pub dictating: bool,
     /// An ask from the box is on its way: ↵ waits (`QuickSheet.svelte`'s `sending`).
     pub sending: bool,
+    /// Counts the changes Rust makes to the text on its own (dictated words, the box emptied, a
+    /// failed question's words back), never Swift's edits: a model with a new `rev` is drawn,
+    /// one with the same `rev` may be late (#1163).
+    pub rev: u32,
 }
 
 /// The length of `s` in UTF-16 code units, as AppKit counts a caret and a range.
@@ -172,12 +176,14 @@ impl AskBox {
         }
         head.push_str(after);
         self.text = head;
+        self.rev = self.rev.wrapping_add(1);
     }
 
     /// The box is emptied: a question sent, or the panel closed (5.5).
     pub fn clear(&mut self) {
         self.text.clear();
         self.caret = 0;
+        self.rev = self.rev.wrapping_add(1);
     }
 }
 
@@ -535,6 +541,7 @@ impl Chat {
         if !self.shut && self.ask.text.is_empty() {
             self.ask.text = text.to_owned();
             self.ask.caret = utf16_len(text);
+            self.ask.rev = self.ask.rev.wrapping_add(1);
         }
         self.note = Some(why);
         self.retry = true;
@@ -944,6 +951,26 @@ mod tests {
         assert_eq!(c.note.as_deref(), Some("Only web links open from Chat"));
         assert!(!c.retry);
         assert_eq!(c.intent("ask", "retry"), Act::Nothing);
+    }
+
+    /// #1163, 5.5: the box's `rev` moves with each change Rust makes on its own (dictated words,
+    /// the box emptied, a failed question back) and never with Swift's edits, nor with words that
+    /// are only blanks, nor when a failed question finds the box already written in.
+    #[test]
+    fn the_box_rev_moves_only_with_rusts_own_changes() {
+        let mut c = Chat::default();
+        c.ask.edited("Hi".into(), 2);
+        assert_eq!(c.ask.rev, 0);
+        c.ask.insert("there");
+        assert_eq!(c.ask.rev, 1);
+        c.ask.insert("  ");
+        assert_eq!(c.ask.rev, 1);
+        c.ask.clear();
+        assert_eq!(c.ask.rev, 2);
+        c.ask_failed("Lunch?", None, "No connection".into());
+        assert_eq!((c.ask.text.as_str(), c.ask.rev), ("Lunch?", 3));
+        c.ask_failed("Again?", None, "No connection".into());
+        assert_eq!((c.ask.text.as_str(), c.ask.rev), ("Lunch?", 3));
     }
 
     /// Spec 1049 5.5: dictated words go in at the caret (a UTF-16 offset), with a space between
