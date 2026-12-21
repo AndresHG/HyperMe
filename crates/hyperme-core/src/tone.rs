@@ -376,8 +376,8 @@ fn paragraphs(line: String) -> Vec<String> {
             .last()
             .and_then(|p| p.last())
             .is_some_and(|s| s.ends_with('?'));
-        if held > 0
-            && rest >= PARAGRAPH_TAIL
+        // `held` is 0 only at a paragraph's first sentence, which the sizes below never break.
+        if rest >= PARAGRAPH_TAIL
             && (held >= PARAGRAPH_MOST
                 || (held >= PARAGRAPH_TURN && (turns(sentence) || after_question)))
         {
@@ -625,15 +625,30 @@ mod tests {
     /// and a line with no break, or an indented one, keeps its spacing.
     #[test]
     fn abbreviations_and_unbroken_lines_stay_as_they_are() {
-        for abbreviation in ["e.g.", "J.", "U.S.", "No."] {
-            let text = format!(
-                "{} {abbreviation} Then 5 more {}",
-                block(&[("We met", 65)]),
-                block(&[("Rest", 30)])
-            );
+        // 65 words with no full stop, so the next sentence end is where a break would fall.
+        let lead = block(&[("We met", 65)]).trim_end_matches('.').to_owned();
+        let tail = block(&[("Rest", 30)]);
+        for (abbreviation, next) in [
+            ("e.g.", "The"),
+            ("with J.", "Smith"),
+            ("in the U.S.", "Army"),
+            ("(Mr.", "Smith)"),
+            ("No.", "5"),
+        ] {
+            let text = format!("{lead} {abbreviation} {next} {tail}");
             let laid = AppStyle::Other.finish(&text);
             assert!(!laid.contains(&format!("{abbreviation}\n")), "{laid}");
         }
+        // A plain sentence end there does break, before a digit too; a lower-case word does not.
+        let text = format!("{lead}. 5 {tail}");
+        assert!(AppStyle::Other.finish(&text).contains(".\n\n5 "));
+        let text = format!("{lead}. and {tail}");
+        assert!(!AppStyle::Other.finish(&text).contains('\n'));
+        // The 60-word edge: 59 words stay one line, 60 break before the turn word.
+        let under = block(&[("We met", 30), ("Also this", 29)]);
+        assert_eq!(AppStyle::Other.finish(&under), under);
+        let at = block(&[("We met", 30), ("Also this", 30)]);
+        assert!(AppStyle::Other.finish(&at).contains(".\n\nAlso this"));
         let spaced = block(&[("We met", 40), ("Plain", 24)]).replace(". ", ".  ");
         assert_eq!(AppStyle::Other.finish(&spaced), spaced);
         let indented = format!(
