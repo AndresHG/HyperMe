@@ -454,6 +454,18 @@ impl StandIn {
             .unwrap_or_default()
     }
 
+    /// GitHub mode: opens the closed issue `name` (`owner/repo#number`) again, as someone at
+    /// GitHub would (issue #1138). False when the seed holds no closed issue of that name, or
+    /// this is not GitHub mode.
+    pub fn github_reopen(&self, name: &str) -> bool {
+        self.seen
+            .lock()
+            .unwrap()
+            .github
+            .as_mut()
+            .is_some_and(|(seed, _)| github::reopen(seed, name))
+    }
+
     /// Google mode: the refresh token of the account `label`, which a rig scenario puts in the
     /// in-memory keychain for an account it starts signed in (R-13). Invented, and the same for
     /// every run.

@@ -517,6 +517,67 @@ async fn an_issue_that_comes_back_reopens_its_task() {
     assert_eq!(back.created_at, ms(later));
 }
 
+/// Issue #1138: before the close is offered, the issue is read once; one already closed at
+/// GitHub (the Yes closed it, then ⌘Z, then the tick again) is known as such, and an open one,
+/// or a read that fails, is not, so the offer shows as it did.
+#[tokio::test]
+async fn an_issue_already_closed_at_github_is_known_before_the_offer() {
+    let fake = FakeIssues::default();
+    fake.set(vec![issue("AndresHG/HyperMe", 350, "Crash on wake")]);
+    let store = MemoryTaskStore::default();
+    sync_now(&fake, &store).await;
+    let task = mirrors(&store).await.remove(0);
+    let closed_at = |read| {
+        fake.read(350, read);
+        let task = task.clone();
+        let fake = &fake;
+        async move { sync::issue_is_closed(fake, &task, &pull()).await }
+    };
+    assert!(closed_at(Read::Closed).await);
+    assert!(!closed_at(Read::Open(vec!["me"])).await);
+    assert!(!closed_at(Read::Fails).await);
+    let mut local = task.clone();
+    local.source = Source::HyperMe;
+    assert!(!sync::issue_is_closed(&fake, &local, &pull()).await);
+    let reads = fake.calls.lock().unwrap().clone();
+    assert_eq!(
+        reads[reads.len() - 2].1,
+        json!({"method": "get", "owner": "AndresHG", "repo": "HyperMe", "issue_number": 350})
+    );
+}
+
+/// Issue #1138 (mutation run of PR 1170): a mirror whose link names no issue cannot be read, so
+/// it is counted as unchecked and no read is made for it.
+#[tokio::test]
+async fn a_mirror_whose_link_names_no_issue_is_counted_unchecked() {
+    let fake = FakeIssues::default();
+    fake.set(vec![issue("a/b", 1, "Listed")]);
+    let store = MemoryTaskStore::default();
+    store
+        .add(NewTask {
+            title: "Linkless".to_owned(),
+            notes: None,
+            day: None,
+            due: None,
+            source: Source::Mirror {
+                name: pull().server,
+                account: Some("github:work".to_owned()),
+                reference: "r1".to_owned(),
+                url: None,
+                untrusted: false,
+            },
+            blocked_by: vec![],
+            created_at: 0,
+            arrived_day: now().date(),
+            check_date: false,
+        })
+        .await
+        .unwrap();
+    let report = sync_now(&fake, &store).await;
+    assert_eq!(report.unchecked, 1);
+    assert_eq!(fake.calls_of("issue_read"), 0);
+}
+
 /// Another account's mirrors are never closed by this account's sync.
 #[tokio::test]
 async fn another_accounts_mirrors_are_left_alone() {
