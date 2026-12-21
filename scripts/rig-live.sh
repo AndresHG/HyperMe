@@ -278,6 +278,13 @@ start_app() {
   session=$(wd POST /session '{"capabilities":{}}' | jq -r '.value.sessionId // empty')
   [ -n "$session" ]
 }
+# fixture_under <x> <y>: the fixture's window is the one a click at that point lands on.
+# shellcheck disable=SC2329 # called through until_n
+fixture_under() {
+  rw list > "$work/front-windows.tsv" 2> /dev/null
+  case "$(window_at "$work/front-windows.tsv" "$1" "$2")" in *"'Rig live fixture'") return 0 ;; esac
+  return 1
+}
 # front: a real click in the fixture's text field, so it is in front and key whatever the app's
 # start did, then the caret at the end of its text.
 front() {
@@ -290,7 +297,14 @@ front() {
   # The fixture reads its control file every 100 ms; the click's pointer move waits 300 ms before
   # the press (rig/fixture/Gesture.swift, leftClick), so the window is raised by then.
   fx "raise"
-  "$gesture" click $(($1 + $3 / 2)) $(($2 + $4 / 2))
+  # Only on the fixture's own window: a click on the wallpaper reveals the desktop, which pushes
+  # every window off screen and turns each later check red (the live night of 21 December 2026:
+  # on the retry the fixture's window was not on screen under its field, run 50796626271).
+  if until_n 3 fixture_under $(($1 + $3 / 2)) $(($2 + $4 / 2)); then
+    "$gesture" click $(($1 + $3 / 2)) $(($2 + $4 / 2))
+  else
+    say "#   front: no click; under the fixture's field at $(($1 + $3 / 2)) $(($2 + $4 / 2)) is $(window_at "$work/front-windows.tsv" $(($1 + $3 / 2)) $(($2 + $4 / 2))), not the fixture's window"
+  fi
   sleep 1
   fx "focus text"
   last_front="front-$RANDOM"
