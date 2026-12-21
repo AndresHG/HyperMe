@@ -160,6 +160,45 @@ fn forget_close_offer(task: TaskId) {
         .retain(|(id, _)| *id != task);
 }
 
+/// How long the tick waits for the issue's state before offering the close anyway.
+const CLOSED_READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// Whether the issue of `task` is already closed at its source (issue #1138): one read with the
+/// pull's own check tool, as the sync job makes it, before the offer shows. Any failure, a
+/// refusal or a slow answer says "not closed", and the offer shows as it did.
+async fn closed_at_source(
+    store: &Arc<SqliteTaskStore>,
+    registry: &hyperme_core::registry::Registry,
+    task: &hyperme_core::tasks::Task,
+    offer: &sync::CloseOffer,
+) -> bool {
+    use hyperme_providers::mcp::McpCaller;
+    let connector_id = offer.account.split(':').next().unwrap_or_default();
+    let Some(connector) = registry.get(connector_id) else {
+        return false;
+    };
+    let Some(server) = connector.server(&offer.server) else {
+        return false;
+    };
+    let Some(pull) = connector
+        .pulls
+        .iter()
+        .find(|p| p.server == offer.server && p.into == "issues")
+    else {
+        return false;
+    };
+    let Ok(Some(remote)) = server::remote_server(connector, server, &offer.account, store) else {
+        return false;
+    };
+    let caller = McpCaller::new(vec![remote], server::review_allowlist(connector, server));
+    tokio::time::timeout(
+        CLOSED_READ_TIMEOUT,
+        sync::issue_is_closed(&caller, task, pull),
+    )
+    .await
+    .unwrap_or(false)
+}
+
 /// A row action: `done`, `undone` (the quick sheet's ⌘Z, spec 391), `drop`, `tomorrow`, `keep`,
 /// `move` with `value` a `YYYY-MM-DD` day, or `rename` with `value` the new title. Done on a mirrored GitHub issue returns the offer to
 /// close it there too.
@@ -220,6 +259,20 @@ pub async fn tasks_act(
     let Some(offer) = sync::close_offer(&task, &registry, &config.connectors) else {
         return Ok(None);
     };
+    // #1138: nothing to offer for an issue that is already closed at the source.
+    if closed_at_source(&store, &registry, &task, &offer).await {
+        forget_close_offer(id);
+        return Ok(None);
+    }
+    // The read took time: a ⌘Z meanwhile opened the task again, so the offer no longer applies.
+    let still_done = store
+        .task(id)
+        .await
+        .map_err(|e| e.to_string())?
+        .is_some_and(|t| t.status == hyperme_core::tasks::Status::Done);
+    if !still_done {
+        return Ok(None);
+    }
     let view = CloseOfferView {
         task: id,
         question: offer.question.clone(),
