@@ -321,9 +321,19 @@ fn sentences(line: &str) -> Vec<&str> {
         let opens = next.chars().next().is_some_and(|n| {
             n.is_uppercase() || n.is_ascii_digit() || matches!(n, '¿' | '¡' | '"' | '“')
         });
-        let word = line[start..at].rsplit(' ').next().unwrap_or_default();
-        let title = c == '.' && TITLES.contains(&word.to_lowercase().as_str());
-        if opens && !title {
+        let word = line[start..at]
+            .rsplit(' ')
+            .next()
+            .unwrap_or_default()
+            .trim_start_matches(|w: char| !w.is_alphanumeric())
+            .to_lowercase();
+        // "Mr.", an initial ("J."), a dotted abbreviation ("e.g.", "U.S."), or "No. 5".
+        let short = c == '.'
+            && (TITLES.contains(&word.as_str())
+                || word.chars().count() == 1
+                || word.contains('.')
+                || (word == "no" && next.starts_with(|n: char| n.is_ascii_digit())));
+        if opens && !short {
             out.push(line[start..end].trim());
             start = line.len() - next.len();
         }
@@ -350,7 +360,11 @@ fn turns(sentence: &str) -> bool {
 /// line as it is. Only whitespace changes.
 fn paragraphs(line: String) -> Vec<String> {
     let count = |s: &str| s.split_whitespace().count();
-    if item(&line).is_some() || count(&line) < PARAGRAPH_WORDS {
+    // An indented line keeps its indent: it is left as it is.
+    if item(&line).is_some()
+        || line.starts_with(char::is_whitespace)
+        || count(&line) < PARAGRAPH_WORDS
+    {
         return vec![line];
     }
     let all = sentences(&line);
@@ -374,6 +388,10 @@ fn paragraphs(line: String) -> Vec<String> {
             part.push(sentence);
         }
         held += count(sentence);
+    }
+    if parts.len() == 1 {
+        // No break: the line as it came, spacing and all.
+        return vec![line];
     }
     let mut out = Vec::new();
     for part in parts {
@@ -543,7 +561,8 @@ mod tests {
         assert_eq!(AppStyle::Other.finish("1. one\n2. two"), "1. one\n2. two");
     }
 
-    /// Issue 1179: `n` invented sentences of `words` words each, joined as one line.
+    /// Issue 1179: invented sentences, each its opening words then filler words up to its
+    /// count, ending in a full stop, joined as one line.
     fn block(sentences: &[(&str, usize)]) -> String {
         sentences
             .iter()
@@ -594,6 +613,34 @@ mod tests {
         );
         let question = format!("{question} {}", block(&[("Luego", 20)]));
         assert!(AppStyle::Other.finish(&question).contains(".\n\n¿Lo vemos"));
+        let english = format!(
+            "{} Can we close it today with the whole team before lunch? {}",
+            block(&[("We saw the plan", 35)]),
+            block(&[("Maybe", 28)])
+        );
+        assert!(AppStyle::Other.finish(&english).contains("lunch?\n\nMaybe"));
+    }
+
+    /// Issue 1179, AC-3: an initial, a dotted abbreviation or "No. 5" never ends a paragraph,
+    /// and a line with no break, or an indented one, keeps its spacing.
+    #[test]
+    fn abbreviations_and_unbroken_lines_stay_as_they_are() {
+        for abbreviation in ["e.g.", "J.", "U.S.", "No."] {
+            let text = format!(
+                "{} {abbreviation} Then 5 more {}",
+                block(&[("We met", 65)]),
+                block(&[("Rest", 30)])
+            );
+            let laid = AppStyle::Other.finish(&text);
+            assert!(!laid.contains(&format!("{abbreviation}\n")), "{laid}");
+        }
+        let spaced = block(&[("We met", 40), ("Plain", 24)]).replace(". ", ".  ");
+        assert_eq!(AppStyle::Other.finish(&spaced), spaced);
+        let indented = format!(
+            "Notes:\n    {}",
+            block(&[("We met", 35), ("Also this", 35)])
+        );
+        assert_eq!(AppStyle::Notes.finish(&indented), indented);
     }
 
     /// Issue 1179, AC-3: short texts, a short tail, list items, code editors and terminals are
