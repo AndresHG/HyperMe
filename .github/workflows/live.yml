@@ -178,6 +178,9 @@ jobs:
           path: |
             ${{ runner.temp }}/verdict
             ${{ runner.temp }}/live-retry/*.tap
+            # The clicks and the screen after each check, on the retry too (clicks.tsv,
+            # after-checks.tsv; the red nights of 21 December 2026).
+            ${{ runner.temp }}/live-retry/*.tsv
             ${{ runner.temp }}/live/look
             ${{ runner.temp }}/live/run3/budgets.*
             ${{ runner.temp }}/live/run3/memory.txt
