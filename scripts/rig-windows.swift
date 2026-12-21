@@ -35,16 +35,23 @@
 //       alone with ScreenCaptureKit (an SCStream filtered to it, without its shadow) at every
 //       display frame, and writes one line a frame the stream delivers, tab-separated:
 //         ms status x y w h content_w content_h scale bbox_x bbox_y bbox_w bbox_h l r t b cut
+//           screen_x screen_y screen_w screen_h
 //       ms since the start (the frame's display time), `complete` or `idle` (no new pixels: the
-//       rest of the line is `-` but the window's frame), the window's frame as the window server
-//       has it at that frame (top-left points), the frame's own size in points (what the image
+//       rest of the line is `-` but the window's frame and screen rect), the window's frame as the
+//       window server has it when the frame reaches the sampler (top-left points; it can be
+//       later than the image), the frame's own size in points (what the image
 //       shows, which may lag the window server's), pixels per point, the bounding box of pixels
 //       whose alpha is above N (default 32 of 255) in points from the window's top-left, the
 //       number of such pixels in the outermost column or row on each side (left, right, top,
-//       bottom), and `cut`: 1 when any side named by --sides (default all four) has one, else 0.
-//       First line: `# pixels window=N mode=sck ... start_ns=T` (T, the uptime nanoseconds that ms
-//       counts from, so other logs on that clock line up) or `mode=screencapture ... reason=...`; last,
-//       `# cost frames=N complete=C seconds=S cpu_ms=C`, also printed. If ScreenCaptureKit is
+//       bottom), `cut`: 1 when any side named by --sides (default all four) has one, else 0, and
+//       last the frame's own on-screen rect (ScreenCaptureKit's SCStreamFrameInfo.screenRect, in
+//       its own coordinates; `-` on the fallback), which belongs to the image itself.
+//       First line: `# pixels window=N mode=sck ... start_ns=T display=WxH scale=S fps=F
+//       refresh=R` (T, the uptime nanoseconds that ms counts from, so other logs on that clock line
+//       up; the main display's size, scale, AppKit's frame rate and its mode's refresh) or
+//       `mode=screencapture ... reason=...`. Last, `# vsync ticks=N seconds=S per_second=P
+//       longest_gap_ms=G` (the main display's own refresh while sampling, from a display link)
+//       and `# cost frames=N complete=C seconds=S cpu_ms=C`, both also printed. If ScreenCaptureKit is
 //       refused, cannot start or sends no frame in 1 s, it falls back to `screencapture -l` at the
 //       rate that comes and says so in the mode line; --fallback forces that (its own check).
 import AppKit
@@ -52,6 +59,7 @@ import CoreGraphics
 import CoreMedia
 import Foundation
 import ImageIO
+import QuartzCore
 import ScreenCaptureKit
 
 func list() {
@@ -278,6 +286,9 @@ final class PixelLog {
     let start = DispatchTime.now().uptimeNanoseconds
     let lock = NSLock()
     var frames = 0, complete = 0, closed = false
+    /// False once the sampler has given ScreenCaptureKit up for the fallback: a late frame of
+    /// that stream is dropped, so it never lands among the fallback's lines.
+    var streamOpen = true
 
     init?(_ path: String, sides: String) {
         FileManager.default.createFile(atPath: path, contents: nil)
@@ -287,7 +298,10 @@ final class PixelLog {
     }
 
     /// One frame's line. `nanos` is its time on the uptime clock; `reading` nil for an idle frame.
-    func frame(nanos: UInt64, frame: CGRect?, content: CGSize?, scale: Double, reading: Reading?) {
+    /// `screen` is the frame's own on-screen rect (ScreenCaptureKit's screenRect), nil when the
+    /// frame has none; `stream` is true for a ScreenCaptureKit frame.
+    func frame(nanos: UInt64, frame: CGRect?, content: CGSize?, scale: Double, reading: Reading?,
+               screen: CGRect? = nil, stream: Bool = false) {
         let ms = Double(Int64(nanos) - Int64(start)) / 1e6
         var cells = [String(format: "%.1f", ms), reading == nil ? "idle" : "complete"]
         if let f = frame {
@@ -309,16 +323,24 @@ final class PixelLog {
         } else {
             cells += Array(repeating: "-", count: 12)
         }
+        if let s = screen {
+            cells += [s.minX, s.minY, s.width, s.height].map { String(format: "%.1f", $0) }
+        } else {
+            cells += ["-", "-", "-", "-"]
+        }
         lock.lock()
         defer { lock.unlock() }
-        // A late frame of a stream being stopped is dropped once the log is closed.
-        guard !closed else { return }
+        // A late frame of a stream being stopped is dropped once the log is closed, or once the
+        // sampler has fallen back.
+        guard !closed, !(stream && !streamOpen) else { return }
         frames += 1
         if reading != nil { complete += 1 }
         file.write((cells.joined(separator: "\t") + "\n").data(using: .utf8)!)
     }
 
     var count: Int { lock.lock(); defer { lock.unlock() }; return frames }
+
+    func closeStream() { lock.lock(); streamOpen = false; lock.unlock() }
 
     func close(_ last: String) {
         lock.lock()
@@ -334,7 +356,9 @@ final class Sampler: NSObject, SCStreamOutput, SCStreamDelegate {
     let log: PixelLog
     let id: CGWindowID
     let above: UInt8
-    var stopped: Error?
+    private var stoppedError: Error?
+    private let stopLock = NSLock()
+    var stopped: Error? { stopLock.lock(); defer { stopLock.unlock() }; return stoppedError }
     var timebase = mach_timebase_info_data_t()
 
     init(log: PixelLog, id: CGWindowID, above: UInt8) {
@@ -344,7 +368,11 @@ final class Sampler: NSObject, SCStreamOutput, SCStreamDelegate {
         mach_timebase_info(&timebase)
     }
 
-    func stream(_ stream: SCStream, didStopWithError error: Error) { stopped = error }
+    func stream(_ stream: SCStream, didStopWithError error: Error) {
+        stopLock.lock()
+        stoppedError = error
+        stopLock.unlock()
+    }
 
     func stream(_ stream: SCStream, didOutputSampleBuffer sample: CMSampleBuffer, of type: SCStreamOutputType) {
         guard type == .screen,
@@ -356,7 +384,10 @@ final class Sampler: NSObject, SCStreamOutput, SCStreamDelegate {
         if let t = info[.displayTime] as? UInt64 {
             nanos = t * UInt64(timebase.numer) / UInt64(timebase.denom)
         }
+        // The window server's frame is read when this callback runs, which can be after the image
+        // was composed; screenRect is the frame's own on-screen rect, as ScreenCaptureKit gives it.
         let frame = bounds([id])[id]
+        let screen = (info[.screenRect]).flatMap { CGRect(dictionaryRepresentation: $0 as! CFDictionary) }
         switch status {
         // The stream's first frame comes as `started`, with pixels like any complete one.
         case .complete, .started:
@@ -381,9 +412,9 @@ final class Sampler: NSObject, SCStreamOutput, SCStreamDelegate {
             // BGRA: alpha is the fourth byte.
             let reading = read(UnsafePointer(start), stride: stride, width: w, height: h, alphaAt: 3, above: above)
             log.frame(nanos: nanos, frame: frame, content: CGSize(width: Double(w) / scale, height: Double(h) / scale),
-                      scale: scale, reading: reading)
+                      scale: scale, reading: reading, screen: screen, stream: true)
         case .idle:
-            log.frame(nanos: nanos, frame: frame, content: nil, scale: 1, reading: nil)
+            log.frame(nanos: nanos, frame: frame, content: nil, scale: 1, reading: nil, screen: screen, stream: true)
         default:
             return
         }
@@ -420,8 +451,10 @@ func startStream(_ id: CGWindowID, sampler: Sampler) -> (SCStream?, String) {
     config.backgroundColor = CGColor.clear
     config.showsCursor = false
     config.queueDepth = 8
-    // Faster than any display, so the stream sends every frame the window server composes.
-    config.minimumFrameInterval = CMTime(value: 1, timescale: 240)
+    // Faster than the runner's display (the main screen's rate is in the mode line), so no
+    // composed frame is held back; 1/240 sent idle frames 4.5 ms apart for nothing (run
+    // 50878297073).
+    config.minimumFrameInterval = CMTime(value: 1, timescale: 120)
     if #available(macOS 14.0, *) {
         config.ignoreShadowsSingleWindow = true
         config.captureResolution = .best
@@ -465,6 +498,33 @@ func screencaptures(_ id: CGWindowID, log: PixelLog, until deadline: UInt64, abo
     }
 }
 
+/// The main display's own refresh, counted while the sampler runs: whether a stretch with no
+/// frame from the stream is the display stalling too, or only the stream (run 50878297073 had
+/// stretches of about 1 s with no line at all).
+final class VSync: NSObject {
+    var ticks = 0, first = 0.0, last = 0.0, worst = 0.0
+    @objc func tick(_ link: CADisplayLink) {
+        let t = link.timestamp
+        if ticks > 0 { worst = max(worst, t - last) } else { first = t }
+        last = t
+        ticks += 1
+    }
+    var line: String {
+        let span = last - first
+        return String(format: "# vsync ticks=%d seconds=%.2f per_second=%.1f longest_gap_ms=%.1f",
+                      ticks, span, span > 0 ? Double(ticks - 1) / span : 0, worst * 1000)
+    }
+}
+
+/// The main display as the mode line names it: points, pixels a point, the rate AppKit says it
+/// draws at, and the display mode's refresh rate (0 when the mode does not say).
+func displayFields() -> String {
+    guard let s = NSScreen.main ?? NSScreen.screens.first else { return "display=none" }
+    let refresh = CGDisplayCopyDisplayMode(CGMainDisplayID())?.refreshRate ?? 0
+    return String(format: "display=%dx%d scale=%.2f fps=%d refresh=%.1f", Int(s.frame.width), Int(s.frame.height),
+                  s.backingScaleFactor, s.maximumFramesPerSecond, refresh)
+}
+
 func pixels(target: String, seconds: Double, out: String, alpha: UInt8, sides: String, forced: Bool) {
     // A command-line tool's first window-server call: ScreenCaptureKit needs the connection.
     _ = NSApplication.shared
@@ -478,6 +538,12 @@ func pixels(target: String, seconds: Double, out: String, alpha: UInt8, sides: S
     }
     let cpuStart = cpuMs()
     let deadline = log.start + UInt64(seconds * 1e9)
+    let vsync = VSync()
+    var link: CADisplayLink?
+    if #available(macOS 14.0, *), let screen = NSScreen.main ?? NSScreen.screens.first {
+        link = screen.displayLink(target: vsync, selector: #selector(VSync.tick(_:)))
+        link?.add(to: .main, forMode: .default)
+    }
     var reason = "forced by --fallback"
     var header = ""
     if !forced {
@@ -485,8 +551,7 @@ func pixels(target: String, seconds: Double, out: String, alpha: UInt8, sides: S
         let (stream, why) = startStream(id, sampler: sampler)
         reason = why
         if let stream {
-            // The mode line goes first: frames wait until it is written.
-            header = "# pixels window=\(id) mode=sck alpha=\(alpha) sides=\(sides) start_ns=\(log.start)"
+            header = "# pixels window=\(id) mode=sck alpha=\(alpha) sides=\(sides) start_ns=\(log.start) \(displayFields())"
             // A stream that sends nothing in its first second is as good as refused.
             spin(until: min(deadline, DispatchTime.now().uptimeNanoseconds + 1_000_000_000)) { log.count > 0 }
             if log.count > 0 || DispatchTime.now().uptimeNanoseconds >= deadline {
@@ -496,6 +561,7 @@ func pixels(target: String, seconds: Double, out: String, alpha: UInt8, sides: S
                 spin(until: DispatchTime.now().uptimeNanoseconds + 2_000_000_000) { done }
                 if let e = sampler.stopped { header += " stopped=\"\(e.localizedDescription)\"" }
             } else {
+                log.closeStream()
                 var done = false
                 stream.stopCapture { _ in done = true }
                 spin(until: DispatchTime.now().uptimeNanoseconds + 2_000_000_000) { done }
@@ -505,11 +571,12 @@ func pixels(target: String, seconds: Double, out: String, alpha: UInt8, sides: S
         }
     }
     if header.isEmpty {
-        header = "# pixels window=\(id) mode=screencapture alpha=\(alpha) sides=\(sides) start_ns=\(log.start) reason=\"\(reason)\""
+        header = "# pixels window=\(id) mode=screencapture alpha=\(alpha) sides=\(sides) start_ns=\(log.start) \(displayFields()) reason=\"\(reason)\""
         screencaptures(id, log: log, until: deadline, above: alpha)
     }
+    link?.invalidate()
     let wall = Double(DispatchTime.now().uptimeNanoseconds - log.start) / 1e9
-    let cost = String(format: "# cost frames=%d complete=%d seconds=%.1f cpu_ms=%.0f", log.frames, log.complete, wall, cpuMs() - cpuStart)
+    let cost = vsync.line + "\n" + String(format: "# cost frames=%d complete=%d seconds=%.1f cpu_ms=%.0f", log.frames, log.complete, wall, cpuMs() - cpuStart)
     log.close(cost)
     // The mode line first: the frames were written as they came, so it is put in front now.
     if let body = try? String(contentsOfFile: out, encoding: .utf8) {

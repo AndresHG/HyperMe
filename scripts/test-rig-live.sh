@@ -715,6 +715,8 @@ expect 0 "AC-6: the verdict counts the hop and states the sampler's own cost" sa
 #   back      the slide's box goes back 5 pt in one frame
 #   edge      a slide frame whose box ends half a point short of the edge, not cut (green)
 #   gap       one 60 ms gap in the slide
+#   idlestall a 50 ms stretch of the slide with no new pixels, the stream sending idle frames (green)
+#   slidesck  the slide ran on the fallback
 #   stopped   the inset stream stopped early
 #   latecut   the slide cut before its box reaches the right edge
 #   nocut     the slide never cut
@@ -726,7 +728,7 @@ pixels_case() {
   mkdir -p "$d"
   awk -v spoil="$1" -v d="$d" 'BEGIN {
     OFS = "\t"
-    line = "%.1f\tcomplete\t500.0\t400.0\t240.0\t64.0\t240.0\t64.0\t2.00\t%s\t%s\t%s\t%s\t%d\t%d\t%d\t%d\t%d\n"
+    line = "%.1f\tcomplete\t500.0\t400.0\t240.0\t64.0\t240.0\t64.0\t2.00\t%s\t%s\t%s\t%s\t%d\t%d\t%d\t%d\t%d\t500.0\t400.0\t240.0\t64.0\n"
     f = d "/inset.tsv"
     if (spoil == "refused") print "# pixels window=7 mode=screencapture alpha=32 sides=lrtb reason=\"shareable content refused\"" > f
     else if (spoil == "stopped") print "# pixels window=7 mode=sck alpha=32 sides=lrtb stopped=\"display gone\"" > f
@@ -746,11 +748,14 @@ pixels_case() {
     }
     if (spoil != "missing") {
       f = d "/slide.tsv"
-      print "# pixels window=9 mode=sck alpha=32 sides=lrtb" > f
+      if (spoil == "slidesck") print "# pixels window=9 mode=screencapture alpha=32 sides=lrtb reason=\"no frame in 1 s\"" > f
+      else print "# pixels window=9 mode=sck alpha=32 sides=lrtb" > f
       step = (spoil == "slow") ? 50 : 16.7
       n = int(3000 / step)
       for (i = 0; i < n; i++) {
-        t = i * step + ((spoil == "gap" && i >= 50) ? 43.3 : 0)
+        t = i * step + ((spoil == "gap" && i >= 50) ? 43.3 : 0) + ((spoil == "idlestall" && i >= 50) ? 33.4 : 0)
+        if (spoil == "idlestall" && i == 50)
+          for (k = 1; k <= 2; k++) printf "%.1f\tidle\t500.0\t400.0\t240.0\t64.0\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-\t500.0\t400.0\t240.0\t64.0\n", 49 * step + 16.7 * k > f
         x = (spoil == "still") ? 36 : 36 + 60 * t / 1000
         if (spoil == "back" && i == 40) x -= 5
         right = x + 120
@@ -774,9 +779,9 @@ pixels_status() { # <want status> <spoil>
   pixels_case "$2" > "$scratch/pixels.out" 2>&1 || got=$?
   [ "$got" = "$1" ]
 }
-pixels_good() { pixels_status 0 good && grep -q '^sck: inset 4 frames, overflow 3 of 3 cut, slide 179 frames' "$scratch/pixels.out"; }
+pixels_good() { pixels_status 0 good && grep -q '^scale 2.00: inset 4 frames, overflow 3 of 3 cut, slide 179 frames' "$scratch/pixels.out"; }
 expect 0 "1192 AC-3: the sampler that sees each case as drawn is green, and states its numbers" pixels_good
-refused_said() { pixels_status 1 refused && grep -q '^ScreenCaptureKit was not used: "shareable content refused"' "$scratch/pixels.out"; }
+refused_said() { pixels_status 1 refused && grep -q '^inset: ScreenCaptureKit was not used: "shareable content refused"' "$scratch/pixels.out"; }
 expect 0 "1192 AC-3: ScreenCaptureKit refused is red, with the reason the sampler gave" refused_said
 expect 0 "1192 AC-3: a cut seen where the capsule is inside every edge is red" pixels_status 1 insetcut
 expect 0 "1192 AC-3: a box off from where the capsule is drawn is red" pixels_status 1 insetbox
@@ -788,6 +793,9 @@ expect 0 "1192 AC-5: a box that goes back is red" pixels_status 1 back
 expect 0 "1192 AC-3: a box half a point short of the edge, not cut, is green" pixels_status 0 edge
 gap_said() { pixels_status 1 gap && grep -q '^slide: a gap of 60.0 ms between frames, over 42' "$scratch/pixels.out"; }
 expect 0 "1192 AC-3: one missed frame in the slide is red" gap_said
+expect 0 "1192 AC-3: a stall the stream fills with idle frames is not a missed frame" pixels_status 0 idlestall
+slidesck_said() { pixels_status 1 slidesck && grep -q '^slide: ScreenCaptureKit was not used: "no frame in 1 s"' "$scratch/pixels.out"; }
+expect 0 "1192 AC-3: a slide on the fallback is red, as inset is" slidesck_said
 stopped_said() { pixels_status 1 stopped && grep -q '^inset: the stream stopped early: "display gone"' "$scratch/pixels.out"; }
 expect 0 "1192 AC-3: a stream that stopped early is red" stopped_said
 expect 0 "1192 AC-3: a cut before the capsule reaches the edge is red" pixels_status 1 latecut

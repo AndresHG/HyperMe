@@ -337,7 +337,8 @@ report_check virtual_input input_verdict "$input" "$output" "$playing"
 
 # --- The pixel sampler on its own fixture (spec 1192, slice 0; issue 1200) ----------------------
 # Before any app starts, so nothing else is on screen over the fixture's window.
-if swiftc -O "$root/rig/fixture/Capsule.swift" -o "$work/capsule" 2> "$work/capsule-build.txt"; then
+mkdir -p "$work/pixels"
+if swiftc -O "$root/rig/fixture/Capsule.swift" -o "$work/capsule" 2> "$work/pixels/capsule-build.txt"; then
   bash "$root/scripts/rig-pixels.sh" "$work/rig-windows" "$work/capsule" "$work/pixels" | tee -a "$tap"
 else
   say "#   rig/fixture/Capsule.swift did not compile; the pixel sampler is not checked"

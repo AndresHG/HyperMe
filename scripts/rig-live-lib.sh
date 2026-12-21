@@ -392,14 +392,20 @@ pixels_verdict() { # <folder>
       if ($0 ~ / stopped=/) { s = $0; sub(/.* stopped=/, "", s); stopped[c] = s }
       next
     }
-    /^#/ || $2 != "complete" || NF < 18 { next }
+    # The gap is measured over every line the stream sends, idle ones included: an idle frame is
+    # the stream saying nothing changed, so only a stretch with no line at all is a missed frame.
+    /^#/ { next }
+    c == "slide" && $1 != "" {
+      if (haveany && $1 - lastany > gap["slide"]) gap["slide"] = $1 - lastany
+      lastany = $1; haveany = 1
+    }
+    $2 != "complete" || NF < 18 { next }
     {
       n[c]++
+      if (c == "inset" && !("inset" in scale)) scale["inset"] = $9
       t = $1; cw = $7; ch = $8; bx = $10; by = $11; bw = $12; bh = $13; l = $14; rr = $15; tp = $16; bt = $17; cut = $18
       if (!(c in first)) first[c] = t
       last[c] = t
-      if (c in prev && t - prev[c] > gap[c]) gap[c] = t - prev[c]
-      prev[c] = t
       if (!near(cw, W, 1) || !near(ch, H, 1)) size[c]++
       if (cut == 1) cuts[c]++
       if (c == "inset" || c == "fallback") {
@@ -417,7 +423,8 @@ pixels_verdict() { # <folder>
       }
     }
     END {
-      if (mode["inset"] != "sck") { print "ScreenCaptureKit was not used: " (reason["inset"] == "" ? "no mode line" : reason["inset"]); bad = 1 }
+      split("inset overflow slide", sck, " ")
+      for (i = 1; i <= 3; i++) if (mode[sck[i]] != "sck") { print sck[i] ": ScreenCaptureKit was not used: " (reason[sck[i]] == "" ? "no mode line" : reason[sck[i]]); bad = 1 }
       for (k in stopped) { print k ": the stream stopped early: " stopped[k]; bad = 1 }
       if (mode["fallback"] != "screencapture") { print "the forced fallback ran as \"" mode["fallback"] "\", not screencapture"; bad = 1 }
       if (n["inset"] < 1) { print "inset: no complete frame"; bad = 1 }
@@ -443,8 +450,10 @@ pixels_verdict() { # <folder>
       if (cuts["fallback"] || box["fallback"]) { print "fallback: " cuts["fallback"] + 0 " frames cut and " box["fallback"] + 0 " with the box off"; bad = 1 }
       fspan = (last["fallback"] - first["fallback"]) / 1000
       ffps = fspan > 0 ? (n["fallback"] - 1) / fspan : 0
-      printf "sck: inset %d frames, overflow %d of %d cut, slide %d frames over %.2f s (%.1f a second, longest gap %.1f ms), box x %.1f to %.1f, %d cut; fallback %d frames (%.1f a second)\n", \
-        n["inset"], cuts["overflow"], n["overflow"], n["slide"], span, fps, gap["slide"], x0["slide"], lastx, cuts["slide"], n["fallback"], ffps
+      # The units of contentRect are checked at this scale only (1.00 on a 1x display).
+      sc = ("inset" in scale) ? scale["inset"] : "?"
+      printf "scale %s: inset %d frames, overflow %d of %d cut, slide %d frames over %.2f s (%.1f a second, longest gap %.1f ms), box x %.1f to %.1f, %d cut; fallback %d frames (%.1f a second)\n", \
+        sc, n["inset"], cuts["overflow"], n["overflow"], n["slide"], span, fps, gap["slide"], x0["slide"], lastx, cuts["slide"], n["fallback"], ffps
       exit bad + 0
     }' "$d/inset.tsv" "$d/overflow.tsv" "$d/slide.tsv" "$d/fallback.tsv"
 }
