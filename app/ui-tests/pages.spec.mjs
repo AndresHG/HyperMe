@@ -661,6 +661,23 @@ test('history-scroll-up-keeps-place', async ({ page }) => {
   }
 });
 
+// Review of PR 1198 (#1191 AC-2): the day labels are cached, but not past midnight. History open
+// at 23:58 shows "Today"; at 00:03 a scroll shows the same dictations under "Yesterday".
+test('history-day-labels-after-midnight', async ({ page }) => {
+  await page.clock.setFixedTime(new Date('2026-11-27T23:58:00+01:00'));
+  await page.addInitScript(() => {
+    const now = Date.now();
+    const all = Array.from({ length: 40 }, (_, i) => ({ id: 40 - i, started_ms: now - (i + 1) * 60000, app: 'Notes', language: 'en', text: `Dictation number ${i}.`, state: 'done', message: null, has_audio: true, sample: false, audio_ms: 4000, heard: '', actions: [] }));
+    window.__mockOverrides = { home_page: ({ before }) => (before ? [] : all) };
+  });
+  await page.setViewportSize({ width: 900, height: 600 });
+  await page.goto('home.html#history');
+  await expect(page.locator('#list .day').first()).toHaveText('Today');
+  await page.clock.setFixedTime(new Date('2026-11-28T00:03:00+01:00'));
+  await page.locator('main').evaluate((m) => { m.scrollTop += 200; });
+  await expect(page.locator('#list .day').first()).toHaveText('Yesterday');
+});
+
 // #1191 AC-5: rows and day headings are placed with a transform, not `top`.
 test('history-rows-translate', async ({ page }) => {
   await openLongHistory(page);
@@ -5321,7 +5338,11 @@ test('calendar-hour-window-smooth-scroll', async ({ page }) => {
   // At 00:00 a scroll up moves nothing.
   for (let i = 0; i < 12; i++) await page.keyboard.press('Shift+ArrowUp');
   expect((await hourWindow(page)).start).toBe(0);
+  // Read once the grid has handled the wheel (a listener added after the grid's own runs after
+  // it), so the check cannot pass by reading before the event lands.
+  await page.locator('.grid').evaluate((g) => { window.__wheeled = new Promise((done) => g.addEventListener('wheel', () => done(), { once: true })); });
   await page.mouse.wheel(0, -delta);
+  await page.evaluate(() => window.__wheeled);
   expect((await drawn()).labels['01:00']).toBeCloseTo(hour, 1);
   await page.clock.runFor(1000);
   expect((await hourWindow(page)).start).toBe(0);

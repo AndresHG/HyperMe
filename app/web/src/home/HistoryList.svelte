@@ -55,12 +55,13 @@
   let view = $state({ top: 0, height: 0, offset: 0 });
 
   // Each day's label, by the day's start, formatted once (Intl is the costly part); cleared when
-  // the date changes, since Today and Yesterday move with it.
+  // the date changes, since Today and Yesterday move with it. `today` is state, so the cards are
+  // rebuilt when `measure` sees the date change while History stays open.
+  let today = $state(startOfDay(Date.now()));
   // eslint-disable-next-line svelte/prefer-svelte-reactivity -- a cache, read inside `cards` only
   const labels = new Map<number, string>();
   let labelsOf = 0;
-  function labelOf(ms: number): string {
-    const today = startOfDay(Date.now());
+  function labelOf(ms: number, today: number): string {
     if (today !== labelsOf) {
       labels.clear();
       labelsOf = today;
@@ -82,8 +83,9 @@
     // eslint-disable-next-line svelte/prefer-svelte-reactivity -- built here and only read after
     const index = new Map<number, number>();
     let label: string | null = null;
+    const now = today;
     for (const item of items) {
-      const day = labelOf(item.started_ms);
+      const day = labelOf(item.started_ms, now);
       const first = day !== label;
       if (first) {
         const prev = entries[entries.length - 1];
@@ -127,6 +129,8 @@
 
   /** Reads where the viewport is. */
   export function measure() {
+    const day = startOfDay(Date.now());
+    if (day !== today) today = day;
     const next = { top: scroller.scrollTop, height: scroller.clientHeight, offset: el?.offsetTop ?? 0 };
     if (next.top !== view.top || next.height !== view.height || next.offset !== view.offset) view = next;
   }

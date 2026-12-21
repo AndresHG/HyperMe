@@ -86,7 +86,6 @@
   // by the point, its momentum too (WebKit sends it as more wheel events), and a pause of
   // SETTLE_MS ends the gesture: the window then glides to the nearer whole hour (#1191).
   const SETTLE_MS = 150;
-  const GLIDE_MS = 160;
   let settleTimer: ReturnType<typeof setTimeout> | undefined;
   let glide = 0;
 
@@ -105,15 +104,35 @@
     drag = Math.min(Math.max(drag, start > 0 ? -hour : 0), start + hours < 24 ? hour : 0);
   }
 
+  /** The `--easing` token's cubic Bézier as a function of time (0 to 1). */
+  function easing(css: string): (t: number) => number {
+    const [x1, y1, x2, y2] = (css.match(/-?[\d.]+/g) ?? ['0.2', '0', '0', '1']).map(Number) as [number, number, number, number];
+    const at = (a: number, b: number, u: number) => 3 * a * u * (1 - u) ** 2 + 3 * b * u * u * (1 - u) + u ** 3;
+    return (t) => {
+      // The curve's parameter for time t, by bisection (x grows with u).
+      let lo = 0;
+      let hi = 1;
+      for (let i = 0; i < 20; i++) {
+        const mid = (lo + hi) / 2;
+        if (at(x1, x2, mid) < t) lo = mid;
+        else hi = mid;
+      }
+      return at(y1, y2, (lo + hi) / 2);
+    };
+  }
+
   function settle() {
     if (!drag) return;
     const target = Math.abs(drag) >= hour / 2 ? Math.sign(drag) * hour : 0;
     const from = drag;
-    const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    // The motion tokens: `--duration` is 0 under Reduce motion (tokens.css).
+    const style = getComputedStyle(document.documentElement);
+    const ms = parseFloat(style.getPropertyValue('--duration')) || 0;
+    const ease = easing(style.getPropertyValue('--easing'));
     const began = performance.now();
     const step = (now: number) => {
-      const t = reduce ? 1 : Math.min((now - began) / GLIDE_MS, 1);
-      drag = from + (target - from) * (1 - (1 - t) ** 3);
+      const t = ms > 0 ? Math.min((now - began) / ms, 1) : 1;
+      drag = from + (target - from) * ease(t);
       if (t < 1) {
         glide = requestAnimationFrame(step);
         return;
