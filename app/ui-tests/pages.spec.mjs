@@ -5323,9 +5323,26 @@ test('calendar-week', async ({ page }) => {
   await expect(page.locator('.column')).toHaveCount(1);
 });
 
+// The alpha of a computed CSS colour in the forms WebKit gives (`rgb()`, `rgba()`, and
+// `color(srgb r g b [/ a])` for a `color-mix`), from 0 to 1; null for any other form, so a test
+// that reads it fails on a colour it cannot judge rather than passing it (#1171).
+function alphaOf(css) {
+  const n = String.raw`(-?[\d.]+(?:e-?\d+)?)`;
+  const rgb = new RegExp(String.raw`^rgba?\(\s*${n},\s*${n},\s*${n}\s*(?:,\s*${n}\s*)?\)$`).exec(css);
+  if (rgb) return rgb[4] === undefined ? 1 : Number(rgb[4]);
+  const srgb = new RegExp(String.raw`^color\(srgb\s+${n}\s+${n}\s+${n}\s*(?:/\s*${n}\s*)?\)$`).exec(css);
+  if (srgb) return srgb[4] === undefined ? 1 : Number(srgb[4]);
+  return null;
+}
+
 // #1130: each event block paints one opaque colour, never a tint layered over a background colour:
 // WebKit sometimes painted the colour over the tint, and the blocks showed no tint at all.
+// #1171: the colour is judged from the computed style itself. A 1-pixel canvas read back
+// 0,0,0,0 on the Look runner for blocks whose computed colour was opaque.
 test('calendar-blocks-paint-one-colour', async ({ page }) => {
+  // The judge itself: an opaque colour reads 1, a tint its alpha, and an unknown form null.
+  expect(['rgb(1, 2, 3)', 'rgba(1, 2, 3, 0.5)', 'color(srgb 0.1 0.2 0.3)', 'color(srgb 0.1 0.2 0.3 / 0.4)', 'transparent', 'color(display-p3 0.1 0.2 0.3)'].map(alphaOf))
+    .toEqual([1, 0.5, 1, 0.4, null, null]);
   await page.addInitScript((overrides) => {
     window.__mockOverrides = overrides;
   }, withWeek(withCalendar));
@@ -5336,14 +5353,12 @@ test('calendar-blocks-paint-one-colour', async ({ page }) => {
   const paints = await page.locator('.block').evaluateAll((blocks) =>
     blocks.map((el) => {
       const s = getComputedStyle(el);
-      // Its alpha, by painting the colour on one pixel: 255 is opaque.
-      const pixel = document.createElement('canvas').getContext('2d');
-      pixel.fillStyle = s.backgroundColor;
-      pixel.fillRect(0, 0, 1, 1);
-      return { image: s.backgroundImage, alpha: pixel.getImageData(0, 0, 1, 1).data[3] };
+      return { label: el.getAttribute('aria-label'), color: s.backgroundColor, image: s.backgroundImage };
     }),
   );
-  for (const paint of paints) expect(paint).toEqual({ image: 'none', alpha: 255 });
+  for (const { label, color, image } of paints) {
+    expect({ image, alpha: alphaOf(color) }, `${label}: ${color}`).toEqual({ image: 'none', alpha: 1 });
+  }
 });
 
 // AC-2: with one account connected, Rust sends no account word, and the week shows none.
