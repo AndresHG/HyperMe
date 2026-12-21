@@ -75,7 +75,8 @@ the first frames after a step were never seen (review of `1eface2`). The second 
 holes, but an honest run would almost surely have come out inconclusive: it took no account of
 the time `setFrame:display:` blocks the main thread, and it failed a whole pin for one late tick
 anywhere in the sample (review of `511dcda`). The coordinator accepted this one before any rerun,
-as the last change to the rule.
+as the last change to the rule, with the bound on the first frame after `stepped` set by the final
+check (option A: by the second tick).
 
 **Terms.**
 - Each step has two times from the spike: `step`, just before `setFrame:display:`, and
@@ -92,9 +93,9 @@ A pin's sample is **conclusive** only when all of these hold:
      from the sampler's `# vsync_ms` line.
    - Otherwise the verdict names the display as the cause.
 2. **Every frame after every step, complete frames only.** Idle lines never count.
-   - The first complete frame after `stepped` comes within 1.25 P of it. So it comes within
-     B + 1.25 P of the step, and the gap across the step is at most the time from the last
-     complete frame before it to `stepped`, plus 1.25 P.
+   - The first complete frame after `stepped` comes at or before the second display tick after
+     it (from `# vsync_ms`), plus 0.5 ms for rounding. The resize may miss the first tick,
+     never two. The tick it came on (1 or 2) is reported for each step.
    - From that frame to the end of the window, no gap between complete frames exceeds 1.25 P.
    - Otherwise the verdict names the stream as the cause.
 3. **Steps and stops.**
@@ -113,7 +114,8 @@ A pin's sample is **conclusive** only when all of these hold:
 Otherwise it is **inconclusive**, whatever it saw.
 
 - **The answer.** The spike's answer comes only when the five pins are each conclusive and each
-  reported once: "conclusive: clean" or "conclusive: not clean", naming what was not clean.
+  reported once: "conclusive: clean" or "conclusive: not clean". The verdict names the frames
+  that were not clean apart from the steps blocked over P.
 - **Not clean, from the first step on:**
   - **displaced:** a frame's box is more than 1 pt from where the pin puts it in an image of its
     own size;
@@ -122,15 +124,19 @@ Otherwise it is **inconclusive**, whatever it saw.
   - **blank** or **cut** frames;
   - **blocked:** a step whose B is over P. A block longer than one display frame is the stall
     the spike looks for, never an allowance.
-- **What no rule can see.** A frame composed and dropped during the block itself.
+- **What no rule can see.** A frame composed and dropped within B, or at the first tick after
+  it.
 - **Reported, not judged.**
   - B for every step, and the largest B per pin. The rerun's results list both.
+  - For each step, the tick after `stepped` that its first complete frame came on.
   - Frames before the first step, counted apart.
   - The longest gap between complete frames outside the windows.
 - **Where it lives.** `spikes/pill-setframe/analyse.sh` applies the rule. `test-analyse.sh`
-  holds it with 43 offline cases, plus run 1's own files, which are still inconclusive. Among
+  holds it with 49 offline cases, plus run 1's own files, which are still inconclusive. Among
   the cases:
   - blocks of 2, 5 and 10 ms and of P − 0.5 ms: clean;
+  - a resize that misses the ticks up to 2, 5, 8 or 12 ms after `stepped`: clean, with each
+    first frame on tick 1 or 2. A first frame after the second tick: inconclusive;
   - blocks of P + 0.5 ms and 20 ms: not clean (blocked);
   - a frame dropped after the block: inconclusive;
   - a 35 ms tick gap outside every window: conclusive. Inside a window: inconclusive;
