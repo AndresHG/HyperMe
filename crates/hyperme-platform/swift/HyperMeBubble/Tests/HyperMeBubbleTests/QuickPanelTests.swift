@@ -397,6 +397,38 @@ final class QuickPanelTests: XCTestCase {
         c.apply(.close(cause: 0))
     }
 
+    /// #1212, spec 1049 AC-10: with the cursor in the box the sheet's keys are let go and the
+    /// panel is key, so ⌘1 to ⌘3 reach it: each reports `tab` with its number, as a tab press;
+    /// ⌘4 is taken and does nothing (5.7); a plain digit, ⌘⇧2, and any key without the keyboard
+    /// are not the panel's.
+    func testCommandDigitsInTheBoxReportTheTab() throws {
+        let c = makeController()
+        open(c)
+        let panel = try XCTUnwrap(c.panel)
+        func key(_ code: UInt16, _ chars: String, _ flags: NSEvent.ModifierFlags) throws -> NSEvent {
+            try XCTUnwrap(NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0,
+                windowNumber: panel.windowNumber, context: nil, characters: chars,
+                charactersIgnoringModifiers: chars, isARepeat: false, keyCode: code))
+        }
+        events = []
+        XCTAssertFalse(panel.performKeyEquivalent(with: try key(19, "2", .command)), "no keyboard")
+        XCTAssertTrue(events.isEmpty)
+        c.apply(.focusBox(true))
+        events = []
+        XCTAssertTrue(panel.performKeyEquivalent(with: try key(19, "2", .command)))
+        XCTAssertTrue(panel.performKeyEquivalent(with: try key(18, "1", .command)))
+        XCTAssertTrue(panel.performKeyEquivalent(with: try key(20, "3", .command)))
+        XCTAssertEqual(events.map(\.kind), [2, 2, 2])
+        XCTAssertEqual(events.map { object($0.json)?["n"] as? Int }, [1, 0, 2])
+        events = []
+        XCTAssertTrue(panel.performKeyEquivalent(with: try key(21, "4", .command)), "⌘4 reaches no app")
+        XCTAssertFalse(panel.performKeyEquivalent(with: try key(19, "2", [])))
+        XCTAssertFalse(panel.performKeyEquivalent(with: try key(19, "@", [.command, .shift])))
+        XCTAssertTrue(events.isEmpty)
+        c.apply(.close(cause: 0))
+    }
+
     /// A click in the ask box is a request (`ask_focus`, no bytes); without Rust's focus_box the
     /// panel still cannot become key and the box does not take the cursor.
     func testAskFocusWithoutFocusBoxLeavesThePanelUnableToBecomeKey() throws {

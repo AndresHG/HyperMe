@@ -45,6 +45,22 @@ final class QuickPanel: NSPanel {
         super.resignKey()
         onResignKey?()
     }
+
+    /// ⌘1 to ⌘4 by key code, as Rust's key holder reads them (layout-independent).
+    private static let tabKeys: [UInt16: Int?] = [18: 0, 19: 1, 20: 2, 21: nil]
+
+    /// #1212, AC-10: with the cursor in the box Rust lets the sheet's keys go and the panel is
+    /// key, so ⌘1 to ⌘3 come here: each is a tab press, reported as one (R-2); ⌘4 is taken and
+    /// does nothing until a fourth tab exists (5.7). Without the keyboard the holder has them.
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        let mods = event.modifierFlags.intersection([.command, .shift, .option, .control])
+        guard allowsKey, event.type == .keyDown, mods == .command,
+              let tab = Self.tabKeys[event.keyCode] else {
+            return super.performKeyEquivalent(with: event)
+        }
+        if let n = tab { panelView.onTab?(n) }
+        return true
+    }
 }
 
 /// A tab: its name, the shown one selected (accessibility selected and value 1). Its segment in
