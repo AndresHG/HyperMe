@@ -276,19 +276,13 @@ final class PixelLog {
     let sides: String
     let start = DispatchTime.now().uptimeNanoseconds
     let lock = NSLock()
-    var frames = 0, complete = 0
+    var frames = 0, complete = 0, closed = false
 
     init?(_ path: String, sides: String) {
         FileManager.default.createFile(atPath: path, contents: nil)
         guard let f = FileHandle(forWritingAtPath: path) else { return nil }
         file = f
         self.sides = sides
-    }
-
-    func put(_ line: String) {
-        lock.lock()
-        file.write((line + "\n").data(using: .utf8)!)
-        lock.unlock()
     }
 
     /// One frame's line. `nanos` is its time on the uptime clock; `reading` nil for an idle frame.
@@ -315,10 +309,22 @@ final class PixelLog {
             cells += Array(repeating: "-", count: 12)
         }
         lock.lock()
+        defer { lock.unlock() }
+        // A late frame of a stream being stopped is dropped once the log is closed.
+        guard !closed else { return }
         frames += 1
         if reading != nil { complete += 1 }
-        lock.unlock()
-        put(cells.joined(separator: "\t"))
+        file.write((cells.joined(separator: "\t") + "\n").data(using: .utf8)!)
+    }
+
+    var count: Int { lock.lock(); defer { lock.unlock() }; return frames }
+
+    func close(_ last: String) {
+        lock.lock()
+        defer { lock.unlock() }
+        file.write((last + "\n").data(using: .utf8)!)
+        closed = true
+        file.closeFile()
     }
 }
 
@@ -355,12 +361,13 @@ final class Sampler: NSObject, SCStreamOutput, SCStreamDelegate {
         case .complete, .started:
             guard let buffer = CMSampleBufferGetImageBuffer(sample) else { return }
             let scale = info[.scaleFactor] as? Double ?? 1
-            let contentScale = info[.contentScale] as? Double ?? 1
             var rect = CGRect(x: 0, y: 0, width: CVPixelBufferGetWidth(buffer), height: CVPixelBufferGetHeight(buffer))
             if let dict = info[.contentRect], let r = CGRect(dictionaryRepresentation: dict as! CFDictionary) {
-                // In points of the frame; its pixels are `scale` a point (contentScale is 1 unless the
-                // window had to be shrunk to fit the buffer, which this sampler's buffer prevents).
-                rect = CGRect(x: r.minX * scale, y: r.minY * scale, width: r.width * scale * contentScale, height: r.height * scale * contentScale)
+                // In points of the frame; its pixels are `scale` a point. contentScale is 1 unless the
+                // window had to be shrunk to fit the buffer, which this sampler's screen-sized
+                // buffer prevents; it is not applied, and a size that disagrees with the window's
+                // shows in content_w and content_h.
+                rect = CGRect(x: r.minX * scale, y: r.minY * scale, width: r.width * scale, height: r.height * scale)
             }
             CVPixelBufferLockBaseAddress(buffer, .readOnly)
             defer { CVPixelBufferUnlockBaseAddress(buffer, .readOnly) }
@@ -480,15 +487,17 @@ func pixels(target: String, seconds: Double, out: String, alpha: UInt8, sides: S
             // The mode line goes first: frames wait until it is written.
             header = "# pixels window=\(id) mode=sck alpha=\(alpha) sides=\(sides)"
             // A stream that sends nothing in its first second is as good as refused.
-            spin(until: min(deadline, DispatchTime.now().uptimeNanoseconds + 1_000_000_000)) { log.frames > 0 }
-            if log.frames > 0 || DispatchTime.now().uptimeNanoseconds >= deadline {
+            spin(until: min(deadline, DispatchTime.now().uptimeNanoseconds + 1_000_000_000)) { log.count > 0 }
+            if log.count > 0 || DispatchTime.now().uptimeNanoseconds >= deadline {
                 spin(until: deadline) { sampler.stopped != nil }
                 var done = false
                 stream.stopCapture { _ in done = true }
                 spin(until: DispatchTime.now().uptimeNanoseconds + 2_000_000_000) { done }
                 if let e = sampler.stopped { header += " stopped=\"\(e.localizedDescription)\"" }
             } else {
-                stream.stopCapture { _ in }
+                var done = false
+                stream.stopCapture { _ in done = true }
+                spin(until: DispatchTime.now().uptimeNanoseconds + 2_000_000_000) { done }
                 reason = "no frame in 1 s"
                 header = ""
             }
@@ -500,8 +509,7 @@ func pixels(target: String, seconds: Double, out: String, alpha: UInt8, sides: S
     }
     let wall = Double(DispatchTime.now().uptimeNanoseconds - log.start) / 1e9
     let cost = String(format: "# cost frames=%d complete=%d seconds=%.1f cpu_ms=%.0f", log.frames, log.complete, wall, cpuMs() - cpuStart)
-    log.put(cost)
-    log.file.closeFile()
+    log.close(cost)
     // The mode line first: the frames were written as they came, so it is put in front now.
     if let body = try? String(contentsOfFile: out, encoding: .utf8) {
         try? (header + "\n" + body).write(toFile: out, atomically: true, encoding: .utf8)

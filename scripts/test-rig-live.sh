@@ -713,6 +713,9 @@ expect 0 "AC-6: the verdict counts the hop and states the sampler's own cost" sa
 #   slow      the slide at 20 frames a second
 #   still     the slide's box never moves
 #   back      the slide's box goes back 5 pt in one frame
+#   edge      a slide frame whose box ends half a point short of the edge, not cut (green)
+#   gap       one 60 ms gap in the slide
+#   stopped   the inset stream stopped early
 #   latecut   the slide cut before its box reaches the right edge
 #   nocut     the slide never cut
 #   noforce   the forced fallback ran on ScreenCaptureKit
@@ -726,6 +729,7 @@ pixels_case() {
     line = "%.1f\tcomplete\t500.0\t400.0\t240.0\t64.0\t240.0\t64.0\t2.00\t%s\t%s\t%s\t%s\t%d\t%d\t%d\t%d\t%d\n"
     f = d "/inset.tsv"
     if (spoil == "refused") print "# pixels window=7 mode=screencapture alpha=32 sides=lrtb reason=\"shareable content refused\"" > f
+    else if (spoil == "stopped") print "# pixels window=7 mode=sck alpha=32 sides=lrtb stopped=\"display gone\"" > f
     else print "# pixels window=7 mode=sck alpha=32 sides=lrtb" > f
     for (i = 0; i < 5; i++) {
       if (i == 2) { printf "%.1f\tidle\t500.0\t400.0\t240.0\t64.0\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-\n", i * 16.7 > f; continue }
@@ -746,12 +750,13 @@ pixels_case() {
       step = (spoil == "slow") ? 50 : 16.7
       n = int(3000 / step)
       for (i = 0; i < n; i++) {
-        t = i * step
+        t = i * step + ((spoil == "gap" && i >= 50) ? 43.3 : 0)
         x = (spoil == "still") ? 36 : 36 + 60 * t / 1000
         if (spoil == "back" && i == 40) x -= 5
         right = x + 120
+        if (spoil == "edge" && i == 83) { x = 119.5; right = 239.5 }
         w = right > 240 ? 240 - x : 120
-        cut = right >= 239 ? 1 : 0
+        cut = right >= 240 ? 1 : 0
         if (spoil == "latecut" && right > 200) cut = 1
         if (spoil == "nocut") cut = 0
         printf line, t, sprintf("%.1f", x), 6, sprintf("%.1f", w), 52, 0, cut ? 52 : 0, 0, 0, cut > f
@@ -780,6 +785,11 @@ slow_said() { pixels_status 1 slow && grep -q '^slide: 60 frames in 2.95 s, 20.0
 expect 0 "1192 AC-3: fewer than 30 frames a second is red: the sampler must see every frame" slow_said
 expect 0 "1192 AC-5: a box that never moves with the capsule is red" pixels_status 1 still
 expect 0 "1192 AC-5: a box that goes back is red" pixels_status 1 back
+expect 0 "1192 AC-3: a box half a point short of the edge, not cut, is green" pixels_status 0 edge
+gap_said() { pixels_status 1 gap && grep -q '^slide: a gap of 60.0 ms between frames, over 42' "$scratch/pixels.out"; }
+expect 0 "1192 AC-3: one missed frame in the slide is red" gap_said
+stopped_said() { pixels_status 1 stopped && grep -q '^inset: the stream stopped early: "display gone"' "$scratch/pixels.out"; }
+expect 0 "1192 AC-3: a stream that stopped early is red" stopped_said
 expect 0 "1192 AC-3: a cut before the capsule reaches the edge is red" pixels_status 1 latecut
 expect 0 "1192 AC-3: a capsule never seen cut as it passes the edge is red" pixels_status 1 nocut
 expect 0 "1192 AC-3: a forced fallback that did not use screencapture is red" pixels_status 1 noforce

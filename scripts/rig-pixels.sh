@@ -56,6 +56,8 @@ sample() {
 
 sample inset "$PIXELS_INSET" 4 2
 sample overflow -4 4 2
-# The capsule's right edge starts at INSET + W/2 (126 pt) and reaches W (240 pt) after about 1.9 s.
-sample slide "$PIXELS_INSET" 5 3 "$PIXELS_SLIDE"
+# From the first draw the capsule's right edge starts at INSET + W/2 (126 pt), reaches W (240 pt)
+# after 1.9 s, and the capsule has left the window after 3.9 s; 2.5 s of samples from about 0.4 s
+# end well before that.
+sample slide "$PIXELS_INSET" 5 2.5 "$PIXELS_SLIDE"
 sample fallback "$PIXELS_INSET" 4 2 -- --fallback

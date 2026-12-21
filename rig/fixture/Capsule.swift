@@ -8,7 +8,7 @@
 // The window is WIDTH x HEIGHT points, in the middle of the main screen. With no SLIDE the capsule
 // fills it but INSET points on every side; a negative INSET draws it past every edge, so the
 // window cuts it. With SLIDE (points a second) the capsule is half the window wide, starts INSET
-// from the left and moves right by SLIDE a second, redrawn at every display frame, until the
+// from the left and moves right by SLIDE a second from its first draw, redrawn at every display frame, until the
 // window's right edge cuts it. It prints `window <number>` once it is on screen, and quits after
 // SECONDS.
 //
@@ -35,14 +35,15 @@ guard args.count == 5 || args.count == 6,
     exit(64)
 }
 let slide = args.count == 6 ? Double(args[5]) ?? 0 : 0
-let start = Date()
 
 final class CapsuleView: NSView {
-    let inset: Double, slide: Double, start: Date
-    init(frame: NSRect, inset: Double, slide: Double, start: Date) {
+    let inset: Double, slide: Double
+    // The slide is timed from the first draw, not the process's start, so a slow launch does not
+    // eat the time the sampler has before the capsule leaves the window.
+    var start: Date?
+    init(frame: NSRect, inset: Double, slide: Double) {
         self.inset = inset
         self.slide = slide
-        self.start = start
         super.init(frame: frame)
     }
     required init?(coder: NSCoder) { nil }
@@ -53,7 +54,9 @@ final class CapsuleView: NSView {
         var rect = bounds.insetBy(dx: inset, dy: inset)
         if slide > 0 {
             rect.size.width = bounds.width / 2
-            rect.origin.x = inset + slide * Date().timeIntervalSince(start)
+            let begun = start ?? Date()
+            start = begun
+            rect.origin.x = inset + slide * Date().timeIntervalSince(begun)
         }
         NSColor.systemBlue.setFill()
         NSBezierPath(roundedRect: rect, xRadius: rect.height / 2, yRadius: rect.height / 2).fill()
@@ -70,7 +73,7 @@ panel.isOpaque = false
 panel.backgroundColor = .clear
 panel.hasShadow = false
 panel.level = .floating
-let view = CapsuleView(frame: NSRect(x: 0, y: 0, width: width, height: height), inset: inset, slide: slide, start: start)
+let view = CapsuleView(frame: NSRect(x: 0, y: 0, width: width, height: height), inset: inset, slide: slide)
 panel.contentView = view
 panel.orderFrontRegardless()
 
