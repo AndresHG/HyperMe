@@ -3,7 +3,7 @@
 # measured in turns, and a verdict.
 #
 #   scripts/idle-compare.sh [--seconds N] [--rounds R] [--settle S] [--stacks DIR] [--out FILE]
-#                           [--record COMMIT] [--runner] BEFORE.app AFTER.app
+#                           [--record COMMIT] [--runner] [--whole] [--home] BEFORE.app AFTER.app
 #
 # Before the rounds each bundle is started once and stopped, and one full round of the before
 # build is run, both unmeasured: the first start of a fresh build and the first round of a
@@ -45,6 +45,20 @@
 # another commit or with uncommitted changes. A refusal or an unmeasured round writes no line,
 # so the gate finds none. Numbers only. macOS
 # only.
+#
+# --whole (#1193) also reads, at the end of each round's window, the physical footprint of the
+# copy's main process and of every WebKit helper macOS holds it responsible for (the GPU, the
+# Networking and one WebContent per page), found again at that moment as scripts/measure-idle.sh
+# does (hm_responsible_pids), and reports each process and their total against the 100 MB budget.
+# The verdict stays the main process's: the whole-app total is reported, never judged (the
+# runner's numbers that decided it are in docs/results/2026-12-21-whole-app-idle.md). A round
+# whose helpers could not all be read, or that found none, is not measured (exit 2).
+# --home (#1193) starts each copy with Home open (HYPERME_OPEN_HOME=home), as a person who looked
+# at it once, and closes it with one click on its close button (rig/fixture/Gesture.swift, `close`)
+# before the settle; a round whose Home did not open or did not close is not measured. It opens a
+# window and clicks, so it runs only on a GitHub-hosted macOS runner. HM_GESTURE names a compiled
+# gesture helper (else `swift rig/fixture/Gesture.swift`), HM_RESPONSIBLE_PID a compiled
+# scripts/responsible-pid.swift.
 set -eu
 # An installed HyperMe this script reaches by any path refuses to start (#820); a test copy starts.
 export HYPERME_REQUIRE_TEST_COPY=1
@@ -61,6 +75,8 @@ stacks=""
 out=""
 record=""
 runner=0
+whole=0
+home=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --seconds) seconds="$2"; shift 2 ;;
@@ -70,6 +86,8 @@ while [ $# -gt 0 ]; do
     --out) out="$2"; shift 2 ;;
     --record) record="$2"; shift 2 ;;
     --runner) runner=1; shift ;;
+    --whole) whole=1; shift ;;
+    --home) home=1; shift ;;
     -*) echo "unknown option: $1" >&2; exit 2 ;;
     *) break ;;
   esac
@@ -97,6 +115,10 @@ if [ -n "$record" ]; then
 fi
 if [ "$runner" = 1 ]; then
   rig_hosted_check "$(id -un)" || refuse "--runner runs only on a GitHub-hosted macOS runner"
+fi
+# With stand-in rounds (HM_IDLE_SAMPLER, the script's test) nothing is started and nothing clicked.
+if [ "$home" = 1 ] && [ -z "${HM_IDLE_SAMPLER:-}" ]; then
+  rig_hosted_check "$(id -un)" || refuse "--home opens Home and clicks it: it runs only on a GitHub-hosted macOS runner"
 fi
 
 plist_value() { # FILE KEY: the string after KEY in a plist written by bundle-macos.sh
@@ -130,18 +152,67 @@ if [ -n "$record" ]; then
 fi
 [ -z "$stacks" ] || mkdir -p "$stacks"
 
-# One round of BUNDLE: prints "cpu_seconds footprint_start_kib footprint_end_kib wakeups".
+gesture() {
+  if [ -n "${HM_GESTURE:-}" ]; then "$HM_GESTURE" "$@"; else swift "$root/rig/fixture/Gesture.swift" "$@"; fi
+}
+
+# Home opened at the start, then closed with a click on its close button: prints "home closed",
+# "home not-opened" or "home not-closed". Home is the app's one window with a minimise button
+# (`gesture frame` finds it through accessibility; the bubble and the pill have none).
+home_once() {
+  n=0
+  until gesture frame "$1" >/dev/null 2>&1; do
+    n=$((n + 1)); [ $n -lt 40 ] || { echo "home not-opened"; return 0; }
+    sleep 0.5
+  done
+  # The page loads before the click, as when a person looks at it.
+  sleep 5
+  gesture close "$1" >/dev/null 2>&1 || true
+  n=0
+  while gesture frame "$1" >/dev/null 2>&1; do
+    n=$((n + 1)); [ $n -lt 20 ] || { echo "home not-closed"; return 0; }
+    sleep 0.5
+  done
+  echo "home closed"
+}
+
+# The whole app now: "whole TOTAL_KIB name:kib ..." for the main process and each helper macOS
+# holds it responsible for, found now; "whole unreadable" when one could not be read, "whole
+# no-helper" when none was found (a WebKit app always has one).
+whole_reading() {
+  helpers=$(hm_responsible_pids "$1" | tr '\n' ' ')
+  [ -n "${helpers# }" ] || { echo "whole no-helper"; return 0; }
+  total=0; parts=""
+  for p in "$1" $helpers; do
+    k=$(hm_footprint_exact_kib "$p")
+    name=$(ps -o comm= -p "$p" 2>/dev/null | sed 's#.*/##' | tr ' ' '_')
+    case "$k" in "" | *[!0-9]*) echo "whole unreadable"; return 0 ;; esac
+    total=$((total + k)); parts="$parts ${name:-unknown}:$k"
+  done
+  echo "whole $total$parts"
+}
+
+# One round of BUNDLE: prints "cpu_seconds footprint_start_kib footprint_end_kib wakeups", then,
+# with --home, the line of home_once and, with --whole, the line of whole_reading.
 # HM_IDLE_SAMPLER replaces it in scripts/test-idle-compare.sh with stand-in samples.
 real_round() {
   exe="$1/Contents/MacOS/hyperme"
-  HYPERME_NO_WALKTHROUGH=1 "$exe" >/dev/null 2>&1 &
+  if [ "$home" = 1 ]; then
+    HYPERME_OPEN_HOME=home HYPERME_NO_WALKTHROUGH=1 "$exe" >/dev/null 2>&1 &
+  else
+    HYPERME_NO_WALKTHROUGH=1 "$exe" >/dev/null 2>&1 &
+  fi
   pid=$!
+  home_line=""
+  [ "$home" = 0 ] || home_line=$(home_once "$pid")
   sleep "$settle"
   kill -0 "$pid" 2>/dev/null || { echo "exited"; return 0; }
   c0=$(hm_cpu_seconds "$pid"); f0=$(hm_footprint_kib "$pid"); w0=$(hm_idle_wakeups "$pid")
   sleep "$seconds"
   if ! kill -0 "$pid" 2>/dev/null; then echo "exited"; return 0; fi
   c1=$(hm_cpu_seconds "$pid"); f1=$(hm_footprint_kib "$pid"); w1=$(hm_idle_wakeups "$pid")
+  whole_line=""
+  [ "$whole" = 0 ] || whole_line=$(whole_reading "$pid")
   if [ -n "$stacks" ]; then
     sample "$pid" 10 -file "$stacks/$2-$3.txt" >/dev/null 2>&1 || true
   fi
@@ -152,6 +223,8 @@ real_round() {
   done
   echo "$c0 $c1 $f0 $f1 $w0 $w1" |
     awk '{ printf "%.2f %d %d %d\n", $2 - $1, $3, $4, $6 - $5 }'
+  [ -z "$home_line" ] || echo "$home_line"
+  [ -z "$whole_line" ] || echo "$whole_line"
 }
 
 # Stops the process this script started, by its pid, and waits until it is gone.
@@ -172,7 +245,8 @@ round() { # SIDE BUNDLE N
 }
 
 results=$(mktemp)
-trap 'rm -f "$results"' EXIT
+wholes=$(mktemp)
+trap 'rm -f "$results" "$wholes"' EXIT
 if [ -z "${HM_IDLE_SAMPLER:-}" ]; then
   for b in "$before" "$after"; do
     echo "Warm-up start of $b, not measured…" >&2
@@ -194,7 +268,19 @@ while [ $i -le "$rounds" ]; do
   for side in $order; do
     if [ "$side" = before ]; then b="$before"; else b="$after"; fi
     echo "Round $i, $side: idle for $seconds s…" >&2
-    line=$(round "$side" "$b" "$i")
+    out_lines=$(round "$side" "$b" "$i")
+    line=$(echo "$out_lines" | sed -n 1p)
+    if [ "$home" = 1 ]; then
+      h=$(echo "$out_lines" | sed -n 's/^home //p')
+      [ "$h" = closed ] || { echo "NOT MEASURED: round $i of $side: Home ${h:-gave no state} (--home)" >&2; exit 2; }
+    fi
+    if [ "$whole" = 1 ]; then
+      wl=$(echo "$out_lines" | sed -n 's/^whole //p')
+      case "$wl" in
+        [0-9]*) echo "$side $i $wl" >> "$wholes" ;;
+        *) echo "NOT MEASURED: round $i of $side: the whole app was not read (${wl:-no reading})" >&2; exit 2 ;;
+      esac
+    fi
     if ! echo "$line" | awk 'NF == 4 { for (i = 1; i <= 4; i++) if ($i !~ /^-?[0-9.]+$/) exit 1; exit 0 } { exit 1 }'; then
       echo "NOT MEASURED: round $i of $side exited or gave no reading ($line)" >&2; exit 2
     fi
@@ -231,12 +317,39 @@ report=$(awk -v secs="$seconds" '
   }' "$results" 2>"$results.rows")
 rows=$(cat "$results.rows"); rm -f "$results.rows"
 
+# The whole app at each round's end (--whole): reported against the budget, not judged.
+budget_kib=102400
+whole_section=""
+if [ "$whole" = 1 ]; then
+  whole_rows=$(awk '{ procs = ""
+    for (i = 4; i <= NF; i++) { split($i, a, ":"); procs = procs (i > 4 ? ", " : "") sprintf("%s %.1f MB", a[1], a[2] / 1024) }
+    printf "| %s | %d | %d | %s | %.1f MB |\n", $1, $2, NF - 3, procs, $3 / 1024 }' "$wholes")
+  whole_summary=$(awk -v b="$budget_kib" '
+    { n[$1]++; s[$1] += $3; if (!($1 in m) || $3 > m[$1]) m[$1] = $3 }
+    END { for (side in n) printf "%s: whole app %.1f MB mean, %.1f MB largest: %s the %d MB budget\n", side, s[side] / n[side] / 1024, m[side] / 1024, (m[side] > b ? "OVER" : "under"), b / 1024 }' "$wholes" | sort)
+  whole_section="
+## Whole app at the end of each round
+
+The main process and every WebKit helper macOS holds it responsible for, found again at the
+reading; \`footprint -f bytes -p\` of each. Reported against the budget, not part of the verdict.
+
+| Build | Round | Processes | Each | Total |
+| --- | --- | --- | --- | --- |
+$whole_rows
+
+$whole_summary
+"
+fi
+state="main process only"
+[ "$whole" = 0 ] || state="verdict on the main process; the whole app read at each round's end"
+[ "$home" = 0 ] || state="$state; Home opened at the start and closed before the settle"
+
 full="# Idle comparison (T-9), $(date +%Y-%m-%d)
 
 - Machine: $(sysctl -n hw.model 2>/dev/null || uname -m), macOS $(sw_vers -productVersion 2>/dev/null || uname -r)
 - Before: $(plist_value "$before/Contents/Info.plist" HyperMeGitCommit) ($before)
 - After: $(plist_value "$after/Contents/Info.plist" HyperMeGitCommit) ($after)
-- Rounds: $rounds a side, $seconds s each after $settle s to settle; main process only
+- Rounds: $rounds a side, $seconds s each after $settle s to settle; $state
 - Tools: processor time from \`ps -o time\`, \`footprint -p\` at both ends, idle wake-ups from \`top\`
 
 | Build | Round | CPU | Footprint at start | Footprint at end | Idle wake-ups per s |
@@ -244,7 +357,7 @@ full="# Idle comparison (T-9), $(date +%Y-%m-%d)
 $rows
 
 $report
-"
+$whole_section"
 printf '%s' "$full"
 if [ -n "$out" ]; then mkdir -p "$(dirname "$out")"; printf '%s' "$full" > "$out"; fi
 verdict=passed

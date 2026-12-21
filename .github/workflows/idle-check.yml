@@ -47,3 +47,7 @@ jobs:
       seconds: "180"
       rounds: "3"
       red_fails: true
+      # #1193: the whole app, helpers included, after Home was opened once and closed; reported
+      # against the 100 MB budget, not judged.
+      whole: true
+      home: true

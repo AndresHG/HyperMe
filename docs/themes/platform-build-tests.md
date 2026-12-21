@@ -680,6 +680,15 @@ candidate comparison on the owner's Mac (T-9 AC-5). The key listener is seen by 
 test copy there starts none on purpose (since T-1, only with `HYPERME_DEV_KEYS=1`), so today no
 machine measures idle with it running ([#955](https://github.com/AndresHG/hyperme/issues/955))
 ([results](../results/2026-12-11-idle-bisect-839.md)).
+Since #1193 (feedback item 49, owner, 21 December 2026) the pull-request check also reads the
+**whole app**: `--whole` gives, at the end of each round, the footprint of the main process and
+of every WebKit helper macOS holds it responsible for (found again at that reading), each and in
+total, against the 100 MB budget; `--home` starts each copy with Home open and closes it with one
+click on its close button (`gesture close`) before the settle, so the reading is of a copy whose
+Home was looked at once. A round whose helpers could not all be read, or whose Home did not open
+or close, is not measured. The whole-app total is reported, never judged: the verdict stays the
+main process's ([results](../results/2026-12-21-whole-app-idle.md) give the runner's numbers and
+why).
 
 **Paid calls** on the owner's key need his yes, with the count and the cost. **His databases**
 are read for counts, classes and timings only, never text or mail content, only with his yes

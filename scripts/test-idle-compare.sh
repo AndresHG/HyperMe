@@ -55,6 +55,8 @@ if [ "$3" = 0 ]; then
   exit 0
 fi
 sed -n "${3}p" "$SAMPLES/$1"
+# #1193: the round's other lines (home, whole), ';' between them, from SIDE.extra.
+if [ -f "$SAMPLES/$1.extra" ]; then sed -n "${3}p" "$SAMPLES/$1.extra" | tr ';' '\n'; fi
 SH
 chmod +x "$work/sampler"
 export HM_IDLE_SAMPLER="$work/sampler"
@@ -283,6 +285,102 @@ code=$?
 set -e
 [ "$code" = 2 ] && grep -q "NOT MEASURED: round 1 of before .*unreadable" "$work/out" && ! grep -q "verdict:" "$work/out" &&
   pass "a real round whose CPU time ps cannot read is never a verdict" || fail "a failed ps reading gave a verdict: $(cat "$work/out")"
+
+# #1193: the whole app (--whole) and Home opened and closed (--home).
+# extra NAME BEFORE_LINES AFTER_LINES: each side's other lines, round by round ('|' between rounds).
+extra() {
+  printf '%s\n' "$2" | tr '|' '\n' > "$work/$1/before.extra"
+  printf '%s\n' "$3" | tr '|' '\n' > "$work/$1/after.extra"
+}
+w3() { printf '%s|%s|%s' "$1" "$1" "$1"; }
+# 20 MB main, 40 and 12 MB WebContent, 8 MB GPU, 4 MB Networking: 84 MB.
+app84="whole 86016 hyperme:20480 com.apple.WebKit.WebContent:40960 com.apple.WebKit.WebContent:12288 com.apple.WebKit.GPU:8192 com.apple.WebKit.Networking:4096"
+app90="whole 92160 hyperme:20480 com.apple.WebKit.WebContent:47104 com.apple.WebKit.WebContent:12288 com.apple.WebKit.GPU:8192 com.apple.WebKit.Networking:4096"
+app120="whole 122880 hyperme:20480 com.apple.WebKit.WebContent:77824 com.apple.WebKit.WebContent:12288 com.apple.WebKit.GPU:8192 com.apple.WebKit.Networking:4096"
+samples whole "$same" "$same"
+extra whole "$(w3 "$app84")" "$app84|$app90|$app84"
+# AC-1, AC-2: each process and the total of every round, each side's mean and largest against the
+# budget.
+[ "$(run whole --whole "$dev_a" "$dev_b")" = 0 ] && grep -q "verdict: GREEN" "$work/out" &&
+  grep -q "^| after | 2 | 5 | hyperme 20.0 MB, com.apple.WebKit.WebContent 46.0 MB, com.apple.WebKit.WebContent 12.0 MB, com.apple.WebKit.GPU 8.0 MB, com.apple.WebKit.Networking 4.0 MB | 90.0 MB |$" "$work/out" &&
+  grep -q "^before: whole app 84.0 MB mean, 84.0 MB largest: under the 100 MB budget$" "$work/out" &&
+  grep -q "^after: whole app 86.0 MB mean, 90.0 MB largest: under the 100 MB budget$" "$work/out" &&
+  pass "AC-1, AC-2: --whole gives each process, the total and each side against the budget" ||
+  fail "AC-1, AC-2: whole-app report: $(cat "$work/out")"
+samples over "$same" "$same"
+extra over "$(w3 "$app84")" "$app84|$app120|$app84"
+# AC-2, AC-5: over the budget is said, and the verdict stays the main process's.
+[ "$(run over --whole "$dev_a" "$dev_b")" = 0 ] && grep -q "verdict: GREEN" "$work/out" &&
+  grep -q "^after: whole app 96.0 MB mean, 120.0 MB largest: OVER the 100 MB budget$" "$work/out" &&
+  pass "AC-2, AC-5: a whole app over the budget is said, and does not change the verdict" ||
+  fail "AC-2, AC-5: over the budget: $(cat "$work/out")"
+# AC-3: a round whose whole app was not read is not measured, never a total that leaves one out.
+for bad in "whole unreadable" "whole no-helper" ""; do
+  samples wbad "$same" "$same"
+  extra wbad "$(w3 "$app84")" "$app84|$bad|$app84"
+  [ "$(run wbad --whole "$dev_a" "$dev_b")" = 2 ] && grep -q "NOT MEASURED: round 2 of after: the whole app was not read" "$work/out" &&
+    ! grep -q "verdict:" "$work/out" &&
+    pass "AC-3: '${bad:-no whole line}' is not measured" || fail "AC-3: '${bad:-no whole line}' gave: $(cat "$work/out")"
+done
+# AC-5: without --whole, the same rounds report no whole app.
+[ "$(run whole "$dev_a" "$dev_b")" = 0 ] && ! grep -q "Whole app" "$work/out" && grep -q "; main process only$" "$work/out" &&
+  pass "AC-5: without --whole the report is the main process's only" || fail "AC-5: whole app without --whole: $(cat "$work/out")"
+# AC-4: Home that did not open or did not close is not measured; closed is a round.
+samples home "$same" "$same"
+extra home "$(w3 "home closed")" "$(w3 "home closed")"
+[ "$(run home --home "$dev_a" "$dev_b")" = 0 ] && grep -q "Home opened at the start and closed before the settle" "$work/out" &&
+  pass "AC-4: --home with Home closed in every round is measured" || fail "AC-4: home closed: $(cat "$work/out")"
+for bad in "home not-opened" "home not-closed" ""; do
+  extra home "$(w3 "home closed")" "home closed|home closed|$bad"
+  [ "$(run home --home "$dev_a" "$dev_b")" = 2 ] && grep -q "NOT MEASURED: round 3 of after: Home" "$work/out" &&
+    ! grep -q "verdict:" "$work/out" &&
+    pass "AC-4: '${bad:-no home line}' is not measured" || fail "AC-4: '${bad:-no home line}' gave: $(cat "$work/out")"
+done
+# AC-4: --home starts a copy, opens a window and clicks: refused off a hosted Mac runner.
+set +e
+env -u HM_IDLE_SAMPLER sh "$compare" --home --settle 1 --seconds 1 --rounds 1 "$dev_a" "$dev_b" >"$work/out" 2>&1
+code=$?
+set -e
+[ "$code" = 2 ] && grep -q "REFUSED: --home" "$work/out" &&
+  pass "AC-4: --home is refused off a hosted Mac runner" || fail "AC-4: --home was accepted here: $(cat "$work/out")"
+
+# AC-1, AC-3: the real reading (no stand-in sampler) on a stand-in copy that stays up, with
+# stand-ins for footprint (10 MB each), top and the responsible-pid tool: the copy and one stand-in
+# helper whose command line names WebKit are read and summed; with no helper the round is not
+# measured. The tool holds only the stand-in helper against the copy, so a real WebKit process
+# of this machine is never counted.
+mkdir -p "$work/wholebin"
+printf '#!/bin/sh\necho "x [1]: 64-bit    Footprint: 10485760 B"\n' > "$work/wholebin/footprint"
+cat > "$work/wholebin/top" <<'SH'
+#!/bin/sh
+while [ $# -gt 0 ]; do [ "$1" = -pid ] && p=$2; shift; done
+echo "PID IDLEW"; echo "$p 0"
+SH
+cat > "$work/wholebin/responsible" <<'SH'
+#!/bin/sh
+app=$1; shift
+echo "$app $app"
+for p in "$@"; do if [ "$p" = "${FAKE_HELPER:-none}" ]; then echo "$p $app"; else echo "$p 1"; fi; done
+SH
+chmod +x "$work/wholebin/footprint" "$work/wholebin/top" "$work/wholebin/responsible"
+real_whole() { # the exit code, output in $work/out
+  set +e
+  env -u HM_IDLE_SAMPLER PATH="$work/wholebin:$PATH" HM_RESPONSIBLE_PID="$work/wholebin/responsible" \
+    sh "$compare" --whole --settle 1 --seconds 1 --rounds 1 "$stay" "$stay" >"$work/out" 2>&1
+  echo $?
+  set -e
+}
+[ "$(real_whole)" = 2 ] && grep -q "NOT MEASURED: round 1 of before: the whole app was not read (no-helper)" "$work/out" &&
+  pass "AC-3: a real round that finds no helper is not measured" || fail "AC-3: no helper gave: $(cat "$work/out")"
+sh -c 'while :; do sleep 1; done' com.apple.WebKit.WebContent &
+FAKE_HELPER=$!
+export FAKE_HELPER
+sleep 1
+[ "$(real_whole)" = 0 ] && grep -q "^| before | 1 | 2 | .* 10.0 MB, sh 10.0 MB | 20.0 MB |$" "$work/out" &&
+  pass "AC-1: a real round reads the copy and its helper, found at the reading" || fail "AC-1: real whole reading: $(cat "$work/out")"
+kill "$FAKE_HELPER" 2>/dev/null || true
+wait "$FAKE_HELPER" 2>/dev/null || true
+unset FAKE_HELPER
 
 # The rounds alternate, so a drift of the machine falls on both sides.
 run flat "$dev_a" "$dev_b" >/dev/null
