@@ -35,6 +35,8 @@ on:
       # Spec 1049, slice 1: the accessibility reader, its test, and the checks awaiting a slice.
       - "rig/probe/Reader.swift"
       - "rig/probe/test-reader.sh"
+      # Spec 1049 slice 5: the gesture helper the run builds for its one real click.
+      - "rig/fixture/Gesture.swift"
       - "rig/awaiting-checks.txt"
       # The Google stand-in's seed and scenario (spec 975): its tests read them (issue 999).
       - "rig/google/**"

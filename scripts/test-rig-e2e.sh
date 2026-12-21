@@ -639,6 +639,228 @@ verdict_is 1 "AC-7: History opened elsewhere than the item is red" history "#his
 verdict_is 1 "AC-7: the panel still open after History is red" history "#history/4" 4 no
 verdict_is 0 "AC-7: a double-click opens History at the item and closes the panel" history "#history/4" 4 yes
 
+# Spec 1049 slice 5 (AC-7's Chat part, AC-10, AC-10a, #1107): each verdict green and red.
+chat_tab='{"id":"tab:chat","value":1,"frame":[0,40,60,20]}\n'
+todo_shown='{"id":"tab:todo","value":1,"frame":[0,40,60,20]}\n'
+box_at='{"id":"ask","role":"AXTextField","value":"","frame":[0,400,300,30]}\n'
+newest_in='{"id":"turn:3","value":"You can read about leap years at https://docs.example.com/leap-years and in any good almanac.","frame":[0,300,300,60]}\n'
+oldest_above='{"id":"turn:1","value":"The tallest…","frame":[0,-200,300,60]}\n'
+chat_buttons='{"id":"chat:new"}\n{"id":"chat:older","title":"Older chats in HyperMe"}\n'
+a3="You can read about leap years at https://docs.example.com/leap-years and in any good almanac."
+thread_ok="$chat_tab$box_at$newest_in$oldest_above$chat_buttons"
+verdict_is 0 "AC-7 (5.7): Chat shows the thread scrolled to its newest turn, with New and Older chats" on_tree "$thread_ok" panel_chat_thread_verdict 3 1 "$a3"
+verdict_is 0 "AC-7 (5.7): the oldest turn not drawn at all is scrolled out" on_tree "$chat_tab$box_at$newest_in$chat_buttons" panel_chat_thread_verdict 3 1 "$a3"
+verdict_is 1 "AC-7 (5.7): To do shown is red" on_tree "$todo_shown$box_at$newest_in$oldest_above$chat_buttons" panel_chat_thread_verdict 3 1 "$a3"
+verdict_is 1 "AC-7 (5.7): the newest answer below the box (not scrolled to it) is red" on_tree "$chat_tab$box_at"'{"id":"turn:3","value":"'"$a3"'","frame":[0,420,300,60]}\n'"$chat_buttons" panel_chat_thread_verdict 3 1 "$a3"
+verdict_is 1 "AC-7 (5.7): the oldest answer still in view is red" on_tree "$chat_tab$box_at$newest_in"'{"id":"turn:1","value":"The tallest…","frame":[0,100,300,60]}\n'"$chat_buttons" panel_chat_thread_verdict 3 1 "$a3"
+verdict_is 1 "AC-7 (5.7): a cut newest answer is red" on_tree "$chat_tab$box_at"'{"id":"turn:3","value":"You can read about","frame":[0,300,300,60]}\n'"$chat_buttons" panel_chat_thread_verdict 3 1 "$a3"
+verdict_is 1 "AC-7 (5.7): no New is red" on_tree "$chat_tab$box_at$newest_in"'{"id":"chat:older","title":"Older chats in HyperMe"}\n' panel_chat_thread_verdict 3 1 "$a3"
+verdict_is 1 "AC-7 (5.7): no Older chats in HyperMe is red" on_tree "$chat_tab$box_at$newest_in"'{"id":"chat:new"}\n' panel_chat_thread_verdict 3 1 "$a3"
+verdict_is 1 "AC-7 (5.7): no box frame proves nothing" on_tree "$chat_tab$newest_in$chat_buttons" panel_chat_thread_verdict 3 1 "$a3"
+
+no_chats='{"role":"AXStaticText","value":"No chats yet"}\n'
+verdict_is 0 "AC-7: an empty Chat says No chats yet, no turn, no New, no Older chats" on_tree "$chat_tab$no_chats" panel_chat_empty_verdict
+verdict_is 1 "AC-7: an empty Chat without its line is red" on_tree "$chat_tab" panel_chat_empty_verdict
+verdict_is 1 "AC-7: To do's empty line on Chat is red" on_tree "$chat_tab"'{"value":"Nothing to do"}\n' panel_chat_empty_verdict
+verdict_is 1 "AC-7: a turn with the empty line is red" on_tree "$chat_tab$no_chats"'{"id":"turn:1:question"}\n' panel_chat_empty_verdict
+verdict_is 1 "AC-7: New with no thread is red" on_tree "$chat_tab$no_chats"'{"id":"chat:new"}\n' panel_chat_empty_verdict
+verdict_is 1 "AC-7: Older chats with no thread is red" on_tree "$chat_tab$no_chats"'{"id":"chat:older"}\n' panel_chat_empty_verdict
+verdict_is 1 "AC-7: Chat not shown is red" on_tree "$todo_shown$no_chats" panel_chat_empty_verdict
+
+link() { setup s5 > /dev/null && panel_link_verdict "$@"; }
+verdict_is 0 "AC-7: a link click opens the link, copies nothing, keeps the panel" link "https://docs.example.com/leap-years" marker marker yes
+verdict_is 1 "AC-7: a link click that opened nothing is red (chat_open_link not through the rig)" link "" marker marker yes
+verdict_is 1 "AC-7: a link click that copied is red" link "https://docs.example.com/leap-years" "$a3" marker yes
+verdict_is 1 "AC-7: a link click that closed the panel is red" link "https://docs.example.com/leap-years" marker marker no
+
+stream() { setup s5 > /dev/null && printf '%b' "$1" > "$work/answers.jsonl" && printf '%b' "$2" > "$work/t.jsonl" && panel_stream_verdict "$work/t.jsonl" "$work/answers.jsonl" "A leap year has 366 days." "$3"; }
+grown='"A "\n"A leap "\n"A leap year "\n"A leap year has 366 days."\n'
+verdict_is 0 "AC-10: a typed question's answer streams on Chat and ends whole" stream "$grown" "$chat_tab" 1
+verdict_is 1 "AC-10: the answer in one piece is red (it did not stream)" stream '"A leap year has 366 days."\n' "$chat_tab" 1
+verdict_is 1 "AC-10: one partial answer only is red" stream '"A leap "\n"A leap year has 366 days."\n' "$chat_tab" 1
+verdict_is 1 "AC-10: a partial that is not the start of the answer is red" stream '"A "\n"The leap "\n"A leap year "\n"A leap year has 366 days."\n' "$chat_tab" 1
+verdict_is 1 "AC-10: an answer that never ended whole is red" stream '"A "\n"A leap "\n"A leap year "\n' "$chat_tab" 1
+verdict_is 1 "AC-10: the panel left on To do is red" stream "$grown" "$todo_shown" 1
+verdict_is 1 "AC-10: the stand-in model not asked is red" stream "$grown" "$chat_tab" 0
+verdict_is 1 "AC-10: an unanswered rig is red" stream "$grown" "$chat_tab" ""
+
+# answer_is <tree lines> <want>: panel_answer_to reads <want> for the streamed question.
+answer_is() { [ "$(on_tree "$1" panel_answer_to "how many days are in a leap year")" = "$2" ]; }
+earlier='{"id":"turn:3:question","value":"where can I read about leap years"}\n{"id":"turn:3","value":"You can read"}\n'
+asked='{"id":"turn:pending:question","value":"how many days are in a leap year"}\n'
+verdict_is 0 "AC-10: the answer read is the asked turn's" answer_is "$earlier$asked"'{"id":"turn:pending","value":"A leap "}\n' '"A leap "'
+verdict_is 0 "AC-10: before the asked turn shows, no answer is read (not the thread's last)" answer_is "$earlier" ""
+verdict_is 0 "AC-10: Thinking… is no answer" answer_is "$earlier$asked"'{"id":"turn:pending","value":"Thinking…"}\n' ""
+verdict_is 1 "AC-10: the thread's earlier answer read as the asked one is red" answer_is "$earlier$asked" '"You can read"'
+command_card() { setup s5 > /dev/null && panel_command_card_verdict "$@"; }
+verdict_is 0 "AC-10: a typed command closes the panel, its card shows, the task is stored" command_card yes yes yes
+verdict_is 1 "AC-10: the panel still open after a typed command is red" command_card no yes yes
+verdict_is 1 "AC-10: no card after a typed command is red" command_card yes no yes
+verdict_is 1 "AC-10: no task stored after a typed command is red" command_card yes yes no
+
+box() { setup s5 > /dev/null && panel_box_dictation_verdict "$@"; }
+verdict_is 0 "AC-10: the dictated words land at the box's caret; ↵ during Writing… asks nothing" box "Note: The meeting moved to Friday. end" "Note: " " end" "The meeting moved to Friday." 3 3
+verdict_is 1 "AC-10: the words at the end, not at the caret, are red" box "Note:  endThe meeting moved to Friday." "Note: " " end" "The meeting moved to Friday." 3 3
+verdict_is 1 "AC-10: the words replacing the box's text are red" box "The meeting moved to Friday." "Note: " " end" "The meeting moved to Friday." 3 3
+verdict_is 1 "AC-10: ↵ during Writing… that asked Chat is red" box "Note: The meeting moved to Friday. end" "Note: " " end" "The meeting moved to Friday." 3 4
+verdict_is 1 "AC-10: an unread store proves nothing" box "Note: The meeting moved to Friday. end" "Note: " " end" "The meeting moved to Friday." "" ""
+cancel() { setup s5 > /dev/null && panel_box_cancel_verdict "$@"; }
+verdict_is 0 "AC-10: Esc while listening keeps the box's text and does no dictation" cancel "Keep this" "Keep this" "" 7 7
+verdict_is 1 "AC-10: words landed after Esc while listening are red" cancel "Keep this The meeting moved to Friday." "Keep this" "" 7 7
+verdict_is 1 "AC-10: the line still Listening… after Esc is red" cancel "Keep this" "Keep this" "Listening…" 7 7
+verdict_is 1 "AC-10: a dictation done after Esc is red" cancel "Keep this" "Keep this" "" 7 8
+
+# 7.6 (AC-7's Chat part): Chat's read failed, then Retry.
+chat_failed='{"id":"note","role":"AXStaticText","value":"Couldn'"'"'t read your chats."}\n'
+verdict_is 0 "AC-7: a failed read of Chat says so with Retry" on_tree "$chat_tab$chat_failed$retry" panel_chat_read_failed_verdict
+verdict_is 1 "AC-7: Chat's failed read without Retry is red" on_tree "$chat_tab$chat_failed" panel_chat_read_failed_verdict
+verdict_is 1 "AC-7: To do's red line on Chat is red" on_tree "$chat_tab$failed$retry" panel_chat_read_failed_verdict
+verdict_is 1 "AC-7: Chat's red line on To do is red" on_tree "$todo_shown$chat_failed$retry" panel_chat_read_failed_verdict
+back_turn='{"id":"turn:5","value":"'"$a3"'"}\n'
+verdict_is 0 "AC-7: after Retry Chat's thread is back, the line and Retry gone" on_tree "$chat_tab$back_turn" panel_chat_read_back_verdict 5 "$a3"
+verdict_is 1 "AC-7: Chat's red line still there after Retry is red" on_tree "$chat_tab$chat_failed$back_turn" panel_chat_read_back_verdict 5 "$a3"
+verdict_is 1 "AC-7: Retry still on Chat after Retry is red" on_tree "$chat_tab$retry$back_turn" panel_chat_read_back_verdict 5 "$a3"
+verdict_is 1 "AC-7: no thread back after Retry is red" on_tree "$chat_tab" panel_chat_read_back_verdict 5 "$a3"
+
+wait_box() { setup s5 > /dev/null && panel_box_wait_verdict "$@"; }
+verdict_is 0 "R-14a: ↵ during a dictation for the app asks nothing; after it, ↵ asks" wait_box 6 6 7 "" pasted
+verdict_is 0 "R-14a: a dictation for the app with no app in front ends copied" wait_box 6 6 7 "" copied
+verdict_is 1 "R-14a: ↵ during a dictation that asked Chat is red" wait_box 6 7 8 "" pasted
+verdict_is 1 "R-14a: an idle ↵ that asked nothing proves nothing" wait_box 6 6 6 "" pasted
+verdict_is 1 "R-14a: unread turns prove nothing" wait_box "" 6 7 "" pasted
+verdict_is 1 "R-14a: a box that could not be read after the dictation is red" wait_box 6 6 7 "<unread>" pasted
+verdict_is 1 "R-14a: the dictation's words in the box (not the app) are red" wait_box 6 6 7 "The meeting moved to Friday." pasted
+verdict_is 1 "R-14a: a dictation that failed is red" wait_box 6 6 7 "" failed
+verdict_is 1 "R-14a: an unread outcome is red" wait_box 6 6 7 "" ""
+
+claim() { setup s5 > /dev/null && panel_box_claim_verdict "$@"; }
+verdict_is 0 "#1107: the claim refused while closed; open, it restarts the quiet minutes and takes a dictation" claim '{"err":"the quick sheet is not open"}' yes "The meeting moved to Friday." "The meeting moved to Friday."
+verdict_is 1 "#1107: a claim accepted while the panel is closed is red" claim '{"ok":null}' yes "The meeting moved to Friday." "The meeting moved to Friday."
+verdict_is 1 "#1107: no answer to the closed claim is red" claim '' yes "The meeting moved to Friday." "The meeting moved to Friday."
+verdict_is 1 "#1107: the panel closed two minutes after opening despite the claim is red" claim '{"err":"x"}' no "The meeting moved to Friday." "The meeting moved to Friday."
+verdict_is 1 "#1107: a dictation that did not land in the box is red" claim '{"err":"x"}' yes "" "The meeting moved to Friday."
+
+pop() { setup s5 > /dev/null && panel_pop_out_verdict "$@"; }
+verdict_is 0 "AC-10a: ⌘↑ opens Home at Today, History and the thread, closing the panel each time" pop "#home yes|#history yes|#chat/4 yes|" 4
+verdict_is 1 "AC-10a: ⌘↑ on Chat opening Chat's list, not the thread, is red" pop "#home yes|#history yes|#chat yes|" 4
+verdict_is 1 "AC-10a: ⌘↑ on Dictations opening Today is red" pop "#home yes|#home yes|#chat/4 yes|" 4
+verdict_is 1 "AC-10a: the panel still open after ⌘↑ is red" pop "#home no|#history yes|#chat/4 yes|" 4
+verdict_is 1 "AC-10a: no thread in the store proves nothing" pop "#home yes|#history yes|#chat/ yes|" ""
+
+pop_row() { setup s5 > /dev/null && panel_pop_out_row_verdict "$@"; }
+verdict_is 0 "AC-10a, Q-8: ⌘↑ opens the selected task's place and History at the selected dictation, closing the panel" pop_row "#home yes|#history/7 yes|" 7
+verdict_is 1 "AC-10a, Q-8: ⌘↑ on a selected dictation opening History's list, not the dictation, is red" pop_row "#home yes|#history yes|" 7
+verdict_is 1 "AC-10a, Q-8: ⌘↑ on a selected dictation opening another dictation is red" pop_row "#home yes|#history/6 yes|" 7
+verdict_is 1 "AC-10a, Q-8: ⌘↑ on a selected task opening elsewhere than Home's Today is red" pop_row "#chat yes|#history/7 yes|" 7
+verdict_is 1 "AC-10a, Q-8: the panel still open after ⌘↑ on a selected row is red" pop_row "#home yes|#history/7 no|" 7
+verdict_is 1 "AC-10a, Q-8: no dictation selected proves nothing" pop_row "#home yes|#history/ yes|" ""
+
+waiting_mail() { setup s5 > /dev/null && panel_pop_out_waiting_mail_verdict "$@"; }
+verdict_is 0 "AC-10a, Q-8: ⌘↑ on the waiting item opens its account's page, on the mail row Home's Today, closing the panel" waiting_mail "yes #home yes" "no #home yes"
+verdict_is 1 "AC-10a, Q-8: ⌘↑ on the waiting item opening To do's page only (#home) is red" waiting_mail "no #home yes" "no #home yes"
+verdict_is 1 "AC-10a, Q-8: ⌘↑ on the waiting item opening nothing is red" waiting_mail "no none yes" "no #home yes"
+verdict_is 1 "AC-10a, Q-8: the panel still open after ⌘↑ on the waiting item is red" waiting_mail "yes #home no" "no #home yes"
+verdict_is 1 "AC-10a, Q-8: the panel still open after ⌘↑ on the mail row is red" waiting_mail "yes #home yes" "no #home no"
+verdict_is 1 "AC-10a, Q-8: ⌘↑ on the mail row opening elsewhere than Home's Today is red" waiting_mail "yes #home yes" "no #chat yes"
+verdict_is 1 "AC-10a, Q-8: an unread waiting ⌘↑ proves nothing" waiting_mail "" "no #home yes"
+verdict_is 1 "AC-10a, Q-8: an unread mail ⌘↑ proves nothing" waiting_mail "yes #home yes" ""
+verdict_is 1 "AC-10a, Q-8: ⌘↑ on the mail row opening Settings is red" waiting_mail "yes #home yes" "yes #home yes"
+
+# panel_select_sure with the ↓ keys stood in: the rig's answer to GET /rig/panel-selection, then
+# the row wanted.
+sure_of() {
+  setup s5 > /dev/null
+  local answer=$1
+  panel_select() { :; }
+  rig_get() { printf '%s' "$answer"; }
+  panel_select_sure "$2"
+}
+verdict_is 0 "AC-10a, Q-8: the panel's selection is the row wanted before ⌘↑" sure_of '{"open":true,"selected":"waiting:connector:google:work"}' waiting:connector:google:work
+verdict_is 1 "AC-10a, Q-8: another row selected is red" sure_of '{"open":true,"selected":"mail:14"}' waiting:connector:google:work
+verdict_is 1 "AC-10a, Q-8: no row selected is red" sure_of '{"open":true,"selected":null}' mail:14
+verdict_is 1 "AC-10a, Q-8: no panel showing is red" sure_of '{"open":false}' task:1
+verdict_is 1 "AC-10a, Q-8: no answer from the rig is red" sure_of '' task:1
+
+# panel_close_on_chat with the rig stood in: <Chat's tab event delivered> <the tab the tree shows>
+# <the panel gone after the click on Hyper>.
+close_chat_of() {
+  setup s5 > /dev/null
+  mkdir -p "$work/panel"
+  rm -f "$work/clicked"
+  local delivered=$1 shown=$2 gone=$3
+  panel_event() { [ "$delivered" = yes ]; }
+  panel_read() {
+    if [ "$gone" = yes ] && [ -e "$work/clicked" ]; then return 1; fi
+    printf '{"id":"%s","value":1}\n' "$shown" > "$work/panel/tree.jsonl"
+  }
+  rig_post() { touch "$work/clicked"; }
+  panel_close_on_chat
+}
+verdict_is 0 "AC-7 (5.7): Chat shown, then closed by the click on Hyper" close_chat_of yes tab:chat yes
+verdict_is 1 "AC-7 (5.7): Chat's tab event that reached no panel is red" close_chat_of no tab:chat yes
+verdict_is 1 "AC-7 (5.7): a panel not on Chat after its tab event is red" close_chat_of yes tab:todo yes
+verdict_is 1 "AC-7 (5.7): a panel still open after the click on Hyper is red" close_chat_of yes tab:chat no
+
+# panel_opening_tab with the rig stood in: <the panel open before>; 0 when it did right: open, no
+# click and `still open`; closed, the click and the tab it opened on.
+opening_of() {
+  setup s5 > /dev/null
+  mkdir -p "$work/panel"
+  rm -f "$work/clicked"
+  local open=$1 said rc=0
+  panel_read() {
+    if [ "$open" != yes ] && [ ! -e "$work/clicked" ]; then return 1; fi
+    printf '{"id":"tab:chat","value":1}\n' > "$work/panel/tree.jsonl"
+  }
+  rig_post() { touch "$work/clicked"; }
+  said=$(panel_opening_tab "opening-$open") || rc=1
+  if [ "$open" = yes ]; then
+    [ "$rc" = 1 ] && [ "$said" = "still open" ] && [ ! -e "$work/clicked" ]
+  else
+    [ "$rc" = 0 ] && [ "$said" = tab:chat ] && [ -e "$work/clicked" ]
+  fi
+}
+verdict_is 0 "AC-7 (5.7): with the panel still open the opening clicks nothing and says so" opening_of yes
+verdict_is 0 "AC-7 (5.7): with the panel closed the opening clicks Hyper and reads its tab" opening_of no
+
+opening() { setup s5 > /dev/null && panel_opening_tab_verdict "$@"; }
+verdict_is 0 "AC-7 (5.7): Chat with the ring off, To do with the ring on, To do at a new day" opening false tab:chat true tab:todo false tab:todo
+verdict_is 1 "AC-7 (5.7): To do with the ring off and Chat the last tab is red (opening_tab, last_closed)" opening false tab:todo true tab:todo false tab:todo
+verdict_is 1 "AC-7 (5.7): Chat with the ring on is red (the ring not read on opening)" opening false tab:chat true tab:chat false tab:todo
+verdict_is 1 "AC-7 (5.7): Chat at the first opening of a new day is red (the day not compared)" opening false tab:chat true tab:todo false tab:chat
+verdict_is 1 "AC-7 (5.7): a ring on before the Chat opening proves nothing" opening true tab:chat true tab:todo false tab:todo
+verdict_is 1 "AC-7 (5.7): a typed task that lit no ring proves nothing" opening false tab:chat false tab:todo false tab:todo
+verdict_is 1 "AC-7 (5.7): a ring on at the new day proves nothing" opening false tab:chat true tab:todo true tab:todo
+verdict_is 1 "AC-7 (5.7): no panel at an opening is red" opening false none true tab:todo false tab:todo
+
+idle() { setup s5 > /dev/null && panel_idle_verdict "$@"; }
+verdict_is 0 "AC-10a: alone it closes after its quiet time; the pointer over it holds it; it closes once the pointer leaves" idle yes yes yes yes
+verdict_is 1 "AC-10a: a panel gone before its quiet time is red" idle no yes yes yes
+verdict_is 1 "AC-10a: a panel still open after its quiet time is red" idle yes no yes yes
+verdict_is 1 "AC-10a: a panel that closed with the pointer over it is red" idle yes yes no yes
+verdict_is 1 "AC-10a: a panel still open well after the pointer left is red" idle yes yes yes no
+
+# idle_ms_is <start> <ms>: the quiet time scripts/rig-e2e.sh hands that start's app.
+idle_ms_is() { setup s5 > /dev/null && [ "$(sheet_idle_ms_of "$1")" = "$2" ]; }
+verdict_is 0 "AC-10a: the idle start's app gets a quiet time of PANEL_IDLE_S" idle_ms_is idle 10000
+verdict_is 0 "AC-10a: every other start keeps two minutes (no override)" idle_ms_is chat ""
+verdict_is 0 "AC-10a: the cards start keeps two minutes, its panel open about a minute" idle_ms_is cards ""
+
+holds() { setup s5 > /dev/null && panel_holds_verdict "$@"; }
+verdict_is 0 "AC-10a: a nudge while the panel is open is held, rings, and rises after" holds yes true none card yes
+verdict_is 1 "AC-10a: a card shown over the open panel is red" holds yes true card card yes
+verdict_is 1 "AC-10a: the mark not lit while held is red" holds yes false none card yes
+verdict_is 1 "AC-10a: no card after the panel closed is red" holds yes true none none yes
+verdict_is 1 "AC-10a: a card without the task's words is red" holds yes true none card no
+verdict_is 1 "AC-10a: the panel not open when the nudge came proves nothing" holds no true none card yes
+
+parked() { setup s5 > /dev/null && panel_parked_verdict "$@"; }
+verdict_is 0 "AC-10a: the Draft parked by the click comes back when the panel closes" parked yes yes yes yes
+verdict_is 1 "AC-10a: a Draft not parked by the click is red" parked no yes yes yes
+verdict_is 1 "AC-10a: no panel over the Draft is red" parked yes no yes yes
+verdict_is 1 "AC-10a: a Draft that did not come back is red" parked yes yes no yes
+verdict_is 1 "AC-10a: a Draft still parked after it came back is red" parked yes yes yes no
+
 # AC-8: the thread's words in the stand-in model's requests, on any port, and the Google
 # connector's calls that are not reads; an unanswered rig or no record is never 0.
 said_of() { (setup s3 > /dev/null && said_body=$1 && rig_get() { printf '%s' "$said_body"; } && thread_said) || echo none; }

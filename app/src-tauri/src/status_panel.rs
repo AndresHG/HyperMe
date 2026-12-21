@@ -46,8 +46,8 @@ pub(crate) trait StatusApp {
     fn keys_released(&self);
     /// The ask box was used: the sheet's two quiet minutes start again (R-26).
     fn touch_sheet(&self);
-    /// The line under the sheet's ask box.
-    fn ask_status(&self, line: String);
+    /// The line under the sheet's ask box; `failed`: it says why the dictation failed.
+    fn ask_status(&self, line: String, failed: bool);
     /// How a dictation into the box or an Edit form goes.
     fn ask_phase(&self, phase: BoxPhase);
 }
@@ -91,7 +91,7 @@ pub(crate) fn one_status(
         app.touch_sheet();
     }
     if let Some(line) = line {
-        app.ask_status(line);
+        app.ask_status(line, matches!(status, Status::Failed { .. }));
     }
     if target != Target::App {
         // The box's microphone and ↵, and the Edit form's Esc and ⌘↵, wait while words are on
@@ -158,7 +158,7 @@ mod tests {
         fn touch_sheet(&self) {
             self.tell("sheet touched".to_owned());
         }
-        fn ask_status(&self, line: String) {
+        fn ask_status(&self, line: String, _failed: bool) {
             self.tell(format!("line: {line}"));
         }
         fn ask_phase(&self, phase: BoxPhase) {

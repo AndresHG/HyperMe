@@ -21,6 +21,7 @@ use hyperme_core::geometry::{self, Follow, PanelSide, Place, Rect, Size};
 use hyperme_platform::card_keys::CardKey;
 use serde::{Deserialize, Serialize};
 
+use crate::panel_chat::{self, Chat};
 use crate::panel_dictations::{self, Act, Dictations};
 use crate::panel_todo::{self, Do, Todo};
 
@@ -35,10 +36,13 @@ pub enum PanelEvent {
     /// A click or a pressed control on a row: what to do with which row.
     Intent(Intent),
     Tab(Tab),
-    AskEdited(Text),
-    AskSubmit(Text),
+    /// Every edit and caret move in the ask box (5.5).
+    AskEdited(Edited),
+    /// ↵ in the ask box; Rust owns what it does (7.6, [`ask_enter`]).
+    AskSubmit(Submit),
     /// The ask box asks for the keyboard; Rust answers with `focus_box`.
     AskFocus,
+    /// The box lost the cursor another way than Esc (⌘Tab).
     AskRelease,
     PointerOver(PointerOver),
     Resized(Resized),
@@ -47,6 +51,8 @@ pub enum PanelEvent {
     Placed(Placed),
     /// A click outside the panel.
     Dismissed,
+    /// Esc in the ask box (5.4).
+    AskEscape,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -62,10 +68,21 @@ pub struct Tab {
     pub n: u8,
 }
 
+/// The ask box's text and caret after an edit, the caret a UTF-16 offset into the text.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct Text {
+pub struct Edited {
     pub text: String,
+    pub caret: u32,
+}
+
+/// ↵ in the ask box: its text, and whether the ↵ is a key repeat (a held ↵, NSEvent's
+/// `isARepeat`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Submit {
+    pub text: String,
+    pub repeat: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -158,6 +175,7 @@ pub mod kind {
     pub const GRIP_RESET: u8 = 9;
     pub const PLACED: u8 = 10;
     pub const DISMISSED: u8 = 11;
+    pub const ASK_ESCAPE: u8 = 12;
 }
 
 /// The event of one callback: its kind byte and its bytes (empty for an event without fields).
@@ -190,7 +208,13 @@ pub fn decode(kind: u8, bytes: &[u8]) -> Result<PanelEvent, Refused> {
             }
             Ok(PanelEvent::Tab(tab))
         }
-        kind::ASK_EDITED => Ok(PanelEvent::AskEdited(fields(bytes)?)),
+        kind::ASK_EDITED => {
+            let edited: Edited = fields(bytes)?;
+            if edited.caret > panel_chat::utf16_len(&edited.text) {
+                return Err(Refused::Value("the caret is past the text"));
+            }
+            Ok(PanelEvent::AskEdited(edited))
+        }
         kind::ASK_SUBMIT => Ok(PanelEvent::AskSubmit(fields(bytes)?)),
         kind::ASK_FOCUS => none(bytes, PanelEvent::AskFocus),
         kind::ASK_RELEASE => none(bytes, PanelEvent::AskRelease),
@@ -217,6 +241,7 @@ pub fn decode(kind: u8, bytes: &[u8]) -> Result<PanelEvent, Refused> {
             Ok(PanelEvent::Placed(placed))
         }
         kind::DISMISSED => none(bytes, PanelEvent::Dismissed),
+        kind::ASK_ESCAPE => none(bytes, PanelEvent::AskEscape),
         other => Err(Refused::Kind(other)),
     }
 }
@@ -270,6 +295,8 @@ pub struct Model {
     /// The quiet line under the rows, in the secondary label colour: "The GitHub issue is still
     /// closed." after ⌘Z took back a tick whose issue the offer's Yes closed (5.6).
     pub info: Option<String>,
+    /// Chat's turns and lines, on the Chat tab only (`null` on the others).
+    pub chat: Option<panel_chat::ChatModel>,
     pub ask: Ask,
 }
 
@@ -331,6 +358,12 @@ pub struct Offer {
 pub struct Ask {
     pub placeholder: String,
     pub text: String,
+    /// The caret, a UTF-16 offset into `text`: where Rust put dictated words, or Swift's last.
+    pub caret: u32,
+    /// `idle`, `listening`, `writing` or `working`: where a dictation into the box is.
+    pub phase: String,
+    /// The line under the box: "", "Listening…" or "Writing…".
+    pub line: String,
 }
 
 /// The model's version.
@@ -340,8 +373,15 @@ pub const MODEL_V: u8 = 1;
 /// `dictations` holds it, and the keys `held` or not: To do's rows, lines, selection, offer and
 /// menu only on To do; its count on its tab head always, and only when there is a number: a count
 /// of 0 is not sent (5.7). Dictations' rows, selection and lines only on Dictations, and To do's
-/// lines never there. Chat has no rows until slice 5.
-pub fn model(tab: u8, todo: &Todo, dictations: &Dictations, now_ms: u64, held: bool) -> Model {
+/// lines never there. Chat's turns and lines only on Chat (`chat`), and the ask box on every tab.
+pub fn model(
+    tab: u8,
+    todo: &Todo,
+    dictations: &Dictations,
+    chat: &Chat,
+    now_ms: u64,
+    held: bool,
+) -> Model {
     let head = |id: &str, title: &str, count: Option<u32>| TabHead {
         id: id.to_owned(),
         title: title.to_owned(),
@@ -349,11 +389,12 @@ pub fn model(tab: u8, todo: &Todo, dictations: &Dictations, now_ms: u64, held: b
     };
     let tab = tab.min(TABS - 1);
     let empty = match tab {
-        1 => "No chat yet",
+        1 => panel_chat::empty(),
         2 => panel_dictations::EMPTY,
         _ => crate::panel_todo::EMPTY,
     };
     let on = tab == 0;
+    let chatted = tab == 1;
     let dictated = tab == 2;
     Model {
         v: MODEL_V,
@@ -388,23 +429,103 @@ pub fn model(tab: u8, todo: &Todo, dictations: &Dictations, now_ms: u64, held: b
         empty: empty.to_owned(),
         note: if dictated {
             dictations.note.clone()
+        } else if chatted {
+            chat.note.clone()
         } else {
             todo.note.clone()
-        },
+        }
+        .or_else(|| chat.ask.failure.clone()),
         retry: if dictated {
             dictations.retry && dictations.note.is_some()
+        } else if chatted {
+            chat.retry && chat.note.is_some()
         } else {
             todo.retry && todo.note.is_some()
         },
         info: if dictated {
             dictations.info.clone()
+        } else if chatted {
+            chat.info.clone()
         } else {
             todo.info.clone()
         },
+        chat: chatted.then(|| chat.view()),
         ask: Ask {
             placeholder: "Ask Hyper".to_owned(),
-            text: String::new(),
+            text: chat.ask.text.clone(),
+            caret: chat.ask.caret,
+            phase: chat.ask.phase.name().to_owned(),
+            line: chat.ask.line.clone(),
         },
+    }
+}
+
+/// What ↵ in the ask box does (7.6, spec 391 R-23).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Enter {
+    /// The box's text is asked (`sheet_ask`).
+    Send,
+    /// The box's dictation listens: ↵ ends it, as a second click on the microphone does, and
+    /// its words land in the box and wait for another ↵.
+    EndDictation,
+    /// Nothing is sent.
+    Wait,
+}
+
+/// R-14a, 7.6: ↵ in the box with the box's dictation at `phase`, as a key repeat or not, with a
+/// dictation running (`dictating`, the runtime's `busy`: a dictation asked for whose first
+/// phase has not come yet, or one ending), an ask on its way (`sending`), and the box's `text`.
+/// A held ↵ counts once; ↵ while listening ends the dictation; ↵ while its words are written, a
+/// question spoken into the box runs, before the first phase, while an ask is on its way, or
+/// with nothing typed, sends nothing (the web box's `askKeys`, `QuickSheet.svelte:374`).
+pub fn ask_enter(
+    phase: panel_chat::Phase,
+    repeat: bool,
+    dictating: bool,
+    sending: bool,
+    text: &str,
+) -> Enter {
+    use panel_chat::Phase;
+    if repeat {
+        return Enter::Wait;
+    }
+    match phase {
+        Phase::Listening => Enter::EndDictation,
+        Phase::Writing | Phase::Working => Enter::Wait,
+        Phase::Idle if dictating || sending || text.trim().is_empty() => Enter::Wait,
+        Phase::Idle => Enter::Send,
+    }
+}
+
+/// One display frame at 60 Hz: a streaming answer is drawn at most once in this long (AC-10).
+pub const FRAME_MS: u64 = 16;
+
+/// Coalesces a streaming answer's progress into model updates, at most one every [`FRAME_MS`]
+/// (AC-10, R-22a): each change asks for the one draw that shows it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Coalesce {
+    last: Option<u64>,
+    queued: bool,
+}
+
+impl Coalesce {
+    /// A change at `now_ms`: how long to wait before the draw that shows it, or `None` when a
+    /// draw is queued already and will show it.
+    pub fn changed(&mut self, now_ms: u64) -> Option<u64> {
+        if self.queued {
+            return None;
+        }
+        self.queued = true;
+        Some(
+            self.last
+                .map_or(0, |last| (last + FRAME_MS).saturating_sub(now_ms)),
+        )
+    }
+
+    /// The queued draw ran at `now_ms`; a change after it asks for the next one.
+    pub fn drawn(&mut self, now_ms: u64) {
+        self.queued = false;
+        self.last = Some(now_ms);
     }
 }
 
@@ -648,7 +769,24 @@ pub enum Then {
     Todo(Do),
     /// A touch that runs a command Home's History uses on a dictation (R-12, R-13).
     Dictations(Act),
-    /// ⌘↑: Home at the tab's place (spec 391 R-27).
+    /// A touch that runs a command Home's Chat uses (R-13): a copy, a link, Older, a read.
+    Chat(panel_chat::Act),
+    /// The box's text asked (`sheet_ask`), continuing `thread`: its question already shows on
+    /// Chat (5.5).
+    Ask {
+        text: String,
+        thread: Option<i64>,
+    },
+    /// ↵ while the box's dictation listens: it ends, as a second microphone click.
+    EndDictation,
+    /// Esc while the box's dictation listens: it is cancelled, and the keyboard goes back as
+    /// with [`Then::Escape`] (`QuickSheet.svelte`'s Esc); a second Esc closes the panel.
+    CancelDictation,
+    /// Esc in the box otherwise: the keyboard goes back, the text kept, and the panel keys are
+    /// held again, so a second Esc closes (5.4).
+    Escape,
+    /// ⌘↑ with no row of its own selected, or the header's "Open in HyperMe" and "n more in
+    /// HyperMe": Home at the tab's place (spec 391 R-27; [`pop_out_to`]).
     PopOut,
     /// The ask box let go: the keyboard goes back as the web box's release does.
     Release,
@@ -747,9 +885,10 @@ impl Panel {
         }
     }
 
-    /// The model as the panel draws it at `now_ms`, with To do and Dictations as they hold it.
-    pub fn model(&self, todo: &Todo, dictations: &Dictations, now_ms: u64) -> Model {
-        model(self.tab, todo, dictations, now_ms, self.held)
+    /// The model as the panel draws it at `now_ms`, with To do, Dictations and Chat as they hold
+    /// it.
+    pub fn model(&self, todo: &Todo, dictations: &Dictations, chat: &Chat, now_ms: u64) -> Model {
+        model(self.tab, todo, dictations, chat, now_ms, self.held)
     }
 
     /// The model `hm_panel_open` draws in a new opening's first frame (interface.md): nothing
@@ -759,7 +898,7 @@ impl Panel {
     pub fn opening_model(
         &self,
         todo: &mut Todo,
-        dictations: &Dictations,
+        (dictations, chat): (&Dictations, &Chat),
         read: Option<panel_todo::List>,
         now_ms: u64,
     ) -> Model {
@@ -767,7 +906,7 @@ impl Panel {
         if let Some(list) = read {
             todo.read(list, now_ms);
         }
-        self.model(todo, dictations, now_ms)
+        self.model(todo, dictations, chat, now_ms)
     }
 
     /// Shows tab `n` (a click or ⌘1 to ⌘3): nothing selected and no offer, as the web sheet's
@@ -775,14 +914,15 @@ impl Panel {
     fn show_tab(
         &mut self,
         n: u8,
-        (todo, dictations): (&mut Todo, &mut Dictations),
+        (todo, dictations, chat): (&mut Todo, &mut Dictations, &mut Chat),
         now_ms: u64,
         renderer: &dyn Renderer,
     ) -> Then {
         self.tab = n.min(TABS - 1);
         todo.shown();
         dictations.shown();
-        renderer.update(&model_bytes(&self.model(todo, dictations, now_ms)));
+        chat.shown();
+        renderer.update(&model_bytes(&self.model(todo, dictations, chat, now_ms)));
         Then::Tab(self.tab)
     }
 
@@ -790,14 +930,14 @@ impl Panel {
     fn todo_then(
         &self,
         done: Do,
-        (todo, dictations): (&Todo, &Dictations),
+        (todo, dictations, chat): (&Todo, &Dictations, &Chat),
         now_ms: u64,
         renderer: &dyn Renderer,
     ) -> Then {
         match done {
             Do::Nothing => Then::Touch,
             Do::Draw => {
-                renderer.update(&model_bytes(&self.model(todo, dictations, now_ms)));
+                renderer.update(&model_bytes(&self.model(todo, dictations, chat, now_ms)));
                 Then::Touch
             }
             Do::PopOut => Then::PopOut,
@@ -809,27 +949,88 @@ impl Panel {
     fn dictations_then(
         &self,
         act: Act,
-        (todo, dictations): (&Todo, &Dictations),
+        (todo, dictations, chat): (&Todo, &Dictations, &Chat),
         now_ms: u64,
         renderer: &dyn Renderer,
     ) -> Then {
         match act {
             Act::Nothing => Then::Touch,
             Act::Draw => {
-                renderer.update(&model_bytes(&self.model(todo, dictations, now_ms)));
+                renderer.update(&model_bytes(&self.model(todo, dictations, chat, now_ms)));
                 Then::Touch
             }
             other => Then::Dictations(other),
         }
     }
 
+    /// What Chat's answer `act` means for the runtime: a model to draw now, a question asked
+    /// again (Retry after a failed ask, shown at once as the box's ↵ shows it), or a command.
+    fn chat_then(
+        &self,
+        act: panel_chat::Act,
+        (todo, dictations, chat): (&Todo, &Dictations, &mut Chat),
+        now_ms: u64,
+        renderer: &dyn Renderer,
+    ) -> Then {
+        use panel_chat::Act as ChatAct;
+        match act {
+            ChatAct::Nothing => Then::Touch,
+            ChatAct::Draw => {
+                renderer.update(&model_bytes(&self.model(todo, dictations, chat, now_ms)));
+                Then::Touch
+            }
+            ChatAct::Ask { text, thread } => {
+                // Retry asks the failed words again; what the box holds now stays.
+                let held = (std::mem::take(&mut chat.ask.text), chat.ask.caret);
+                chat.asked(&text, thread);
+                chat.ask.edited(held.0, held.1);
+                renderer.update(&model_bytes(&self.model(todo, dictations, chat, now_ms)));
+                Then::Ask { text, thread }
+            }
+            other => Then::Chat(other),
+        }
+    }
+
+    /// ↵ in the box (5.5, 7.6): its text, then [`ask_enter`]'s rule. A question shows at once
+    /// on Chat as the last turn, "Thinking…", and the box empties; it continues the thread Chat
+    /// shows only when asked from Chat (`QuickSheet.svelte`'s `continuing`).
+    fn submit(
+        &mut self,
+        submit: &Submit,
+        (todo, dictations, chat): (&mut Todo, &mut Dictations, &mut Chat),
+        now_ms: u64,
+        renderer: &dyn Renderer,
+    ) -> Then {
+        // Only a send takes Swift's words: ↵ that waits leaves the box's text and caret, so
+        // dictated words land at the caret, and a late ↵ never brings a sent question back.
+        let a = &chat.ask;
+        match ask_enter(a.phase, submit.repeat, a.dictating, a.sending, &submit.text) {
+            Enter::Wait => Then::Touch,
+            Enter::EndDictation => Then::EndDictation,
+            Enter::Send => {
+                let text = submit.text.trim().to_owned();
+                let thread = if self.tab == 1 {
+                    chat.continuing()
+                } else {
+                    None
+                };
+                chat.asked(&text, thread);
+                self.tab = 1;
+                todo.shown();
+                dictations.shown();
+                renderer.update(&model_bytes(&self.model(todo, dictations, chat, now_ms)));
+                Then::Ask { text, thread }
+            }
+        }
+    }
+
     /// A panel key the card-key holder took, at `now_ms` (5.4): ⌘1 to ⌘3 show a tab, ⌘↑ opens
-    /// Home, and the rest act on To do's or Dictations' rows, on the tab shown (Chat takes its
-    /// own in slice 5). Nothing while closed.
+    /// Home, and the rest act on To do's or Dictations' rows, on the tab shown; on Chat they do
+    /// nothing, and are still taken from the app in front (5.7). Nothing while closed.
     pub fn on_key(
         &mut self,
         key: PanelKey,
-        (todo, dictations): (&mut Todo, &mut Dictations),
+        (todo, dictations, chat): (&mut Todo, &mut Dictations, &mut Chat),
         now_ms: u64,
         renderer: &dyn Renderer,
     ) -> Then {
@@ -837,15 +1038,27 @@ impl Panel {
             return Then::Nothing;
         }
         match key {
-            PanelKey::Tab(n) => self.show_tab(n, (todo, dictations), now_ms, renderer),
-            PanelKey::PopOut => Then::PopOut,
+            PanelKey::Tab(n) => self.show_tab(n, (todo, dictations, chat), now_ms, renderer),
+            // Q-8: the selected row's own place, as its ⋯ Open in HyperMe or a double-click on a
+            // dictation; the header's and "n more"'s clicks stay on the page (`todo_then`).
+            PanelKey::PopOut => match pop_out_to(
+                self.tab,
+                todo.selected_target(now_ms).as_ref(),
+                dictations.selected_dictation(),
+            ) {
+                PopOutTo::Row(id) => Then::Todo(Do::Open(id)),
+                PopOutTo::Dictation(id) => Then::Dictations(Act::History(id)),
+                // The place is the caller's: it fills it in while To do's state is held.
+                PopOutTo::Waiting(row) => Then::Todo(Do::OpenWaiting { row, place: None }),
+                PopOutTo::Page => Then::PopOut,
+            },
             PanelKey::Todo(k) if self.tab == 0 => {
                 let done = todo.key(k, now_ms);
-                self.todo_then(done, (todo, dictations), now_ms, renderer)
+                self.todo_then(done, (todo, dictations, chat), now_ms, renderer)
             }
             PanelKey::Todo(k) if self.tab == 2 => {
                 let act = dictations.key(k);
-                self.dictations_then(act, (todo, dictations), now_ms, renderer)
+                self.dictations_then(act, (todo, dictations, chat), now_ms, renderer)
             }
             PanelKey::Todo(_) => Then::Touch,
         }
@@ -854,28 +1067,34 @@ impl Panel {
     /// Handles one event from the panel (AC-2). `take_cursor` is the runtime's own check and
     /// bookkeeping for the ask box (`sheet_panel::box_may_take_cursor`, `KeyHolder`); only when
     /// it allows does the box get the keyboard. An intent acts at `now_ms` on the tab shown:
-    /// Dictations' `dictations` on Dictations, To do's `todo` otherwise. Events while closed are
-    /// dropped.
+    /// Dictations' `dictations` on Dictations, Chat's `chat` on Chat, To do's `todo` otherwise.
+    /// The ask box's events act on `chat.ask` on every tab. Events while closed are dropped.
     pub fn on_event(
         &mut self,
         event: &PanelEvent,
         flip: f64,
         take_cursor: impl FnOnce() -> bool,
-        (todo, dictations, now_ms): (&mut Todo, &mut Dictations, u64),
+        (todo, dictations, chat, now_ms): (&mut Todo, &mut Dictations, &mut Chat, u64),
         renderer: &dyn Renderer,
     ) -> Then {
         if !self.open {
             return Then::Nothing;
         }
         match event {
-            PanelEvent::Tab(tab) => self.show_tab(tab.n, (todo, dictations), now_ms, renderer),
+            PanelEvent::Tab(tab) => {
+                self.show_tab(tab.n, (todo, dictations, chat), now_ms, renderer)
+            }
             PanelEvent::Intent(intent) if self.tab == 2 => {
                 let act = dictations.intent(&intent.row_id, &intent.action);
-                self.dictations_then(act, (todo, dictations), now_ms, renderer)
+                self.dictations_then(act, (todo, dictations, chat), now_ms, renderer)
+            }
+            PanelEvent::Intent(intent) if self.tab == 1 => {
+                let act = chat.intent(&intent.row_id, &intent.action);
+                self.chat_then(act, (todo, dictations, chat), now_ms, renderer)
             }
             PanelEvent::Intent(intent) => {
                 let done = todo.intent(&intent.row_id, &intent.action, now_ms);
-                self.todo_then(done, (todo, dictations), now_ms, renderer)
+                self.todo_then(done, (todo, dictations, chat), now_ms, renderer)
             }
             PanelEvent::AskFocus => {
                 if take_cursor() {
@@ -883,6 +1102,19 @@ impl Panel {
                 }
                 Then::Nothing
             }
+            PanelEvent::AskEdited(edited) => {
+                chat.ask.edited(edited.text.clone(), edited.caret);
+                Then::Touch
+            }
+            PanelEvent::AskSubmit(submit) => {
+                self.submit(submit, (todo, dictations, chat), now_ms, renderer)
+            }
+            // 5.4, 7.6: Esc while the box's dictation listens cancels it before the keyboard goes
+            // back; otherwise the keyboard goes back. The text is kept either way.
+            PanelEvent::AskEscape if chat.ask.phase == panel_chat::Phase::Listening => {
+                Then::CancelDictation
+            }
+            PanelEvent::AskEscape => Then::Escape,
             PanelEvent::AskRelease => Then::Release,
             PanelEvent::PointerOver(p) => {
                 self.pointer_over = p.over;
@@ -897,11 +1129,8 @@ impl Panel {
                 None => Then::Nothing,
             },
             PanelEvent::Dismissed => Then::Dismissed,
-            // The ask box's text and the grip come in slices 5 and 6.
-            PanelEvent::AskEdited(_)
-            | PanelEvent::AskSubmit(_)
-            | PanelEvent::Resized(_)
-            | PanelEvent::GripReset => Then::Nothing,
+            // The grip comes in slice 6.
+            PanelEvent::Resized(_) | PanelEvent::GripReset => Then::Nothing,
         }
     }
 
@@ -1004,7 +1233,7 @@ impl Panel {
 pub enum PanelKey {
     /// ⌘1 to ⌘3: the tab, from 0.
     Tab(u8),
-    /// ⌘↑: Home at the tab's place.
+    /// ⌘↑: Home at the selected row's place, else at the tab's ([`pop_out_to`]).
     PopOut,
     /// ↑, ↓, ↵, ⌘↵, ⇧↵ and ⌘Z: To do's rows.
     Todo(panel_todo::Key),
@@ -1027,6 +1256,37 @@ pub fn panel_key(key: CardKey) -> Option<PanelKey> {
         CardKey::CmdDigit(n @ 1..=TABS) => PanelKey::Tab(n - 1),
         _ => return None,
     })
+}
+
+/// What ⌘↑ opens in Home (spec 391 R-27, spec 1049 AC-10a, Q-8).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PopOutTo {
+    /// The tab's place: To do's Home page, History, or Chat on the thread shown.
+    Page,
+    /// The selected task's or mail thread's place, as its ⋯ Open in HyperMe ([`Do::Open`]).
+    Row(panel_todo::TaskId),
+    /// History at the selected dictation, as a double-click on it ([`Act::History`]).
+    Dictation(panel_dictations::DictationId),
+    /// The selected waiting item's own place, as its Review (4.3's table), then the panel closes.
+    Waiting(String),
+}
+
+/// What ⌘↑ opens on `tab` (0 To do, 1 Chat, 2 Dictations), given To do's selected row's target
+/// and Dictations' selected dictation (Q-8): a task or a mail thread selected on To do opens that
+/// row, a waiting item selected opens its own place (4.3's table), a dictation selected on
+/// Dictations opens History at it; the event line, no selection, and Chat open the tab's place.
+pub fn pop_out_to(
+    tab: u8,
+    todo: Option<&panel_todo::Target>,
+    dictation: Option<panel_dictations::DictationId>,
+) -> PopOutTo {
+    use panel_todo::Target;
+    match (tab, todo, dictation) {
+        (0, Some(Target::Task(id) | Target::Mail(id)), _) => PopOutTo::Row(*id),
+        (0, Some(Target::Waiting(row)), _) => PopOutTo::Waiting(row.clone()),
+        (2, _, Some(id)) => PopOutTo::Dictation(id),
+        _ => PopOutTo::Page,
+    }
 }
 
 /// The `pill_drawn` kind the pill's page reports on a Draft's first frame (R-11).
@@ -1076,6 +1336,44 @@ fn reads_dictations_first(event: Option<&PanelEvent>, key: Option<PanelKey>) -> 
         _ => return false,
     };
     tab.min(TABS - 1) == 2
+}
+
+/// Whether `event` or `key` shows Chat from another tab (`tab` now): a click on its tab, ⌘2, or
+/// ↵ in the box, which may ask from another tab. Its thread is then read before the switch
+/// draws, as Dictations' is (5.7). On Chat itself a ↵ keeps the thread shown, which it continues.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn reads_chat_first(event: Option<&PanelEvent>, key: Option<PanelKey>, tab: u8) -> bool {
+    match (event, key) {
+        (Some(PanelEvent::Tab(t)), _) => t.n == 1,
+        (_, Some(PanelKey::Tab(n))) => n == 1,
+        (Some(PanelEvent::AskSubmit(_)), _) => tab != 1,
+        _ => false,
+    }
+}
+
+/// What an opening on `tab` reads before its first frame besides To do (read on every tab, for
+/// its count), as `(dictations, chat)`: Dictations' list on Dictations and Chat's thread on Chat,
+/// so neither flashes the last opening's rows (5.7, R-9).
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn opening_reads(tab: u8) -> (bool, bool) {
+    (tab == 2, tab == 1)
+}
+
+/// Retry on a failed read of Chat (`Act::Read`): the opening its read again is for, given the
+/// panel's slot as `(opening, open, tab)` when the read starts; `None` unless the panel is open
+/// on Chat, which then has nothing to read again for.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn rereads_chat(panel: Option<(u64, bool, u8)>) -> Option<u64> {
+    panel
+        .filter(|&(_, open, tab)| open && tab == 1)
+        .map(|(opening, _, _)| opening)
+}
+
+/// How long a streaming answer's queued draw sleeps first: the [`Coalesce::changed`] wait, or no
+/// sleep when the draw is due now (AC-10, R-22a).
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn frame_sleep(wait: u64) -> Option<std::time::Duration> {
+    (wait > 0).then(|| std::time::Duration::from_millis(wait))
 }
 
 /// Takes Dictations' read `n` (its `items`) in, unless a read that started later was taken
@@ -1166,6 +1464,7 @@ pub mod mac {
     use tauri::AppHandle;
 
     use super::{Frame, Panel, PanelEvent, Renderer, Then};
+    use crate::panel_chat;
     use crate::panel_dictations::{self, Act, Dictation};
     use crate::panel_todo::{self, Do, TaskId, Todo, WaitFrom};
     use crate::sheet::{PlaceView, SheetTab, WaitingFrom, WaitingView};
@@ -1208,6 +1507,22 @@ pub mod mac {
     /// The native panel shows now.
     pub fn is_open() -> bool {
         panel().is_some_and(|p| p.open)
+    }
+
+    /// The rig's `GET /rig/panel-selection` (spec 1049 AC-10a, Q-8): the open panel's selected
+    /// row, as its model sends it and ⌘↑ acts on it (To do's or Dictations', none on Chat);
+    /// `None` while no panel shows. The rig's keys go around the key holder, so the row is not
+    /// drawn selected there (`held` is false); this is the selection itself. PANEL, then TODO.
+    #[cfg(feature = "rig")]
+    pub fn rig_selection() -> Option<Option<String>> {
+        let guard = panel();
+        let tab = guard.as_ref().filter(|p| p.open)?.tab;
+        let state = todo();
+        Some(match tab {
+            0 => state.todo.selected_id(now_ms()),
+            2 => state.dictations.selected_id(),
+            _ => None,
+        })
     }
 
     /// The side the open panel lies on, as Swift last placed it; `None` while closed.
@@ -1331,7 +1646,11 @@ pub mod mac {
         let read = now_or_never(read(app));
         let read_after = read.is_none();
         // Dictations shown first: its read (local, synchronous) is drawn in the first frame too.
-        let dictated = (tab == 2).then(|| (todo().dictations.next_read(), dictations_now(app)));
+        let (reads_dictations, reads_chat) = super::opening_reads(tab);
+        let dictated =
+            reads_dictations.then(|| (todo().dictations.next_read(), dictations_now(app)));
+        // So is Chat's thread, with an answer still coming from before the close (5.7).
+        let chatted = reads_chat.then(|| chat_first(app));
         let bytes = {
             let mut guard = panel();
             if let Some(q) = guard.as_mut().filter(|q| q.opening == opening) {
@@ -1350,9 +1669,15 @@ pub mod mac {
             {
                 t.dictations.read(items);
             }
+            t.chat.opened();
+            if let Some((n, thread)) = chatted
+                && t.chat.newer_read(n)
+            {
+                t.chat.read(thread);
+            }
             MENU_LET_GO.store(false, Ordering::SeqCst);
             let now = now_ms();
-            let model = p.opening_model(&mut t.todo, &t.dictations, list, now);
+            let model = p.opening_model(&mut t.todo, (&t.dictations, &t.chat), list, now);
             note_shift_return(&p, &t.todo, now);
             super::model_bytes(&model)
         };
@@ -1398,6 +1723,8 @@ pub mod mac {
         super::SHIFT_RETURN.store(false, Ordering::SeqCst);
         p.dragging = false;
         p.pointer_over = false;
+        // 5.5, 5.7: the box empties and New is forgotten; an answer still coming keeps going.
+        todo().chat.closed();
         // Spec 391 R-14: it opens on this tab again today.
         let _ = crate::sheet::closed_on(app, sheet_tab(p.tab));
         Some(*p)
@@ -1452,6 +1779,12 @@ pub mod mac {
         if is_open() {
             Main(app.clone()).focus_box(on);
         }
+    }
+
+    /// The native panel is the key window now. On the main thread only (elsewhere, or before
+    /// the panel's C side was registered, false); it registers nothing.
+    pub fn key_on_main() -> bool {
+        NATIVE.with(Cell::get).is_some_and(|native| native.is_key())
     }
 
     /// A drag of Hyper started (R-6): the open panel stays and its idle clock waits. Returns
@@ -1553,6 +1886,9 @@ pub mod mac {
         todo: Todo,
         /// Dictations' state (slice 4), under the same lock.
         dictations: panel_dictations::Dictations,
+        /// Chat's state and the ask box's (slice 5), under the same lock; kept across closes, so
+        /// an answer still coming shows at the next opening (5.7).
+        chat: panel_chat::Chat,
         places: HashMap<String, PlaceView>,
         threads: HashMap<TaskId, (String, String)>,
     }
@@ -1897,7 +2233,7 @@ pub mod mac {
                 .flatten()
                 .min();
             (
-                super::model_bytes(&p.model(&t.todo, &t.dictations, now)),
+                super::model_bytes(&p.model(&t.todo, &t.dictations, &t.chat, now)),
                 later,
             )
         };
@@ -2088,6 +2424,222 @@ pub mod mac {
         draw(app);
     }
 
+    // ---- Slice 5: Chat and the ask box (spec 1049, 5.5, 5.7, 7.6, R-13) ----
+
+    /// The tab the open panel shows, or To do's while closed.
+    fn shown_tab() -> u8 {
+        panel().filter(|p| p.open).map_or(0, |p| p.tab)
+    }
+
+    /// The newest thread with its turns, as Home's Chat reads them (`chat_threads`, `chat_turns`;
+    /// local only, R-9), or `Err` when it could not be read.
+    fn chat_now(app: &AppHandle) -> Result<Option<panel_chat::Thread>, ()> {
+        let threads = crate::chats::chat_threads(app.clone(), None, 1);
+        // Spec 1049 7.6, AC-7: a rig build can make this read fail (`POST /rig/chat-read-fault`).
+        #[cfg(feature = "rig")]
+        let threads = threads.and_then(|t| match crate::rig::chat_read_fails() {
+            true => Err("the rig's Chat read fault is on".to_owned()),
+            false => Ok(t),
+        });
+        let threads = threads.map_err(|e| tracing::warn!("quick panel: chat: {e}"))?;
+        let Some(thread) = threads.into_iter().next() else {
+            return Ok(None);
+        };
+        let turns = crate::chats::chat_turns(app.clone(), thread.id)
+            .map_err(|e| tracing::warn!("quick panel: chat: {e}"))?;
+        Ok(Some(chat_thread_of(&thread, turns)))
+    }
+
+    /// A thread and its turns as Home's Chat has them, as Chat shows them.
+    pub(super) fn chat_thread_of(
+        thread: &crate::chats::ThreadView,
+        turns: Vec<crate::chats::TurnView>,
+    ) -> panel_chat::Thread {
+        panel_chat::Thread {
+            id: thread.id,
+            mail: thread.mail,
+            turns: turns
+                .into_iter()
+                .map(|t| panel_chat::Turn {
+                    id: t.id,
+                    // A state this build does not know is still being asked: it copies nothing.
+                    state: panel_chat::Asked::named(&t.state).unwrap_or(panel_chat::Asked::Asking),
+                    question: t.question,
+                    answer: t.answer,
+                    message: t.message,
+                })
+                .collect(),
+        }
+    }
+
+    /// A read of Chat for a switch to it ([`super::reads_chat_first`]), made before PANEL and
+    /// TODO are held (TODO only for the read's number), so the switch's first frame shows it.
+    fn chat_first(app: &AppHandle) -> (u64, Result<Option<panel_chat::Thread>, ()>) {
+        let n = todo().chat.next_read();
+        (n, chat_now(app))
+    }
+
+    /// Reads Chat again and draws it, while the panel shows it (Retry on a failed read).
+    fn chat_refresh(app: &AppHandle) {
+        let app = app.clone();
+        tauri::async_runtime::spawn(async move {
+            let Some(opening) = super::rereads_chat(panel().map(|p| (p.opening, p.open, p.tab)))
+            else {
+                return;
+            };
+            let (n, thread) = chat_first(&app);
+            {
+                let guard = panel();
+                if !super::takes_read(guard.map(|p| (p.opening, p.open)), opening) {
+                    return;
+                }
+                let mut t = todo();
+                if t.chat.newer_read(n) {
+                    t.chat.read(thread);
+                }
+            }
+            draw(&app);
+        });
+    }
+
+    /// Asks the box's `text` through `sheet_ask`, the web box's own command (R-13): a question
+    /// streams on Chat and the thread is read once it is answered; a command's card takes the
+    /// panel's place (R-53); a failure is the red line with Retry. It goes on after a close
+    /// (5.7), and draws only while the panel shows.
+    async fn ask(app: AppHandle, text: String, thread: Option<i64>) {
+        use crate::ask_box::SheetAsked;
+        let asked = crate::ask_box::sheet_ask(app.clone(), thread, text.clone()).await;
+        match asked {
+            Ok(SheetAsked::Thread { .. }) => {
+                let n = todo().chat.next_read();
+                let read = chat_now(&app);
+                todo().chat.answered(n, read);
+            }
+            Ok(SheetAsked::Card) => todo().chat.carded(),
+            Err(why) => todo().chat.ask_failed(&text, thread, why),
+        }
+        draw(&app);
+    }
+
+    /// Runs what Chat asked (R-13): the commands Home's Chat uses, then draws.
+    async fn chat_act(app: AppHandle, act: panel_chat::Act) {
+        use panel_chat::Act as ChatAct;
+        match act {
+            ChatAct::Nothing | ChatAct::Draw => return,
+            ChatAct::Copy(text) => {
+                let done = crate::home::copy_text(&text).await;
+                let mut t = todo();
+                match done {
+                    Ok(()) => t.chat.copied(),
+                    Err(why) => t.chat.failed(why),
+                }
+            }
+            ChatAct::Open { href, thread } => {
+                // 5.7: the link opens in the browser and the panel stays, as Join does.
+                let opener = app.clone();
+                let opened = tauri::async_runtime::spawn_blocking(move || {
+                    crate::chats::chat_open_link(opener, href, thread)
+                })
+                .await
+                .unwrap_or_else(|e| Err(e.to_string()));
+                match opened {
+                    Ok(()) => return,
+                    Err(why) => todo().chat.failed(why),
+                }
+            }
+            ChatAct::Older => {
+                // Spec 391 R-20: Home's Chat, then the panel closes, as ⌘↑ does.
+                let _ = crate::sheet::sheet_pop_out(app.clone(), SheetTab::Chat, None);
+                crate::runtime::close_sheet(&app, Close::Page);
+                return;
+            }
+            ChatAct::Ask { text, thread } => {
+                ask(app, text, thread).await;
+                return;
+            }
+            ChatAct::Read => {
+                chat_refresh(&app);
+                return;
+            }
+        }
+        draw(&app);
+    }
+
+    /// Progress draws, at most one a frame (AC-10).
+    static FRAMES: Mutex<super::Coalesce> = Mutex::new(super::Coalesce {
+        last: None,
+        queued: false,
+    });
+
+    fn frames() -> MutexGuard<'static, super::Coalesce> {
+        FRAMES
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// An answer streaming (`chat://progress`, from `chats::ask_in_page`): the pending turn
+    /// takes it, kept across a close (5.7), and while the panel shows the change is drawn at
+    /// most once a frame (AC-10).
+    pub fn chat_progress(app: &AppHandle, thread: i64, text: &str) {
+        if !enabled() {
+            return;
+        }
+        // TODO is let go before PANEL is taken (lock order: PANEL, then TODO).
+        let changed = todo().chat.progress(thread, text);
+        if !changed || !is_open() {
+            return;
+        }
+        let Some(wait) = frames().changed(now_ms()) else {
+            return;
+        };
+        let app = app.clone();
+        tauri::async_runtime::spawn(async move {
+            if let Some(sleep) = super::frame_sleep(wait) {
+                tokio::time::sleep(sleep).await;
+            }
+            frames().drawn(now_ms());
+            draw(&app);
+        });
+    }
+
+    /// Where the box's dictation is (`ask-phase`, 5.5): the model's `phase`. Its line comes with
+    /// [`ask_status`], as the web sheet's does, so the idle after a failure never wipes it.
+    pub fn ask_phase(app: &AppHandle, phase: crate::sheet_panel::BoxPhase) {
+        use crate::sheet_panel::BoxPhase;
+        if !enabled() {
+            return;
+        }
+        {
+            let mut t = todo();
+            t.chat.ask.phase = match phase {
+                BoxPhase::Idle => panel_chat::Phase::Idle,
+                BoxPhase::Listening => panel_chat::Phase::Listening,
+                BoxPhase::Writing => panel_chat::Phase::Writing,
+                BoxPhase::Working => panel_chat::Phase::Working,
+            };
+        }
+        draw(app);
+    }
+
+    /// The line under the box for a dictation's status (`ask-status`, spec 391 R-26, Q-1 "Keep
+    /// it open"; 5.5): a failure is the red line, any other the quiet line under the box.
+    pub fn ask_status(app: &AppHandle, line: String, failed: bool) {
+        if !enabled() {
+            return;
+        }
+        todo().chat.dictation_line(line, failed);
+        draw(app);
+    }
+
+    /// A dictation's words for the box (`ask-text`, 5.5): in at the caret, and drawn.
+    pub fn ask_text(app: &AppHandle, text: &str) {
+        if !enabled() {
+            return;
+        }
+        todo().chat.ask.insert(text);
+        draw(app);
+    }
+
     fn failed(app: &AppHandle, why: String) {
         todo().todo.failed(why);
         draw(app);
@@ -2155,6 +2707,20 @@ pub mod mac {
                     None => Ok(()),
                 }
             }
+            // Q-8: ⌘↑ on a waiting item opens its place as Review does, then the panel closes as
+            // every ⌘↑ does. The place came with the command (`key`), so no TODO lock is taken
+            // here before `sheet_review`. With no place, To do's page, as `Then::PopOut`.
+            Do::OpenWaiting { row, place } => match place {
+                Some(place) => crate::sheet::sheet_review(app.clone(), place.into())
+                    .map(|()| crate::runtime::close_sheet(app, Close::Page)),
+                None => {
+                    // Every waiting row has a place (`source_of` builds both from one read); one
+                    // without is a gap there, said here rather than hidden by the page.
+                    tracing::warn!(row, "quick panel: ⌘↑ on a waiting item with no place");
+                    crate::sheet::sheet_pop_out(app.clone(), sheet_tab(0), None)
+                        .map(|()| crate::runtime::close_sheet(app, Close::Page))
+                }
+            },
             Do::Reply(id) => {
                 let done = crate::tasks::tasks_reply(app.clone(), id).await;
                 todo().todo.settled(id);
@@ -2240,9 +2806,30 @@ pub mod mac {
                 crate::runtime::touch_sheet(app);
                 tauri::async_runtime::spawn(act(app.clone(), done));
             }
+            Then::Chat(act) => {
+                crate::runtime::touch_sheet(app);
+                tauri::async_runtime::spawn(chat_act(app.clone(), act));
+            }
+            Then::Ask { text, thread } => {
+                crate::runtime::touch_sheet(app);
+                tauri::async_runtime::spawn(ask(app.clone(), text, thread));
+            }
+            Then::EndDictation => {
+                crate::runtime::touch_sheet(app);
+                // The box's own dictation listens, so this is its stop (`Mic::Stop`).
+                let _ = crate::runtime::ask_mic(app, false);
+            }
+            // `QuickSheet.svelte`'s Esc: the dictation is cancelled, then the keyboard goes back.
+            Then::CancelDictation => {
+                let _ = crate::runtime::ask_mic(app, true);
+                crate::runtime::ask_release(app, true);
+            }
+            Then::Escape => crate::runtime::ask_release(app, true),
             Then::PopOut => {
                 let tab = panel().map_or(0, |p| p.tab);
-                let _ = crate::sheet::sheet_pop_out(app.clone(), sheet_tab(tab), None);
+                // Spec 391 R-27: Chat opens on the thread shown.
+                let thread = (tab == 1).then(|| todo().chat.continuing()).flatten();
+                let _ = crate::sheet::sheet_pop_out(app.clone(), sheet_tab(tab), thread);
                 crate::runtime::close_sheet(app, Close::Page);
             }
             Then::Release => crate::runtime::ask_release(app, false),
@@ -2278,6 +2865,8 @@ pub mod mac {
         };
         let fresh = (is_open() && super::reads_dictations_first(None, Some(k)))
             .then(|| dictations_first(app));
+        let thread = (is_open() && super::reads_chat_first(None, Some(k), shown_tab()))
+            .then(|| chat_first(app));
         let (done, menu) = {
             let mut guard = panel();
             let Some(p) = guard.as_mut().filter(|p| p.open) else {
@@ -2288,8 +2877,22 @@ pub mod mac {
             if let Some((n, items)) = fresh {
                 super::take_read(&mut t.dictations, n, items);
             }
+            if let Some((n, thread)) = thread
+                && t.chat.newer_read(n)
+            {
+                t.chat.read(thread);
+            }
             let now = now_ms();
-            let done = p.on_key(k, (&mut t.todo, &mut t.dictations), now, &Main(app.clone()));
+            let mut done = p.on_key(
+                k,
+                (&mut t.todo, &mut t.dictations, &mut t.chat),
+                now,
+                &Main(app.clone()),
+            );
+            // Q-8: a waiting item's place is taken now, under TODO, and travels in the command.
+            if let Then::Todo(Do::OpenWaiting { row, place }) = &mut done {
+                *place = t.places.get(row).cloned().map(Into::into);
+            }
             note_shift_return(p, &t.todo, now);
             (done, t.todo.menu.is_some())
         };
@@ -2322,6 +2925,12 @@ pub mod mac {
     pub fn deliver(app: &AppHandle, event: PanelEvent) -> bool {
         let fresh = (is_open() && super::reads_dictations_first(Some(&event), None))
             .then(|| dictations_first(app));
+        let thread = (is_open() && super::reads_chat_first(Some(&event), None, shown_tab()))
+            .then(|| chat_first(app));
+        // 7.6: ↵ waits while a dictation runs whose first phase has not come yet; read before
+        // PANEL is taken (lock order: PANEL before the runtime's lock).
+        let dictating =
+            matches!(event, PanelEvent::AskSubmit(_)).then(|| crate::runtime::dictation_busy(app));
         let (done, menu) = {
             let mut guard = panel();
             let Some(p) = guard.as_mut().filter(|p| p.open) else {
@@ -2332,12 +2941,20 @@ pub mod mac {
             if let Some((n, items)) = fresh {
                 super::take_read(&mut t.dictations, n, items);
             }
+            if let Some((n, thread)) = thread
+                && t.chat.newer_read(n)
+            {
+                t.chat.read(thread);
+            }
+            if let Some(dictating) = dictating {
+                t.chat.ask.dictating = dictating;
+            }
             let now = now_ms();
             let done = p.on_event(
                 &event,
                 flip(),
                 || crate::runtime::claim_ask_cursor(app).is_ok(),
-                (&mut t.todo, &mut t.dictations, now),
+                (&mut t.todo, &mut t.dictations, &mut t.chat, now),
                 &Main(app.clone()),
             );
             note_shift_return(p, &t.todo, now);
@@ -2410,6 +3027,11 @@ pub mod mac {
                 width: 1440.0,
                 height: 900.0,
             };
+            // Spec 1049 5.7: the tab shown, which decides whether ↵ in the box reads Chat first.
+            *panel() = Some(Panel::opened(None, area, SHEET_DEFAULT, 1));
+            assert_eq!(shown_tab(), 1);
+            *panel() = Some(Panel::opened(None, area, SHEET_DEFAULT, 2));
+            assert_eq!(shown_tab(), 2);
             let shown = Panel::opened(None, area, SHEET_DEFAULT, 0);
             *panel() = Some(shown);
             assert!(is_open());
@@ -2422,6 +3044,11 @@ pub mod mac {
             });
             assert!(!is_open());
             assert_eq!(side(), None);
+            *panel() = Some(Panel {
+                open: false,
+                ..Panel::opened(None, area, SHEET_DEFAULT, 1)
+            });
+            assert_eq!(shown_tab(), 0, "To do's while closed");
             assert!(!drag_started());
             *panel() = None;
             FLIP.store(900.5_f64.to_bits(), Ordering::Relaxed);
@@ -2604,7 +3231,7 @@ mod tests {
     /// an end to end test's injected event and Swift's are the same bytes.
     #[test]
     fn every_event_of_7_2_decodes() {
-        let cases: [(u8, &str, PanelEvent); 11] = [
+        let cases: [(u8, &str, PanelEvent); 12] = [
             (
                 kind::INTENT,
                 r#"{"row_id":"task:7","action":"tick"}"#,
@@ -2616,16 +3243,18 @@ mod tests {
             (kind::TAB, r#"{"n":2}"#, PanelEvent::Tab(Tab { n: 2 })),
             (
                 kind::ASK_EDITED,
-                r#"{"text":"¿qué hay hoy?"}"#,
-                PanelEvent::AskEdited(Text {
+                r#"{"text":"¿qué hay hoy?","caret":13}"#,
+                PanelEvent::AskEdited(Edited {
                     text: "¿qué hay hoy?".into(),
+                    caret: 13,
                 }),
             ),
             (
                 kind::ASK_SUBMIT,
-                r#"{"text":"what is on"}"#,
-                PanelEvent::AskSubmit(Text {
+                r#"{"text":"what is on","repeat":false}"#,
+                PanelEvent::AskSubmit(Submit {
                     text: "what is on".into(),
+                    repeat: false,
                 }),
             ),
             (kind::ASK_FOCUS, "", PanelEvent::AskFocus),
@@ -2655,6 +3284,7 @@ mod tests {
                 }),
             ),
             (kind::DISMISSED, "", PanelEvent::Dismissed),
+            (kind::ASK_ESCAPE, "", PanelEvent::AskEscape),
         ];
         for (k, json, want) in cases {
             assert_eq!(decode(k, json.as_bytes()), Ok(want), "kind {k}");
@@ -2667,7 +3297,7 @@ mod tests {
     #[test]
     fn what_is_not_an_event_is_refused() {
         assert_eq!(decode(0, b""), Err(Refused::Kind(0)));
-        assert_eq!(decode(12, b"{}"), Err(Refused::Kind(12)));
+        assert_eq!(decode(13, b"{}"), Err(Refused::Kind(13)));
         for (k, json) in [
             (kind::INTENT, r#"{"row_id":"task:7"}"#),
             (
@@ -2678,6 +3308,13 @@ mod tests {
             (kind::TAB, ""),
             (kind::POINTER_OVER, r#"{"over":1}"#),
             (kind::ASK_SUBMIT, "not json"),
+            (kind::ASK_SUBMIT, r#"{"text":"hi"}"#),
+            (
+                kind::ASK_SUBMIT,
+                r#"{"text":"hi","repeat":false,"shift":true}"#,
+            ),
+            (kind::ASK_EDITED, r#"{"text":"hi"}"#),
+            (kind::ASK_EDITED, r#"{"text":"hi","caret":-1}"#),
         ] {
             assert!(
                 matches!(decode(k, json.as_bytes()), Err(Refused::Payload(_))),
@@ -2685,9 +3322,12 @@ mod tests {
             );
         }
         assert_eq!(decode(kind::DISMISSED, b"{}"), Err(Refused::Unexpected));
+        assert_eq!(decode(kind::ASK_ESCAPE, b"{}"), Err(Refused::Unexpected));
         for (k, json) in [
             (kind::INTENT, r#"{"row_id":"","action":"tick"}"#),
             (kind::TAB, r#"{"n":3}"#),
+            // A caret past the text (UTF-16: "😀" is two units).
+            (kind::ASK_EDITED, r#"{"text":"😀","caret":3}"#),
             (kind::RESIZED, r#"{"w":0,"h":520}"#),
             (
                 kind::PLACED,
@@ -2798,7 +3438,14 @@ mod tests {
     #[test]
     fn golden_model() {
         holds_golden(
-            &model(0, &Todo::default(), &Dictations::default(), 0, true),
+            &model(
+                0,
+                &Todo::default(),
+                &Dictations::default(),
+                &Chat::default(),
+                0,
+                true,
+            ),
             "v1-empty.json",
         );
     }
@@ -2811,14 +3458,23 @@ mod tests {
         assert_eq!(todo.list.count, 0);
         for tab in 0..TABS {
             assert_eq!(
-                model(tab, &todo, &Dictations::default(), 0, true).tabs[0].count,
+                model(
+                    tab,
+                    &todo,
+                    &Dictations::default(),
+                    &Chat::default(),
+                    0,
+                    true
+                )
+                .tabs[0]
+                    .count,
                 None,
                 "tab {tab}"
             );
         }
         todo.list.count = 2;
         assert_eq!(
-            model(1, &todo, &Dictations::default(), 0, true).tabs[0].count,
+            model(1, &todo, &Dictations::default(), &Chat::default(), 0, true).tabs[0].count,
             Some(2)
         );
     }
@@ -2833,13 +3489,13 @@ mod tests {
             ..panel_todo::List::default()
         };
         todo.read(unread, 0);
-        let m = model(0, &todo, &Dictations::default(), 0, true);
+        let m = model(0, &todo, &Dictations::default(), &Chat::default(), 0, true);
         assert_eq!(
             (m.note.as_deref(), m.retry),
             (Some(panel_todo::READ_FAILED), true)
         );
         todo.failed("Couldn't reach Gmail.".to_owned());
-        assert!(!model(0, &todo, &Dictations::default(), 0, true).retry);
+        assert!(!model(0, &todo, &Dictations::default(), &Chat::default(), 0, true).retry);
     }
 
     fn row(id: &str, kind: &str, icon: &str, title: &str, actions: &[&str]) -> Row {
@@ -2957,9 +3613,13 @@ mod tests {
             note: None,
             retry: false,
             info: None,
+            chat: None,
             ask: Ask {
                 placeholder: "Ask Hyper".into(),
                 text: String::new(),
+                caret: 0,
+                phase: "idle".into(),
+                line: String::new(),
             },
         };
         holds_golden(&model, "v1-todo.json");
@@ -3006,18 +3666,32 @@ mod tests {
         let mut todo = fresh();
         assert_eq!(todo.key(Key::Enter, 0), Do::Tick { task: 13, n: 1 });
         todo.ticked(1, ask(), 1000);
-        let offer = model(0, &todo, &Dictations::default(), 1000, true)
-            .offer
-            .unwrap();
+        let offer = model(
+            0,
+            &todo,
+            &Dictations::default(),
+            &Chat::default(),
+            1000,
+            true,
+        )
+        .offer
+        .unwrap();
         assert_eq!((offer.row_id.as_str(), offer.keys), ("task:13", false));
         assert_eq!(todo.key(Key::Enter, 1399), Do::Nothing);
         assert!(todo.offer.is_some(), "an early ↵ leaves the offer");
         assert_eq!(todo.arms_at(1399), Some(1400));
         assert!(
-            model(0, &todo, &Dictations::default(), 1400, true)
-                .offer
-                .unwrap()
-                .keys
+            model(
+                0,
+                &todo,
+                &Dictations::default(),
+                &Chat::default(),
+                1400,
+                true
+            )
+            .offer
+            .unwrap()
+            .keys
         );
         assert_eq!(
             todo.key(Key::Enter, 1400),
@@ -3027,7 +3701,15 @@ mod tests {
             }
         );
         assert_eq!(
-            model(0, &todo, &Dictations::default(), 1400, true).offer,
+            model(
+                0,
+                &todo,
+                &Dictations::default(),
+                &Chat::default(),
+                1400,
+                true
+            )
+            .offer,
             None
         );
 
@@ -3037,10 +3719,17 @@ mod tests {
         assert_eq!(todo.key(Key::Enter, 10), Do::Nothing);
         todo.ticked(1, ask(), 1000);
         assert!(
-            !model(0, &todo, &Dictations::default(), 9000, true)
-                .offer
-                .unwrap()
-                .keys
+            !model(
+                0,
+                &todo,
+                &Dictations::default(),
+                &Chat::default(),
+                9000,
+                true
+            )
+            .offer
+            .unwrap()
+            .keys
         );
         assert_eq!(todo.arms_at(9000), None);
         assert_eq!(todo.key(Key::Enter, 9000), Do::Nothing);
@@ -3176,7 +3865,7 @@ mod tests {
 
         let opened = panel.opening_model(
             &mut todo,
-            &Dictations::default(),
+            (&Dictations::default(), &Chat::default()),
             Some(list(vec![task(2, "New row")])),
             10,
         );
@@ -3186,7 +3875,12 @@ mod tests {
         assert_eq!((opened.selected, opened.menu), (None, None));
 
         // No read before the open: the last rows, nothing selected.
-        let kept = panel.opening_model(&mut todo, &Dictations::default(), None, 20);
+        let kept = panel.opening_model(
+            &mut todo,
+            (&Dictations::default(), &Chat::default()),
+            None,
+            20,
+        );
         assert_eq!(kept.rows[0].title, "New row");
         assert_eq!(kept.selected, None);
     }
@@ -3509,7 +4203,12 @@ mod tests {
                 &tab,
                 FLIP,
                 || true,
-                (&mut Todo::default(), &mut Dictations::default(), 0),
+                (
+                    &mut Todo::default(),
+                    &mut Dictations::default(),
+                    &mut Chat::default(),
+                    0
+                ),
                 &fake
             ),
             Then::Tab(2)
@@ -3526,7 +4225,12 @@ mod tests {
                 &placed,
                 FLIP,
                 || true,
-                (&mut Todo::default(), &mut Dictations::default(), 0),
+                (
+                    &mut Todo::default(),
+                    &mut Dictations::default(),
+                    &mut Chat::default(),
+                    0
+                ),
                 &fake
             ),
             Then::Turn(PanelSide::DownRight)
@@ -3546,7 +4250,12 @@ mod tests {
                 &release,
                 FLIP,
                 || true,
-                (&mut Todo::default(), &mut Dictations::default(), 0),
+                (
+                    &mut Todo::default(),
+                    &mut Dictations::default(),
+                    &mut Chat::default(),
+                    0
+                ),
                 &fake
             ),
             Then::Release
@@ -3557,7 +4266,12 @@ mod tests {
                 &outside,
                 FLIP,
                 || true,
-                (&mut Todo::default(), &mut Dictations::default(), 0),
+                (
+                    &mut Todo::default(),
+                    &mut Dictations::default(),
+                    &mut Chat::default(),
+                    0
+                ),
                 &fake
             ),
             Then::Dismissed
@@ -3568,7 +4282,12 @@ mod tests {
                 &tab,
                 FLIP,
                 || true,
-                (&mut Todo::default(), &mut Dictations::default(), 0),
+                (
+                    &mut Todo::default(),
+                    &mut Dictations::default(),
+                    &mut Chat::default(),
+                    0
+                ),
                 &fake
             ),
             Then::Nothing
@@ -3587,7 +4306,12 @@ mod tests {
             &focus,
             FLIP,
             || false,
-            (&mut Todo::default(), &mut Dictations::default(), 0),
+            (
+                &mut Todo::default(),
+                &mut Dictations::default(),
+                &mut Chat::default(),
+                0,
+            ),
             &fake,
         );
         assert!(fake.calls.borrow().is_empty());
@@ -3599,7 +4323,12 @@ mod tests {
                 asked.set(asked.get() + 1);
                 true
             },
-            (&mut Todo::default(), &mut Dictations::default(), 0),
+            (
+                &mut Todo::default(),
+                &mut Dictations::default(),
+                &mut Chat::default(),
+                0,
+            ),
             &fake,
         );
         assert_eq!(asked.get(), 1);
@@ -3880,15 +4609,39 @@ mod tests {
     #[test]
     fn each_tab_says_it_is_empty() {
         assert_eq!(
-            model(0, &Todo::default(), &Dictations::default(), 0, true).empty,
+            model(
+                0,
+                &Todo::default(),
+                &Dictations::default(),
+                &Chat::default(),
+                0,
+                true
+            )
+            .empty,
             panel_todo::EMPTY
         );
         assert_eq!(
-            model(1, &Todo::default(), &Dictations::default(), 0, true).empty,
-            "No chat yet"
+            model(
+                1,
+                &Todo::default(),
+                &Dictations::default(),
+                &Chat::default(),
+                0,
+                true
+            )
+            .empty,
+            "No chats yet"
         );
         assert_eq!(
-            model(2, &Todo::default(), &Dictations::default(), 0, true).empty,
+            model(
+                2,
+                &Todo::default(),
+                &Dictations::default(),
+                &Chat::default(),
+                0,
+                true
+            )
+            .empty,
             "No dictations yet"
         );
     }
@@ -3919,12 +4672,12 @@ mod tests {
             0,
         );
         todo.selected = Some(0);
-        let on = model(0, &todo, &Dictations::default(), 0, true);
+        let on = model(0, &todo, &Dictations::default(), &Chat::default(), 0, true);
         assert_eq!(on.rows.len(), 1);
         assert_eq!(on.selected.as_deref(), Some("task:12"));
         assert_eq!(on.done_line.as_deref(), Some("2 done"));
         assert_eq!(on.tabs[0].count, Some(1));
-        let off = model(1, &todo, &Dictations::default(), 0, true);
+        let off = model(1, &todo, &Dictations::default(), &Chat::default(), 0, true);
         assert!(off.rows.is_empty());
         assert_eq!((off.selected, off.done_line), (None, None));
         assert_eq!(off.tabs[0].count, Some(1));
@@ -3932,30 +4685,48 @@ mod tests {
         let fake = Fake::default();
         let mut panel = open_panel();
         // 5.4: the model says whether the keys are held, as the panel knows it.
-        assert!(panel.model(&todo, &Dictations::default(), 0).held);
+        assert!(
+            panel
+                .model(&todo, &Dictations::default(), &Chat::default(), 0)
+                .held
+        );
         panel.held = false;
-        assert!(!panel.model(&todo, &Dictations::default(), 0).held);
+        assert!(
+            !panel
+                .model(&todo, &Dictations::default(), &Chat::default(), 0)
+                .held
+        );
         let tick = decode(kind::INTENT, br#"{"row_id":"task:12","action":"done"}"#).unwrap();
         assert_eq!(
             panel.on_event(
                 &tick,
                 FLIP,
                 || true,
-                (&mut todo, &mut Dictations::default(), 0),
+                (
+                    &mut todo,
+                    &mut Dictations::default(),
+                    &mut Chat::default(),
+                    0
+                ),
                 &fake
             ),
             Then::Todo(Do::Tick { task: 12, n: 1 })
         );
         let down = PanelKey::Todo(Key::Down);
         assert_eq!(
-            panel.on_key(down, (&mut todo, &mut Dictations::default()), 0, &fake),
+            panel.on_key(
+                down,
+                (&mut todo, &mut Dictations::default(), &mut Chat::default()),
+                0,
+                &fake
+            ),
             Then::Touch
         );
         assert_eq!(*fake.calls.borrow(), ["update tab 0"]);
         assert_eq!(
             panel.on_key(
                 PanelKey::Tab(1),
-                (&mut todo, &mut Dictations::default()),
+                (&mut todo, &mut Dictations::default(), &mut Chat::default()),
                 0,
                 &fake
             ),
@@ -3963,14 +4734,19 @@ mod tests {
         );
         assert_eq!(todo.selected, None);
         assert_eq!(
-            panel.on_key(down, (&mut todo, &mut Dictations::default()), 0, &fake),
+            panel.on_key(
+                down,
+                (&mut todo, &mut Dictations::default(), &mut Chat::default()),
+                0,
+                &fake
+            ),
             Then::Touch
         );
         assert_eq!(todo.selected, None, "To do's keys wait on Chat");
         assert_eq!(
             panel.on_key(
                 PanelKey::PopOut,
-                (&mut todo, &mut Dictations::default()),
+                (&mut todo, &mut Dictations::default(), &mut Chat::default()),
                 0,
                 &fake
             ),
@@ -3978,7 +4754,12 @@ mod tests {
         );
         panel.open = false;
         assert_eq!(
-            panel.on_key(down, (&mut todo, &mut Dictations::default()), 0, &fake),
+            panel.on_key(
+                down,
+                (&mut todo, &mut Dictations::default(), &mut Chat::default()),
+                0,
+                &fake
+            ),
             Then::Nothing
         );
     }
@@ -4021,7 +4802,7 @@ mod tests {
             &tab(2),
             FLIP,
             || true,
-            (&mut Todo::default(), &mut d, 0),
+            (&mut Todo::default(), &mut d, &mut Chat::default(), 0),
             &fake,
         );
         assert_eq!(*fake.drawn.borrow(), [vec!["dictation:42".to_owned()]]);
@@ -4035,10 +4816,20 @@ mod tests {
         let mut d = three_dictations();
         let fake = Fake::default();
         let mut panel = open_panel();
-        panel.on_key(PanelKey::Tab(1), (&mut todo, &mut d), 0, &fake);
+        panel.on_key(
+            PanelKey::Tab(1),
+            (&mut todo, &mut d, &mut Chat::default()),
+            0,
+            &fake,
+        );
         for k in [Key::Down, Key::Enter, Key::CmdEnter] {
             assert_eq!(
-                panel.on_key(PanelKey::Todo(k), (&mut todo, &mut d), 0, &fake),
+                panel.on_key(
+                    PanelKey::Todo(k),
+                    (&mut todo, &mut d, &mut Chat::default()),
+                    0,
+                    &fake
+                ),
                 Then::Touch,
                 "{k:?}"
             );
@@ -4052,16 +4843,35 @@ mod tests {
     fn dictations_retry_only_with_a_failed_read() {
         let mut d = three_dictations();
         d.failed("Couldn't copy.".into());
-        let m = model(2, &Todo::default(), &d, 0, true);
+        let m = model(2, &Todo::default(), &d, &Chat::default(), 0, true);
         assert_eq!(
             (m.note.as_deref(), m.retry),
             (Some("Couldn't copy."), false)
         );
         d.read(None);
-        let m = model(2, &Todo::default(), &d, 0, true);
+        let m = model(2, &Todo::default(), &d, &Chat::default(), 0, true);
         assert_eq!(
             (m.note.as_deref(), m.retry),
             (Some(panel_dictations::READ_FAILED), true)
+        );
+    }
+
+    /// Spec 1049 5.5 (a failure is one red line with Retry): Retry stands beside Chat's note
+    /// after a failed read or ask, not after a failed copy or link.
+    #[test]
+    fn chat_retry_only_with_a_failed_read_or_ask() {
+        let mut chat = a_thread();
+        chat.failed("Only web links open from Chat".into());
+        let m = model(1, &Todo::default(), &Dictations::default(), &chat, 0, true);
+        assert_eq!(
+            (m.note.as_deref(), m.retry),
+            (Some("Only web links open from Chat"), false)
+        );
+        chat.read(Err(()));
+        let m = model(1, &Todo::default(), &Dictations::default(), &chat, 0, true);
+        assert_eq!(
+            (m.note.as_deref(), m.retry),
+            (Some(panel_chat::READ_FAILED), true)
         );
     }
 
@@ -4073,7 +4883,11 @@ mod tests {
             let mut panel = open_panel();
             let shown = panel.on_key(
                 PanelKey::Tab(n),
-                (&mut Todo::default(), &mut Dictations::default()),
+                (
+                    &mut Todo::default(),
+                    &mut Dictations::default(),
+                    &mut Chat::default(),
+                ),
                 0,
                 &Fake::default(),
             );
@@ -4170,7 +4984,10 @@ mod tests {
         // The header's date is To do's, on every tab.
         let mut todo = Todo::default();
         todo.list.date = "Thursday 17 December".into();
-        holds_golden(&model(2, &todo, &d, 0, true), "v1-dictations.json");
+        holds_golden(
+            &model(2, &todo, &d, &Chat::default(), 0, true),
+            "v1-dictations.json",
+        );
     }
 
     /// Spec 1049 AC-7, R-12, R-13: on Dictations a click's `copy`, a double-click's `history` and
@@ -4187,7 +5004,12 @@ mod tests {
         let fake = Fake::default();
         let mut panel = open_panel();
         assert_eq!(
-            panel.on_key(PanelKey::Tab(2), (&mut todo, &mut d), 0, &fake),
+            panel.on_key(
+                PanelKey::Tab(2),
+                (&mut todo, &mut d, &mut Chat::default()),
+                0,
+                &fake
+            ),
             Then::Tab(2)
         );
         let intent = |row: &str, action: &str| {
@@ -4198,7 +5020,7 @@ mod tests {
             .unwrap()
         };
         let on = |panel: &mut Panel, e: &PanelEvent, todo: &mut Todo, d: &mut Dictations| {
-            panel.on_event(e, FLIP, || true, (todo, d, 0), &fake)
+            panel.on_event(e, FLIP, || true, (todo, d, &mut Chat::default(), 0), &fake)
         };
         assert_eq!(
             on(
@@ -4234,23 +5056,43 @@ mod tests {
         d.selected = None;
         let key = |k| PanelKey::Todo(k);
         assert_eq!(
-            panel.on_key(key(Key::Down), (&mut todo, &mut d), 0, &fake),
+            panel.on_key(
+                key(Key::Down),
+                (&mut todo, &mut d, &mut Chat::default()),
+                0,
+                &fake
+            ),
             Then::Touch
         );
         assert_eq!(
-            panel.on_key(key(Key::CmdEnter), (&mut todo, &mut d), 0, &fake),
+            panel.on_key(
+                key(Key::CmdEnter),
+                (&mut todo, &mut d, &mut Chat::default()),
+                0,
+                &fake
+            ),
             Then::Dictations(Act::Paste(41))
         );
         assert_eq!(
-            panel.on_key(key(Key::Enter), (&mut todo, &mut d), 0, &fake),
+            panel.on_key(
+                key(Key::Enter),
+                (&mut todo, &mut d, &mut Chat::default()),
+                0,
+                &fake
+            ),
             Then::Dictations(Act::Copy(41))
         );
         assert_eq!(
-            panel.on_key(key(Key::ShiftEnter), (&mut todo, &mut d), 0, &fake),
+            panel.on_key(
+                key(Key::ShiftEnter),
+                (&mut todo, &mut d, &mut Chat::default()),
+                0,
+                &fake
+            ),
             Then::Touch
         );
         d.copied();
-        let shown = panel.model(&todo, &d, 0);
+        let shown = panel.model(&todo, &d, &Chat::default(), 0);
         assert_eq!(shown.rows.len(), 3);
         assert_eq!(shown.selected.as_deref(), Some("dictation:41"));
         assert_eq!(
@@ -4258,12 +5100,544 @@ mod tests {
             (None, false, Some("Copied"))
         );
         assert_eq!(shown.empty, panel_dictations::EMPTY);
-        let to_do = model(0, &todo, &d, 0, true);
+        let to_do = model(0, &todo, &d, &Chat::default(), 0, true);
         assert_eq!(to_do.note.as_deref(), Some("Couldn't reach Gmail."));
         assert_eq!(to_do.info.as_deref(), Some(panel_todo::STILL_CLOSED));
         // A tab switch clears Dictations' selection, as To do's.
-        panel.on_key(PanelKey::Tab(0), (&mut todo, &mut d), 0, &fake);
+        panel.on_key(
+            PanelKey::Tab(0),
+            (&mut todo, &mut d, &mut Chat::default()),
+            0,
+            &fake,
+        );
         assert_eq!(d.selected, None);
+    }
+
+    // ---- Slice 5: Chat and the ask box ----
+
+    /// Spec 1049 AC-10, 7.6, R-14a (spec 391 R-23, the web box's `askKeys`): ↵ in the box sends
+    /// its words only when nothing of a dictation is on its way; a held ↵ counts once; ↵ while
+    /// listening ends the dictation and sends nothing; ↵ during "Writing…", while a question
+    /// spoken into the box runs, before the first phase, while an ask is on its way, or with
+    /// nothing typed sends nothing.
+    #[test]
+    fn ask_enter_phases() {
+        use panel_chat::Phase::{Idle, Listening, Working, Writing};
+        assert_eq!(ask_enter(Idle, false, false, false, "Hi"), Enter::Send);
+        assert_eq!(ask_enter(Idle, true, false, false, "Hi"), Enter::Wait);
+        assert_eq!(
+            ask_enter(Listening, false, true, false, "Hi"),
+            Enter::EndDictation
+        );
+        assert_eq!(
+            ask_enter(Listening, true, true, false, ""),
+            Enter::Wait,
+            "the ↵ that ended the dictation, held, never ends or sends again"
+        );
+        for phase in [Writing, Working] {
+            assert_eq!(
+                ask_enter(phase, false, true, false, "Hi"),
+                Enter::Wait,
+                "{phase:?}"
+            );
+        }
+        assert_eq!(
+            ask_enter(Idle, false, true, false, "Hi"),
+            Enter::Wait,
+            "a dictation whose first phase has not come"
+        );
+        assert_eq!(ask_enter(Idle, false, false, true, "Hi"), Enter::Wait);
+        assert_eq!(ask_enter(Idle, false, false, false, " \n "), Enter::Wait);
+    }
+
+    /// Spec 1049 AC-10 (R-22a: one update per frame): a streaming answer's changes are drawn at
+    /// most once a frame: the first at once, none more while one is queued, and the next one a
+    /// frame after the last draw.
+    #[test]
+    fn progress_draws_at_most_once_a_frame() {
+        let mut frames = Coalesce::default();
+        assert_eq!(frames.changed(100), Some(0));
+        assert_eq!(frames.changed(101), None);
+        assert_eq!(frames.changed(110), None);
+        frames.drawn(100);
+        assert_eq!(frames.changed(104), Some(FRAME_MS - 4));
+        assert_eq!(frames.changed(110), None);
+        frames.drawn(116);
+        assert_eq!(frames.changed(140), Some(0));
+    }
+
+    /// Spec 1049 AC-10 (R-22a: one update per frame), with `mac::chat_progress`'s sleep: a stream
+    /// that changes every 3 ms, each queued draw made after its [`frame_sleep`], is drawn at least
+    /// a frame apart, and still drawn as it comes (not only at its end).
+    #[test]
+    fn a_stream_is_drawn_at_most_once_a_frame() {
+        let mut frames = Coalesce::default();
+        let mut queued: Option<u64> = None;
+        let mut draws = Vec::new();
+        for now in (0..200).step_by(3) {
+            if let Some(at) = queued.filter(|&at| at <= now) {
+                frames.drawn(at);
+                draws.push(at);
+                queued = None;
+            }
+            if let Some(wait) = frames.changed(now) {
+                let slept = frame_sleep(wait).map_or(0, |d| d.as_millis() as u64);
+                queued = Some(now + slept);
+            }
+        }
+        draws.extend(queued);
+        assert!(draws.len() >= 10, "{draws:?}");
+        assert!(
+            draws.windows(2).all(|w| w[1] - w[0] >= FRAME_MS),
+            "{draws:?}"
+        );
+    }
+
+    /// Spec 1049 AC-7 (5.7, R-9): an opening reads first the list of the tab it opens on, besides
+    /// To do's: Dictations' on Dictations, Chat's thread on Chat, nothing more on To do.
+    #[test]
+    fn an_opening_reads_its_tab_first() {
+        assert_eq!(opening_reads(0), (false, false));
+        assert_eq!(opening_reads(1), (false, true));
+        assert_eq!(opening_reads(2), (true, false));
+    }
+
+    /// Spec 1049 AC-7 (5.7, 7.6): Retry on a failed read of Chat reads again for the opening that
+    /// shows Chat, and for nothing when the panel is closed or shows another tab.
+    #[test]
+    fn retry_reads_chat_again_only_on_chat() {
+        assert_eq!(rereads_chat(Some((7, true, 1))), Some(7));
+        assert_eq!(rereads_chat(Some((7, true, 0))), None);
+        assert_eq!(rereads_chat(Some((7, true, 2))), None);
+        assert_eq!(rereads_chat(Some((7, false, 1))), None);
+        assert_eq!(rereads_chat(None), None);
+    }
+
+    fn intent(row: &str, action: &str) -> PanelEvent {
+        decode(
+            kind::INTENT,
+            format!(r#"{{"row_id":"{row}","action":"{action}"}}"#).as_bytes(),
+        )
+        .unwrap()
+    }
+
+    /// A thread with a finished answer holding a link and a failed turn, as the golden file and
+    /// the wiring test use it.
+    fn a_thread() -> Chat {
+        use panel_chat::{Asked, Thread, Turn};
+        let mut chat = Chat::default();
+        chat.read(Ok(Some(Thread {
+            id: 9,
+            mail: false,
+            turns: vec![
+                Turn {
+                    id: 31,
+                    question: "What's on tomorrow?".into(),
+                    answer: Some(
+                        "Standup at 09:30 and the design review at 14:00. The agenda is at \
+                         https://example.com/agenda."
+                            .into(),
+                    ),
+                    state: Asked::Answered,
+                    message: None,
+                },
+                Turn {
+                    id: 32,
+                    question: "Who is in the review?".into(),
+                    answer: None,
+                    state: Asked::Failed,
+                    message: Some("Couldn't reach the model".into()),
+                },
+            ],
+        })));
+        chat
+    }
+
+    /// The header's date, as To do reads it, on every tab.
+    fn dated() -> Todo {
+        let mut todo = Todo::default();
+        todo.list.date = "Thursday 17 December".into();
+        todo
+    }
+
+    /// Spec 1049 AC-3, AC-7 (interface.md, "Chat"): Chat with a done answer and its link range,
+    /// a failed turn, "Copied", and words in the box with their caret is the golden file
+    /// `v1-chat.json`, which Swift's test decodes and draws.
+    #[test]
+    fn golden_model_chat() {
+        let mut chat = a_thread();
+        chat.copied();
+        chat.ask.edited("And on Friday?".into(), 14);
+        holds_golden(
+            &model(1, &dated(), &Dictations::default(), &chat, 0, true),
+            "v1-chat.json",
+        );
+    }
+
+    /// Spec 1049 AC-3, AC-7 (spec 391 R-22): Chat with no thread says "No chats yet" and sends
+    /// no turn: `v1-chat-empty.json`.
+    #[test]
+    fn golden_model_chat_empty() {
+        let m = model(
+            1,
+            &dated(),
+            &Dictations::default(),
+            &Chat::default(),
+            0,
+            true,
+        );
+        assert_eq!(m.empty, "No chats yet");
+        holds_golden(&m, "v1-chat-empty.json");
+    }
+
+    /// Spec 1049 AC-3, AC-10: a question asked from the box streaming its answer as the last turn,
+    /// while a dictation into the box is being written: `v1-chat-streaming.json`.
+    #[test]
+    fn golden_model_chat_streaming() {
+        let mut chat = a_thread();
+        chat.asked("And on Friday?", Some(9));
+        chat.progress(9, "On Friday you have");
+        chat.ask.phase = panel_chat::Phase::Writing;
+        chat.ask.line = "Writing…".to_owned();
+        holds_golden(
+            &model(1, &dated(), &Dictations::default(), &chat, 0, true),
+            "v1-chat-streaming.json",
+        );
+    }
+
+    /// Spec 1049 AC-7, AC-10 (5.5, 5.7, R-13): ↵ in the box from To do asks a new thread and shows
+    /// it at once on Chat, "Thinking…", the box emptied; ↵ again while it is on its way sends
+    /// nothing; from Chat a question continues the thread shown. On Chat a click's `copy`, a
+    /// link's `open`, Older and a failed ask's Retry reach Home's Chat commands, New draws the
+    /// emptied tab, and To do's intents and keys do nothing there.
+    #[test]
+    fn the_box_asks_and_chat_takes_its_intents() {
+        use panel_chat::Act as ChatAct;
+        let fake = Fake::default();
+        let mut panel = open_panel();
+        let mut todo = Todo::default();
+        let mut d = Dictations::default();
+        let mut chat = a_thread();
+        let submit = |text: &str, repeat: bool| {
+            decode(
+                kind::ASK_SUBMIT,
+                format!(r#"{{"text":"{text}","repeat":{repeat}}}"#).as_bytes(),
+            )
+            .unwrap()
+        };
+        let mut on = |panel: &mut Panel, e: &PanelEvent, chat: &mut Chat| {
+            panel.on_event(e, FLIP, || true, (&mut todo, &mut d, chat, 0), &fake)
+        };
+        assert_eq!(
+            on(&mut panel, &submit(" What now? ", false), &mut chat),
+            Then::Ask {
+                text: "What now?".into(),
+                thread: None
+            },
+            "asked from To do, a question starts a thread"
+        );
+        assert_eq!(panel.tab, 1);
+        let shown = panel.model(&Todo::default(), &Dictations::default(), &chat, 0);
+        let last = shown.chat.unwrap().turns.pop().unwrap();
+        assert_eq!(
+            (last.id.as_str(), last.state.as_str()),
+            (panel_chat::PENDING, "thinking")
+        );
+        assert_eq!(shown.ask.text, "");
+        assert_eq!(*fake.calls.borrow(), ["update tab 1"]);
+        assert_eq!(
+            on(&mut panel, &submit("Again", false), &mut chat),
+            Then::Touch,
+            "while it is on its way"
+        );
+        chat.carded();
+        assert_eq!(
+            on(&mut panel, &submit("Then?", false), &mut chat),
+            Then::Ask {
+                text: "Then?".into(),
+                thread: Some(9)
+            },
+            "from Chat it continues the thread shown"
+        );
+        let n = chat.next_read();
+        chat.answered(n, Err(()));
+        chat.read(Ok(None));
+        let mut chat = a_thread();
+        assert_eq!(
+            on(&mut panel, &intent("turn:31", "copy"), &mut chat),
+            Then::Chat(ChatAct::Copy(
+                "Standup at 09:30 and the design review at 14:00. The agenda is at \
+                 https://example.com/agenda."
+                    .into()
+            ))
+        );
+        assert_eq!(
+            on(&mut panel, &intent("turn:31/link:0", "open"), &mut chat),
+            Then::Chat(ChatAct::Open {
+                href: "https://example.com/agenda.".into(),
+                thread: Some(9)
+            })
+        );
+        assert_eq!(
+            on(&mut panel, &intent("turn:32", "copy"), &mut chat),
+            Then::Touch
+        );
+        assert_eq!(
+            on(&mut panel, &intent("task:12", "done"), &mut chat),
+            Then::Touch
+        );
+        assert_eq!(
+            on(&mut panel, &intent("chat", "older"), &mut chat),
+            Then::Chat(ChatAct::Older)
+        );
+        let drawn = fake.calls.borrow().len();
+        assert_eq!(
+            on(&mut panel, &intent("chat", "new"), &mut chat),
+            Then::Touch
+        );
+        assert_eq!(
+            fake.calls.borrow().len(),
+            drawn + 1,
+            "New draws the emptied tab"
+        );
+        assert!(chat.fresh);
+        // A failed ask's Retry asks the same words again, shown at once; the box keeps its words.
+        chat.asked("Lunch?", None);
+        chat.ask_failed("Lunch?", None, "No connection".into());
+        chat.ask.edited("typed since".into(), 5);
+        assert_eq!(
+            on(&mut panel, &intent("ask", "retry"), &mut chat),
+            Then::Ask {
+                text: "Lunch?".into(),
+                thread: None
+            }
+        );
+        assert_eq!((chat.ask.text.as_str(), chat.ask.caret), ("typed since", 5));
+        assert!(chat.ask.sending);
+        // 5.7: ↑ ↓ ↵ ⌘↵ do nothing on Chat.
+        let before = chat.clone();
+        for k in [
+            panel_todo::Key::Up,
+            panel_todo::Key::Down,
+            panel_todo::Key::Enter,
+            panel_todo::Key::CmdEnter,
+        ] {
+            assert_eq!(
+                panel.on_key(
+                    PanelKey::Todo(k),
+                    (&mut Todo::default(), &mut Dictations::default(), &mut chat),
+                    0,
+                    &fake
+                ),
+                Then::Touch,
+                "{k:?}"
+            );
+        }
+        assert_eq!(chat, before);
+    }
+
+    /// Spec 1049 5.4, 5.5, 7.6 (`QuickSheet.svelte:268`, `:383`): every edit reaches the box's
+    /// text and caret; Esc in the box while its dictation listens cancels the dictation, then
+    /// gives the keyboard back as the web sheet's Esc does; otherwise it only gives the keyboard
+    /// back; the text is kept either way (a second Esc, the panel keys held again, closes); ⌘Tab
+    /// away is a release, not an Esc.
+    #[test]
+    fn esc_in_the_box_cancels_a_dictation_first() {
+        let fake = Fake::default();
+        let mut panel = open_panel();
+        let mut chat = Chat::default();
+        let mut on = |e: &PanelEvent, chat: &mut Chat| {
+            panel.on_event(
+                e,
+                FLIP,
+                || true,
+                (&mut Todo::default(), &mut Dictations::default(), chat, 0),
+                &fake,
+            )
+        };
+        let edited = decode(
+            kind::ASK_EDITED,
+            r#"{"text":"¿Y mañana?","caret":2}"#.as_bytes(),
+        )
+        .unwrap();
+        assert_eq!(on(&edited, &mut chat), Then::Touch);
+        assert_eq!((chat.ask.text.as_str(), chat.ask.caret), ("¿Y mañana?", 2));
+        let escape = decode(kind::ASK_ESCAPE, b"").unwrap();
+        chat.ask.phase = panel_chat::Phase::Listening;
+        assert_eq!(on(&escape, &mut chat), Then::CancelDictation);
+        for phase in [
+            panel_chat::Phase::Idle,
+            panel_chat::Phase::Writing,
+            panel_chat::Phase::Working,
+        ] {
+            chat.ask.phase = phase;
+            assert_eq!(on(&escape, &mut chat), Then::Escape, "{phase:?}");
+        }
+        assert_eq!(chat.ask.text, "¿Y mañana?", "the text is kept");
+        assert_eq!(
+            on(&decode(kind::ASK_RELEASE, b"").unwrap(), &mut chat),
+            Then::Release
+        );
+        assert!(fake.calls.borrow().is_empty(), "nothing to draw");
+    }
+
+    /// Spec 1049 5.7, AC-7: Chat's thread is read before a switch to it draws (a click on its
+    /// tab, ⌘2), and before ↵ in the box from another tab, which shows Chat; ↵ on Chat keeps the
+    /// thread shown, which it continues.
+    #[test]
+    fn a_switch_to_chat_reads_it_first() {
+        let tab = |n| decode(kind::TAB, format!(r#"{{"n":{n}}}"#).as_bytes()).unwrap();
+        let submit = decode(kind::ASK_SUBMIT, br#"{"text":"hi","repeat":false}"#).unwrap();
+        assert!(reads_chat_first(Some(&tab(1)), None, 0));
+        assert!(!reads_chat_first(Some(&tab(2)), None, 0));
+        assert!(reads_chat_first(None, Some(PanelKey::Tab(1)), 2));
+        assert!(!reads_chat_first(None, Some(PanelKey::PopOut), 0));
+        assert!(reads_chat_first(Some(&submit), None, 0));
+        assert!(!reads_chat_first(Some(&submit), None, 1));
+        assert!(!reads_chat_first(Some(&intent("chat", "new")), None, 1));
+    }
+
+    /// Spec 1049 5.5, AC-10: the ask box is the same on every tab: its text, caret, phase and
+    /// line, from Chat's state.
+    #[test]
+    fn the_box_shows_on_every_tab() {
+        let mut chat = Chat::default();
+        chat.ask.edited("Hola".into(), 4);
+        chat.ask.phase = panel_chat::Phase::Listening;
+        chat.ask.line = "Listening…".to_owned();
+        for tab in 0..TABS {
+            let m = model(
+                tab,
+                &Todo::default(),
+                &Dictations::default(),
+                &chat,
+                0,
+                true,
+            );
+            assert_eq!(
+                (
+                    m.ask.text.as_str(),
+                    m.ask.caret,
+                    m.ask.phase.as_str(),
+                    m.ask.line.as_str()
+                ),
+                ("Hola", 4, "listening", "Listening…"),
+                "{tab}"
+            );
+            assert_eq!(m.chat.is_some(), tab == 1, "{tab}");
+        }
+    }
+
+    /// Spec 1049 AC-10 and spec 391 R-26 (Q-1, "Keep it open"): while the panel shows, a
+    /// dictation's state with words appears with the box on every tab, from the web sheet's own
+    /// line (`sheet_panel::sheet_line`): a quiet one under the box, a failure as the red line
+    /// without Retry; the next status takes it away, and the idle after a failure keeps it.
+    #[test]
+    fn a_dictation_s_words_show_with_the_box() {
+        let shown = |chat: &Chat, tab: u8| {
+            let m = model(tab, &Todo::default(), &Dictations::default(), chat, 0, true);
+            (m.ask.line, m.note, m.retry)
+        };
+        let mut chat = Chat::default();
+        chat.dictation_line("Nothing heard".into(), false);
+        for tab in 0..TABS {
+            assert_eq!(
+                shown(&chat, tab),
+                ("Nothing heard".to_owned(), None, false),
+                "{tab}"
+            );
+        }
+        chat.dictation_line("No connection".into(), true);
+        for tab in 0..TABS {
+            assert_eq!(
+                shown(&chat, tab),
+                (String::new(), Some("No connection".to_owned()), false),
+                "{tab}"
+            );
+        }
+        // A tab's own failure is the red line before the dictation's.
+        let mut todo = Todo::default();
+        todo.note = Some("Couldn't tick it".into());
+        let m = model(0, &todo, &Dictations::default(), &chat, 0, true);
+        assert_eq!(m.note.as_deref(), Some("Couldn't tick it"));
+        // The next dictation's status takes the failure away; so does the next opening.
+        chat.dictation_line(String::new(), false);
+        assert_eq!(shown(&chat, 1), (String::new(), None, false));
+        chat.dictation_line("No connection".into(), true);
+        chat.opened();
+        assert_eq!(shown(&chat, 2), (String::new(), None, false));
+    }
+
+    /// Spec 1049 AC-10, spec 391 R-26: the lines above are the web sheet's own
+    /// (`sheet_panel::sheet_line`, macOS only), and the engine's idle after a failure says
+    /// nothing new, so the failure stays.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_dictation_s_words_are_the_web_sheet_s() {
+        use hyperme_core::dictation::Status;
+        let line = |status: &Status| crate::sheet_panel::sheet_line(status, false, true);
+        let failed = Status::Failed {
+            message: "No connection".into(),
+            retry: false,
+        };
+        assert_eq!(
+            line(&Status::NothingHeard).as_deref(),
+            Some("Nothing heard")
+        );
+        assert_eq!(line(&failed).as_deref(), Some("No connection"));
+        assert_eq!(line(&Status::Recording).as_deref(), Some(""));
+        assert_eq!(line(&Status::Idle), None);
+    }
+
+    /// Spec 1049 AC-10, 7.6 (spec 391 R-23): ↵ that waits ("Writing…", or a question on its
+    /// way) changes neither the box's text nor its caret, so the dictated words land at the
+    /// caret; ↵ that sends asks the words Swift sent, and a second ↵ before the emptied model
+    /// arrives leaves Rust's box empty.
+    #[test]
+    fn enter_that_waits_keeps_the_caret() {
+        let fake = Fake::default();
+        let mut panel = open_panel();
+        let mut chat = Chat::default();
+        let on = |panel: &mut Panel, e: &PanelEvent, chat: &mut Chat| {
+            panel.on_event(
+                e,
+                FLIP,
+                || true,
+                (&mut Todo::default(), &mut Dictations::default(), chat, 0),
+                &fake,
+            )
+        };
+        let edited = decode(
+            kind::ASK_EDITED,
+            r#"{"text":"Note:  end","caret":6}"#.as_bytes(),
+        );
+        on(&mut panel, &edited.unwrap(), &mut chat);
+        chat.ask.phase = panel_chat::Phase::Writing;
+        let submit = |text: &str| {
+            decode(
+                kind::ASK_SUBMIT,
+                format!(r#"{{"text":"{text}","repeat":false}}"#).as_bytes(),
+            )
+            .unwrap()
+        };
+        assert_eq!(
+            on(&mut panel, &submit("Note:  end"), &mut chat),
+            Then::Touch
+        );
+        assert_eq!((chat.ask.text.as_str(), chat.ask.caret), ("Note:  end", 6));
+        chat.ask.insert("The meeting moved to Friday.");
+        assert_eq!(chat.ask.text, "Note: The meeting moved to Friday. end");
+        chat.ask.phase = panel_chat::Phase::Idle;
+        assert_eq!(
+            on(&mut panel, &submit("Lunch?"), &mut chat),
+            Then::Ask {
+                text: "Lunch?".into(),
+                thread: None
+            }
+        );
+        assert!(chat.ask.sending && chat.ask.text.is_empty());
+        assert_eq!(on(&mut panel, &submit("Lunch?"), &mut chat), Then::Touch);
+        assert_eq!((chat.ask.text.as_str(), chat.ask.caret), ("", 0));
     }
 
     /// Interface.md, "The model, version 1": the model never names a tab it does not list, so
@@ -4271,7 +5645,14 @@ mod tests {
     #[test]
     fn the_model_names_only_a_tab_it_lists() {
         for tab in [TABS, TABS + 1, u8::MAX] {
-            let m = model(tab, &Todo::default(), &Dictations::default(), 0, true);
+            let m = model(
+                tab,
+                &Todo::default(),
+                &Dictations::default(),
+                &Chat::default(),
+                0,
+                true,
+            );
             assert_eq!(usize::from(m.tab), m.tabs.len() - 1, "{tab}");
         }
     }
@@ -4459,7 +5840,12 @@ mod tests {
         let panel = Panel::opened(place, LAPTOP, SHEET_DEFAULT, TABS);
         assert_eq!(
             panel
-                .model(&Todo::default(), &Dictations::default(), 0)
+                .model(
+                    &Todo::default(),
+                    &Dictations::default(),
+                    &Chat::default(),
+                    0
+                )
                 .empty,
             "No dictations yet"
         );
@@ -4474,5 +5860,106 @@ mod tests {
         assert!(panel.holds_pointer((f.x, f.y)));
         assert!(!panel.holds_pointer((f.right(), f.y + 1.0)));
         assert!(!panel.holds_pointer((f.x + 1.0, f.bottom())));
+    }
+
+    /// Spec 1049 AC-10a, Q-8 (yes): ⌘↑ opens the selected task or mail thread, or History at the
+    /// selected dictation; with nothing selected, on a row with no place of its own (the event
+    /// line), or on Chat, it opens the tab's place; a waiting item opens its own place (4.3).
+    #[test]
+    fn pop_out_opens_the_selected_row() {
+        use panel_todo::Target;
+        let task = Target::Task(12);
+        let mail = Target::Mail(14);
+        let event = Target::Event(Some("https://meet.example.com/x".into()));
+        let waiting = Target::Waiting("waiting:0".into());
+        assert_eq!(pop_out_to(0, Some(&task), None), PopOutTo::Row(12));
+        assert_eq!(pop_out_to(0, Some(&mail), Some(40)), PopOutTo::Row(14));
+        assert_eq!(pop_out_to(0, None, Some(40)), PopOutTo::Page);
+        assert_eq!(pop_out_to(0, Some(&event), None), PopOutTo::Page);
+        assert_eq!(
+            pop_out_to(0, Some(&waiting), None),
+            PopOutTo::Waiting("waiting:0".into())
+        );
+        assert_eq!(
+            pop_out_to(2, Some(&task), Some(40)),
+            PopOutTo::Dictation(40)
+        );
+        assert_eq!(pop_out_to(2, Some(&task), None), PopOutTo::Page);
+        assert_eq!(pop_out_to(1, Some(&task), Some(40)), PopOutTo::Page);
+    }
+
+    /// Spec 1049 AC-10a, Q-8: the key ⌘↑ asks for the command the row's own Open uses: To do's
+    /// [`Do::Open`] (its ⋯ Open in HyperMe) on a selected task or mail row, [`Do::OpenWaiting`]
+    /// (its Review's place, which the runtime fills in) on a selected waiting item, Dictations'
+    /// [`Act::History`] (its double-click) on a selected dictation, and the tab's place with
+    /// nothing selected. The header's "Open in HyperMe", a click, stays the page's with a row
+    /// selected.
+    #[test]
+    fn the_pop_out_key_opens_the_selected_row() {
+        use panel_todo::{Line, Source, Wait, WaitFrom, build};
+        let line = |id, reply| Line {
+            id,
+            title: "Lunch on Thursday?".into(),
+            marks: Vec::new(),
+            reply,
+            source: if reply { "mail" } else { "you" }.into(),
+            sender: None,
+        };
+        let mut todo = Todo::default();
+        todo.read(
+            build(
+                &Source {
+                    waiting: vec![Wait {
+                        id: "waiting:connector:test@example.com".into(),
+                        from: WaitFrom::Connector,
+                        summary: "Gmail asks before it sends".into(),
+                    }],
+                    lines: vec![line(12, false), line(14, true)],
+                    ..Source::default()
+                },
+                &std::collections::HashSet::new(),
+            ),
+            0,
+        );
+        let mut d = three_dictations();
+        let fake = Fake::default();
+        let mut panel = open_panel();
+        let key = |panel: &mut Panel, todo: &mut Todo, d: &mut Dictations| {
+            panel.on_key(PanelKey::PopOut, (todo, d, &mut Chat::default()), 0, &fake)
+        };
+        assert_eq!(key(&mut panel, &mut todo, &mut d), Then::PopOut);
+        // The rows: the waiting item, then the task, then the mail thread (5.7).
+        todo.selected = Some(0);
+        assert_eq!(
+            key(&mut panel, &mut todo, &mut d),
+            Then::Todo(Do::OpenWaiting {
+                row: "waiting:connector:test@example.com".into(),
+                place: None,
+            })
+        );
+        todo.selected = Some(1);
+        assert_eq!(key(&mut panel, &mut todo, &mut d), Then::Todo(Do::Open(12)));
+        todo.selected = Some(2);
+        assert_eq!(key(&mut panel, &mut todo, &mut d), Then::Todo(Do::Open(14)));
+        assert_eq!(
+            panel.on_event(
+                &intent("home", "open"),
+                FLIP,
+                || true,
+                (&mut todo, &mut d, &mut Chat::default(), 0),
+                &fake
+            ),
+            Then::PopOut,
+            "the header's Open in HyperMe stays the page's"
+        );
+        panel.tab = 2;
+        assert_eq!(key(&mut panel, &mut todo, &mut d), Then::PopOut);
+        d.selected = Some(1);
+        assert_eq!(
+            key(&mut panel, &mut todo, &mut d),
+            Then::Dictations(Act::History(40))
+        );
+        panel.tab = 1;
+        assert_eq!(key(&mut panel, &mut todo, &mut d), Then::PopOut);
     }
 }

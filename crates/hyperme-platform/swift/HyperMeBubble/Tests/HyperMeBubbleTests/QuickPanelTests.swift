@@ -171,6 +171,25 @@ final class QuickPanelTests: XCTestCase {
             let ask = try XCTUnwrap(raw["ask"] as? NSDictionary)
             XCTAssertEqual(model.ask.placeholder, ask["placeholder"] as? String)
             XCTAssertEqual(model.ask.text, ask["text"] as? String)
+            XCTAssertEqual(model.ask.caret, ask["caret"] as? Int)
+            XCTAssertEqual(model.ask.phase, ask["phase"] as? String)
+            XCTAssertEqual(model.ask.line, ask["line"] as? String)
+            // Slice 5: Chat's thread on tab 1, null elsewhere.
+            XCTAssertEqual(model.chat == nil, raw["chat"] is NSNull, file.lastPathComponent)
+            XCTAssertEqual(model.chat != nil, model.tab == 1, file.lastPathComponent)
+            if let chat = raw["chat"] as? NSDictionary {
+                let turns = try XCTUnwrap(chat["turns"] as? [NSDictionary])
+                XCTAssertEqual(model.chat?.fresh, chat["fresh"] as? Bool)
+                XCTAssertEqual(model.chat?.thread, chat["thread"] as? Bool)
+                XCTAssertEqual(model.chat?.turns.map(\.id), turns.map { $0["id"] as? String })
+                XCTAssertEqual(model.chat?.turns.map(\.question), turns.map { $0["question"] as? String })
+                XCTAssertEqual(model.chat?.turns.map(\.answer), turns.map { $0["answer"] as? String })
+                XCTAssertEqual(model.chat?.turns.map(\.state), turns.map { $0["state"] as? String })
+                XCTAssertEqual(model.chat?.turns.map(\.plain), turns.map { $0["plain"] as? Bool })
+                XCTAssertEqual(
+                    model.chat?.turns.map { $0.links.map { [$0.start, $0.len] } },
+                    turns.map { ($0["links"] as? [NSDictionary])?.map { [$0["start"] as? Int ?? -1, $0["len"] as? Int ?? -1] } })
+            }
             let rows = try XCTUnwrap(raw["rows"] as? [NSDictionary])
             XCTAssertEqual(model.rows.map(\.id), rows.map { $0["id"] as? String })
             XCTAssertEqual(model.rows.map(\.kind), rows.map { $0["kind"] as? String })
@@ -417,9 +436,11 @@ final class QuickPanelTests: XCTestCase {
         c.apply(.close(cause: 0))
     }
 
-    /// Review of slice 2 (item 4, R-24): Esc in the box with the keyboard sends `ask_release`
-    /// (no bytes), so Rust gives the keyboard back; without the keyboard it sends nothing.
-    func testEscapeInTheBoxReportsAskRelease() throws {
+    /// Review of slice 2 (item 4, R-24); slice 5 (5.4): Esc in the box with the keyboard sends
+    /// `ask_escape` (kind 12, no bytes), told apart from a loss of the cursor (`ask_release`), so
+    /// Rust cancels a dictation or gives the keyboard back and a second Esc closes; without the
+    /// keyboard it sends nothing.
+    func testEscapeInTheBoxReportsAskEscape() throws {
         let c = makeController()
         open(c)
         let field = try XCTUnwrap(c.panel?.panelView.askField)
@@ -430,11 +451,11 @@ final class QuickPanelTests: XCTestCase {
         c.apply(.focusBox(true))
         events = []
         XCTAssertTrue(field.control(field, textView: NSTextView(), doCommandBy: escape))
-        XCTAssertEqual(events.map(\.kind), [6])
+        XCTAssertEqual(events.map(\.kind), [12])
         XCTAssertEqual(events[0].json, "")
         // Other commands are the field editor's own.
         events = []
-        XCTAssertFalse(field.control(field, textView: NSTextView(), doCommandBy: #selector(NSResponder.insertNewline(_:))))
+        XCTAssertFalse(field.control(field, textView: NSTextView(), doCommandBy: #selector(NSResponder.moveLeft(_:))))
         XCTAssertTrue(events.isEmpty)
         c.apply(.close(cause: 0))
     }
@@ -928,6 +949,19 @@ final class QuickPanelTests: XCTestCase {
         }))
         XCTAssertTrue(view.clickToChoose.isHidden)
         XCTAssertTrue(intents.isEmpty)
+        c.apply(.close(cause: 0))
+    }
+
+    /// Spec 1049 AC-10a, Q-8: the row drawn selected is selected to accessibility, as a reader of
+    /// the live panel sees it; no other row is, and none once the keys let go.
+    func testTheRowDrawnSelectedIsSelectedToAccessibility() throws {
+        let (c, list) = try todoPanel()
+        let selected = { list.rows.filter { $0.isAccessibilitySelected() }.map(\.row.id) }
+        XCTAssertEqual(selected(), ["task:12"])
+        c.apply(.update(todo { $0["selected"] = "waiting:connector:gmail" }))
+        XCTAssertEqual(selected(), ["waiting:connector:gmail"])
+        c.apply(.update(todo { $0["held"] = false }))
+        XCTAssertEqual(selected(), [])
         c.apply(.close(cause: 0))
     }
 
@@ -1580,6 +1614,744 @@ final class QuickPanelTests: XCTestCase {
         XCTAssertTrue(retry.acceptsFirstMouse(for: nil))
         retry.performClick(nil)
         XCTAssertEqual(intents, [intent("dictation:39", "retry")])
+        c.apply(.close(cause: 0))
+    }
+}
+
+// MARK: Slice 5: Chat and the ask box
+
+extension QuickPanelTests {
+    private func golden(_ name: String) -> [UInt8] {
+        Array(try! Data(contentsOf: Self.modelFolder.appendingPathComponent(name)))
+    }
+
+    /// Chat's golden model (`v1-chat.json`, or `name`) with `edit` applied to its JSON object.
+    private func chat(_ name: String = "v1-chat.json", _ edit: (NSMutableDictionary) -> Void = { _ in }) -> [UInt8] {
+        let object = try! JSONSerialization.jsonObject(
+            with: Data(golden(name)), options: [.mutableContainers]) as! NSMutableDictionary
+        edit(object)
+        return Array(try! JSONSerialization.data(withJSONObject: object))
+    }
+
+    /// The turns of an edited chat model.
+    private func turns(_ object: NSMutableDictionary) -> NSMutableArray {
+        (object["chat"] as! NSMutableDictionary)["turns"] as! NSMutableArray
+    }
+
+    private func turn(_ id: String, _ state: String, question: String = "What next?", answer: Any = NSNull(),
+                      links: [[String: Int]] = [], plain: Bool = false) -> NSDictionary {
+        ["id": id, "question": question, "answer": answer, "state": state, "links": links, "plain": plain]
+    }
+
+    /// A mouse-down on `block` at `point` (its own coordinates), as AppKit delivers it.
+    /// A click on `block`: down at `point`, up at `release` (`point` unless given), as AppKit
+    /// sends a press's mouse-up to the view that took its mouse-down.
+    private func press(
+        _ block: QuickPanelTextBlock, at point: NSPoint, count: Int = 1, release: NSPoint? = nil
+    ) throws {
+        func mouse(_ type: NSEvent.EventType, _ at: NSPoint) throws -> NSEvent {
+            try XCTUnwrap(NSEvent.mouseEvent(
+                with: type, location: block.convert(at, to: nil), modifierFlags: [], timestamp: 0,
+                windowNumber: block.window?.windowNumber ?? 0, context: nil, eventNumber: 0,
+                clickCount: count, pressure: 1))
+        }
+        let superview = try XCTUnwrap(block.superview)
+        XCTAssertTrue(block.hitTest(superview.convert(point, from: block)) === block, "the click reaches the text")
+        block.mouseDown(with: try mouse(.leftMouseDown, point))
+        block.mouseUp(with: try mouse(.leftMouseUp, release ?? point))
+    }
+
+    private func centre(_ rect: NSRect) -> NSPoint { NSPoint(x: rect.midX, y: rect.midY) }
+
+    /// AC-3 (slice 5): Chat's golden models, as Rust writes them, decode; each key of `chat`, a
+    /// turn, a link and the grown `ask` refused when renamed, dropped, of the wrong type, joined by
+    /// an unknown one, or with a state or phase outside the list.
+    func testDecodesTheChatGoldens() throws {
+        let model = try PanelModel.decode(golden("v1-chat.json"))
+        let thread = try XCTUnwrap(model.chat)
+        XCTAssertEqual(model.tab, 1)
+        XCTAssertEqual(model.empty, "No chats yet")
+        XCTAssertEqual(model.info, "Copied")
+        XCTAssertEqual(model.ask.text, "And on Friday?")
+        XCTAssertEqual(model.ask.caret, 14)
+        XCTAssertEqual(thread.turns.map(\.id), ["turn:31", "turn:32"])
+        XCTAssertEqual(thread.turns.map(\.state), ["done", "failed"])
+        XCTAssertEqual(thread.turns.map(\.plain), [false, false])
+        XCTAssertEqual(thread.turns[1].answer, "Couldn't reach the model")
+        let answer = try XCTUnwrap(thread.turns[0].answer) as NSString
+        XCTAssertEqual(thread.turns[0].links.map { answer.substring(with: NSRange(location: $0.start, length: $0.len)) },
+                       ["https://example.com/agenda."])
+        XCTAssertEqual(thread.turns[1].links, [])
+        XCTAssertTrue(thread.thread)
+        XCTAssertFalse(thread.fresh)
+        let emptyModel = try PanelModel.decode(golden("v1-chat-empty.json"))
+        let empty = try XCTUnwrap(emptyModel.chat)
+        XCTAssertEqual(empty.turns, [])
+        XCTAssertFalse(empty.thread)
+        XCTAssertEqual(emptyModel.empty, "No chats yet")
+        let streamingModel = try PanelModel.decode(golden("v1-chat-streaming.json"))
+        let streaming = try XCTUnwrap(streamingModel.chat)
+        XCTAssertEqual(streaming.turns.map(\.id), ["turn:31", "turn:32", "turn:pending"])
+        XCTAssertEqual(streaming.turns.last?.state, "streaming")
+        XCTAssertEqual(streaming.turns.last?.answer, "On Friday you have")
+        XCTAssertEqual(streamingModel.ask.phase, "writing")
+        XCTAssertEqual(streamingModel.ask.line, "Writing…")
+
+        // Each mutation is made on the file's own text, so it hits a key that is there.
+        let text = String(decoding: golden("v1-chat-streaming.json"), as: UTF8.self)
+        XCTAssertNoThrow(try PanelModel.decode(Array(text.utf8)))
+        for (from, to) in [
+            ("\"chat\": {", "\"thread_view\": {"), ("\"turns\":", "\"items\":"), ("\"fresh\": false", "\"fresh\": 0"),
+            ("\"fresh\": false,", ""), ("\"thread\": true", "\"has_thread\": true"),
+            ("\"question\": \"What's", "\"ask\": \"What's"), ("\"state\": \"done\"", "\"state\": \"finished\""),
+            ("\"state\": \"streaming\"", "\"state\": \"asking\""), ("\"plain\": false", "\"mail\": false"),
+            ("\"answer\": \"On Friday", "\"reply\": \"On Friday"), ("\"answer\": \"On Friday you have\",", ""),
+            ("\"links\": []", "\"links\": null"),
+            ("\"start\": 66", "\"from\": 66"), ("\"len\": 27", "\"length\": 27"),
+            ("\"len\": 27", "\"len\": 27, \"href\": \"x\""), ("\"id\": \"turn:31\"", "\"id\": 31"),
+            ("\"caret\": 0", "\"cursor\": 0"), ("\"caret\": 0,", ""), ("\"phase\": \"writing\"", "\"phase\": \"busy\""),
+            ("\"line\": \"Writing…\"", "\"status\": \"Writing…\""), ("\"line\": \"Writing…\"", "\"line\": null"),
+        ] {
+            let changed = text.replacingOccurrences(of: from, with: to)
+            XCTAssertNotEqual(changed, text, from)
+            XCTAssertThrowsError(try PanelModel.decode(Array(changed.utf8)), "\(from) -> \(to)")
+        }
+        // The key itself is required: a model without `chat` is refused, as one without `ask` is.
+        let noChat = String(decoding: golden("v1-dictations.json"), as: UTF8.self)
+            .replacingOccurrences(of: "\"chat\": null,", with: "")
+        XCTAssertNotEqual(noChat, String(decoding: golden("v1-dictations.json"), as: UTF8.self))
+        XCTAssertThrowsError(try PanelModel.decode(Array(noChat.utf8)))
+    }
+
+    /// A mail thread's turn (spec 381 R-27), which no golden file holds: plain text, no links.
+    private func mailTurn(_ object: NSMutableDictionary) {
+        turns(object).add(turn(
+            "turn:8", "done", question: "Summarise the thread with Sam",
+            answer: "Sam asks to move lunch to Thursday at 13:00, see https://mail.example.com/t/1 for the thread.",
+            plain: true))
+    }
+
+    /// 5.7, AC-7 (Chat): the thread drawn as the web sheet's Chat tab: each turn's question in
+    /// semibold, then its answer, with Rust's links drawn as links and a mail turn's as plain
+    /// text; "Older chats in HyperMe" and New under the turns; the rows and the empty line gone.
+    /// The accessibility ids the rig reads: `turn:<id>` (the answer), `turn:<id>:question`,
+    /// `chat:new`, `chat:older`.
+    func testTheChatTurnsAreDrawn() throws {
+        let (c, list) = try todoPanel(chat { self.mailTurn($0) })
+        let view = try XCTUnwrap(c.panel?.panelView)
+        let chatView = view.chatView
+        XCTAssertFalse(chatView.isHidden)
+        XCTAssertTrue(list.isHidden)
+        XCTAssertTrue(view.emptyLabel.isHidden)
+        XCTAssertEqual(chatView.turns.map(\.turn.id), ["turn:31", "turn:32", "turn:8"])
+        let first = try XCTUnwrap(chatView.turn("turn:31"))
+        XCTAssertEqual(first.question.accessibilityIdentifier(), "turn:31:question")
+        XCTAssertEqual(first.answer.accessibilityIdentifier(), "turn:31")
+        XCTAssertEqual(first.question.text, "What's on tomorrow?")
+        XCTAssertEqual(first.answer.text, "Standup at 09:30 and the design review at 14:00. The agenda is at https://example.com/agenda.")
+        XCTAssertEqual(first.answer.accessibilityLabel(), first.answer.text)
+        XCTAssertEqual(first.answer.textColor, Tokens.Color.pillLabel)
+        XCTAssertEqual(first.answer.links.map(\.n), [0])
+        XCTAssertEqual(first.answer.links.map(\.range), [NSRange(location: 66, length: 27)])
+        // A long answer wraps at the panel's width: more than one line, inside the list.
+        XCTAssertGreaterThan(first.answer.frame.height, first.question.frame.height * 1.5)
+        XCTAssertLessThanOrEqual(first.answer.frame.width, chatView.frame.width)
+        XCTAssertGreaterThan(first.answer.frame.width, chatView.frame.width - 3 * Tokens.Space.n2)
+        // A failed turn's message in the warning colour.
+        let failed = try XCTUnwrap(chatView.turn("turn:32"))
+        XCTAssertEqual(failed.answer.text, "Couldn't reach the model")
+        XCTAssertEqual(failed.answer.textColor, Tokens.Color.orangeText)
+        XCTAssertEqual(failed.answer.accessibilityIdentifier(), "turn:32")
+        // A mail thread's turn shows its address as plain text, never a live link.
+        let mail = try XCTUnwrap(chatView.turn("turn:8"))
+        XCTAssertTrue(mail.answer.text.contains("https://mail.example.com/t/1"))
+        XCTAssertTrue(mail.answer.links.isEmpty)
+        // Older chats and New, under the turns.
+        XCTAssertEqual(chatView.olderButton.accessibilityIdentifier(), "chat:older")
+        XCTAssertEqual(chatView.newButton.accessibilityIdentifier(), "chat:new")
+        XCTAssertEqual(chatView.olderButton.title, "Older chats in HyperMe")
+        XCTAssertEqual(chatView.newButton.title, "New")
+        XCTAssertFalse(chatView.olderButton.isHidden)
+        XCTAssertFalse(chatView.newButton.isHidden)
+        XCTAssertEqual(chatView.stack.arrangedSubviews.last, chatView.linksLine)
+        // No selection or editing in the turns: a text block is not a text view.
+        XCTAssertFalse(first.answer.acceptsFirstResponder)
+        // Rust's text and caret in the box, without the cursor.
+        XCTAssertEqual(view.askField.stringValue, "And on Friday?")
+
+        // Back on To do: the rows again, Chat gone.
+        c.apply(.update(todoModel))
+        layout(c)
+        XCTAssertTrue(chatView.isHidden)
+        XCTAssertFalse(list.isHidden)
+        c.apply(.close(cause: 0))
+    }
+
+    /// 5.7 (spec 391 R-20): "Thinking…" in the secondary colour until the first words; the words
+    /// as they come; a failed turn's message in the warning colour; New hidden while an answer
+    /// runs.
+    func testThinkingStreamingAndFailedTurns() throws {
+        let (c, _) = try todoPanel(chat { self.turns($0).add(self.turn("turn:pending", "thinking", question: "And now?")) })
+        let chatView = try XCTUnwrap(c.panel?.panelView.chatView)
+        let pending = try XCTUnwrap(chatView.turn("turn:pending"))
+        XCTAssertEqual(pending.answer.text, "Thinking…")
+        XCTAssertEqual(pending.answer.textColor, Tokens.Color.pillLabelSecondary)
+        XCTAssertTrue(chatView.newButton.isHidden, "no New while a question runs")
+        XCTAssertFalse(chatView.olderButton.isHidden)
+        c.apply(.update(golden("v1-chat-streaming.json")))
+        layout(c)
+        XCTAssertTrue(chatView.turn("turn:pending") === pending, "the same turn, drawn again")
+        XCTAssertEqual(pending.answer.text, "On Friday you have")
+        XCTAssertEqual(pending.answer.textColor, Tokens.Color.pillLabel)
+        XCTAssertTrue(chatView.newButton.isHidden)
+        c.apply(.update(chat { self.turns($0).add(self.turn("turn:9", "failed", question: "And now?", answer: "The model did not answer.")) }))
+        layout(c)
+        let failed = try XCTUnwrap(chatView.turn("turn:9"))
+        XCTAssertEqual(failed.answer.text, "The model did not answer.")
+        XCTAssertEqual(failed.answer.textColor, Tokens.Color.orangeText)
+        XCTAssertFalse(chatView.newButton.isHidden)
+        c.apply(.close(cause: 0))
+    }
+
+    /// 5.7 (spec 391 R-22): "No chats yet" with no thread and no question; after New, no turn and
+    /// no New until the next question, "Older chats in HyperMe" still there.
+    func testAnEmptyChatAndNew() throws {
+        let (c, _) = try todoPanel(golden("v1-chat-empty.json"))
+        let view = try XCTUnwrap(c.panel?.panelView)
+        XCTAssertFalse(view.emptyLabel.isHidden)
+        XCTAssertEqual(view.emptyLabel.stringValue, "No chats yet")
+        XCTAssertTrue(view.chatView.isHidden)
+        XCTAssertTrue(view.rowList.isHidden)
+        // A first question with no thread yet: its turn, no links line.
+        c.apply(.update(chat("v1-chat-empty.json") { self.turns($0).add(self.turn("turn:pending", "thinking")) }))
+        layout(c)
+        XCTAssertTrue(view.emptyLabel.isHidden)
+        XCTAssertFalse(view.chatView.isHidden)
+        XCTAssertEqual(view.chatView.turns.map(\.turn.id), ["turn:pending"])
+        XCTAssertFalse(view.chatView.stack.arrangedSubviews.contains(view.chatView.linksLine))
+        // After New, as Rust sends it: the kept turns already left out, only "Older chats".
+        let fresh: ([NSDictionary]) -> [UInt8] = { turns in
+            self.chat {
+                let chat = $0["chat"] as! NSMutableDictionary
+                chat["fresh"] = true
+                chat["turns"] = NSMutableArray(array: turns)
+            }
+        }
+        c.apply(.update(fresh([])))
+        layout(c)
+        XCTAssertTrue(view.emptyLabel.isHidden)
+        XCTAssertFalse(view.chatView.isHidden)
+        XCTAssertTrue(view.chatView.turns.isEmpty)
+        XCTAssertFalse(view.chatView.olderButton.isHidden)
+        XCTAssertTrue(view.chatView.newButton.isHidden)
+        // Then a question: Rust still says `fresh` and sends the pending turn, which is drawn
+        // (review of PR 1160: Swift drew nothing until the answer was done). Rust owns the filter.
+        c.apply(.update(fresh([turn("turn:pending", "thinking", question: "And on Friday?")])))
+        layout(c)
+        XCTAssertEqual(view.chatView.turns.map(\.turn.id), ["turn:pending"])
+        XCTAssertEqual(view.chatView.turn("turn:pending")?.answer.text, "Thinking…")
+        XCTAssertTrue(view.emptyLabel.isHidden)
+        XCTAssertTrue(view.chatView.newButton.isHidden)
+        c.apply(.close(cause: 0))
+    }
+
+    /// Design pass on the Chat images (CI 50664772679), in points: "Older chats" and New sit 12 pt
+    /// under the last turn's line (the web's `.chat-links` margin); the first question starts
+    /// where "No chats yet" does; the red line's text starts on the turns' text edge and Retry
+    /// ends where New ends, as on To do.
+    func testChatLinesUpWithTheOtherTabs() throws {
+        let (c, _) = try todoPanel(chat {
+            $0["note"] = "The question could not be sent."
+            $0["retry"] = true
+        })
+        layout(c)
+        let view = try XCTUnwrap(c.panel?.panelView)
+        let chatView = view.chatView
+        // In the panel's own points, from its top-left, by each view's alignment rect.
+        let box = { (v: NSView) -> NSRect in
+            let r = v.superview!.convert(v.alignmentRect(forFrame: v.frame), to: view)
+            return NSRect(x: r.minX, y: view.bounds.height - r.maxY, width: r.width, height: r.height)
+        }
+        let last = try XCTUnwrap(chatView.turns.last)
+        XCTAssertEqual(box(chatView.newButton).minY - box(last).maxY, Tokens.Space.n3, accuracy: 0.5,
+                       "New 12 pt under the last turn's line")
+        XCTAssertEqual(box(chatView.olderButton).minY - box(last).maxY, Tokens.Space.n3, accuracy: 0.5)
+        let question = try XCTUnwrap(chatView.turns.first?.question)
+        let textEdge = box(question).minX
+        XCTAssertEqual(textEdge, Tokens.Space.n3 + Tokens.Space.n2, accuracy: 0.5)
+        XCTAssertEqual(box(view.noteLabel).minX, textEdge, accuracy: 2.5, "the red text on the turns' edge")
+        XCTAssertEqual(box(view.retryButton).maxX, box(chatView.newButton).maxX, accuracy: 0.5,
+                       "Retry ends where New ends")
+        let firstQuestion = box(question).minY
+        c.apply(.update(golden("v1-chat-empty.json")))
+        layout(c)
+        XCTAssertEqual(firstQuestion, box(view.emptyLabel).minY, accuracy: 2,
+                       "the first question where No chats yet is")
+        c.apply(.close(cause: 0))
+    }
+
+    /// Review of PR 1160: text outside the basic plane. The link's range is UTF-16 (the emoji is
+    /// two units): a click on it opens it; a click on the "x" after it, or on the emoji, copies.
+    func testTheLinkHitTestCountsUTF16() throws {
+        let words = "😀 é https://a.b/ñ x"
+        XCTAssertEqual((words as NSString).substring(with: NSRange(location: 5, length: 13)), "https://a.b/ñ")
+        let (c, _) = try todoPanel(chat {
+            self.turns($0).add(self.turn("turn:9", "done", answer: words, links: [["start": 5, "len": 13]]))
+        })
+        let answer = try XCTUnwrap(c.panel?.panelView.chatView.turn("turn:9")?.answer)
+        for at in [5, 10, 17] {
+            try press(answer, at: centre(answer.rect(of: NSRange(location: at, length: 1))))
+        }
+        XCTAssertEqual(intents, Array(repeating: intent("turn:9/link:0", "open"), count: 3))
+        events = []
+        try press(answer, at: centre(answer.rect(of: NSRange(location: 19, length: 1))))
+        try press(answer, at: centre(answer.rect(of: NSRange(location: 0, length: 2))))
+        XCTAssertEqual(intents, [intent("turn:9", "copy"), intent("turn:9", "copy")])
+        c.apply(.close(cause: 0))
+    }
+
+    /// 5.7 (owner, 20 December 2026), AC-10: a click on a link sends `open` with the link's
+    /// number in Rust's ranges and copies nothing; anywhere else on a finished answer, `copy`; a
+    /// question, "Thinking…", a streaming or failed answer, a mail turn's address (plain text,
+    /// so a copy) and the second click of a double-click send nothing more.
+    func testAClickOnALinkOpensItAndElsewhereOnAFinishedAnswerCopies() throws {
+        let (c, _) = try todoPanel(chat { self.mailTurn($0) })
+        let chatView = try XCTUnwrap(c.panel?.panelView.chatView)
+        let first = try XCTUnwrap(chatView.turn("turn:31"))
+        try press(first.answer, at: centre(first.answer.rect(of: NSRange(location: 66 + 5, length: 1))))
+        XCTAssertEqual(intents, [intent("turn:31/link:0", "open")])
+        events = []
+        try press(first.answer, at: centre(first.answer.rect(of: NSRange(location: 2, length: 1))))
+        XCTAssertEqual(intents, [intent("turn:31", "copy")])
+        events = []
+        try press(first.answer, at: centre(first.answer.rect(of: NSRange(location: 2, length: 1))), count: 2)
+        try press(first.question, at: centre(first.question.rect(of: NSRange(location: 2, length: 1))))
+        let failed = try XCTUnwrap(chatView.turn("turn:32"))
+        try press(failed.answer, at: centre(failed.answer.rect(of: NSRange(location: 2, length: 1))))
+        XCTAssertEqual(intents, [])
+        let mail = try XCTUnwrap(chatView.turn("turn:8"))
+        let at = (mail.answer.text as NSString).range(of: "https://").location
+        try press(mail.answer, at: centre(mail.answer.rect(of: NSRange(location: at + 3, length: 1))))
+        XCTAssertEqual(intents, [intent("turn:8", "copy")])
+        events = []
+        // The link's number is its place in `links`: the second of two is `link:1`.
+        c.apply(.update(chat {
+            self.turns($0).add(self.turn("turn:9", "done", answer: "See https://a.example/x and https://b.example/y",
+                                         links: [["start": 4, "len": 19], ["start": 28, "len": 19]]))
+        }))
+        layout(c)
+        let two = try XCTUnwrap(chatView.turn("turn:9"))
+        try press(two.answer, at: centre(two.answer.rect(of: NSRange(location: 32, length: 1))))
+        XCTAssertEqual(intents, [intent("turn:9/link:1", "open")])
+        events = []
+
+        for (state, answer) in [("thinking", NSNull() as Any), ("streaming", "Revenue is" as Any), ("failed", "No answer." as Any)] {
+            c.apply(.update(chat { self.turns($0).add(self.turn("turn:9", state, answer: answer)) }))
+            layout(c)
+            let last = try XCTUnwrap(chatView.turn("turn:9"))
+            try press(last.answer, at: centre(last.answer.rect(of: NSRange(location: 1, length: 1))))
+            XCTAssertEqual(intents, [], state)
+        }
+        // Rust sends links only on a done turn (interface.md); were a streaming turn to carry one,
+        // Swift would draw it and open it all the same.
+        c.apply(.update(chat {
+            self.turns($0).add(self.turn("turn:9", "streaming", answer: "See https://a.example/x and",
+                                         links: [["start": 4, "len": 21]]))
+        }))
+        layout(c)
+        let streaming = try XCTUnwrap(chatView.turn("turn:9"))
+        try press(streaming.answer, at: centre(streaming.answer.rect(of: NSRange(location: 10, length: 1))))
+        XCTAssertEqual(intents, [intent("turn:9/link:0", "open")])
+        events = []
+        // Past the end of a line that ends in a link is not the link: a copy.
+        c.apply(.update(chat {
+            self.turns($0).add(self.turn("turn:9", "done", answer: "Open https://a.example/x", links: [["start": 5, "len": 19]]))
+        }))
+        layout(c)
+        let ending = try XCTUnwrap(chatView.turn("turn:9"))
+        let end = ending.answer.rect(of: NSRange(location: 23, length: 1))
+        XCTAssertLessThan(end.maxX + 20, ending.answer.bounds.maxX)
+        try press(ending.answer, at: NSPoint(x: end.maxX + 10, y: end.midY))
+        XCTAssertEqual(intents, [intent("turn:9", "copy")])
+        c.apply(.close(cause: 0))
+    }
+
+    /// 5.7, AC-10 (review of PR 1160): a click acts on its mouse-up, as a button does: a press on
+    /// a finished answer dragged out of it before the release copies nothing, a press on a link
+    /// released off that link opens nothing, and a press and release on the same link opens it.
+    func testAPressDraggedOffAnAnswerOrALinkSendsNothing() throws {
+        let (c, _) = try todoPanel(chat())
+        let chatView = try XCTUnwrap(c.panel?.panelView.chatView)
+        let first = try XCTUnwrap(chatView.turn("turn:31"))
+        let text = centre(first.answer.rect(of: NSRange(location: 2, length: 1)))
+        let link = centre(first.answer.rect(of: NSRange(location: 66 + 5, length: 1)))
+        let outside = NSPoint(x: first.answer.bounds.midX, y: first.answer.bounds.maxY + 40)
+        try press(first.answer, at: text, release: outside)
+        try press(first.answer, at: link, release: outside)
+        try press(first.answer, at: link, release: text)
+        XCTAssertEqual(intents, [])
+        try press(first.answer, at: link, release: centre(first.answer.rect(of: NSRange(location: 66 + 9, length: 1))))
+        XCTAssertEqual(intents, [intent("turn:31/link:0", "open")])
+        c.apply(.close(cause: 0))
+    }
+
+    /// 5.7: New and "Older chats in HyperMe" send their intents; Retry beside an ask's failure on
+    /// Chat asks again (`ask` / `retry`), while To do's reads again (`note` / `retry`).
+    func testNewOlderAndRetryOnChat() throws {
+        let (c, _) = try todoPanel(chat { $0["note"] = "The question could not be sent."; $0["retry"] = true })
+        let view = try XCTUnwrap(c.panel?.panelView)
+        XCTAssertTrue(view.chatView.newButton.acceptsFirstMouse(for: nil))
+        view.chatView.newButton.performClick(nil)
+        view.chatView.olderButton.performClick(nil)
+        XCTAssertFalse(view.retryButton.isHidden)
+        view.retryButton.performClick(nil)
+        XCTAssertEqual(intents, [intent("chat", "new"), intent("chat", "older"), intent("ask", "retry")])
+        // The red line sits under the turns, not over them.
+        let column = try XCTUnwrap(view.noteLine.superview as? NSStackView)
+        XCTAssertEqual(column.arrangedSubviews.firstIndex(of: view.noteLine),
+                       column.arrangedSubviews.firstIndex(of: view.chatView).map { $0 + 1 })
+        events = []
+        c.apply(.update(todo { $0["note"] = "Couldn't read your to-do list."; $0["retry"] = true }))
+        view.retryButton.performClick(nil)
+        XCTAssertEqual(intents, [intent("note", "retry")])
+        c.apply(.close(cause: 0))
+    }
+
+    /// A thread long enough to scroll, its last turn in `state` with `answer`.
+    private func longChat(_ state: String, _ answer: String) -> [UInt8] {
+        chat {
+            let turns = self.turns($0)
+            for n in 0..<10 {
+                turns.add(self.turn("turn:\(20 + n)", "done", question: "Question \(n)?",
+                                    answer: "An answer of two lines or so, long enough to wrap at the panel's width once."))
+            }
+            turns.add(self.turn("turn:pending", state, answer: answer))
+        }
+    }
+
+    private func y(_ chatView: QuickPanelChatView) -> CGFloat { chatView.scroll.contentView.bounds.minY }
+
+    private func scroll(_ chatView: QuickPanelChatView, by dy: CGFloat) {
+        let clip = chatView.scroll.contentView
+        clip.scroll(to: NSPoint(x: 0, y: clip.bounds.minY + dy))
+        chatView.scroll.reflectScrolledClipView(clip)
+    }
+
+    /// 5.7 (owner, 20 December 2026): Chat opens at its newest turn, on each opening and each
+    /// switch to it; it follows an answer as it streams while at the end (a few points of slack),
+    /// stops following once the user scrolled up, and keeps his place when nothing streams.
+    func testChatOpensAtTheEndAndFollowsAStreamingAnswer() throws {
+        let (c, _) = try todoPanel(longChat("streaming", "Revenue"))
+        let chatView = try XCTUnwrap(c.panel?.panelView.chatView)
+        layout(c)
+        XCTAssertGreaterThan(chatView.scroll.documentView?.frame.height ?? 0, chatView.scroll.contentView.bounds.height * 2)
+        XCTAssertTrue(chatView.atEnd, "a switch to Chat starts at the newest turn")
+        XCTAssertGreaterThan(y(chatView), 0)
+        // Streaming at the end: it follows.
+        var words = "Revenue"
+        for _ in 0..<4 {
+            words += " is up four per cent on last week, with the new plan doing most of the work"
+            c.apply(.update(longChat("streaming", words)))
+            layout(c)
+            XCTAssertTrue(chatView.atEnd, "it follows the answer")
+        }
+        // Within the slack it still follows.
+        scroll(chatView, by: -(QuickPanelChatView.followSlack - 1))
+        words += " and more"
+        c.apply(.update(longChat("streaming", words + " and still more words to wrap onto another line")))
+        layout(c)
+        XCTAssertTrue(chatView.atEnd)
+        // Scrolled up: it stays where he put it, through the stream and its end.
+        scroll(chatView, by: -120)
+        let kept = y(chatView)
+        c.apply(.update(longChat("streaming", words + " and a last long sentence that wraps onto one more line here")))
+        layout(c)
+        XCTAssertEqual(y(chatView), kept)
+        c.apply(.update(longChat("done", words + " and a last long sentence that wraps onto one more line here.")))
+        layout(c)
+        XCTAssertEqual(y(chatView), kept)
+        XCTAssertFalse(chatView.atEnd)
+        // Nothing streaming: a change keeps his place too.
+        c.apply(.update(longChat("done", "Short now.")))
+        layout(c)
+        XCTAssertEqual(y(chatView), kept)
+        // A switch to To do and back starts at the end again.
+        c.apply(.update(todoModel))
+        layout(c)
+        c.apply(.update(longChat("done", "Short now.")))
+        layout(c)
+        XCTAssertTrue(chatView.atEnd)
+        // So does a new opening, wherever the last one was left.
+        scroll(chatView, by: -200)
+        XCTAssertFalse(chatView.atEnd)
+        c.apply(.close(cause: 0))
+        c.apply(.open(model: longChat("done", "Short now."), frame: frame, side: 1, parented: false))
+        layout(c)
+        XCTAssertTrue(chatView.atEnd)
+        c.apply(.close(cause: 0))
+    }
+
+    /// Review of PR 1160: a question the owner sends while scrolled up brings the list to its end,
+    /// so his new question shows; while its answer streams, scrolling up still stops the follow.
+    func testANewQuestionScrollsToTheEnd() throws {
+        let (c, _) = try todoPanel(chat {
+            let turns = self.turns($0)
+            for n in 0..<10 {
+                turns.add(self.turn("turn:\(20 + n)", "done", question: "Question \(n)?",
+                                    answer: "An answer of two lines or so, long enough to wrap at the panel's width once."))
+            }
+        })
+        let chatView = try XCTUnwrap(c.panel?.panelView.chatView)
+        layout(c)
+        scroll(chatView, by: -200)
+        XCTAssertFalse(chatView.atEnd)
+        c.apply(.update(longChat("thinking", "")))
+        layout(c)
+        XCTAssertTrue(chatView.atEnd, "his question shows")
+        scroll(chatView, by: -150)
+        let kept = y(chatView)
+        c.apply(.update(longChat("streaming", "Revenue is up four per cent on last week, with the new plan doing the work")))
+        layout(c)
+        XCTAssertEqual(y(chatView), kept, "scrolled up while it streams: it stays")
+        c.apply(.close(cause: 0))
+    }
+
+    /// Review of PR 1160: the box takes the cursor at Rust's caret and reports nothing on the way
+    /// (AppKit selects the whole text first; reporting that moved Rust's caret to the end).
+    func testTakingTheCursorKeepsRustsCaretAndReportsNothing() throws {
+        let (c, _) = try todoPanel(todo {
+            ($0["ask"] as! NSMutableDictionary).addEntries(from: ["text": "kept words", "caret": 2])
+        })
+        events = []
+        c.apply(.focusBox(true))
+        let editor = try XCTUnwrap(c.panel?.panelView.askField.currentEditor())
+        XCTAssertEqual(editor.selectedRange, NSRange(location: 2, length: 0))
+        XCTAssertFalse(events.contains { $0.kind == 3 }, "\(events)")
+        // The next real move is reported from there.
+        editor.selectedRange = NSRange(location: 3, length: 0)
+        XCTAssertEqual(edited.map { $0["caret"] as? Int }, [3])
+        c.apply(.close(cause: 0))
+    }
+
+    /// Review of PR 1160: a late model that still carries the text sent before ↵ does not undo
+    /// what was typed just after ↵; Rust's own clear, never sent by the box, is drawn.
+    func testALateModelAfterReturnKeepsWhatWasTypedSince() throws {
+        let ask: (String, Int) -> [UInt8] = { text, caret in
+            self.todo { ($0["ask"] as! NSMutableDictionary).addEntries(from: ["text": text, "caret": caret]) }
+        }
+        let (c, field, editor) = try boxWithCursor()
+        editor.insertText("hello", replacementRange: NSRange(location: NSNotFound, length: 0))
+        field.currentEvent = { self.returnKey() }
+        XCTAssertTrue(field.control(field, textView: editor, doCommandBy: #selector(NSResponder.insertNewline(_:))))
+        editor.insertText("x", replacementRange: NSRange(location: NSNotFound, length: 0))
+        c.apply(.update(ask("hello", 5)))
+        XCTAssertEqual(editor.string, "hellox", "the late model does not drop the x")
+        c.apply(.update(ask("", 0)))
+        XCTAssertEqual(editor.string, "", "Rust's clear is drawn")
+        c.apply(.update(ask("x", 1)))
+        XCTAssertEqual(editor.string, "x")
+        c.apply(.close(cause: 0))
+    }
+
+    /// A key-down of Return for the box's `currentEvent`.
+    private func returnKey(shift: Bool = false, repeated: Bool = false) -> NSEvent? {
+        NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: shift ? [.shift] : [], timestamp: 0, windowNumber: 0,
+            context: nil, characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: repeated, keyCode: 36)
+    }
+
+    /// The panel open with the cursor in the box, as after Rust's `focus_box(true)`.
+    private func boxWithCursor(_ model: [UInt8]? = nil) throws -> (QuickPanelController, QuickPanelAskField, NSTextView) {
+        let (c, _) = try todoPanel(model)
+        c.apply(.focusBox(true))
+        let field = try XCTUnwrap(c.panel?.panelView.askField)
+        let editor = try XCTUnwrap(field.currentEditor() as? NSTextView)
+        events = []
+        return (c, field, editor)
+    }
+
+    private var edited: [NSDictionary] { events.filter { $0.kind == 3 }.compactMap { object($0.json) } }
+
+    /// 5.5, interface.md: every edit and every caret move sends `ask_edited` (kind 3) with the
+    /// text and the caret in UTF-16; a move that changes nothing sends nothing.
+    func testEveryEditAndCaretMoveIsReported() throws {
+        let (c, _, editor) = try boxWithCursor()
+        editor.insertText("a😀", replacementRange: NSRange(location: NSNotFound, length: 0))
+        XCTAssertEqual(edited.last?["text"] as? String, "a😀")
+        XCTAssertEqual(edited.last?["caret"] as? Int, 3, "UTF-16")
+        events = []
+        editor.setSelectedRange(NSRange(location: 1, length: 0))
+        XCTAssertEqual(edited.map { $0["caret"] as? Int }, [1])
+        XCTAssertEqual(edited.map { $0["text"] as? String }, ["a😀"])
+        editor.setSelectedRange(NSRange(location: 1, length: 0))
+        XCTAssertEqual(edited.count, 1)
+        XCTAssertEqual(events.map(\.kind), [3])
+        XCTAssertEqual(events[0].json, "{\"caret\":1,\"text\":\"a😀\"}")
+        c.apply(.close(cause: 0))
+    }
+
+    /// 5.5, 7.6: ↵ sends `ask_submit` (kind 4) with the text and whether the key repeats; ⇧↵ and
+    /// ⌃↵ make a new line in the box and are never sent.
+    func testReturnSubmitsAndShiftReturnMakesANewLine() throws {
+        let (c, field, editor) = try boxWithCursor()
+        editor.insertText("hi", replacementRange: NSRange(location: NSNotFound, length: 0))
+        events = []
+        let newline = #selector(NSResponder.insertNewline(_:))
+        field.currentEvent = { self.returnKey(shift: true) }
+        XCTAssertTrue(field.control(field, textView: editor, doCommandBy: newline))
+        XCTAssertEqual(editor.string, "hi\n")
+        XCTAssertTrue(field.control(field, textView: editor, doCommandBy: #selector(NSResponder.insertLineBreak(_:))))
+        XCTAssertEqual(editor.string, "hi\n\n")
+        XCTAssertFalse(events.contains { $0.kind == 4 })
+        XCTAssertEqual(edited.last?["text"] as? String, "hi\n\n")
+        events = []
+        field.currentEvent = { self.returnKey() }
+        XCTAssertTrue(field.control(field, textView: editor, doCommandBy: newline))
+        field.currentEvent = { self.returnKey(repeated: true) }
+        XCTAssertTrue(field.control(field, textView: editor, doCommandBy: newline))
+        XCTAssertEqual(events.map(\.kind), [4, 4])
+        XCTAssertEqual(events.map(\.json), ["{\"repeat\":false,\"text\":\"hi\\n\\n\"}", "{\"repeat\":true,\"text\":\"hi\\n\\n\"}"])
+        XCTAssertEqual(editor.string, "hi\n\n", "Rust clears the box, not Swift")
+        c.apply(.close(cause: 0))
+        // Without the cursor ↵ is not the box's.
+        let c2 = makeController()
+        open(c2)
+        let other = try XCTUnwrap(c2.panel?.panelView.askField)
+        events = []
+        XCTAssertFalse(other.control(other, textView: NSTextView(), doCommandBy: newline))
+        XCTAssertTrue(events.isEmpty)
+        c2.apply(.close(cause: 0))
+    }
+
+    /// 5.5: Rust's text and caret reach the box (a dictation's words at the caret) without taking
+    /// the cursor or being sent back; a late model that brings back a text the box sent is not
+    /// drawn over what was typed since; without the cursor the text is simply drawn; when the box
+    /// takes the cursor the caret is Rust's.
+    func testRustsTextReachesTheBoxWithoutTakingTheCursor() throws {
+        let ask: (String, Int) -> [UInt8] = { text, caret in
+            self.todo { ($0["ask"] as! NSMutableDictionary).addEntries(from: ["text": text, "caret": caret]) }
+        }
+        let (c, field, editor) = try boxWithCursor()
+        editor.insertText("a", replacementRange: NSRange(location: NSNotFound, length: 0))
+        editor.insertText("b", replacementRange: NSRange(location: NSNotFound, length: 0))
+        events = []
+        c.apply(.update(ask("a", 1)))
+        XCTAssertEqual(editor.string, "ab", "a late model is not drawn")
+        c.apply(.update(ask("ab", 2)))
+        XCTAssertEqual(editor.string, "ab")
+        editor.setSelectedRange(NSRange(location: 1, length: 0))
+        events = []
+        c.apply(.update(ask("a hello b", 8)))
+        XCTAssertEqual(editor.string, "a hello b")
+        XCTAssertEqual(editor.selectedRange(), NSRange(location: 8, length: 0))
+        XCTAssertTrue(c.panel?.firstResponder === editor, "the cursor stays in the box")
+        XCTAssertTrue(events.isEmpty, "Rust's own text is not sent back")
+        XCTAssertEqual(keyCalls, 1)
+        // Rust clears it after a question.
+        c.apply(.update(ask("", 0)))
+        XCTAssertEqual(editor.string, "")
+        c.apply(.focusBox(false))
+        XCTAssertNil(field.currentEditor())
+        c.apply(.update(ask("kept", 2)))
+        XCTAssertEqual(field.stringValue, "kept")
+        c.apply(.focusBox(true))
+        XCTAssertEqual((field.currentEditor() as? NSTextView)?.selectedRange(), NSRange(location: 2, length: 0))
+        c.apply(.close(cause: 0))
+    }
+
+    /// 5.5 (Q-7): the box is one line, grows to three for long or several lines, then scrolls;
+    /// "Listening…" or "Writing…" shows under it, in the secondary colour, only while there is one.
+    func testTheBoxGrowsToThreeLinesAndShowsItsPhaseLine() throws {
+        let ask: (String, String) -> [UInt8] = { text, line in
+            self.todo { ($0["ask"] as! NSMutableDictionary).addEntries(from: ["text": text, "line": line]) }
+        }
+        let (c, _) = try todoPanel()
+        let view = try XCTUnwrap(c.panel?.panelView)
+        func height(_ text: String) -> CGFloat {
+            c.apply(.update(ask(text, "")))
+            layout(c)
+            return view.askField.frame.height
+        }
+        XCTAssertEqual(height(""), Tokens.Size.controlHeightLarge)
+        XCTAssertEqual(height("Short question"), Tokens.Size.controlHeightLarge)
+        let two = height("One\nTwo")
+        let three = height("One\nTwo\nThree")
+        XCTAssertGreaterThan(two, Tokens.Size.controlHeightLarge)
+        XCTAssertGreaterThan(three, two)
+        XCTAssertEqual(height("One\nTwo\nThree\nFour\nFive"), three, "then it scrolls")
+        XCTAssertEqual(height(String(repeating: "a long pasted question ", count: 30)), three)
+        XCTAssertFalse(view.askField.usesSingleLineMode)
+        XCTAssertTrue(view.askField.cell?.wraps ?? false)
+        XCTAssertTrue(view.askLine.isHidden)
+        c.apply(.update(ask("", "Listening…")))
+        layout(c)
+        XCTAssertFalse(view.askLine.isHidden)
+        XCTAssertEqual(view.askLine.stringValue, "Listening…")
+        XCTAssertEqual(view.askLine.textColor, Tokens.Color.pillLabelSecondary)
+        XCTAssertEqual(view.askLine.accessibilityIdentifier(), "ask-line")
+        // The rig finds the box by this id (spec 1049 AC-9, AC-10; e2e::panel_dictation_into_box).
+        XCTAssertEqual(view.askField.accessibilityIdentifier(), "ask")
+        XCTAssertGreaterThan(view.askField.frame.minY, view.askLine.frame.maxY - 1, "under the box")
+        c.apply(.update(ask("", "")))
+        XCTAssertTrue(view.askLine.isHidden)
+        XCTAssertNil(view.askLine.toolTip)
+        c.apply(.close(cause: 0))
+    }
+
+    /// 5.5 (Rust, slice 5): the line under the box carries any quiet dictation message ("Nothing
+    /// heard", "Copied", an edit's), in the secondary colour at the web sheet's size; a long one
+    /// wraps to two lines at most, then ends with "…", its whole text in the tooltip.
+    func testTheLineUnderTheBoxIsAnyQuietMessageInTwoLinesAtMost() throws {
+        let ask: (String) -> [UInt8] = { line in
+            self.todo { ($0["ask"] as! NSMutableDictionary)["line"] = line }
+        }
+        let (c, _) = try todoPanel()
+        let view = try XCTUnwrap(c.panel?.panelView)
+        let line = view.askLine
+        XCTAssertEqual(line.font?.pointSize, Tokens.Text.subheadline)
+        XCTAssertEqual(line.textColor, Tokens.Color.pillLabelSecondary)
+        for message in ["Nothing heard", "Copied"] {
+            c.apply(.update(ask(message)))
+            layout(c)
+            XCTAssertFalse(line.isHidden)
+            XCTAssertEqual(line.stringValue, message)
+            XCTAssertEqual(line.toolTip, message)
+        }
+        let oneLine = line.frame.height
+        let long = "Your words were kept as raw text because the cleanup provider did not answer in time; "
+            + "they are in History, and the cleaned text will replace them when the provider answers again."
+        c.apply(.update(ask(long)))
+        layout(c)
+        XCTAssertEqual(line.stringValue, long)
+        XCTAssertEqual(line.toolTip, long, "the whole text in the tooltip")
+        XCTAssertEqual(line.maximumNumberOfLines, 2)
+        XCTAssertTrue(line.cell?.truncatesLastVisibleLine ?? false, "ends with …")
+        XCTAssertGreaterThan(line.frame.height, oneLine * 1.5, "it wraps")
+        XCTAssertLessThan(line.frame.height, oneLine * 2.5, "to two lines at most")
+        XCTAssertLessThanOrEqual(line.frame.maxX, view.bounds.maxX - Tokens.Space.n3)
+        c.apply(.close(cause: 0))
+    }
+
+    /// Rust, slice 5 (interface.md): a dictation's failure is the red `note` with no Retry on
+    /// every tab: To do, Chat (empty or with turns) and Dictations.
+    func testADictationFailureIsTheRedLineOnEveryTab() throws {
+        let failure = "Couldn't reach the speech service"
+        let note: (NSMutableDictionary) -> Void = { $0["note"] = failure; $0["retry"] = false }
+        let (c, _) = try todoPanel()
+        let view = try XCTUnwrap(c.panel?.panelView)
+        for (name, model) in [
+            ("to do", todo(note)), ("chat", chat("v1-chat.json", note)),
+            ("chat empty", chat("v1-chat-empty.json", note)), ("dictations", dictations(note)),
+        ] {
+            c.apply(.update(model))
+            layout(c)
+            XCTAssertFalse(view.noteLine.isHidden, name)
+            XCTAssertFalse(view.noteLabel.isHidden, name)
+            XCTAssertEqual(view.noteLabel.stringValue, failure, name)
+            XCTAssertEqual(view.noteLabel.textColor, Tokens.Color.redText, name)
+            XCTAssertTrue(view.retryButton.isHidden, "\(name): no Retry")
+            XCTAssertGreaterThan(view.noteLine.frame.height, 0, name)
+        }
         c.apply(.close(cause: 0))
     }
 }

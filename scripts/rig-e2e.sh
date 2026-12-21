@@ -114,7 +114,9 @@ finish() {
 # `websheet` is `panel` launched without HYPERME_NATIVE_PANEL: the web quick sheet the owner uses
 # until slice 7 turns the native panel on. `empty`, no press and no Google account: To do has
 # nothing (AC-7's empty line). `dayturn`, no press, no Google account and one overdue task, with
-# the day starting 3 to 4 minutes after the scenario is written (the header's date turn). `hidden`, no press, with Hyper hidden ("Show while
+# the day starting 3 to 4 minutes after the scenario is written (the header's date turn).
+# `tabturn`, no press, no Google account and no task, with the day starting 2 to 3 minutes after
+# the scenario is written (the opening tab at a new day, AC-7). `hidden`, no press, with Hyper hidden ("Show while
 # idle" off, AC-10b). Spec 1037's
 # `auto`, no timed press: its config is made Automatic after its first launch (start_app), and its
 # command is pressed when its test asks (/rig/press). Spec 1037's `nokey`, no press: Automatic's
@@ -127,10 +129,18 @@ finish() {
 # the long words and later ones with the retried words, 3 s after each end of speech so
 # "Retrying…" stays long enough to read, and the cleanup stand-in answers each by its words
 # (`said_has`, newest first, since a request may also carry the text before the cursor, an earlier
-# dictation's). Every start scripts the two add_tasks calls of
-# #1027.
+# dictation's). Spec 1049's `chat` (slice 5), no timed press and no Google account: its first test
+# asks three questions through the box's command, and the cleanup stand-in answers each by its
+# words (newest first: a request carries the thread's earlier turns), the fourth question's answer
+# streamed a word at a time (`piece_ms`), and a dictation's words; the speech stand-in says
+# BOX_SAID 1.5 s after each end of speech, so the box's "Writing…" can be read. `cards`, no press
+# and no Google account: one task due 11 to 12 minutes after the scenario is written (`due_at`),
+# whose nudge rises ten minutes before, at the time in cards/nudge.at; it keeps the quiet time of
+# two minutes, since its panel stays open about a minute. `idle` is `chat` with no thread and a
+# quiet time of PANEL_IDLE_S (HYPERME_RIG_SHEET_IDLE_MS). Every start scripts the two add_tasks
+# calls of #1027.
 scenario() {
-  local dir="$work" text="$cleaned" said="remind me to water the plants on friday" delay=120
+  local dir="$work" text="$cleaned" said="remind me to water the plants on friday" delay=120 lead
   if [ "$1" != main ]; then
     dir="$work/$1"
     text="$reply"
@@ -152,6 +162,10 @@ scenario() {
     said="meet me at the harbour at six"
     delay=3000
   fi
+  if [ "$1" = chat ] || [ "$1" = idle ]; then
+    said=$BOX_SAID
+    delay=1500
+  fi
   mkdir -p "$dir"
   {
     echo "data_dir = \"$dir/data\""
@@ -159,8 +173,12 @@ scenario() {
     if [ "$1" = hidden ]; then echo "hide_hyper = true"; fi
     # Spec 1049 AC-7 (`dayturn`): the day starts on a whole minute 3 to 4 minutes from now, local,
     # so the panel's header can be seen to turn; panel_date_turns reads the time from turn.at.
-    if [ "$1" = dayturn ]; then
-      turn=$((($(date +%s) + 180) / 60 * 60 + 60))
+    # `tabturn`'s starts 2 to 3 minutes from now: its panel is closed across the turn, so it needs
+    # no minute open before it; panel_opens_on_the_right_tab reads the time from turn.at.
+    if [ "$1" = dayturn ] || [ "$1" = tabturn ]; then
+      lead=180
+      if [ "$1" = tabturn ]; then lead=120; fi
+      turn=$((($(date +%s) + lead) / 60 * 60 + 60))
       echo "$turn" > "$dir/turn.at"
       echo "day_start = \"$(python3 -c 'import sys, time; print(time.strftime("%H:%M", time.localtime(int(sys.argv[1]))))' "$turn")\""
     fi
@@ -187,6 +205,15 @@ scenario() {
       printf '[[cleanup.replies]]\nsaid_has = "harbour"\ntext = "%s"\n' "$DICTATION_RETRIED"
       printf '[[cleanup.replies]]\nsaid_has = "quarterly"\ntext = "%s"\n' "$DICTATION_LONG"
       printf '[[cleanup.replies]]\nsaid_has = "lighthouse"\ntext = "%s"\n' "$DICTATION_SHORT"
+    fi
+    if [ "$1" = chat ] || [ "$1" = idle ]; then
+      printf '[[cleanup.replies]]\nsaid_has = "%s"\ntext = "%s"\n' "$BOX_SAID" "$BOX_WORDS"
+      printf '[[cleanup.replies]]\nsaid_has = "%s"\ntext = "%s"\npiece_ms = %s\n' "$CHAT_STREAM_Q" "$CHAT_STREAM_A" "$CHAT_PIECE_MS"
+      printf '[[cleanup.replies]]\nsaid_has = "%s"\ntext = "%s"\n' "$CHAT_Q5" "$CHAT_A5"
+      printf '[[cleanup.replies]]\nsaid_has = "%s"\ntext = "%s"\n' "$CHAT_Q4" "$CHAT_A4"
+      printf '[[cleanup.replies]]\nsaid_has = "%s"\ntext = "%s"\n' "$CHAT_Q3" "$CHAT_A3"
+      printf '[[cleanup.replies]]\nsaid_has = "%s"\ntext = "%s"\n' "$CHAT_Q2" "$CHAT_A2"
+      printf '[[cleanup.replies]]\nsaid_has = "%s"\ntext = "%s"\n' "$CHAT_Q1" "$CHAT_A1"
     fi
     if [ "$1" = lang ]; then
       printf '[[cleanup.replies]]\nsystem_has = "%s"\ntext = "%s"\n' "$english_rule" "$english_answer"
@@ -225,9 +252,18 @@ scenario() {
     # Spec 1049 AC-7 (`dayturn`): one overdue task and nothing with an "in …" line or a mail age,
     # so the only time To do reads again by itself is the day's turn.
     if [ "$1" = dayturn ]; then printf '[[tasks]]\ntitle = "Renew the passport"\ndue_days = -2\n'; fi
+    # Spec 1049 AC-10a (`cards`): a task due on a whole minute 11 to 12 minutes from now, whose
+    # nudge rises ten minutes before it (tasks::nudges), 1 to 2 minutes after the start;
+    # panel_holds_cards reads that time.
+    if [ "$1" = cards ]; then
+      due=$((($(date +%s) + 720) / 60 * 60))
+      echo $((due - 600)) > "$dir/nudge.at"
+      printf '[[tasks]]\ntitle = "%s"\ndue_at = %s\n' "$CARD_TASK" "$due"
+    fi
     # Spec 1049 AC-7's empty To do (`empty`): no Google account, so no event, no mail and nothing
-    # waiting; no task either. Nor `dayturn`'s, nor `dictations`'.
-    if [ "$1" != empty ] && [ "$1" != dayturn ] && [ "$1" != dictations ]; then
+    # waiting; no task either. Nor `dayturn`'s, `tabturn`'s, `dictations`', `chat`'s, `idle`'s or
+    # `cards`'.
+    if [ "$1" != empty ] && [ "$1" != dayturn ] && [ "$1" != tabturn ] && [ "$1" != dictations ] && [ "$1" != chat ] && [ "$1" != idle ] && [ "$1" != cards ]; then
     echo "[google]"
     case "$1" in
       panel | panel-twelve | websheet) echo "seed = \"$root/rig/google/panel.toml\"" ;;
@@ -295,9 +331,13 @@ launch() {
   # Spec 1049 R-17a: the native quick panel in place of the web sheet, until slice 7.
   # Spec 1049 R-11: the perf marks (`drawn draft`, `panel left …`) panel_draft_takes_the_frame reads.
   # `websheet` keeps the web sheet: the switch is on only when it is exactly 1.
-  local native=1
+  local native=1 idle_ms idle_env=()
   if [ "$started" = websheet ]; then native=""; fi
-  HYPERME_PERF_LOG="$work/perf.log" HYPERME_NATIVE_PANEL=$native HYPERME_NO_WALKTHROUGH=1 HYPERME_RIG="$1" TAURI_WEBDRIVER_PORT=$port "$binary" >> "$work/app.out" 2>&1 &
+  # Spec 1049 AC-10a: the `idle` start's quiet time (sheet_idle_ms_of), read once by a rig build;
+  # every other start keeps two minutes.
+  idle_ms=$(sheet_idle_ms_of "$started")
+  if [ -n "$idle_ms" ]; then idle_env=("HYPERME_RIG_SHEET_IDLE_MS=$idle_ms"); fi
+  env ${idle_env[@]+"${idle_env[@]}"} HYPERME_PERF_LOG="$work/perf.log" HYPERME_NATIVE_PANEL=$native HYPERME_NO_WALKTHROUGH=1 HYPERME_RIG="$1" TAURI_WEBDRIVER_PORT=$port "$binary" >> "$work/app.out" 2>&1 &
   pid=$!
   until_n 60 ready || return 1
   session=$(wd POST /session '{"capabilities":{}}' | jq -r '.value.sessionId // empty')
@@ -312,6 +352,13 @@ swiftc -O "$root/scripts/rig-windows.swift" -o "$work/rig-windows" 2> "$work/rig
   || say "#   scripts/rig-windows.swift did not compile; Hyper's window is not looked for"
 # shellcheck disable=SC2329 # called by the lib's tests
 rw() { "$work/rig-windows" "$@"; }
+# Spec 1049 slice 5: the live job's gesture helper, for the one real click an end to end check
+# makes (a click on a Chat question, which Swift alone tells apart; panel_chat_click_copies).
+if swiftc -O "$root/rig/fixture/Gesture.swift" -o "$work/gesture" 2> "$work/gesture-build.txt"; then
+  export RIG_GESTURE="$work/gesture"
+else
+  say "#   rig/fixture/Gesture.swift did not compile; no real click is made"
+fi
 
 # AC-32 (spec 975): every packet of the run, from before the app starts.
 capture_start

@@ -8,10 +8,16 @@
 //   gesture doubleclick <x> <y>
 //                              the pointer there, then two left clicks as a double-click: the
 //                              second press and release carry click state 2 (spec 1049 AC-7)
-//   gesture key escape|down|return|shift_return|cmd_z|cmd_return hid|session
+//   gesture key escape|down|left|return|shift_return|cmd_z|cmd_a|cmd_return|a|tab|cmd_2|cmd_4|option_space hid|session
 //                              one press of that key, with its modifier when it has one, at that
 //                              level (spec 1049 slice 3: the panel's keys as a hand types them;
-//                              slice 4: ⌘↵, paste again)
+//                              slice 4: ⌘↵, paste again; slice 5: Tab, ⌘2 and ⌘4 in the ask box,
+//                              and ⌥Space, the quick panel's own shortcut; ← and ⌘A, the caret
+//                              and the whole text in the ask box)
+//   gesture type <text> hid|session
+//                              that text typed one character at a time, each a key press and
+//                              release carrying the character, as a keyboard's keys do (spec 1049
+//                              AC-10: the ask box's text typed as a hand types it, run 50668125428)
 //   gesture dock <pid>         one left click on that app's tile in the Dock (#1028), found
 //                              through the Dock's accessibility; prints the point clicked
 //   gesture minimise <pid>     one left click on the minimise button of that app's one window
@@ -45,7 +51,7 @@ guard env["GITHUB_ACTIONS"] == "true", env["RUNNER_ENVIRONMENT"] == "github-host
 }
 
 func usage() -> Never {
-    FileHandle.standardError.write("usage: gesture move X Y | click X Y | doubleclick X Y | drag X1 Y1 X2 Y2 SECONDS | key escape|down|return|shift_return|cmd_z|cmd_return hid|session | dock PID | minimise PID | title PID | frame PID | switch | hold fn|right_option MS hid|session\n".data(using: .utf8)!)
+    FileHandle.standardError.write("usage: gesture move X Y | click X Y | doubleclick X Y | drag X1 Y1 X2 Y2 SECONDS | key escape|down|left|return|shift_return|cmd_z|cmd_a|cmd_return hid|session | type TEXT hid|session | dock PID | minimise PID | title PID | frame PID | switch | hold fn|right_option MS hid|session\n".data(using: .utf8)!)
     exit(64)
 }
 
@@ -265,7 +271,10 @@ case "key":
     // Virtual key codes as a US keyboard sends them; the flags are written out on the line before
     // each post (issue 960), Shift or Command on the press of ⇧↵, ⌘Z and ⌘↵ only.
     // `a`: a plain letter, typing into the app in front (spec 1049 5.4: it lets the panel keys go).
-    let codes: [String: CGKeyCode] = ["escape": 53, "down": 125, "return": 36, "shift_return": 36, "cmd_z": 6, "cmd_return": 36, "a": 0]
+    // Slice 5: Tab, ⌘2 and ⌘4 typed in the ask box; ⌥Space, the panel's shortcut (Option on the
+    // press of the space bar).
+    let codes: [String: CGKeyCode] = ["escape": 53, "down": 125, "left": 123, "return": 36, "shift_return": 36, "cmd_z": 6, "cmd_a": 0,
+                                      "cmd_return": 36, "a": 0, "tab": 48, "cmd_2": 19, "cmd_4": 21, "option_space": 49]
     guard args.count == 3, let code = codes[args[1]], ["hid", "session"].contains(args[2]) else { usage() }
     let at: CGEventTapLocation = args[2] == "hid" ? .cghidEventTap : .cgSessionEventTap
     for down in [true, false] {
@@ -276,14 +285,35 @@ case "key":
         if down && args[1] == "shift_return" {
             event.flags = .maskShift
             event.post(tap: at)
-        } else if down && (args[1] == "cmd_z" || args[1] == "cmd_return") {
+        } else if down && ["cmd_z", "cmd_a", "cmd_return", "cmd_2", "cmd_4"].contains(args[1]) {
             event.flags = .maskCommand
+            event.post(tap: at)
+        } else if down && args[1] == "option_space" {
+            event.flags = .maskAlternate
             event.post(tap: at)
         } else {
             event.flags = []
             event.post(tap: at)
         }
         usleep(60_000)
+    }
+case "type":
+    // Each character is a press and a release of one key that carries it (a virtual key of 0 with
+    // the character as its Unicode string), with no modifier: the field editor inserts it as it
+    // inserts a keyboard's character, and reports the edit as typing does.
+    guard args.count == 3, !args[1].isEmpty, ["hid", "session"].contains(args[2]) else { usage() }
+    let at: CGEventTapLocation = args[2] == "hid" ? .cghidEventTap : .cgSessionEventTap
+    for character in args[1] {
+        let units = Array(String(character).utf16)
+        for down in [true, false] {
+            guard let event = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: down) else {
+                fail("the key event for '\(character)' could not be made")
+            }
+            event.keyboardSetUnicodeString(stringLength: units.count, unicodeString: units)
+            event.flags = []
+            event.post(tap: at)
+            usleep(30_000)
+        }
     }
 case "hold":
     // A modifier key's press and release are flags-changed events with that key's code; the flags

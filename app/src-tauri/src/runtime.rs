@@ -854,10 +854,14 @@ impl crate::status_panel::StatusApp for AppHandle {
     fn touch_sheet(&self) {
         touch_sheet(self);
     }
-    fn ask_status(&self, line: String) {
+    fn ask_status(&self, line: String, failed: bool) {
+        // Spec 1049 5.5, spec 391 R-26: the native panel's box says it too.
+        crate::quick_panel::mac::ask_status(self, line.clone(), failed);
         let _ = events::AskStatus(line).emit_to(self, PILL);
     }
     fn ask_phase(&self, phase: crate::sheet_panel::BoxPhase) {
+        // Spec 1049 5.5: the native panel's box shows it too.
+        crate::quick_panel::mac::ask_phase(self, phase);
         let _ = events::AskPhase(phase).emit_to(self, PILL);
     }
 }
@@ -1168,6 +1172,7 @@ async fn show_statuses(app: AppHandle, mut statuses: mpsc::UnboundedReceiver<Sta
             crate::native_bubble::mac::dictation_ended(&app);
         }
         let idle_box = idle_box.map(|(target, keys_back)| {
+            crate::quick_panel::mac::ask_phase(&app, crate::sheet_panel::BoxPhase::Idle);
             let _ = events::AskPhase(crate::sheet_panel::BoxPhase::Idle).emit_to(&app, PILL);
             // Esc in the box during its dictation: the sheet's keys come back now.
             if let Some(generation) = keys_back {
@@ -1297,11 +1302,18 @@ async fn show_statuses(app: AppHandle, mut statuses: mpsc::UnboundedReceiver<Sta
         // Review of PR 568: a field counts only while the panel really is key. An Edit form whose
         // panel lost the keyboard to another app (a click there) lets go of it now, so the words
         // go to that app; the box lets go on its own blur, and this catches one it missed.
-        if status == Status::Recording
-            && held_field() != crate::sheet_panel::Target::App
-            && !panel_key_now(app.clone()).await
-        {
-            release_stale_field(&app);
+        // Spec 1049 AC-10, #1107: the native panel's box counts while the native panel is key,
+        // not the pill's panel (E2E run 50668125428: the box let go at every dictation into it).
+        if crate::sheet_panel::checks_field_at(&status, held_field()) {
+            let keys = panels_key_now(app.clone()).await;
+            if crate::sheet_panel::field_stale(
+                held_field(),
+                crate::quick_panel::mac::enabled(),
+                keys.pill,
+                keys.native,
+            ) {
+                release_stale_field(&app);
+            }
         }
         let hyper_shown = crate::native_bubble::mac::draws_dictation();
         let change = crate::status_panel::one_status(&app, &status, idle_box, hyper_shown);
@@ -3692,6 +3704,12 @@ pub(crate) fn claim_ask_cursor(app: &AppHandle) -> Result<(), String> {
     Ok(())
 }
 
+/// A dictation runs (spec 1049 7.6): the native box's ↵ waits while one asked for has had no
+/// phase yet, as the web box's `awaitingPhase`.
+pub fn dictation_busy(app: &AppHandle) -> bool {
+    lock(app).busy
+}
+
 /// A click on the ask box's microphone (spec 391, R-16, R-23): on the open sheet with nothing
 /// running, the box takes the cursor and a dictation starts into it, sent where the hotkey's
 /// key-down goes; a second click sends the key-up, as releasing the key would. `cancel` (Esc in
@@ -3980,32 +3998,67 @@ pub fn pasting(on: bool) {
     });
 }
 
-/// Whether the pill's panel is the key window now (issue 561): `false` at once when nothing is
-/// on it, so a dictation at rest never waits on the main thread; otherwise asked there. Not
-/// knowing (no answer in time) counts as key, so the words are only copied.
+/// Which of HyperMe's panels is the key window now: the pill's, and the native quick panel
+/// (spec 1049), whose ask box is on its own window.
+#[derive(Debug, Clone, Copy)]
+struct PanelsKey {
+    pill: bool,
+    native: bool,
+}
+
+impl PanelsKey {
+    /// Whether either panel is key, so a paste would land in HyperMe (issue 561).
+    fn any(self) -> bool {
+        self.pill || self.native
+    }
+}
+
+/// Whether one of HyperMe's panels (the pill's, or the native quick panel) is the key window now
+/// (issue 561), so a paste would land in it: `false` at once when nothing is on them, so a
+/// dictation at rest never waits on the main thread; otherwise asked there. Not knowing (no
+/// answer in time) counts as key, so the words are only copied.
 async fn panel_key_now(app: AppHandle) -> bool {
+    panels_key_now(app).await.any()
+}
+
+/// Each panel's key state, as [`panel_key_now`] asks it; not knowing counts as key for both.
+async fn panels_key_now(app: AppHandle) -> PanelsKey {
     use tauri_nspanel::NSWindow;
+    const UNKNOWN: PanelsKey = PanelsKey {
+        pill: true,
+        native: true,
+    };
+    // Issue 561: a rig build may say which panel is key (`POST /rig/panels-key`), so a test
+    // reaches a key panel while no field of HyperMe's holds the keyboard.
+    #[cfg(feature = "rig")]
+    if let Some((pill, native)) = crate::rig::panels_key() {
+        return PanelsKey { pill, native };
+    }
     if !PANEL_SHOWING.load(Ordering::SeqCst) {
-        return false;
+        return PanelsKey {
+            pill: false,
+            native: false,
+        };
     }
     let (tx, rx) = tokio::sync::oneshot::channel();
     let handle = app.clone();
     let asked = app.run_on_main_thread(move || {
-        let key = handle
+        let pill = handle
             .get_webview_panel(PILL)
             .map(|panel| {
                 let window: &NSWindow = panel.as_panel();
                 window.isKeyWindow()
             })
             .unwrap_or(false);
-        let _ = tx.send(key);
+        let native = crate::quick_panel::mac::key_on_main();
+        let _ = tx.send(PanelsKey { pill, native });
     });
     if asked.is_err() {
-        return true;
+        return UNKNOWN;
     }
     match tokio::time::timeout(PANEL_KEY_WAIT, rx).await {
-        Ok(Ok(key)) => key,
-        _ => true,
+        Ok(Ok(keys)) => keys,
+        _ => UNKNOWN,
     }
 }
 
@@ -4035,6 +4088,8 @@ pub fn to_field(app: &AppHandle, text: &str, panel_key: bool) -> crate::sheet_pa
     let words = words_go(latched, held_field(), field_shown, panel_key);
     match words {
         Words::Box => {
+            // Spec 1049 5.5: into the native panel's box at its caret.
+            crate::quick_panel::mac::ask_text(app, text);
             let _ = events::AskText(text.to_owned()).emit_to(app, PILL);
         }
         Words::Form => {
@@ -4707,6 +4762,17 @@ mod tests {
         assert!(!menu_moves_keys(Some(crate::sheet_panel::KIND), true));
         assert!(!menu_moves_keys(None, false));
         assert!(!menu_moves_keys(Some("card"), false));
+    }
+
+    /// Issue 561 (spec 1049 AC-10): words for the app are only copied while either of HyperMe's
+    /// panels is key, the pill's or the native quick panel, and pasted only when neither is.
+    #[test]
+    fn either_panel_key_holds_the_paste() {
+        let key = |pill, native| PanelsKey { pill, native }.any();
+        assert!(!key(false, false));
+        assert!(key(true, false));
+        assert!(key(false, true));
+        assert!(key(true, true));
     }
 
     /// Spec 1037, R-9 (the owner's Q-8): the command key's key-down is sent as a command and then

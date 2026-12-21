@@ -1,0 +1,45 @@
+{
+  "ask": {
+    "caret": 0,
+    "line": "",
+    "phase": "idle",
+    "placeholder": "Ask Hyper",
+    "text": ""
+  },
+  "chat": {
+    "fresh": false,
+    "thread": false,
+    "turns": []
+  },
+  "date": "Thursday 17 December",
+  "done_line": null,
+  "empty": "No chats yet",
+  "held": true,
+  "info": null,
+  "menu": null,
+  "more": null,
+  "note": null,
+  "offer": null,
+  "retry": false,
+  "rows": [],
+  "selected": null,
+  "tab": 1,
+  "tabs": [
+    {
+      "count": null,
+      "id": "tab:todo",
+      "title": "To do"
+    },
+    {
+      "count": null,
+      "id": "tab:chat",
+      "title": "Chat"
+    },
+    {
+      "count": null,
+      "id": "tab:dictations",
+      "title": "Dictations"
+    }
+  ],
+  "v": 1
+}

@@ -449,6 +449,14 @@ pub enum Do {
     Summarise(TaskId),
     /// Open in HyperMe at this task (⋯).
     Open(TaskId),
+    /// ⌘↑ on a selected waiting item (Q-8, 4.3): its own place, as Review, then the panel closes.
+    /// `place` is looked up from the caller's places while To do's state is still held (the
+    /// runtime's `key`), so no later read can drop it; with none found the panel opens To do's
+    /// page instead, and still closes.
+    OpenWaiting {
+        row: String,
+        place: Option<hyperme_core::sheet::Place>,
+    },
     /// "n more in HyperMe" or the header's "Open in HyperMe": Home at To do's place
     /// (`sheet_pop_out`), as ⌘↑.
     PopOut,
@@ -585,6 +593,14 @@ impl Todo {
         self.selected
             .and_then(|i| rows.get(i))
             .map(|(r, _)| r.id.clone())
+    }
+
+    /// What the selected row acts on at `now_ms`, for ⌘↑ (Q-8, [`crate::quick_panel::pop_out_to`]).
+    pub fn selected_target(&self, now_ms: u64) -> Option<Target> {
+        let rows = self.rows(now_ms);
+        self.selected
+            .and_then(|i| rows.into_iter().nth(i))
+            .map(|(_, t)| t)
     }
 
     /// A mail row is selected at `now_ms`: only then is ⇧↵ the panel's (its ⋯ menu); otherwise

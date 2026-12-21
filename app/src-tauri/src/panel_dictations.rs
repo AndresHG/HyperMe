@@ -142,6 +142,11 @@ impl Dictations {
             .map(|d| row_id(d.id))
     }
 
+    /// The selected dictation, for ⌘↑ (Q-8, [`crate::quick_panel::pop_out_to`]).
+    pub fn selected_dictation(&self) -> Option<DictationId> {
+        self.selected.and_then(|i| self.items.get(i)).map(|d| d.id)
+    }
+
     /// A number for the read about to start ([`Dictations::newer_read`]).
     pub fn next_read(&mut self) -> u64 {
         self.serial += 1;

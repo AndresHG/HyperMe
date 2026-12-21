@@ -328,7 +328,17 @@ The selected segment moves in a 180 ms spring, and the content cross-fades in 12
   tasks and the backlog stay in Home (feedback item 5 said this is fine). Its count is the rows that
   need doing, the event left out. The name "To do" reads his "el todo" and feedback item 4's word;
   it can change on his word without changing anything else.
-- **Chat** as spec 391 R-20.
+- **Chat** as spec 391 R-20. *(owner, 20 December 2026, slice 5)* It opens scrolled to the
+  newest turn, with the thread's earlier turns above it. While an answer streams the view follows
+  it to the end, unless the owner has scrolled up; then it stays where he put it. A click on a
+  finished answer copies the whole answer and shows the quiet "Copied" line, as a dictation does
+  ("Quizá pulsando sobre el mensaje?"). A click on a link in an answer opens the link and copies
+  nothing. A click on a question, on "Thinking…", on an answer still streaming or on a failed one
+  copies nothing. **New** empties the tab until the next question or until the panel closes; the
+  next opening shows the newest thread again. A link opens in the browser and the panel stays
+  open, as Join does. With the cursor not in the box, ↑, ↓ and ↵ do nothing on Chat and do not
+  reach the app in front. An answer still coming when the panel closes keeps going, and the next
+  opening shows it, streaming if it still is.
 - **Dictations**: the last ten, one short line each, cut with an ellipsis; a click copies, a
   double-click opens it in History (R-12), ⌘↵ pastes again, Retry on a failed one (spec 391 R-21).
 
@@ -716,14 +726,17 @@ and while the panel shrinks the offset is the one geometry gives for that frame.
   rows it shows ten, the event line and "2 more in HyperMe"; showing it clears both parts of the
   ring; an empty To do says "Nothing to do yet. Ask "Hyper, add a task …"", and Chat and
   Dictations say spec 391 R-22's lines; the panel opens on To do while the ring is on and the first time each day, otherwise on
-  the last tab; a dictation's line is cut to one line; Chat shows the thread, New and "Older chats in HyperMe"; a click on a
+  the last tab; a dictation's line is cut to one line; Chat shows the thread scrolled to its newest turn, New and "Older chats in HyperMe", a click on a
+  finished answer copies it and says "Copied", a click on its link opens the link and copies
+  nothing, and a click on a question copies nothing; a click on a
   dictation puts its text on the clipboard at once, ⌘↵ pastes it again into the fixture, a failed
   one shows Retry, a double-click opens History at it, and ↵ on a selected one copies it; a mail
   row says its thread's age (frames A and C), and while the panel shows, To do reads again by
   itself on the minute and at the day's turn, when its header says the new day. [check:
   e2e::panel_tabs_show_the_seed, e2e::panel_reads_again_on_the_minute, e2e::panel_date_turns,
   e2e::panel_opens_on_the_right_tab, e2e::panel_dictation_actions, e2e::panel_dictations_empty,
-  e2e::panel_dictations_follow_new_ones, live::panel_paste_again]
+  e2e::panel_dictations_follow_new_ones, e2e::panel_chat_shows_the_thread,
+  e2e::panel_chat_click_copies, e2e::panel_chat_retry_reads_again, live::panel_paste_again]
 - AC-8 (R-10, R-11, R-13, R-14a): end to end: a hovered and a selected mail row show Reply, Draft
   and ⋯; Reply opens the thread's Gmail address (the rig records the URL opened); Draft closes the
   panel and opens the Draft panel at the panel's frame for that thread, with the panel gone; the
@@ -745,7 +758,7 @@ and while the panel shrinks the offset is the one geometry gives for that frame.
   gives it back to the fixture with the text kept, a second Esc closes; after the panel is closed
   and opened three times, the box still takes the cursor; ⌘1 to ⌘3 switch tabs, also while the box
   has the cursor (and the text is kept), Tab and ⌘4 do nothing. [check: live::panel_focus_stays,
-  live::panel_keys_release, live::panel_ask_box_cursor]
+  live::panel_keys_release, live::panel_ask_box_cursor, live::panel_dictation_pastes]
 - AC-10 (spec 391 R-23, R-26's dictation amendment, R-53): end to end: a typed question streams
   its answer on the Chat tab, at most one update per frame; "Hyper, add a task …" closes the panel
   and shows the task card beside Hyper; a scripted dictation while the box has the cursor puts its
@@ -753,14 +766,20 @@ and while the panel shrinks the offset is the one geometry gives for that frame.
   sends nothing; Esc while listening cancels it and nothing lands; a link in an answer opens
   through `chat_open_link` (the rig records the URL). [check:
   e2e::panel_ask_reaches_chat, e2e::panel_ask_command_card, e2e::panel_dictation_into_box,
-  quick_panel::tests::ask_enter_phases]
+  e2e::panel_box_waits_for_a_dictation, quick_panel::tests::ask_enter_phases,
+  quick_panel::tests::a_stream_is_drawn_at_most_once_a_frame, live::panel_key_holds_the_paste]
 - AC-10a (spec 391 R-26, R-53, R-27, Q-8): end to end with the rig's clock: two quiet minutes close
   the panel, a pointer over it or a drag delays it, and it counts from the drop; a click outside
   closes it and reaches the fixture; a morning card due while it is open does not show, rings Hyper,
   and rises after it closes; a Draft parked by a click on Hyper comes back when the panel closes;
-  ⌘↑ opens Home on the tab's place (and on the selected row's, if Q-8 is yes). [check:
+  ⌘↑ opens Home on the tab's place, and with a task, a mail thread or a dictation selected on that
+  row's place, as its Open in HyperMe or its double-click does, and with a waiting item selected
+  on that item's own place, as its Review does (Q-8: yes; 4.3's table). [check:
   e2e::panel_idle_close, live::panel_click_outside, e2e::panel_holds_cards,
-  e2e::panel_parked_draft_returns, e2e::panel_pop_out]
+  e2e::panel_parked_draft_returns, e2e::panel_pop_out, e2e::panel_pop_out_opens_the_row,
+  e2e::panel_pop_out_opens_waiting_and_mail, quick_panel::tests::pop_out_opens_the_selected_row,
+  quick_panel::tests::the_pop_out_key_opens_the_selected_row,
+  QuickPanelTests::testTheRowDrawnSelectedIsSelectedToAccessibility]
 - AC-10b (R-14c): ⌥Space with "Show while idle" off opens the panel with the cursor in the box,
   with no parent window and Hyper still hidden. [check: e2e::panel_shortcut_hyper_hidden]
 
@@ -896,6 +915,12 @@ Plain product choices. Each has the recommended default; the coordinator asks.
 **The owner's answers, 17 December 2026**, by button in the coordinator's session, recorded on
 PR #1056: Q-2 and Q-3 "Se queda en su lado" (the recommended option); Q-5 to Q-12 "Vale todo" (every
 recommendation accepted, Q-11 and Q-12 included); Q-4 changed as above.
+
+**The owner's answers, 20 December 2026**, for slice 5's Chat tab, by button in the coordinator's
+session: opening at the newest turn, following a streaming answer, New until the next question or
+the close, a link opening with the panel left open, ↑ ↓ ↵ doing nothing on Chat, and an answer
+that keeps going after the close: "Sí, así vale". Copying: "Quizá pulsando sobre el mensaje?",
+built as a click on a finished answer copying it (section 5.7).
 
 **Open, not in this version:** a Dictionary tab in the panel (his words: "si en el quick panel puede
 tener sentido el diccionario"). The fourth tab's room is kept for it or for something else; it gets

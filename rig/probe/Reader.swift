@@ -183,6 +183,13 @@ case "fixture":
         override func isAccessibilitySelected() -> Bool { picked }
     }
 
+    // Spec 1049 AC-10a, Q-8: a row built as the panel's rows are (QuickPanelRowView: a group, set
+    // with setters, its selection from `isAccessibilitySelected`), drawn selected; a reader in
+    // another process must read it selected, as the live job's checks of the highlight do.
+    final class PanelRow: NSView {
+        override func isAccessibilitySelected() -> Bool { true }
+    }
+
     final class Delegate: NSObject, NSApplicationDelegate {
         var window: NSWindow!
         let log: String
@@ -209,6 +216,12 @@ case "fixture":
                 row.setAccessibilityLabel(label)
                 content.addSubview(row)
             }
+            let probe = PanelRow(frame: NSRect(x: 20, y: 64, width: 320, height: 20))
+            probe.setAccessibilityElement(true)
+            probe.setAccessibilityRole(.group)
+            probe.setAccessibilityIdentifier("probe:panel-row")
+            probe.setAccessibilityLabel("Panel row")
+            content.addSubview(probe)
             let field = NSTextField(frame: NSRect(x: 20, y: 30, width: 320, height: 24))
             field.stringValue = "rig"
             field.setAccessibilityIdentifier("ask")

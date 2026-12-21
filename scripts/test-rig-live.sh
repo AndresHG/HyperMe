@@ -897,12 +897,13 @@ expect 0 "AC-8: no tree after a click on Hyper is not measured" hover_status_non
 # menu_keys_files <folder> [fault]: what rig-live.sh keeps for a run where every step happened;
 # a fault changes one of them as that step failing would.
 menu_keys_files() {
-  local d=$1 row='{"depth":2,"id":"row:mail:14","frame":[520,340,400,28]}' more='{"depth":3,"id":"more:mail:14"}'
-  local task='{"depth":2,"id":"row:task:3","frame":[520,312,400,28]}'
+  local d=$1 row='{"depth":2,"id":"row:mail:14","selected":false,"frame":[520,340,400,28]}' more='{"depth":3,"id":"more:mail:14"}'
+  local task='{"depth":2,"id":"row:task:3","selected":false,"frame":[520,312,400,28]}'
+  local drawn='{"depth":2,"id":"row:mail:14","selected":true,"frame":[520,340,400,28]}'
   local menu='{"depth":0,"role":"AXMenu"}\n{"depth":1,"role":"AXMenuItem","title":"Summarise in Chat"}\n{"depth":1,"role":"AXMenuItem","title":"Open in HyperMe"}\n{"depth":1,"role":"AXMenuItem","title":"Not now"}\n'
   mkdir -p "$d"
   printf '%s\n%s\n' "$task" "$row" > "$d/opened.jsonl"
-  printf '%s\n%s\n%s\n' "$task" "$row" "$more" > "$d/selected.jsonl"
+  printf '%s\n%s\n%s\n' "$task" "$drawn" "$more" > "$d/selected.jsonl"
   printf '%b' "$menu" > "$d/menu.jsonl"
   printf '%s\n' "$task" > "$d/chose.jsonl"
   printf '%s\n%s\n%s\n' "$task" "$row" "$more" > "$d/undone.jsonl"
@@ -935,6 +936,10 @@ menu_keys_files() {
     no_letgo) printf '%s\n%s\n' "$task" "$row" > "$d/letgo.jsonl" ;;
     no_letgo_read) rm "$d/letgo.jsonl" ;;
     nomail) sed -i.bak 's/row:mail:14/row:task:14/' "$d/opened.jsonl" ;;
+    not_drawn) printf '%s\n%s\n%s\n' "$task" "$row" "$more" > "$d/selected.jsonl" ;;
+    two_drawn) printf '%s\n%s\n%s\n' "${task/false/true}" "$drawn" "$more" > "$d/selected.jsonl" ;;
+    drawn_at_open) printf '%s\n%s\n' "$task" "$drawn" > "$d/opened.jsonl" ;;
+    drawn_after_letgo) printf '%s\n%s\n{"depth":2,"id":"click-to-choose"}\n' "$task" "$drawn" > "$d/letgo.jsonl" ;;
   esac
 }
 menu_keys_status() { # <want status> [fault]
@@ -945,11 +950,158 @@ menu_keys_status() { # <want status> [fault]
   [ "$got" = "$1" ]
 }
 expect 0 "AC-8: real ↓, ⇧↵, ↓ ↓ ↓ ↵, ⌘Z and Esc on the panel, none in the fixture, ⇧↵ with nothing selected in it, is ok" menu_keys_status 0
-for fault in selected_at_open no_select no_menu not_hidden not_undone no_menu2 menu_stays panel_closed leaked not_passed passed_twice menu_on_nothing click_at_open click_when_selected no_letgo no_letgo_read letter_swallowed letter_twice no_keys_log nomail; do
+for fault in selected_at_open no_select no_menu not_hidden not_undone no_menu2 menu_stays panel_closed leaked not_passed passed_twice menu_on_nothing click_at_open click_when_selected no_letgo no_letgo_read letter_swallowed letter_twice no_keys_log nomail not_drawn two_drawn drawn_at_open drawn_after_letgo; do
   expect 0 "AC-8: the panel's keys with '$fault' is red" menu_keys_status 1 "$fault"
 done
 menu_keys_none() { local got=0; menu_keys_verdict "$scratch/no-menu-keys" > /dev/null 2>&1 || got=$?; [ "$got" = 3 ]; }
 expect 0 "AC-8: no tree after a click on Hyper is not measured (the panel's keys)" menu_keys_none
+# --- Spec 1049 slice 5 (AC-9, AC-10, #1107, 5.4, 5.5): run 2e's verdicts, on made-up folders -----
+# good_folder <check> <folder>: what a passing run 2e keeps for that check; each case breaks one
+# thing in a fresh copy.
+s5_state() { printf 'state t active=%s key=%s front=1 responder=text sel=%s text=%s secure=0\n' "$1" "$2" "$3" "$4"; }
+good_folder() {
+  local d=$2 n
+  rm -rf "$d"
+  mkdir -p "$d"
+  printf '{"id":"tab:todo","value":1,"frame":[0,0,60,20]}\n{"id":"ask","role":"AXTextField","value":"","frame":[0,300,300,30]}\n' > "$d/opened.jsonl"
+  case "$1" in
+    focus)
+      for n in before open keys after; do s5_state 1 1 4,0 4 > "$d/$n.state"; done
+      echo yes > "$d/gone"
+      : > "$d/keys.txt"
+      ;;
+    release)
+      printf 'keydown code=0\nkeydown code=125\n' > "$d/keys.txt"
+      printf '{"id":"click-to-choose","value":"Click to choose"}\n' > "$d/letgo.jsonl"
+      ;;
+    box)
+      printf '{"id":"tab:todo","value":1}\n{"id":"ask","value":"","focused":true}\n' > "$d/focused.jsonl"
+      printf '{"id":"tab:todo","value":1}\n{"id":"ask","value":"aa","focused":true}\n' > "$d/typed.jsonl"
+      for n in chat tab cmd4; do printf '{"id":"tab:chat","value":1}\n{"id":"ask","value":"aa","focused":true}\n' > "$d/$n.jsonl"; done
+      printf '{"id":"tab:chat","value":1}\n{"id":"ask","value":"aa","focused":false}\n' > "$d/released.jsonl"
+      s5_state 1 1 4,0 4 > "$d/released.state"
+      echo yes > "$d/gone"
+      : > "$d/keys.txt"
+      for n in 1 2 3; do printf '{"id":"ask","value":"aa","focused":true}\n' > "$d/cycle-$n.jsonl"; done
+      ;;
+    escape)
+      printf '{"id":"ask","value":"","focused":true}\n' > "$d/opened.jsonl"
+      s5_state 1 1 4,0 4 > "$d/before.state"
+      s5_state 1 1 5,0 5 > "$d/after.state"
+      printf 'keydown code=0\n' > "$d/keys.txt"
+      ;;
+    outside)
+      echo yes > "$d/gone"
+      s5_state 1 1 0,0 5 > "$d/after.state"
+      ;;
+  esac
+}
+# s5_case <want 0|1|3> <name> <check> <verdict> [<shell that breaks the folder, in it>]
+s5_case() {
+  local want=$1 name=$2 check=$3 verdict=$4 d="$scratch/s5-$3" got=0
+  good_folder "$check" "$d"
+  if [ -n "${5:-}" ]; then (cd "$d" && eval "$5"); fi
+  "$verdict" "$d" > "$scratch/s5.out" 2>&1 || got=$?
+  if [ "$got" = "$want" ]; then pass "$name"; else fail "$name (status $got; it said: $(tr '\n' ' ' < "$scratch/s5.out" | head -c 300))"; fi
+}
+s5_case 0 "AC-9: the fixture keeps the focus and its caret, and the panel's keys never reach it" focus panel_focus_stays_verdict
+s5_case 3 "AC-9: no panel opened is not measured" focus panel_focus_stays_verdict 'rm opened.jsonl'
+s5_case 1 "AC-9: the fixture not key while the panel is open is red" focus panel_focus_stays_verdict "s5_state 1 0 4,0 4 > open.state"
+s5_case 1 "AC-9: the fixture not active after the keys is red" focus panel_focus_stays_verdict "s5_state 0 1 4,0 4 > keys.state"
+s5_case 1 "AC-9: the fixture's caret moved is red" focus panel_focus_stays_verdict "s5_state 1 1 0,0 4 > after.state"
+s5_case 1 "AC-9: a ↓ that reached the fixture is red" focus panel_focus_stays_verdict "echo 'keydown code=125' > keys.txt"
+s5_case 1 "AC-9: a ↵ that reached the fixture is red" focus panel_focus_stays_verdict "echo 'keydown code=36' > keys.txt"
+s5_case 1 "AC-9: an Esc that reached the fixture is red" focus panel_focus_stays_verdict "echo 'keydown code=53' > keys.txt"
+s5_case 1 "AC-9: no log of the fixture's keys is red" focus panel_focus_stays_verdict 'rm keys.txt'
+s5_case 1 "AC-9: no state line before is red" focus panel_focus_stays_verdict ': > before.state'
+
+s5_case 0 "5.4: a letter reaches the fixture, the panel says Click to choose, a ↓ after it reaches the fixture" release panel_keys_release_verdict
+s5_case 3 "5.4: no panel opened is not measured" release panel_keys_release_verdict 'rm opened.jsonl'
+s5_case 1 "5.4: the letter held by the panel is red" release panel_keys_release_verdict "echo 'keydown code=125' > keys.txt"
+s5_case 1 "5.4: the ↓ after the letter held by the panel is red" release panel_keys_release_verdict "echo 'keydown code=0' > keys.txt"
+s5_case 1 "5.4: no Click to choose after the letter is red" release panel_keys_release_verdict ': > letgo.jsonl'
+s5_case 1 "5.4: no log of the fixture's keys is red" release panel_keys_release_verdict 'rm keys.txt'
+
+s5_case 0 "AC-10: the box takes the cursor, keeps its text through ⌘2, Tab and ⌘4, and lets go on Esc" box panel_ask_box_cursor_verdict
+s5_case 3 "AC-10: no panel opened is not measured" box panel_ask_box_cursor_verdict 'rm opened.jsonl'
+s5_case 1 "AC-10: no ask box in the panel is red" box panel_ask_box_cursor_verdict "echo '{\"id\":\"tab:todo\"}' > opened.jsonl"
+s5_case 1 "AC-10: a click in the box that gave it no cursor is red" box panel_ask_box_cursor_verdict "echo '{\"id\":\"ask\",\"focused\":false}' > focused.jsonl"
+s5_case 1 "AC-10: letters that did not land in the box are red" box panel_ask_box_cursor_verdict "echo '{\"id\":\"ask\",\"value\":\"\",\"focused\":true}' > typed.jsonl"
+s5_case 1 "AC-10: a letter that reached the fixture is red" box panel_ask_box_cursor_verdict "echo 'keydown code=0' > keys.txt"
+s5_case 1 "AC-10: ⌘2 that did not show Chat is red" box panel_ask_box_cursor_verdict "printf '{\"id\":\"tab:todo\",\"value\":1}\n{\"id\":\"ask\",\"value\":\"aa\",\"focused\":true}\n' > chat.jsonl"
+s5_case 1 "AC-10: ⌘2 that lost the box's text is red" box panel_ask_box_cursor_verdict "printf '{\"id\":\"tab:chat\",\"value\":1}\n{\"id\":\"ask\",\"value\":\"\",\"focused\":true}\n' > chat.jsonl"
+s5_case 1 "AC-10: Tab that moved the cursor out of the box is red" box panel_ask_box_cursor_verdict "printf '{\"id\":\"tab:chat\",\"value\":1}\n{\"id\":\"ask\",\"value\":\"aa\",\"focused\":false}\n' > tab.jsonl"
+s5_case 1 "AC-10: ⌘4 that changed the tab is red" box panel_ask_box_cursor_verdict "printf '{\"id\":\"tab:dictations\",\"value\":1}\n{\"id\":\"ask\",\"value\":\"aa\",\"focused\":true}\n' > cmd4.jsonl"
+s5_case 1 "AC-10: Tab that reached the fixture is red" box panel_ask_box_cursor_verdict "echo 'keydown code=48' > keys.txt"
+s5_case 1 "AC-10: the box still holding the cursor after Esc is red" box panel_ask_box_cursor_verdict "echo '{\"id\":\"ask\",\"value\":\"aa\",\"focused\":true}' > released.jsonl"
+s5_case 1 "AC-10: Esc that cleared the box's text is red" box panel_ask_box_cursor_verdict "echo '{\"id\":\"ask\",\"value\":\"\",\"focused\":false}' > released.jsonl"
+s5_case 1 "AC-10: the fixture not key after Esc in the box is red" box panel_ask_box_cursor_verdict "s5_state 1 0 4,0 4 > released.state"
+s5_case 1 "AC-10: a second Esc that left the panel open is red" box panel_ask_box_cursor_verdict 'rm gone'
+s5_case 1 "AC-10: the box that no longer takes the cursor after closes and opens is red" box panel_ask_box_cursor_verdict "echo '{\"id\":\"ask\",\"focused\":false}' > cycle-3.jsonl"
+
+s5_case 0 "#1107: ⌥Space opens with the cursor in the box, and after Esc a letter lands in the fixture" escape panel_esc_back_verdict
+s5_case 3 "#1107: no panel after ⌥Space is not measured" escape panel_esc_back_verdict 'rm opened.jsonl'
+s5_case 1 "#1107: ⌥Space without the cursor in the box is red" escape panel_esc_back_verdict "echo '{\"id\":\"ask\",\"focused\":false}' > opened.jsonl"
+s5_case 1 "#1107: the letter after Esc not in the fixture's field is red" escape panel_esc_back_verdict "s5_state 1 1 4,0 4 > after.state"
+s5_case 1 "#1107: the fixture not key after Esc is red" escape panel_esc_back_verdict "s5_state 0 0 5,0 5 > after.state"
+s5_case 1 "#1107: an unread text length is red" escape panel_esc_back_verdict ': > before.state'
+s5_case 1 "#1107: the letter not received by the fixture is red" escape panel_esc_back_verdict ': > keys.txt'
+
+s5_case 0 "5.5: a click in the fixture's field closes the panel and puts the caret there" outside panel_click_outside_verdict
+s5_case 3 "5.5: no panel opened is not measured" outside panel_click_outside_verdict 'rm opened.jsonl'
+s5_case 1 "5.5: the panel still open after the click is red" outside panel_click_outside_verdict 'rm gone'
+s5_case 1 "5.5: the fixture not key after the click is red" outside panel_click_outside_verdict "s5_state 1 0 0,0 5 > after.state"
+s5_case 1 "5.5: the caret not where the click was is red" outside panel_click_outside_verdict "s5_state 1 1 5,0 5 > after.state"
+
+# Issue 561, AC-9: a dictation with the panel open, not key, pastes into the fixture.
+pastes() { # <setup in the folder>: the verdict on a good folder after it
+  local d="$scratch/s5-paste" got=0
+  rm -rf "$d"
+  mkdir -p "$d"
+  printf '{"id":"tab:todo","value":1}\n' > "$d/opened.jsonl"
+  printf '{"id":"tab:todo","value":1}\n' > "$d/after.jsonl"
+  printf 'Remind me.' > "$d/value.txt"
+  echo pasted > "$d/outcome.txt"
+  if [ -n "${1:-}" ]; then (cd "$d" && eval "$1"); fi
+  panel_dictation_pastes_verdict "$d" "Remind me." > "$scratch/s5.out" 2>&1 || got=$?
+  echo "$got"
+}
+paste_case() { # <want> <name> [setup]
+  local got
+  got=$(pastes "${3:-}")
+  if [ "$got" = "$1" ]; then pass "$2"; else fail "$2 (status $got; it said: $(tr '\n' ' ' < "$scratch/s5.out" | head -c 300))"; fi
+}
+paste_case 0 "issue 561: a dictation with the panel open, not key, is pasted into the fixture"
+paste_case 3 "issue 561: no panel opened is not measured" 'rm opened.jsonl'
+paste_case 1 "issue 561: words only copied (the field empty) are red" ': > value.txt'
+paste_case 1 "issue 561: a dictation that ended copied is red" 'echo copied > outcome.txt'
+paste_case 1 "issue 561: the panel gone during the dictation proves nothing" ': > after.jsonl'
+paste_case 1 "issue 561: an unread field is red" 'rm value.txt'
+
+# Issue 561: with the rig saying the native panel is key, a dictation is only copied.
+held() { # <want> <name> [setup]
+  local d="$scratch/s5-key" got=0
+  rm -rf "$d"
+  mkdir -p "$d"
+  echo yes > "$d/override"
+  echo yes > "$d/dictated"
+  : > "$d/value.txt"
+  echo copied > "$d/outcome.txt"
+  mkdir -p "$d/paste"
+  echo pasted > "$d/paste/outcome.txt"
+  if [ -n "${3:-}" ]; then (cd "$d" && eval "$3"); fi
+  panel_key_holds_paste_verdict "$d" "$d/paste" > "$scratch/s5.out" 2>&1 || got=$?
+  if [ "$got" = "$1" ]; then pass "$2"; else fail "$2 (status $got; it said: $(tr '\n' ' ' < "$scratch/s5.out" | head -c 300))"; fi
+}
+held 0 "issue 561: with a key panel the dictation is only copied, the field empty"
+held 1 "issue 561: words pasted with a key panel are red" "printf 'Remind me.' > value.txt"
+held 1 "issue 561: a dictation that ended pasted with a key panel is red" 'echo pasted > outcome.txt'
+held 1 "issue 561: no override taken proves nothing" 'rm override'
+held 1 "issue 561: no dictation proves nothing" 'rm dictated'
+held 1 "issue 561: an unread field is red" 'rm value.txt'
+held 3 "issue 561: a run whose paste step did not paste is not measured" 'echo copied > paste/outcome.txt'
+held 3 "issue 561: a run with no paste step outcome is not measured" 'rm paste/outcome.txt'
+
 
 # rig-live.sh writes no bare `ok`: every listed check comes from report_check with its own
 # verdict (the one this file tests for it), once. A listed check missing here is refused too.
@@ -973,6 +1125,13 @@ verdict_for() {
     panel_menu_keys) echo menu_keys_verdict ;;
     home_on_screen) echo home_on_screen_verdict ;;
     command_key_warms_the_commands_host) echo warm_verdict ;;
+    panel_focus_stays) echo panel_focus_stays_verdict ;;
+    panel_keys_release) echo panel_keys_release_verdict ;;
+    panel_ask_box_cursor) echo panel_ask_box_cursor_verdict ;;
+    panel_esc_gives_the_keyboard_back) echo panel_esc_back_verdict ;;
+    panel_click_outside) echo panel_click_outside_verdict ;;
+    panel_dictation_pastes) echo panel_dictation_pastes_verdict ;;
+    panel_key_holds_the_paste) echo panel_key_holds_paste_verdict ;;
     *) return 1 ;;
   esac
 }

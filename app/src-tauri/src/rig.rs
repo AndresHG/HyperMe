@@ -99,13 +99,29 @@ pub struct Scenario {
 
 /// Spec 1049 AC-7: a task a scenario puts in the task store at its first start (`[[tasks]]`),
 /// through the store's own `add`, as Home's "Add a task" adds one: planned for today, or, with
-/// `due_days`, due that many days from today (negative: overdue) and planned for no day.
+/// `due_days`, due that many days from today (negative: overdue) and planned for no day; or, with
+/// `due_at` (Unix seconds), due on that instant's local day at its local minute, so its nudge
+/// (ten minutes ahead, `tasks::nudges`) rises while a test watches (spec 1049 AC-10a).
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SeedTask {
     pub title: String,
     #[serde(default)]
     pub due_days: Option<i64>,
+    #[serde(default)]
+    pub due_at: Option<i64>,
+}
+
+/// The local day and minute of `unix` (seconds) at `offset`: a seed task's `due_at`.
+fn due_at_local(unix: i64, offset: time::UtcOffset) -> Result<hyperme_core::tasks::Due, String> {
+    let at = time::OffsetDateTime::from_unix_timestamp(unix)
+        .map_err(|e| format!("due_at {unix}: {e}"))?
+        .to_offset(offset);
+    let minute = time::Time::from_hms(at.hour(), at.minute(), 0).map_err(|e| e.to_string())?;
+    Ok(hyperme_core::tasks::Due {
+        date: at.date(),
+        time: Some(minute),
+    })
 }
 
 /// Adds `tasks` to the task store in `data_dir`, today read as the app reads it (the local day
@@ -127,14 +143,22 @@ fn seed_tasks(data_dir: &Path, config: &str, tasks: &[SeedTask]) -> Result<(), S
         hyperme_platform::task_store::SqliteTaskStore::open(&data_dir.join("hyperme.sqlite3"))
             .map_err(|e| format!("the task store: {e}"))?;
     for task in tasks {
-        let due = match task.due_days {
-            Some(days) => Some(Due {
+        let due = match (task.due_days, task.due_at) {
+            (Some(_), Some(_)) => {
+                return Err(format!("{}: due_days and due_at both set", task.title));
+            }
+            (Some(days), None) => Some(Due {
                 date: today
                     .checked_add(time::Duration::days(days))
                     .ok_or_else(|| format!("{}: due_days {days} is out of range", task.title))?,
                 time: None,
             }),
-            None => None,
+            (None, Some(unix)) => {
+                use hyperme_core::schedule::Zone;
+                let offset = hyperme_platform::presence::MacClock.offset_at(now);
+                Some(due_at_local(unix, offset)?)
+            }
+            (None, None) => None,
         };
         let new = NewTask {
             title: task.title.clone(),
@@ -266,15 +290,27 @@ pub struct Reply {
     #[serde(default)]
     pub said_has: String,
     pub text: String,
+    /// Spec 1049 AC-10: when asked for a stream, the answer goes out a word at a time, this many
+    /// milliseconds apart, so a test sees it grow on the Chat tab; 0 sends it in one piece.
+    #[serde(default)]
+    pub piece_ms: u64,
 }
 
 impl Cleanup {
     /// The answer to a request whose system message is `system` and whose body is `said`.
     pub fn answer_for(&self, system: &str, said: &str) -> &str {
+        self.reply_for(system, said).map_or(&self.text, |r| &r.text)
+    }
+
+    /// How far apart the pieces of that answer's stream go ([`Reply::piece_ms`]); 0 for `text`.
+    pub fn pace_for(&self, system: &str, said: &str) -> u64 {
+        self.reply_for(system, said).map_or(0, |r| r.piece_ms)
+    }
+
+    fn reply_for(&self, system: &str, said: &str) -> Option<&Reply> {
         self.replies
             .iter()
             .find(|r| system.contains(&r.system_has) && said.contains(&r.said_has))
-            .map_or(&self.text, |r| &r.text)
     }
 }
 
@@ -299,6 +335,26 @@ impl Press {
 }
 
 static SCENARIO: OnceLock<Scenario> = OnceLock::new();
+
+/// Spec 1049 AC-10a ("with the rig's clock"), #1107: a rig run's quiet time before the quick
+/// sheet or panel closes, in milliseconds, in place of [`crate::sheet_panel::IDLE`]'s two minutes.
+/// Read once in [`begin`], and only under an accepted scenario.
+pub const SHEET_IDLE_ENV: &str = "HYPERME_RIG_SHEET_IDLE_MS";
+
+static SHEET_IDLE: OnceLock<Duration> = OnceLock::new();
+
+/// [`SHEET_IDLE_ENV`]'s value as a quiet time: a whole number of milliseconds above zero, or none.
+fn sheet_idle_from(value: Option<&str>) -> Option<Duration> {
+    value
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .filter(|&ms| ms > 0)
+        .map(Duration::from_millis)
+}
+
+/// The rig run's quiet time before the sheet closes, when [`SHEET_IDLE_ENV`] set one at start.
+pub fn sheet_idle() -> Option<Duration> {
+    SHEET_IDLE.get().copied()
+}
 
 /// This process's scenario, once [`begin`] accepted one.
 pub fn scenario() -> Option<&'static Scenario> {
@@ -326,13 +382,16 @@ fn keeps_app() -> bool {
 }
 
 /// `/rig/marks` (R-16): whether Hyper's mark is lit and whether a Draft is parked, read from the
-/// waiting mark and the parked slot themselves. `None` until `setup` kept the handle.
+/// waiting mark and the parked slot themselves, and whether a dictation runs (the runtime's
+/// `busy`, spec 1049 7.6: with the native panel open the pill's view stays the sheet, so no view
+/// says it). `None` until `setup` kept the handle.
 fn marks(app: Option<&tauri::AppHandle>) -> Option<serde_json::Value> {
     let app = app?;
     Some(serde_json::json!({
         "lit": crate::waiting_mark::on(),
         "parked": crate::runtime::draft_is_parked(app),
         "todo_reads": todo_reads(),
+        "busy": crate::runtime::dictation_busy(app),
     }))
 }
 
@@ -396,6 +455,42 @@ pub fn todo_read_fails() -> bool {
     TODO_READ_FAULT.load(std::sync::atomic::Ordering::SeqCst)
 }
 
+/// Spec 1049 7.6, AC-7 (slice 5): while on, the quick panel's reads of Chat fail as an
+/// unreadable chat store would (`POST /rig/chat-read-fault/on`, `/off`), so a test reaches
+/// Chat's red line with Retry, and Retry's read after the fault is cleared.
+static CHAT_READ_FAULT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether the quick panel's next read of Chat fails ([`CHAT_READ_FAULT`]).
+pub fn chat_read_fails() -> bool {
+    CHAT_READ_FAULT.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+/// Issue 561, spec 1049 AC-10 (slice 5): which of HyperMe's panels the rig says is key, in place
+/// of AppKit's answer (`POST /rig/panels-key/<native|pill|off>`): 0 off (AppKit answers), 1 the
+/// native quick panel, 2 the pill's panel. So a test reaches the moment a paste is held because a
+/// panel is key while no field of HyperMe's holds the keyboard.
+static PANELS_KEY: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+/// The rig's answer to "which panel is key", as `(pill, native)`; `None` while AppKit answers
+/// ([`PANELS_KEY`]).
+pub fn panels_key() -> Option<(bool, bool)> {
+    match PANELS_KEY.load(std::sync::atomic::Ordering::SeqCst) {
+        1 => Some((false, true)),
+        2 => Some((true, false)),
+        _ => None,
+    }
+}
+
+/// [`PANELS_KEY`]'s value for a `/rig/panels-key/<state>` state; `None` for any other.
+fn panels_key_state(state: &str) -> Option<u8> {
+    match state {
+        "off" => Some(0),
+        "native" => Some(1),
+        "pill" => Some(2),
+        _ => None,
+    }
+}
+
 /// Spec 1049 AC-7: while on, the speech stand-in answers a forced end of utterance with
 /// Speechmatics' `Error` instead of the transcript (`POST /rig/speech-fault/on`, `/off`), so a
 /// dictation fails with its audio kept, and Retry, after the fault is cleared, succeeds.
@@ -405,6 +500,10 @@ static SPEECH_FAULT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBo
 /// the cleanup stand-in's port. `None` for any other request.
 ///
 /// - `POST /rig/google/reply/<thread>`: a new reply on that seeded thread (spec 1049 AC-8).
+/// - `POST /rig/panels-key/<native|pill|off>`: the rig says that panel is key in place of
+///   AppKit, or AppKit answers again ([`PANELS_KEY`], issue 561). 202, `{"panels_key": …}`.
+/// - `POST /rig/chat-read-fault/<on|off>`: the quick panel's reads of Chat fail, or read
+///   again ([`CHAT_READ_FAULT`], spec 1049 AC-7). 202, `{"chat_read_fails": …}`.
 /// - `POST /rig/speech-fault/<on|off>`: the speech stand-in fails its sessions, or answers
 ///   again ([`SPEECH_FAULT`], spec 1049 AC-7). 202, `{"speech_fails": …}`.
 /// - `POST /rig/bubble-click`: a click on Hyper, through the bubble's own handler
@@ -426,6 +525,9 @@ static SPEECH_FAULT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBo
 ///   [`rig_keys`]. 202, `{"keys": […], "delivered": true}`; 409 with `"delivered": false` when no
 ///   native panel is open; 400 when a name is no panel key. It goes around the holder itself
 ///   (whether the keys are held is the live job's, with real key events).
+/// - `GET /rig/panel-selection` (spec 1049 AC-10a, Q-8): the open native panel's selected row, the
+///   one ⌘↑ acts on (`quick_panel::mac::rig_selection`): 200, `{"open": true, "selected": <row id
+///   or null>}`; 409, `{"open": false}`, when no native panel shows.
 fn panel_request(request: &str, app: Option<&tauri::AppHandle>) -> Option<(&'static str, String)> {
     use serde_json::json;
     let line = request.lines().next().unwrap_or("");
@@ -464,6 +566,30 @@ fn panel_request(request: &str, app: Option<&tauri::AppHandle>) -> Option<(&'sta
     {
         TODO_READ_FAULT.store(on, std::sync::atomic::Ordering::SeqCst);
         return Some(("202 Accepted", json!({"todo_read_fails": on}).to_string()));
+    }
+    // Issue 561 (slice 5): the panel the rig says is key, or AppKit's answer again
+    // ([`PANELS_KEY`]).
+    if let Some((state, n)) = line
+        .strip_prefix("POST /rig/panels-key/")
+        .and_then(|rest| rest.split(' ').next())
+        .and_then(|state| panels_key_state(state).map(|n| (state, n)))
+    {
+        PANELS_KEY.store(n, std::sync::atomic::Ordering::SeqCst);
+        return Some(("202 Accepted", json!({"panels_key": state}).to_string()));
+    }
+    // Spec 1049 AC-7 (slice 5): Chat's reads fail from now on, or read again
+    // ([`CHAT_READ_FAULT`]).
+    if let Some(on) = line
+        .strip_prefix("POST /rig/chat-read-fault/")
+        .and_then(|rest| rest.split(' ').next())
+        .and_then(|state| match state {
+            "on" => Some(true),
+            "off" => Some(false),
+            _ => None,
+        })
+    {
+        CHAT_READ_FAULT.store(on, std::sync::atomic::Ordering::SeqCst);
+        return Some(("202 Accepted", json!({"chat_read_fails": on}).to_string()));
     }
     // Spec 1049 AC-7: the speech stand-in fails its sessions from now on, or answers again
     // ([`SPEECH_FAULT`]).
@@ -536,6 +662,17 @@ fn panel_request(request: &str, app: Option<&tauri::AppHandle>) -> Option<(&'sta
             }
         });
         return Some(("202 Accepted", json!({"sent": sent}).to_string()));
+    }
+    if line.starts_with("GET /rig/panel-selection ") {
+        return Some(
+            match app.and_then(|_| crate::quick_panel::mac::rig_selection()) {
+                Some(selected) => (
+                    "200 OK",
+                    json!({"open": true, "selected": selected}).to_string(),
+                ),
+                None => ("409 Conflict", json!({"open": false}).to_string()),
+            },
+        );
     }
     if let Some(names) = line
         .strip_prefix("POST /rig/key/")
@@ -744,6 +881,9 @@ pub fn begin() {
     match started {
         Ok(scenario) => {
             let _ = SCENARIO.set(scenario);
+            if let Some(idle) = sheet_idle_from(std::env::var(SHEET_IDLE_ENV).ok().as_deref()) {
+                let _ = SHEET_IDLE.set(idle);
+            }
         }
         Err(why) => {
             eprintln!("REFUSED: HyperMe rig: {why}");
@@ -1378,6 +1518,10 @@ mod stand_ins {
             if model == super::SPARE {
                 text = cleanup.fallback.as_deref().unwrap_or(text);
             }
+            let pace = cleanup.pace_for(&system, said);
+            if streamed(&request) && pace > 0 && model != super::SPARE {
+                return stream_in_pieces(tcp, text, std::time::Duration::from_millis(pace)).await;
+            }
             if streamed(&request) {
                 let chunk = json!({"choices": [{"index": 0, "delta": {"content": text}}]});
                 let end = json!({"choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]});
@@ -1398,6 +1542,33 @@ mod stand_ins {
             body.len()
         );
         tcp.write_all(response.as_bytes()).await?;
+        tcp.shutdown().await
+    }
+
+    /// Spec 1049 AC-10: `text` as a stream of one word a piece (its space kept with it), `pace`
+    /// apart, each written as soon as it is due, then the end and `[DONE]`. The body has no length
+    /// and ends with the connection, as a server-sent stream may.
+    async fn stream_in_pieces(
+        mut tcp: TcpStream,
+        text: &str,
+        pace: std::time::Duration,
+    ) -> std::io::Result<()> {
+        tcp.write_all(
+            b"HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ncache-control: no-cache\r\nconnection: close\r\n\r\n",
+        )
+        .await?;
+        for (n, piece) in text.split_inclusive(' ').enumerate() {
+            if n > 0 {
+                tokio::time::sleep(pace).await;
+            }
+            let chunk = json!({"choices": [{"index": 0, "delta": {"content": piece}}]});
+            tcp.write_all(format!("data: {chunk}\n\n").as_bytes())
+                .await?;
+            tcp.flush().await?;
+        }
+        let end = json!({"choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]});
+        tcp.write_all(format!("data: {end}\n\ndata: [DONE]\n\n").as_bytes())
+            .await?;
         tcp.shutdown().await
     }
 
@@ -2588,6 +2759,44 @@ reasoning = ["off"]
         assert!(panel_request(&post("/rig/todo-read-fault/maybe"), None).is_none());
     }
 
+    /// Issue 561 (spec 1049 AC-10): `POST /rig/panels-key/native` and `/pill` make the rig say
+    /// that panel is key, `/off` gives the answer back to AppKit; any other state is not the
+    /// seam's.
+    #[test]
+    fn the_rig_says_which_panel_is_key_until_off() {
+        let post = |path: &str| format!("POST {path} HTTP/1.1\r\ncontent-length: 0\r\n\r\n");
+        let (status, body) = panel_request(&post("/rig/panels-key/native"), None).unwrap();
+        assert_eq!(
+            (status, body.as_str()),
+            ("202 Accepted", r#"{"panels_key":"native"}"#)
+        );
+        assert_eq!(panels_key(), Some((false, true)));
+        panel_request(&post("/rig/panels-key/pill"), None).unwrap();
+        assert_eq!(panels_key(), Some((true, false)));
+        let (_, body) = panel_request(&post("/rig/panels-key/off"), None).unwrap();
+        assert_eq!(body, r#"{"panels_key":"off"}"#);
+        assert_eq!(panels_key(), None);
+        assert!(panel_request(&post("/rig/panels-key/both"), None).is_none());
+        assert_eq!(panels_key(), None);
+    }
+
+    /// Spec 1049 AC-7 (slice 5): `POST /rig/chat-read-fault/on` makes Chat's reads fail and
+    /// `/off` lets them through again; any other state is not the fault's.
+    #[test]
+    fn the_rig_fails_the_chat_read_until_cleared() {
+        let post = |path: &str| format!("POST {path} HTTP/1.1\r\ncontent-length: 0\r\n\r\n");
+        let (status, body) = panel_request(&post("/rig/chat-read-fault/on"), None).unwrap();
+        assert_eq!(
+            (status, body.as_str()),
+            ("202 Accepted", r#"{"chat_read_fails":true}"#)
+        );
+        assert!(chat_read_fails());
+        let (_, body) = panel_request(&post("/rig/chat-read-fault/off"), None).unwrap();
+        assert_eq!(body, r#"{"chat_read_fails":false}"#);
+        assert!(!chat_read_fails());
+        assert!(panel_request(&post("/rig/chat-read-fault/maybe"), None).is_none());
+    }
+
     /// Spec 1049 AC-2 (slice 1's part, section 9 "Driving the panel"): an end to end test's event
     /// reaches Rust as Swift's would, through `quick_panel::decode`; what is not an event is
     /// refused with the reason; with no panel yet the answer says so and echoes what Rust read;
@@ -2631,6 +2840,16 @@ reasoning = ["off"]
         );
     }
 
+    /// Spec 1049 AC-10a, Q-8: `GET /rig/panel-selection` with no native panel showing says so,
+    /// never a selection, so the e2e's check before ⌘↑ cannot pass on a panel that is gone.
+    #[test]
+    fn the_panel_selection_with_no_panel_says_none_is_open() {
+        let (status, body) =
+            panel_request("GET /rig/panel-selection HTTP/1.1\r\n\r\n", None).unwrap();
+        assert_eq!(status, "409 Conflict");
+        assert_eq!(body, r#"{"open":false}"#);
+    }
+
     /// Spec 1049 slice 3 (AC-8): `POST /rig/key/<keys>` names the panel keys of 5.4, in order,
     /// each the key the card-key holder would hand the panel; a name that is no panel key (Esc
     /// included, which the runtime handles) or none at all is refused with the reason, and with
@@ -2670,6 +2889,19 @@ reasoning = ["off"]
         let (status, body) = panel_request(&post("/rig/key/return,escape"), None).unwrap();
         assert_eq!(status, "400 Bad Request");
         assert!(body.contains("escape"), "{body}");
+    }
+
+    /// Spec 1049 AC-10a ("with the rig's clock"), #1107: `HYPERME_RIG_SHEET_IDLE_MS` sets the
+    /// sheet's quiet time only as whole milliseconds above zero; anything else keeps two minutes.
+    #[test]
+    fn the_rig_sets_the_sheet_s_quiet_time_in_milliseconds() {
+        assert_eq!(
+            sheet_idle_from(Some("1500")),
+            Some(Duration::from_millis(1500))
+        );
+        for value in [None, Some(""), Some("0"), Some("-5"), Some("2s")] {
+            assert_eq!(sheet_idle_from(value), None, "{value:?}");
+        }
     }
 
     /// Spec 1049 AC-8 (Reply and Join, "the rig records the URL opened"): under a scenario the
@@ -2880,5 +3112,71 @@ reasoning = ["off"]
                 assert!(models.contains(id), "{models}");
             }
         });
+    }
+
+    /// Spec 1049 AC-10: a reply with `piece_ms` reaches the app's own cleanup client as a stream
+    /// of one word a piece, paced, whose pieces join to the whole answer; without it, the same
+    /// stand-in sends the answer in one piece.
+    #[test]
+    fn a_paced_reply_streams_a_word_at_a_time() {
+        use hyperme_core::traits::CleanupProvider;
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let cleanup = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let port = cleanup.local_addr().unwrap().port();
+            let answer = "A leap year has 366 days, see https://docs.example.com/leap-years";
+            let mut scenario = scenario_in("/a".into(), "/b".into());
+            scenario.cleanup.replies = vec![Reply {
+                system_has: String::new(),
+                said_has: "leap".to_owned(),
+                text: answer.to_owned(),
+                piece_ms: 40,
+            }];
+            tokio::spawn(stand_ins::serve_cleanup(cleanup, scenario.cleanup.clone()));
+            let text = config_text(1, port).unwrap();
+            let config =
+                hyperme_core::config::Config::parse(&text, Path::new("config.toml")).unwrap();
+            let keys = hyperme_platform::keychain::KeychainStore::in_memory("HyperMe");
+            let providers = hyperme_providers::any::resolve(&config, &keys).unwrap();
+            let mut pieces = Vec::new();
+            let began = std::time::Instant::now();
+            providers
+                .cleanup
+                .clean("how long is a leap year", None, &mut |piece| {
+                    pieces.push(piece.to_owned())
+                })
+                .await
+                .unwrap();
+            assert_eq!(pieces.concat(), answer);
+            let words = answer.split_inclusive(' ').count();
+            assert_eq!(pieces.len(), words, "{pieces:?}");
+            assert!(began.elapsed() >= std::time::Duration::from_millis(40 * (words as u64 - 1)));
+            let mut whole = Vec::new();
+            providers
+                .cleanup
+                .clean("something else", None, &mut |piece| {
+                    whole.push(piece.to_owned())
+                })
+                .await
+                .unwrap();
+            assert_eq!(whole, [scenario.cleanup.text.clone()]);
+        });
+    }
+
+    /// Spec 1049 AC-10a: a seed task's `due_at` is due on that instant's local day at its local
+    /// minute, the seconds dropped.
+    #[test]
+    fn a_seed_task_due_at_an_instant() {
+        let offset = time::UtcOffset::from_hms(1, 0, 0).unwrap();
+        // 2026-12-20 22:59:30 UTC is 23:59:30 at +01:00.
+        let due = due_at_local(1_797_807_570, offset).unwrap();
+        assert_eq!(due.date, time::macros::date!(2026 - 12 - 20));
+        assert_eq!(due.time, Some(time::macros::time!(23:59)));
+        let task: SeedTask =
+            toml::from_str("title = \"Send the invoice\"\ndue_at = 1797807570\n").unwrap();
+        assert_eq!(task.due_at, Some(1_797_807_570));
     }
 }

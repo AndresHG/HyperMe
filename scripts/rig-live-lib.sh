@@ -222,7 +222,8 @@ hover_verdict() { # <folder>
 #   opened.jsonl      after a real click on Hyper: a mail row with nothing selected, and no
 #                     "Click to choose" (`click-to-choose`), the keys being held;
 #   selected.jsonl    after real ↓ to it: it is selected (grown with its ⋯), still no "Click to
-#                     choose";
+#                     choose", and drawn selected alone (AC-10a, Q-8: a reader reads it selected;
+#                     none on open, none once the keys let go);
 #   menu.jsonl        after ⇧↵: the ⋯ menu with its three items;
 #   chose.jsonl       after ↓ ↓ ↓ ↵ in the menu: Not now hid the row;
 #   undone.jsonl      after ⌘Z: the row is back;
@@ -237,6 +238,11 @@ hover_verdict() { # <folder>
 #                     real ⇧↵: the fixture got exactly that one Return, and no menu opened.
 # Not measured (3) without the first tree (no reader, no seed, or no Hyper to click); red for each
 # step that did not happen, said in order.
+# drawn_selected <tree>: the ids of the rows a reader reads selected (the row drawn selected), on one
+# line, space-separated; empty when none.
+drawn_selected() {
+  jq -r 'select((.id // "") | startswith("row:")) | select(.selected == true) | .id' "$1" 2> /dev/null | tr '\n' ' ' | sed 's/ $//'
+}
 menu_keys_verdict() { # <folder>
   local d=$1 mail got
   [ -r "$d/opened.jsonl" ] || { echo "not measured: no tree of the panel at '$d' (no reader, no seed, or no Hyper to click)"; return 3; }
@@ -246,6 +252,12 @@ menu_keys_verdict() { # <folder>
   fi
   if panel_has "$d/opened.jsonl" "more:$mail"; then echo "$mail was selected before any ↓"; return 1; fi
   panel_has "$d/selected.jsonl" "more:$mail" || { echo "real ↓ did not select $mail"; return 1; }
+  # AC-10a, Q-8: under held keys the row ↓ chose is drawn selected, alone, as a reader sees it (the
+  # e2e's keys are not held, so only this run sees the highlight); none on open.
+  got=$(drawn_selected "$d/opened.jsonl")
+  [ -z "$got" ] || { echo "the tree shows $got drawn selected before any ↓"; return 1; }
+  got=$(drawn_selected "$d/selected.jsonl")
+  [ "$got" = "row:$mail" ] || { echo "after a real ↓ the tree shows '${got}' drawn selected, not row:$mail"; return 1; }
   # 5.4: the keys are held on open and after a panel key, so "Click to choose" does not show.
   for got in opened selected; do
     if panel_has "$d/$got.jsonl" click-to-choose; then echo "the panel said Click to choose in $got.jsonl, with its keys held"; return 1; fi
@@ -255,6 +267,8 @@ menu_keys_verdict() { # <folder>
   if panel_has "$d/chose.jsonl" "row:$mail"; then echo "↓ ↓ ↓ ↵ in the menu did not hide $mail (Not now)"; return 1; fi
   panel_has "$d/undone.jsonl" "row:$mail" || { echo "a real ⌘Z after Not now did not bring $mail back"; return 1; }
   panel_has "$d/letgo.jsonl" click-to-choose || { echo "after a real letter typed into the app in front, the panel did not say Click to choose (the keys let go)"; return 1; }
+  got=$(drawn_selected "$d/letgo.jsonl")
+  [ -z "$got" ] || { echo "the tree still shows $got drawn selected once the keys let go"; return 1; }
   got=$(panel_menu_verdict "$d/menu2.jsonl") || { echo "on the second opening, after ⇧↵ on $mail: ${got:-no menu read}"; return 1; }
   if [ -n "$(jq -c 'select(.role == "AXMenu")' "$d/menu-after-escape.jsonl" 2> /dev/null)" ]; then
     echo "the ⋯ menu still open after a real Esc"
@@ -484,6 +498,156 @@ report_measured() { # <check> <status> <why>
     3) say "ok $1 # SKIP $(echo "$3" | tr '\n' ' ' | sed 's/ *$//')" ;;
     *) not_ok "$1" "$3" ;;
   esac
+}
+
+# --- Spec 1049 slice 5: the panel and the keyboard, and the ask box (run 2e, AC-9, AC-10, #1107) -
+# Each reads the folder run 2e kept: trees (*.jsonl, from the accessibility reader), the fixture's
+# state lines (*.state) and the keys it received (keys.txt). Not measured when the panel never
+# opened (no reader, or no Hyper to click); red for anything read that is wrong or missing.
+
+# state_of <state file> <field>: one field of a fixture state line (active, key, sel, text …).
+state_of() { sed -n "s/.* $2=\\([^ ]*\\).*/\\1/p" "$1" 2> /dev/null | head -1; }
+# in_front <state file>: the fixture active and its window key.
+in_front() { [ "$(state_of "$1" active)" = 1 ] && [ "$(state_of "$1" key)" = 1 ]; }
+# box_value <tree>, box_has_cursor <tree>: the ask box's text, and whether it has the cursor.
+box_value() { jq -r 'select(.id == "ask") | (.value // "") | tostring' "$1" 2> /dev/null | head -1; }
+box_has_cursor() { jq -e 'select(.id == "ask" and .focused == true)' "$1" > /dev/null 2>&1; }
+# got_key <keys.txt> <code>: the fixture received that virtual key.
+got_key() { grep -qx "keydown code=$2" "$1" 2> /dev/null; }
+
+# panel_focus_stays_verdict <folder>: AC-9: with the panel open, hovered, and after real ↵ (nothing
+# selected), ↓ and Esc, the fixture stays active and key with its caret where it was, and none of
+# those keys reach it. Says each fault.
+panel_focus_stays_verdict() {
+  local d=$1 bad=0 s k
+  [ -r "$d/opened.jsonl" ] || { echo "not measured: no tree of the panel at '$d' (no reader, or no Hyper to click)"; return 3; }
+  [ -s "$d/before.state" ] || { echo "no state line of the fixture before the panel opened"; return 1; }
+  for s in open keys after; do
+    if ! in_front "$d/$s.state"; then echo "the fixture lost the focus ($s): $(cat "$d/$s.state" 2> /dev/null)"; bad=1; fi
+    if [ "$(state_of "$d/$s.state" sel)" != "$(state_of "$d/before.state" sel)" ]; then
+      echo "the fixture's caret moved ($s): $(state_of "$d/$s.state" sel), was $(state_of "$d/before.state" sel)"
+      bad=1
+    fi
+  done
+  if ! [ -r "$d/keys.txt" ]; then
+    echo "no log of the fixture's keys (keys.txt)"
+    bad=1
+  else
+    for k in 125 36 53; do
+      if got_key "$d/keys.txt" "$k"; then echo "the panel's key $k reached the fixture"; bad=1; fi
+    done
+  fi
+  return "$bad"
+}
+
+# panel_keys_release_verdict <folder>: 5.4: a real letter typed with the panel open reaches the
+# fixture and the panel says "Click to choose"; a ↓ after it reaches the fixture too. Says each
+# fault.
+panel_keys_release_verdict() {
+  local d=$1 bad=0
+  [ -r "$d/opened.jsonl" ] || { echo "not measured: no tree of the panel at '$d' (no reader, or no Hyper to click)"; return 3; }
+  [ -r "$d/keys.txt" ] || { echo "no log of the fixture's keys (keys.txt)"; return 1; }
+  if ! got_key "$d/keys.txt" 0; then echo "the letter typed with the panel open did not reach the fixture"; bad=1; fi
+  if ! got_key "$d/keys.txt" 125; then echo "the ↓ after the letter did not reach the fixture: the panel kept its keys"; bad=1; fi
+  if ! panel_has "$d/letgo.jsonl" click-to-choose; then echo "after the letter the panel did not say Click to choose"; bad=1; fi
+  return "$bad"
+}
+
+# panel_ask_box_cursor_verdict <folder>: AC-10, #1107: a click in the ask box gives it the cursor;
+# two letters land in it, not in the fixture; ⌘2 shows Chat with the text and the cursor kept; Tab
+# and ⌘4 change nothing; Esc lets the box go (text kept, the fixture key again); a second Esc
+# closes the panel; after three closes and opens the box still takes the cursor. Says each fault.
+panel_ask_box_cursor_verdict() {
+  local d=$1 bad=0 f k n
+  [ -r "$d/opened.jsonl" ] || { echo "not measured: no tree of the panel at '$d' (no reader, or no Hyper to click)"; return 3; }
+  panel_has "$d/opened.jsonl" ask || { echo "no ask box (id ask) in the panel"; return 1; }
+  if ! box_has_cursor "$d/focused.jsonl"; then echo "a click in the ask box did not give it the cursor"; bad=1; fi
+  for f in typed chat tab cmd4; do
+    if [ "$(box_value "$d/$f.jsonl")" != aa ]; then echo "the box says '$(box_value "$d/$f.jsonl")' ($f), not aa"; bad=1; fi
+    if ! box_has_cursor "$d/$f.jsonl"; then echo "the box lost the cursor ($f)"; bad=1; fi
+  done
+  for f in chat tab cmd4; do
+    if [ "$(panel_shown_tab "$d/$f.jsonl")" != tab:chat ]; then echo "the tab shown is '$(panel_shown_tab "$d/$f.jsonl")' ($f), not Chat"; bad=1; fi
+  done
+  if ! [ -r "$d/keys.txt" ]; then
+    echo "no log of the fixture's keys (keys.txt)"
+    bad=1
+  else
+    for k in 0 19 48 21; do
+      if got_key "$d/keys.txt" "$k"; then echo "key $k typed in the box reached the fixture"; bad=1; fi
+    done
+  fi
+  if box_has_cursor "$d/released.jsonl" || ! [ -s "$d/released.jsonl" ]; then echo "the box kept the cursor after Esc (or no tree was read)"; bad=1; fi
+  if [ "$(box_value "$d/released.jsonl")" != aa ]; then echo "after Esc the box says '$(box_value "$d/released.jsonl")', not aa"; bad=1; fi
+  if ! in_front "$d/released.state"; then echo "after Esc in the box the fixture is not key: $(cat "$d/released.state" 2> /dev/null)"; bad=1; fi
+  if [ "$(cat "$d/gone" 2> /dev/null)" != yes ]; then echo "a second Esc did not close the panel"; bad=1; fi
+  for n in 1 2 3; do
+    if ! box_has_cursor "$d/cycle-$n.jsonl"; then echo "after $n closes and opens the box did not take the cursor"; bad=1; fi
+  done
+  return "$bad"
+}
+
+# panel_esc_back_verdict <folder>: #1107: ⌥Space opens the panel with the cursor in the box; after
+# Esc, a real letter lands in the fixture's field (its text one longer, the fixture key). Says
+# each fault.
+panel_esc_back_verdict() {
+  local d=$1 bad=0 before after
+  [ -r "$d/opened.jsonl" ] || { echo "not measured: no panel after a real ⌥Space (no reader, or the shortcut did not open it)"; return 3; }
+  if ! box_has_cursor "$d/opened.jsonl"; then echo "⌥Space opened the panel without the cursor in the box"; bad=1; fi
+  if ! in_front "$d/after.state"; then echo "after Esc the fixture is not key: $(cat "$d/after.state" 2> /dev/null)"; bad=1; fi
+  before=$(state_of "$d/before.state" text)
+  after=$(state_of "$d/after.state" text)
+  if ! [ "${before:-x}" -ge 0 ] 2> /dev/null || [ "${after:-}" != $((before + 1)) ]; then
+    echo "the letter typed after Esc did not land in the fixture's field (its text ${before:-unread}, then ${after:-unread})"
+    bad=1
+  fi
+  if ! got_key "$d/keys.txt" 0; then echo "the fixture did not receive the letter typed after Esc"; bad=1; fi
+  return "$bad"
+}
+
+# panel_click_outside_verdict <folder>: 5.5: a real click at the start of the fixture's field
+# closes the panel, and the fixture is key with its caret there. Says each fault.
+panel_click_outside_verdict() {
+  local d=$1 bad=0
+  [ -r "$d/opened.jsonl" ] || { echo "not measured: no tree of the panel at '$d' (no reader, or no Hyper to click)"; return 3; }
+  if [ "$(cat "$d/gone" 2> /dev/null)" != yes ]; then echo "a click in the fixture's field left the panel on screen"; bad=1; fi
+  if ! in_front "$d/after.state"; then echo "after the click the fixture is not key: $(cat "$d/after.state" 2> /dev/null)"; bad=1; fi
+  if [ "$(state_of "$d/after.state" sel)" != 0,0 ]; then echo "the click did not reach the fixture's field (caret at $(state_of "$d/after.state" sel), not 0,0)"; bad=1; fi
+  return "$bad"
+}
+
+# panel_dictation_pastes_verdict <folder> <text>: issue 561, AC-9: with the panel opened over the
+# fixture by a real click (so not key), a dictation for the app is pasted into the fixture's
+# emptied field, not only copied: the field holds exactly <text> and the trace says `pasted`. The
+# panel must still show after the dictation, or the step proves nothing. <folder> holds
+# opened.jsonl, after.jsonl, value.txt and outcome.txt. Says each fault.
+panel_dictation_pastes_verdict() {
+  local d=$1 bad=0 got
+  [ -r "$d/opened.jsonl" ] || { echo "not measured: no tree of the panel at '$d' (no reader, or no Hyper to click)"; return 3; }
+  if ! [ -s "$d/after.jsonl" ]; then echo "the panel was gone after the dictation, so its words were not pasted with it open"; bad=1; fi
+  got=$(cat "$d/value.txt" 2> /dev/null) || { echo "the fixture's field could not be read after the dictation"; return 1; }
+  if [ "$got" != "$2" ]; then echo "the fixture's field holds '${got}', not the dictated '$2'"; bad=1; fi
+  got=$(cat "$d/outcome.txt" 2> /dev/null)
+  if [ "$got" != pasted ]; then echo "the dictation ended '${got}', not pasted"; bad=1; fi
+  return "$bad"
+}
+
+# panel_key_holds_paste_verdict <folder> <paste folder>: issue 561: with the rig saying the native
+# panel is key (`/rig/panels-key/native`), a dictation for the app is only copied: the fixture's
+# emptied field stays empty and the trace says `copied`. <folder> holds override and dictated
+# (`yes` each), value.txt and outcome.txt. Not measured (3) unless the paste/ step before it ended
+# `pasted` (<paste folder>/outcome.txt): in a run where nothing pastes, an empty field proves
+# nothing. Says each fault.
+panel_key_holds_paste_verdict() {
+  local d=$1 bad=0 got
+  [ "$(cat "$2/outcome.txt" 2> /dev/null)" = pasted ] || { echo "not measured: the paste step before it did not paste ('$(cat "$2/outcome.txt" 2> /dev/null)'), so an empty field proves nothing"; return 3; }
+  [ "$(cat "$d/override" 2> /dev/null)" = yes ] || { echo "the rig took no panels-key override"; return 1; }
+  [ "$(cat "$d/dictated" 2> /dev/null)" = yes ] || { echo "no done dictation after the press with a key panel"; return 1; }
+  got=$(cat "$d/value.txt" 2> /dev/null) || { echo "the fixture's field could not be read after the dictation"; return 1; }
+  if [ -n "$got" ]; then echo "with a key panel the words were pasted: the fixture's field holds '${got}'"; bad=1; fi
+  got=$(cat "$d/outcome.txt" 2> /dev/null)
+  if [ "$got" != copied ]; then echo "the dictation ended '${got}', not copied"; bad=1; fi
+  return "$bad"
 }
 
 # report_check <check> <verdict> [arguments...]: runs the verdict and reports the check from it.

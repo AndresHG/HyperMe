@@ -5,7 +5,7 @@
 // symbol check.
 import AppKit
 
-/// A kind byte (1 to 11, interface.md) and UTF-8 JSON with its length; no bytes for an event with
+/// A kind byte (1 to 12, interface.md) and UTF-8 JSON with its length; no bytes for an event with
 /// nothing to say. The bytes are valid only during the call.
 public typealias HmPanelEvent = @convention(c) (UInt8, UnsafePointer<UInt8>?, Int) -> Void
 
@@ -92,4 +92,11 @@ public func hmPanelClose(_ cause: UInt8) {
 @_cdecl("hm_panel_focus_box")
 public func hmPanelFocusBox(_ on: Bool) {
     MainActor.assumeIsolated { sharedPanelController?.apply(.focusBox(on)) }
+}
+
+/// The panel is the key window now; false while it is closed. A dictation's start asks it: the box
+/// holds the keyboard only while its panel is key (review of PR 568, #1107).
+@_cdecl("hm_panel_is_key")
+public func hmPanelIsKey() -> Bool {
+    MainActor.assumeIsolated { sharedPanelController?.panel?.isKeyWindow == true }
 }

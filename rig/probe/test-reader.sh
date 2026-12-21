@@ -62,6 +62,10 @@ has "the window comes first, at depth 0, with its title" '.[0].depth == 0 and .[
 has "the three tabs, in order, by id and title" '[.[] | select((.id // "") | startswith("tab:")) | [.id, .title]] == [["tab:todo", "To do"], ["tab:chat", "Chat"], ["tab:dictations", "Dictations"]]'
 has "the tab that is on reads 1, the others 0" '[.[] | select((.id // "") | startswith("tab:")) | .value] == [1, 0, 0]'
 has "each row with its label and whether it is selected" '[.[] | select((.id // "") | startswith("row:")) | [.id, .label, .selected]] == [["row:task:1", "Call the bank", true], ["row:task:2", "Water the plants", false]]'
+# Spec 1049 AC-10a, Q-8: a row built as the panel's rows are reads selected from another process
+# (CI run 50734727779 read it so; the panel's rows read not selected in the e2e only because the
+# rig's keys go around the key holder, so nothing is drawn selected there).
+has "a row built as the panel's rows are reads selected" '[.[] | select(.id == "probe:panel-row") | [.role, .selected]] == [["AXGroup", true]]'
 has "the field's text" '[.[] | select(.id == "ask") | .value] == ["rig"]'
 has "each element has a frame of four numbers" 'all(.[]; (.frame | type) == "array" and (.frame | length) == 4)'
 

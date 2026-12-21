@@ -14,6 +14,17 @@ pub const KIND: &str = "sheet";
 /// R-26: with neither a key, a resize nor the pointer over it for this long, the sheet closes.
 pub const IDLE: Duration = Duration::from_secs(120);
 
+/// The quiet time before the sheet closes: [`IDLE`], or in a rig run the time
+/// `HYPERME_RIG_SHEET_IDLE_MS` set at start (spec 1049 AC-10a, #1107). A build without the rig
+/// never reads it.
+pub fn idle_time() -> Duration {
+    #[cfg(feature = "rig")]
+    if let Some(idle) = crate::rig::sheet_idle() {
+        return idle;
+    }
+    IDLE
+}
+
 /// How often the idle timer looks where the pointer is: a pointer resting over the sheet sends no
 /// event while another app is in front, so it is looked at, and the two minutes count from the
 /// last time it was seen there (live check of 4 December 2026: looked at only every two minutes,
@@ -98,6 +109,26 @@ pub fn latch(view: Option<&str>, held: Target, from_mic: bool) -> Target {
         Target::AskBox if view == Some(KIND) => Target::AskBox,
         Target::EditForm => Target::EditForm,
         _ => Target::App,
+    }
+}
+
+/// Review of PR 568, spec 1049 AC-10: the field holding the keyboard (`held`) is checked
+/// ([`field_stale`]) once a dictation, at its start (`Recording`, where its target latches), and
+/// only when a field holds it.
+pub fn checks_field_at(status: &hyperme_core::dictation::Status, held: Target) -> bool {
+    *status == hyperme_core::dictation::Status::Recording && held != Target::App
+}
+
+/// Review of PR 568, spec 1049 AC-10, #1107: at a dictation's start the field holding the
+/// keyboard (`held`) still holds it only while its own window is key (`pill_key`: the pill's
+/// panel, `native_key`: the native quick panel); a stale one lets go, so the words go to the app
+/// in front. The native panel's box (`native_box`) is on the native panel, not the pill's; the
+/// web sheet's box and a draft's Edit form are on the pill's panel.
+pub fn field_stale(held: Target, native_box: bool, pill_key: bool, native_key: bool) -> bool {
+    match held {
+        Target::App => false,
+        Target::AskBox if native_box => !native_key,
+        Target::AskBox | Target::EditForm => !pill_key,
     }
 }
 
@@ -378,10 +409,10 @@ pub enum Idle {
 pub fn idle(quiet: Duration, pointer_over: bool) -> Idle {
     if pointer_over {
         Idle::Touched(POINTER_POLL)
-    } else if quiet >= IDLE {
+    } else if quiet >= idle_time() {
         Idle::Close
     } else {
-        Idle::Wait((IDLE - quiet).min(POINTER_POLL))
+        Idle::Wait((idle_time() - quiet).min(POINTER_POLL))
     }
 }
 
@@ -542,6 +573,8 @@ mod tests {
     /// (live check of 4 December 2026: it closed 90 s after).
     #[test]
     fn two_quiet_minutes_close_the_sheet_unless_the_pointer_is_over_it() {
+        // Spec 1049 AC-10a: without a rig run's own time, the quiet time is still two minutes.
+        assert_eq!(idle_time(), Duration::from_secs(120));
         assert_eq!(idle(Duration::from_secs(120), false), Idle::Close);
         assert_eq!(idle(Duration::from_secs(600), false), Idle::Close);
         assert_eq!(
@@ -665,6 +698,43 @@ mod tests {
         assert_eq!(latch(Some("card"), Target::App, false), Target::App);
         // A box cursor without the sheet on screen is stale: the app in front.
         assert_eq!(latch(None, Target::AskBox, false), Target::App);
+    }
+
+    /// Spec 1049 AC-10, #1107 (E2E run 50668125428: a dictation into the native box went to the
+    /// app in front and closed the panel): the native panel's box holds the keyboard while the
+    /// native panel is key, whatever the pill's panel is; the web sheet's box and the Edit form
+    /// hold it while the pill's panel is key; nothing is stale when no field holds it.
+    #[test]
+    fn a_field_holds_the_keyboard_while_its_own_window_is_key() {
+        use Target::*;
+        assert!(!field_stale(AskBox, true, false, true));
+        assert!(field_stale(AskBox, true, true, false));
+        assert!(field_stale(AskBox, true, false, false));
+        assert!(!field_stale(AskBox, false, true, false));
+        assert!(field_stale(AskBox, false, false, true));
+        assert!(!field_stale(EditForm, true, true, false));
+        assert!(field_stale(EditForm, true, false, true));
+        assert!(!field_stale(App, true, false, false));
+        assert!(!field_stale(App, false, false, false));
+    }
+
+    /// Review of PR 568, spec 1049 AC-10: a held field is checked at a dictation's start only,
+    /// never at its later statuses, and not at all when no field holds the keyboard.
+    #[test]
+    fn a_held_field_is_checked_at_the_dictation_s_start() {
+        use Target::*;
+        use hyperme_core::dictation::Status;
+        assert!(checks_field_at(&Status::Recording, AskBox));
+        assert!(checks_field_at(&Status::Recording, EditForm));
+        assert!(!checks_field_at(&Status::Recording, App));
+        for later in [
+            Status::Locked,
+            Status::Transcribing,
+            Status::Cleaning,
+            Status::Idle,
+        ] {
+            assert!(!checks_field_at(&later, AskBox), "{later:?}");
+        }
     }
 
     /// Issue 561, AC-2, AC-3, AC-12 (R-23): words go to the latched field while it shows, are

@@ -15,7 +15,7 @@ enum PanelCommand {
 /// The event kinds of interface.md, "Events, Swift to Rust".
 enum PanelEventKind: UInt8 {
     case intent = 1, tab, askEdited, askSubmit, askFocus, askRelease, pointerOver, resized,
-        gripReset, placed, dismissed
+        gripReset, placed, dismissed, askEscape
 }
 
 /// A side's name in `placed`, by the byte `hm_bubble_set_sheet_open` uses (1 to 6).
@@ -28,6 +28,16 @@ private struct IntentEvent: Encodable {
     private enum CodingKeys: String, CodingKey { case rowId = "row_id", action }
 }
 private struct PointerOverEvent: Encodable { let over: Bool }
+private struct AskEditedEvent: Encodable {
+    let text: String
+    /// A UTF-16 offset in `text`.
+    let caret: Int
+}
+private struct AskSubmitEvent: Encodable {
+    let text: String
+    let isRepeat: Bool
+    private enum CodingKeys: String, CodingKey { case text, isRepeat = "repeat" }
+}
 private struct PlacedFrame: Encodable { let x, y, w, h: Double }
 private struct PlacedEvent: Encodable {
     let frame: PlacedFrame
@@ -123,8 +133,10 @@ final class QuickPanelController {
         // The content is in the first frame (R-32): drawn before the panel is ordered in.
         panel.panelView.draw(model)
         panel.setFrame(frame, display: true)
-        // Each opening starts with nothing selected (5.4), at the list's top.
+        // Each opening starts with nothing selected (5.4), at the list's top; Chat at its newest
+        // turn (5.7).
         if model.selected == nil { panel.panelView.rowList.toTop() }
+        if !panel.panelView.chatView.isHidden { panel.panelView.chatView.toTheEnd() }
         panel.orderFrontRegardless()
         // A child of Hyper's panel, so the window server moves both together (5.2); none when
         // Hyper is hidden (R-14c).
@@ -145,13 +157,20 @@ final class QuickPanelController {
             self?.emit(.intent, IntentEvent(rowId: row, action: action))
         }
         panel.panelView.rowList.onIntent = intent
+        panel.panelView.chatView.onIntent = intent
         panel.panelView.onIntent = intent
         panel.panelView.onPointer = { [weak self] over in
             self?.emit(.pointerOver, PointerOverEvent(over: over))
         }
         panel.panelView.askField.mayTakeCursor = { [weak panel] in panel?.allowsKey ?? false }
         panel.panelView.askField.onRequest = { [weak self] in self?.emit(.askFocus) }
-        panel.panelView.askField.onEscape = { [weak self] in self?.emit(.askRelease) }
+        panel.panelView.askField.onEscape = { [weak self] in self?.emit(.askEscape) }
+        panel.panelView.askField.onEdited = { [weak self] text, caret in
+            self?.emit(.askEdited, AskEditedEvent(text: text, caret: caret))
+        }
+        panel.panelView.askField.onSubmit = { [weak self] text, isRepeat in
+            self?.emit(.askSubmit, AskSubmitEvent(text: text, isRepeat: isRepeat))
+        }
         self.panel = panel
         return panel
     }
@@ -170,7 +189,7 @@ final class QuickPanelController {
         if on {
             panel.allowsKey = true
             takeKey(panel)
-            panel.makeFirstResponder(panel.panelView.askField)
+            panel.panelView.askField.takeCursor(in: panel, caret: model?.ask.caret)
         } else {
             releasing = true
             panel.makeFirstResponder(nil)
@@ -222,7 +241,8 @@ final class QuickPanelController {
 
     private func emit<T: Encodable>(_ kind: PanelEventKind, _ value: T) {
         let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys]
+        // A link's row id has a "/" (`turn:7/link:0`), sent as it is.
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
         guard let data = try? encoder.encode(value) else { return }
         emitBytes(kind.rawValue, Array(data))
     }
