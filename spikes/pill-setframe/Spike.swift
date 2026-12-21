@@ -15,7 +15,9 @@
 // paint came up to 2 s after the window, so its first steps resized a blank page), written as
 // `painted <uptime ns>`. From then, every 0.5 s, one `setFrame:display:` to its large frame and
 // back, keeping the pinned side still on screen, eight steps (grow, shrink, ...), each written as
-// `step <uptime ns> grow|shrink x y w h` (AppKit points). It stays on screen until run.sh makes
+// `step <uptime ns> grow|shrink x y w h` (AppKit points, the time just before the call) and
+// `stepped <uptime ns>` (just after it returned: the main thread, and the marker, were blocked
+// between the two). It stays on screen until run.sh makes
 // SIGNALS.stop, after the sampler has ended (a window that closes under the stream stops it), and
 // exits 0; 3 when there is no go or no paint in 20 s, 4 when there is no stop in 30 s after it.
 //
@@ -158,7 +160,10 @@ func startSteps() {
         let t = DispatchTime.now().uptimeNanoseconds
         // The one step: one setFrame:display:, on the main thread.
         panel.setFrame(to, display: true)
+        // When setFrame:display: returned: the main thread (and the marker) was blocked from t.
+        let back = DispatchTime.now().uptimeNanoseconds
         say(String(format: "step %llu %@ %.1f %.1f %.1f %.1f", t, grow ? "grow" : "shrink", to.minX, to.minY, to.width, to.height))
+        say("stepped \(back)")
     }
   }
   // Stay on screen until the sampler has ended.

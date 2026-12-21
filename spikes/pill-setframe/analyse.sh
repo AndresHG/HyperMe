@@ -1,34 +1,44 @@
 # shellcheck shell=bash
 # Spec 1192, slice 0, the spike's analysis (never merged), sourced by run.sh and test-analyse.sh.
 #
-# The rule, written down before the rerun (review of 1eface2, accepted by the coordinator on
-# 21 December 2026). A pin's sample is CONCLUSIVE only when all of these hold; otherwise it is
-# INCONCLUSIVE, whatever it saw, and the verdict names the cause:
-#   1. The display. The sampler's `# vsync` line (the captured display's own ticks) says 55 to 65
-#      ticks a second and no gap between ticks over 20 ms. Its period P is 1000 / ticks a second.
-#      A display that fails this is named as the cause ("display: ...").
-#   2. Every frame after every step, complete frames only (idle lines never count). For each step:
-#      the first complete frame comes within 1.25 P of the step, and no gap between two complete
-#      frames exceeds 1.25 P from the step to SPIKE_WINDOW_MS after it, the gap across the step
-#      itself (from the last complete frame before it to the first after) included: a frame the
-#      display drew just after the step and the stream did not send is a gap. A miss is the
-#      stream's ("stream: ...").
-#   3. The steps and the stops. Exactly eight steps, grow and shrink in turn, from grow; the spike
-#      exited 0 (`exit 0`, which run.sh appends to the steps file); the sampler's mode line is
-#      ScreenCaptureKit's and has no `stopped=`.
-#   4. The screen rect. Before the first step, where nothing moves, each complete frame's capsule
-#      on screen (the frame's screen rect plus its box) is where the window server's frame puts
-#      it, within 1 pt; otherwise the two do not share coordinates and nothing on screen can be
-#      judged.
+# The rule, written down before the rerun (reviews of 1eface2 and 511dcda, accepted by the
+# coordinator on 21 December 2026; the last change to it). Each step has two times from the
+# spike: `step` just before `setFrame:display:` and `stepped` just after it returned. B, the
+# time between them, is how long the main thread (and so the marker) was blocked. A frame that
+# was composed and dropped during the block itself cannot be seen by any rule. The display's
+# period P is 1000 / its ticks a second (`# vsync`). A step's window runs from `step` to
+# SPIKE_WINDOW_MS after `stepped`.
+#
+# A pin's sample is CONCLUSIVE only when all of these hold; otherwise it is INCONCLUSIVE, whatever
+# it saw, and the verdict names the cause:
+#   1. The display. 55 to 65 ticks a second over the whole sample, and, inside every step's
+#      window, no gap between two ticks (`# vsync_ms`) over 20 ms. A miss names the display.
+#   2. Every frame after every step, complete frames only (idle lines never count). The first
+#      complete frame after `stepped` comes within 1.25 P of it (so within B + 1.25 P of the step,
+#      and the gap across the step is at most the time from the last complete frame before it to
+#      `stepped`, plus 1.25 P); from that frame to SPIKE_WINDOW_MS after `stepped`, no gap between
+#      complete frames over 1.25 P. A miss names the stream.
+#   3. The steps and the stops. Exactly eight steps, grow and shrink in turn, from grow, each
+#      with its `stepped`; the spike exited 0 (`exit 0`, which run.sh appends to the steps file);
+#      the sampler's mode line is ScreenCaptureKit's and has no `stopped=`.
+#   4. The pinned point. Measured once, from the window server's frame of the first complete
+#      frame before the first step: maxX - 164 for end, midX - 80 for centre and for top and
+#      bottom, minX + 4 for start; minY + 4 for top, maxY - 44 for bottom, midY - 20 for the
+#      others (top-left points, as the screen rect). Every complete frame before the first step
+#      has its capsule on screen (screen rect plus box) within 1 pt of it; otherwise the two do
+#      not share coordinates and nothing on screen can be judged.
 # Conclusive or not is said apart from the counts, which answer R-7 only when every pin is
-# conclusive. From the first step on, a complete frame is not clean when it is:
+# conclusive. From the first step on, a frame is not clean when it is:
 #   displaced  its box is more than 1 pt from where the pin puts it in an image of its own size;
-#   misplaced  its capsule on screen is more than 1 pt from where the pin puts it in the window
-#              server's frame (so a frame of the old size, "lag", is clean only when its screen
-#              rect puts it right, and not clean when it has no screen rect);
+#   misplaced  its capsule on screen is more than 1 pt from the pinned point (lag frames too: a
+#              frame of the old size is clean only when it is on the pinned point; no screen rect
+#              is misplaced);
 #   blank      no capsule; or
-#   cut        an opaque pixel on an edge.
-# Frames before the first step are counted apart ("before"), never in the counts.
+#   cut        an opaque pixel on an edge;
+# and a step is not clean when B is over P ("blocked"): a block longer than one display frame is
+# the stall the spike looks for, never an allowance.
+# Frames before the first step are counted apart ("before"), never in the counts. The longest gap
+# between complete frames outside the steps' windows is reported, and never judged.
 SPIKE_STEPS=8
 SPIKE_WINDOW_MS=100
 SPIKE_HZ_MIN=55
@@ -36,11 +46,12 @@ SPIKE_HZ_MAX=65
 SPIKE_TICK_GAP_MS=20
 
 # spike_pin <pin> <samples.tsv> <steps file>: one table row on stdout, `conclusive` or
-# `inconclusive (...)` in its last cell; each frame that is not clean on stderr.
-# Columns: pin, mode, lines, complete, displaced, worst pt, blank, cut, misplaced, lag, not clean
-# before the first step, steps, the slowest first complete frame after a step (ms), the longest
-# gap between complete frames in a step's window, the one across the step included (ms), the limit 1.25 P (ms), the display's ticks
-# a second and its longest gap (ms), and the verdict.
+# `inconclusive (...)` in its last cell; each frame or step that is not clean on stderr.
+# Columns: pin, mode, lines, complete, displaced, worst pt, blank, cut, misplaced, blocked, lag,
+# not clean before the first step, steps, B of each step (ms), the largest B, the slowest first
+# complete frame after `stepped` (ms), the longest gap between complete frames in a window (ms),
+# the longest outside the windows (ms, not judged), the limit 1.25 P (ms), the display's ticks a
+# second, its longest tick gap in a window (ms), and the verdict.
 spike_pin() {
   awk -F'\t' -v pin="$1" -v steps="$3" -v need="$SPIKE_STEPS" -v win="$SPIKE_WINDOW_MS" \
     -v hzmin="$SPIKE_HZ_MIN" -v hzmax="$SPIKE_HZ_MAX" -v tickgap="$SPIKE_TICK_GAP_MS" '
@@ -49,29 +60,29 @@ spike_pin() {
       if (t0 <= firststep) { before++; printf "%s\t%.1f\tbefore step 1: %s: %s\n", pin, t0, kind, detail > "/dev/stderr"; return }
       printf "%s\t%.1f\t%s: %s\n", pin, t0, kind, detail > "/dev/stderr"
     }
+    # The pinned point of a window frame, top-left points.
+    function px(x, w) { return pin == "start" ? x + 4 : pin == "end" ? x + w - 164 : x + w / 2 - 80 }
+    function py(y, h) { return pin == "top" ? y + 4 : pin == "bottom" ? y + h - 44 : y + h / 2 - 20 }
     BEGIN {
-      why = ""; exitcode = "none"; order = ""
+      why = ""; exitcode = "none"; order = ""; nb = 0
       while ((getline l < steps) > 0) {
         split(l, a, " ")
         if (a[1] == "step") { stepns[++ns] = a[2]; kind[ns] = a[3] }
+        if (a[1] == "stepped" && ns > 0 && !(ns in backns)) { backns[ns] = a[2]; nb++ }
         if (a[1] == "exit") exitcode = a[2]
       }
       for (i = 1; i <= ns; i++) if (kind[i] != (i % 2 ? "grow" : "shrink")) order = order " " i ":" kind[i]
-      m = "-"; vps = "-"; vgap = "-"; stopped = 0; start = -1
+      m = "-"; vps = "-"; stopped = 0; start = -1; nt = 0; havepin = 0
     }
     /^# pixels / {
       m = $0; sub(/.* mode=/, "", m); sub(/ .*/, "", m)
       if ($0 ~ / start_ns=/) { s = $0; sub(/.* start_ns=/, "", s); sub(/ .*/, "", s); start = s + 0 }
       if ($0 ~ / stopped=/) stopped = 1
-      # The step times are on the same clock from here.
       firststep = ns > 0 && start >= 0 ? (stepns[1] - start) / 1e6 : 1e18
       next
     }
-    /^# vsync / {
-      v = $0; sub(/.* per_second=/, "", v); sub(/ .*/, "", v); vps = v
-      v = $0; sub(/.* longest_gap_ms=/, "", v); sub(/ .*/, "", v); vgap = v
-      next
-    }
+    /^# vsync / { v = $0; sub(/.* per_second=/, "", v); sub(/ .*/, "", v); vps = v; next }
+    /^# vsync_ms / { nt = split(substr($0, 12), tick, " "); next }
     /^#/ { next }
     {
       lines++
@@ -86,11 +97,11 @@ spike_pin() {
       ct[++nc] = t0
       wx = $3; wy = $4; ww = $5; wh = $6; cw = $7; ch = $8; bx = $10; by = $11; bw = $12; bh = $13; cut = $18
       sx = $19; sy = $20
+      if (t0 <= firststep && !havepin) { havepin = 1; PX = px(wx, ww); PY = py(wy, wh) }
       if (t0 > firststep && (abs(ww - cw) > 0.5 || abs(wh - ch) > 0.5)) lag++
       if (cut == 1) { if (t0 > firststep) cuts++; bad("cut", sprintf("an opaque pixel on an edge of a %sx%s image", cw, ch)) }
       if (bx == "-") { if (t0 > firststep) blank++; bad("blank", sprintf("no capsule in a %sx%s image", cw, ch)); next }
-      # Where the pin puts the capsule in an image of this size, and on screen in the window
-      # server frame (top-left points, as the screen rect).
+      # Where the pin puts the capsule in an image of this size.
       ex = (pin == "start") ? 4 : (pin == "end") ? cw - 164 : (cw - 160) / 2
       ey = (pin == "top") ? 4 : (pin == "bottom") ? ch - 44 : (ch - 40) / 2
       d = abs(bx - ex) > abs(by - ey) ? abs(bx - ex) : abs(by - ey)
@@ -104,11 +115,10 @@ spike_pin() {
         else { misplaced++; bad("misplaced", "no screen rect") }
         next
       }
-      qx = wx + ((pin == "start") ? 4 : (pin == "end") ? ww - 164 : (ww - 160) / 2)
-      qy = wy + ((pin == "top") ? 4 : (pin == "bottom") ? wh - 44 : (wh - 40) / 2)
-      e = abs(sx + bx - qx) > abs(sy + by - qy) ? abs(sx + bx - qx) : abs(sy + by - qy)
+      if (!havepin) next
+      e = abs(sx + bx - PX) > abs(sy + by - PY) ? abs(sx + bx - PX) : abs(sy + by - PY)
       if (t0 <= firststep) { prestep++; if (e > 1) offscreen++; next }
-      if (e > 1) { misplaced++; bad("misplaced", sprintf("%.1f pt on screen: capsule at %.1f,%.1f, the window frame puts it at %.1f,%.1f (image %sx%s, window %sx%s)", e, sx + bx, sy + by, qx, qy, cw, ch, ww, wh)) }
+      if (e > 1) { misplaced++; bad("misplaced", sprintf("%.1f pt on screen: capsule at %.1f,%.1f, the pinned point is %.1f,%.1f (image %sx%s at %s,%s; window %sx%s at %s,%s)", e, sx + bx, sy + by, PX, PY, cw, ch, sx, sy, ww, wh, wx, wy)) }
     }
     END {
       if (m != "sck") why = why "; mode " m
@@ -119,46 +129,75 @@ spike_pin() {
       if (short) why = why sprintf("; %d complete lines without a screen rect column", short)
       if (ns != need) why = why sprintf("; %d steps, not %d", ns, need)
       if (order != "") why = why "; steps not grow and shrink in turn (" substr(order, 2) ")"
+      if (nb != ns) why = why sprintf("; %d of %d steps without a stepped line", ns - nb, ns)
       if (exitcode != "0") why = why "; the spike exited " exitcode
-      # 1. The display.
       hz = vps + 0
-      if (vps == "-") why = why "; display: no # vsync line"
-      else if (hz < hzmin || hz > hzmax || vgap + 0 > tickgap)
-        why = why sprintf("; display: %s ticks a second, longest gap %s ms (needs %d to %d, gap at most %d)", vps, vgap, hzmin, hzmax, tickgap)
       limit = hz > 0 ? 1.25 * 1000 / hz : 0
-      # 4. The screen rect against the window frame, before the first step.
+      period = hz > 0 ? 1000 / hz : 0
+      # 4. The pinned point, before the first step.
       if (prestep == 0) why = why "; no complete frame with a screen rect before the first step"
-      if (offscreen) why = why sprintf("; %d of %d frames before the first step off the window frame on screen (the screen rect and the window frame disagree)", offscreen, prestep)
+      if (offscreen) why = why sprintf("; %d of %d frames before the first step off the pinned point on screen (the screen rect and the window frame disagree)", offscreen, prestep)
       if (noscreen) why = why sprintf("; %d frames before the first step without a screen rect", noscreen)
-      # 2. Coverage, complete frames only.
+      # The windows, B, and the blocked steps.
+      bs = ""; bmax = 0; blocked = 0
+      for (i = 1; i <= ns; i++) {
+        s0[i] = start >= 0 ? (stepns[i] - start) / 1e6 : 0
+        s1[i] = (i in backns) && start >= 0 ? (backns[i] - start) / 1e6 : s0[i]
+        b = s1[i] - s0[i]; bs = bs sprintf("%s%.1f", i > 1 ? "," : "", b); if (b > bmax) bmax = b
+        if (period > 0 && b > period) { blocked++; printf "%s\t%.1f\tblocked: step %d blocked %.1f ms > P %.1f\n", pin, s0[i], i, b, period > "/dev/stderr" }
+      }
+      if (bs == "") bs = "-"
+      # 1. The display: the rate over the sample, the tick gaps inside the windows.
+      tgmax = 0; dmiss = ""
+      if (vps == "-") dmiss = "display: no # vsync line"
+      else if (hz < hzmin || hz > hzmax) dmiss = sprintf("display: %s ticks a second (needs %d to %d)", vps, hzmin, hzmax)
+      else if (nt == 0) dmiss = "display: no # vsync_ms line"
+      for (i = 1; i <= ns && dmiss == "" && start >= 0; i++) {
+        a0 = s0[i]; a1 = s1[i] + win
+        if (tick[1] + 0 > a0 || tick[nt] + 0 < a1) { dmiss = sprintf("display: no tick around step %d window (%.1f to %.1f ms)", i, a0, a1); break }
+        for (j = 2; j <= nt; j++) {
+          ta = tick[j - 1] + 0; tb = tick[j] + 0
+          if (tb <= a0 || ta >= a1) continue
+          if (tb - ta > tgmax) tgmax = tb - ta
+          if (tb - ta > tickgap && dmiss == "") dmiss = sprintf("display: step %d, a tick gap of %.1f ms in its window, over %d", i, tb - ta, tickgap)
+        }
+      }
+      if (dmiss != "") why = why "; " dmiss
+      # 2. Coverage, complete frames only, from stepped.
       slow = 0; gapmax = 0; miss = ""
       for (i = 1; i <= ns && limit > 0 && start >= 0; i++) {
-        s0 = (stepns[i] - start) / 1e6; prev = s0; covered = 0; first = -1
-        for (j = 1; j <= nc; j++) if (ct[j] <= s0) prev = ct[j]
+        prev = -1; covered = 0
         for (j = 1; j <= nc; j++) {
-          if (ct[j] <= s0) continue
-          g = ct[j] - prev
-          if (first < 0) {
-            first = ct[j] - s0; if (first > slow) slow = first
-            if (first > limit && miss == "") miss = sprintf("stream: step %d, its first complete frame at %.1f ms, over %.1f", i, first, limit)
+          if (ct[j] <= s1[i]) continue
+          if (prev < 0) {
+            f = ct[j] - s1[i]; if (f > slow) slow = f
+            if (f > limit && miss == "") miss = sprintf("stream: step %d, its first complete frame %.1f ms after setFrame returned (B %.1f), over %.1f", i, f, s1[i] - s0[i], limit)
+          } else {
+            g = ct[j] - prev; if (g > gapmax) gapmax = g
+            if (g > limit && miss == "") miss = sprintf("stream: step %d, a gap between complete frames of %.1f ms (%.1f to %.1f ms after setFrame returned), over %.1f", i, g, prev - s1[i], ct[j] - s1[i], limit)
           }
-          if (g > gapmax) gapmax = g
-          if (g > limit && miss == "") miss = sprintf("stream: step %d, a gap between complete frames of %.1f ms (%.1f to %.1f ms after it), over %.1f", i, g, prev - s0, ct[j] - s0, limit)
           prev = ct[j]
-          if (ct[j] >= s0 + win) { covered = 1; break }
+          if (ct[j] >= s1[i] + win) { covered = 1; break }
         }
-        if (!covered && miss == "") miss = sprintf("stream: step %d, no complete frame %d ms after it (the last at %.1f ms after)", i, win, prev - s0)
+        if (!covered && miss == "") miss = sprintf("stream: step %d, no complete frame %d ms after setFrame returned", i, win)
       }
       if (miss != "") why = why "; " miss
+      # Not judged: the longest gap between complete frames outside every window.
+      outmax = 0
+      for (j = 2; j <= nc; j++) {
+        inwin = 0
+        for (i = 1; i <= ns; i++) if (ct[j] > s0[i] && ct[j - 1] < s1[i] + win) inwin = 1
+        if (!inwin && ct[j] - ct[j - 1] > outmax) outmax = ct[j] - ct[j - 1]
+      }
       verdict = why == "" ? "conclusive" : "inconclusive (" substr(why, 3) ")"
-      printf "| %s | %s | %d | %d | %d | %.1f | %d | %d | %d | %d | %d | %d | %.1f | %.1f | %.1f | %s | %s | %s |\n", \
-        pin, m, lines, complete, displaced, worst, blank, cuts, misplaced, lag, before, ns, slow, gapmax, limit, vps, vgap, verdict
+      printf "| %s | %s | %d | %d | %d | %.1f | %d | %d | %d | %d | %d | %d | %d | %s | %.1f | %.1f | %.1f | %.1f | %.1f | %s | %.1f | %s |\n", \
+        pin, m, lines, complete, displaced, worst, blank, cuts, misplaced, blocked, lag, before, ns, bs, bmax, slow, gapmax, outmax, limit, vps, tgmax, verdict
     }' "$2"
 }
 
 # spike_overall <report rows...>: `conclusive` when the five pins each have one row and every row
 # ends conclusive, else `inconclusive`; and, only when conclusive, `clean` or `not clean` from the
-# counts (displaced, blank, cut, misplaced).
+# counts (displaced, blank, cut, misplaced, blocked), naming what was not clean.
 spike_overall() {
   awk -F'|' '
     /^\| / {
@@ -166,7 +205,8 @@ spike_overall() {
       if (p !~ /^(start|centre|end|top|bottom)$/) next
       rows[p]++
       if ($(NF - 1) !~ /^ conclusive /) inc[p] = 1
-      if ($6 + 0 > 0 || $8 + 0 > 0 || $9 + 0 > 0 || $10 + 0 > 0) dirty++
+      split("displaced - blank cut misplaced blocked", name, " ")
+      for (c = 6; c <= 11; c++) if (c != 7 && $c + 0 > 0) dirty = dirty sprintf(", %s: %d %s", p, $c, name[c - 5])
     }
     END {
       split("start centre end top bottom", all, " ")
@@ -179,6 +219,6 @@ spike_overall() {
         else ok++
       }
       if (ok < 5) { printf "inconclusive: %d of 5 pins conclusive (%s)\n", ok, substr(why, 3); exit 1 }
-      print (dirty ? "conclusive: not clean (a pin saw a displaced, misplaced, blank or cut frame)" : "conclusive: clean (no displaced, misplaced, blank or cut frame)")
+      print (dirty != "" ? "conclusive: not clean (" substr(dirty, 3) ")" : "conclusive: clean (no displaced, misplaced, blank or cut frame, no step blocked over a display period)")
     }'
 }
