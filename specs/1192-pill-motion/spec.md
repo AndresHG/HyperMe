@@ -164,7 +164,8 @@ pub struct Motion {
     - `panel_sync(state, native)` orders the panel in unless the state is `Hidden` (or `native`). It sets
       the mouse explicitly in both modes [N2]: ignore while `Leaving`, take clicks while `Showing`. Without
       the bubble this replaces today's "leave the setting alone", so a later state is never left ignoring
-      clicks.
+      clicks. While `Hidden`, the empty panel beside the bubble ignores the mouse, as today
+      (`with_the_native_bubble_the_empty_panel_stays_on_screen_at_rest`, `pill.rs:2586`).
     - `key_back(field, key, state != Hidden)` passes the key on while leaving.
     - `pill_clicked` returns at once while `Leaving`.
     - `panels_key_now` (`runtime.rs:4047`) treats `Leaving` as not key, so a fading sheet never routes keys.
