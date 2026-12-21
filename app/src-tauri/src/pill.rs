@@ -2585,11 +2585,6 @@ mod tests {
         assert_eq!(answer_replaced(None, &alert), None);
     }
 
-    /// Spec 391, R-52: the pill's first frame is no slower than 0.1's. WebKit stops drawing an
-    /// ordered-out panel and takes about 45 ms to wake it (gate, 3 December 2026: 158 ms with the
-    /// panel ordered out, 112 ms with the bead keeping it on screen), so with the native bubble
-    /// the empty panel stays on screen at rest, letting clicks through. Without the native bubble
-    /// the mouse setting is never touched (review of PR 413), and the panel goes as before.
     /// Spec 1049 R-14b, #1181: while the native quick panel is the slot's sheet the pill's
     /// panel draws nothing and lets clicks through, so a click on the ask box under it reaches
     /// the native panel; the web sheet, a pill or a card on the panel still take clicks.
@@ -2614,6 +2609,11 @@ mod tests {
         assert!(!page_draws(None, false));
     }
 
+    /// Spec 391, R-52: the pill's first frame is no slower than 0.1's. WebKit stops drawing an
+    /// ordered-out panel and takes about 45 ms to wake it (gate, 3 December 2026: 158 ms with the
+    /// panel ordered out, 112 ms with the bead keeping it on screen), so with the native bubble
+    /// the empty panel stays on screen at rest, letting clicks through. Without the native bubble
+    /// the mouse setting is never touched (review of PR 413), and the panel goes as before.
     #[test]
     fn with_the_native_bubble_the_empty_panel_stays_on_screen_at_rest() {
         let rest = panel_sync(false, true);

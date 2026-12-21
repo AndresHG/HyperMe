@@ -3692,7 +3692,7 @@ panel_box_cancel_verdict() {
 # cleaned words land at the caret. Then "Keep this" typed over the whole text (⌘A), a second press
 # and Esc in the box (`ask_escape`) while listening: the dictation is cancelled and nothing lands.
 panel_dictation_into_box() {
-  local t=panel_dictation_into_box why before was text="Note:  end"
+  local t=panel_dictation_into_box why before was at text="Note:  end"
   if why=$(panel_open); then
     if ! at=$(panel_point "$work/panel/tree.jsonl" ask); then
       why="no ask box with a frame to click"
