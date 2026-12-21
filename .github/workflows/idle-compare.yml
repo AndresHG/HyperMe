@@ -18,8 +18,8 @@ name: Idle compare
 # With `whole` the report also gives the whole app at each round's end: the main process and every
 # WebKit helper macOS holds it responsible for, against the 100 MB budget (#1193); with `home`
 # each copy starts with Home open and Home is closed with a click before the settle, the idle
-# state of a person who looked at it once. Both are reported, never judged: the verdict stays the
-# main process's.
+# state of a person who looked at it once. The point is red when its whole app is over the
+# budget in any round; a difference from the base is reported only.
 #
 # Builds from before T-1 run here only: idle-compare.sh refuses them anywhere but a GitHub-hosted
 # macOS runner (--runner, rig/probe/guard.sh). `contents: read`, no secret, ad-hoc signing.

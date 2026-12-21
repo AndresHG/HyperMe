@@ -686,9 +686,10 @@ of every WebKit helper macOS holds it responsible for (found again at that readi
 total, against the 100 MB budget; `--home` starts each copy with Home open and closes it with one
 click on its close button (`gesture close`) before the settle, so the reading is of a copy whose
 Home was looked at once. A round whose helpers could not all be read, or whose Home did not open
-or close, is not measured. The whole-app total is reported, never judged: the verdict stays the
-main process's ([results](../results/2026-12-21-whole-app-idle.md) give the runner's numbers and
-why).
+or close, is not measured. The after build is red when its whole app is over 100 MB in any
+round; a difference from the base is reported, not judged. On the runner the whole app read 54 to
+55 MB (main 25.5, the pill's WebContent 16.5, GPU 7.5, Networking 5.2), spread about 1 MB
+([results](../results/2026-12-21-whole-app-idle.md)).
 
 **Paid calls** on the owner's key need his yes, with the count and the cost. **His databases**
 are read for counts, classes and timings only, never text or mail content, only with his yes

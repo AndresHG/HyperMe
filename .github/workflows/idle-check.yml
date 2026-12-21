@@ -47,7 +47,7 @@ jobs:
       seconds: "180"
       rounds: "3"
       red_fails: true
-      # #1193: the whole app, helpers included, after Home was opened once and closed; reported
-      # against the 100 MB budget, not judged.
+      # #1193: the whole app, helpers included, after Home was opened once and closed; red over
+      # the 100 MB budget (docs/results/2026-12-21-whole-app-idle.md).
       whole: true
       home: true

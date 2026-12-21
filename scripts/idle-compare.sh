@@ -50,9 +50,10 @@
 # copy's main process and of every WebKit helper macOS holds it responsible for (the GPU, the
 # Networking and one WebContent per page), found again at that moment as scripts/measure-idle.sh
 # does (hm_responsible_pids), and reports each process and their total against the 100 MB budget.
-# The verdict stays the main process's: the whole-app total is reported, never judged (the
-# runner's numbers that decided it are in docs/results/2026-12-21-whole-app-idle.md). A round
-# whose helpers could not all be read, or that found none, is not measured (exit 2).
+# The after build is also red (exit 1) when its whole app is over the budget in any round; the
+# difference from the before build is reported, not judged (the runner's numbers that decided it
+# are in docs/results/2026-12-21-whole-app-idle.md). The main process's rules are unchanged. A
+# round whose helpers could not all be read, or that found none, is not measured (exit 2).
 # --home (#1193) starts each copy with Home open (HYPERME_OPEN_HOME=home), as a person who looked
 # at it once, and closes it with one click on its close button (rig/fixture/Gesture.swift, `close`)
 # before the settle; a round whose Home did not open or did not close is not measured. It opens a
@@ -289,7 +290,16 @@ while [ $i -le "$rounds" ]; do
   i=$((i + 1))
 done
 
-report=$(awk -v secs="$seconds" '
+# The whole app's budget (--whole): the after build is red when its largest total in a round is
+# over it. Only the budget is judged, not a difference from the before build (#1193: on the
+# runner the whole app read 54 to 55 MB with a spread of about 1 MB, so 100 MB is far from noise,
+# but one sitting cannot show how far a total moves between sittings).
+budget_kib=102400
+over=0
+if [ "$whole" = 1 ]; then
+  over=$(awk -v b="$budget_kib" '$1 == "after" && $3 > b { o = 1 } END { print o + 0 }' "$wholes")
+fi
+report=$(awk -v secs="$seconds" -v over="$over" '
   { side=$1; cpu=$3 / secs * 100; fp=$5; wk=$6 / secs
     printf "| %s | %d | %.3f%% | %.1f MB | %.1f MB | %.2f |\n", side, $2, cpu, $4/1024, fp/1024, wk > "/dev/stderr"
     n[side]++; sc[side]+=cpu; sf[side]+=fp; sw[side]+=wk
@@ -310,6 +320,7 @@ report=$(awk -v secs="$seconds" '
     if (mf["after"] - mf["before"] > tf) { red = 1; why = why " footprint" }
     else if (mxg["after"] - (mxg["before"] > 0 ? mxg["before"] : 0) > tf) { red = 1; why = why " footprint drift" }
     if (mw["after"] - mw["before"] > tw) { red = 1; why = why " wake-ups" }
+    if (over) { red = 1; why = why " whole app over the 100 MB budget" }
     printf "before: CPU %.3f%% (range %.3f), footprint %.1f MB (range %.1f MB), wake-ups %.2f/s (range %.2f)\n", mc["before"], rc["before"], mf["before"]/1024, rf["before"]/1024, mw["before"], rw["before"]
     printf "after:  CPU %.3f%% (range %.3f), footprint %.1f MB (range %.1f MB), wake-ups %.2f/s (range %.2f)\n", mc["after"], rc["after"], mf["after"]/1024, rf["after"]/1024, mw["after"], rw["after"]
     printf "allowed: CPU +%.3f, footprint +%.1f MB, wake-ups +%.2f/s\n", tc, tf/1024, tw
@@ -318,7 +329,6 @@ report=$(awk -v secs="$seconds" '
 rows=$(cat "$results.rows"); rm -f "$results.rows"
 
 # The whole app at each round's end (--whole): reported against the budget, not judged.
-budget_kib=102400
 whole_section=""
 if [ "$whole" = 1 ]; then
   whole_rows=$(awk '{ procs = ""
@@ -331,7 +341,8 @@ if [ "$whole" = 1 ]; then
 ## Whole app at the end of each round
 
 The main process and every WebKit helper macOS holds it responsible for, found again at the
-reading; \`footprint -f bytes -p\` of each. Reported against the budget, not part of the verdict.
+reading; \`footprint -f bytes -p\` of each. The after build is red when a round of it is over the
+budget; a difference from the before build is reported, not judged.
 
 | Build | Round | Processes | Each | Total |
 | --- | --- | --- | --- | --- |

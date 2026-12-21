@@ -309,11 +309,25 @@ extra whole "$(w3 "$app84")" "$app84|$app90|$app84"
   fail "AC-1, AC-2: whole-app report: $(cat "$work/out")"
 samples over "$same" "$same"
 extra over "$(w3 "$app84")" "$app84|$app120|$app84"
-# AC-2, AC-5: over the budget is said, and the verdict stays the main process's.
-[ "$(run over --whole "$dev_a" "$dev_b")" = 0 ] && grep -q "verdict: GREEN" "$work/out" &&
+# AC-2, AC-5: an after round over the budget is said and is red, with the main process flat.
+[ "$(run over --whole "$dev_a" "$dev_b")" = 1 ] && grep -q "verdict: RED (worse: whole app over the 100 MB budget)" "$work/out" &&
   grep -q "^after: whole app 96.0 MB mean, 120.0 MB largest: OVER the 100 MB budget$" "$work/out" &&
-  pass "AC-2, AC-5: a whole app over the budget is said, and does not change the verdict" ||
+  pass "AC-2, AC-5: an after build over the budget in one round is red" ||
   fail "AC-2, AC-5: over the budget: $(cat "$work/out")"
+# AC-5: exactly at the budget is not over; the before build over it is reported, not judged; a
+# whole app larger than the before build's but under the budget is green (only the budget is judged).
+app100="whole 102400 hyperme:20480 com.apple.WebKit.WebContent:81920"
+samples at "$same" "$same"
+extra at "$(w3 "$app120")" "$(w3 "$app100")"
+[ "$(run at --whole "$dev_a" "$dev_b")" = 0 ] && grep -q "verdict: GREEN" "$work/out" &&
+  grep -q "^before: whole app 120.0 MB mean, 120.0 MB largest: OVER the 100 MB budget$" "$work/out" &&
+  pass "AC-5: 100 MB is not over, and a before build over the budget is not judged" ||
+  fail "AC-5: at the budget: $(cat "$work/out")"
+samples bigger "$same" "$same"
+extra bigger "$(w3 "$app84")" "$(w3 "$app100")"
+[ "$(run bigger --whole "$dev_a" "$dev_b")" = 0 ] && grep -q "verdict: GREEN" "$work/out" &&
+  pass "AC-5: 16 MB more than the before build, under the budget, is green" ||
+  fail "AC-5: a larger whole app under the budget: $(cat "$work/out")"
 # AC-3: a round whose whole app was not read is not measured, never a total that leaves one out.
 for bad in "whole unreadable" "whole no-helper" ""; do
   samples wbad "$same" "$same"
