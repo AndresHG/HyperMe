@@ -3442,7 +3442,8 @@ test('pill-voice-time', async ({ page }) => {
   const slow = await heightsAt(60);
   expect(fast.length).toBe(11);
   expect(slow.length).toBe(11);
-  expect(Math.max(...fast)).toBeGreaterThan(3); // the bars moved: 3 is the flat height
+  // The level reached the bars: the idle stir alone stays under 4.2 (3 is the lowest height).
+  expect(Math.max(...fast)).toBeGreaterThan(6);
   for (let i = 0; i < 11; i++) expect(Math.abs(fast[i] - slow[i])).toBeLessThan(0.1);
   // Hidden: no redraw for half a second of frames; shown again: drawing comes back.
   const clears = (hidden) => page.evaluate((hidden) => {
