@@ -3390,6 +3390,76 @@ test('pill-voice-rate', async ({ page }) => {
   expect(size).toEqual([3 * parseFloat(size[2]), 3 * 20, size[2]]);
 });
 
+// Issue 1194, the halves of AC-1 and AC-2 the rate check does not reach. The test steps the frames
+// itself (no timer), so: the bars move on time, not frames, and end the same at 60 and 120 Hz
+// (AC-1); and nothing is drawn while the page is hidden, then drawing comes back (AC-2).
+test('pill-voice-time', async ({ page }) => {
+  await page.addInitScript(() => {
+    let now = performance.now();
+    performance.now = () => now;
+    const waiting = new Map();
+    let id = 0;
+    window.requestAnimationFrame = (cb) => { waiting.set(++id, cb); return id; };
+    window.cancelAnimationFrame = (n) => { waiting.delete(n); };
+    window.__clock = (t) => { now = t; };
+    window.__frames = (count, ms) => {
+      for (let k = 0; k < count; k++) {
+        now += ms;
+        const batch = [...waiting.values()];
+        waiting.clear();
+        for (const cb of batch) cb(now);
+      }
+    };
+  });
+  await open(page, 'pill.html', { width: 120, height: 32 });
+  const settle = () => page.evaluate(() => new Promise((r) => setTimeout(r, 50)));
+  // The bar heights of the last frame drawn after 300 ms at a level of 0.8 and 120 ms at 0.1.
+  const heightsAt = async (hz) => {
+    await page.evaluate(() => window.__mockEmit('pill', { kind: 'done', label: 'Pasted', hide_after_ms: null, retry: false }));
+    await settle();
+    // Both runs start at the same clock time, as the bars' idle stir follows the time.
+    await page.evaluate(() => window.__clock(100000));
+    await page.evaluate(() => window.__mockEmit('pill', { kind: 'recording', label: '', hide_after_ms: null, retry: false }));
+    await settle();
+    return page.evaluate((hz) => {
+      const ms = 1000 / hz;
+      const ctx = document.querySelector('#pill canvas').getContext('2d');
+      let bars = [];
+      const round = ctx.roundRect;
+      const clear = ctx.clearRect;
+      ctx.clearRect = function (...a) { bars = []; return clear.apply(this, a); };
+      ctx.roundRect = function (...a) { bars.push(a[3]); return round.apply(this, a); };
+      window.__mockEmit('level', 0.8);
+      window.__frames(Math.round(300 / ms), ms);
+      window.__mockEmit('level', 0.1);
+      window.__frames(Math.round(120 / ms), ms);
+      ctx.roundRect = round;
+      ctx.clearRect = clear;
+      return bars;
+    }, hz);
+  };
+  const fast = await heightsAt(120);
+  const slow = await heightsAt(60);
+  expect(fast.length).toBe(11);
+  expect(slow.length).toBe(11);
+  expect(Math.max(...fast)).toBeGreaterThan(3); // the bars moved: 3 is the flat height
+  for (let i = 0; i < 11; i++) expect(Math.abs(fast[i] - slow[i])).toBeLessThan(0.1);
+  // Hidden: no redraw for half a second of frames; shown again: drawing comes back.
+  const clears = (hidden) => page.evaluate((hidden) => {
+    Object.defineProperty(document, 'hidden', { value: hidden, configurable: true });
+    document.dispatchEvent(new Event('visibilitychange'));
+    const ctx = document.querySelector('#pill canvas').getContext('2d');
+    let n = 0;
+    const clear = ctx.clearRect;
+    ctx.clearRect = function (...a) { n++; return clear.apply(this, a); };
+    window.__frames(60, 1000 / 120);
+    ctx.clearRect = clear;
+    return n;
+  }, hidden);
+  expect(await clears(true)).toBe(0);
+  expect(await clears(false)).toBeGreaterThan(50);
+});
+
 // #723, the owner's answer on #832: a dictation that moved away from a silent microphone says so on
 // its closing pill, drawn as "Raw text" is, at the width pill.rs gives it (`width_for`: 60 pt and
 // 7.2 pt a character, at most 420). The longest line, the display's with a full headset name,
