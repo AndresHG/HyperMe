@@ -107,8 +107,14 @@ pub fn open_stores(data: &Path, now_ms: i64) -> Result<(), String> {
 /// a chat thread's last change), in milliseconds since the Unix epoch. The stores open at this
 /// time, as on the Mac of a user who updates that day, so retention runs as it would for them and
 /// not by the date the test happens to run (issue 1183: the 0.3.3 fixture's chats passed their 30
-/// days on 21 December 2026 and every branch went red). Fails on a folder with no such time.
+/// days on 21 December 2026 and every branch went red). A folder with no history has no
+/// retention to run, so it opens now; one with a history but no time in it fails.
 pub fn made_at(data: &Path) -> Result<i64, String> {
+    if !data.join(HISTORY).exists() {
+        return Ok(std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_millis() as i64));
+    }
     let db = Connection::open_with_flags(data.join(HISTORY), OpenFlags::SQLITE_OPEN_READ_ONLY)
         .map_err(|e| format!("{HISTORY}: {e}"))?;
     let has = |table: &str| {
