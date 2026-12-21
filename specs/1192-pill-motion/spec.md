@@ -782,9 +782,12 @@ No new crate. `NSAnimationContext` is not needed: the page draws the motion.
   underneath, because the page ignores clicks outside the view's current box (R-16). He accepted:
   - the shrink: up to 0.4 s beside a shrinking pill;
   - the widening: about 0.2 s, up to 300 pt, beside a pill that widens;
-  - a card turning into a pill: up to 0.4 s over the card's former area. The same holds for a Draft or the
-    sheet giving way to a pill or a smaller card, and for the part of a card-and-pill union outside the new
-    view.
+  - a card turning into a pill: up to 0.4 s over the card's former area, and the part of a card-and-pill
+    union outside the new view.
+
+  Not on his card, so a default the owner may veto (the coordinator, 22 December 2026): a Draft or the sheet
+  giving way to a pill or a smaller card ignores clicks over its former area for up to 0.4 s, as a card
+  does.
 
   The entry strip is named too: about 180 ms beside a pill growing in. Today only the shrink to the bead
   does this, for 0.2 s.
