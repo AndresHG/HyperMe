@@ -3339,16 +3339,26 @@ test('pill-voice-rate', async ({ page }) => {
   // The page gets frames 8.3 ms apart by their timestamps (120 Hz), whatever the machine's display
   // runs at (a hosted VM gives about 23 a second). A cap that reads the frame time, such as the old
   // 30 fps one, then draws one frame in four on any machine; drawing once a frame draws them all.
+  // As a real display does, every callback waiting for a frame runs in one batch with one timestamp,
+  // and the clock moves on once a frame; performance.now() reads the same clock.
   await page.addInitScript(() => {
     let now = performance.now();
-    const due = new Map();
-    let id = 0;
-    window.requestAnimationFrame = (cb) => {
-      const n = ++id;
-      due.set(n, setTimeout(() => { due.delete(n); now += 1000 / 120; cb(now); }, 8));
-      return n;
+    performance.now = () => now;
+    const waiting = new Map();
+    let id = 0, timer = 0;
+    const frame = () => {
+      timer = 0;
+      now += 1000 / 120;
+      const batch = [...waiting.values()];
+      waiting.clear();
+      for (const cb of batch) cb(now);
     };
-    window.cancelAnimationFrame = (n) => { clearTimeout(due.get(n)); due.delete(n); };
+    window.requestAnimationFrame = (cb) => {
+      waiting.set(++id, cb);
+      if (!timer) timer = setTimeout(frame, 8);
+      return id;
+    };
+    window.cancelAnimationFrame = (n) => { waiting.delete(n); };
   });
   await open(page, 'pill.html', { width: 120, height: 32 });
   // Every redraw clears the canvas first: count the clears against the frames the page got in the
