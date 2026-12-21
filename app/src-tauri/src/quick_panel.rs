@@ -2987,7 +2987,19 @@ pub mod mac {
             let done = p.on_event(
                 &event,
                 flip(),
-                || crate::runtime::claim_ask_cursor(app).is_ok(),
+                || {
+                    // A mark either way, so a box that took no cursor says where the chain
+                    // stopped (e2e::panel_dictation_into_box; the live night of 21 December 2026).
+                    let claimed = crate::runtime::claim_ask_cursor(app)
+                        .inspect_err(|e| tracing::warn!("quick panel: the ask box's cursor: {e}"))
+                        .is_ok();
+                    hyperme_platform::perf_marks::mark(if claimed {
+                        "ask_focus_claimed"
+                    } else {
+                        "ask_focus_refused"
+                    });
+                    claimed
+                },
                 (&mut t.todo, &mut t.dictations, &mut t.chat, now),
                 &Main(app.clone()),
             );
