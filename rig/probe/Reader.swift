@@ -183,6 +183,28 @@ case "fixture":
         override func isAccessibilitySelected() -> Bool { picked }
     }
 
+    // Spec 1049 AC-10a, Q-8: rows that set their accessibility as the panel's rows do (setters),
+    // each drawn selected, so test-reader.sh shows which ones a reader in another process sees as
+    // selected (CI run 50727579115: the panel's group rows read as not selected).
+    final class SetterRow: NSView {
+        override func isAccessibilitySelected() -> Bool { true }
+    }
+    final class LegacyRow: NSView {
+        override func isAccessibilitySelected() -> Bool { true }
+        override func accessibilityAttributeNames() -> [NSAccessibility.Attribute] {
+            let names = super.accessibilityAttributeNames()
+            return names.contains(.selected) ? names : names + [.selected]
+        }
+        override func accessibilityAttributeValue(_ attribute: NSAccessibility.Attribute) -> Any? {
+            attribute == .selected ? NSNumber(value: true) : super.accessibilityAttributeValue(attribute)
+        }
+    }
+    final class GroupRow: NSView {
+        override func isAccessibilityElement() -> Bool { true }
+        override func accessibilityRole() -> NSAccessibility.Role? { .group }
+        override func isAccessibilitySelected() -> Bool { true }
+    }
+
     final class Delegate: NSObject, NSApplicationDelegate {
         var window: NSWindow!
         let log: String
@@ -208,6 +230,17 @@ case "fixture":
                 row.setAccessibilityIdentifier(id)
                 row.setAccessibilityLabel(label)
                 content.addSubview(row)
+            }
+            let probes: [(String, NSView, NSAccessibility.Role?)] = [
+                ("probe:group-override", SetterRow(), .group), ("probe:group-legacy", LegacyRow(), .group),
+                ("probe:row-setter", SetterRow(), .row), ("probe:group-method", GroupRow(), nil),
+            ]
+            for (i, (id, view, role)) in probes.enumerated() {
+                view.frame = NSRect(x: 20 + i * 80, y: 64, width: 70, height: 20)
+                if let role { view.setAccessibilityElement(true); view.setAccessibilityRole(role) }
+                view.setAccessibilityIdentifier(id)
+                view.setAccessibilityLabel(id)
+                content.addSubview(view)
             }
             let field = NSTextField(frame: NSRect(x: 20, y: 30, width: 320, height: 24))
             field.stringValue = "rig"

@@ -2488,7 +2488,7 @@ panel_select_sure() {
   sel=$(panel_selected "$work/panel/tree.jsonl" | tr '\n' ' ')
   sel=${sel% }
   if [ "$sel" != "$1" ]; then
-    echo "after ↓ the tree shows '${sel}' selected, not $1"
+    echo "after ↓ the tree shows '${sel}' selected, not $1 (the reader read $1 as $(jq -c --arg id "row:$1" 'select(.id == $id) | {role, selected}' "$work/panel/tree.jsonl" 2> /dev/null | head -1))"
     return 1
   fi
 }
