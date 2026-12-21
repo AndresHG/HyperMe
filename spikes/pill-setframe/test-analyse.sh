@@ -29,6 +29,7 @@ check() { # <case> <want regex> <text>
 #   nostepped  no stepped lines
 #   hz120      a 120 Hz display, the first frame after each step dropped
 #   drop2      the second frame after step 2's stepped dropped (a 33 ms gap)
+#   commitM    the resize commit misses every tick under M ms after stepped (no frame there)
 #   tickout    one 35 ms gap between ticks at 250 ms, outside every window
 #   tickin     one 35 ms gap between ticks 20 ms into step 3's window
 #   lagright   the first frame after the 1000 ms shrink is the old 320 image where it was on screen
@@ -71,6 +72,7 @@ make() {
       dt = k ? t - st[k] : 1e9
       if (k && dt <= B) continue
       if (spoil == "hz120" && k && dt < period) continue
+      if (spoil ~ /^commit/ && k && dt > B && dt - B < substr(spoil, 7) + 0) continue
       if (spoil == "drop2" && k == 2 && dt > B + period && dt < B + 2 * period) continue
       status = (spoil == "late3" && k && dt < 28) ? "idle" : "complete"
       if (spoil == "late3" && k && dt >= 28 && dt < 46) continue
@@ -110,7 +112,7 @@ counts() { printf '\\| %s \\| [0-9.]+ \\| %s \\| %s \\| %s \\| %s \\|' "$1" "$2"
 conclusive='\| conclusive \|$'
 
 r=$(row good)
-check "every frame after every step, a 60 Hz display: conclusive and clean, B and the limits named" "^\| end \| sck \| [0-9]+ \| [0-9]+ $clean 0 \| 0 \| 8 \| 0\.5,0\.5,0\.5,0\.5,0\.5,0\.5,0\.5,0\.5 \| 0\.5 \| 2\.5 \| 16\.7 \| 16\.7 \| 20\.8 \| 60\.0 \| 16\.7 $conclusive" "$r"
+check "every frame after every step, a 60 Hz display: conclusive and clean, B and the limits named" "^\| end \| sck \| [0-9]+ \| [0-9]+ $clean 0 \| 0 \| 8 \| 0\.5,0\.5,0\.5,0\.5,0\.5,0\.5,0\.5,0\.5 \| 0\.5 \| 1,1,1,1,1,1,1,1 \| 2\.5 \| 16\.7 \| 16\.7 \| 20\.8 \| 60\.0 \| 16\.7 $conclusive" "$r"
 for b in 2 5 10; do
   check "the main thread blocked $b ms a step, every frame after it seen: conclusive and clean" "$clean .*$conclusive" "$(row good "$b")"
 done
@@ -120,16 +122,21 @@ check "blocked one period and 0.5 ms (17.2 ms): conclusive, every step blocked, 
 check "the blocked step is named with B and P" 'blocked: step 1 blocked 17\.2 ms > P 16\.7' "$(cat "$scratch/detail.txt")"
 check "blocked 20 ms: not clean (blocked), still conclusive" "$(counts 0 0 0 0 8) .*$conclusive" "$(row good 20)"
 check "blocked 5 ms and a frame dropped after it: inconclusive, the stream's" 'inconclusive \(stream: step 2, a gap between complete frames of 33\.3 ms' "$(row drop2 5)"
-check "late 3: idle lines then complete frames 30 ms after a step: inconclusive" 'inconclusive \(.*stream: step 1, its first complete frame 29\.5 ms after setFrame returned \(B 0\.5\), over 20\.8\)' "$(row late3)"
+for m in 2 5 8 12; do
+  check "the resize misses the ticks under $m ms after stepped: conclusive and clean, each first frame on tick 1 or 2" "$clean .*\| 8 \| [0-9.,]+ \| [0-9.]+ \| [12](,[12]){7} \| .*$conclusive" "$(row "commit$m")"
+done
+check "a margin of 5 ms (the first tick 2.5 ms after stepped): every first frame on the second tick" '\| 2,2,2,2,2,2,2,2 \|' "$(row commit5)"
+check "the first frame after the second tick (a 20 ms margin): inconclusive" 'inconclusive \(stream: step 1, its first complete frame at 35\.8 ms after setFrame returned \(B 0\.5\), after the second tick \(19\.2\)\)' "$(row commit20)"
+check "late 3: idle lines then complete frames 30 ms after a step: inconclusive" 'inconclusive \(.*stream: step 1, its first complete frame at 29\.5 ms after setFrame returned \(B 0\.5\), after the second tick \(19\.2\)\)' "$(row late3)"
 check "a 59.9 Hz display, every frame seen: conclusive" '\| 20\.9 \| 59\.9 \| [0-9.]+ \| conclusive \|$' "$(row hz599)"
 check "jitter: a 22.7 ms gap between complete frames: inconclusive" 'inconclusive \(stream: step 1, (its first complete frame|a gap between complete frames of 22\.7 ms)' "$(row jitter)"
 check "three steps: inconclusive" 'inconclusive \(3 steps, not 8\)' "$(row steps3)"
 check "steps not grow and shrink in turn: inconclusive" 'inconclusive \(steps not grow and shrink in turn \(2:grow 4:grow 6:grow 8:grow\)\)' "$(row order)"
 check "no stepped lines: inconclusive" 'inconclusive \(8 of 8 steps without a stepped line\)' "$(row nostepped)"
-check "a 120 Hz display with the first frame after each step dropped: inconclusive, the display's" 'inconclusive \(display: 119\.9 ticks a second \(needs 55 to 65\); stream: step 1' "$(row hz120)"
+check "a 120 Hz display with the first frame after each step dropped: inconclusive, the display's (the frame on the second tick is allowed)" 'inconclusive \(display: 119\.9 ticks a second \(needs 55 to 65\)\) \|$' "$(row hz120)"
 check "one 35 ms tick gap outside every window: conclusive" "$clean .*$conclusive" "$(row tickout)"
 check "one 35 ms tick gap inside a window: inconclusive, the display's" 'inconclusive \(display: step 3, a tick gap of 33\.3 ms in its window, over 20\)' "$(row tickin)"
-check "no tick times: inconclusive" 'inconclusive \(display: no # vsync_ms line\)' "$(row noticks)"
+check "no tick times: inconclusive" 'inconclusive \(display: no # vsync_ms line; stream: step 1, no second tick' "$(row noticks)"
 check "a lag frame on the pinned point: clean, counted as lag" "$clean 1 \| 0 \| 8 .*$conclusive" "$(row lagright)"
 check "lag at the wrong screen x: misplaced, not clean" "$(counts 0 0 0 1 0) 1 \| 0 \| 8 .*$conclusive" "$(row lagwrong)"
 check "the misplaced frame is named against the pinned point" 'misplaced: 120\.0 pt on screen: capsule at 568\.0,364\.0, the pinned point is 448\.0,364\.0' "$(cat "$scratch/detail.txt")"
@@ -162,8 +169,8 @@ pins() { # <row>...: the rows renamed to start, centre, end, top, bottom in turn
   done
 }
 check "five conclusive clean pins: conclusive, clean" '^conclusive: clean' "$(pins "$good" "$good" "$good" "$good" "$good" | spike_overall)"
-check "one misplaced pin: conclusive, not clean, named" '^conclusive: not clean \(end: 1 misplaced\)' "$(pins "$good" "$good" "$dirty" "$good" "$good" | spike_overall)"
-check "one pin blocked over a period: conclusive, not clean, named" '^conclusive: not clean \(top: 8 blocked\)' "$(pins "$good" "$good" "$good" "$blocked" "$good" | spike_overall)"
+check "one misplaced pin: conclusive, not clean, named" '^conclusive: not clean \(frames: end: 1 misplaced; steps blocked over a display period: none\)' "$(pins "$good" "$good" "$dirty" "$good" "$good" | spike_overall)"
+check "one pin blocked over a period: conclusive, not clean, named" '^conclusive: not clean \(frames: none; steps blocked over a display period: top: 8\)' "$(pins "$good" "$good" "$good" "$blocked" "$good" | spike_overall)"
 check "one inconclusive pin: inconclusive" '^inconclusive: 4 of 5 pins conclusive \(top inconclusive\)' "$(pins "$good" "$good" "$good" "$(row late3)" "$good" | spike_overall)"
 check "a missing pin: inconclusive" '^inconclusive: 4 of 5 pins conclusive \(bottom missing\)' "$(pins "$good" "$good" "$good" "$good" | spike_overall)"
 check "the same pin five times: inconclusive" '^inconclusive: 0 of 5 pins conclusive \(start reported 5 times, centre missing' "$(for _ in 1 2 3 4 5; do printf '%s\n' "${good/#| end /| start }"; done | spike_overall)"

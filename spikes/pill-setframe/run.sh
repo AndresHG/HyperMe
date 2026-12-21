@@ -65,7 +65,7 @@ for pin in start centre end top bottom; do
   touch "$work/$pin.stop"
   wait "$sp"
   echo "exit $?" >> "$work/$pin.steps"
-  [ -r "$work/$pin.tsv" ] || { echo "| $pin | - | 0 | 0 | 0 | 0.0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | - | 0.0 | 0.0 | 0.0 | 0.0 | 0.0 | - | 0.0 | inconclusive (no samples) |" >> "$rows"; continue; }
+  [ -r "$work/$pin.tsv" ] || { echo "| $pin | - | 0 | 0 | 0 | 0.0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | - | 0.0 | - | 0.0 | 0.0 | 0.0 | 0.0 | - | 0.0 | inconclusive (no samples) |" >> "$rows"; continue; }
   [ -n "$display" ] || display="$(head -1 "$work/$pin.tsv" | grep -o 'display=.*' | sed 's/ reason=.*//; s/ stopped=.*//'); $(grep -h '^# vsync ' "$work/$pin.tsv" | sed 's/^# //')"
   spike_pin "$pin" "$work/$pin.tsv" "$work/$pin.steps" >> "$rows" 2>> "$work/detail.txt"
 done
@@ -79,9 +79,9 @@ overall=$(spike_overall < "$rows")
   echo
   echo "**Spike: $overall.**"
   echo
-  echo "Rule, fixed before the run (spikes/pill-setframe/analyse.sh, where it is written in full). B is the time setFrame:display: blocked the main thread, from \`step\` to \`stepped\`; P the display's period; a step's window runs from the step to $SPIKE_WINDOW_MS ms after \`stepped\`. A pin is conclusive only when: the display ticks $SPIKE_HZ_MIN to $SPIKE_HZ_MAX times a second, with no tick gap over $SPIKE_TICK_GAP_MS ms inside any window; after each of exactly $SPIKE_STEPS steps, grow and shrink in turn, the first complete frame comes within 1.25 P of \`stepped\` and no gap between complete frames exceeds 1.25 P to the end of the window (idle lines never count); the stream is ScreenCaptureKit's and never stopped; the spike exited 0; and before the first step every frame's capsule on screen is on the pinned point, measured once from the window frame. The counts (from the first step on) answer R-7 only when every pin is conclusive. A frame is not clean when displaced, misplaced (off the pinned point on screen; lag frames too), blank or cut, and a step is not clean when its B is over P."
+  echo "Rule, fixed before the run (spikes/pill-setframe/analyse.sh, where it is written in full). B is the time setFrame:display: blocked the main thread, from \`step\` to \`stepped\`; P the display's period; a step's window runs from the step to $SPIKE_WINDOW_MS ms after \`stepped\`. A pin is conclusive only when: the display ticks $SPIKE_HZ_MIN to $SPIKE_HZ_MAX times a second, with no tick gap over $SPIKE_TICK_GAP_MS ms inside any window; after each of exactly $SPIKE_STEPS steps, grow and shrink in turn, the first complete frame comes at or before the second display tick after \`stepped\` (plus 0.5 ms for rounding) and no gap between complete frames exceeds 1.25 P to the end of the window (idle lines never count); the stream is ScreenCaptureKit's and never stopped; the spike exited 0; and before the first step every frame's capsule on screen is on the pinned point, measured once from the window frame. The counts (from the first step on) answer R-7 only when every pin is conclusive. A frame is not clean when displaced, misplaced (off the pinned point on screen; lag frames too), blank or cut, and a step is not clean when its B is over P."
   echo
-  echo "A frame composed and dropped while setFrame:display: blocked the main thread (within B) cannot be seen by this sampler or this rule."
+  echo "A frame composed and dropped within B, or at the first tick after it, cannot be seen."
   echo
   echo "## The sampler on its fixture (live::pixel_sampler)"
   echo
@@ -93,8 +93,8 @@ overall=$(spike_overall < "$rows")
   echo
   echo "## One setFrame:display: per step, eight steps a pin"
   echo
-  echo "| Pin | Mode | Lines | Complete | Displaced | Worst (pt) | Blank | Cut | Misplaced | Blocked (B > P) | Lag | Not clean before step 1 | Steps | B of each step (ms) | Largest B (ms) | Slowest first complete after stepped (ms) | Longest gap between complete frames in a window (ms) | Longest gap outside the windows (ms, not judged) | Limit 1.25 P (ms) | Display ticks a second | Longest tick gap in a window (ms) | Sample |"
-  echo "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |"
+  echo "| Pin | Mode | Lines | Complete | Displaced | Worst (pt) | Blank | Cut | Misplaced | Blocked (B > P) | Lag | Not clean before step 1 | Steps | B of each step (ms) | Largest B (ms) | Tick of the first frame after stepped, each step | Slowest first complete after stepped (ms) | Longest gap between complete frames in a window (ms) | Longest gap outside the windows (ms, not judged) | Limit 1.25 P (ms) | Display ticks a second | Longest tick gap in a window (ms) | Sample |"
+  echo "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |"
   cat "$rows"
   echo
   echo "Frames and steps that are not clean, and other notes (pin, ms, detail):"

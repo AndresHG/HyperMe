@@ -5,7 +5,7 @@
 # coordinator on 21 December 2026; the last change to it). Each step has two times from the
 # spike: `step` just before `setFrame:display:` and `stepped` just after it returned. B, the
 # time between them, is how long the main thread (and so the marker) was blocked. A frame that
-# was composed and dropped during the block itself cannot be seen by any rule. The display's
+# was composed and dropped within B, or at the first tick after it, cannot be seen. The display's
 # period P is 1000 / its ticks a second (`# vsync`). A step's window runs from `step` to
 # SPIKE_WINDOW_MS after `stepped`.
 #
@@ -14,10 +14,10 @@
 #   1. The display. 55 to 65 ticks a second over the whole sample, and, inside every step's
 #      window, no gap between two ticks (`# vsync_ms`) over 20 ms. A miss names the display.
 #   2. Every frame after every step, complete frames only (idle lines never count). The first
-#      complete frame after `stepped` comes within 1.25 P of it (so within B + 1.25 P of the step,
-#      and the gap across the step is at most the time from the last complete frame before it to
-#      `stepped`, plus 1.25 P); from that frame to SPIKE_WINDOW_MS after `stepped`, no gap between
-#      complete frames over 1.25 P. A miss names the stream.
+#      complete frame after `stepped` comes at or before the second display tick after it (from
+#      `# vsync_ms`), plus 0.5 ms for rounding: the resize may miss the first tick, never two.
+#      From that frame to SPIKE_WINDOW_MS after `stepped`, no gap between complete frames over
+#      1.25 P. A miss names the stream. The tick the first frame came on (1 or 2) is reported.
 #   3. The steps and the stops. Exactly eight steps, grow and shrink in turn, from grow, each
 #      with its `stepped`; the spike exited 0 (`exit 0`, which run.sh appends to the steps file);
 #      the sampler's mode line is ScreenCaptureKit's and has no `stopped=`.
@@ -48,7 +48,8 @@ SPIKE_TICK_GAP_MS=20
 # spike_pin <pin> <samples.tsv> <steps file>: one table row on stdout, `conclusive` or
 # `inconclusive (...)` in its last cell; each frame or step that is not clean on stderr.
 # Columns: pin, mode, lines, complete, displaced, worst pt, blank, cut, misplaced, blocked, lag,
-# not clean before the first step, steps, B of each step (ms), the largest B, the slowest first
+# not clean before the first step, steps, B of each step (ms), the largest B, the tick after
+# `stepped` each step's first complete frame came on (1 or 2; - when after the second), the slowest first
 # complete frame after `stepped` (ms), the longest gap between complete frames in a window (ms),
 # the longest outside the windows (ms, not judged), the limit 1.25 P (ms), the display's ticks a
 # second, its longest tick gap in a window (ms), and the verdict.
@@ -164,14 +165,17 @@ spike_pin() {
       }
       if (dmiss != "") why = why "; " dmiss
       # 2. Coverage, complete frames only, from stepped.
-      slow = 0; gapmax = 0; miss = ""
+      slow = 0; gapmax = 0; miss = ""; tk = ""
       for (i = 1; i <= ns && limit > 0 && start >= 0; i++) {
-        prev = -1; covered = 0
+        prev = -1; covered = 0; T1 = -1; T2 = -1; on = "-"
+        for (j = 1; j <= nt; j++) if (tick[j] + 0 > s1[i]) { T1 = tick[j] + 0; T2 = (j < nt) ? tick[j + 1] + 0 : -1; break }
+        if (T2 < 0 && miss == "") miss = sprintf("stream: step %d, no second tick after setFrame returned", i)
         for (j = 1; j <= nc; j++) {
           if (ct[j] <= s1[i]) continue
           if (prev < 0) {
             f = ct[j] - s1[i]; if (f > slow) slow = f
-            if (f > limit && miss == "") miss = sprintf("stream: step %d, its first complete frame %.1f ms after setFrame returned (B %.1f), over %.1f", i, f, s1[i] - s0[i], limit)
+            if (T1 >= 0 && ct[j] <= T1 + 0.5) on = "1"; else if (T2 >= 0 && ct[j] <= T2 + 0.5) on = "2"
+            if (T2 >= 0 && ct[j] > T2 + 0.5 && miss == "") miss = sprintf("stream: step %d, its first complete frame at %.1f ms after setFrame returned (B %.1f), after the second tick (%.1f)", i, f, s1[i] - s0[i], T2 - s1[i])
           } else {
             g = ct[j] - prev; if (g > gapmax) gapmax = g
             if (g > limit && miss == "") miss = sprintf("stream: step %d, a gap between complete frames of %.1f ms (%.1f to %.1f ms after setFrame returned), over %.1f", i, g, prev - s1[i], ct[j] - s1[i], limit)
@@ -180,7 +184,9 @@ spike_pin() {
           if (ct[j] >= s1[i] + win) { covered = 1; break }
         }
         if (!covered && miss == "") miss = sprintf("stream: step %d, no complete frame %d ms after setFrame returned", i, win)
+        tk = tk (i > 1 ? "," : "") on
       }
+      if (tk == "") tk = "-"
       if (miss != "") why = why "; " miss
       # Not judged: the longest gap between complete frames outside every window.
       outmax = 0
@@ -190,14 +196,15 @@ spike_pin() {
         if (!inwin && ct[j] - ct[j - 1] > outmax) outmax = ct[j] - ct[j - 1]
       }
       verdict = why == "" ? "conclusive" : "inconclusive (" substr(why, 3) ")"
-      printf "| %s | %s | %d | %d | %d | %.1f | %d | %d | %d | %d | %d | %d | %d | %s | %.1f | %.1f | %.1f | %.1f | %.1f | %s | %.1f | %s |\n", \
-        pin, m, lines, complete, displaced, worst, blank, cuts, misplaced, blocked, lag, before, ns, bs, bmax, slow, gapmax, outmax, limit, vps, tgmax, verdict
+      printf "| %s | %s | %d | %d | %d | %.1f | %d | %d | %d | %d | %d | %d | %d | %s | %.1f | %s | %.1f | %.1f | %.1f | %.1f | %s | %.1f | %s |\n", \
+        pin, m, lines, complete, displaced, worst, blank, cuts, misplaced, blocked, lag, before, ns, bs, bmax, tk, slow, gapmax, outmax, limit, vps, tgmax, verdict
     }' "$2"
 }
 
 # spike_overall <report rows...>: `conclusive` when the five pins each have one row and every row
 # ends conclusive, else `inconclusive`; and, only when conclusive, `clean` or `not clean` from the
-# counts (displaced, blank, cut, misplaced, blocked), naming what was not clean.
+# counts, naming the frames not clean (displaced, misplaced, blank, cut) apart from the steps
+# blocked over a display period.
 spike_overall() {
   awk -F'|' '
     /^\| / {
@@ -205,8 +212,9 @@ spike_overall() {
       if (p !~ /^(start|centre|end|top|bottom)$/) next
       rows[p]++
       if ($(NF - 1) !~ /^ conclusive /) inc[p] = 1
-      split("displaced - blank cut misplaced blocked", name, " ")
-      for (c = 6; c <= 11; c++) if (c != 7 && $c + 0 > 0) dirty = dirty sprintf(", %s: %d %s", p, $c, name[c - 5])
+      split("displaced - blank cut misplaced", name, " ")
+      for (c = 6; c <= 10; c++) if (c != 7 && $c + 0 > 0) frames = frames sprintf(", %s: %d %s", p, $c, name[c - 5])
+      if ($11 + 0 > 0) steps = steps sprintf(", %s: %d", p, $11)
     }
     END {
       split("start centre end top bottom", all, " ")
@@ -219,6 +227,7 @@ spike_overall() {
         else ok++
       }
       if (ok < 5) { printf "inconclusive: %d of 5 pins conclusive (%s)\n", ok, substr(why, 3); exit 1 }
-      print (dirty != "" ? "conclusive: not clean (" substr(dirty, 3) ")" : "conclusive: clean (no displaced, misplaced, blank or cut frame, no step blocked over a display period)")
+      if (frames == "" && steps == "") { print "conclusive: clean (no displaced, misplaced, blank or cut frame; no step blocked over a display period)"; exit }
+      printf "conclusive: not clean (frames: %s; steps blocked over a display period: %s)\n", (frames == "" ? "none" : substr(frames, 3)), (steps == "" ? "none" : substr(steps, 3))
     }'
 }
