@@ -65,6 +65,8 @@ Written before the run:
   nothing.
 - **"The app's own process grew" is not run again in search of a pass**: it goes to the gates. A run
   that was NOT MEASURED, or inconclusive for its setup, may be run again once its cause is named here.
+- **One repeat in total**, whatever the reason, except a failed reading or a wrong setup: those are
+  capped at two repeats.
 - **"moving" says only that Reduce motion is off**, not that the shimmer draws. The evidence of
   motion is the working pill's reported CPU.
 - **The proof of the stage is the native web view's frame**, not the page's own `innerWidth` and
