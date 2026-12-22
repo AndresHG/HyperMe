@@ -912,7 +912,7 @@ pub mod mac {
             });
             if let Some(action @ Action::Glide(start)) = action {
                 crate::bubble::mac::dismiss(&app);
-                place(&app, action, start, screens.main_height);
+                place(&app, action, start, screens.main_height, false);
             }
         });
     }

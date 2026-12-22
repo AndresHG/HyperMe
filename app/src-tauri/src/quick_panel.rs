@@ -3471,7 +3471,7 @@ mod tests {
     /// an end to end test's injected event and Swift's are the same bytes.
     #[test]
     fn every_event_of_7_2_decodes() {
-        let cases: [(u8, &str, PanelEvent); 12] = [
+        let cases: [(u8, &str, PanelEvent); 13] = [
             (
                 kind::INTENT,
                 r#"{"row_id":"task:7","action":"tick"}"#,
