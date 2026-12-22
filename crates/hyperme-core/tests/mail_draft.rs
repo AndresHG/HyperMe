@@ -806,6 +806,30 @@ async fn ac7_prepare_uses_the_accounts_cached_mail() {
     assert!(asked.contains("for Mo Doe."), "{asked}");
 }
 
+/// Spec 507 R-8, AC-6 (the thread's half): the read alone gives a deep draft the same
+/// recipients, subject, thread and account name as a quick one, from one call; its `Debug`
+/// holds no mail text.
+#[tokio::test]
+async fn spec507_r8_the_read_half_gives_recipients_subject_and_thread() {
+    let gmail = Thread(sent_to_an_alias(), Mutex::new(0));
+    let cached = [meta("Mo Doe <alias@example.test>", &[SENT])];
+    let read = draft::read_for_reply(&gmail, &mail_pull(), "t9", "Invoice 1042", &cached)
+        .await
+        .unwrap();
+    assert_eq!(*gmail.1.lock().unwrap(), 1);
+    assert_eq!(read.account_name.as_deref(), Some("Mo Doe"));
+    let debug = format!("{read:?}");
+    assert!(
+        !debug.contains("Doe") && !debug.contains("check"),
+        "{debug}"
+    );
+    let quick = draft::prepare(&gmail, &model("Hi"), &mail_pull(), inputs(&cached))
+        .await
+        .unwrap();
+    assert_eq!(read.fields, quick.fields);
+    assert_eq!(read.thread, quick.thread);
+}
+
 /// AC-12, AC-17a (R-14a): Esc on Gmail's approval card reads nothing and asks no model.
 #[tokio::test]
 async fn ac12_no_approval_reads_nothing_and_asks_nothing() {
