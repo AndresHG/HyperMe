@@ -18,11 +18,11 @@ Median / 90th percentile (nearest rank), in ms.
 
 | Measure | All 20 taps | 16 taps, load under 20 | 14 taps, also CPU at least 10% idle |
 | --- | --- | --- | --- |
-| **Key-down to first sample, perf marks** | **57.2 / 109.5** | **54.5 / 76.1** | **54.5 / 68.0** |
+| **Key-down to first sample, perf marks** | **57.1 / 109.5** | **54.5 / 76.1** | **54.5 / 68.0** |
 | First sample, trace (`first_sample_ms`) | 55.4 / 87.6 | 53.4 / 75.0 | 53.4 / 65.8 |
 | First 20 ms frame, trace (`first_audio_ms`) | 74.2 / 111.0 | 72.7 / 97.5 | 72.5 / 87.1 |
 | First sample to first frame, trace | 21.1 / 23.3 | 21.1 / 21.5 | 21.1 / 21.4 |
-| Key-down to the microphone's start call | 2.1 / 7.4 | 2.1 / 4.9 | 2.1 / 4.9 |
+| Key-down to the device's start call (the `mic play` mark) | 2.1 / 7.4 | 2.1 / 4.9 | 2.1 / 4.9 |
 | Start call to first sample | 53.3 / 76.5 | 52.6 / 71.6 | 52.6 / 64.9 |
 
 - **Under 50 ms:** 5 of all 20 taps; 4 of the 16.
@@ -32,6 +32,9 @@ Median / 90th percentile (nearest rank), in ms.
   sample, at the median.
 - **Clocks (AC-6):** the trace and the perf marks differ by 1.1 ms at the median, so the check
   (2 ms at the median) passed. On the 16 taps the most they differ is 4.6 ms.
+
+The script's own report says 57.2 for all taps: it takes the median of values already rounded to
+0.1 ms. The table is from the unrounded marks.
 
 ## Taps under load
 
@@ -68,9 +71,75 @@ idle CPU the lowest sample, from 10 s before a tap to 5 s after it.
   in every column. One slow start in 16 is too few to say how often this happens.
 - **The 90th percentiles are rough:** with 14 to 20 taps each rests on one tap.
 - **Under load the trace can read low.** It starts when the engine takes the key-down, not at the
-  press. On tap 19 it read 87.6 ms where the marks read 131.0. A week of `first_sample_ms` will
-  miss that wait.
+  press. On tap 19 it read 87.6 ms where the marks read 131.0. The count of
+  real dictations will miss that wait.
 - **Disk activity was not logged.** A disk search by another session ran on this Mac from about 12:18 for some
   minutes; those taps are judged by load and CPU only.
-- These are synthetic taps on one Mac and its current input device. The week of real dictations
-  still sets the budget.
+- These are synthetic taps on one Mac and its current input device. Real dictations still set the
+  budget (next section).
+
+## The next 100 real dictations: how to read them
+
+**The count has not started.** It runs until 100 dictations have a first sample, not for a fixed
+week: the 7 days to 21 December had 47, so expect about two weeks. No release holds this change yet:
+the owner's Mac has 0.3.3, which does not log the first sample. The count starts on the day a release
+with pull request 1230 is installed there. Older dictations have no `first_sample_ago_us`, so the
+query leaves them out by itself and needs no start date.
+
+Read it with this query and no other, so that two readings compare. `-readonly` cannot change the
+store, HyperMe can stay open, and only numbers come out. Run it before the history's retention (30
+days by default) deletes the first days.
+
+```bash
+sqlite3 -readonly -header -column "$HOME/Library/Application Support/HyperMe/history/history.sqlite3" <<'SQL'
+WITH starts AS (  -- every microphone start, with the end of its recording
+  SELECT t.started_ms AS down_ms,
+         t.started_ms + COALESCE(c.start_us + c.duration_us, t.duration_us) / 1000 AS up_ms,
+         m.start_us + m.duration_us AS frame_us,
+         json_extract(m.fields, '$.first_sample_ago_us') AS ago_us
+    FROM trace t
+    JOIN span m ON m.trace_id = t.id AND m.name = 'mic_start'
+    LEFT JOIN span c ON c.trace_id = t.id AND c.name = 'capture'
+), gaps AS (
+  SELECT (frame_us - ago_us) / 1000.0 AS ms, ago_us,
+         (down_ms - LAG(up_ms) OVER (ORDER BY down_ms)) / 1000.0 AS gap_s
+    FROM starts
+), sets AS (
+  SELECT 'all' AS since_previous, ms FROM gaps WHERE ago_us IS NOT NULL
+  UNION ALL
+  SELECT CASE WHEN gap_s IS NULL THEN 'no previous'
+              WHEN gap_s < 10 THEN 'under 10 s'
+              WHEN gap_s < 30 THEN '10 to 30 s'
+              ELSE '30 s or more' END, ms
+    FROM gaps WHERE ago_us IS NOT NULL
+), ranked AS (
+  SELECT since_previous, ms,
+         ROW_NUMBER() OVER (PARTITION BY since_previous ORDER BY ms) AS r,
+         COUNT(*) OVER (PARTITION BY since_previous) AS n
+    FROM sets
+)
+SELECT since_previous, n AS dictations,
+       ROUND(AVG(CASE WHEN r IN ((n + 1) / 2, (n + 2) / 2) THEN ms END), 1) AS median_ms,
+       ROUND(MAX(CASE WHEN r = (9 * n + 9) / 10 THEN ms END), 1) AS p90_ms,
+       ROUND(100.0 * SUM(ms < 50) / n) AS under_50_pct
+  FROM ranked GROUP BY since_previous, n ORDER BY since_previous <> 'all', since_previous;
+SQL
+```
+
+- **What it counts:** every dictation, question and spoken command whose first sample was logged,
+  cancelled ones too, since the microphone started for each. The 90th percentile is the nearest
+  rank, as in `scripts/mic-first-sample.sh`. On this run's 20 taps the query gives the script's
+  numbers: 55.4 and 87.6 ms.
+- **Time since the previous dictation** is from the end of the last recording to this key-down. This
+  run's taps are all 90 s apart, so they measure only a cold microphone, the "30 s or more" row. The
+  limits follow the earlier probe, which read 56 ms after a 3 s pause and 72 ms after 30 s
+  (`docs/research/2026-12-22-mic-start.md`).
+- **Why 100:** with 100 dictations in a row of the result, the true 90th percentile lies between the
+  84th and the 96th of what was measured (95% confidence). Under 36 the data gives no upper limit at
+  all, so read only the median there. The "all" row gets to 100 first; the rows by gap take longer.
+- **Not split by microphone yet:** the trace does not say whether the input was built-in, wired or
+  Bluetooth. `output_mute` has the kind of the *output*, which is not the same thing: HyperMe can
+  record from the built-in microphone while Bluetooth headphones play. The coordinator agreed on
+  22 December 2026 to record the kind, never a name or an id, in a separate pull request before the
+  release that starts the count. That pull request adds the split to this query.
+- **What it misses:** the wait before the engine takes the key-down (above, tap 19).
