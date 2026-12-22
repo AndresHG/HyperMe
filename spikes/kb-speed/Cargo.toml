@@ -9,7 +9,7 @@ publish = false
 [workspace]
 
 [dependencies]
-rusqlite = { version = "=0.43.0", default-features = false, features = ["bundled"] }
+rusqlite = { version = "=0.43.0", default-features = false, features = ["cache", "bundled"] }
 frostem = { version = "3", default-features = false, features = ["english", "spanish"], optional = true }
 pulldown-cmark = { version = "0.13", default-features = false, optional = true }
 serde-saphyr = { version = "3", optional = true }

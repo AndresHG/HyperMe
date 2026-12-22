@@ -218,7 +218,7 @@ fn ask(root: &Path, seed: u64) {
     let c = Connection::open(root.join("index.db")).unwrap();
     c.execute_batch("pragma cache_size=-2000").unwrap();
     let stems = Stems::new();
-    let facts: usize = c.query_row("select count(*) from fact", [], |r| r.get(0)).unwrap();
+    let facts = c.query_row("select count(*) from fact", [], |r| r.get::<_, i64>(0)).unwrap() as usize;
     let n = entities(facts);
     let mut r = Rng(seed.wrapping_mul(7919) | 1);
     let some_line = |r: &mut Rng, k: usize| -> String {
