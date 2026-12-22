@@ -60,7 +60,7 @@ enum QuickPanelHop {
     /// Each half of the cross-fade with Reduce motion.
     static let reduced: TimeInterval = 0.05
     static let distance: CGFloat = 16
-    /// A place that changes the size while no grip drag runs (the grip's reset) springs this long.
+    /// The place that answers the grip's reset springs this long; no other place does.
     static let spring: TimeInterval = 0.18
     /// The key of the hop's animation on the panel's content.
     static let key = "quickPanel.hop"
@@ -229,9 +229,9 @@ final class QuickPanelGrip: NSView {
     override func mouseUp(with event: NSEvent) {
         guard let press else { return }
         self.press = nil
-        let size = asked(press, pointer(event))
+        let point = pointer(event)
         // A click that never moved asks for nothing.
-        if reported != nil || size != press.size { onResize?(size, true) }
+        if reported != nil || point != press.point { onResize?(asked(press, point), true) }
         reported = nil
     }
 
@@ -242,9 +242,10 @@ final class QuickPanelGrip: NSView {
     private func asked(
         _ press: (point: NSPoint, size: NSSize, corner: QuickPanelCorner, centred: Bool), _ point: NSPoint
     ) -> NSSize {
-        NSSize(
-            width: (press.size.width
-                + (press.centred ? 2 : 1) * (press.corner.left ? -1 : 1) * (point.x - press.point.x)).rounded(),
-            height: (press.size.height + (press.corner.top ? 1 : -1) * (point.y - press.point.y)).rounded())
+        let across: CGFloat = (press.centred ? 2 : 1) * (press.corner.left ? -1 : 1)
+        let up: CGFloat = press.corner.top ? 1 : -1
+        return NSSize(
+            width: (press.size.width + across * (point.x - press.point.x)).rounded(),
+            height: (press.size.height + up * (point.y - press.point.y)).rounded())
     }
 }

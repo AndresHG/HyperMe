@@ -1325,7 +1325,8 @@ impl Panel {
     /// carried at its offset as Hyper's child, placed again inside the usable area of the screen
     /// under Hyper. `None` while closed or during a drag (a place is never sent then, AC-6a) or
     /// with no screen; otherwise the new frame, and whether it hopped. After a drop (`dropped`)
-    /// it never hops: the drop keeps the side (Q-3).
+    /// it keeps its side (Q-3) while the panel is usable there, at `SHEET_MIN` or larger; a hop
+    /// the drag already forced and the 400 ms hold put off (a flick into a corner) is made here.
     pub fn replace(
         &mut self,
         cell: Rect,
@@ -1347,8 +1348,12 @@ impl Panel {
             self.frame
         };
         let anchor = if self.parented { cell } else { self.cell };
-        let since = dropped.then_some(0.0);
-        let f = geometry::follow(anchor, carried, self.side, saved, areas, since)?;
+        let lay = |since| geometry::follow(anchor, carried, self.side, saved, areas, since);
+        let kept = dropped.then(|| lay(Some(0.0))).flatten().filter(|f| {
+            f.frame.width >= geometry::SHEET_MIN.width
+                && f.frame.height >= geometry::SHEET_MIN.height
+        });
+        let f = kept.or_else(|| lay(None))?;
         self.cell = anchor;
         self.frame = f.frame;
         self.side = f.side;
@@ -1625,7 +1630,7 @@ pub mod mac {
     static AREAS: Mutex<Vec<Rect>> = Mutex::new(Vec::new());
 
     /// Sends the geometry context with the screens' usable `areas` and the remembered `saved`
-    /// size, and keeps the areas for the grip and the drop.
+    /// size, and keeps the areas for the grip.
     fn send_context(main: &Main, areas: &[Rect], flip: f64, saved: hyperme_core::geometry::Size) {
         *AREAS
             .lock()
@@ -4872,13 +4877,14 @@ mod tests {
         }
     }
 
-    /// Spec 1049 5.2 "Drop" (Q-3): let go where its side has no room for the remembered size and
-    /// the other side has, the panel keeps its side through the glide after the drop, smaller;
-    /// Reset position's glide may hop. The two quiet minutes count from the drop (R-8), and a
-    /// closed panel does nothing.
+    /// Spec 1049 5.2 "Drop" (Q-3): let go where its side has no room for the remembered size but
+    /// has for the smallest, and the other side has room for both, the panel keeps its side
+    /// through the glide after the drop, smaller; Reset position's glide may hop. The two quiet
+    /// minutes count from the drop (R-8), and a closed panel does nothing.
     #[test]
     fn drop_keeps_the_side_and_restarts_idle() {
-        let left = cell(200.0, 700.0);
+        // 380 pt to Hyper's left, inside the margin and the gap.
+        let left = cell(400.0, 700.0);
         let mut panel = Panel::opened(Some(bottom_right()), LAPTOP, SHEET_DEFAULT, 0);
         panel.drag_started();
         assert_eq!(panel.drag_ended(left), Then::Touch);
@@ -4886,7 +4892,7 @@ mod tests {
         let mut reset = panel;
         let f = panel.replace(left, &[LAPTOP], SHEET_DEFAULT, true).unwrap();
         assert_eq!((f.side, f.hopped), (PanelSide::UpLeft, false));
-        assert!(f.frame.width < SHEET_DEFAULT.width);
+        assert_eq!(f.frame.width, 380.0);
         let f = reset
             .replace(left, &[LAPTOP], SHEET_DEFAULT, false)
             .unwrap();
@@ -4895,6 +4901,27 @@ mod tests {
         closed.open = false;
         closed.drag_started();
         assert_eq!(closed.drag_ended(left), Then::Nothing);
+    }
+
+    /// Spec 1049 5.2 "Drop" (review of PR 1232): flicked towards the left edge, the panel may be let
+    /// go inside the 400 ms hold with its side too narrow to use, or with no room at all. The hop
+    /// the drag forced is made after the glide, at the remembered size and inside the margin; it is
+    /// never left a sliver or partly off screen.
+    #[test]
+    fn a_flick_let_go_inside_the_hold_still_hops() {
+        for x in [200.0, 100.0, 4.0] {
+            let mut panel = Panel::opened(Some(bottom_right()), LAPTOP, SHEET_DEFAULT, 0);
+            let hyper = cell(x, 700.0);
+            panel.drag_started();
+            panel.drag_ended(hyper);
+            let f = panel
+                .replace(hyper, &[LAPTOP], SHEET_DEFAULT, true)
+                .unwrap();
+            assert_eq!((f.side, f.hopped), (PanelSide::UpRight, true), "{x}");
+            assert_eq!(f.frame.size(), SHEET_DEFAULT, "{x}");
+            assert!(LAPTOP.holds(&f.frame, geometry::MARGIN), "{x}: {f:?}");
+            assert_eq!(panel.frame, f.frame);
+        }
     }
 
     /// Spec 1049 AC-5, 5.3 (spec 391 R-38; reviews of PR 1232): every size of one drag of the grip

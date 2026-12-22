@@ -649,7 +649,7 @@ if [ -n "${bubble:-}" ]; then
   rw frames "$pid" 14 "$work/drag.tsv" > "$work/drag-sampler.txt" 2>&1 &
   sampler=$!
   sleep 0.5
-  "$gesture" drag "${bubble% *}" "${bubble#* }" 150 "${bubble#* }" 10 > "$work/drag-gesture.txt" 2>&1 || true
+  "$gesture" drag "${bubble% *}" "${bubble#* }" 300 "${bubble#* }" 10 > "$work/drag-gesture.txt" 2>&1 || true
   wait "$sampler" || true
   panel_log_since "$log_from" > "$work/drag-log.json"
   "$gesture" key escape hid

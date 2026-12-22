@@ -351,7 +351,12 @@ final class QuickPanelTests: XCTestCase {
         XCTAssertTrue(panel.canBecomeKey)
         XCTAssertTrue(panel.panelView.tabButtons[1].isAccessibilitySelected())
         XCTAssertNotEqual(panel.frame.minX, moved.minX, "the place during the drag is dropped")
-        XCTAssertFalse(events.contains { $0.kind == 10 })
+        // The drop's own report (5.2 "Drop"), on the side it had: the place was not applied.
+        let dropped = events.filter { $0.kind == 10 }
+        XCTAssertEqual(dropped.count, 1)
+        let said = try XCTUnwrap(object(dropped[0].json))
+        XCTAssertEqual(said["side"] as? String, "up_left")
+        XCTAssertEqual((said["frame"] as? NSDictionary)?["x"] as? Double, panel.frame.minX)
         XCTAssertTrue(panel.isVisible)
         // After the drop, a place runs and reports where it put the panel.
         c.apply(.place(frame: moved, side: 3, hop: false))

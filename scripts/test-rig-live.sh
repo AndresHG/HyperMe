@@ -1629,6 +1629,7 @@ grip_case() { # <want status> <mode>
   slid_grip "$d" 1072 472 380 480
   case "$2" in
     twice) slid_grip "$d" 1092 472 360 480 ;;
+    centred) echo "1242 1000" > "$d/slid-hyper.txt"; win 1062 472 360 480 > "$d/slid-resized.jsonl" ;;
     noslid) rm "$d/slid-resized.jsonl" ;;
     unchanged) cp "$d/opened.jsonl" "$d/resized.jsonl" ;;
     corner) win 552 452 380 480 > "$d/resized.jsonl" ;;
@@ -1647,6 +1648,7 @@ expect 0 "R-40: the size forgotten on reopening is red" grip_case 1 forgotten
 expect 0 "5.3: a double-click that did not return to 420 by 520 is red" grip_case 1 noreset
 expect 0 "5.3: no tree after the drag is red" grip_case 1 noresized
 expect 0 "R-38: after a slide, the move across counted twice as if still centred is red" grip_case 1 twice
+expect 0 "R-38: a panel still centred over Hyper after its drag, so no slide was tested, is red" grip_case 1 centred
 expect 0 "5.3: no tree of the grip's drag after a slide is red" grip_case 1 noslid
 expect 0 "5.3: a panel that never opened is not measured" grip_case 3 unopened
 # The bottom centre (a fresh data folder): the panel centred above Hyper, whose centre is at

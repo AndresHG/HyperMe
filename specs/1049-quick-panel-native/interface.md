@@ -105,9 +105,10 @@ Still `"v": 1`; nothing of this has shipped.
   straight above or below, the edge on the side the panel leans to, or its middle when it is
   centred over Hyper, sliding the other way at the margin (`geometry::panel_resize`). The side
   never changes. Every size of one drag is laid from the frame the panel had when the grip was
-  taken (`Panel.grip`), so wider and back gives the same frame. Rust saves the size the panel shows only on `done: true` (setting
-  `quick_panel_size {w,h}`, default `geometry::SHEET_DEFAULT`, 420 by 520; a value that is not
-  finite counts as the default), one write per resize.
+  taken (`Panel.grip`), so wider and back gives the same frame. Rust saves the size the panel
+  shows only on `done: true` (setting `quick_panel_size {w,h}`, default
+  `geometry::SHEET_DEFAULT`, 420 by 520; a value that is not finite counts as the default), one
+  write per resize.
 - `grip_reset` (kind 9): Rust saves 420 by 520 and sends `hm_panel_place` at that size, hop
   false (clamped to the room the same way; the remembered size is 420 by 520 even where the
   room shows it smaller). Swift springs to that place over 180 ms; no other place springs.
@@ -121,7 +122,9 @@ Still `"v": 1`; nothing of this has shipped.
   `frame` and `hyper` together, and Hyper's events move the panel's frame by Hyper's move from
   that `hyper`, so either order gives the same frame.
 - `drag_ended` keeps the side, through the glide after the drop too (Q-3: nothing is chosen again
-  until the panel closes), and restarts the idle clock from the drop.
+  until the panel closes), and restarts the idle clock from the drop. One exception: let go inside
+  the 400 ms hold (a flick) with less than `SHEET_MIN` on its side, the panel makes the hop the
+  drag had already forced once the glide is over, never left a sliver or partly off screen.
 - The remembered size lives in the data folder's `quick-panel.json`,
   `{"quick_panel_size":{"w":W,"h":H}}` (window state, like Hyper's `bubble-place.json`, not in
   `config.toml`). A rig run seeds it there before the app starts.

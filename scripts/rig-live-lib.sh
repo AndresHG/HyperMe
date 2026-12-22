@@ -575,6 +575,9 @@ grip_verdict() { # <folder>
   if ! o=$(panel_window_frame "$d/slid.jsonl") || ! r=$(panel_window_frame "$d/slid-resized.jsonl"); then
     echo "no panel read after Hyper was dragged to the right, or after the grip's drag there"
     bad=1
+  elif ! awk -v o="$o" -v h="$(cat "$d/slid-hyper.txt" 2> /dev/null)" -v c="$GRIP_CENTRED_PT" 'BEGIN { split(o, a, " "); split(h, p, " "); m = a[1] + a[3] / 2 - p[1]; exit !(p[1] != "" && (m > c || m < -c)) }'; then
+    echo "after Hyper was dragged to the right the panel is still centred over it: it never slid, so the grip there was not tested"
+    bad=1
   elif ! f=$(grip_moved "$o" "$r" "$(cat "$d/slid-hyper.txt" 2> /dev/null)"); then
     echo "after Hyper was dragged to the right: $f"
     bad=1

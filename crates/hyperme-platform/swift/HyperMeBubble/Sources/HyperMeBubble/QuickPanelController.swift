@@ -44,7 +44,12 @@ private struct ResizedEvent: Encodable {
 }
 private struct PlacedFrame: Encodable {
     let x, y, w, h: Double
-    init(_ f: NSRect) { (x, y, w, h) = (f.minX, f.minY, f.width, f.height) }
+    init(_ f: NSRect) {
+        x = f.minX
+        y = f.minY
+        w = f.width
+        h = f.height
+    }
 }
 private struct PlacedEvent: Encodable {
     let frame: PlacedFrame
@@ -168,6 +173,7 @@ final class QuickPanelController {
             if hops {
                 // As after a glide: the same motion as a hop during a drag (5.2).
                 lastHopMs = clock() * 1000
+                resetting = false
                 hop(panel, to: frame, side: side)
                 return
             }
@@ -260,6 +266,7 @@ final class QuickPanelController {
             self?.emit(.askSubmit, AskSubmitEvent(text: text, isRepeat: isRepeat))
         }
         panel.panelView.grip.onResize = { [weak self] size, done in
+            self?.resetting = false
             self?.emit(.resized, ResizedEvent(w: size.width, h: size.height, done: done))
         }
         panel.panelView.grip.onReset = { [weak self] in
