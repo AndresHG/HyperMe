@@ -3584,6 +3584,17 @@ pub(crate) fn draft_is_parked(app: &AppHandle) -> bool {
     draft_parked(&lock(app))
 }
 
+/// What is on the pill's panel, for the rig's `/rig/stage` (spec 1192, slice 0b (a)): the kind of
+/// its view, `card` for a card with no view, `None` for the empty panel.
+#[cfg(feature = "rig")]
+pub(crate) fn panel_kind(app: &AppHandle) -> Option<&'static str> {
+    let shared = lock(app);
+    match &shared.view {
+        Some(view) => Some(view.kind),
+        None => shared.card.card().map(|_| "card"),
+    }
+}
+
 /// Whether the card on the panel is a Draft's "Writing a draft…" state (spec 577 R-7c, R-15c).
 /// One Draft is written at a time (R-5), so it is the writing state of the write in flight.
 fn writing_shown(shared: &Shared) -> bool {

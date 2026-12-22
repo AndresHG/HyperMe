@@ -407,6 +407,85 @@ pub fn pin_stage(window: &tauri::WebviewWindow, (width, height): (f64, f64)) {
     });
 }
 
+/// What the pill panel really is on screen, read back from AppKit for `GET /rig/stage`.
+struct StageSeen {
+    /// The web view's own frame, never the size it was asked to take.
+    web: (f64, f64),
+    /// The window's frame: [`pin_stage`] leaves it the pill's, so the window's bounds alone do
+    /// not say whether the stage was applied.
+    window: (f64, f64),
+    ordered_in: bool,
+    /// AppKit's occlusion state: WebKit gives up its tiles and its frames in a window nobody can
+    /// see, so a reading of one says nothing about the stage.
+    visible: bool,
+    /// The working pill's light stands still with Reduce motion on.
+    reduce_motion: bool,
+}
+
+impl StageSeen {
+    /// `<web w>x<web h> <window w>x<window h> <seen|occluded|ordered-out> <moving|still> <view>`,
+    /// the view the kind on the panel or `none`: the line `scripts/idle-compare.sh` checks.
+    fn line(&self, view: Option<&str>) -> String {
+        let shown = match (self.ordered_in, self.visible) {
+            (false, _) => "ordered-out",
+            (true, false) => "occluded",
+            (true, true) => "seen",
+        };
+        let motion = if self.reduce_motion {
+            "still"
+        } else {
+            "moving"
+        };
+        format!(
+            "{}x{} {}x{} {shown} {motion} {}",
+            self.web.0,
+            self.web.1,
+            self.window.0,
+            self.window.1,
+            view.unwrap_or("none")
+        )
+    }
+}
+
+/// `GET /rig/stage` (spec 1192, slice 0b (a)): the pill panel as it is now, on a run with
+/// [`STAGE_ENV`] and on one without, so the idle check proves the stage was on the one side and
+/// not on the other. `None` until `setup` kept the handle, or when the main thread does not
+/// answer in 5 s.
+async fn stage_now(app: Option<&tauri::AppHandle>) -> Option<String> {
+    use tauri::Manager;
+    let app = app?;
+    let window = app.get_webview_window(crate::PILL)?;
+    let (sender, receiver) = tokio::sync::oneshot::channel();
+    window
+        .with_webview(move |webview| {
+            use tauri_nspanel::objc2_app_kit::{NSView, NSWindowOcclusionState, NSWorkspace};
+            // SAFETY: as in `pin_stage`: wry's WKWebView, alive while the window is, on the main
+            // thread.
+            #[allow(unsafe_code)]
+            let view = unsafe { &*(webview.inner() as *const NSView) };
+            let Some(window) = view.window() else {
+                return;
+            };
+            let (web, frame) = (view.frame().size, window.frame().size);
+            let _ = sender.send(StageSeen {
+                web: (web.width, web.height),
+                window: (frame.width, frame.height),
+                ordered_in: window.isVisible(),
+                visible: window
+                    .occlusionState()
+                    .contains(NSWindowOcclusionState::Visible),
+                reduce_motion: NSWorkspace::sharedWorkspace()
+                    .accessibilityDisplayShouldReduceMotion(),
+            });
+        })
+        .ok()?;
+    let seen = tokio::time::timeout(Duration::from_secs(5), receiver)
+        .await
+        .ok()?
+        .ok()?;
+    Some(seen.line(crate::runtime::panel_kind(app)))
+}
+
 /// This process's scenario, once [`begin`] accepted one.
 pub fn scenario() -> Option<&'static Scenario> {
     #[cfg(test)]
@@ -1459,7 +1538,7 @@ mod stand_ins {
     /// this process called the real Keychain, for `scripts/rig-sealed.sh` (AC-26); `GET
     /// /rig/requests` the counts by model (spec 975 R-8a); `GET /rig/hits` every model request and
     /// warm-up in order, by port (spec 1037, R-9); `GET /rig/marks` the mark's state
-    /// (R-16); `GET /rig/drafts` the drafts each scenario account's seed holds (AC-28); `GET
+    /// (R-16); `GET /rig/stage` the pill panel's real sizes (spec 1192, slice 0b (a)); `GET /rig/drafts` the drafts each scenario account's seed holds (AC-28); `GET
     /// /rig/speech-starts` the speech sessions' settings (issue 1021, AC-5); `GET /rig/opened` the
     /// addresses the app would have opened, and `GET /rig/github` the issues the stand-in GitHub
     /// server closed (spec 1049 AC-8).
@@ -1491,6 +1570,18 @@ mod stand_ins {
                 None => "HTTP/1.1 503 Service Unavailable\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
                     .to_owned(),
             };
+            tcp.write_all(response.as_bytes()).await?;
+            return tcp.shutdown().await;
+        }
+        if request.starts_with("GET /rig/stage ") {
+            let (status, body) = match super::stage_now(super::APP.get()).await {
+                Some(line) => ("200 OK", line),
+                None => ("503 Service Unavailable", String::new()),
+            };
+            let response = format!(
+                "HTTP/1.1 {status}\r\ncontent-type: text/plain\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                body.len()
+            );
             tcp.write_all(response.as_bytes()).await?;
             return tcp.shutdown().await;
         }
@@ -3016,6 +3107,38 @@ reasoning = ["off"]
         ] {
             assert_eq!(stage_from(value), None, "{value:?}");
         }
+    }
+
+    /// Spec 1192, slice 0b (a): `/rig/stage`'s line names the web view's real size, its window's,
+    /// whether the window can be seen, whether the working pill moves and what is on the panel, as
+    /// `scripts/idle-compare.sh`'s stage check reads it; with no app kept there is nothing to say.
+    #[test]
+    fn the_stage_line_says_what_the_panel_really_is() {
+        let mut seen = StageSeen {
+            web: (3008.0, 1692.0),
+            window: (120.0, 32.0),
+            ordered_in: true,
+            visible: true,
+            reduce_motion: false,
+        };
+        assert_eq!(
+            seen.line(Some("working")),
+            "3008x1692 120x32 seen moving working"
+        );
+        seen.web = (120.0, 32.0);
+        assert_eq!(seen.line(None), "120x32 120x32 seen moving none");
+        seen.visible = false;
+        assert_eq!(seen.line(None), "120x32 120x32 occluded moving none");
+        seen.ordered_in = false;
+        seen.reduce_motion = true;
+        // A size that is not whole is written as it is, never rounded onto the stage's.
+        seen.web = (3007.6, 1692.0);
+        assert_eq!(seen.line(None), "3007.6x1692 120x32 ordered-out still none");
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        assert_eq!(runtime.block_on(stage_now(None)), None);
     }
 
     /// Spec 1049 AC-8 (Reply and Join, "the rig records the URL opened"): under a scenario the
