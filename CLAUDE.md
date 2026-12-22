@@ -17,12 +17,15 @@ itself; a later version may hand a task to Claude Code ([docs/PRD.md](docs/PRD.m
 
 ## Read first
 
+- `docs/VISION.md`: where HyperMe is going: a personal assistant for the workday, its three
+  pillars (proactive, voice first, learning over time), the knowledge base as 0.6 before 1.0, and
+  the direction past it (owner's interview, 22 December 2026)
 - `docs/PRD.md`: what HyperMe is, why and for whom; users, features and priority, non-goals,
   success, and the single list of open questions. The source of truth for scope
 - `docs/SPEC.md`: requirements, architecture, budgets and safety rules
 - `docs/SPEED_TEST.md`: Phase 0, the first thing to build
 - `docs/ROADMAP.md`: the phases and their gates, and the gap to Wispr Flow (adopted 25 November 2026)
-- `docs/RELEASES.md`: version numbering, what each version (0.1 to 0.5) brings and when, and
+- `docs/RELEASES.md`: version numbering, what each version (0.1 to 0.6) brings and when, and
   triage of new asks into versions (adopted 27 November 2026)
 - `docs/plans/2026-11-26-phases-1-2.md`: phases 1 and 2 cut into chunks for parallel threads
 - `docs/plans/2026-11-29-v0-2.md`: how 0.2 is delivered: the 0.2 preview switch (removed on
@@ -93,7 +96,7 @@ itself; a later version may hand a task to Claude Code ([docs/PRD.md](docs/PRD.m
 - `docs/research/2026-11-27-telemetry-and-tracing.md`: local tracing, what other users' copies may
   send, and backends (research; PRD Q-18 decided: no telemetry, a report bundle)
 - `docs/research/2026-11-29-entities-and-graph.md`: people, companies and the graph for the memory
-  work after 1.0: what exists, the plan, the hooks 0.2 to 0.4 keep (section 8) and the owner's
+  work, now 0.6 before 1.0: what exists, the plan, the hooks 0.2 to 0.4 keep (section 8) and the owner's
   decisions E-1 to E-12 (section 9.1, 29 November 2026)
 - `docs/research/2026-11-29-trackers.md`: GitHub and Linear MCP servers for "create a ticket" and
   task-list mirrors (research for #270; decided 29 November 2026: GitHub device-flow sign-in, Linear in 0.3)
@@ -166,14 +169,16 @@ passes, update this section and record the evidence in `docs/results/`.
   The text the user selects may go to their own cleanup provider when they ask Hyper to edit it
   (owner, 27 November 2026, spec 151). Calendar and mail content from a connected account may go to the user's own language-model
   provider, only when a briefing, summary, triage, question or a reply draft the user asks for needs it (owner, 26 November 2026; reply drafts added by the owner, 2 December 2026, spec 381).
-- Memory ("Hyper, remember …", proposed facts approved by the user, kept in a folder of Markdown
-  files on the user's Mac), self-learning facts, the graph and contexts come after 1.0. The near
-  versions are dictation (0.1), voice commands and the to-do list (0.2), email (0.3), meetings
-  (0.4) (owner, 27 November 2026; replaces "memory starts in phase 3"), and agents (0.5) (owner,
-  21 December 2026). A personal knowledge base is a priority; its version, before or after 1.0, is
-  decided in its definition (owner, 21 December 2026). See `docs/RELEASES.md` and
+- The versions are dictation (0.1), voice commands and the to-do list (0.2), email (0.3), meetings
+  (0.4), agents (0.5) and the personal knowledge base (0.6), all before 1.0 (owner, 27 November,
+  21 and 22 December 2026). The knowledge base holds memory ("Hyper, remember …"), facts, people,
+  companies and contexts in a folder of Markdown files on the user's Mac. Facts arrive without
+  approval from meetings HyperMe transcribed (behind a switch), what the user tells Hyper, Chat and
+  agent sessions; work mail and calendar go through an accept card; a new person or company, or a
+  merge, waits for a yes (owner, 22 December 2026, `docs/VISION.md` V-8, V-9; this replaces
+  "memory after 1.0" and "nothing learned without approval"). See `docs/RELEASES.md` and
   `docs/PRD.md` section 7.5.
-- 0.5 is agents (owner, 21 December 2026, by button), before 1.0, which now means 0.1 to 0.5 stable: Hyper's own agent ("Hyper, do something" when no fixed command fits, on the small in-process
+- 0.5 is agents (owner, 21 December 2026, by button), before 1.0, which now means 0.1 to 0.6 stable (owner, 22 December 2026): Hyper's own agent ("Hyper, do something" when no fixed command fits, on the small in-process
   loop above, no framework) and full delegation of a task, coding work included, to the user's own
   Claude Code or Codex. Its gate is to be specified. See `docs/RELEASES.md`.
 - Deep runs (owner, 2 December 2026; 0.4): a heavy task (a reply draft, a call summary, a Chat
@@ -205,10 +210,10 @@ passes, update this section and record the evidence in `docs/results/`.
   every time and never records without a yes; tags are two-level contexts (Customers > Amazon),
   each a file in the memory folder; facts and to-dos link to meetings only through contexts. See
   `docs/ROADMAP.md`, "Notes, memory and contexts".
-- People, companies and the graph (owner, 29 November 2026; after 1.0, with memory): three kinds
+- People, companies and the graph (owner, 29 November 2026; in 0.6 with memory since 22 December 2026): three kinds
   of thing (person, organisation, context), each a file in the memory folder with a stable id;
   groups are labels, not folders (amends the line above); a spoken name links on a clear match
-  and asks on a tie; nothing about people is created or merged without a yes; no Contacts access
+  and asks on a tie; no person or company is created or merged without a yes (facts about them may arrive by themselves, V-9); no Contacts access
   at first. See `docs/research/2026-11-29-entities-and-graph.md`, section 9.1.
 - Paid accounts (owner, 27 November 2026): no sign-in replaces the speech key. "Continue with ChatGPT"
   is the only plan sign-in; there is no Claude sign-in, so Claude subscribers use an Anthropic key, paid
@@ -238,7 +243,7 @@ passes, update this section and record the evidence in `docs/results/`.
 
 The single list is `docs/PRD.md` section 12. The interview of 26 November 2026 settled the
 earlier ones here: Google first for mail and calendar, actions wait for Enter, daily tasks and
-email before meetings, first users are people in tech companies (developers first), and the
+email before meetings, first users are people in tech companies (no group first since 22 December 2026), and the
 research checks are dropped.
 
 ## How the work is organised

@@ -5,7 +5,7 @@
 under way. On 26 November 2026 the owner also asked to start phase 2 work in parallel: see
 [the plan for phases 1 and 2](plans/2026-11-26-phases-1-2.md). The first public release still waits for both gates. The weeks of daily use in the gates are important checks, but development does not stop to wait for them (owner, 27 November 2026).
 
-Versions, dates and how a new ask finds its version: [RELEASES.md](RELEASES.md). The version order is set there: dictation (0.1), voice commands and the to-do list (0.2), email (0.3), meetings (0.4), agents (0.5); memory and contexts after 1.0 (owner, 27 November 2026; 0.5 added by the owner, 21 December 2026).
+Versions, dates and how a new ask finds its version: [RELEASES.md](RELEASES.md). The version order is set there: dictation (0.1), voice commands and the to-do list (0.2), email (0.3), meetings (0.4), agents (0.5), the personal knowledge base (0.6), then 1.0 (owner, 27 November 2026; 0.5 added by the owner, 21 December 2026; 0.6 on 22 December 2026, when memory and contexts moved before 1.0). Where the product is going and why: [VISION.md](VISION.md).
 
 ## Where we stand against Wispr Flow
 
@@ -36,7 +36,8 @@ daily use of the app itself, the personal dictionary in the app, and a release o
 | **4. Daily tasks and email** | The copilot for the workday | Ships as email only in 0.3; the task list, calendar, morning card and nudges ship in 0.2 with phase 3 ([RELEASES.md](RELEASES.md)). Calendar connector, Google first; HyperMe's own task list with voice capture ("Hyper, remind me to …") and tasks blocked by other tasks; a morning card and "meeting now" nudges ([draft spec](../specs/92-daily-tasks/spec.md)); new items pulled into the task list from calendar, mail and tracker; scheduled jobs, each with a tool allowlist; email triage and replies, draft-only | Owner relies on it for a week of daily planning and mail drafts |
 | **5. Meetings** | Meetings become tasks | Note-taker with live gray transcript and batch cleanup to white ([#20](https://github.com/AndresHG/hyperme/issues/20)), local-first: see [meetings on device](#meetings-on-device) below; proposed tickets with owner and quote; a "Transcribe?" card when a call is detected; one Meetings page for transcripts with or without a calendar event; deep runs in 0.4 (a preview switch of their own proposed): a reply draft, call summary or Chat question handed to the user's own Claude Code or Codex, everything in its setup read-only, result back in the task's card behind Enter, after a one-day trial at the end of 0.3 (owner, 2 December 2026, [research](research/2026-12-02-deep-drafts.md)) | Tickets from a real meeting accepted with few edits |
 | **6. Agents** (0.5; owner, 21 December 2026, before 1.0) | Hyper does what no fixed command covers, and hands real work on | Hyper's own agent: "Hyper, do something" when no fixed command fits (feedback items 33 and 43; research in draft PR #928), on the small in-process tool-calling loop, no agent framework; full delegation of a task, coding work included, to the user's own Claude Code or Codex on their login, with no embedded interface (it leaves Later; owner, 26 and 27 November 2026 set the first look, [research](research/2026-11-27-paid-accounts-and-agent-sessions.md)). Deep runs stay in 0.4 | To be specified, in the version's own spec |
-| **Later** | | After 1.0 (owner, 27 November 2026): memory, "Hyper, remember …", approved facts in a Markdown folder ([PRD](PRD.md) 7.5), and contexts (tags) in two levels, such as Customers > Amazon, each a file in that folder, on tasks and meetings too ([notes, memory and contexts](#notes-memory-and-contexts)); memory grows: proposed facts, a graph view; a personal knowledge base is a priority, its definition starting soon: facts extracted from meetings, sessions and mail, and entities (people, companies), building on [the entities and graph research](research/2026-11-29-entities-and-graph.md); its version, before or after 1.0, is decided in that definition (owner, 21 December 2026); people and names, so Hyper knows who a spoken name or "my sister" means and links tasks to them ([people and names](#people-and-names-later), owner, 29 November 2026); evaluate again, with an interview of the owner first, an embeddings index and an AI knowledge graph (owner, 27 November 2026; see [notes, memory and contexts](#notes-memory-and-contexts)); a direct link from a fact or to-do to a meeting, only if contexts prove not enough; spoken answers; local speech models for dictation; Linux and Windows, including a local meeting option there in place of Apple's recognizer (for example Whisper through whisper.cpp or sherpa-onnx, both behind the speech trait); opt-in telemetry, off by default, revisited after the first release with real issues in hand: crash reports (Sentry's free plan or a self-hosted equivalent) and an anonymous weekly summary of versions, latencies and error counts, each shown in full before it is sent and kept in a log the user can read ([research](research/2026-11-27-telemetry-and-tracing.md) section 5.2) | |
+| **7. Knowledge** (0.6; owner, 22 December 2026, before 1.0) | Hyper knows your work and gets better over time | The personal knowledge base ([VISION.md](VISION.md), V-7 to V-12): facts, decisions and data linked to people, companies and projects, in the Markdown folder below; learned without confirmation from meetings HyperMe transcribed (a switch, a model chosen for cost and quality), what the user tells Hyper, Chat and agent sessions; from work mail and calendar only through an accept card; facts save themselves, a new person or company or a merge waits for a yes; pending tasks from a meeting arrive as proposals on the to-do list. Answers first; meeting and work preparation with only the relevant knowledge. Starts with research on how to build it, then a functional definition | To be specified, in the version's own definition |
+| **Later** | | After 1.0, in no set order (owner, 22 December 2026, [VISION.md](VISION.md) V-13): spoken answers and a keyless "Hyper" wake word; a local mode with downloaded models and no keys; more work connectors, Microsoft 365 first; the graph view in the app; a direct link from a fact or to-do to a meeting, only if contexts prove not enough; local speech models for dictation; Linux and Windows, including a local meeting option there in place of Apple's recognizer (for example Whisper through whisper.cpp or sherpa-onnx, both behind the speech trait); opt-in telemetry, off by default, revisited after the first release with real issues in hand: crash reports (Sentry's free plan or a self-hosted equivalent) and an anonymous weekly summary of versions, latencies and error counts, each shown in full before it is sent and kept in a log the user can read ([research](research/2026-11-27-telemetry-and-tracing.md) section 5.2) | |
 
 ## Meetings on device
 
@@ -67,14 +68,14 @@ This does not change the dictation core, which stays on cloud speech for speed.
 ## Notes, memory and contexts
 
 **Adopted by the owner on 27 November 2026** after the [research](research/2026-11-27-notes-memory-tags.md) and an interview (N-1 to N-4 in
-[PRD.md](PRD.md) section 12). Not for the current version. Scheduled after 1.0 (owner, 27 November 2026, [RELEASES.md](RELEASES.md)); the phase numbers below are where each piece was first placed.
+[PRD.md](PRD.md) section 12). Not for the current version. Scheduled for 0.6, before 1.0 (owner, 22 December 2026; it was after 1.0 since 27 November); what is learned without approval changed the same day ([VISION.md](VISION.md) V-8, V-9); the phase numbers below are where each piece was first placed.
 
 | Piece | Decision | Phase |
 | --- | --- | --- |
 | Meeting prompt | When a call app holds the microphone, or a calendar meeting with other attendees starts, the dot shows "In a meeting. Transcribe?". Enter starts; Esc or 20 seconds dismisses; mute per app. Nothing records without a yes, as in Wispr Flow and Granola. Noticed through a macOS "microphone in use" event, so no polling and no idle CPU | 5 |
 | Meetings page | One list for every transcript. A calendar event is attached when the times overlap (within 15 minutes, as Granola) and can be changed by hand; without one, the title is generated after the meeting | 5 |
-| Contexts (tags) | Two levels: a group (Customers, Family) holds contexts (Amazon, Mother). Each context is a Markdown file in the memory folder (`customers/amazon.md`) with its facts and aliases ("AWS", "mamá"); groups are folders. Tasks, facts and meetings carry context ids in the SQLite index. *Amended 29 November 2026 (E-2, [people and names](#people-and-names-later)): groups are labels and files are kept by kind, so one person can be in two groups* | 3 (memory), 4 (tasks), 5 (meetings) |
-| Linking | Local and deterministic: names and aliases matched in Rust, no extra model call. The command call that already parses "remember …" may pick the context. A new context or a fact that replaces an old one goes to the approval list | 3 |
+| Contexts (tags) | Two levels: a group (Customers, Family) holds contexts (Amazon, Mother). Each context is a Markdown file in the memory folder (`customers/amazon.md`) with its facts and aliases ("AWS", "mamá"); groups are folders. Tasks, facts and meetings carry context ids in the SQLite index. *Amended 29 November 2026 (E-2, [people and names](#people-and-names-06)): groups are labels and files are kept by kind, so one person can be in two groups* | 3 (memory), 4 (tasks), 5 (meetings) |
+| Linking | Local and deterministic: names and aliases matched in Rust, no extra model call. The command call that already parses "remember …" may pick the context. A new context goes to the approval list; a fact that replaces an old one follows the source rules of [VISION.md](VISION.md) V-8 and V-9 (amended 22 December 2026) | 0.6 |
 | Fact format | One fact per line with its date, `[[links]]` to other files, aliases in the file's properties, readable in Obsidian. A fact can be marked as replaced by a newer one | 3 |
 | Meetings and to-dos | No direct link. "For Amazon" puts a to-do or fact under Amazon, and the Amazon meeting shows beside it through the shared context | 5 |
 
@@ -85,9 +86,9 @@ either is planned, interview the owner to settle the product questions: what it 
 without approval, the cost per capture, where the index lives and its memory budget. Then pick
 the best approach. Not chosen: free-depth tags, which Tana itself calls experimental and slow.
 
-### People and names (Later)
+### People and names (0.6)
 
-Asked by the owner on 29 November 2026, during the 0.2 task commands; not for 0.2 to 0.4.
+Asked by the owner on 29 November 2026, during the 0.2 task commands; not for 0.2 to 0.5 (0.6 since 22 December 2026).
 Hyper should know who a spoken name means, as part of the memory work above:
 
 - **One person, several names and roles.** "My sister", her first name and "my landlord"
@@ -97,8 +98,10 @@ Hyper should know who a spoken name means, as part of the memory work above:
   (the project, the meeting, the app in front) and asks when it cannot tell.
 - **Tasks know their people.** "Remind me to call my sister" links the task to that person, so
   "what do I owe her?" and a person's page can list tasks, facts and meetings together.
-- **Learned with approval.** A new person or relation is proposed and approved like any other
-  fact; nothing about people is stored outside the memory folder on the user's Mac.
+- **Learned with approval where it matters.** A new person or company, a new relation, or a
+  merge is proposed and approved; facts about a known person arrive by themselves from the
+  sources of [VISION.md](VISION.md) V-8, visible and undoable (owner, 22 December 2026). Nothing
+  about people is stored outside the memory folder on the user's Mac.
 
 Researched on 29 November 2026: [people, companies and the graph](research/2026-11-29-entities-and-graph.md).
 **Decided by the owner the same day** (E-1 to E-12, section 9.1 of the research):
