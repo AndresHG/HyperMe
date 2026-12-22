@@ -60,7 +60,7 @@ JSON with its length (no bytes for an event with nothing to say), decoded by `qu
 | 8 | `resized` | `{"w":0,"h":0}` | no (slice 6) |
 | 9 | `grip_reset` | no bytes (length 0) | no (slice 6) |
 | 10 | `placed` | `{"frame":{"x":0,"y":0,"w":0,"h":0},"side":"up_left"}` (side by name: `up_left`, `above`, `up_right`, `down_left`, `below`, `down_right`) | yes, after every placement Swift applied |
-| 11 | `dismissed` | no bytes (length 0) | yes, a click in another app while the panel shows |
+| 11 | unused | was `dismissed` | no longer sent (issue 1213): a click in another app is Hyper's own event, `hm_bubble`'s kind 8 |
 | 12 | `ask_escape` | no bytes (length 0) | slice 5: Esc in the field (never also `ask_release`). While the box's dictation listens Rust cancels it first, as the web sheet's Esc does (`QuickSheet.svelte`'s `askKeys`); either way the keyboard then goes back with the text kept and the panel keys are held again, so a second Esc (through the key holder) closes the panel (5.4) |
 
 ## The geometry function

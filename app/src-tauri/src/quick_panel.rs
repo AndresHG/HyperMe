@@ -49,8 +49,6 @@ pub enum PanelEvent {
     GripReset,
     /// After every placement Swift applied, a hop included.
     Placed(Placed),
-    /// A click outside the panel.
-    Dismissed,
     /// Esc in the ask box (5.4).
     AskEscape,
 }
@@ -174,7 +172,7 @@ pub mod kind {
     pub const RESIZED: u8 = 8;
     pub const GRIP_RESET: u8 = 9;
     pub const PLACED: u8 = 10;
-    pub const DISMISSED: u8 = 11;
+    // 11 was `dismissed` (issue 1213): a click in another app comes through Hyper's own monitor.
     pub const ASK_ESCAPE: u8 = 12;
 }
 
@@ -240,7 +238,6 @@ pub fn decode(kind: u8, bytes: &[u8]) -> Result<PanelEvent, Refused> {
             }
             Ok(PanelEvent::Placed(placed))
         }
-        kind::DISMISSED => none(bytes, PanelEvent::Dismissed),
         kind::ASK_ESCAPE => none(bytes, PanelEvent::AskEscape),
         other => Err(Refused::Kind(other)),
     }
@@ -796,8 +793,6 @@ pub enum Then {
     Release,
     /// The panel lies on this side now: Hyper turns to it (spec 391 R-54).
     Turn(PanelSide),
-    /// A click in another app: the panel closes as the sheet does on one.
-    Dismissed,
 }
 
 /// The native panel as Rust knows it: whether it shows, its tab, where it is (top-left points)
@@ -1139,7 +1134,6 @@ impl Panel {
                 }
                 None => Then::Nothing,
             },
-            PanelEvent::Dismissed => Then::Dismissed,
             // The grip comes in slice 6.
             PanelEvent::Resized(_) | PanelEvent::GripReset => Then::Nothing,
         }
@@ -2871,7 +2865,6 @@ pub mod mac {
             Then::Release => crate::runtime::ask_release(app, false),
             // Spec 391 R-54: Hyper turns to the side Swift placed it on.
             Then::Turn(_) => crate::native_bubble::mac::sync_sheet(app),
-            Then::Dismissed => crate::runtime::close_sheet(app, Close::Outside),
         }
     }
 
@@ -3331,7 +3324,6 @@ mod tests {
                     side: "up_left".into(),
                 }),
             ),
-            (kind::DISMISSED, "", PanelEvent::Dismissed),
             (kind::ASK_ESCAPE, "", PanelEvent::AskEscape),
         ];
         for (k, json, want) in cases {
@@ -3369,7 +3361,7 @@ mod tests {
                 "kind {k} {json}"
             );
         }
-        assert_eq!(decode(kind::DISMISSED, b"{}"), Err(Refused::Unexpected));
+        assert_eq!(decode(11, b""), Err(Refused::Kind(11)));
         assert_eq!(decode(kind::ASK_ESCAPE, b"{}"), Err(Refused::Unexpected));
         for (k, json) in [
             (kind::INTENT, r#"{"row_id":"","action":"tick"}"#),
@@ -3424,8 +3416,8 @@ mod tests {
             serde_json::json!({"event": "tab", "n": 0})
         );
         assert_eq!(
-            serde_json::to_value(PanelEvent::Dismissed).unwrap(),
-            serde_json::json!({"event": "dismissed"})
+            serde_json::to_value(PanelEvent::AskRelease).unwrap(),
+            serde_json::json!({"event": "ask_release"})
         );
     }
 
@@ -4308,22 +4300,6 @@ mod tests {
                 &fake
             ),
             Then::Release
-        );
-        let outside = decode(kind::DISMISSED, b"").unwrap();
-        assert_eq!(
-            panel.on_event(
-                &outside,
-                FLIP,
-                || true,
-                (
-                    &mut Todo::default(),
-                    &mut Dictations::default(),
-                    &mut Chat::default(),
-                    0
-                ),
-                &fake
-            ),
-            Then::Dismissed
         );
         panel.open = false;
         assert_eq!(

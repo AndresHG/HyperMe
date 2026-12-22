@@ -509,8 +509,10 @@ Events from Swift to Rust (one callback, kind byte plus UTF-8 JSON for those tha
 
 - `intent{row_id, action}`, `tab{n}`, `ask_edited{text}`, `ask_submit{text}`, `ask_focus` (a request: Rust answers
   with `focus_box`), `ask_release`, `pointer_over{bool}`, `resized{w, h}`, `grip_reset`,
-  `placed{frame, side}` after every placement Swift applied (a hop included), and `dismissed`
-  (a click outside).
+  and `placed{frame, side}` after every placement Swift applied (a hop included). A click in another
+  app has no event of the panel's: Hyper's own monitor, on while the panel is open, reports it, and
+  the module installs no second one (issue 1213: two global monitors with different event masks hear
+  nothing once both were removed and added again).
 
 `placed` keeps Rust's view of the panel true: the idle timer's pointer check
 (`sheet_panel::inside`), `hm_bubble_set_sheet_open(open, side)` so Hyper turns to a new side
@@ -662,9 +664,9 @@ What slice 1 built, and what slices 2 and 3 build to. The reader is `rig/probe/R
 before the end to end step, that the job's shell is trusted for accessibility and that the reader
 reads a known window right (`rig/probe/test-reader.sh`). Injection is two rig calls on the cleanup
 stand-in's port: `POST /rig/bubble-click` sends Hyper's click through the bubble's own handler,
-and `POST /rig/panel/<kind>` takes one event of 7.2 as its kind byte (1 to 11, in 7.2's order:
+and `POST /rig/panel/<kind>` takes one event of 7.2 as its kind byte (interface.md's table:
 `intent`, `tab`, `ask_edited`, `ask_submit`, `ask_focus`, `ask_release`, `pointer_over`, `resized`,
-`grip_reset`, `placed`, `dismissed`) and its JSON, decoded by `quick_panel.rs`; until slice 2 it
+`grip_reset`, `placed`, `ask_escape`) and its JSON, decoded by `quick_panel.rs`; until slice 2 it
 answers that no panel took it. The sampler is `rig-windows frames`; it reads both windows in one
 call to the window server, because AppKit's frame of Hyper lags the window server's by up to 12 pt
 during a drag (slice 0). So the panel's window is titled "Quick panel"; each tab has the
