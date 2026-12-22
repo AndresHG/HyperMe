@@ -380,7 +380,12 @@ cat > "$work/wholebin/ps" <<SH
 case "\$*" in *time=*) echo "0:00.00"; exit 0 ;; esac
 exec "$real_ps" "\$@"
 SH
-printf '#!/bin/sh\necho "x [1]: 64-bit    Footprint: 10485760 B"\n' > "$work/wholebin/footprint"
+# The footprint of the pid in NO_FOOTPRINT cannot be read (AC-3), as when a helper is gone.
+cat > "$work/wholebin/footprint" <<'SH'
+#!/bin/sh
+for a in "$@"; do [ "$a" = "${NO_FOOTPRINT:-none}" ] && exit 1; done
+echo "x [1]: 64-bit    Footprint: 10485760 B"
+SH
 cat > "$work/wholebin/top" <<'SH'
 #!/bin/sh
 while [ $# -gt 0 ]; do [ "$1" = -pid ] && p=$2; shift; done
@@ -408,6 +413,14 @@ export FAKE_HELPER
 sleep 1
 [ "$(real_whole)" = 0 ] && grep -q "^| before | 1 | 2 | .* 10.0 MB, sh 10.0 MB | 20.0 MB |$" "$work/out" &&
   pass "AC-1: a real round reads the copy and its helper, found at the reading" || fail "AC-1: real whole reading: $(cat "$work/out")"
+# AC-3: a helper whose footprint cannot be read is not measured, never a total without it.
+NO_FOOTPRINT=$FAKE_HELPER
+export NO_FOOTPRINT
+[ "$(real_whole)" = 2 ] &&
+  grep -q "NOT MEASURED: round 1 of before: the whole app was not read (unreadable)" "$work/out" && ! grep -q "verdict:" "$work/out" &&
+  pass "AC-3: a real round whose helper's footprint cannot be read is not measured" ||
+  fail "AC-3: unreadable helper gave: $(cat "$work/out")"
+unset NO_FOOTPRINT
 kill "$FAKE_HELPER" 2>/dev/null || true
 wait "$FAKE_HELPER" 2>/dev/null || true
 unset FAKE_HELPER
