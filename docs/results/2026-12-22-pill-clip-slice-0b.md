@@ -46,11 +46,17 @@ card to the sheet becomes a `Snap` with today's flicker of a frame. That goes to
 block; its page paints a pattern that reads each point's place; ScreenCaptureKit (an `SCStream`
 on the window) keeps two frames a block: the first displayed after the block's end, which is the
 step's and is judged, and the first displayed during the block (after its start, at or before its
-end), which is kept apart as evidence. Verdict by `rig/clip/verdict.sh`.
+end), which is kept apart as evidence. Verdict by `rig/clip/verdict.sh`. A frame displayed after
+the block's end that went by unread (it came while the end was not yet known and the during slot
+was full) makes the step `unread`, inconclusive: the first frame after the block was not judged,
+and a later frame never takes its place. Frame times are printed to 0.01 ms. A run whose matched
+screen-rect readings mix kinds is not judged.
 
 - Verdict: —
 - `clipsToBounds` of the content view: —
-- Display tick: — ms (must be 1000 / fps to 0.1 ms, or the run is not judged)
+- Display tick: — ms (must be 1000 / fps to 0.1 ms, or the run is not judged). This catches only a
+  header that disagrees with itself, not a display whose real rate differs from the maximum AppKit
+  reports.
 - Frames during the block (from `run.sh`'s summary): —
 - Evidence lines (`evidence:` in the verdict): —
 

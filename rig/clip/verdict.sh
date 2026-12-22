@@ -20,13 +20,16 @@
 #     or its display tick is missing or outside 4 to 42 ms; when the stream stopped (`# stopped`);
 #     when the page size before the first case was not read, came after a step or a case's page
 #     size, or came twice; or when the baseline line is malformed;
-#   - the display tick must be 1000 / fps to 0.1 ms, or the run is not judged;
+#   - the display tick must be 1000 / fps to 0.1 ms, or the run is not judged; nor when the
+#     `screenrect` lines matched readings of more than one kind;
+#   - a step `unread` (a frame displayed after its block that the harness could not read) is
+#     inconclusive: the first frame after the block was not judged;
 #   - a `during` line (a frame shown during a block, after its start and at or before its end) is
 #     evidence only: a strip or misalignment in it is printed as an `evidence:` line for the gates
 #     and never changes a verdict, since the rule fixed before the run reads the first frame after
 #     each block;
 #   - an `inner` line that is not four fields with whole numbers leaves that case's page size not
-#     read, and the case inconclusive; `screenrect` lines are evidence only, not judged;
+#     read, and the case inconclusive; `screenrect` lines are otherwise evidence only;
 #   - a step line that is not ten fields with numbers where numbers go, or a step seen twice, makes
 #     its case inconclusive; a frame of the right size whose place on screen was not read
 #     (`unplaced`) is inconclusive like another size;
@@ -69,6 +72,9 @@ clip_verdict() {
       if ($8 > 0) evidence = evidence "\nevidence: misaligned frame seen during the block in case " $2 " step " $3
       next
     }
+    # Which reading of screenRect placed each step: two kinds in one run mean one of them matched
+    # by coincidence, so no old or new label can be trusted.
+    $1 == "screenrect" { if ($8 != "none") { if (!($8 in kinds)) nkinds++; kinds[$8] = 1 }; next }
     $1 == "resize" && $2 != "-" { page[$2] = page[$2] "; resize (" $3 "x" $4 ")"; next }
     $1 == "baseline" {
       based = 1
@@ -80,11 +86,15 @@ clip_verdict() {
       num = "^-?[0-9]+([.][0-9]+)?$"
       ok = NF == 10 && $3 ~ /^[1-4]$/ && $4 ~ num
       if (ok && $5 == "-") ok = $6 == "-" && $7 == "-" && $8 == "-" && $9 == "-" && $10 == "-"
+      else if (ok && $6 == "unread") ok = $5 ~ num && $7 == "-" && $8 == "-" && $9 == "-" && $10 == "-"
       else if (ok) ok = $5 ~ num && $6 ~ /^[a-z]+$/ && $7 ~ /^[0-9]+$/ && $8 ~ /^[0-9]+$/ && $9 ~ /^[0-9]+$/ && $10 ~ /^[0-9]+$/
       if (!ok) { inc[c] = inc[c] "; a malformed step line"; next }
       if (seen[c, $3]++) { inc[c] = inc[c] "; step " $3 " twice"; next }
       steps[c]++
       if ($5 == "-") { inc[c] = inc[c] "; step " $3 " no frame"; next }
+      # The harness saw that a frame was displayed after the block but could not read it (it came
+      # while the end of the block was not yet known): the judged frame is missing.
+      if ($6 == "unread") { inc[c] = inc[c] "; step " $3 " first frame after the block not read"; next }
       if ($7 + $8 > 0) { fail[c] = fail[c] "; step " $3 " unpainted strip (" $7 " transparent, " $8 " not the pattern)"; next }
       # A frame of the right size whose place on screen was not read, or another size: the
       # offset it was read against is a guess, so only a strip counts.
@@ -107,7 +117,7 @@ clip_verdict() {
       rated = hasfps && fps >= 24
       # The tick must be the one of that rate: 1000 / fps ms, to 0.1 ms.
       matched = rated && tick - 1000 / fps < 0.1 && 1000 / fps - tick < 0.1
-      trusted = based && !badbase && ticked && rated && matched && sized && !latesize && stopped == ""
+      trusted = based && !badbase && ticked && rated && matched && sized && nkinds < 2 && !latesize && stopped == ""
       worst = "clean"
       for (i = 1; i <= ncase; i++) {
         c = order[i]
@@ -130,6 +140,7 @@ clip_verdict() {
       if (!hasfps) reason = reason "; no display rate in the header"
       else if (!rated) reason = reason "; display rate " fps " a second is under 24"
       else if (!matched) reason = reason sprintf("; display tick %.2f ms is not 1000 / %d", tick, fps)
+      if (nkinds > 1) reason = reason "; the screen rect readings mix kinds (" nkinds ")"
       if (stopped != "") reason = reason "; the stream stopped (" stopped ")"
       if (latesize) reason = reason "; the page size before the first case came late"
       else if (!sized) reason = reason "; no page size before the first case"

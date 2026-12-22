@@ -79,6 +79,12 @@ expect innerx-before.tsv inconclusive "no page size before the first case"
 expect during-strip.tsv clean "evidence: strip seen during the block in case centre step 2"
 expect tick-mismatch.tsv inconclusive "display tick 20.00 ms is not 1000 / 60"
 expect screenrect-lines.tsv clean "case drag clean"
+# Fifth review of PR 1220: the first frame after a block that the harness could not read, a strip
+# of a few points, misalignment during a block, and screen rects matched in two coordinate systems.
+expect unread.tsv inconclusive "case drag inconclusive: step 2 first frame after the block not read"
+expect small-strip.tsv fail "case clamp fail: step 3 unpainted strip (3 transparent"
+expect during-mis.tsv clean "evidence: misaligned frame seen during the block in case end step 3"
+expect mixed-readings.tsv inconclusive "the screen rect readings mix kinds"
 if clip_verdict "$here/samples/none.tsv" > /dev/null 2>&1; then
   echo "not ok a missing file is not clean"; failures=$((failures + 1))
 else

@@ -38,7 +38,10 @@
 //       `unplaced` when it is missing and they do not; `other` for neither), and its points that
 //       are transparent (UNPAINTED, alpha under 250), opaque but not the pattern (UNREADABLE), or
 //       the pattern more than 1 pt from their place (MISALIGNED), with the worst error in
-//       points. FRAME_MS and the rest `-` when no frame came after the block within 1.5 s.
+//       points. FRAME_MS and the rest `-` when no frame came after the block within 1.5 s;
+//       SHOWN `unread` and the counts `-` when a frame displayed after the block went by unread
+//       (it came while the block's end was not yet known and the during slot was full), FRAME_MS
+//       then its display time.
 //   during CASE N FRAME_MS SHOWN UNPAINTED UNREADABLE MISALIGNED WORST
 //       the first frame displayed during the block, read the same way, when one was: evidence for
 //       the gates only, never judged (rig/clip/verdict.sh reports it)
@@ -86,7 +89,8 @@ func refuse(_ why: String) -> Never {
 }
 
 let start = DispatchTime.now().uptimeNanoseconds
-func ms(_ nanos: UInt64) -> String { String(format: "%.1f", Double(Int64(nanos) - Int64(start)) / 1e6) }
+// To 0.01 ms, so a frame just after its block never prints as the block's own time.
+func ms(_ nanos: UInt64) -> String { String(format: "%.2f", Double(Int64(nanos) - Int64(start)) / 1e6) }
 
 /// Runs the main run loop until `done` or `seconds` have passed.
 func spin(_ seconds: Double, _ done: () -> Bool = { false }) {
@@ -221,6 +225,9 @@ struct Expect {
     typealias Frame = (nanos: UInt64, cells: [String], rect: [String])
     var during: Frame?
     var got: Frame?
+    /// Display times of frames passed over, unread, while `blockNs` was unknown and `during` full:
+    /// one of them after the block's end means its first frame after the block was never read.
+    var skipped: [UInt64] = []
 }
 
 /// The top of the first screen, to flip AppKit's bottom-left frames to top-left ones.
@@ -306,7 +313,12 @@ final class Sampler: NSObject, SCStreamOutput, SCStreamDelegate {
                 guard e.got == nil else { return }
                 after = true
             } else {
-                guard e.during == nil else { return }
+                guard e.during == nil else {
+                    // Its slot is unknown until the block's end is: kept, so the main thread can
+                    // tell whether the first frame after the block went by unread.
+                    if e.blockNs == nil { expect?.skipped.append(nanos) }
+                    return
+                }
             }
         }
         let scale = (info[.scaleFactor] as? Double) ?? 1
@@ -474,8 +486,14 @@ for (name, blocks) in cases {
             sampler.expect?.got = early
             sampler.expect?.during = nil
         }
+        // A frame passed over while the end was unknown, displayed after it and before any frame
+        // read for the step: the first frame after the block was not read.
+        var unread = sampler.expect?.skipped.filter { $0 > blockNs }.min()
+        if let u = unread, let read = sampler.expect?.got, read.nanos < u { unread = nil }
         sampler.lock.unlock()
-        spin(1.5) { sampler.lock.lock(); defer { sampler.lock.unlock() }; return sampler.expect?.got != nil }
+        if unread == nil {
+            spin(1.5) { sampler.lock.lock(); defer { sampler.lock.unlock() }; return sampler.expect?.got != nil }
+        }
         sampler.lock.lock()
         let got = sampler.expect?.got, during = sampler.expect?.during
         sampler.expect = nil
@@ -483,7 +501,9 @@ for (name, blocks) in cases {
         if let during {
             put(["during", name, String(i + 1), ms(during.nanos)] + during.cells)
         }
-        if let got {
+        if let unread {
+            put(["step", name, String(i + 1), ms(blockNs), ms(unread), "unread", "-", "-", "-", "-"])
+        } else if let got {
             put(["step", name, String(i + 1), ms(blockNs), ms(got.nanos)] + got.cells)
             put(["screenrect", name, String(i + 1)] + got.rect)
         } else {
