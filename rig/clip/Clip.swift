@@ -42,6 +42,9 @@
 //       SHOWN `unread` and the counts `-` when a frame displayed after the block went by unread
 //       (it came while the block's end was not yet known and the during slot was full, or it was
 //       blank or had no pixels to read), FRAME_MS then its display time.
+//   idle CASE N FRAME_MS
+//       an idle frame (the stream's "nothing changed") displayed after the start of a block:
+//       evidence only, never a slot's frame.
 //   during CASE N FRAME_MS SHOWN UNPAINTED UNREADABLE MISALIGNED WORST
 //       the first frame displayed during the block, read the same way, when one was: evidence for
 //       the gates only, never judged (rig/clip/verdict.sh reports it)
@@ -300,13 +303,20 @@ final class Sampler: NSObject, SCStreamOutput, SCStreamDelegate {
               let attachments = CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]],
               let info = attachments.first,
               let raw = info[.status] as? Int, let status = SCFrameStatus(rawValue: raw),
-              // An idle frame means nothing changed since the last one: no new frame at all.
-              status != .idle,
               let t = info[.displayTime] as? UInt64 else { return }
-        // Any other frame that is not complete (blank and the rest) is a frame shown but unreadable.
-        let buffer = status == .complete ? CMSampleBufferGetImageBuffer(sample) : nil
         // The frame's display time, mach time, as uptime nanoseconds (the blocks' clock).
         let nanos = t * UInt64(timebase.numer) / UInt64(timebase.denom)
+        // An idle frame means nothing changed since the last one: no new image, so never a slot's.
+        // Written as evidence when it comes after the start of the current block, then dropped.
+        if status == .idle {
+            lock.lock()
+            let e = expect
+            lock.unlock()
+            if let e, nanos > e.startNs { put(["idle", e.name, String(e.n), ms(nanos)]) }
+            return
+        }
+        // Any other frame that is not complete (blank and the rest) is a frame shown but unreadable.
+        let buffer = status == .complete ? CMSampleBufferGetImageBuffer(sample) : nil
         lock.lock()
         defer { lock.unlock() }
         // Which slot this frame fills, if any: after the block's end, the step's; before it is

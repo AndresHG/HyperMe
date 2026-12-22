@@ -24,6 +24,7 @@
 #     `screenrect` lines matched readings of more than one kind;
 #   - a step `unread` (a frame displayed after its block that the harness could not read) is
 #     inconclusive: the first frame after the block was not judged;
+#   - an `idle` line (an idle frame after a block's start) is evidence only and never read;
 #   - a `during` line (a frame shown during a block, after its start and at or before its end) is
 #     evidence only: a strip or misalignment in it is printed as an `evidence:` line for the gates
 #     and never changes a verdict, since the rule fixed before the run reads the first frame after
@@ -67,6 +68,8 @@ clip_verdict() {
     }
     # A frame shown during a block (after its start, at or before its end): evidence for the
     # gates, never judged, since the rule fixed before the run reads the first frame after it.
+    # Idle frames ("nothing changed" from the stream, no new image): evidence for the report only.
+    $1 == "idle" { next }
     $1 == "during" {
       if ($6 + $7 > 0) evidence = evidence "\nevidence: strip seen during the block in case " $2 " step " $3
       if ($8 > 0) evidence = evidence "\nevidence: misaligned frame seen during the block in case " $2 " step " $3
@@ -93,7 +96,9 @@ clip_verdict() {
       steps[c]++
       if ($5 == "-") { inc[c] = inc[c] "; step " $3 " no frame"; next }
       # The harness saw that a frame was displayed after the block but could not read it (it came
-      # while the end of the block was not yet known): the judged frame is missing.
+      # while the end of the block was not yet known and the during slot was full, or it was blank,
+      # any status but complete and idle, or had no pixels or content rect to read): the judged
+      # frame is missing.
       if ($6 == "unread") { inc[c] = inc[c] "; step " $3 " first frame after the block not read"; next }
       if ($7 + $8 > 0) { fail[c] = fail[c] "; step " $3 " unpainted strip (" $7 " transparent, " $8 " not the pattern)"; next }
       # A frame of the right size whose place on screen was not read, or another size: the

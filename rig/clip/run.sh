@@ -48,10 +48,15 @@ code=$?
   # not judged (verdict.sh prints an `evidence:` line for a strip or misalignment in one).
   echo "Frames during the block: $(awk -F '\t' '$1 == "during" { n++; if ($6 + $7 > 0) strip++; if ($8 > 0) mis++ } END { printf "%d, %d with a strip, %d misaligned", n, strip, mis }' "$work/clip.tsv")."
   echo
+  # Idle frames (the stream's "nothing changed") after a block's start, split by the block's end
+  # on its step line: an idle frame after the end while `during` holds the only complete image is
+  # the case the review flagged (the step's frame then was never delivered as complete).
+  echo "Idle frames: $(awk -F '\t' 'NR == FNR { if ($1 == "step") end[$2, $3] = $4; next } $1 == "idle" { n++; if (($2, $3) in end && $4 + 0 > end[$2, $3] + 0) after++; else if (($2, $3) in end) during++ } END { printf "%d in all, %d after the end of a block, %d during a block", n, after, during }' "$work/clip.tsv" "$work/clip.tsv")."
+  echo
   echo "Baseline, page sizes and events:"
   echo
   echo '```'
-  grep -E '^(baseline|inner|resize|screenrect|during|# refused|# stopped)' "$work/clip.tsv"
+  grep -E '^(baseline|inner|resize|screenrect|during|idle|# refused|# stopped)' "$work/clip.tsv"
   cat "$work/clip.out"
   echo '```'
 } > "$work/report.md"

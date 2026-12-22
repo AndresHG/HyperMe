@@ -53,7 +53,18 @@ came while the end was not yet known and the during slot was full, or when it wa
 pixels or content rect to read. Idle frames (nothing changed) are not new frames and are ignored.
 The paths left where a later frame could be judged in its place: a sample buffer with no
 attachments, no status or a status this SDK does not know, or no display time. Those cannot be
-placed in time, so they are ignored (`rig/clip/Clip.swift`, the first guard of the sample callback). Frame times are printed to 0.01 ms. A run whose matched
+placed in time, so they are ignored (`rig/clip/Clip.swift`, the first guard of the sample callback). "Blank" here means any status that is not complete (and not idle). A frame the stream never
+delivers at all leaves no trace: it is bounded only by the two-tick rule (a first frame more than
+two display ticks after its block is inconclusive).
+
+Idle frames are written as `idle` lines when they come after a block's start, and counted in the
+report: in all, after a block's end, and during a block. They are evidence only and change no
+verdict. An idle frame after the end while `during` holds the only complete image is the case the
+review flagged: the step's own image was never delivered as complete, so the frame judged is the
+next complete one, and a strip the screen showed in between would not be seen. A count above zero
+there says how often that happened.
+
+- Idle frames: — in all, — after a block's end, — during a block Frame times are printed to 0.01 ms. A run whose matched
 screen-rect readings mix kinds is not judged.
 
 - Verdict: —
