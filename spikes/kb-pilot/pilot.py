@@ -8,6 +8,7 @@
 
 It prints numbers and error categories only, never a word of the data (the invented documents are public and are shown). Standard library only, so nothing else touches the text."""
 import argparse, contextlib, fcntl, getpass, hashlib, http.client, json, math, os, random, re, sqlite3, ssl, sys, threading, time, unicodedata, webbrowser
+from collections import Counter
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -114,11 +115,15 @@ PRIVATE_WORDS = re.compile(r"\b(?:" + "|".join([
     r"nominas?|sueldos?|salarios?|salary|salaries|payroll|wages?|bonus\w*|pay (?:review|rise|raise|cut)|desp[ei]d\w*|finiquito\w*|fired|laid off|layoffs?|improvement plan|plan de mejora|recursos humanos|human resources",
     r"contraseñ\w*|passwords?|passwd|api key|dni|pasaporte\w*|passport\w*|ramadan|religi\w*|sindica\w*|trade union",
     r"in confidence|en confianza|between us|entre nosotros|no puede salir de aqui"]).replace(" ", r"\s+") + r")\b")
-GAP = "[ .\t/\u00a0\u2009\u202f-]{0,3}"
-NUMBERS = re.compile(rf"(?<![\w.,])(?:[A-Za-z]{{2}}\d{{2}}(?:{GAP}[A-Za-z0-9]{{4}}){{2,7}}(?:{GAP}[A-Za-z0-9]{{1,4}})?|(?:\d{GAP}){{12,29}}\d)(?!\w)")
+def numbers(gap):
+    return re.compile(rf"(?<![\w.])(?<!\d,)(?:[A-Za-z]{{2}}\d{{2}}{gap}[A-Za-z0-9]{{4}}(?:{gap}(?=[A-Za-z]{{0,3}}\d)[A-Za-z0-9]{{4}})+(?:{gap}(?=[A-Za-z]{{0,3}}\d)[A-Za-z0-9]{{1,4}})?|(?:\d{gap}){{12,}}\d)(?!\w)")
+
+
+# Close groups first: with wide gaps only, two numbers side by side look like one and the end of the second would stay.
+NUMBERS = [numbers("[ .\u00a0\u2009\u202f-]?"), numbers("[ .\t/\u00a0\u2009\u202f\u2013\u2014-]{0,6}")]
 KEYS = re.compile(r"\b(?:sk-[\w-]{10,}|gh[a-z]_\w{20,}|github_pat_\w{20,}|AKIA[0-9A-Z]{16}|AIza[\w-]{30,}|xox[a-z]-[\w-]{10,}|eyJ[\w-]{10,}\.[\w.-]{10,})")
 PLAIN = r"(?:\d{4}[-./]\d\d[-./]\d\d|\d{1,2}[-./]\d{1,2}[-./]\d{4}|\d{1,3}(?:\.\d{3})+|(?:19|20)\d\d|\d{1,2}\.\d\d)"  # a date, an amount in thousands, a year, a time
-ORDINARY = re.compile(rf"{PLAIN}(?:[ \t/\u00a0-]+{PLAIN})*")
+ORDINARY = re.compile(rf"{PLAIN}(?:[ \t/\u00a0\u2013\u2014-]+{PLAIN})*")
 
 
 LINKS = re.compile(r"(?:https?://|www\.)([^/\s<>()\[\]?#]+)[^\s<>()\[\]]*", re.I)
@@ -129,20 +134,24 @@ def clean(t):
     t = re.sub(r"(?<![\w/@.-])((?:[\w-]+\.)+[A-Za-z]{2,})/[^\s<>()\[\]]{12,}", r"[link \1]", t)  # a link without https://
     t = LINKS.sub(lambda m: f"[link {m[1].split('@')[-1]}]", t)
     t = re.sub(r"\S{61,}", "[code removed]", t)  # encoded blobs: nobody writes a word this long
-    return NUMBERS.sub(lambda m: m[0] if ORDINARY.fullmatch(m[0]) or sum(c.isdigit() for c in m[0]) < 10 else "[number removed]", KEYS.sub("[number removed]", t))
+    t = KEYS.sub("[number removed]", t)
+    for x in NUMBERS:
+        t = x.sub(lambda m: m[0] if ORDINARY.fullmatch(m[0]) or sum(c.isdigit() for c in m[0]) < 10 else "[number removed]", t)
+    return t
 
 
 def extra_words(d):
     """His own words to flag, one a line in extra-words.txt of the private folder: names or topics that must stay out."""
     p = d / "extra-words.txt"
     ws = [fold(w.strip()) for w in p.read_text(encoding="utf-8").splitlines() if w.strip()] if p.exists() else []
+    ws.sort(key=len, reverse=True)  # the long form of a name before its short one
     return re.compile(r"(?<!\w)(?:" + "|".join(r"\s+".join(map(re.escape, w.split())) for w in ws) + r")(?!\w)") if ws else None
 
 
-def torn(a, b, extra):
-    """A long line is cut in pieces: do two pieces hold the two halves of something to flag?"""
-    a, b = fold(a[-80:]), fold(b[:80])
-    return any(m.start() < len(a) < m.end() for x in (PRIVATE_WORDS, extra) if x for m in x.finditer(a + " " + b))
+def torn(a, b, extra, meeting):
+    """Do two lines that follow each other hold the two halves of something to flag? Mails wrap, and long lines are cut in pieces."""
+    a, after = fold(a[-80:]), [b] + ([re.sub(r"^[^:]{1,60}: ?", "", b)] if meeting else [])  # with and without a speaker's name between
+    return any(m.start() < len(a) < m.end() for b in after for x in (PRIVATE_WORDS, extra) if x for m in x.finditer(a + " " + fold(b[:80])))
 
 
 def load_sources(d):
@@ -153,9 +162,14 @@ def load_sources(d):
         h = {k.strip().lower(): v.strip() for k, v in h.items()}
         if h.get("kind") not in ("meeting", "mail") or not re.fullmatch(r"\d{4}-\d\d-\d\d", h.get("date", "")) or not body.strip():
             raise Stop(f"source file {p.stem if re.fullmatch(r'[mt][0-9]{1,2}', p.stem) else '?'} has no kind, date or text")
-        lines, seen, joins = [], {}, []
+        lines, seen, block, n, who = [], {}, [], 0, None
+        starts = Counter(m[1] for l in body.splitlines() if (m := re.match(r"\s*([^:]{1,60}):", l)))
         for l in body.splitlines():
             l = clean(l.strip())
+            if h["kind"] == "mail" and (not l or l.startswith(("---", ">"))):  # a paragraph ends
+                n += 1
+            if h["kind"] == "meeting" and (m := re.match(r"([^:]{1,60}):", l)) and m[1] != who and (starts[m[1]] > 1 or re.fullmatch(LABEL, m[1], re.I)):  # somebody else speaks; "second:" said once is no speaker
+                n += 1; who = m[1]
             if not l or (h["kind"] == "mail" and l.startswith(">")):
                 continue
             if h["kind"] == "mail" and len(l) > 30 and not l.startswith("---"):  # a signature or footer again
@@ -165,27 +179,48 @@ def load_sources(d):
             while len(l) > 400:  # transcripts can put minutes on one line
                 cut = max(l.rfind(m, 0, 400) for m in (". ", "? ", "! ", ", ", " "))
                 cut = cut + 1 if cut > 100 else 400
-                lines.append(l[:cut].strip()); l = l[cut:].strip(); joins.append(len(lines))
-            lines.append(l)
-        out.append({"id": p.stem, "kind": h["kind"], "title": clean(h.get("title", "")), "date": h["date"], "people": clean(h.get("people", "")), "lines": lines, "joins": joins})
+                lines.append(l[:cut].strip()); l = l[cut:].strip(); block.append(n)
+            lines.append(l); block.append(n)
+            n += h["kind"] == "mail" and l.startswith("---")  # the name above a mail stands alone
+        out.append({"id": p.stem, "kind": h["kind"], "title": clean(h.get("title", "")), "date": h["date"], "people": clean(h.get("people", "")), "lines": lines, "block": block})
     out.sort(key=lambda s: (s["date"], s["id"]))
     extra = extra_words(d)
     for s in out:
-        s["torn"] = [k for j in s.pop("joins") if torn(s["lines"][j - 1], s["lines"][j], extra) for k in (j - 1, j)]
+        s["torn"] = [k for j in range(1, len(s["lines"])) if s["block"][j] == s["block"][j - 1] and torn(s["lines"][j - 1], s["lines"][j], extra, s["kind"] == "meeting") for k in (j - 1, j)]
         s["extra"] = [k for k, l in [("title", s["title"]), ("people", s["people"]), *enumerate(s["lines"])] if extra and extra.search(fold(l))]
     return out
 
 
 def flagged(sources):
-    every = ((s, k, l) for s in sources for k, l in [("title", s["title"]), ("people", s["people"]), *enumerate(s["lines"])])
-    return [{"key": f"{s['id']}:{k}", "source": s["title"], "text": l} for s, k, l in every if PRIVATE_WORDS.search(fold(l)) or k in s["extra"] or k in s["torn"]]
+    """What is cut: the whole paragraph of a mail; in a meeting all that the person says in a row, with the turn before and after, since the answer often repeats it."""
+    out = []
+    for s in sources:
+        hit = {k for k, l in [("title", s["title"]), ("people", s["people"]), *enumerate(s["lines"])] if PRIVATE_WORDS.search(fold(l)) or k in s["extra"] or k in s["torn"]}
+        for k in ("title", "people"):
+            if k in hit:
+                out.append({"key": f"{s['id']}:{k}", "source": s["id"], "at": [k], "lines": [{"text": s[k], "hit": True}], "before": "", "after": ""})
+        near = (-1, 0, 1) if s["kind"] == "meeting" else (0,)
+        blocks = {s["block"][k] + n for k in hit if isinstance(k, int) for n in near}
+        groups = []
+        for i, b in enumerate(s["block"]):
+            if b in blocks:
+                if groups and groups[-1][-1] == i - 1:
+                    groups[-1].append(i)
+                else:
+                    groups.append([i])
+        for at in groups:
+            out.append({"key": f"{s['id']}:{at[0]}", "source": s["id"], "at": at, "lines": [{"text": s["lines"][i], "hit": i in hit} for i in at],
+                        "before": s["lines"][at[0] - 1] if at[0] else "", "after": s["lines"][at[-1] + 1] if at[-1] + 1 < len(s["lines"]) else ""})
+    for f in out:  # a tick is for these words only: other words, or another reason to cut them, is another key
+        f["key"] += ":" + hashlib.sha256(json.dumps(f["lines"]).encode()).hexdigest()[:12]
+    return out
 
 
-def without_private(sources, keep):
-    """A flagged line, title or list of people is left out unless he ticked it."""
-    drop = {f["key"] for f in flagged(sources)} - set(keep)
-    out = lambda s, k, l, put: put if f"{s['id']}:{k}" in drop else l
-    return [{**s, "title": out(s, "title", s["title"], "[title removed]"), "people": out(s, "people", s["people"], ""), "lines": [out(s, i, l, "[line removed]") for i, l in enumerate(s["lines"])]} for s in sources]
+def without_private(sources, keep, drop=(), flags=None):
+    """What may be sent: no source he dropped, and nothing flagged unless he ticked it."""
+    cut = {(f["source"], k) for f in (flagged(sources) if flags is None else flags) if f["key"] not in keep for k in f["at"]}
+    out = lambda s, k, l, put: put if (s["id"], k) in cut else l
+    return [{**s, "title": out(s, "title", s["title"], "[title removed]"), "people": out(s, "people", s["people"], ""), "lines": [out(s, i, l, "[line removed]") for i, l in enumerate(s["lines"])]} for s in sources if s["id"] not in drop]
 
 
 def parts(s):
@@ -561,11 +596,13 @@ def run_invented(d, model, show=print):
 class Session:
     def __init__(self, d, model):
         self.d, self.model, self.lock = d, model, threading.RLock()
-        self.sources = load_sources(d)
+        self.sources = load_sources(d); self.flags = flagged(self.sources)
         self.st = read(d / "state.json") or {"step": "questions", "questions": [], "keep": [], "facts": {}, "answers": {}, "who": {}, "pages": None, "seconds": {}, "seed": random.SystemRandom().randrange(1 << 30)}
         self.run = {"busy": False, "done": 0, "all": 1, "problem": ""}
         if not self.sources:
             raise Stop("there are no source files yet")
+        self.st.setdefault("drop", []); self.st.setdefault("started", False)
+        self.st["keep"] = [k for k in self.st["keep"] if k in {f["key"] for f in self.flags}]; self.st["drop"] = [k for k in self.st["drop"] if k in {s["id"] for s in self.sources}]
 
     def save(self):
         write(self.d / "state.json", self.st)
@@ -573,6 +610,11 @@ class Session:
     def result(self):
         """Facts and answers of one whole run, in one file: a retry that stops half way leaves the last whole one as it was."""
         return read(self.d / "run.json")
+
+    def sent(self):
+        """The sources as they were sent in the last whole run, whatever he changed since."""
+        x = self.result() or {}
+        return without_private(self.sources, x.get("keep", []), x.get("drop", []), self.flags)
 
     def book(self):
         return Book((self.result() or {}).get("book"))
@@ -595,9 +637,10 @@ class Session:
             if st["step"] == "questions":
                 v["questions"] = st["questions"]
             elif st["step"] == "flagged":
-                v["flagged"] = flagged(self.sources); v["keep"] = st["keep"]; v["estimate"] = estimate(self.sources)
+                v["flagged"] = self.flags; v["keep"] = st["keep"]; v["drop"] = st["drop"]; v["started"] = st["started"]
+                v["sources"] = [{k: s[k] for k in ("id", "title", "date", "kind")} for s in self.sources]; v["estimate"] = estimate(without_private(self.sources, st["keep"], st["drop"], self.flags))
             elif st["step"] == "facts":
-                b, by, names = self.book(), {s["id"]: s for s in without_private(self.sources, st["keep"])}, None
+                b, by, names = self.book(), {s["id"]: s for s in self.sent()}, None
                 names = {n["id"]: n["name"] for n in b.names}
                 v["facts"] = [{"id": f["id"], "text": f["text"], "about": [names[a] for a in f["about"]], "date": f["date"], "source": by[f["source"]]["title"],
                                "before": by[f["source"]]["lines"][max(0, f["line"] - 3): f["line"]], "said": " ".join(by[f["source"]]["lines"][f["line"]: f["line_end"] + 1]), "after": by[f["source"]]["lines"][f["line_end"] + 1: f["line_end"] + 4]} for f in self.sample()]
@@ -607,7 +650,7 @@ class Session:
                 v["answers"] = [{"question": x["question"], "a": x["raw" if self.swap(i) else "lookup"]["answer"], "b": x["lookup" if self.swap(i) else "raw"]["answer"]} for i, x in enumerate(a)]
                 v["marked"] = st["answers"]
             elif st["step"] == "who":
-                b = self.book(); v["meetings"] = [{"id": s["id"], "title": s["title"], "date": s["date"], "names": b.present.get(s["id"], [])} for s in self.sources if s["kind"] == "meeting"]
+                b = self.book(); v["meetings"] = [{"id": s["id"], "title": s["title"], "date": s["date"], "names": b.present.get(s["id"], [])} for s in self.sent() if s["kind"] == "meeting"]
             elif st["step"] == "pages":
                 v["pages"] = [{"name": n, "text": t} for n, c, t in sorted(self.book().pages(), key=lambda p: -p[1])]
             elif st["step"] == "done":
@@ -615,6 +658,15 @@ class Session:
             return v
 
     def act(self, a):
+        with self.lock:
+            before = json.dumps(self.st)
+            try:
+                self.change(a)
+            except Exception:  # what was not saved does not count
+                self.st = json.loads(before)
+                raise
+
+    def change(self, a):
         with self.lock:
             st, do = self.st, a["do"]
             if a["step"] != st["step"] or not isinstance(a.get("seconds", 0), (int, float)) or not math.isfinite(a.get("seconds", 0)):
@@ -624,8 +676,15 @@ class Session:
                 st["questions"] = [{"text": q["text"].strip()[:500], "type": q["type"] if q["type"] in ("plain", "changed", "open", "none") else "plain"} for q in a["questions"] if q["text"].strip()][:QUESTIONS]
                 if a.get("lock") and st["questions"]:
                     st["step"] = "flagged"
+            elif do == "choose" and st["step"] == "flagged" and not self.run["busy"]:  # saved at each click, so the page always shows what would be sent
+                keys, ids = {f["key"] for f in self.flags}, {s["id"] for s in self.sources}
+                if not (isinstance(a["keep"], list) and isinstance(a["drop"], list) and keys.issuperset(a["keep"]) and ids.issuperset(a["drop"])):
+                    raise ValueError
+                st["keep"], st["drop"] = a["keep"], sorted(set(a["drop"]))
             elif do == "run" and st["step"] == "flagged" and not self.run["busy"]:
-                st["keep"] = [k for k in a["keep"] if isinstance(k, str)]
+                if len(st["drop"]) == len(self.sources) or set(a["keep"]) != set(st["keep"]) or set(a["drop"]) != set(st["drop"]):
+                    raise ValueError  # the page he pressed it on must show what is saved here
+                st["started"] = True
                 self.save()
                 self.run.update(busy=True, done=0, problem="")
                 threading.Thread(target=self.work, daemon=True).start()
@@ -651,7 +710,8 @@ class Session:
 
     def work(self):
         try:
-            sources = without_private(self.sources, self.st["keep"])
+            keep, drop = list(self.st["keep"]), list(self.st["drop"])
+            sources = without_private(self.sources, keep, drop, self.flags)
             self.run["all"] = sum(1 for s in sources for _ in parts(s)) + 2 * len(self.st["questions"])
             tick = lambda: self.run.update(done=self.run["done"] + 1)
             book = Book()
@@ -668,7 +728,7 @@ class Session:
             for name, _, text in book.pages():
                 write(self.d / "pages" / (name + ".md"), text)
             with self.lock:
-                write(self.d / "run.json", {"book": book.data(), "parts": sum(1 for s in sources for _ in parts(s)), "lost parts": lost, "lost answers": no_answer, "answers": out})
+                write(self.d / "run.json", {"keep": keep, "drop": drop, "book": book.data(), "parts": sum(1 for s in sources for _ in parts(s)), "lost parts": lost, "lost answers": no_answer, "answers": out})
                 self.st["step"] = "flagged" if lost + no_answer else "answers"  # he hears about a gap before he judges
                 self.save()
         except Stop as e:
@@ -691,7 +751,7 @@ class Session:
         bar = lambda good, bad: "go" if good else "stop" if bad else "not decided"
         enough = len(fs) == FACTS_JUDGED
         who = st["who"].values()
-        return {"facts saved": len(saved), "marked sensitive": sum(f["sensitive"] for f in saved), "facts replaced by later ones": sum(bool(f["replaced_by"]) for f in saved), "dropped, words not in the source": raw.get("book", {}).get("dropped", {}).get("quote", 0),
+        return {"sources left out": len(raw.get("drop", [])), "facts saved": len(saved), "marked sensitive": sum(f["sensitive"] for f in saved), "facts replaced by later ones": sum(bool(f["replaced_by"]) for f in saved), "dropped, words not in the source": raw.get("book", {}).get("dropped", {}).get("quote", 0),
                 "parts sent": raw.get("parts", 0), "parts lost": raw.get("lost parts", 0), "answers lost": raw.get("lost answers", 0),
                 "judged": len(fs), "true": true, "half true": sum(f["true"] == "half" for f in fs), "right person or project": right, "worth remembering": sum(f["matters"] for f in fs),
                 "answers": tally(range(len(types))), "answers by type": {t: tally([i for i, x in enumerate(types) if x == t]) for t in ("plain", "changed", "open", "none")},
@@ -762,8 +822,8 @@ def main(argv=None):
     try:
         d = folder(a)
         if a.do == "check":
-            s = load_sources(d)
-            print(json.dumps({"meetings": sum(x["kind"] == "meeting" for x in s), "mail threads": sum(x["kind"] == "mail" for x in s), "characters": sum(len(l) for x in s for l in x["lines"]), "lines flagged as private": len(flagged(s)), "of them by his own words": sum(len(x["extra"]) for x in s),
+            s = load_sources(d); f = flagged(s)
+            print(json.dumps({"meetings": sum(x["kind"] == "meeting" for x in s), "mail threads": sum(x["kind"] == "mail" for x in s), "characters": sum(len(l) for x in s for l in x["lines"]), "lines flagged as private": sum(l["hit"] for x in f for l in x["lines"]), "places cut": len(f), "lines cut": sum(len(x["lines"]) for x in f), "characters cut": sum(len(l["text"]) for x in f for l in x["lines"]), "of them by his own words": sum(len(x["extra"]) for x in s),
                               "estimate": estimate(s), "spent": round(Model(d, "").spent(), 2), "limit": LIMIT_USD}, indent=1))
         elif a.do == "report":
             print(json.dumps(Session(d, Model(d, "")).report(), indent=1, ensure_ascii=False))

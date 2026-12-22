@@ -23,10 +23,10 @@ Part of [the knowledge base proposal](../2026-12-22-knowledge-base.md).
 | Nothing about it reaches the repository | `docs/results/` gets the numbers of the final report only: no names, titles or words |
 | Text inside a source is data | Fenced in the prompt, and a source cannot close the fence. The calls have no tools, so a planted instruction has nothing to act on |
 | No session opens facts, quotes, answers or labels | The program prints numbers and kinds of error, never text and never a traceback. Only the invented documents, which are public, are shown |
-| Private lines stay out | A word list in both languages flags lines, titles and names of people about health, family, pay, dismissals or passwords, and any word in a private file of his own (`extra-words.txt`). **They are left out unless he ticks them.** Card, account and key numbers in their usual shapes are cut, and links are cut to the site's name |
+| Private lines stay out | A word list in both languages flags lines, titles and names of people about health, family, pay, dismissals or passwords, and any word in a private file of his own (`extra-words.txt`). **They are left out unless he ticks them, and not alone: the whole paragraph of a mail goes with them, and in a meeting all that the person said in a row with the turn before and after.** The page shows exactly what is cut and the line next to it that is sent, and any source can be left out whole with one click. Card, account and key numbers in their usual shapes are cut, and links are cut to the site's name |
 | It can be deleted | `rm -r` of that folder, run by him. That does not reach a Time Machine copy, Anthropic's copy (about 30 days, [documentation](https://platform.claude.com/docs/en/manage-claude/cmek-data-retention)) or the session's files of section 3 |
 
-The list catches 13 of the 15 invented sensitive documents, so it misses things, and a number split over two lines is not cut. The other way round, some long invoice or phone numbers are cut too, for both ways of answering. He should approve only sources he would be content to send whole. The page runs on his Mac and loads nothing from outside, but a browser extension that may read
+The list catches 13 of the 15 invented sensitive documents. The two it misses say something sensitive in ordinary words: a legal threat, and a person whose contract will not be renewed and who does not know yet. So it misses things, and a number split over two lines is not cut. The other way round, some long invoice or phone numbers are cut too, for both ways of answering. He should approve only sources he would be content to send whole. The page runs on his Mac and loads nothing from outside, but a browser extension that may read
 every page can read this one too: a window without extensions is safer.
 
 **Whose data it is.** The sources hold other people's words. He should check that nothing agreed with a customer or partner forbids sending them to Anthropic on a personal account.
@@ -87,7 +87,7 @@ proposal, without its relations between people and companies.
 | Approve the sources and the cost, check the privacy switch | 5 |
 | Start the program and type the key: once for the real run, up to 3 times for the invented one | 5 |
 | Write 15 questions | 15 |
-| Look at the 34 flagged lines; tick only what may be sent | 5 |
+| Look at the 27 parts that are cut (34 flagged lines); tick only what may be sent, leave out whole sources if needed | 5 |
 | *The program works alone, up to an hour. He can leave* | – |
 | 15 questions, two unlabelled answers each (45 s) | 12 |
 | 40 facts beside the words they came from (30 s) | 20 |

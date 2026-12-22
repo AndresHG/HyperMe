@@ -1,5 +1,5 @@
 """python3 -m unittest test_pilot -v    No key, no network, no private data: a stand-in answers on this Mac."""
-import http.client, json, os, re, stat, tempfile, threading, time, unittest
+import random, http.client, json, os, re, stat, tempfile, threading, time, unittest
 from contextlib import redirect_stderr, redirect_stdout
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from io import StringIO
@@ -62,7 +62,7 @@ def world(d):
         lines = ["HELLO Robin", "HELLO Marta"] + [f"FACT: Alex{'abcd'[m]} agreed point {m}-{i} with Nordvia about item{i}" if i % 9 == 0 else f"some talk number {i} " * 12 for i in range(300)]
         source(d, f"m{m}", "meeting", f"2026-10-{10 + m}", lines, f"Meeting {m}")
     for t in range(16):
-        source(d, f"t{t:02}", "mail", f"2026-11-{10 + t}", [f"FACT: Robin will send report{t} to Halden", f"FACT: The price for Halden is {40 + t} thousand", "> FACT: Quoted words from before", "My wife is in hospital"], f"Thread {t}")
+        source(d, f"t{t:02}", "mail", f"2026-11-{10 + t}", [f"FACT: Robin will send report{t} to Halden", f"FACT: The price for Halden is {40 + t} thousand", "> FACT: Quoted words from before", f"My wife is in hospital, case {t}."], f"Thread {t}")
 
 
 class Case(unittest.TestCase):
@@ -134,15 +134,29 @@ class Private(Case):
             self.assertIn("Stopped", o.getvalue())
 
     def test_flagged_lines_and_account_numbers_are_not_sent(self):
-        source(self.d, "a", "mail", "2026-11-01", ["FACT: Alex signs on Monday", "Mi hija está en el hospital", "La nómina de Marta", "Pay to ES91 2100 0418 4502 0005 1332", "Our wedding"])
-        s = pilot.Session(self.d, None); keep = [f["key"] for f in pilot.flagged(s.sources) if "wedding" in f["text"]]
+        source(self.d, "a", "mail", "2026-11-01", ["FACT: Alex signs on Monday", "", "Mi hija está en el hospital", "", "La nómina de Marta", "", "Pay to ES91 2100 0418 4502 0005 1332", "", "Our wedding"])
+        s = pilot.Session(self.d, None); keep = [f["key"] for f in pilot.flagged(s.sources) if any("wedding" in l["text"] for l in f["lines"])]
         m, f = self.model(); pilot.extract(m, pilot.without_private(s.sources, keep), pilot.Book()); sent = f.seen[0]["messages"][0]["content"]
         for w in ("hija", "nómina", "2100"): self.assertNotIn(w, sent)
         for w in ("signs on Monday", "wedding", "[number removed]"): self.assertIn(w, sent)
 
     def test_titles_and_people_are_flagged_too(self):
-        source(self.d, "a", "mail", "2026-11-01", ["FACT: Alex signs"], "Nómina y despido de alguien"); s = pilot.load_sources(self.d); self.assertEqual([f["key"] for f in pilot.flagged(s)], ["a:title"])
-        self.assertEqual(pilot.without_private(s, [])[0]["title"], "[title removed]"); self.assertIn("Nómina", pilot.without_private(s, ["a:title"])[0]["title"])
+        source(self.d, "a", "mail", "2026-11-01", ["FACT: Alex signs"], "Nómina y despido de alguien"); s = pilot.load_sources(self.d); k = [f["key"] for f in pilot.flagged(s)]; self.assertRegex(",".join(k), "^a:title:[0-9a-f]{12}$")
+        self.assertEqual(pilot.without_private(s, [])[0]["title"], "[title removed]"); self.assertIn("Nómina", pilot.without_private(s, k)[0]["title"])
+
+    def test_a_mail_loses_the_whole_paragraph_and_nothing_else(self):
+        source(self.d, "a", "mail", "2026-11-01", ["--- Robin, 2026-11-01", "Hello all", "", "The price is 40", "Marta has cancer", "so she stops in May", "", "See you", "--- Eva, 2026-11-02", "Thanks"]); s = pilot.load_sources(self.d); f = pilot.flagged(s)
+        self.assertEqual([[(l["text"], l["hit"]) for l in x["lines"]] for x in f], [[("The price is 40", False), ("Marta has cancer", True), ("so she stops in May", False)]]); self.assertEqual((f[0]["before"], f[0]["after"]), ("Hello all", "See you"))
+        cut = "[line removed]"; self.assertEqual(pilot.without_private(s, [])[0]["lines"], ["--- Robin, 2026-11-01", "Hello all", cut, cut, cut, "See you", "--- Eva, 2026-11-02", "Thanks"])
+        self.assertEqual(pilot.without_private(s, [f[0]["key"]])[0]["lines"], s[0]["lines"]); self.assertEqual(pilot.without_private(s, [], ["a"]), [])
+
+    def test_a_meeting_loses_the_whole_turn_and_the_turns_around_it(self):
+        say = ["Ann: one", "Bob: two", "Ann: how is Marta", "Bob: she has cancer", "Bob: and stops in May", "Ann: poor Marta", "Ann: really", "Bob: next point", "Ann: the invoice"]; source(self.d, "a", "meeting", "2026-11-01", say); s = pilot.load_sources(self.d)
+        self.assertEqual([l["text"] for x in pilot.flagged(s) for l in x["lines"]], say[2:7]); self.assertEqual([l for l in pilot.without_private(s, [])[0]["lines"] if l != "[line removed]"], say[:2] + say[7:])
+        say[7] = "Bob: his salary"; source(self.d, "a", "meeting", "2026-11-01", say); f = pilot.flagged(pilot.load_sources(self.d)); self.assertEqual([[l["text"] for l in x["lines"]] for x in f], [say[2:]])  # two cuts that touch are one
+
+    def test_a_colon_said_once_is_no_new_speaker(self):
+        say = ["Bob: hi", "Ann: ok", "Bob: Marta has cancer", "second: Eva replaces her", "Ann: right", "Bob: next", "Ann: bye"]; source(self.d, "a", "meeting", "2026-11-01", say); f = pilot.flagged(pilot.load_sources(self.d)); self.assertEqual([l["text"] for l in f[0]["lines"]], say[1:5])
 
     def test_words_that_must_be_flagged_and_words_that_must_not(self):
         for w in ("La contraseña es esta", "Empiezo quimioterapia", "tiene autismo", "lo han despedido", "he was laid off", "Jon está de baja", "my wife", "la nómina", "Pay review", "she is pregnant"): self.assertTrue(pilot.PRIVATE_WORDS.search(pilot.fold(w)), w)
@@ -153,11 +167,11 @@ class Private(Case):
     def test_numbers_that_must_go_and_numbers_that_must_stay(self):
         for w in ("2100 0418 4502 0005 1332", "21000418450200051332", "4111 1111 1111 1111", "4111.1111.1111.1111", "4111  1111  1111  1111", "4111\t1111\t1111\t1111", "4111 - 1111 - 1111 - 1111", "4111/1111/1111/1111", "ES91  2100  0418  4502  0005  1332", "4111\u00a01111\u00a01111\u00a01111", "ES9121000418450200051332", "es91 2100 0418 4502 0005 1332", "gh" + "p_" + "a1B2" * 9, "AK" + "IA" + "ABCD1234" * 2, "s" + "k-" + "abc123" * 5):
             out = pilot.clean(f"use {w} now"); self.assertRegex(out, r"^use \[number removed\]", w); self.assertIsNone(re.search(r"\d{3}", out), out)
-        for w in ("from 2026-10-05 to 2026-10-06", "2026-10-05 2026-10-06", "05.10.2026 - 06.10.2026", "48,000 euros in 2026", "05/10/2026 - 06/10/2026", "2026/10/05 2026/10/06", "48,000 52,000 61,000 70,000", "+34 600 111 222", "in 25 days more with this team", "1.250.000 1.300.000 1.400.000 euros", "2024 2025 2026 2027", "5.10.2026 10.30 12.30", "48.000 52.000 61.000 70.000"): self.assertEqual(pilot.clean(w), w)
+        for w in ("from 2026-10-05 to 2026-10-06", "2026-10-05 2026-10-06", "05.10.2026 - 06.10.2026", "48,000 euros in 2026", "05/10/2026 - 06/10/2026", "2026/10/05 2026/10/06", "05/10/2026 \u2013 06/10/2026", "2024 \u2013 2025 \u2013 2026 \u2013 2027", "48,000 52,000 61,000 70,000", "+34 600 111 222", "in 25 days more with this team", "1.250.000 1.300.000 1.400.000 euros", "2024 2025 2026 2027", "5.10.2026 10.30 12.30", "48.000 52.000 61.000 70.000"): self.assertEqual(pilot.clean(w), w)
 
     def test_his_own_words_are_flagged_too(self):
-        source(self.d, "a", "mail", "2026-11-01", ["We met Árbol S.L. today", "nothing here"]); pilot.write(self.d / "extra-words.txt", "arbol\n\n"); s = pilot.load_sources(self.d)
-        self.assertEqual([f["key"] for f in pilot.flagged(s)], ["a:0"]); self.assertEqual(pilot.without_private(s, [])[0]["lines"], ["[line removed]", "nothing here"])
+        source(self.d, "a", "mail", "2026-11-01", ["We met Árbol S.L. today", "", "nothing here"]); pilot.write(self.d / "extra-words.txt", "arbol\n\n"); s = pilot.load_sources(self.d)
+        self.assertEqual([f["at"] for f in pilot.flagged(s)], [[0]]); self.assertEqual(pilot.without_private(s, [])[0]["lines"], ["[line removed]", "nothing here"])
 
     def test_his_own_words_may_end_in_a_dot_or_hold_spaces(self):
         pilot.write(self.d / "extra-words.txt", "Orbel S.L.\n@orbel\nOrbel (Madrid)\nOrbel Sur"); x = pilot.extra_words(self.d)
@@ -176,11 +190,26 @@ class Private(Case):
         for n in range(380, 402):
             for name in ("Orbel Sur", "mi hija"):
                 source(self.d, "a", "meeting", "2026-11-01", [("x" * 9 + " ") * (n // 10) + "x" * (n % 10) + " " + name + " and " + "more words " * 20]); s = pilot.load_sources(self.d); left = " ".join(pilot.without_private(s, [])[0]["lines"])
-                self.assertNotRegex(left, "Orbel|Sur|hija", n); split += len(pilot.flagged(s)) == 2
+                self.assertNotRegex(left, "Orbel|Sur|hija", n); split += sum(l["hit"] for f in pilot.flagged(s) for l in f["lines"]) == 2
         self.assertGreater(split, 0)
 
     def test_a_figure_said_again_in_a_mail_stays(self):
         a, b = "The price for Halden is 48,000 euros a year", "The price for Halden is 52,000 euros a year"; source(self.d, "a", "mail", "2026-11-01", [a, b, a]); self.assertEqual(pilot.load_sources(self.d)[0]["lines"], [a, b, a])
+
+    def test_numbers_side_by_side_leave_no_end_behind(self):
+        card, acc, iban = "4111 1111 1111 1111", "2100 0418 4502 0005 1332", "ES91 2100 0418 4502 0005 1332"
+        for w in ("05/10/2026 05/10/2026 " + acc, "05/10/2026\t05/10/2026\t" + acc, f"{card} / {acc}", f"{acc} / {acc}", f"{iban} / {iban}", "05/10/2026 06/10/2026 07/10/2026 " + card, "05/10/2026 05/10/2026 2026-10-05 1957 7634 3207 2471", f"{iban} / {iban}".replace(" ", "  "), f"{iban} / {card}".replace(" ", "  "), "GB29 NWBK 6016 1331 9268 19 / GB29 NWBK 6016 1331 9268 19", "card," + card, card.replace(" ", " \u2013 "), card.replace(" ", "     ")):
+            out = pilot.clean(w); self.assertNotRegex(re.sub(r"\d\d/\d\d/\d{4}|2026-10-05", "", out), r"\d{4}", (w, out))
+        rnd = random.Random(1); left = 0
+        for _ in range(4000):
+            secret = " ".join(f"{rnd.randrange(10000):04}" for _ in range(rnd.choice((4, 5)))); out = pilot.clean(" ".join(rnd.choice((card, acc, "05/10/2026", "12.500")) for _ in range(rnd.randrange(4))) + " " + secret); left += secret[-9:] in out
+        self.assertLess(left, 40)  # four groups that all look like years stay
+
+    def test_a_name_over_two_lines_of_a_mail_or_of_one_speaker_is_cut(self):
+        pilot.write(self.d / "extra-words.txt", "Ana\nAna Ruiz\nOrbel Sur"); source(self.d, "a", "mail", "2026-11-01", ["We spoke about Orbel", "Sur and then about my", "daughter", "", "fine"]); source(self.d, "b", "meeting", "2026-11-01", ["Bob: one", "Eva: ok", "Ann: with Orbel", "Ann: Sur and more", "Eva: ok", "Bob: two"])
+        a, b = pilot.without_private(pilot.load_sources(self.d), []); cut = "[line removed]"; self.assertEqual((a["lines"], b["lines"]), ([cut] * 3 + ["fine"], ["Bob: one"] + [cut] * 4 + ["Bob: two"]))
+        for after in ("Sur: the next point is", "Sur said at 10:30 that", "Ann: Sur and"): self.assertTrue(pilot.torn("with Orbel", after, pilot.extra_words(self.d), True), after)
+        self.assertTrue(pilot.torn("we met Ana", "Ruiz today", pilot.extra_words(self.d), False))
 
     def test_a_long_line_is_cleaned_before_it_is_cut(self):
         source(self.d, "a", "mail", "2026-11-01", ["x " * 195 + "4111 1111 1111 1111 end"]); self.assertNotIn("1111", " ".join(pilot.load_sources(self.d)[0]["lines"]))
@@ -275,9 +304,9 @@ class WholeSession(Case):
         self.assertEqual(self.call({"do": "next", "step": "questions", "anyway": True})[0], 400)  # no way to the facts before the questions
         self.assertNotIn("facts", self.do(do="questions", questions=[{"text": "draft", "type": "plain"}]))
         qs = [{"text": f"What will Robin send in report{i}?", "type": ["plain", "changed", "open", "none"][i % 4]} for i in range(15)]
-        v = self.do(do="questions", questions=qs, lock=True); self.assertEqual((v["step"], len(v["flagged"]), f.seen), ("flagged", 16, []))
+        v = self.do(do="questions", questions=qs, lock=True); self.assertEqual((v["step"], sum(l["hit"] for x in v["flagged"] for l in x["lines"]), f.seen), ("flagged", 16, []))
         self.assertEqual(self.call({"do": "questions", "questions": [], "step": "questions"})[0], 400)
-        self.do(do="run", keep=[])
+        v = json.loads(self.call()[1]); self.do(do="run", keep=v["keep"], drop=v["drop"])
         for _ in range(600):
             v = json.loads(self.call()[1])
             if not v["run"]["busy"]: break
@@ -305,6 +334,36 @@ class WholeSession(Case):
 
     def ready(self, s):
         s.act({"do": "questions", "step": "questions", "questions": [{"text": "price?", "type": "plain"}], "lock": True}); s.st["keep"] = []
+
+    def test_a_dropped_source_and_an_unticked_part_never_reach_the_model(self):
+        world(self.d); m, f = self.model(); s = pilot.Session(self.d, m); self.ready(s); gone = s.sources[0]; sent = lambda: json.dumps(f.seen, ensure_ascii=False)
+        keep = pilot.flagged(s.sources)[-1]; do = lambda **a: s.act({"step": "flagged", **a})
+        do(do="choose", keep=[keep["key"]], drop=[gone["id"]]); self.assertEqual((s.view()["drop"], s.view()["keep"], f.seen), ([gone["id"]], [keep["key"]], []))
+        s = pilot.Session(self.d, m); self.assertEqual(s.view()["drop"], [gone["id"]])  # still so after a restart
+        for bad in ({"keep": [], "drop": ["nobody"]}, {"keep": ["m1:x"], "drop": []}, {"keep": "a", "drop": []}, {"keep": []}): self.assertRaises(Exception, do, do="choose", **bad)
+        self.assertEqual(s.st["drop"], [gone["id"]]); s.work(); allowed = {l for x in pilot.without_private(s.sources, [keep["key"]], [gone["id"]]) for l in x["lines"]}
+        for x in s.sources:
+            for l in {*x["lines"]} - allowed: self.assertNotIn(json.dumps(l, ensure_ascii=False)[1:-1], sent())
+        cut = [l["text"] for x in s.flags if x["key"] != keep["key"] for l in x["lines"]]; self.assertGreater(len(set(cut)), 10); self.assertEqual([l for l in cut if l in sent()], [])
+        self.assertIn(next(l["text"] for l in keep["lines"] if l["hit"]), sent()); self.assertNotIn(gone["id"], {x["source"] for x in s.book().facts}); self.assertEqual(s.report()["sources left out"], 1)
+
+    def test_a_tick_does_not_pass_to_other_words_after_a_restart(self):
+        source(self.d, "a", "mail", "2026-11-01", ["My sister pays", "Halden signs", "", "fine"]); m, f = self.model(); s = pilot.Session(self.d, m); self.ready(s); s.act({"do": "choose", "step": "flagged", "keep": [s.flags[0]["key"]], "drop": []}); self.assertEqual(len(pilot.Session(self.d, m).st["keep"]), 1)
+        pilot.write(self.d / "extra-words.txt", "Halden"); s = pilot.Session(self.d, m); self.assertEqual(s.st["keep"], []); s.act({"do": "choose", "step": "flagged", "keep": [], "drop": []}); self.assertEqual(s.sent()[0]["lines"][1], "[line removed]")
+
+    def test_send_is_refused_when_the_page_shows_other_choices(self):
+        world(self.d); m, f = self.model(); s = pilot.Session(self.d, m); self.ready(s); k, d = s.flags[0]["key"], s.sources[1]["id"]; act = lambda **a: s.act({"step": "flagged", **a})
+        act(do="choose", keep=[], drop=[d]); act(do="choose", keep=[k], drop=[])  # a second window
+        self.assertRaises(ValueError, act, do="run", keep=[], drop=[d]); self.assertRaises(KeyError, act, do="run"); self.assertEqual((f.seen, s.run["busy"], s.st["started"]), ([], False, False))
+        s.save = lambda: 1 / 0; self.assertRaises(ZeroDivisionError, act, do="choose", keep=[], drop=[d]); self.assertEqual((s.st["keep"], s.st["drop"]), ([k], []))  # not saved, so not in memory
+        self.assertRaises(ZeroDivisionError, act, do="run", keep=[k], drop=[]); time.sleep(0.1); self.assertEqual((f.seen, s.st["started"]), ([], False))
+
+    def test_everything_dropped_cannot_start(self):
+        world(self.d); m, f = self.model(); s = pilot.Session(self.d, m); self.ready(s); s.act({"do": "choose", "step": "flagged", "keep": [], "drop": [x["id"] for x in s.sources]}); self.assertRaises(ValueError, s.act, {"do": "run", "step": "flagged", "keep": s.st["keep"], "drop": s.st["drop"]}); self.assertEqual(f.seen, [])
+
+    def test_what_he_changes_after_a_run_does_not_change_what_he_judges(self):
+        world(self.d); m, f = self.model(["refusal", "refusal"]); s = pilot.Session(self.d, m); self.ready(s); s.work(); ids = [x["id"] for x in s.sources]
+        s.act({"do": "choose", "step": "flagged", "keep": [], "drop": ids[:-1]}); s.act({"do": "accept", "step": "flagged"}); s.st["step"] = "facts"; self.assertEqual(len(s.view()["facts"]), min(40, len(s.book().facts))); self.assertEqual(len(s.sent()), len(ids))
 
     def test_a_lost_part_is_said_before_judging_and_can_be_tried_again(self):
         world(self.d); m, f = self.model(["refusal", "refusal"]); s = pilot.Session(self.d, m); self.ready(s); s.work()
