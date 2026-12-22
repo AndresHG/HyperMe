@@ -328,7 +328,8 @@ report=$(awk -v secs="$seconds" -v over="$over" '
   }' "$results" 2>"$results.rows")
 rows=$(cat "$results.rows"); rm -f "$results.rows"
 
-# The whole app at each round's end (--whole): reported against the budget, not judged.
+# The whole app at each round's end (--whole): each side against the budget; the after build's
+# total is judged above (over), a difference from the before build is reported, not judged.
 whole_section=""
 if [ "$whole" = 1 ]; then
   whole_rows=$(awk '{ procs = ""
