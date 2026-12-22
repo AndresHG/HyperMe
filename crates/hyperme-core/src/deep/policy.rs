@@ -744,6 +744,8 @@ fn pieces(pattern: &str) -> Option<Vec<String>> {
                 .filter(|piece| piece.contains(|c: char| !c.is_whitespace() && c != ',')),
         );
     }
+    pieces.sort();
+    pieces.dedup();
     Some(pieces)
 }
 
@@ -796,6 +798,8 @@ fn candidates(text: &str) -> impl Iterator<Item = &str> {
             }
             _ => piece,
         })
+        // A mark no one sees, which the tool may drop.
+        .map(|piece| piece.trim_matches('\u{feff}'))
         .filter(|piece| !piece.contains("://"))
         .flat_map(|piece| {
             let after = [":/", "@/", ":~", "@~"]
@@ -806,6 +810,7 @@ fn candidates(text: &str) -> impl Iterator<Item = &str> {
                 // `-f/etc/hosts`
                 .or(piece
                     .strip_prefix('-')
+                    .filter(|_| !piece.contains(char::is_whitespace))
                     .and_then(|_| Some(&piece[piece.find('/')?..])));
             std::iter::once(piece).chain(after)
         })

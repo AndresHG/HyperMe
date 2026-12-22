@@ -330,7 +330,7 @@ pub(super) fn address_fields(input: &Value) -> Vec<String> {
                 }
             }
             Value::Array(items) => items.iter().for_each(|item| walk(item, named, out)),
-            Value::String(text) if !text.is_empty() && (named || leads_here(text)) => {
+            Value::String(text) if !text.is_empty() && (named || whole_address(text)) => {
                 let web = text
                     .get(..4)
                     .is_some_and(|s| s.eq_ignore_ascii_case("http"));
@@ -349,11 +349,24 @@ pub(super) fn address_fields(input: &Value) -> Vec<String> {
     out
 }
 
+/// Whether a text is an address by itself, whatever its field is called.
+fn whole_address(text: &str) -> bool {
+    !text.contains(char::is_whitespace)
+        && (text
+            .get(..4)
+            .is_some_and(|s| s.eq_ignore_ascii_case("http"))
+            && text.contains("://")
+            || leads_here(text))
+}
+
 /// Whether a text is one address on this Mac or a private network, with no `http`.
 fn leads_here(text: &str) -> bool {
     let text = text.trim();
     let site = text.split(['/', '\\', '?', '#']).next().unwrap_or_default();
     let name = site
+        .rsplit('@')
+        .next()
+        .unwrap_or_default()
         .split(':')
         .next()
         .unwrap_or_default()

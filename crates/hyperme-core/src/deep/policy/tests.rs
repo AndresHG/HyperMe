@@ -796,5 +796,11 @@ fn an_outside_path_is_found_behind_what_stands_before_it() {
         decided("-f/etc/hosts"),
         Decision::Refuse(Refusal::OutsideFolders)
     );
-    assert_eq!(decided("about $5/month"), Decision::Allow);
+    assert_eq!(
+        decided("\u{feff}/etc/hosts"),
+        Decision::Refuse(Refusal::OutsideFolders)
+    );
+    for text in ["about $5/month", "- pros and/or cons", "-v src/a.rs"] {
+        assert_eq!(decided(text), Decision::Allow, "{text}");
+    }
 }
