@@ -1382,9 +1382,12 @@ for change in . '.[:9]' 'reverse' '.[3].width = 140' '.[3].bars = true' '.[3].ki
 done
 if (setup countdown > /dev/null; countdown_verdict "$(count_looks . '[]')" recording); then counted="${counted}y"; else counted="${counted}n"; fi
 if (setup countdown > /dev/null; countdown_verdict "$(count_looks . "$after")" locked); then counted="${counted}y"; else counted="${counted}n"; fi
-if [ "$counted" = ynnnnnnn ]; then
+# The hands-free pill's own ten seconds, all of the locked kind, are taken.
+locked=$(count_looks . "$after" | jq -c 'map(if .kind == "recording" then .kind = "locked" else . end)')
+if (setup countdown > /dev/null; countdown_verdict "$locked" locked); then counted="${counted}y"; else counted="${counted}n"; fi
+if [ "$counted" = ynnnnnnny ]; then
   pass "the countdown check needs each second in order, no bars, one width, its own kind and an end"
 else
-  fail "the countdown check needs each second in order, no bars and one width and an end ($counted, not ynnnnnnn)"
+  fail "the countdown check needs each second in order, no bars and one width and an end ($counted, not ynnnnnnny)"
 fi
 exit "$total_failures"

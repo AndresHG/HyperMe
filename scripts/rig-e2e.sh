@@ -232,7 +232,7 @@ scenario() {
     fi
     # #1233: held past the limit of 30 s, so the limit ends the dictation and not the release;
     # then hands-free (two taps), which only the limit ends.
-    if [ "$1" = countdown ]; then 
+    if [ "$1" = countdown ]; then
       printf '[[keys]]\nat_ms = 20000\nhold_ms = 40000\n'
       printf '[[keys]]\nat_ms = 80000\nhold_ms = 80\n[[keys]]\nat_ms = 80250\nhold_ms = 80\n'
     fi
