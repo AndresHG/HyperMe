@@ -19,10 +19,13 @@
 // Cases (spec 1192, "Slice 0b", (b)), each four blocks: `centre` (the centre pin, grow and
 // shrink), `end` (the end pin, grow and shrink), `clamp` (a centred frame to a clamped one and
 // back), `switch` (the sheet at a corner third and a pill, frames not nested), `drag` (the window
-// and the web view moved together, position only).
+// and the web view moved together, position only, every block a real move). With the window and
+// the stage moving together the pattern never shifts in the window, so `drag` can catch only an
+// unpainted strip, never a misalignment.
 //
 // OUT gets, tab-separated (rig/clip/verdict.sh reads it):
 //   # clip display=WxH scale=S fps=F tick_ms=T stage=WxH clips_to_bounds=0|1 mode=sck
+//       (fps as AppKit gives it; tick_ms 0 when that is under 24 or unknown)
 //   inner -  W H                  the page's innerWidth and innerHeight before the first case
 //   baseline  UNPAINTED UNREADABLE MISALIGNED WORST  the first frame before any block
 //   step CASE N BLOCK_MS FRAME_MS SHOWN UNPAINTED UNREADABLE MISALIGNED WORST
@@ -34,7 +37,7 @@
 //   resize CASE W H               the page's `resize` event, with innerWidth and innerHeight
 //   inner CASE W H                the same, read at the end of each case
 //   # end                         written last; without it the run is inconclusive
-// A capture that cannot start writes `# refused WHY` and exits 3.
+// A capture that cannot start, or sends no baseline frame in 3 s, writes `# refused WHY` and exits 3.
 //
 // Runs only on a GitHub-hosted macOS runner: the two checks of rig/probe/guard.sh, as the live
 // fixture (rig/fixture/Fixture.swift) makes them, before anything else.
@@ -120,8 +123,9 @@ let cases: [(String, [Block])] = [
     ("end", [at(cardEnd), at(pillEnd), at(cardEnd), at(pillEnd)]),
     ("clamp", [at(cardClamped), at(pillLeft), at(cardClamped), at(pillLeft)]),
     ("switch", [at(sheetCorner), at(pillRight), at(sheetCorner), at(pillRight)]),
-    ("drag", [Block(frame: pillCentre, move: CGPoint(x: 40, y: 20)), Block(frame: pillCentre, move: CGPoint(x: -80, y: 0)),
-              Block(frame: pillCentre, move: CGPoint(x: 40, y: -20)), Block(frame: pillCentre, move: CGPoint(x: 0, y: 0))]),
+    // Every block moves, so each draws a new frame (a move of nothing would leave no frame to read).
+    ("drag", [Block(frame: pillCentre, move: CGPoint(x: 40, y: 20)), Block(frame: pillCentre, move: CGPoint(x: -40, y: -20)),
+              Block(frame: pillCentre, move: CGPoint(x: 40, y: 20)), Block(frame: pillCentre, move: CGPoint(x: -40, y: -20))]),
 ]
 
 // The page: the pattern over the whole stage, one canvas pixel a point, scaled without smoothing;
@@ -223,6 +227,8 @@ final class Sampler: NSObject, SCStreamOutput, SCStreamDelegate {
     let lock = NSLock()
     var expect: Expect?
     var baseline = true
+    /// Where the window and the stage stand for the baseline frame, set under `lock` before it.
+    var baseAt = CGPoint.zero
     var timebase = mach_timebase_info_data_t()
     override init() { super.init(); mach_timebase_info(&timebase) }
 
@@ -254,11 +260,13 @@ final class Sampler: NSObject, SCStreamOutput, SCStreamDelegate {
         let x0 = max(0, Int(rect.minX.rounded())), y0 = max(0, Int(rect.minY.rounded()))
         let w = min(CVPixelBufferGetWidth(buffer) - x0, Int(rect.width.rounded()))
         let h = min(CVPixelBufferGetHeight(buffer) - y0, Int(rect.height.rounded()))
+        // A content rect outside the buffer, or empty: nothing to read in this frame.
+        guard w > 0, h > 0 else { return }
         let first = UnsafePointer(base.assumingMemoryBound(to: UInt8.self) + y0 * stride + x0 * 4)
         let size = CGSize(width: (Double(w) / scale).rounded(), height: (Double(h) / scale).rounded())
         if baseline {
             baseline = false
-            let r = readFrame(first, stride: stride, width: w, height: h, scale: scale, at: offset(window, in: stage))
+            let r = readFrame(first, stride: stride, width: w, height: h, scale: scale, at: baseAt)
             put(["baseline", String(r.unpainted), String(r.unreadable), String(r.misaligned), String(r.worst)])
             return
         }
@@ -301,6 +309,9 @@ stream.minimumFrameInterval = CMTime(value: 1, timescale: 240)
 stream.ignoreShadowsSingleWindow = true
 stream.captureResolution = .best
 let sampler = Sampler()
+sampler.lock.lock()
+sampler.baseAt = offset(window, in: stage)
+sampler.lock.unlock()
 let capture = SCStream(filter: SCContentFilter(desktopIndependentWindow: target), configuration: stream, delegate: sampler)
 do {
     try capture.addStreamOutput(sampler, type: .screen, sampleHandlerQueue: DispatchQueue(label: "clip"))
@@ -315,10 +326,13 @@ capture.startCapture { e in
 spin(5) { started || failure != nil }
 guard started else { refuse(failure ?? "the stream did not start in 5 s") }
 
-let fps = max(1, screen.maximumFramesPerSecond)
+// The display's own rate as AppKit gives it. Under 24 a second (0 when it does not say) there is no
+// tick to judge by: tick_ms=0, and rig/clip/verdict.sh judges no step.
+let fps = screen.maximumFramesPerSecond
+let tick = fps >= 24 ? 1000.0 / Double(fps) : 0
 // clipsToBounds defaults to false since macOS 14: it is the window that clips (spec 1192, (b)).
 put([String(format: "# clip display=%dx%d scale=%.2f fps=%d tick_ms=%.2f stage=%dx%d clips_to_bounds=%d mode=sck",
-            Int(screen.frame.width), Int(screen.frame.height), screen.backingScaleFactor, fps, 1000.0 / Double(fps),
+            Int(screen.frame.width), Int(screen.frame.height), screen.backingScaleFactor, fps, tick,
             Int(W), Int(H), content.clipsToBounds ? 1 : 0)])
 
 /// Reads the page's innerWidth and innerHeight, and writes them under `phase`.
@@ -333,8 +347,16 @@ func inner(_ phase: String) {
 }
 
 inner("-")
-// The baseline: the first frame of the window as it stands, before any block.
+// The baseline: the first frame of the window as it stands, before any block. Until it comes the
+// sampler takes no step's frame; without one the capture is not known to read the pattern.
 spin(3) { sampler.lock.lock(); defer { sampler.lock.unlock() }; return !sampler.baseline }
+sampler.lock.lock()
+let noBaseline = sampler.baseline
+sampler.lock.unlock()
+if noBaseline {
+    capture.stopCapture { _ in }
+    refuse("no baseline frame")
+}
 
 for (name, blocks) in cases {
     messages.phase = name

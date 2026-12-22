@@ -304,6 +304,8 @@ fn rust_files(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
 /// found there, so a renamed file or constant cannot pass by finding nothing.
 /// `HYPERME_RIG_HOLD_SETTLED` does not exist yet (it lands with slice 3); it is checked the same
 /// way, and only its absence elsewhere is required.
+/// This is half of the proof: [`no_rig_in_a_release`] is the other, that no release script or
+/// release feature tree turns the `rig` feature on, so `src/rig.rs` is never compiled into one.
 #[test]
 fn rig_variables_are_not_in_a_release_build() {
     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");

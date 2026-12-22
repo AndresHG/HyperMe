@@ -58,6 +58,9 @@ on the window) reads the first frame displayed after each block. Verdict by `rig
 | `Switch`, frames not nested | — | — | — | — | — |
 | drag, window and web view together | — | — | — | — | — |
 
+The drag case moves the window and the stage together, so the pattern never shifts inside the
+window: it can catch only an unpainted strip, not a misalignment.
+
 Rule (fixed beforehand): a fail is an exposed region more than 1 pt from its place, an unpainted
 strip, or a `resize` event or a change of `innerWidth` or `innerHeight` during any case. A frame
 displayed more than two ticks after the block is inconclusive, never clean. Said beforehand: this

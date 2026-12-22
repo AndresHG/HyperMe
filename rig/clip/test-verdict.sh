@@ -44,6 +44,18 @@ expect strip-no-end.tsv fail "case switch fail: step 3 unpainted strip"
 expect missing-case.tsv inconclusive "case drag inconclusive: 0 of 4 steps"
 expect bad-baseline.tsv inconclusive "the baseline frame does not read the pattern"
 expect refused.tsv inconclusive "refused"
+# Review of PR 1220: a tick out of range, unreadable page sizes, a guessed offset, a frame shown
+# before its block, and the edges of the counts.
+expect tick-1000.tsv inconclusive "display tick 1000.00 ms is out of range"
+expect no-inner-before.tsv inconclusive "no page size before the first case"
+expect no-inner.tsv inconclusive "no page size before the first case"
+expect inner-case-unread.tsv inconclusive "case switch inconclusive: page size not read"
+expect other-misaligned.tsv inconclusive "case centre inconclusive: step 3 shows another size"
+expect other-strip.tsv fail "case centre fail: step 3 unpainted strip"
+expect frame-before.tsv inconclusive "case end inconclusive: step 1 frame -5.0 ms after the block"
+expect misaligned-one.tsv fail "case end fail: step 2 misaligned (1 points"
+expect no-header.tsv inconclusive "no display tick in the header"
+expect no-baseline.tsv inconclusive "no baseline frame"
 if clip_verdict "$here/samples/none.tsv" > /dev/null 2>&1; then
   echo "not ok a missing file is not clean"; failures=$((failures + 1))
 else
