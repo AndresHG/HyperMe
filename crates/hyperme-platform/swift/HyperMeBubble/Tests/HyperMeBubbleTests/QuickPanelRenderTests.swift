@@ -2,7 +2,8 @@
 // do with content, empty, with a grown mail row, the offer in its row's note place, the error line
 // with Retry, and with a mail row selected under Reduce motion; on Dictations with content, empty,
 // and a failed dictation with Retry selected; on Chat with a thread, empty, an answer streaming and a
-// failed answer with the ask's Retry; at the default size (420 by 520) and the smallest (360 by 400),
+// failed answer with the ask's Retry; slice 6: the grip in each corner and a hop's start, middle and
+// end; at the default size (420 by 520) and the smallest (360 by 400),
 // against reference images (compared as OffscreenRender.swift compares; drawn by AppKit's
 // `cacheDisplay`, the panel being a tree of views). The panel's material is drawn as a flat colour
 // (the pill's background), since an `NSVisualEffectView` does not render offscreen faithfully; the
@@ -53,16 +54,21 @@ final class QuickPanelRenderTests: XCTestCase {
         ("420x520", CGSize(width: 420, height: 520)), ("360x400", CGSize(width: 360, height: 400)),
     ]
 
+    /// To do with nothing to do.
+    private static func emptyTodo() throws -> [UInt8] {
+        try todo {
+            $0["rows"] = NSArray()
+            for key in ["more", "done_line", "selected", "offer"] { $0[key] = NSNull() }
+            ($0["tabs"] as? NSArray)?.firstObject.map { ($0 as? NSMutableDictionary)?["count"] = NSNull() }
+        }
+    }
+
     /// The cases drawn with Reduce motion off: each looks different from the others.
     private static func cases() throws -> [(name: String, model: [UInt8])] {
         [
             ("todo", try todo()),
             // Nothing to do: Rust sends no count (5.7, "only when there is a number").
-            ("todo-empty", try todo {
-                $0["rows"] = NSArray()
-                for key in ["more", "done_line", "selected", "offer"] { $0[key] = NSNull() }
-                ($0["tabs"] as? NSArray)?.firstObject.map { ($0 as? NSMutableDictionary)?["count"] = NSNull() }
-            }),
+            ("todo-empty", try emptyTodo()),
             // The mail row grown, as when the keys select it (5.6).
             ("todo-mail-grown", try todo { $0["selected"] = "mail:14" }),
             // The GitHub offer in its row's note place (5.6), on its own: nothing selected and ↵
@@ -159,12 +165,12 @@ final class QuickPanelRenderTests: XCTestCase {
     /// with Reduce motion `reduced`; no timer runs, so the image is the state the change leaves at
     /// once.
     private func render(
-        _ model: [UInt8], size: CGSize, before: [UInt8]? = nil, reduced: Bool = false
+        _ model: [UInt8], size: CGSize, before: [UInt8]? = nil, reduced: Bool = false, side: UInt8 = 1
     ) throws -> CGImage {
         _ = NSApplication.shared
         let c = QuickPanelController(emit: { _, _ in }, geometry: nil, bubble: { nil })
         let frame = NSRect(origin: NSPoint(x: -20_000, y: -20_000), size: size)
-        c.apply(.open(model: try Self.golden("v1-empty.json"), frame: frame, side: 1, parented: false))
+        c.apply(.open(model: try Self.golden("v1-empty.json"), frame: frame, side: side, parented: false))
         let panel = try XCTUnwrap(c.panel)
         let view = panel.panelView
         view.rowList.reduceMotion = { reduced }
@@ -207,6 +213,74 @@ final class QuickPanelRenderTests: XCTestCase {
                 OffscreenRender.compared(name, with: name, difference: off)
                 if off > worst.0 { worst = (off, name) }
                 XCTAssertLessThanOrEqual(off, OffscreenRender.pixelTolerance, "\(name): \(off * 100)% of pixels differ")
+            }
+        }
+    }
+
+    /// Compares `image` with its reference `name`, or records it (`HYPER_RECORD=1`, on the runner).
+    private func check(_ image: CGImage, _ name: String) throws {
+        try OffscreenRender.writeOut(image, name)
+        if OffscreenRender.record {
+            try OffscreenRender.write(image, reference: name)
+            return
+        }
+        let off = OffscreenRender.difference(image, try OffscreenRender.reference(name))
+        OffscreenRender.compared(name, with: name, difference: off)
+        XCTAssertLessThanOrEqual(off, OffscreenRender.pixelTolerance, "\(name): \(off * 100)% of pixels differ")
+    }
+
+    // MARK: Slice 6: the grip and the hop (AC-11, 5.2, 5.3)
+
+    /// The grip's four corners, by the side that puts it there (Hyper's far corner, R-38).
+    private static let gripSides: [(name: String, side: UInt8)] = [
+        ("top-left", 1), ("top-right", 3), ("bottom-left", 4), ("bottom-right", 6),
+    ]
+
+    /// A hop from Hyper's up-left to its up-right: its start (sliding out on the old side,
+    /// halfway), middle (sliding in on the new side, halfway) and end (at rest on the new side).
+    private static let hopTimes: [(name: String, t: TimeInterval)] = [
+        ("start", QuickPanelHop.out / 2), ("middle", QuickPanelHop.out + QuickPanelHop.into / 2),
+        ("end", QuickPanelHop.out + QuickPanelHop.into),
+    ]
+
+    /// The hop at `t` as the screen shows it: the panel at rest on the side it is on then, drawn at
+    /// the hop's opacity and moved away from Hyper inside the panel's own window, which clips it.
+    private func hopFrame(_ t: TimeInterval, size: CGSize) throws -> CGImage {
+        let look = QuickPanelHop.look(at: t)
+        let side: UInt8 = look.arrived ? 3 : 1
+        let image = try render(try Self.todo(), size: size, side: side)
+        let away = QuickPanelHop.away(from: 1, to: 3, on: side)
+        let context = try XCTUnwrap(CGContext(
+            data: nil, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: 0,
+            space: image.colorSpace ?? CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        context.setAlpha(look.opacity)
+        let s = OffscreenRender.scale
+        context.draw(image, in: CGRect(
+            x: away.dx * look.distance * s, y: away.dy * look.distance * s,
+            width: CGFloat(image.width), height: CGFloat(image.height)))
+        return try XCTUnwrap(context.makeImage())
+    }
+
+    /// AC-11 (5.3, 5.2): the grip in each corner (on To do with nothing to do) and a hop's start,
+    /// middle and end (on To do), at the default and smallest sizes, against their references;
+    /// at each size every one of them looks different from the others.
+    func testTheGripAndTheHopMatchTheirReferences() throws {
+        for s in Self.sizes {
+            var images: [(name: String, image: CGImage)] = []
+            for g in Self.gripSides {
+                images.append(("panel-grip-\(g.name)-\(s.name).png", try render(try Self.emptyTodo(), size: s.size, side: g.side)))
+            }
+            for h in Self.hopTimes {
+                images.append(("panel-hop-\(h.name)-\(s.name).png", try hopFrame(h.t, size: s.size)))
+            }
+            for i in images.indices {
+                try check(images[i].image, images[i].name)
+                for j in images.indices where j > i {
+                    XCTAssertGreaterThan(
+                        OffscreenRender.difference(images[i].image, images[j].image), OffscreenRender.pixelTolerance,
+                        "\(images[i].name) and \(images[j].name)")
+                }
             }
         }
     }

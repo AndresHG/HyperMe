@@ -1,6 +1,8 @@
 // Spec 1049, slice 2: the native quick panel's flags (AC-1), its model (AC-3), the commands that
 // wait for a drag's drop (AC-6a) and the events it reports (interface.md). Slice 3: To do's rows,
-// their intents, hover and motion (AC-7's To do part, AC-8's Swift part, AC-11's timings). Run by `swift test` in
+// their intents, hover and motion (AC-7's To do part, AC-8's Swift part, AC-11's timings). Slice 6:
+// the geometry call per sample of Hyper's drag, the hop, the grip and screen changes (AC-5, AC-6's
+// Swift part, AC-11's hop and reset timings). Run by `swift test` in
 // CI's macOS job. Every window is placed off every screen (`offscreen`) and the panel never takes
 // the keyboard: `takeKey` is replaced, so a test never takes typing from the app in front.
 //
@@ -17,6 +19,8 @@ final class QuickPanelTests: XCTestCase {
     private var events: [(kind: UInt8, json: String)] = []
     /// The panel's calls to take the keyboard; giving it back is Rust's `pass_key_on`.
     private var keyCalls = 0
+    /// Where the grip's tests put the pointer (slice 6).
+    private var pointer = NSPoint.zero
 
     private static let modelFolder = URL(fileURLWithPath: #filePath)
         .deletingLastPathComponent().appendingPathComponent("panel-model")
@@ -37,7 +41,9 @@ final class QuickPanelTests: XCTestCase {
         return Array(try! JSONSerialization.data(withJSONObject: object))
     }
 
-    private func makeController(bubble: BubbleController? = nil) -> QuickPanelController {
+    private func makeController(
+        bubble: BubbleController? = nil, geometry: HmPanelGeometry? = nil
+    ) -> QuickPanelController {
         _ = NSApplication.shared
         events = []
         keyCalls = 0
@@ -45,7 +51,7 @@ final class QuickPanelTests: XCTestCase {
             emit: { [unowned self] kind, bytes in
                 self.events.append((kind, String(decoding: bytes, as: UTF8.self)))
             },
-            geometry: nil, bubble: { bubble }))
+            geometry: geometry, bubble: { bubble }))
         controller.takeKey = { [unowned self] _ in self.keyCalls += 1 }
         return controller
     }
@@ -1500,7 +1506,9 @@ final class QuickPanelTests: XCTestCase {
             if width == 420 {
                 XCTAssertGreaterThanOrEqual(row.titleLabel.frame.width, QuickPanelRowView.titleFour - 0.5)
             } else {
-                // Made wider, the offer opens again and ⏎ comes back.
+                // Made wider, the offer opens again and ⏎ comes back. Reduce motion: the new
+                // size at once, not sprung (slice 6).
+                c.reduceMotion = { true }
                 c.apply(.place(frame: NSRect(x: offscreen, y: offscreen, width: 420, height: 520), side: 1, hop: false))
                 layout(c)
                 layout(c)
@@ -2444,6 +2452,372 @@ extension QuickPanelTests {
         }
         c.apply(.close(cause: 0))
     }
+
+    // MARK: Slice 6: the hop, the grip and screens (5.2, 5.3)
+
+    /// The panel open on `side` (at `at`, else `frame`), a child of `bubble`'s when there is one,
+    /// with the test's clock and Reduce motion `reduced`; the events of the opening are cleared.
+    private func movingPanel(
+        bubble: BubbleController? = nil, geometry: HmPanelGeometry? = nil, side: UInt8 = 1,
+        at panelFrame: NSRect? = nil, reduced: Bool = false
+    ) throws -> (QuickPanelController, QuickPanel) {
+        let c = makeController(bubble: bubble, geometry: geometry)
+        clock = ManualClock()
+        let time = clock
+        c.schedule = time.schedule
+        c.clock = { time.now }
+        c.reduceMotion = { reduced }
+        c.apply(.open(
+            model: emptyModel, frame: panelFrame ?? frame, side: side, parented: bubble != nil))
+        let panel = try XCTUnwrap(c.panel)
+        events = []
+        return (c, panel)
+    }
+
+    /// The hop's motion on the panel's content, if one runs.
+    private func hopMotion(_ panel: QuickPanel) -> CAAnimationGroup? {
+        panel.panelView.layer?.animation(forKey: QuickPanelHop.key) as? CAAnimationGroup
+    }
+
+    private func part(_ group: CAAnimationGroup?, _ keyPath: String) -> CABasicAnimation? {
+        group?.animations?.compactMap { $0 as? CABasicAnimation }.first { $0.keyPath == keyPath }
+    }
+
+    private func number(_ value: Any?) -> Double? { (value as? NSNumber)?.doubleValue }
+
+    /// A mouse event of `type` for `view`'s window; the grip reads the pointer from its `pointer`.
+    private func mouse(_ type: NSEvent.EventType, _ view: NSView, clicks: Int = 1) throws -> NSEvent {
+        try XCTUnwrap(NSEvent.mouseEvent(
+            with: type, location: .zero, modifierFlags: [], timestamp: 0,
+            windowNumber: view.window?.windowNumber ?? 0, context: nil, eventNumber: 0,
+            clickCount: clicks, pressure: 1))
+    }
+
+    /// AC-5, AC-6 (R-4, R-7, 5.2, R-54): each sample of Hyper's drag calls Rust's geometry function
+    /// once, with the context, Hyper's frame from the press plus the pointer, the panel at its
+    /// offset from that frame, the side, the time and the last hop's time. When it answers
+    /// "hopped", the hop runs, `placed` carries the new side once, Hyper turns to it at once, and
+    /// the panel shows at the new frame at its offset from Hyper's frame as AppKit holds it.
+    func testSampleDragCallsGeometryOncePerSample() throws {
+        let bubble = makeBubble()
+        bubble.apply(.sheetOpen(true, side: 1))
+        let (c, panel) = try movingPanel(bubble: bubble, geometry: fakeGeometryFunction)
+        let context: [Double] = [1, 982, 420, 520, 1, 0, 0, 1512, 913]
+        c.setGeometryContext(context)
+        let hyper = bubble.panel.frame
+        let answer = NSRect(x: hyper.maxX + 18, y: hyper.minY, width: 400, height: 500)
+        fakeGeometry = FakeGeometry(hopFrom: 1, frame: answer, side: 3)
+        let start = NSPoint(x: hyper.midX, y: hyper.midY)
+        bubble.pressBegan(at: start)
+        bubble.beginDrag()
+        for dx in [10.0, 20.0, 30.0] {
+            clock.advance(0.016)
+            bubble.sampleDrag(at: NSPoint(x: start.x + dx, y: start.y + 5))
+        }
+        let calls = fakeGeometry.calls
+        XCTAssertEqual(calls.count, 3, "one call per sample")
+        XCTAssertEqual(calls.map(\.context), [context, context, context])
+        XCTAssertEqual(calls.map(\.hyper), [10.0, 20.0, 30.0].map { hyper.offsetBy(dx: $0, dy: 5) })
+        XCTAssertEqual(calls[0].panel, frame.offsetBy(dx: 10, dy: 5), "the panel at its offset from it")
+        XCTAssertEqual(calls[1].panel, answer.offsetBy(dx: 10, dy: 0), "where it hops to, during the hop")
+        XCTAssertEqual(calls.map(\.side), [1, 3, 3])
+        for (call, ms) in zip(calls, [16.0, 32.0, 48.0]) { XCTAssertEqual(call.now, ms, accuracy: 1e-6) }
+        XCTAssertEqual(calls[0].lastHop, -1, "no hop yet")
+        XCTAssertEqual(calls[1].lastHop, calls[0].now, "the hop's time, for the 400 ms hold")
+        let placed = events.filter { $0.kind == 10 }
+        XCTAssertEqual(placed.count, 1, "one placed per hop")
+        let json = try XCTUnwrap(object(placed[0].json))
+        XCTAssertEqual(json["side"] as? String, "up_right")
+        XCTAssertEqual((json["frame"] as? NSDictionary)?["x"] as? Double, answer.minX - 10)
+        XCTAssertEqual(bubble.state.sheetSide, .upRight, "Hyper turns at once (R-54)")
+        XCTAssertTrue(c.hopping)
+        XCTAssertEqual(panel.frame, frame, "the old panel leaves from where it was")
+        clock.advance(QuickPanelHop.out + QuickPanelHop.into)
+        XCTAssertFalse(c.hopping)
+        XCTAssertEqual(panel.frame, answer.offsetBy(dx: -10, dy: -5))
+        XCTAssertTrue(panel.parent === bubble.panel, "still Hyper's child")
+        XCTAssertTrue(bubble.dragging)
+        bubble.pressEnded(at: start)
+        c.apply(.close(cause: 0))
+    }
+
+    /// 5.3 (spec 391 R-38): the grip is in the corner farthest from Hyper: by the side beside it,
+    /// and straight above or below on the side the panel leans to (top left when centred, as
+    /// `geometry::layout`), drawn in that corner whatever the size. After a hop it moves to the
+    /// new far corner when the panel shows on the new side, not before.
+    func testGripCornerFollowsTheSide() throws {
+        let bubble = makeBubble()
+        let (c, panel) = try movingPanel(bubble: bubble)
+        let view = panel.panelView
+        let grip = view.grip
+        let hyper = bubble.panel.frame
+        func placed(_ side: UInt8, x: CGFloat) -> QuickPanelCorner {
+            c.apply(.place(
+                frame: NSRect(x: x, y: hyper.maxY + 8, width: 420, height: 520), side: side, hop: false))
+            return grip.corner
+        }
+        XCTAssertEqual(grip.corner, .topLeft)
+        XCTAssertTrue(grip.superview === view)
+        XCTAssertFalse(grip.isHidden)
+        XCTAssertEqual(placed(3, x: hyper.maxX + 8), .topRight)
+        XCTAssertEqual(placed(4, x: hyper.minX - 428), .bottomLeft)
+        XCTAssertEqual(placed(6, x: hyper.maxX + 8), .bottomRight)
+        XCTAssertEqual(placed(2, x: hyper.maxX - 420), .topLeft, "above, leaning left")
+        XCTAssertEqual(placed(2, x: hyper.minX), .topRight, "above, leaning right")
+        XCTAssertEqual(placed(2, x: hyper.midX - 210), .topLeft, "centred above")
+        XCTAssertEqual(placed(5, x: hyper.minX), .bottomRight, "below, leaning right")
+        XCTAssertEqual(placed(5, x: hyper.maxX - 420), .bottomLeft, "below, leaning left")
+
+        c.apply(.place(
+            frame: NSRect(x: hyper.maxX + 8, y: hyper.maxY + 8, width: 360, height: 400), side: 6, hop: false))
+        clock.advance(QuickPanelHop.spring)
+        XCTAssertEqual(panel.frame.size, NSSize(width: 360, height: 400))
+        XCTAssertEqual(grip.frame.maxX, view.bounds.maxX)
+        XCTAssertEqual(grip.frame.minY, view.bounds.minY)
+
+        c.apply(.place(
+            frame: NSRect(x: hyper.minX - 368, y: hyper.maxY + 8, width: 360, height: 400), side: 1, hop: true))
+        XCTAssertEqual(grip.corner, .bottomRight, "not before the panel shows on its new side")
+        clock.advance(QuickPanelHop.out)
+        XCTAssertEqual(grip.corner, .topLeft)
+        XCTAssertEqual(grip.frame.minX, view.bounds.minX)
+        XCTAssertEqual(grip.frame.maxY, view.bounds.maxY)
+        clock.advance(QuickPanelHop.into)
+        c.apply(.close(cause: 0))
+    }
+
+    /// 5.3 (R-38, R-42): dragging the grip reports the size the pointer asks for, from the size at
+    /// the press, on every move (`done` false) and once more at the release (`done` true). Swift
+    /// changes no frame by itself and never takes the keyboard. Rust's place during the drag is
+    /// applied at once, with no spring, so the grip stays under the pointer. On a top-left grip a
+    /// move left and up makes the panel bigger.
+    func testGripDragReportsResizedThenDone() throws {
+        let (c, panel) = try movingPanel(side: 6)
+        let grip = panel.panelView.grip
+        XCTAssertEqual(grip.corner, .bottomRight)
+        pointer = NSPoint(x: 500, y: 500)
+        grip.pointer = { [unowned self] _ in self.pointer }
+        grip.mouseDown(with: try mouse(.leftMouseDown, grip))
+        pointer = NSPoint(x: 520, y: 470)
+        grip.mouseDragged(with: try mouse(.leftMouseDragged, grip))
+        pointer = NSPoint(x: 540, y: 490)
+        grip.mouseDragged(with: try mouse(.leftMouseDragged, grip))
+        grip.mouseUp(with: try mouse(.leftMouseUp, grip))
+        XCTAssertEqual(events.map(\.kind), [8, 8, 8])
+        XCTAssertEqual(events.map(\.json), [
+            "{\"done\":false,\"h\":550,\"w\":440}",
+            "{\"done\":false,\"h\":530,\"w\":460}",
+            "{\"done\":true,\"h\":530,\"w\":460}",
+        ])
+        XCTAssertEqual(panel.frame, frame, "Swift resizes nothing by itself")
+        XCTAssertEqual(keyCalls, 0)
+        XCTAssertFalse(panel.canBecomeKey)
+
+        grip.mouseDown(with: try mouse(.leftMouseDown, grip))
+        pointer = NSPoint(x: 560, y: 490)
+        grip.mouseDragged(with: try mouse(.leftMouseDragged, grip))
+        let wider = NSRect(x: frame.minX, y: frame.minY, width: 440, height: 520)
+        c.apply(.place(frame: wider, side: 6, hop: false))
+        XCTAssertEqual(panel.frame, wider, "Rust's answer, at once")
+        XCTAssertEqual(clock.pending, 0, "no spring while the grip is dragged")
+        grip.mouseUp(with: try mouse(.leftMouseUp, grip))
+
+        c.apply(.place(frame: frame, side: 1, hop: false))
+        clock.advance(QuickPanelHop.spring)
+        XCTAssertEqual(grip.corner, .topLeft)
+        events = []
+        pointer = NSPoint(x: 100, y: 100)
+        grip.mouseDown(with: try mouse(.leftMouseDown, grip))
+        pointer = NSPoint(x: 80, y: 130)
+        grip.mouseDragged(with: try mouse(.leftMouseDragged, grip))
+        grip.mouseUp(with: try mouse(.leftMouseUp, grip))
+        XCTAssertEqual(events.map(\.json), [
+            "{\"done\":false,\"h\":550,\"w\":440}", "{\"done\":true,\"h\":550,\"w\":440}",
+        ])
+        c.apply(.close(cause: 0))
+    }
+
+    /// 5.3: a double-click on the grip reports `grip_reset`, with no bytes and no size (a click
+    /// that does not move sends nothing). Rust's place at 420 by 520 then springs there over
+    /// 180 ms, reported at once; with Reduce motion it is there at once.
+    func testDoubleClickOnGripIsReset() throws {
+        for reduced in [false, true] {
+            let small = NSRect(x: frame.minX, y: frame.minY, width: 360, height: 400)
+            let (c, panel) = try movingPanel(at: small, reduced: reduced)
+            let grip = panel.panelView.grip
+            grip.mouseDown(with: try mouse(.leftMouseDown, grip))
+            grip.mouseUp(with: try mouse(.leftMouseUp, grip))
+            grip.mouseDown(with: try mouse(.leftMouseDown, grip, clicks: 2))
+            grip.mouseUp(with: try mouse(.leftMouseUp, grip, clicks: 2))
+            XCTAssertEqual(events.map(\.kind), [9])
+            XCTAssertEqual(events.first?.json, "")
+            let reset = NSRect(x: small.minX, y: small.maxY - 520, width: 420, height: 520)
+            c.apply(.place(frame: reset, side: 1, hop: false))
+            let placed = try XCTUnwrap(object(events.last?.json ?? ""))
+            XCTAssertEqual((placed["frame"] as? NSDictionary)?["h"] as? Double, 520)
+            if reduced {
+                XCTAssertEqual(panel.frame, reset, "Reduce motion: at once")
+                XCTAssertEqual(clock.pending, 0)
+            } else {
+                XCTAssertEqual(panel.frame, small, "it springs from where it was")
+                clock.advance(QuickPanelHop.spring / 2)
+                XCTAssertNotEqual(panel.frame, small)
+                XCTAssertNotEqual(panel.frame, reset)
+                clock.advance(QuickPanelHop.spring / 2)
+                XCTAssertEqual(panel.frame, reset)
+                XCTAssertEqual(clock.pending, 0)
+            }
+            c.apply(.close(cause: 0))
+        }
+    }
+
+    /// AC-11 (5.2): a hop takes 200 ms: the panel slides 16 pt away from Hyper and fades out over
+    /// the first 80 ms, then shows on the new side, sliding in 16 pt and fading in over 120 ms,
+    /// eased; with Reduce motion it is a 100 ms cross-fade with nothing sliding. Rust's place with
+    /// `hop` runs it too, and `placed` goes at its start.
+    func testHopTimings() throws {
+        XCTAssertEqual(QuickPanelHop.out, 0.08)
+        XCTAssertEqual(QuickPanelHop.into, 0.12)
+        XCTAssertEqual(QuickPanelHop.reduced, 0.05)
+        XCTAssertEqual(QuickPanelHop.distance, 16)
+        XCTAssertEqual(QuickPanelHop.spring, 0.18)
+        let right = frame.offsetBy(dx: 524, dy: 0)
+        for reduced in [false, true] {
+            let (c, panel) = try movingPanel(side: 1, reduced: reduced)
+            c.apply(.place(frame: right, side: 3, hop: true))
+            XCTAssertEqual(events.map(\.kind), [10])
+            XCTAssertEqual(object(events[0].json)?["side"] as? String, "up_right")
+            let first = reduced ? QuickPanelHop.reduced : QuickPanelHop.out
+            let second = reduced ? QuickPanelHop.reduced : QuickPanelHop.into
+            let away = try XCTUnwrap(hopMotion(panel))
+            XCTAssertEqual(away.duration, first)
+            XCTAssertEqual(clock.delays.last, first)
+            XCTAssertEqual(controlPoints(away.timingFunction), Tokens.Motion.easing)
+            XCTAssertEqual(number(part(away, "opacity")?.fromValue), 1)
+            XCTAssertEqual(number(part(away, "opacity")?.toValue), 0)
+            if reduced {
+                XCTAssertNil(part(away, "transform.translation.x"), "nothing slides")
+                XCTAssertNil(part(away, "transform.translation.y"))
+            } else {
+                XCTAssertEqual(number(part(away, "transform.translation.x")?.toValue), -16, "away from Hyper")
+                XCTAssertEqual(number(part(away, "transform.translation.y")?.toValue), 0)
+            }
+            clock.advance(first - 0.001)
+            XCTAssertEqual(panel.frame, frame)
+            clock.advance(0.001)
+            XCTAssertEqual(panel.frame, right)
+            let back = try XCTUnwrap(hopMotion(panel))
+            XCTAssertEqual(back.duration, second)
+            XCTAssertEqual(clock.delays.last, second)
+            XCTAssertEqual(number(part(back, "opacity")?.fromValue), 0)
+            XCTAssertEqual(number(part(back, "opacity")?.toValue), 1)
+            if !reduced {
+                XCTAssertEqual(number(part(back, "transform.translation.x")?.fromValue), 16, "from away on the new side")
+                XCTAssertEqual(number(part(back, "transform.translation.x")?.toValue), 0)
+            }
+            clock.advance(second)
+            XCTAssertNil(hopMotion(panel))
+            XCTAssertFalse(c.hopping)
+            XCTAssertEqual(clock.now, reduced ? 0.1 : 0.2, accuracy: 1e-9)
+            c.apply(.close(cause: 0))
+        }
+    }
+
+    /// 5.8: after a hop and its 200 ms nothing runs, no animation and no timer, and the panel is
+    /// whole again (opaque, its content unmoved, its shadow back). Closed during a hop, it lands
+    /// at once and leaves nothing running.
+    func testNoAnimationAtRestAfterAHop() throws {
+        let (c, panel) = try movingPanel()
+        c.apply(.place(frame: frame.offsetBy(dx: 524, dy: 0), side: 3, hop: true))
+        XCTAssertFalse(panel.hasShadow, "no shadow left behind while the panel fades")
+        clock.advance(1)
+        XCTAssertEqual(running(c), [])
+        XCTAssertEqual(clock.pending, 0)
+        XCTAssertFalse(c.hopping)
+        XCTAssertTrue(panel.hasShadow)
+        XCTAssertEqual(panel.panelView.layer?.opacity, 1)
+        XCTAssertTrue(CATransform3DIsIdentity(panel.panelView.layer?.transform ?? CATransform3DIdentity))
+
+        c.apply(.place(frame: frame, side: 1, hop: true))
+        clock.advance(0.04)
+        c.apply(.close(cause: 0))
+        XCTAssertEqual(clock.pending, 0)
+        XCTAssertEqual(running(c), [])
+        XCTAssertFalse(c.hopping)
+        XCTAssertTrue(panel.hasShadow)
+        XCTAssertEqual(panel.frame, frame)
+    }
+
+    /// 5.2 (screens): after a screen change the context Swift holds may name screens that are gone,
+    /// so no sample calls the geometry function until Rust sends the new one (it does on every
+    /// screen change, `mac::bubble_moved`); with the panel closed nothing watches the screens (R-5).
+    func testAScreenChangeWaitsForTheNewContext() throws {
+        let bubble = makeBubble()
+        let (c, _) = try movingPanel(bubble: bubble, geometry: fakeGeometryFunction)
+        XCTAssertTrue(c.watchingScreens)
+        let context: [Double] = [1, 982, 420, 520, 1, 0, 0, 1512, 913]
+        c.setGeometryContext(context)
+        fakeGeometry = FakeGeometry()
+        let start = NSPoint(x: bubble.panel.frame.midX, y: bubble.panel.frame.midY)
+        bubble.pressBegan(at: start)
+        bubble.beginDrag()
+        bubble.sampleDrag(at: start)
+        XCTAssertEqual(fakeGeometry.calls.count, 1)
+        NotificationCenter.default.post(
+            name: NSApplication.didChangeScreenParametersNotification, object: nil)
+        bubble.sampleDrag(at: start)
+        XCTAssertEqual(fakeGeometry.calls.count, 1, "the old screens are not used")
+        let two: [Double] = [1, 982, 420, 520, 2, 0, 0, 1512, 913, 1512, 0, 1920, 1050]
+        c.setGeometryContext(two)
+        bubble.sampleDrag(at: start)
+        XCTAssertEqual(fakeGeometry.calls.count, 2)
+        XCTAssertEqual(fakeGeometry.calls.last?.context, two)
+        bubble.pressEnded(at: start)
+        c.apply(.close(cause: 0))
+        XCTAssertFalse(c.watchingScreens)
+    }
+}
+
+/// What the fake geometry function was asked and what it answers: a C function captures nothing,
+/// so both live here. Tests run on the main thread, one at a time.
+nonisolated(unsafe) var fakeGeometry = FakeGeometry()
+
+struct FakeGeometry {
+    struct Call {
+        var context: [Double]
+        var hyper: NSRect
+        var panel: NSRect
+        var side: UInt8
+        var now: Double
+        var lastHop: Double
+    }
+    var calls: [Call] = []
+    /// It hops while the panel is on this side, to `frame` on `side`; otherwise "no change".
+    var hopFrom: UInt8 = 0
+    var frame = NSRect.zero
+    var side: UInt8 = 0
+}
+
+/// Stands in for Rust's `quick_panel::panel_geometry` (interface.md, "The geometry function").
+func fakeGeometryFunction(
+    _ context: UnsafePointer<Double>?, _ count: Int,
+    _ hx: Double, _ hy: Double, _ hw: Double, _ hh: Double,
+    _ px: Double, _ py: Double, _ pw: Double, _ ph: Double,
+    _ side: UInt8, _ now: Double, _ lastHop: Double,
+    _ outFrame: UnsafeMutablePointer<Double>?, _ outSide: UnsafeMutablePointer<UInt8>?
+) -> UInt8 {
+    fakeGeometry.calls.append(FakeGeometry.Call(
+        context: context.map { Array(UnsafeBufferPointer(start: $0, count: count)) } ?? [],
+        hyper: NSRect(x: hx, y: hy, width: hw, height: hh),
+        panel: NSRect(x: px, y: py, width: pw, height: ph), side: side, now: now, lastHop: lastHop))
+    guard side == fakeGeometry.hopFrom, let outFrame, let outSide else { return 0 }
+    let f = fakeGeometry.frame
+    outFrame[0] = f.minX
+    outFrame[1] = f.minY
+    outFrame[2] = f.width
+    outFrame[3] = f.height
+    outSide.pointee = fakeGeometry.side
+    return 2
 }
 
 /// The test's own time for the row list: timers and the ends of animations run only when the test

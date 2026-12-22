@@ -36,7 +36,7 @@ final class QuickPanel: NSPanel {
         hasShadow = true
         // A child of Hyper's panel: the window server moves it; it never moves on its own.
         isMovable = false
-        // Section 5's motion is slices 6 and 7; until then AppKit's own, none.
+        // Section 5's motion is the controller's own (the hop, the reset's spring); AppKit's none.
         animationBehavior = .none
         contentView = panelView
     }
@@ -277,6 +277,8 @@ final class QuickPanelView: NSView {
     let askLine = NSTextField(wrappingLabelWithString: "")
     /// Chat's thread (slice 5), in the list's place on tab 1.
     let chatView = QuickPanelChatView()
+    /// The grip, in the corner farthest from Hyper (slice 6, 5.3), over the rest.
+    let grip = QuickPanelGrip()
     /// The tab last drawn: an ask failure's Retry is the ask's on Chat.
     private var shownTab = -1
     private let tabBar = NSStackView()
@@ -431,6 +433,8 @@ final class QuickPanelView: NSView {
         // (BubbleTests.testTheSourcesNeverTakeFocus).
         for constraint in constraints { constraint.isActive = true }
 
+        addSubview(grip)
+
         // `.activeAlways`: hover is reported while another app is active (7.3).
         addTrackingArea(NSTrackingArea(
             rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
@@ -532,6 +536,7 @@ final class QuickPanelView: NSView {
         let wider = newSize.width != frame.width
         super.setFrameSize(newSize)
         if wider { fitAsk() }
+        grip.place()
     }
 
     private func buildTabs(_ tabs: [PanelTab]) {
