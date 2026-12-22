@@ -227,7 +227,9 @@ how Hyper shows that it is listening ([hyper-panel-look.md](hyper-panel-look.md)
 - Key-down to recording is over budget ([#441](https://github.com/AndresHG/hyperme/issues/441)). Until #1224 the log measured the first 20 ms
   frame, about 21 ms after the first captured sample that spec 25 AC-2 names. The owner chose on
   22 December 2026 to log the first sample and set the target from a week of it
-  ([research](../research/2026-12-22-mic-start.md)). The slowest tenth of dictations misses
+  ([research](../research/2026-12-22-mic-start.md)). Twenty taps on an idle microphone that day: first
+  sample 57 ms at the median and 110 ms at the 90th, 55 and 76 ms without the four taps under load
+  ([results](../results/2026-12-22-mic-first-sample.md)). The slowest tenth of dictations misses
   800 ms ([#631](https://github.com/AndresHG/hyperme/issues/631)).
 - Cleaning text in pieces while the user speaks ([#220](https://github.com/AndresHG/hyperme/issues/220),
   [research](../research/2026-12-01-streaming-cleanup.md)).

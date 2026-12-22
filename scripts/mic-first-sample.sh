@@ -97,7 +97,7 @@ report() {
     return 1
   fi
   # Tap by tap, in order: the trace's first sample less the marks'. The trace starts when the
-  # engine takes the key-down, under 1 ms after `press`.
+  # engine takes the key-down: about 1 ms after `press`, but tens of ms on a loaded Mac.
   marks_ms "$dir/run.marks" > "$dir/a"
   trace_sample_ms "$dir/traces.tsv" > "$dir/b"
   paste "$dir/a" "$dir/b" | awk '{ d=$2-$1; print (d<0)?-d:d }' | sort -n | awk -v t="$taps" '
