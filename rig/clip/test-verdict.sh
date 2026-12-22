@@ -56,6 +56,17 @@ expect frame-before.tsv inconclusive "case end inconclusive: step 1 frame -5.0 m
 expect misaligned-one.tsv fail "case end fail: step 2 misaligned (1 points"
 expect no-header.tsv inconclusive "no display tick in the header"
 expect no-baseline.tsv inconclusive "no baseline frame"
+# Re-review of PR 1220 (the reviewer's samples, copied unchanged): a first page size that came
+# late, malformed lines, a step twice, a frame before its block that also looks misaligned, and a
+# frame of the right size whose place on screen could not be told.
+expect late-inner0.tsv inconclusive "the page size before the first case came late"
+expect late-inner0b.tsv inconclusive "the page size before the first case came late"
+expect trunc.tsv inconclusive "case end inconclusive: a malformed step line"
+expect nan.tsv inconclusive "case end inconclusive: a malformed step line"
+expect dup.tsv inconclusive "case end inconclusive: step 1 twice"
+expect base-trunc.tsv inconclusive "the baseline frame does not read the pattern"
+expect before-mis.tsv inconclusive "case end inconclusive: step 1 frame -5.0 ms after the block"
+expect unplaced.tsv inconclusive "case drag inconclusive: step 1 shows a frame whose place was not read"
 if clip_verdict "$here/samples/none.tsv" > /dev/null 2>&1; then
   echo "not ok a missing file is not clean"; failures=$((failures + 1))
 else

@@ -61,6 +61,16 @@ on the window) reads the first frame displayed after each block. Verdict by `rig
 The drag case moves the window and the stage together, so the pattern never shifts inside the
 window: it can catch only an unpainted strip, not a misalignment.
 
+- Old or new frame: the drag's frames are all the same size, so which window a frame shows is told
+  only by its place on screen (`SCStreamFrameInfo.screenRect`, macOS 13.1 and later; its
+  coordinates are not documented, so AppKit's and top-left, points and pixels, are all tried). A
+  frame with no screenRect, in a step whose old and new frames are the same size, is `unplaced`
+  and inconclusive; one whose screenRect matches neither is `other`. A clean drag step therefore
+  means the moved window was seen. Screen rects matched this run: —
+- Each block's event draws one point of the pattern again with its own colour (the point under the
+  window's top-left), so the canvas changes and every block gives a new complete frame, a move alone
+  included; what is read does not change.
+
 Rule (fixed beforehand): a fail is an exposed region more than 1 pt from its place, an unpainted
 strip, or a `resize` event or a change of `innerWidth` or `innerHeight` during any case. A frame
 displayed more than two ticks after the block is inconclusive, never clean. Said beforehand: this

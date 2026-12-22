@@ -17,7 +17,11 @@
 #   - the whole run is inconclusive, never clean, when the harness did not finish (no `# end`) or
 #     was refused; what it saw before that still counts;
 #   - when the header's display tick is missing or outside 4 to 42 ms, or the page size before the
-#     first case was not read, the run is not judged either;
+#     first case was not read, or came after a step or a case's page size, or came twice, the run
+#     is not judged either; nor when the baseline line is malformed;
+#   - a step line that is not ten fields with numbers where numbers go, or a step seen twice, makes
+#     its case inconclusive; a frame of the right size whose place on screen was not read
+#     (`unplaced`) is inconclusive like another size;
 #   - when the baseline frame (before any block) does not read the pattern cleanly, the capture's
 #     colours cannot be trusted: no step is judged, and only what the page itself reported
 #     (resize, inner size) can fail a case.
@@ -32,25 +36,45 @@ clip_verdict() {
     /^# refused/ { refused = substr($0, 3); next }
     /^# end/ { ended = 1; next }
     /^#/ { next }
-    $1 == "inner" && $2 == "-" { if ($3 ~ /^[0-9]+$/ && $4 ~ /^[0-9]+$/) { w0 = $3; h0 = $4; sized = 1 }; next }
+    # The page size before the first case counts only when it is read once and before any step
+    # or case page size: one that came late may already hide a change.
+    $1 == "inner" && $2 == "-" {
+      if (begun || firsts++) { latesize = 1; next }
+      if ($3 ~ /^[0-9]+$/ && $4 ~ /^[0-9]+$/) { w0 = $3; h0 = $4; sized = 1 }
+      next
+    }
     $1 == "inner" {
-      read_[$2] = 1
+      begun = 1; read_[$2] = 1
       if ($3 !~ /^[0-9]+$/ || $4 !~ /^[0-9]+$/) unread[$2] = 1
       else if (sized && ($3 != w0 || $4 != h0)) page[$2] = page[$2] "; innerWidth or innerHeight changed (" $3 "x" $4 ")"
       next
     }
     $1 == "resize" && $2 != "-" { page[$2] = page[$2] "; resize (" $3 "x" $4 ")"; next }
-    $1 == "baseline" { based = 1; if ($2 + $3 + $4 > 0) badbase = 1; next }
+    $1 == "baseline" {
+      based = 1
+      if (NF != 5 || $2 !~ /^[0-9]+$/ || $3 !~ /^[0-9]+$/ || $4 !~ /^[0-9]+$/ || $5 !~ /^[0-9]+$/ || $2 + $3 + $4 > 0) badbase = 1
+      next
+    }
     $1 == "step" {
-      c = $2; steps[c]++
+      c = $2; begun = 1
+      num = "^-?[0-9]+([.][0-9]+)?$"
+      ok = NF == 10 && $3 ~ /^[1-4]$/ && $4 ~ num
+      if (ok && $5 == "-") ok = $6 == "-" && $7 == "-" && $8 == "-" && $9 == "-" && $10 == "-"
+      else if (ok) ok = $5 ~ num && $6 ~ /^[a-z]+$/ && $7 ~ /^[0-9]+$/ && $8 ~ /^[0-9]+$/ && $9 ~ /^[0-9]+$/ && $10 ~ /^[0-9]+$/
+      if (!ok) { inc[c] = inc[c] "; a malformed step line"; next }
+      if (seen[c, $3]++) { inc[c] = inc[c] "; step " $3 " twice"; next }
+      steps[c]++
       if ($5 == "-") { inc[c] = inc[c] "; step " $3 " no frame"; next }
       if ($7 + $8 > 0) { fail[c] = fail[c] "; step " $3 " unpainted strip (" $7 " transparent, " $8 " not the pattern)"; next }
-      # Another size: the offset it was read against is a guess, so only a strip counts.
+      # A frame of the right size whose place on screen was not read, or another size: the
+      # offset it was read against is a guess, so only a strip counts.
+      if ($6 == "unplaced") { inc[c] = inc[c] "; step " $3 " shows a frame whose place was not read"; next }
       if ($6 != "new" && $6 != "old") { inc[c] = inc[c] "; step " $3 " shows another size"; next }
-      if ($9 > 0) { fail[c] = fail[c] "; step " $3 " misaligned (" $9 " points, worst " $10 " pt)"; next }
       late = $5 - $4
       # A frame shown at or before the end of its block cannot show the block.
-      if (late <= 0 || late > 2 * tick) { inc[c] = inc[c] sprintf("; step %s frame %.1f ms after the block", $3, late); next }
+      if (late <= 0) { inc[c] = inc[c] sprintf("; step %s frame %.1f ms after the block", $3, late); next }
+      if ($9 > 0) { fail[c] = fail[c] "; step " $3 " misaligned (" $9 " points, worst " $10 " pt)"; next }
+      if (late > 2 * tick) { inc[c] = inc[c] sprintf("; step %s frame %.1f ms after the block", $3, late); next }
       if ($6 == "old") { inc[c] = inc[c] "; step " $3 " shows the old frame"; next }
       next
     }
@@ -58,7 +82,7 @@ clip_verdict() {
       # A display tick outside 4 to 42 ms (240 to 24 frames a second) would stretch or shrink
       # "two ticks" past meaning: the run cannot be judged.
       ticked = tick >= 4 && tick <= 42
-      trusted = based && !badbase && ticked && sized
+      trusted = based && !badbase && ticked && sized && !latesize
       worst = "clean"
       for (i = 1; i <= ncase; i++) {
         c = order[i]
@@ -78,7 +102,8 @@ clip_verdict() {
       if (badbase) reason = reason "; the baseline frame does not read the pattern"
       if (tick <= 0) reason = reason "; no display tick in the header"
       else if (!ticked) reason = reason sprintf("; display tick %.2f ms is out of range (4 to 42 ms)", tick)
-      if (!sized) reason = reason "; no page size before the first case"
+      if (latesize) reason = reason "; the page size before the first case came late"
+      else if (!sized) reason = reason "; no page size before the first case"
       if (worst == "clean" && reason != "") worst = "inconclusive"
       printf "overall %s%s\n", worst, (reason == "" ? "" : ": " substr(reason, 3))
       exit (worst == "clean" ? 0 : worst == "fail" ? 1 : 2)

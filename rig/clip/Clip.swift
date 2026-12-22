@@ -2,7 +2,8 @@
 // part of any product. One pill-sized NSPanel holds one WKWebView the size of a stage, pinned by
 // R-7's own block: no autoresizing, the web view's origin set explicitly to the stage's AppKit
 // origin minus the window's new AppKit origin, then one `setFrame:display:`, then the event that
-// draws (here a script call that counts the step), all inside one CATransaction with actions off.
+// draws (here a script call that counts the step and draws one point of the pattern again, so
+// every block gives a frame), all inside one CATransaction with actions off.
 // Its page paints a known opaque pattern over the whole stage; ScreenCaptureKit captures the
 // window (an SCStream on it alone, without its shadow, as scripts/rig-windows.swift's `pixels`
 // does on spike/1192-setframe), and the first frame whose display time is after each block is
@@ -30,10 +31,11 @@
 //   baseline  UNPAINTED UNREADABLE MISALIGNED WORST  the first frame before any block
 //   step CASE N BLOCK_MS FRAME_MS SHOWN UNPAINTED UNREADABLE MISALIGNED WORST
 //       one a block: when the block ended and the first frame displayed after it (ms since the
-//       start, display time), which frame it shows (`new`, `old`, or `other` for a size neither
-//       had), and its points that are transparent (UNPAINTED, alpha under 250), opaque but not the
-//       pattern (UNREADABLE), or the pattern more than 1 pt from their place (MISALIGNED), with the
-//       worst error in points. FRAME_MS and the rest `-` when no frame came within 1.5 s.
+//       start, display time), which frame it shows (`new` or `old` by its place on screen, its
+//       SCStreamFrameInfo.screenRect, or by size when that is missing and the sizes differ;
+//       `unplaced` when it is missing and they do not; `other` for neither), and its points that
+//       are transparent (UNPAINTED, alpha under 250), opaque but not the pattern (UNREADABLE), or
+//       the pattern more than 1 pt from their place (MISALIGNED), with the worst error in points. FRAME_MS and the rest `-` when no frame came within 1.5 s.
 //   resize CASE W H               the page's `resize` event, with innerWidth and innerHeight
 //   inner CASE W H                the same, read at the end of each case
 //   # end                         written last; without it the run is inconclusive
@@ -123,9 +125,11 @@ let cases: [(String, [Block])] = [
     ("end", [at(cardEnd), at(pillEnd), at(cardEnd), at(pillEnd)]),
     ("clamp", [at(cardClamped), at(pillLeft), at(cardClamped), at(pillLeft)]),
     ("switch", [at(sheetCorner), at(pillRight), at(sheetCorner), at(pillRight)]),
-    // Every block moves, so each draws a new frame (a move of nothing would leave no frame to read).
-    ("drag", [Block(frame: pillCentre, move: CGPoint(x: 40, y: 20)), Block(frame: pillCentre, move: CGPoint(x: -40, y: -20)),
-              Block(frame: pillCentre, move: CGPoint(x: 40, y: 20)), Block(frame: pillCentre, move: CGPoint(x: -40, y: -20))]),
+    // The drag keeps `switch`'s last frame, pillRight, so only the place changes, and every block
+    // moves (a move of nothing would leave no frame to read). Old and new are then the same size:
+    // which one a frame shows is told by its place on screen (screenRect), or not at all.
+    ("drag", [Block(frame: pillRight, move: CGPoint(x: 40, y: 20)), Block(frame: pillRight, move: CGPoint(x: -40, y: -20)),
+              Block(frame: pillRight, move: CGPoint(x: 40, y: 20)), Block(frame: pillRight, move: CGPoint(x: -40, y: -20))]),
 ]
 
 // The page: the pattern over the whole stage, one canvas pixel a point, scaled without smoothing;
@@ -147,7 +151,12 @@ for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
 }
 ctx.putImageData(img, 0, 0);
 let steps = 0;
-function step(n) { steps = n; }
+// The event that draws: the point under the window's top-left is drawn again with its own colour,
+// so the canvas is dirty and every block gives a new frame, and what is read does not change.
+function step(n, x, y) {
+  steps = n;
+  ctx.putImageData(img, 0, 0, x, y, 1, 1);
+}
 const post = (m) => window.webkit.messageHandlers.clip.postMessage(m);
 addEventListener('resize', () => post('resize ' + innerWidth + ' ' + innerHeight));
 requestAnimationFrame(() => requestAnimationFrame(() => post('ready ' + innerWidth + ' ' + innerHeight)));
@@ -196,6 +205,20 @@ guard messages.ready else { refuse("the page did not draw in 10 s") }
 struct Expect {
     let name: String, n: Int, blockNs: UInt64
     let new: CGRect, newOffset: CGPoint, old: CGRect, oldOffset: CGPoint
+}
+
+/// The top of the first screen, to flip AppKit's bottom-left frames to top-left ones.
+let flip = NSScreen.screens.first?.frame.maxY ?? 0
+
+/// Whether `r`, a frame's own screenRect (its coordinates are not documented: AppKit's or
+/// top-left, points or pixels), is the AppKit window frame `w`, to 1 pt.
+func placed(_ r: CGRect, _ w: CGRect, scale: Double) -> Bool {
+    let topLeft = CGRect(x: w.minX, y: flip - w.maxY, width: w.width, height: w.height)
+    let points = CGRect(x: r.minX / scale, y: r.minY / scale, width: r.width / scale, height: r.height / scale)
+    func near(_ a: CGRect, _ b: CGRect) -> Bool {
+        abs(a.minX - b.minX) <= 1 && abs(a.minY - b.minY) <= 1 && abs(a.width - b.width) <= 1 && abs(a.height - b.height) <= 1
+    }
+    return [r, points].contains { near($0, w) || near($0, topLeft) }
 }
 
 /// One frame's points against the pattern, for a window whose top-left sits at `at` in the stage.
@@ -274,8 +297,15 @@ final class Sampler: NSObject, SCStreamOutput, SCStreamDelegate {
         expect = nil
         // Read against the frame the image shows: the new one, or the old one if the window had
         // not taken its frame yet (a layer that moved before its window is then misaligned).
+        // By its place on screen when the frame says it; by size only when old and new differ in
+        // size (`unplaced` when they do not, so a frame of the old window is never read as new).
+        let screen = info[.screenRect].flatMap { CGRect(dictionaryRepresentation: $0 as! CFDictionary) }
         let shown: String, at: CGPoint
-        if size == e.new.size { shown = "new"; at = e.newOffset }
+        if let screen, placed(screen, e.new, scale: scale) { shown = "new"; at = e.newOffset }
+        else if let screen, placed(screen, e.old, scale: scale) { shown = "old"; at = e.oldOffset }
+        else if screen != nil { shown = "other"; at = e.newOffset }
+        else if e.new.size == e.old.size { shown = "unplaced"; at = e.newOffset }
+        else if size == e.new.size { shown = "new"; at = e.newOffset }
         else if size == e.old.size { shown = "old"; at = e.oldOffset }
         else { shown = "other"; at = e.newOffset }
         let r = readFrame(first, stride: stride, width: w, height: h, scale: scale, at: at)
@@ -336,17 +366,26 @@ put([String(format: "# clip display=%dx%d scale=%.2f fps=%d tick_ms=%.2f stage=%
             Int(W), Int(H), content.clipsToBounds ? 1 : 0)])
 
 /// Reads the page's innerWidth and innerHeight, and writes them under `phase`.
-func inner(_ phase: String) {
-    var done = false
+/// Whether it was read within the wait.
+@discardableResult
+func inner(_ phase: String) -> Bool {
+    var done = false, read = false
     web.evaluateJavaScript("innerWidth + ' ' + innerHeight") { value, _ in
         let words = (value as? String ?? "- -").split(separator: " ").map(String.init)
+        read = words.count == 2 && words.allSatisfy { Int($0) != nil }
         put(["inner", phase] + (words.count == 2 ? words : ["-", "-"]))
         done = true
     }
     spin(2) { done }
+    return done && read
 }
 
-inner("-")
+// The page size every case is held to: read before any block, or the run stops (a late answer
+// would land among the cases' lines).
+guard inner("-") else {
+    capture.stopCapture { _ in }
+    refuse("the page size before the first case was not read in 2 s")
+}
 // The baseline: the first frame of the window as it stands, before any block. Until it comes the
 // sampler takes no step's frame; without one the capture is not known to read the pattern.
 spin(3) { sampler.lock.lock(); defer { sampler.lock.unlock() }; return !sampler.baseline }
@@ -370,7 +409,8 @@ for (name, blocks) in cases {
         CATransaction.setDisableActions(true)
         web.setFrameOrigin(CGPoint(x: stage.minX - window.minX, y: stage.minY - window.minY))
         panel.setFrame(window, display: true)
-        web.evaluateJavaScript("step(\(i + 1))", completionHandler: nil)
+        let at = offset(window, in: stage)
+        web.evaluateJavaScript("step(\(i + 1), \(Int(at.x)), \(Int(at.y)))", completionHandler: nil)
         CATransaction.commit()
         let blockNs = DispatchTime.now().uptimeNanoseconds
         sampler.lock.lock()
