@@ -196,15 +196,23 @@ rest follows spec 391 as cited.
   new side, sliding in 16 pt and fading in (80 to 200 ms). It never crosses over Hyper. It cannot
   hop back for 400 ms. Hyper turns to the new side (R-54). With Reduce motion it is a 100 ms
   cross-fade.
-- **Neither side fits:** it keeps its side and shrinks to the room there is, live, never below
-  what fits (R-39: "the minimum gives way"). The remembered size does not change.
+- **It also hops when its side is too small to use** *(owner, 22 December 2026, D-10, #1239)*: on
+  an axis where its side has less than the smallest usable size (360 wide, 400 high) and the other
+  side has at least that, it hops there, at the remembered size or the room there is. The other
+  side must beat that size by a small margin, so moving Hyper back and forth at that place does not
+  flip the panel; the 400 ms hold stays too.
+- **Neither side is usable:** it keeps its side and shrinks to the room there is, live, never below
+  what fits (R-39: "the minimum gives way"). The remembered size does not change by a hop or a
+  shrink. A side that is usable but holds less than the remembered size also shrinks the panel,
+  when the other side does not hold that size either.
 - **Across screens:** the panel belongs to the screen that holds the middle of Hyper's cell. It
   stays fully inside that screen's usable area, never across the seam, and on crossing it applies
   the rules above against the new screen.
 - **Along the edge:** on the axis along the edge it slides to stay 12 pt inside, as R-10 already
   does.
 - **Drop** *(new, Q-3)*: nothing moves. The panel keeps the side it has until it closes; the next
-  open applies R-10 again.
+  open applies R-10 again. One exception (D-10): let go inside the 400 ms hold on a side too small
+  to use, it makes the hop that was due.
 - **Where Hyper is during a drag.** AppKit's own `panel.frame` lags the window server during
   `performDrag(with:)` (the 5 December bug recorded at `windowServerDragEnded`, `Bubble.swift`),
   by up to 12 pt on the runner. The press frame plus the pointer's move since then (as
@@ -389,9 +397,10 @@ unless replaced here (section 12).
   bubble" as a cause to close, for the panel only: while a card or the Draft panel is the view, a
   drag of Hyper still closes it as today (Q-11).
 - R-7. While Hyper is dragged, the panel shall keep its side while the side fits, hop to the other
-  side on an axis only when it would pass the 12 pt margin and the other side fits, not hop back
-  within 400 ms, shrink to the room there is when neither side fits, and stay fully inside the
-  usable area of the screen that holds the middle of Hyper's cell (section 5.2).
+  side on an axis only when it would pass the 12 pt margin and the other side fits, or when its
+  side is smaller than 360 by 400 on that axis and the other side is not (D-10), not hop back
+  within 400 ms, shrink to the room there is otherwise, and stay fully inside the usable area of
+  the screen that holds the middle of Hyper's cell (section 5.2).
 - R-8. When the drag ends, the panel shall stay where it is, on its side, open. The two-minute idle
   close counts from the drop.
 
@@ -958,6 +967,7 @@ It is three months later and this failed. Why?
 | D-6 | AppKit and Core Animation, as Hyper is drawn; SwiftUI only if slice 0 shows linking it costs under 1 MB at rest | This spec, section 7.3, after the architect's finding 8 |
 | D-8 | Focus stays Rust's: the box asks, Rust answers with `focus_box` | This spec, section 5.5, after the architect's finding 4 |
 | D-9 | The native panel is the `sheet` value of the pill's one view slot; Draft and cards replace it in the same frame | This spec, R-14b, after the architect's finding 3 |
+| D-10 | During a drag the panel hops to Hyper's other side as soon as its own side is too small to use, if the other side has usable room; the remembered size is kept | Owner, 22 December 2026, by button, [#1236](https://github.com/AndresHG/hyperme/issues/1236); built after slice 6 in [#1239](https://github.com/AndresHG/hyperme/issues/1239) |
 | D-7 | No floating-panel library | Prior art notes: no widely used one; the subclass is short |
 
 ## 16. Design review
