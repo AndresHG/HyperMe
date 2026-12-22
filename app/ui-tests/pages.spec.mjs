@@ -6228,21 +6228,26 @@ test('calendar-sync-end-refetches-the-shown-range', async ({ page }) => {
 });
 
 // R-14, R-22: leaving Calendar before Rust has said which view to open starts nothing after:
-// no read, no fetch, no timer.
+// no read, no fetch, no timer. The view's answer is held until Calendar is gone, never for a fixed
+// time: on the hosted Mac (approval run 50952405970) the leave came after a 1.5 s answer, and the
+// week's cache read then was right, made while Calendar was still open.
 test('calendar-quick-leave-starts-nothing', async ({ page }) => {
   await page.addInitScript((sections) => {
     window.__mockOverrides = {
       home_sections: sections,
-      calendar_view_get: () => new Promise((done) => setTimeout(() => done('week'), 1500)),
+      calendar_view_get: () => new Promise((done) => { window.__answerView = done; }),
     };
   }, withCalendar);
   await page.clock.setFixedTime(new Date('2026-11-27T09:30:00+01:00'));
   await page.setViewportSize({ width: 1100, height: 800 });
   await page.goto('home.html#calendar');
   await expect(page.locator('#page-calendar')).toHaveCount(1);
+  await expect.poll(() => page.evaluate(() => typeof window.__answerView)).toBe('function');
   await page.locator('nav a[data-id="history"]').click();
   await expect(page.locator('#page-calendar')).toHaveCount(0);
-  await page.waitForTimeout(2000);
+  await page.evaluate(() => window.__answerView('week'));
+  // Longer than the wait before a fetch (300 ms), so a timer started now would have fired.
+  await page.waitForTimeout(1000);
   expect(await calendarCalls(page)).toEqual([]);
 });
 
