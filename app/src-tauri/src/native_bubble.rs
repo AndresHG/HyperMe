@@ -832,8 +832,19 @@ pub mod mac {
                 save_place(app, &screens, spot);
                 place(app, action, spot, screens.main_height);
             }
-            Action::Place(spot) | Action::Reaffirm(spot) => {
-                place(app, action, spot, screens.main_height)
+            Action::Place(to) | Action::Reaffirm(to) => {
+                // #1221: R-9 moving Hyper on its own is logged, so a click that lands where
+                // Hyper was (the live rig's) can be told from one where it never was.
+                if matches!(action, Action::Place(_)) && matches!(event, Event::ScreensChanged) {
+                    tracing::info!(
+                        "the screens changed: Hyper moved from {:?} in {:?} to {:?} in {:?} (R-9)",
+                        spot.place.origin,
+                        spot.area,
+                        to.place.origin,
+                        to.area
+                    );
+                }
+                place(app, action, to, screens.main_height)
             }
             Action::HandsFree { stop } => {
                 if let Some(stop) =
