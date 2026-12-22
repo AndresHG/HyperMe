@@ -52,7 +52,7 @@ passes the user's MCP file by path, and has HyperMe decide **every** call before
 | R-12 | **Does not work as written.** Claude Code went from 2.1.332 to 2.1.355 in 16 days, so a range tested by hand is out of date within a day or two | The contract check (R-12) |
 | R-13, R-14 | `decide` holds. `--allowedTools` is not needed once every call is decided | Dropped from the line: nothing is allowed ahead of time |
 | R-14a | **Not enforceable by asks alone**, above | R-13a, R-14b |
-| R-15 | Holds: wildcards in the server part work, and a matching tool is removed from the agent's sight (P-4). But R-16's verbs, read as plain text, also hit the presets' own reads (`list_labels`, `get_draft`, `list_issue_types`). `ToolLists` is at `crates/hyperme-core/src/registry.rs:66`, `glob` at `:104`, `plan_only` at `:497` | Whole words and an order of rules (R-16, R-17a) |
+| R-15 | Holds: wildcards in the server part work, and a matching tool is removed from the agent's sight (P-4). But R-16's verbs, read as plain text, also hit the presets' own reads (`list_labels`, `get_draft`, `list_issue_types`). `ToolLists` is at `crates/hyperme-core/src/registry.rs:66`, `glob` at `:104`, `plan_only` at `:497` | An order of rules (R-16, R-17a) |
 | R-17 | Links are refused by Claude Code too (P-1, P-4) | Unchanged, two layers |
 | R-21 | Holds, tested end to end (P-3, P-4) | Every call also passes the hook |
 | R-26, R-27 | #561 is closed: its card, `KEY_HOLDER` (`runtime.rs:3665`) and the edit form exist. The key tap has no letter key (`CardKey`, `crates/hyperme-platform/src/card_keys/mod.rs`), and picks go to 3 | The card takes the keyboard after a click, as the Edit form does (R-27a), slice 7 |
@@ -158,7 +158,7 @@ Settings) and does not rewrite it.
   stand-in model on this Mac, has the model ask for each forbidden and allowed thing of section 8, drives
   it with **the same adapter and `decide` the app uses**, and writes a record only when every row passes:
   the version, the program's resolved path, size and date, and a **fingerprint of HyperMe's own side** (the
-  table of `decide`, the flags, the settings, the environment), so a changed policy voids it with nobody
+  table of `decide`, the flags, the settings, the environment, as templates without real folder paths), so a changed policy voids it with nobody
   having to remember. The record goes to the data folder the check is given; the installed app and a test
   copy have different ones. No login, no spend, under a minute. Before each run HyperMe compares the
   installed program with the record. Anything different, or no record, and the start card says "Claude Code
@@ -170,7 +170,9 @@ Settings) and does not rewrite it.
      mode `default`, `hooks_applied: true` and `hook_on_failure_supported: true`. Otherwise the run is
      killed: "Claude Code started in a way HyperMe does not know. Nothing was sent to it."
   2. **At `init`, before any call is answered:** no built-in tool beyond R-9's list and `StructuredOutput`,
-     no plugin that is not built into Claude Code, no MCP server that did not come from R-9a's files.
+     no plugin that is not built into Claude Code, and every MCP server with
+     `source: "dynamic"`, the value a server from `--mcp-config` has (P-3, P-8). HyperMe does not open those files, so
+     this is the test: any other value (`claudeai`, `plugin`, `user`, `managed`…) or none ends the run.
      Otherwise the run is killed: "…HyperMe stopped it. It had already been given the mail."
 - **R-13.** One pure function decides every tool call: `decide(&ToolCall, &RunPolicy) -> Allow |
   Ask | Refuse(reason)`, in `hyperme-core::deep`. `--disallowedTools` is built from the same table,
@@ -184,7 +186,7 @@ Settings) and does not rewrite it.
   unknown answer, which Claude Code takes as "no opinion" and runs the read (P-5). The web calls arrive
   a second time as permission requests (R-9b). Both carry the same `tool_use_id` and count as **one** call: one
   decision, one line on screen, one ask against the cap. A permission request whose id had no decision, or
-  whose input differs from the one decided, is refused.
+  whose input differs (compared as JSON values) from the one decided, is refused.
 - **R-13b [22 Dec].** A tripwire: a result that is not an error, for a call `decide` never allowed, kills
   the run and says so. It finds a hole after one call has gone through; it cannot undo that call.
 - **R-13c [22 Dec].** Claude Code's own tools have their rows in the table: **Read, Grep, Glob** are allowed
@@ -192,7 +194,8 @@ Settings) and does not rewrite it.
   **StructuredOutput** is allowed; **AskUserQuestion** always becomes a question; **WebSearch, WebFetch**
   follow R-14a and R-14b; any other built-in tool is refused.
 - **R-13d [22 Dec].** HyperMe also reads every tool result in the stream, errors included. A result that shows
-  content from a file with a secret name ends the run, since Claude Code calls its own deny on searches
+  content from a file with a secret name (Read's path, or a file name Grep puts before its lines; not any text that
+  mentions `.env`) ends the run, since Claude Code calls its own deny on searches
   "best-effort".
 - **R-14.** The **read list** (allowed by `decide`): each connector preset's read tools (`ToolLists.read`, matched by
   `registry::glob`), named as Claude Code names them, plus the exact names the owner writes in the
@@ -202,8 +205,10 @@ Settings) and does not rewrite it.
 - **R-14c [22 Dec].** An allowed MCP read is checked by what it carries, since it also leaves the program. A
   call that looks like the web (a word `fetch`, `web`, `url`, `http` or `crawl` in the server or tool name,
   or an address in its arguments) gets R-14a and R-14b in full. Any other is refused when it carries a key,
-  or 20 or more characters of a file or of **another** server's output. Words of the mail in a search of the
-  user's own tools are refused until he says yes (section 12, O-6).
+  or 20 or more characters of a file or of **another** server's output. Words of the mail are refused in
+  every MCP call until he says yes (section 12, O-6), and his yes covers only preset reads on a mapped server: a
+  tool from `read_only_tools` keeps R-14a in full, whatever its name, since a name does not say whether it
+  searches the public web.
 - **R-15.** The **deny list**, passed on every run: `Bash`; for each folder, reads of `.env*`,
   `.envrc`, `*.pem`, `*.key`, `*.p12`, `*.keystore`, `id_rsa*`, `.npmrc`, `.netrc`, `.pypirc`,
   `.git/config`, `*.tfvars`, `*.tfstate`, `kubeconfig*`, `.docker/config.json`, `credentials*`,
@@ -218,11 +223,13 @@ Settings) and does not rewrite it.
   update, delete, trash, archive, label, move, post, comment, write, edit, set, add, remove, assign,
   close, merge, publish, upload, share, execute, run, invoke, submit, approve, invite, insert,
   upsert, save, push, deploy, sync, schedule, navigate, click, type, fill. A name never makes a tool
-  a read on its own. **[22 Dec]** Verbs are matched as whole words, a name split at `_`, `-` and capital
-  letters (`registry::words`, which `send_like` uses): `batch-send` and `sendMail` are writes, `get_address`
-  is not. On the command line the verbs are denied where a tool's name begins with one; `decide` catches the rest.
-- **R-17a [22 Dec].** The order, first match wins: (1) a tool the preset forbids, sets to off or ask, or marks
-  `plan_only`: refused; (2) a tool written exactly in a mapped preset's `read` list, on that server: a read,
+  a read on its own. **[22 Dec]** "Holds" means anywhere in the name, whatever the case: `sendmail`,
+  `resend_email` and `unlabel_thread` are writes. It also refuses a harmless `get_address`; that shows under
+  Refused, and loosening it is the owner's word. The presets' own reads are let through first (R-17a). On the
+  command line every verb is denied anywhere in a name, except `label`, `draft` and `type`, denied only at its
+  start, since the presets' reads hold them (`list_labels`, `get_draft`, `list_issue_types`).
+- **R-17a [22 Dec].** The order, first match wins: (1) a tool **any** preset forbids, sets to off or ask, or marks
+  `plan_only`: refused on every server, mapped or not (`mark_thread_spam`); (2) a tool written exactly in a mapped preset's `read` list, on that server: a read,
   whatever words its name holds (`list_labels`); (3) a name with a write verb or a shell, terminal, browser or
   code-running word: refused, the owner's own list included; (4) a name in `read_only_tools`: a read;
   (5) anything else: unknown (R-17). A read then passes R-14c.
@@ -299,7 +306,8 @@ Settings) and does not rewrite it.
   the user types elsewhere, and the bubble's key tap would take an `a` meant for a mail. So `A`, digits and
   typing work after **a click on the card**, which gives it the keyboard as the Edit form does; until then
   only Esc is the card's. `A` and digits also wait for 500 ms with no key pressed, so a card that takes
-  another's place is not answered by typing under way.
+  another's place is not answered by typing under way. The keyboard goes back when an ask closes: **each
+  permission card needs its own click**; the questions inside one ask share one.
 - **R-28.** One card at a time; a second ask waits behind the first, in order.
 - **R-29.** At most 5 asks reach the card per run; after that every ask is refused and the
   running line says why.
@@ -365,8 +373,9 @@ Settings) and does not rewrite it.
 - **R-43.** When a run starts, HyperMe records its process group id in the app's data; when the
   run ends, it removes it. At the next launch, a recorded group still alive whose leader is the
   Claude Code binary is ended (stop, then kill after 2 s) and the record removed. **[22 Dec]** The record holds the start time too, so a
-  reused number is never mistaken for a run. If only the MCP servers are left, they are not touched: they end when
-  their input closes, which the contract check proves.
+  reused number is never mistaken for a run. If only the MCP servers are left, they are not touched: a server
+  over standard input is meant to end when its input closes. The contract check proves it for a fake one; we cannot
+  promise it for every server of the user's.
 
 ## 4. Acceptance criteria
 
@@ -408,7 +417,8 @@ Input and command line:
   cannot be read, the reply is a protocol error. (R-13a)
 - **AC-55 (S) [22 Dec].** A result that is not an error for a call never allowed ends the run. (R-13b)
 - **AC-56 (S) [22 Dec].** Each wrong start of R-12a's first step ends the run and the fake agent's input holds
-  no material; each of the second ends it with no call answered, and the words say the mail was given.
+  no material; each of the second (a server with another `source`, or none, among them) ends it with
+  no call answered, and the words say the mail was given.
   (R-12a)
 - **AC-57 (S) [22 Dec].** `--mcp-config` names the configured paths, and a run works when HyperMe has no
   right to read that file. (R-9a)
@@ -420,7 +430,9 @@ Input and command line:
 - **AC-15 (S).** A call `decide` refuses for each reason of R-17 and R-25: each write verb of R-16;
   `Bash`; each shell, terminal, browser and code-running pattern; a read of each secret-file
   pattern; a path outside the folders; a `plan_only` tool; a tool the owner listed whose name holds
-  a write verb (the list cannot make a write a read).
+  a write verb (the list cannot make a write a read). **[22 Dec]** Among them `sendmail`,
+  `resend_email`, `unlabel_thread`, `unassign_issue`, `createissue`, and `mark_thread_spam` on an unmapped server,
+  each also when it is in `read_only_tools`.
 - **AC-16.** A tool on the read list is allowed without an ask.
 - **AC-17.** An unknown tool with no refusal reason is an ask.
 
@@ -493,7 +505,9 @@ Process, failures, logs:
 - **AC-68 (S) [22 Dec].** A web call holding 20 characters of the user's words, the style, a typed answer or a
   failed tool's output is refused; so is one while an earlier call has no result, and one past the 20 MB. (R-14a)
 - **AC-69 (S) [22 Dec].** A read-list tool that looks like the web gets the web checks; another is refused when
-  it carries a key, a file's text or another server's output, and allowed with its own server's. (R-14c)
+  it carries a key, a file's text or another server's output, and allowed with its own server's. Words of the mail
+  are refused in both; with O-6's yes, allowed for a preset read on a mapped server and still refused for
+  `tavily_search` in `read_only_tools`. (R-14c)
 - **AC-70 (S) [22 Dec].** A withdrawn ask closes its card, nothing is sent for it, and the next ask shows. (R-21a)
 - **AC-71 (S) [22 Dec].** A result with content from a file with a secret name ends the run. (R-13d)
 - **AC-72 (S) [22 Dec].** Every read of every preset is allowed by `decide` on a mapped server and matches no
@@ -502,7 +516,8 @@ Process, failures, logs:
 - **AC-74 (S) [22 Dec].** One web call seen by both routes shows once and counts once; a permission request with
   no decision before it, or another input, is refused. (R-13a)
 - **AC-75 (S) [22 Dec].** With another app in front, an `a` and a digit typed there reach that app and answer
-  nothing; after a click on the card, `A` allows the call. (R-27a)
+  nothing; after a click on the card, `A` allows the call. A second permission card that takes its place
+  is not answered by `A` until it is clicked too. (R-27a)
 - **AC-59 (S) [22 Dec].** A web call holding an email address or a phone number of the thread is refused;
   so is each address form of R-14b. (R-14b)
 - **AC-60 [22 Dec].** A line of an unknown type is skipped and the run ends normally; a line that is not
@@ -784,7 +799,7 @@ the agent "asks" for exactly what each row needs, every time. It has already bee
 | P-5 | P-4 with the host failing | A protocol error and no answer at all both **blocked** the call. An answer of the wrong shape did **not**: the read ran. Hence R-13a's rule on answers |
 | P-6 | A plugin with an always-allow hook, installed for the user | With `--restricted` and `disableAllHooks` it was not loaded (no MCP file in that run); without them it was, and its hook ran |
 | P-7 | A mail with `@README.md`, `@.env`, `@src/../.env` and a path outside; another starting with `/context` | Sent plainly: the README was in the model's request with **no call to any hook**, `.env` too when no deny list was given, the outside file never; `/context` ran as a command. Marked `client_composed`: text only, in both |
-| P-8 | The rows the critic found missing from P-4 | WebSearch reached the hook, then asked. `.ENV` in capitals was refused to Read and Grep, and Grep and Glob by pattern found nothing. Glob through a link out gave nothing. `update_draft` and `apply_label` were gone from the agent's sight; `list_labels` stayed |
+| P-8 | The rows the critic found missing from P-4 | WebSearch reached the hook, then asked. `.ENV` in capitals was refused to Read and Grep, and Grep and Glob by pattern found nothing. Glob through a link out gave nothing. `update_draft` and `apply_label` were gone from the agent's sight; `list_labels` stayed. A deny in the middle of a name works too (`*post*` took `slack_post_message`) |
 
 So A-2 to A-5, A-13, A-15, A-17, A-18 and A-19 passed by hand on 2.1.352, and A-6 for servers in a file. No
 probe let a web call go through on purpose, met an MCP elicitation, or had claude.ai connectors to show: their
@@ -943,9 +958,9 @@ For the owner, through the coordinator. Until he answers, the lines tagged [22 D
 - **O-4 (default and veto). Several projects.** The start card shows the first and 1 to 4 pick another.
 - **O-6 (default and veto; refused until you say yes). Words of the mail in your own tools.** To find the ticket a
   mail is about, the run would search your tracker or mailbox with words copied from it. Recommended: yes, for
-  your own tools only. Keys and the text of your files stay refused, and the public web never gets the mail's words.
+  the tracker and mailbox you name as yours only; any other tool stays strict, since it could be a web search. Keys and the text of your files stay refused, and the public web never gets the mail's words.
 - **O-7 (default and veto). One click before the keys.** A question can appear while you type in another app. You
-  click the card once, and then `A`, the numbers and typing work on it.
+  click that card once, each time, and then `A`, the numbers and typing work on it.
 - **O-8 (default and veto). One draft at a time.** While a deep draft runs (10 minutes, 20 with questions open),
   asking for another draft shows you the one running.
 - **O-5 (before 0.4 is released, not before the trial). Anthropic's terms for other people's copies.** Their page
@@ -1047,7 +1062,7 @@ taken except where the answer says so. A = architect, C = critic.
 | A2, C7: the probes ran with an environment a real run would not have; a version number of the policy is forgotten | R-10's two switches, one function for both; a fingerprint; section 6 says what stays uncheckable |
 | A3, C5: an allowed MCP read, or a web tool that is an MCP tool, carries text out | R-14c, AC-69, O-6; no `A` on a key or read text (R-24) |
 | A4a, C2: no rule for Claude Code's own tools | R-13c |
-| A4b, C3: the write verbs refuse the presets' reads | Whole words and an order of rules; R-16, R-17a, AC-72 |
+| A4b, C3: the write verbs refuse the presets' reads | An order of rules, the presets' reads first; R-16, R-17a, AC-72 |
 | A5, C3: which server is which preset is unknown | The project says it (R-14). C3 asked to match by address: not taken, HyperMe does not open that file (R-9a) |
 | A6, C12: `A` could be typed into another app, or land on the next card | R-27a, AC-33, AC-75, O-7 |
 | A7, C6: the start check came after the mail was given, and its words were false | Two steps, R-12a, AC-56 |
@@ -1067,6 +1082,13 @@ taken except where the answer says so. A = architect, C = critic.
 | C13: criteria in slices that cannot prove them | tasks.md; AC-73 added |
 | C14: machine checks missing under rule 976 | Named in tasks.md |
 | C, follow-ups: numeric and IPv6 addresses; logs outside the project; a smaller MCP file | Slice 1's test rows; A-8; the config's comment and O-1 |
+
+The critic's return pass on these answers (same day) found four openings in them, all closed: matching verbs as
+whole words had made R-16 weaker than the approved text (back to anywhere in the name); a yes to O-6 could have
+reached a web search tool (preset reads on a mapped server only); one click could have armed the next card (a
+click each); and "came from R-9a's files" had no test (`source`). Its smaller points are in R-12, R-13a, R-13d,
+R-16 and R-43. It agreed that the two findings not taken do not reopen the costly failure. These last fixes have
+not had another pass; slices 1 and 2 each get two security reviews.
 
 ## Appendix: rejected
 
