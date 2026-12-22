@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf};
 
 use serde_json::Value;
+use unicode_normalization::UnicodeNormalization;
 
 use super::web::{self, Carried, Outgoing, Seen};
 use crate::registry::{Connector, Registry, ToolAccess, glob, send_like};
@@ -64,7 +65,7 @@ const SECRET_FILES: &[&str] = &[
 pub const MAX_ASKS: u32 = 5;
 
 /// One tool call, as the agent makes it.
-#[derive(Debug, Clone, Copy)]
+#[derive(Clone, Copy)]
 pub struct ToolCall<'a> {
     /// The name as Claude Code gives it: `Read`, `mcp__<server>__<tool>`.
     pub name: &'a str,
@@ -73,6 +74,15 @@ pub struct ToolCall<'a> {
     /// paths taken as the agent takes them, and a part that does not exist kept as written.
     /// [`decide`] touches no disk; a path missing here is refused.
     pub real: &'a BTreeMap<String, PathBuf>,
+}
+
+/// The arguments may be private, so only the name shows (R-37).
+impl std::fmt::Debug for ToolCall<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ToolCall")
+            .field("name", &self.name)
+            .finish_non_exhaustive()
+    }
 }
 
 /// The answer to one call. An allow is for that call only (R-18).
@@ -158,7 +168,7 @@ pub struct RunPolicy {
     /// The user's MCP server name to the preset it is (R-14).
     servers: BTreeMap<String, String>,
     read_only_tools: Vec<String>,
-    /// [`SECRET_FILES`] and the project's own, folded.
+    /// [`SECRET_FILES`] and the project's own, as written.
     secret_files: Vec<String>,
 }
 
@@ -190,14 +200,35 @@ impl RunPolicy {
             }
         }
         for pattern in secret_patterns {
-            // What Claude Code's rules and `glob` would read differently is refused.
-            let name = pattern.trim_start_matches("**/");
-            if name.trim_matches(['*', '/', ' ', '.']).is_empty()
+            // What Claude Code's rules and `glob` would read differently, or what would guard
+            // nothing below the folder, is refused.
+            let name = pattern.trim_start_matches("**/").trim_end_matches('/');
+            let odd = |c: char| c.is_control() || "()[]{},?!#\\~".contains(c);
+            if name.trim() != name
                 || name.contains("**")
-                || name.contains(|c: char| c.is_control() || "()[]{},?!#\\".contains(c))
+                || name.contains(odd)
+                || name
+                    .split('/')
+                    .any(|part| part.trim_matches(['*', '.', ' ']).is_empty())
             {
                 return Err(PolicyError(format!(
-                    "secret_patterns: {pattern:?} can't be used"
+                    "secret_patterns: {pattern:?} can't be used; write a file's name or the \
+                     path below the project's folder, such as \"private/*.txt\""
+                )));
+            }
+        }
+        for server in servers.keys() {
+            // Claude Code writes any other character in a server's name as `_`.
+            if server.is_empty()
+                || !server
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || "_-".contains(c))
+                || server.contains("__")
+                || server.ends_with('_')
+            {
+                return Err(PolicyError(format!(
+                    "presets: write the server {server:?} as in the names of its tools, \
+                     mcp__<server>__<tool>"
                 )));
             }
         }
@@ -218,7 +249,10 @@ impl RunPolicy {
                 .iter()
                 .copied()
                 .chain(secret_patterns.iter().map(String::as_str))
-                .map(|pattern| fold(pattern.trim_start_matches("**/").trim_matches('/')))
+                .map(|pattern| {
+                    let name = pattern.trim_start_matches("**/").trim_end_matches('/');
+                    name.to_owned()
+                })
                 .collect(),
         })
     }
@@ -267,11 +301,11 @@ impl RunPolicy {
 
     /// Whether folded path parts name a secret file, or lie in a folder named so.
     fn secret(&self, parts: &[String]) -> bool {
-        self.secret_files.iter().any(|pattern| {
-            let pattern: Vec<&str> = pattern.split('/').collect();
+        self.secret_files.iter().any(|secret| {
+            let secret = parts_of(secret);
             parts
-                .windows(pattern.len())
-                .any(|window| pattern.iter().zip(window).all(|(p, part)| glob(p, part)))
+                .windows(secret.len())
+                .any(|window| secret.iter().zip(window).all(|(s, part)| glob(s, part)))
         })
     }
 
@@ -299,35 +333,56 @@ impl RunPolicy {
         Ok(())
     }
 
-    /// A pattern of file names (Glob's pattern, Grep's `glob`). It may not climb, and may not
-    /// name a secret file; one that only could match it (`**/*`) is left to the agent's own
-    /// deny list and to [`shows_secret`].
-    fn pattern(&self, pattern: &str) -> Result<(), Refusal> {
-        // `.en{v,x}` is `.en*` and what the braces hold.
-        let pattern = pattern.replace('{', "*,");
-        for piece in pattern.split(|c: char| c.is_whitespace() || "},!".contains(c)) {
-            let parts = parts_of(piece);
+    /// Patterns of file names below `base` (Glob's pattern, Grep's `glob`). None may climb or
+    /// name a secret file. One that only could match it among all others (`**/*`, `*.p*`) is
+    /// left to the agent's own deny list and to [`shows_secret`].
+    fn patterns(&self, base: &str, pattern: &str) -> Result<(), Refusal> {
+        let base = match self.inside(Path::new(base)) {
+            Some(parts) => parts,
+            None => parts_of(base),
+        };
+        for pattern in pieces(pattern).ok_or(Refusal::Unreadable)? {
+            let parts = parts_of(&pattern);
             if parts.iter().any(|part| part == "..") {
                 return Err(Refusal::OutsideFolders);
             }
-            let bare: Vec<String> = parts
-                .iter()
-                .map(|part| part.replace(['*', '?', '[', ']', '\\'], ""))
-                .collect();
-            let starts_as_secret = parts.iter().any(|part| {
-                let start = literal_start(part);
-                start.len() < part.len()
-                    && start.len() > 1
-                    && self
-                        .secret_files
-                        .iter()
-                        .any(|secret| literal_start(secret).starts_with(start))
-            });
-            if self.secret(&parts) || self.secret(&bare) || starts_as_secret {
+            // A folder spelled with these is one nobody can look up, so a link could hide in it.
+            let folders = &parts[..parts.len().saturating_sub(1)];
+            if folders.iter().any(|part| part.contains(['?', '['])) {
+                return Err(Refusal::Unreadable);
+            }
+            let whole: Vec<String> = base.iter().cloned().chain(parts).collect();
+            if self.secret(&whole) || self.means_secret(&whole) {
                 return Err(Refusal::SecretFile);
             }
         }
         Ok(())
+    }
+
+    /// Whether the parts of a pattern are another way to write a secret file.
+    fn means_secret(&self, parts: &[String]) -> bool {
+        let means = |secret: &str, part: &str| {
+            let start = literal_start(part);
+            glob(secret, part)
+                || (part.contains(['?', '[']) && both_match(secret, part))
+                || (start.len() > 1
+                    && start.len() < part.len()
+                    && literal_start(secret).starts_with(start))
+        };
+        self.secret_files.iter().any(|secret| {
+            let secret = parts_of(secret);
+            parts.windows(secret.len()).any(|window| {
+                let last = secret.len() - 1;
+                secret
+                    .iter()
+                    .zip(window)
+                    .enumerate()
+                    .all(|(at, (s, part))| {
+                        // Below a secret's own folder (`.git/*`), what could match it means it.
+                        means(s, part) || (at == last && last > 0 && both_match(s, part))
+                    })
+            })
+        })
     }
 }
 
@@ -416,18 +471,27 @@ fn answer(call: &ToolCall<'_>, policy: &RunPolicy, seen: &Seen) -> Result<Decisi
         Some(Value::String(text)) => Ok(Some(text.as_str())),
         Some(_) => Err(Refusal::Unreadable),
     };
+    // Spaces around a path may be dropped by the tool that opens it.
+    let path_text = |key: &str| {
+        text(key).and_then(|path| match path {
+            Some(path) if path.trim() != path || path.contains(char::is_control) => {
+                Err(Refusal::Unreadable)
+            }
+            path => Ok(path),
+        })
+    };
     if let Some((server, tool)) = mcp_name(call.name) {
         return answer_mcp(call, policy, seen, server, tool);
     }
     match call.name {
         "Read" => {
             only(&["file_path", "offset", "limit", "pages", "allow_large"])?;
-            text("file_path")?.ok_or(Refusal::Unreadable)?;
+            path_text("file_path")?.ok_or(Refusal::Unreadable)?;
         }
         "Glob" => {
             only(&["pattern", "path"])?;
-            text("path")?;
-            policy.pattern(text("pattern")?.ok_or(Refusal::Unreadable)?)?;
+            let base = path_text("path")?.unwrap_or_default();
+            policy.patterns(base, text("pattern")?.ok_or(Refusal::Unreadable)?)?;
         }
         "Grep" => {
             only(&[
@@ -447,13 +511,17 @@ fn answer(call: &ToolCall<'_>, policy: &RunPolicy, seen: &Seen) -> Result<Decisi
                 "offset",
                 "multiline",
             ])?;
-            text("path")?;
-            policy.pattern(text("glob")?.unwrap_or_default())?;
+            // Without line numbers a file's name cannot be told from its text (R-13d).
+            if input.get("-n").is_some_and(|numbers| numbers != true) {
+                return Err(Refusal::Unreadable);
+            }
+            let base = path_text("path")?.unwrap_or_default();
+            policy.patterns(base, text("glob")?.unwrap_or("**"))?;
         }
         "WebSearch" => {
             only(&["query", "allowed_domains", "blocked_domains"])?;
             text("query")?.ok_or(Refusal::Unreadable)?;
-            web::check(&Outgoing::new(call.input), seen)?;
+            web::check(&Outgoing::new(call.input)?, seen)?;
             return Ok(Decision::Allow);
         }
         "WebFetch" => {
@@ -463,7 +531,7 @@ fn answer(call: &ToolCall<'_>, policy: &RunPolicy, seen: &Seen) -> Result<Decisi
             if !web::public_https(url) {
                 return Err(Refusal::Address);
             }
-            web::check(&Outgoing::new(&Value::from(url)), seen)?;
+            web::check(&Outgoing::new(&Value::from(url))?, seen)?;
             return Ok(Decision::Allow);
         }
         "StructuredOutput" => return Ok(Decision::Allow),
@@ -485,7 +553,7 @@ fn answer_mcp(
     tool: &str,
 ) -> Result<Decision, Refusal> {
     let kind = kind(policy, call.name, server, tool)?;
-    let outgoing = Outgoing::new(call.input);
+    let outgoing = Outgoing::new(call.input)?;
     // A preset's read asks its own service; any other tool may open files on this Mac.
     if !matches!(kind, Kind::PresetRead) {
         for text in web::texts(call.input) {
@@ -494,6 +562,10 @@ fn answer_mcp(
             }
         }
         for path in paths(call.name, call.input) {
+            // `$HOME/x`: a place nobody can look up here.
+            if path.starts_with('$') && path.contains('/') {
+                return Err(Refusal::OutsideFolders);
+            }
             policy.path(call, &path)?;
         }
     }
@@ -504,19 +576,23 @@ fn answer_mcp(
         let carries = seen.carried(&outgoing, None);
         return Ok(Decision::Ask(Ask::UnknownTool { carries }));
     }
-    let addresses = outgoing.addresses();
-    if web::looks_like_web(call.name) || !addresses.is_empty() {
+    let mut addresses = outgoing.addresses();
+    let web = web::looks_like_web(call.name);
+    if web {
+        addresses.extend(web::address_fields(call.input));
+    }
+    if web || !addresses.is_empty() {
         if !addresses.iter().all(|address| web::public_https(address)) {
             return Err(Refusal::Address);
         }
         web::check(&outgoing, seen)?;
     } else if matches!(kind, Kind::Listed) {
-        web::check_except(&outgoing, seen, server)?;
+        web::check_except(&outgoing, seen, own_server(call.name))?;
     } else {
         if seen.full() {
             return Err(Refusal::TooMuchRead);
         }
-        if let Some(carried) = seen.carried(&outgoing, Some(server)) {
+        if let Some(carried) = seen.carried(&outgoing, own_server(call.name)) {
             return Err(Refusal::Carries(carried));
         }
     }
@@ -529,38 +605,43 @@ pub(super) fn mcp_name(name: &str) -> Option<(&str, &str)> {
     (!server.is_empty() && !tool.is_empty()).then_some((server, tool))
 }
 
+/// The server whose own text a call may carry back. None when the name can be split in two ways
+/// (`mcp__a__b__c`), which may be two servers.
+pub(super) fn own_server(name: &str) -> Option<&str> {
+    mcp_name(name)
+        .filter(|(_, tool)| !tool.contains("__") && !tool.starts_with('_'))
+        .map(|(server, _)| server)
+}
+
 /// The paths a call names, as written: the caller finds the real place of each for
 /// [`ToolCall::real`]. For a pattern, the folder it starts from.
 pub fn paths(name: &str, input: &Value) -> Vec<String> {
     let text = |key: &str| input.get(key).and_then(Value::as_str).unwrap_or_default();
     let mut paths = Vec::new();
     let mut from = |base: &str, pattern: &str| {
-        let mut path = base.to_owned();
-        let pieces = pattern.split(|c: char| c.is_whitespace() || c == ',');
-        for piece in std::iter::once(pattern).chain(pieces) {
-            let start = pattern_folder(piece.trim_start_matches('!'));
+        paths.push(base.to_owned());
+        // A pattern that cannot be read is refused before its paths are looked at.
+        for piece in pieces(pattern).unwrap_or_default() {
+            let start = pattern_folder(&piece);
             if start.starts_with('/') || base.is_empty() {
-                path = start;
+                paths.push(start);
             } else if !start.is_empty() {
-                path = format!("{base}/{start}");
-            }
-            if !path.is_empty() {
-                paths.push(path.clone());
+                paths.push(format!("{base}/{start}"));
             }
         }
     };
     match name {
         "Read" => paths.push(text("file_path").to_owned()),
         "Glob" => {
-            from(text("path"), "");
             from(text("path"), text("pattern"));
         }
         "Grep" => {
-            from(text("path"), "");
             from(text("path"), text("glob"));
         }
         _ if mcp_name(name).is_some() => {
             for text in web::texts(input) {
+                // The whole of it may be the name of a link.
+                paths.push(text.trim().to_owned());
                 paths.extend(
                     candidates(&text)
                         .filter(|c| c.contains('/') || c.starts_with('~') || *c == "..")
@@ -570,6 +651,8 @@ pub fn paths(name: &str, input: &Value) -> Vec<String> {
         }
         _ => {}
     }
+    // A web address is checked as one.
+    paths.retain(|path| !path.is_empty() && !path.contains("://"));
     paths.sort();
     paths.dedup();
     paths
@@ -579,7 +662,7 @@ pub fn paths(name: &str, input: &Value) -> Vec<String> {
 fn pattern_folder(pattern: &str) -> String {
     let plain: Vec<&str> = pattern
         .split('/')
-        .take_while(|part| !part.contains(['*', '?', '[', '{', '\\']))
+        .take_while(|part| !part.contains(['*', '?', '[']))
         .collect();
     match plain.as_slice() {
         [""] if pattern.starts_with('/') => "/".to_owned(),
@@ -587,16 +670,117 @@ fn pattern_folder(pattern: &str) -> String {
     }
 }
 
-/// The pieces of an argument that could be a path: the whole of it, and each word. A web
-/// address is none; a `file:` one is its path.
+/// The plain patterns a pattern stands for: braces written out, then the whole and each piece
+/// between spaces and commas, since Grep's `glob` may hold several. None for one HyperMe does
+/// not read as the agent's search does.
+fn pieces(pattern: &str) -> Option<Vec<String>> {
+    if pattern.contains('\\') {
+        return None;
+    }
+    let mut left = vec![pattern.to_owned()];
+    let mut plain = Vec::new();
+    while let Some(pattern) = left.pop() {
+        if left.len() + plain.len() > 256 {
+            return None;
+        }
+        // The last `{` holds no other, so nested braces come out from the inside.
+        let Some(open) = pattern.rfind('{') else {
+            if pattern.contains('}') {
+                return None;
+            }
+            plain.push(pattern);
+            continue;
+        };
+        let close = open + pattern[open..].find('}')?;
+        let choices = &pattern[open + 1..close];
+        if choices.contains("..") && !choices.contains(',') {
+            return None;
+        }
+        for choice in choices.split(',') {
+            left.push(format!(
+                "{}{choice}{}",
+                &pattern[..open],
+                &pattern[close + 1..]
+            ));
+        }
+    }
+    let mut pieces = Vec::new();
+    for pattern in plain {
+        // A set may not hold a slash, or the parts of the pattern would be cut wrongly.
+        if pattern.split('/').any(|part| {
+            let mut sets = part.split('[').skip(1);
+            sets.any(|set| !set.contains(']'))
+        }) {
+            return None;
+        }
+        pieces.extend(
+            pattern
+                .split(|c: char| c.is_whitespace() || c == ',')
+                .chain([pattern.as_str()])
+                .map(|piece| piece.trim_start_matches('!').to_owned())
+                .filter(|piece| !piece.is_empty()),
+        );
+    }
+    Some(pieces)
+}
+
+/// Whether some name matches both patterns. `*` is any run, `?` and a set any one character.
+fn both_match(a: &str, b: &str) -> bool {
+    fn tokens(pattern: &str) -> Vec<char> {
+        let mut tokens = Vec::new();
+        let mut set = false;
+        for c in pattern.chars() {
+            match c {
+                ']' if set => set = false,
+                _ if set => {}
+                '[' => {
+                    set = true;
+                    tokens.push('?');
+                }
+                c => tokens.push(c),
+            }
+        }
+        tokens
+    }
+    fn meet(a: &[char], b: &[char]) -> bool {
+        match (a, b) {
+            ([], rest) | (rest, []) => rest.iter().all(|c| *c == '*'),
+            (['*', after @ ..], other) | (other, ['*', after @ ..]) => {
+                (0..=other.len()).any(|skip| meet(after, &other[skip..]))
+            }
+            ([x, a @ ..], [y, b @ ..]) => (x == y || *x == '?' || *y == '?') && meet(a, b),
+        }
+    }
+    let one_star = |tokens: Vec<char>| {
+        let mut tokens = tokens;
+        tokens.dedup_by(|x, y| *x == '*' && *y == '*');
+        tokens
+    };
+    let (a, b) = (one_star(tokens(a)), one_star(tokens(b)));
+    // Many stars would take long to try, and no real pattern has them.
+    a.iter().chain(&b).filter(|c| **c == '*').count() > 5 || meet(&a, &b)
+}
+
+/// The pieces of an argument that could be a path: the whole of it, each word, and what follows
+/// a prefix (`path:/etc`, `@/etc`). A web address is none; a `file:` one is its path.
 fn candidates(text: &str) -> impl Iterator<Item = &str> {
     std::iter::once(text.trim())
         .chain(text.split(|c: char| c.is_whitespace() || "\"'`,;=()<>[]{}|&".contains(c)))
-        .map(|piece| match piece.split_at_checked("file://".len()) {
-            Some((scheme, path)) if scheme.eq_ignore_ascii_case("file://") => {
+        .map(|piece| match piece.split_at_checked("file:".len()) {
+            Some((scheme, path)) if scheme.eq_ignore_ascii_case("file:") => {
+                let path = path.strip_prefix("//").unwrap_or(path);
                 path.strip_prefix("localhost").unwrap_or(path)
             }
             _ => piece,
+        })
+        .filter(|piece| !piece.contains("://"))
+        .flat_map(|piece| {
+            let after = [":/", "@/", ":~", "@~"]
+                .iter()
+                .filter_map(|mark| piece.find(mark))
+                .min()
+                .map(|at| &piece[at + 1..]);
+            std::iter::once(piece).chain(after)
         })
         .map(|piece| {
             let end = piece.trim_end_matches([':', '.', '!', '?']);
@@ -607,7 +791,7 @@ fn candidates(text: &str) -> impl Iterator<Item = &str> {
                 end
             }
         })
-        .filter(|piece| !piece.is_empty() && !piece.contains("://"))
+        .filter(|piece| !piece.is_empty())
 }
 
 /// Whether a piece reads as a file's name and not as a plain word of a sentence: "credentials"
@@ -639,8 +823,7 @@ pub fn shows_secret(policy: &RunPolicy, name: &str, input: &Value, result: &str)
 }
 
 /// What may be the file before a line of Grep's: `name:12:text`, or `name-12-text` around a
-/// match. Without a number, only a name with a dot or a slash: `credentials: x` may be a line of
-/// the one file searched.
+/// match.
 fn grep_files(line: &str) -> impl Iterator<Item = &str> {
     let numbered = |at: usize, end: char| {
         let rest = &line[at + 1..];
@@ -648,17 +831,15 @@ fn grep_files(line: &str) -> impl Iterator<Item = &str> {
         digits > 0 && rest[digits..].starts_with(end)
     };
     let colon = line.find(':').unwrap_or(line.len());
-    let first = &line[..colon];
-    let named = first.contains(['.', '/']) || (colon < line.len() && numbered(colon, ':'));
     line.match_indices('-')
         .filter(move |(at, _)| *at < colon && numbered(*at, '-'))
         .map(|(at, _)| &line[..at])
-        .chain(named.then_some(first))
+        .chain((colon < line.len() && numbered(colon, ':')).then(|| &line[..colon]))
 }
 
 /// The part of a pattern before its first wildcard.
 fn literal_start(pattern: &str) -> &str {
-    let end = pattern.find(['*', '?', '[', '\\']).unwrap_or(pattern.len());
+    let end = pattern.find(['*', '?', '[']).unwrap_or(pattern.len());
     &pattern[..end]
 }
 
@@ -669,10 +850,14 @@ fn parts_of(text: &str) -> Vec<String> {
         .collect()
 }
 
-/// Without case, as the Mac's disk compares names. By way of upper case, so letters that share
-/// one (`ſ` and `s`) are equal too.
+/// Without case, and `ñ` in one form, as the Mac's disk compares names. By way of upper case, so
+/// letters that share one (`ſ` and `s`) are equal too.
 pub(super) fn fold(text: &str) -> String {
-    text.to_uppercase().to_lowercase()
+    if text.is_ascii() {
+        return text.to_ascii_lowercase();
+    }
+    let split: String = text.nfd().collect();
+    split.to_uppercase().to_lowercase().nfd().collect()
 }
 
 #[cfg(test)]

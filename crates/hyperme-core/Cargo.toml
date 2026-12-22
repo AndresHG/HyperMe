@@ -46,6 +46,9 @@ url = "2.5"
 # Undoes percent-encoding before what a deep run sends is compared with what it read (spec 507,
 # R-14a). By url's authors and already in the tree through it; MIT OR Apache-2.0.
 percent-encoding = "2.3"
+# One form for `ñ` and full-width letters before the same comparison, and for file names, as the
+# Mac's disk does. By the unicode-rs team and already in the tree through rmcp; MIT OR Apache-2.0.
+unicode-normalization = "0.1"
 # The Unicode general category of a character, so the untrusted-text wrapper drops every format
 # character (Cf), the tag block included (#416). Already in the tree through jsonschema and rmcp;
 # Apache-2.0.

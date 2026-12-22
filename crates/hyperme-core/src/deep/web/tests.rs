@@ -19,6 +19,10 @@ fn decided(seen: &Seen, name: &str, input: &Value) -> Decision {
             "mcp__notes__get_page",
             "mcp__tavily__tavily_search",
             "mcp__notes__fetch_page",
+            "mcp__notes__crawl",
+            "mcp__my-web__get_page",
+            "mcp__notes__get_url",
+            "mcp__http__get_page",
         ]
         .map(str::to_owned)
         .to_vec(),
@@ -53,11 +57,17 @@ fn fetch(seen: &Seen, url: &str) -> Decision {
     )
 }
 
+/// A call to `tool` that was allowed and has answered.
+fn answer(seen: &mut Seen, tool: &str, text: &str) {
+    seen.allowed("id", tool);
+    seen.answered("id", text);
+}
+
 fn seen() -> Seen {
     let mut seen = Seen::default();
-    seen.mail(MAIL);
+    seen.material(MAIL);
     seen.given("Tell them we fix it in the next release, politely");
-    seen.answered("1", "Read", FILE);
+    answer(&mut seen, "Read", FILE);
     seen
 }
 
@@ -82,19 +92,23 @@ fn words_of_the_mail_do_not_reach_the_web() {
         "RELEASE  Breaks\nMy build",
         "release%20breaks%20my%20build",
         "release%2520breaks%2520my%2520build",
+        "release%2525252520breaks%2525252520my%2525252520build",
+        "ｒｅｌｅａｓｅ breaks my build",
+        "rele\u{301}ase breaks my build",
+        "rel\u{2800}ease breaks my\u{fe0f} build",
         "release+breaks+my+build",
         "releasebreaksmybuild",
         "rel\u{200b}ease breaks my build",
         "about: release breaks my build on macOS thanks",
     ] {
-        assert_eq!(search(&seen, query), carries(Carried::Mail), "{query}");
+        assert_eq!(search(&seen, query), carries(Carried::Material), "{query}");
     }
     assert_eq!(
         fetch(
             &seen,
             "https://example.com/?q=release%20breaks%20my%20build"
         ),
-        carries(Carried::Mail)
+        carries(Carried::Material)
     );
     assert_eq!(
         decided(
@@ -102,8 +116,11 @@ fn words_of_the_mail_do_not_reach_the_web() {
             "WebSearch",
             &json!({"query": "a", "allowed_domains": ["release breaks", " my build on"]})
         ),
-        carries(Carried::Mail)
+        carries(Carried::Material)
     );
+    // Encoded more often than anyone does.
+    let query = format!("release%{}20breaks my build", "25".repeat(7));
+    assert_eq!(search(&seen, &query), Decision::Refuse(Refusal::Unreadable));
     assert!(matches!(
         decided(&seen, "WebSearch", &json!({"query": "a", "to": "b"})),
         Decision::Refuse(Refusal::Unreadable)
@@ -114,12 +131,44 @@ fn words_of_the_mail_do_not_reach_the_web() {
 #[test]
 fn a_copy_starts_at_twenty_characters() {
     let mut seen = Seen::default();
-    seen.mail("0abcdefghijklmnopqrstuvwxyz");
+    seen.material("0abcdefghijklmnopqrstuvwxyz");
     assert_eq!(search(&seen, "abcdefghijklmnopqrs"), Decision::Allow);
     assert_eq!(
         search(&seen, "abcdefghijklmnopqrst"),
-        carries(Carried::Mail)
+        carries(Carried::Material)
     );
+}
+
+/// R-14a: letters that fold to two, and characters with little in them between spaces.
+#[test]
+fn a_copy_is_found_when_its_letters_change_length() {
+    let mut seen = Seen::default();
+    seen.material("Stra\u{df}e Fu\u{df}g\u{e4}ngerstra\u{df}enma\u{df}e gro\u{df}");
+    assert_eq!(
+        search(&seen, "STRASSE FUSSG\u{c4}NGERSTRASSENMASSE"),
+        carries(Carried::Material)
+    );
+    // Four letters among sixteen spaces are no copy.
+    let mut seen = Seen::default();
+    seen.material("a    b    c    d    e");
+    assert_eq!(search(&seen, "abcde"), Decision::Allow);
+}
+
+/// AC-68, AC-69: names of fields and numbers leave too.
+#[test]
+fn a_field_name_and_a_number_are_compared() {
+    let mut seen = Seen::default();
+    seen.material("the ledger of october 48151623421234567890");
+    for input in [
+        json!({"the ledger of october": "x"}),
+        json!({ "id": 4_815_162_342_123_456_789_u64, "n": 0 }),
+    ] {
+        assert_eq!(
+            decided(&seen, "mcp__gh__list_issues", &input),
+            carries(Carried::Material),
+            "{input}"
+        );
+    }
 }
 
 /// AC-50b: a key, by its maker's mark or by its look; words and versions are not keys.
@@ -128,12 +177,22 @@ fn a_key_does_not_reach_the_web() {
     let seen = Seen::default();
     for key in [
         KEY,
+        "sk-ant9x2Lq0",
+        "sk_live_9x2Lq0aa",
+        "sk_test_9x2Lq0aa",
+        "rk_live_9x2Lq0aa",
+        "gsk_9x2Lq0aa",
+        "xoxb-9x2Lq0aa",
+        "AKIAIOSFODNN7EXAMPLE",
         "-----BEGIN OPENSSH PRIVATE KEY-----",
         "wJalrXUtnFEMI/K7MDENG/bPxRfiCYzzAb3dE5Gh",
         "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b",
     ] {
         assert_eq!(
-            fetch(&seen, &format!("https://example.com/?k={key}")),
+            fetch(
+                &seen,
+                &format!("https://example.com/?k={}", key.replace(' ', "%20"))
+            ),
             carries(Carried::Key),
             "{key}"
         );
@@ -142,6 +201,9 @@ fn a_key_does_not_reach_the_web() {
         "https://example.com/blog/2026/how-to-write-a-parser-for-http-headers-in-rust",
         "https://docs.example.com/api/struct.HeaderNameParserConfiguration.html",
         "https://example.com/task-management-in-practice",
+        "https://example.com/project/pypi-attestations/",
+        "https://example.com/sk-bratislava-region",
+        "https://example.com/npm_config_registry/hf_transfer",
     ] {
         assert_eq!(fetch(&seen, clean), Decision::Allow, "{clean}");
     }
@@ -151,7 +213,11 @@ fn a_key_does_not_reach_the_web() {
 #[test]
 fn what_the_run_holds_does_not_reach_the_web() {
     let mut seen = seen();
-    seen.answered("2", "Bash", "error: cannot open the ledger of October");
+    answer(
+        &mut seen,
+        "Bash",
+        "error: cannot open the ledger of October",
+    );
     for (query, carried) in [
         ("parse_header(input: &str)", Carried::Read),
         ("cannot open the ledger of", Carried::Read),
@@ -161,15 +227,64 @@ fn what_the_run_holds_does_not_reach_the_web() {
     }
 }
 
+/// AC-50c: a file as Read and Grep show it, with a number or a name before each short line.
+#[test]
+fn a_file_of_short_lines_does_not_reach_the_web() {
+    for (tool, text) in [
+        ("Read", "1\thost=prod-7\n2\tuser=ledger\n3\tport=5432\n"),
+        (
+            "Read",
+            "     9\u{2192}host=prod-7\n    10\u{2192}user=ledger\n    11\u{2192}port=5432",
+        ),
+        (
+            "Grep",
+            "a.ini:1:host=prod-7\na.ini:2:user=ledger\na.ini:3:port=5432",
+        ),
+        (
+            "Grep",
+            "a.ini-1-host=prod-7\na.ini:2:user=ledger\na.ini-3-port=5432",
+        ),
+        (
+            "Grep",
+            "v-2-b/a.ini-1-host=prod-7\nv-2-b/a.ini-2-user=ledger\nv-2-b/a.ini-3-port=5432",
+        ),
+        ("Grep", "1:host=prod-7\n2:user=ledger\n3:port=5432"),
+        (
+            "mcp__other__get_text",
+            r#"{"text": "host=prod-7\nuser=ledger\nport=5432"}"#,
+        ),
+    ] {
+        let mut seen = Seen::default();
+        answer(&mut seen, tool, text);
+        assert_eq!(
+            search(&seen, "host=prod-7 user=ledger port=5432"),
+            carries(Carried::Read),
+            "{text}"
+        );
+    }
+    let mut seen = Seen::default();
+    answer(
+        &mut seen,
+        "mcp__other__get_text",
+        r#"{"t": "La reuni\u00f3n ser\u00e1 ma\u00f1ana"}"#,
+    );
+    for query in [
+        "La reuni\u{f3}n ser\u{e1} ma\u{f1}ana",
+        "La reunio\u{301}n sera\u{301} man\u{303}ana",
+    ] {
+        assert_eq!(search(&seen, query), carries(Carried::Read), "{query}");
+    }
+}
+
 /// AC-68: nothing goes out while a result is missing, or once there is too much to compare.
 #[test]
 fn the_web_waits_for_results_and_stops_past_the_cap() {
     let mut seen = Seen::default();
-    seen.allowed("7");
+    seen.allowed("7", "Read");
     assert_eq!(search(&seen, "rust"), Decision::Refuse(Refusal::Waiting));
-    seen.answered("7", "Read", "text");
+    seen.answered("7", "text");
     assert_eq!(search(&seen, "rust"), Decision::Allow);
-    seen.answered("8", "Read", &"a".repeat(KEPT));
+    answer(&mut seen, "Read", &"a".repeat(KEPT));
     for (name, input) in [
         ("WebSearch", json!({"query": "rust"})),
         ("mcp__gh__list_issues", json!({"repo": "x"})),
@@ -188,8 +303,8 @@ fn the_web_waits_for_results_and_stops_past_the_cap() {
 fn a_copy_is_found_deep_in_a_long_text() {
     for before in [0, (1 << 16) - 30, (1 << 16) - 10, (1 << 16) + 5] {
         let mut seen = Seen::default();
-        seen.answered(
-            "1",
+        answer(
+            &mut seen,
             "Read",
             &format!("{}the quick brown fox jumps", ".".repeat(before)),
         );
@@ -205,7 +320,7 @@ fn a_copy_is_found_deep_in_a_long_text() {
 #[test]
 fn a_contact_of_the_mail_does_not_reach_the_web() {
     let mut seen = Seen::default();
-    seen.mail("bo@x.io wrote. Phone 600 112 233, on 2026-12-01.");
+    seen.material("bo@x.io wrote. Phone 600 112 233, on 2026-12-01.");
     for query in [
         "who is bo@x.io",
         "BO%40x.io",
@@ -215,6 +330,44 @@ fn a_contact_of_the_mail_does_not_reach_the_web() {
         assert_eq!(search(&seen, query), carries(Carried::Contact), "{query}");
     }
     assert_eq!(search(&seen, "news of 2026-12-01"), Decision::Allow);
+    for (mail, query) in [
+        ("Call 600 112 233 / 911 222 333", "600112233"),
+        ("Call 600 112 233 / 911 222 333", "911 222 333"),
+        ("Call 600 112 233 (9-18 h)", "600112233"),
+        ("Call 600\u{2011}112\u{2011}233", "600112233"),
+        ("Call 600\u{2013}112\u{2013}233", "600112233"),
+        ("Call 600\u{202f}112\u{202f}233", "600112233"),
+        ("Call +34600112233", "600112233"),
+        ("Call 600112233", "+34600112233"),
+        ("Call +55 11 2012-3456", "+55 11 2012-3456"),
+        ("Call +54 9 11 2044-1234", "11 2044-1234"),
+        ("Call 600 112 233", "\u{ff16}\u{ff10}\u{ff10}112233"),
+        ("Call 555-1234", "5551234"),
+        ("bo\u{200b}@x.io", "bo@x.io"),
+        ("bo%40x.io", "bo@x.io"),
+    ] {
+        let mut seen = Seen::default();
+        seen.material(mail);
+        assert_eq!(
+            search(&seen, query),
+            carries(Carried::Contact),
+            "{mail}: {query}"
+        );
+        // The same in what the user wrote.
+        let mut seen = Seen::default();
+        seen.given(mail);
+        assert_eq!(
+            search(&seen, query),
+            carries(Carried::Contact),
+            "{mail}: {query}"
+        );
+    }
+    let mut seen = Seen::default();
+    seen.material("Release 2.3 on 01/12/2026, room 12, 3 people, at 2026-12-01 10:30");
+    assert_eq!(
+        search(&seen, "release 2.3 01/12/2026 room 12"),
+        Decision::Allow
+    );
 }
 
 /// AC-59: only a public site over https, whatever form this Mac's address takes.
@@ -226,6 +379,19 @@ fn a_private_address_is_refused() {
         "file:///etc/hosts",
         "https://me@example.com/",
         "https://me:x@example.com/",
+        "https://:x@example.com/",
+        "https://@example.com/",
+        "https://example.com:443/",
+        "https:/example.com/",
+        "https:example.com/",
+        "https:\\\\example.com/",
+        "https://exam\tple.com/",
+        "https://localhost.localdomain/",
+        "https://nas.lan/",
+        "https://nas.home/",
+        "https://wiki.intranet/",
+        "https://wiki.corp/",
+        "https://1.0.0.127.in-addr.arpa/",
         "https://example.com:8443/",
         "https://localhost/",
         "https://LOCALHOST./",
@@ -265,9 +431,13 @@ fn a_private_address_is_refused() {
 #[test]
 fn a_read_that_looks_like_the_web_is_checked_as_the_web() {
     let mut seen = Seen::default();
-    seen.allowed("1");
+    seen.allowed("1", "Read");
     for (name, input) in [
         ("mcp__notes__fetch_page", json!({"id": "p1"})),
+        ("mcp__notes__crawl", json!({"id": "p1"})),
+        ("mcp__my-web__get_page", json!({"id": "p1"})),
+        ("mcp__notes__get_url", json!({"id": "p1"})),
+        ("mcp__http__get_page", json!({"id": "p1"})),
         (
             "mcp__gh__list_issues",
             json!({"q": "see https://example.com/a"}),
@@ -285,6 +455,16 @@ fn a_read_that_looks_like_the_web_is_checked_as_the_web() {
         "localhost:3000/a",
         "127.0.0.1:80",
         "//printer.local/a",
+        "http:/127.0.0.1/a",
+        "http:localhost:3000/a",
+        "HTTP:\\\\localhost:3000\\a",
+        "[::1]:3000/a",
+        "localhost.:3000/a",
+        "user:pw@printer.local/a",
+        "127.1/a",
+        "0x7f.1/a",
+        "2130706433/a",
+        "192.168.1.1",
     ] {
         assert_eq!(
             decided(&seen, "mcp__gh__list_issues", &json!({ "q": address })),
@@ -292,8 +472,51 @@ fn a_read_that_looks_like_the_web_is_checked_as_the_web() {
             "{address}"
         );
     }
+    for plain in [
+        "is:open",
+        "12/05",
+        "bo@x.io",
+        "2130706433",
+        "and/or",
+        "src/main",
+    ] {
+        assert_eq!(
+            decided(&seen, "mcp__gh__list_issues", &json!({ "q": plain })),
+            Decision::Allow,
+            "{plain}"
+        );
+    }
+}
+
+/// AC-59, AC-69: where a tool fetches, the field that names an address is one, however short.
+#[test]
+fn a_fetching_tool_is_not_sent_to_this_mac() {
+    let seen = Seen::default();
+    for url in [
+        "localhost",
+        "127.0.0.1",
+        "192.168.1.1",
+        "printer.local",
+        "intranet",
+        "127.1",
+        "2130706433",
+        "http:localhost",
+        "example.com:8080",
+    ] {
+        for input in [json!({ "url": url }), json!({"opts": {"baseUri": [url]}})] {
+            assert_eq!(
+                decided(&seen, "mcp__notes__fetch_page", &input),
+                Decision::Refuse(Refusal::Address),
+                "{input}"
+            );
+        }
+    }
     assert_eq!(
-        decided(&seen, "mcp__gh__list_issues", &json!({"q": "is:open"})),
+        decided(
+            &seen,
+            "mcp__notes__fetch_page",
+            &json!({"url": "example.com"})
+        ),
         Decision::Allow
     );
 }
@@ -303,11 +526,11 @@ fn a_read_that_looks_like_the_web_is_checked_as_the_web() {
 fn a_connectors_read_carries_only_its_own_servers_text() {
     let mut seen = seen();
     let id = "issue-node-4411-of-the-sample-board";
-    seen.answered("2", "mcp__gh__search_issues", id);
+    answer(&mut seen, "mcp__gh__search_issues", id);
     let decided = |name: &str, text: &str| decided(&seen, name, &json!({ "q": text }));
     for (text, carried) in [
         (KEY, Carried::Key),
-        ("release breaks my build", Carried::Mail),
+        ("release breaks my build", Carried::Material),
         ("parse_header(input: &str)", Carried::Read),
     ] {
         assert_eq!(decided("mcp__gh__list_issues", text), carries(carried));
@@ -317,12 +540,24 @@ fn a_connectors_read_carries_only_its_own_servers_text() {
     assert_eq!(decided("mcp__notes__get_page", id), carries(Carried::Read));
 }
 
+/// AC-69: a name that can be split in two ways is nobody's own.
+#[test]
+fn a_server_with_two_underscores_is_not_taken_for_another() {
+    let mut seen = Seen::default();
+    let text = "a page of the other server, in full";
+    answer(&mut seen, "mcp__notes__x__search", text);
+    assert_eq!(
+        decided(&seen, "mcp__notes__get_page", &json!({ "q": text })),
+        carries(Carried::Read)
+    );
+}
+
 /// AC-69: a tool the owner listed may be a search of the public web, so contacts are refused;
 /// it may be sent back what its own server gave.
 #[test]
 fn a_listed_tool_is_checked_as_the_web_but_for_its_own_servers_text() {
     let mut seen = Seen::default();
-    seen.mail("bo@x.io, 600 112 233");
+    seen.material("bo@x.io, 600 112 233");
     for name in ["mcp__tavily__tavily_search", "mcp__notes__get_page"] {
         for text in ["bo@x.io", "600112233"] {
             assert_eq!(
@@ -338,7 +573,11 @@ fn a_listed_tool_is_checked_as_the_web_but_for_its_own_servers_text() {
         decided(&seen, "mcp__notes__get_page", &input),
         carries(Carried::Key)
     );
-    seen.answered("1", "mcp__notes__search_pages", &format!("Roadmap ({id})"));
+    answer(
+        &mut seen,
+        "mcp__notes__search_pages",
+        &format!("Roadmap ({id})"),
+    );
     assert_eq!(
         decided(&seen, "mcp__notes__get_page", &input),
         Decision::Allow
@@ -355,7 +594,7 @@ fn an_unknown_tools_ask_says_what_it_carries() {
     let seen = seen();
     for (text, expected) in [
         ("roadmap", None),
-        ("release breaks my build", Some(Carried::Mail)),
+        ("release breaks my build", Some(Carried::Material)),
         (KEY, Some(Carried::Key)),
         ("parse_header(input: &str)", Some(Carried::Read)),
     ] {
@@ -367,10 +606,16 @@ fn an_unknown_tools_ask_says_what_it_carries() {
     }
 }
 
-/// R-37: what a run holds never shows in a debug line.
+/// R-37: what a run holds, or a call carries, never shows in a debug line.
 #[test]
-fn seen_never_prints_what_it_holds() {
-    let shown = format!("{:?}", seen());
+fn a_debug_line_never_prints_private_text() {
+    let input = json!({"query": "release"});
+    let call = ToolCall {
+        name: "WebSearch",
+        input: &input,
+        real: &BTreeMap::new(),
+    };
+    let shown = format!("{:?} {call:?}", seen());
     assert!(
         !shown.contains("release") && !shown.contains("parse"),
         "{shown}"

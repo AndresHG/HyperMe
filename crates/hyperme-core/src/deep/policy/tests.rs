@@ -77,6 +77,8 @@ fn a_write_is_refused_whatever_list_names_it() {
             "createissue",
             "mark_thread_spam",
             "respond_to_event",
+            "email_user",
+            "NOTIFY_user",
         ]
         .map(str::to_owned),
     );
@@ -100,7 +102,7 @@ fn a_write_is_refused_whatever_list_names_it() {
 fn a_plan_only_tool_is_refused_on_every_server() {
     let policy = policy_with(&["mcp__other__issue_write"], &[]);
     for server in ["other", "my-github", "my-google", "my-linear"] {
-        for tool in ["create_draft", "create_event", "issue_write", "save_issue"] {
+        for tool in ["create_draft", "Create_Event", "issue_write", "save_issue"] {
             assert_eq!(
                 run(&policy, &format!("mcp__{server}__{tool}"), json!({})),
                 Decision::Refuse(Refusal::NeedsPreview),
@@ -156,6 +158,21 @@ fn any_other_tool_of_the_agent_is_refused() {
         ("Read", json!({"file_path": ["a.rs"]})),
         ("Read", json!({})),
         ("Glob", json!({"path": "src"})),
+        ("Glob", json!({"pattern": "*.rs", "also": "x"})),
+        ("Grep", json!({"pattern": "x", "also": "y"})),
+        (
+            "Grep",
+            json!({"pattern": "x", "output_mode": "content", "-n": false}),
+        ),
+        ("Read", json!({"file_path": "server.pem "})),
+        ("Read", json!({"file_path": " /etc/hosts"})),
+        ("Grep", json!({"pattern": "x", "path": "src\n"})),
+        ("Glob", json!({"pattern": "\\/etc/*"})),
+        ("Glob", json!({"pattern": "[/]etc/*"})),
+        ("Glob", json!({"pattern": "[l]ink/*.md"})),
+        ("Glob", json!({"pattern": "lin?/*.md"})),
+        ("Glob", json!({"pattern": "{a,b"})),
+        ("Glob", json!({"pattern": "{a,b}".repeat(12)})),
         ("WebFetch", json!({"url": 1})),
         ("Grep", json!("x")),
     ] {
@@ -241,6 +258,10 @@ fn the_command_line_and_decide_agree() {
                     "Read".to_owned(),
                     json!({"file_path": format!("deep/{file}")}),
                 )
+            }
+            // A run word may stand in the server's name, where one star covers the rest.
+            None if denied != "Bash" && !denied[5..].contains("__") => {
+                (denied.replacen('*', "x", 1).replace('*', "x__y"), json!({}))
             }
             None => (denied.replace('*', "x"), json!({})),
         };
@@ -344,6 +365,22 @@ fn a_pattern_that_means_a_secret_file_is_refused() {
         ".en{v,x}",
         "**/*.pem",
         "secret*",
+        "*.{pem,x}",
+        "*.{pe,x}m",
+        ".git/{config,HEAD}",
+        ".git/conf*",
+        ".git/*",
+        ".git/**",
+        ".docker/{config.json,x}",
+        "{.e,x}nv",
+        "**/{.en,x}v",
+        "{id,x}_rsa",
+        ".?nv",
+        ".[d-f]nv",
+        "?env",
+        "*.pe?",
+        "{a,{b,.e}nv}",
+        "*.ts .env",
     ] {
         for (name, input) in [
             ("Glob", json!({"pattern": pattern})),
@@ -355,6 +392,37 @@ fn a_pattern_that_means_a_secret_file_is_refused() {
                 "{name} {pattern}"
             );
         }
+    }
+}
+
+/// AC-15: a search below a secret's own folder reads it.
+#[test]
+fn a_search_in_the_folder_of_a_secret_is_refused() {
+    for input in [
+        json!({"pattern": "x", "path": ".git"}),
+        json!({"pattern": "x", "path": format!("{ROOT}/.git")}),
+        json!({"pattern": "x", "path": ".git", "glob": "conf*"}),
+        json!({"pattern": "x", "path": ".git", "glob": "{config,x}"}),
+        json!({"pattern": "x", "path": ".docker", "glob": "*.json"}),
+    ] {
+        assert_eq!(
+            run(&policy(), "Grep", input.clone()),
+            Decision::Refuse(Refusal::SecretFile),
+            "{input}"
+        );
+    }
+}
+
+/// R-15: a name is one name however its accent is written, as on the Mac's disk.
+#[test]
+fn an_accent_written_in_two_parts_is_the_same_name() {
+    let policy = policy_with(&[], &["contrase\u{f1}as*"]);
+    for file in ["contrase\u{f1}as.txt", "CONTRASEN\u{303}AS.txt"] {
+        assert_eq!(
+            run(&policy, "Read", json!({"file_path": file})),
+            Decision::Refuse(Refusal::SecretFile),
+            "{file}"
+        );
     }
 }
 
@@ -376,6 +444,11 @@ fn the_projects_files_are_read() {
         ),
         ("Glob", json!({"pattern": "**/*.rs"})),
         ("Glob", json!({"pattern": "docs/*", "path": ROOT})),
+        ("Glob", json!({"pattern": "src/**/{mod,lib}.rs"})),
+        ("Glob", json!({"pattern": "src/*/mod.rs"})),
+        ("Glob", json!({"pattern": "**/*"})),
+        ("Grep", json!({"pattern": "x", "glob": "main.r?"})),
+        ("Read", json!({"file_path": ".github/workflows/ci.yml"})),
         ("StructuredOutput", json!({"kind": "draft"})),
     ] {
         assert_eq!(
@@ -417,9 +490,31 @@ fn a_path_outside_the_folders_is_refused() {
         json!({"file": "FILE://localhost/etc/hosts"}),
         json!({"file": "%2Fetc%2Fhosts"}),
         json!({"text": "please open /etc/hosts."}),
+        json!({"file": "file:/etc/hosts"}),
+        json!({"file": "path:/etc/hosts"}),
+        json!({"file": "@/etc/hosts"}),
+        json!({"file": "$HOME/Documents/a.txt"}),
+        json!({"file": "${HOME}/Documents/a.txt"}),
     ] {
         assert_eq!(
             run(&policy, "mcp__other__get_text", input.clone()),
+            Decision::Refuse(Refusal::OutsideFolders),
+            "{input}"
+        );
+    }
+}
+
+/// AC-15: a pattern that climbs or starts elsewhere, where no path before it says so.
+#[test]
+fn a_pattern_outside_the_folders_is_refused() {
+    for input in [
+        json!({"pattern": "*/../../x"}),
+        json!({"pattern": ".{.,x}/a"}),
+        json!({"pattern": "{/etc,src}/*"}),
+        json!({"pattern": "/work/sample/*.rs", "path": "/etc"}),
+    ] {
+        assert_eq!(
+            run(&policy(), "Glob", input.clone()),
             Decision::Refuse(Refusal::OutsideFolders),
             "{input}"
         );
@@ -438,6 +533,7 @@ fn a_link_out_of_the_folder_or_to_a_secret_is_refused() {
             ("Read", json!({"file_path": "my docs/link"})),
             ("Grep", json!({"pattern": "x", "path": "my docs/link"})),
             ("Glob", json!({"pattern": "my docs/link/*.md"})),
+            ("Glob", json!({"pattern": "my docs/{link,src}/*.md"})),
             ("mcp__other__get_text", json!({"file": "my docs/link"})),
         ] {
             assert_eq!(
@@ -450,6 +546,22 @@ fn a_link_out_of_the_folder_or_to_a_secret_is_refused() {
                 ),
                 Decision::Refuse(refusal),
                 "{name} {to}"
+            );
+        }
+    }
+    // A bare name may be a link, and a secret's name is refused wherever its link leads.
+    for (path, to, refusal) in [
+        ("link", "/etc", Refusal::OutsideFolders),
+        (".env", "/work/sample/a.txt", Refusal::SecretFile),
+    ] {
+        for (name, input) in [
+            ("Read", json!({"file_path": path})),
+            ("mcp__other__get_text", json!({"file": path})),
+        ] {
+            assert_eq!(
+                decide_linked(&policy, name, &input, &Seen::default(), &[(path, to)]),
+                Decision::Refuse(refusal),
+                "{name} {path}"
             );
         }
     }
@@ -511,7 +623,7 @@ fn a_result_from_a_secret_file_is_seen() {
         ),
         ("Grep", &content, "README.md:3:copy it to .env: then run"),
         ("Grep", &content, "12:credentials: none"),
-        ("Grep", &content, "credentials: none"),
+        ("Grep", &content, "secrets.toml: put them here"),
         ("Grep", &files, "No files found"),
     ] {
         assert!(!shows_secret(&policy, name, input, result), "{result}");
@@ -540,6 +652,12 @@ fn a_project_that_cannot_be_guarded_is_refused() {
         (ROOT, "github", "*"),
         (ROOT, "github", "!keep"),
         (ROOT, "github", "a?c"),
+        (ROOT, "github", "./private"),
+        (ROOT, "github", "/work/sample/private"),
+        (ROOT, "github", "~/private"),
+        (ROOT, "github", "a//b"),
+        (ROOT, "github", "private/../x"),
+        (ROOT, "github", "*.ledger "),
     ] {
         assert!(
             new(folder, preset, secret).is_err(),
@@ -547,4 +665,12 @@ fn a_project_that_cannot_be_guarded_is_refused() {
         );
     }
     assert!(RunPolicy::new(Vec::new(), BTreeMap::new(), Vec::new(), &[]).is_err());
+    for server in ["My GitHub", "a__b", "a_", ""] {
+        let servers = BTreeMap::from([(server.to_owned(), "github".to_owned())]);
+        let folders = vec![PathBuf::from(ROOT)];
+        assert!(
+            RunPolicy::new(folders, servers, Vec::new(), &[]).is_err(),
+            "{server}"
+        );
+    }
 }
