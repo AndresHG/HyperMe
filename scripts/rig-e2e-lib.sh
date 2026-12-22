@@ -3714,18 +3714,25 @@ panel_box_cancel_verdict() {
   if [ "$4" != "$5" ]; then echo "a dictation was done after Esc while listening (newest done ${4:-none}, then ${5:-none})"; bad=1; fi
   return "$bad"
 }
-# AC-10 (`chat`): the box takes the cursor (`ask_focus`), "Note:  end" is typed into it with real
+# AC-10 (`chat`): a real click on the box gives it the cursor (Swift's `ask_focus`, then Rust's
+# `focus_box`; the live night of 21 December 2026: a first click on the box of a panel that is not
+# key never reached it, and the rig's own `ask_focus` hid that), "Note:  end" is typed into it with real
 # keys and the caret moved back after "Note: " with ←; a scripted dictation (/rig/press) says
 # "Listening…" then "Writing…" under the box, a ↵ while "Writing…" shows sends nothing, and the
 # cleaned words land at the caret. Then "Keep this" typed over the whole text (⌘A), a second press
 # and Esc in the box (`ask_escape`) while listening: the dictation is cancelled and nothing lands.
 panel_dictation_into_box() {
-  local t=panel_dictation_into_box why before was text="Note:  end"
+  local t=panel_dictation_into_box why before was at text="Note:  end"
   if why=$(panel_open); then
-    if ! panel_event 5; then
-      why="ask_focus reached no panel"
+    if ! at=$(panel_point "$work/panel/tree.jsonl" ask); then
+      why="no ask box with a frame to click"
+    elif ! real_gesture click "${at% *}" "${at#* }"; then
+      why="no real click on the ask box (RIG_GESTURE: ${RIG_GESTURE:-not set})"
     elif ! until_n 5 box_focused; then
-      why="the box did not take the cursor after ask_focus"
+      panel_keep "$t-clicked"
+      rw list > "$work/panel/$t-windows.tsv" 2> /dev/null
+      cp "$work/perf.log" "$work/panel/$t-perf.log" 2> /dev/null
+      why="a real click on the ask box at $at did not give it the cursor (Rust: $(grep -o -E 'ask_focus_[a-z]*|panel_event_5' "$work/perf.log" 2> /dev/null | tail -1 | grep . || echo 'no ask_focus'); windows on screen at that point, highest layer first: $(awk -F'\t' -v x="${at% *}" -v y="${at#* }" '$5 == 1 && x >= $6 && x < $6 + $8 && y >= $7 && y < $7 + $9 { print $4 "\t" $3 " layer " $4 " " $6 "," $7 " " $8 "x" $9 " " $10 }' "$work/panel/$t-windows.tsv" 2> /dev/null | sort -t "$(printf '\t')" -k1,1nr | cut -f2 | paste -sd ';' - | grep . || echo unknown))"
     elif ! box_type "$text" 4; then
       why="no real keys typed '$text' into the box (RIG_GESTURE: ${RIG_GESTURE:-not set})"
     elif ! until_n 3 box_text_is "$text"; then

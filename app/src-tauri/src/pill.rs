@@ -358,6 +358,15 @@ pub fn panel_sync(showing: bool, native_bubble: bool) -> PanelSync {
     }
 }
 
+/// Whether the pill's page draws anything for a view of `kind` (`None`: no view). The native
+/// quick panel as the slot's sheet (spec 1049 R-14b) leaves the page empty: Swift draws the
+/// panel. Then the empty, transparent panel beside Hyper lets clicks through as at rest; it
+/// took them, over the ask box's middle, and a real click on the box never reached it
+/// (e2e::panel_dictation_into_box, live::panel_ask_box_cursor, 21 December 2026).
+pub fn page_draws(kind: Option<&str>, native_panel: bool) -> bool {
+    kind.is_some_and(|k| !(native_panel && k == "sheet"))
+}
+
 /// How the pill's panel gives the keyboard back to the app in front (spec 391, R-24).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum KeyBack {
@@ -2576,6 +2585,30 @@ mod tests {
         assert_eq!(answer_replaced(None, &alert), None);
     }
 
+    /// Spec 1049 R-14b, #1181: while the native quick panel is the slot's sheet the pill's
+    /// panel draws nothing and lets clicks through, so a click on the ask box under it reaches
+    /// the native panel; the web sheet, a pill or a card on the panel still take clicks.
+    #[test]
+    fn the_pill_panel_lets_clicks_through_while_the_native_panel_is_the_sheet() {
+        let native = panel_sync(page_draws(Some("sheet"), true), true);
+        assert_eq!(
+            native,
+            PanelSync {
+                ordered_in: true,
+                ignores_mouse: Some(true)
+            }
+        );
+        for (kind, native_panel) in [("sheet", false), ("listening", true), ("card", true)] {
+            assert_eq!(
+                panel_sync(page_draws(Some(kind), native_panel), true).ignores_mouse,
+                Some(false),
+                "{kind}, native panel {native_panel}"
+            );
+        }
+        assert!(!page_draws(None, true));
+        assert!(!page_draws(None, false));
+    }
+
     /// Spec 391, R-52: the pill's first frame is no slower than 0.1's. WebKit stops drawing an
     /// ordered-out panel and takes about 45 ms to wake it (gate, 3 December 2026: 158 ms with the
     /// panel ordered out, 112 ms with the bead keeping it on screen), so with the native bubble
@@ -3985,7 +4018,7 @@ mod draft_card_tests {
         assert!(!held_may_rise(None, true));
         assert!(!held_may_rise(Some("card"), true));
         assert!(!held_may_rise(Some("card"), false));
-        assert!(!held_may_rise(Some(crate::sheet_panel::KIND), false));
+        assert!(!held_may_rise(Some("sheet"), false));
     }
 
     /// Spec 577 AC-15 (R-4, R-17): after Hyper is dragged, the Draft's frame is the sheet's

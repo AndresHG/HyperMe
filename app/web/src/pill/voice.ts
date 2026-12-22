@@ -1,6 +1,6 @@
 // The voice in the pill: a row of white bars that ripple out from the centre with the input level
 // while recording (U-14), and a line with a small violet light while HyperMe works (U-15).
-// Drawn on a canvas, 30 frames a second, only while the pill is visible and moving.
+// Drawn on a canvas once per display frame (issue 1194), only while the pill is visible and moving.
 
 const BARS = 11;
 const BAR_W = 3;
@@ -9,8 +9,10 @@ const HEIGHT = 20;
 const MIN = 3;
 export const WIDTH = BARS * BAR_W + (BARS - 1) * GAP;
 const CENTRE = (BARS - 1) / 2;
-const FRAME_MS = 1000 / 30; // 30 frames a second, only while visible
-const SMOOTH = 1 - Math.exp(-FRAME_MS / 80); // about 80 ms of smoothing
+// The ripple: each bar takes the level this long after its neighbour nearer the centre. Time, not
+// frames, so it looks the same at 60 and 120 Hz (issue 1194).
+const RIPPLE_MS = 1000 / 30;
+const SMOOTH_MS = 80; // about 80 ms of smoothing
 const SETTLE_MS = 160; // bars to line after release (U-15)
 const LIGHT_MS = 1400; // one run of the light, there and back
 const TRACK = '#3a3a44';
@@ -26,11 +28,13 @@ export class Voice {
   private motion: Motion = 'still';
   private target = 0; // the last level from the microphone, 0 to 1
   private smooth = 0;
-  private readonly history = new Array<number>(CENTRE + 1).fill(0); // [0] now, [d] d frames ago
+  // The smoothed level at each recent frame, newest first, as long as the ripple reaches back.
+  private history: { t: number; v: number }[] = [];
   private readonly heights = new Array<number>(BARS).fill(MIN);
   private since = 0; // when the current motion began
   private raf = 0;
   private lastFrame = 0;
+  private ratio = 0;
   /** Frames drawn, for the check that nothing runs while hidden. */
   frames = 0;
 
@@ -41,13 +45,22 @@ export class Voice {
     const ctx = canvas.getContext('2d');
     if (!ctx) throw new Error('no 2D canvas');
     this.ctx = ctx;
+    this.fit();
+    document.addEventListener('visibilitychange', () => (document.hidden ? this.stop() : this.animate()));
+  }
+
+  /** Sizes the canvas for the display's resolution, when it changed (AC-3: a screen of another
+   *  resolution takes effect at the next recording). */
+  private fit() {
     const ratio = window.devicePixelRatio || 1;
+    if (ratio === this.ratio) return;
+    this.ratio = ratio;
+    const canvas = this.ctx.canvas;
     canvas.width = Math.round(WIDTH * ratio);
     canvas.height = Math.round(HEIGHT * ratio);
     canvas.style.width = WIDTH + 'px';
     canvas.style.height = HEIGHT + 'px';
-    ctx.scale(ratio, ratio);
-    document.addEventListener('visibilitychange', () => (document.hidden ? this.stop() : this.animate()));
+    this.ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
   }
 
   /** The microphone's level, 0 to 1. */
@@ -62,8 +75,9 @@ export class Voice {
     this.motion = motion;
     this.since = performance.now();
     if (motion === 'voice' && was !== 'voice') {
+      this.fit();
       this.target = this.smooth = 0;
-      this.history.fill(0);
+      this.history = [];
       this.heights.fill(MIN);
       this.lastFrame = this.since;
       this.ctx.clearRect(0, 0, WIDTH, HEIGHT);
@@ -75,17 +89,32 @@ export class Voice {
 
   private step(now: number) {
     const reduce = this.reduce.matches;
-    this.smooth += (this.target - this.smooth) * SMOOTH;
-    this.history.pop();
-    this.history.unshift(this.smooth);
+    const dt = Math.max(0, now - this.lastFrame);
+    this.smooth += (this.target - this.smooth) * (1 - Math.exp(-dt / SMOOTH_MS));
+    this.history.unshift({ t: now, v: this.smooth });
+    const reach = now - (CENTRE + 1) * RIPPLE_MS;
+    while (this.history.length > 2 && (this.history[this.history.length - 2]?.t ?? now) < reach) this.history.pop();
     for (let i = 0; i < BARS; i++) {
       // Each bar takes the level a frame after its neighbour nearer the centre. With Reduce
       // motion they all take the level now, without the ripple or the idle stir.
-      const value = reduce ? this.smooth : (this.history[Math.round(Math.abs(i - CENTRE))] ?? 0);
+      const value = reduce ? this.smooth : this.at(now - Math.abs(i - CENTRE) * RIPPLE_MS);
       // Silence keeps the bars low but never flat, so the pill still looks alive.
       const alive = reduce ? 0 : 0.6 * (1 + Math.sin(now / 260 + i * 0.9));
       this.heights[i] = Math.min(HEIGHT, MIN + alive + (HEIGHT - MIN) * value * (shape[i] ?? 1));
     }
+  }
+
+  /** The smoothed level at time `t`, between the two frames around it; 0 before the first. */
+  private at(t: number): number {
+    for (let k = 0; k < this.history.length; k++) {
+      const newer = this.history[k];
+      if (!newer || newer.t > t) continue;
+      const later = this.history[k - 1];
+      if (!later) return newer.v;
+      const f = (t - newer.t) / (later.t - newer.t || 1);
+      return newer.v + (later.v - newer.v) * f;
+    }
+    return 0;
   }
 
   private drawBars(heightOf: (i: number) => number) {
@@ -130,17 +159,15 @@ export class Voice {
   private readonly frame = (now: number) => {
     this.raf = 0;
     if (this.motion === 'still') return;
-    if (now - this.lastFrame >= FRAME_MS - 2) {
-      this.lastFrame = now;
-      this.frames++;
-      this.ctx.clearRect(0, 0, WIDTH, HEIGHT);
-      if (this.motion === 'voice') {
-        this.step(now);
-        this.drawBars((i) => this.heights[i] ?? MIN);
-      } else {
-        this.drawWorking(now);
-      }
+    this.frames++;
+    this.ctx.clearRect(0, 0, WIDTH, HEIGHT);
+    if (this.motion === 'voice') {
+      this.step(now);
+      this.drawBars((i) => this.heights[i] ?? MIN);
+    } else {
+      this.drawWorking(now);
     }
+    this.lastFrame = now;
     if (!document.hidden) this.raf = requestAnimationFrame(this.frame);
   };
 
