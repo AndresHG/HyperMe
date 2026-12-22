@@ -12,7 +12,7 @@ the real Claude Code on this Mac, in place of Anthropic. Fixtures are invented.
 
 | # | Slice | Criteria | Size | Needs | Reviews |
 | --- | --- | --- | --- | --- | --- |
-| 1 | **The policy.** `decide`, its table and order, the deny list, the secret, web and argument checks | AC-12 to AC-17, AC-50a to AC-50e, AC-59, AC-68, AC-69, AC-71 (the rule), AC-72, AC-76 | M | O-1, O-2, O-10 | two security |
+| 1 | **The policy.** `decide`, its table and order, the deny list, the secret, web and argument checks | AC-12 to AC-17, AC-50a to AC-50e, AC-59, AC-68, AC-69, AC-71 (the rule), AC-72, AC-76 | M | O-1, O-2, O-6, O-10 | two security |
 | 2 | **The Claude Code adapter.** The command line and environment, the messages in and out, the two-step start check, the tripwire, the run's states and the ask queue, all proved on lines of text without starting a program | AC-7 (the list), AC-10, AC-11, AC-13 (the line), AC-19, AC-30 (no permission update), AC-35 to AC-38, AC-41 (the check), AC-54 to AC-56, AC-60, AC-66, AC-67 (the mark), AC-70, AC-74 | M | 1 | two security |
 | 3 | **One mail read for both drafts.** `read_for_reply` taken out of `draft::prepare`; nothing changes for the user | AC-6 (the thread's half), R-8 | S | none | one |
 | 4 | **The runner and the contract check.** Start, stop and clean up the process; the fake agent; the stand-in model; the check and its record | AC-5, AC-7, AC-8 (finding it), AC-9 (the comparison), AC-30 (settings unchanged), AC-46 to AC-48 and AC-50f (the process side), AC-57, AC-58, AC-67 (the real program) | M | 2 | two security |
@@ -33,7 +33,9 @@ the real Claude Code on this Mac, in place of Anthropic. Fixtures are invented.
   `runtime.rs` or `pill.rs`.
 - **Hosted Macs.** 1 to 4 are proved on Linux, but any change under `crates/**` still starts the end-to-end
   job once a pull request is ready. Keep each a draft until reviewed, so it costs one Mac run each.
-- **If O-6 is still open**, slice 1 ships the strict answer; his yes changes one row of the table.
+- **O-6 was answered yes on 23 December 2026**: built in slice 1 as its own commit.
+- **O-11 is open** (a project's own tool servers). The strict version is built meanwhile; the recommended answer adds a
+  row to slice 4's contract check and an attack to slice 8, and no code.
 
 ## Each slice
 

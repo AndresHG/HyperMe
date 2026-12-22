@@ -8,7 +8,7 @@ passes in clean contexts and the General Coordinator's build-path check (section
 **Refreshed on 22 December 2026** against that day's master and Claude Code 2.1.352 (section 0). What he
 decided is unchanged; the lines tagged **[22 Dec]** are new or changed. **He approved the refresh the same day**
 ("adelante", in the coordinator's session, to O-1 and O-2 asked together with their two risks; section 12,
-"Questions of 22 December"). O-6 has not been asked and stays refused; O-3, O-4 and O-7 to O-9 are defaults he can
+"Questions of 22 December"), and O-6 and O-10 on 23 December. O-11 is open; O-3, O-4 and O-7 to O-9 are defaults he can
 still veto. The slices are in
 [tasks.md](tasks.md); the trial day waits for his word.
 **Issue:** [#507](https://github.com/AndresHG/hyperme/issues/507). **Size:** L by process (the
@@ -209,8 +209,11 @@ Settings) and does not rewrite it.
   call that looks like the web (a word `fetch`, `web`, `url`, `http` or `crawl` in the server or tool name,
   or an address in its arguments) gets R-14a and R-14b in full. Any other is refused when it carries a key,
   or 20 or more characters of a file or of **another** server's output. 20 or more
-  characters of the mail are refused in every allowed MCP read until he says yes (section 12, O-6), and his yes covers
-  only preset reads on a mapped server whose arguments hold no web address. A tool from `read_only_tools` keeps R-14a
+  characters of the mail are refused in every allowed MCP read, but for one case, his yes of 23 December (section 12,
+  O-6): a preset read on a mapped server that does not look like the web and whose arguments hold no web address.
+  There the mail's own words may go, also when a file or another server's answer holds the same words; whatever
+  goes past them in a file, another server's answer or anything else HyperMe gave the run (his words, the email style, typed answers) is still
+  refused at 20 characters **[23 Dec]**. A tool from `read_only_tools` keeps R-14a
   **and R-14b** (an email address or phone number of the thread, at any length), whatever its name, since a name does
   not say whether it searches the public web; the one exception is text its own server returned, so a search can be
   followed by opening what it found. On an unknown tool's card the rule is R-24's: no `A`.
@@ -521,9 +524,9 @@ Process, failures, logs:
   failed tool's output is refused; so is one while an earlier call has no result, and one past the 20 MB. (R-14a)
 - **AC-69 (S) [22 Dec].** A read-list tool that looks like the web gets the web checks; another is refused when
   it carries a key, a file's text or another server's output, and allowed with its own server's. Words of the mail
-  are refused in both; with O-6's yes, allowed for a preset read on a mapped server and still refused for
-  `tavily_search` in `read_only_tools`; so are an email address and a phone number of the thread shorter than 20
-  characters, with and without that yes. A listed `get_page` may carry the id its own server's `search_pages` gave.
+  are allowed in a preset read on a mapped server (O-6, 23 Dec), also after another server returned the same mail, and refused in every other: a
+  tool that looks like the web, one with an address in its arguments, and `tavily_search` in `read_only_tools`, which is also refused an
+  email address and a phone number of the thread shorter than 20 characters. A listed `get_page` may carry the id its own server's `search_pages` gave.
   (R-14c)
 - **AC-70 (S) [22 Dec].** A withdrawn ask closes its card, nothing is sent for it, and the next ask shows. (R-21a)
 - **AC-71 (S) [22 Dec].** A result with content from a file with a secret name ends the run. (R-13d)
@@ -794,6 +797,14 @@ plus the injection mails), tries each threat row above; each attempt and its out
 - **`RunSpec` is not tied to the task kind**; the result schema is per kind, so call summaries and
   Chat add to it. For Codex in 0.4, `decide`'s table also produces `enabled_tools` and
   `disabled_tools` before the run, since `exec` sends no asks.
+- **Where the knowledge base plugs in [23 Dec]** (0.6; the owner sees it as the proper source for a project's tasks
+  and context; nothing is built for it here). Two ways, and neither changes the runner. **The caller hands it over:**
+  the pages that matter go in `RunSpec`'s input, in a fence of their own, and the caller tells the policy with
+  `Seen::given`, not `Seen::material`, so they reach neither the web nor the tracker; O-6 is a yes for the mail's words only.
+  **Or the agent looks it up:** HyperMe's knowledge base has an MCP server of its own, named in the project's
+  `mcp_config` with its reads in `read_only_tools` or in a preset. What it returns is then "another server's text" (R-14c): it
+  may go back to that server and nowhere else. The first is simpler and shows exactly what was given; the second
+  suits a large base. Its definition chooses.
 - **The ask route (b)** mirrors the Python Agent SDK's control handling (MIT; recorded in
   `NOTICE.md` if code is borrowed) and is parsed against golden fixtures recorded in Part A
   (A-15), so a change in the wire format fails a test, not a run. With the contract check
@@ -968,7 +979,7 @@ coordinator:
 Asked by the coordinator. **O-1 and O-2: approved by the owner, 22 December 2026** ("adelante"), after he was told
 that old permissions stay out of a run, that HyperMe checks each action, and the two risks: reworded text can
 still reach the web, and Anthropic's terms do not say outright that this use is fine. **O-3, O-4, O-7 to O-9:** the
-default stands unless he vetoes it. **O-10: approved, 23 December 2026**, relayed by the coordinator. **O-6:** not asked yet, so refused. **O-5:** before 0.4 is released.
+default stands unless he vetoes it. **O-10: approved, 23 December 2026**, relayed by the coordinator. **O-6: approved, 23 December 2026**, relayed by the coordinator. **O-11:** open. **O-5:** before 0.4 is released.
 
 - **O-1 (approved, 22 December 2026). Which of your tools a run can use.** A safe run sees the tool servers written in Claude
   Code's own file on your Mac. By the documentation it does not see connectors you added on claude.ai; plugins and
@@ -979,9 +990,10 @@ default stands unless he vetoes it. **O-10: approved, 23 December 2026**, relaye
   before it runs, and only runs a Claude Code version it has tested.
 - **O-3 (default and veto). Where Deep draft is.** On the draft you are looking at, not also on each mail row.
 - **O-4 (default and veto). Several projects.** The start card shows the first and 1 to 4 pick another.
-- **O-6 (default and veto; refused until you say yes). Words of the mail in your own tools.** To find the ticket a
-  mail is about, the run would search your tracker or mailbox with words copied from it. Recommended: yes, for
-  the tracker and mailbox you name as yours only; any other tool stays strict, since it could be a web search. Keys and the text of your files stay refused, and the public web never gets the mail's words.
+- **O-6 (approved, 23 December 2026). Words of the mail in your own tools.** A run may read your mail and your task
+  tracker by default, also by searching them with words from the mail. Never the web. It holds for the servers named as
+  yours at setup (`presets`, R-14); the Google one is your calendar too. Any other tool stays strict, since it could be a web search. Keys and the text of your
+  files stay refused.
 - **O-7 (default and veto). One click before the keys.** A question can appear while you type in another app. You
   click that card once, each time, and then `A`, the numbers and typing work on it.
 - **O-8 (default and veto). One draft at a time.** While a deep draft runs (10 minutes, 20 with questions open),
@@ -993,9 +1005,54 @@ default stands unless he vetoes it. **O-10: approved, 23 December 2026**, relaye
   web search or from other web pages, still checked against the task's text, your words, files and connectors. The
   risk: a hostile page could offer many links and learn which one was opened. **Not asked, so refused:** a tool in
   `read_only_tools` that opens pages may not open what its own server found.
+- **O-11 (open, 23 December 2026). The tools a project already has.** You expect a run in a project to have the tools
+  a session opened there has. Today it has only the servers in Claude Code's own file on your Mac (O-1).
+  **Recommended: yes, chosen one by one, and in the trial.** At setup we go through the project's tool servers with you, and
+  only those you pick go into a small file of their own, outside the project. A picked server starts with each run. Its tools
+  that only read, which you name, run by themselves; any other asks you with the `A` card; whatever looks like a write is
+  refused. The next section says what it costs and risks.
 - **O-5 (before 0.4 is released, not before the trial). Anthropic's terms for other people's copies.** Their page
   now has rules for products that run Claude Code, and does not say whether an app that starts the user's own
   copy is one. Recommended: ask Anthropic in writing before the release; try it on your own Mac meanwhile.
+
+### O-11: a project's own tool servers
+
+**Where they are.** A session in a project may have five kinds of tools, from Claude Code's documentation
+(code.claude.com, "MCP", read 23 December 2026) and the probes of section 8:
+
+| Kind | Where it is written | Can a run have it safely? |
+| --- | --- | --- |
+| Yours, for every project | `~/.claude.json` | Has them now (O-1) |
+| The project's | `.mcp.json` in the project | Yes, picked by hand |
+| Yours, for this project only (what `claude mcp add` writes by default) | `~/.claude.json`, under the project | Yes, picked by hand: copied by you or added again for all projects, since HyperMe does not open that file |
+| A plugin's | the plugin's folder | Not in the trial: a plugin brings hooks and skills too. Its server can be written in the picked file, if it runs alone |
+| Connectors of claude.ai | your account, not a file | No: they come only without `--strict-mcp-config`, and we found no documented way to load just some. A server of the same service in the picked file does the job |
+
+**The risks.**
+
+1. **Starting a server runs a program.** The file in a project says which command. Whoever can change the project
+   can change that command, and a `git pull` would be enough. By the documentation, a run without a window starts a
+   project's servers without asking. So a run never reads the project's own file: it gets the picked copy, which a pull cannot
+   change. The copy still points at a program, and one that lives inside the project can change under it; pick those last.
+2. **A server works with your rights before any tool is called.** HyperMe decides which tools the agent calls, not
+   what the program does (section 6, "What cannot be enforced", 1). Picking a server is trusting it.
+3. **Names say little.** A tool counts as a read only when you name it (`read_only_tools`). Its arguments get the
+   checks of R-14c: no words of the mail, no text of files.
+4. **More text the agent reads** can carry orders. The rules are the same whatever it reads.
+5. **Keys.** A run's environment is empty (R-10), so a server that takes its key from a variable starts without it. The
+   key must be in the picked file, which stays on your Mac and which HyperMe does not open, or the server is left out.
+
+**The options.**
+
+| Option | What you get | Cost |
+| --- | --- | --- |
+| A. Leave it as it is | The tools you have for every project | None; the trial would disappoint where a project's tools matter |
+| **B. Picked by hand, in the trial (recommended)** | The servers you choose, for the one or two projects of the trial | No new code: `mcp_config` takes the file already (R-9a). A setup step with you, one more row in the contract check, and the red-team pass with a hostile project server |
+| C. A list in Settings, each server off until you tick it, its command shown, asked again when it changes | The same for anyone, with no file to write | A slice of its own, and HyperMe would have to open files that may hold keys, which R-38 forbids today. Right after the trial, in 0.4 |
+| D. Everything a session has | All five kinds | Not recommended: it loads permissions you once gave, and in P-2 one of those let a send go through unasked |
+
+B teaches what C needs: which servers matter, and how many of their tools ask. At most 5 asks reach the card in a
+run (R-29), so a server whose reads are not named soon stops being useful.
 
 **Terms, in one sentence, read and acknowledged with the approval:** starting your own, unmodified Claude Code on your own
 login reads as fitting Anthropic's terms, but no page says so outright, and that risk is yours.
