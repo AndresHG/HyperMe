@@ -15,10 +15,12 @@ History and the calendar scroll more smoothly.
 ### Added
 
 - A dictation may last 5 minutes; it was 2. In the last 10 seconds the pill counts down, with one
-  soft sound at the start when the start and stop sounds are on. A limit you had not changed moves
-  to 5 minutes by itself; set your own in Settings → Advanced, "Maximum length" (#1233).
-- A to-do that comes from a GitHub or Linear issue has **Open**, which opens the issue's page in
-  your browser (#1167).
+  soft sound at the start when the start and stop sounds are on; it stays silent if HyperMe mutes
+  audio while you dictate and something is playing. A limit under 30 seconds has no countdown. A
+  limit you had not changed moves to 5 minutes by itself; set your own in Settings → Advanced,
+  "Maximum length (s)" (#1233).
+- In Home, a to-do that comes from a GitHub or Linear issue has **Open**, which opens the issue's
+  page in your browser (#1167).
 
 ### Changed
 
@@ -26,18 +28,18 @@ History and the calendar scroll more smoothly.
   punctuation stay as they were, and code editors and terminals are left alone (#1179).
 - A long dictation waits a little longer for its cleaned text before it is pasted without cleanup:
   a quarter of a second more for each 100 words, and at most 3.25 seconds in all by default (#1233).
+- With Speechmatics and OpenAI, a retry or a fallback of a long dictation waits longer for its text:
+  up to 4 and a half minutes for 5 minutes of speech; it was 30 seconds (#1233).
 - GitHub and Linear to-dos show each service's own mark (#1167).
 - The calendar scrolls with your fingers and settles on the hour; it used to jump an hour at a
   time (#1191).
-- Switches, the first-run walkthrough and the voice bars move more smoothly, and with Reduce motion
-  on the switches and the walkthrough do not animate (#1190, #1194).
+- Switches, the first-run walkthrough, and the voice bars of the pill you see when Hyper is hidden
+  move more smoothly. With Reduce motion on, the walkthrough no longer animates (#1190, #1194).
 
 ### Fixed
 
 - Chats older than 30 days were deleted each time HyperMe started, even with "Keep chats for"
   set to longer or without a limit. Chats already deleted cannot be brought back (#1183).
-- At launch, the history's size limit could delete a dictation that still fitted once old chats
-  had gone (#1185).
 - Ticking off a to-do whose GitHub or Linear issue is already closed no longer offers to close it
   (#1138).
 - In History, scrolling up through a long list keeps your place (#1191).

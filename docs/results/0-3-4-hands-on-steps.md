@@ -1,8 +1,9 @@
 # 0.3.4: every hands-on step, in one place
 
 **Draft, 22 December 2026.** The scope is the coordinator's proposal, which the owner may still
-change. Steps N-4 to N-9 and N-11 are for work that is not on `master` yet (PRs 1248 and 1198); if one of
-those moves to a later version, its steps go with it. No candidate is named yet, and no step has
+change. Steps N-4 to N-11 are for work that is not on `master`
+yet (N-4 to N-7 and N-10: PR 1248; N-8, N-9 and most of N-11: PR 1198); if one of those moves to a
+later version, its steps go with it. No candidate is named yet, and no step has
 run on one.
 
 0.3.4 ships what was merged since v0.3.3 (`CHANGELOG.md`, 0.3.4). Of its 11 steps, a machine runs
@@ -20,8 +21,8 @@ answer as the real ones do. The live steps use real clicks, keys and scrolling. 
 steps use his own copy, microphone and keys.
 
 **The live steps and the hidden panel.** The live job runs the native quick panel, which 0.3.4
-ships switched off. While `live::panel_click_outside` is red (#1213), the report ends with
-`# exit 1`, and the ledger then fails every step tagged `live` in it, N-7 to N-9 included, even
+ships switched off. While `live::panel_click_outside` is red (#1213), the report ends with an exit
+other than 0, and the ledger then fails every step tagged `live` in it, N-7 to N-9 included, even
 when its own check is ok.
 
 Hidden in 0.3.4, and so not here: the native quick panel (spec 1049, slices 0 to 5 and their fixes
@@ -29,9 +30,11 @@ Hidden in 0.3.4, and so not here: the native quick panel (spec 1049, slices 0 to
 
 Shipped with no step here, and why:
 
-- #1183, chats deleted at launch (PR 1184), and #1185, the first cleanup at launch (PR 1231):
-  tests on real stores, and on the data folder of every released version
+- #1183, chats deleted at launch (PR 1184), and #1185, the first cleanup at launch (PR 1231; no
+  released version had it with the choices Settings offers): tests on real stores,
+  and on the data folder of every released version
   (`chats::a_launch_keeps_threads_older_than_the_default_days`,
+  `chats::the_first_cleanup_at_launch_expires_threads_before_the_size_limit`,
   `upgrade_fixtures::fixtures_keep_their_rows_whatever_the_date`). Seeing it by hand needs a chat
   more than 30 days old. No E2E of the running app.
 - #1190 and #1194, motion (PRs 1195 and 1196): page tests in WebKit that read the running
@@ -41,7 +44,8 @@ Shipped with no step here, and why:
 - #1161, links in Chat (PR 1227, not merged yet): the page test `home-chat-links`. The E2E test
   that covers it clicks the link in the hidden panel, not in Home.
 - #1224, the timing of a dictation's first sample (PR 1230, not merged yet) and its follow-up
-  (no pull request yet): local traces only; nothing on screen changes.
+  (no pull request yet): local traces only; nothing on screen changes. The
+  follow-up brings two E2E tests of its own.
 
 ## Dictation and Today (stand-ins)
 
@@ -50,9 +54,9 @@ Shipped with no step here, and why:
 | N-1 | [#1179](https://github.com/AndresHG/hyperme/issues/1179) (PR 1180) | "HyperMe Dev", cleanup on | "Dictate about 60 words or more, in two topics." | The text is in two paragraphs, with the same words | MACHINE: E2E; the cleanup stand-in returns one block of 63 words [run: e2e::a_long_dictation_is_pasted_in_paragraphs] | `crates/hyperme-core/src/tone.rs` |
 | N-2 | [#1167](https://github.com/AndresHG/hyperme/issues/1167) (PR 1169) | A to-do from a GitHub issue and one from a Linear issue | "In Home's Today, point at each row and press Open." | Each opens its own issue's page; a to-do of your own has no Open | MACHINE: E2E; the rig records the address in place of opening the browser [run: e2e::todays_issue_rows_open_their_page] | `app/web/src/home/` (Today) |
 | N-3 | [#1138](https://github.com/AndresHG/hyperme/issues/1138) (PR 1170) | A to-do from a GitHub issue that is already closed on GitHub | "Tick the to-do." | It is done, and there is no offer to close the issue | MACHINE: E2E, ticked in the hidden native panel; Home's Today uses the same command (`tasks_act`), and no test ticks it there [run: e2e::panel_closed_issue_offers_nothing] | `app/src-tauri/src/tasks/commands.rs` |
-| N-4 | [#1233](https://github.com/AndresHG/hyperme/issues/1233) AC-2, AC-3 (PR 1248, not merged yet) | A short maximum length (30 s on the rig), Hyper hidden | "Hold the key past the limit." | The pill counts from 0:10 to 0:01 at one width, then the words are written | MACHINE: E2E [run: e2e::a_dictation_at_its_limit_counts_down] | `app/web/src/pill/Pill.svelte` |
-| N-5 | As N-4 | As N-4 | "The same, hands-free." | The same, and the ✕ and ✓ stay | MACHINE: E2E [run: e2e::a_hands_free_dictation_counts_down] | As N-4 |
-| N-6 | #1233 AC-7 (PR 1248, not merged yet) | A `config.toml` with the limit as 0.3.2 wrote it (120) | "Start the app." | The limit is 300 | MACHINE: E2E [run: e2e::an_old_length_limit_is_raised] | `crates/hyperme-core/src/config/length.rs` |
+| N-4 | [#1233](https://github.com/AndresHG/hyperme/issues/1233) AC-2, AC-3 (PR 1248, not merged yet) | A short maximum length (30 s on the rig), Hyper hidden | "Hold the key past the limit." | The pill counts from 0:10 to 0:01 at one width, then the dictation ends as done | MACHINE: E2E [run: e2e::a_dictation_at_its_limit_counts_down] | `app/web/src/pill/Pill.svelte` |
+| N-5 | As N-4 | As N-4 | "The same, hands-free." | The same, in the hands-free pill | MACHINE: E2E [run: e2e::a_hands_free_dictation_counts_down] | As N-4 |
+| N-6 | #1233 AC-7 (PR 1248, not merged yet) | A `config.toml` with the limit as 0.3.3 and earlier wrote it (120) | "Start the app." | The limit is 300 | MACHINE: E2E [run: e2e::an_old_length_limit_is_raised] | `crates/hyperme-core/src/config/length.rs` |
 
 ## Real key and mouse events (live checks, hosted Mac)
 
@@ -69,5 +73,5 @@ his own speech and cleanup keys.
 
 | # | Item (source) | Precondition | Action | Expected | Who | Where the text is |
 | --- | --- | --- | --- | --- | --- | --- |
-| N-10 | #1233 AC-4 to AC-6 (PR 1248, not merged yet) | Start and stop sounds on, and "mute while dictating" on; the speakers, not a headset; Settings → Advanced, "Maximum length" set to 40 | "Talk for 40 seconds without stopping, with nothing playing. Do it again with music playing. Listen to both in History. Then set Maximum length back to 300." | At 30 seconds the countdown starts at 0:10. With nothing playing there is one soft sound, and History's audio has your voice without it. With music there is no sound, and no music in History's audio | A real speaker into a real microphone, and whether the sound is soft enough [person: P1] | `crates/hyperme-platform/src/sounds.rs` |
+| N-10 | #1233 AC-4 to AC-6 (PR 1248, not merged yet) | Settings → General: "Start and stop sounds" and "Mute audio while dictating" on. Settings → Advanced: "Maximum length (s)" set to 40. The speakers, not a headset. Every music or video app and tab closed: a paused one can count as playing | "Talk for 40 seconds without stopping, with nothing playing. Do it again with music playing. Listen to both in History. Then set "Maximum length (s)" back to 300." | At 30 seconds the countdown starts at 0:10, and at the end the dictation stops by itself. With nothing playing, one extra soft sound comes with 0:10, and History's audio has your voice without it. With music, no sound comes with 0:10, and History's audio has no music after its first quarter second. The usual start and stop sounds play both times | A real speaker into a real microphone, and whether the sound is soft enough [person: P1] | `crates/hyperme-platform/src/sounds.rs` |
 | N-11 | #1191 and [#1190](https://github.com/AndresHG/hyperme/issues/1190) (PR 1198, not merged yet; PR 1195) | Home open, with a long History | "Flick through History and over the Calendar, then turn a switch in Settings off and on." | It feels smooth and nothing jumps | Taste; N-8 and N-9 have already proved that nothing jumps [person: P3] | `app/web/src/home/` |
