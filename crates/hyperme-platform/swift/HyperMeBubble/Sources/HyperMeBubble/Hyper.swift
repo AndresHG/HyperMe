@@ -895,7 +895,8 @@ final class HyperLayer: CALayer {
         colourButtons()
         showButtons(lie: lie)
         CATransaction.commit()
-        placeCountdown()
+        // Out of it the digits fade where they are, as the bars do.
+        if on { placeCountdown() }
         // Into hands-free the bars move at once: the next level, 1/30 s later, would cut a slide
         // short. Out of it they stay as they are while the pill morphs away (review of PR 515:
         // no jump from seven to eleven); the next pill lays out all eleven with its first level.

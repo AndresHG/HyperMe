@@ -1378,12 +1378,13 @@ count_looks() { # <jq change to the ten looks> <what follows them>
 counted=""
 after='[{kind:"working",label:"",width:120,bars:true}]'
 for change in . '.[:9]' 'reverse' '.[3].width = 140' '.[3].bars = true' '.[3].kind = "locked"'; do
-  if (setup countdown > /dev/null; countdown_verdict "$(count_looks "$change" "$after")"); then counted="${counted}y"; else counted="${counted}n"; fi
+  if (setup countdown > /dev/null; countdown_verdict "$(count_looks "$change" "$after")" recording); then counted="${counted}y"; else counted="${counted}n"; fi
 done
-if (setup countdown > /dev/null; countdown_verdict "$(count_looks . '[]')"); then counted="${counted}y"; else counted="${counted}n"; fi
-if [ "$counted" = ynnnnnn ]; then
-  pass "the countdown check needs each second in order, no bars, one width and an end"
+if (setup countdown > /dev/null; countdown_verdict "$(count_looks . '[]')" recording); then counted="${counted}y"; else counted="${counted}n"; fi
+if (setup countdown > /dev/null; countdown_verdict "$(count_looks . "$after")" locked); then counted="${counted}y"; else counted="${counted}n"; fi
+if [ "$counted" = ynnnnnnn ]; then
+  pass "the countdown check needs each second in order, no bars, one width, its own kind and an end"
 else
-  fail "the countdown check needs each second in order, no bars and one width and an end ($counted, not ynnnnnn)"
+  fail "the countdown check needs each second in order, no bars and one width and an end ($counted, not ynnnnnnn)"
 fi
 exit "$total_failures"

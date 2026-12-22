@@ -277,9 +277,11 @@ final class HandsFreeTests: XCTestCase {
         XCTAssertLessThanOrEqual(hyper.countdownText.frame.maxX, hyper.finishButton.frame.minX)
         XCTAssertEqual(hyper.finishButton.opacity, 1)
         XCTAssertEqual(controller.panel.frame, frame)
+        let place = hyper.countdownText.frame
         controller.apply(.activity(.working))
         XCTAssertEqual(hyper.countdownText.opacity, 0)
         XCTAssertEqual(shown(), 0, "no bars flash as the digits go")
+        XCTAssertEqual(hyper.countdownText.frame, place, "the digits fade where they stood")
         controller.apply(.countdown(8))
         XCTAssertEqual(controller.state.countdown, 0, "late: the dictation has ended")
         controller.apply(.activity(.listening))

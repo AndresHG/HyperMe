@@ -147,8 +147,8 @@ tests="$tests panel_shortcut_hyper_hidden"
 # #1233 AC-7: in the same start, whose first config has the length limit as 0.3.2 wrote it.
 tests="$tests an_old_length_limit_is_raised"
 # #1233 AC-2, AC-3: the pill counts the last ten seconds of a dictation at its limit, in a start of
-# its own (`countdown`).
-tests="$tests a_dictation_at_its_limit_counts_down"
+# its own (`countdown`): one held, then one hands-free.
+tests="$tests a_dictation_at_its_limit_counts_down a_hands_free_dictation_counts_down"
 tests="$tests the_google_stand_in_saw_nothing_forbidden restart_quits_a_test_copy"
 # The scenario's Google account (rig/google.rs) and the day answer's line when mail is not
 # updating (pill.rs, MAIL_OFF).
@@ -456,38 +456,48 @@ pill_watch() {
 }
 pill_looks() { js pill "return (window.__looks || []).map(l => JSON.parse(l))"; }
 counted_to() { pill_looks | jq -e --arg l "$1" 'any(.[]; .label == $l)' > /dev/null 2>&1; }
-# countdown_verdict <looks>: 0:10 to 0:01 once each and in order, in the recording pill, without
-# its bars, at the width the pill recorded at, and gone from the pill after them.
+# countdown_verdict <looks> <recording or locked>: 0:10 to 0:01 once each and in order, in that
+# kind of pill (locked is hands-free, with its ✕ and ✓), without its bars, at the width the pill recorded at, and gone from the pill after them.
 countdown_verdict() {
-  echo "$1" | jq -e '
+  echo "$1" | jq -e --arg kind "$2" '
     [.[] | select(.label | test("^0:[0-9]{2}$"))] as $count
-    | ([.[] | select(.kind == "recording" and .label == "" and .bars)] | last) as $before
+    | ([.[] | select(.kind == $kind and .label == "" and .bars)] | last) as $before
     | [$count[].label] == ["0:10","0:09","0:08","0:07","0:06","0:05","0:04","0:03","0:02","0:01"]
       and (last | .label | test("^0:[0-9]{2}$") | not)
-      and all($count[]; .kind == "recording" and (.bars | not) and .width == $before.width)
+      and all($count[]; .kind == $kind and (.bars | not) and .width == $before.width)
   ' > /dev/null 2>&1
 }
-# AC-2, AC-3: the press is held past the limit; the pill counts down, and the words are written.
-a_dictation_at_its_limit_counts_down() {
-  local why="" looks
+# counts_down <test> <kind> <shot> <dictations done after it>
+counts_down() {
+  local why="" looks done_after=$4
   pill_watch
   if ! until_n 90 counted_to "0:05"; then
     why="the pill never said 0:05"
   else
-    shot pill countdown
+    shot pill "$3"
   fi
   if [ -z "$why" ] && ! until_n 30 counted_to "0:01"; then why="the pill never said 0:01"; fi
   # shellcheck disable=SC2329 # called through until_n
-  limit_done() { [ "$(sql "SELECT count(*) FROM dictations WHERE state = 'done'")" = 1 ]; }
+  limit_done() { [ "$(sql "SELECT count(*) FROM dictations WHERE state = 'done'")" = "$done_after" ]; }
   if [ -z "$why" ] && ! until_n 30 limit_done; then
-    why="not one done dictation: $(sql "SELECT group_concat(state) FROM dictations")"
+    why="not $done_after done: $(sql "SELECT group_concat(state) FROM dictations")"
   fi
   # shellcheck disable=SC2329 # called through until_n
   count_gone() { pill_looks | jq -e 'last | .label | test("^0:[0-9]{2}$") | not' > /dev/null 2>&1; }
   if [ -z "$why" ] && ! until_n 10 count_gone; then why="the seconds stay on the pill after the dictation"; fi
   looks=$(pill_looks)
-  if [ -z "$why" ] && ! countdown_verdict "$looks"; then why="the countdown is not as asked"; fi
-  report a_dictation_at_its_limit_counts_down "${why:+$why; what the pill showed: $looks}"
+  if [ -z "$why" ] && ! countdown_verdict "$looks" "$2"; then why="the countdown is not as asked"; fi
+  # The next test sees only its own dictation.
+  js pill "window.__looks = []; return true" > /dev/null
+  report "$1" "${why:+$why; what the pill showed: $looks}"
+}
+# AC-2, AC-3: the press is held past the limit; the pill counts down, and the words are written.
+a_dictation_at_its_limit_counts_down() {
+  counts_down a_dictation_at_its_limit_counts_down recording countdown 1
+}
+# The same hands-free, 30 s after the first ended: the pill keeps its hands-free look.
+a_hands_free_dictation_counts_down() {
+  counts_down a_hands_free_dictation_counts_down locked countdown-hands-free 2
 }
 
 # Issue 1021, AC-5: the scripted press dictates "Kyper, add buy oat milk to my list" through the
@@ -5155,7 +5165,7 @@ start_of() {
     panel_box_takes_a_dictation | panel_idle_close) echo idle ;;
     panel_holds_cards) echo cards ;;
     panel_shortcut_hyper_hidden | an_old_length_limit_is_raised) echo hidden ;;
-    a_dictation_at_its_limit_counts_down) echo countdown ;;
+    a_dictation_at_its_limit_counts_down | a_hands_free_dictation_counts_down) echo countdown ;;
     a_near_form_of_the_name_routes) echo name ;;
     a_dictation_through_assemblyai_reaches_history) echo assemblyai ;;
     chat_answers_in_the_language_of_the_question) echo lang ;;

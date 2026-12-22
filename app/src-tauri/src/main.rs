@@ -272,15 +272,13 @@ fn main() {
             // One shared config.toml for every command (read once, reloaded when it changes).
             // Spec 560 (R-32, R-33): an older file's models move to [models] first, once.
             #[cfg(target_os = "macos")]
-            let migrated = {
+            let (migrated, limit_raised) = {
                 let config = runtime::data_dir(app.handle()).join("config.toml");
                 let migrated = hyperme_core::config_file::migrate_models_at(&config);
                 // #1233 AC-7: the 120 s limit HyperMe wrote becomes 300 s, once.
-                if hyperme_core::config_file::raise_max_length_at(&config) {
-                    tracing::info!("config.toml: dictation.max_length_s raised from 120 to 300");
-                }
+                let limit_raised = hyperme_core::config_file::raise_max_length_at(&config);
                 tauri::Manager::manage(app, hyperme_core::config_file::ConfigFile::new(config));
-                migrated
+                (migrated, limit_raised)
             };
             // #480: Text Input Sources may only be asked on the main thread, which `setup` runs
             // on; card keys then read the remembered answer from any thread.
@@ -326,7 +324,12 @@ fn main() {
             runtime::start(app.handle(), menu);
             // After start, which installs the log.
             #[cfg(target_os = "macos")]
-            migrated.log();
+            {
+                migrated.log();
+                if limit_raised {
+                    tracing::info!("config.toml: dictation.max_length_s raised from 120 to 300");
+                }
+            }
             #[cfg(target_os = "macos")]
             if native_bubble::mac::waiting() {
                 tracing::info!("no screen to place Hyper on yet: waiting for one (#602)");
