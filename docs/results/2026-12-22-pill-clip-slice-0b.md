@@ -66,7 +66,9 @@ window: it can catch only an unpainted strip, not a misalignment.
   coordinates are not documented, so AppKit's and top-left, points and pixels, are all tried). A
   frame with no screenRect, in a step whose old and new frames are the same size, is `unplaced`
   and inconclusive; one whose screenRect matches neither is `other`. A clean drag step therefore
-  means the moved window was seen. Screen rects matched this run: —
+  means the moved window was seen. A match counts only when the image's own size is that window's
+  too. Each step's screenRect and the reading that matched are in the run's `screenrect` lines.
+  Screen rects matched this run (from `run.sh`'s "Screen rects matched" line): —
 - Each block's event draws one point of the pattern again with its own colour (the point under the
   window's top-left), so the canvas changes and every block gives a new complete frame, a move alone
   included; what is read does not change.

@@ -16,9 +16,12 @@
 #     step from being clean;
 #   - the whole run is inconclusive, never clean, when the harness did not finish (no `# end`) or
 #     was refused; what it saw before that still counts;
-#   - when the header's display tick is missing or outside 4 to 42 ms, or the page size before the
-#     first case was not read, or came after a step or a case's page size, or came twice, the run
-#     is not judged either; nor when the baseline line is malformed;
+#   - the run is not judged either when the header's display rate is missing or under 24 a second,
+#     or its display tick is missing or outside 4 to 42 ms; when the stream stopped (`# stopped`);
+#     when the page size before the first case was not read, came after a step or a case's page
+#     size, or came twice; or when the baseline line is malformed;
+#   - an `inner` line that is not four fields with whole numbers leaves that case's page size not
+#     read, and the case inconclusive; `screenrect` lines are evidence only, not judged;
 #   - a step line that is not ten fields with numbers where numbers go, or a step seen twice, makes
 #     its case inconclusive; a frame of the right size whose place on screen was not read
 #     (`unplaced`) is inconclusive like another size;
@@ -32,7 +35,12 @@ clip_verdict() {
   [ -r "$1" ] || { echo "overall inconclusive: no results file $1"; return 2; }
   awk -F '\t' '
     BEGIN { split("centre end clamp switch drag", order, " "); ncase = 5; tick = 0 }
-    /^# clip / { if (match($0, /tick_ms=[0-9.]+/)) tick = substr($0, RSTART + 8, RLENGTH - 8) + 0; next }
+    /^# clip / {
+      if (match($0, /tick_ms=[0-9.]+/)) tick = substr($0, RSTART + 8, RLENGTH - 8) + 0
+      if (match($0, / fps=[0-9]+/)) { fps = substr($0, RSTART + 5, RLENGTH - 5) + 0; hasfps = 1 }
+      next
+    }
+    /^# stopped/ { stopped = substr($0, 3); next }
     /^# refused/ { refused = substr($0, 3); next }
     /^# end/ { ended = 1; next }
     /^#/ { next }
@@ -40,12 +48,12 @@ clip_verdict() {
     # or case page size: one that came late may already hide a change.
     $1 == "inner" && $2 == "-" {
       if (begun || firsts++) { latesize = 1; next }
-      if ($3 ~ /^[0-9]+$/ && $4 ~ /^[0-9]+$/) { w0 = $3; h0 = $4; sized = 1 }
+      if (NF == 4 && $3 ~ /^[0-9]+$/ && $4 ~ /^[0-9]+$/) { w0 = $3; h0 = $4; sized = 1 }
       next
     }
     $1 == "inner" {
       begun = 1; read_[$2] = 1
-      if ($3 !~ /^[0-9]+$/ || $4 !~ /^[0-9]+$/) unread[$2] = 1
+      if (NF != 4 || $3 !~ /^[0-9]+$/ || $4 !~ /^[0-9]+$/) unread[$2] = 1
       else if (sized && ($3 != w0 || $4 != h0)) page[$2] = page[$2] "; innerWidth or innerHeight changed (" $3 "x" $4 ")"
       next
     }
@@ -82,7 +90,10 @@ clip_verdict() {
       # A display tick outside 4 to 42 ms (240 to 24 frames a second) would stretch or shrink
       # "two ticks" past meaning: the run cannot be judged.
       ticked = tick >= 4 && tick <= 42
-      trusted = based && !badbase && ticked && sized && !latesize
+      # The tick must come from a display rate of 24 a second or more (Clip.swift writes 0 when
+      # not), and a stream that stopped may have missed frames: neither run is judged.
+      rated = hasfps && fps >= 24
+      trusted = based && !badbase && ticked && rated && sized && !latesize && stopped == ""
       worst = "clean"
       for (i = 1; i <= ncase; i++) {
         c = order[i]
@@ -102,6 +113,9 @@ clip_verdict() {
       if (badbase) reason = reason "; the baseline frame does not read the pattern"
       if (tick <= 0) reason = reason "; no display tick in the header"
       else if (!ticked) reason = reason sprintf("; display tick %.2f ms is out of range (4 to 42 ms)", tick)
+      if (!hasfps) reason = reason "; no display rate in the header"
+      else if (!rated) reason = reason "; display rate " fps " a second is under 24"
+      if (stopped != "") reason = reason "; the stream stopped (" stopped ")"
       if (latesize) reason = reason "; the page size before the first case came late"
       else if (!sized) reason = reason "; no page size before the first case"
       if (worst == "clean" && reason != "") worst = "inconclusive"

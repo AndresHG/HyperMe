@@ -38,10 +38,14 @@ code=$?
   echo "| --- | --- | --- | --- | --- | --- | --- | --- | --- |"
   awk -F '\t' '$1 == "step" { printf "| %s | %s | %s | %s | %s | %s | %s | %s | %s |\n", $2, $3, $4, $5, $6, $7, $8, $9, $10 }' "$work/clip.tsv"
   echo
+  # Which reading of each frame's screenRect was the window it shows (Clip.swift's `placed`), for
+  # the results file's "Screen rects matched" line.
+  echo "Screen rects matched (reading: steps): $(awk -F '\t' '$1 == "screenrect" { n[$8]++ } END { for (k in n) printf "%s%s: %d", (s++ ? ", " : ""), k, n[k]; if (!s) printf "no screenrect lines" }' "$work/clip.tsv")."
+  echo
   echo "Baseline, page sizes and events:"
   echo
   echo '```'
-  grep -E '^(baseline|inner|resize|# refused|# stopped)' "$work/clip.tsv"
+  grep -E '^(baseline|inner|resize|screenrect|# refused|# stopped)' "$work/clip.tsv"
   cat "$work/clip.out"
   echo '```'
 } > "$work/report.md"

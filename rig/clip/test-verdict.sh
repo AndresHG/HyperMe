@@ -67,6 +67,15 @@ expect dup.tsv inconclusive "case end inconclusive: step 1 twice"
 expect base-trunc.tsv inconclusive "the baseline frame does not read the pattern"
 expect before-mis.tsv inconclusive "case end inconclusive: step 1 frame -5.0 ms after the block"
 expect unplaced.tsv inconclusive "case drag inconclusive: step 1 shows a frame whose place was not read"
+# Third review of PR 1220: the display rate that the tick came from, a stream that stopped, inner
+# lines of the wrong shape, a frame shown during its block, and the screenrect evidence lines.
+expect fps0.tsv inconclusive "display rate 0 a second is under 24"
+expect no-fps.tsv inconclusive "no display rate in the header"
+expect stopped.tsv inconclusive "the stream stopped"
+expect innerx.tsv inconclusive "case clamp inconclusive: page size not read"
+expect innerx-before.tsv inconclusive "no page size before the first case"
+expect during-strip.tsv fail "case centre fail: step 2 unpainted strip"
+expect screenrect-lines.tsv clean "case drag clean"
 if clip_verdict "$here/samples/none.tsv" > /dev/null 2>&1; then
   echo "not ok a missing file is not clean"; failures=$((failures + 1))
 else

@@ -1,0 +1,29 @@
+# clip display=1024x768 scale=1.00 tick_ms=16.67 stage=900x640 clips_to_bounds=0 mode=sck
+inner	-	900	640
+baseline	0	0	0	0
+step	centre	1	1000.0	1012.0	new	0	0	0	0
+step	centre	2	1000.0	1012.0	new	0	0	0	0
+step	centre	3	1000.0	1012.0	new	0	0	0	0
+step	centre	4	1000.0	1012.0	new	0	0	0	0
+inner	centre	900	640
+step	end	1	1000.0	1012.0	new	0	0	0	0
+step	end	2	1000.0	1012.0	new	0	0	0	0
+step	end	3	1000.0	1012.0	new	0	0	0	0
+step	end	4	1000.0	1012.0	new	0	0	0	0
+inner	end	900	640
+step	clamp	1	1000.0	1012.0	new	0	0	0	0
+step	clamp	2	1000.0	1012.0	new	0	0	0	0
+step	clamp	3	1000.0	1012.0	new	0	0	0	0
+step	clamp	4	1000.0	1012.0	new	0	0	0	0
+inner	clamp	900	640
+step	switch	1	1000.0	1012.0	new	0	0	0	0
+step	switch	2	1000.0	1012.0	new	0	0	0	0
+step	switch	3	1000.0	1012.0	new	0	0	0	0
+step	switch	4	1000.0	1012.0	new	0	0	0	0
+inner	switch	900	640
+step	drag	1	1000.0	1012.0	new	0	0	0	0
+step	drag	2	1000.0	1012.0	new	0	0	0	0
+step	drag	3	1000.0	1012.0	new	0	0	0	0
+step	drag	4	1000.0	1012.0	new	0	0	0	0
+inner	drag	900	640
+# end

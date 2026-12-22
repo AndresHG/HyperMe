@@ -36,6 +36,8 @@
 //       `unplaced` when it is missing and they do not; `other` for neither), and its points that
 //       are transparent (UNPAINTED, alpha under 250), opaque but not the pattern (UNREADABLE), or
 //       the pattern more than 1 pt from their place (MISALIGNED), with the worst error in points. FRAME_MS and the rest `-` when no frame came within 1.5 s.
+//   screenrect CASE N X Y W H READING  the step's frame's own screenRect as given, and which
+//       reading of it was the window shown (`appkit-pt`, `appkit-px`, `tl-pt`, `tl-px`, or `none`)
 //   resize CASE W H               the page's `resize` event, with innerWidth and innerHeight
 //   inner CASE W H                the same, read at the end of each case
 //   # end                         written last; without it the run is inconclusive
@@ -201,25 +203,36 @@ panel.orderFrontRegardless()
 spin(10) { messages.ready }
 guard messages.ready else { refuse("the page did not draw in 10 s") }
 
-// What the first frame after a block is read against.
+// What the first frame of a block is read against, set before the block starts. Its first frame
+// is the first one displayed after `startNs`, so a frame shown during the block is read too: a
+// strip in it fails, and otherwise it leaves the step inconclusive (it was displayed before
+// `blockNs`, the block's end, filled in once the block is committed).
 struct Expect {
-    let name: String, n: Int, blockNs: UInt64
+    let name: String, n: Int, startNs: UInt64
+    var blockNs: UInt64?
     let new: CGRect, newOffset: CGPoint, old: CGRect, oldOffset: CGPoint
+    /// The first frame's step cells after the two times, and its screenrect line's last cells.
+    var got: (nanos: UInt64, cells: [String], rect: [String])?
 }
 
 /// The top of the first screen, to flip AppKit's bottom-left frames to top-left ones.
 let flip = NSScreen.screens.first?.frame.maxY ?? 0
 
-/// Whether `r`, a frame's own screenRect (its coordinates are not documented: AppKit's or
-/// top-left, points or pixels), is the AppKit window frame `w`, to 1 pt.
-func placed(_ r: CGRect, _ w: CGRect, scale: Double) -> Bool {
+/// Which reading of `r`, a frame's own screenRect (its coordinates are not documented), is the
+/// AppKit window frame `w`, to 1 pt: `appkit-pt`, `appkit-px`, `tl-pt` or `tl-px` (AppKit's or
+/// top-left, in points or in pixels); nil for none.
+func placed(_ r: CGRect, _ w: CGRect, scale: Double) -> String? {
     let topLeft = CGRect(x: w.minX, y: flip - w.maxY, width: w.width, height: w.height)
     let points = CGRect(x: r.minX / scale, y: r.minY / scale, width: r.width / scale, height: r.height / scale)
     func near(_ a: CGRect, _ b: CGRect) -> Bool {
         abs(a.minX - b.minX) <= 1 && abs(a.minY - b.minY) <= 1 && abs(a.width - b.width) <= 1 && abs(a.height - b.height) <= 1
     }
-    return [r, points].contains { near($0, w) || near($0, topLeft) }
+    let readings: [(String, CGRect, CGRect)] = [("appkit-pt", r, w), ("appkit-px", points, w), ("tl-pt", r, topLeft), ("tl-px", points, topLeft)]
+    return readings.first { near($0.1, $0.2) }?.0
 }
+
+/// Whether `a` is `b`'s size, to 1 pt.
+func sameSize(_ a: CGSize, _ b: CGSize) -> Bool { abs(a.width - b.width) <= 1 && abs(a.height - b.height) <= 1 }
 
 /// One frame's points against the pattern, for a window whose top-left sits at `at` in the stage.
 /// BGRA pixels; each point read at its centre pixel.
@@ -270,10 +283,10 @@ final class Sampler: NSObject, SCStreamOutput, SCStreamDelegate {
         let nanos = t * UInt64(timebase.numer) / UInt64(timebase.denom)
         lock.lock()
         defer { lock.unlock() }
-        guard baseline || expect.map({ nanos > $0.blockNs }) == true else { return }
+        guard baseline || expect.map({ nanos > $0.startNs && $0.got == nil }) == true else { return }
         let scale = (info[.scaleFactor] as? Double) ?? 1
         var rect = CGRect(x: 0, y: 0, width: CVPixelBufferGetWidth(buffer), height: CVPixelBufferGetHeight(buffer))
-        if let dict = info[.contentRect], let r = CGRect(dictionaryRepresentation: dict as! CFDictionary) {
+        if let dict = info[.contentRect] as? NSDictionary, let r = CGRect(dictionaryRepresentation: dict) {
             rect = CGRect(x: r.minX * scale, y: r.minY * scale, width: r.width * scale, height: r.height * scale)
         }
         CVPixelBufferLockBaseAddress(buffer, .readOnly)
@@ -294,23 +307,28 @@ final class Sampler: NSObject, SCStreamOutput, SCStreamDelegate {
             return
         }
         guard let e = expect else { return }
-        expect = nil
         // Read against the frame the image shows: the new one, or the old one if the window had
         // not taken its frame yet (a layer that moved before its window is then misaligned).
-        // By its place on screen when the frame says it; by size only when old and new differ in
-        // size (`unplaced` when they do not, so a frame of the old window is never read as new).
-        let screen = info[.screenRect].flatMap { CGRect(dictionaryRepresentation: $0 as! CFDictionary) }
+        // By its place on screen when the frame says it, and only when the image's own size is
+        // that window's too (a rect and content that disagree are `other`); by size only when
+        // old and new differ in size (`unplaced` when they do not, so a frame of the old window
+        // is never read as new).
+        let screen = (info[.screenRect] as? NSDictionary).flatMap { CGRect(dictionaryRepresentation: $0) }
         let shown: String, at: CGPoint
-        if let screen, placed(screen, e.new, scale: scale) { shown = "new"; at = e.newOffset }
-        else if let screen, placed(screen, e.old, scale: scale) { shown = "old"; at = e.oldOffset }
-        else if screen != nil { shown = "other"; at = e.newOffset }
+        var reading = "none"
+        if let screen, sameSize(size, e.new.size), let how = placed(screen, e.new, scale: scale) {
+            shown = "new"; at = e.newOffset; reading = how
+        } else if let screen, sameSize(size, e.old.size), let how = placed(screen, e.old, scale: scale) {
+            shown = "old"; at = e.oldOffset; reading = how
+        } else if screen != nil { shown = "other"; at = e.newOffset }
         else if e.new.size == e.old.size { shown = "unplaced"; at = e.newOffset }
         else if size == e.new.size { shown = "new"; at = e.newOffset }
         else if size == e.old.size { shown = "old"; at = e.oldOffset }
         else { shown = "other"; at = e.newOffset }
         let r = readFrame(first, stride: stride, width: w, height: h, scale: scale, at: at)
-        put(["step", e.name, String(e.n), ms(e.blockNs), ms(nanos), shown,
-             String(r.unpainted), String(r.unreadable), String(r.misaligned), String(r.worst)])
+        let cells = screen.map { [$0.minX, $0.minY, $0.width, $0.height].map { String(format: "%.1f", $0) } } ?? ["-", "-", "-", "-"]
+        expect?.got = (nanos, [shown, String(r.unpainted), String(r.unreadable), String(r.misaligned), String(r.worst)],
+                       cells + [reading])
     }
 }
 
@@ -404,6 +422,12 @@ for (name, blocks) in cases {
         let oldOffset = offset(old, in: stage)
         stage = stage.offsetBy(dx: block.move.x, dy: block.move.y)
         window = appKit(block.frame, in: stage)
+        // What its first frame is read against, set before the block, so a frame shown during the
+        // block is caught; the block's end is filled in after the commit.
+        sampler.lock.lock()
+        sampler.expect = Expect(name: name, n: i + 1, startNs: DispatchTime.now().uptimeNanoseconds, blockNs: nil,
+                                new: window, newOffset: offset(window, in: stage), old: old, oldOffset: oldOffset, got: nil)
+        sampler.lock.unlock()
         // R-7's block: the web view's origin, one setFrame:display:, then the event that draws.
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -414,16 +438,19 @@ for (name, blocks) in cases {
         CATransaction.commit()
         let blockNs = DispatchTime.now().uptimeNanoseconds
         sampler.lock.lock()
-        sampler.expect = Expect(name: name, n: i + 1, blockNs: blockNs, new: window, newOffset: offset(window, in: stage),
-                                old: old, oldOffset: oldOffset)
+        sampler.expect?.blockNs = blockNs
         sampler.lock.unlock()
-        spin(1.5) { sampler.lock.lock(); defer { sampler.lock.unlock() }; return sampler.expect == nil }
+        spin(1.5) { sampler.lock.lock(); defer { sampler.lock.unlock() }; return sampler.expect?.got != nil }
         sampler.lock.lock()
-        if sampler.expect != nil {
-            sampler.expect = nil
+        let got = sampler.expect?.got
+        sampler.expect = nil
+        sampler.lock.unlock()
+        if let got {
+            put(["step", name, String(i + 1), ms(blockNs), ms(got.nanos)] + got.cells)
+            put(["screenrect", name, String(i + 1)] + got.rect)
+        } else {
             put(["step", name, String(i + 1), ms(blockNs), "-", "-", "-", "-", "-", "-"])
         }
-        sampler.lock.unlock()
         spin(0.3)
     }
     inner(name)
