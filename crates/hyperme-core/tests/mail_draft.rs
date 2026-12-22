@@ -819,10 +819,9 @@ async fn spec507_r8_the_read_half_gives_recipients_subject_and_thread() {
     assert_eq!(*gmail.1.lock().unwrap(), 1);
     assert_eq!(read.account_name.as_deref(), Some("Mo Doe"));
     let debug = format!("{read:?}");
-    assert!(
-        !debug.contains("Doe") && !debug.contains("check"),
-        "{debug}"
-    );
+    for private in ["Doe", "alex", "Invoice", "check"] {
+        assert!(!debug.contains(private), "{debug}");
+    }
     let quick = draft::prepare(&gmail, &model("Hi"), &mail_pull(), inputs(&cached))
         .await
         .unwrap();
