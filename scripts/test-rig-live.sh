@@ -229,6 +229,16 @@ expect 1 "a bubble off screen is no bubble (no click is posted)" bubble_centre "
 printf '2\t77\tHyperMe\t25\t1\t652\t880\t96\t96\t\n4\t77\tHyperMe\t25\t1\t10\t10\t96\t96\t\n' > "$scratch/windows.tsv"
 expect 1 "two candidates are no bubble (no click is posted at a guess)" bubble_centre "$scratch/windows.tsv" 77
 
+# #1221: a click on Hyper goes where Hyper is at rest, read twice: the same centre in both lists.
+printf '2\t77\tHyperMe\t19\t1\t464\t600\t96\t96\t\n' > "$scratch/first.tsv"
+cp "$scratch/first.tsv" "$scratch/second.tsv"
+still_is() { [ "$(bubble_still "$scratch/first.tsv" "$scratch/second.tsv" 77)" = "$1" ]; }
+expect 0 "#1221: Hyper in the same place in both lists is at rest; its centre" still_is "512 648"
+printf '2\t77\tHyperMe\t19\t1\t464\t670\t96\t96\t\n' > "$scratch/second.tsv"
+expect 1 "#1221: Hyper moved between the lists is not at rest (no click at the old place)" bubble_still "$scratch/first.tsv" "$scratch/second.tsv" 77
+printf '2\t77\tHyperMe\t19\t0\t464\t600\t96\t96\t\n' > "$scratch/second.tsv"
+expect 1 "#1221: Hyper gone from the screen in the second list is not at rest" bubble_still "$scratch/first.tsv" "$scratch/second.tsv" 77
+
 # --- The live workflow's rules (the plan's T-7: cost cap, secrets, triggers) ----------------------
 
 wf="$root/.github/workflows/live.yml"
