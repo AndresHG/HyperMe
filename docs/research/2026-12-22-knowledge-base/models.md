@@ -59,6 +59,18 @@ Most set-ups will end as "not proven" on true facts, because a model that is rig
 these words, in their place in the text, say this as something true or agreed at the end, about this person or project, with this date and amount?" *No* is dropped.
 *Unsure* is dropped in the second set-up; in the third, Sonnet answers the same question for those alone, and its *unsure* counts as *no*.
 
+**Three set-ups added after seeing scores**, on 22 December 2026. The first run on the four long invented meetings had been judged: Haiku kept values that changed later in the
+meeting, and the check above, which sees one part at a time, caught none of them. So these three were chosen knowing the errors, on the same four texts that showed them. A good result here
+is a reason to test again, not a proof: before one of them is recommended it must hold on long meetings written afterwards.
+
+| Added set-up | What it is | For whom |
+| --- | --- | --- |
+| Haiku's facts, checked by Sonnet | The check above, with Sonnet answering for every fact. Already run | Haiku |
+| **Changes over the whole meeting** | One more request with all the facts of the meeting, in order, without the transcript. It lists the facts that a later one replaced or called off; those are dropped. It cannot help when the later value was never written down | Haiku and the cheap models of the other makers |
+| **The whole meeting in one request** | The same instructions and form, the transcript not cut into parts | The same |
+
+The last two use one and the same text of instructions for every maker, written before their first run (`spikes/kb-models/compare.py`).
+
 **The other jobs.** Answer and prepare are tested on their own (section 5), from the same facts for every model, so a fault of extraction does not count against them. **Rewrite**
 takes the extraction choice, checked on 20 invented pages; it gets a choice of its own only if that check fails.
 
@@ -148,6 +160,13 @@ finished; only how many facts they saved was known (43 and 54), and none had bee
 - Three outcomes for a floor, the real number of cases, and 24 new invented documents to have enough of them.
 - The 40 short documents are a safety screen only.
 - Judges, pile and the owner's part fixed; floors for answering and preparing; the check and *unsure* defined; the costs corrected.
+
+**Later the same day, after the first scores:**
+
+- The judges' written rules had gaps, found while judging the first long meeting. They were settled and then frozen; meetings 3 and 4 were judged with the frozen text only. For the first two
+  meetings the figures before and after are both kept.
+- A fault of the pilot's code joined two people who share a first name. It had been counted against Sonnet and Opus. It is fixed and the notes were built again from the same answers.
+- Three set-ups were added (section 3).
 
 The program is `spikes/kb-pilot/pilot.py` as committed with this version. It keeps facts that name nobody, which the invented run of the pilot showed it was throwing away. The instructions to the
 model are the ones frozen before that run.
