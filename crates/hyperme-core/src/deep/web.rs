@@ -18,7 +18,8 @@ const COPIED: usize = 20;
 const LEAST: usize = COPIED / 2;
 /// The most of a run of characters that is compared: a few letters fold to more than one.
 const MOST: usize = COPIED + 4;
-/// How much read text is kept to compare. Past it nothing more may leave.
+/// How much read text is kept to compare, before the forms [`readings`] adds, a few times as
+/// much at worst. Past it nothing more may leave.
 const KEPT: usize = 20 * 1024 * 1024;
 /// How many digits a phone number has, and how many of its last ones tell it apart.
 const PHONE: std::ops::RangeInclusive<usize> = 7..=15;
@@ -63,6 +64,20 @@ const KEY_STARTS: &[&str] = &[
     "xkeysib-",
     "shpat_",
     "AGE-SECRET-KEY-",
+];
+
+/// The last part of names that lead to this Mac or a private network.
+const PRIVATE: &[&str] = &[
+    "localhost",
+    "localdomain",
+    "local",
+    "internal",
+    "lan",
+    "home",
+    "intranet",
+    "corp",
+    "arpa",
+    "test",
 ];
 
 /// What private thing a call's arguments carry.
@@ -132,7 +147,8 @@ impl Seen {
         self.waiting.insert(id.to_owned(), tool.to_owned());
     }
 
-    /// The result of the call `id`, an error included: the agent reads those too.
+    /// The result of the call `id`, an error included: the agent reads those too. `text` is that
+    /// of the result's blocks, not the JSON around them.
     pub fn answered(&mut self, id: &str, text: &str) {
         let tool = self.waiting.remove(id).unwrap_or_default();
         self.bytes = self.bytes.saturating_add(text.len());
@@ -239,7 +255,9 @@ pub(super) fn public_https(address: &str) -> bool {
         .split_at_checked("https://".len())
         .is_some_and(|(scheme, rest)| {
             let site = rest.split(['/', '\\', '?', '#']).next().unwrap_or_default();
-            scheme.eq_ignore_ascii_case("https://") && !site.contains(['@', ':'])
+            scheme.eq_ignore_ascii_case("https://")
+                && !site.is_empty()
+                && !site.contains(['@', ':'])
         });
     if !plain || address.contains(|c: char| c.is_control() || c.is_whitespace()) {
         return false;
@@ -251,23 +269,14 @@ pub(super) fn public_https(address: &str) -> bool {
         return false;
     };
     let host = host.trim_end_matches('.');
-    let private = [
-        "localhost",
-        "local",
-        "internal",
-        "lan",
-        "home",
-        "intranet",
-        "arpa",
-        "localdomain",
-        "corp",
-        "test",
-    ];
-    host.contains('.')
+    url.username().is_empty()
+        && url.password().is_none()
+        && url.port().is_none()
+        && host.contains('.')
         && !host
             .rsplit('.')
             .next()
-            .is_some_and(|end| private.contains(&end))
+            .is_some_and(|end| PRIVATE.contains(&end))
 }
 
 /// Every string and number of a call's arguments, then the names of its fields: a text split
@@ -306,8 +315,8 @@ pub(super) fn texts(value: &Value) -> Vec<String> {
     texts
 }
 
-/// The values of fields that name an address (`url`, `host`), for a tool that reaches the web:
-/// there `localhost` alone is one.
+/// The values that are an address for a tool that reaches the web: each in a field named so
+/// (`url`, `host`), where `intranet` alone is one, and in any field one that leads to this Mac.
 pub(super) fn address_fields(input: &Value) -> Vec<String> {
     fn walk(value: &Value, named: bool, out: &mut Vec<String>) {
         match value {
@@ -321,11 +330,16 @@ pub(super) fn address_fields(input: &Value) -> Vec<String> {
                 }
             }
             Value::Array(items) => items.iter().for_each(|item| walk(item, named, out)),
-            Value::String(text) if named => out.push(if text.contains(':') {
-                text.clone()
-            } else {
-                format!("https://{text}")
-            }),
+            Value::String(text) if !text.is_empty() && (named || leads_here(text)) => {
+                let web = text
+                    .get(..4)
+                    .is_some_and(|s| s.eq_ignore_ascii_case("http"));
+                out.push(if text.contains("://") || (web && text.contains(':')) {
+                    text.clone()
+                } else {
+                    format!("https://{text}")
+                });
+            }
             Value::Number(number) if named => out.push(format!("https://{number}")),
             _ => {}
         }
@@ -333,6 +347,22 @@ pub(super) fn address_fields(input: &Value) -> Vec<String> {
     let mut out = Vec::new();
     walk(input, false, &mut out);
     out
+}
+
+/// Whether a text is one address on this Mac or a private network, with no `http`.
+fn leads_here(text: &str) -> bool {
+    let text = text.trim();
+    let site = text.split(['/', '\\', '?', '#']).next().unwrap_or_default();
+    let name = site
+        .split(':')
+        .next()
+        .unwrap_or_default()
+        .trim_end_matches('.');
+    let end = fold(name.rsplit('.').next().unwrap_or_default());
+    !text.contains(char::is_whitespace)
+        && (name.eq_ignore_ascii_case("localhost")
+            || (name.contains('.') && (PRIVATE.contains(&end.as_str()) || in_numbers(name, true)))
+            || in_numbers(site, false))
 }
 
 /// The arguments of a call that leaves the program, ready to compare.
@@ -368,7 +398,7 @@ impl Outgoing {
     pub(super) fn addresses(&self) -> Vec<String> {
         let mut found = Vec::new();
         for text in &self.texts {
-            for word in text.split(|c: char| c.is_whitespace() || "\"'`<>(){},;".contains(c)) {
+            for word in text.split(|c: char| c.is_whitespace() || "\"'`<>(){},;=|".contains(c)) {
                 let site = word.split(['/', '\\', '?', '#']).next().unwrap_or_default();
                 let more = site.len() < word.len();
                 let host = site.rsplit('@').next().unwrap_or_default();
@@ -490,59 +520,109 @@ fn in_numbers(host: &str, more: bool) -> bool {
     }
 }
 
-/// The texts a result holds for the agent: as it came; without the line numbers and file names
-/// that Read (`12\ttext`) and Grep (`file:12:text`, `file-12-text`) put before each line; and
-/// the strings of a JSON answer.
+/// The forms of a result's text that a copy of it may take: as it came; without what Read
+/// (`12\ttext`) and Grep (`file:12:text`, `file-12-text`, `12:text`) put before each line; and
+/// each of them without the escapes of JSON (`\n`, `\u00f1`).
 fn readings(text: &str) -> Vec<String> {
-    let numbered = |line: &str, mark: char| -> Vec<usize> {
+    /// Where the text after each `<mark><number><mark>` starts, and where the mark is.
+    fn marks(line: &str, mark: char) -> Vec<(usize, usize)> {
         line.match_indices(mark)
             .filter_map(|(at, _)| {
                 let rest = &line[at + 1..];
                 let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
-                (digits > 0 && rest[digits..].starts_with(mark)).then_some(at + digits + 2)
+                (digits > 0 && rest[digits..].starts_with(mark)).then_some((at, at + digits + 2))
             })
             .collect()
-    };
-    let bare = |line: &str| -> usize {
-        let start = line.len() - line.trim_start().len();
-        let digits = line[start..].bytes().take_while(u8::is_ascii_digit).count();
-        let after = line[start + digits..].chars().next();
-        match after {
-            Some(mark) if digits > 0 && "\t→:-".contains(mark) => {
-                start + digits + mark.len_utf8()
-            }
-            _ => 0,
-        }
-    };
-    // A file's name may hold `-2-` too, so both the first and the last such mark are tried.
-    let cut = |last: bool| -> String {
-        let start = |line: &str| {
-            let colon = numbered(line, ':').first().copied();
-            let dashes = numbered(line, '-');
-            let dash = if last { dashes.last() } else { dashes.first() };
-            match bare(line) {
-                0 => colon.or(dash.copied()).unwrap_or(0),
-                start => start,
-            }
-        };
-        let lines: Vec<&str> = text.lines().map(|line| &line[start(line)..]).collect();
-        lines.join("\n")
-    };
+    }
+    /// The start of the text after a number that opens the line, when one of `ends` follows it.
+    fn number(line: &str, ends: &str) -> Option<usize> {
+        let rest = line.trim_start();
+        let after = rest.trim_start_matches(|c: char| c.is_ascii_digit());
+        let end = after.chars().next().filter(|c| ends.contains(*c))?;
+        (after.len() < rest.len()).then(|| line.len() - after.len() + end.len_utf8())
+    }
+    // A name may hold `-2-` and a text `10:20:30`, so no one rule finds every start.
+    let rules: [fn(&str) -> Option<usize>; 5] = [
+        |line| number(line, "\t→"),
+        |line| number(line, ":-"),
+        |line| {
+            let mut all = marks(line, ':');
+            all.extend(marks(line, '-'));
+            all.into_iter().min().map(|(_, start)| start)
+        },
+        |line| {
+            let colon = marks(line, ':').first().copied();
+            colon
+                .or(marks(line, '-').last().copied())
+                .map(|(_, start)| start)
+        },
+        |line| {
+            let colon = line.find(':').unwrap_or(line.len());
+            let dash = marks(line, '-').into_iter().rfind(|(at, _)| *at < colon);
+            dash.or(marks(line, ':').first().copied())
+                .map(|(_, start)| start)
+        },
+    ];
     let mut texts = vec![text.to_owned()];
-    let mut add = |more: String| {
-        if !more.is_empty() && !texts.contains(&more) {
+    for rule in rules {
+        let lines: Vec<&str> = text
+            .lines()
+            .map(|line| &line[rule(line).unwrap_or(0)..])
+            .collect();
+        let more = lines.join("\n");
+        if more.len() + 1 < text.len() && !texts.contains(&more) {
             texts.push(more);
         }
+    }
+    let plain: Vec<String> = texts.iter().filter_map(|text| unescaped(text)).collect();
+    texts.extend(plain);
+    texts
+}
+
+/// Without the escapes of JSON, also of JSON in a string of JSON. None when there are none.
+fn unescaped(text: &str) -> Option<String> {
+    let once = |text: &str| {
+        let mut out = String::with_capacity(text.len());
+        let mut units: Vec<u16> = Vec::new();
+        let mut rest = text;
+        while let Some(at) = rest.find('\\') {
+            if at > 0 {
+                out.push_str(&String::from_utf16_lossy(&std::mem::take(&mut units)));
+            }
+            out.push_str(&rest[..at]);
+            let after = &rest[at + 1..];
+            let unit = after
+                .strip_prefix('u')
+                .and_then(|hex| u16::from_str_radix(hex.get(..4)?, 16).ok());
+            if let Some(unit) = unit {
+                units.push(unit);
+                rest = &after[5..];
+                continue;
+            }
+            out.push_str(&String::from_utf16_lossy(&std::mem::take(&mut units)));
+            let Some(c) = after.chars().next() else {
+                out.push('\\');
+                rest = "";
+                break;
+            };
+            match c {
+                'n' | 'r' | 't' | 'b' | 'f' => out.push('\n'),
+                '"' | '/' | '\\' => out.push(c),
+                c => out.extend(['\\', c]),
+            }
+            rest = &after[c.len_utf8()..];
+        }
+        out.push_str(&String::from_utf16_lossy(&units));
+        out.push_str(rest);
+        out
     };
-    let (first, last) = (cut(false), cut(true));
-    for json in [text, &first] {
-        if let Ok(json) = serde_json::from_str::<Value>(json) {
-            add(strings(&json).join("\n"));
+    let mut plain = text.contains('\\').then(|| once(text))?;
+    for _ in 0..2 {
+        if plain.contains('\\') {
+            plain = once(&plain);
         }
     }
-    add(first);
-    add(last);
-    texts
+    (plain != text).then_some(plain)
 }
 
 /// Spaces, and the `+` that stands for one in an address.
@@ -560,6 +640,7 @@ fn plain(c: char) -> impl Iterator<Item = char> {
             .nfkd()
             .flat_map(char::to_uppercase)
             .flat_map(char::to_lowercase)
+            .map(ascii_digit)
     });
     ascii
         .into_iter()
@@ -573,6 +654,17 @@ fn plain(c: char) -> impl Iterator<Item = char> {
                         Control | Format | NonspacingMark | SpacingMark | EnclosingMark
                     ))
         })
+}
+
+/// `٣` as `3`: every script has its ten digits in a row.
+fn ascii_digit(c: char) -> char {
+    let is_digit = |c| get_general_category(c) == GeneralCategory::DecimalNumber;
+    if c.is_ascii() || !is_digit(c) {
+        return c;
+    }
+    let before =
+        (1..10).take_while(|back| char::from_u32(u32::from(c) - back).is_some_and(is_digit));
+    char::from_digit(before.count() as u32, 10).unwrap_or(c)
 }
 
 /// Whether [`COPIED`] characters in a row of `text` are in `runs`. A stretch of spaces counts
@@ -620,18 +712,22 @@ fn shares_run(runs: &HashSet<&[char]>, text: &str) -> bool {
     hit(&compared, &starts)
 }
 
-/// The email addresses in a text that [`plain`] made, as [`Outgoing`] would hold them.
+/// The email addresses in a text that [`plain`] made, as [`Outgoing`] would hold them: up to the
+/// second part of the host, which every longer copy holds too (`bo@x.io.Thanks`).
 fn emails(text: &str) -> Vec<String> {
     let part = |c: char| c.is_alphanumeric() || "._%+-".contains(c);
     text.match_indices('@')
         .filter_map(|(at, _)| {
-            let name = text[..at].rfind(|c| !part(c)).map_or(&text[..at], |i| {
-                text[i..at].trim_start_matches(|c| !part(c))
-            });
-            let host = text[at + 1..].split(|c| !part(c)).next()?;
-            let host = host.trim_end_matches(['.', '-']);
-            (!name.is_empty() && host.contains('.')).then(|| {
-                format!("{name}@{host}")
+            let before = &text[..at];
+            let name = before
+                .rfind(|c| !part(c))
+                .map_or(before, |i| before[i..].trim_start_matches(|c| !part(c)))
+                .trim_start_matches(|c: char| !c.is_alphanumeric());
+            let mut host = text[at + 1..].split(|c: char| !(c.is_alphanumeric() || c == '-'));
+            let (site, end) = (host.next()?, host.next()?);
+            let dot = text[at + 1 + site.len()..].starts_with('.');
+            (dot && !name.is_empty() && !site.is_empty() && !end.is_empty()).then(|| {
+                format!("{name}@{site}.{end}")
                     .chars()
                     .filter(|c| !spacing(*c))
                     .collect()
@@ -646,7 +742,7 @@ fn emails(text: &str) -> Vec<String> {
 fn phones(text: &str) -> Vec<String> {
     let between = |c: char| {
         c.is_whitespace()
-            || "./()+".contains(c)
+            || "./()+,·\u{2212}".contains(c)
             || get_general_category(c) == GeneralCategory::DashPunctuation
     };
     let mut found = Vec::new();

@@ -621,3 +621,137 @@ fn a_debug_line_never_prints_private_text() {
         "{shown}"
     );
 }
+
+/// AC-50c: lines whose file or text holds numbers of its own, and JSON within a text.
+#[test]
+fn a_result_is_compared_in_each_form_a_copy_may_take() {
+    for text in [
+        "01-a.md:1:host=prod-7\n01-a.md:2:user=ledger\n01-a.md:3:port=5432",
+        "2026-12-01.log:1:host=prod-7\n2026-12-01.log:2:user=ledger\n2026-12-01.log:3:port=5432",
+        "1\t{\"text\": \"host=prod-7\\nuser=ledger\\nport=5432\"}",
+        "{\"n\": 1}\nResult: {\"t\": \"host=prod-7\\nuser=ledger\\nport=5432\"}",
+        r#"[{"text": "{\"t\":\"host=prod-7\\nuser=ledger\\nport=5432\"}"}]"#,
+    ] {
+        let mut seen = Seen::default();
+        answer(&mut seen, "Grep", text);
+        assert_eq!(
+            search(&seen, "host=prod-7 user=ledger port=5432"),
+            carries(Carried::Read),
+            "{text}"
+        );
+    }
+    let mut seen = Seen::default();
+    answer(
+        &mut seen,
+        "Grep",
+        "a.log-1-10:20:30 bob in\na.log-2-10:21:07 eve out",
+    );
+    assert_eq!(
+        search(&seen, "10:20:30 bob in 10:21:07 eve out"),
+        carries(Carried::Read)
+    );
+    let mut seen = Seen::default();
+    answer(&mut seen, "Read", r"\ud83d\ude80 launch the big rocket now");
+    assert_eq!(
+        search(&seen, "\u{1f680} launch the big rock"),
+        carries(Carried::Read)
+    );
+    // Cut short or odd, an escape is only text.
+    for odd in [
+        "\\",
+        "\\u12",
+        "\\ud83d",
+        "\\u\u{e9}000",
+        "a\\",
+        "\\\u{e9}",
+        "12\u{2192}",
+        "-1-",
+        ":1:",
+        "\\u00f1\u{303}",
+    ] {
+        answer(&mut seen, "Read", odd);
+    }
+}
+
+/// AC-59: contacts beside other text, with rarer marks, and in the digits of another script.
+#[test]
+fn a_contact_is_found_however_it_is_set() {
+    for (text, query) in [
+        ("bo@x.io.Gracias por todo", "bo@x.io"),
+        ("_bo@x.io_", "bo@x.io"),
+        ("ana@mail.example.co", "ana@mail.example.co"),
+        ("Call 600\u{b7}112\u{b7}233", "600112233"),
+        ("Call 600\u{2212}112\u{2212}233", "600112233"),
+        ("Call 600,112,233", "600112233"),
+        ("Call 600112233", "\u{666}\u{660}\u{660}112233"),
+        (
+            "Call \u{666}\u{660}\u{660}\u{661}\u{661}\u{662}\u{662}\u{663}\u{663}",
+            "600112233",
+        ),
+        ("Call 20 13 2044", "20132044"),
+    ] {
+        let mut seen = Seen::default();
+        seen.material(text);
+        assert_eq!(
+            search(&seen, query),
+            carries(Carried::Contact),
+            "{text}: {query}"
+        );
+    }
+    let mut seen = Seen::default();
+    seen.material("release breaks my build");
+    assert_eq!(
+        search(&seen, "rel\u{115f}ease breaks my\u{1160} build"),
+        carries(Carried::Material)
+    );
+}
+
+/// AC-59: what the parser forgives before the site hides no port and no user.
+#[test]
+fn a_third_slash_hides_nothing() {
+    for url in [
+        "https:///example.com:8443/",
+        "https:///me@example.com/",
+        "https:///me:pw@example.com:8443/a",
+        "https://\\example.com:8443/",
+        "https:///example.com/",
+    ] {
+        assert_eq!(
+            fetch(&Seen::default(), url),
+            Decision::Refuse(Refusal::Address),
+            "{url}"
+        );
+    }
+}
+
+/// AC-69: this Mac is refused to a fetching tool in any field, and a plain site is not.
+#[test]
+fn a_fetching_tools_address_is_found_in_any_field() {
+    let decided = |input: &Value| decided(&Seen::default(), "mcp__notes__fetch_page", input);
+    for input in [
+        json!({"target": "localhost"}),
+        json!({"q": "printer.local"}),
+        json!({"page": "127.1"}),
+        json!({"source": "127.0.0.1:80/a"}),
+        json!({"link": "intranet"}),
+        json!({"href": "intranet"}),
+        json!({"address": "intranet"}),
+        json!({"host": "intranet"}),
+        json!({"host": 2_130_706_433}),
+        json!({"site": "intranet"}),
+        json!({"domain": "intranet"}),
+    ] {
+        assert_eq!(
+            decided(&input),
+            Decision::Refuse(Refusal::Address),
+            "{input}"
+        );
+    }
+    for input in [
+        json!({"url": "example.com"}),
+        json!({"url": "example.com/wiki/File:X?t=10:30"}),
+        json!({"url": "", "q": "local time and localhost errors"}),
+    ] {
+        assert_eq!(decided(&input), Decision::Allow, "{input}");
+    }
+}

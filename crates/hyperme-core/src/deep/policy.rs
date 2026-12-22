@@ -341,7 +341,12 @@ impl RunPolicy {
             Some(parts) => parts,
             None => parts_of(base),
         };
-        for pattern in pieces(pattern).ok_or(Refusal::Unreadable)? {
+        let mut patterns = pieces(pattern).ok_or(Refusal::Unreadable)?;
+        // None, or one that only leaves files out (`!a`), searches all the others.
+        if patterns.is_empty() || pattern.contains('!') {
+            patterns.push("**".to_owned());
+        }
+        for pattern in patterns {
             let parts = parts_of(&pattern);
             if parts.iter().any(|part| part == "..") {
                 return Err(Refusal::OutsideFolders);
@@ -364,7 +369,8 @@ impl RunPolicy {
         let means = |secret: &str, part: &str| {
             let start = literal_start(part);
             glob(secret, part)
-                || (part.contains(['?', '[']) && both_match(secret, part))
+                // `*.env` and `*secrets*` name it as `.env` does.
+                || both_match(secret, &part.replace('*', ""))
                 || (start.len() > 1
                     && start.len() < part.len()
                     && literal_start(secret).starts_with(start))
@@ -474,11 +480,22 @@ fn answer(call: &ToolCall<'_>, policy: &RunPolicy, seen: &Seen) -> Result<Decisi
     // Spaces around a path may be dropped by the tool that opens it.
     let path_text = |key: &str| {
         text(key).and_then(|path| match path {
-            Some(path) if path.trim() != path || path.contains(char::is_control) => {
+            Some(path)
+                if path.trim() != path
+                    || path.contains(|c: char| c.is_control() || c == '\u{feff}') =>
+            {
                 Err(Refusal::Unreadable)
             }
             path => Ok(path),
         })
+    };
+    // Below the folder as written, and as it really is: it may be a link to a secret's.
+    let search = |base: &str, pattern: &str| {
+        policy.patterns(base, pattern)?;
+        match call.real.get(base) {
+            Some(real) => policy.patterns(&real.to_string_lossy(), pattern),
+            None => Ok(()),
+        }
     };
     if let Some((server, tool)) = mcp_name(call.name) {
         return answer_mcp(call, policy, seen, server, tool);
@@ -491,7 +508,7 @@ fn answer(call: &ToolCall<'_>, policy: &RunPolicy, seen: &Seen) -> Result<Decisi
         "Glob" => {
             only(&["pattern", "path"])?;
             let base = path_text("path")?.unwrap_or_default();
-            policy.patterns(base, text("pattern")?.ok_or(Refusal::Unreadable)?)?;
+            search(base, text("pattern")?.ok_or(Refusal::Unreadable)?)?;
         }
         "Grep" => {
             only(&[
@@ -516,7 +533,7 @@ fn answer(call: &ToolCall<'_>, policy: &RunPolicy, seen: &Seen) -> Result<Decisi
                 return Err(Refusal::Unreadable);
             }
             let base = path_text("path")?.unwrap_or_default();
-            policy.patterns(base, text("glob")?.unwrap_or("**"))?;
+            search(base, text("glob")?.unwrap_or_default())?;
         }
         "WebSearch" => {
             only(&["query", "allowed_domains", "blocked_domains"])?;
@@ -563,7 +580,10 @@ fn answer_mcp(
         }
         for path in paths(call.name, call.input) {
             // `$HOME/x`: a place nobody can look up here.
-            if path.starts_with('$') && path.contains('/') {
+            let variable = path.strip_prefix('$').is_some_and(|name| {
+                name.starts_with(|c: char| c.is_alphabetic() || "_{".contains(c))
+            });
+            if variable && path.contains('/') {
                 return Err(Refusal::OutsideFolders);
             }
             policy.path(call, &path)?;
@@ -674,15 +694,12 @@ fn pattern_folder(pattern: &str) -> String {
 /// between spaces and commas, since Grep's `glob` may hold several. None for one HyperMe does
 /// not read as the agent's search does.
 fn pieces(pattern: &str) -> Option<Vec<String>> {
-    if pattern.contains('\\') {
+    if pattern.contains('\\') || pattern.len() > 1_000 {
         return None;
     }
     let mut left = vec![pattern.to_owned()];
     let mut plain = Vec::new();
     while let Some(pattern) = left.pop() {
-        if left.len() + plain.len() > 256 {
-            return None;
-        }
         // The last `{` holds no other, so nested braces come out from the inside.
         let Some(open) = pattern.rfind('{') else {
             if pattern.contains('}') {
@@ -697,6 +714,9 @@ fn pieces(pattern: &str) -> Option<Vec<String>> {
             return None;
         }
         for choice in choices.split(',') {
+            if left.len() + plain.len() > 256 {
+                return None;
+            }
             left.push(format!(
                 "{}{choice}{}",
                 &pattern[..open],
@@ -706,10 +726,13 @@ fn pieces(pattern: &str) -> Option<Vec<String>> {
     }
     let mut pieces = Vec::new();
     for pattern in plain {
-        // A set may not hold a slash, or the parts of the pattern would be cut wrongly.
+        // A set may not hold a slash, or the parts of the pattern would be cut wrongly, nor
+        // start with `]`, which some read as its end and some as its first character.
         if pattern.split('/').any(|part| {
             let mut sets = part.split('[').skip(1);
-            sets.any(|set| !set.contains(']'))
+            sets.any(|set| {
+                !set.contains(']') || set.trim_start_matches(['!', '^']).starts_with(']')
+            })
         }) {
             return None;
         }
@@ -718,7 +741,7 @@ fn pieces(pattern: &str) -> Option<Vec<String>> {
                 .split(|c: char| c.is_whitespace() || c == ',')
                 .chain([pattern.as_str()])
                 .map(|piece| piece.trim_start_matches('!').to_owned())
-                .filter(|piece| !piece.is_empty()),
+                .filter(|piece| piece.contains(|c: char| !c.is_whitespace() && c != ',')),
         );
     }
     Some(pieces)
@@ -779,7 +802,11 @@ fn candidates(text: &str) -> impl Iterator<Item = &str> {
                 .iter()
                 .filter_map(|mark| piece.find(mark))
                 .min()
-                .map(|at| &piece[at + 1..]);
+                .map(|at| &piece[at + 1..])
+                // `-f/etc/hosts`
+                .or(piece
+                    .strip_prefix('-')
+                    .and_then(|_| Some(&piece[piece.find('/')?..])));
             std::iter::once(piece).chain(after)
         })
         .map(|piece| {

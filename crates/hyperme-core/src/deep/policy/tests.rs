@@ -674,3 +674,127 @@ fn a_project_that_cannot_be_guarded_is_refused() {
         );
     }
 }
+
+/// AC-15: a star around a secret's name still names it; other patterns of code do not.
+#[test]
+fn a_star_does_not_hide_a_secrets_name() {
+    let grep = |pattern: &str| run(&policy(), "Grep", json!({"pattern": "x", "glob": pattern}));
+    for pattern in [
+        "*.env",
+        "**/*.env",
+        "*.pem*",
+        "*.key*",
+        "*id_rsa",
+        "*credentials*",
+        "*secrets*",
+        ".*env",
+    ] {
+        assert_eq!(
+            grep(pattern),
+            Decision::Refuse(Refusal::SecretFile),
+            "{pattern}"
+        );
+    }
+    for pattern in [
+        ".[]e]nv",
+        ".[!]a]nv",
+        ".[^]a]nv",
+        "{.[],e]nv,x}",
+        "a[/x",
+        "a}b",
+    ] {
+        assert_eq!(
+            grep(pattern),
+            Decision::Refuse(Refusal::Unreadable),
+            "{pattern}"
+        );
+    }
+    for pattern in [
+        "**/*.[jt]s",
+        "**/*.[jt]sx",
+        "*.[ch]",
+        "*.?s",
+        "*.t?",
+        "[0-9]*.md",
+        "[A-Z]*.md",
+        "*.*",
+    ] {
+        assert_eq!(grep(pattern), Decision::Allow, "{pattern}");
+    }
+}
+
+/// AC-15, AC-50d: a search in a secret's folder with a pattern that leaves nothing out, or
+/// through a link to that folder.
+#[test]
+fn a_search_reaches_no_secret_by_leaving_the_pattern_open() {
+    for glob in ["", " ", ",", "{}", "!HEAD", "HEAD !x"] {
+        assert_eq!(
+            run(
+                &policy(),
+                "Grep",
+                json!({"pattern": "x", "path": ".git", "glob": glob})
+            ),
+            Decision::Refuse(Refusal::SecretFile),
+            "{glob:?}"
+        );
+    }
+    let links = [("gitlink", "/work/sample/.git")];
+    for input in [
+        json!({"pattern": "x", "path": "gitlink"}),
+        json!({"pattern": "x", "path": "gitlink", "glob": "config"}),
+    ] {
+        assert_eq!(
+            decide_linked(&policy(), "Grep", &input, &Seen::default(), &links),
+            Decision::Refuse(Refusal::SecretFile),
+            "{input}"
+        );
+    }
+    assert_eq!(
+        run(
+            &policy(),
+            "Grep",
+            json!({"pattern": "x", "path": "src", "glob": "!*.min.js"})
+        ),
+        Decision::Allow
+    );
+}
+
+/// R-13: a pattern made to take long, or much memory, is refused before it is read.
+#[test]
+fn a_hostile_pattern_is_refused_at_once() {
+    for pattern in [
+        format!("{{{}}}{}", ",".repeat(900), "a".repeat(90)),
+        "a ".repeat(50_000),
+        "a/".repeat(50_000),
+    ] {
+        assert_eq!(
+            run(&policy(), "Glob", json!({ "pattern": pattern })),
+            Decision::Refuse(Refusal::Unreadable)
+        );
+    }
+    let stars = "*a".repeat(400);
+    assert_eq!(
+        run(&policy(), "Glob", json!({"pattern": format!("?{stars}")})),
+        Decision::Allow
+    );
+}
+
+/// AC-15: a mark no one sees before a path, a path glued to an option, and a price.
+#[test]
+fn an_outside_path_is_found_behind_what_stands_before_it() {
+    assert_eq!(
+        run(
+            &policy(),
+            "Read",
+            json!({"file_path": "\u{feff}/etc/hosts"})
+        ),
+        Decision::Refuse(Refusal::Unreadable)
+    );
+    let policy = policy_with(&["mcp__files__get_text"], &[]);
+    let decided = |text: &str| run(&policy, "mcp__files__get_text", json!({ "q": text }));
+    assert_eq!(
+        decided("-f/etc/hosts"),
+        Decision::Refuse(Refusal::OutsideFolders)
+    );
+    assert_eq!(decided("about $5/month"), Decision::Allow);
+}
