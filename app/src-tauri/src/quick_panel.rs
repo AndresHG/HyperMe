@@ -4945,6 +4945,34 @@ mod tests {
         }
     }
 
+    /// #1239 AC-5, AC-8 (D-10): the same for a panel made as wide or as tall as the laptop
+    /// allows, where the other side never holds the whole size: let go with its side too small, it
+    /// is on the other side, usable and inside the margin.
+    #[test]
+    fn a_very_wide_or_tall_panel_let_go_on_an_unusable_side_hops() {
+        let size = |width, height| Size { width, height };
+        let bottom = Place::bottom_centre(LAPTOP);
+        let (wide, tall) = (size(1488.0, 520.0), size(420.0, 785.0));
+        for (place, hyper, saved, side) in [
+            (bottom_right(), cell(100.0, 830.0), wide, PanelSide::UpRight),
+            (bottom_right(), cell(12.0, 830.0), wide, PanelSide::UpRight),
+            (bottom, cell(708.0, 60.0), tall, PanelSide::Below),
+            (bottom, cell(708.0, 45.0), tall, PanelSide::Below),
+        ] {
+            let mut panel = Panel::opened(Some(place), LAPTOP, saved, 0);
+            panel.drag_started();
+            panel.drag_ended(hyper);
+            let f = panel.replace(hyper, &[LAPTOP], saved, true).unwrap();
+            assert_eq!((f.side, f.hopped), (side, true), "{hyper:?}");
+            assert!(LAPTOP.holds(&f.frame, geometry::MARGIN), "{f:?}");
+            assert!(f.frame.width >= geometry::SHEET_MIN.width, "{f:?}");
+            assert!(f.frame.height >= geometry::SHEET_MIN.height, "{f:?}");
+            // Let go again in the same place, nothing moves.
+            let again = panel.replace(hyper, &[LAPTOP], saved, true).unwrap();
+            assert_eq!((again.frame, again.hopped), (f.frame, false));
+        }
+    }
+
     /// Spec 1049 AC-5, 5.3 (spec 391 R-38; reviews of PR 1232): every size of one drag of the grip
     /// is laid from where the panel was when the grip was taken, so past the margin (where the
     /// panel slides and its middle passes Hyper's) and back gives the frame it had, for a panel
