@@ -1192,7 +1192,7 @@ No new crate. `NSAnimationContext` is not needed: the page draws the motion.
       place on the bottom edge centres it (`:517` to `:520`). A pill or card is centred on the cell. So the
       sheet or a Draft to or from every pill wider than the 96 pt cell (all but the bead; recording is at
       least 120 pt), and to or from every card.
-    - **The side edges** (`layout`'s `beside`, `geometry.rs:478` to `:507`, `:553` to `:554`): a pill lies inside the sheet's
+    - **The side edges** (`layout`'s `beside`, `geometry.rs:478` to `:507`, `:554` to `:555`): a pill lies inside the sheet's
       band, so the sheet or Draft and a pill grow or shrink. The sheet or a Draft to or from every card is a
       `Switch`, since a card is taller than the 96 pt cell and sticks out of the sheet's edge at the cell.
     - **The exact default place**: the sheet or a Draft (420 × 520 pt) to or from a card taller than 520 pt
