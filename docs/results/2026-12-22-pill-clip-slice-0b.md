@@ -52,10 +52,19 @@ The last row adds a number from the owner's Mac to one from the hosted VM: two m
 
 Written before the run:
 
-- **A near miss on the CPU spread is run once more.** If the only failure is "no more than without
-  it plus its spread", and by less than 0.01 percentage point, the run is repeated once and the
-  second result stands, whichever it is. Any other fail stands the first time. Why: with no floor in
-  the rule, the review's simulation gave about 7% false fails for a stage that costs nothing.
+- **A near miss on the CPU spread is run once more.** It is one when both hold:
+  - the only failure in the whole run, both states, is "no more than without it plus its spread",
+    and neither state was inconclusive;
+  - the worst mean minus the "at most" figure, as the report's CPU line prints both, is 0.010 or
+    less. (`ps` counts in steps of 0.01 s, so the true margin moves in steps of 1/540 point: five
+    steps, 0.0093, print as 0.009 or 0.010; six, 0.0111, print as 0.011 or 0.012.)
+
+  Then the whole workflow is run once more, and its results replace the first run's for both states,
+  whatever they are. Both runs are reported. Any other fail stands the first time. Why: with no
+  floor in the rule, the review's simulation gave about 7% false fails for a stage that costs
+  nothing.
+- **"The app's own process grew" is not run again in search of a pass**: it goes to the gates. A run
+  that was NOT MEASURED, or inconclusive for its setup, may be run again once its cause is named here.
 - **"moving" says only that Reduce motion is off**, not that the shimmer draws. The evidence of
   motion is the working pill's reported CPU.
 - **The proof of the stage is the native web view's frame**, not the page's own `innerWidth` and

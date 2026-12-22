@@ -868,7 +868,8 @@ writing our own: cargo-mutants is the maintained Rust tool (releases every few m
 **One rig build against itself** (spec 1192, slice 0b (a)): `scripts/idle-compare.sh --after-env
 HYPERME_STAGE=worst` gives one side a variable from a short allowed list, on a hosted runner only,
 with the spec's own verdict (every process's CPU, the helpers' memory). A round counts only when the
-copy itself said the stage was on or off (`GET /rig/stage`, a rig build under a scenario).
+copy itself said the stage was on or off (`GET /rig/stage`, a rig build under a scenario). A
+display scale other than 1, a reading of 0 or growth in the app's own process is never a pass.
 
 **Test-only variables of a rig build** (spec 1192 AC-13): `HYPERME_STAGE` (and, from slice 3,
 `HYPERME_RIG_HOLD_SETTLED`) are named only in `app/src-tauri/src/rig.rs`, which only the `rig`
