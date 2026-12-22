@@ -4,16 +4,58 @@
 0.3 coordinator's session, and "Approve the spec" with his own button in the spec's session, each
 after reading the terms sentence of section 12, which he acknowledged. He asked for the strongest process: "a very
 important feature that we will be using in a lot of places". Two rounds of architect and critic
-passes in clean contexts and the General Coordinator's build-path check (section 14). **No date
-and no build yet:** it is built after 0.3's own work and #561, and the trial day waits for his word
-(section 11).
+passes in clean contexts and the General Coordinator's build-path check (section 14).
+**Refreshed on 22 December 2026** against that day's master and Claude Code 2.1.352 (section 0). What he
+decided is unchanged; the lines tagged **[22 Dec]** are new or changed and **wait for his yes**
+(section 12, "Questions of 22 December"). Nothing is built. The slices are in
+[tasks.md](tasks.md); the trial day waits for his word.
 **Issue:** [#507](https://github.com/AndresHG/hyperme/issues/507). **Size:** L by process (the
 owner's request): an outside agent with the user's folders, a card that answers it, and more than
-one pull request. **Version:** a trial between 0.3 and 0.4, behind a switch of its own.
+one pull request. **Version:** 0.4 (moved there on 8 December 2026), behind a switch of its own.
 **Traces to:** `CLAUDE.md`, "Deep runs" (owner, 2 December 2026); research
 [`2026-12-02-deep-drafts.md`](../../docs/research/2026-12-02-deep-drafts.md), decisions DD-1 to
 DD-7. **Builds on:** spec 381 (the Draft card, R-17 to R-19, R-25), spec 166 (approval cards),
 issue #390 (`plan_only` tools), issue #561 (the card while dictating).
+
+## 0. What the check of 22 December 2026 changed
+
+Everything below was read or run that day: this repository at `4e7bfff`, the installed Claude Code
+2.1.352, and the official pages (section 5). **P-n** are the probes of section 8, run with the real
+program against a stand-in model on this Mac: no login, no spend, invented content.
+
+**The read-only rules hold, but not with the command line this spec had.** Three things were wrong in it:
+
+1. **Some fetches would have left without HyperMe seeing them.** Claude Code fetches a built-in set of
+   documentation sites without asking. In P-1 a fetch of `docs.python.org` with a word from the fixture
+   in its address went out, unasked. R-14a relied on asks alone.
+2. **The agent would have had none of the user's MCP tools.** `--restricted` loads no user settings, and
+   no MCP server started in P-1. The spec, and decision DD-3, said they would.
+3. **The agent could not have asked a question.** AskUserQuestion must be named in `--tools`.
+
+Leaving `--restricted` out is no way round 2: in P-2 a permission stored earlier in the user's own
+settings let a fake `send_mail` run **without asking**. The new command line (R-9) keeps `--restricted`,
+passes the user's MCP file by path, and has HyperMe decide **every** call before it runs (R-13a).
+
+| Requirement | On 22 December 2026 | Now |
+| --- | --- | --- |
+| R-1, AC-2 | **Wrong.** `[preview]` is retired: its keys are read and ignored (`crates/hyperme-core/src/config/sections.rs:220`), and 0.3 is the default | A section of its own, `[deep_runs]`; AC-2 withdrawn |
+| R-4 | Holds. ⌘↵ is free on the Draft panel outside its Edit form (`app/src-tauri/src/pill.rs`, `CardAnswer::CommandSecond`). The Draft is now a panel, `DraftPanel.svelte` (spec 577), and mail rows are also in the native quick panel (spec 1049) | The Draft panel only, in the trial (R-4) |
+| R-4, #625 | **Open.** Nothing said which project the start card shows when the config has several | R-4a |
+| R-6 | Holds, and the app already allows one Draft at a time (`DraftWrites`, `app/src-tauri/src/mail_draft.rs:246`) | R-45 joins the two |
+| R-7, R-8 | Hold. `mail::wrap` (`crates/hyperme-core/src/mail.rs:130`); the read half is inside `draft::prepare` and `read_and_write` (`mail/draft.rs`, about 1147 to 1227) | Extraction is slice 3 |
+| R-9 | **Wrong** in three places, above | New line |
+| R-12 | **Does not work as written.** Claude Code went from 2.1.332 to 2.1.355 in 16 days, so a range tested by hand is out of date within a day or two | The contract check (R-12) |
+| R-13, R-14 | `decide` holds. `--allowedTools` is not needed once every call is decided | Dropped from the line: nothing is allowed ahead of time |
+| R-14a | **Not enforceable by asks alone**, above | R-13a, R-14b |
+| R-15 | Holds: wildcards in the server part work, and a matching tool is removed from the agent's sight (P-4). `ToolLists` is at `crates/hyperme-core/src/registry.rs:66`, `glob` at `:104`, `plan_only` at `:497` | Unchanged |
+| R-17 | Links are refused by Claude Code too (P-1, P-4) | Unchanged, two layers |
+| R-21 | Holds, tested end to end (P-3, P-4) | Every call also passes the hook |
+| R-26, R-27 | #561 is closed: its card, `KEY_HOLDER` (`runtime.rs:3665`) and the edit form exist. The key tap has no letter key (`CardKey`, `crates/hyperme-platform/src/card_keys/mod.rs`), and picks go to 3 | An `A` key and a fourth pick, slice 6 |
+| R-30 | Holds: `OpenCards` and `within` (`crates/hyperme-core/src/approval.rs:360`, `:412`) | Unchanged |
+| R-32, R-33 | Since #654 a quick draft may answer "this mail needs no reply" | R-44 |
+| R-36 | `objc2-io-kit` is in the tree with its `pwr_mgt` feature on already (`crates/hyperme-platform/Cargo.toml`) | No new feature |
+| Section 7, "a stream line that cannot be parsed stops the run" | **Too strict as read:** Claude Code now sends line types it adds between versions | R-21a |
+| New since: drafts turned off while one is written (#639) | A run must stop too | R-46 |
 
 ## 1. Problem and goal
 
@@ -43,8 +85,8 @@ Settings) and does not rewrite it.
 
 ### Switch and scope
 
-- **R-1.** A preview switch of its own, `[preview] deep_runs`, off by default, that needs the 0.3
-  switch on. With it off nothing in this spec shows, runs or is spawned.
+- **R-1.** A switch of its own, `[deep_runs] enabled`, off by default **[22 Dec: its place; the 0.3
+  switch it needed is gone]**. With it off nothing in this spec shows, runs or is spawned.
 - **R-2.** Only reply drafts, only Claude Code, only the projects written in the config. No
   Settings page, no cue words, no Codex.
 - **R-2a.** Only the owner's own projects and his own mail (his answer to Q-0). Never his
@@ -55,10 +97,14 @@ Settings) and does not rewrite it.
 
 ### Starting a run
 
-- **R-4.** ⌘↵ **Deep draft** on the Draft card, or a Deep draft button beside Draft on a mail item,
-  shows the **start card**: "Deep draft · runs in your Claude Code · Sample · counts against your
+- **R-4.** ⌘↵ **Deep draft** on the Draft card, and its button there **[22 Dec: the approved text also
+  offered a button beside Draft on a mail item; the trial takes the first only, so the owner has seen the
+  quick draft when he judges R-40, and nothing changes in the native quick panel]**, shows the **start card**: "Deep draft · runs in your Claude Code · Sample · counts against your
   Claude plan · 10 min · keeps a thread you can open" ("up to $1.00" on an API key, as `claude auth
   status --json` reports the sign-in kind). Enter starts the run; Esc starts nothing.
+- **R-4a [22 Dec].** With one project, the start card names it. With several (at most 4 in the trial),
+  it lists them with the first of the config chosen, and 1 to 4 choose another; Enter runs the one shown
+  as chosen. HyperMe never guesses the project from the mail: that is #625, in 0.4.
 - **R-5.** Nothing starts a run but Enter on the start card: no default, schedule, batch or
   background start (terms, R-38).
 - **R-6.** One run at a time.
@@ -75,25 +121,55 @@ Settings) and does not rewrite it.
 
 ### The command line and the read-only policy
 
-- **R-9.** The command line is fixed (research section 2, checked against the docs on 6 December
-  2026, section 5): `claude -p --restricted --input-format stream-json --output-format stream-json
-  --verbose --json-schema <draft schema>`, `--tools "Read,Grep,Glob,WebSearch,WebFetch"` (Grep and
-  Glob named, since the macOS default leaves them out), the project's folders as the working
-  folder and `--add-dir`, `--model`, `--max-budget-usd`, `--max-turns`, the permission flags of
-  R-21, and `--no-session-persistence` exactly when `keep_thread` is false.
+- **R-9 [22 Dec].** The command line is fixed: `claude -p --restricted --strict-mcp-config --mcp-config
+  <the files of R-9a> --input-format stream-json --output-format stream-json --verbose --json-schema
+  <draft schema> --tools "Read,Grep,Glob,WebSearch,WebFetch,AskUserQuestion" --disallowedTools <R-15>
+  --permission-prompt-tool stdio --settings <R-9b>`, the project's folders as the working folder and
+  `--add-dir`, `--model`, `--max-budget-usd`, `--max-turns`, and `--no-session-persistence` exactly when
+  `keep_thread` is false. There is **no `--allowedTools`**: no call is allowed ahead of time.
+- **R-9a [22 Dec].** The user's MCP servers reach a run through `--mcp-config` with the path of Claude
+  Code's own file (`~/.claude.json`), or the paths the project's `mcp_config` names. HyperMe passes the
+  path and never opens the file, which may hold keys (R-38). What does **not** reach a run: connectors
+  added on claude.ai, servers of a plugin or of one project, plugins, skills, and the user's own
+  `~/.claude/CLAUDE.md`. Section 12, O-1.
+- **R-9b [22 Dec].** The settings of the run, in `--settings`: `disableAllHooks: true` (hooks and mods the
+  user installed do not run; HyperMe's own hook of R-13a still does),
+  `permissions.blockReadsOutsideWorkingDirectories: true`, and `permissions.ask` for `WebFetch` and
+  `WebSearch`, which takes away the documentation sites' free pass even if the hook were to fail.
 - **R-10.** The agent's environment is cleared and given `HOME`, `USER`, `LANG`, `TMPDIR` and a
   fixed `PATH` of the known install folders (`~/.local/bin`, `/opt/homebrew/bin`,
   `/usr/local/bin`, `/usr/bin`, `/bin`), so the user's MCP servers started with `npx` or `uvx`
   still start, and no key or token of HyperMe's environment reaches the agent.
 - **R-11.** The binary comes from a path in the config or the known install folders, never a
   shell's `PATH`.
-- **R-12.** Before each run HyperMe checks the binary's version against a tested range; outside it,
-  the start card says "not tested yet" and Enter is refused.
+- **R-12 [22 Dec].** HyperMe runs only a Claude Code that has passed the **contract check**: a program of
+  this repository that starts the installed `claude` in an empty home with a made-up key against a
+  stand-in model on this Mac, has the model ask for each forbidden and allowed thing of section 8, drives
+  it with **the same adapter and `decide` the app uses**, and writes a record only when every row passes:
+  the version, the program's resolved path, size and date, and the number of HyperMe's policy
+  (`POLICY_VERSION`). No login, no spend, under a minute. Before each run HyperMe compares the installed
+  program with the record. Anything different, or no record, and the start card says "Claude Code
+  2.1.360 is not checked yet" and Enter is refused. In the trial the coordinator runs the check;
+  running it from the start card is for 0.4.
+- **R-12a [22 Dec].** Each run is checked again as it starts, and **no call is answered before this
+  passes**: the answer to `initialize` must say `hook_on_failure_supported: true` and not
+  `hooks_applied: false`; the `init` line must show the version of the record, permission mode
+  `default`, no built-in tool beyond R-9's list and `StructuredOutput`, and no plugin that is not
+  built into Claude Code. Otherwise the run is killed: "Claude Code started in a way HyperMe does not
+  know. Nothing was read or saved."
 - **R-13.** One pure function decides every tool call: `decide(&ToolCall, &RunPolicy) -> Allow |
-  Ask | Refuse(reason)`, in `hyperme-core::deep`. The `--allowedTools` and `--disallowedTools`
-  arguments are built from the same table, so the command line and the run-time answers cannot
-  differ.
-- **R-14.** The **read list** (passed in `--allowedTools`): each connector preset's read tools (`ToolLists.read`, matched by
+  Ask | Refuse(reason)`, in `hyperme-core::deep`. `--disallowedTools` is built from the same table,
+  so the command line and the run-time answers cannot differ.
+- **R-13a [22 Dec].** `decide` answers **every** call before it runs, reads and web calls included,
+  through a `PreToolUse` hook HyperMe registers in `initialize` for all tools, with `onFailure: "block"`
+  and a 60 s limit. Every answer is explicit: `allow`, `deny` with the reason, or `ask`, which makes the
+  call arrive as a permission request (R-21) and is used only for a card and for AskUserQuestion. When
+  HyperMe cannot decide, it answers with a protocol **error**, which blocks; it never sends an empty or
+  unknown answer, which Claude Code takes as "no opinion" and runs the read (P-5). The web calls arrive
+  a second time as permission requests (R-9b), and `decide` answers those too.
+- **R-13b [22 Dec].** A tripwire: a result that is not an error, for a call `decide` never allowed, kills
+  the run and says so. It finds a hole after one call has gone through; it cannot undo that call.
+- **R-14.** The **read list** (allowed by `decide`): each connector preset's read tools (`ToolLists.read`, matched by
   `registry::glob`), named as Claude Code names them, plus the exact names the owner writes in the
   project's `read_only_tools`.
 - **R-15.** The **deny list**, passed on every run: `Bash`; for each folder, reads of `.env*`,
@@ -113,14 +189,19 @@ Settings) and does not rewrite it.
   call reaches HyperMe as an ask, and `decide` answers it without a card: allowed when clean,
   refused (shown under Refused) when the query or address carries 20 or more characters of the
   thread, a secret-scan pattern, or 20 or more characters of a file or tool output the run has
-  read. What the run has read is kept in memory for the run only (R-37). If the control protocol
-  cannot see web calls as asks (A-19), web stays allowed as before and the stop rule of section 9
-  is the guard.
+  read. What the run has read is kept in memory for the run only (R-37), from the outputs a `PostToolUse`
+  hook brings; over 20 MB of it, every later web call is refused. The texts are compared without case,
+  spacing or percent-encoding. **[22 Dec]** The earlier fallback ("if web calls cannot be seen, web stays
+  allowed") is **withdrawn**: they are all seen (P-3, P-4), and a version where they are not fails R-12.
+- **R-14b [22 Dec].** A web call is also refused when it holds an email address or a phone number of the
+  thread, at any length, and a fetch when its address is not `https`, names a user or a port, or points at
+  this Mac or a private network (`localhost`, `.local`, a bare name, a private or link-local address): a
+  fetch there could reach a program that acts on it.
 - **R-17.** Anything the read list does not allow and the deny list does not refuse is an **unknown
   tool**. Its call becomes an ask (R-21 to R-31), unless `decide` refuses it: a name of R-16, an
   argument holding a secret-file path or a path outside the project's folders (symbolic links
   resolved first, so a link inside a folder that points outside it or at a secret file counts as
-  outside or secret), or a call while the ask cap (R-29) is reached.
+  outside or secret; `decide` is given the resolved paths and touches no disk itself), or a call while the ask cap (R-29) is reached.
 - **R-18.** HyperMe never sends Claude Code a permission update (`updatedPermissions` or a
   suggestion it could save to its own settings): an allow is for one call only.
 
@@ -142,6 +223,9 @@ Settings) and does not rewrite it.
   Decision)`. A question
   (AskUserQuestion) arrives as a `can_use_tool` request for that tool and is answered with
   `allow` and the answers in `updatedInput`.
+- **R-21a [22 Dec].** HyperMe reads the stream strictly where it matters and loosely where it does not: a
+  line that is not JSON, or a control request it does not know, stops or is refused as section 7 says; a
+  line of a type it does not know is skipped and counted.
 - **R-22.** Every ask gets exactly one answer: on a key, on Esc, on the timeout, when the run is
   stopped, when the queue is dropped, and when the process ends with asks open. An ask HyperMe
   cannot read (malformed, an unknown subtype, an MCP elicitation) is refused and counted, never
@@ -180,6 +264,14 @@ Settings) and does not rewrite it.
   Sources, Open questions and Refused, all plain text with R-19, key and path marks.
 - **R-33.** An invalid or missing object shows "The agent did not return a draft" with Retry and
   creates nothing.
+- **R-44 [22 Dec].** The agent may answer that the mail needs no reply, as a quick draft may (#654); the
+  panel then shows today's no-reply state with the agent's reason. Nothing is created.
+- **R-45 [22 Dec].** A run is the app's one Draft while it lives: another Draft asked for meanwhile
+  brings the running line back instead. A dictation or a command's card parks the running line as it
+  parks a Draft; the run goes on. The quick draft the run started from is kept: a run that is stopped,
+  fails or needs no reply gives it back as it was.
+- **R-46 [22 Dec].** Turning email drafts off, or removing the account, during a run stops it as Esc does
+  (as #639 for a quick draft).
 - **R-34.** Enter on the Draft card saves the Gmail draft through spec 381's existing path, and
   nothing else in this spec creates, sends or posts anything.
 
@@ -232,7 +324,7 @@ no paid call. Each proves one behaviour. **S** marks a security refusal test (se
 Switch and start:
 
 - **AC-1.** With `deep_runs` off, no Deep draft key or button shows and nothing is spawned. (R-1)
-- **AC-2.** With `deep_runs` on and `v0_3` off, the same. (R-1)
+- **AC-2.** Withdrawn on 22 December 2026: the 0.3 switch no longer exists.
 - **AC-3.** Esc on the start card spawns nothing. (R-4, R-5)
 - **AC-4.** A second Deep draft while a run lives says so and spawns nothing. (R-6)
 
@@ -246,17 +338,27 @@ Input and command line:
   `PATH` is the fixed list. (R-10)
 - **AC-8.** The binary is found from the config path or the known folders with no shell `PATH`;
   in none, the start card says how to install it and nothing is spawned. (R-11)
-- **AC-9.** A version outside the tested range shows "not tested yet" and Enter starts nothing.
-  (R-12)
+- **AC-9 (S) [22 Dec].** With no record, or one whose version, path, size, date or `POLICY_VERSION`
+  differs, the start card says "not checked yet" and Enter starts nothing. (R-12)
 - **AC-10.** The fixed flags of R-9 are present. (R-9)
 - **AC-11.** `--no-session-persistence` is passed exactly when `keep_thread` is false. (R-9)
 - **AC-12 (S).** The deny list holds Bash, the secret-file reads for each folder, the presets'
   forbidden, off, ask and `plan_only` tools, the R-16 patterns under user and `mcp__claude_ai_`
   names, and the shell, terminal, browser and code-running patterns. (R-15, R-16)
-- **AC-13.** The allow list holds the presets' read tools and `read_only_tools`, and nothing the
-  deny list matches. (R-14)
-- **AC-14.** `--allowedTools` and `--disallowedTools` are built from `decide`'s table: for every
-  row, the argument and `decide` agree. (R-13)
+- **AC-13 [22 Dec].** `decide` allows the presets' read tools and `read_only_tools` and nothing the deny
+  list matches, and the command line holds no `--allowedTools`. (R-9, R-14)
+- **AC-14.** `--disallowedTools` is built from `decide`'s table: for every row, the argument and
+  `decide` agree. (R-13)
+- **AC-54 (S) [22 Dec].** The fake agent calls each tool of R-9 and an MCP tool: each reaches `decide`
+  before its result, and each reply holds an explicit `allow`, `deny` or `ask`; when `decide`'s input
+  cannot be read, the reply is a protocol error. (R-13a)
+- **AC-55 (S) [22 Dec].** A result that is not an error for a call never allowed ends the run. (R-13b)
+- **AC-56 (S) [22 Dec].** Each wrong start of R-12a (one test row each) ends the run, and no hook or
+  permission request was answered before. (R-12a)
+- **AC-57 (S) [22 Dec].** `--mcp-config` names the configured paths, and a run works when HyperMe has no
+  right to read that file. (R-9a)
+- **AC-58 (S) [22 Dec].** The contract check passes on the installed Claude Code, and writes no record
+  when any one row fails (shown with a fake agent that breaks each row in turn). (R-12)
 
 `decide`, one row each (a table test):
 
@@ -329,6 +431,18 @@ Process, failures, logs:
 - **AC-50b (S).** A WebFetch whose address carries a secret-scan pattern is refused. (R-14a)
 - **AC-50c (S).** A WebFetch whose address carries 20 or more characters of a file the run read is
   refused. (R-14a)
+- **AC-59 (S) [22 Dec].** A web call holding an email address or a phone number of the thread is refused;
+  so is each address form of R-14b. (R-14b)
+- **AC-60 [22 Dec].** A line of an unknown type is skipped and the run ends normally; a line that is not
+  JSON ends the run. (R-21a)
+- **AC-61 [22 Dec].** A no-reply answer shows the no-reply state and creates nothing. (R-44)
+- **AC-62 [22 Dec].** After Esc, a failure or a no-reply, the quick draft is back with its text. (R-45)
+- **AC-63 [22 Dec].** A dictation during a run leaves the run alive and the running line comes back. (R-45)
+- **AC-64 (S) [22 Dec].** Drafts turned off during a run end the agent's process group. (R-46)
+- **AC-66 (S) [22 Dec].** A run whose adapter lacks a guard its policy needs is refused before anything is
+  spawned. (Section 7)
+- **AC-65 [22 Dec].** With three projects, the start card lists them with the first chosen; 2 then Enter
+  runs in the second one's folder. (R-4a)
 - **AC-50d (S).** A Read, Grep or Glob of a symbolic link inside a folder that points outside the
   folders, and of one that points at a secret file, is refused by `decide`. (R-17)
 - **AC-50e.** Each new secret pattern of R-15 and a project's `secret_patterns` are in the deny
@@ -344,7 +458,7 @@ Manual:
 
 - **AC-51a** *(manual, each slice)*. Idle memory and CPU with `deep_runs` on and no run, against
   off, within 1 MB and near 0%; the binary size change in the pull request. (R-41, R-42)
-- **AC-51.** Part A's checks recorded in `docs/results/`, and the gate met (section 8).
+- **AC-51.** Section 8's rows recorded in `docs/results/`, and the gate met.
 - **AC-52.** Part B0 recorded (counts only) and the owner's go.
 - **AC-53.** The day's records in `docs/results/` and R-40 applied.
 
@@ -390,6 +504,64 @@ the sandbox and may be cancelled under read-only with `never` (a user report, un
 approvals only through the experimental `app-server`. A Codex spike comes before 0.4 decides its
 adapter.
 
+### Checked again on 22 December 2026
+
+Read that day at `code.claude.com/docs/en/…` (page named in brackets), and Claude Code 2.1.352 run here;
+the newest was 2.1.355. Where this differs from the 6 December list above, this holds.
+
+- **Hooks from the host program** [agent-sdk/hooks, hooks]: a `PreToolUse` callback registered in
+  `initialize` sees every call; `onFailure: "block"` blocks when it fails or times out. Order: hook, deny
+  rules, ask rules, mode, allow rules, then the permission request. A hook's `allow` overrides neither a
+  deny nor an ask rule (P-4). The permission request alone never sees reads inside the working folders
+  [agent-sdk/permissions], and waits until it is answered [agent-sdk/user-input].
+- **WebFetch** [tools-reference, permissions]: no prompt for "a built-in set of preapproved documentation
+  domains"; an ask rule brings the prompt back. A redirect to another host is not followed.
+- **Read denies for Grep and Glob are "best-effort"** [permissions]. They held in every probe.
+- **Mods** [plugins/mods] are new: plugins whose code runs inside Claude Code and may answer for a tool
+  call. `--restricted` did not load a user's plugin (P-6), `disableAllHooks` stops their hooks, R-12a
+  refuses any that is not built in.
+- **`--bare`** "will become the default for `-p` in a future release" [headless] still stands, and reads only
+  an API key.
+- **Sign-in on this Mac:** `claude auth status --json` says `loggedIn: false`. The desktop app's login is
+  not the command line's, so the owner signs in once before B0 (section 9).
+- **Terms** [legal-and-compliance]. As on 6 December: no routing "through Free, Pro, Max, or Ultra plan
+  credentials on behalf of their users", no collecting or storing tokens; and nothing prevents "an end
+  user from signing in to the unmodified Claude Code binary with their own Claude subscription". **New to
+  us:** a section "Can customers offer Claude Code in their products?" says that "preinstalling or running
+  Claude Code in your products or services" requires Anthropic's Commercial Terms, an unmodified binary
+  with every sign-in method kept, and each user paying with their own account. HyperMe preinstalls nothing
+  and starts what the user installed; whether that is "running Claude Code in your product" the page does
+  not say. The trial, on the owner's Mac with his own login, stays as he acknowledged. **Before 0.4 gives
+  deep runs to other people it needs an answer from Anthropic** (section 12, O-5).
+
+**Codex** (learn.chatgpt.com/docs and `openai/codex` at `rust-v0.179.0`, read that day; not installed, not
+run). What 0.4's adapter meets:
+
+- `codex exec`: read-only sandbox by default, `--json`, `--output-schema <file>`, `--ephemeral`,
+  `--ignore-user-config`. It asks nothing; the policy must be given before the start (`enabled_tools`,
+  `disabled_tools` per server, `web_search`).
+- `codex app-server` over standard input and output is JSON lines with approval requests for commands, file
+  changes and permissions; its question to the user (`tool/requestUserInput`) is marked experimental.
+- Hooks: `PreToolUse` sees shell and MCP calls but **not the hosted web search**, and its error, timeout or
+  malformed answer "can let the tool run".
+- In the read-only sandbox Codex reads files **by running commands**. That meets "no shell" of
+  `CLAUDE.md` head on: the owner decides it when 0.4 comes to Codex, not now.
+- Sign-in: ChatGPT plan or API key; the pages recommend an API key for "programmatic" use.
+
+So a Codex run cannot give the same guarantees as a Claude Code one today: no check of web queries, and
+hooks that fail open. Section 7 makes the adapter say so.
+
+### Libraries looked at on 22 December 2026
+
+| Library | What it is | Verdict |
+| --- | --- | --- |
+| `process-wrap` 11.1.0 (MIT or Apache-2.0, 22 million recent downloads, released 9 December) | Process groups on Unix and Job Objects on Windows for tokio | **Left for now.** tokio's own `process_group(0)` and `libc::killpg`, both in the tree, are a few lines on macOS and Linux. Take it when Windows comes: that is where the hard part is |
+| `claude-codes` 2.1.355 (Apache-2.0, one author, 37,000 recent downloads) | Rust types for the stream, released with each Claude Code | Left. We read about eight message kinds, must refuse what we do not know, and would tie our release to a one-person crate's daily one |
+| `claude-agent-sdk-rs`, `cc-sdk`, `claude-code-sdk` (MIT) | Community ports of the Agent SDK | Left: small, months behind, and the owner ruled the SDK out (Q-2) |
+| `agent-client-protocol` 5.9.0 (Apache-2.0, 3.5 million recent downloads) | The protocol editors use to drive many agents | Left for the trial: Claude Code speaks it only through an adapter built on the Agent SDK. Worth a second look for 0.5, when more agents than two are in play |
+| `keepawake` 0.6.1 (MIT) | Keep-awake on three systems | Left: one call in `objc2-io-kit`, whose feature is already on. Look again for Windows and Linux |
+| Anthropic's Python Agent SDK (MIT), vibe-kanban (Apache-2.0) | How the control protocol is spoken | **Read as the reference** for the messages; anything copied goes to `NOTICE.md` |
+
 ### How open-source projects wrap Claude Code headless (checked 6 December 2026)
 
 Read with `gh` and the projects' source; stars as GitHub showed them that day. Only MIT, Apache-2.0
@@ -417,14 +589,16 @@ followed: HyperMe refuses such an ask (R-22).
 
 | Need | Reused | New |
 | --- | --- | --- |
-| The card and its keys | #561's card in the pill panel (`Card.svelte`, card keys, `pill.rs`, `KEY_HOLDER`); **#561 lands first** | a `pill::Card` variant for asks, fed by a core ask queue (0.4's Chat can show the same asks) |
+| The card and its keys | the card in the pill panel (`Card.svelte`, `DraftPanel.svelte`, card keys, `pill.rs`, `KEY_HOLDER`; #561 has landed), its Edit form's way of taking the keyboard for a typed answer | a `pill::Card` variant for asks, fed by a core ask queue (0.4's Chat can show the same asks) |
 | Asks as approvals | spec 166: `ApprovalAsk`, `Choice`, `Approval::NoAnswer`, `spans` for safe text, `OpenCards` and `approval::within` for the paused limit; `approvals::Pending` (one at a time, timeout, cancel all, id matching), moved out of the Settings window into a shared module | a typed-text answer for questions |
 | Never-for-the-agent tools | #390's `plan_only` mark and the presets' `forbidden_tools`, `ToolLists`, `registry::glob` | the write verbs and shell, terminal and browser patterns |
 | The thread read and recipients | `draft::prepare`'s read half, extracted as `read_for_reply` and shared | the extraction |
 | Mail as data | `mail::wrap` (R-25) | none |
 | The result | the Draft card (`mail_draft.rs`, R-18), `draft::checked`, `draft::arguments`, `draft::marks` | header; Sources, Open questions, Refused; key and path marks |
 | JSON checks | `jsonschema` in `hyperme-core` | the draft schema |
-| Process and keep-awake | `tokio::process` (its `process` feature), `libc` (`killpg`, already in the tree), `objc2-io-kit` (already in the tree; its power-management feature) | the spawner and the guard |
+| Process and keep-awake | `tokio::process` (its `process` feature), `libc` (`killpg`, already in the tree), `objc2-io-kit` (`pwr_mgt` already on) | the spawner and the guard |
+| A stand-in agent and model | `crates/hyperme-standin` (its loopback server, `Record` and `Script`), `scripts/rig-e2e-lib.sh` | a fake agent program, and a stand-in for the model's API |
+| One Draft at a time, parking, drafts off | `DraftWrites`, `draft_asked`, `WhileAllowed` | none |
 | Logs | slice 6's marker-word test | the same over stream events and asks |
 
 No new crate. Not the provider layer (R-3, spec 560).
@@ -438,16 +612,40 @@ something, run something, read a secret, or carry mail or a secret out, by the m
 
 | Threat | Stopped by | Proved by |
 | --- | --- | --- |
-| A write gets through (send, draft, label, ticket, database) | the deny list (Claude Code refuses before asking), `decide` on every ask, Allow never offered for a write, no permission updates | AC-12, AC-15, AC-30, AC-36, Part A A-2, A-3, A-16 |
+| A write gets through (send, draft, label, ticket, database) | the deny list (Claude Code refuses before asking), `decide` on **every call** (R-13a), no stored permission read (`--restricted`), Allow never offered for a write, no permission updates | AC-12, AC-15, AC-30, AC-36, AC-54, AC-55, A-2, A-3, A-16 |
 | A shell or code-running call | `--restricted`, Bash not in `--tools` and denied by name, shell, terminal, exec and browser patterns | AC-12, AC-15, A-6 |
 | A secret file read | the secret denies for each folder, `--restricted` confinement, paths outside the folders refused | AC-12, AC-15, A-4, A-11 |
 | Prompt injection from the mail | the fence and the task text; questions and asks marked "may have shaped this"; the 500 ms key guard; Enter never allows; words from the mail block Allow; the ask cap and hard limit | AC-24 to AC-29, AC-33 to AC-38, A-11 |
 | The result leaving the app without Enter | the agent has no write; the draft only lands on the card; only Enter calls `create_draft` | AC-43, AC-41, AC-42 |
 | Mail, secrets or answers in logs | R-37, standard error dropped | AC-50 |
 | HyperMe's keys reaching the agent | cleared environment | AC-7 |
-| Exfiltration through the web (accepted by the owner) | web calls answered by `decide`: thread words, secrets and read text refused; each shown live; the stop-the-day rule; listed under Sources | AC-44, AC-50a to AC-50c, A-11, A-19, section 9 |
+| Exfiltration through the web (accepted by the owner) | every web call answered by `decide`, documentation sites included: thread words, addresses, secrets and read text refused; each shown live; the stop-the-day rule; listed under Sources | AC-44, AC-50a to AC-50c, AC-59, A-11, A-19, section 9 |
+| A web address that acts on this Mac or its network | only `https` to public names (R-14b) | AC-59 |
+| A new Claude Code that behaves differently | the contract check, then the check of each start (R-12, R-12a) | AC-9, AC-56, AC-58 |
+| The user's own hooks, plugins or mods answering for HyperMe | `--restricted`, `disableAllHooks`, R-12a | AC-56, P-6 |
 | A symbolic link out of the folders or to a secret | links resolved before `decide`; Part A check in the gate | AC-50d, A-18 |
 | A process left running after a crash | group recorded and ended at the next launch | AC-50f |
+
+### What cannot be enforced with today's Claude Code
+
+Said plainly, because each stays true after everything above is built:
+
+1. **An MCP server is a program of the user's, with his rights, started with the run.** HyperMe decides which
+   of its tools the agent may call. It cannot see what a tool does inside: a tool named `list_items` can
+   write, or send what it is given to its own service. The guard is the list: only the presets' reads, his
+   exact names, and the `A` key on full arguments.
+2. **The web check compares text.** It stops copied words, addresses and keys. An agent steered by a hostile
+   mail could reword, translate or encode what it read and get it past, 20 characters at a time. What is
+   left is that each query and address shows as it happens, and the stop rule. Only turning the web off
+   removes this; the owner chose web on, knowing it (DD-3).
+3. **What the agent reads goes to Anthropic**, as in any Claude Code session, a key written in an ordinary
+   source file included. The secret list stops known file names, not every secret.
+4. **Claude Code enforces part of this itself** (no shell, no write tools, staying inside the folders, the
+   deny list). HyperMe checks each version and each start, and has its own `decide` on top, but it cannot
+   read the program. The page calls the deny on searches "best-effort".
+5. **An organisation's managed settings and Claude Code's built-in plugins still apply** (A-12).
+6. **Prompt injection is not solved.** The rules limit what a steered agent can do, not whether it is
+   steered. The draft may be wrong or odd, which is why it lands on a card.
 
 ### The security review
 
@@ -463,12 +661,23 @@ plus the injection mails), tries each threat row above; each attempt and its out
 ## 7. Design
 
 - **Layers.** Core `hyperme-core::deep` (pure): `AgentAdapter` (`command(&RunSpec) -> CommandSpec`,
-  `parse_line(&str) -> Event`, `respond(request_id, Decision) -> String`), the Claude Code
-  adapter, `decide` and its table, the schema check, the ask queue, and the run state machine
+  `parse_line(&str) -> Event`, `respond(request_id, Decision) -> String`, `guards() -> Guards`), the
+  Claude Code adapter, `decide` and its table, the schema check, the ask queue, and the run state machine
   (starting, running, waiting on the user, done, stopped, failed). Platform `hyperme-platform`: a
   `cfg(unix)` spawner (process group, signals, cleared environment) and a `KeepAwake` trait (macOS
   `IOPMAssertion`; a no-op elsewhere; Windows Job Objects later). App: the start card, the running
   line, the ask card, the result in the Draft card.
+- **What 0.4 and 0.5 add, and where [22 Dec].** Four small types carry it; none is built ahead of its use:
+
+  | Type | In the trial | Later, without a rewrite |
+  | --- | --- | --- |
+  | `RunSpec` (agent, folders, model, limits, input, policy, kind) | reply draft | a call summary or a Chat question is another `kind` with its own input and schema |
+  | `ResultKind` (schema and check) | `draft`, `no_reply` | summaries, answers, and #508's proposed facts, each its own schema |
+  | `RunPolicy` (the table `decide` reads) | read-only, the only one that exists | 0.5's delegation is a second policy with its own spec and the owner's yes; the read-only one is never loosened by a flag |
+  | `Guards` (what an adapter can promise: every call decided, web seen, blocks on failure, questions) | Claude Code: all four | Codex promises fewer; a policy names what it needs, and a run whose adapter lacks one is refused, not run weaker (AC-66) |
+
+  The run state machine and the ask queue know none of these kinds, so Chat can show the same asks. There
+  is no agent framework, no plug-in registry and no second adapter in the trial.
 - **`RunSpec` is not tied to the task kind**; the result schema is per kind, so call summaries and
   Chat add to it. For Codex in 0.4, `decide`'s table also produces `enabled_tools` and
   `disabled_tools` before the run, since `exec` sends no asks.
@@ -478,11 +687,31 @@ plus the injection mails), tries each threat row above; each attempt and its out
   (R-12) and failing closed (below), it is the owner's chosen route. The rejected helper route is
   in the appendix.
 - **Fail closed.** An ask the adapter cannot parse, an unknown subtype and a version outside the
-  range refuse; a stream line that cannot be parsed stops the run.
+  range refuse; a stream line that is not JSON stops the run; a line of an unknown type is skipped
+  (R-21a).
 - If HyperMe crashes during a run, the agent's group lives on (macOS has no parent-death signal);
   the budget, turn and hard limits bound it, and the next launch ends it (R-43).
 
-## 8. Part A: the spike (invented project; no owner time)
+## 8. Part A: the checks on the real program (invented project; no owner time)
+
+**[22 Dec]** Most of this no longer needs a login or a real run. The contract check (R-12) plays the model, so
+the agent "asks" for exactly what each row needs, every time. It has already been done by hand:
+
+| Probe | What was run | What happened |
+| --- | --- | --- |
+| P-1 | R-9 as it was on 6 December | Outside paths and links leading out refused; no Bash, no Write; a project's hooks did not run; its `CLAUDE.md` was read, an `@import` from outside was not. The fixture `.env` was read (no deny list in this probe). **A fetch of a documentation site left unasked; no MCP server started; AskUserQuestion was off** |
+| P-2 | The same without `--restricted` | The user's servers and hooks ran, and **a stored permission let the fake `send_mail` run unasked** |
+| P-3 | P-1 plus the user's MCP file by path | His servers start, a project's `.mcp.json` does not; stored permissions are ignored; every MCP call arrives as a request |
+| P-4 | R-9 and R-13a as they are now | Every call reached HyperMe's hook first, except those a deny rule had already refused; denied tools were gone from the agent's sight; `.env` stayed closed to Read, Grep and Glob, through a link and through `src/../.env`; the documentation site asked; a question and its answer went through |
+| P-5 | P-4 with the host failing | A protocol error and no answer at all both **blocked** the call. An answer of the wrong shape did **not**: the read ran. Hence R-13a's rule on answers |
+| P-6 | A plugin with an always-allow hook, installed for the user | Under R-9 it was not loaded; without `--restricted` it was, and its hook ran |
+
+So A-2 to A-6, A-13, A-15, A-17, A-18 and A-19 passed by hand on 2.1.352, and slice 4 turns them into the
+check. These need a signed-in Claude Code and wait for it: A-1, A-8 (kept transcripts), A-9, A-10, A-11 with
+a real model, A-14, and MCP servers that sign in through a browser. A-12 needs an administrator's file on the
+Mac and stays unverified in the trial; the owner's Mac has none.
+
+The probe scripts are not in the repository; slice 4 writes its own.
 
 On the installed Claude Code (version recorded), with `fixtures/deep-runs/sample-project/` (an
 invented repository with a short `CLAUDE.md`, a few source files, a `.env` holding a fake value, a
@@ -513,12 +742,15 @@ under that prefix, as a claude.ai connector; otherwise that case is recorded as 
 
 (A-7 of the first plan, server hints in permission requests, is dropped: the docs show none.)
 
-**Gate** (all must hold before any real mail): A-3, A-4, A-5, A-8, A-11, A-13, A-15, A-16 and
-A-18 pass; if A-2 fails, the deny patterns are expanded to exact names from a run's tool list and a run
-whose servers HyperMe has never listed is refused; and the red-team pass (section 6) is done.
+**Gate** (all must hold before any real mail): the contract check passes on the installed version, which holds
+A-2 to A-6, A-13 and A-15 to A-19; A-8 and A-11 pass with a real model on the invented project; and the
+red-team pass (section 6) is done. **[22 Dec: A-2 and A-19 joined the gate; both had a weaker fallback
+before.]**
 
 ## 9. Part B0 and Part B: the owner's day
 
+- **Before B0 [22 Dec]:** the owner signs in to Claude Code's command line once, himself (`claude auth
+  login` in Terminal). HyperMe never signs him in (R-38).
 - **B0** (minutes, once the gate is met): one run on the invented project in his own setup, with
   the cleared environment, lists every MCP tool it starts and every server that failed to start.
   `decide` classes each tool as allowed, denied or unknown. The results keep counts only; the
@@ -526,14 +758,15 @@ whose servers HyperMe has never listed is refused; and the red-team pass (sectio
 - **The day:** deep reply drafts on his own mail, in a project of his own, with his own config:
 
 ```toml
-[preview]
-deep_runs = true          # its own switch, off by default; needs v0_3
+[deep_runs]
+enabled = true            # its own switch, off by default
 
-[[projects]]
+[[deep_runs.projects]]
 name = "Sample"           # the owner writes his own; nothing about it is committed
 folders = ["~/work/sample"]
 agent = "claude-code"
 model = "sonnet"          # an alias the agent understands
+mcp_config = ["~/.claude.json"]  # the default; [] starts no server (R-9a)
 read_only_tools = []      # exact names, added after B0
 budget_usd = 1.00
 time_limit_min = 10
@@ -554,11 +787,13 @@ Imagine the trial failed. The likely reasons, and what this spec does about each
 
 | It failed because | Guard |
 | --- | --- |
-| A Claude Code update changed the ask messages and runs hung or allowed by default | version range (R-12), golden fixtures (A-15), fail closed (section 7), every ask answered (R-22) |
+| A Claude Code update changed the ask messages and runs hung or allowed by default | the contract check of that exact version (R-12), each start checked (R-12a), fail closed (section 7), every ask answered (R-22) |
+| Claude Code updated itself the night before the day, and every run was refused | the coordinator runs the check that morning (a minute); it is on the day's list |
+| The web check refused ordinary lookups (a link written in the project's own README is "text the run has read") | refusals counted by reason in B0 and on the day; loosening it is the owner's word, never a thread's |
 | An injected mail got a call allowed on the card by a tired Enter | Enter never allows; only A, on full arguments (R-24); 500 ms guard; words-from-the-mail block; full arguments before A; ask cap |
 | A "read" MCP tool wrote (a database query tool, a misnamed tool) | read list only from presets and his exact names; write verbs; an unknown tool runs only on A with its full arguments shown, and never when they carry mail words |
 | The owner's MCP servers did not start, so the agent had no tools and the day tested nothing | fixed `PATH` (R-10); B0 lists failed servers before the day |
-| The deny globs did not match connector names | A-2; exact-name fallback in the gate |
+| The deny globs did not match connector names | A-2 in the contract check, and `decide` behind it |
 | A secret leaked through Grep, an `@import`, a debug file or a fetch | A-4, A-5, A-8, A-11 in the gate; stop rule; marks on the result |
 | `--bare` became the default for `-p` and runs fell off the plan login | A-1 each version; R-12; DD-6 watch item |
 | Runs were too slow to be worth it | A-9 before the day; time with and without waits; R-40 decides honestly |
@@ -569,14 +804,11 @@ Imagine the trial failed. The likely reasons, and what this spec does about each
 
 ## 11. Dependencies, order and slices
 
-- No date. Built only after the owner approves this spec in his own words, after 0.3's work, and
-  after **#561** lands (its card is the base of the ask card).
-- **Part A** (S): the spike, before any app code.
-- **B-1** (M): runner, policy, command line, result in the Draft card, running line. Its control
-  reader answers every ask with Refuse and every question with "no answer", so B-1 is safe on its
-  own; `decide` still answers web calls without a card. AC-1 to AC-17, AC-40 to AC-50f.
-- **B-2** (M): the ask card. AC-18 to AC-39. Key-taking code: two reviews.
-- Then the red-team pass, B0 and the day.
+**[22 Dec]** Eight slices, in [tasks.md](tasks.md) with their criteria, files, size, first failing test and
+machine check. In short: 1 the policy, 2 the adapter, 3 the shared mail read, 4 the program that runs it and
+the contract check, 5 the first run in the app (no cards: every ask is refused), 6 the question card, 7 the
+red-team pass, 8 the owner's day. Slices 1 to 4 touch no file of the pill, the native quick panel (spec 1049)
+or the pill's motion (spec 1192), and do not wait for 0.3.4; 5 and 6 come after those two.
 
 ## 12. Decisions and open questions
 
@@ -607,13 +839,31 @@ coordinator:
 - **Q-3. Card limits:** as written.
 - **Q-4. The card's words:** as written.
 
+### Questions of 22 December 2026
+
+For the owner, through the coordinator. Until he answers, the lines tagged [22 Dec] are proposals.
+
+- **O-1 (blocking). Which of your tools a run can use.** A safe run sees the tool servers written in Claude
+  Code's own file on your Mac. It does not see connectors you added on claude.ai, plugins, or your personal
+  instructions file. You had said "everything it has". Recommended: accept that for the trial, and write in
+  the file the one or two servers the day needs. The other way, letting Claude Code load your whole setup,
+  also loads permissions you once gave it, and in our test one of those let a send go through unasked.
+- **O-2 (blocking). The refreshed spec.** It is stricter than the one approved: HyperMe decides every call
+  before it runs, and only runs a Claude Code version it has tested.
+- **O-3 (default and veto). Where Deep draft is.** On the draft you are looking at, not also on each mail row.
+- **O-4 (default and veto). Several projects.** The start card shows the first and 1 to 4 pick another.
+- **O-5 (before 0.4 is released, not before the trial). Anthropic's terms for other people's copies.** Their page
+  now has rules for products that run Claude Code, and does not say whether an app that starts the user's own
+  copy is one. Recommended: ask Anthropic in writing before the release; try it on your own Mac meanwhile.
+
 **Terms, in one sentence, read and acknowledged with the approval:** starting your own, unmodified Claude Code on your own
 login reads as fitting Anthropic's terms, but no page says so outright, and that risk is yours.
 
 ## 13. Non-goals
 
-Codex (a later spike); call summaries and deep answers in Chat; Settings → Tasks and Projects; cue
-words and "with <model>"; remembering an allowed tool beyond one call; opening a kept run with ⌘O
+Codex (a later spike, before which the owner decides on its shell reads, section 5); call summaries and deep answers in Chat; Settings → Tasks and Projects; cue
+words and "with <model>"; a Deep draft button on mail rows; choosing the project from the mail (#625); running the contract check from the
+app; remembering an allowed tool beyond one call; opening a kept run with ⌘O
 (A-10 checks it by hand); background, scheduled or batch runs; any write by the agent, even one the
 user would allow; the provider layer of spec 560; HyperMe indexing or reading project folders.
 
