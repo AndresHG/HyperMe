@@ -28,8 +28,8 @@ History and the calendar scroll more smoothly.
   punctuation stay as they were, and code editors and terminals are left alone (#1179).
 - A long dictation waits a little longer for its cleaned text before it is pasted without cleanup:
   a quarter of a second more for each 100 words, and at most 3.25 seconds in all by default (#1233).
-- With Speechmatics and OpenAI, a retry or a fallback of a long dictation waits longer for its text:
-  up to 4 and a half minutes for 5 minutes of speech; it was 30 seconds (#1233).
+- With Speechmatics and OpenAI, a retry or a fallback of a long dictation is given more time before
+  it fails: up to 4 and a half minutes for 5 minutes of speech; it was 30 seconds (#1233).
 - GitHub and Linear to-dos show each service's own mark (#1167).
 - The calendar scrolls with your fingers and settles on the hour; it used to jump an hour at a
   time (#1191).
