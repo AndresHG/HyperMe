@@ -874,8 +874,12 @@ async fn the_press_time_only_labels_the_trace() {
     h.until(&done).await;
     h.until(&Status::Idle).await;
 
+    // The ask box's microphone: no press of its own, and a key pressed later is not one.
     h.send(Event::KeyDown).await;
+    tokio::time::sleep(ms(40)).await;
     h.frames(0, 5).await;
+    h.send(Event::PressedAt(tokio::time::Instant::now().into_std()))
+        .await;
     tokio::time::sleep(ms(900)).await;
     h.send(Event::KeyUp).await;
     h.until(&done).await;

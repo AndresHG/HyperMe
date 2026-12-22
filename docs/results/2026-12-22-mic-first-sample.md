@@ -100,9 +100,9 @@ idle CPU the lowest sample, from 10 s before a tap to 5 s after it.
 
 ## The next 100 real dictations: how to read them
 
-**The count has not started.** It runs until 100 dictations have a first sample, not for a fixed
-week: the 7 days to 21 December had 47, so expect about two weeks. No release holds this change yet:
-the owner's Mac has 0.3.3, which does not log the first sample. The count starts on the day a release
+**The count has not started.** It runs until the query's `dictations` column says 100 (each has a
+press time and a first sample), not for a fixed week: the 7 days to 21 December had 47, so expect
+about two weeks. No release holds this change yet: the owner's Mac has 0.3.3, which does not log the first sample. The count starts on the day a release
 with the press's wait (`press_wait_us`, the pull request after 1230) is installed there. Older
 dictations have no first sample, so the query leaves them out by itself and needs no start date.
 
@@ -164,6 +164,9 @@ SQL
   sample was logged, cancelled ones too, since the microphone started for each. One started from the
   ask box's microphone button has no key press. The 90th percentile is the nearest rank, as in
   `scripts/mic-first-sample.sh`.
+- **Check the first few real dictations before trusting the count.** No test here has seen a physical
+  key's stamp. `no_press_time` should stay near zero, and `median_ms` in the tens or low hundreds: a
+  stamp on another clock would read as days.
 - **`no_press_time`** counts the starts that have a first sample but no press time, and are in no other
   number of the row: the ask box's button, a key event with no usable stamp, or a press time that was
   lost. If it is more than the few times that button was used, dictations are missing, and may be the
