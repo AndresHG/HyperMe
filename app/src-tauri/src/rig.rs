@@ -442,6 +442,86 @@ fn opened() -> serde_json::Value {
     serde_json::json!(*OPENED.lock().unwrap_or_else(|p| p.into_inner()))
 }
 
+/// Spec 1049 slice 6 (AC-6, AC-6a, R-8): one thing the native panel or Hyper did, as the live job
+/// reads it (`GET /rig/panel-log`; `scripts/rig-live-lib.sh`, `drag_log_verdict`, `reset_verdict`,
+/// `idle_pointer_verdict`). Sides are named as `placed` names them (`up_left` … `down_right`).
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "spec 1049 slice 6: quick_panel.rs and native_bubble.rs note the panel (piece A); remove when they land"
+    )
+)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+#[serde(tag = "what", rename_all = "snake_case")]
+pub enum PanelNote {
+    /// Swift's `placed`, as Rust received it; `dragging` while Hyper is dragged.
+    Placed { side: String, dragging: bool },
+    /// The side Rust told Hyper to turn to (`set_sheet_open`), `None` with none.
+    HyperSide { open: bool, side: Option<String> },
+    /// A place Rust sent (`hm_panel_place`): the frame in top-left points, and whether it hops.
+    Place {
+        x: f64,
+        y: f64,
+        w: f64,
+        h: f64,
+        hop: bool,
+    },
+    /// Hyper let go after a drag with the panel open.
+    DragEnded,
+    /// The panel closed, for any cause.
+    Closed,
+}
+
+/// The notes [`note_panel`] kept, each with its time, oldest first.
+static PANEL_NOTES: std::sync::Mutex<Vec<serde_json::Value>> = std::sync::Mutex::new(Vec::new());
+
+/// How many notes [`PANEL_NOTES`] keeps: a night's run notes a few hundred.
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "spec 1049 slice 6: quick_panel.rs and native_bubble.rs note the panel (piece A); remove when they land"
+    )
+)]
+const PANEL_NOTES_KEPT: usize = 4096;
+
+/// Under a scenario, keeps `note` with the wall clock's Unix ms (`at`), as the live job's frame
+/// sampler stamps its frames, so the two can be laid side by side. Without one it keeps nothing.
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "spec 1049 slice 6: quick_panel.rs and native_bubble.rs note the panel (piece A); remove when they land"
+    )
+)]
+pub fn note_panel(note: PanelNote) {
+    if scenario().is_none() {
+        return;
+    }
+    let at = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
+    let mut entry = serde_json::to_value(&note).unwrap_or_default();
+    if let Some(fields) = entry.as_object_mut() {
+        fields.insert("at".to_owned(), at.into());
+    }
+    let mut notes = PANEL_NOTES.lock().unwrap_or_else(|p| p.into_inner());
+    notes.push(entry);
+    let over = notes.len().saturating_sub(PANEL_NOTES_KEPT);
+    notes.drain(..over);
+}
+
+/// `GET /rig/panel-log`: every note [`note_panel`] kept, oldest first, as a JSON array.
+fn panel_notes() -> serde_json::Value {
+    serde_json::Value::Array(
+        PANEL_NOTES
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone(),
+    )
+}
+
 /// How long `POST /rig/press` holds the key, as the scenarios' timed presses do.
 const PRESS_HOLD: Duration = Duration::from_millis(1600);
 
@@ -533,6 +613,8 @@ static SPEECH_FAULT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBo
 ///   (`quick_panel::mac::rig_selection`), from which ⌘↑ picks its place: that row's own place for a
 ///   task, a mail thread, a waiting item or a dictation, the page for the event line: 200, `{"open": true, "selected": <row id
 ///   or null>}`; 409, `{"open": false}`, when no native panel shows.
+/// - `GET /rig/panel-log` (spec 1049 slice 6): every [`PanelNote`] kept so far, oldest first, each
+///   with its `what` and `at` (Unix ms): 200, a JSON array, empty before the first.
 fn panel_request(request: &str, app: Option<&tauri::AppHandle>) -> Option<(&'static str, String)> {
     use serde_json::json;
     let line = request.lines().next().unwrap_or("");
@@ -683,6 +765,9 @@ fn panel_request(request: &str, app: Option<&tauri::AppHandle>) -> Option<(&'sta
                     .to_string(),
             ),
         });
+    }
+    if line.starts_with("GET /rig/panel-log ") {
+        return Some(("200 OK", panel_notes().to_string()));
     }
     if line.starts_with("GET /rig/panel-selection ") {
         return Some(

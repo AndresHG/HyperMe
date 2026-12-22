@@ -12,8 +12,18 @@
 # (live_verdict) read this file; scripts/test-rig-e2e.sh, scripts/test-e2e-workflow.sh and
 # scripts/test-rig-live.sh hold the rule. A name here that is no check is red.
 
-# Spec 1049 AC-6: the panel follows a 10 s drag of Hyper through a hop, sampled at 60 Hz. The hop
-# comes in slice 6, which also adds to drag_verdict, before taking this line off: AC-6's one
-# `placed` per hop with the new side and Hyper's set_sheet_open side following it, and R-19's
-# exception while the panel shrinks.
+# Spec 1049 AC-6: the panel follows a 10 s drag of Hyper through a hop, sampled at 60 Hz, and
+# Rust's notes (GET /rig/panel-log) show one `placed` per hop with the new side and Hyper turning
+# to it (drag_full_verdict). The hop and the notes come in slice 6.
 live::panel_follows_drag 1049/6
+# Spec 1049 slice 6 (AC-6a, 5.2): after Reset position's glide the panel is placed again inside
+# the usable area, once, after the glide ends.
+live::panel_follows_reset_position 1049/6
+# Spec 1049 slice 6 (R-8): the idle close waits while the real pointer rests on the panel and
+# while Hyper is dragged, and counts from the drop.
+live::panel_idle_waits_for_the_pointer 1049/6
+# Spec 1049 slice 6 (5.3, R-38 to R-40): a real drag on the grip resizes the panel, the size is
+# kept on reopening, and a double-click returns to 420 by 520.
+live::panel_resizes_from_the_grip 1049/6
+# Spec 1049 slice 6 (R-15, R-40): the panel opens at the size the grip left after a restart.
+e2e::panel_opens_at_the_remembered_size 1049/6
