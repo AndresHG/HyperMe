@@ -363,6 +363,105 @@ double_click_verdict() { # <folder>
   echo "a real double-click on dictation:$id copied it and opened History at it, and the panel closed"
 }
 
+# --- Spec 1192, slice 0 (issue 1200): the pixel sampler checked against its own fixture ---------
+# scripts/rig-pixels.sh runs rig/fixture/Capsule.swift (a PIXELS_W x PIXELS_H window) four ways and
+# samples each with `rig-windows pixels` into its folder: inset.tsv (the capsule PIXELS_INSET from
+# every edge), overflow.tsv (drawn past every edge), slide.tsv (half as wide, sliding right at
+# PIXELS_SLIDE points a second until the right edge cuts it) and fallback.tsv (as inset, with
+# --fallback). AC-3 and AC-5 of spec 1192 rest on this sampler, so it must see a cut where there is
+# one, none where there is none, the content's box where it is, and every display frame.
+PIXELS_W=240
+PIXELS_H=64
+PIXELS_INSET=6
+PIXELS_SLIDE=60
+PIXELS_MIN_FPS=30
+# Two and a half frames at 60 a second: a longer gap in the slide is a frame the sampler missed.
+PIXELS_MAX_GAP_MS=42
+pixels_verdict() { # <folder>
+  local d=$1 f
+  for f in inset overflow slide fallback; do
+    [ -r "$d/$f.tsv" ] || { echo "not measured: no samples at '$d/$f.tsv'"; return 3; }
+  done
+  # The captured display as the sampler named it, and its own refresh while the slide was
+  # sampled (run 50878297073 could not tell a stalled display from a stalled stream).
+  sed -n '1s/^# pixels .* \(display=[^"]*\)$/slide \1/p; 1s/^# pixels .* \(display=.*\) reason=.*$/slide \1/p' "$d/slide.tsv" | sed 's/ stopped=.*//'
+  grep -h '^# vsync ' "$d/slide.tsv" | sed 's/^# /slide /'
+  awk -F'\t' -v W="$PIXELS_W" -v H="$PIXELS_H" -v I="$PIXELS_INSET" -v S="$PIXELS_SLIDE" -v minfps="$PIXELS_MIN_FPS" -v maxgap="$PIXELS_MAX_GAP_MS" '
+    function abs(v) { return v < 0 ? -v : v }
+    function near(a, b, tol) { return a != "-" && abs(a - b) <= tol }
+    FNR == 1 { c = FILENAME; sub(/.*\//, "", c); sub(/\.tsv$/, "", c) }
+    /^# pixels / {
+      m = $0; sub(/.* mode=/, "", m); sub(/ .*/, "", m); mode[c] = m
+      if (m != "sck") { r = $0; sub(/.* reason=/, "", r); reason[c] = r }
+      if ($0 ~ / stopped=/) { s = $0; sub(/.* stopped=/, "", s); stopped[c] = s }
+      next
+    }
+    # The gap is measured over every line the stream sends, idle ones included: an idle frame is
+    # the stream saying nothing changed, so only a stretch with no line at all is a missed frame.
+    /^#/ { next }
+    c == "slide" && $1 != "" {
+      if (haveany && $1 - lastany > gap["slide"]) gap["slide"] = $1 - lastany
+      lastany = $1; haveany = 1
+    }
+    $2 != "complete" || NF < 18 { next }
+    {
+      n[c]++
+      if (c == "inset" && !("inset" in scale)) scale["inset"] = $9
+      t = $1; cw = $7; ch = $8; bx = $10; by = $11; bw = $12; bh = $13; l = $14; rr = $15; tp = $16; bt = $17; cut = $18
+      if (!(c in first)) first[c] = t
+      last[c] = t
+      if (!near(cw, W, 1) || !near(ch, H, 1)) size[c]++
+      if (cut == 1) cuts[c]++
+      if (c == "inset" || c == "fallback") {
+        if (!near(bx, I, 1) || !near(by, I, 1) || !near(bw, W - 2 * I, 1.5) || !near(bh, H - 2 * I, 1.5)) box[c]++
+      }
+      if (c == "overflow" && !(l > 0 && rr > 0 && tp > 0 && bt > 0)) box[c]++
+      if (c == "slide") {
+        if (bx == "-") { box[c]++; next }
+        if (!("slide" in x0)) { x0["slide"] = bx; firstcut = cut }
+        if (havex && bx < lastx - 1) back++
+        lastx = bx; havex = 1
+        # A cut is the capsule reaching the right edge, and only that edge. The box and the cut
+        # come from the same pixels: a cut box ends at the edge, an uncut one short of it.
+        if ((cut == 1 && (bx + bw < cw - 0.05 || l > 0)) || (cut == 0 && bx + bw >= cw - 0.05)) wrongcut++
+      }
+    }
+    END {
+      split("inset overflow slide", sck, " ")
+      for (i = 1; i <= 3; i++) if (mode[sck[i]] != "sck") { print sck[i] ": ScreenCaptureKit was not used: " (reason[sck[i]] == "" ? "no mode line" : reason[sck[i]]); bad = 1 }
+      for (k in stopped) { print k ": the stream stopped early: " stopped[k]; bad = 1 }
+      if (mode["fallback"] != "screencapture") { print "the forced fallback ran as \"" mode["fallback"] "\", not screencapture"; bad = 1 }
+      if (n["inset"] < 1) { print "inset: no complete frame"; bad = 1 }
+      if (cuts["inset"]) { print "inset: " cuts["inset"] " of " n["inset"] " frames cut, with the capsule " I " pt inside every edge"; bad = 1 }
+      if (size["inset"]) { print "inset: " size["inset"] " of " n["inset"] " frames not " W "x" H " pt"; bad = 1 }
+      if (box["inset"]) { print "inset: " box["inset"] " of " n["inset"] " frames with the box off " I "," I " " W - 2 * I "x" H - 2 * I; bad = 1 }
+      if (n["overflow"] < 1) { print "overflow: no complete frame"; bad = 1 }
+      if (cuts["overflow"] != n["overflow"]) { print "overflow: " n["overflow"] - cuts["overflow"] " of " n["overflow"] " frames not cut, with the capsule past every edge"; bad = 1 }
+      if (box["overflow"]) { print "overflow: " box["overflow"] " frames without pixels on all four edges"; bad = 1 }
+      span = (last["slide"] - first["slide"]) / 1000
+      fps = span > 0 ? (n["slide"] - 1) / span : 0
+      if (fps < minfps) { printf "slide: %d frames in %.2f s, %.1f a second, under %d\n", n["slide"], span, fps, minfps; bad = 1 }
+      if (gap["slide"] > maxgap) { printf "slide: a gap of %.1f ms between frames, over %d: a frame was missed\n", gap["slide"], maxgap; bad = 1 }
+      moved = lastx - x0["slide"]
+      # At least a second of the slide: the box follows the capsule frame by frame.
+      if (moved < S) { printf "slide: the box moved %.1f pt, under %d\n", moved, S; bad = 1 }
+      if (back) { print "slide: the box went back in " back " frames"; bad = 1 }
+      if (box["slide"]) { print "slide: " box["slide"] " frames with no box"; bad = 1 }
+      if (firstcut == 1) { print "slide: cut from its first frame"; bad = 1 }
+      if (!cuts["slide"]) { print "slide: never cut, though the capsule passed the right edge"; bad = 1 }
+      if (wrongcut) { print "slide: " wrongcut " frames whose cut does not match the box at the right edge"; bad = 1 }
+      if (n["fallback"] < 2) { print "fallback: " n["fallback"] + 0 " complete frames, under 2"; bad = 1 }
+      if (cuts["fallback"] || box["fallback"]) { print "fallback: " cuts["fallback"] + 0 " frames cut and " box["fallback"] + 0 " with the box off"; bad = 1 }
+      fspan = (last["fallback"] - first["fallback"]) / 1000
+      ffps = fspan > 0 ? (n["fallback"] - 1) / fspan : 0
+      # The units of contentRect are checked at this scale only (1.00 on a 1x display).
+      sc = ("inset" in scale) ? scale["inset"] : "?"
+      printf "scale %s: inset %d frames, overflow %d of %d cut, slide %d frames over %.2f s (%.1f a second, longest gap %.1f ms), box x %.1f to %.1f, %d cut; fallback %d frames (%.1f a second)\n", \
+        sc, n["inset"], cuts["overflow"], n["overflow"], n["slide"], span, fps, gap["slide"], x0["slide"], lastx, cuts["slide"], n["fallback"], ffps
+      exit bad + 0
+    }' "$d/inset.tsv" "$d/overflow.tsv" "$d/slide.tsv" "$d/fallback.tsv"
+}
+
 DRAG_HOLD_PT=1
 DRAG_HOP_MS=250
 DRAG_HOP_BACK_MS=400

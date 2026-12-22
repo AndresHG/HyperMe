@@ -701,6 +701,112 @@ expect 0 "AC-6: missing samples are not measured" drag_status 3 none
 said_hops() { drag_case hop > "$scratch/drag.out" 2>&1; grep -q ', 1 hops;' "$scratch/drag.out" && grep -q '^cost samples=200 ' "$scratch/drag.out"; }
 expect 0 "AC-6: the verdict counts the hop and states the sampler's own cost" said_hops
 
+# --- Spec 1192 slice 0 (issue 1200): the pixel sampler on its fixture (pixels_verdict) ----------
+
+# pixels_case <spoil>: made-up sampler files, as `rig-windows pixels` writes them, of the fixture's
+# four runs at 2 px a point, each good but for <spoil>:
+#   good      every case as it should be
+#   refused   ScreenCaptureKit refused: inset ran on the fallback
+#   insetcut  one inset frame cut on its left edge
+#   insetbox  the inset box 3 pt off
+#   uncut     one overflow frame not cut
+#   slow      the slide at 20 frames a second
+#   still     the slide's box never moves
+#   back      the slide's box goes back 5 pt in one frame
+#   edge      a slide frame whose box ends half a point short of the edge, not cut (green)
+#   gap       one 60 ms gap in the slide
+#   idlestall a 50 ms stretch of the slide with no new pixels, the stream sending idle frames (green)
+#   slidesck  the slide ran on the fallback
+#   stopped   the inset stream stopped early
+#   latecut   the slide cut before its box reaches the right edge
+#   nocut     the slide never cut
+#   noforce   the forced fallback ran on ScreenCaptureKit
+#   missing   no slide file
+pixels_case() {
+  local d="$scratch/pixels-$1"
+  rm -rf "$d"
+  mkdir -p "$d"
+  awk -v spoil="$1" -v d="$d" 'BEGIN {
+    OFS = "\t"
+    line = "%.1f\tcomplete\t500.0\t400.0\t240.0\t64.0\t240.0\t64.0\t2.00\t%s\t%s\t%s\t%s\t%d\t%d\t%d\t%d\t%d\t500.0\t400.0\t240.0\t64.0\n"
+    f = d "/inset.tsv"
+    if (spoil == "refused") print "# pixels window=7 mode=screencapture alpha=32 sides=lrtb reason=\"shareable content refused\"" > f
+    else if (spoil == "stopped") print "# pixels window=7 mode=sck alpha=32 sides=lrtb stopped=\"display gone\"" > f
+    else print "# pixels window=7 mode=sck alpha=32 sides=lrtb" > f
+    for (i = 0; i < 5; i++) {
+      if (i == 2) { printf "%.1f\tidle\t500.0\t400.0\t240.0\t64.0\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-\n", i * 16.7 > f; continue }
+      x = (spoil == "insetbox" && i == 3) ? 9 : 6
+      if (spoil == "insetcut" && i == 1) printf line, i * 16.7, 0, 6, 234, 52, 3, 0, 0, 0, 1 > f
+      else printf line, i * 16.7, x, 6, 228, 52, 0, 0, 0, 0, 0 > f
+    }
+    print "# cost frames=5 complete=4 seconds=2.0 cpu_ms=40" > f
+    f = d "/overflow.tsv"
+    print "# pixels window=8 mode=sck alpha=32 sides=lrtb" > f
+    for (i = 0; i < 3; i++) {
+      if (spoil == "uncut" && i == 1) printf line, i * 16.7, 0, 0, 240, 64, 0, 0, 0, 0, 0 > f
+      else printf line, i * 16.7, 0, 0, 240, 64, 64, 64, 240, 240, 1 > f
+    }
+    if (spoil != "missing") {
+      f = d "/slide.tsv"
+      if (spoil == "slidesck") print "# pixels window=9 mode=screencapture alpha=32 sides=lrtb reason=\"no frame in 1 s\"" > f
+      else print "# pixels window=9 mode=sck alpha=32 sides=lrtb start_ns=1000 display=1920x1080 scale=2.00 fps=60 refresh=60.0 interval=1/240" > f
+      step = (spoil == "slow") ? 50 : 16.7
+      n = int(3000 / step)
+      for (i = 0; i < n; i++) {
+        t = i * step + ((spoil == "gap" && i >= 50) ? 43.3 : 0) + ((spoil == "idlestall" && i >= 50) ? 33.4 : 0)
+        if (spoil == "idlestall" && i == 50)
+          for (k = 1; k <= 2; k++) printf "%.1f\tidle\t500.0\t400.0\t240.0\t64.0\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-\t500.0\t400.0\t240.0\t64.0\n", 49 * step + 16.7 * k > f
+        x = (spoil == "still") ? 36 : 36 + 60 * t / 1000
+        if (spoil == "back" && i == 40) x -= 5
+        right = x + 120
+        if (spoil == "edge" && i == 83) { x = 119.5; right = 239.5 }
+        w = right > 240 ? 240 - x : 120
+        cut = right >= 240 ? 1 : 0
+        if (spoil == "latecut" && right > 200) cut = 1
+        if (spoil == "nocut") cut = 0
+        printf line, t, sprintf("%.1f", x), 6, sprintf("%.1f", w), 52, 0, cut ? 52 : 0, 0, 0, cut > f
+      }
+      print "# vsync ticks=180 seconds=2.98 per_second=60.1 longest_gap_ms=17.0" > f
+      print "# cost frames=179 complete=179 seconds=2.983 cpu_ms=60" > f
+    }
+    f = d "/fallback.tsv"
+    if (spoil == "noforce") print "# pixels window=10 mode=sck alpha=32 sides=lrtb" > f
+    else print "# pixels window=10 mode=screencapture alpha=32 sides=lrtb reason=\"forced by --fallback\"" > f
+    for (i = 0; i < 6; i++) printf line, i * 120, 6, 6, 228, 52, 0, 0, 0, 0, 0 > f
+  }'
+  pixels_verdict "$d"
+}
+pixels_status() { # <want status> <spoil>
+  local got=0
+  pixels_case "$2" > "$scratch/pixels.out" 2>&1 || got=$?
+  [ "$got" = "$1" ]
+}
+pixels_good() { pixels_status 0 good && grep -q '^scale 2.00: inset 4 frames, overflow 3 of 3 cut, slide 179 frames' "$scratch/pixels.out"; }
+expect 0 "1192 AC-3: the sampler that sees each case as drawn is green, and states its numbers" pixels_good
+said_display() { pixels_status 0 good && grep -qx 'slide display=1920x1080 scale=2.00 fps=60 refresh=60.0 interval=1/240' "$scratch/pixels.out" && grep -qx 'slide vsync ticks=180 seconds=2.98 per_second=60.1 longest_gap_ms=17.0' "$scratch/pixels.out"; }
+expect 0 "1192 AC-3: the verdict names the captured display, the stream's interval and the display's own refresh" said_display
+refused_said() { pixels_status 1 refused && grep -q '^inset: ScreenCaptureKit was not used: "shareable content refused"' "$scratch/pixels.out"; }
+expect 0 "1192 AC-3: ScreenCaptureKit refused is red, with the reason the sampler gave" refused_said
+expect 0 "1192 AC-3: a cut seen where the capsule is inside every edge is red" pixels_status 1 insetcut
+expect 0 "1192 AC-3: a box off from where the capsule is drawn is red" pixels_status 1 insetbox
+expect 0 "1192 AC-3: a capsule past every edge not seen cut in one frame is red" pixels_status 1 uncut
+slow_said() { pixels_status 1 slow && grep -q '^slide: 60 frames in 2.95 s, 20.0 a second, under 30' "$scratch/pixels.out"; }
+expect 0 "1192 AC-3: fewer than 30 frames a second is red: the sampler must see every frame" slow_said
+expect 0 "1192 AC-5: a box that never moves with the capsule is red" pixels_status 1 still
+expect 0 "1192 AC-5: a box that goes back is red" pixels_status 1 back
+expect 0 "1192 AC-3: a box half a point short of the edge, not cut, is green" pixels_status 0 edge
+gap_said() { pixels_status 1 gap && grep -q '^slide: a gap of 60.0 ms between frames, over 42' "$scratch/pixels.out"; }
+expect 0 "1192 AC-3: one missed frame in the slide is red" gap_said
+expect 0 "1192 AC-3: a stall the stream fills with idle frames is not a missed frame" pixels_status 0 idlestall
+slidesck_said() { pixels_status 1 slidesck && grep -q '^slide: ScreenCaptureKit was not used: "no frame in 1 s"' "$scratch/pixels.out"; }
+expect 0 "1192 AC-3: a slide on the fallback is red, as inset is" slidesck_said
+stopped_said() { pixels_status 1 stopped && grep -q '^inset: the stream stopped early: "display gone"' "$scratch/pixels.out"; }
+expect 0 "1192 AC-3: a stream that stopped early is red" stopped_said
+expect 0 "1192 AC-3: a cut before the capsule reaches the edge is red" pixels_status 1 latecut
+expect 0 "1192 AC-3: a capsule never seen cut as it passes the edge is red" pixels_status 1 nocut
+expect 0 "1192 AC-3: a forced fallback that did not use screencapture is red" pixels_status 1 noforce
+expect 0 "1192 AC-3: a case with no samples is not measured" pixels_status 3 missing
+
 expect 0 "#1028: a Dock click that kept, restored and opened Home is green" dock_verdict kept restored home kept kept
 expect 1 "#1028: a correction lost to a Dock click is red" dock_verdict "lost: #home" restored home kept kept
 expect 1 "#1028: a minimised Home left in the Dock is red" dock_verdict kept "still minimised" home kept kept
@@ -1118,6 +1224,7 @@ verdict_for() {
     budgets) echo budgets_verdict ;;
     dock_click_keeps_home) echo dock_verdict ;;
     panel_follows_drag) echo drag_verdict ;;
+    pixel_sampler) echo pixels_verdict ;;
     panel_tab_click) echo tab_click_verdict ;;
     panel_paste_again) echo paste_again_verdict ;;
     panel_double_click_opens_history) echo double_click_verdict ;;
