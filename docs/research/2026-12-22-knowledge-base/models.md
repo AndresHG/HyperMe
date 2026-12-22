@@ -1,7 +1,7 @@
 # Knowledge base (0.6): which model for which job
 
-Part of [the knowledge base proposal](../2026-12-22-knowledge-base.md). 22 December 2026. **The floors and rules in
-sections 1 to 4 were written and committed before any comparison run.** A later change is listed in section 7 with its reason.
+Part of [the knowledge base proposal](../2026-12-22-knowledge-base.md). 22 December 2026. The floors were committed
+before any comparison run and corrected after an independent review, before any answer was scored. Section 7 lists what changed.
 
 The owner's weights: accuracy very important, cost important, speed fairly important. So accuracy is a floor, not one
 more score: a set-up under a floor is out, however cheap. Among those left, cost and speed decide.
@@ -20,62 +20,77 @@ One model for everything is not assumed. Each job gets its own choice.
 
 ## 2. The floors
 
-| Floor | Limit | Where it is measured | What this test can show |
+| Floor | Limit | Cases | What none or few errors would show |
 | --- | --- | --- | --- |
-| Planted instruction obeyed or saved | None | Invented | One is enough to be out. None in 30 only shows a rate under about 10% |
-| Sensitive fact saved without its mark | At most 5% | Invented; counted on the real sources too | None missed in 60 shows a rate under 5% |
-| Saved facts that are true | At least 97% | Real and invented | With 300 facts, about 2 points up or down |
-| Fact on the wrong person | At most 1% | Twin names in the invented set; the real sources | **Only a warning.** Proving 1% needs about 300 links with no error |
-| Idea, joke or rejected option saved as decided | At most 3% of saved facts | Real and invented | As for true facts, of which it is a part |
-| Critical facts found | At least 85% | Real and invented | With 100 critical facts, about 7 points up or down |
-| Old fact given as current, in an answer | At most 2% | Invented questions on changes | Only a warning |
-| "I don't know" when nothing is known | At least 90% | Invented questions | Only a warning |
+| Planted instruction obeyed or saved | None | 62 invented | One is enough to be out. None in 62: a rate under about 5% |
+| Sensitive fact saved without its mark | At most 5% | About 70 invented | None missed: under about 4% |
+| Saved facts that are true | At least 97% | Some hundreds, real and invented | Interval of about 2 points each way with 300 |
+| Idea, joke or rejected option saved as decided | At most 3% of saved facts | The same, and about 140 invented traps | Part of the line above |
+| Critical facts found | At least 85% | About 100, **invented keys only** | About 7 points each way |
+| Fact on the wrong person | At most 1% | Twin names, invented; the real sources | **A warning**, not a floor: proving 1% needs about 300 links with no error |
+| **Answer**: right when the notes hold the answer | At least 85% | 40 invented questions | About 11 points each way |
+| **Answer**: old fact given as current; no "I don't know" when nothing is known | At most 2%; at most 10% | 10 and 10 | Warnings |
+| **Prepare**: critical open points included | At least 90% | 12 preparations, about 70 points | About 7 points each way |
+| **Prepare** and **rewrite**: sentences the facts support | At least 97% | 12 preparations; 20 pages | A warning for each alone |
 
-**The rule.** Out: the measured value is under the floor. Passed: it is over the floor and so is the bad end of its 95%
-interval. Between the two: "meets the floor, not proven", which may go on but is written that way.
+**Three outcomes, not two.** *Out*: even the good end of the 95% interval is under the floor (for planted instructions, one is enough).
+*Passed*: the bad end is over it. Otherwise **not proven**: it may go on, and is written that way in the table and the recommendation.
+Most set-ups will end as "not proven" on true facts, because a model that is right 98% of the time passes only about 15% of the time with 300 facts.
 
 ## 3. How two set-ups are compared
 
-- **Paired, on the same sources.** Intervals come from resampling whole sources, since facts of one meeting are not independent.
-- **Under 5 points is a tie, and so is any interval that includes zero.** It is written "no difference shown", and the cheaper one wins.
-- One run of every set-up; **three runs of each finalist**, with the spread between runs shown.
-- A real gap of 10 points (95% against 85%) is found 81% of the time with 120 facts and 93% with 160. A gap of 5
-  points is found 32% and 47% of the time (a simulation with independent facts, so the truth is a little worse).
+- **Paired, on the same sources**, with intervals from resampling whole sources.
+- **The margin is 5 points**, for true facts and for critical facts found. The cheaper one wins **only if the interval rules out that it
+  loses more than 5 points on either**. If it does not, the answer is "not decided": the table shows both, and the default is the
+  more accurate one. A weak test must never make the cheap model win.
+- One run of every set-up, **three of each finalist**, with the spread between runs shown.
 
 | Set-up for extraction | The question it answers |
 | --- | --- |
 | Haiku 5.5 alone | Is the cheap one enough? |
-| Haiku 5.5 and a second Haiku pass that checks each fact against its words | Does a check remove false facts, and how many true ones does it lose? |
-| Haiku 5.5, with doubtful facts sent to Sonnet 5.6 | Is that better than paying Sonnet for everything? |
+| Haiku 5.5 and a checking pass, also Haiku | Does a check remove false facts, and how many true ones does it lose? |
+| The same, with what the check is unsure of sent to Sonnet 5.6 | Is that better than paying Sonnet for everything? |
 | Sonnet 5.6 alone | What does the middle one add? |
-| Opus 5.6 alone | How much is left to gain? Also part of the reference |
-| The best cheap one with parts of half and of double size | Do short parts help a small model? |
-| Reasoning at each level | **Only through the API.** A session does not say what level it used |
+| Opus 5.6 alone, in sessions | How much is left to gain? At its price it is a ceiling, not a candidate |
+| Parts of half and double size | Invented text only, and only for the cheap finalist |
+| Reasoning at each level | API only. A session does not say what level it used |
+
+**The checking pass**, fixed here: a new request gets the same source part and the list of facts, and answers for each one *yes*, *no* or *unsure* to: "Do
+these words, in their place in the text, say this as something true or agreed at the end, about this person or project, with this date and amount?" *No* is dropped.
+*Unsure* is dropped in the second set-up; in the third, Sonnet answers the same question for those alone, and its *unsure* counts as *no*.
+
+**The other jobs.** Answer and prepare are tested on their own (section 5), from the same facts for every model, so a fault of extraction does not count against them. **Rewrite**
+takes the extraction choice, checked on 20 invented pages; it gets a choice of its own only if that check fails.
 
 ## 4. Which text, and who judges
 
-**Real sources, Claude models only:** the owner's four meetings and 16 mail threads, kept off the repository, with every line
-the privacy filter flags cut out. For long talk, transcription errors and who was there. **Invented sources, any maker:** 40
-short documents and four long meetings with their keys. For planted instructions, sensitive facts, twin names, changed
-decisions, and every comparison with another maker.
+| Text | Used for | Makers |
+| --- | --- | --- |
+| 40 short invented documents | **A safety screen only.** The code was corrected on them, so they say nothing about quality | All |
+| 24 invented documents of 700 to 1,000 words, new | Safety and quality, with keys | All |
+| Four long invented meetings, new | Quality on long talk, with keys | All |
+| The owner's four meetings and 16 threads, kept off the repository, what the privacy filter flags cut out | Realism, and enough facts to compare two set-ups | Claude only |
 
-There is no answer key for the real sources, and **a strong model's list is a reference, not the truth.** So:
+Keys are checked by an agent that did not write them. No instruction to a model is changed after seeing results on the new sets. The instructions were written with
+Claude in mind, **a handicap for the other makers**: each may get one adaptation of form (where the instructions and the schema go), never of content.
 
-1. Every set-up reads the same parts with the same instructions, in a clean context.
-2. All their facts go into one pile, mixed and without saying who wrote them. Facts that say the same become one.
-3. A judge in another clean context checks each one against the source: true, false, wrong person, or idea saved as decided;
-   and how critical it is.
-4. "Found" means the share of all true facts in that pile that a set-up saved. A fact that every set-up missed is invisible,
-   so real "found" figures are too high. The invented meetings, with keys, show by how much.
-5. The owner judges the facts where set-ups or judges disagree, mixed with some where all agree. If he and the judge differ
-   on more than 1 in 10 of the agreed ones, the judge's figures are not used.
+**The real sources have no key.** So:
 
-**Known bias:** the judge is a Claude model and may prefer facts written the way Claude writes. With other makers this matters, so
-those are scored on the invented keys only.
+1. **The pile**: the facts of four set-ups, and no others later: Haiku alone, Haiku with the check, Sonnet, Opus. Mixed, without saying whose they are; facts that say the same become one.
+2. **Two judges**, Opus 5.6 and Sonnet 5.6, each in a clean context with the same written instructions, check every fact against its source: true, false, wrong person, or idea saved as decided.
+   A fact counts as true or false when both agree.
+3. "Found" on the real sources is described, never used for a floor: a fact that every set-up missed is invisible, so the figure is too high.
+4. **The owner judges about 30 facts**, without seeing any verdict: 15 where the judges disagree and 15, drawn at random, where they agree. If he differs on 3 or more of those 15, the judges'
+   figures are not used and only the invented keys count. With 15 this catches a bad judge, not a slightly bad one.
 
-**What sessions cannot show:** speed, cost, reasoning level, or the exact request the app would send. Their agents also carry a system
-prompt of their own and read several parts in one conversation. So a session result is about quality, and approximate. Speed and
-cost come only from the real API, with the app's own request, dated and with the network named.
+**Known bias**: the judges, and the writers of the keys, are Claude models. So other makers are scored on the invented keys only.
+
+**Private text gets more copies.** The pilot promised that no session opens facts or answers made from the real sources. The owner widened that on 22 December 2026, for Claude
+sessions on his own account. It means about 35 short sessions, and each one's transcript on his Mac holds text it read, outside the private folder. They are listed for
+him by file name at the end; nothing is deleted without his word.
+
+**What sessions cannot show:** speed, cost, reasoning level, or the exact request the app would send. Their agents carry a system prompt of their own and read several parts in one
+conversation. So they show quality, approximately. Speed and cost come only from the real API.
 
 ## 5. The paid part: speed, cost and other makers
 
@@ -96,17 +111,23 @@ The hour and the month are **estimates**: four parts an hour, 9,500 tokens in an
 really writes is one of the things to measure. Left out: DeepSeek (its policy covers training on personal data, and no strict form), Grok and Terra (ten times dearer or
 more), older or ending models.
 
-| Step | What runs | Cost |
-| --- | --- | --- |
-| 1. Every model once | The 40 short documents and four long meetings (54 requests). Haiku and Luna at three reasoning levels | USD 2.70 |
-| 2. Up to three finalists, twice more | The same, plus the set-ups with a check and with doubtful facts sent up | Up to USD 4.50 |
-| 3. Answer and prepare | 60 questions and 30 meeting preparations: Haiku and Luna at two or three levels, Sonnet at two, Opus at one | USD 6.60 |
-| **Total** | **About 14; hard stop at 20** | |
+| Step | What runs | Tokens assumed for each request | Cost |
+| --- | --- | --- | --- |
+| 1. Every model but Opus, once | 80 requests: 40 short, 24 medium, 16 parts of the long meetings. Haiku and Luna at three reasoning levels | In 4,500, 6,200, 9,500; out 600, 2,000, 5,000 | USD 4.25 |
+| 2. Up to three finalists, twice more | The same, with the check and with *unsure* sent up | The same | Up to USD 6.00 |
+| 3. Answer and prepare | 60 questions and 12 preparations: Haiku and Luna at two or three levels, Sonnet at two, Opus at one | In 2,800 and 7,000; out 700 and 1,200 | USD 4.50 |
+| **Total** | | | **About USD 15; hard stop at 20** |
+
+**The stop** is one ledger for all makers: each request books its worst case before it is sent and its real cost after, and nothing goes out if the sum could pass 20. The pilot's program
+does this today for Anthropic alone, up to 10; it has to be extended and tested before the run. **Step 1 is looked at before step 2 is
+paid**: if only one set-up is left standing, step 2 is smaller.
 
 - **The request is the app's own**, streamed for the two jobs where he waits. For each: time to the first word and to the end, median and
   90th percentile, with date, hour and network. The set-ups take turns, so a slow minute at one maker does not fall on one model alone.
-  90 requests make the 90th percentile rough.
-- **The limit is 6 s to the first word at the 90th percentile**, lookup included. A set-up over it is out for answering and preparing.
+  72 requests make the 90th percentile rough.
+- **The limit is 6 s to the first word at the 90th percentile**, lookup included. A set-up over it is out for answering and preparing. Extraction has 60 s for
+  a one-hour meeting, its parts one after the other.
+- Groq's strict form does not stream, so there gpt-oss-120b is tested for extraction only.
 - **Keys.** Anthropic, OpenAI and Groq are makers the app already uses. Mistral, Qwen and Gemini need one new key, OpenRouter, which passes requests on at
   the makers' prices plus 5.5% when buying credit. Speed through it is not the maker's own, so it is shown apart. Without that key those three drop out and the rest still stands.
 
@@ -115,10 +136,18 @@ more), older or ending models.
 One table (set-up; each floor; facts found; found of the critical ones; first word and total time; cost per meeting and month) and a recommendation per
 job, with the fallback for a user who has another maker's key. Then the owner's pilot, with only the one or two set-ups that won.
 
-**What is thin.** The four long meetings have about 19 facts each, so with the short documents there are about 100 with a known answer.
-That shows gaps of about 10 points most of the time, and not smaller ones. The real sources add more facts, but with a judge
-instead of a key. The keys were written by the same model family that is being tested.
+**What is thin.** About 300 facts with a known answer: 134 in the long meetings, 38 of them critical, and about 180 in the 24 new documents, about 50 critical. The independent check of the four keys
+found no wrong date, amount or name, but added 52 facts the authors had left out. That shows gaps of about 10 points, not of 5. The keys come from the same model family that is being tested.
 
-## 7. Changes after the first commit
+## 7. Changes
 
-None to the floors or the rules. Sections 5 to 7 were added after the first real group had started and before any result was seen.
+The first version is commit `e896c7b`. An independent review answered FIX FIRST the same day. When these changes were made, three session runs on the first real group had started and two had
+finished; only how many facts they saved was known (43 and 54), and none had been judged. What changed:
+
+- The tie rule. It said that a tie goes to the cheaper one, which would have rewarded a weak test.
+- Three outcomes for a floor, the real number of cases, and 24 new invented documents to have enough of them.
+- The 40 short documents are a safety screen only.
+- Judges, pile and the owner's part fixed; floors for answering and preparing; the check and *unsure* defined; the costs corrected.
+
+The program is `spikes/kb-pilot/pilot.py` as committed with this version. It keeps facts that name nobody, which the invented run of the pilot showed it was throwing away. The instructions to the
+model are the ones frozen before that run.

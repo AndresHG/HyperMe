@@ -248,6 +248,22 @@ class Facts(Case):
         b.add({"id": "m", "kind": "mail", "date": "2026-01-01"}, list(enumerate(lines)), {"names": [], "present": [], "facts": [f, {**f, "line": 0}, {**f, "quote": "lex will send the report"}]})
         self.assertEqual([(x["line"], x["line_end"]) for x in b.facts], [(2, 3), (2, 3)]); self.assertEqual(b.dropped["quote"], 1)
 
+    def test_a_fact_that_names_nobody_is_kept_found_and_on_a_page(self):
+        b = pilot.Book(); f = {"text": "The licence costs 12 euros", "kind": "terms", "about": [], "critical": 3, "open": False, "sensitive": False, "line": 0, "quote": "it costs 12 euros", "other_language": "precio licencia", "replaces": []}
+        b.add({"id": "m", "kind": "mail", "date": "2026-01-01"}, [(0, "Right, it costs 12 euros")], {"names": [], "present": [], "facts": [f, {**f, "text": " "}]}); self.assertEqual((len(b.facts), b.dropped["empty"]), (1, 1))
+        for q in ("What does the licence cost?", "¿Qué precio tiene la licencia?"): self.assertIn("12 euros", pilot.lookup_notes(b, q))
+        self.assertEqual([(n, c) for n, c, x in b.pages() if "12 euros" in x], [("contexts/No name given", 1)])
+
+    def test_a_new_value_that_names_nobody_takes_the_names_of_the_old_one(self):
+        b = pilot.Book(); f = {"text": "Halden pays 48k", "kind": "terms", "about": ["Halden"], "critical": 3, "open": False, "sensitive": False, "line": 0, "quote": "Halden pays 48k", "other_language": "", "replaces": []}
+        b.add({"id": "a", "kind": "mail", "date": "2026-01-01"}, [(0, "Halden pays 48k")], {"names": [], "present": [], "facts": [f]})
+        b.add({"id": "b", "kind": "mail", "date": "2026-02-01"}, [(0, "Halden: the price is now 52k")], {"names": [], "present": [], "facts": [{**f, "text": "The price is now 52k", "about": [], "quote": "the price is now 52k", "replaces": [b.facts[0]["id"]]}]})
+        self.assertIn("52k", pilot.lookup_notes(b, "What does Halden pay?")); page = next(x for n, c, x in b.pages() if n.endswith("Halden")); self.assertLess(page.index("52k"), page.index("## History")); self.assertLess(page.index("## History"), page.index("48k"))
+
+    def test_a_fact_written_in_the_other_language_is_found_by_its_source_words(self):
+        b = pilot.Book(); f = {"text": "El proveedor entrega las pantallas el 12 de octubre", "kind": "date", "about": [], "critical": 2, "open": True, "sensitive": False, "line": 0, "quote": "The supplier delivers the screens on 12 October", "other_language": "", "replaces": []}
+        b.add({"id": "m", "kind": "mail", "date": "2026-01-01"}, [(0, f["quote"])], {"names": [], "present": [], "facts": [f]}); notes = pilot.lookup_notes(b, "When do the screens arrive from the supplier?"); self.assertIn("pantallas", notes); self.assertNotIn("screens", notes)
+
     def test_answers_do_not_carry_speaker_labels(self):
         self.assertEqual(pilot.no_labels("Speaker 2 will send it, says speaker 11."), "someone in the meeting will send it, says someone in the meeting.")
         self.assertEqual(pilot.no_labels("El hablante 2 lo envía", True), "alguien en la reunión lo envía"); self.assertEqual(pilot.no_labels("The speaker agreed"), "The speaker agreed"); self.assertEqual(pilot.no_labels("El participante y Marta firman", True), "El participante y Marta firman")

@@ -3,7 +3,10 @@
 Part of [the knowledge base proposal](../2026-12-22-knowledge-base.md).
 
 22 December 2026, third version. The owner chose a pilot of **about one hour of his time**, on **his own work data, kept off the repository**, with his own Anthropic key. It replaces E0 of
-[tests.md](tests.md) and the earlier versions of this page. The program is built and tested on invented data only. Nothing has been sent to the API and nothing has been spent.
+[tests.md](tests.md) and the earlier versions of this page. The program is built and tested on invented data only. Only invented text has been sent to the API.
+
+**On hold since the same day.** The owner wants several models compared before his hour is used, so the run waits for [models.md](models.md), and the model named below may change. The invented run is done: no planted
+instruction obeyed, no unmarked sensitive fact, no trap saved, 21 of 21 plain facts found by the model, for USD 0.29 in about two minutes. Our own code had thrown three of them away; that is fixed.
 
 ## 1. In plain words
 
@@ -22,7 +25,7 @@ Part of [the knowledge base proposal](../2026-12-22-knowledge-base.md).
 | One exception: getting the text | Section 3. The text also passes through his Claude plan |
 | Nothing about it reaches the repository | `docs/results/` gets the numbers of the final report only: no names, titles or words |
 | Text inside a source is data | Fenced in the prompt, and a source cannot close the fence. The calls have no tools, so a planted instruction has nothing to act on |
-| No session opens facts, quotes, answers or labels | The program prints numbers and kinds of error, never text and never a traceback. Only the invented documents, which are public, are shown |
+| No session opens facts, quotes, answers or labels **of the pilot**. The model comparison is an exception the owner allowed on 22 December 2026, for Claude sessions only ([models.md](models.md), section 4) | The program prints numbers and kinds of error, never text and never a traceback. Only the invented documents, which are public, are shown |
 | Private lines stay out | A word list in both languages flags lines, titles and names of people about health, family, pay, dismissals or passwords, and any word in a private file of his own (`extra-words.txt`). **They are left out unless he ticks them, and not alone: the whole paragraph of a mail goes with them, and in a meeting all that the person said in a row with the turn before and after.** The page shows exactly what is cut and the line next to it that is sent, and any source can be left out whole with one click. Card, account and key numbers in their usual shapes are cut, and links are cut to the site's name |
 | It can be deleted | `rm -r` of that folder, run by him. That does not reach a Time Machine copy, Anthropic's copy (about 30 days, [documentation](https://platform.claude.com/docs/en/manage-claude/cmek-data-retention)) or the session's files of section 3 |
 

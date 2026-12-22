@@ -429,7 +429,7 @@ class Book:
             if not at:  # the words must really be there
                 self.dropped["quote"] += 1
                 continue
-            if not f["text"].strip() or not any(a.strip() for a in f["about"]):
+            if not f["text"].strip():
                 self.dropped["empty"] += 1
                 continue
             k = min(at, key=lambda k: abs(flat[k][1] - f["line"]))
@@ -441,11 +441,13 @@ class Book:
             for old in self.facts:
                 if old["id"] in f["replaces"] and old["id"] in offered and not old["replaced_by"]:
                     old["replaced_by"] = new["id"]
+                    if not any(a.strip() for a in f["about"]):  # "the price is now 52" is about whoever the old price was about
+                        new["about"] += [n for n in old["about"] if n not in new["about"]]
 
     def pages(self):
         folders = {"person": "people", "organisation": "organisations", "context": "contexts"}
-        for n in self.names:
-            fs = sorted((f for f in self.facts if n["id"] in f["about"]), key=lambda f: (f["open"], f["critical"], f["date"]), reverse=True)
+        for n in [*self.names, {"id": None, "name": "No name given", "type": "context"}]:  # a fact may name nobody: "the licence costs 12 euros"
+            fs = sorted((f for f in self.facts if (n["id"] in f["about"] if n["id"] else not f["about"])), key=lambda f: (f["open"], f["critical"], f["date"]), reverse=True)
             if fs:
                 row = lambda f: f"- {'[ ] ' if f['open'] else ''}{f['text']} ({f['date']})"
                 now, old = [row(f) for f in fs if not f["replaced_by"]], [row(f) for f in fs if f["replaced_by"]]
@@ -517,7 +519,7 @@ def lookup_notes(book, question):
             hit = [n["id"] for n in book.names if n["type"] == "person" and words(n["name"])[:1] == [w]]
             who |= set(hit if len(hit) == 1 else [])
     now = [f for f in book.facts if not f["replaced_by"]]
-    text = lambda f: f"{f['text']} {f['other']} {' '.join(named[a] for a in f['about'])}"
+    text = lambda f: f"{f['text']} {f['other']} {f['quote']} {' '.join(named[a] for a in f['about'])}"
     theirs = [f for f in now if who & set(f["about"])]
     order = [by[k] for k in search([(f["id"], text(f)) for f in theirs], question)]
     still_open = bool(re.search(r"\b(pendient|falta|queda|abiert|open|left|pending|outstanding|owe)", fold(question)))
