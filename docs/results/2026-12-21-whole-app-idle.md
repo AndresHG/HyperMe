@@ -51,10 +51,11 @@ with no window ([2026-12-11](2026-12-11-idle-bisect-839.md)): Home was opened on
 ## What it decided
 
 - **The whole-app total is judged against the budget, not against the base.** The after build is
-  red when any round of it is over 100 MB. At 54 to 55 MB with a spread of about 1 MB, the line
-  is about 45 MB from anything this runner showed, so it does not flake. A difference from the
-  base is reported only: one sitting cannot show how far a helper's footprint moves between
-  sittings (the main process's own rules took several runs, 2026-12-11).
+  red when any round of it is not under 100 MB (exactly 100 MB is over). At 54 to 55 MB with a
+  spread of about 1 MB, the line is about 45 MB from anything this runner showed, so it does not
+  flake. A difference from the base is reported only: one sitting cannot show how far a
+  helper's footprint moves between sittings (the main process's own rules took several runs,
+  2026-12-11).
 - The main process's comparison and its rules are unchanged.
 - What this runner does not show: Home left open, a signed-in account and its pages' data, the
   key listener (no Input Monitoring grant), and the owner's hardware. The 27 November readings on
