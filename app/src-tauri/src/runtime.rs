@@ -1273,15 +1273,14 @@ async fn show_statuses(app: AppHandle, mut statuses: mpsc::UnboundedReceiver<Sta
         }
         if let Status::Failed { message, retry } = &status {
             set_status(&app, message);
-            let shared = lock(&app);
-            let _ = shared.menu.retry.set_enabled(*retry);
+            set_retry(&app, *retry);
         }
         if matches!(status, Status::Done { .. } | Status::Copied { .. }) {
             // Issue 692, AC-6: without Accessibility macOS dropped the paste silently; the card
             // says why once the panel is free (below, at Idle).
             crate::permission_notice::dictation_ended();
             set_status(&app, "Ready");
-            let _ = lock(&app).menu.retry.set_enabled(false);
+            set_retry(&app, false);
         }
         // Spec 271, R-1, R-24: the answer card holds the question's end, answer or failure;
         // the engine's closing pill does not replace it.
@@ -1420,7 +1419,47 @@ fn set_status(app: &AppHandle, text: &str) {
     // Echoed to standard error, for running from a terminal; information, so not kept in the
     // warnings file. Statuses never hold dictated text.
     tracing::info!("{line}");
-    let _ = lock(app).menu.status.set_text(line);
+    let item = lock(app).menu.status.clone();
+    set_newest(
+        &MENU_LINE,
+        line,
+        |set| {
+            let _ = app.run_on_main_thread(set);
+        },
+        move |line| {
+            let _ = item.set_text(line);
+        },
+    );
+}
+
+/// Whether the menu offers Retry. Only the status loop sets it, one at a time.
+fn set_retry(app: &AppHandle, on: bool) {
+    // A handle of its own: the call waits for the main thread, which may want the lock (#1250).
+    let item = lock(app).menu.retry.clone();
+    let _ = item.set_enabled(on);
+}
+
+/// The newest text for the menu's status line.
+static MENU_LINE: Mutex<String> = Mutex::new(String::new());
+
+/// Shows `text` through `set`, in a task `on_main` runs on the main thread, without waiting for
+/// it (#1250). The task shows the newest text there is when it runs: a caller on the main
+/// thread runs its own at once, ahead of tasks already posted, and none of those may put an
+/// older text back.
+fn set_newest(
+    newest: &'static Mutex<String>,
+    text: String,
+    on_main: impl FnOnce(Box<dyn FnOnce() + Send>),
+    set: impl FnOnce(String) + Send + 'static,
+) {
+    *newest.lock().unwrap_or_else(PoisonError::into_inner) = text;
+    on_main(Box::new(move || {
+        let now = newest
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        set(now);
+    }));
 }
 
 fn show(app: &AppHandle, view: View) {
@@ -4856,6 +4895,34 @@ mod tests {
         paint_hidden(app.handle(), show + 1);
         assert_eq!(*hidden.lock().unwrap(), 1);
         assert!(!paint_in_order(show, || {}), "nor a show after that hide");
+    }
+
+    /// #1250: two statuses close together leave the newer text on the menu, also when the newer
+    /// comes from the main thread, whose task runs at once, ahead of the older one still posted.
+    #[test]
+    fn an_older_status_never_replaces_a_newer_one_on_the_menu() {
+        type Task = Box<dyn FnOnce() + Send>;
+        static NEWEST: Mutex<String> = Mutex::new(String::new());
+        static MENU: Mutex<Vec<String>> = Mutex::new(Vec::new());
+        let set = |text: &str, on_main: &mut dyn FnMut(Task)| {
+            set_newest(&NEWEST, text.to_owned(), on_main, |text| {
+                MENU.lock().unwrap().push(text);
+            });
+        };
+        let mut posted: Vec<Task> = Vec::new();
+        set("Failed", &mut |task| posted.push(task));
+        assert!(
+            MENU.lock().unwrap().is_empty(),
+            "nobody waited for the main thread"
+        );
+        set("No dictation yet", &mut |task| task());
+        posted.drain(..).for_each(|task| task());
+        assert_eq!(MENU.lock().unwrap().last().unwrap(), "No dictation yet");
+        // Two from other threads: both posted, shown in their order.
+        set("Failed", &mut |task| posted.push(task));
+        set("Ready", &mut |task| posted.push(task));
+        posted.drain(..).for_each(|task| task());
+        assert_eq!(MENU.lock().unwrap().last().unwrap(), "Ready");
     }
 
     /// The panel's state as a test sets it: the card on screen, the generation, and the serial

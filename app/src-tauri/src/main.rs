@@ -887,6 +887,115 @@ mod tests {
         }
     }
 
+    /// The code of `source` that runs while a guard from `lock(` is held: to the end of the
+    /// guard's block, or its `drop` there, when a `let` keeps it; otherwise to the end of the
+    /// statement, a `match` or `if let` with its block.
+    fn under_the_lock(source: &str) -> Vec<String> {
+        let code: String = source
+            .lines()
+            .filter(|l| !l.trim_start().starts_with("//"))
+            .map(|l| format!("{l}\n"))
+            .collect();
+        let locks = code.match_indices("lock(").filter(|(at, _)| {
+            let before = &code[..*at];
+            !before.ends_with("fn ")
+                && !before.ends_with(|c: char| c == '.' || c == '_' || c.is_alphanumeric())
+        });
+        locks
+            .map(|(at, _)| {
+                let line = &code[code[..at].rfind('\n').map_or(0, |n| n + 1)..at];
+                let call = &code[at..at + code[at..].find(')').unwrap() + 1];
+                let rest = &code[at + call.len()..];
+                let kept = rest.starts_with(';').then(|| {
+                    let name = line
+                        .trim()
+                        .trim_start_matches("let ")
+                        .trim_start_matches("mut ");
+                    format!("drop({})", name.trim_end_matches('=').trim_end())
+                });
+                let mut depth = 0;
+                let mut end = rest.len();
+                for (i, c) in rest.char_indices() {
+                    match c {
+                        '{' | '(' | '[' => depth += 1,
+                        '}' | ')' | ']' => depth -= 1,
+                        _ => {}
+                    }
+                    let over = match &kept {
+                        Some(drop) => depth == 0 && rest[i..].starts_with(drop.as_str()),
+                        None => depth == 0 && (c == ';' || c == '}'),
+                    };
+                    if over || depth < 0 {
+                        end = i;
+                        break;
+                    }
+                }
+                format!("{line}{call}{}", &rest[..end])
+            })
+            .collect()
+    }
+
+    /// Calls that wait for the main thread: Tauri's menu setters and window and screen getters
+    /// (each posts to it and waits for the answer, with no timeout), and `runtime.rs`'s own
+    /// functions that make one.
+    const WAITS_FOR_MAIN: [&str; 14] = [
+        ".set_text(",
+        ".set_enabled(",
+        ".set_checked(",
+        ".is_visible(",
+        ".is_focused(",
+        ".scale_factor(",
+        ".outer_position(",
+        ".outer_size(",
+        ".inner_size(",
+        "_monitor(",
+        "cursor_position(",
+        "primary_work_area(",
+        "card_room(",
+        "pointer_over_pill(",
+    ];
+
+    fn waits_under_the_lock(source: &str) -> Vec<String> {
+        under_the_lock(source)
+            .into_iter()
+            .filter(|held| WAITS_FOR_MAIN.iter().any(|call| held.contains(call)))
+            .collect()
+    }
+
+    /// #1250: no code waits for the main thread while it holds the runtime's lock. The main
+    /// thread takes that lock too (`pill_view`, `pill_clicked`), so each would wait for the
+    /// other until the app is force-quit.
+    #[test]
+    fn nothing_waits_for_the_main_thread_under_the_runtimes_lock() {
+        let runtime = include_str!("runtime.rs");
+        let runtime = &runtime[..runtime.find("#[cfg(test)]\nmod tests").expect("the tests")];
+        assert!(under_the_lock(runtime).len() > 100, "the locks are found");
+        let waits = waits_under_the_lock(runtime);
+        assert!(waits.is_empty(), "{waits:#?}");
+    }
+
+    /// The check above sees each shape a guard is held in, and not a call made after it is gone.
+    #[test]
+    fn the_lock_check_sees_every_shape_of_a_held_guard() {
+        for held in [
+            "{ let _ = lock(app).menu.status.set_text(line); }",
+            "{ let _ = lock(app).menu.status.clone().set_text(line); }",
+            "{ let shared = lock(&app);\n if on { shared.menu.retry.set_enabled(on); } }",
+            "{ let shared = lock(&app);\n if on { drop(shared); return; }\n item.set_text(line); }",
+            "{ if let Some(item) = lock(app).item.as_ref() { item.set_text(line); } }",
+            "{ match lock(app).kind() { Some(_) => item.set_text(line), None => {} } }",
+        ] {
+            assert_eq!(waits_under_the_lock(held).len(), 1, "{held}");
+        }
+        for free in [
+            "{ let item = lock(app).menu.status.clone();\n item.set_text(line); }",
+            "{ let item = { let shared = lock(app);\n shared.item.clone() };\n item.set_text(line); }",
+            "{\n let shared = lock(app);\n let item = shared.item.clone();\n drop(shared);\n item.set_text(line); }",
+        ] {
+            assert_eq!(waits_under_the_lock(free), Vec::<String>::new(), "{free}");
+        }
+    }
+
     /// #545: a key's answer carries its card's serial, so it acts only on that card; the
     /// serial-less commands (clicks from the page) act on whatever card is on screen when they
     /// run, which may be one shown after the key was read.
