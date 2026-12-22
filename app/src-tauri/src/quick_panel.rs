@@ -4730,6 +4730,21 @@ mod tests {
         }
     }
 
+    /// Spec 1049 5.3: a late `resized` places nothing while Hyper is dragged or once the panel
+    /// closed, and remembers nothing.
+    #[test]
+    fn no_resize_while_hyper_is_dragged_or_closed() {
+        let mut dragged = open_panel();
+        dragged.drag_started();
+        let mut closed = open_panel();
+        closed.open = false;
+        for mut panel in [dragged, closed] {
+            let before = panel.frame;
+            assert!(panel.resize(drag(500.0, 450.0, true), &[LAPTOP]).is_none());
+            assert_eq!((panel.frame, panel.saved), (before, SHEET_DEFAULT));
+        }
+    }
+
     /// Spec 1049 5.3 (spec 391 R-41): `resized` is the grip; the live sizes while it is dragged
     /// are placed and never remembered, and the size the panel shows when it is let go (`done`)
     /// is, once.
@@ -4813,6 +4828,12 @@ mod tests {
             Then::Turn(PanelSide::UpRight)
         );
         assert_eq!(panel.side, PanelSide::UpRight);
+        // The same side again, with no grip held, still turns Hyper: only the grip's own frames
+        // have nothing to turn.
+        assert_eq!(
+            handle(&mut panel, &placed(hopped, "up_right", at)),
+            Then::Turn(PanelSide::UpRight)
+        );
         assert_eq!(panel.drag_ended(cell(300.0, 650.0)), Then::Touch);
         assert_eq!(
             panel.frame,
