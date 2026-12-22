@@ -124,8 +124,8 @@ Still `"v": 1`; nothing of this has shipped.
 - `drag_ended` keeps the side, through the glide after the drop too (Q-3: nothing is chosen again
   until the panel closes), and restarts the idle clock from the drop. One exception: let go inside
   the 400 ms hold (a flick) with less than `SHEET_MIN` on its side, the panel makes the hop the
-  drag had already forced once the glide is over, when the other side has room for the remembered
-  size.
+  drag had already forced once the glide is over, when the other side passes the hop's rule (spec
+  5.2, #1239).
 - The remembered size lives in the data folder's `quick-panel.json`,
   `{"quick_panel_size":{"w":W,"h":H}}` (window state, like Hyper's `bubble-place.json`, not in
   `config.toml`). A rig run seeds it there before the app starts.
@@ -362,4 +362,4 @@ An `NSPanel` subclass titled "Quick panel": non-activating, never main, `canBeco
 level as its child. Inside: three tab buttons (accessibility ids `tab:todo`, `tab:chat`,
 `tab:dictations`, title the tab's name, the shown one selected), To do's count (`count:todo`), the
 empty line, and the ask field. Colours, sizes, spacing and radii from the generated `Tokens.swift`
-(R-3). No animation yet beyond what AppKit gives (slice 6 and 7 add section 5's motion).
+(R-3). Section 5's motions came later (slices 5 and 6, #1243).

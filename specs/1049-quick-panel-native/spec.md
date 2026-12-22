@@ -719,7 +719,7 @@ and while the panel shrinks the offset is the one geometry gives for that frame.
   pt, two screens), through the `extern "C"` function with its context: a drag from the bottom
   right to the left edge keeps the side until the margin, hops once, never hops back within 400 ms,
   never leaves the usable area of the screen under Hyper's middle, shrinks when neither side fits
-  and keeps the remembered size; a drop changes nothing; a panic inside returns "no change"; frames
+  and keeps the remembered size; a drop changes nothing, but for the hop a drop inside the 400 ms hold still owes (5.2); a panic inside returns "no change"; frames
   cross in bottom-left points and match the top-left geometry. [check: geometry::tests::panel_*,
   quick_panel::tests::geometry_fn_*]
 - AC-6 (R-6, R-8, R-19): live: with the panel open, Hyper is dragged across the screen for 10 s,
