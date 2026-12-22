@@ -1081,16 +1081,17 @@ mod tests {
         // 512 frames at 48 kHz is 10.666 ms; the frame came 10.666 ms after that arrival.
         let ago = first_sample_ago(&shared, 48_000, 1_010_666_666).unwrap();
         assert_eq!(ago.as_micros(), 21_333);
-        assert_eq!(
-            first_buffer_times(&shared, 48_000),
-            Some((1_000_000_000, 989_333_334))
-        );
         // A clock that reads 0 (no perf clock off macOS) or reads before the sample tells
         // nothing.
         assert_eq!(first_sample_ago(&shared, 48_000, 0), None);
         assert_eq!(first_sample_ago(&shared, 48_000, 900_000_000), None);
         // A device that reports no rate tells nothing either (#1230 mutants).
         assert_eq!(first_sample_ago(&shared, 0, 1_010_666_666), None);
+        // Last, since this takes the stamp: after it every read above would be `None` anyway.
+        assert_eq!(
+            first_buffer_times(&shared, 48_000),
+            Some((1_000_000_000, 989_333_334))
+        );
     }
 
     /// #1224 review 1: a stream built during a start (a rebuild or a rescue) stamps its first
