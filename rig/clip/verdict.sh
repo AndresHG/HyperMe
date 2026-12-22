@@ -73,8 +73,8 @@ clip_verdict() {
       next
     }
     # Which reading of screenRect placed each step: two kinds in one run mean one of them matched
-    # by coincidence, so no old or new label can be trusted.
-    $1 == "screenrect" { if ($8 != "none") { if (!($8 in kinds)) nkinds++; kinds[$8] = 1 }; next }
+    # by coincidence, so no old or new label can be trusted. Only a whole line (8 fields) holds one.
+    $1 == "screenrect" { if (NF == 8 && $8 != "none") { if (!($8 in kinds)) nkinds++; kinds[$8] = 1 }; next }
     $1 == "resize" && $2 != "-" { page[$2] = page[$2] "; resize (" $3 "x" $4 ")"; next }
     $1 == "baseline" {
       based = 1

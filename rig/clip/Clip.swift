@@ -40,8 +40,8 @@
 //       the pattern more than 1 pt from their place (MISALIGNED), with the worst error in
 //       points. FRAME_MS and the rest `-` when no frame came after the block within 1.5 s;
 //       SHOWN `unread` and the counts `-` when a frame displayed after the block went by unread
-//       (it came while the block's end was not yet known and the during slot was full), FRAME_MS
-//       then its display time.
+//       (it came while the block's end was not yet known and the during slot was full, or it was
+//       blank or had no pixels to read), FRAME_MS then its display time.
 //   during CASE N FRAME_MS SHOWN UNPAINTED UNREADABLE MISALIGNED WORST
 //       the first frame displayed during the block, read the same way, when one was: evidence for
 //       the gates only, never judged (rig/clip/verdict.sh reports it)
@@ -225,8 +225,10 @@ struct Expect {
     typealias Frame = (nanos: UInt64, cells: [String], rect: [String])
     var during: Frame?
     var got: Frame?
-    /// Display times of frames passed over, unread, while `blockNs` was unknown and `during` full:
-    /// one of them after the block's end means its first frame after the block was never read.
+    /// Display times of frames not read that may be the step's: passed over while `blockNs` was
+    /// unknown, or unreadable (blank, no pixels, no content rect in the buffer) while it was
+    /// unknown or after it. One after the block's end and before any frame read for the step
+    /// means the first frame after the block was never read.
     var skipped: [UInt64] = []
 }
 
@@ -297,9 +299,12 @@ final class Sampler: NSObject, SCStreamOutput, SCStreamDelegate {
         guard type == .screen,
               let attachments = CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]],
               let info = attachments.first,
-              let raw = info[.status] as? Int, SCFrameStatus(rawValue: raw) == .complete,
-              let t = info[.displayTime] as? UInt64,
-              let buffer = CMSampleBufferGetImageBuffer(sample) else { return }
+              let raw = info[.status] as? Int, let status = SCFrameStatus(rawValue: raw),
+              // An idle frame means nothing changed since the last one: no new frame at all.
+              status != .idle,
+              let t = info[.displayTime] as? UInt64 else { return }
+        // Any other frame that is not complete (blank and the rest) is a frame shown but unreadable.
+        let buffer = status == .complete ? CMSampleBufferGetImageBuffer(sample) : nil
         // The frame's display time, mach time, as uptime nanoseconds (the blocks' clock).
         let nanos = t * UInt64(timebase.numer) / UInt64(timebase.denom)
         lock.lock()
@@ -321,6 +326,12 @@ final class Sampler: NSObject, SCStreamOutput, SCStreamDelegate {
                 }
             }
         }
+        // A frame that may be the step's but cannot be read: kept, so the step prints `unread`
+        // and a later frame never stands in for it. One that is `during`'s is only not read.
+        func lost() {
+            if !baseline, after || expect?.blockNs == nil { expect?.skipped.append(nanos) }
+        }
+        guard let buffer else { lost(); return }
         let scale = (info[.scaleFactor] as? Double) ?? 1
         var rect = CGRect(x: 0, y: 0, width: CVPixelBufferGetWidth(buffer), height: CVPixelBufferGetHeight(buffer))
         if let dict = info[.contentRect] as? NSDictionary, let r = CGRect(dictionaryRepresentation: dict) {
@@ -328,13 +339,13 @@ final class Sampler: NSObject, SCStreamOutput, SCStreamDelegate {
         }
         CVPixelBufferLockBaseAddress(buffer, .readOnly)
         defer { CVPixelBufferUnlockBaseAddress(buffer, .readOnly) }
-        guard let base = CVPixelBufferGetBaseAddress(buffer) else { return }
+        guard let base = CVPixelBufferGetBaseAddress(buffer) else { lost(); return }
         let stride = CVPixelBufferGetBytesPerRow(buffer)
         let x0 = max(0, Int(rect.minX.rounded())), y0 = max(0, Int(rect.minY.rounded()))
         let w = min(CVPixelBufferGetWidth(buffer) - x0, Int(rect.width.rounded()))
         let h = min(CVPixelBufferGetHeight(buffer) - y0, Int(rect.height.rounded()))
         // A content rect outside the buffer, or empty: nothing to read in this frame.
-        guard w > 0, h > 0 else { return }
+        guard w > 0, h > 0 else { lost(); return }
         let first = UnsafePointer(base.assumingMemoryBound(to: UInt8.self) + y0 * stride + x0 * 4)
         let size = CGSize(width: (Double(w) / scale).rounded(), height: (Double(h) / scale).rounded())
         if baseline {
@@ -486,15 +497,17 @@ for (name, blocks) in cases {
             sampler.expect?.got = early
             sampler.expect?.during = nil
         }
-        // A frame passed over while the end was unknown, displayed after it and before any frame
-        // read for the step: the first frame after the block was not read.
-        var unread = sampler.expect?.skipped.filter { $0 > blockNs }.min()
-        if let u = unread, let read = sampler.expect?.got, read.nanos < u { unread = nil }
         sampler.lock.unlock()
-        if unread == nil {
-            spin(1.5) { sampler.lock.lock(); defer { sampler.lock.unlock() }; return sampler.expect?.got != nil }
+        // Wait for the step's frame, read or not.
+        spin(1.5) {
+            sampler.lock.lock(); defer { sampler.lock.unlock() }
+            return sampler.expect?.got != nil || sampler.expect?.skipped.contains { $0 > blockNs } == true
         }
         sampler.lock.lock()
+        // A frame not read, displayed after the end and before any frame read for the step: the
+        // first frame after the block was not read.
+        var unread = sampler.expect?.skipped.filter { $0 > blockNs }.min()
+        if let u = unread, let read = sampler.expect?.got, read.nanos < u { unread = nil }
         let got = sampler.expect?.got, during = sampler.expect?.during
         sampler.expect = nil
         sampler.lock.unlock()

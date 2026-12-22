@@ -85,6 +85,9 @@ expect unread.tsv inconclusive "case drag inconclusive: step 2 first frame after
 expect small-strip.tsv fail "case clamp fail: step 3 unpainted strip (3 transparent"
 expect during-mis.tsv clean "evidence: misaligned frame seen during the block in case end step 3"
 expect mixed-readings.tsv inconclusive "the screen rect readings mix kinds"
+# A malformed screenrect line (7 fields) in a clean run with tl-pt readings holds no reading:
+# the run stays clean, never "mix kinds".
+expect screenrect-short.tsv clean "overall clean"
 if clip_verdict "$here/samples/none.tsv" > /dev/null 2>&1; then
   echo "not ok a missing file is not clean"; failures=$((failures + 1))
 else

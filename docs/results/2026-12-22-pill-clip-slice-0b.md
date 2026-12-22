@@ -47,9 +47,13 @@ block; its page paints a pattern that reads each point's place; ScreenCaptureKit
 on the window) keeps two frames a block: the first displayed after the block's end, which is the
 step's and is judged, and the first displayed during the block (after its start, at or before its
 end), which is kept apart as evidence. Verdict by `rig/clip/verdict.sh`. A frame displayed after
-the block's end that went by unread (it came while the end was not yet known and the during slot
-was full) makes the step `unread`, inconclusive: the first frame after the block was not judged,
-and a later frame never takes its place. Frame times are printed to 0.01 ms. A run whose matched
+the block's end that went by unread makes the step `unread`, inconclusive: the first frame after
+the block was not judged, and a later frame never takes its place. A frame goes by unread when it
+came while the end was not yet known and the during slot was full, or when it was blank or had no
+pixels or content rect to read. Idle frames (nothing changed) are not new frames and are ignored.
+The paths left where a later frame could be judged in its place: a sample buffer with no
+attachments, no status or a status this SDK does not know, or no display time. Those cannot be
+placed in time, so they are ignored (`rig/clip/Clip.swift`, the first guard of the sample callback). Frame times are printed to 0.01 ms. A run whose matched
 screen-rect readings mix kinds is not judged.
 
 - Verdict: —

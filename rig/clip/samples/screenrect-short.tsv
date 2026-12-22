@@ -1,0 +1,50 @@
+# clip display=1024x768 scale=1.00 fps=60 tick_ms=16.67 stage=900x640 clips_to_bounds=0 mode=sck
+inner	-	900	640
+baseline	0	0	0	0
+step	centre	1	1000.0	1012.0	new	0	0	0	0
+screenrect	centre	1	62	88	160	40	tl-pt
+screenrect	centre	1	62	88	160	40
+step	centre	2	1000.0	1012.0	new	0	0	0	0
+screenrect	centre	2	62	88	160	40	tl-pt
+step	centre	3	1000.0	1012.0	new	0	0	0	0
+screenrect	centre	3	62	88	160	40	tl-pt
+step	centre	4	1000.0	1012.0	new	0	0	0	0
+screenrect	centre	4	62	88	160	40	tl-pt
+inner	centre	900	640
+step	end	1	1000.0	1012.0	new	0	0	0	0
+screenrect	end	1	62	88	160	40	tl-pt
+step	end	2	1000.0	1012.0	new	0	0	0	0
+screenrect	end	2	62	88	160	40	tl-pt
+step	end	3	1000.0	1012.0	new	0	0	0	0
+screenrect	end	3	62	88	160	40	tl-pt
+step	end	4	1000.0	1012.0	new	0	0	0	0
+screenrect	end	4	62	88	160	40	tl-pt
+inner	end	900	640
+step	clamp	1	1000.0	1012.0	new	0	0	0	0
+screenrect	clamp	1	62	88	160	40	tl-pt
+step	clamp	2	1000.0	1012.0	new	0	0	0	0
+screenrect	clamp	2	62	88	160	40	tl-pt
+step	clamp	3	1000.0	1012.0	new	0	0	0	0
+screenrect	clamp	3	62	88	160	40	tl-pt
+step	clamp	4	1000.0	1012.0	new	0	0	0	0
+screenrect	clamp	4	62	88	160	40	tl-pt
+inner	clamp	900	640
+step	switch	1	1000.0	1012.0	new	0	0	0	0
+screenrect	switch	1	62	88	160	40	tl-pt
+step	switch	2	1000.0	1012.0	new	0	0	0	0
+screenrect	switch	2	62	88	160	40	tl-pt
+step	switch	3	1000.0	1012.0	new	0	0	0	0
+screenrect	switch	3	62	88	160	40	tl-pt
+step	switch	4	1000.0	1012.0	new	0	0	0	0
+screenrect	switch	4	62	88	160	40	tl-pt
+inner	switch	900	640
+step	drag	1	1000.0	1012.0	new	0	0	0	0
+screenrect	drag	1	62	88	160	40	tl-pt
+step	drag	2	1000.0	1012.0	new	0	0	0	0
+screenrect	drag	2	62	88	160	40	tl-pt
+step	drag	3	1000.0	1012.0	new	0	0	0	0
+screenrect	drag	3	62	88	160	40	tl-pt
+step	drag	4	1000.0	1012.0	new	0	0	0	0
+screenrect	drag	4	62	88	160	40	tl-pt
+inner	drag	900	640
+# end
