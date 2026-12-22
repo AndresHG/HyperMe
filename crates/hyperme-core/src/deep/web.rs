@@ -223,18 +223,23 @@ impl Seen {
                 || "([{|\\\u{2026}".contains(c)
                 || (!c.is_whitespace() && !c.is_control() && plain(c).next().is_none())
         };
+        // Whether what ends here with no break may be a link, which holds what follows. So may
+        // one too long to look through.
+        let inside = |before: &str| {
+            before
+                .char_indices()
+                .rev()
+                .take_while(|(_, c)| !c.is_whitespace() && !"\"'<>()[]{}|,".contains(*c))
+                .enumerate()
+                .any(|(seen, (at, _))| seen > 500 || before[at..].starts_with("://"))
+        };
         self.web.iter().any(|text| {
             text.match_indices(address).any(|(at, _)| {
                 // Past the marks that may end a sentence, or go on inside a link.
                 let after =
                     text[at + address.len()..].trim_start_matches(|c| ".,:;!?*".contains(c));
                 let after = after.strip_prefix('\'').unwrap_or(after);
-                // What stands before it with no break may be a link that holds this one.
-                let before = text[..at]
-                    .rsplit(|c: char| c.is_whitespace() || "\"'<>()[]{}|,".contains(c))
-                    .next()
-                    .unwrap_or_default();
-                !before.contains("://") && !after.starts_with(part)
+                !inside(&text[..at]) && !after.starts_with(part)
             })
         })
     }

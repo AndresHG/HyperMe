@@ -926,3 +926,13 @@ fn a_listed_tool_opens_no_link_its_server_found() {
         carries(Carried::Read)
     );
 }
+
+/// AC-76: a page of one long unbroken line of links does not hold the answer up.
+#[test]
+fn a_page_of_joined_links_is_read_in_time() {
+    let mut seen = Seen::default();
+    answer(&mut seen, "WebFetch", &format!("{LINK};").repeat(20_000));
+    let start = std::time::Instant::now();
+    assert_eq!(fetch(&seen, LINK), carries(Carried::Read));
+    assert!(start.elapsed() < std::time::Duration::from_secs(20));
+}
