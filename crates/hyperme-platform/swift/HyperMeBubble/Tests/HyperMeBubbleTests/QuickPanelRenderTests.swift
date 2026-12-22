@@ -217,16 +217,35 @@ final class QuickPanelRenderTests: XCTestCase {
         }
     }
 
-    /// Compares `image` with its reference `name`, or records it (`HYPER_RECORD=1`, on the runner).
+    /// The share of a corner's pixels that may differ. The grip draws 18% of its corner,
+    /// and 0.01% of the panel: over the whole image, a missing one is within the tolerance.
+    private static let cornerTolerance = 0.02
+
+    /// The largest difference in any of the panel's four corners, each the grip's own square.
+    private func cornerDifference(_ a: CGImage, _ b: CGImage) throws -> Double {
+        let side = QuickPanelGrip.size * OffscreenRender.scale
+        let (right, bottom) = (CGFloat(a.width) - side, CGFloat(a.height) - side)
+        return try [(0, 0), (right, 0), (0, bottom), (right, bottom)].map { x, y in
+            let corner = CGRect(x: x, y: y, width: side, height: side)
+            return OffscreenRender.difference(
+                try XCTUnwrap(a.cropping(to: corner)), try XCTUnwrap(b.cropping(to: corner)))
+        }.max() ?? 1
+    }
+
+    /// Compares `image` with its reference `name`, whole and corner by corner, or records it
+    /// (`HYPER_RECORD=1`, on the runner).
     private func check(_ image: CGImage, _ name: String) throws {
         try OffscreenRender.writeOut(image, name)
         if OffscreenRender.record {
             try OffscreenRender.write(image, reference: name)
             return
         }
-        let off = OffscreenRender.difference(image, try OffscreenRender.reference(name))
+        let reference = try OffscreenRender.reference(name)
+        let off = OffscreenRender.difference(image, reference)
         OffscreenRender.compared(name, with: name, difference: off)
         XCTAssertLessThanOrEqual(off, OffscreenRender.pixelTolerance, "\(name): \(off * 100)% of pixels differ")
+        let corner = try cornerDifference(image, reference)
+        XCTAssertLessThanOrEqual(corner, Self.cornerTolerance, "\(name): \(corner * 100)% of a corner differs")
     }
 
     // MARK: Slice 6: the grip and the hop (AC-11, 5.2, 5.3)
@@ -264,7 +283,7 @@ final class QuickPanelRenderTests: XCTestCase {
 
     /// AC-11 (5.3, 5.2): the grip in each corner (on To do with nothing to do) and a hop's start,
     /// middle and end (on To do), at the default and smallest sizes, against their references;
-    /// at each size every one of them looks different from the others.
+    /// at each size every one of them looks different from the others, the grips by their corners.
     func testTheGripAndTheHopMatchTheirReferences() throws {
         for s in Self.sizes {
             var images: [(name: String, image: CGImage)] = []
@@ -277,9 +296,11 @@ final class QuickPanelRenderTests: XCTestCase {
             for i in images.indices {
                 try check(images[i].image, images[i].name)
                 for j in images.indices where j > i {
-                    XCTAssertGreaterThan(
-                        OffscreenRender.difference(images[i].image, images[j].image), OffscreenRender.pixelTolerance,
-                        "\(images[i].name) and \(images[j].name)")
+                    let whole = OffscreenRender.difference(images[i].image, images[j].image)
+                    let corner = try cornerDifference(images[i].image, images[j].image)
+                    XCTAssertTrue(
+                        whole > OffscreenRender.pixelTolerance || corner > Self.cornerTolerance,
+                        "\(images[i].name) and \(images[j].name): \(whole), corner \(corner)")
                 }
             }
         }
