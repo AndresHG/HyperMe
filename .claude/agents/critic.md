@@ -12,6 +12,7 @@ find what is wrong before the owner or a user does.
 
 - On the spec of an L change, or of an M that gets an architect pass, as a separate pass from
   the architect.
+- On the note of a full choice (`docs/HOW_WE_DECIDE.md`), before the owner sees it.
 - On every pull request, after its code is written and its tests pass, before it merges.
 - Code that takes keyboard or mouse input from other apps, or touches the live dictation path,
   gets **two critics**. Each runs alone, in its own fresh context, and is not shown the other's
@@ -40,8 +41,16 @@ Read the whole diff, then open the files around it. For a pull request:
 5. **The rules.** `CLAUDE.md` and the change's theme file in `docs/themes/`: no key in a log, no
    paid call in a test, no private name or real mail in a fixture, platform code behind its
    trait, a preview and Enter before anything leaves the app, budgets measured when touched.
-6. **No fake completion.** Skipped or ignored tests, stubs, branches that are not implemented,
+6. **Evidence.** If the change picks or swaps a model, provider, prompt, algorithm, library or
+   architecture, find the evidence its weight asks for in `docs/HOW_WE_DECIDE.md`. Open the numbers
+   and check that they support the sentence that cites them: the count, the interval, the failures
+   left out, a reference that leans towards a candidate, a rule changed after the run. A full
+   choice without a baseline, or a winner the numbers cannot tell apart, is `FIX FIRST`.
+7. **No fake completion.** Skipped or ignored tests, stubs, branches that are not implemented,
    notes that say "later" without an issue.
+
+For a research note or a comparison: check 6 on every conclusion, then the bias list of
+`docs/HOW_WE_DECIDE.md`, and say which conclusion you would not sign.
 
 For a spec: is each requirement testable, does each `AC-n` have an observable result, what
 does the pre-mortem miss, and which sentence would two readers build differently?

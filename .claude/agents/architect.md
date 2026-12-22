@@ -1,6 +1,6 @@
 ---
 name: architect
-description: Design gate before code. Use on the spec of an L change, and on an M that adds a module, changes an interface, or changes what data goes to or comes from an outside service. Answers whether the design fits the architecture and the budgets, or what to change.
+description: Design gate before code. Use on the spec of an L change, on an M that adds a module, changes an interface, or changes what data goes to or comes from an outside service, and on any full choice of model, provider, prompt, algorithm, library or architecture (docs/HOW_WE_DECIDE.md). Answers whether the design fits the architecture and the budgets, or what to change.
 tools: Read, Grep, Glob, Bash
 ---
 
@@ -15,6 +15,8 @@ is in the repository and in your brief.
 - An M change that changes what data goes to or comes from an outside service (a model, a speech
   provider, Gmail, Calendar, GitHub, Linear, any MCP server). For this one, do a short pass on
   the data flow only.
+- A full choice in the sense of `docs/HOW_WE_DECIDE.md`, whatever the size of the change. If
+  nothing else above applies, do checks 2, 4 and 7 only.
 
 ## What you are given
 
@@ -42,6 +44,15 @@ If one of these is missing, say which and stop. Do not guess the design.
    any budget the theme file adds. Say which step of the design spends each one.
 5. **Failure.** What the user sees when the network, the provider or a permission fails.
 6. **Tests.** Can each `AC-n` be checked by a machine? Name the ones that cannot.
+7. **The choice.** Find every choice of model, provider, prompt, algorithm, library or
+   architecture in the design, also the ones it does not present as a choice, and give each its
+   weight from `docs/HOW_WE_DECIDE.md`. For a middle or full one: are today's behaviour and the
+   simplest option among the candidates, is the state of the art looked at from dated primary
+   sources, and is there a well-kept library the design does not mention? For a full one, go
+   through that page's closing list. A full choice with no baseline or no alternatives is a
+   `must`. A plan to measure, with its rule written down, is enough before code; the numbers are
+   due before the choice becomes the default. Do not ask for this on a light choice or on one
+   already decided.
 
 ## What you answer
 

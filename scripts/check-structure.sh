@@ -4,6 +4,8 @@
 #   - every theme file in docs/themes/ has the six fixed sections, in order and none empty,
 #     and is listed in docs/themes/README.md; the seven themes exist; relative links in the
 #     theme files and in docs/DECISION_QUEUE.md lead to files
+#   - docs/HOW_WE_DECIDE.md and docs/COORDINATOR.md exist, CLAUDE.md names both, and their
+#     relative links and CLAUDE.md's lead to files; CLAUDE.md stays a map, under its word limit
 #   - every gate in .claude/agents/ parses as a Claude Code subagent file: frontmatter opened
 #     on line 1 and closed, a `name` equal to the file name, a `description`, only fields
 #     Claude Code knows (it ignores an unknown one without a word), and the four parts of its
@@ -59,9 +61,28 @@ for file in "$themes"/*.md; do
   fi
 done
 
-# Relative links in the theme files, their README and the decision queue lead to a file or
-# folder that exists.
-for file in "$themes"/*.md "$root/docs/DECISION_QUEUE.md"; do
+# --- how we work ----------------------------------------------------------------------------
+
+# Every session loads CLAUDE.md whole, so each line added there weakens the others. Past the limit,
+# move detail to a theme file, docs/README.md or a script; do not raise the number.
+claude_words=4500
+
+if [ -f "$root/CLAUDE.md" ]; then
+  words=$(wc -w <"$root/CLAUDE.md" | tr -d ' ')
+  [ "$words" -le "$claude_words" ] ||
+    problem "CLAUDE.md has $words words, over $claude_words: move detail out of it"
+else
+  problem "CLAUDE.md is missing"
+fi
+for name in HOW_WE_DECIDE COORDINATOR; do
+  [ -f "$root/docs/$name.md" ] || problem "docs/$name.md is missing"
+  grep -qs "docs/$name.md" "$root/CLAUDE.md" || problem "CLAUDE.md does not name docs/$name.md"
+done
+
+# Relative links in the theme files, their README, the decision queue and the files above lead to
+# a file or folder that exists.
+for file in "$themes"/*.md "$root/docs/DECISION_QUEUE.md" "$root/docs/HOW_WE_DECIDE.md" \
+  "$root/docs/COORDINATOR.md" "$root/CLAUDE.md"; do
   [ -f "$file" ] || continue
   shown=${file#"$root"/}
   grep -o '](\([^)]*\))' "$file" | sed 's/^](//; s/)$//' | while IFS= read -r link; do
@@ -156,5 +177,5 @@ for file in "$agents"/*.md; do
   done
 done
 
-[ "$fail" = 0 ] && echo "check-structure: themes and gates are in order"
+[ "$fail" = 0 ] && echo "check-structure: themes, gates and how-we-work files are in order"
 exit "$fail"
