@@ -78,112 +78,106 @@ on_schedule() {
     END { exit !found }' "$1"
 }
 
-# linux_files: the workflows whose every job plainly runs on Linux or Windows, " a.yml b.yml ".
-# A job that calls any other workflow is taken as a Mac job.
-linux_files=" $(for f in "$wf"/*.yml; do
-  if ! grep -v '^[[:space:]]*#' "$f" | grep -E '(^|[[:space:]])(runs-on|uses):' \
-    | grep -vE 'runs-on: *(ubuntu|windows)-[a-z0-9.-]+ *(#.*)?$' | grep -qE 'runs-on:|/workflows/'; then printf '%s ' "$(basename "$f")"; fi
-done)"
-
-# draft_gaps <file>: what issue 1240 finds wrong in a workflow, one line each. Only workflows that
-# run when a pull request is opened, pushed to or marked ready are read, so one started by a label
-# is left alone. A job's `if` skips a draft only when one of its `&&` parts, outside any
-# parenthesis and with no `||` beside it, is the draft condition (in ci.yml, also the plan's Mac
-# answer, which is false for a draft). It fails closed: a job not plainly on Linux or Windows is a
-# Mac job, and a pull request trigger or jobs it cannot read are a gap. Text outside `${{ }}` in an
-# `if`, which GitHub reads as true, is left to actionlint (the lint-workflows job).
+# draft_gaps: what issue 1240 finds wrong in the workflows, one line each. The files are read by
+# Ruby's YAML parser (on GitHub's Linux image and on a Mac), not by patterns: two reviews found
+# ordinary layouts that patterns let through. Only workflows that run when a pull request is
+# opened, pushed to or marked ready are read, so one started by a label is left alone. A job is
+# skipped for a draft only when one of its condition's `&&` parts, outside any parenthesis and with
+# no `||` beside it, is the draft condition (in ci.yml, also the plan's Mac answer, which is false
+# for a draft), or when it needs such a job and its condition names no status function. It fails
+# closed: a job not plainly on Linux or Windows is a Mac job, a workflow that calls another is
+# taken as one with a Mac job, and a file, a trigger or a type it cannot read is a gap.
 draft_gaps() {
-  awk -v file="$(basename "$1")" -v linux_files="$linux_files" '
-    function add_type(v) { gsub(/["'"'"' \t]/, "", v); if (v != "") { types[v] = 1; typed = 1 } }
-    function add_types(v,   n, i, a) { gsub(/[][]/, "", v); n = split(v, a, ","); for (i = 1; i <= n; i++) add_type(a[i]) }
-    function add_needs(v,   n, i, a) { gsub(/[][ "'"'"']/, "", v); n = split(v, a, ","); for (i = 1; i <= n; i++) if (a[i] != "") needs[job] = needs[job] " " a[i] }
-    # skips(<condition>): true when the condition is false for every draft.
-    function skips(c,   n, i, a) {
-      gsub(/\$\{\{|\}\}/, "", c)
-      while (c ~ /\([^()]*\)/) sub(/\([^()]*\)/, "<>", c)
-      if (c ~ /\|\|/) return 0
-      n = split(c, a, "&&")
-      for (i = 1; i <= n; i++) {
-        gsub(/^[ \t]+|[ \t]+$/, "", a[i])
-        if (a[i] == "github.event.pull_request.draft != true") return 1
-        if (file == "ci.yml" && a[i] == "needs.plan.outputs.mac == '"'"'true'"'"'") return 1
-      }
-      return 0
-    }
-    { sub(/\r$/, "") }
-    /^[ \t]*#/ || /^[ \t]*$/ { next }
-    { sub(/[ \t]+#.*$/, "") }
-    /^["'"'"']on["'"'"']:/ { gsub(/^["'"'"']on["'"'"']/, "on") }
-    /^on:/ && /pull_request/ { named = 1 }
-    /^on:[ \t]*[^ \t]/ { if ($0 ~ /pull_request([^_]|$)/) pr = 1; section = ""; next }
-    section == "on" && /^(  )?- / { if ($0 ~ /pull_request/) named = 1; if ($0 ~ /pull_request["'"'"']?[ \t]*$/) pr = 1; next }
-    section == "on" && /^ +["'"'"']?pull_request/ { named = 1 }
-    /^[^ ]/ { section = $0; sub(/:.*/, "", section); next }
-    section == "on" && /^  [^ ]/ { inpr = ($0 ~ /^  pull_request:/); intypes = 0; if (inpr) pr = 1; next }
-    section == "on" && inpr && /^    types:/ { intypes = 1; v = $0; sub(/^[^:]*:/, "", v); add_types(v); next }
-    section == "on" && inpr && intypes && /^ +- / { v = $0; sub(/^ +- /, "", v); add_type(v); next }
-    section == "on" && /^    [^ -]/ { intypes = 0; next }
-    section != "jobs" { next }
-    /^  [^ ]/ { job = $0; sub(/^  /, "", job); sub(/:.*/, "", job); jobs[++count] = job; key = ""; next }
-    /^    [^ -]/ {
-      key = $0; sub(/^    /, "", key); sub(/:.*/, "", key)
-      v = $0; sub(/^[^:]*:[ \t]*/, "", v)
-      if (key == "if") { if (v !~ /^[>|][-+]?$/) cond[job] = v; next }
-      if (key == "needs") { add_needs(v); next }
-      if (key == "runs-on" && v ~ /^(ubuntu|windows)-[a-z0-9.-]+[ \t]*$/) linux[job] = 1
-      if (key == "uses") {
-        called = v; gsub(/["'"'"' \t]/, "", called)
-        if (sub(/^\.\/\.github\/workflows\//, "", called) && index(linux_files, " " called " ")) linux[job] = 1
-      }
-    }
-    key == "if" { cond[job] = cond[job] " " $0; next }
-    key == "needs" { v = $0; sub(/^ +- /, "", v); add_needs(v); next }
-    END {
-      if ((named && !pr) || (pr && !count)) print file ": cannot read its pull request trigger or its jobs (issue 1240)"
-      if (!pr) exit
-      if (!typed) { types["opened"] = types["synchronize"] = types["reopened"] = 1 }
-      if ("converted_to_draft" in types)
-        print file " runs on '"'"'converted_to_draft'"'"': that run would cancel the one under way (issue 1240)"
-      if (!("opened" in types) && !("synchronize" in types) && !("reopened" in types) && !("ready_for_review" in types)) exit
-      for (i = 1; i <= count; i++) {
-        any = any || !linux[jobs[i]]
-        off[jobs[i]] = skips(cond[jobs[i]])
-      }
-      if (!any) exit
-      n = split("opened synchronize reopened ready_for_review", want, " ")
-      for (i = 1; i <= n; i++) if (!(want[i] in types))
-        print file " starts a Mac for a pull request but does not run on '"'"'" want[i] "'"'"' (issue 1240)"
-      # A job is skipped with a job it needs, unless its condition holds a status function.
-      do {
-        changed = 0
-        for (i = 1; i <= count; i++) {
-          j = jobs[i]
-          if (off[j] || cond[j] ~ /(always|cancelled|failure)\(/) continue
-          n = split(needs[j], a, " ")
-          for (k = 1; k <= n; k++) if (off[a[k]]) { off[j] = 1; changed = 1 }
-        }
-      } while (changed)
-      for (i = 1; i <= count; i++) if (!linux[jobs[i]] && !off[jobs[i]])
-        print file ": a draft would start the Mac job '"'"'" jobs[i] "'"'"' (issue 1240)"
-    }' "$1"
+  # shellcheck disable=SC2016 # Ruby's own text
+  parsed=$(ruby -ryaml -rjson -e '
+    all = ARGV.map do |f|
+      text = File.read(f, encoding: "UTF-8")
+      doc = begin
+        YAML.respond_to?(:unsafe_load) ? YAML.unsafe_load(text) : YAML.load(text)
+      rescue Psych::Exception
+        nil
+      end
+      # YAML 1.1 reads the key `on` as true; GitHub reads it as text.
+      doc["on"] = doc.delete(true) if doc.is_a?(Hash) && doc.key?(true)
+      [File.basename(f), doc]
+    end
+    puts JSON.generate(all.to_h)' "$wf"/*.yml) || return 1
+  # shellcheck disable=SC2016 # jq's own text
+  printf '%s' "$parsed" | jq -r '
+    def list: if type == "array" then . elif . == null then [] else [.] end;
+    def plain: ((.["runs-on"]? | strings) // "") | test("^(ubuntu|windows)-[a-z0-9.-]+$");
+    # The condition as one expression, its texts blanked; "" when it is not one expression.
+    def expression($file):
+      (. // "" | tostring | gsub("^\\s+|\\s+$"; "")) as $c
+      | (if ($c | test("\\$\\{\\{")) then ($c | capture("^\\$\\{\\{(?<e>((?!\\}\\}).)*)\\}\\}$"; "m") // {e: ""} | .e) else $c end)
+      | if $file == "ci.yml" then gsub("needs\\.plan\\.outputs\\.mac == '"'true'"'"; "PLAN_MAC") else . end
+      | gsub("'"'([^']|'')*'"'"; "TEXT");
+    def skips($file):
+      expression($file)
+      | until(test("\\([^()]*\\)") | not; gsub("\\([^()]*\\)"; "<>"))
+      | (contains("||") | not)
+        and any(split("&&")[] | gsub("^\\s+|\\s+$"; ""); . == "github.event.pull_request.draft != true" or . == "PLAN_MAC");
+    def status: (. // "" | tostring) | test("(success|failure|always|cancelled)\\s*\\("; "i");
+    . as $all
+    | ([to_entries[] | select((.value | type) == "object" and (.value.jobs | type) == "object"
+          and (.value.jobs | length) > 0 and all(.value.jobs[]; plain)) | "./.github/workflows/" + .key]) as $linux
+    | to_entries[] | .key as $file | .value as $doc
+    | "\($file): cannot read its pull request trigger or its jobs (issue 1240)" as $unread
+    | if ($doc | type) != "object" or ($doc.jobs | type) != "object" or ($doc.jobs | length) == 0
+          or any($doc.jobs[]; type != "object") then $unread
+      else
+        ($doc.on | if type == "object" then . else ([list[] | {key: tostring, value: null}] | from_entries) end) as $on
+        | if ($on | length) == 0 or ($on | has("pull_request_target")) then $unread
+          elif ($on | has("pull_request") | not) then empty
+          elif ($on.pull_request | type | . != "object" and . != "null") then $unread
+          else
+            ($on.pull_request.types | if . == null then ["opened", "synchronize", "reopened"] else list end) as $types
+            | ["opened", "synchronize", "reopened", "ready_for_review"] as $want
+            | if any($types[]; type != "string" or (test("^[a-z_]+$") | not)) or ($types | length) == 0 then $unread
+              else
+                (if ($types | index("converted_to_draft"))
+                  then "\($file) runs on '"'converted_to_draft'"': that run would cancel the one under way (issue 1240)" else empty end),
+                (if any($types[]; . as $t | $want | index($t) != null) then
+                  ([$doc.jobs | to_entries[]
+                    | select((.value | plain) or (.value.uses as $u | ($u | type) == "string" and ($linux | index($u)) != null) | not)
+                    | .key]) as $macs
+                  | if ($macs | length) == 0 then empty else
+                      ($want[] | select(. as $t | $types | index($t) == null)
+                        | "\($file) starts a Mac for a pull request but does not run on '"'\\(.)'"' (issue 1240)"),
+                      (([$doc.jobs | to_entries[] | select(.value.if | skips($file)) | .key]) as $own
+                        # A job is skipped with a job it needs, unless its condition names a status function.
+                        | {off: $own, was: null}
+                        | until(.off == .was;
+                            .off as $off | {was: $off, off: ([$doc.jobs | to_entries[]
+                              | select((.key as $k | $off | index($k) != null)
+                                or ((.value.if | status | not) and any(.value.needs | list[]; . as $n | $off | index($n) != null))) | .key])})
+                        | .off as $off
+                        | $macs[] | select(. as $j | $off | index($j) == null)
+                        | "\($file): a draft would start the Mac job '"'\\(.)'"' (issue 1240)")
+                    end
+                  else empty end)
+              end
+          end
+      end'
 }
 
 # shellcheck source=scripts/ci-runs-lib.sh
 . "$root/scripts/ci-runs-lib.sh"
 report=$(listed master-report.yml 2> /dev/null || true)
 rerun=$(listed rerun-cancelled.yml 2> /dev/null || true)
+# Ruby or jq missing or failing stops the check, never passes it.
+found=$(draft_gaps) || { echo "ci-wiring: the workflows could not be read (ruby and jq are needed)"; exit 1; }
+if [ -n "$found" ]; then
+  while IFS= read -r line; do gap "$line"; done << EOF
+$found
+EOF
+fi
 names=""
 for f in "$wf"/*.yml; do
   name=$(sed -n 's/^name: *//p' "$f" | head -1)
   file=$(basename "$f")
   names="$names$name
 "
-  found=$(draft_gaps "$f")
-  if [ -n "$found" ]; then
-    while IFS= read -r line; do gap "$line"; done << EOF
-$found
-EOF
-  fi
   if on_master_push "$f"; then
     printf '%s\n' "$report" | grep -qxF -- "$name" \
       || gap "$file ('$name') runs on push to master but master-report.yml does not follow it"

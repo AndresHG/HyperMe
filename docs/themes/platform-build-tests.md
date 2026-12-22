@@ -224,6 +224,8 @@ of a public release ([RELEASING.md](../RELEASING.md)); this file links to both.
   Mac job on pull requests needs `if: github.event.pull_request.draft != true` and the types
   `[opened, synchronize, reopened, ready_for_review]`, never `converted_to_draft`, whose run would
   cancel the one under way.
+  The check reads the workflows with a YAML parser (Ruby's, then jq): two reviews found ordinary
+  layouts that a reader made of patterns let through.
 - 0.3.0 was published on 9 December 2026 from 1ad7d11, after the owner's re-check of that build
   passed. What was left of the milestone moved to 0.3.1, among it the quarantine's gaps
   (#731 to #734).

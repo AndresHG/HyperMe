@@ -233,7 +233,7 @@ job_is_mac "a Mac version from a matrix" '    strategy:\n      matrix:\n        
 job_is_mac "a quoted call" '    uses: "./.github/workflows/app-start.yml"\n'
 # shellcheck disable=SC2016 # the workflow's own text
 job_is_mac "a runner another job picks" '    runs-on: ${{ fromJSON(needs.p.outputs.r) }}\n'
-job_is_mac "a YAML alias" '    runs-on: *mac\n'
+job_is_mac "a YAML alias" '    env: {R: &mac macos-26}\n    runs-on: *mac\n'
 job_is_mac "a runner group" '    runs-on:\n      group: macs\n'
 fresh
 printf 'name: Middle\non:\n  workflow_call:\njobs:\n  m:\n    uses: ./.github/workflows/app-start.yml\n' > "$W/middle.yml"
@@ -251,14 +251,61 @@ trigger "triggers in an indented list" 'on:\n  - push\n  - pull_request' "$unrea
 trigger "triggers in a list that is not indented" 'on:\n- pull_request' "$unready"
 trigger "a quoted on" '"on":\n  pull_request:' "$unready"
 trigger "Windows line ends" 'on:\r\n  pull_request:\r' "$unready"
-trigger "a pull_request key at another depth" 'on:\n    pull_request:' "$unread"
+trigger "a pull_request key at another depth" 'on:\n    pull_request:' "$unready"
 trigger "pull_request_target" 'on:\n  pull_request_target:' "$unread"
 fresh
 printf 'name: Shape\non:\n  pull_request:\njobs:\n    a:\n        runs-on: macos-26\n' > "$W/shape.yml"
-fails "1240 AC-7 jobs at another depth" "$unread"
+fails "1240 AC-7 jobs at another depth" "$would"
 fresh
 printf 'name: Shape\non:\n  pull_request:\n' > "$W/shape.yaml"
 fails "1240 AC-7 a .yaml file, which no check here reads" "shape.yaml: name it .yml"
+# Second review of #1240: layouts a formatter or a person writes, which patterns let through.
+trigger "a trigger list over several lines" 'on: [\n  workflow_dispatch,\n  pull_request,\n]' "$unready"
+trigger "a trigger list that starts on the key's line" 'on: [workflow_dispatch,\n  pull_request]' "$unready"
+trigger "a trigger list under its key" 'on:\n  [workflow_dispatch, pull_request]' "$unready"
+trigger "a trigger map under its key" 'on:\n  {workflow_dispatch: , pull_request: }' "$unready"
+trigger "a trigger map over several lines" 'on: {\n  pull_request: {}\n}' "$unready"
+trigger "a trigger map with an anchor" 'on: &t\n  pull_request:' "$unready"
+trigger "types over several lines" 'on:\n  pull_request:\n    types: [labeled,\n      opened, synchronize]' "$unready"
+trigger "types from an alias" 'on:\n  workflow_dispatch:\n    inputs: {a: {type: choice, options: &x [opened, synchronize]}}\n  pull_request:\n    types: *x' "$unready"
+# shellcheck disable=SC2016 # the workflow's own text
+trigger "types from an expression" 'on:\n  pull_request:\n    types: ["${{ vars.T }}"]' "$unread"
+trigger "a file that is not YAML" 'on: [pull_request' "$unread"
+# A status function removes the skip that comes with a needed job; names are read in any case.
+# shellcheck disable=SC2016 # the workflow's own text
+for c in "success() || github.event_name == 'pull_request'" 'Always()' '${{ !Cancelled() }}' 'always ()'; do
+  shape "$types" "  a:\n    if: $draft_if\n$mac  b:\n    needs: a\n    if: $c\n$mac"
+  fails "1240 AC-7 a job that needs a guarded one, on $c" "shape.yml: a draft would start the Mac job 'b'"
+done
+# called <name> <the called workflow's job>: an unguarded call to a workflow whose Mac is written so.
+called() {
+  shape "$types" "  a:\n    uses: ./.github/workflows/called.yml\n"
+  printf 'name: Called\non:\n  workflow_call:\njobs:\n%b' "$2" > "$W/called.yml"
+  fails "1240 AC-7 a call to $1" "$would"
+}
+called "a quoted runs-on" '  m:\n    "runs-on": macos-26\n'
+called "a job in one line" '  m: {runs-on: macos-26, steps: [{run: "true"}]}\n'
+called "a space before the colon" '  m:\n    runs-on : macos-26\n'
+called "one Mac job beside a Linux one" '  l:\n    runs-on: ubuntu-latest\n  m:\n    runs-on: macos-26\n'
+shape "$types" "  a:\n    uses: ./.github/workflows/called.yml\n"
+printf 'name: Called\non:\n  workflow_call:\njobs:\n  l:\n    runs-on: ubuntu-latest\n' > "$W/called.yml"
+passes "1240 AC-7 a call to a workflow on Linux only"
+# An 'or' between texts that hold parentheses is still an 'or'.
+shape "$types" "  a:\n    if: startsWith(github.head_ref, '(') || contains(github.head_ref, ')') && $draft_if\n$mac"
+fails "1240 AC-7 an 'or' behind parentheses in texts" "$would"
+# shellcheck disable=SC2016 # the workflow's own text
+shape "$types" "  a:\n    if: \${{ $draft_if }} x\n$mac"
+fails "1240 AC-7 text outside the expression" "$would"
+# Without Ruby or jq the check stops; it does not pass.
+for tool in ruby jq; do
+  fresh
+  mkdir -p "$work/no-$tool"
+  printf '#!/bin/sh\nexit 127\n' > "$work/no-$tool/$tool"
+  chmod +x "$work/no-$tool/$tool"
+  PATH="$work/no-$tool:$PATH"; export PATH
+  fails "1240 AC-7 $tool failing is not a pass" "the workflows could not be read"
+  PATH=${PATH#*:}
+done
 # AC-4: a label starts a Mac on a draft, as today.
 shape "types: [labeled]" "  a:\n    if: github.event.label.name == 'x'\n$mac"
 passes "1240 AC-4 a workflow started by a label only"
