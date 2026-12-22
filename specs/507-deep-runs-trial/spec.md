@@ -8,7 +8,7 @@ passes in clean contexts and the General Coordinator's build-path check (section
 **Refreshed on 22 December 2026** against that day's master and Claude Code 2.1.352 (section 0). What he
 decided is unchanged; the lines tagged **[22 Dec]** are new or changed. **He approved the refresh the same day**
 ("adelante", in the coordinator's session, to O-1 and O-2 asked together with their two risks; section 12,
-"Questions of 22 December"). O-6 has not been asked and stays refused; O-3, O-4, O-7 and O-8 are defaults he can
+"Questions of 22 December"). O-6 has not been asked and stays refused; O-3, O-4 and O-7 to O-9 are defaults he can
 still veto. The slices are in
 [tasks.md](tasks.md); the trial day waits for his word.
 **Issue:** [#507](https://github.com/AndresHG/hyperme/issues/507). **Size:** L by process (the
@@ -106,7 +106,7 @@ Settings) and does not rewrite it.
 
 - **R-4.** ⌘↵ **Deep draft** on the Draft card, and its button there **[22 Dec: the approved text also
   offered a button beside Draft on a mail item; the trial takes the first only, so the owner has seen the
-  quick draft when he judges R-40, and nothing changes in the native quick panel]**, shows the **start card**: "Deep draft · runs in your Claude Code · Sample · counts against your
+  quick draft when he judges R-40, and nothing changes in the native quick panel]**, shows the **start card**: "Deep task · runs in your Claude Code · Sample · counts against your
   Claude plan · 10 min · keeps a thread you can open" ("up to $1.00" on an API key, as `claude auth
   status --json` reports the sign-in kind). Enter starts the run; Esc starts nothing.
 - **R-4a [22 Dec].** With one project, the start card names it. With several (at most 4 in the trial),
@@ -304,7 +304,7 @@ Settings) and does not rewrite it.
 - **R-25.** The card never offers to allow a call `decide` refuses: a write, a shell or code-running
   tool, a secret file, a path outside the folders. Those are refused at once and shown under
   Refused.
-- **R-26.** Every card carries the header "The agent asks · Deep draft · <project>" and the line
+- **R-26.** Every card carries the header "The agent asks · Deep task · <project>" and the line
   "Asked by the agent; the mail it read may have shaped this". All its text is plain text with R-19
   marks, key-like strings and file paths marked, and no live link.
 - **R-27.** Keys on the card act only while the card holds the keyboard (through #561's card), and
@@ -957,7 +957,7 @@ coordinator:
 
 Asked by the coordinator. **O-1 and O-2: approved by the owner, 22 December 2026** ("adelante"), after he was told
 that old permissions stay out of a run, that HyperMe checks each action, and the two risks: reworded text can
-still reach the web, and Anthropic's terms do not say outright that this use is fine. **O-3, O-4, O-7, O-8:** the
+still reach the web, and Anthropic's terms do not say outright that this use is fine. **O-3, O-4, O-7 to O-9:** the
 default stands unless he vetoes it. **O-6:** not asked yet, so refused. **O-5:** before 0.4 is released.
 
 - **O-1 (approved, 22 December 2026). Which of your tools a run can use.** A safe run sees the tool servers written in Claude
@@ -976,6 +976,9 @@ default stands unless he vetoes it. **O-6:** not asked yet, so refused. **O-5:**
   click that card once, each time, and then `A`, the numbers and typing work on it.
 - **O-8 (default and veto). One draft at a time.** While a deep draft runs (10 minutes, 20 with questions open),
   asking for another draft shows you the one running.
+- **O-9 (default and veto). The names.** The feature is **deep tasks**. What every kind of task shares says "Deep task"
+  (the start card, the agent's questions); the mail's own button and result say "Deep draft", since a reply draft
+  is the first kind. You see both with the first screens.
 - **O-5 (before 0.4 is released, not before the trial). Anthropic's terms for other people's copies.** Their page
   now has rules for products that run Claude Code, and does not say whether an app that starts the user's own
   copy is one. Recommended: ask Anthropic in writing before the release; try it on your own Mac meanwhile.
