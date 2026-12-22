@@ -200,6 +200,9 @@ fails "1240 AC-6 converted_to_draft as a trigger" "e2e.yml runs on 'converted_to
 shape() {
   fresh
   { printf 'name: Shape\non:\n  pull_request:\n'; [ -z "$1" ] || printf '    %s\n' "$1"; printf 'jobs:\n'; printf '%b' "$2"; } > "$W/shape.yml"
+  # Followed by the re-run, so that a guarded Mac job leaves no other gap.
+  edit rerun-cancelled.yml 's/workflows: \[/workflows: [Shape, /'
+  sed 's/^RERUN_WORKFLOWS="/&shape.yml /' "$work/root/scripts/ci-runs-lib.sh" > "$work/lib" && mv "$work/lib" "$work/root/scripts/ci-runs-lib.sh"
 }
 mac='    runs-on: macos-26\n    steps:\n      - run: true\n'
 would="shape.yml: a draft would start the Mac job 'a'"
