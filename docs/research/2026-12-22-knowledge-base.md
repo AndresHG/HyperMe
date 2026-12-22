@@ -1,14 +1,15 @@
 # The knowledge base: how it is used, and how to build it
 
-Second round, 22 December 2026. A proposal for the coordinator to review with the owner before the
-functional definition and spec for 0.6 ([VISION.md](../VISION.md), V-10). No production code.
+Second round, 22 December 2026, with the owner's answers of the same day (section 8). It comes before the
+functional definition and spec for 0.6 ([VISION.md](../VISION.md), V-10). No production code. He agreed to the approach in
+section 6.1 and answered the six questions; the defaults listed under them have **not** been shown to him.
 
 The first round started from storage. The owner asked to turn it round: start from what Hyper needs
 when he does a task, asks something or drafts a mail; make a fact reach the person, company and
 project it is about; decide word search or embeddings from use; study how Claude Code keeps its
 memory; and plan how each part is tested. This version replaces the first.
 
-The evidence is in six companion files. They hold the links and say what is sourced, a vendor's own
+The evidence is in seven companion files. They hold the links and say what is sourced, a vendor's own
 number, inferred or not verified:
 
 | File | Holds |
@@ -19,6 +20,7 @@ number, inferred or not verified:
 | [systems-and-papers.md](2026-12-22-knowledge-base/systems-and-papers.md) | Open-source memory systems, papers, retrieval evidence |
 | [libraries.md](2026-12-22-knowledge-base/libraries.md) | Libraries for each part, licences, published speeds |
 | [tests.md](2026-12-22-knowledge-base/tests.md) | The full test and benchmark plan, with costs |
+| [pilot.md](2026-12-22-knowledge-base/pilot.md) | The small first test, on the owner's own work data, kept off the repository |
 
 Marks used here: **sourced** (in the companion file, with its link), **measured** (by this research),
 **judgement** (our reasoning, to be tested). People and companies in the examples are invented.
@@ -53,9 +55,9 @@ facts and writes the files; the model reads sources and writes sentences.
    knows is shown beside the draft, for you to add or not.
 7. **Little to add to the app.** SQLite's own full-text search, two or three small libraries, no
    model in memory, nothing running while idle.
-8. **It is tested before it is trusted.** Our own invented set covers finding facts, how critical each
-   is, linking, categories, relations, changes, search and the final answer. A pilot costs about
-   USD 38 and decides whether the rest (about USD 355 to 530) is worth running.
+8. **It is tested before it is trusted.** A small pilot runs first, on the owner's own work data, so he can judge
+   whether the facts are right and useful. A larger invented set then covers what one workplace cannot show: finding facts, how
+   critical each is, linking, categories, relations, changes, search and the final answer (about USD 355 to 530).
 
 ## 2. How it will be used
 
@@ -68,9 +70,9 @@ Today no feature reads any knowledge, and no request says which person or compan
 | **Create a ticket** ("the export is broken for Acme again") | The earlier failure; the project and its repository | Company → its project → facts, plus words | **On the card**, as "Add: failed before on 3 December" | The same; facts may arrive up to 1.5 s later |
 | **Ask** ("what did we agree with Acme on price?") | The current decision, its date and source | Company → current decisions, plus words | **In the question**, then read tools if more is needed | 6 s to the first word |
 | **Draft a reply** ("tell them yes, on the terms we discussed") | Who they are, terms agreed, what is promised | Exact address → person → company → project | **In the one call**, 500 to 1,000 tokens, only facts shared with every recipient (6.10) | 8 s from press to card |
-| **Prepare a meeting** | Who attends, last decisions, what is open on both sides | Attendees' addresses → pages → last meeting | **Worked out ahead**; the calendar is known 7 days before | Minutes, or 6 s if asked |
+| **Prepare a meeting** | Who attends, last decisions, what is open on both sides | Attendees' addresses → pages → last meeting | **When you ask**: the slice goes in the one call. A switch, off by default, prepares it ahead | **6 s to the first word** |
 | **After a meeting** | Known people and projects, current decisions, so that new facts link and replace | Attendees and names said | **In the call** that reads the meeting | A minute or two |
-| **Morning card** | One line: "still open with Acme: usage report" | Attendees → open commitments | **A stored line**, no model | 150 ms |
+| **Morning card** | One line: "still open with Acme: usage report" | Attendees → open commitments | **A stored line**, no model, under the same switch as meeting prep, off by default | 150 ms |
 | **Hand work to an agent** | Project folder, history, limits | Named project, ticket link | **In the start message**, then the same read tools | Under a second to build |
 
 ### 2.1 What follows from the table
@@ -87,8 +89,11 @@ Today no feature reads any knowledge, and no request says which person or compan
    prompt. There is also a small sign that extra names distract the model: inside a mail thread, ten
    dictionary names took right answers from 180 to 174 of 180; outside one they did no harm (measured
    earlier, [results](../results/2026-12-19-dictionary-in-commands.md)).
-5. **Drafts are the riskiest use.** Today's draft prompt forbids any fact the thread does not hold, so
-   knowledge there needs a new rule (section 8, question 1).
+5. **Meeting prep is asked for** (owner: in general only when he asks), so it must be fast without a head start: code gathers the people, open
+   commitments and last meeting within the lookup's 150 ms, and one call streams its first word within 6 s. Up to 6,000 tokens go in, which is
+   the largest slice of all, so the pilot and the Rust spike both time this case.
+6. **Drafts are the riskiest use.** Today's draft prompt forbids any fact the thread does not hold, so
+   knowledge there needs a new rule (section 8, answer 1).
 
 ### 2.2 How much each way of searching solves
 
@@ -205,7 +210,7 @@ became worse than no memory in one study (sourced; puzzles, not personal facts).
 - Facts are never merged or deleted by this step. Anything of that kind stays a proposal on the tidy-up
   button (E-11, E-12).
 
-This changes the rule that tidying runs only on a button, for the summary alone (question 3).
+This changes the rule that tidying runs only on a button, for the summary alone (section 8, answer 3).
 
 ### 3.4 Undo, wrong, edit, delete
 
@@ -402,6 +407,9 @@ its candidates, or too late.
 6. **Cut** to the budget: draft 500 to 1,000 tokens, Chat 2,000 and then tools, meeting prep up to 6,000. Each
    fact with its date, source and id.
 
+**"Prepare my meeting with Acme"** takes this same path, from Chat or from a Prepare button on the event. Nothing is sent before you ask. With the
+switch on, the same lookup and call run ahead of the meeting and the result is stored.
+
 If the slice is not ready in 150 ms, the request goes on without it and the card says so. If nothing strong is found, Hyper says
 it does not know. Each answer lists the facts it was given and marks those it cites, with Wrong beside them.
 
@@ -461,6 +469,7 @@ Proposed, to be confirmed in Rust on the Mac:
 | --- | --- | --- |
 | Slice, 95th percentile, at 10,000 facts | 50 ms; cut off at 150 ms | Not measured yet |
 | The same at 100,000 facts | 100 ms | Not measured yet |
+| A meeting-prep slice (6 people, 6,000 tokens) at 10,000 facts | 100 ms, inside the 6 s to the first word | Not measured yet |
 | Rebuild the whole index at 10,000 facts / 100,000 | 2 s / 15 s, in the background | Not measured yet, without reading the Markdown |
 | Check which files changed (5,000 files; one is added per meeting) | 50 ms | Not measured yet |
 | Idle memory added | under 5 MB | Not measured; nothing stays loaded |
@@ -517,32 +526,34 @@ fact reach the right page". So we write our own, all invented: 8 workplaces (3 t
 - **Losses multiply.** If each stage just meets its aim, about 61% of answers are right from start to end. Expect about 60% in the
   first run. The end-to-end aim is 75%.
 - **Baselines**: no knowledge; everything in the prompt; words only; raw transcripts; embeddings; both; the model browsing the folder.
-- **Order**: the pilot (E0) → judge check → models → criticality → names → relations → changes → pages → search → answers → drafts → a small run on
+- **The pilot comes first, on real data** ([pilot.md](2026-12-22-knowledge-base/pilot.md)). It replaces E0 of the full plan: the owner's own work data, kept off the repository. A
+  small invented set stays for planted instructions, sensitive facts, traps and CI.
+- **Order**: the pilot → judge check → models → criticality → names → relations → changes → pages → search → answers → drafts → a small run on
   the owner's own data, on his Mac, only numbers kept.
 - **Tie rule**: under 5 points it is a tie, and the simpler option wins. 250 paired questions show about 8 points.
-- **Cost**: pilot about USD 38; all about USD 355, or 530 with margin. About 17 hours of reading by people, 2 to 3 of them the owner's. No
+- **Cost**: pilot about USD 46, or 69 with margin; all about USD 355, or 530 with margin. About 17 hours of reading by people, 2 to 3 of them the owner's. No
   paid call runs in CI.
 
-## 8. Questions for the owner
+## 8. What the owner decided
 
-Six. The coordinator asks them, one at a time.
+Answered through the coordinator, 22 December 2026.
 
-| # | Question | Recommended |
+| # | Question | His answer |
 | --- | --- | --- |
-| 1 | You wanted mail drafts to use what Hyper knows. Should it add by itself only what came from a mail that person received or a meeting they were invited to, and show you the rest beside the draft? The risk: someone invited may not have been there, so you would still check the list of facts under each draft | Yes, once 300 test drafts pass (about USD 31); until then only answers and meeting prep use it |
-| 2 | May Hyper prepare your meetings by itself, before you ask? That sends the meeting's details and the facts linked to it to your model provider. Today calendar content goes out only when you ask for something | Yes, behind a switch |
-| 3 | Hyper keeps a page for each person, company and project, with a few lines of summary at the top. May it rewrite those lines by itself when it learns something new? The facts below stay as they are, and you can put the previous summary back. So far you decided tidying happens only on a button | Yes, for the summary only |
-| 4 | You decided facts save themselves. Should those about health, money, beliefs or private life be an exception and wait for your yes? Up to about 1 in 20 could slip through and be saved without asking; you would see it in the list of what Hyper learned and could remove it | Yes |
-| 5 | When you delete a meeting, should what Hyper learned from it stay? You could still tell Hyper to forget any fact, which erases it from your Mac but not from mails already sent, backups or what your model provider already received | Yes, it stays, marked "source deleted" |
-| 6 | Shall we run a small test before writing the spec? It checks, on invented meetings and mails, whether Hyper pulls out the right facts and finds them again when asked, and it decides which model to use and whether the bigger test is worth it. About USD 38 on your key and about 5 hours of reading. You would do about an hour; for the rest we need someone who reads Spanish and English well. Who could that be? | Yes; if there is nobody, you read a part twice, a week apart |
+| – | The approach: pages and index with code finding the facts, the model browsing only in the slow lane, no embeddings in the first build, the tests decide | Yes, go on that way |
+| 1 | What may a mail draft add by itself? | Only what was already shared with those people (6.10). The rest is shown beside the draft. Off until 300 test drafts pass |
+| 2 | May Hyper prepare meetings before he asks? | A switch, **off by default**; in general only when he asks |
+| 3 | May it rewrite a page's summary by itself? | Yes, the summary only |
+| 4 | Do sensitive facts wait for a yes? | Yes |
+| 5 | Do facts stay when their meeting is deleted? | Yes, marked "source deleted" |
+| 6 | Run the pilot first? | Yes, small, on his own work data and his own Anthropic key. No spending until he has seen the selected sources and the cost |
 
-**Taken as decided unless he objects** (default and veto):
+**Proposed defaults, not yet shown to him.** None of these is agreed:
 
 | Default |
 | --- |
 | Facts are saved in one language, chosen in Settings; the original words are shown beside the fact in Learned |
 | The tests pick the model that reads meetings, from a mid-size one down |
-| No meaning search (embeddings) in the first build; the test decides |
 | Facts about someone not yet known wait with the "new person?" card; facts that fit two people wait with both names |
 | One file per meeting, with summary and decisions; the transcript stays in the app |
 | A fact keeps a link to the meeting it came from. N-2 said facts link to meetings only through contexts; this is a source, not a second way of filing |
@@ -555,9 +566,10 @@ Six. The coordinator asks them, one at a time.
 | The test workplaces used for scoring stay out of the public repository |
 | Wrong automatic links over 1%, or any forbidden fact in the draft tests, stop a release |
 
-**Rules to amend.** Whatever he answers, the privacy boundary in `CLAUDE.md`, spec 27 R-30 and spec 271 R-14 should name knowledge, which V-10 and V-11
-already allow. If yes to 1: spec 381 R-15a, R-25 and R-29 and the draft prompt. To 2: the calendar line of the privacy boundary. To 3: E-11 and E-12.
-To 4: V-8 and V-9. An attendee's address may be used to look up facts on the Mac without sending the address.
+**Rules to amend, in the spec's own pull request.** The privacy boundary in `CLAUDE.md`, spec 27 R-30 and spec 271 R-14 should name knowledge, which V-10 and
+V-11 already allow. Spec 381 R-15a, R-25 and R-29 and the draft prompt (answer 1). The calendar line of the privacy boundary, only for the case where the
+switch is on (answer 2). E-11 and E-12, for the summary (answer 3). V-8 and V-9, for sensitive facts (answer 4). An attendee's address may be
+used to look up facts on the Mac without sending the address.
 
 ## 9. What 0.4 must keep
 
@@ -591,10 +603,11 @@ Each step is useful alone and has its own bar.
 2. Copies on every page a fact concerns; `me.md`.
 3. The lookup in Chat questions, with the slow lane's three read tools.
 4. Meetings feed it; proposals for new people, companies and relations; summaries refreshed.
-5. Meeting prep, worked out ahead; the line on the morning card.
+5. Meeting prep when asked, from Chat and from the event, inside 6 s to the first word. Then the switch, off by default, that prepares ahead and
+   adds the line on the morning card.
 6. Links and facts on task and ticket cards.
 7. Chat and agent sessions feed it; work mail and calendar through the accept card.
-8. Drafts, when 300 test drafts pass and question 1 is a yes.
+8. Drafts, when 300 test drafts pass.
 9. HyperMe's own MCP server, a separate piece: the app is only an MCP client today.
 10. Person and company cards, contexts on tasks, the tidy-up button.
 
@@ -606,7 +619,7 @@ Each step is useful alone and has its own bar.
 - **Hyper teaching itself**: in Chat only the user's words are evidence.
 - **Copies out of step, or a crash half way**: one id, one home, a plan written first, checked by code on every pull request.
 - **The log holds the most private words**: what waits stays out of it, old undo text is dropped, Forget erases.
-- **Invented tests too easy**: a last run on the owner's own data; over 10 points of difference means the set is wrong.
+- **Invented tests too easy**: the pilot on the owner's own work data comes first; over 10 points of difference means the invented set is wrong.
 - **Too much at once**: steps 1 to 3 are already useful without meetings: tell Hyper things, and ask for them.
 
 ## 12. Not checked

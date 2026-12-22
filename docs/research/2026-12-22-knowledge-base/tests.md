@@ -607,6 +607,9 @@ cannot be batched: each source needs the one before. The owner sees the figure b
 
 ## 11. Decisions for the owner
 
+**Answered on 22 December 2026:** the pilot runs on the owner's own work data, kept off the repository, with him as the only reader: see [pilot.md](pilot.md),
+which replaces E0 here. The other rows have not been shown to him.
+
 | # | Question | Recommended |
 | --- | --- | --- |
 | 1 | Run the pilot first (about USD 38 and about 5 hours of reading: 2 worlds and the judge check)? | Yes |
