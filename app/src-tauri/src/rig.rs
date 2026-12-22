@@ -2717,7 +2717,11 @@ reasoning = ["off"]
                 .dictation
                 .max_length_s
         };
-        let mut s = scenario();
+        let mut s: Scenario = toml::from_str(
+            "data_dir = \"/a\"\nlogs_dir = \"/b\"\n\
+             [speech]\ntranscript = \"x\"\n[cleanup]\ntext = \"y\"\n",
+        )
+        .unwrap();
         assert_eq!(limit(&length_limited(&text, &s).unwrap()), 300);
         s.max_length_s = Some(30);
         assert_eq!(limit(&length_limited(&text, &s).unwrap()), 30);
