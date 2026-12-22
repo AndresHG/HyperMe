@@ -587,16 +587,16 @@ grip_verdict() { # <folder>
 
 # #1239 AC-6 (5.2, D-10): a panel made very tall, then one made very wide, by real drags of the grip,
 # is carried by a real drag of Hyper to where its side is too small to use, and dropped. <folder>
-# holds, for `tall` and `wide`: <name>-made.jsonl (after the grip's drag), <name>-dropped.jsonl
+# holds, for `tall` and `wide`: <name>-opened.jsonl (after the click on Hyper), <name>-made.jsonl (after the grip's drag), <name>-dropped.jsonl
 # (after the drop), <name>-hyper.txt (Hyper's centre at rest there) and <name>-frames.tsv, whose
 # `# usable` line is the screen's. Green when each lies on Hyper's other side (below; to the right),
-# at least 360 by 400, inside the 12 pt margin (within 1 pt). Not measured (3) when the panel never
-# opened, or when the case is not the one meant: its old side still usable, or the other side with
+# at least 360 by 400, inside the 12 pt margin (within 1 pt). Not measured (3) when the panel did not
+# open for one, or when the case is not the one meant: its old side still usable, or the other side with
 # room for the whole size made, where it hopped before #1239 too. Says each fault.
 hop_verdict() { # <folder>
   local d=$1 name made dropped got bad=0 unmeasured=0
-  [ -r "$d/opened.jsonl" ] || { echo "not measured: the panel never opened (no reader, or no Hyper to click)"; return 3; }
   for name in tall wide; do
+    [ -r "$d/$name-opened.jsonl" ] || { echo "$name: not measured: the panel never opened for it"; unmeasured=1; continue; }
     if ! made=$(panel_window_frame "$d/$name-made.jsonl"); then echo "$name: no panel read after the grip's drag"; bad=1; continue; fi
     if ! dropped=$(panel_window_frame "$d/$name-dropped.jsonl"); then echo "$name: no panel read after the drop"; bad=1; continue; fi
     got=0
@@ -610,7 +610,7 @@ hop_verdict() { # <folder>
         new = s[k] + s[k + 2] - 12 - p[k] - 56
         if (old >= least) { printf "%s: not measured: Hyper rests at %s, where the old side still has %d pt\n", n, h, old; exit 3 }
         if (a[k + 2] <= new) { printf "%s: not measured: the panel was made %d pt, and the other side has %d\n", n, a[k + 2], new; exit 3 }
-        if (b[k] < p[k] + 47) { printf "%s: dropped at %s, the panel is not on the other side of Hyper (%s)\n", n, f, h; bad = 1 }
+        if (b[k] < p[k] + 55) { printf "%s: dropped at %s, the panel is not on the other side of Hyper (%s)\n", n, f, h; bad = 1 }
         if (b[3] < 359 || b[4] < 399) { printf "%s: dropped, the panel is %d by %d, under 360 by 400\n", n, b[3], b[4]; bad = 1 }
         if (b[1] < s[1] + 11 || b[2] < s[2] + 11 || b[1] + b[3] > s[1] + s[3] - 11 || b[2] + b[4] > s[2] + s[4] - 11) {
           printf "%s: dropped at %s, the panel passes the margin of the usable area (%s)\n", n, f, u; bad = 1

@@ -1688,7 +1688,7 @@ hop_case() { # <want status> <name> <shell that breaks the folder>
   local d="$scratch/hop" got=0
   rm -rf "$d"
   mkdir -p "$d"
-  win 302 80 420 520 > "$d/opened.jsonl"
+  win 302 80 420 520 | tee "$d/tall-opened.jsonl" > "$d/wide-opened.jsonl"
   win 302 43 420 549 > "$d/tall-made.jsonl"
   echo "512 150" > "$d/tall-hyper.txt"
   win 302 206 420 490 > "$d/tall-dropped.jsonl"
@@ -1709,7 +1709,9 @@ expect 0 "#1239: the grip's drag that made no panel to read is red" hop_case 1 "
 expect 0 "#1239: a panel the other side holds whole is not measured" hop_case 3 "was made 420 pt" "win 12 176 420 520 > wide-made.jsonl"
 expect 0 "#1239: Hyper dropped where the old side is still usable is not measured" hop_case 3 "still has" "echo '512 560' > tall-hyper.txt"
 expect 0 "#1239: a red one beside one not measured is red" hop_case 1 "tall: dropped" "win 302 43 420 51 > tall-dropped.jsonl; rm wide-frames.tsv"
-expect 0 "#1239: a panel that never opened is not measured" hop_case 3 "never opened" "rm opened.jsonl"
+expect 0 "#1239: a panel that never opened is not measured" hop_case 3 "never opened" "rm tall-opened.jsonl wide-opened.jsonl"
+expect 0 "#1239: a panel that did not open for the wide one is not measured, not red" hop_case 3 "wide: not measured: the panel never opened" "rm wide-*"
+expect 0 "#1239: a panel that touches Hyper, without the 8 pt gap, is red" hop_case 1 "not on the other side" "win 302 198 420 490 > tall-dropped.jsonl"
 
 echo "# $total failed"
 [ "$total" -eq 0 ]

@@ -399,8 +399,8 @@ unless replaced here (section 12).
   drag of Hyper still closes it as today (Q-11).
 - R-7. While Hyper is dragged, the panel shall keep its side while the side fits, hop to the other
   side on an axis only when it would pass the 12 pt margin and the other side fits, or when its
-  side is smaller than 360 by 400 on that axis and the other side is not (D-10), not hop back
-  within 400 ms, shrink to the room there is otherwise, and stay fully inside the usable area of
+  side is smaller than 360 by 400 on that axis and the other side is not (D-10), either only when
+  the other side is 24 pt better (#1239), not hop back within 400 ms, shrink to the room there is otherwise, and stay fully inside the usable area of
   the screen that holds the middle of Hyper's cell (section 5.2).
 - R-8. When the drag ends, the panel shall stay where it is, on its side, open. The two-minute idle
   close counts from the drop.
