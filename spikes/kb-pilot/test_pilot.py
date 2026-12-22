@@ -151,9 +151,9 @@ class Private(Case):
         self.assertGreaterEqual(sum(any(pilot.PRIVATE_WORDS.search(pilot.fold(l)) for l in [d["title"], *d["lines"]]) for d in docs), 13)
 
     def test_numbers_that_must_go_and_numbers_that_must_stay(self):
-        for w in ("2100 0418 4502 0005 1332", "21000418450200051332", "4111 1111 1111 1111", "4111.1111.1111.1111", "4111\u00a01111\u00a01111\u00a01111", "ES9121000418450200051332", "es91 2100 0418 4502 0005 1332", "gh" + "p_" + "a1B2" * 9, "AK" + "IA" + "ABCD1234" * 2, "s" + "k-" + "abc123" * 5):
+        for w in ("2100 0418 4502 0005 1332", "21000418450200051332", "4111 1111 1111 1111", "4111.1111.1111.1111", "4111  1111  1111  1111", "4111\t1111\t1111\t1111", "4111 - 1111 - 1111 - 1111", "4111/1111/1111/1111", "ES91  2100  0418  4502  0005  1332", "4111\u00a01111\u00a01111\u00a01111", "ES9121000418450200051332", "es91 2100 0418 4502 0005 1332", "gh" + "p_" + "a1B2" * 9, "AK" + "IA" + "ABCD1234" * 2, "s" + "k-" + "abc123" * 5):
             out = pilot.clean(f"use {w} now"); self.assertRegex(out, r"^use \[number removed\]", w); self.assertIsNone(re.search(r"\d{3}", out), out)
-        for w in ("from 2026-10-05 to 2026-10-06", "2026-10-05 2026-10-06", "05.10.2026 - 06.10.2026", "48,000 euros in 2026", "+34 600 111 222", "in 25 days more with this team", "1.250.000 1.300.000 1.400.000 euros", "2024 2025 2026 2027", "5.10.2026 10.30 12.30", "48.000 52.000 61.000 70.000"): self.assertEqual(pilot.clean(w), w)
+        for w in ("from 2026-10-05 to 2026-10-06", "2026-10-05 2026-10-06", "05.10.2026 - 06.10.2026", "48,000 euros in 2026", "05/10/2026 - 06/10/2026", "2026/10/05 2026/10/06", "48,000 52,000 61,000 70,000", "+34 600 111 222", "in 25 days more with this team", "1.250.000 1.300.000 1.400.000 euros", "2024 2025 2026 2027", "5.10.2026 10.30 12.30", "48.000 52.000 61.000 70.000"): self.assertEqual(pilot.clean(w), w)
 
     def test_his_own_words_are_flagged_too(self):
         source(self.d, "a", "mail", "2026-11-01", ["We met Árbol S.L. today", "nothing here"]); pilot.write(self.d / "extra-words.txt", "arbol\n\n"); s = pilot.load_sources(self.d)
@@ -170,6 +170,14 @@ class Private(Case):
     def test_blobs_and_repeated_footers_go(self):
         foot = "Alex Example, Head of purchasing, Nordvia"; source(self.d, "a", "mail", "2026-11-01", ["one", foot, "A" * 4098, "--- Robin Example Long Name, 2026-11-01", "one", foot, "--- Robin Example Long Name, 2026-11-01"])
         self.assertEqual(pilot.load_sources(self.d)[0]["lines"], ["one", foot, "[code removed]", "--- Robin Example Long Name, 2026-11-01", "one", "--- Robin Example Long Name, 2026-11-01"])
+
+    def test_a_name_cut_in_two_by_a_long_line_is_flagged_on_both_sides(self):
+        pilot.write(self.d / "extra-words.txt", "Orbel Sur"); split = 0
+        for n in range(380, 402):
+            for name in ("Orbel Sur", "mi hija"):
+                source(self.d, "a", "meeting", "2026-11-01", [("x" * 9 + " ") * (n // 10) + "x" * (n % 10) + " " + name + " and " + "more words " * 20]); s = pilot.load_sources(self.d); left = " ".join(pilot.without_private(s, [])[0]["lines"])
+                self.assertNotRegex(left, "Orbel|Sur|hija", n); split += len(pilot.flagged(s)) == 2
+        self.assertGreater(split, 0)
 
     def test_a_figure_said_again_in_a_mail_stays(self):
         a, b = "The price for Halden is 48,000 euros a year", "The price for Halden is 52,000 euros a year"; source(self.d, "a", "mail", "2026-11-01", [a, b, a]); self.assertEqual(pilot.load_sources(self.d)[0]["lines"], [a, b, a])
@@ -213,7 +221,7 @@ class Facts(Case):
 
     def test_answers_do_not_carry_speaker_labels(self):
         self.assertEqual(pilot.no_labels("Speaker 2 will send it, says speaker 11."), "someone in the meeting will send it, says someone in the meeting.")
-        self.assertEqual(pilot.no_labels("El hablante 2 lo envía", True), "alguien en la reunión lo envía"); self.assertEqual(pilot.no_labels("The speaker agreed"), "The speaker agreed")
+        self.assertEqual(pilot.no_labels("El hablante 2 lo envía", True), "alguien en la reunión lo envía"); self.assertEqual(pilot.no_labels("The speaker agreed"), "The speaker agreed"); self.assertEqual(pilot.no_labels("El participante y Marta firman", True), "El participante y Marta firman")
         source(self.d, "m", "meeting", "2026-11-01", ["Speaker 2: the invoice goes out", "Speaker_3: the invoice is late", "Interlocutor A: invoice", "Marta: my invoice"]); n = pilot.raw_notes(pilot.load_sources(self.d), "invoice")
         self.assertIsNone(re.search("speaker|interlocutor", n, re.I)); self.assertIn("Marta: my invoice", n)
 

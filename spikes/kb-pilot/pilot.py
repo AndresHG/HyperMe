@@ -114,11 +114,11 @@ PRIVATE_WORDS = re.compile(r"\b(?:" + "|".join([
     r"nominas?|sueldos?|salarios?|salary|salaries|payroll|wages?|bonus\w*|pay (?:review|rise|raise|cut)|desp[ei]d\w*|finiquito\w*|fired|laid off|layoffs?|improvement plan|plan de mejora|recursos humanos|human resources",
     r"contraseñ\w*|passwords?|passwd|api key|dni|pasaporte\w*|passport\w*|ramadan|religi\w*|sindica\w*|trade union",
     r"in confidence|en confianza|between us|entre nosotros|no puede salir de aqui"]).replace(" ", r"\s+") + r")\b")
-GAP = "[ .\u00a0\u2009\u202f-]?"
+GAP = "[ .\t/\u00a0\u2009\u202f-]{0,3}"
 NUMBERS = re.compile(rf"(?<![\w.,])(?:[A-Za-z]{{2}}\d{{2}}(?:{GAP}[A-Za-z0-9]{{4}}){{2,7}}(?:{GAP}[A-Za-z0-9]{{1,4}})?|(?:\d{GAP}){{12,29}}\d)(?!\w)")
 KEYS = re.compile(r"\b(?:sk-[\w-]{10,}|gh[a-z]_\w{20,}|github_pat_\w{20,}|AKIA[0-9A-Z]{16}|AIza[\w-]{30,}|xox[a-z]-[\w-]{10,}|eyJ[\w-]{10,}\.[\w.-]{10,})")
-PLAIN = r"(?:\d{4}[-.]\d\d[-.]\d\d|\d{1,2}[-.]\d{1,2}[-.]\d{4}|\d{1,3}(?:\.\d{3})+|(?:19|20)\d\d|\d{1,2}\.\d\d)"  # a date, an amount in thousands, a year, a time
-ORDINARY = re.compile(rf"{PLAIN}(?:[ \u00a0-]+{PLAIN})*")
+PLAIN = r"(?:\d{4}[-./]\d\d[-./]\d\d|\d{1,2}[-./]\d{1,2}[-./]\d{4}|\d{1,3}(?:\.\d{3})+|(?:19|20)\d\d|\d{1,2}\.\d\d)"  # a date, an amount in thousands, a year, a time
+ORDINARY = re.compile(rf"{PLAIN}(?:[ \t/\u00a0-]+{PLAIN})*")
 
 
 LINKS = re.compile(r"(?:https?://|www\.)([^/\s<>()\[\]?#]+)[^\s<>()\[\]]*", re.I)
@@ -139,6 +139,12 @@ def extra_words(d):
     return re.compile(r"(?<!\w)(?:" + "|".join(r"\s+".join(map(re.escape, w.split())) for w in ws) + r")(?!\w)") if ws else None
 
 
+def torn(a, b, extra):
+    """A long line is cut in pieces: do two pieces hold the two halves of something to flag?"""
+    a, b = fold(a[-80:]), fold(b[:80])
+    return any(m.start() < len(a) < m.end() for x in (PRIVATE_WORDS, extra) if x for m in x.finditer(a + " " + b))
+
+
 def load_sources(d):
     out = []
     for p in sorted((d / "sources").glob("*.txt")):
@@ -147,7 +153,7 @@ def load_sources(d):
         h = {k.strip().lower(): v.strip() for k, v in h.items()}
         if h.get("kind") not in ("meeting", "mail") or not re.fullmatch(r"\d{4}-\d\d-\d\d", h.get("date", "")) or not body.strip():
             raise Stop(f"source file {p.stem if re.fullmatch(r'[mt][0-9]{1,2}', p.stem) else '?'} has no kind, date or text")
-        lines, seen = [], {}
+        lines, seen, joins = [], {}, []
         for l in body.splitlines():
             l = clean(l.strip())
             if not l or (h["kind"] == "mail" and l.startswith(">")):
@@ -159,19 +165,20 @@ def load_sources(d):
             while len(l) > 400:  # transcripts can put minutes on one line
                 cut = max(l.rfind(m, 0, 400) for m in (". ", "? ", "! ", ", ", " "))
                 cut = cut + 1 if cut > 100 else 400
-                lines.append(l[:cut].strip()); l = l[cut:].strip()
+                lines.append(l[:cut].strip()); l = l[cut:].strip(); joins.append(len(lines))
             lines.append(l)
-        out.append({"id": p.stem, "kind": h["kind"], "title": clean(h.get("title", "")), "date": h["date"], "people": clean(h.get("people", "")), "lines": lines})
+        out.append({"id": p.stem, "kind": h["kind"], "title": clean(h.get("title", "")), "date": h["date"], "people": clean(h.get("people", "")), "lines": lines, "joins": joins})
     out.sort(key=lambda s: (s["date"], s["id"]))
     extra = extra_words(d)
     for s in out:
+        s["torn"] = [k for j in s.pop("joins") if torn(s["lines"][j - 1], s["lines"][j], extra) for k in (j - 1, j)]
         s["extra"] = [k for k, l in [("title", s["title"]), ("people", s["people"]), *enumerate(s["lines"])] if extra and extra.search(fold(l))]
     return out
 
 
 def flagged(sources):
     every = ((s, k, l) for s in sources for k, l in [("title", s["title"]), ("people", s["people"]), *enumerate(s["lines"])])
-    return [{"key": f"{s['id']}:{k}", "source": s["title"], "text": l} for s, k, l in every if PRIVATE_WORDS.search(fold(l)) or k in s["extra"]]
+    return [{"key": f"{s['id']}:{k}", "source": s["title"], "text": l} for s, k, l in every if PRIVATE_WORDS.search(fold(l)) or k in s["extra"] or k in s["torn"]]
 
 
 def without_private(sources, keep):
@@ -495,7 +502,7 @@ LABEL = r"(?:speaker|hablante|ponente|orador|interlocutor|participante?|unknown)
 def no_labels(t, spanish=False):
     """Only the raw text has speaker labels, so one in an answer would give that side away. The notes have none; this is the net."""
     who = "alguien en la reunión" if spanish else "someone in the meeting"
-    return re.sub(r"\b(?:(?:el|la|the) )?(?:speaker|hablante|ponente|orador|interlocutor|participante?)[ _](?:\d{1,2}|[A-Z])\b", who, t, flags=re.I)
+    return re.sub(r"\b(?i:(?:(?:el|la|the) )?(?:speaker|hablante|ponente|orador|interlocutor|participante?)[ _])(?:\d{1,2}|[A-Z])\b", who, t)
 
 
 def answer(model, notes, question):
