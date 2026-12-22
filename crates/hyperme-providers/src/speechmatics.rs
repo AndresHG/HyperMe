@@ -20,7 +20,9 @@ use tokio::time::timeout;
 use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 use tokio_tungstenite::tungstenite::{self, Message};
 
-use crate::ws::{self, Closer, Sink, Stream, auth_error, busy_error, capitalised, provider_error};
+use crate::ws::{
+    self, Closer, Sink, Stream, auth_error, busy_error, capitalised, dropped, provider_error,
+};
 
 /// The rate of the PCM the session expects: mono, 16-bit. Phase 0 measured at this rate.
 pub const SAMPLE_RATE: u32 = 24_000;
@@ -86,14 +88,7 @@ impl Speechmatics {
         // dictation cancelled while this future is still running.
         let mut sink = Closer(Some(sink));
         let start = start_recognition(&self.model, self.english_and_spanish_only).to_string();
-        if let Err(e) = sink.get().send(Message::text(start)).await {
-            // Speechmatics may refuse right after the handshake, before it reads anything: the
-            // reason is then waiting on the stream, and it beats "the connection dropped".
-            let dropped = self.error(ErrorKind::Network, format!("the connection dropped: {e}"));
-            return Err(refusal(&self.provider, &mut stream)
-                .await
-                .unwrap_or(dropped));
-        }
+        send_start(&self.provider, sink.get(), &mut stream, start).await?;
         // Audio sent before the session has started could be refused, so wait for it.
         let started = async {
             while let Some(message) = stream.next().await {
@@ -138,8 +133,28 @@ impl Speechmatics {
     }
 }
 
+/// Sends `StartRecognition`. Speechmatics may refuse right after the handshake, before it reads
+/// anything: the send then fails with the reason waiting on the stream, and it beats "the
+/// connection dropped". Generic over the socket so that a test can hold that moment still (#810).
+async fn send_start(
+    provider: &str,
+    sink: &mut (impl futures_util::Sink<Message, Error = tungstenite::Error> + Unpin),
+    stream: &mut (impl futures_util::Stream<Item = Result<Message, tungstenite::Error>> + Unpin),
+    start: String,
+) -> Result<(), Error> {
+    let Err(e) = sink.send(Message::text(start)).await else {
+        return Ok(());
+    };
+    Err(refusal(provider, stream)
+        .await
+        .unwrap_or_else(|| dropped(provider, e)))
+}
+
 /// An Error or Close frame already waiting on the stream, read for at most a moment.
-async fn refusal(provider: &str, stream: &mut Stream) -> Option<Error> {
+async fn refusal(
+    provider: &str,
+    stream: &mut (impl futures_util::Stream<Item = Result<Message, tungstenite::Error>> + Unpin),
+) -> Option<Error> {
     let read = async {
         while let Some(next) = stream.next().await {
             let Ok(message) = next else { break };
@@ -541,6 +556,40 @@ mod tests {
         let kind = |code| closed_error("speechmatics", Some(&frame(code))).kind;
         assert_eq!(kind(CLOSE_QUOTA_EXCEEDED), ErrorKind::Busy);
         assert_eq!(kind(1011), ErrorKind::Network);
+    }
+
+    /// Speechmatics refuses right after the handshake and hangs up before it reads
+    /// `StartRecognition`, so the send fails with the refusal still to be read: the user is told
+    /// the provider is busy, not that the connection was lost (review of PR 367). Over a socket in
+    /// memory, which keeps what was written before the other end went; a real socket's reset may
+    /// throw it away first (#810).
+    #[tokio::test]
+    async fn a_refusal_before_start_recognition_is_still_busy() {
+        use tokio_tungstenite::WebSocketStream;
+        use tungstenite::protocol::{CloseFrame, Role};
+
+        let error = json!({"message": "Error", "type": "quota_exceeded"}).to_string();
+        let close = CloseFrame {
+            code: CloseCode::from(CLOSE_QUOTA_EXCEEDED),
+            reason: "quota_exceeded".into(),
+        };
+        for (refusal, expected) in [
+            (Some(Message::text(error)), ErrorKind::Busy),
+            (Some(Message::Close(Some(close))), ErrorKind::Busy),
+            // Gone without a word: nothing better than a dropped connection is known.
+            (None, ErrorKind::Network),
+        ] {
+            let (near, far) = tokio::io::duplex(1024);
+            let mut server = WebSocketStream::from_raw_socket(far, Role::Server, None).await;
+            if let Some(refusal) = refusal {
+                server.send(refusal).await.unwrap();
+            }
+            drop(server);
+            let client = WebSocketStream::from_raw_socket(near, Role::Client, None).await;
+            let (mut sink, mut stream) = client.split();
+            let sent = send_start("speechmatics", &mut sink, &mut stream, "{}".to_owned()).await;
+            assert_eq!(sent.unwrap_err().kind, expected);
+        }
     }
 
     #[test]
