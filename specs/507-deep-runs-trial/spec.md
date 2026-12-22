@@ -172,7 +172,8 @@ Settings) and does not rewrite it.
   2. **At `init`, before any call is answered:** no built-in tool beyond R-9's list and `StructuredOutput`,
      no plugin that is not built into Claude Code, and every MCP server with
      `source: "dynamic"`, the value a server from `--mcp-config` has (P-3, P-8). HyperMe does not open those files, so
-     this is the test: any other value (`claudeai`, `plugin`, `user`, `managed`…) or none ends the run.
+     this is the test: any other value (`claudeai`, `plugin`, `user`, `managed`…) or none ends the run. The contract
+     check also records the entry of a server that failed to start; so far only connected ones were seen.
      Otherwise the run is killed: "…HyperMe stopped it. It had already been given the mail."
 - **R-13.** One pure function decides every tool call: `decide(&ToolCall, &RunPolicy) -> Allow |
   Ask | Refuse(reason)`, in `hyperme-core::deep`. `--disallowedTools` is built from the same table,
@@ -205,10 +206,12 @@ Settings) and does not rewrite it.
 - **R-14c [22 Dec].** An allowed MCP read is checked by what it carries, since it also leaves the program. A
   call that looks like the web (a word `fetch`, `web`, `url`, `http` or `crawl` in the server or tool name,
   or an address in its arguments) gets R-14a and R-14b in full. Any other is refused when it carries a key,
-  or 20 or more characters of a file or of **another** server's output. Words of the mail are refused in
-  every MCP call until he says yes (section 12, O-6), and his yes covers only preset reads on a mapped server: a
-  tool from `read_only_tools` keeps R-14a in full, whatever its name, since a name does not say whether it
-  searches the public web.
+  or 20 or more characters of a file or of **another** server's output. 20 or more
+  characters of the mail are refused in every allowed MCP read until he says yes (section 12, O-6), and his yes covers
+  only preset reads on a mapped server whose arguments hold no web address. A tool from `read_only_tools` keeps R-14a
+  **and R-14b** (an email address or phone number of the thread, at any length), whatever its name, since a name does
+  not say whether it searches the public web; the one exception is text its own server returned, so a search can be
+  followed by opening what it found. On an unknown tool's card the rule is R-24's: no `A`.
 - **R-15.** The **deny list**, passed on every run: `Bash`; for each folder, reads of `.env*`,
   `.envrc`, `*.pem`, `*.key`, `*.p12`, `*.keystore`, `id_rsa*`, `.npmrc`, `.netrc`, `.pypirc`,
   `.git/config`, `*.tfvars`, `*.tfstate`, `kubeconfig*`, `.docker/config.json`, `credentials*`,
@@ -222,17 +225,19 @@ Settings) and does not rewrite it.
 - **R-16.** A tool whose name holds a write verb is a write: send, reply, forward, draft, create,
   update, delete, trash, archive, label, move, post, comment, write, edit, set, add, remove, assign,
   close, merge, publish, upload, share, execute, run, invoke, submit, approve, invite, insert,
-  upsert, save, push, deploy, sync, schedule, navigate, click, type, fill. A name never makes a tool
-  a read on its own. **[22 Dec]** "Holds" means anywhere in the name, whatever the case: `sendmail`,
+  upsert, save, push, deploy, sync, schedule, navigate, click, type, fill, and **[22 Dec]** mark, resolve. A name never makes a tool
+  a read on its own. **[22 Dec]** "Holds" means anywhere in the tool's own name (not its server's, or a server
+  called `clickup` would lose every tool), whatever the case: `sendmail`,
   `resend_email` and `unlabel_thread` are writes. It also refuses a harmless `get_address`; that shows under
   Refused, and loosening it is the owner's word. The presets' own reads are let through first (R-17a). On the
   command line every verb is denied anywhere in a name, except `label`, `draft` and `type`, denied only at its
   start, since the presets' reads hold them (`list_labels`, `get_draft`, `list_issue_types`).
-- **R-17a [22 Dec].** The order, first match wins: (1) a tool **any** preset forbids, sets to off or ask, or marks
-  `plan_only`: refused on every server, mapped or not (`mark_thread_spam`); (2) a tool written exactly in a mapped preset's `read` list, on that server: a read,
+- **R-17a [22 Dec].** The order, first match wins: (1) a tool on **any** preset's lists of forbidden, off, ask or
+  `plan_only` tools: refused on every server, mapped or not (`mark_thread_spam`); (2) a tool written exactly in a mapped preset's `read` list, on that server: a read,
   whatever words its name holds (`list_labels`); (3) a name with a write verb or a shell, terminal, browser or
   code-running word: refused, the owner's own list included; (4) a name in `read_only_tools`: a read;
-  (5) anything else: unknown (R-17). A read then passes R-14c.
+  (5) on a mapped server whose preset says `unlisted = "off"` (Linear), anything left: refused, not asked; on other
+  servers that line does nothing; (6) anything else: unknown (R-17). A read then passes R-14c.
 - **R-14a.** WebSearch and WebFetch are offered (`--tools`) but **not** on the read list, so each
   call reaches HyperMe as an ask, and `decide` answers it without a card: allowed when clean,
   refused (shown under Refused) when the query or address carries 20 or more characters of the
@@ -432,7 +437,8 @@ Input and command line:
   pattern; a path outside the folders; a `plan_only` tool; a tool the owner listed whose name holds
   a write verb (the list cannot make a write a read). **[22 Dec]** Among them `sendmail`,
   `resend_email`, `unlabel_thread`, `unassign_issue`, `createissue`, and `mark_thread_spam` on an unmapped server,
-  each also when it is in `read_only_tools`.
+  each also when it is in `read_only_tools`; and on a mapped Linear server `resolve_diff_thread`, and a tool no list
+  names, which is refused and not asked.
 - **AC-16.** A tool on the read list is allowed without an ask.
 - **AC-17.** An unknown tool with no refusal reason is an ask.
 
@@ -507,7 +513,9 @@ Process, failures, logs:
 - **AC-69 (S) [22 Dec].** A read-list tool that looks like the web gets the web checks; another is refused when
   it carries a key, a file's text or another server's output, and allowed with its own server's. Words of the mail
   are refused in both; with O-6's yes, allowed for a preset read on a mapped server and still refused for
-  `tavily_search` in `read_only_tools`. (R-14c)
+  `tavily_search` in `read_only_tools`; so are an email address and a phone number of the thread shorter than 20
+  characters, with and without that yes. A listed `get_page` may carry the id its own server's `search_pages` gave.
+  (R-14c)
 - **AC-70 (S) [22 Dec].** A withdrawn ask closes its card, nothing is sent for it, and the next ask shows. (R-21a)
 - **AC-71 (S) [22 Dec].** A result with content from a file with a secret name ends the run. (R-13d)
 - **AC-72 (S) [22 Dec].** Every read of every preset is allowed by `decide` on a mapped server and matches no
@@ -1087,8 +1095,12 @@ The critic's return pass on these answers (same day) found four openings in them
 whole words had made R-16 weaker than the approved text (back to anywhere in the name); a yes to O-6 could have
 reached a web search tool (preset reads on a mapped server only); one click could have armed the next card (a
 click each); and "came from R-9a's files" had no test (`source`). Its smaller points are in R-12, R-13a, R-13d,
-R-16 and R-43. It agreed that the two findings not taken do not reopen the costly failure. These last fixes have
-not had another pass; slices 1 and 2 each get two security reviews.
+R-16 and R-43. It agreed that the two findings not taken do not reopen the costly failure. A fresh critic then
+read only those four fixes. The click and the `source` test hold. It answered FIX FIRST on wording in the other
+two, all taken: listed tools also keep R-14b; the exception for a server's own text is written down, so R-14c and
+AC-69 agree; and `unlisted = "off"` has its place in the order (R-17a), so a Linear write no list names is refused
+and not offered with `A`. Checking that against the 76 Linear tools recorded in this repository showed two writes
+with no verb of ours, so `mark` and `resolve` joined R-16. Slices 1 and 2 each get two security reviews.
 
 ## Appendix: rejected
 
