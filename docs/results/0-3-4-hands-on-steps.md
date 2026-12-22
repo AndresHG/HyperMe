@@ -29,8 +29,8 @@ Hidden in 0.3.4, and so not here: the native quick panel (spec 1049, slices 0 to
 
 Shipped with no step here, and why:
 
-- #1183, chats deleted at launch (PR 1184), and #1185, the first cleanup at launch (PR 1231, not
-  merged yet): tests on real stores, and on the data folder of every released version
+- #1183, chats deleted at launch (PR 1184), and #1185, the first cleanup at launch (PR 1231):
+  tests on real stores, and on the data folder of every released version
   (`chats::a_launch_keeps_threads_older_than_the_default_days`,
   `upgrade_fixtures::fixtures_keep_their_rows_whatever_the_date`). Seeing it by hand needs a chat
   more than 30 days old. No E2E of the running app.
