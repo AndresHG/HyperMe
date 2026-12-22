@@ -618,11 +618,14 @@ const resetCounts = (page) => page.evaluate(() => { for (const k in window.__cou
 // #1203: Home opens a section by its hash, and no element may carry that hash as its id. When
 // History's section was `id="history"`, WebKit kept the scroll on the fragment's target, on each
 // layout, until the page finished loading: under CPU load the wheel and ↓ were put back at the
-// section's top while the list measured its rows. An image that takes 8 s holds the page's load
-// open here, as the load did.
+// section's top while the list measured its rows. An image that takes 20 s holds the page's load
+// open here, as the load did: the wheels must land while it is still loading, so the test never
+// waits for the load to end. On the hosted Mac (approval run 50967102137) a wheel scrolled main to
+// 500 with no write from our code, but more than 1.5 s after it was sent: each wheel now has 5 s,
+// three times the longest seen, and the image outlasts three such waits and the ↓ steps.
 test('history-hash-scrolls', async ({ page }) => {
   await page.route('**/slow-load.png', async (route) => {
-    await new Promise((r) => setTimeout(r, 8000));
+    await new Promise((r) => setTimeout(r, 20000));
     await route.fulfill({ status: 404 }).catch(() => {});
   });
   await page.addInitScript(() => {
@@ -659,8 +662,11 @@ test('history-hash-scrolls', async ({ page }) => {
     const from = await main.evaluate((m) => m.scrollTop);
     await page.mouse.wheel(0, 500);
     const seen = () => page.evaluate(() => ({ ...window.__wheelSeen, top: document.querySelector('main').scrollTop, readyState: document.readyState }));
-    await expect.poll(() => main.evaluate((m) => m.scrollTop), { message: `wheel ${i}`, timeout: 1500 }).toBeGreaterThan(from + 400)
+    await expect.poll(() => main.evaluate((m) => m.scrollTop), { message: `wheel ${i}`, timeout: 5000 }).toBeGreaterThan(from + 400)
       .catch(async (e) => { throw new Error(`wheel ${i} from ${from}: ${JSON.stringify(await seen())}`, { cause: e }); });
+    // And it stays there through the next layouts, where the old fragment bug put it back.
+    await frames(page, 3);
+    expect(await main.evaluate((m) => m.scrollTop), `wheel ${i} kept: ${JSON.stringify(await seen())}`).toBeGreaterThan(from + 400);
   }
   // ↓ walks the rows down from the first; the selected row stays in view as the list scrolls.
   await main.evaluate((m) => { m.scrollTop = 0; });
