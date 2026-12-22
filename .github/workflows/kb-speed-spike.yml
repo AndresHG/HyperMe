@@ -1,0 +1,59 @@
+name: Knowledge base speed spike
+
+# Throwaway (docs/research/2026-12-22-knowledge-base.md, 6.9): index and lookup speed, memory and
+# library size on invented data, on a GitHub-hosted Mac. Runs only on a push to its own branch. It
+# reads only, needs no secret and no key, and is not for merging.
+on:
+  push:
+    branches: ["spike/kb-speed"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: kb-speed-spike
+  cancel-in-progress: true
+
+jobs:
+  spike:
+    name: Knowledge base speed (macos-26)
+    runs-on: macos-26
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+        working-directory: spikes/kb-speed
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: spikes/kb-speed
+      - name: Build, and the size each library adds
+        run: |
+          size() { cargo build --release "$@" && stat -f %z target/release/kb-speed; }
+          {
+            echo "| Build | Bytes |"; echo "| --- | --- |"
+            echo "| SQLite only | $(size --no-default-features | tail -1) |"
+            echo "| + serde-saphyr | $(size --no-default-features --features yaml | tail -1) |"
+            echo "| + pulldown-cmark | $(size --no-default-features --features md | tail -1) |"
+            echo "| + frostem (Spanish, English) | $(size | tail -1) |"
+          } > "$RUNNER_TEMP/size.md"
+          cat "$RUNNER_TEMP/size.md"; cat "$RUNNER_TEMP/size.md" >> "$GITHUB_STEP_SUMMARY"
+          cargo tree -e normal --prefix none | sort -u
+      - name: Measure
+        run: |
+          sysctl -n machdep.cpu.brand_string hw.ncpu hw.memsize; sw_vers
+          bash run.sh target/release/kb-speed "$RUNNER_TEMP/kb" "$RUNNER_TEMP/report.md"
+          cat "$RUNNER_TEMP/report.md" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: kb-speed
+          path: |
+            ${{ runner.temp }}/report.md
+            ${{ runner.temp }}/size.md
+            ${{ runner.temp }}/kb/*.tsv
+          retention-days: 14
