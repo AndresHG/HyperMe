@@ -252,7 +252,7 @@ Settings) and does not rewrite it.
   prefixes, long random strings). The earlier fallback ("if web calls cannot be seen, web stays allowed") is
   **withdrawn**: fetches and searches are both seen (P-4, P-8), and a version where they are not fails R-12.
   **[23 Dec]** A WebFetch may open a link that a WebSearch or WebFetch of this run returned (O-10): the address must be
-  that link whole, with nothing added or cut, and what those two tools returned is then not counted as read text.
+  that link whole, with nothing added or cut but a `#part`, which never reaches the site, and what those two tools returned is then not counted as read text.
   Everything else stays: the thread, the user's words, files, every MCP result, the keys and R-14b. A search still may not
   carry a page's text, and a fetching tool of an MCP server gets none of this.
 - **R-14b [22 Dec].** A web call is also refused when it holds an email address or a phone number of the
@@ -512,7 +512,7 @@ Process, failures, logs:
 - **AC-50c (S).** A WebFetch whose address carries 20 or more characters of a file the run read is
   refused. (R-14a)
 - **AC-76 (S) [23 Dec].** A WebFetch of a link that a web search or a fetched page returned is allowed. It is refused
-  when the thread, the user's words, a file or an MCP result holds the link too, when anything is added to it or cut from it, and when
+  when the thread, the user's words, a file or an MCP result holds the link too, when anything is added to it or cut from it (but a `#part`), and when
   it carries a key, a contact or a private address; so is a listed MCP tool that asks for it. (R-14a, O-10)
 - **AC-67 (S) [22 Dec].** Every message HyperMe writes is marked `client_composed`. In the contract check a mail
   with `@README.md`, `@.env`, a path outside, `@fake:resource` or a leading `/context` reaches the stand-in
@@ -742,7 +742,9 @@ Said plainly, because each stays true after everything above is built:
 2. **The web check compares text.** It stops copied words, addresses and keys. An agent steered by a hostile
    mail could reword, translate or encode what it read and get it past, 20 characters at a time. What is
    left is that each query and address shows as it happens, and the stop rule. **[23 Dec]** A hostile page could also
-   offer many links and learn something from the one the agent opens (O-10, accepted by the owner). Only turning the web off
+   offer many links and learn something from the one the agent opens (O-10, accepted by the owner). The agent also
+   writes the question a fetched page is read with, so it can make the answer print a link of its own; copies of what is private are
+   still refused in it, so this adds nothing to the rewording above. Only turning the web off
    removes this; the owner chose web on, knowing it (DD-3).
 3. **What the agent reads goes to Anthropic**, as in any Claude Code session, a key written in an ordinary
    source file included. The secret list stops known file names, not every secret.
