@@ -1131,6 +1131,7 @@ verdict_for() {
     panel_follows_reset_position) echo reset_verdict ;;
     panel_idle_waits_for_the_pointer) echo idle_pointer_verdict ;;
     panel_resizes_from_the_grip) echo grip_verdict ;;
+    panel_hops_when_unusable) echo hop_verdict ;;
     panel_tab_click) echo tab_click_verdict ;;
     panel_paste_again) echo paste_again_verdict ;;
     panel_double_click_opens_history) echo double_click_verdict ;;
@@ -1681,6 +1682,34 @@ by_id() {
 expect 0 "5.3: the grip's own element, when the panel names one, is where the pointer goes" by_id
 toward_hyper() { [ "$(toward "538 438" "960 1000" 40)" = "578 478" ] && [ "$(toward "1400 438" "960 1000" 40)" = "1360 478" ]; }
 expect 0 "5.3: the grip's drag goes 40 pt toward Hyper on each axis" toward_hyper
+
+# #1239 AC-6: on the runner's usable area, the panel made very tall then very wide and dropped.
+hop_case() { # <want status> <name> <shell that breaks the folder>
+  local d="$scratch/hop" got=0
+  rm -rf "$d"
+  mkdir -p "$d"
+  win 302 80 420 520 > "$d/opened.jsonl"
+  win 302 43 420 549 > "$d/tall-made.jsonl"
+  echo "512 150" > "$d/tall-hyper.txt"
+  win 302 206 420 490 > "$d/tall-dropped.jsonl"
+  win 12 176 862 520 > "$d/wide-made.jsonl"
+  echo "250 648" > "$d/wide-hyper.txt"
+  win 306 176 706 520 > "$d/wide-dropped.jsonl"
+  printf '# usable 0 31 1024 677\n' | tee "$d/tall-frames.tsv" > "$d/wide-frames.tsv"
+  if [ -n "${3:-}" ]; then (cd "$d" && eval "$3"); fi
+  hop_verdict "$d" > "$scratch/hop.out" 2>&1 || got=$?
+  [ "$got" = "$1" ] && { [ -z "$2" ] || grep -qF "$2" "$scratch/hop.out"; }
+}
+expect 0 "#1239: both dropped on the other side, usable and inside the margin, is green" hop_case 0 ""
+expect 0 "#1239: a very tall panel left a strip above Hyper is red" hop_case 1 "tall: dropped, the panel is 420 by 51" "win 302 43 420 51 > tall-dropped.jsonl"
+expect 0 "#1239: a very wide panel left where it was, off the screen, is red" hop_case 1 "wide: dropped at -668 176 862 520, the panel passes the margin" "win -668 176 862 520 > wide-dropped.jsonl"
+expect 0 "#1239: usable but over the old side is red" hop_case 1 "not on the other side" "win 80 206 420 490 > wide-dropped.jsonl"
+expect 0 "#1239: no panel after the drop is red" hop_case 1 "tall: no panel read after the drop" "rm tall-dropped.jsonl"
+expect 0 "#1239: the grip's drag that made no panel to read is red" hop_case 1 "wide: no panel read after the grip" "rm wide-made.jsonl"
+expect 0 "#1239: a panel the other side holds whole is not measured" hop_case 3 "was made 420 pt" "win 12 176 420 520 > wide-made.jsonl"
+expect 0 "#1239: Hyper dropped where the old side is still usable is not measured" hop_case 3 "still has" "echo '512 560' > tall-hyper.txt"
+expect 0 "#1239: a red one beside one not measured is red" hop_case 1 "tall: dropped" "win 302 43 420 51 > tall-dropped.jsonl; rm wide-frames.tsv"
+expect 0 "#1239: a panel that never opened is not measured" hop_case 3 "never opened" "rm opened.jsonl"
 
 echo "# $total failed"
 [ "$total" -eq 0 ]

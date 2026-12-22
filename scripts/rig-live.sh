@@ -1216,6 +1216,9 @@ report_check panel_key_holds_the_paste panel_key_holds_paste_verdict "$ask_box/k
 #           it (its side, as Rust last heard it, in before.txt); Reset position (Settings' own command, bubble_reset_position) glides Hyper to the
 #           bottom centre, where below has no room; the frames sampled from just before it for 3 s,
 #           with the sampler's clock, and Rust's notes from just before it
+#   hop/    #1239: the panel made as tall as its side allows by a real drag of the grip, then Hyper
+#           dragged up with it and dropped where above it is too small to use; then, from the
+#           screen's right, the same with a panel made very wide and Hyper dragged left
 #   idle/   in the second start, whose quiet time before the panel closes is PANEL6_IDLE_S
 #           (HYPERME_RIG_SHEET_IDLE_MS, rig builds only): the real pointer rests on the open panel
 #           for twice that and a look, then leaves it; opened again, a real drag of Hyper for the
@@ -1239,7 +1242,32 @@ close_if_open() {
     until_n 5 panel_gone || say "#   $1: the panel still on screen 5 s after a click on Hyper"
   fi
 }
-mkdir -p "$panel6"/{grip,reset,idle} "$work/panel"
+# hop_step <name> <grip's x> <grip's y> <Hyper's x> <Hyper's y>: a real click on Hyper opens the
+# panel; a real drag of the grip to that point (empty: where it is on that axis) makes it long; a
+# real drag of Hyper there carries it, 2 s, well over the 400 ms hold; a double-click on the grip
+# gives the size back and a click on Hyper closes it.
+hop_step() {
+  local d="$panel6/hop" grip rest=""
+  click_hyper "run 2f" && until_n 10 panel_read || return 0
+  cp "$work/panel/tree.jsonl" "$d/opened.jsonl"
+  if grip=$(grip_point "$work/panel/tree.jsonl" "$hyper_at"); then
+    # shellcheck disable=SC2086 # the grip's "x y"
+    "$gesture" drag $grip "${2:-${grip% *}}" "${3:-${grip#* }}" 1 > "$d/$1-grip.txt" 2>&1 || true
+    sleep 0.5
+    panel_read && cp "$work/panel/tree.jsonl" "$d/$1-made.jsonl"
+    # shellcheck disable=SC2086 # Hyper's "x y"
+    "$gesture" drag $hyper_at "$4" "$5" 2 > "$d/$1-drag.txt" 2>&1 || true
+    if until_n 10 hyper_rests; then hyper_at=$rest; echo "$rest" > "$d/$1-hyper.txt"; fi
+    rw frames "$pid" 1 "$d/$1-frames.tsv" > "$d/$1-sampler.txt" 2>&1 || true
+    if panel_read && cp "$work/panel/tree.jsonl" "$d/$1-dropped.jsonl" && grip=$(grip_point "$d/$1-dropped.jsonl" "$hyper_at"); then
+      # shellcheck disable=SC2086 # the grip's "x y"
+      "$gesture" doubleclick $grip
+      sleep 0.6
+    fi
+  fi
+  close_if_open "run 2f"
+}
+mkdir -p "$panel6"/{grip,reset,hop,idle} "$work/panel"
 data_dir="$panel6/sized/data"
 if [ -n "${RIG_READER:-}" ] && HYPERME_NO_WALKTHROUGH=1 start_app panel6-sized "$(panel6_scenario sized)"; then
   if until_n 30 bubble_up; then
@@ -1310,6 +1338,17 @@ if [ -n "${RIG_READER:-}" ] && HYPERME_NO_WALKTHROUGH=1 start_app panel6-sized "
       panel_read && cp "$work/panel/tree.jsonl" "$d/after.jsonl"
       close_if_open "run 2f"
     fi
+    if until_n 10 hyper_rests; then
+      hyper_at=$rest
+      home_at=$rest
+      # Made 549 pt high; at 150 below Hyper has 490, and above it 51 (the runner's 677 pt area).
+      hop_step tall "" 45 "${home_at% *}" 150
+      # shellcheck disable=SC2086 # two points, "x y" each
+      "$gesture" drag $hyper_at 930 "${home_at#* }" 2 > "$panel6/hop/wide-start.txt" 2>&1 || true
+      if until_n 10 hyper_rests; then hyper_at=$rest; fi
+      # Made about 860 pt wide; at 250 the right of Hyper has 706, and its left 182.
+      hop_step wide 14 "" 250 "${home_at#* }"
+    fi
   else
     say "#   run 2f: no bubble window of the app on screen in 30 s"
   fi
@@ -1355,6 +1394,7 @@ elif [ -n "${RIG_READER:-}" ]; then
 fi
 data_dir=""
 report_check panel_resizes_from_the_grip grip_verdict "$panel6/grip"
+report_check panel_hops_when_unusable hop_verdict "$panel6/hop"
 report_check panel_follows_reset_position reset_verdict "$panel6/reset"
 report_check panel_idle_waits_for_the_pointer idle_pointer_verdict "$panel6/idle" $((PANEL6_IDLE_S * 1000))
 
