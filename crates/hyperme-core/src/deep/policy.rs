@@ -612,7 +612,7 @@ fn answer_mcp(
         if seen.full() {
             return Err(Refusal::TooMuchRead);
         }
-        if let Some(carried) = seen.carried(&outgoing, Own::server(own_server(call.name))) {
+        if let Some(carried) = seen.carried(&outgoing, Own::mapped(own_server(call.name))) {
             return Err(Refusal::Carries(carried));
         }
     }

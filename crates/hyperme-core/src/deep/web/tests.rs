@@ -164,7 +164,7 @@ fn a_field_name_and_a_number_are_compared() {
         json!({ "id": 4_815_162_342_123_456_789_u64, "n": 0 }),
     ] {
         assert_eq!(
-            decided(&seen, "mcp__gh__list_issues", &input),
+            decided(&seen, "mcp__notes__get_page", &input),
             carries(Carried::Material),
             "{input}"
         );
@@ -533,7 +533,12 @@ fn a_connectors_read_carries_only_its_own_servers_text() {
         ("release breaks my build", Carried::Material),
         ("parse_header(input: &str)", Carried::Read),
     ] {
-        assert_eq!(decided("mcp__gh__list_issues", text), carries(carried));
+        // The mail's words may go to the user's own tracker (O-6).
+        let mapped = match carried {
+            Carried::Material => Decision::Allow,
+            _ => carries(carried),
+        };
+        assert_eq!(decided("mcp__gh__list_issues", text), mapped);
         assert_eq!(decided("mcp__notes__get_page", text), carries(carried));
     }
     assert_eq!(decided("mcp__gh__list_issues", id), Decision::Allow);
@@ -935,4 +940,88 @@ fn a_page_of_joined_links_is_read_in_time() {
     let start = std::time::Instant::now();
     assert_eq!(fetch(&seen, LINK), carries(Carried::Read));
     assert!(start.elapsed() < std::time::Duration::from_secs(20));
+}
+
+/// AC-69, O-6: the mail's words may go to the user's own tracker or mailbox, also after a tool
+/// returned the same mail; nothing goes with them that only a file, another server or the user's
+/// own notes hold.
+#[test]
+fn the_mails_words_may_search_the_users_own_tracker() {
+    let mut seen = Seen::default();
+    seen.material("The export button does nothing since the last release, says Ana");
+    seen.given("Tell them we fix it in the next release, politely");
+    answer(
+        &mut seen,
+        "mcp__mail__get_thread",
+        "> The export button does nothing since the last release\nour price is 40 a seat for them",
+    );
+    answer(
+        &mut seen,
+        "Read",
+        "The export button does nothing since commit forty of the main branch",
+    );
+    let asked = |text: &str| decided(&seen, "mcp__gh__search_issues", &json!({ "query": text }));
+    for text in [
+        "export button does nothing",
+        "EXPORT  button does nothing since the last release",
+    ] {
+        assert_eq!(asked(text), Decision::Allow, "{text}");
+    }
+    for (text, carried) in [
+        (
+            "export button does nothing since commit forty",
+            Carried::Read,
+        ),
+        ("our price is 40 a seat for them", Carried::Read),
+        ("we fix it in the next release", Carried::Given),
+    ] {
+        assert_eq!(asked(text), carries(carried), "{text}");
+    }
+}
+
+/// AC-69, O-6: his yes is for his own servers only: never the web, whatever it is called or
+/// wherever its address stands, nor a tool he only listed.
+#[test]
+fn the_mails_words_go_nowhere_else() {
+    let mut seen = Seen::default();
+    seen.material(&format!("The export button does nothing {KEY}"));
+    let words = "export button does nothing";
+    for name in ["mcp__tavily__tavily_search", "mcp__notes__get_page"] {
+        assert_eq!(
+            decided(&seen, name, &json!({ "query": words })),
+            carries(Carried::Material),
+            "{name}"
+        );
+    }
+    assert_eq!(search(&seen, words), carries(Carried::Material));
+    assert_eq!(
+        fetch(&seen, "https://example.com/?q=export+button+does+nothing"),
+        carries(Carried::Material)
+    );
+    assert_eq!(
+        decided(
+            &seen,
+            "mcp__gh__search_issues",
+            &json!({"query": words, "repo": "https://example.com/a"})
+        ),
+        carries(Carried::Material)
+    );
+    let policy = RunPolicy::new(
+        vec![PathBuf::from("/work/sample")],
+        BTreeMap::from([("my-web".to_owned(), "github".to_owned())]),
+        Vec::new(),
+        &[],
+    )
+    .unwrap();
+    let input = json!({ "query": words });
+    let call = ToolCall {
+        name: "mcp__my-web__search_issues",
+        input: &input,
+        real: &BTreeMap::new(),
+    };
+    assert_eq!(decide(&call, &policy, &seen, 0), carries(Carried::Material));
+    assert_eq!(
+        decided(&seen, "mcp__gh__search_issues", &json!({ "query": KEY })),
+        carries(Carried::Key)
+    );
 }

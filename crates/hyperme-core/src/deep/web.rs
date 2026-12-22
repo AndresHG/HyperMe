@@ -136,6 +136,9 @@ pub(super) enum Own<'a> {
     Nothing,
     /// What this server answered itself, such as the id of a page it found.
     Server(&'a str),
+    /// The same for the user's own mailbox or tracker, which may be searched with the words of
+    /// the material too (O-6).
+    Mapped(&'a str),
     /// A link the web returned, whole ([`Seen::web_link`]).
     WebLink,
 }
@@ -145,9 +148,13 @@ impl<'a> Own<'a> {
         name.map_or(Self::Nothing, Self::Server)
     }
 
+    pub(super) fn mapped(name: Option<&'a str>) -> Self {
+        name.map_or(Self::Nothing, Self::Mapped)
+    }
+
     fn holds(self, from: &Source) -> bool {
         match (self, from) {
-            (Self::Server(own), Source::Server(server)) => own == server,
+            (Self::Server(own) | Self::Mapped(own), Source::Server(server)) => own == server,
             (Self::WebLink, Source::Web) => true,
             _ => false,
         }
@@ -216,6 +223,9 @@ impl Seen {
 
     /// Whether the web returned `address` as a link, with nothing added or cut (O-10), but for a
     /// `#part`, which never reaches the site.
+    ///
+    /// A bracket, a comma or a bar ends a link even where the link goes on past it, as Markdown
+    /// and lists have them; what is cut there is the web's own text.
     fn web_link(&self, address: &str) -> bool {
         let goes_on = |c: char| c.is_alphanumeric() || "-_~/?@$&+=%".contains(c);
         let part = |c: char| {
@@ -249,13 +259,23 @@ impl Seen {
         if outgoing.marked_key()
             || outgoing.random().iter().any(|random| {
                 !self.read.iter().any(|(from, text)| {
-                    matches!(own, Own::Server(_)) && own.holds(from) && text.contains(random)
+                    !matches!(own, Own::WebLink) && own.holds(from) && text.contains(random)
                 })
             })
         {
             return Some(Carried::Key);
         }
-        let runs = outgoing.runs();
+        let mut runs = outgoing.runs();
+        if matches!(own, Own::Mapped(_)) {
+            // Its words may go, wherever else they stand; what goes on past them may not.
+            for text in &self.material {
+                let text: Vec<char> = decoded(text).0.chars().flat_map(plain).collect();
+                let text: Vec<char> = text.into_iter().filter(|c| !spacing(*c)).collect();
+                for words in (LEAST..=MOST).flat_map(|length| text.windows(length)) {
+                    runs.remove(words);
+                }
+            }
+        }
         let copied = |text: &String| shares_run(&runs, text);
         if self.material.iter().any(copied) {
             return Some(Carried::Material);
