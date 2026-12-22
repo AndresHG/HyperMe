@@ -6,7 +6,7 @@ Handing one heavy task (a reply draft, later a call summary or a Chat question) 
 own Claude Code or Codex, on their own login, in a project they chose, read-only, with the
 result coming back to the task's own card. Also everything about other agents and paid accounts:
 plan sign-ins, HyperMe's own MCP server that lets other tools read its memory, and coding
-hand-offs, which stay in Later. HyperMe is a personal agent for daily work and never does
+hand-offs, now in 0.5 with Hyper's own agent (owner, 21 December 2026). HyperMe is a personal agent for daily work and never does
 coding work itself.
 
 Not here: the quick draft and its card ([mail-calendar-connectors.md](mail-calendar-connectors.md)),
@@ -49,7 +49,7 @@ and how this repository's own agents work ([platform-build-tests.md](platform-bu
   ([#625](https://github.com/AndresHG/hyperme/issues/625)).
 - Deep runs that extract knowledge for the knowledge base: research ([#508](https://github.com/AndresHG/hyperme/issues/508)).
 - Whether onboarding offers "Continue with ChatGPT" ([PRD](../PRD.md) Q-17).
-- Phase 5, meetings and coding agents ([#29](https://github.com/AndresHG/hyperme/issues/29)).
+- Phase 5, meetings, and phase 6 (0.5), agents and coding hand-offs ([#29](https://github.com/AndresHG/hyperme/issues/29)).
 
 ## Budgets
 

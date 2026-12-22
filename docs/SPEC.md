@@ -17,7 +17,7 @@ architecture.
 | Connectors | GitHub first, then calendar and email; Linear and Jira later | Phase 3 onward |
 | Dictation | Hold a key, speak, get formatted text in any app, at Wispr Flow speed | Phases 1 and 2 |
 | Meetings | Record, transcribe, notes and action points, push tasks out | Phase 5 |
-| Coding agents | Hand a task to Claude Code by voice, nothing more (owner, 26 November 2026) | Later |
+| Coding agents | Full delegation of a task to Claude Code or Codex, coding included (owner, 21 December 2026; was Later) | 0.5 |
 | Local speech models | Optional, for offline use | Later |
 | Linux and Windows | Same app | Later |
 

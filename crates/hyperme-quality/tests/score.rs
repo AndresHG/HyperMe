@@ -1,8 +1,8 @@
 //! AC-1 (scoring as flowbench) and AC-2 (internal names), issue 99.
 
 use hyperme_quality::score::{
-    AgainstGold, NameScore, against_gold, edit_distance, fillers, names, normalise, occurrences,
-    parse_names, unchanged,
+    AgainstGold, Counts, Layout, NameScore, against_gold, edit_distance, fillers, layout, names,
+    normalise, occurrences, parse_names, unchanged,
 };
 
 /// AC-1: the same filler list and whole-word rule as flowbench.
@@ -117,6 +117,137 @@ fn names_score_right_and_wrong_substitutions() {
             expected: 1,
             right: 1,
             wrong: 1
+        }
+    );
+}
+
+/// Issue 1179, AC-4: a break in the same place as the reference's is right, and the ratio of
+/// breaks found to expected is what the counts say.
+#[test]
+fn a_break_where_the_reference_has_one_is_right() {
+    let reference = "We met on Monday. The plan is fine.\n\nNow the budget. It is too low.";
+    let same = layout(reference, reference).breaks;
+    assert_eq!(
+        same,
+        Counts {
+            right: 1,
+            found: 1,
+            expected: 1
+        }
+    );
+    assert_eq!(same.f1(), 1.0);
+
+    let none = layout(
+        "We met on Monday. The plan is fine. Now the budget. It is too low.",
+        reference,
+    );
+    assert_eq!(
+        none.breaks,
+        Counts {
+            right: 0,
+            found: 0,
+            expected: 1
+        }
+    );
+    assert_eq!(none.breaks.f1(), 0.0);
+}
+
+/// Issue 1179, AC-4: a break one sentence away counts, two sentences away does not, and a
+/// break is a break with or without the blank line.
+#[test]
+fn a_break_one_sentence_off_is_right_and_two_off_is_not() {
+    let reference = "One. Two. Three.\n\nFour. Five. Six.";
+    let one_off = layout("One. Two.\nThree. Four. Five. Six.", reference);
+    assert_eq!(one_off.breaks.right, 1);
+    let two_off = layout("One.\n\nTwo. Three. Four. Five. Six.", reference);
+    assert_eq!(
+        two_off.breaks,
+        Counts {
+            right: 0,
+            found: 1,
+            expected: 1
+        }
+    );
+}
+
+/// Issue 1179, AC-4: list items are not paragraphs, and words only one text has (a filler, a
+/// fixed mishearing) neither score nor move a break.
+#[test]
+fn list_items_and_unshared_words_do_not_count_as_breaks() {
+    let reference = "Eh, we need three things:\n- Milk.\n- Bread.\n- Eggs.";
+    let cleaned = "We need three things:\n1. Milk.\n2. Bread.\n3. Eggs.";
+    let score = layout(cleaned, reference);
+    assert_eq!(
+        score.breaks,
+        Counts {
+            right: 0,
+            found: 0,
+            expected: 0
+        }
+    );
+    assert_eq!(score.breaks.f1(), 1.0);
+    assert_eq!(
+        score.stops,
+        Counts {
+            right: 3,
+            found: 3,
+            expected: 3
+        }
+    );
+
+    let reference = "Hello team. Eh, the launch moved.\n\nAlso the demo is on Friday.";
+    let cleaned = "Hello team. The launch moved.\n\nAlso, the demo is on Friday.";
+    assert_eq!(layout(cleaned, reference).breaks.right, 1);
+}
+
+/// Issue 1179, AC-1: commas, full stops, question marks and capitals are scored on the words
+/// both texts share.
+#[test]
+fn punctuation_and_capitals_are_scored_per_shared_word() {
+    let reference = "¿Vienes mañana? Sí, a las tres.";
+    let score = layout("vienes mañana. Sí a las tres.", reference);
+    assert_eq!(
+        score.questions,
+        Counts {
+            right: 0,
+            found: 0,
+            expected: 1
+        }
+    );
+    assert_eq!(
+        score.stops,
+        Counts {
+            right: 1,
+            found: 2,
+            expected: 1
+        }
+    );
+    assert_eq!(
+        score.commas,
+        Counts {
+            right: 0,
+            found: 0,
+            expected: 1
+        }
+    );
+    assert_eq!(
+        score.capitals,
+        Counts {
+            right: 1,
+            found: 1,
+            expected: 2
+        }
+    );
+
+    let mut total = Layout::default();
+    total += layout(reference, reference);
+    total += layout(reference, reference);
+    assert_eq!(
+        total.questions,
+        Counts {
+            right: 2,
+            found: 2,
+            expected: 2
         }
     );
 }

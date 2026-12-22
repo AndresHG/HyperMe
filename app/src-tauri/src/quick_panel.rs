@@ -1616,6 +1616,8 @@ pub mod mac {
         let app = app.clone();
         tauri::async_runtime::spawn(async move {
             while let Some((kind, bytes)) = rx.recv().await {
+                // Each event Swift sent, for the e2e's evidence (`HYPERME_PERF_LOG` only).
+                hyperme_platform::perf_marks::mark(&format!("panel_event_{kind}"));
                 match super::decode(kind, &bytes) {
                     Ok(event) => {
                         deliver(&app, event);
@@ -2987,7 +2989,19 @@ pub mod mac {
             let done = p.on_event(
                 &event,
                 flip(),
-                || crate::runtime::claim_ask_cursor(app).is_ok(),
+                || {
+                    // A mark either way, so a box that took no cursor says where the chain
+                    // stopped (e2e::panel_dictation_into_box; the live night of 21 December 2026).
+                    let claimed = crate::runtime::claim_ask_cursor(app)
+                        .inspect_err(|e| tracing::warn!("quick panel: the ask box's cursor: {e}"))
+                        .is_ok();
+                    hyperme_platform::perf_marks::mark(if claimed {
+                        "ask_focus_claimed"
+                    } else {
+                        "ask_focus_refused"
+                    });
+                    claimed
+                },
                 (&mut t.todo, &mut t.dictations, &mut t.chat, now),
                 &Main(app.clone()),
             );

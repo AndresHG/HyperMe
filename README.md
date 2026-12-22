@@ -97,6 +97,8 @@ the full list is in the [changelog](CHANGELOG.md).
 - **Meetings**: on-device transcripts, notes and proposed tickets are planned for 0.4.
 - **Deep runs**: handing a reply draft or a question to your own Claude Code or Codex, read-only,
   is planned for 0.4.
+- **Agents**: Hyper's own agent for what no fixed command covers, and handing a task, coding
+  included, to your own Claude Code or Codex, are planned for 0.5.
 - **Memory** ("Hyper, remember …"), people and contexts come after 1.0.
 - **Linux and Windows**, local speech models, Microsoft 365 and a wake word: later. There is no
   build for Intel Macs.
@@ -182,6 +184,7 @@ One minor version per phase; each version's list and gate are in
 | **0.3** | Mail and calendar: mail waiting for you, draft-only replies, the Calendar page, events by voice, Linear | ✅ Released 9 December 2026 |
 | **0.3.1** | Fixes left over from 0.2 and 0.3 | 🟡 Being built |
 | **0.4** | Meetings on device, notes to tickets; deep runs | ⚪ Planned |
+| **0.5** | Agents: Hyper's own agent, and full delegation to your own Claude Code or Codex | ⚪ Planned |
 | **Later** | Memory and contexts (after 1.0), Linux and Windows, local speech models, Microsoft 365, a wake word | ⚪ Ideas |
 
 HyperMe is a personal copilot for daily work, not a coding assistant. What it will not do is

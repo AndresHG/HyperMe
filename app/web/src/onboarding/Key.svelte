@@ -77,7 +77,7 @@
   .field {
     display: flex; align-items: center; gap: var(--space-3); background: var(--color-content-bg);
     border: 1px solid var(--color-control-border); border-radius: var(--radius-card); padding: var(--space-1) var(--space-1) var(--space-1) var(--space-3);
-    transition: border-color 120ms, box-shadow 120ms;
+    transition: border-color var(--duration-fast) var(--easing), box-shadow var(--duration-fast) var(--easing);
   }
   .field:focus-within { border-color: var(--color-accent); box-shadow: 0 0 0 3px var(--color-accent-soft); }
   .field.ok { border-color: color-mix(in srgb, var(--color-green-text) 55%, transparent); }

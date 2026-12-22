@@ -19,4 +19,5 @@
   .status:empty { display: none; }
   .status.large { font-size: var(--text-body); }
   @keyframes pulse { 50% { opacity: 0.25; } }
+  @media (prefers-reduced-motion: reduce) { .status.busy::before { animation: none; } }
 </style>
