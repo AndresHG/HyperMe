@@ -18,6 +18,9 @@ ran on a GitHub-hosted runner, never on the owner's Mac.
   loaded (hidden) and the native bubble is on.
 - At the end of each window: `footprint -f bytes -p` of the main process and of every WebKit
   helper macOS holds it responsible for, found again at that reading (`hm_responsible_pids`).
+- Not counted: any other process HyperMe starts, such as a connector's MCP server. With no
+  connector set up in this run there were none, but on a set-up Mac they would add to the total.
+- The budget is "under 100 MB": exactly 100 MB counts as over (the coordinator, 22 December 2026).
 
 ## The whole app at the end of each round (MB)
 

@@ -291,13 +291,13 @@ while [ $i -le "$rounds" ]; do
 done
 
 # The whole app's budget (--whole): the after build is red when its largest total in a round is
-# over it. Only the budget is judged, not a difference from the before build (#1193: on the
+# not under it ("under 100 MB", CLAUDE.md: exactly 100 MB counts as over). Only the budget is judged, not a difference from the before build (#1193: on the
 # runner the whole app read 54 to 55 MB with a spread of about 1 MB, so 100 MB is far from noise,
 # but one sitting cannot show how far a total moves between sittings).
 budget_kib=102400
 over=0
 if [ "$whole" = 1 ]; then
-  over=$(awk -v b="$budget_kib" '$1 == "after" && $3 > b { o = 1 } END { print o + 0 }' "$wholes")
+  over=$(awk -v b="$budget_kib" '$1 == "after" && $3 >= b { o = 1 } END { print o + 0 }' "$wholes")
 fi
 report=$(awk -v secs="$seconds" -v over="$over" '
   { side=$1; cpu=$3 / secs * 100; fp=$5; wk=$6 / secs
@@ -336,7 +336,7 @@ if [ "$whole" = 1 ]; then
     printf "| %s | %d | %d | %s | %.1f MB |\n", $1, $2, NF - 3, procs, $3 / 1024 }' "$wholes")
   whole_summary=$(awk -v b="$budget_kib" '
     { n[$1]++; s[$1] += $3; if (!($1 in m) || $3 > m[$1]) m[$1] = $3 }
-    END { for (side in n) printf "%s: whole app %.1f MB mean, %.1f MB largest: %s the %d MB budget\n", side, s[side] / n[side] / 1024, m[side] / 1024, (m[side] > b ? "OVER" : "under"), b / 1024 }' "$wholes" | sort)
+    END { for (side in n) printf "%s: whole app %.1f MB mean, %.1f MB largest: %s the %d MB budget\n", side, s[side] / n[side] / 1024, m[side] / 1024, (m[side] >= b ? "OVER" : "under"), b / 1024 }' "$wholes" | sort)
   whole_section="
 ## Whole app at the end of each round
 

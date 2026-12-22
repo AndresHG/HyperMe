@@ -314,17 +314,25 @@ extra over "$(w3 "$app84")" "$app84|$app120|$app84"
   grep -q "^after: whole app 96.0 MB mean, 120.0 MB largest: OVER the 100 MB budget$" "$work/out" &&
   pass "AC-2, AC-5: an after build over the budget in one round is red" ||
   fail "AC-2, AC-5: over the budget: $(cat "$work/out")"
-# AC-5: exactly at the budget is not over; the before build over it is reported, not judged; a
-# whole app larger than the before build's but under the budget is green (only the budget is judged).
+# AC-5: exactly at the budget is over (the budget is "under 100 MB"); the before build over it is
+# reported, not judged; a whole app larger than the before build's but under the budget is green
+# (only the budget is judged).
 app100="whole 102400 hyperme:20480 com.apple.WebKit.WebContent:81920"
+app99="whole 102399 hyperme:20480 com.apple.WebKit.WebContent:81919"
 samples at "$same" "$same"
-extra at "$(w3 "$app120")" "$(w3 "$app100")"
-[ "$(run at --whole "$dev_a" "$dev_b")" = 0 ] && grep -q "verdict: GREEN" "$work/out" &&
-  grep -q "^before: whole app 120.0 MB mean, 120.0 MB largest: OVER the 100 MB budget$" "$work/out" &&
-  pass "AC-5: 100 MB is not over, and a before build over the budget is not judged" ||
+extra at "$(w3 "$app84")" "$(w3 "$app100")"
+[ "$(run at --whole "$dev_a" "$dev_b")" = 1 ] && grep -q "verdict: RED (worse: whole app over the 100 MB budget)" "$work/out" &&
+  grep -q "^after: whole app 100.0 MB mean, 100.0 MB largest: OVER the 100 MB budget$" "$work/out" &&
+  pass "AC-5: exactly 100 MB is over" ||
   fail "AC-5: at the budget: $(cat "$work/out")"
+samples before "$same" "$same"
+extra before "$(w3 "$app120")" "$(w3 "$app99")"
+[ "$(run before --whole "$dev_a" "$dev_b")" = 0 ] && grep -q "verdict: GREEN" "$work/out" &&
+  grep -q "^before: whole app 120.0 MB mean, 120.0 MB largest: OVER the 100 MB budget$" "$work/out" &&
+  pass "AC-5: just under 100 MB is green, and a before build over the budget is not judged" ||
+  fail "AC-5: before over the budget: $(cat "$work/out")"
 samples bigger "$same" "$same"
-extra bigger "$(w3 "$app84")" "$(w3 "$app100")"
+extra bigger "$(w3 "$app84")" "$(w3 "$app99")"
 [ "$(run bigger --whole "$dev_a" "$dev_b")" = 0 ] && grep -q "verdict: GREEN" "$work/out" &&
   pass "AC-5: 16 MB more than the before build, under the budget, is green" ||
   fail "AC-5: a larger whole app under the budget: $(cat "$work/out")"
