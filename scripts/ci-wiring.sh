@@ -7,6 +7,10 @@
 #   - either kind has a macOS job and is missing from rerun-cancelled.yml's list or from
 #     RERUN_WORKFLOWS in scripts/ci-runs-lib.sh (a lost Mac runner would leave it cancelled: the
 #     nightly App start, 14 December 2026);
+#   - a draft would start a Mac job, or marking it ready would not (issue 1240): a workflow with a
+#     Mac job on pull requests must list opened, synchronize, reopened and ready_for_review, and
+#     each Mac job must be skipped for a draft, by its own `if` or by needing a job that is.
+#     converted_to_draft is refused: the run it starts would cancel the one under way;
 #   - a scripts/test-*.sh is run by no workflow (its script would be tested by nobody).
 #
 #   sh scripts/ci-wiring.sh [--root <dir>]
@@ -74,6 +78,84 @@ on_schedule() {
     END { exit !found }' "$1"
 }
 
+# mac_files: the workflows with a Mac label outside a comment, as " a.yml b.yml ". A job that
+# calls one of them is a Mac job.
+mac_files=" $(for f in "$wf"/*.yml; do
+  if grep -v '^[[:space:]]*#' "$f" | grep -qE 'macos-(latest|[0-9]+)|self-hosted'; then printf '%s ' "$(basename "$f")"; fi
+done)"
+
+# draft_gaps <file>: what issue 1240 finds wrong in a workflow, one line each. Only workflows that
+# run when a pull request is opened, pushed to or marked ready are read, so one started by a label
+# is left alone. A job's `if` skips a draft only when one of its `&&` parts, outside any
+# parenthesis and with no `||` beside it, is the draft condition (in ci.yml, also the plan's Mac
+# answer, which is false for a draft).
+draft_gaps() {
+  awk -v file="$(basename "$1")" -v macs="$mac_files" '
+    function add_type(v) { gsub(/["'"'"' \t]/, "", v); if (v != "") { types[v] = 1; typed = 1 } }
+    function add_types(v,   n, i, a) { gsub(/[][]/, "", v); n = split(v, a, ","); for (i = 1; i <= n; i++) add_type(a[i]) }
+    function add_needs(v,   n, i, a) { gsub(/[][ "'"'"']/, "", v); n = split(v, a, ","); for (i = 1; i <= n; i++) if (a[i] != "") needs[job] = needs[job] " " a[i] }
+    # skips(<condition>): true when the condition is false for every draft.
+    function skips(c,   n, i, a) {
+      gsub(/\$\{\{|\}\}/, "", c)
+      while (c ~ /\([^()]*\)/) sub(/\([^()]*\)/, "<>", c)
+      if (c ~ /\|\|/) return 0
+      n = split(c, a, "&&")
+      for (i = 1; i <= n; i++) {
+        gsub(/^[ \t]+|[ \t]+$/, "", a[i])
+        if (a[i] == "github.event.pull_request.draft != true") return 1
+        if (file == "ci.yml" && a[i] == "needs.plan.outputs.mac == '"'"'true'"'"'") return 1
+      }
+      return 0
+    }
+    /^[ \t]*#/ || /^[ \t]*$/ { next }
+    { sub(/[ \t]+#.*$/, "") }
+    /^on:[ \t]*[^ \t]/ { if ($0 ~ /pull_request([^_]|$)/) pr = 1; section = ""; next }
+    /^[^ ]/ { section = $0; sub(/:.*/, "", section); next }
+    section == "on" && /^  [^ ]/ { inpr = ($0 ~ /^  pull_request:/); intypes = 0; if (inpr) pr = 1; next }
+    section == "on" && inpr && /^    types:/ { intypes = 1; v = $0; sub(/^[^:]*:/, "", v); add_types(v); next }
+    section == "on" && inpr && intypes && /^ +- / { v = $0; sub(/^ +- /, "", v); add_type(v); next }
+    section == "on" && /^    [^ -]/ { intypes = 0; next }
+    section != "jobs" { next }
+    /^  [^ ]/ { job = $0; sub(/^  /, "", job); sub(/:.*/, "", job); jobs[++count] = job; key = ""; next }
+    /^    [^ -]/ {
+      key = $0; sub(/^    /, "", key); sub(/:.*/, "", key)
+      v = $0; sub(/^[^:]*:[ \t]*/, "", v)
+      if (key == "if") { if (v !~ /^[>|][-+]?$/) cond[job] = v; next }
+      if (key == "needs") { add_needs(v); next }
+      if (key == "uses") { called = v; sub(/^.*\//, "", called); if (index(macs, " " called " ")) mac[job] = 1 }
+    }
+    key == "if" { cond[job] = cond[job] " " $0; next }
+    key == "needs" { v = $0; sub(/^ +- /, "", v); add_needs(v); next }
+    key != "steps" && key != "name" && /macos-(latest|[0-9]+)|self-hosted/ { mac[job] = 1 }
+    END {
+      if (!pr) exit
+      if (!typed) { types["opened"] = types["synchronize"] = types["reopened"] = 1 }
+      if ("converted_to_draft" in types)
+        print file " runs on '"'"'converted_to_draft'"'"': that run would cancel the one under way (issue 1240)"
+      if (!("opened" in types) && !("synchronize" in types) && !("reopened" in types) && !("ready_for_review" in types)) exit
+      for (i = 1; i <= count; i++) {
+        any = any || mac[jobs[i]]
+        off[jobs[i]] = skips(cond[jobs[i]])
+      }
+      if (!any) exit
+      n = split("opened synchronize reopened ready_for_review", want, " ")
+      for (i = 1; i <= n; i++) if (!(want[i] in types))
+        print file " starts a Mac for a pull request but does not run on '"'"'" want[i] "'"'"' (issue 1240)"
+      # A job is skipped with a job it needs, unless its condition holds a status function.
+      do {
+        changed = 0
+        for (i = 1; i <= count; i++) {
+          j = jobs[i]
+          if (off[j] || cond[j] ~ /(always|cancelled|failure)\(/) continue
+          n = split(needs[j], a, " ")
+          for (k = 1; k <= n; k++) if (off[a[k]]) { off[j] = 1; changed = 1 }
+        }
+      } while (changed)
+      for (i = 1; i <= count; i++) if (mac[jobs[i]] && !off[jobs[i]])
+        print file ": a draft would start the Mac job '"'"'" jobs[i] "'"'"' (issue 1240)"
+    }' "$1"
+}
+
 # shellcheck source=scripts/ci-runs-lib.sh
 . "$root/scripts/ci-runs-lib.sh"
 report=$(listed master-report.yml 2> /dev/null || true)
@@ -84,6 +166,12 @@ for f in "$wf"/*.yml; do
   file=$(basename "$f")
   names="$names$name
 "
+  found=$(draft_gaps "$f")
+  if [ -n "$found" ]; then
+    while IFS= read -r line; do gap "$line"; done << EOF
+$found
+EOF
+  fi
   if on_master_push "$f"; then
     printf '%s\n' "$report" | grep -qxF -- "$name" \
       || gap "$file ('$name') runs on push to master but master-report.yml does not follow it"
@@ -114,4 +202,4 @@ for t in "$root"/scripts/test-*.sh; do
 done
 
 if [ "$gaps" -gt 0 ]; then exit 1; fi
-echo "ci-wiring: every master and nightly workflow is followed, and every test script is run"
+echo "ci-wiring: every master and nightly workflow is followed, a draft starts no Mac job, and every test script is run"

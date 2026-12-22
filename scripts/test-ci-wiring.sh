@@ -154,6 +154,106 @@ printf '#!/bin/sh\necho ok\n' > "$work/root/scripts/test-new-thing.sh"
 printf '      # TODO: sh scripts/test-new-thing.sh\n' >> "$W/ci.yml"
 fails "AC-4 a test script named only in a comment is not run" "scripts/test-new-thing.sh is run by no workflow"
 
+# Issue 1240: a pull request in draft starts no Mac job, and marking it ready starts them.
+passes() {
+  if out=$(sh "$repo/scripts/ci-wiring.sh" --root "$work/root" 2>&1); then ok "$1"; else not_ok "$1: $out"; fi
+}
+draft_if='github.event.pull_request.draft != true'
+types='types: [opened, synchronize, reopened, ready_for_review]'
+# AC-1 and AC-3: each of the seven workflows as committed, with one part taken out.
+for f in ci e2e pages-look rig-build release-rehearsal update-test upgrade-fixtures; do
+  fresh
+  edit $f.yml '/^    types: \[opened, /d'
+  fails "1240 AC-3 $f.yml without ready_for_review" "$f.yml starts a Mac for a pull request but does not run on 'ready_for_review'"
+done
+for f in e2e:e2e pages-look:pages-look pages-look:bubble-references rig-build:rig release-rehearsal:rehearse update-test:update upgrade-fixtures:make; do
+  fresh
+  awk -v job="  ${f#*:}:" -v c="$draft_if" '$0 == job { j = 1; print; next } /^  [a-z]/ { j = 0 }
+    j && /^    if:/ && index($0, c) { next } { print }' "$W/${f%:*}.yml" > "$work/w" && mv "$work/w" "$W/${f%:*}.yml"
+  fails "1240 AC-1 ${f%:*}.yml: the job ${f#*:} without the draft condition" "${f%:*}.yml: a draft would start the Mac job '${f#*:}'"
+done
+# `!cancelled()` runs a job although the one it needs was skipped, so needing `rehearse` is not enough.
+fresh
+edit release-rehearsal.yml 's/!cancelled() && github.event.pull_request.draft != true/!cancelled()/'
+fails "1240 AC-1 release-rehearsal.yml: the job update on !cancelled() alone" "release-rehearsal.yml: a draft would start the Mac job 'update'"
+for j in rust-macos swift-macos app-start; do
+  fresh
+  awk -v job="  $j:" '$0 == job { j = 1; print; next } /^  [a-z]/ { j = 0 }
+    j && /^    if:/ { sub(/ && needs.plan.outputs.mac == .true./, "") } { print }' "$W/ci.yml" > "$work/w" && mv "$work/w" "$W/ci.yml"
+  fails "1240 AC-1 ci.yml: the job $j without the plan's Mac answer" "ci.yml: a draft would start the Mac job '$j'"
+done
+# AC-6: moving back to draft is no trigger: a run it started would cancel the one under way.
+fresh
+edit e2e.yml 's/ready_for_review\]/ready_for_review, converted_to_draft]/'
+fails "1240 AC-6 converted_to_draft as a trigger" "e2e.yml runs on 'converted_to_draft'"
+
+# shape <types line or empty> <job text>: a new workflow for pull requests.
+shape() {
+  fresh
+  { printf 'name: Shape\non:\n  pull_request:\n'; [ -z "$1" ] || printf '    %s\n' "$1"; printf 'jobs:\n'; printf '%b' "$2"; } > "$W/shape.yml"
+}
+mac='    runs-on: macos-26\n    steps:\n      - run: true\n'
+would="shape.yml: a draft would start the Mac job 'a'"
+shape "" "  a:\n$mac"
+fails "1240 AC-7 a new Mac workflow with the default types" "shape.yml starts a Mac for a pull request but does not run on 'ready_for_review'"
+shape "types: [ready_for_review]" "  a:\n    if: $draft_if\n$mac"
+fails "1240 AC-7 ready_for_review alone drops the pushes" "shape.yml starts a Mac for a pull request but does not run on 'synchronize'"
+shape "$types" "  a:\n$mac"
+fails "1240 AC-7 a new Mac job without the condition" "$would"
+shape "$types" "  a:\n    if: $draft_if || github.event.action == 'opened'\n$mac"
+fails "1240 AC-7 a condition an 'or' gets round" "$would"
+shape "$types" "  a:\n    # if: $draft_if\n$mac"
+fails "1240 AC-7 the condition only in a comment" "$would"
+shape "$types" "  a:\n    runs-on: ubuntu-latest\n    steps:\n      - if: $draft_if\n        run: true\n  b:\n    needs: a\n$mac"
+fails "1240 AC-7 a condition on a step is not the job's" "shape.yml: a draft would start the Mac job 'b'"
+shape "$types" "  a:\n    strategy:\n      matrix:\n        os: [ubuntu-latest, macos-26]\n    runs-on: \${{ matrix.os }}\n"
+fails "1240 AC-7 a Mac named in a matrix" "$would"
+shape "$types" "  a:\n    runs-on: [self-hosted, hyperme-mac]\n"
+fails "1240 AC-7 the owner's Mac" "$would"
+shape "$types" "  a:\n    uses: ./.github/workflows/app-start.yml\n"
+fails "1240 AC-7 a called workflow with a Mac job" "$would"
+shape "$types" "  a:\n    if: $draft_if\n$mac  b:\n    needs: a\n    if: \${{ !cancelled() }}\n$mac"
+fails "1240 AC-7 a job that runs after a skipped one" "shape.yml: a draft would start the Mac job 'b'"
+shape "$types" "  a:\n    if: $draft_if\n$mac  b:\n    needs: [a]\n    if: needs.a.outputs.x == 'true'\n$mac"
+passes "1240 AC-7 a job that needs a guarded one is skipped with it"
+shape "$types" "  a:\n    if: >-\n      $draft_if &&\n      github.actor != 'x'\n$mac"
+passes "1240 AC-7 the condition over several lines"
+shape "$types" "  a:\n    if: \${{ $draft_if }}\n$mac"
+passes "1240 AC-7 the condition in an expression"
+shape "" "  a:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo macos-26\n"
+passes "1240 AC-7 a Linux job that prints a Mac's name"
+# AC-4: a label starts a Mac on a draft, as today.
+shape "types: [labeled]" "  a:\n    if: github.event.label.name == 'x'\n$mac"
+passes "1240 AC-4 a workflow started by a label only"
+if grep -q "$draft_if" "$repo/.github/workflows/approve-images.yml" "$repo/.github/workflows/idle-check.yml" "$repo/.github/workflows/idle-compare.yml" \
+  "$repo/.github/workflows/live.yml" "$repo/.github/workflows/mutants.yml"; then
+  not_ok "1240 AC-4 the workflows started by a label or by hand do not read the draft state"
+else
+  ok "1240 AC-4 the workflows started by a label or by hand do not read the draft state"
+fi
+
+# AC-1 and AC-5: CI's plan answers `mac` for every Mac job of ci.yml. Its own step is run here.
+awk '/^      - id: mac$/ { s = 1; next } s && /^      - |^  [a-z]/ { exit }
+  s && /^        run: \|/ { r = 1; next } s && r { sub(/^          /, ""); print }' "$repo/.github/workflows/ci.yml" > "$work/mac.sh"
+# plan_mac <name> <want> <event> <draft> <private>
+plan_mac() {
+  : > "$work/out"
+  EVENT=$3 DRAFT=$4 PRIVATE=$5 GITHUB_OUTPUT="$work/out" bash -e "$work/mac.sh" > /dev/null
+  if [ "$(cat "$work/out")" = "mac=$2" ]; then ok "1240 $1"; else not_ok "1240 $1 (got '$(cat "$work/out")', not 'mac=$2')"; fi
+}
+plan_mac "AC-1 the plan: a draft starts no Mac job" false pull_request true false
+plan_mac "AC-5 the plan: a ready pull request starts them" true pull_request false false
+plan_mac "AC-5 the plan: a push to master starts them" true push "" false
+plan_mac "AC-5 the plan: a run by hand starts them" true workflow_dispatch "" false
+plan_mac "AC-5 the plan: a private repository's pull request, as before" false pull_request false true
+# shellcheck disable=SC2016 # the workflow's own text
+if awk '/^      - id: mac$/ { s = 1; next } s && /^      - |^  [a-z]/ { exit } s' "$repo/.github/workflows/ci.yml" \
+  | grep -qxF '          DRAFT: ${{ github.event.pull_request.draft }}'; then
+  ok "1240 AC-1 the plan reads the draft state from the event"
+else
+  not_ok "1240 AC-1 the plan reads the draft state from the event"
+fi
+
 if [ "$failures" -gt 0 ]; then
   echo "# $failures case(s) failed"
   exit 1
