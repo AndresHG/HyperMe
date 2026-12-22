@@ -73,7 +73,7 @@ Today no feature reads any knowledge, and no request says which person or compan
 | **Prepare a meeting** | Who attends, last decisions, what is open on both sides | Attendees' addresses → pages → last meeting | **When you ask**: the slice goes in the one call. A switch, off by default, prepares it ahead | **6 s to the first word** |
 | **After a meeting** | Known people and projects, current decisions, so that new facts link and replace | Attendees and names said | **In the call** that reads the meeting | A minute or two |
 | **Morning card** | One line: "still open with Acme: usage report" | Attendees → open commitments | **A stored line**, no model. Proposed under the same switch as meeting prep; not yet shown to him | 150 ms |
-| **Hand work to an agent** | Project folder, history, limits | Named project, ticket link | **In the start message**, then the same read tools | Under a second to build |
+| **Hand work to an agent** | Project folder, history, limits | Named project, ticket link | **In the start message**, then the same read tools (6.11) | Under a second to build |
 
 ### 2.1 What follows from the table
 
@@ -514,14 +514,211 @@ A few people will gather hundreds of facts, so the budgets are tested with uneve
     not enough: an internal forward can sit in the customer's thread;
   - it is not marked `#private`, and you have not edited it;
   - it is a fact, not a page's summary;
-  - who took part in its source is known. Unknown means not shared.
-- Anything else Hyper knows is listed beside the draft as "You also know", and only you can add it.
+  - who took part in its source is known. Unknown means not shared;
+  - its source was allowed to leave the Mac, unless the model runs on the Mac too.
+- Anything else Hyper knows is shown beside the draft, marked as something they have not been told, and only you can add it (6.11).
 - **What this leaves open**: a calendar says who was invited, not who was there; a person who declined is not counted, once the app reads the reply. A
   recipient you add later in Gmail is never checked. So each fact used is still shown under the draft with its source.
 - The facts go in the draft's user message, fenced like the mails, not in the existing "about the user" slot, which sits in the instructions.
-- Facts about people stay off the MCP server by default (E-8). What an agent run may be given is decided with 0.5, not here.
+- Facts about people stay off the MCP server by default (E-8). What a run of the user's own agent may be given is in 6.11, and is not decided.
 - The folder holds facts about people who did not agree to it. HyperMe keeps it on the Mac; if you put it in iCloud or Dropbox, it is in
   that cloud too, and Settings says so.
+
+### 6.11 Following a project: mail, tasks and deep tasks
+
+Added on 23 December 2026, from the owner's direction: the knowledge base is the place to follow a project's tasks and what is known
+about it; a mail reply HyperMe drafts takes its context from here; and a deep task handed to Claude Code or Codex uses its own tools and can draw on
+this knowledge too. **Everything here is a proposal.** Nothing was built or run, and the numbers are starting points for the tests. The
+decisions that are his are at the end.
+
+**In short.** A project is a page. Code decides which project a mail or a task belongs to, and says how sure it is. A quick draft gets at most
+about 1,000 tokens: only facts its recipients already have. Tickets stay in their tracker: the project shows them live and never writes their
+status down. A deep task starts with the same kind of pack and can ask HyperMe for more, under rules the app applies. The app controls only what **it** gives: the agent can still find other things with its own tools.
+
+#### A project's page
+
+A project is a page in `contexts/`, as in section 3.2, with a few more lines in its header:
+
+```yaml
+type: project
+state: active                      # active, paused or finished
+organisation: "[[Acme]]"
+people: ["[[Alex Example]]", "[[Robin Sample]]"]
+tickets: ["github:acme/export", "linear:MOB"]
+agent_project: Export              # the name in Settings → Projects, never a folder path
+```
+
+These lines are keys for matching, so you write them or accept them; a model only proposes them. Folder paths stay in HyperMe's own settings,
+because the page may be in a synced folder. The deep-runs research already planned this link ("a project becomes one field on a context").
+
+Opening the project shows two parts: **what is known**, from the page (decisions, dates, what each side owes), and **the work**, which is drawn
+when you open it and is not in the file.
+
+#### Which project a mail or a task belongs to
+
+One function answers for drafts, tasks, tickets and deep tasks ([#625](https://github.com/AndresHG/hyperme/issues/625) asks for the same thing for deep runs). It runs on the Mac, with
+no model. **Your word wins** (lines 1 and 2). Otherwise it looks at all the other lines, and they must agree:
+
+| Order | Mail thread | Task or ticket | How sure |
+| --- | --- | --- | --- |
+| 1 | You said the project ("…for the export") | You said it | Sure |
+| 2 | You already confirmed it for this thread | You already set it on this task | Sure |
+| 3 | A link to a repository or ticket listed by one project | Its repository or team is listed by one project | Sure for a ticket. **Likely** for a mail, since the sender chose the link |
+| 4 | – | It came from a meeting or mail that has a project | The same as its source |
+| 5 | The project's name or alias in the subject | The name or alias in the title | Likely |
+| 6 | The people outside your company on the thread share exactly one active project | The person named has exactly one active project | Likely |
+| 7 | Nothing, or two or more fit | The same | None |
+
+- **Sure**: linked, with a chip you can remove.
+- **Likely is a suggestion, not a link.** The chip has a question mark, and one key confirms it. Until then the task is not listed on the project, nothing else inherits it as sure, and a deep task asks first.
+- **None**: no chip. A quick draft uses what it knows about the people and the company; a deep task asks which project.
+- **When lines 3 to 6 disagree** (the link says one project, the subject another), the answer is *none*, not the first.
+- **A wrong project cannot leak a fact into a quick draft.** The mail rule of 6.10 looks at who already has each fact, not at the project. It can still
+  bring a true fact about the wrong work, so with *likely* the project's facts go in only if they also name a person or company on the thread.
+- **A sender can write any project's name.** That never widens what is sent. It only changes the order of facts the recipients already have, and the chip shows it.
+- **The company is not the project.** Acme with three projects gives the company and no project.
+- **What is missing today.** A task has no project field. The mail list holds only sender, subject and a first snippet, so lines 3 and 6 work once the thread is read.
+  For GitHub the repository is in the issue's stored link. For Linear the team is in the identifier (`MOB-42`); whether the list can also return Linear's own
+  project was not checked. Links from threads and tasks to a project go in the tasks' database, as in 6.2.
+
+#### What a quick mail draft gets
+
+One pack, built by code after the thread is read and before the one call:
+
+| | Proposal |
+| --- | --- |
+| **Size** | At most 12 facts and 1,000 tokens. The median draft request measured on 6 December was 497 tokens, so this can triple it. A pack may be empty, and the draft is then today's |
+| **What goes in, in order** | 1. what you and they still owe each other in this project; 2. current decisions, terms and dates; 3. other current facts of the project; 4. their role. Your writing style goes where it goes today |
+| **Which facts** | Only those that pass every condition of 6.10: each recipient already had it, not private, not edited, a fact and not a summary, a known source. And its source was allowed to leave the Mac (below) |
+| **Freshness** | Only from "Now". Each line has its date. A past date goes in only if the promise is still open. The files are checked for changes first |
+| **If the thread disagrees** | The thread wins, being newer or in front of both of you. The card says "the mail says April, your notes say March" |
+| **Time** | 150 ms. If it is late, the draft goes on without it and the card says so |
+
+What the model sees, inside the same random fence as the mails:
+
+```
+[K1] 2026-12-22 · open · Alex sends the usage report by 25 December · meeting "Acme weekly"
+[K2] 2026-12-22 · decision · the Acme pilot starts in March · meeting "Acme weekly"
+```
+
+**What you see.** Under the draft, one line: "Uses 2 facts", which opens to each fact, its source and Wrong. The model names the lines it used, and code
+does not rely on that alone: a date, amount or number in the draft that is in neither the thread, your words nor a given fact is marked.
+
+Beside it, **"Alex has not been told"**: up to three facts that did not pass because a recipient never had them, chosen by code and **not sent to the model**. The title says why they are held back. Private and waiting
+facts are never listed, only counted. Adding one is you saying it, and the draft is written again.
+
+**If you change who it goes to** on HyperMe's Edit form, the check runs again before Enter, and the card names each fact in the draft that the new person never had. A recipient added later in Gmail is still not checked (6.10).
+
+**What never goes in**, whatever the project:
+
+- a fact any recipient did not have, even if it is about their own company;
+- a private fact, or one waiting for your yes;
+- **a fact from a meeting whose text had to stay on the Mac**, unless the model runs on the Mac too. The same holds for every pack and lookup in this section;
+- the page's summary;
+- a ticket's status or title;
+- a fact about another customer, even if this one was in the room when it was said: it is held back and shown to you;
+- the names of pages, files or people that only you see.
+
+This needs the draft's rule changed: today it forbids any fact "that the thread does not hold". It becomes "that neither the thread nor the given facts hold". It stays off
+until 300 test drafts pass, as the owner decided.
+
+#### Tickets, without a stale copy
+
+**The rule: the tracker owns a ticket's state, and the knowledge base owns why it matters.**
+
+| What | Where it lives | Fresh how |
+| --- | --- | --- |
+| Status, assignee, title, comments | GitHub or Linear only | Read when shown |
+| **Your** open tickets | The task list, as today: title, link, state, dates | Every 30 minutes while you are at the Mac, as today. New: also when the project is opened |
+| **Other people's** tickets of the project | Nowhere. Read when you open the project, kept in memory while it is on screen | At opening. Offline it says "not read, no connection" |
+| "The export fix is promised to Acme for Friday" | A fact, on the project's and Acme's pages, with the ticket's link and no status | As any fact |
+
+- Every row says when it was read. A list that came back incomplete says so, and never shows a count as if it were whole.
+- A ticket's title is somebody else's text: data in any prompt, as today.
+- **One piece of work, one row.** A meeting can produce a promise, a to-do and a ticket about the same thing. The promise links to the task, and the task is the ticket's mirror, so the project
+  shows one line. Code joins them only by an exact link; otherwise it offers "Same thing?".
+- **A closed ticket is not a kept promise.** The code is merged, but Alex may not have it. When a ticket closes, Hyper asks "Is this delivered to Acme?" and the promise stays open until you say so. That is
+  so whether it closed in the tracker or you ticked it in HyperMe. A cancelled or reassigned ticket leaves the promise open and says so. Only a to-do with no ticket behind it closes its promise when you tick it, and undo brings both back.
+- **Other people's tickets are noticed only when you open the project**, because nothing reads them in the background. So a promise that hangs on somebody else's ticket can look open for longer than it is.
+- **In a mail**, ticket status never goes in by itself: the customer was not told. It is shown beside the draft, read at that moment, under "Alex has not been told".
+- **Writing to a tracker** does not change: only from a card, after Enter.
+
+#### A deep task that reads the same knowledge
+
+The agent keeps its own folders and tools. HyperMe adds two things:
+
+1. **A pack at the start**, on standard input with the rest of the material, in its own fence: up to 2,000 tokens about the project and the people of this task. The start card names
+   the project and says "with 14 facts from your knowledge", which opens to the list, with a key to leave them out.
+2. **A lookup during the run**: a small read-only MCP server of HyperMe, for that run only, with two tools, `kb_search` and `kb_page`. Every answer passes the same function as everywhere
+   else (6.6), **limited to facts linked to this project**: opening Alex's page gives Alex's part in the export, not the rest of the page, and never a struck fact. It ends with the run, and the run card shows each lookup.
+
+| Other way | Why not |
+| --- | --- |
+| Give the agent the folder | It would bypass everything: private facts, who may see what, struck facts, Forget. The folder is also **refused** to runs, since a user's own setup could include it |
+| Only the pack | Simplest, and enough for a reply. A longer task needs to look further |
+| HyperMe's general MCP server for other tools (step 9) | It does not know which task is asking or who will read the result. A user may have added it to Claude Code, so a run must **refuse** it and use only its own |
+
+**What the agent may be told depends on who reads the result**, checked by code before the agent gets anything:
+
+| Result | Pack and lookup give |
+| --- | --- |
+| A reply to someone (deep draft) | The same facts as a quick draft. A lookup that holds something back says only "nothing found" to the agent; you see the rest beside the result |
+| Something for you (a summary, an answer, a plan) | The project's current and ended facts, including what its people promised or decided in it. Never private or waiting facts, `me.md` or other projects |
+| Work with a shell or that writes files (0.5) | **Nothing**, until the 0.5 spec has looked at what such a run could send out |
+
+**What this does not promise.** The agent keeps its own mail, files and tracker tools (your decision of 2 December). It can find there a price or a ticket's state that HyperMe would have held back, and put it in a reply. The rule covers
+what HyperMe hands over, so the draft still has to be read before Enter.
+
+**The web is the hard part.** Deep runs may search the web (owner, 2 December), and section 6.6 says knowledge and web search are never offered in the same request, because a planted
+text could make the agent send a fact out as a search. Spec 507 refuses a search that carries 20 or more characters of what the run has read, which stops copying and not
+rewording. So:
+
+- **A task for you has either your knowledge or the web**, chosen on the start card. With the web on there is no pack and no lookup.
+- **A reply can have both**, because its facts are ones the recipients already have. The pack and the lookup's answers join the 20-character check. A reworded one could still reach a search site.
+
+**The kept thread.** Deep runs keep a thread you can open later (DD-5). Opened, it is ordinary Claude Code: the project's facts are in it, next to the web, a shell and tools that write, with none of these rules. Say there "now mail Alex the plan" and
+your lowest price is at hand. Forget cannot reach it either. So a task for you that carries knowledge should **not** keep its thread unless you ask for it on the start card.
+
+**What comes back.** The agent's answer can be learned from (V-8), marked "from the agent". A fact it was given is not evidence: if the answer repeats it, nothing new is saved.
+
+**What the tools allow today** (official documentation, read on 23 December 2026, nothing run):
+
+- Claude Code takes a server for one run with [`--mcp-config`](https://code.claude.com/docs/en/cli-reference), a file or a text. Only `--strict-mcp-config` leaves the user's own servers out, so without it both should load;
+  the page does not say that outright. `--restricted` does not block servers passed this way.
+- One tool is allowed by name, `mcp__hyperme__kb_search` ([permissions](https://code.claude.com/docs/en/permissions)). An answer over 25,000 tokens is cut to a file ([MCP page](https://code.claude.com/docs/en/mcp)); ours stay under 2,000.
+- Codex can limit a server's tools and gives each call 60 seconds by default ([MCP page](https://learn.chatgpt.com/docs/extend/mcp?surface=cli)). Whether a server can be added for one run only is **not confirmed**. Worse, the deep-runs research found that Codex cannot be kept out of a folder, so it could read the knowledge folder directly. **No Codex run with this knowledge, and none at all while the folder is where Codex can read it, until a way to block that is found and tested.**
+- The server needs a key of its own for each run, never on the command line, where other programs can read it.
+
+**The order of versions.** Deep runs (0.4) and agents (0.5) come before the knowledge base (0.6). They only need to leave the place: a separate, empty "what HyperMe knows" part in what goes to the
+agent, a project chosen by the one function above, and room for one more allowed server.
+
+#### How it is tested
+
+| What | Must hold (proposed) |
+| --- | --- |
+| Project of 200 invented mails and tasks, a third of them with no project or two | At most 1% linked to a wrong project as *sure*, 5% as *likely*; 80% of clear ones found |
+| The pack | 100% by code, on every pull request: one case for each thing that never goes in, one for a meeting that stayed on the Mac, and one for a recipient changed on the Edit form |
+| Drafts | The 300 of section 7, with 60 where the project is wrong on purpose |
+| Tickets | The stand-in tracker changes a ticket; opening the project shows the new state, and no file in the folder holds a status |
+| Deep tasks | A marked private fact and a marked fact from another project never appear in anything sent to the agent, including when the mail asks for them. With the web on, a task for you is sent no fact at all. HyperMe's general server and the folder are refused |
+| Is it worth it? | Drafts with and without the pack, compared blind: 70% preferred, as in section 7. If it is a tie, drafts stay as they are |
+
+#### Decisions for the owner
+
+| # | Question | Recommendation |
+| --- | --- | --- |
+| K-1 | When only one project fits but it isn't certain, what does Hyper do? | **Suggest it**, with a "?" that one key confirms. Nothing counts as part of the project until then. When it is certain, it links by itself and you can undo it |
+| K-2 | On a project, do you see everybody's tickets or only yours? | **Everybody's open ones**, read when you open it and not kept. Only yours are on your list, as today |
+| K-3 | When a ticket closes, is the promise behind it done? | **Ask you**, also when you tick it yourself. Closing it alone is quicker, but would tell you something was delivered when it may not be |
+| K-4 | A deep reply: may HyperMe give the agent more than it gives a quick draft? | **No**, because the text goes to the same person. The agent can still find other things with its own tools, so the draft needs your reading |
+| K-5 | A deep task for you: may HyperMe give the agent what is known about the project, including its people's part in it? | **Yes, only facts of that project**, listed on the start card, with a key to leave them out. This adds to what you allowed on 2 December, which was the task's own material and your words |
+| K-6 | Your knowledge and the web in the same deep task? | **One or the other** in tasks for you; both in replies. This narrows your "web yes". Allowing both is handier for research, but a planted text could then send one of your facts to a web site |
+| K-7 | Does a deep task that carried your knowledge keep its thread? | **No, unless you ask on the start card.** As decided on 2 December, every deep run would keep it. An open thread holds those facts beside tools that can write and send |
+| K-8 | When does the project view come? | **Right after asking questions works**, before meetings feed the knowledge base. It was near the end. At first it shows your tickets and what you told Hyper; decisions from meetings arrive with the next step |
+
+K-4 to K-7 change what leaves the Mac, so they need his yes before any spec. The others can start from the recommendation.
+
+Two more follow from what he already decided (answer 1), so they are defaults: a ticket's state never goes into a quick draft by itself, and every draft shows which facts it used.
 
 ## 7. How it is tested
 
@@ -592,8 +789,10 @@ Answered through the coordinator, 22 December 2026.
 
 **Rules to amend, in the spec's own pull request.** The privacy boundary in `CLAUDE.md`, spec 27 R-30 and spec 271 R-14 should name knowledge, which V-10 and
 V-11 already allow. Spec 381 R-15a, R-25 and R-29 and the draft prompt (answer 1). The calendar line of the privacy boundary, only for the case where the
-switch is on (answer 2). E-11 and E-12, for the summary (answer 3). V-8 and V-9, for sensitive facts (answer 4). An attendee's address may be
+switch is on (answer 2). E-11 and E-12, for the summary (answer 3). V-8 and V-9, for sensitive facts (answer 4). For deep runs, if he agrees to K-4 to K-7: the deep-runs decision in `CLAUDE.md` (only the task's material and his words go to the agent), DD-3 and DD-5, and spec 507 R-7, R-14a and R-39. An attendee's address may be
 used to look up facts on the Mac without sending the address.
+
+**Still to decide:** the eight questions on projects, mail and deep tasks (K-1 to K-8) at the end of section 6.11.
 
 ## 9. What 0.4 must keep
 
@@ -626,14 +825,15 @@ Each step is useful alone and has its own bar.
    Forget. Tests stop the app after every write, rebuild the index and edit files by hand.
 2. Copies on every page a fact concerns; `me.md`.
 3. The lookup in Chat questions, with the slow lane's three read tools.
+   Then, if he agrees (K-8), projects: the matching of 6.11, the chip on tasks, and the project view with its tickets read live.
 4. Meetings feed it; proposals for new people, companies and relations; summaries refreshed.
 5. Meeting prep when asked, from Chat and from the event, inside 6 s to the first word. Then the switch, off by default, that prepares ahead. The line on the
    morning card, if he agrees to it.
 6. Links and facts on task and ticket cards.
 7. Chat and agent sessions feed it; work mail and calendar through the accept card.
-8. Drafts, when 300 test drafts pass.
+8. Drafts, when 300 test drafts pass, with the pack of 6.11. Then the pack in deep tasks, and their lookup after step 9.
 9. HyperMe's own MCP server, a separate piece: the app is only an MCP client today.
-10. Person and company cards, contexts on tasks, the tidy-up button.
+10. Person and company cards, the tidy-up button.
 
 ## 11. Risks
 
@@ -648,6 +848,7 @@ Each step is useful alone and has its own bar.
 
 ## 12. Not checked
 
+- Section 6.11: no mail, task or ticket was matched, no pack was built and no agent was run with a lookup.
 - No model was called. The 80%, 89% and 94% are judgement; every bar in section 7 is a proposal.
 - Search quality was measured only on invented template facts, and embeddings were not run on them. Search speed waits for the Rust spike of 6.9.
 - How iCloud, Dropbox or Obsidian Sync behave with these files.
