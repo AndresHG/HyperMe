@@ -649,7 +649,7 @@ fn the_day_card_is_the_morning_card_now_without_marking_it() {
 #[test]
 #[cfg_attr(debug_assertions, ignore)]
 fn day_question_from_10_000_tasks_is_under_150_ms() {
-    use hyperme_platform::history::{HistorySettings, SqliteHistory};
+    use hyperme_platform::history::{ChatSettings, HistorySettings, SqliteHistory};
     let store = store("day_10k");
     for i in 0..10_000u32 {
         let planned = match i % 10 {
@@ -666,7 +666,15 @@ fn day_question_from_10_000_tasks_is_under_150_ms() {
         retention: hyperme_core::config::Retention::Days(30),
         size_limit_bytes: 1 << 30,
     };
-    let mut history = SqliteHistory::open(&dir, settings).unwrap();
+    let mut history = SqliteHistory::open(
+        &dir,
+        settings,
+        ChatSettings {
+            keep: true,
+            retention: hyperme_core::config::Retention::Unlimited,
+        },
+    )
+    .unwrap();
     let mut runs = Vec::new();
     for _ in 0..21 {
         let s = setup(store.clone(), local(FRI, 15, 10), calendar_feeds(), false);
@@ -1458,7 +1466,7 @@ fn the_sheet_reads_make_no_network_request() {
 fn opening_the_sheet_and_each_tab_read_in_under_20_ms() {
     use hyperme_core::traits::History;
     use hyperme_platform::dictionary_store::DictionaryStore;
-    use hyperme_platform::history::{HistorySettings, SqliteHistory};
+    use hyperme_platform::history::{ChatSettings, HistorySettings, SqliteHistory};
     let bound = if cfg!(debug_assertions) { 200.0 } else { 20.0 };
 
     let store = store("sheet_10k");
@@ -1478,7 +1486,15 @@ fn opening_the_sheet_and_each_tab_read_in_under_20_ms() {
         retention: hyperme_core::config::Retention::Unlimited,
         size_limit_bytes: 1 << 30,
     };
-    let mut history = SqliteHistory::open(&dir.join("history"), settings).unwrap();
+    let mut history = SqliteHistory::open(
+        &dir.join("history"),
+        settings,
+        ChatSettings {
+            keep: true,
+            retention: hyperme_core::config::Retention::Unlimited,
+        },
+    )
+    .unwrap();
     let tone: Vec<i16> = (0..240).map(|i| (i * 13 % 800) as i16).collect();
     for i in 0..1_000 {
         let id = history.begin(Some("TextEdit")).unwrap();
