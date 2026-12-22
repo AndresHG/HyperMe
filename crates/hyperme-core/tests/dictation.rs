@@ -1676,7 +1676,7 @@ async fn the_warning_tone_is_taken_out_of_the_audio() {
             (8000.0 * (std::f64::consts::TAU * f64::from(WARNING_HZ) * t).cos()) as i16
         })
         .collect();
-    let mut hear = async |h: &mut Harness| {
+    let hear = async |h: &mut Harness| {
         for _ in 0..5 {
             h.send(Event::Audio(tone.clone())).await;
         }

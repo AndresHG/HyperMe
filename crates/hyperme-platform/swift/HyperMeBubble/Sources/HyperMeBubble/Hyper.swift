@@ -166,8 +166,9 @@ final class HyperLayer: CALayer {
     private(set) var waitingMark = HyperWaiting.none
     private(set) lazy var bars = CALayer()
     private(set) var barLayers: [CALayer] = []
-    /// The seconds left before the dictation stops by itself, drawn instead of the bars.
-    private(set) lazy var countdownText = CATextLayer()
+    /// The seconds left before the dictation stops by itself, drawn instead of the bars: the
+    /// digits' outlines, so they stay upright and sharp in this flipped, scaled drawing.
+    private(set) lazy var countdownText = CAShapeLayer()
     private(set) var countdown: UInt8 = 0
     private(set) lazy var cancelButton = CALayer()
     private(set) lazy var finishButton = CALayer()
@@ -365,13 +366,8 @@ final class HyperLayer: CALayer {
         bars.frame = pose.bounds
         bars.opacity = 0
         pose.addSublayer(bars)
-        let font = NSFont.monospacedDigitSystemFont(ofSize: Layout.countdownFont, weight: .semibold)
-        countdownText.font = font
-        countdownText.fontSize = Layout.countdownFont
-        countdownText.foregroundColor = rgb(0xffffff)
-        countdownText.alignmentMode = .center
-        let line = ceil(font.ascender - font.descender)
-        countdownText.bounds = CGRect(x: 0, y: 0, width: 42, height: line)
+        countdownText.fillColor = rgb(0x2c1a8f)
+        countdownText.bounds = CGRect(x: 0, y: 0, width: 42, height: Layout.countdownFont)
         countdownText.opacity = 0
         pose.addSublayer(countdownText)
 
@@ -919,12 +915,36 @@ final class HyperLayer: CALayer {
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
         // Before the mode is looked at: a pill drawn anew mid-countdown (resume) shows it at once.
-        if left > 0 { countdownText.string = String(format: "0:%02d", left) }
+        if left > 0 {
+            countdownText.path = Self.outline(String(format: "0:%02d", left), in: countdownText.bounds)
+        }
         placeCountdown()
         // Kept as they were while the pill morphs away, as the bars are.
         guard mode == .listening else { return }
         countdownText.opacity = left > 0 ? 1 : 0
         layoutBars()
+    }
+
+    /// `text` as outlines, in the middle of `box`, for a layer whose y grows downwards.
+    private static func outline(_ text: String, in box: CGRect) -> CGPath {
+        let font = NSFont.monospacedDigitSystemFont(ofSize: Layout.countdownFont, weight: .semibold)
+        let line = CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: [.font: font]))
+        let path = CGMutablePath()
+        let baseline = box.midY + font.capHeight / 2
+        let left = box.midX - CTLineGetTypographicBounds(line, nil, nil, nil) / 2
+        for run in CTLineGetGlyphRuns(line) as! [CTRun] {
+            let count = CTRunGetGlyphCount(run)
+            var glyphs = [CGGlyph](repeating: 0, count: count)
+            var points = [CGPoint](repeating: .zero, count: count)
+            CTRunGetGlyphs(run, CFRange(), &glyphs)
+            CTRunGetPositions(run, CFRange(), &points)
+            for (glyph, at) in zip(glyphs, points) {
+                guard let shape = CTFontCreatePathForGlyph(font, glyph, nil) else { continue }
+                let place = CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: left + at.x, ty: baseline - at.y)
+                path.addPath(shape, transform: place)
+            }
+        }
+        return path
     }
 
     /// The digits in the middle of the bars they stand for: right of the dot, or between the

@@ -256,20 +256,23 @@ final class HandsFreeTests: XCTestCase {
 
     /// #1233 AC-3: the last seconds stand in the bars' place, held and hands-free (the ✕ and ✓
     /// stay), the bubble's window keeps its frame, and the next dictation starts with its bars.
-    func testTheCountdownStandsInTheBarsPlace() {
+    func testTheCountdownStandsInTheBarsPlace() throws {
         let controller = makeController(activity: .listening)
         let hyper = controller.view.hyper
         let shown = { hyper.barLayers.filter { $0.opacity > 0 }.count }
         let frame = controller.panel.frame
         controller.apply(.countdown(10))
         controller.apply(.level(0.8))
-        XCTAssertEqual(hyper.countdownText.string as? String, "0:10")
+        let ten = hyper.countdownText.path
+        XCTAssertNotNil(ten)
         XCTAssertEqual(hyper.countdownText.opacity, 1)
         XCTAssertEqual(shown(), 0, "the voice does not bring the bars back")
         controller.apply(.activity(.handsFree))
         controller.apply(.countdown(9))
-        XCTAssertEqual(hyper.countdownText.string as? String, "0:09")
+        XCTAssertNotEqual(hyper.countdownText.path, ten, "the next second is drawn")
         XCTAssertEqual(shown(), 0)
+        let digits = try XCTUnwrap(hyper.countdownText.path).boundingBoxOfPath
+        XCTAssertTrue(hyper.countdownText.bounds.contains(digits), "\(digits)")
         XCTAssertGreaterThanOrEqual(hyper.countdownText.frame.minX, hyper.cancelButton.frame.maxX)
         XCTAssertLessThanOrEqual(hyper.countdownText.frame.maxX, hyper.finishButton.frame.minX)
         XCTAssertEqual(hyper.finishButton.opacity, 1)
