@@ -1,0 +1,71 @@
+# Pill clip design, slice 0b (spec 1192)
+
+The M-sized check of the clip design before any product slice
+(`specs/1192-pill-motion/spec.md`, "Slice 0b"). Numbers only. The thresholds and fallbacks below
+were fixed in the spec before the run; this file does not change them.
+
+- Run: not yet (`.github/workflows/pill-clip.yml`, by hand). Run id: —
+- Runner: GitHub-hosted `macos-26`. macOS —, image —
+- Display: — (slice 0 read 1024 x 768 at scale 1.00)
+- Commit: —
+
+## (a) Memory and CPU at the worst-case stage
+
+Waiting: the changes to `scripts/idle-compare.sh` land after PR 1199, which rewrites that script.
+
+- What runs: one rig build in the release profile on both sides, with `HYPERME_STAGE=worst` set on
+  one side only (the web view at 3008 x 1692 pt), in alternating rounds; `HYPERME_PILL_DEMO` passed
+  to both sides for the working state.
+- Rounds: 3 per side of 180 s, plus 1 unmeasured round first. Spread: the largest round mean minus
+  the smallest.
+- WebKit helpers counted through `scripts/sample-lib.sh`'s helper finder. Zero helpers found is
+  inconclusive.
+
+| State | Side | Round | Helpers found | Helpers' footprint (MB) | App footprint (MB) | CPU at rest (%) |
+| --- | --- | --- | --- | --- | --- | --- |
+| at rest | unset | — | — | — | — | — |
+| at rest | worst | — | — | — | — | — |
+| working | unset | — | — | — | — | — |
+| working | worst | — | — | — | — | — |
+
+| Rule (fixed beforehand) | Value | Pass |
+| --- | --- | --- |
+| Helpers' footprint, worst minus unset, times 4 (scale 2 against the VM's 1), under 10 MB | — | — |
+| Idle CPU at rest under 0.5% (`measure-idle.sh` AC-19) | — | — |
+| Idle CPU at rest with the variable no more than without it plus its spread | — | — |
+| Owner's Mac total, 76.5 to 79.4 MB (`2026-12-04-hyper-gate-2.md`), plus the converted difference, under 100 MB | — | — |
+
+The last row adds a number from the owner's Mac to one from the hosted VM: two machines.
+
+Fallback if (a) fails (fixed beforehand): one stage per kind of view (pill, card, sheet); a pill or
+card to the sheet becomes a `Snap` with today's flicker of a frame. That goes to the owner as D-13.
+
+## (b) The native layer lands with the window
+
+`rig/clip/Clip.swift`: a WKWebView at a 900 x 640 pt stage in a pill-sized panel, pinned by R-7's
+block; its page paints a pattern that reads each point's place; ScreenCaptureKit (an `SCStream`
+on the window) reads the first frame displayed after each block. Verdict by `rig/clip/verdict.sh`.
+
+- Verdict: —
+- `clipsToBounds` of the content view: —
+- Display tick: — ms
+
+| Case | Verdict | Steps clean | Steps failed | Steps inconclusive | Latest first frame after a block (ms) |
+| --- | --- | --- | --- | --- | --- |
+| centre pin, grow and shrink | — | — | — | — | — |
+| end pin, grow and shrink | — | — | — | — | — |
+| centred to clamped | — | — | — | — | — |
+| `Switch`, frames not nested | — | — | — | — | — |
+| drag, window and web view together | — | — | — | — | — |
+
+Rule (fixed beforehand): a fail is an exposed region more than 1 pt from its place, an unpainted
+strip, or a `resize` event or a change of `innerWidth` or `innerHeight` during any case. A frame
+displayed more than two ticks after the block is inconclusive, never clean. Said beforehand: this
+is likely inconclusive on the VM (capture gaps of 0.2 to 1.2 s in run 50900645137).
+
+- If inconclusive: the slices go ahead; paint rests on D-12 and on AC-5's e2e checks; no check sees
+  the first frame on screen ("not automated yet, #1216" on D-17).
+- If it saw an unpainted strip or a misaligned frame: the spec goes back to the gates; for a strip,
+  the fallback is the first frame at opacity 0 in a `Grow` or a `Switch` (D-17).
+- What it cannot see: the window's edge and the layer landing in different composited frames
+  ("not automated yet, #1210", D-12).

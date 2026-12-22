@@ -1,0 +1,57 @@
+name: Pill clip check
+
+# Spec 1192, slice 0b: the clip design's M-sized check, on a GitHub-hosted macOS runner, before any
+# product slice. Numbers only; the report goes to docs/results/<date>-pill-clip-slice-0b.md by hand.
+#
+# (b) The native layer lands with the window: rig/clip/Clip.swift, a throwaway WKWebView in a
+#     pill-sized panel pinned by R-7's block, captured with ScreenCaptureKit, judged by
+#     rig/clip/verdict.sh (tested offline by rig/clip/test-verdict.sh in ci.yml).
+# (a) Memory and CPU at the worst-case stage lands in this file with scripts/idle-compare.sh's
+#     changes, after PR 1199 (which rewrites that script) merges.
+#
+# By hand only: macOS runners are scarce (issue 953). It reads only, needs no secret and no key,
+# and costs nothing on a public repository. The hosted runner's shell may capture windows (the
+# probe, docs/results/2026-12-09-rig-probe.md).
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pill-clip
+  cancel-in-progress: false
+
+jobs:
+  paint:
+    name: Clip paint (b) (macos-26)
+    runs-on: macos-26
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Build the harness
+        run: swiftc -O rig/clip/Clip.swift -o "$RUNNER_TEMP/clip"
+
+      # The verdict is the result: clean, fail or inconclusive are all a finished run, so the job is
+      # red only when the harness could not be run at all. The summary names the verdict.
+      - name: The native layer lands with the window (b)
+        run: |
+          code=0
+          sh rig/clip/run.sh "$RUNNER_TEMP/clip" "$RUNNER_TEMP/clip-work" || code=$?
+          cat "$RUNNER_TEMP/clip-work/report.md" >> "$GITHUB_STEP_SUMMARY" 2> /dev/null || echo "No report." >> "$GITHUB_STEP_SUMMARY"
+          echo "Verdict exit: $code (0 clean, 1 fail, 2 inconclusive)" | tee -a "$GITHUB_STEP_SUMMARY"
+          [ -s "$RUNNER_TEMP/clip-work/report.md" ]
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pill-clip-paint
+          path: ${{ runner.temp }}/clip-work
+          retention-days: 14

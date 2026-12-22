@@ -855,6 +855,13 @@ is killed by a test or answered in the pull request (`.claude/agents/verifier.md
 writing our own: cargo-mutants is the maintained Rust tool (releases every few months, about
 1,400 stars); `mutagen` has had no change since 2023 and needs attributes in the code.
 
+**Test-only variables of a rig build** (spec 1192 AC-13): `HYPERME_STAGE` (and, from slice 3,
+`HYPERME_RIG_HOLD_SETTLED`) are named only in `app/src-tauri/src/rig.rs`, which only the `rig`
+feature compiles; `release_build::rig_variables_are_not_in_a_release_build` fails on a match
+anywhere else under `src/`. A throwaway harness under `rig/` that opens a window refuses off a
+hosted runner with the live fixture's two-part guard, and its verdict is tested offline on stored
+samples (`rig/clip/test-verdict.sh`).
+
 **Disk.** Build with `CARGO_INCREMENTAL=0` and remove your worktree when your pull request
 merges ([CLEANUP.md](../CLEANUP.md)).
 

@@ -154,6 +154,10 @@ panel's baseline, which spec 1049 R-18 to R-21 are held against:
 performance and fluidity review of feedback item 49 (21 December 2026) has the frames of the web
 pages and the pill in headless WebKit, and the budgets again:
 `docs/results/2026-12-21-perf-fluidity.md`. Its findings wait on the owner before any fix starts.
+The pill's clip design (spec 1192) is measured first by slice 0b on a hosted Mac
+(`.github/workflows/pill-clip.yml`): (b) whether the native layer lands with the window
+(`rig/clip/`), and (a) the helpers' memory and the CPU with the web view at the worst-case stage
+(`HYPERME_STAGE=worst`, rig builds only). Results: `docs/results/2026-12-22-pill-clip-slice-0b.md`.
 
 ## Links
 
