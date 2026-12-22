@@ -673,10 +673,8 @@ job named, and the run stays red, in the morning report and on the tracking issu
 covers End to end, Look and Rig build too since #977. It holds `actions: write` and no secret, and runs only the
 default branch's script. A run that ended `cancelled` is left alone: GitHub ends a run `failure` when it
 gave a job no runner, and `cancelled` when a person or a newer push stopped it, although the jobs
-look the same (two runs cancelled by hand on 22 December 2026 were re-run before this). One limit:
-whether GitHub starts
-it again when the re-run, made with the workflow's own token, finishes is not known until the
-first real case, so a second cancel may show only as CI's red gate. Try it on a recorded run with its script and a `gh` that only prints
+look the same (two runs cancelled by hand on 22 December 2026 were re-run before this). GitHub does start it
+again when the re-run it made finishes (run 51117907985), so a second loss is named. Try it on a recorded run with its script and a `gh` that only prints
 `run rerun`: `GH=<that gh> REPO=AndresHG/HyperMe sh scripts/ci-rerun-cancelled.sh <run id>`. That `macos-latest`, `macos-26` and `macos-15` share that pool, and only the Intel
 labels do not, is observed from the queued jobs on 8 December 2026, not checked against
 GitHub's documentation; the Intel labels test another architecture than the one we ship.

@@ -171,7 +171,12 @@ red_line() {
   newest_id=$(printf '%s' "$newest" | jq -r '.workflow_runs[0].id // empty') \
     || broken "the newest $rf run on master is not what was expected"
   if [ -n "$newest_id" ] && [ "$newest_id" != "$rid" ]; then
-    echo "master-checks: run $newest_id replaced cancelled run $rid on master." >&2
+    # Only push runs are tracked, so a lost run that a run by hand replaced is written here.
+    if [ -n "$lost" ] && [ "$(printf '%s' "$newest" | jq -r '.workflow_runs[0].event // empty')" != push ]; then
+      line_of "$1" "$rc"
+      return 0
+    fi
+    echo "master-checks: run $newest_id replaced run $rid on master." >&2
     return 0
   fi
   if [ "$ra" -gt 1 ]; then

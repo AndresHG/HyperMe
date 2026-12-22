@@ -75,6 +75,12 @@ if [ "$state" != completed ]; then
   exit 0
 fi
 
+# Before the jobs are read: a run cancelled at once has none.
+if [ "$conclusion" = cancelled ]; then
+  echo "ci-rerun-cancelled: run $id was cancelled as a whole, by a person or by a newer run; it is not re-run."
+  exit 0
+fi
+
 jobs=$("$GH" api --paginate "repos/$repo/actions/runs/$id/attempts/$attempt/jobs?per_page=100") \
   || broken "the jobs of run $id, attempt $attempt, cannot be read"
 kinds=$(printf '%s' "$jobs" | job_kinds) || broken "the jobs of run $id are not what was expected"
@@ -93,10 +99,6 @@ other=$(kind_names other)
 
 if [ -z "$unrun" ]; then
   echo "ci-rerun-cancelled: run $id has no Mac job cancelled before a runner took it; nothing to do."
-  exit 0
-fi
-if [ "$conclusion" = cancelled ]; then
-  echo "ci-rerun-cancelled: run $id was cancelled as a whole, by a person or by a newer run; it is not re-run."
   exit 0
 fi
 if [ -n "$other" ]; then

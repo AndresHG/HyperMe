@@ -211,6 +211,20 @@ jobs_of 118 1 "$(printf '%s' "$lost" | jq -c '. + [{"name":"Rust (Linux)","concl
 go track 118
 wrote "AC-2 a lost runner beside a real failure is tracked" "body=CI \\(ci.yml\\): failure on master"
 
+# ... replaced by a newer push, which is tracked itself: silent. Replaced by a run by hand, which is
+# not: tracked, because the re-run leaves it too.
+for event in push workflow_dispatch; do
+  fresh; issues '[]'; one "$(r 119 ci.yml CI push completed failure)"; jobs_of 119 1 "$lost"
+  printf '{"workflow_runs":[{"id":902,"event":"%s"}]}' "$event" > "$api/$(f "repos/owner/name/actions/workflows/ci.yml/runs?branch=master&per_page=1")"
+  go track 119
+  if [ "$event" = push ]; then wrote_nothing "AC-2 a lost runner replaced by a newer push opens nothing"
+  else wrote "AC-2 a lost runner replaced by a run by hand is tracked" "body=CI \\(ci.yml\\): failure on master"; fi
+done
+# A lost runner in a workflow that is not re-run is tracked: nothing else will run it.
+fresh; issues '[]'; one "$(r 107 gates.yml Gates push completed failure)"; newest_of gates.yml 107; jobs_of 107 1 "$lost"
+go track 107
+wrote "AC-2 a lost runner no workflow re-runs is tracked" "body=Gates \\(gates.yml\\): failure on master"
+
 # A cancel by hand whose Mac jobs had no runner yet: rerun-cancelled.yml leaves it, so it is tracked.
 unrun='[{"name":"Page images (WebKit, macos-26)","conclusion":"cancelled","runner_name":null,"steps":[],"labels":["macos-26"]},{"name":"Look scripts","conclusion":"success","runner_name":"r","steps":[{}],"labels":["ubuntu-latest"]}]'
 fresh; issues '[]'; one "$(r 106 pages-look.yml Look push completed cancelled)"; newest_of pages-look.yml 106; jobs_of 106 1 "$unrun"

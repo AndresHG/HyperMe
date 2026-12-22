@@ -187,7 +187,8 @@ for f in "$wf"/*.yml; do
     printf '%s\n' "$report" | grep -qxF -- "$name" || grep -q "^$file " "$root/scripts/nightly-jobs.txt" 2> /dev/null \
       || gap "$file ('$name') runs on a schedule on master but neither master-report.yml nor scripts/nightly-jobs.txt follows it"
   elif ! grep -v '^[[:space:]]*#' "$f" | grep -q ready_for_review; then
-    # A Mac workflow that a pull request starts names ready_for_review (draft_gaps holds it to it).
+    # A Mac workflow that a pull request starts names ready_for_review (draft_gaps holds it to it). One
+    # started by a label is not re-run: the label is put back by hand.
     continue
   fi
   # Any macOS label on a line that is not a comment: runs-on, a list or a matrix.

@@ -346,6 +346,12 @@ fresh; run 946 2 completed .github/workflows/e2e.yml feature/one owner/name canc
 job "End to end (macos-26)" cancelled "" 0 macos-26; jobs 946 2
 answer 946
 expect 0 "" "a re-run cancelled on purpose is left alone" "cancelled as a whole"
+# ... nor when it was stopped before GitHub made any job (51022235814, attempt 2).
+for attempt in 1 2; do
+  fresh; run 947 "$attempt" completed .github/workflows/ci.yml feature/one owner/name cancelled; newest 947; jobs 947 "$attempt"
+  answer 947
+  expect 0 "" "a run cancelled before any job, attempt $attempt" "cancelled as a whole"
+done
 
 # #977: a fork's pull request run is never re-run (it is a run of this repository, from a head
 # someone else holds; review of PR 981, finding 8).
