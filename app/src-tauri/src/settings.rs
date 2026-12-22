@@ -1450,20 +1450,60 @@ pub fn app_restart(app: AppHandle) {
 /// (`bubble-place.json`), so it is not in `config.toml`.
 pub const QUICK_PANEL_FILE: &str = "quick-panel.json";
 
+#[derive(serde::Deserialize, Serialize)]
+struct QuickPanelFile {
+    quick_panel_size: QuickPanelSize,
+}
+
+#[derive(serde::Deserialize, Serialize)]
+struct QuickPanelSize {
+    w: f64,
+    h: f64,
+}
+
 /// The quick panel's remembered size in the data folder `dir`: 420 by 520 when there is none, or
 /// when it does not read as two finite numbers.
 pub fn quick_panel_size_in(dir: &std::path::Path) -> hyperme_core::geometry::Size {
-    let _ = dir;
-    hyperme_core::geometry::SHEET_DEFAULT
+    std::fs::read_to_string(dir.join(QUICK_PANEL_FILE))
+        .ok()
+        .and_then(|text| serde_json::from_str::<QuickPanelFile>(&text).ok())
+        .map(|f| f.quick_panel_size)
+        .filter(|s| s.w.is_finite() && s.h.is_finite())
+        .map_or(hyperme_core::geometry::SHEET_DEFAULT, |s| {
+            hyperme_core::geometry::Size {
+                width: s.w,
+                height: s.h,
+            }
+        })
 }
 
-/// Remembers `size` as the quick panel's size in the data folder `dir`, written atomically.
+/// Remembers `size` as the quick panel's size in the data folder `dir`, written atomically (a
+/// temporary file renamed over it, as Hyper's places are).
 pub fn save_quick_panel_size_in(
     dir: &std::path::Path,
     size: hyperme_core::geometry::Size,
 ) -> std::io::Result<()> {
-    let _ = (dir, size);
-    Ok(())
+    let file = QuickPanelFile {
+        quick_panel_size: QuickPanelSize {
+            w: size.width,
+            h: size.height,
+        },
+    };
+    let text = serde_json::to_string(&file).map_err(std::io::Error::other)?;
+    crate::bubble_place::write_atomically(&dir.join(QUICK_PANEL_FILE), &text)
+}
+
+/// The quick panel's remembered size, read when it opens (spec 1049, 5.3).
+pub fn quick_panel_size(app: &AppHandle) -> hyperme_core::geometry::Size {
+    quick_panel_size_in(&crate::runtime::data_dir(app))
+}
+
+/// Remembers the quick panel's size when the grip is let go or reset (spec 1049, 5.3). The
+/// panel keeps it for this opening whether or not the write works.
+pub fn save_quick_panel_size(app: &AppHandle, size: hyperme_core::geometry::Size) {
+    if let Err(error) = save_quick_panel_size_in(&crate::runtime::data_dir(app), size) {
+        tracing::warn!("could not save the quick panel's size: {error}");
+    }
 }
 
 #[cfg(test)]

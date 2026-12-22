@@ -832,8 +832,27 @@ pub fn panel_resize(
     wanted: Size,
     screens: &[Rect],
 ) -> Option<Rect> {
-    let _ = (cell, side, wanted, screens);
-    Some(frame)
+    // No hop (no time since one has passed): the side stays, the size is `wanted` within the
+    // minimum and the room there, and beside Hyper the corner next to it stays put.
+    let f = follow(cell, frame, side, wanted, screens, Some(0.0))?;
+    if !matches!(side, PanelSide::Above | PanelSide::Below) {
+        return Some(f.frame);
+    }
+    // Straight above or below, `follow` keeps the middle; a resize keeps the edge the panel leans
+    // to (`layout`'s fixed corner), or the middle when it is centred over Hyper.
+    let area = screens[screen_under(cell.centre(), screens)?];
+    let (w, middle, hyper) = (f.frame.width, frame.x + frame.width / 2.0, cell.centre().x);
+    let x = if (middle - hyper).abs() < 0.5 {
+        hyper - w / 2.0
+    } else if middle < hyper {
+        frame.right() - w
+    } else {
+        frame.x
+    };
+    Some(Rect {
+        x: x.min(area.right() - MARGIN - w).max(area.x + MARGIN),
+        ..f.frame
+    })
 }
 
 /// One axis of the panel beside Hyper during a drag: the room inside the margins (`lo`..`hi`),
