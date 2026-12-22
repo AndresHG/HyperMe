@@ -3118,6 +3118,24 @@ extension QuickPanelTests {
         clock.advance(1)
     }
 
+    /// R-5 (review of #1243): a mail row the pointer enters while the panel fades out leaves no
+    /// timer behind, so it does not grow on a hidden panel.
+    func testARowEnteredDuringTheFadeDoesNotGrowAfterIt() throws {
+        let (c, panel) = try showingPanel()
+        let list = panel.panelView.rowList
+        list.schedule = clock.schedule
+        c.apply(.open(model: todoModel, frame: frame, side: 1, parented: false))
+        clock.advance(1)
+        c.apply(.close(cause: 0))
+        try XCTUnwrap(list.row("mail:14")).mouseEntered(with: NSEvent())
+        XCTAssertEqual(clock.pending, 2, "the fade and the row's wait")
+        clock.advance(0.15)
+        XCTAssertFalse(panel.isVisible)
+        XCTAssertEqual(clock.pending, 0)
+        clock.advance(1)
+        XCTAssertFalse(list.row("mail:14")?.grown ?? true)
+    }
+
     /// 5.1 (review of #1243): a close during the opening, and an opening during the close, start from
     /// how the panel looks at that moment, so nothing jumps; from rest they start whole or at 0.94.
     func testOpenAndCloseTakeOverFromEachOther() throws {

@@ -364,6 +364,8 @@ final class QuickPanelController {
         if running.closing {
             panel.orderOut(nil)
             panel.panelView.takesPointer = true
+            // A row the pointer entered during the fade has a timer: none runs while hidden (R-5).
+            panel.panelView.rowList.reopened()
         }
         panel.panelView.layer?.removeAnimation(forKey: QuickPanelShow.key)
         panel.hasShadow = true

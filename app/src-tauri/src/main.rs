@@ -957,10 +957,20 @@ mod tests {
                 assert!(body.contains(&call), "{path} calls {call}");
             }
         }
+        // The close asks that on the main thread without the runtime's lock, which other threads
+        // hold while they wait for the main thread (review of #1243).
+        let native = include_str!("quick_panel.rs");
+        let close = &native[native
+            .find("pub fn close(app: &AppHandle, replaced: bool)")
+            .expect("the panel's close")..];
+        let close = &close[..close.find("\n    }\n").expect("end of fn")];
+        assert_eq!(close.matches("crate::runtime::").count(), 1);
+        assert!(close.contains("crate::runtime::place_taken()"));
         // Only those three change the view, through `set_view`, which ends an Edit form's leave
         // at every change (security review of PR 470).
         assert_eq!(runtime.matches(" = set_view(").count(), 3);
         let set_view = &runtime[runtime.find("fn set_view(").expect("set_view")..];
+        assert!(set_view[..set_view.find("\n}\n").unwrap()].contains("PLACE_TAKEN.store("));
         assert!(
             set_view[..set_view.find("\n}\n").unwrap()]
                 .contains("update_key_holder(|holder| holder.after_view_change())")

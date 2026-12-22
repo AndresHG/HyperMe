@@ -1574,11 +1574,6 @@ fn show_when(app: &AppHandle, view: View, may: impl FnOnce(&Shared) -> bool) -> 
     Some(generation)
 }
 
-/// The kind of the view on the panel now.
-pub(crate) fn view_kind(app: &AppHandle) -> Option<&'static str> {
-    lock(app).view.as_ref().map(|v| v.kind)
-}
-
 /// The sheet shown at `generation` is still the view on the panel.
 pub(crate) fn sheet_still_shown(app: &AppHandle, generation: u64) -> bool {
     let shared = lock(app);
@@ -3619,6 +3614,16 @@ pub(crate) fn sheet_showing() -> bool {
     SHEET_SHOWING.load(Ordering::SeqCst)
 }
 
+/// Whether a card or a pill state shows, in the native quick panel's place
+/// ([`crate::quick_panel::takes_place`]): changed with `Shared::view` and read by the panel's
+/// close on the main thread, without the lock.
+static PLACE_TAKEN: AtomicBool = AtomicBool::new(false);
+
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub(crate) fn place_taken() -> bool {
+    PLACE_TAKEN.load(Ordering::SeqCst)
+}
+
 /// Returns whether the quick sheet ended: it was on the panel and another view (or nothing)
 /// takes its place. Its keys go at once; the caller tells the bubble once the lock is released.
 fn set_view(shared: &mut Shared, view: Option<View>) -> bool {
@@ -3648,6 +3653,10 @@ fn set_view(shared: &mut Shared, view: Option<View>) -> bool {
     }
     SHEET_SHOWING.store(
         crate::sheet_panel::closes(view.as_ref().map(|v| v.kind)),
+        Ordering::SeqCst,
+    );
+    PLACE_TAKEN.store(
+        crate::quick_panel::takes_place(view.as_ref().map(|v| v.kind)),
         Ordering::SeqCst,
     );
     let ended = crate::sheet_panel::ended(

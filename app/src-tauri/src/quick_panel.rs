@@ -772,18 +772,11 @@ pub const CLOSE_FADES: u8 = 0;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub const CLOSE_REPLACED: u8 = 1;
 
-/// The cause the panel closes with, decided when the close runs: at once when something took its
-/// place (`replaced`), or shows by then (`view`, the view slot's kind now: a card that came between
-/// the sheet's end and the close); else it fades. A sheet there is the panel opening again, which
-/// takes over from the fade.
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-pub fn close_cause(replaced: bool, view: Option<&str>) -> u8 {
-    let empty = view.is_none_or(|kind| kind == "idle" || kind == crate::sheet_panel::KIND);
-    if replaced || !empty {
-        CLOSE_REPLACED
-    } else {
-        CLOSE_FADES
-    }
+/// Whether a view (its kind) shows in the native panel's place, so the panel goes at once (R-14b):
+/// a card or a pill state. An empty slot lets it fade, and the sheet is the panel opening again,
+/// which takes over from the fade.
+pub fn takes_place(view: Option<&str>) -> bool {
+    view.is_some_and(|kind| kind != "idle" && kind != crate::sheet_panel::KIND)
 }
 
 /// The commands Rust sends the panel (interface.md, "Commands, Rust to Swift"), behind a trait so
@@ -1625,7 +1618,7 @@ pub mod mac {
     use hyperme_platform::task_store::SqliteTaskStore;
     use tauri::AppHandle;
 
-    use super::{CLOSE_REPLACED, Frame, Panel, PanelEvent, Renderer, Then};
+    use super::{CLOSE_FADES, CLOSE_REPLACED, Frame, Panel, PanelEvent, Renderer, Then};
     use crate::panel_chat;
     use crate::panel_dictations::{self, Act, Dictation};
     use crate::panel_todo::{self, Do, TaskId, Todo, WaitFrom};
@@ -1906,7 +1899,7 @@ pub mod mac {
 
     /// The sheet ended (`runtime::set_view`, R-14b): the native panel closes, its box letting go
     /// first. With `replaced` something takes its place and it goes at once, one still fading out
-    /// too; else it fades ([`super::close_cause`]). Nothing else when it is not open.
+    /// too; else it fades. Nothing else when it is not open.
     pub fn close(app: &AppHandle, replaced: bool) {
         if closed(app).is_none() {
             if replaced {
@@ -1915,16 +1908,18 @@ pub mod mac {
             return;
         }
         // Before the close is queued: a card shown from here on ends the fade (`make_way`), and one
-        // shown before is the view the close finds.
+        // shown before is found when the close runs. Without the runtime's lock: other threads hold
+        // it while they wait for the main thread (a menu item's text), so a wait for it here would
+        // never end (review of #1243).
         FADING.store(!replaced, Ordering::SeqCst);
         let main = Main(app.clone());
         main.focus_box(false);
-        let app = app.clone();
         main.run(move |p| {
-            p.close(super::close_cause(
-                replaced,
-                crate::runtime::view_kind(&app),
-            ))
+            p.close(if replaced || crate::runtime::place_taken() {
+                CLOSE_REPLACED
+            } else {
+                CLOSE_FADES
+            })
         });
     }
 
@@ -5078,12 +5073,12 @@ mod tests {
     #[test]
     fn the_panel_fades_only_when_nothing_takes_its_place() {
         for view in [None, Some("idle"), Some(crate::sheet_panel::KIND)] {
-            assert_eq!(close_cause(false, view), 0, "{view:?}");
-            assert_eq!(close_cause(true, view), 1, "{view:?}");
+            assert!(!takes_place(view), "{view:?}");
         }
         for view in ["card", "recording"] {
-            assert_eq!(close_cause(false, Some(view)), 1, "{view}");
+            assert!(takes_place(Some(view)), "{view}");
         }
+        assert_eq!((CLOSE_FADES, CLOSE_REPLACED), (0, 1));
     }
 
     /// Spec 1049 AC-5, 5.3 (spec 391 R-38; reviews of PR 1232): every size of one drag of the grip
