@@ -818,6 +818,43 @@ pub fn follow(
     })
 }
 
+/// Spec 1049, 5.3 (R-38, R-39): the panel's frame while its grip asks for `wanted`, with Hyper's
+/// cell at `cell` and the panel at `frame` on `side`. The side never changes (no hop). The size is
+/// `wanted` within the minimum and the room on that side of Hyper, 12 pt inside the usable area
+/// of the screen under Hyper's middle (the minimum gives way where the room is smaller). The
+/// corner beside Hyper stays put: beside it, as [`follow`] lays the panel; straight above or
+/// below, the panel's edge on the side it leans to, or its middle when it is centred over Hyper,
+/// sliding the other way at the margin. `None` with no screen or no room.
+pub fn panel_resize(
+    cell: Rect,
+    frame: Rect,
+    side: PanelSide,
+    wanted: Size,
+    screens: &[Rect],
+) -> Option<Rect> {
+    // No hop (no time since one has passed): the side stays, the size is `wanted` within the
+    // minimum and the room there, and beside Hyper the corner next to it stays put.
+    let f = follow(cell, frame, side, wanted, screens, Some(0.0))?;
+    if !matches!(side, PanelSide::Above | PanelSide::Below) {
+        return Some(f.frame);
+    }
+    // Straight above or below, `follow` keeps the middle; a resize keeps the edge the panel leans
+    // to (`layout`'s fixed corner), or the middle when it is centred over Hyper.
+    let area = screens[screen_under(cell.centre(), screens)?];
+    let (w, middle, hyper) = (f.frame.width, frame.x + frame.width / 2.0, cell.centre().x);
+    let x = if (middle - hyper).abs() < 0.5 {
+        hyper - w / 2.0
+    } else if middle < hyper {
+        frame.right() - w
+    } else {
+        frame.x
+    };
+    Some(Rect {
+        x: x.min(area.right() - MARGIN - w).max(area.x + MARGIN),
+        ..f.frame
+    })
+}
+
 /// One axis of the panel beside Hyper during a drag: the room inside the margins (`lo`..`hi`),
 /// where the panel ends on the low side (left or up) and where it starts on the high side.
 #[derive(Debug, Clone, Copy)]
