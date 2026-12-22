@@ -951,7 +951,7 @@ mod tests {
             let arm = start.ends_with("=>");
             let (mut blocks, mut parens) = (0, 0);
             let mut gone_in = None;
-            let mut held = call.to_owned();
+            let mut held = String::new();
             for (i, c) in rest.char_indices() {
                 let top = blocks == 0 && parens == 0;
                 match c {
@@ -981,7 +981,8 @@ mod tests {
                     held.push(c);
                 }
             }
-            spans.push(held);
+            // What stands before the lock on its line runs under it too: `f(lock(app).on)`.
+            spans.push(format!("{line}{call}{}", runs_now(&held)));
         }
         spans
     }
@@ -1038,7 +1039,7 @@ mod tests {
         }
         under_the_lock(&code)
             .into_iter()
-            .filter(|held| waits.iter().any(|w| calls(&runs_now(held), w)))
+            .filter(|held| waits.iter().any(|w| calls(held, w)))
             .collect()
     }
 
@@ -1071,6 +1072,8 @@ mod tests {
             "let shared = lock(app);\nplace(app);",
             "let retry = &mut lock(app).retry;\nretry.set_enabled(on);",
             "spawn(async move { lock(app).retry.set_enabled(on); });",
+            "let _ = item.set_enabled(lock(app).on);",
+            "place(&lock(app));",
         ] {
             let code = format!("{place}fn f() {{\n{held}\n}}\n");
             assert_eq!(waits_under_the_lock(&code).len(), 1, "{held}");
