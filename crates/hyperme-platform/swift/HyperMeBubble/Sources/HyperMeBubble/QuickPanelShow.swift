@@ -19,6 +19,8 @@ enum QuickPanelShow {
     /// goes at once. Any other cause fades.
     static let replaced: UInt8 = 1
 
+    typealias Look = (opacity: CGFloat, scale: CGFloat)
+
     /// The place the panel scales from, in its own coordinates: the corner nearest Hyper; straight
     /// above or below, the place on that edge over Hyper's middle (the panel's own middle without
     /// Hyper).
@@ -42,23 +44,23 @@ enum QuickPanelShow {
     }
 
     /// The motion for a layer whose anchor point is `anchor`; `from` is the opacity and the scale
-    /// it starts at when it takes over from a close still running.
+    /// it starts at when it takes over from the other motion, still running.
     static func motion(
         closing: Bool, reduced: Bool, corner: NSPoint, size: CGSize, anchor: CGPoint,
-        from: (opacity: CGFloat, scale: CGFloat)? = nil
+        from: Look? = nil
     ) -> CAAnimationGroup {
         let time = reduced ? Self.reduced : (closing ? close : open)
         let fade = CABasicAnimation(keyPath: "opacity")
-        fade.fromValue = closing ? 1 : (from?.opacity ?? 0)
+        fade.fromValue = from?.opacity ?? (closing ? 1 : 0)
         fade.toValue = closing ? 0 : 1
         fade.duration = closing || reduced ? time : openFade
         fade.fillMode = .both
         var parts: [CAAnimation] = [fade]
         if !reduced {
-            let start = from?.scale ?? openScale
+            let start = from?.scale ?? (closing ? 1 : openScale)
             let grow = CAKeyframeAnimation(keyPath: "transform")
             let scales = closing
-                ? [1, closeScale] : QuickPanelHop.springValues { start + (1 - start) * $0 }
+                ? [start, closeScale] : QuickPanelHop.springValues { start + (1 - start) * $0 }
             grow.values = scales.map {
                 NSValue(caTransform3D: scaled($0, about: corner, in: size, anchor: anchor))
             }

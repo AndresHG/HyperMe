@@ -1289,6 +1289,7 @@ final class QuickPanelTests: XCTestCase {
         XCTAssertEqual(QuickPanelShow.close, 0.14)
         XCTAssertEqual(QuickPanelShow.closeScale, 0.96)
         XCTAssertEqual(QuickPanelShow.reduced, 0.1)
+        XCTAssertEqual(QuickPanelShow.replaced, 1, "interface.md's number, Rust's CLOSE_REPLACED")
         XCTAssertEqual(QuickPanelMotion.segment, 0.18)
         XCTAssertEqual(QuickPanelMotion.tabContent, 0.12)
         XCTAssertEqual(QuickPanelMotion.mailHoverDelay, 0.25)
@@ -2956,9 +2957,9 @@ extension QuickPanelTests {
     func testOpenAndCloseMotions() throws {
         for reduced in [false, true] {
             let (c, panel) = try showingPanel(reduced: reduced)
-            open(c)
+            c.apply(.open(model: todoModel, frame: frame, side: 1, parented: false))
             XCTAssertTrue(panel.isVisible)
-            XCTAssertEqual(panel.panelView.tabButtons.count, 3, "its content is in the first frame")
+            XCTAssertEqual(panel.panelView.rowList.rows.count, 8, "its content is in the first frame")
             let opens = try XCTUnwrap(showMotion(panel))
             XCTAssertEqual(opens.duration, reduced ? 0.1 : 0.18)
             XCTAssertEqual(clock.delays.last, opens.duration)
@@ -2973,6 +2974,12 @@ extension QuickPanelTests {
                 XCTAssertEqual(try XCTUnwrap(grows.first), 0.94, accuracy: 1e-9)
                 XCTAssertEqual(try XCTUnwrap(grows.last), 1, accuracy: 1e-9)
                 XCTAssertEqual(grows, grows.sorted(), "it never passes its size")
+                let anchor = try XCTUnwrap(panel.panelView.layer?.anchorPoint)
+                let first = QuickPanelShow.scaled(
+                    0.94, about: NSPoint(x: frame.width, y: 0), in: frame.size, anchor: anchor)
+                XCTAssertTrue(
+                    try CATransform3DEqualToTransform(XCTUnwrap(scales(opens).first), first),
+                    "up and to the left of Hyper, from its bottom right corner")
             }
             XCTAssertFalse(panel.hasShadow, "the shadow does not scale with the content")
             clock.advance(opens.duration)
@@ -3004,7 +3011,7 @@ extension QuickPanelTests {
             XCTAssertEqual(running(c), [])
             XCTAssertEqual(clock.pending, 0)
             XCTAssertTrue(panel.hasShadow)
-            XCTAssertFalse(panel.ignoresMouseEvents)
+            XCTAssertTrue(panel.panelView.takesPointer)
         }
     }
 
@@ -3045,7 +3052,8 @@ extension QuickPanelTests {
         XCTAssertTrue(panel.isVisible)
         XCTAssertFalse(c.shows)
         XCTAssertNil(panel.parent)
-        XCTAssertTrue(panel.ignoresMouseEvents)
+        let middle = NSPoint(x: frame.width / 2, y: frame.height / 2)
+        XCTAssertNil(panel.panelView.hitTest(middle))
         XCTAssertFalse(c.watchingOutside)
         XCTAssertFalse(c.watchingScreens)
         XCTAssertFalse(panel.canBecomeKey)
@@ -3097,7 +3105,7 @@ extension QuickPanelTests {
         clock.advance(0.05)
         c.apply(opens)
         XCTAssertTrue(c.shows)
-        XCTAssertFalse(panel.ignoresMouseEvents)
+        XCTAssertNotNil(panel.panelView.hitTest(NSPoint(x: frame.width / 2, y: frame.height / 2)))
         XCTAssertTrue(panel.parent === bubble.panel)
         XCTAssertFalse(list.row("mail:14")?.grown ?? true, "nothing grown from the last opening")
         XCTAssertEqual(showMotion(panel)?.duration, 0.18)
@@ -3108,6 +3116,39 @@ extension QuickPanelTests {
         XCTAssertEqual(clock.pending, 0)
         c.apply(.close(cause: 0))
         clock.advance(1)
+    }
+
+    /// 5.1 (review of #1243): a close during the opening, and an opening during the close, start from
+    /// how the panel looks at that moment, so nothing jumps; from rest they start whole or at 0.94.
+    func testOpenAndCloseTakeOverFromEachOther() throws {
+        let (c, panel) = try showingPanel()
+        c.presented = { _ in (opacity: 0.6, scale: 0.97) }
+        func starts() throws -> (opacity: CGFloat?, scale: CGFloat) {
+            let motion = try XCTUnwrap(showMotion(panel))
+            let fade = motion.animations?.compactMap { $0 as? CABasicAnimation }.first
+            return (fade?.fromValue as? CGFloat, try XCTUnwrap(scales(motion).first).m11)
+        }
+        func check(_ opacity: CGFloat, _ scale: CGFloat, _ what: String) throws {
+            let start = try starts()
+            XCTAssertEqual(try XCTUnwrap(start.opacity), opacity, accuracy: 1e-6, what)
+            XCTAssertEqual(start.scale, scale, accuracy: 1e-6, what)
+        }
+        let opens = PanelCommand.open(model: todoModel, frame: frame, side: 1, parented: false)
+        c.apply(opens)
+        try check(0, 0.94, "opened from rest")
+        clock.advance(0.03)
+        c.apply(.close(cause: 0))
+        try check(0.6, 0.97, "closed while it opens")
+        clock.advance(0.03)
+        c.apply(opens)
+        try check(0.6, 0.97, "opened while it closes")
+        clock.advance(1)
+        XCTAssertTrue(panel.isVisible)
+        c.apply(.close(cause: 0))
+        try check(1, 1, "closed from rest")
+        clock.advance(1)
+        XCTAssertFalse(panel.isVisible)
+        XCTAssertEqual(clock.pending, 0)
     }
 
     /// AC-11 (5.7, #1243): a switch of tab moves the filled segment from the old one's place and

@@ -629,6 +629,9 @@ hop_verdict() { # <folder>
 # last on screen FADE_MIN_MS to FADE_MAX_MS after Rust closed it: the fade is 140 ms (100 with Reduce
 # motion), and one hidden at once is gone within a frame or two. Not measured (3) with no frames or
 # no clock. The window's own opacity is not read: only that it stays, then goes.
+# Not measured either when the samples cannot tell: a gap in them over FADE_MIN_MS, or sampling that
+# ended before FADE_MAX_MS. A slow main thread also delays the window's leaving, so this shows that
+# it does not leave at once, not how it looks; the Swift tests hold the motion itself.
 FADE_MIN_MS=80
 FADE_MAX_MS=500
 fade_verdict() { # <folder>
@@ -640,12 +643,14 @@ fade_verdict() { # <folder>
   [ -n "$at" ] || { echo "a real click on Hyper did not close the panel (no note of it)"; return 1; }
   awk -F'\t' -v clock="$clock" -v at="$at" -v least="$FADE_MIN_MS" -v most="$FADE_MAX_MS" '
     /^#/ || NF < 9 { next }
-    { n++; end = $1; if ($6 != "-") { seen = 1; last = $1 } }
+    { n++; end = $1; if ($6 != "-") { seen = 1; last = $1; gone = "" } else if (gone == "") gone = $1 }
     END {
       if (!seen) { print "not measured: the panel is in none of the " n + 0 " frames"; exit 3 }
-      if (last == end) { print "the panel was still on screen in the last frame"; exit 1 }
       stayed = clock + last - at
-      if (stayed < least) { printf "the panel left %d ms after its close, under %d: it did not fade\n", stayed, least; exit 1 }
+      if (gone == "" && stayed <= most) { printf "not measured: the frames end %d ms after the close, the panel still on screen\n", stayed; exit 3 }
+      if (gone == "") { print "the panel was still on screen in the last frame"; exit 1 }
+      if (clock + gone - at < least) { printf "the panel left within %d ms of its close, under %d: it did not fade\n", clock + gone - at, least; exit 1 }
+      if (stayed < least) { printf "not measured: no frame from %d to %d ms after the close, when the panel left\n", stayed, clock + gone - at; exit 3 }
       if (stayed > most) { printf "the panel left %d ms after its close, over %d\n", stayed, most; exit 1 }
       printf "on screen for %d ms after its close\n", stayed
     }' "$d/frames.tsv"

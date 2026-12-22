@@ -940,6 +940,23 @@ mod tests {
                 "{path} gives the keyboard back"
             );
         }
+        // #1243, spec 1049 R-14b: what takes the native panel's place ends it at once, a panel
+        // still fading out too; an emptied slot lets it fade.
+        for (path, calls) in [
+            (
+                "fn show_when(",
+                ["close(app, true)", "make_way(app)"].as_slice(),
+            ),
+            ("fn show_card_as(", &["close(app, true)", "make_way(app)"]),
+            ("fn hide_as(", &["close(app, false)"]),
+        ] {
+            let body = &runtime[runtime.find(path).expect(path)..];
+            let body = &body[..body.find("\n}\n").expect("end of fn")];
+            for call in calls {
+                let call = format!("quick_panel::mac::{call}");
+                assert!(body.contains(&call), "{path} calls {call}");
+            }
+        }
         // Only those three change the view, through `set_view`, which ends an Edit form's leave
         // at every change (security review of PR 470).
         assert_eq!(runtime.matches(" = set_view(").count(), 3);

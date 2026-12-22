@@ -1491,7 +1491,7 @@ fn show_when(app: &AppHandle, view: View, may: impl FnOnce(&Shared) -> bool) -> 
     own_left(app, own.as_ref());
     if sheet_ended {
         // Spec 1049 R-14b: the native panel goes before what replaces it shows.
-        crate::quick_panel::mac::close(app, crate::quick_panel::CLOSE_REPLACED);
+        crate::quick_panel::mac::close(app, true);
         crate::native_bubble::mac::sync_sheet(app);
     } else if view.kind != crate::sheet_panel::KIND {
         crate::quick_panel::mac::make_way(app);
@@ -1572,6 +1572,11 @@ fn show_when(app: &AppHandle, view: View, may: impl FnOnce(&Shared) -> bool) -> 
         });
     }
     Some(generation)
+}
+
+/// The kind of the view on the panel now.
+pub(crate) fn view_kind(app: &AppHandle) -> Option<&'static str> {
+    lock(app).view.as_ref().map(|v| v.kind)
 }
 
 /// The sheet shown at `generation` is still the view on the panel.
@@ -1975,7 +1980,7 @@ fn show_card_as(
             draft_frame = crate::quick_panel::mac::close_for_draft(app);
         }
         if draft_frame.is_none() {
-            crate::quick_panel::mac::close(app, crate::quick_panel::CLOSE_REPLACED);
+            crate::quick_panel::mac::close(app, true);
         }
         crate::native_bubble::mac::sync_sheet(app);
     } else {
@@ -3348,7 +3353,7 @@ fn hide_as(app: &AppHandle, replaced: bool, may: impl FnOnce(&Shared) -> bool) -
     if sheet_ended {
         // Spec 1049, 5.1: nothing takes the native panel's place, so it fades out; a card that
         // rises below ends the fade first (`make_way`).
-        crate::quick_panel::mac::close(app, crate::quick_panel::CLOSE_FADES);
+        crate::quick_panel::mac::close(app, false);
         crate::native_bubble::mac::sync_sheet(app);
     }
     // The sheet closed while its box had the cursor (review of PR 461), or the card under an
@@ -3356,6 +3361,10 @@ fn hide_as(app: &AppHandle, replaced: bool, may: impl FnOnce(&Shared) -> bool) -
     // up key status itself.
     if keyboard_back {
         give_keyboard_back(app);
+    } else if sheet_ended && crate::quick_panel::mac::enabled() {
+        // The native panel stays on screen while it fades, so a keyboard it still had, with no
+        // holder left, would go to it: passed on now, as hiding it did.
+        let _ = app.run_on_main_thread(native_key_back);
     }
     if let Some(step) = dropped {
         crate::voice_commands::dropped(app, step);

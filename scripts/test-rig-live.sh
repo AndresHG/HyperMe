@@ -1733,6 +1733,8 @@ expect 0 "#1243: a panel gone 136 ms after its close is green" fade_case 0 "for 
 expect 0 "#1243: a panel gone at once is red" fade_case 1 "it did not fade" 1010
 expect 0 "#1243: a panel that lingers is red" fade_case 1 "over 500" 1700
 expect 0 "#1243: a panel that never left is red" fade_case 1 "still on screen" 3000
+expect 0 "#1243: a fade with no samples as it ends is not measured, not red" fade_case 3 "no frame from" 1140 "awk -F'\\t' '/^#/ || \$1 < 1060 || \$1 > 1150' frames.tsv > f; mv f frames.tsv"
+expect 0 "#1243: a click so late that the sampling ends in the fade is not measured" fade_case 3 "the frames end" 1070 "awk -F'\\t' '/^#/ || \$1 < 1070' frames.tsv > f; mv f frames.tsv"
 expect 0 "#1243: a click that closed nothing is red" fade_case 1 "did not close" 3000 "echo '[]' > log.json"
 expect 0 "#1243: a panel in no frame is not measured" fade_case 3 "in none" -1
 expect 0 "#1243: no frames is not measured" fade_case 3 "never opened" 1140 "rm frames.tsv"

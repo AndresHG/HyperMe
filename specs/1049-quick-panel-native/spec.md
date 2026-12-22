@@ -808,7 +808,8 @@ and while the panel shrinks the offset is the one geometry gives for that frame.
   fold 180 ms, panel-key highlight fade 120 ms, grip reset 180 ms spring; and
   after a change no animation or transaction remains running. [check: QuickPanelRenderTests::*,
   QuickPanelTests::testTimingsMatch, QuickPanelTests::testOpenAndCloseMotions,
-  QuickPanelTests::testTabMotions, QuickPanelTests::testNoAnimationAtRest,
+  QuickPanelTests::testTabMotions, QuickPanelTests::testOpenAndCloseTakeOverFromEachOther,
+  QuickPanelTests::testNoAnimationAtRest,
   live::panel_fades_out]
 - AC-12 (look): live: captures of the open panel and a grown row match their approved images in
   `rig/look/`, and the design pass judged them against the web Draft panel's frame. [check:

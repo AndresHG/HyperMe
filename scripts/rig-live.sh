@@ -1344,7 +1344,7 @@ if [ -n "${RIG_READER:-}" ] && HYPERME_NO_WALKTHROUGH=1 start_app panel6-sized "
     if click_hyper "run 2f" && until_n 10 panel_read; then
       sleep 1
       from=$(panel_log_count)
-      rw frames "$pid" 3 "$d/frames.tsv" > "$d/sampler.txt" 2>&1 &
+      rw frames "$pid" 5 "$d/frames.tsv" > "$d/sampler.txt" 2>&1 &
       sampler=$!
       sleep 1
       # shellcheck disable=SC2086 # Hyper's "x y"

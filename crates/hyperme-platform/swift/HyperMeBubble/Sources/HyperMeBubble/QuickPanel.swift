@@ -467,6 +467,11 @@ final class QuickPanelView: NSView {
 
     required init?(coder: NSCoder) { fatalError("not used") }
 
+    /// Off while the panel fades out: a press on it does nothing. Not the window's
+    /// `ignoresMouseEvents`, which once set also takes the presses on its clear corners.
+    var takesPointer = true
+
+    override func hitTest(_ point: NSPoint) -> NSView? { takesPointer ? super.hitTest(point) : nil }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func mouseEntered(with event: NSEvent) { onPointer?(true) }
     override func mouseExited(with event: NSEvent) { onPointer?(false) }
@@ -490,12 +495,17 @@ final class QuickPanelView: NSView {
             buildTabs(model.tabs)
             switches = false
         }
+        // Where the fill is on screen: on its way, when the last switch still moves it.
+        let fill = tabFill.layer.map { layer in
+            let shown = layer.animation(forKey: Self.segmentKey) == nil ? layer : layer.presentation() ?? layer
+            return (shown.position, shown.bounds.size)
+        }
         if switches { fadeContent() }
         drawnTabs = model.tabs
         for (n, button) in tabButtons.enumerated() {
             button.shown = n == model.tab
         }
-        if model.tab != shownTab || fillEdges.isEmpty { fillSegment(model.tab, moves: switches) }
+        if model.tab != shownTab || fillEdges.isEmpty { fillSegment(model.tab, from: switches ? fill : nil) }
         var labels = countLabels.makeIterator()
         for tab in model.tabs {
             if let count = tab.count { labels.next()?.stringValue = String(count) }
@@ -578,15 +588,14 @@ final class QuickPanelView: NSView {
         run(fade, on: content.layer, key: kCATransition, for: QuickPanelMotion.tabContent)
     }
 
-    /// Puts the fill behind segment `n`, moving there in a spring when `moves` (5.7); with Reduce
-    /// motion it fades in there.
-    private func fillSegment(_ n: Int, moves: Bool) {
+    /// Puts the fill behind segment `n`, moving there in a spring from the place and size `from`,
+    /// if any (5.7); with Reduce motion it fades in there.
+    private func fillSegment(_ n: Int, from: (NSPoint, CGSize)?) {
         fillEdges.forEach { $0.isActive = false }
         fillEdges = []
         tabFill.isHidden = !segments.indices.contains(n)
         guard !tabFill.isHidden else { return }
         let segment = segments[n]
-        let old = (tabFill.layer?.position, tabFill.layer?.bounds)
         fillEdges = [
             tabFill.leadingAnchor.constraint(equalTo: segment.leadingAnchor),
             tabFill.trailingAnchor.constraint(equalTo: segment.trailingAnchor),
@@ -594,7 +603,7 @@ final class QuickPanelView: NSView {
             tabFill.bottomAnchor.constraint(equalTo: segment.bottomAnchor),
         ]
         fillEdges.forEach { $0.isActive = true }
-        guard moves, let layer = tabFill.layer, let from = old.0, let size = old.1?.size else { return }
+        guard let (from, size) = from, let layer = tabFill.layer else { return }
         tabBar.layoutSubtreeIfNeeded()
         if rowList.reduceMotion() {
             let fade = CABasicAnimation(keyPath: "opacity")

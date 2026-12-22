@@ -124,6 +124,10 @@ final class QuickPanelController {
     var shows: Bool { panel?.isVisible == true && showing?.closing != true }
     /// Off in the tests that are not about the open and the close: both are at once.
     var movesOpenAndClose = true
+    /// A layer's opacity and scale as drawn now; the tests give their own.
+    var presented: (CALayer) -> QuickPanelShow.Look? = { layer in
+        layer.presentation().map { (CGFloat($0.opacity), $0.transform.m11) }
+    }
     /// The grip was double-clicked: Rust's next place springs to its size (5.3), and only that one.
     private var resetting = false
     /// A screen changed since Rust last sent the context: its screens may be gone, so no sample
@@ -225,13 +229,12 @@ final class QuickPanelController {
     private func open(_ model: PanelModel, frame: NSRect, side: UInt8, parented: Bool) {
         let panel = self.panel ?? build(frame)
         // Opened again while it fades out: it stays on screen and opens from how it looks now.
-        var from: (opacity: CGFloat, scale: CGFloat)?
+        let from = looksNow(panel)
         let appears = !shows
         if let fading = showing, fading.closing {
             fading.cancel()
             showing = nil
-            panel.ignoresMouseEvents = false
-            from = panel.panelView.layer?.presentation().map { (CGFloat($0.opacity), $0.transform.m11) }
+            panel.panelView.takesPointer = true
         }
         settle()
         self.model = model
@@ -308,6 +311,8 @@ final class QuickPanelController {
             if atOnce { settleShowing() }
             return
         }
+        // Closed while it still opens: it closes from how it looks now.
+        let from = looksNow(panel)
         settle()
         panel.panelView.settleTabs()
         resetting = false
@@ -324,15 +329,20 @@ final class QuickPanelController {
         if atOnce || !panel.isVisible || !movesOpenAndClose {
             panel.orderOut(nil)
         } else {
-            panel.ignoresMouseEvents = true
-            show(panel, closing: true)
+            panel.panelView.takesPointer = false
+            show(panel, closing: true, from: from)
         }
         releasing = false
     }
 
+    /// How the panel's content looks on screen while its open or close runs; `nil` with neither.
+    private func looksNow(_ panel: QuickPanel) -> QuickPanelShow.Look? {
+        showing == nil ? nil : panel.panelView.layer.flatMap(presented)
+    }
+
     /// Starts the open or the close on the panel's content (5.1); its end is `settleShowing`.
     private func show(
-        _ panel: QuickPanel, closing: Bool, from: (opacity: CGFloat, scale: CGFloat)? = nil
+        _ panel: QuickPanel, closing: Bool, from: QuickPanelShow.Look?
     ) {
         guard movesOpenAndClose, let layer = panel.panelView.layer else { return }
         let motion = QuickPanelShow.motion(
@@ -353,7 +363,7 @@ final class QuickPanelController {
         showing = nil
         if running.closing {
             panel.orderOut(nil)
-            panel.ignoresMouseEvents = false
+            panel.panelView.takesPointer = true
         }
         panel.panelView.layer?.removeAnimation(forKey: QuickPanelShow.key)
         panel.hasShadow = true

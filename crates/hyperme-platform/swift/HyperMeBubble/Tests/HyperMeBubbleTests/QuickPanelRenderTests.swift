@@ -168,7 +168,8 @@ final class QuickPanelRenderTests: XCTestCase {
         _ model: [UInt8], size: CGSize, before: [UInt8]? = nil, reduced: Bool = false, side: UInt8 = 1
     ) throws -> CGImage {
         _ = NSApplication.shared
-        let c = QuickPanelController(emit: { _, _ in }, geometry: nil, bubble: { nil })
+        let c = kept(QuickPanelController(emit: { _, _ in }, geometry: nil, bubble: { nil }))
+        c.movesOpenAndClose = false
         let frame = NSRect(origin: NSPoint(x: -20_000, y: -20_000), size: size)
         c.apply(.open(model: try Self.golden("v1-empty.json"), frame: frame, side: side, parented: false))
         let panel = try XCTUnwrap(c.panel)

@@ -772,6 +772,20 @@ pub const CLOSE_FADES: u8 = 0;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub const CLOSE_REPLACED: u8 = 1;
 
+/// The cause the panel closes with, decided when the close runs: at once when something took its
+/// place (`replaced`), or shows by then (`view`, the view slot's kind now: a card that came between
+/// the sheet's end and the close); else it fades. A sheet there is the panel opening again, which
+/// takes over from the fade.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub fn close_cause(replaced: bool, view: Option<&str>) -> u8 {
+    let empty = view.is_none_or(|kind| kind == "idle" || kind == crate::sheet_panel::KIND);
+    if replaced || !empty {
+        CLOSE_REPLACED
+    } else {
+        CLOSE_FADES
+    }
+}
+
 /// The commands Rust sends the panel (interface.md, "Commands, Rust to Swift"), behind a trait so
 /// the handler is tested with a fake on every platform. Frames are AppKit's. Only the Mac opens,
 /// places and closes a panel, so elsewhere those methods are called by nothing but the tests.
@@ -1611,7 +1625,7 @@ pub mod mac {
     use hyperme_platform::task_store::SqliteTaskStore;
     use tauri::AppHandle;
 
-    use super::{CLOSE_FADES, CLOSE_REPLACED, Frame, Panel, PanelEvent, Renderer, Then};
+    use super::{CLOSE_REPLACED, Frame, Panel, PanelEvent, Renderer, Then};
     use crate::panel_chat;
     use crate::panel_dictations::{self, Act, Dictation};
     use crate::panel_todo::{self, Do, TaskId, Todo, WaitFrom};
@@ -1891,15 +1905,27 @@ pub mod mac {
     }
 
     /// The sheet ended (`runtime::set_view`, R-14b): the native panel closes, its box letting go
-    /// first. Nothing when it is not open.
-    pub fn close(app: &AppHandle, cause: u8) {
+    /// first. With `replaced` something takes its place and it goes at once, one still fading out
+    /// too; else it fades ([`super::close_cause`]). Nothing else when it is not open.
+    pub fn close(app: &AppHandle, replaced: bool) {
         if closed(app).is_none() {
+            if replaced {
+                make_way(app);
+            }
             return;
         }
-        FADING.store(cause == CLOSE_FADES, Ordering::SeqCst);
+        // Before the close is queued: a card shown from here on ends the fade (`make_way`), and one
+        // shown before is the view the close finds.
+        FADING.store(!replaced, Ordering::SeqCst);
         let main = Main(app.clone());
         main.focus_box(false);
-        main.close(cause);
+        let app = app.clone();
+        main.run(move |p| {
+            p.close(super::close_cause(
+                replaced,
+                crate::runtime::view_kind(&app),
+            ))
+        });
     }
 
     /// The panel closed with a fade (5.1) and nothing has shown since: it may still be on screen.
@@ -1909,7 +1935,12 @@ pub mod mac {
     /// are never on screen together (R-14b). A held card rises right after the close.
     pub fn make_way(app: &AppHandle) {
         if FADING.swap(false, Ordering::SeqCst) {
-            Main(app.clone()).close(CLOSE_REPLACED);
+            Main(app.clone()).run(|p| {
+                // Opened again before this ran: that panel stays.
+                if !is_open() {
+                    p.close(CLOSE_REPLACED);
+                }
+            });
         }
     }
 
@@ -5039,6 +5070,19 @@ mod tests {
             assert_eq!((f.side, f.hopped), (want, true), "{width} by {height}");
             assert!(area.holds(&f.frame, geometry::MARGIN), "{f:?}");
             assert!(f.frame.height >= geometry::SHEET_MIN.height, "{f:?}");
+        }
+    }
+
+    /// #1243 (5.1, R-14b): the panel fades only when nothing takes its place, also when a card came
+    /// between the sheet's end and the close. The numbers are interface.md's.
+    #[test]
+    fn the_panel_fades_only_when_nothing_takes_its_place() {
+        for view in [None, Some("idle"), Some(crate::sheet_panel::KIND)] {
+            assert_eq!(close_cause(false, view), 0, "{view:?}");
+            assert_eq!(close_cause(true, view), 1, "{view:?}");
+        }
+        for view in ["card", "recording"] {
+            assert_eq!(close_cause(false, Some(view)), 1, "{view}");
         }
     }
 
