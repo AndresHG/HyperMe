@@ -1,9 +1,9 @@
 # The pill moves in and out, in one step, from Hyper's side (issue 1192)
 
-**Status:** draft revision after slice 0, 22 December 2026: the clip design (D-6), sixth draft. It answers
-both gates' passes on the fifth draft ([K-A1] to [K-A14], [K-C1] to [K-C12]) and writes in the
-coordinator's design change of 22 December 2026 (design B): there is no `Cut` and no hidden step while a
-view shows. It waits for the gates'
+**Status:** draft revision after slice 0, 22 December 2026: the clip design (D-6), seventh draft. It answers
+both gates' passes on the sixth draft ([L-A1] to [L-A11], [L-C1] to [L-C10]) with the coordinator's
+decisions of 22 December 2026, all inside design B: there is no `Cut` and nothing is hidden while a view
+shows. It waits for the gates'
 re-check, then the owner's approval through the coordinator.
 
 - **History.**
@@ -18,6 +18,7 @@ re-check, then the owner's approval through the coordinator.
   - **Design B** (the coordinator, 22 December 2026): the `Cut` and the union step are removed. A switch
     between views whose frames are not nested applies the new frame at once and crossfades inside the one
     stage, the old view clipped by the new window. A re-stage happens only at rest or with no view shown.
+    The sixth draft (`0519704`) wrote it in; the seventh fixes it inside design B.
 - **Behaviour approved** by the owner on 21 December 2026, through the coordinator, for feedback item 49:
   "Eso y también lo pequeño".
   - His answers of 22 December 2026, by button through the coordinator, are D-7, D-8, D-10 and D-12.
@@ -37,7 +38,8 @@ re-check, then the owner's approval through the coordinator.
   - on the second draft, tagged [H-A1] to [H-A12] and [H-C1] to [H-C12];
   - on the third draft, tagged [I-A1] to [I-A11] and [I-C1] to [I-C15];
   - on the fourth draft, tagged [J-A1] to [J-A16] and [J-C1] to [J-C13];
-  - on the fifth draft, tagged [K-A1] to [K-A14] and [K-C1] to [K-C12].
+  - on the fifth draft, tagged [K-A1] to [K-A14] and [K-C1] to [K-C12];
+  - on the sixth draft, tagged [L-A1] to [L-A11] and [L-C1] to [L-C10].
 
   Each asked for changes, and they are answered here. Decisions lists the findings not taken.
 
@@ -151,13 +153,16 @@ today, filling the window [I-C15].
 - **R-10** An answer for an older serial, or one after a newer view, shall change nothing [A3, C7].
 - **R-11** When the native quick panel takes the slot (spec 1049 R-14b), the pill or card on the panel
   shall go at once, with no motion and no wait, so two never show together [A7].
-- **R-12** The macOS shadow shall be computed again twice during each motion, at 40 and 220 ms from the
-  motion's start, as today's `shadow` does from a resize (`runtime.rs:3243` to `:3255`), and after each
+- **R-12** The macOS shadow shall be computed again twice during each motion, at 40 and 260 ms from the
+  motion's start (two sleeps, of 40 and then 220 ms), as today's `shadow` does from a resize
+  (`runtime.rs:3243` to `:3255`) [L-A9], and after each
   frame a step applies [A5, C8, H-A7, D-9]. The shadow is turned off when an exit starts, with or without the
   bubble, through `apply_sync`: `Leaving` ignores the mouse, and ignoring the mouse turns the shadow off
   (`pill.rs:390` to `:397`) [I-A6]. A `Switch` is a motion like any other: its frame applies at once, so
   the shadow is computed again right after that frame and by the same two timers from the switch's start,
-  which cover the crossfade. Nothing is hidden, so the mouse setting and the shadow are never turned off for
+  which cover the crossfade. Until the page's answer or the second timer, the shadow is that of what was
+  drawn at the last invalidation: in a switch, the old piece's rectangle inside the window [L-C6]. Nothing
+  is hidden, so the mouse setting and the shadow are never turned off for
   a shown view [K-C4, K-A2].
 - **R-13** The dictation engine shall never wait for the page. A view's paint is never deferred: its event
   goes at once [A10, I-A1, I-C1]. Only a shrinking frame waits (R-4, R-6), and an exit (R-2). Nothing is
@@ -184,35 +189,48 @@ today, filling the window [I-C15].
 
   How it changes:
   - its size changes only through R-18, at rest or with no view shown, or in a `Snap` (R-17);
-  - while a view shows, a bubble drag keeps the stage at the same offset from the window: the window and the
-    web view move together, position only [H-C7]. That changes the web view's place on screen but not its
-    size, so the page lays out nothing; it is the one change of place allowed while a view shows [K-A6];
+  - while a view shows, a bubble drag moves the window and the web view together by the shown view's own
+    frame delta: `grow_from` at the new place minus `grow_from` at the old one [H-C7, L-C5]. So the view
+    stays clamped inside the area, 12 pt in, exactly where today's `place_current` puts it
+    (`runtime.rs:1591`, `geometry.rs:300`, `:345`), and its size never changes during the drag. This
+    changes the web view's place on screen but not its size, so the page lays out nothing; it is the one
+    change of place allowed while a view shows [K-A6]. When `grow_from` at the drop gives another size or
+    another edge, the drag ends in a `Snap` at the drop (R-17). What the owner sees during a drag is the
+    same as today;
+  - during a drag at rest, the empty panel moves with the bubble as today, and the stage re-places only at
+    the drop [L-C10];
   - the part of the stage outside the window is not on screen and takes no click.
 - **R-16** The page shall lay out every view (pill, card, Draft, sheet) inside a stage box of the size Rust
   sends, at the place in the stage that the view's payload names [G-C4d]. It never lays out against the
   viewport's size. It shall ignore a click outside the capsule's or card's current box, so a click in a
-  strip the view has left, or not yet reached, does nothing [H-C8, D-10].
+  strip the view has left, or not yet reached, does nothing [H-C8, D-10]. The outgoing view of a `Switch` is
+  `inert`, with `pointer-events:none`, from the switch's first frame, and its key handlers are dropped
+  [L-A1, L-C1]. A click on its fading piece would otherwise act on the new view: `card_action` calls
+  `act_on_card(app, None)`, which acts on Rust's current card (`runtime.rs:2567` to `:2576`), and the
+  sheet's piece could tick a task. The new view sits on top of it.
 - **R-17** For each new shown view, HyperMe shall choose the step with
   `pill::step(old, new, stage) -> Grow | Shrink | Switch | Snap`, on rounded frames [H-C1, I-C1, I-C2,
   I-C3, I-C4, I-C10, design B]:
-  - `old` is the window's last visible frame for a shown view. It is `None` at rest, with the panel ordered
-    in and empty at the rest frame beside the bubble, and while the panel is ordered out with no bubble
-    [J-A10, J-C4].
-  - `step(None, new, stage)` is `Grow` when `new` lies inside the stage, otherwise `Snap`. At rest the stage
-    is always current (R-18), so `Snap` from rest happens only when the stage could not be built (no screen,
-    K-A7).
-  - `Grow` when `new` holds `old`: the window takes `new` before the emit.
+  - `stage` is the gate's kept web view rectangle on screen, not a freshly computed `stage(place, area)`
+    [L-A2]. `old` is the window's last visible frame for a shown view. It is `None` at rest, with the panel
+    ordered in and empty at the rest frame beside the bubble, and while the panel is ordered out with no
+    bubble [J-A10, J-C4].
+  - `Snap` first, when `new` does not lie inside `stage`, whatever `old` is: a grow can hold `old` and still
+    leave the kept stage [L-C4]. This happens only for the first view after a drag or an area change while
+    a view showed, and at the drop of a drag that changed the view's size or edge (R-15). One block:
+    `PanelOps::set_stage` to `stage(place, area)`, the window's `new` frame (R-7's block), `Stage` with a new
+    serial, then the view at its end state, with no motion (`at_once`); any old view still fading is
+    removed [L-A3, L-C3]. The owner may then see what he sees today: the page's last layout, shifted, for
+    about a frame (Problem). The stage is then current, so the next view fits and moves again, and the
+    stage re-places at the next rest (D-14).
+  - `Grow` when `new` holds `old` (or `old` is `None`): the window takes `new` before the emit.
   - `Shrink` when `new` lies inside `old`: the window keeps `old` until the page answers (R-4, R-6).
-  - `Switch` when neither holds the other and `new` lies inside the stage. The window takes `new` at once, in
-    R-7's block, and nothing waits. The page fades the old view out and brings the new one in (R-1), both in
-    the stage box, for about 180 ms. The old view is clipped by the new window while it fades: outside the
-    new frame it is gone at once, inside it fades. The web view, its layer and its stage do not change, and
-    nothing is hidden. There is no union, so no strip over Hyper's cell [K-C5].
-  - `Snap` when `new` does not lie inside the stage. This happens only after a drag or a change of the usable
-    area while a view showed (R-18). The web view takes `stage(place, area)` and the window takes `new` in
-    the same block, with no motion (`at_once`), as every step does today. The owner may then see what he
-    sees today: the page's last layout, shifted, for about a frame (Problem). The stage is then current, so
-    the next views move again (D-14).
+  - `Switch` when neither holds the other. The window takes `new` at once, in R-7's block, and nothing
+    waits. The page fades the old view out and brings the new one in (R-1), both in the stage box, for
+    about 180 ms. The old view is clipped by the new window while it fades: outside the new frame it is gone
+    at once, inside it fades. The web view, its layer and its stage do not change, and nothing is hidden.
+    There is no union, so no strip over Hyper's cell [K-C5]. When the old view's part inside the new window
+    is small or empty, a switch looks like an entry (R-1) [L-C6]. D-15 lists every switch.
   - Exits never go through `step` (R-2).
 - **R-18** The stage shall change only at rest or with no view shown [I-A1, I-C1, design B]:
   - **Triggers**, each only while nothing is shown, and only when `stage(place, area)` changed [J-A9, J-C7,
@@ -228,6 +246,8 @@ today, filling the window [I-C15].
   - **No hide.** The layer and the window are never hidden, at rest or while a view shows. Should a hide
     ever be added, it uses `NSView setAlphaValue:` on the WKWebView, never `setHidden:` (WebKit throttles a
     hidden view) [K-A10, K-C7].
+  - **The serial.** `Stage.serial` comes from a stage counter of its own, not the panel's generation
+    [L-A10].
   - **The answer.** The page answers the `Stage` serial once it has laid out its stage box. Rust waits on
     nothing: the answer marks the end of the re-stage in the rig's event log (AC-5). While the panel is
     ordered out (no bubble), a re-stage needs no answer and the page answers when it next draws [K-A8].
@@ -235,11 +255,12 @@ today, filling the window [I-C15].
     on the same path, so the page lays it out against the stage it got last.
   - **An exit before the answer** has nothing to do for the re-stage: the re-stage holds no waiting state,
     so the exit runs as any exit (R-2) [K-A9].
-  - **After a drag or an area change while a view shows**, the stage keeps its offset and the re-stage waits
-    for rest. The next view that fits the kept stage moves as usual. One that does not fit is a `Snap`
-    (R-17): it shows at once with no motion, as today. What the owner sees: after he drags Hyper with a pill
-    or card on screen, the next view usually moves as usual; now and then it appears at once, as it does
-    today, with today's flicker of a frame (D-14).
+  - **After a drag or an area change while a view shows**, the stage moved with the view (R-15) and the
+    re-stage waits for rest. The next view that fits the kept stage moves as usual. Only the first one that
+    does not fit is a `Snap` (R-17): it shows at once with no motion, as today. The `Snap` makes the stage
+    current, so no second view snaps, and the stage re-places at the next rest. What the owner sees: after
+    he drags Hyper with a pill or card on screen, the next view usually moves as usual; now and then it
+    appears at once, as it does today, with today's flicker of a frame (D-14).
   - **No new state on the key, click or shadow paths.** `panel_sync`, `key_back`, `pill_clicked` and
     `hold_card_keys` see no re-stage, because none happens while a view shows [K-A1, K-C3, K-C6].
 
@@ -330,10 +351,13 @@ the run.
     layer landing in different composited frames. That stays a residual risk, "not automated yet, #1210",
     which the owner accepted (D-12) [I-C7].
   - **Fallback for an unpainted strip, named now.** A pill's grow cannot show one: the strip is transparent
-    until the capsule reaches it, 180 ms later. Most switches cannot either: the new view enters from
-    opacity 0, and cards rise in. Only recording and locked fill a newly shown part at once, at full
-    opacity (D-4). If (b) shows an unpainted strip for them, their first frame in a `Switch` is drawn at
-    opacity 0, which costs the dictation's first frame. That touches D-4, so it goes to the owner as D-17.
+    until the capsule reaches it, 180 ms later. Pill states other than recording and locked enter from
+    opacity 0, so they cannot either. Only `.sheet-frame` rises in (`pill.css:16` to `:20`); command and
+    alert cards appear at once at full opacity, as recording and locked do (D-4) [L-A4]. If (b) shows an
+    unpainted strip, those views' first frame in a `Grow` or a `Switch` is drawn at opacity 0, which costs
+    one frame. That touches what the owner sees, so it goes to him as D-17.
+  - **If (b) is inconclusive**, no check sees that first frame on screen: "not automated yet, #1216" on
+    D-17 [L-C8].
   - It notes `clipsToBounds`: it defaults to false since macOS 14, so it is the window that clips.
 - **The real stack.** AC-5's e2e checks on the real app prove that the real stack (wry, `tauri-nspanel`,
   the shadow, Svelte) never resizes the web view while a view shows, outside a `Snap`. They do not prove paint;
@@ -346,19 +370,17 @@ the run.
 `stage`, `pill`, `pill-hidden` and `card` carry what the page lays out [R5]:
 
 ```rust
-pub struct Stage { pub serial: u64, pub width: f64, pub height: f64 }   // geometry::stage, R-15, R-18
+pub struct Stage { pub serial: u64, pub width: f64, pub height: f64 }   // serial: the stage counter (L-A10); R-15, R-18
 pub struct Pill { #[serde(flatten)] pub view: View, pub motion: Option<Motion> }
 pub struct PillHidden { pub motion: Option<Motion> }
 pub struct Card {
     #[serde(flatten)] pub card: pill::Card,
-    pub motion_serial: Option<u64>,
-    pub frame: Option<geometry::Rect>,   // the card's frame in the stage, in points (R-16)
-    pub window: Option<geometry::Rect>,  // the window's visible frame in the stage [H-A11]
+    pub motion: Option<Motion>,          // as a pill's: frame, window, switch, at_once [L-C2]
 }
 pub struct Motion {
     pub serial: u64,           // the panel's generation; the page's answers name it
-    pub frame: geometry::Rect, // the view's frame in the stage: the rounded frame the window takes [H-A10, I-C10]
-    pub window: geometry::Rect,// the window's visible frame in the stage now: the held one while a shrink waits [H-A11, H-C12]
+    pub frame: geometry::Rect, // the view's frame in the stage, from the kept stage's origin (L-A2): the rounded frame the window takes [H-A10, I-C10]
+    pub window: geometry::Rect,// the window's visible frame in the stage now, from the same origin: the held one while a shrink waits [H-A11, H-C12]
     pub x: geometry::Anchor,   // Start | Centre | End: the scale's origin on entry and exit only [H-C6]
     pub y: geometry::Pin,      // Top | Centre | Bottom (Edge already exists, geometry.rs:106) [N8]
     pub at_once: bool,         // R-11, R-17's Snap: no motion
@@ -388,14 +410,14 @@ pub struct Motion {
   `Stage` is also emitted before the first view, returned by `pill_view` for a page that loaded late, and
   emitted on each re-stage (R-18). The page sizes its stage box to it, so a stray change of the viewport never moves a
   view.
-- A payload with no `motion` (or a card with no `frame`) draws as today, at once, filling the window. That
+- A payload with no `motion` draws as today, at once, filling the window. That
   covers the existing page checks, the slices before the stage lands, and Linux and Windows [C10, H-C2,
   I-C15].
-- `PillHidden` goes from a unit struct to an object, `Stage` is new, and `Card` gains three fields, so the
+- `PillHidden` goes from a unit struct to an object, `Stage` is new, and `Card` gains `motion`, so the
   typed bindings (spec 257) are regenerated (`bindings.rs:194`).
 - `pill::Card::Command` already carries its own `serial` (`pill.rs:870`), which the page sends back on every
-  click. So the card's motion field is `motion_serial`, never `serial` [N5], and a bindings test holds the
-  two apart.
+  click. The card's answers name `motion.serial`, the panel's generation, never the command's `serial`
+  [N5, L-C2], and a bindings test holds the two apart.
 - `card-keys` is emitted from the worker today (`runtime.rs:2143`). Slice 4 moves it onto the same
   main-thread path, after `card`, so `showCard`'s reset of the key state cannot overtake it [N8].
 
@@ -403,8 +425,11 @@ pub struct Motion {
 
 - **The gate.** Every pill and card emit and every frame change goes through
   `paint_in_order(generation, …)`, as cards do today. That includes the emit at `runtime.rs:690` [A6].
-  The gate keeps the last visible frame sent beside `PAINTED` (`Mutex<(u64, Option<Rect>)>`). That frame is
-  `old` for `pill::step` (R-17), and it is `Motion.window`.
+  The gate keeps, beside `PAINTED`, the last visible frame sent and the web view's rectangle on screen
+  (`Mutex<(u64, Option<Rect>, Rect)>`) [L-A2]. The last frame is `old` for `pill::step` (R-17) and is
+  `Motion.window`. The web view's rectangle is set only by launch, R-18 and a `Snap`, and a drag moves its
+  origin under the same lock that moves `pending.frame`. It is `step`'s `stage`, and the origin that
+  `Motion.frame` and `Motion.window` are measured from.
 - **The choice.** `pill::step(old, new, stage)` is a pure function on rounded frames [I-C2]. Its
   `geometry::tests` list both kinds of place:
   - places where the sheet's and a pill's frames are not nested: a corner third;
@@ -466,10 +491,13 @@ pub struct Motion {
     race the clock. It exists only under `#[cfg(feature = "rig")]`, and `release_build.rs` checks that a
     release build has none of it [J-A8, J-C10].
 - **A moved bubble** [A6, C3, H-C7]:
-  - While a view shows, `place_current` moves the window and the stage together, position only (R-15).
-  - While a step waits, it moves `pending.frame` by the same offset instead of cutting the exit.
+  - While a view shows, `place_current` moves the window and the kept stage together by the shown view's
+    frame delta (`grow_from` at the new place minus at the old), position only (R-15) [L-C5].
+  - While a step waits, it moves `pending.frame` by the same delta instead of cutting the exit.
   - The drop at the end of a drag re-stages only at rest, and only when `stage(place, area)` changed
-    (R-18). A drop with a view shown keeps the stage; the next view that does not fit it is a `Snap`.
+    (R-18). A drop with a view shown keeps the moved stage, unless `grow_from` at the drop gives another
+    size or edge, which is a `Snap` at the drop. Otherwise only the next view that does not fit is a
+    `Snap`.
   - Frames are computed before the lock, because `screen()` waits on the main thread.
 - **The web view at the stage's size** [D-6, H-A2].
   - wry 0.57.4 makes a `WryWebViewParent` the window's content view, not flipped, with a width- and
@@ -507,9 +535,13 @@ pub struct Motion {
   H-C6]. No layout property is animated, so WebKit lays out nothing during a motion. AC-3's DOM check that
   only `transform` and `opacity` animate is the decisive guard [I-A7, I-C11].
 - **The switch** (R-17, design B). For a payload with `switch`, the page keeps the old view in the stage box
-  at its frame and fades it to 0 over `--duration`, while the new view enters by R-1. Both are in the DOM
-  until the old one's fade ends, then the old one is removed. Outside the new window the old view is not on
-  screen; that is the clip. Under Reduce motion the two cross-fade over 120 ms.
+  at its frame and fades it to 0 over `--duration`, while the new view enters by R-1, on top of it. Both are
+  in the DOM until the old one's fade ends, then the old one is removed. Outside the new window the old
+  view is not on screen; that is the clip. Under Reduce motion the two cross-fade over 120 ms.
+  - From the switch's first frame the old view is `inert` with `pointer-events:none`, and its key handlers
+    are dropped (R-16) [L-A1, L-C1].
+  - The page answers `pill_settled` for a switch once the old view's fade ends and it is removed. Rust
+    waits on nothing; the answer only invalidates the shadow (R-12) [L-C10].
 - **Clicks.** A click outside the capsule's or card's current box (its animated box, read from the DOM) does
   nothing (R-16).
 - **The look, judged by machine** [H-A12, H-C11, D-7]:
@@ -519,7 +551,9 @@ pub struct Motion {
     window clips on screen.
   - The design pass judges them by named criteria: no seam between the caps and the middle; nothing in the
     middle stretched (the shimmer, the border); the caps keep their radius; both labels readable halfway;
-    the last frame equals `pill.png`.
+    the last frame equals `pill.png`. For the switch images at 0, 50 and 100% [L-C6]: the new view sits on
+    top of the old piece; the old piece ends at the window's edge, with nothing drawn outside it; at 50%
+    both are readable and neither is cut inside the window; the 100% image equals the new view's own image.
 - **The frame probe, a smoke check** [I-A7, I-C11, J-A12, D-11].
   - `pages::pill-motion-frames` records the animation-frame intervals over a fixed 300 ms after each step
     of a scripted sequence.
@@ -539,10 +573,16 @@ pub struct Motion {
     working shimmer. Then it waits one more frame and calls `pill_settled(serial)`.
   - With nothing finite animating (an equal width, a size change under Reduce motion), it answers two
     frames after the change.
-  - For a card with a `motion_serial`, it answers two frames after the card is drawn or removed.
+  - For a card with a `motion`, it answers two frames after the card is drawn or removed, naming
+    `motion.serial` [L-C2].
   - After a `Stage`, it answers the `Stage`'s serial on the second animation frame after its stage box is laid
     out [J-A6, K-C2]. The recording pill's `pill_drawn` stays as today.
   - A newer motion drops the older wait.
+- **The page's lines in the rig's log** [L-A11]. `rig.rs` has no channel from the page. The page keeps its
+  own `resize` events, with `innerWidth`, `innerHeight` and a time, in a bounded array on `window` (at most
+  32 entries), always on, with no command. The e2e lib reads it with its `js` helper
+  (`rig-e2e-lib.sh:240`) after each step and merges it with the rig's event log by time. Nothing rig-only
+  is in a release build: the array has no reader there.
 - **Reduce motion.** The 120 ms fade is the sheet's. `docs/DESIGN.md` (Reduce motion) is amended in slice 3:
   durations become 0, recording and locked appear at once, and the other pill states, cards and the sheet
   cross-fade over 120 ms instead [C7].
@@ -587,7 +627,7 @@ Master never breaks between slices [H-C2, I-A6, I-C5, J-A5, J-C9]:
    - the web view at the stage's size, the launch order and the launch stage, and R-7's block;
    - R-18's re-stage at rest with its triggers, the `Stage` answer, and `Snap`;
    - the page's stage box with every view at its `frame`, and the click rule of R-16;
-   - the rig's `POST /rig/bubble-drop/<place>` and the event log's lines (AC-5);
+   - the rig's `POST /rig/bubble-drop/<place>`, the event log's lines and the page's `resize` array (AC-5);
    - the e2e checks of AC-5, the memory check of AC-13, and the hosted `measure-pill.sh` (AC-9).
 
    No motion and no wait yet: a `Switch` applies at once with no fade until slice 3.
@@ -597,12 +637,19 @@ Master never breaks between slices [H-C2, I-A6, I-C5, J-A5, J-C9]:
    - the shadow off at an exit's start through `apply_sync`, and the shadow computed again after each
      applied step and twice during each motion, a switch included (R-12);
    - the Reduce motion amendment to `docs/DESIGN.md`;
-   - the page checks (`pages::pill-motion-*`, `pages::pill-switch-crossfade`) and the look images;
+   - the page checks (`pages::pill-motion-*`, `pages::pill-switch-crossfade`,
+     `pages::pill-switch-old-view-takes-nothing`) and the look images;
+   - card shrinks (a card giving way to a smaller card) stay at once until slice 4, which brings the
+     card's answer, so no card waits the full 0.4 s for an answer that does not exist yet [L-C9];
    - the live checks of AC-2, AC-3 and AC-11, the e2e switch checks of AC-15 and AC-9's switch case, and the
      pill images of `live::pill_shadow_look`, the exit's included, since the shadow off at an exit lands
      here (rule 976) [K-C10];
-   - `pill.png` approved again [C11].
-4. Cards with `motion_serial`, `card-keys` on the main-thread path, the card cases of AC-3 and AC-6, and the
+   - `pill.png` approved again [C11];
+   - **before it merges, D-15's veto card goes to the owner** through the coordinator, with the 50% images
+     of both options from the pages job: the cut-off piece of the sheet fading where the pill appears, and
+     the whole sheet going at once [L-C6]. If he vetoes, the switch's old view is removed on the first
+     frame and the pull request changes before it merges.
+4. Cards with `motion`, `card-keys` on the main-thread path, the card cases of AC-3 and AC-6, and the
    card images of the shadow's live look check (AC-10).
 
 ## Acceptance criteria
@@ -648,8 +695,8 @@ Master never breaks between slices [H-C2, I-A6, I-C5, J-A5, J-C9]:
     outside the window), and a narrow area that shrinks the frame to its room.
 - **AC-5** One step, and the web view's size changed only at rest, with no view shown, or in a `Snap`
   [G-A9, G-C3, G-C6, H-C5, I-A1, I-A4, I-A11, I-C1, J-A4, J-A6, J-C3, J-C7, K-A5, K-A6, K-A7, K-A8, K-A9,
-  K-C12, design B]:
-  [check: pill::motion::one_set_frame_then_the_event, pill::motion::every_visible_frame_lies_inside_the_stage, pill::motion::a_restage_only_at_rest, pill::motion::a_stage_at_rest_is_answered, pill::motion::a_view_before_the_stage_answer_shows_at_once, pill::motion::an_exit_before_the_stage_answer_is_an_exit, pill::motion::an_ordered_out_restage_needs_no_answer, pill::motion::a_drop_with_a_view_shown_keeps_the_stage, pill::motion::a_view_that_does_not_fit_after_a_drag_snaps, pill::motion::bubble_built_restages_at_rest, e2e::pill_page_never_resizes, e2e::pill_web_view_size_is_fixed, e2e::pill_drop_restages_at_rest]
+  K-C12, L-A2, L-A3, L-A8, L-A10, L-C3, L-C4, design B]:
+  [check: pill::motion::a_snap_sends_the_stage_before_the_view, pill::motion::only_the_first_view_after_a_drag_snaps, pill::motion::the_stage_serial_is_its_own_counter, e2e::pill_view_after_a_shown_drop_snaps, pill::motion::one_set_frame_then_the_event, pill::motion::every_visible_frame_lies_inside_the_stage, pill::motion::a_restage_only_at_rest, pill::motion::a_stage_at_rest_is_answered, pill::motion::a_view_before_the_stage_answer_shows_at_once, pill::motion::an_exit_before_the_stage_answer_is_an_exit, pill::motion::an_ordered_out_restage_needs_no_answer, pill::motion::a_drop_with_a_view_shown_keeps_the_stage, pill::motion::a_view_that_does_not_fit_after_a_drag_snaps, pill::motion::bubble_built_restages_at_rest, e2e::pill_page_never_resizes, e2e::pill_web_view_size_is_fixed, e2e::pill_drop_restages_at_rest]
   - unit, on the `PanelOps` fake: `place`, `set_card_frame` and `place_sheet` each make one `set_frame` on
     the panel, with the web view's origin, and the event goes after it;
   - unit, on the fake: across a scripted sequence of pill states, a card, a smaller card, a Draft, the sheet
@@ -657,8 +704,14 @@ Master never breaks between slices [H-C2, I-A6, I-C5, J-A5, J-C9]:
   - unit, on the fake: a `set_stage` comes only at rest or with no view shown, or in a `Snap`, for each
     trigger of R-18 (a drop at rest, an exit's end, an area change, `bubble_built`, the native bubble on or
     off). A view before the `Stage` answer shows at once. An exit before it runs as any exit. An ordered-out
-    re-stage waits for no answer. A drop with a view shown keeps the stage, and the next view that does not
-    fit is a `Snap`;
+    re-stage waits for no answer. A drop with a view shown keeps the moved stage, and the next view that
+    does not fit is a `Snap`;
+  - unit, on the fake: `a_view_that_does_not_fit_after_a_drag_snaps` covers a grow that holds `old` and
+    still leaves the kept stage, which `step` tests first [L-C4]. `a_snap_sends_the_stage_before_the_view`:
+    one block of `set_stage`, the frame, `Stage` with a new serial, then the view, any fading old view
+    removed. `only_the_first_view_after_a_drag_snaps`: after a shown drag, at most one view snaps, the next
+    one moves, and the next rest re-stages to `stage(place, area)`. `the_stage_serial_is_its_own_counter`:
+    `Stage.serial` never takes the panel's generation [L-A10];
   - e2e: the stage is set before the page loads. From load to the end of a session of pill states, cards, a
     Draft and the sheet with no drag, the page records no `resize` event and `innerWidth` and
     `innerHeight` never change, apart from the launch stage and `bubble_built`'s re-stage (K-A7). It fails on
@@ -670,7 +723,12 @@ Master never breaks between slices [H-C2, I-A6, I-C5, J-A5, J-C9]:
   - e2e: the rig gains `POST /rig/bubble-drop/<place>`, which runs a real drop's code (a real drag is a live
     gesture, through `rig-live.sh`'s `logged_gesture`). With drops at rest between places, every `set_stage`
     is logged with no view shown, and every page `resize` matches one such `set_stage` by size. The match is
-    by size, not by order, because WebKit's `resize` comes on its own channel and may follow a later emit;
+    by size, not by order, because WebKit's `resize` comes on its own channel and may follow a later emit.
+    The page's `resize` lines come from its array, read after each step (the page section) [L-A11]. The
+    other assertions of AC-5 leave out `set_stage` lines logged as a `Snap` [L-A8];
+  - e2e, `pill_view_after_a_shown_drop_snaps` [L-A8]: with a pill shown, a drop at a place where the next
+    view (the sheet) does not fit the moved stage; the log shows one `set_stage` marked `Snap`, its `Stage`,
+    then the view; the view after it moves with no `set_stage`; and the next rest re-stages once;
   - these run the real app, so they prove the real stack never resizes the web view while a view shows,
     outside a `Snap`. They do not prove paint: slice 0b (b) speaks to that, and the same composited frame
     stays "not automated yet, #1210" (D-12).
@@ -689,14 +747,16 @@ Master never breaks between slices [H-C2, I-A6, I-C5, J-A5, J-C9]:
 - **AC-8** When the native panel takes the slot, the pill goes at once (`at_once`), with no wait.
   [check: pill::motion::the_native_panel_takes_the_slot_at_once]
 - **AC-9** Key-down to recording keeps its meaning and its budget [H-A6, I-A9, I-C5, J-A3, J-A15, J-C13,
-  K-A12, K-C11]:
+  K-A12, K-C11, L-C9]:
   [check: pill::motion::the_engine_never_waits, pages::pill-motion-recording-visible-first-frame, live::pill_drawn_after_key_down, e2e::key_down_to_recording_over_a_corner_third_sheet] [record: docs/results/<date>-pill-motion-key-down.md]
   - the engine never waits on the page. `the_engine_never_waits` fails if the engine's loop stops moving
     on while a fake page never answers;
   - the mark stays the recording pill's `pill_drawn`, as today: nothing is hidden (R-13);
   - e2e, the switch case (it was the hidden cut's case): the rig drops the bubble at a corner-third place
     (`POST /rig/bubble-drop/<place>`), opens the sheet (`/rig/shortcut`), and presses the dictation key
-    through the rig's input seam (spec 671), where the recording pill is a `Switch`. The same presses run
+    through the rig's input seam (spec 671), where the recording pill is a `Switch`. The run leaves
+    `HYPERME_NATIVE_PANEL` unset, so the web sheet opens: with the native quick panel there is no sheet
+    switch to measure. The same presses run
     from rest. It records key-down to `pill_drawn` in ms, at least 10 pairs, and fails when the median over
     the sheet is more than 33 ms (two frames) over the median from rest. When the median from rest is over
     200 ms, the VM stalled and the run is inconclusive, never green. It is e2e, not live: no real gesture or
@@ -722,7 +782,7 @@ Master never breaks between slices [H-C2, I-A6, I-C5, J-A5, J-C9]:
   applied step and each entry's answer; it is off from the start of each exit, through `apply_sync`
   [I-A6, I-C9, J-C12, K-C4, K-C10].
   [check: pill::motion::the_shadow_is_computed_again_during_a_motion, pill::motion::the_shadow_is_computed_again_after_a_step, pill::motion::the_shadow_is_computed_again_after_a_switch, pill::motion::the_shadow_is_off_during_an_exit, live::pill_shadow_look]
-  - unit, on the fake: a `Switch` invalidates the shadow right after its new frame, then at 40 and 220 ms
+  - unit, on the fake: a `Switch` invalidates the shadow right after its new frame, then at 40 and 260 ms
     from its start, and never turns it off;
   - unit, on the `PanelOps` fake, for the timing and the order;
   - live: `screencapture -l` without `-o` (so the native shadow is in the image) of the pill panel after an
@@ -736,15 +796,18 @@ Master never breaks between slices [H-C2, I-A6, I-C5, J-A5, J-C9]:
   out. Keystrokes typed during a sheet's exit reach the app that had them. The live check runs a rig build
   with `HYPERME_RIG_HOLD_SETTLED`, so the exit lasts 400 ms [J-A15].
   [check: pill::tests::key_back_passes_on_while_leaving, live::keys_reach_the_app_during_a_sheet_exit]
-- **AC-12** The stage [G-C4b, G-C5, H-A1, H-C3, H-C7, I-A1, I-A2, J-A9, J-A11]:
-  [check: geometry::tests::every_frame_fits_the_stage, pill::motion::the_stage_keeps_its_offset_on_a_drag, pill::motion::a_drop_at_rest_restages, pill::motion::a_drop_with_the_same_stage_does_not_restage, pill::motion::an_area_change_restages, pages::pill-stage-layout]
+- **AC-12** The stage [G-C4b, G-C5, H-A1, H-C3, H-C7, I-A1, I-A2, J-A9, J-A11, L-C5]:
+  [check: geometry::tests::every_frame_fits_the_stage, pill::motion::the_stage_keeps_its_offset_on_a_drag, pill::motion::a_drag_near_a_corner_keeps_the_view_inside_the_area, pill::motion::a_drag_that_changes_the_size_snaps_at_the_drop, pill::motion::a_drop_at_rest_restages, pill::motion::a_drop_with_the_same_stage_does_not_restage, pill::motion::an_area_change_restages, pages::pill-stage-layout]
   - every visible frame a view can take at a bubble place lies inside `geometry::stage` for that place. The
     test builds those frames apart from `stage`: each pill width from `width_for`'s range, each card from
     `room(.., Beside)` (`native_bubble::card_room`), the sheet from `geometry::sheet(.., SHEET_DEFAULT)`
     (`sheet_panel.rs:430`), and the Draft. `stage` can then live in `hyperme_core::geometry`. The cases
     cover the left, middle and right thirds of the top and bottom edges, both side edges, each clamp, a
     narrow area, and no bubble;
-  - while a view shows, a bubble drag keeps the stage at the same offset from the window. A drop at rest
+  - while a view shows, a bubble drag moves the window and the stage by the view's frame delta from
+    `grow_from`. Near a corner, a 420 pt pill and a wide card stay clamped inside the area, 12 pt in, at
+    the place today's `place_current` gives, and their size never changes during the drag. A drag whose
+    drop gives another size or edge ends in a `Snap` at the drop. A drop at rest
     re-stages once, never on each move, and only when `stage(place, area)` changed. A change of the usable
     area re-stages at rest;
   - the page lays each view out at its payload's `frame` in the stage box; a viewport of another size moves
@@ -769,24 +832,34 @@ Master never breaks between slices [H-C2, I-A6, I-C5, J-A5, J-C9]:
   - at the default place, the same dictation goes through R-6: the sheet's frame holds the pill's, so it
     waits;
   - at a corner-third place, opening the sheet over a shown pill (`runtime.rs:1543`) is a `Switch`;
+  - `Snap` is tested before `Grow`: a `new` that holds `old` but leaves the kept stage is a `Snap` [L-C4];
   - `the_switch_pairs`: a table over every pair of kinds (each pill width, card, Draft, sheet) and every
     place class (the default place, the middle third, a corner third, each side edge, a clamp, no bubble)
-    asserts which pairs are `Grow`, `Shrink` and `Switch`. The `Switch` rows are D-15's list, and the test
-    fails if `step` makes a `Switch` the table does not name [K-C5];
+    asserts which pairs are `Grow`, `Shrink` and `Switch`. The `Switch` rows are D-15's closed list, pairs
+    whose frames do not overlap included, and the test fails if `step` makes a `Switch` the list does not
+    name [K-C5, L-A5, L-C9];
   - `step(None, new)` is a `Grow` when `new` fits the stage and a `Snap` when it does not, with the bubble
     (at rest) and without it (ordered out).
-- **AC-15** A switch never hides and never goes blank [design B]:
-  [check: pill::motion::a_switch_never_hides_or_restages, pages::pill-switch-crossfade, e2e::pill_switch_never_hides]
+- **AC-15** A switch never hides, and its old view takes nothing [design B, L-A1, L-A6, L-A7, L-C1, L-C6,
+  L-C7]:
+  [check: pill::motion::a_switch_never_hides_or_restages, pages::pill-switch-crossfade, pages::pill-switch-old-view-takes-nothing, e2e::pill_switch_never_hides]
   - unit, on the `PanelOps` fake: a `Switch` makes one `set_frame` and the emit, and no `set_stage`, no
-    order-out and no mouse change. The seam has no hide, and the fake fails any alpha or hidden change;
-  - page: for the scripted switches (the corner-third sheet to a pill and back, the sheet to a card, a
-    Draft to a pill, a card to a pill), paused at 0, 50 and 100% with `currentTime`: the old view's
-    opacity goes down from 1 and the new one's goes up (or is 1 for recording and locked), both are in the
-    DOM until 100%, and at every animation frame at least one of them has opacity over 0. It fails on a
-    frame with neither;
-  - e2e: the rig build logs every change of the window's `alphaValue` and of the WKWebView's
-    `alphaValue` or `hidden`. Across a session of the same switches, the log has none, and no `set_stage`
-    while a view is shown.
+    order-out and no mouse change. The seam cannot hide anything, so the fake's alpha check of the sixth
+    draft, which could never fail, is dropped [L-A6, L-C7];
+  - page, `pill-switch-crossfade`: for the scripted switches of D-15, paused at 0, 50 and 100% with
+    `currentTime`, it counts each view only where its box meets the fixture's `window`. Where the old view
+    meets the window, its opacity goes down from 1 and the new one's goes up (or is 1 for recording and
+    locked), both are in the DOM until 100%, and the new view is on top. Where the old view's part inside
+    the window is empty, the switch is checked as an entry (AC-1). It does not claim "never blank": a
+    switch with a small or empty old part looks like an entry from opacity 0 [L-C6];
+  - page, `pill-switch-old-view-takes-nothing`: from the switch's first frame, the old view is `inert` and
+    has `pointer-events:none`. A click on its fading piece (a sheet's task tick, its ask button, a card's
+    button) and a key on it call nothing [L-A1, L-C1];
+  - e2e: the rig build observes, by key-value observing and the window's occlusion notification, the
+    window's `alphaValue`, `isVisible` and `occlusionState` and the WKWebView's `alphaValue` and `hidden`,
+    and writes each change to the event log. That code is under `#[cfg(feature = "rig")]`. Across a session
+    of the same switches the log shows none of these changes, and no `set_stage` while a view is shown
+    [L-A7].
 
 ## Prior art and reuse
 
@@ -819,8 +892,9 @@ No new crate. `NSAnimationContext` is not needed: the page draws the motion.
 ## Non-goals
 
 - Today's task rows: the owner chose their hover (#1048).
-- Entry motion of their own for cards, the sheet and the Draft: they keep their rise and only stop being
-  clipped. Their exit is R-2's [I-C13].
+- Entry motion of their own for cards, the sheet and the Draft. The sheet keeps its rise (`.sheet-frame`,
+  `pill.css:16` to `:20`); command and alert cards keep appearing at once, as today; all of them only stop
+  being clipped. Their exit is R-2's [I-C13, L-A4].
 - The pill panel following the bubble's 180 ms glide. That is a follow-up, `NSAnimationContext` over
   `GLIDE_MS`.
 - The native quick panel's motion, which belongs to spec 1049.
@@ -834,7 +908,16 @@ No new crate. `NSAnimationContext` is not needed: the page draws the motion.
   "a command card was confirmed while hidden": nothing is hidden while a view shows (design B, AC-15)
   [J-A1, J-C1, J-C2, K-C1, K-C6].
 - "A switch showed a blank panel for a frame": both views are in the DOM through the crossfade, and AC-15's
-  page check fails on a frame with neither.
+  page check counts them inside the window. A switch whose old part inside the window is empty looks like
+  an entry, as D-15 says.
+- "A click on the fading sheet ticked a task" or "acted on the new card": the old view is `inert` with
+  `pointer-events:none` from the first frame (R-16, AC-15) [L-A1, L-C1].
+- "A 420 pt pill slid off screen during a drag near a corner": the window and stage move by the view's own
+  frame delta, clamped as today (R-15, AC-12) [L-C5].
+- "A slow page's exit ended at `SETTLE_WAIT`, and the re-stage that followed showed the fading view's last
+  layout for a frame": named, not prevented. A re-stage at rest assumes nothing is drawn, and an exit ended
+  by its cap may still be drawing its last frame. The ghost lasts one frame, only on a page slow enough to
+  miss 0.4 s (the architect's residual).
 - "The exit left a dead window that ate a click, with no bubble": R-3, `PANEL_STATE`, and AC-2's checks.
 - "After the first exit without the bubble, nothing took a click again": `panel_sync` sets the mouse in
   both modes, and AC-2 checks a later click [N2].
@@ -944,7 +1027,7 @@ No new crate. `NSAnimationContext` is not needed: the page draws the motion.
     - the page sees no `resize` and no change of its inner size while a view shows, outside a `Snap`;
     - the web view's size changes only at rest; its place changes while a view shows only with the window,
       in a drag;
-    - a switch never hides anything and never draws a frame with no view (AC-15);
+    - a switch never hides anything, and its fading old view takes no click or key (AC-15);
     - every frame change is one `setFrame:display:` after the web view's origin and before the emit;
     - the capsule's box stays inside the window's frame at every animation frame;
     - only `transform` and `opacity` animate (AC-3, AC-5, AC-12).
@@ -952,7 +1035,7 @@ No new crate. `NSAnimationContext` is not needed: the page draws the motion.
     screen in the same composited frame. That is D-12.
 - **D-9** The shadow during motion (the coordinator, 22 December 2026; default, owner may veto) [H-A7].
   - The shadow is computed again twice during each motion, timed from the motion's start as today (40 and
-    220 ms), and after each step (R-12). It may lag a moment and catch up.
+    260 ms) [L-A9], and after each step (R-12). It may lag a moment and catch up.
   - The design pass judges it on the live check's images after each step (AC-10).
   - The moment it lags has no machine check: "not automated yet, #1211"
     [I-C9].
@@ -991,32 +1074,50 @@ No new crate. `NSAnimationContext` is not needed: the page draws the motion.
   `Snap`, with today's flicker of a frame. It goes to the owner only if (a) actually fails; nothing is asked
   now.
 - **D-14** The next view after a drag (the coordinator, 22 December 2026; default, owner may veto) [I-C1,
-  J-A9, design B]. The delay of the fifth draft is gone. When a drag or a change of the usable area ends
-  with a view shown, the stage keeps its offset and the re-stage waits for rest. The next view that fits
-  the kept stage moves as usual. One that does not fit is a `Snap`: it appears at once, with no motion, as
-  every view does today, and may show today's flicker of a frame. After the next rest the stage is current
-  again.
+  J-A9, L-C5, design B].
+  - During a drag with a view shown, the view moves as today: it stays clamped inside the area and keeps
+    its size, because the window and the stage move by the view's own frame delta (R-15).
+  - When the drop gives the view another size or edge, the view snaps to it at the drop.
+  - Otherwise the stage keeps its moved place and the re-stage waits for rest. Only the first next view that
+    does not fit is a `Snap`: it appears at once, with no motion, as every view does today, and may show
+    today's flicker of a frame. After it the views move again, and the stage re-places at the next rest.
 - **D-15** A switch between frames that are not nested: the clipped crossfade (the coordinator, 22 December
-  2026; default, owner may veto) [J-C6, K-C5, design B].
+  2026; default, owner may veto) [J-C6, K-C5, L-A5, L-C6, L-C9, L-C10, design B].
   - **The earlier answer, superseded.** The owner's answer of 22 December 2026, by button through the
     coordinator, was "Sí, me vale" to a blank of a frame or two, up to 0.4 s, at a corner-third `Cut`
     (opening the sheet over a pill, or starting a dictation with the sheet open). It stays in the record.
-    Design B replaces that blank with a better behaviour, so the blank no longer happens.
-  - **What he sees now.** The new view's frame applies at once. Outside it, the old view is gone at once;
-    inside it, the old view fades out over about 180 ms while the new one comes in. The panel is never blank.
-  - **The full list of switches**, the `Switch` rows of `geometry::tests::the_switch_pairs` (AC-14):
-    - at a corner third, where the sheet sits beside Hyper and pills and cards sit above: the sheet to or
-      from any pill; the sheet to or from a card; a Draft to or from a pill or a card;
-    - at any place: a card to or from a pill that does not lie inside it (a pill wider than the card, or at
-      another x);
-    - any other pair whose frames are not nested at a clamp or a narrow area, as the table finds them.
+    Design B replaces that blank, so the blank no longer happens.
+  - **What he sees, in plain words** (the card's wording): "At a corner, when you start a dictation with the
+    sheet open, the sheet goes at once except a cut-off piece where the pill appears, and that piece fades
+    in about 0.2 s."
+    - The new view sits on top of the fading piece.
+    - The shadow is the piece's rectangle until the page's answer or the shadow's timer (R-12).
+    - When the old view's part inside the new view's frame is small or empty, the switch looks like an entry.
+  - **The card** carries the 50% images of both options from the pages job: the cut-off piece fading, and
+    the whole sheet going at once. It goes to him before slice 3 merges (Slices). It also says that the
+    native quick panel by default (spec 1049, slice 7) removes most sheet switches, since the web sheet is
+    then not drawn.
+  - **The closed list of switches.** These are the `Switch` rows of `geometry::tests::the_switch_pairs`
+    (AC-14); every other pair is a `Grow` or a `Shrink`:
+    - at a corner third of the top or bottom edge, where the sheet sits beside Hyper and pills and cards sit
+      above or below it: the sheet to or from each pill width; the sheet to or from a card; a Draft to or
+      from each pill width; a Draft to or from a card;
+    - at either side edge, the same four rows;
+    - at every place, and with no bubble: a card to or from a pill wider than the card (over 360 pt);
+    - in these rows, the frames of the sheet or a Draft and a pill may not overlap at all. Then only the
+      entering view shows, as an entry.
+
+    At the default place and the middle third, the sheet, the Draft, cards and pills up to 360 pt are
+    nested, so they grow or shrink. If slice 1's table finds a row this list does not hold, slice 1 stops
+    and the row goes on D-15's card before slice 3 merges; the list never grows silently.
 - **D-16** Withdrawn with the hide (design B). The fifth draft's conditional card on drawing while hidden no
   longer applies: nothing is hidden.
-- **D-17** An unpainted strip for recording in a switch (a conditional decision card). If slice 0b (b) finds
-  that a newly shown part of the web view is unpainted on the first frame, the recording and locked pills,
-  which fill it at once at full opacity, draw their first frame in a switch at opacity 0. That costs the
-  dictation's first frame and touches D-4. It goes to the owner only if (b) finds the strip; nothing is
-  asked now.
+- **D-17** An unpainted strip for a view that fills at once (a conditional decision card) [L-A4, L-C8]. If
+  slice 0b (b) finds that a newly shown part of the web view is unpainted on the first frame, the views that
+  fill it at once at full opacity (recording, locked, command and alert cards) draw their first frame in a
+  `Grow` or a `Switch` at opacity 0. That costs one frame and touches D-4. It goes to the owner only if (b)
+  finds the strip; nothing is asked now. If (b) is inconclusive, no check sees that first frame on screen:
+  "not automated yet, #1216".
 
 ## Budgets
 
