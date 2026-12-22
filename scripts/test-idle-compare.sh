@@ -358,6 +358,63 @@ for bad in "home not-opened" "home not-closed" ""; do
     ! grep -q "verdict:" "$work/out" &&
     pass "AC-4: '${bad:-no home line}' is not measured" || fail "AC-4: '${bad:-no home line}' gave: $(cat "$work/out")"
 done
+# AC-4: home_once itself, the real function of idle-compare.sh, read out of it and run here with
+# a stand-in gesture helper (HM_GESTURE) and a `sleep` that returns at once. Nothing is started
+# and nothing clicked, and the runner guard of --home is untouched: only the function is run.
+# Each state it prints is then fed to a --home run, so a Home that never closes is a round not
+# measured, end to end.
+sed -n '/^gesture() {$/,/^}$/p; /^home_once() {$/,/^}$/p' "$compare" > "$work/home_once.sh"
+grep -q '^gesture() {$' "$work/home_once.sh" && grep -q '^home_once() {$' "$work/home_once.sh" ||
+  fail "AC-4: gesture or home_once not found in idle-compare.sh"
+mkdir -p "$work/nosleep"
+printf '#!/bin/sh\nexit 0\n' > "$work/nosleep/sleep"
+# HOME_MODE: closes (Home is open until its close button is clicked), stays (its frame never goes
+# away), never (it never opens). A click is written to $HOME_STATE/close-pid.
+cat > "$work/gesture" <<'SH'
+#!/bin/sh
+case "$1:$HOME_MODE" in
+  frame:never) exit 1 ;;
+  frame:stays) exit 0 ;;
+  frame:closes) [ ! -f "$HOME_STATE/closed" ]; exit $? ;;
+  close:*) echo "$2" > "$HOME_STATE/close-pid"; [ "$HOME_MODE" != closes ] || : > "$HOME_STATE/closed"; exit 0 ;;
+  *) exit 2 ;;
+esac
+SH
+chmod +x "$work/nosleep/sleep" "$work/gesture"
+home_run() { # MODE: what home_once prints for a copy of pid 4242
+  rm -rf "$work/hs"; mkdir -p "$work/hs"
+  (
+    HM_GESTURE="$work/gesture" HOME_MODE="$1" HOME_STATE="$work/hs" PATH="$work/nosleep:$PATH"
+    export HM_GESTURE HOME_MODE HOME_STATE PATH
+    # shellcheck source=/dev/null
+    . "$work/home_once.sh"
+    home_once 4242
+  )
+}
+h=$(home_run closes)
+[ "$h" = "home closed" ] && [ "$(cat "$work/hs/close-pid" 2>/dev/null)" = 4242 ] &&
+  pass "AC-4: home_once: Home that closes after the click is 'home closed'" ||
+  fail "AC-4: home_once on a Home that closes gave '$h'"
+samples homereal "$same" "$same"
+extra homereal "$(w3 "home closed")" "home closed|home closed|$h"
+[ "$(run homereal --home "$dev_a" "$dev_b")" = 0 ] &&
+  pass "AC-4: home_once's 'home closed' is a measured round" || fail "AC-4: home closed from home_once: $(cat "$work/out")"
+h=$(home_run stays)
+[ "$h" = "home not-closed" ] && [ "$(cat "$work/hs/close-pid" 2>/dev/null)" = 4242 ] &&
+  pass "AC-4: home_once: Home whose frame never goes away is 'home not-closed'" ||
+  fail "AC-4: home_once on a Home that stays gave '$h'"
+extra homereal "$(w3 "home closed")" "home closed|home closed|$h"
+[ "$(run homereal --home "$dev_a" "$dev_b")" = 2 ] && grep -q "NOT MEASURED: round 3 of after: Home not-closed" "$work/out" &&
+  ! grep -q "verdict:" "$work/out" &&
+  pass "AC-4: home_once's 'home not-closed' is a round not measured" || fail "AC-4: home not-closed from home_once: $(cat "$work/out")"
+h=$(home_run never)
+[ "$h" = "home not-opened" ] && [ ! -f "$work/hs/close-pid" ] &&
+  pass "AC-4: home_once: Home that never opens is 'home not-opened', with no click" ||
+  fail "AC-4: home_once on a Home that never opens gave '$h'"
+extra homereal "$(w3 "home closed")" "home closed|home closed|$h"
+[ "$(run homereal --home "$dev_a" "$dev_b")" = 2 ] && grep -q "NOT MEASURED: round 3 of after: Home not-opened" "$work/out" &&
+  ! grep -q "verdict:" "$work/out" &&
+  pass "AC-4: home_once's 'home not-opened' is a round not measured" || fail "AC-4: home not-opened from home_once: $(cat "$work/out")"
 # AC-4: --home starts a copy, opens a window and clicks: refused off a hosted Mac runner.
 set +e
 env -u HM_IDLE_SAMPLER sh "$compare" --home --settle 1 --seconds 1 --rounds 1 "$dev_a" "$dev_b" >"$work/out" 2>&1
