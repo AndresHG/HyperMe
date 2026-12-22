@@ -948,6 +948,7 @@ ask_box="$work/ask-box"
 data_dir="$work/ask-box/data"
 # The app's own marks of this run (each event Swift sent, each close and its cause), for outside/.
 export HYPERME_PERF_LOG="$work/ask-box-marks.tsv"
+: > "$HYPERME_PERF_LOG" # Swift marks only a file that is there
 if [ -n "${RIG_READER:-}" ] && HYPERME_NO_WALKTHROUGH=1 start_app ask-box "data_dir = \"$data_dir\"
 logs_dir = \"$work/ask-box/logs\"
 [speech]
@@ -1101,6 +1102,10 @@ title = \"Water the plants\""; then
         watching() { grep -q '^ready ' "$d/presses.txt"; }
         until_n 5 watching || true
       fi
+      # Whether the app's two monitors were on before the press (its last word on each).
+      for who in hyper panel; do
+        cut -f1 "$HYPERME_PERF_LOG" 2> /dev/null | grep -E "^outside $who (on|off|refused)$" | tail -1
+      done > "$d/armed.txt" || true
       marks_from=$(($(wc -l < "$HYPERME_PERF_LOG" 2> /dev/null || echo 0) + 1))
       "$gesture" click $((field_x + 4)) $((field_y + field_h / 2))
       until_n 5 panel_gone && echo yes > "$d/gone"

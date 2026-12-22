@@ -355,13 +355,16 @@ public final class BubbleController {
             ) { [weak self] _ in
                 MainActor.assumeIsolated { self?.clickedOutside() }
             }
+            perfMark(outside == nil ? "outside hyper refused" : "outside hyper on")
         } else if !open, let monitor = outside {
             NSEvent.removeMonitor(monitor)
             outside = nil
+            perfMark("outside hyper off")
         }
     }
 
     func clickedOutside() {
+        perfMark(state.sheetOpen ? "outside hyper heard" : "outside hyper heard closed")
         guard state.sheetOpen else { return }
         emit(BubbleEvent(kind: .clickedOutside))
     }

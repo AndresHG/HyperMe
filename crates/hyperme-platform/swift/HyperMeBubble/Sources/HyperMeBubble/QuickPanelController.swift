@@ -215,13 +215,17 @@ final class QuickPanelController {
             outside = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown]) { [weak self] _ in
                 MainActor.assumeIsolated { self?.clickedOutside() }
             }
+            perfMark(outside == nil ? "outside panel refused" : "outside panel on")
         } else if !on, let monitor = outside {
             NSEvent.removeMonitor(monitor)
             outside = nil
+            perfMark("outside panel off")
         }
     }
 
     func clickedOutside() {
+        // Issue 1213: that the press was heard, also when the panel does not count as visible.
+        perfMark(panel?.isVisible == true ? "outside panel heard" : "outside panel heard hidden")
         guard panel?.isVisible == true else { return }
         emit(.dismissed)
     }

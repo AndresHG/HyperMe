@@ -606,12 +606,13 @@ panel_esc_back_verdict() {
 }
 
 # press_heard <folder>: how far an outside press came (#1213): what another app's monitor and event
-# tap heard (scripts/rig-press-watch.swift), and the app's own marks after it.
+# tap heard (scripts/rig-press-watch.swift), whether the app's monitors were on, and its marks after it.
 press_heard() {
-  local heard marks
+  local heard armed marks
   heard=$(grep -oE '^(monitor|tap) ' "$1/presses.txt" 2> /dev/null | tr -d ' ' | sort -u | paste -sd ' ' -)
   marks=$(cut -f1 "$1/marks.txt" 2> /dev/null | paste -sd ',' -)
-  echo "another app heard it by: ${heard:-nothing}; the app's marks after it: ${marks:-none}"
+  armed=$(paste -sd ',' "$1/armed.txt" 2> /dev/null)
+  echo "another app heard it by: ${heard:-nothing}; the app's monitors before it: ${armed:-no mark}; the app's marks after it: ${marks:-none}"
 }
 
 # panel_click_outside_verdict <folder>: 5.5: a real click at the start of the fixture's field

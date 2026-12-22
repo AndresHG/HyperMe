@@ -1477,7 +1477,6 @@ final class HyperSpike {
 
     private let view: BubbleView
     private let log: FileHandle?
-    private let perfLog = ProcessInfo.processInfo.environment["HYPERME_PERF_LOG"]
     /// Keeps App Nap from deferring the phase timers (in the first run the "still" phase started
     /// 70 s late, 3 December 2026). Ended when the plan's last phase starts, since it also keeps
     /// the Mac from sleeping when idle.
@@ -1503,7 +1502,7 @@ final class HyperSpike {
         // The listening frame is handed to the render server here.
         view.onListening = { [weak self] in
             CATransaction.flush()
-            self?.perfMark("hyper listening")
+            perfMark("hyper listening")
         }
         let plan: [(at: Double, name: String, mode: HyperMode, fakeLevel: Bool)]
         if Self.gatePlan {
@@ -1544,13 +1543,6 @@ final class HyperSpike {
     private func mark(_ phase: String) {
         let line = "\(phase) \(ProcessInfo.processInfo.systemUptime)\n"
         log?.write(Data(line.utf8))
-    }
-
-    private func perfMark(_ name: String) {
-        guard let perfLog, let file = FileHandle(forWritingAtPath: perfLog) else { return }
-        file.seekToEndOfFile()
-        file.write(Data("\(name)\t\(clock_gettime_nsec_np(CLOCK_UPTIME_RAW))\n".utf8))
-        try? file.close()
     }
 }
 #else
