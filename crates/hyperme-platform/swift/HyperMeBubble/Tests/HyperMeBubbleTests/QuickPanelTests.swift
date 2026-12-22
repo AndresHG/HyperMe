@@ -397,6 +397,39 @@ final class QuickPanelTests: XCTestCase {
         c.apply(.close(cause: 0))
     }
 
+    /// #1212, spec 1049 AC-9: with the cursor in the box the sheet's keys are let go and the
+    /// panel is key, so ⌘1 to ⌘3 reach it: each reports `tab` with its number, as a tab press,
+    /// a held key's repeats taken but not reported; ⌘4 is taken and does nothing (5.7); a plain
+    /// digit, ⌘⇧2, and any key without the keyboard are not the panel's.
+    func testCommandDigitsInTheBoxReportTheTab() throws {
+        let c = makeController()
+        open(c)
+        let panel = try XCTUnwrap(c.panel)
+        func key(_ code: UInt16, _ chars: String, _ flags: NSEvent.ModifierFlags, repeats: Bool = false) throws -> NSEvent {
+            try XCTUnwrap(NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0,
+                windowNumber: panel.windowNumber, context: nil, characters: chars,
+                charactersIgnoringModifiers: chars, isARepeat: repeats, keyCode: code))
+        }
+        events = []
+        XCTAssertFalse(panel.performKeyEquivalent(with: try key(19, "2", .command)), "no keyboard")
+        XCTAssertTrue(events.isEmpty)
+        c.apply(.focusBox(true))
+        events = []
+        XCTAssertTrue(panel.performKeyEquivalent(with: try key(19, "2", .command)))
+        XCTAssertTrue(panel.performKeyEquivalent(with: try key(18, "1", .command)))
+        XCTAssertTrue(panel.performKeyEquivalent(with: try key(20, "3", .command)))
+        XCTAssertEqual(events.map(\.kind), [2, 2, 2])
+        XCTAssertEqual(events.map { object($0.json)?["n"] as? Int }, [1, 0, 2])
+        events = []
+        XCTAssertTrue(panel.performKeyEquivalent(with: try key(19, "2", .command, repeats: true)))
+        XCTAssertTrue(panel.performKeyEquivalent(with: try key(21, "4", .command)), "⌘4 reaches no app")
+        XCTAssertFalse(panel.performKeyEquivalent(with: try key(19, "2", [])))
+        XCTAssertFalse(panel.performKeyEquivalent(with: try key(19, "@", [.command, .shift])))
+        XCTAssertTrue(events.isEmpty)
+        c.apply(.close(cause: 0))
+    }
+
     /// A click in the ask box is a request (`ask_focus`, no bytes); without Rust's focus_box the
     /// panel still cannot become key and the box does not take the cursor.
     func testAskFocusWithoutFocusBoxLeavesThePanelUnableToBecomeKey() throws {
@@ -454,6 +487,12 @@ final class QuickPanelTests: XCTestCase {
         XCTAssertTrue(field.control(field, textView: NSTextView(), doCommandBy: escape))
         XCTAssertEqual(events.map(\.kind), [12])
         XCTAssertEqual(events[0].json, "")
+        // #1212, AC-9: Tab and ⇧Tab do nothing in the box: taken, never sent, the cursor kept.
+        events = []
+        for tab in [#selector(NSResponder.insertTab(_:)), #selector(NSResponder.insertBacktab(_:))] {
+            XCTAssertTrue(field.control(field, textView: NSTextView(), doCommandBy: tab))
+        }
+        XCTAssertTrue(events.isEmpty)
         // Other commands are the field editor's own.
         events = []
         XCTAssertFalse(field.control(field, textView: NSTextView(), doCommandBy: #selector(NSResponder.moveLeft(_:))))
