@@ -397,10 +397,13 @@ bubble_up() {
   rw list > "$work/windows.tsv" 2> /dev/null
   bubble_centre "$work/windows.tsv" "$pid" > /dev/null
 }
-# click_hyper <run>: a real click on Hyper where it is now (#1221). It waits up to 10 s for two
-# window lists 0.5 s apart to find Hyper at the same place (bubble_still), clicks there, and says
-# when Hyper is not where it was last found (hyper_at), or not at rest, which is then the evidence.
+# click_hyper <run>: a real click on Hyper where it is now (#1221). It waits up to about 10 s for
+# two window lists 0.5 s apart to find Hyper at the same place (bubble_still), clicks there, and
+# says when Hyper is not where it was last found (hyper_at), or not at rest. Each click's two lists
+# and the list after it are kept in hyper-clicks/ (<n>-rest, <n>-later, <n>-after), so a click that
+# hits Hyper and opens nothing can be read afterwards.
 hyper_at=""
+hyper_clicks=0
 # shellcheck disable=SC2329 # called through until_n
 hyper_rests() {
   rw list > "$work/windows.tsv" 2> /dev/null
@@ -409,17 +412,23 @@ hyper_rests() {
   rest=$(bubble_still "$work/windows.tsv" "$work/windows-later.tsv" "$pid")
 }
 click_hyper() {
-  local rest=""
-  if ! until_n 10 hyper_rests; then
-    say "#   $1: Hyper not at rest on screen in 10 s ($(bubble_centre "$work/windows-later.tsv" "$pid" || echo "no bubble")); no click"
+  local rest="" kept="$work/hyper-clicks"
+  hyper_clicks=$((hyper_clicks + 1))
+  mkdir -p "$kept"
+  if ! until_n 5 hyper_rests; then
+    cp "$work/windows-later.tsv" "$kept/$hyper_clicks-later.tsv" 2> /dev/null
+    say "#   $1: Hyper not at rest on screen in about 10 s (no single bubble, or it kept moving; hyper-clicks/$hyper_clicks-later.tsv); no click"
     return 1
   fi
+  cp "$work/windows.tsv" "$kept/$hyper_clicks-rest.tsv" 2> /dev/null
+  cp "$work/windows-later.tsv" "$kept/$hyper_clicks-later.tsv" 2> /dev/null
   if [ -n "$hyper_at" ] && [ "$rest" != "$hyper_at" ]; then
     say "#   $1: Hyper moved from $hyper_at to $rest since it was last found (#1221)"
   fi
   hyper_at=$rest
   # shellcheck disable=SC2086 # Hyper's "x y"
   "$gesture" click $hyper_at
+  rw list > "$kept/$hyper_clicks-after.tsv" 2> /dev/null
 }
 if until_n 30 bubble_up; then
   bubble=$(bubble_centre "$work/windows.tsv" "$pid")
