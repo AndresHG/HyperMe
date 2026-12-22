@@ -1592,12 +1592,13 @@ fn countdown(seen: &[Status]) -> Vec<(u64, bool)> {
         .collect()
 }
 
-/// #1233 AC-2, AC-4: held or hands-free, the last ten seconds are counted from 10 to 1, with one
-/// sound as they start.
+/// #1233 AC-2, AC-4: held or hands-free, the last ten seconds are counted from 10 to 1, each on
+/// its own second, with one sound as they start.
 #[tokio::test(start_paused = true)]
 async fn the_last_ten_seconds_are_counted_with_one_sound() {
     for hands_free in [false, true] {
         let log = Log::new();
+        let start = tokio::time::Instant::now();
         let speech = FakeSpeech::new(&log, "a very long dictation that goes on");
         let cleanup = FakeCleanup::new(&log, "A very long dictation that goes on.");
         let mut h = Harness::start(&log, speech, cleanup, settings());
@@ -1606,7 +1607,12 @@ async fn the_last_ten_seconds_are_counted_with_one_sound() {
         } else {
             h.send(Event::KeyDown).await;
         }
-        let seen = h.until(&Status::Transcribing).await;
+        let mut seen = Vec::new();
+        for left_s in (1..=10).rev() {
+            seen.extend(h.until(&Status::Ending { left_s, hands_free }).await);
+            assert_eq!(start.elapsed(), ms(300_000 - left_s * 1000));
+        }
+        seen.extend(h.until(&Status::Transcribing).await);
         let expected: Vec<_> = (1..=10).rev().map(|left| (left, hands_free)).collect();
         assert_eq!(countdown(&seen), expected);
         assert_eq!(log.at("sound Ending"), Some(290_000));
@@ -1635,6 +1641,28 @@ async fn a_release_ends_the_countdown() {
     let seen = h.until(&Status::Idle).await;
     assert_eq!(countdown(&seen), [(10, false), (9, false), (8, false)]);
     assert_eq!(log.at("finalize"), Some(292_500));
+}
+
+/// #1233 AC-2: the pill's stop button in the last ten seconds of a hands-free dictation ends the
+/// countdown, and the dictation is processed then.
+#[tokio::test(start_paused = true)]
+async fn the_stop_button_ends_the_countdown() {
+    let log = Log::new();
+    let speech = FakeSpeech::new(&log, "stopped just before the limit came");
+    let cleanup = FakeCleanup::new(&log, "Stopped just before the limit came.");
+    let mut h = Harness::start(&log, speech, cleanup, settings());
+    double_tap(&mut h, 200).await;
+    h.until(&Status::Ending {
+        left_s: 9,
+        hands_free: true,
+    })
+    .await;
+    tokio::time::sleep(ms(500)).await;
+    h.send(Event::Stop).await;
+    let seen = h.until(&Status::Idle).await;
+    assert_eq!(countdown(&seen), []);
+    assert_eq!(log.at("finalize"), Some(291_500));
+    assert_eq!(log.pasted(), ["Stopped just before the limit came."]);
 }
 
 /// #1233 AC-2: Esc in the last ten seconds ends the countdown, and nothing is pasted.
@@ -1699,7 +1727,21 @@ async fn the_warning_tone_is_taken_out_of_the_audio() {
         let log = Log::new();
         let speech = FakeSpeech::new(&log, "words around the warning sound here");
         let cleanup = FakeCleanup::new(&log, "Words around the warning sound here.");
-        let mut h = Harness::start(&log, speech, cleanup, settings());
+        let history = FakeHistory::new(&log);
+        let mut h = Harness::start_full(
+            &log,
+            speech,
+            cleanup,
+            settings(),
+            FakeFocus::textedit(),
+            history.clone(),
+        );
+        // The loudest sample History kept of the last frame.
+        let kept = || {
+            let audio = history.audio.lock().unwrap();
+            let frame = audio[&1].last_chunk::<480>().unwrap();
+            frame.iter().map(|s| i32::from(*s).abs()).max().unwrap()
+        };
         let hear = async |h: &mut Harness| {
             for _ in 0..5 {
                 h.send(Event::Audio(tone.clone())).await;
@@ -1718,6 +1760,7 @@ async fn the_warning_tone_is_taken_out_of_the_audio() {
             h.send(Event::Audio(second.clone())).await;
         }
         assert_eq!(hear(&mut h).await, 8000);
+        assert_eq!(kept(), 8000);
         tokio::time::sleep(ms(1000 * (1 + behind) + 100)).await;
         assert!(log.has("sound Ending"));
         for _ in 0..=behind {
@@ -1725,9 +1768,11 @@ async fn the_warning_tone_is_taken_out_of_the_audio() {
         }
         let heard = hear(&mut h).await;
         assert!(heard < 80, "{behind} s behind: {heard}");
+        assert!(kept() < 80, "{behind} s behind, in History: {}", kept());
         for _ in 0..2 {
             h.send(Event::Audio(second.clone())).await;
         }
         assert_eq!(hear(&mut h).await, 8000);
+        assert_eq!(kept(), 8000);
     }
 }
