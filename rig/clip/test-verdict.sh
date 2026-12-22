@@ -1,0 +1,54 @@
+#!/bin/sh
+# Tests rig/clip/verdict.sh, the verdict of spec 1192 slice 0b (b), offline on the stored samples
+# in rig/clip/samples (the harness itself runs only on a hosted Mac). The costly mistakes: a run
+# called clean when the capture saw an unpainted strip, a misaligned frame or a resize, or when a
+# frame came too late to say (the spec's thresholds, "Slice 0b", (b)); and a real strip hidden
+# because its frame was late.
+#
+#   sh rig/clip/test-verdict.sh
+set -eu
+
+here=$(cd "$(dirname "$0")" && pwd -P)
+# shellcheck source=rig/clip/verdict.sh
+. "$here/verdict.sh"
+failures=0
+
+# expect <sample> <want: clean|fail|inconclusive> <words the report must hold, or "">
+expect() {
+  out=$(clip_verdict "$here/samples/$1" 2>&1) && code=0 || code=$?
+  got=$(printf '%s\n' "$out" | sed -n 's/^overall \([a-z]*\).*/\1/p')
+  case "$got:$code" in clean:0 | fail:1 | inconclusive:2) ok=1 ;; *) ok=0 ;; esac
+  if [ "$got" = "$2" ] && [ "$ok" = 1 ] && { [ -z "$3" ] || printf '%s\n' "$out" | grep -qF "$3"; }; then
+    echo "ok $1: $2"
+  else
+    echo "not ok $1 (wanted $2${3:+ with \"$3\"}, got $got, exit $code)"
+    printf '%s\n' "$out" | sed 's/^/#   /'
+    failures=$((failures + 1))
+  fi
+}
+
+expect clean.tsv clean "case drag clean"
+expect strip.tsv fail "case switch fail: step 3 unpainted strip"
+expect unreadable.tsv fail "case clamp fail: step 1 unpainted strip"
+expect misaligned.tsv fail "case end fail: step 2 misaligned"
+expect late.tsv inconclusive "case centre inconclusive: step 2 frame 34.0 ms after the block"
+expect late-strip.tsv fail "case centre fail: step 2 unpainted strip"
+expect no-frame.tsv inconclusive "case drag inconclusive: step 4 no frame"
+expect other-size.tsv inconclusive "case centre inconclusive: step 3 shows another size"
+expect old-frame-clean.tsv inconclusive "case centre inconclusive: step 3 shows the old frame"
+expect resize.tsv fail "case drag fail: resize"
+expect resize-before.tsv clean ""
+expect inner-change.tsv fail "case switch fail: innerWidth or innerHeight changed"
+expect no-end.tsv inconclusive "the harness did not finish"
+expect strip-no-end.tsv fail "case switch fail: step 3 unpainted strip"
+expect missing-case.tsv inconclusive "case drag inconclusive: 0 of 4 steps"
+expect bad-baseline.tsv inconclusive "the baseline frame does not read the pattern"
+expect refused.tsv inconclusive "refused"
+if clip_verdict "$here/samples/none.tsv" > /dev/null 2>&1; then
+  echo "not ok a missing file is not clean"; failures=$((failures + 1))
+else
+  echo "ok a missing file is not clean"
+fi
+
+[ "$failures" = 0 ] || { echo "$failures failed"; exit 1; }
+echo "all passed"

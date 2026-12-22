@@ -1,0 +1,374 @@
+// Spec 1192, slice 0b (b): does the native layer land with the window? A throwaway harness, not
+// part of any product. One pill-sized NSPanel holds one WKWebView the size of a stage, pinned by
+// R-7's own block: no autoresizing, the web view's origin set explicitly to the stage's AppKit
+// origin minus the window's new AppKit origin, then one `setFrame:display:`, then the event that
+// draws (here a script call that counts the step), all inside one CATransaction with actions off.
+// Its page paints a known opaque pattern over the whole stage; ScreenCaptureKit captures the
+// window (an SCStream on it alone, without its shadow, as scripts/rig-windows.swift's `pixels`
+// does on spike/1192-setframe), and the first frame whose display time is after each block is
+// read against where the pattern must be.
+//
+//   swiftc -O rig/clip/Clip.swift -o clip && ./clip OUT.tsv
+//
+// The pattern: each stage point (x, y), from the stage's top-left, is drawn opaque as
+//   red = 17 * (x mod 16), green = 17 * (y mod 16), blue = 17 * (4 * (x / 16 mod 4) + (y / 16 mod 4))
+// so a point's place is read to the point, modulo 64, from its colour alone, with room for a
+// colour drift of 6 of 255. Page and capture are both sRGB. An error of a whole multiple of 64 pt
+// cannot be seen; no case moves anything that far without moving the stage with it.
+//
+// Cases (spec 1192, "Slice 0b", (b)), each four blocks: `centre` (the centre pin, grow and
+// shrink), `end` (the end pin, grow and shrink), `clamp` (a centred frame to a clamped one and
+// back), `switch` (the sheet at a corner third and a pill, frames not nested), `drag` (the window
+// and the web view moved together, position only).
+//
+// OUT gets, tab-separated (rig/clip/verdict.sh reads it):
+//   # clip display=WxH scale=S fps=F tick_ms=T stage=WxH clips_to_bounds=0|1 mode=sck
+//   inner -  W H                  the page's innerWidth and innerHeight before the first case
+//   baseline  UNPAINTED UNREADABLE MISALIGNED WORST  the first frame before any block
+//   step CASE N BLOCK_MS FRAME_MS SHOWN UNPAINTED UNREADABLE MISALIGNED WORST
+//       one a block: when the block ended and the first frame displayed after it (ms since the
+//       start, display time), which frame it shows (`new`, `old`, or `other` for a size neither
+//       had), and its points that are transparent (UNPAINTED, alpha under 250), opaque but not the
+//       pattern (UNREADABLE), or the pattern more than 1 pt from their place (MISALIGNED), with the
+//       worst error in points. FRAME_MS and the rest `-` when no frame came within 1.5 s.
+//   resize CASE W H               the page's `resize` event, with innerWidth and innerHeight
+//   inner CASE W H                the same, read at the end of each case
+//   # end                         written last; without it the run is inconclusive
+// A capture that cannot start writes `# refused WHY` and exits 3.
+//
+// Runs only on a GitHub-hosted macOS runner: the two checks of rig/probe/guard.sh, as the live
+// fixture (rig/fixture/Fixture.swift) makes them, before anything else.
+
+import AppKit
+import CoreMedia
+import QuartzCore
+import ScreenCaptureKit
+import WebKit
+
+let env = ProcessInfo.processInfo.environment
+// Two independent checks (rig/probe/guard.sh): the variables, and the machine. NSUserName reads
+// the login user from the system, so exporting variables on a person's Mac does not pass.
+guard env["GITHUB_ACTIONS"] == "true", env["RUNNER_ENVIRONMENT"] == "github-hosted",
+      NSUserName() == "runner", env["ImageOS"]?.hasPrefix("macos") == true else {
+    FileHandle.standardError.write("REFUSED: the clip harness runs only on a GitHub-hosted macOS runner\n".data(using: .utf8)!)
+    exit(2)
+}
+guard CommandLine.arguments.count == 2 else {
+    FileHandle.standardError.write("usage: clip OUT.tsv\n".data(using: .utf8)!)
+    exit(64)
+}
+
+FileManager.default.createFile(atPath: CommandLine.arguments[1], contents: nil)
+let out = FileHandle(forWritingAtPath: CommandLine.arguments[1])!
+let outLock = NSLock()
+func put(_ cells: [String]) {
+    outLock.lock()
+    defer { outLock.unlock() }
+    out.write((cells.joined(separator: "\t") + "\n").data(using: .utf8)!)
+}
+func refuse(_ why: String) -> Never {
+    put(["# refused " + why])
+    FileHandle.standardError.write("clip: \(why)\n".data(using: .utf8)!)
+    exit(3)
+}
+
+let start = DispatchTime.now().uptimeNanoseconds
+func ms(_ nanos: UInt64) -> String { String(format: "%.1f", Double(Int64(nanos) - Int64(start)) / 1e6) }
+
+/// Runs the main run loop until `done` or `seconds` have passed.
+func spin(_ seconds: Double, _ done: () -> Bool = { false }) {
+    let deadline = Date(timeIntervalSinceNow: seconds)
+    while Date() < deadline, !done() {
+        _ = RunLoop.main.run(mode: .default, before: Date(timeIntervalSinceNow: 0.005))
+    }
+}
+
+let app = NSApplication.shared
+app.setActivationPolicy(.accessory)
+guard let screen = NSScreen.screens.first else { refuse("no screen") }
+
+// The stage: 900 x 640 pt, at the bottom centre of the usable area; it fits the runner's
+// 1024 x 768 display and holds every frame below.
+let W = 900.0, H = 640.0
+let area = screen.visibleFrame
+var stage = CGRect(x: (area.midX - W / 2).rounded(), y: area.minY + 8, width: W, height: H)
+
+/// A view's frame in the stage, top-left points, to the window's AppKit frame.
+func appKit(_ f: CGRect, in s: CGRect) -> CGRect {
+    CGRect(x: s.minX + f.minX, y: s.maxY - f.maxY, width: f.width, height: f.height)
+}
+/// The window's top-left in the stage's own top-left points: where the pattern must be.
+func offset(_ window: CGRect, in s: CGRect) -> CGPoint {
+    CGPoint(x: window.minX - s.minX, y: s.maxY - window.maxY)
+}
+
+// Frames in the stage, top-left points, 12 pt from the edges as `geometry` lays them out.
+let pillCentre = CGRect(x: (W - 160) / 2, y: H - 52, width: 160, height: 40)
+let sheetCentre = CGRect(x: (W - 420) / 2, y: H - 532, width: 420, height: 520)
+let pillEnd = CGRect(x: W - 172, y: H - 52, width: 160, height: 40)
+let cardEnd = CGRect(x: W - 352, y: H - 212, width: 340, height: 200)
+let pillLeft = CGRect(x: 20, y: H - 52, width: 160, height: 40)     // centred on x = 100
+let cardClamped = CGRect(x: 12, y: H - 312, width: 420, height: 300) // centred on 100, clamped to 12
+let sheetCorner = CGRect(x: 12, y: H - 532, width: 420, height: 520)
+let pillRight = CGRect(x: W - 172, y: H - 52, width: 160, height: 40) // outside the sheet
+
+/// A block: the frame the window takes, and how far the stage moves with it (a drag).
+struct Block { let frame: CGRect; let move: CGPoint }
+func at(_ f: CGRect) -> Block { Block(frame: f, move: .zero) }
+let cases: [(String, [Block])] = [
+    ("centre", [at(sheetCentre), at(pillCentre), at(sheetCentre), at(pillCentre)]),
+    ("end", [at(cardEnd), at(pillEnd), at(cardEnd), at(pillEnd)]),
+    ("clamp", [at(cardClamped), at(pillLeft), at(cardClamped), at(pillLeft)]),
+    ("switch", [at(sheetCorner), at(pillRight), at(sheetCorner), at(pillRight)]),
+    ("drag", [Block(frame: pillCentre, move: CGPoint(x: 40, y: 20)), Block(frame: pillCentre, move: CGPoint(x: -80, y: 0)),
+              Block(frame: pillCentre, move: CGPoint(x: 40, y: -20)), Block(frame: pillCentre, move: CGPoint(x: 0, y: 0))]),
+]
+
+// The page: the pattern over the whole stage, one canvas pixel a point, scaled without smoothing;
+// it reports its size once drawn and every `resize`.
+let page = """
+<!doctype html><html><head><meta charset="utf-8"><style>
+html, body { margin: 0; padding: 0; overflow: hidden; background: transparent; }
+canvas { display: block; image-rendering: pixelated; }
+</style></head><body><canvas id="c"></canvas><script>
+const w = \(Int(W)), h = \(Int(H));
+const c = document.getElementById('c');
+c.width = w; c.height = h; c.style.width = w + 'px'; c.style.height = h + 'px';
+const ctx = c.getContext('2d', { colorSpace: 'srgb' });
+const img = ctx.createImageData(w, h);
+for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+  const i = (y * w + x) * 4;
+  img.data[i] = 17 * (x & 15); img.data[i + 1] = 17 * (y & 15);
+  img.data[i + 2] = 17 * ((((x >> 4) & 3) << 2) | ((y >> 4) & 3)); img.data[i + 3] = 255;
+}
+ctx.putImageData(img, 0, 0);
+let steps = 0;
+function step(n) { steps = n; }
+const post = (m) => window.webkit.messageHandlers.clip.postMessage(m);
+addEventListener('resize', () => post('resize ' + innerWidth + ' ' + innerHeight));
+requestAnimationFrame(() => requestAnimationFrame(() => post('ready ' + innerWidth + ' ' + innerHeight)));
+</script></body></html>
+"""
+
+final class Messages: NSObject, WKScriptMessageHandler {
+    var ready = false
+    var phase = "-"
+    func userContentController(_ c: WKUserContentController, didReceive m: WKScriptMessage) {
+        guard let body = m.body as? String else { return }
+        let words = body.split(separator: " ").map(String.init)
+        if words.first == "ready" {
+            ready = true
+        } else if words.first == "resize", words.count == 3 {
+            put(["resize", phase, words[1], words[2]])
+        }
+    }
+}
+let messages = Messages()
+let config = WKWebViewConfiguration()
+config.userContentController.add(messages, name: "clip")
+
+var window = appKit(pillCentre, in: stage)
+let panel = NSPanel(contentRect: window, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+panel.level = .statusBar
+panel.isOpaque = false
+panel.backgroundColor = .clear
+panel.hasShadow = false
+panel.hidesOnDeactivate = false
+panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
+let content = panel.contentView!
+// R-7: no autoresizing, both ways the spec names.
+content.autoresizesSubviews = false
+let web = WKWebView(frame: CGRect(x: 0, y: 0, width: W, height: H), configuration: config)
+web.autoresizingMask = []
+web.setValue(false, forKey: "drawsBackground")
+content.addSubview(web)
+web.setFrameOrigin(CGPoint(x: stage.minX - window.minX, y: stage.minY - window.minY))
+web.loadHTMLString(page, baseURL: nil)
+panel.orderFrontRegardless()
+spin(10) { messages.ready }
+guard messages.ready else { refuse("the page did not draw in 10 s") }
+
+// What the first frame after a block is read against.
+struct Expect {
+    let name: String, n: Int, blockNs: UInt64
+    let new: CGRect, newOffset: CGPoint, old: CGRect, oldOffset: CGPoint
+}
+
+/// One frame's points against the pattern, for a window whose top-left sits at `at` in the stage.
+/// BGRA pixels; each point read at its centre pixel.
+func readFrame(_ base: UnsafePointer<UInt8>, stride: Int, width: Int, height: Int, scale: Double,
+               at: CGPoint) -> (unpainted: Int, unreadable: Int, misaligned: Int, worst: Int) {
+    var unpainted = 0, unreadable = 0, misaligned = 0, worst = 0
+    func level(_ v: UInt8) -> Int? {
+        let n = (Int(v) + 8) / 17
+        return abs(Int(v) - 17 * n) <= 6 && n <= 15 ? n : nil
+    }
+    func wrap(_ d: Int) -> Int { let m = ((d % 64) + 64) % 64; return m >= 32 ? m - 64 : m }
+    for py in 0..<Int(Double(height) / scale) {
+        for px in 0..<Int(Double(width) / scale) {
+            let x = min(width - 1, Int((Double(px) + 0.5) * scale)), y = min(height - 1, Int((Double(py) + 0.5) * scale))
+            let p = base + y * stride + x * 4
+            if p[3] < 250 { unpainted += 1; continue }
+            guard let r = level(p[2]), let g = level(p[1]), let b = level(p[0]) else { unreadable += 1; continue }
+            let readX = r + 16 * (b >> 2), readY = g + 16 * (b & 3)
+            let err = max(abs(wrap(readX - px - Int(at.x.rounded()))), abs(wrap(readY - py - Int(at.y.rounded()))))
+            if err > 1 { misaligned += 1 }
+            worst = max(worst, err)
+        }
+    }
+    return (unpainted, unreadable, misaligned, worst)
+}
+
+final class Sampler: NSObject, SCStreamOutput, SCStreamDelegate {
+    let lock = NSLock()
+    var expect: Expect?
+    var baseline = true
+    var timebase = mach_timebase_info_data_t()
+    override init() { super.init(); mach_timebase_info(&timebase) }
+
+    func stream(_ stream: SCStream, didStopWithError error: Error) {
+        put(["# stopped \(error.localizedDescription)"])
+    }
+
+    func stream(_ stream: SCStream, didOutputSampleBuffer sample: CMSampleBuffer, of type: SCStreamOutputType) {
+        guard type == .screen,
+              let attachments = CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]],
+              let info = attachments.first,
+              let raw = info[.status] as? Int, SCFrameStatus(rawValue: raw) == .complete,
+              let t = info[.displayTime] as? UInt64,
+              let buffer = CMSampleBufferGetImageBuffer(sample) else { return }
+        // The frame's display time, mach time, as uptime nanoseconds (the blocks' clock).
+        let nanos = t * UInt64(timebase.numer) / UInt64(timebase.denom)
+        lock.lock()
+        defer { lock.unlock() }
+        guard baseline || expect.map({ nanos > $0.blockNs }) == true else { return }
+        let scale = (info[.scaleFactor] as? Double) ?? 1
+        var rect = CGRect(x: 0, y: 0, width: CVPixelBufferGetWidth(buffer), height: CVPixelBufferGetHeight(buffer))
+        if let dict = info[.contentRect], let r = CGRect(dictionaryRepresentation: dict as! CFDictionary) {
+            rect = CGRect(x: r.minX * scale, y: r.minY * scale, width: r.width * scale, height: r.height * scale)
+        }
+        CVPixelBufferLockBaseAddress(buffer, .readOnly)
+        defer { CVPixelBufferUnlockBaseAddress(buffer, .readOnly) }
+        guard let base = CVPixelBufferGetBaseAddress(buffer) else { return }
+        let stride = CVPixelBufferGetBytesPerRow(buffer)
+        let x0 = max(0, Int(rect.minX.rounded())), y0 = max(0, Int(rect.minY.rounded()))
+        let w = min(CVPixelBufferGetWidth(buffer) - x0, Int(rect.width.rounded()))
+        let h = min(CVPixelBufferGetHeight(buffer) - y0, Int(rect.height.rounded()))
+        let first = UnsafePointer(base.assumingMemoryBound(to: UInt8.self) + y0 * stride + x0 * 4)
+        let size = CGSize(width: (Double(w) / scale).rounded(), height: (Double(h) / scale).rounded())
+        if baseline {
+            baseline = false
+            let r = readFrame(first, stride: stride, width: w, height: h, scale: scale, at: offset(window, in: stage))
+            put(["baseline", String(r.unpainted), String(r.unreadable), String(r.misaligned), String(r.worst)])
+            return
+        }
+        guard let e = expect else { return }
+        expect = nil
+        // Read against the frame the image shows: the new one, or the old one if the window had
+        // not taken its frame yet (a layer that moved before its window is then misaligned).
+        let shown: String, at: CGPoint
+        if size == e.new.size { shown = "new"; at = e.newOffset }
+        else if size == e.old.size { shown = "old"; at = e.oldOffset }
+        else { shown = "other"; at = e.newOffset }
+        let r = readFrame(first, stride: stride, width: w, height: h, scale: scale, at: at)
+        put(["step", e.name, String(e.n), ms(e.blockNs), ms(nanos), shown,
+             String(r.unpainted), String(r.unreadable), String(r.misaligned), String(r.worst)])
+    }
+}
+
+// The capture: an SCStream on the panel alone, its buffer the screen's size so the window is never
+// scaled to fit, sRGB, every frame the display composes.
+var shareable: SCShareableContent?, failure: String?
+SCShareableContent.getExcludingDesktopWindows(false, onScreenWindowsOnly: true) { c, e in
+    shareable = c
+    failure = e.map { "shareable content refused: \($0.localizedDescription)" } ?? (c == nil ? "no shareable content" : nil)
+}
+spin(5) { shareable != nil || failure != nil }
+guard let shareable else { refuse(failure ?? "no shareable content in 5 s") }
+guard let target = shareable.windows.first(where: { $0.windowID == CGWindowID(panel.windowNumber) }) else {
+    refuse("the panel is not among the shareable windows")
+}
+let stream = SCStreamConfiguration()
+stream.width = Int(screen.frame.width * screen.backingScaleFactor)
+stream.height = Int(screen.frame.height * screen.backingScaleFactor)
+stream.scalesToFit = false
+stream.pixelFormat = kCVPixelFormatType_32BGRA
+stream.colorSpaceName = CGColorSpace.sRGB
+stream.backgroundColor = CGColor.clear
+stream.showsCursor = false
+stream.queueDepth = 8
+stream.minimumFrameInterval = CMTime(value: 1, timescale: 240)
+stream.ignoreShadowsSingleWindow = true
+stream.captureResolution = .best
+let sampler = Sampler()
+let capture = SCStream(filter: SCContentFilter(desktopIndependentWindow: target), configuration: stream, delegate: sampler)
+do {
+    try capture.addStreamOutput(sampler, type: .screen, sampleHandlerQueue: DispatchQueue(label: "clip"))
+} catch {
+    refuse("the stream took no output: \(error.localizedDescription)")
+}
+var started = false
+failure = nil
+capture.startCapture { e in
+    if let e { failure = "the stream did not start: \(e.localizedDescription)" } else { started = true }
+}
+spin(5) { started || failure != nil }
+guard started else { refuse(failure ?? "the stream did not start in 5 s") }
+
+let fps = max(1, screen.maximumFramesPerSecond)
+// clipsToBounds defaults to false since macOS 14: it is the window that clips (spec 1192, (b)).
+put([String(format: "# clip display=%dx%d scale=%.2f fps=%d tick_ms=%.2f stage=%dx%d clips_to_bounds=%d mode=sck",
+            Int(screen.frame.width), Int(screen.frame.height), screen.backingScaleFactor, fps, 1000.0 / Double(fps),
+            Int(W), Int(H), content.clipsToBounds ? 1 : 0)])
+
+/// Reads the page's innerWidth and innerHeight, and writes them under `phase`.
+func inner(_ phase: String) {
+    var done = false
+    web.evaluateJavaScript("innerWidth + ' ' + innerHeight") { value, _ in
+        let words = (value as? String ?? "- -").split(separator: " ").map(String.init)
+        put(["inner", phase] + (words.count == 2 ? words : ["-", "-"]))
+        done = true
+    }
+    spin(2) { done }
+}
+
+inner("-")
+// The baseline: the first frame of the window as it stands, before any block.
+spin(3) { sampler.lock.lock(); defer { sampler.lock.unlock() }; return !sampler.baseline }
+
+for (name, blocks) in cases {
+    messages.phase = name
+    for (i, block) in blocks.enumerated() {
+        let old = window
+        let oldOffset = offset(old, in: stage)
+        stage = stage.offsetBy(dx: block.move.x, dy: block.move.y)
+        window = appKit(block.frame, in: stage)
+        // R-7's block: the web view's origin, one setFrame:display:, then the event that draws.
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        web.setFrameOrigin(CGPoint(x: stage.minX - window.minX, y: stage.minY - window.minY))
+        panel.setFrame(window, display: true)
+        web.evaluateJavaScript("step(\(i + 1))", completionHandler: nil)
+        CATransaction.commit()
+        let blockNs = DispatchTime.now().uptimeNanoseconds
+        sampler.lock.lock()
+        sampler.expect = Expect(name: name, n: i + 1, blockNs: blockNs, new: window, newOffset: offset(window, in: stage),
+                                old: old, oldOffset: oldOffset)
+        sampler.lock.unlock()
+        spin(1.5) { sampler.lock.lock(); defer { sampler.lock.unlock() }; return sampler.expect == nil }
+        sampler.lock.lock()
+        if sampler.expect != nil {
+            sampler.expect = nil
+            put(["step", name, String(i + 1), ms(blockNs), "-", "-", "-", "-", "-", "-"])
+        }
+        sampler.lock.unlock()
+        spin(0.3)
+    }
+    inner(name)
+}
+
+var stopped = false
+capture.stopCapture { _ in stopped = true }
+spin(2) { stopped }
+put(["# end"])
+out.closeFile()
