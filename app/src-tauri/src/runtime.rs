@@ -370,12 +370,10 @@ fn open_history(history: &Mutex<HistoryInner>, dir: &std::path::Path, config: &C
         inner.store = SqliteHistory::open(
             &dir.join("history"),
             HistorySettings::from_config(&config.history),
+            // Chat's own retention (spec 271, R-19), known to the first cleanup (issue 1185).
+            ChatSettings::from_config(&config.history),
         )
         .ok();
-        // Chat's own retention (spec 271, R-19); a failure here only delays its cleanup.
-        if let Some(store) = inner.store.as_mut() {
-            let _ = store.set_chat_settings(ChatSettings::from_config(&config.history));
-        }
         // Insights' daily totals (spec 235, R-1, R-4, R-5): the Mac's days, Keep usage stats,
         // and the one-time count of what the history holds. A failure only leaves the page
         // emptier.

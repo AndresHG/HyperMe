@@ -22,6 +22,8 @@
 //                              through the Dock's accessibility; prints the point clicked
 //   gesture minimise <pid>     one left click on the minimise button of that app's one window
 //                              that has one (Home: the bubble and the pill have none)
+//   gesture close <pid>        one left click on the close button of that same window (#1193: the
+//                              idle check opens Home at start and closes it, as a person does)
 //   gesture title <pid>        one left click in the middle of the title strip of that window
 //   gesture frame <pid>        no input: prints that window's frame and the main display's bounds,
 //                              `x y width height` each, global top-left points (#1061)
@@ -51,7 +53,7 @@ guard env["GITHUB_ACTIONS"] == "true", env["RUNNER_ENVIRONMENT"] == "github-host
 }
 
 func usage() -> Never {
-    FileHandle.standardError.write("usage: gesture move X Y | click X Y | doubleclick X Y | drag X1 Y1 X2 Y2 SECONDS | key escape|down|left|return|shift_return|cmd_z|cmd_a|cmd_return hid|session | type TEXT hid|session | dock PID | minimise PID | title PID | frame PID | switch | hold fn|right_option MS hid|session\n".data(using: .utf8)!)
+    FileHandle.standardError.write("usage: gesture move X Y | click X Y | doubleclick X Y | drag X1 Y1 X2 Y2 SECONDS | key escape|down|left|return|shift_return|cmd_z|cmd_a|cmd_return hid|session | type TEXT hid|session | dock PID | minimise PID | close PID | title PID | frame PID | switch | hold fn|right_option MS hid|session\n".data(using: .utf8)!)
     exit(64)
 }
 
@@ -154,12 +156,13 @@ func frame(_ element: AXUIElement) -> CGRect? {
 }
 
 // The app's first window that has a minimise button (Home: the bubble and the pill have none),
-// with that button's frame.
-func windowWithButton(of pid: pid_t) -> (window: CGRect, button: CGRect) {
+// with the frame of that window's button `named` (the minimise button unless another is named).
+func windowWithButton(of pid: pid_t, named: String = kAXMinimizeButtonAttribute) -> (window: CGRect, button: CGRect) {
     guard AXIsProcessTrusted() else { fail("no accessibility: the app's windows cannot be read") }
     let windows: [AXUIElement] = attribute(AXUIElementCreateApplication(pid), kAXWindowsAttribute) ?? []
     for window in windows {
-        guard let button: AXUIElement = attribute(window, kAXMinimizeButtonAttribute),
+        guard let _: AXUIElement = attribute(window, kAXMinimizeButtonAttribute),
+              let button: AXUIElement = attribute(window, named),
               let b = frame(button), let w = frame(window) else { continue }
         return (w, b)
     }
@@ -176,6 +179,12 @@ case "frame":
 case "minimise":
     guard args.count == 2, let pid = pid_t(args[1]) else { usage() }
     let b = windowWithButton(of: pid).button
+    let at = CGPoint(x: b.midX, y: b.midY)
+    leftClick(at)
+    print("\(Int(at.x)) \(Int(at.y))")
+case "close":
+    guard args.count == 2, let pid = pid_t(args[1]) else { usage() }
+    let b = windowWithButton(of: pid, named: kAXCloseButtonAttribute).button
     let at = CGPoint(x: b.midX, y: b.midY)
     leftClick(at)
     print("\(Int(at.x)) \(Int(at.y))")

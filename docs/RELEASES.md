@@ -12,7 +12,7 @@ grows, as most open-source apps do while they move fast:
 - **0.N.0**: one minor version per phase. The phase's gate is the release check.
 - **0.N.x**: a patch: fixes, and small additions that serve the version's goal (see Triage).
 - **0.N.0-alpha.K**: a trial build, an unsigned draft release that only the owner installs.
-- **1.0.0**: when the full copilot (0.1 to 0.5) is stable: config, stored data and the MCP surface
+- **1.0.0**: when the full assistant (0.1 to 0.6) is stable: config, stored data and the MCP surface
   stop breaking between versions. After 1.0, a new major means a breaking change, never just new
   features.
 
@@ -31,10 +31,11 @@ In conversation, "version 3" means 0.3.
 | after 0.3.1 | patch | The test system, before the owner's feedback list: driving the built app end to end on a hosted Mac (spec 671 slices 6 to 8), the look of the native app (slice 4), and a read-only check of each connector and provider against the real service (owner, 9 December 2026, by button: "Sí, antes del feedback"). Its list is frozen when it starts: thirteen threads with their criteria and checks, what is cut, and the audit, in [the test-system plan](plans/2026-12-10-test-system.md) (draft, 10 December 2026) | The audit of how we build, shown to the owner; the plan's seeded-fault audit; `scripts/version-gate.sh` green on the candidate; no step reaches him that a machine has not run | No date |
 | **0.4** | 5 | Meetings: on-device live transcript, "Transcribe?" on a call, notes to proposed tickets, the Meetings page; deep runs: a reply draft, call summary or Chat question handed to the user's own Claude Code or Codex, read-only, result back behind Enter (decided 2 December 2026) | Tickets from a real meeting accepted with few edits | April 2027 |
 | **0.5** | 6 | Agents (owner, 21 December 2026, by button: 0.4 meetings, 0.5 agents, 0.5 before 1.0): Hyper's own agent, "Hyper, do something" when no fixed command fits (feedback items 33 and 43; research in draft PR #928), on the small in-process tool-calling loop, no agent framework; and full delegation of a task to the user's own Claude Code or Codex, coding work included (it leaves Later) | To be specified, in the version's own spec | No date |
-| **1.0** | | The five above (0.1 to 0.5), stable | A month with no breaking change | after 0.5 |
-| Later | | Memory ("Hyper, remember …"), self-learning facts; a personal knowledge base is a priority, its definition starting soon: facts extracted from meetings, sessions and mail, and entities (people, companies), building on [the entities and graph research](research/2026-11-29-entities-and-graph.md); its version, before or after 1.0, is decided in that definition (owner, 21 December 2026); the graph view and contexts; local speech models and self-hosted providers on your own network (#261), research on cleaning text while the user speaks, with the speed pass (#220), Linux and Windows, Microsoft 365 | | |
+| **0.6** | 7 | The personal knowledge base (owner, 22 December 2026, [VISION.md](VISION.md) V-7 to V-12): facts, decisions and data linked to people, companies and projects, in a Markdown folder on the Mac; learned without confirmation from meetings HyperMe transcribed (behind a switch, with a model chosen for cost and quality), from what the user tells Hyper, Chat and agent sessions, and through an accept card from work mail and calendar; a new person or company, or a merge, waits for a yes; pending tasks from a meeting arrive on the to-do list as proposals. Used first to answer questions, then to prepare meetings and work with only the relevant knowledge. Research on how to build it comes first, then its functional definition and spec | To be specified, in the version's own definition | No date |
+| **1.0** | | The six above (0.1 to 0.6), stable | A month with no breaking change | after 0.6 |
+| Later | | After 1.0, all wanted and in no set order (owner, 22 December 2026, V-13): spoken answers and a keyless "Hyper" wake word, Linux and Windows, a local mode with downloaded models and no keys, more work connectors (Microsoft 365 first); also the graph view in the app; local speech models and self-hosted providers on your own network (#261), research on cleaning text while the user speaks, with the speed pass (#220), Linux and Windows, Microsoft 365 | | |
 
-Order set by the owner on 27 November 2026: dictation first, then voice commands and the to-do list, then email and meetings; memory, facts, the graph and contexts after 1.0; agents (0.5) before 1.0 (owner, 21 December 2026).
+Order set by the owner on 27 November 2026: dictation first, then voice commands and the to-do list, then email and meetings; agents (0.5) before 1.0 (owner, 21 December 2026); the personal knowledge base, with memory, facts, people and companies, as 0.6 before 1.0 (owner, 22 December 2026, [VISION.md](VISION.md)).
 
 Work that is merged before its version stays off or hidden in the releases before it, and ships
 with its version.
@@ -67,7 +68,7 @@ gantt
   0.4.0 release :milestone, 2027-04-16, 0d
 ```
 
-0.5 Agents is not drawn: it has no date (owner, 21 December 2026).
+0.5 Agents and 0.6 Knowledge are not drawn: they have no date (owner, 21 and 22 December 2026).
 
 A bar names features. A big optimization (for example halving idle memory) gets its own bar;
 routine tuning does not.
@@ -82,7 +83,7 @@ When the owner asks for something new, the answer names its version, with a reco
 1. A fix for something released goes in the next patch.
 2. It serves the current version's goal and does not move its date: this version, or its next
    patch if the version is out.
-3. It belongs to a later phase: that version's milestone. Hyper's own agent ("do something" when no fixed command fits) and handing a task, coding included, to Claude Code or Codex belong to 0.5 (an issue labelled for it until its milestone exists).
+3. It belongs to a later phase: that version's milestone. Hyper's own agent ("do something" when no fixed command fits) and handing a task, coding included, to Claude Code or Codex belong to 0.5 (an issue labelled for it until its milestone exists). Memory, facts, people, companies and the knowledge base belong to 0.6 (likewise).
 4. It fits no phase: Later, as an issue without a milestone.
 
 When a choice moves a date or changes a version's goal, the owner decides.
@@ -98,8 +99,8 @@ recommendation.
 | A second speech provider as fallback: latency and accuracy on the owner's samples | 0.1 | ROADMAP phase 2 |
 | Tone per app: how others pick it, and what it costs in latency | 0.1 | ROADMAP phase 2 |
 | Cleaning text while the user speaks (#220; current speed is good, so not needed for 0.1; [findings](research/2026-12-01-streaming-cleanup.md): not yet) | Later, with the speed pass (owner, 7 December 2026) | ROADMAP phase 2 |
-| Quick notes: memory folder, task list or both | 0.2 (task side), Later (memory) | PRD Q-15 |
-| How Hyper notices facts to remember | Later | PRD Q-16 |
+| Quick notes: memory folder, task list or both | 0.2 (task side), 0.6 (memory) | PRD Q-15 |
+| How to build the personal knowledge base: files, a graph, entity links, retrieving only what is relevant; a proposal reviewed with the owner (also how Hyper notices facts) | 0.6, first | PRD Q-16; owner, 22 December 2026 (V-10) |
 | "Continue with ChatGPT" in onboarding: latency of answers | 0.2 | PRD Q-17 |
 | HyperMe as an MCP server: what to expose, and how it is added to Claude desktop | 0.2 or 0.3 | ROADMAP phase 3 |
 | Deep runs: heavy tasks (reply drafts first, then call summaries and Chat) handed to the user's own Claude Code or Codex, everything in its setup read-only, with its questions shown in HyperMe and the result back in the task's card behind Enter ([research](research/2026-12-02-deep-drafts.md); follows the [Claude hand-off first look](research/2026-11-28-email-drafts-through-claude.md), whose extra Send step the owner found weak) | Decided 2 December 2026 (DD-1 to DD-7): 0.4, after a one-day trial ([spec 507](../specs/507-deep-runs-trial/spec.md), approved 6 December 2026: behind a switch of its own, built after 0.3's own work and #561, no date); the agent uses everything in its own setup, read-only | Owner, 28 November and 2 December 2026 |
