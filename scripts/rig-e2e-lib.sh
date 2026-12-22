@@ -144,6 +144,11 @@ tests="$tests panel_holds_cards"
 # start of its own (`hidden`, "Show while idle" off). Slice 2 (both halves) makes it pass; it is
 # on no awaiting list.
 tests="$tests panel_shortcut_hyper_hidden"
+# #1233 AC-7: in the same start, whose first config has the length limit as 0.3.2 wrote it.
+tests="$tests an_old_length_limit_is_raised"
+# #1233 AC-2, AC-3: the pill counts the last ten seconds of a dictation at its limit, in a start of
+# its own (`countdown`).
+tests="$tests a_dictation_at_its_limit_counts_down"
 tests="$tests the_google_stand_in_saw_nothing_forbidden restart_quits_a_test_copy"
 # The scenario's Google account (rig/google.rs) and the day answer's line when mail is not
 # updating (pill.rs, MAIL_OFF).
@@ -417,6 +422,68 @@ a_long_dictation_is_pasted_in_paragraphs() {
     why="the newest done dictation (app '$(sql "SELECT app FROM dictations ORDER BY id DESC LIMIT 1")') says '$(newest_done_text)', not the block in two paragraphs"
   fi
   report a_long_dictation_is_pasted_in_paragraphs "$why"
+}
+
+# --- Issue 1233: the maximum length and its countdown -------------------------------------------
+
+# AC-7: the start's first config had 120 s as 0.3.2 wrote it; the app raised it as it started.
+an_old_length_limit_is_raised() {
+  local got
+  got=$(grep '^max_length_s' "${data_dir:-$work/data}/config.toml" 2> /dev/null)
+  if [ "$got" = "max_length_s = 300" ]; then
+    report an_old_length_limit_is_raised ""
+  else
+    report an_old_length_limit_is_raised "config.toml says '$got'"
+  fi
+}
+
+# pill_watch: the pill's page keeps each look it draws: its kind, its label, the width of its
+# window, and whether the voice bars show beside a label.
+pill_watch() {
+  js pill "if (!window.__looks) {
+      window.__looks = [];
+      const pill = document.getElementById('pill');
+      const look = () => {
+        const kind = pill.className.replace(/svelte-\\S+|pill/g, '').trim();
+        const label = pill.querySelector('.label').textContent;
+        const bars = getComputedStyle(pill.querySelector('canvas')).display !== 'none';
+        const next = JSON.stringify({kind, label, width: window.innerWidth, bars});
+        if (window.__looks.at(-1) !== next) window.__looks.push(next);
+      };
+      new MutationObserver(look).observe(pill, {subtree: true, childList: true, characterData: true, attributes: true});
+    }
+    return true" > /dev/null
+}
+pill_looks() { js pill "return (window.__looks || []).map(l => JSON.parse(l))"; }
+counted_to() { pill_looks | jq -e --arg l "$1" 'any(.[]; .label == $l)' > /dev/null 2>&1; }
+# countdown_verdict <looks>: 0:10 to 0:01 once each and in order, in the recording pill, without
+# its bars, at the width the pill recorded at.
+countdown_verdict() {
+  echo "$1" | jq -e '
+    [.[] | select(.label | test("^0:[0-9]{2}$"))] as $count
+    | ([.[] | select(.kind == "recording" and .label == "" and .bars)] | last) as $before
+    | [$count[].label] == ["0:10","0:09","0:08","0:07","0:06","0:05","0:04","0:03","0:02","0:01"]
+      and all($count[]; .kind == "recording" and (.bars | not) and .width == $before.width)
+  ' > /dev/null 2>&1
+}
+# AC-2, AC-3: the press is held past the limit; the pill counts down, and the words are written.
+a_dictation_at_its_limit_counts_down() {
+  local why="" looks
+  pill_watch
+  if ! until_n 90 counted_to "0:05"; then
+    why="the pill never said 0:05"
+  else
+    shot pill countdown
+  fi
+  if [ -z "$why" ] && ! until_n 30 counted_to "0:01"; then why="the pill never said 0:01"; fi
+  looks=$(pill_looks)
+  if [ -z "$why" ] && ! countdown_verdict "$looks"; then why="the countdown is not as asked"; fi
+  # shellcheck disable=SC2329 # called through until_n
+  limit_done() { [ "$(sql "SELECT count(*) FROM dictations WHERE state = 'done'")" = 1 ]; }
+  if [ -z "$why" ] && ! until_n 30 limit_done; then
+    why="not one done dictation: $(sql "SELECT group_concat(state) FROM dictations")"
+  fi
+  report a_dictation_at_its_limit_counts_down "${why:+$why; what the pill showed: $looks}"
 }
 
 # Issue 1021, AC-5: the scripted press dictates "Kyper, add buy oat milk to my list" through the
@@ -5083,7 +5150,8 @@ start_of() {
     panel_chat_retry_reads_again | panel_box_waits_for_a_dictation) echo chat ;;
     panel_box_takes_a_dictation | panel_idle_close) echo idle ;;
     panel_holds_cards) echo cards ;;
-    panel_shortcut_hyper_hidden) echo hidden ;;
+    panel_shortcut_hyper_hidden | an_old_length_limit_is_raised) echo hidden ;;
+    a_dictation_at_its_limit_counts_down) echo countdown ;;
     a_near_form_of_the_name_routes) echo name ;;
     a_dictation_through_assemblyai_reaches_history) echo assemblyai ;;
     chat_answers_in_the_language_of_the_question) echo lang ;;

@@ -196,8 +196,8 @@ async fn maximum_length_processes_the_dictation() {
     h.send(Event::KeyDown).await;
     h.until(&Status::Recording).await;
     h.until(&Status::Transcribing).await;
-    assert_eq!(log.at("mic stop"), Some(120_000));
-    assert_eq!(log.at("finalize"), Some(120_000));
+    assert_eq!(log.at("mic stop"), Some(300_000));
+    assert_eq!(log.at("finalize"), Some(300_000));
     h.until(&Status::Done {
         raw: false,
         via: None,
@@ -366,6 +366,36 @@ async fn slow_cleanup_pastes_raw_at_the_deadline() {
         .at("paste: this one takes the cleanup too long")
         .unwrap();
     assert_eq!(pasted_at, 1000 + 1500);
+}
+
+/// R-12, #1233 AC-8: the deadline grows a quarter of a second for each whole 100 words, not under
+/// 100, and never past 3250 ms, so a 10-minute dictation waits no longer either.
+#[tokio::test(start_paused = true)]
+async fn a_long_dictations_cleanup_gets_more_time_up_to_a_ceiling() {
+    for (words, deadline) in [
+        (99, 1500),
+        (100, 1750),
+        (250, 2000),
+        (700, 3250),
+        (3000, 3250),
+    ] {
+        let log = Log::new();
+        let raw = vec!["word"; words].join(" ");
+        let mut cleanup = FakeCleanup::new(&log, "never in time");
+        cleanup.delay = ms(20_000);
+        let mut h = Harness::start(&log, FakeSpeech::new(&log, &raw), cleanup, settings());
+        h.send(Event::KeyDown).await;
+        tokio::time::sleep(ms(1000)).await;
+        h.send(Event::KeyUp).await;
+        h.until(&Status::Done {
+            raw: true,
+            via: None,
+        })
+        .await;
+        assert_eq!(log.pasted(), [raw.as_str()]);
+        let pasted_at = log.at(&format!("paste: {raw}")).unwrap();
+        assert_eq!(pasted_at, 1000 + deadline, "{words} words");
+    }
 }
 
 /// R-20: a cleanup error pastes the raw transcript, marked as raw.
@@ -1380,7 +1410,7 @@ async fn the_maximum_length_ends_a_locked_dictation() {
     double_tap(&mut h, 200).await;
     h.until(&Status::Locked).await;
     h.until(&Status::Transcribing).await;
-    assert_eq!(log.at("finalize"), Some(120_000));
+    assert_eq!(log.at("finalize"), Some(300_000));
     h.until(&Status::Idle).await;
     h.settle().await;
     assert_eq!(log.pasted(), ["A long hands-free dictation."]);
@@ -1550,4 +1580,119 @@ async fn history_gets_the_transcript_before_the_dictionary() {
             .map(String::as_str),
         Some("send the sun trix report today")
     );
+}
+
+/// The countdown's statuses in `seen`, in order.
+fn countdown(seen: &[Status]) -> Vec<(u64, bool)> {
+    seen.iter()
+        .filter_map(|s| match s {
+            Status::Ending { left_s, hands_free } => Some((*left_s, *hands_free)),
+            _ => None,
+        })
+        .collect()
+}
+
+/// #1233 AC-2, AC-4: held or hands-free, the last ten seconds are counted from 10 to 1, with one
+/// sound as they start.
+#[tokio::test(start_paused = true)]
+async fn the_last_ten_seconds_are_counted_with_one_sound() {
+    for hands_free in [false, true] {
+        let log = Log::new();
+        let speech = FakeSpeech::new(&log, "a very long dictation that goes on");
+        let cleanup = FakeCleanup::new(&log, "A very long dictation that goes on.");
+        let mut h = Harness::start(&log, speech, cleanup, settings());
+        if hands_free {
+            double_tap(&mut h, 200).await;
+        } else {
+            h.send(Event::KeyDown).await;
+        }
+        let seen = h.until(&Status::Transcribing).await;
+        let expected: Vec<_> = (1..=10).rev().map(|left| (left, hands_free)).collect();
+        assert_eq!(countdown(&seen), expected);
+        assert_eq!(log.at("sound Ending"), Some(290_000));
+        let sounds = log
+            .entries()
+            .iter()
+            .filter(|e| *e == "sound Ending")
+            .count();
+        assert_eq!(sounds, 1);
+        assert_eq!(log.at("finalize"), Some(300_000));
+    }
+}
+
+/// #1233 AC-2: a release in the last ten seconds ends the countdown and is processed then.
+#[tokio::test(start_paused = true)]
+async fn a_release_ends_the_countdown() {
+    let log = Log::new();
+    let speech = FakeSpeech::new(&log, "almost at the limit but not quite");
+    let cleanup = FakeCleanup::new(&log, "Almost at the limit, but not quite.");
+    let mut h = Harness::start(&log, speech, cleanup, settings());
+    h.send(Event::KeyDown).await;
+    tokio::time::sleep(ms(292_500)).await;
+    h.send(Event::KeyUp).await;
+    let seen = h.until(&Status::Idle).await;
+    assert_eq!(countdown(&seen), [(10, false), (9, false), (8, false)]);
+    assert_eq!(log.at("finalize"), Some(292_500));
+}
+
+/// #1233 AC-2, AC-4: a limit under 30 s has no countdown, and with the sounds off, or while the
+/// output stays muted because something plays (AC-6), the countdown is silent.
+#[tokio::test(start_paused = true)]
+async fn when_the_countdown_is_silent_or_absent() {
+    for (limit, sounds, output_busy, counts) in [
+        (29, true, false, 0),
+        (30, false, false, 10),
+        (30, true, true, 10),
+    ] {
+        let log = Log::new();
+        let speech = FakeSpeech::new(&log, "a dictation that reaches its limit");
+        let cleanup = FakeCleanup::new(&log, "A dictation that reaches its limit.");
+        let mut settings = settings();
+        settings.max_length = ms(limit * 1000);
+        settings.sounds = sounds;
+        log.output_busy
+            .store(output_busy, std::sync::atomic::Ordering::SeqCst);
+        let mut h = Harness::start(&log, speech, cleanup, settings);
+        h.send(Event::KeyDown).await;
+        let seen = h.until(&Status::Transcribing).await;
+        assert_eq!(countdown(&seen).len(), counts, "limit {limit}");
+        assert!(!log.has("sound Ending"), "{:?}", log.entries());
+    }
+}
+
+/// #1233 AC-5: the warning's tone, as the microphone hears it, reaches neither the speech
+/// provider nor History; the same tone before the warning is the user's own sound and stays.
+#[tokio::test(start_paused = true)]
+async fn the_warning_tone_is_taken_out_of_the_audio() {
+    use hyperme_core::audio::{WARNING_HZ, WARNING_LISTEN};
+    let log = Log::new();
+    let speech = FakeSpeech::new(&log, "words around the warning sound here");
+    let cleanup = FakeCleanup::new(&log, "Words around the warning sound here.");
+    let mut h = Harness::start(&log, speech, cleanup, settings());
+    // A cosine whose every frame opens at a peak: 480 samples are a whole number of periods.
+    let tone: Vec<i16> = (0..480)
+        .map(|n| {
+            let t = f64::from(n) / 24_000.0;
+            (8000.0 * (std::f64::consts::TAU * f64::from(WARNING_HZ) * t).cos()) as i16
+        })
+        .collect();
+    let mut hear = async |h: &mut Harness| {
+        for _ in 0..5 {
+            h.send(Event::Audio(tone.clone())).await;
+        }
+        h.settle().await;
+        let heard: Vec<i32> = log
+            .entries()
+            .iter()
+            .filter_map(|e| e.strip_prefix("audio 480 from ")?.parse().ok())
+            .collect();
+        heard[heard.len() - 1].abs()
+    };
+    h.send(Event::KeyDown).await;
+    tokio::time::sleep(ms(289_000)).await;
+    assert_eq!(hear(&mut h).await, 8000);
+    tokio::time::sleep(ms(1_100)).await;
+    assert!(hear(&mut h).await < 80, "{:?}", log.entries());
+    tokio::time::sleep(WARNING_LISTEN).await;
+    assert_eq!(hear(&mut h).await, 8000);
 }

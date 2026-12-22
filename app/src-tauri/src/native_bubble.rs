@@ -1328,6 +1328,9 @@ mod tests {
         fn set_level(&self, level: f32) {
             self.0.borrow_mut().push(format!("level {level}"));
         }
+        fn set_countdown(&self, left_s: u8) {
+            self.0.borrow_mut().push(format!("countdown {left_s}"));
+        }
     }
 
     /// A 1512 × 982 main screen with the menu bar (25 pt) and a Dock (44 pt).

@@ -104,6 +104,8 @@ private enum Layout {
     static let buttonSlop: CGFloat = 2
     static let handsFreeBars = 2...8
     static let handsFreeBarSpan: ClosedRange<CGFloat> = 43.8...76.2
+    /// The countdown's digits (#1233), in the bars' place: they fit between the hands-free buttons.
+    static let countdownFont: CGFloat = 16
     /// How far the face turns and tips in depth for a full turn or pitch, and the perspective.
     static let faceTurn: CGFloat = 16 * .pi / 180
     static let facePitch: CGFloat = 10 * .pi / 180
@@ -164,6 +166,9 @@ final class HyperLayer: CALayer {
     private(set) var waitingMark = HyperWaiting.none
     private(set) lazy var bars = CALayer()
     private(set) var barLayers: [CALayer] = []
+    /// The seconds left before the dictation stops by itself, drawn instead of the bars.
+    private(set) lazy var countdownText = CATextLayer()
+    private(set) var countdown: UInt8 = 0
     private(set) lazy var cancelButton = CALayer()
     private(set) lazy var finishButton = CALayer()
     /// Whether the pill is hands-free (the Locked status): its ✕ and ✓ show while it lies.
@@ -360,6 +365,15 @@ final class HyperLayer: CALayer {
         bars.frame = pose.bounds
         bars.opacity = 0
         pose.addSublayer(bars)
+        let font = NSFont.monospacedDigitSystemFont(ofSize: Layout.countdownFont, weight: .semibold)
+        countdownText.font = font
+        countdownText.fontSize = Layout.countdownFont
+        countdownText.foregroundColor = rgb(0xffffff)
+        countdownText.alignmentMode = .center
+        let line = ceil(font.ascender - font.descender)
+        countdownText.bounds = CGRect(x: 0, y: 0, width: 42, height: line)
+        countdownText.opacity = 0
+        pose.addSublayer(countdownText)
 
         // The violet dot and its glow, centred on the group's position.
         dotGroup.bounds = CGRect(x: -12, y: -12, width: 24, height: 24)
@@ -854,6 +868,7 @@ final class HyperLayer: CALayer {
         trails.opacity = lie ? 0 : 1
         hands.opacity = lie ? 0 : 1
         bars.opacity = lie ? 1 : 0
+        countdownText.opacity = lie && countdown > 0 ? 1 : 0
         showMark(lie: lie)
         showButtons(lie: lie)
     }
@@ -883,6 +898,7 @@ final class HyperLayer: CALayer {
         colourButtons()
         showButtons(lie: lie)
         CATransaction.commit()
+        placeCountdown()
         // Into hands-free the bars move at once: the next level, 1/30 s later, would cut a slide
         // short. Out of it they stay as they are while the pill morphs away (review of PR 515:
         // no jump from seven to eleven); the next pill lays out all eleven with its first level.
@@ -892,6 +908,33 @@ final class HyperLayer: CALayer {
             layoutBars()
             CATransaction.commit()
         }
+    }
+
+    /// The seconds left, "0:09", in place of the bars; 0 gives the bars back. A plain change of
+    /// text once a second: no fade, no movement and nothing about the window (#1233 AC-3).
+    func setCountdown(_ left: UInt8) {
+        guard left != countdown else { return }
+        countdown = left
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+        // Before the mode is looked at: a pill drawn anew mid-countdown (resume) shows it at once.
+        if left > 0 { countdownText.string = String(format: "0:%02d", left) }
+        placeCountdown()
+        // Kept as they were while the pill morphs away, as the bars are.
+        guard mode == .listening else { return }
+        countdownText.opacity = left > 0 ? 1 : 0
+        layoutBars()
+    }
+
+    /// The digits in the middle of the bars they stand for: right of the dot, or between the
+    /// hands-free buttons.
+    private func placeCountdown() {
+        let span = handsFree ? Layout.handsFreeBarSpan : Layout.barSpan
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        countdownText.position = CGPoint(x: (span.lowerBound + span.upperBound) / 2, y: 60)
+        CATransaction.commit()
     }
 
     /// The pointer over a button, or nil: its hover colours at once, as the web pill's `:hover`.
@@ -1302,7 +1345,7 @@ final class HyperLayer: CALayer {
         let from = handsFree ? Layout.handsFreeBarSpan : Layout.barSpan
         let span = from.upperBound - from.lowerBound
         for (i, bar) in barLayers.enumerated() {
-            bar.opacity = shown.contains(i) ? 1 : 0
+            bar.opacity = countdown == 0 && shown.contains(i) ? 1 : 0
             let u = CGFloat(min(max(i, shown.lowerBound), shown.upperBound) - shown.lowerBound)
                 / CGFloat(shown.count - 1)
             let envelope = 0.45 + 0.55 * sin(.pi * (0.08 + u * 0.84))

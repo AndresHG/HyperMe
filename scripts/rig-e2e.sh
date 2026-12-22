@@ -118,7 +118,8 @@ finish() {
 # the day starting 3 to 4 minutes after the scenario is written (the header's date turn).
 # `tabturn`, no press, no Google account and no task, with the day starting 2 to 3 minutes after
 # the scenario is written (the opening tab at a new day, AC-7). `hidden`, no press, with Hyper hidden ("Show while
-# idle" off, AC-10b). Spec 1037's
+# idle" off, AC-10b) and the length limit as 0.3.2 wrote it (#1233). `countdown` (#1233), Hyper
+# hidden: one press held past a limit of 30 s. Spec 1037's
 # `auto`, no timed press: its config is made Automatic after its first launch (start_app), and its
 # command is pressed when its test asks (/rig/press). Spec 1037's `nokey`, no press: Automatic's
 # config as `auto`'s, whose scored stand-in's key is never saved; its test picks that stand-in while
@@ -176,7 +177,8 @@ scenario() {
   {
     echo "data_dir = \"$dir/data\""
     echo "logs_dir = \"$dir/logs\""
-    if [ "$1" = hidden ]; then echo "hide_hyper = true"; fi
+    if [ "$1" = hidden ]; then printf 'hide_hyper = true\nold_max_length = true\n'; fi
+    if [ "$1" = countdown ]; then printf 'hide_hyper = true\nmax_length_s = 30\n'; fi
     # Spec 1049 AC-7 (`dayturn`): the day starts on a whole minute 3 to 4 minutes from now, local,
     # so the panel's header can be seen to turn; panel_date_turns reads the time from turn.at.
     # `tabturn`'s starts 2 to 3 minutes from now: its panel is closed across the turn, so it needs
@@ -228,6 +230,8 @@ scenario() {
     if [ "$1" = languages ]; then
       printf '[[keys]]\nat_ms = 110000\nhold_ms = 1600\n'
     fi
+    # #1233: held past the limit of 30 s, so the limit ends the dictation and not the release.
+    if [ "$1" = countdown ]; then printf '[[keys]]\nat_ms = 20000\nhold_ms = 40000\n'; fi
     if [ "$1" = limit ]; then
       printf '[[keys]]\nat_ms = 20000\nhold_ms = 1600\n[[keys]]\nat_ms = 30000\nhold_ms = 1600\n'
     fi

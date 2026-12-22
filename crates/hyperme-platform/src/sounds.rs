@@ -1,22 +1,56 @@
 //! The start and stop sounds on macOS (R-32): two of the system's own short sounds, played
-//! softly through `NSSound`, so HyperMe ships no audio files.
+//! softly through `NSSound`, and the warning before the maximum length (#1233), a tone made here:
+//! HyperMe ships no audio files.
 
 use std::sync::OnceLock;
 use std::sync::mpsc::Sender;
 
+use hyperme_core::audio::{CAPTURE_RATE, WARNING_HZ, WARNING_LENGTH};
 use hyperme_core::traits::{Sound, Sounds};
+use objc2::AllocAnyThread;
+use objc2::rc::Retained;
 use objc2_app_kit::NSSound;
-use objc2_foundation::NSString;
+use objc2_foundation::{NSData, NSString};
 
-/// Plays "Tink" when recording starts and "Pop" when it stops, at reduced volume.
+/// Plays "Tink" when recording starts, "Pop" when it stops and a tone ten seconds before it stops
+/// by itself, at reduced volume.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct SystemSounds;
 
-/// The system sound for each event, from `/System/Library/Sounds`.
-pub fn sound_name(sound: Sound) -> &'static str {
+/// The system sound for each event, from `/System/Library/Sounds`; the warning has none.
+pub fn sound_name(sound: Sound) -> Option<&'static str> {
     match sound {
-        Sound::Start => "Tink",
-        Sound::Stop => "Pop",
+        Sound::Start => Some("Tink"),
+        Sound::Stop => Some("Pop"),
+        Sound::Ending => None,
+    }
+}
+
+/// The warning's samples: one pure tone that swells and fades, so nothing of it lies outside the
+/// narrow band the engine takes out of the captured audio (#1233 AC-5).
+fn warning_tone() -> Vec<i16> {
+    let rate = f64::from(CAPTURE_RATE);
+    let length = WARNING_LENGTH.as_secs_f64();
+    (0..(rate * length) as u32)
+        .map(|n| {
+            let t = f64::from(n) / rate;
+            let swell = (std::f64::consts::PI * t / length).sin().powi(2);
+            let tone = (std::f64::consts::TAU * f64::from(WARNING_HZ) * t).sin();
+            (f64::from(i16::MAX) * 0.5 * swell * tone) as i16
+        })
+        .collect()
+}
+
+/// `sound` ready to play.
+fn player(sound: Sound) -> Option<Retained<NSSound>> {
+    match sound_name(sound) {
+        Some(name) => NSSound::soundNamed(&NSString::from_str(name)),
+        None => {
+            let pcm = warning_tone();
+            let mut wav = crate::history::wav_header((pcm.len() * 2) as u32).to_vec();
+            wav.extend(pcm.iter().flat_map(|s| s.to_le_bytes()));
+            NSSound::initWithData(NSSound::alloc(), &NSData::with_bytes(&wav))
+        }
     }
 }
 
@@ -42,7 +76,7 @@ impl Sounds for SystemSounds {
 /// autoreleased objects, so each sound gets its own pool.
 fn play_now(sound: Sound) {
     objc2::rc::autoreleasepool(|_| {
-        if let Some(player) = NSSound::soundNamed(&NSString::from_str(sound_name(sound))) {
+        if let Some(player) = player(sound) {
             // A sound still playing from the last dictation is restarted.
             player.stop();
             player.setVolume(VOLUME);
@@ -151,12 +185,33 @@ mod tests {
         );
     }
 
+    /// #1233 AC-5: the tone the player makes is the one the engine's filter removes, all of it.
+    #[test]
+    fn the_warning_is_gone_after_the_engines_filter() {
+        let tone = warning_tone();
+        let mut heard = tone.clone();
+        heard.resize(tone.len() + 480, 0);
+        hyperme_core::audio::Notch::new(f64::from(WARNING_HZ), CAPTURE_RATE).run(&mut heard);
+        let energy = |pcm: &[i16]| pcm.iter().map(|&s| f64::from(s).powi(2)).sum::<f64>();
+        let db = 10.0 * (energy(&heard) / energy(&tone)).log10();
+        assert!(db < -30.0, "only {db:.1} dB");
+    }
+
+    /// #1233 AC-4: macOS takes the tone as a sound of the length asked for.
+    #[test]
+    fn the_warning_is_a_sound_macos_can_play() {
+        let sound = player(Sound::Ending).expect("a sound");
+        let off = (sound.duration() - WARNING_LENGTH.as_secs_f64()).abs();
+        assert!(off < 0.01, "{} s", sound.duration());
+    }
+
     /// R-32: two different sounds, both present on every Mac.
     #[test]
     fn start_and_stop_use_different_system_sounds() {
         assert_ne!(sound_name(Sound::Start), sound_name(Sound::Stop));
         for sound in [Sound::Start, Sound::Stop] {
-            let path = format!("/System/Library/Sounds/{}.aiff", sound_name(sound));
+            let name = sound_name(sound).unwrap();
+            let path = format!("/System/Library/Sounds/{name}.aiff");
             assert!(std::path::Path::new(&path).exists(), "{path}");
         }
     }

@@ -275,6 +275,8 @@ fn main() {
             let migrated = {
                 let config = runtime::data_dir(app.handle()).join("config.toml");
                 let migrated = hyperme_core::config_file::migrate_models_at(&config);
+                // #1233 AC-7: the 120 s limit HyperMe wrote becomes 300 s, once.
+                hyperme_core::config_file::raise_max_length_at(&config);
                 tauri::Manager::manage(app, hyperme_core::config_file::ConfigFile::new(config));
                 migrated
             };

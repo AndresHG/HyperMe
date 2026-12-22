@@ -692,6 +692,29 @@ report_check() {
   if declare -F live_after_check > /dev/null; then live_after_check "$name"; fi
 }
 
+# #1233 AC-3: <readings>, one line a capture of Hyper's window while a dictation nears its limit:
+# milliseconds, the window's width and height, the words read in it. Hyper counts down: at least
+# four different seconds of the last ten are read, each later one smaller, in a window of one size.
+# The recogniser may miss a capture, so not every second is asked for. No reading at all is not
+# measured only when no window was captured.
+bubble_countdown_verdict() { # <readings>
+  [ -s "$1" ] || { echo "Hyper's window was never captured"; return 3; }
+  awk -F'\t' '
+    { size[$2 "x" $3] = 1 }
+    match($4, /0:(10|0[1-9])/) {
+      left = substr($4, RSTART + 2, 2) + 0
+      if (seen && left > last) { print "the countdown went up, from " last " to " left; bad = 1 }
+      if (!seen || left != last) seen++
+      last = left
+    }
+    END {
+      for (s in size) sizes++
+      if (sizes != 1) { print "Hyper\047s window changed size"; bad = 1 }
+      if (seen < 4) { print "only " seen + 0 " of the last ten seconds read in Hyper\047s pill"; bad = 1 }
+      exit bad
+    }' "$1"
+}
+
 # The tone plays into the virtual input: <input> and <output> devices, and whether the tone is
 # <playing> (1) (design 9).
 input_verdict() {

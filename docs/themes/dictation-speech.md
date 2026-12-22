@@ -16,6 +16,16 @@ how Hyper shows that it is listening ([hyper-panel-look.md](hyper-panel-look.md)
 - When a microphone HyperMe chose in place of a Bluetooth headset gives only digital silence,
   the dictation moves to the next microphone and the user is told (the owner, 10 December 2026,
   by button: "Saltar y avisarme"; [#832](https://github.com/AndresHG/hyperme/issues/832)).
+- A dictation may last 5 minutes, and its last 10 seconds are counted down in the pill with one
+  soft sound (the owner, 22 December 2026, by button: "5 minutos y aviso antes";
+  [#1233](https://github.com/AndresHG/hyperme/issues/1233)). It was 2 minutes with no warning. The
+  sound is one pure tone that the engine takes out of the audio it sends and keeps
+  (`core::audio::Notch`); with the output muted it plays only when nothing else does. A USB
+  headset that is one device for microphone and output always reads as in use, so its countdown is
+  silent while muting is on.
+- A long dictation waits a little longer for its cleaned text instead of being pasted raw (the
+  owner, 22 December 2026, by button: "Esperar un poco más";
+  [#1234](https://github.com/AndresHG/hyperme/issues/1234)): spec 25, R-12.
 - Cloud speech and language models first; no local models for dictation in version 1 (owner,
   24 November 2026, [CLAUDE.md](../../CLAUDE.md)).
 - Spanish and English, one language per dictation, detected automatically; mixed sentences are
@@ -264,6 +274,10 @@ how Hyper shows that it is listening ([hyper-panel-look.md](hyper-panel-look.md)
   running out mid-session is not tested yet, with the release-to-text time above
   ([#1053](https://github.com/AndresHG/hyperme/issues/1053)). The live check on the owner's key
   waits on him ([#1051](https://github.com/AndresHG/hyperme/issues/1051)).
+- The cleanup deadline of a long dictation (250 ms more per 100 words, 3.25 s at most;
+  [#1233](https://github.com/AndresHG/hyperme/issues/1233)) rests on a line drawn from 527
+  dictations of at most about 330 words (309 ms + 1.6 ms a word). Not proven for longer ones:
+  check the trace numbers of real long dictations before calling it right.
 - Sound very quiet for a few seconds after a dictation, with a Bluetooth headset
   ([#1075](https://github.com/AndresHG/hyperme/issues/1075)): not reproduced on 0.3.2 on
   20 December 2026, with the headset's conversation feature already off and HyperMe's mute on or

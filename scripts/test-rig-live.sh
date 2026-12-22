@@ -1113,6 +1113,7 @@ verdict_for() {
     paste_lands) echo paste_verdict ;;
     secure_field_is_silent) echo secure_verdict ;;
     native_look) echo look_verdict ;;
+    bubble_countdown) echo bubble_countdown_verdict ;;
     soak) echo soak_verdict ;;
     idle) echo idle_verdict ;;
     budgets) echo budgets_verdict ;;
@@ -1160,6 +1161,14 @@ printf 'report_check paste_lands traced_verdict x\n' > "$scratch/other.sh"
 expect 1 "AC-29: a check reported through another check's verdict is refused" wiring "$scratch/other.sh" "$scratch/one.txt"
 printf 'report_check other paste_verdict\n' > "$scratch/none.sh"
 expect 1 "AC-29: a listed check with no report_check is refused" wiring "$scratch/none.sh" "$scratch/one.txt"
+
+# --- #1233 AC-3: the countdown in Hyper's pill --------------------------------------------------
+count_is() { printf '%b' "$1" > "$scratch/count.tsv"; bubble_countdown_verdict "$scratch/count.tsv" > /dev/null; }
+expect 0 "#1233: four falling seconds in one window are green" count_is '1\t96\t96\t\n2\t96\t96\t0:10\n3\t96\t96\t0:10\n4\t96\t96\t0:07\n5\t96\t96\t0:03\n6\t96\t96\t0:01\n7\t96\t96\t\n'
+expect 1 "#1233: three seconds read are red" count_is '2\t96\t96\t0:10\n4\t96\t96\t0:07\n5\t96\t96\t0:03\n'
+expect 1 "#1233: a countdown that goes up is red" count_is '2\t96\t96\t0:10\n4\t96\t96\t0:07\n5\t96\t96\t0:08\n6\t96\t96\t0:03\n7\t96\t96\t0:01\n'
+expect 1 "#1233: a window that changes size is red" count_is '2\t96\t96\t0:10\n4\t96\t96\t0:07\n5\t99\t96\t0:05\n6\t96\t96\t0:03\n'
+status_is 3 "#1233: no capture at all is not measured" count_is ''
 
 # --- R-10: a quarantined check still runs and is reported, and does not turn the run red -------
 printf 'live::one\nlive::two\n' > "$scratch/checks-q.txt"

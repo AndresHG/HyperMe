@@ -12,15 +12,15 @@ use hyperme_core::microphones::{OutputInfo, OutputMute};
 use objc2_core_audio::{
     AudioObjectGetPropertyData, AudioObjectHasProperty, AudioObjectID,
     AudioObjectIsPropertySettable, AudioObjectPropertyAddress, AudioObjectSetPropertyData,
-    kAudioDevicePropertyMute, kAudioDevicePropertyNominalSampleRate,
-    kAudioDevicePropertyTransportType, kAudioDeviceTransportTypeAggregate,
-    kAudioDeviceTransportTypeAirPlay, kAudioDeviceTransportTypeBluetooth,
-    kAudioDeviceTransportTypeBluetoothLE, kAudioDeviceTransportTypeBuiltIn,
-    kAudioDeviceTransportTypeDisplayPort, kAudioDeviceTransportTypeHDMI,
-    kAudioDeviceTransportTypeThunderbolt, kAudioDeviceTransportTypeUSB,
-    kAudioDeviceTransportTypeVirtual, kAudioHardwarePropertyDefaultOutputDevice,
-    kAudioObjectPropertyElementMain, kAudioObjectPropertyScopeGlobal,
-    kAudioObjectPropertyScopeOutput, kAudioObjectSystemObject,
+    kAudioDevicePropertyDeviceIsRunningSomewhere, kAudioDevicePropertyMute,
+    kAudioDevicePropertyNominalSampleRate, kAudioDevicePropertyTransportType,
+    kAudioDeviceTransportTypeAggregate, kAudioDeviceTransportTypeAirPlay,
+    kAudioDeviceTransportTypeBluetooth, kAudioDeviceTransportTypeBluetoothLE,
+    kAudioDeviceTransportTypeBuiltIn, kAudioDeviceTransportTypeDisplayPort,
+    kAudioDeviceTransportTypeHDMI, kAudioDeviceTransportTypeThunderbolt,
+    kAudioDeviceTransportTypeUSB, kAudioDeviceTransportTypeVirtual,
+    kAudioHardwarePropertyDefaultOutputDevice, kAudioObjectPropertyElementMain,
+    kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyScopeOutput, kAudioObjectSystemObject,
 };
 
 /// Devices without a mute on the main element may have one on each channel. Channels past two
@@ -223,6 +223,15 @@ impl OutputMute for SystemOutputMute {
             .filter(|&element| !set_muted(device, element, false))
             .count();
         failed == 0
+    }
+
+    /// Any app that keeps the output running counts as playing, a paused video's player for a
+    /// while too, and so does HyperMe's own microphone on a device that is both (some USB
+    /// headsets): then the sound is not played, which is the safe side (#1233 AC-6).
+    fn playing(&self) -> bool {
+        self.taken.as_ref().is_some_and(|(device, _)| {
+            global::<u32>(*device, kAudioDevicePropertyDeviceIsRunningSomewhere) != Some(0)
+        })
     }
 
     fn info(&self) -> OutputInfo {

@@ -20,6 +20,7 @@ use std::time::Duration;
 use tokio::sync::{mpsc, watch};
 use tokio::time::{Instant, sleep_until, timeout};
 
+use crate::audio::{CAPTURE_RATE, Notch, WARNING_HZ, WARNING_LISTEN};
 use crate::commands::handler::{Command, Commands, Ran};
 use crate::commands::questions::{self, Asked, Question, Questions};
 use crate::commands::route::{Route, route};
@@ -45,9 +46,9 @@ pub struct Settings {
     pub double_tap: Duration,
     /// R-13: transcripts with fewer words skip cleanup.
     pub short_words: usize,
-    /// R-12: after this, the raw transcript is used.
+    /// R-12: after this, the raw transcript is used. A long one gets more ([`cleanup_deadline`]).
     pub cleanup_deadline: Duration,
-    /// R-32: the start and stop sounds.
+    /// R-32: the start and stop sounds, and the warning before the maximum length.
     pub sounds: bool,
     /// Spec 93, R-1: the user's dictionary, applied to every final transcript. The app loads it
     /// from the `dictation.dictionary` file; empty by default.
@@ -75,6 +76,28 @@ impl Settings {
             prompt_cap: config.dictation.dictionary_prompt_cap as usize,
         }
     }
+}
+
+/// The seconds counted down before the maximum length (R-7, #1233).
+const COUNTDOWN_S: u64 = 10;
+/// A shorter limit has no countdown: it would run through most of the dictation.
+const SHORTEST_COUNTED: Duration = Duration::from_secs(30);
+
+/// R-12, #1233 AC-8 (owner, 22 December 2026): what a long dictation's cleanup may take past the
+/// configured deadline: this much for each whole 100 words, and never more than the most, whatever
+/// the maximum length. With the default 1500 ms the longest wait is 3250 ms.
+const CLEANUP_MS_PER_100_WORDS: u64 = 250;
+const CLEANUP_MOST_EXTRA_MS: u64 = 1_750;
+
+/// The cleanup deadline of a transcript of `words` words.
+fn cleanup_deadline(words: usize, base: Duration) -> Duration {
+    let whole_hundreds = words - words % 100;
+    base + crate::edit::grown(
+        whole_hundreds,
+        0,
+        CLEANUP_MS_PER_100_WORDS,
+        CLEANUP_MOST_EXTRA_MS,
+    )
 }
 
 /// How the key is holding a recording (#167).
@@ -120,6 +143,12 @@ pub enum Status {
     /// Hands-free: recording goes on without the key held, until a key-down, the pill's stop
     /// button or the maximum length (#167).
     Locked,
+    /// Recording goes on, and stops by itself in `left_s` seconds (R-7, #1233): sent once a
+    /// second, from 10 to 1.
+    Ending {
+        left_s: u64,
+        hands_free: bool,
+    },
     Transcribing,
     Cleaning,
     Pasting,
@@ -645,6 +674,14 @@ where
         // Audio captured before the session opens, sent when it does.
         let mut buffer: Vec<i16> = Vec::new();
         let mut max_length = pin!(sleep_until(start + settings.max_length));
+        // The next second the countdown shows; 0 once it is over, or when there is none.
+        let mut left_s = if settings.max_length < SHORTEST_COUNTED {
+            0
+        } else {
+            COUNTDOWN_S
+        };
+        // The warning's tone is taken out of the audio until then (#1233 AC-5).
+        let mut warning: Option<(Notch, Instant)> = None;
         let mut first_audio = false;
         // Spec 235, R-1: the audio's length, counted here so it is known without a history.
         let mut samples: u64 = 0;
@@ -662,10 +699,14 @@ where
                         discard(history);
                         return Flow::Closed;
                     }
-                    Some(Event::Audio(pcm)) => {
+                    Some(Event::Audio(mut pcm)) => {
                         if !first_audio {
                             first_audio = true;
                             trace.first_audio();
+                        }
+                        warning.take_if(|(_, until)| Instant::now() >= *until);
+                        if let Some((notch, _)) = &mut warning {
+                            notch.run(&mut pcm);
                         }
                         samples += pcm.len() as u64;
                         if let Some(id) = id {
@@ -742,6 +783,24 @@ where
                     }
                 }
                 () = &mut warm, if warming => warming = false,
+                () = sleep_until(start + settings.max_length - Duration::from_secs(left_s)),
+                    if left_s > 0 =>
+                {
+                    emit(Status::Ending {
+                        left_s,
+                        hands_free: hold == Hold::Locked,
+                    });
+                    if left_s == COUNTDOWN_S
+                        && settings.sounds
+                        && mic.hear_sound(WARNING_LISTEN)
+                    {
+                        // Filtering starts before the sound does.
+                        let notch = Notch::new(f64::from(WARNING_HZ), CAPTURE_RATE);
+                        warning = Some((notch, Instant::now() + WARNING_LISTEN));
+                        sounds.play(Sound::Ending);
+                    }
+                    left_s -= 1;
+                }
                 // R-7: as if the key had been released (AC-5).
                 () = &mut max_length => break,
             }
@@ -1538,7 +1597,7 @@ async fn clean<C: CleanupProvider>(
             cleaned.push_str(piece);
         };
         let clean = pin!(timeout(
-            settings.cleanup_deadline,
+            cleanup_deadline(words, settings.cleanup_deadline),
             cleanup.clean(raw, app, &mut on_text),
         ));
         wait(clean, events, warm, warming, emit).await

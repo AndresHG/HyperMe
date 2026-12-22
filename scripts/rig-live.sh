@@ -653,6 +653,40 @@ fi
 report_check focus_stays focus_verdict "$flog" "$expect" "$fixture_pid_logged"
 report_check native_look look_verdict "$look_results"
 
+# --- Run 2d: a dictation at its limit (#1233) -----------------------------------------------------
+
+# One press held past a limit of 30 s: Hyper's own window, captured about twice a second from the
+# app's start, and the words in it read by macOS's recogniser.
+countdown="$work/countdown"
+mkdir -p "$countdown"
+: > "$countdown/readings.tsv"
+front
+if start_app countdown "data_dir = \"$countdown/data\"
+logs_dir = \"$countdown/logs\"
+max_length_s = 30
+[speech]
+transcript = \"remind me to water the plants on friday\"
+delay_ms = 120
+[cleanup]
+text = \"$cleaned\"
+[[keys]]
+at_ms = 20000
+hold_ms = 40000"; then
+  for i in $(seq 1 120); do
+    rw list > "$countdown/windows.tsv" 2> /dev/null
+    if n=$(bubble_window "$countdown/windows.tsv" "$pid") \
+      && screencapture -x -o -l "$n" "$countdown/$i.png" 2> /dev/null; then
+      size=$(awk -F'\t' -v n="$n" '$1 == n { print $8 "\t" $9 }' "$countdown/windows.tsv")
+      printf '%s\t%s\t%s\n' "$(now_ms)" "$size" "$(rw words "$countdown/$i.png" 2> /dev/null)" >> "$countdown/readings.tsv"
+    fi
+    sleep 0.3
+  done
+else
+  say "#   run 2d: the rig build's driver did not answer in 60 s"
+fi
+stop
+report_check bubble_countdown bubble_countdown_verdict "$countdown/readings.tsv"
+
 # --- Run 2b: a Dock click (#1028) ------------------------------------------------------------------
 
 # Run 1's history, so History has dictations to correct. The walkthrough off: the runner grants no

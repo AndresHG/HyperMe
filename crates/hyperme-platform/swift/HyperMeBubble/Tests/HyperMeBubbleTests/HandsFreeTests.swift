@@ -254,6 +254,37 @@ final class HandsFreeTests: XCTestCase {
         controller.apply(.show(false))
     }
 
+    /// #1233 AC-3: the last seconds stand in the bars' place, held and hands-free (the ✕ and ✓
+    /// stay), the bubble's window keeps its frame, and the next dictation starts with its bars.
+    func testTheCountdownStandsInTheBarsPlace() {
+        let controller = makeController(activity: .listening)
+        let hyper = controller.view.hyper
+        let shown = { hyper.barLayers.filter { $0.opacity > 0 }.count }
+        let frame = controller.panel.frame
+        controller.apply(.countdown(10))
+        controller.apply(.level(0.8))
+        XCTAssertEqual(hyper.countdownText.string as? String, "0:10")
+        XCTAssertEqual(hyper.countdownText.opacity, 1)
+        XCTAssertEqual(shown(), 0, "the voice does not bring the bars back")
+        controller.apply(.activity(.handsFree))
+        controller.apply(.countdown(9))
+        XCTAssertEqual(hyper.countdownText.string as? String, "0:09")
+        XCTAssertEqual(shown(), 0)
+        XCTAssertGreaterThanOrEqual(hyper.countdownText.frame.minX, hyper.cancelButton.frame.maxX)
+        XCTAssertLessThanOrEqual(hyper.countdownText.frame.maxX, hyper.finishButton.frame.minX)
+        XCTAssertEqual(hyper.finishButton.opacity, 1)
+        XCTAssertEqual(controller.panel.frame, frame)
+        controller.apply(.activity(.working))
+        XCTAssertEqual(hyper.countdownText.opacity, 0)
+        controller.apply(.countdown(8))
+        XCTAssertEqual(controller.state.countdown, 0, "late: the dictation has ended")
+        controller.apply(.activity(.listening))
+        controller.apply(.level(0.4))
+        XCTAssertEqual(hyper.countdownText.opacity, 0)
+        XCTAssertEqual(shown(), 11)
+        controller.apply(.show(false))
+    }
+
     /// Held (Recording), the same points are plain clicks: there are no buttons.
     func testHeldListeningHasNoButtons() {
         let controller = makeController(activity: .listening)
