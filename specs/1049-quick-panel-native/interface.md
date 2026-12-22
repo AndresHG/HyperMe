@@ -124,7 +124,8 @@ Still `"v": 1`; nothing of this has shipped.
 - `drag_ended` keeps the side, through the glide after the drop too (Q-3: nothing is chosen again
   until the panel closes), and restarts the idle clock from the drop. One exception: let go inside
   the 400 ms hold (a flick) with less than `SHEET_MIN` on its side, the panel makes the hop the
-  drag had already forced once the glide is over, never left a sliver or partly off screen.
+  drag had already forced once the glide is over, when the other side has room for the remembered
+  size.
 - The remembered size lives in the data folder's `quick-panel.json`,
   `{"quick_panel_size":{"w":W,"h":H}}` (window state, like Hyper's `bubble-place.json`, not in
   `config.toml`). A rig run seeds it there before the app starts.

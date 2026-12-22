@@ -229,9 +229,9 @@ final class QuickPanelGrip: NSView {
     override func mouseUp(with event: NSEvent) {
         guard let press else { return }
         self.press = nil
-        let point = pointer(event)
-        // A click that never moved asks for nothing.
-        if reported != nil || point != press.point { onResize?(asked(press, point), true) }
+        let size = asked(press, pointer(event))
+        // A click that never moved, by a whole point, asks for nothing.
+        if reported != nil || size != asked(press, press.point) { onResize?(size, true) }
         reported = nil
     }
 
