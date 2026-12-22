@@ -221,7 +221,7 @@ final class QuickPanelGrip: NSView {
     override func mouseDragged(with event: NSEvent) {
         guard let press else { return }
         let size = asked(press, pointer(event))
-        guard size != reported else { return }
+        guard size != (reported ?? asked(press, press.point)) else { return }
         reported = size
         onResize?(size, false)
     }

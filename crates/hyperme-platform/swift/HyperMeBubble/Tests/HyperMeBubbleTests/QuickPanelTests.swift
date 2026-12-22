@@ -2748,6 +2748,34 @@ extension QuickPanelTests {
         c.apply(.close(cause: 0))
     }
 
+    /// 5.3 (R-41; review of PR 1232): a click on the grip that moves less than half a point asks for
+    /// nothing, so a panel shown smaller for lack of room never saves that size; out and back does.
+    func testAGripClickThatHardlyMovesAsksForNothing() throws {
+        let (c, panel) = try movingPanel(
+            bubble: makeBubble(), side: 1, at: NSRect(x: offscreen, y: offscreen, width: 420, height: 520))
+        let grip = panel.panelView.grip
+        grip.pointer = { [unowned self] _ in self.pointer }
+        events = []
+        pointer = NSPoint(x: 500, y: 500)
+        grip.mouseDown(with: try mouse(.leftMouseDown, grip))
+        pointer = NSPoint(x: 500.3, y: 500)
+        grip.mouseDragged(with: try mouse(.leftMouseDragged, grip))
+        grip.mouseUp(with: try mouse(.leftMouseUp, grip))
+        XCTAssertEqual(events.map(\.kind), [])
+        pointer = NSPoint(x: 500, y: 500)
+        grip.mouseDown(with: try mouse(.leftMouseDown, grip))
+        for x in [490.0, 500.0] {
+            pointer = NSPoint(x: x, y: 500)
+            grip.mouseDragged(with: try mouse(.leftMouseDragged, grip))
+        }
+        grip.mouseUp(with: try mouse(.leftMouseUp, grip))
+        XCTAssertEqual(events.map(\.json), [
+            "{\"done\":false,\"h\":520,\"w\":430}", "{\"done\":false,\"h\":520,\"w\":420}",
+            "{\"done\":true,\"h\":520,\"w\":420}",
+        ])
+        c.apply(.close(cause: 0))
+    }
+
     /// 5.3: a double-click on the grip reports `grip_reset`, with no bytes and no size (a click
     /// that does not move sends nothing). Rust's place at 420 by 520 then springs there over
     /// 180 ms, reported at once; with Reduce motion it is there at once.
