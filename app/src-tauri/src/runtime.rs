@@ -729,13 +729,13 @@ async fn perf_taps(events: mpsc::Sender<Event>, taps: u32, gap: Duration) {
     press_keys(events, presses, true).await;
 }
 
-/// The gap between perf taps: `HYPERME_PERF_TAP_GAP_MS` when it is a whole number of at least
-/// 500 ms (a tap's dictation must end before the next), else 1.6 s as before. #1224: the
+/// The gap between perf taps: `HYPERME_PERF_TAP_GAP_MS` when it is a whole number from 500 ms (a
+/// tap's dictation must end before the next) to an hour, else 1.6 s as before. #1224: the
 /// idle-gap run (`scripts/mic-first-sample.sh`) leaves 90 s between taps.
 fn tap_gap(value: Option<&str>) -> Duration {
     value
         .and_then(|v| v.parse::<u64>().ok())
-        .filter(|&ms| ms >= 500)
+        .filter(|ms| (500..=3_600_000).contains(ms))
         .map_or(Duration::from_millis(1600), Duration::from_millis)
 }
 
@@ -4798,6 +4798,7 @@ mod tests {
         assert_eq!(tap_gap(Some("90000")), Duration::from_secs(90));
         assert_eq!(tap_gap(None), Duration::from_millis(1600));
         assert_eq!(tap_gap(Some("100")), Duration::from_millis(1600));
+        assert_eq!(tap_gap(Some("99999999999")), Duration::from_millis(1600));
         assert_eq!(tap_gap(Some("soon")), Duration::from_millis(1600));
     }
 

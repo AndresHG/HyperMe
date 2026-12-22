@@ -137,8 +137,9 @@ pause() {
   sleeper=""
 }
 
-# The first tap 10 s after launch, the rest `gap` apart, then 10 s for the last to end.
-hold=$((10 + (taps - 1) * gap + 10))
+# The first tap 10 s after the app starts its taps (after its own start-up), the rest `gap`
+# apart, then 30 s of margin for a slow start and for the last tap to end.
+hold=$((10 + (taps - 1) * gap + 30))
 sysctl -n vm.loadavg | awk '{ print $2 }' > "$work/load"
 since=$(($(date +%s) * 1000))
 env HYPERME_NO_WALKTHROUGH=1 HYPERME_PERF_LOG="$work/run.marks" HYPERME_PERF_TAPS="$taps" \
@@ -155,13 +156,15 @@ while kill -0 "$app_pid" 2>/dev/null && [ "$n" -lt 10 ]; do sleep 1; n=$((n + 1)
 kill -9 "$app_pid" 2>/dev/null || true
 wait "$app_pid" 2>/dev/null || true
 app_pid=""
+until=$(($(date +%s) * 1000))
 
-# Read only: the copy's dictation traces since the launch, in order.
+# Read only: the dictation traces written between the launch and the stop, in order. Another test
+# copy dictating in that window would add traces; the count check then says "not measured".
 if [ -f "$store" ]; then
   sqlite3 -readonly -separator "$(printf '\t')" "$store" \
     "SELECT s.start_us + s.duration_us, COALESCE(json_extract(s.fields, '\$.first_sample_ago_us'), '-')
        FROM trace t JOIN span s ON s.trace_id = t.id
-      WHERE t.kind = 'dictation' AND s.name = 'mic_start' AND t.started_ms >= $since
+      WHERE t.kind = 'dictation' AND s.name = 'mic_start' AND t.started_ms >= $since AND t.started_ms <= $until
       ORDER BY t.started_ms" > "$work/traces.tsv"
 else
   : > "$work/traces.tsv"

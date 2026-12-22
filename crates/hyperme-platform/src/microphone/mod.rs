@@ -128,6 +128,18 @@ struct Shared {
     first_frames: AtomicU64,
 }
 
+impl Shared {
+    /// A new stream's flags. Its first callback is the first after a start, so it is stamped
+    /// even when the stream was built during the start: a rebuild, a rescue, a redirect that
+    /// fell back (#1224 review 1).
+    fn fresh() -> Self {
+        Shared {
+            reset: AtomicBool::new(true),
+            ..Shared::default()
+        }
+    }
+}
+
 /// Key-down timing marks (#441), written only when `HYPERME_PERF_LOG` is set (macOS).
 mod perf {
     #[cfg(target_os = "macos")]
@@ -443,7 +455,7 @@ impl<B: InputBackend> Core<B> {
     }
 
     fn build(self: &Arc<Self>, device: &B::Device) -> Result<Built<B>, Error> {
-        let shared = Arc::new(Shared::default());
+        let shared = Arc::new(Shared::fresh());
         let on_error = {
             let core = Arc::downgrade(self);
             let shared = shared.clone();
@@ -1073,9 +1085,25 @@ mod tests {
             first_buffer_times(&shared, 48_000),
             Some((1_000_000_000, 989_333_334))
         );
-        // A clock that reads 0 (no perf clock off macOS) or runs behind tells nothing.
-        shared.first_at.store(1_000_000_000, Ordering::SeqCst);
+        // A clock that reads 0 (no perf clock off macOS) or reads before the sample tells
+        // nothing.
         assert_eq!(first_sample_ago(&shared, 48_000, 0), None);
+        assert_eq!(first_sample_ago(&shared, 48_000, 900_000_000), None);
+    }
+
+    /// #1224 review 1: a stream built during a start (a rebuild or a rescue) stamps its first
+    /// callback too, so that dictation still has a first sample.
+    #[test]
+    fn a_new_stream_stamps_its_first_callback() {
+        let (tx, _rx) = mpsc::channel(16);
+        let shared = Arc::new(Shared::fresh());
+        let mut pipeline = Pipeline::new(48_000, 24_000, 1, tx, shared.clone())
+            .clocked(Arc::new(|| 5_000_000_000));
+        pipeline.push(&vec![0.1f32; 512]);
+        assert_eq!(
+            first_buffer_times(&shared, 48_000),
+            Some((5_000_000_000, 4_989_333_334))
+        );
     }
 
     /// A stream that plays or fails, for `play_or_rebuild`.

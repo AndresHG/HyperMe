@@ -583,7 +583,8 @@ impl TimingLine {
         // #1224: the span's end less the age the microphone gave at that end.
         let first_sample = mic.and_then(|s| {
             let ago = s.u64("first_sample_ago_us")?;
-            Some(ms(s.end_us().saturating_sub(ago)))
+            // A sample after the frame would be a clock fault: no number rather than a 0.
+            s.end_us().checked_sub(ago).map(ms)
         });
         Some(TimingLine {
             first_audio_ms: first_audio,

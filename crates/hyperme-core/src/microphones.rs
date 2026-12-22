@@ -670,6 +670,29 @@ mod tests {
         fail: bool,
     }
 
+    /// #1224 review 1: the app wraps its microphone in `Muting`, so the first sample's age
+    /// must pass through, or every dictation would log none.
+    #[test]
+    fn muting_passes_the_first_sample_on() {
+        struct Aged;
+        impl Microphone for Aged {
+            fn start(&mut self) -> Result<(), Error> {
+                Ok(())
+            }
+            fn stop(&mut self) {}
+            fn first_sample_ago(&self) -> Option<Duration> {
+                Some(Duration::from_millis(21))
+            }
+        }
+        let mic = Muting::new(
+            Aged,
+            FakeOutput::default(),
+            MuteSettings::new(false),
+            Duration::ZERO,
+        );
+        assert_eq!(mic.first_sample_ago(), Some(Duration::from_millis(21)));
+    }
+
     impl Microphone for FakeMic {
         fn start(&mut self) -> Result<(), Error> {
             if self.fail {
