@@ -818,6 +818,24 @@ pub fn follow(
     })
 }
 
+/// Spec 1049, 5.3 (R-38, R-39): the panel's frame while its grip asks for `wanted`, with Hyper's
+/// cell at `cell` and the panel at `frame` on `side`. The side never changes (no hop). The size is
+/// `wanted` within the minimum and the room on that side of Hyper, 12 pt inside the usable area
+/// of the screen under Hyper's middle (the minimum gives way where the room is smaller). The
+/// corner beside Hyper stays put: beside it, as [`follow`] lays the panel; straight above or
+/// below, the panel's edge on the side it leans to, or its middle when it is centred over Hyper,
+/// sliding the other way at the margin. `None` with no screen or no room.
+pub fn panel_resize(
+    cell: Rect,
+    frame: Rect,
+    side: PanelSide,
+    wanted: Size,
+    screens: &[Rect],
+) -> Option<Rect> {
+    let _ = (cell, side, wanted, screens);
+    Some(frame)
+}
+
 /// One axis of the panel beside Hyper during a drag: the room inside the margins (`lo`..`hi`),
 /// where the panel ends on the low side (left or up) and where it starts on the high side.
 #[derive(Debug, Clone, Copy)]

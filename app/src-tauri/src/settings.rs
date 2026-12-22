@@ -1445,8 +1445,58 @@ pub fn app_restart(app: AppHandle) {
     crate::home::end(&app, crate::home::End::Restart);
 }
 
+/// The file in the app's data folder that holds the quick panel's remembered size (spec 1049,
+/// 5.3; spec 391 R-41): `{"quick_panel_size":{"w":W,"h":H}}`. Window state, like Hyper's places
+/// (`bubble-place.json`), so it is not in `config.toml`.
+pub const QUICK_PANEL_FILE: &str = "quick-panel.json";
+
+/// The quick panel's remembered size in the data folder `dir`: 420 by 520 when there is none, or
+/// when it does not read as two finite numbers.
+pub fn quick_panel_size_in(dir: &std::path::Path) -> hyperme_core::geometry::Size {
+    let _ = dir;
+    hyperme_core::geometry::SHEET_DEFAULT
+}
+
+/// Remembers `size` as the quick panel's size in the data folder `dir`, written atomically.
+pub fn save_quick_panel_size_in(
+    dir: &std::path::Path,
+    size: hyperme_core::geometry::Size,
+) -> std::io::Result<()> {
+    let _ = (dir, size);
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
+    /// Spec 1049 5.3 (spec 391 R-41): the quick panel's size, once remembered, is read back as a
+    /// restart reads it; none saved, or one that is not two finite numbers, is 420 by 520.
+    #[test]
+    fn remembered_size_survives_a_restart() {
+        use hyperme_core::geometry::{SHEET_DEFAULT, Size};
+        let dir = std::env::temp_dir().join(format!("hyperme-1049-size-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        assert_eq!(
+            super::quick_panel_size_in(&dir),
+            SHEET_DEFAULT,
+            "none saved"
+        );
+        let size = Size {
+            width: 512.5,
+            height: 444.0,
+        };
+        super::save_quick_panel_size_in(&dir, size).unwrap();
+        assert_eq!(super::quick_panel_size_in(&dir), size);
+        for bad in [
+            r#"{"quick_panel_size":{"w":null,"h":520}}"#,
+            r#"{"quick_panel_size":{"w":1e999,"h":520}}"#,
+            "not json",
+        ] {
+            std::fs::write(dir.join(super::QUICK_PANEL_FILE), bad).unwrap();
+            assert_eq!(super::quick_panel_size_in(&dir), SHEET_DEFAULT, "{bad}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// Issue 1025, AC-3: the speech row offers "I dictate in English and Spanish" when its main
     /// or its fallback provider speaks Speechmatics' protocol, and no other row does.
     #[test]

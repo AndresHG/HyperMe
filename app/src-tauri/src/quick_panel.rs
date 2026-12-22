@@ -96,6 +96,8 @@ pub struct PointerOver {
 pub struct Resized {
     pub w: f64,
     pub h: f64,
+    /// The grip was let go: the size is remembered only then (5.3), one write per resize.
+    pub done: bool,
 }
 
 /// A frame in AppKit's bottom-left screen points, as every frame crosses (7.2).
@@ -798,6 +800,27 @@ pub enum Then {
     Turn(PanelSide),
     /// A click in another app: the panel closes as the sheet does on one.
     Dismissed,
+    /// The grip moved or was reset (5.3): a touch, and the panel is placed at the size
+    /// ([`Panel::resize`]), remembered when the grip is let go.
+    Resize(Grip),
+}
+
+/// What the grip did (5.3, spec 391 R-38 to R-41).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Grip {
+    /// Dragged to the pointer's live size (`resized`); `done` on the mouse-up.
+    Drag { size: Size, done: bool },
+    /// A double-click: back to 420 by 520 (`grip_reset`).
+    Reset,
+}
+
+/// Where a resize puts the panel, and the size to remember: only when the grip is let go or
+/// reset, so a resize writes once, not on every frame.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Resize {
+    pub frame: Rect,
+    pub side: PanelSide,
+    pub save: Option<Size>,
 }
 
 /// The native panel as Rust knows it: whether it shows, its tab, where it is (top-left points)
@@ -816,6 +839,12 @@ pub struct Panel {
     pub cell: Rect,
     pub frame: Rect,
     pub side: PanelSide,
+    /// The side when the drag of Hyper started: a hop during the drag (a `placed` with another
+    /// side) lays the panel on its new side again at the drop.
+    pub drag_side: PanelSide,
+    /// The remembered size as of this opening (5.3, R-41): what the panel follows during a drag
+    /// and grows back to, changed only when the grip is let go or reset.
+    pub saved: Size,
     /// Which opening of the panel this is (`mac::open` counts them), so work started for one
     /// opening never acts on a later one (review of slice 2, items 2 and 7).
     pub opening: u64,
@@ -885,6 +914,8 @@ impl Panel {
             cell: place.cell(),
             frame: sheet.frame,
             side: sheet.side,
+            drag_side: sheet.side,
+            saved,
             opening: 0,
         }
     }
@@ -1152,14 +1183,25 @@ impl Panel {
 
     /// The drag ended with Hyper's cell at `cell`, where the panel is now at its offset from it:
     /// nothing is placed (5.2, "Drop"), but the window server carried the child panel with
-    /// Hyper, so its frame moves by the drag (R-19).
-    pub fn drag_ended(&mut self, cell: Rect) {
+    /// Hyper, so its frame moves by the drag (R-19). Answers what the runtime does: a touch, so
+    /// the two quiet minutes count from the drop (R-8), while the panel is open.
+    pub fn drag_ended(&mut self, cell: Rect, areas: &[Rect]) -> Then {
+        let _ = areas;
         if self.dragging && self.parented {
             self.frame.x += cell.x - self.cell.x;
             self.frame.y += cell.y - self.cell.y;
             self.cell = cell;
         }
         self.dragging = false;
+        Then::Nothing
+    }
+
+    /// The grip asked for a size (5.3): the panel's new frame on its side, clamped to the room
+    /// there (R-39) with the corner beside Hyper fixed (R-38), and the size to remember. `None`
+    /// while closed or during a drag of Hyper, or with no screen.
+    pub fn resize(&mut self, grip: Grip, areas: &[Rect]) -> Option<Resize> {
+        let _ = (grip, areas);
+        None
     }
 
     /// Whether the idle close waits (R-8), with the pointer at `at` (top-left points) when it
@@ -1835,7 +1877,7 @@ pub mod mac {
             let mut guard = panel();
             match guard.as_mut().filter(|p| p.open) {
                 Some(p) => {
-                    p.drag_ended(cell);
+                    p.drag_ended(cell, &[]);
                     true
                 }
                 None => false,
@@ -2872,6 +2914,7 @@ pub mod mac {
             // Spec 391 R-54: Hyper turns to the side Swift placed it on.
             Then::Turn(_) => crate::native_bubble::mac::sync_sheet(app),
             Then::Dismissed => crate::runtime::close_sheet(app, Close::Outside),
+            Then::Resize(_) => {}
         }
     }
 
@@ -3314,8 +3357,12 @@ mod tests {
             ),
             (
                 kind::RESIZED,
-                r#"{"w":420,"h":520.5}"#,
-                PanelEvent::Resized(Resized { w: 420.0, h: 520.5 }),
+                r#"{"w":420,"h":520.5,"done":false}"#,
+                PanelEvent::Resized(Resized {
+                    w: 420.0,
+                    h: 520.5,
+                    done: false,
+                }),
             ),
             (kind::GRIP_RESET, "", PanelEvent::GripReset),
             (
@@ -3363,6 +3410,8 @@ mod tests {
             ),
             (kind::ASK_EDITED, r#"{"text":"hi"}"#),
             (kind::ASK_EDITED, r#"{"text":"hi","caret":-1}"#),
+            // Slice 6: `done` is always sent.
+            (kind::RESIZED, r#"{"w":420,"h":520}"#),
         ] {
             assert!(
                 matches!(decode(k, json.as_bytes()), Err(Refused::Payload(_))),
@@ -3376,7 +3425,7 @@ mod tests {
             (kind::TAB, r#"{"n":3}"#),
             // A caret past the text (UTF-16: "😀" is two units).
             (kind::ASK_EDITED, r#"{"text":"😀","caret":3}"#),
-            (kind::RESIZED, r#"{"w":0,"h":520}"#),
+            (kind::RESIZED, r#"{"w":0,"h":520,"done":true}"#),
             (
                 kind::PLACED,
                 r#"{"frame":{"x":0,"y":0,"w":420,"h":520},"side":"left"}"#,
@@ -4411,6 +4460,209 @@ mod tests {
         assert_eq!(shown.cell, place.cell());
     }
 
+    // ---- Slice 6: resize, hop and drop ----
+
+    /// Hyper at the laptop's bottom right, in its right third: the panel opens up-left of it.
+    fn bottom_right() -> Place {
+        Place {
+            edge: Edge::Bottom,
+            origin: Point {
+                x: 1300.0,
+                y: LAPTOP.bottom() - geometry::MARGIN - geometry::CELL,
+            },
+        }
+    }
+
+    fn size(width: f64, height: f64) -> Size {
+        Size { width, height }
+    }
+
+    fn drag(width: f64, height: f64, done: bool) -> Grip {
+        Grip::Drag {
+            size: size(width, height),
+            done,
+        }
+    }
+
+    fn handle(panel: &mut Panel, event: &PanelEvent) -> Then {
+        panel.on_event(
+            event,
+            FLIP,
+            || true,
+            (
+                &mut Todo::default(),
+                &mut Dictations::default(),
+                &mut Chat::default(),
+                0,
+            ),
+            &Fake::default(),
+        )
+    }
+
+    /// Spec 1049 AC-5, 5.3 (spec 391 R-38, R-39): the grip's size is kept between the minimum and
+    /// the room on the panel's side, 12 pt inside the usable area, and the corner beside Hyper
+    /// never moves: beside Hyper (up-left at the bottom right), straight above it leaning left
+    /// (its right edge stays), and centred over it at the bottom centre (its middle stays).
+    #[test]
+    fn resize_clamps_to_the_room() {
+        let lean = Place {
+            edge: Edge::Bottom,
+            origin: Point {
+                x: 900.0,
+                ..bottom_right().origin
+            },
+        };
+        let cases: [(Place, PanelSide, fn(Rect) -> (f64, f64)); 3] = [
+            (bottom_right(), PanelSide::UpLeft, |f| {
+                (f.right(), f.bottom())
+            }),
+            (lean, PanelSide::Above, |f| (f.right(), f.bottom())),
+            (Place::bottom_centre(LAPTOP), PanelSide::Above, |f| {
+                (f.x + f.width / 2.0, f.bottom())
+            }),
+        ];
+        for (place, side, near) in cases {
+            let mut panel = Panel::opened(Some(place), LAPTOP, SHEET_DEFAULT, 0);
+            assert_eq!(panel.side, side, "{place:?}");
+            let corner = near(panel.frame);
+            let cell = place.cell();
+            // The room on the panel's side, 12 pt inside the laptop's usable area.
+            let room = match side {
+                PanelSide::UpLeft => size(
+                    cell.x - geometry::GAP - (LAPTOP.x + geometry::MARGIN),
+                    cell.bottom() - (LAPTOP.y + geometry::MARGIN),
+                ),
+                _ => size(
+                    LAPTOP.width - 2.0 * geometry::MARGIN,
+                    cell.y - geometry::GAP - (LAPTOP.y + geometry::MARGIN),
+                ),
+            };
+            for (wanted, got) in [
+                (size(500.0, 450.0), size(500.0, 450.0)),
+                (size(10.0, 10.0), geometry::SHEET_MIN),
+                (size(5000.0, 5000.0), room),
+            ] {
+                let what = format!("{place:?} asked {wanted:?}");
+                let r = panel
+                    .resize(drag(wanted.width, wanted.height, false), &[LAPTOP])
+                    .expect(&what);
+                assert_eq!((r.frame.size(), r.side), (got, side), "{what}");
+                assert_eq!(panel.frame, r.frame, "{what}");
+                assert!(LAPTOP.holds(&r.frame, geometry::MARGIN), "{what}: {r:?}");
+                if wanted.width < 5000.0 {
+                    assert_eq!(near(r.frame), corner, "{what}: the corner beside Hyper");
+                }
+            }
+        }
+    }
+
+    /// Spec 1049 5.3 (spec 391 R-41): `resized` is the grip; the live sizes while it is dragged
+    /// are placed and never remembered, and the size the panel shows when it is let go (`done`)
+    /// is, once.
+    #[test]
+    fn resize_saves_only_on_done() {
+        let mut panel = open_panel();
+        let live = decode(kind::RESIZED, br#"{"w":500,"h":450,"done":false}"#).unwrap();
+        assert_eq!(
+            handle(&mut panel, &live),
+            Then::Resize(drag(500.0, 450.0, false))
+        );
+        let r = panel.resize(drag(500.0, 450.0, false), &[LAPTOP]).unwrap();
+        assert_eq!(r.save, None);
+        assert_eq!(panel.saved, SHEET_DEFAULT);
+        let up = decode(kind::RESIZED, br#"{"w":5000,"h":450,"done":true}"#).unwrap();
+        assert_eq!(
+            handle(&mut panel, &up),
+            Then::Resize(drag(5000.0, 450.0, true))
+        );
+        let r = panel.resize(drag(5000.0, 450.0, true), &[LAPTOP]).unwrap();
+        let shown = size(LAPTOP.width - 2.0 * geometry::MARGIN, 450.0);
+        assert_eq!((r.frame.size(), r.save), (shown, Some(shown)));
+        assert_eq!(panel.saved, shown, "followed by the next drag and opening");
+    }
+
+    /// Spec 1049 5.3 (spec 391 R-40): a double-click on the grip places the panel at 420 by 520
+    /// and remembers that, even where the room shows it smaller.
+    #[test]
+    fn grip_reset_saves_the_default() {
+        let mut panel = open_panel();
+        panel.resize(drag(700.0, 700.0, true), &[LAPTOP]).unwrap();
+        let reset = decode(kind::GRIP_RESET, b"").unwrap();
+        assert_eq!(handle(&mut panel, &reset), Then::Resize(Grip::Reset));
+        let r = panel.resize(Grip::Reset, &[LAPTOP]).unwrap();
+        assert_eq!(
+            (r.frame.size(), r.save),
+            (SHEET_DEFAULT, Some(SHEET_DEFAULT))
+        );
+        assert_eq!(panel.saved, SHEET_DEFAULT);
+        let short = Rect {
+            height: 450.0,
+            ..LAPTOP
+        };
+        let mut panel = Panel::opened(
+            Some(Place::bottom_centre(short)),
+            short,
+            size(700.0, 700.0),
+            0,
+        );
+        let r = panel.resize(Grip::Reset, &[short]).unwrap();
+        assert!(r.frame.height < SHEET_DEFAULT.height, "{r:?}");
+        assert_eq!(r.save, Some(SHEET_DEFAULT));
+    }
+
+    /// Spec 1049 AC-6 (5.2, R-54, #1107): a `placed` with another side during a drag of Hyper is
+    /// a hop: Rust's side follows, so Hyper's sheet side does (`Then::Turn`, read back by
+    /// `native_bubble::mac::sync_sheet`). Its frame is not taken as Rust's record: the child keeps
+    /// moving with Hyper after it, so the drop lays the panel on its new side instead (a frame
+    /// taken here would then move by the whole drag again).
+    #[test]
+    fn a_hop_moves_hypers_side() {
+        let mut panel = Panel::opened(Some(bottom_right()), LAPTOP, SHEET_DEFAULT, 0);
+        assert_eq!(panel.side, PanelSide::UpLeft);
+        let before = panel.frame;
+        panel.drag_started();
+        let hop = decode(
+            kind::PLACED,
+            br#"{"frame":{"x":300,"y":100,"w":420,"h":520},"side":"up_right"}"#,
+        )
+        .unwrap();
+        assert_eq!(handle(&mut panel, &hop), Then::Turn(PanelSide::UpRight));
+        assert_eq!(panel.side, PanelSide::UpRight);
+        assert_eq!(panel.frame, before);
+    }
+
+    /// Spec 1049 AC-6, 5.2 "Drop" (Q-3, R-8): after a hop during the drag the drop keeps the new
+    /// side, never chooses again, and Rust's frame is where the child is, beside Hyper's new cell
+    /// on that side; the two quiet minutes count from the drop. A closed panel does nothing.
+    #[test]
+    fn drop_keeps_the_side_and_restarts_idle() {
+        let mut panel = Panel::opened(Some(bottom_right()), LAPTOP, SHEET_DEFAULT, 0);
+        panel.drag_started();
+        let hop = decode(
+            kind::PLACED,
+            br#"{"frame":{"x":300,"y":100,"w":420,"h":520},"side":"up_right"}"#,
+        )
+        .unwrap();
+        handle(&mut panel, &hop);
+        let dropped = cell(40.0, 600.0);
+        assert_eq!(panel.drag_ended(dropped, &[LAPTOP]), Then::Touch);
+        assert_eq!(panel.side, PanelSide::UpRight);
+        assert_eq!(
+            panel.frame,
+            Rect {
+                x: dropped.right() + geometry::GAP,
+                y: dropped.bottom() - SHEET_DEFAULT.height,
+                width: SHEET_DEFAULT.width,
+                height: SHEET_DEFAULT.height,
+            }
+        );
+        assert!(!panel.holds_idle_at(None));
+        let mut closed = open_panel();
+        closed.open = false;
+        closed.drag_started();
+        assert_eq!(closed.drag_ended(dropped, &[LAPTOP]), Then::Nothing);
+    }
+
     /// Spec 1049 AC-6a, R-8: during a drag Rust sends no place, and the idle close waits; the
     /// drop moves nothing.
     #[test]
@@ -4424,7 +4676,7 @@ mod tests {
             None
         );
         let dropped = cell(before.cell.x - 50.0, before.cell.y - 40.0);
-        panel.drag_ended(dropped);
+        panel.drag_ended(dropped, &[LAPTOP]);
         assert!(!panel.holds_idle_at(None));
         assert_eq!(panel.cell, dropped);
         // The window server carried the child panel with Hyper: Rust's frame moved by the drag.
@@ -4453,7 +4705,7 @@ mod tests {
         let before = panel;
         panel.drag_started();
         let dropped = cell(before.cell.x - 300.0, before.cell.y);
-        panel.drag_ended(dropped);
+        panel.drag_ended(dropped, &[LAPTOP]);
         let centre = |f: Rect| (f.x + f.width / 2.0, f.y + f.height / 2.0);
         assert!(panel.holds_pointer(centre(Rect {
             x: before.frame.x - 300.0,
@@ -5875,7 +6127,7 @@ mod tests {
         let mut panel = Panel::opened(None, LAPTOP, SHEET_DEFAULT, 0);
         let before = panel;
         panel.drag_started();
-        panel.drag_ended(cell(before.cell.x - 50.0, before.cell.y - 40.0));
+        panel.drag_ended(cell(before.cell.x - 50.0, before.cell.y - 40.0), &[LAPTOP]);
         assert_eq!(panel.frame, before.frame);
     }
 
