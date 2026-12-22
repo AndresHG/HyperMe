@@ -800,21 +800,7 @@ flick_up="$flick/up.json"
 flick_cold="$flick/cold.json"
 flick_cal="$flick/calendar.json"
 flick_seen="$flick/seen.json"
-# The history store as crates/hyperme-platform/src/history.rs makes it; the app adds the rest.
-{
-  echo "CREATE TABLE dictations (id INTEGER PRIMARY KEY, started_ms INTEGER NOT NULL, finished_ms INTEGER, app TEXT, language TEXT, text TEXT, state TEXT NOT NULL CHECK (state IN ('recording', 'done', 'failed')), message TEXT, audio_bytes INTEGER NOT NULL DEFAULT 0);"
-  echo "BEGIN;"
-  awk -v now="$(($(date +%s) * 1000))" 'BEGIN {
-    split("send the weekly update to the team before lunch and mention the release moved to thursday", w, " ")
-    for (i = 0; i < 1000; i++) {
-      n = 30 + (i * 37) % 90; text = ""
-      for (k = 0; k < n; k++) text = text (k ? " " : "") w[(i + k) % 16 + 1]
-      at = now - i * 17 * 60000
-      printf "INSERT INTO dictations VALUES (%d, %d, %d, %s, %s, %s, %s, NULL, 0);\n", 1000 - i, at, at + 4000, "\x27Notes\x27", "\x27en\x27", "\x27" text ".\x27", "\x27done\x27"
-    }
-  }'
-  echo "COMMIT;"
-} > "$flick/seed.sql"
+history_seed_sql "$(($(date +%s) * 1000))" > "$flick/seed.sql"
 flick_ready=""
 sqlite3 "$data_dir/history/history.sqlite3" < "$flick/seed.sql" 2> "$flick/seed.txt" || flick_ready="the history could not be seeded: $(head -1 "$flick/seed.txt")"
 # flick_point <selector>: the global point at the middle of that element of Home's page: Home's

@@ -1301,3 +1301,22 @@ calendar_flick_verdict() { # <recording>
   elif [ "$(wc -l <<< "$why")" -gt 1 ]; then status=1; fi
   return "$status"
 }
+
+# #1191, run 2f: the SQL that seeds a history store with 1,000 dictations of 30 to 120 words, the
+# newest at <now ms> and each 17 minutes older, as crates/hyperme-platform/src/history.rs makes
+# the table (the app adds the rest). Piped into sqlite3 by scripts/rig-live.sh.
+history_seed_sql() { # <now ms>
+  echo "CREATE TABLE dictations (id INTEGER PRIMARY KEY, started_ms INTEGER NOT NULL, finished_ms INTEGER, app TEXT, language TEXT, text TEXT, state TEXT NOT NULL CHECK (state IN ('recording', 'done', 'failed')), message TEXT, audio_bytes INTEGER NOT NULL DEFAULT 0);"
+  echo "BEGIN;"
+  # The quote comes in as a variable: macOS awk reads a hex escape greedily (its "x27en" is "~n").
+  awk -v q="'" -v now="$1" 'BEGIN {
+    split("send the weekly update to the team before lunch and mention the release moved to thursday", w, " ")
+    for (i = 0; i < 1000; i++) {
+      n = 30 + (i * 37) % 90; text = ""
+      for (k = 0; k < n; k++) text = text (k ? " " : "") w[(i + k) % 16 + 1]
+      at = now - i * 17 * 60000
+      printf "INSERT INTO dictations VALUES (%d, %d, %d, %s, %s, %s, %s, NULL, 0);\n", 1000 - i, at, at + 4000, q "Notes" q, q "en" q, q text "." q, q "done" q
+    }
+  }'
+  echo "COMMIT;"
+}

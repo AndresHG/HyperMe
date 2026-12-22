@@ -1168,6 +1168,34 @@ expect 0 "#1191: a window left between hours is red" cal_is 1 8 8.2 8.4 8.5 8.6 
 expect 0 "#1191: a calendar flick that did not move is not measured" cal_is 3 8 8 8 8 8 8
 cal_missing() { calendar_flick_verdict none.json > /dev/null; [ $? -eq 3 ]; }
 expect 0 "#1191: a calendar recording not kept is not measured" cal_missing
+# Live run 50929024859: macOS awk (20200816) reads `\x27` greedily, so `\x27en` became `~n` and
+# the seed's SQL broke: 0 rows, and both flick checks not measured on both passes. The seed is
+# run as run 2f runs it, with the system's awk (/usr/bin/awk, the runner's) and sqlite3.
+seeded() { # <sql query>: its answer on a store seeded by history_seed_sql
+  rm -f seed.sqlite3
+  (PATH="/usr/bin:$PATH" history_seed_sql 1766400000000) | sqlite3 seed.sqlite3 > /dev/null 2>&1
+  sqlite3 seed.sqlite3 "$1" 2> /dev/null
+}
+seed_rows() {
+  [ "$(seeded "SELECT count(*), sum(language = 'en'), sum(state = 'done'), sum(text LIKE '%.'), sum(app = 'Notes') FROM dictations")" = "1000|1000|1000|1000|1000" ]
+}
+expect 0 "#1191: run 2f's seed makes 1,000 dictations in English, done, each ending in a full stop" seed_rows
+# Every awk of the live job takes its quote as a variable (awk -v q="'"): no `\x27` escape at all,
+# so a Linux awk that reads it well cannot hide the fault from this test.
+no_hex_quote() { ! grep -n '\\x27' "$root/scripts/rig-live.sh" "$root/scripts/rig-live-lib.sh"; }
+expect 0 "#1191: no awk of the live job writes a quote as \\x27 (macOS awk misreads it)" no_hex_quote
+# The coordinator's rule for #1191: a flick check not measured is never green.
+printf 'live::history_flick_keeps_place\nlive::calendar_flick_settles\n' > "$scratch/checks-flick.txt"
+flick_skips() { # <report lines...>
+  tap="$scratch/fs.tap"
+  echo "# live" > "$tap"
+  for l in "$@"; do echo "$l" >> "$tap"; done
+  failures=0
+  live_verdict "$scratch/checks-flick.txt" > /dev/null
+}
+expect 0 "#1191: both flick checks ok is green" flick_skips "ok history_flick_keeps_place" "ok calendar_flick_settles"
+expect 1 "#1191: History's flick not measured is red" flick_skips "ok history_flick_keeps_place # SKIP not measured: no recording" "ok calendar_flick_settles"
+expect 1 "#1191: the calendar's flick not measured is red" flick_skips "ok history_flick_keeps_place" "ok calendar_flick_settles # SKIP not measured: no recording"
 
 # rig-live.sh writes no bare `ok`: every listed check comes from report_check with its own
 # verdict (the one this file tests for it), once. A listed check missing here is refused too.
