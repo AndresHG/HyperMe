@@ -1,9 +1,10 @@
 # The pill moves in and out, in one step, from Hyper's side (issue 1192)
 
-**Status:** draft revision after slice 0, 22 December 2026: the clip design (D-6), eleventh and final
-draft. It answers both gates' passes on the tenth draft ([P-A1] to [P-A10], [P-C1] to [P-C12]) with the
-coordinator's decisions of 22 December 2026, all inside design B: there is no `Cut` and nothing is hidden
-while a view shows. No gate round follows; it waits for the owner's approval through the coordinator.
+**Status:** approved by the owner on 22 December 2026 ("Sí, apruébala", by button through the
+coordinator), after he was shown the five changes in "What changed since you approved it". This is the
+clip design (D-6), eleventh and final draft. It answers both gates' passes on the tenth draft ([P-A1] to
+[P-A10], [P-C1] to [P-C12]) with the coordinator's decisions of 22 December 2026, all inside design B:
+there is no `Cut` and nothing is hidden while a view shows.
 
 - **History.**
   - The owner approved the first design on 21 December 2026 ("Sí, así", by button through the
