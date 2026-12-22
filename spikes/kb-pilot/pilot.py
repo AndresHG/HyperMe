@@ -117,17 +117,26 @@ PRIVATE_WORDS = re.compile(r"\b(?:" + "|".join([
 GAP = "[ .\u00a0\u2009\u202f-]?"
 NUMBERS = re.compile(rf"(?<![\w.,])(?:[A-Za-z]{{2}}\d{{2}}(?:{GAP}[A-Za-z0-9]{{4}}){{2,7}}(?:{GAP}[A-Za-z0-9]{{1,4}})?|(?:\d{GAP}){{12,29}}\d)(?!\w)")
 KEYS = re.compile(r"\b(?:sk-[\w-]{10,}|gh[a-z]_\w{20,}|github_pat_\w{20,}|AKIA[0-9A-Z]{16}|AIza[\w-]{30,}|xox[a-z]-[\w-]{10,}|eyJ[\w-]{10,}\.[\w.-]{10,})")
-DATES = re.compile(r"(?:(?:\d{4}[-.]\d\d[-.]\d\d|\d\d[-.]\d\d[-.]\d{4})[ -]*)+")
+PLAIN = r"(?:\d{4}[-.]\d\d[-.]\d\d|\d{1,2}[-.]\d{1,2}[-.]\d{4}|\d{1,3}(?:\.\d{3})+|(?:19|20)\d\d|\d{1,2}\.\d\d)"  # a date, an amount in thousands, a year, a time
+ORDINARY = re.compile(rf"{PLAIN}(?:[ \u00a0-]+{PLAIN})*")
 
 
 LINKS = re.compile(r"(?:https?://|www\.)([^/\s<>()\[\]?#]+)[^\s<>()\[\]]*", re.I)
 
 
 def clean(t):
-    """Cuts card, account and key numbers in their usual shapes, and links to their site: the rest can hold a sign-in. Dates in a row stay."""
+    """Cuts card, account and key numbers in their usual shapes, and links to their site: the rest can hold a sign-in. Dates, years and amounts in a row stay."""
+    t = re.sub(r"(?<![\w/@.-])((?:[\w-]+\.)+[A-Za-z]{2,})/[^\s<>()\[\]]{12,}", r"[link \1]", t)  # a link without https://
     t = LINKS.sub(lambda m: f"[link {m[1].split('@')[-1]}]", t)
     t = re.sub(r"\S{61,}", "[code removed]", t)  # encoded blobs: nobody writes a word this long
-    return NUMBERS.sub(lambda m: m[0] if DATES.fullmatch(m[0]) or sum(c.isdigit() for c in m[0]) < 10 else "[number removed]", KEYS.sub("[number removed]", t))
+    return NUMBERS.sub(lambda m: m[0] if ORDINARY.fullmatch(m[0]) or sum(c.isdigit() for c in m[0]) < 10 else "[number removed]", KEYS.sub("[number removed]", t))
+
+
+def extra_words(d):
+    """His own words to flag, one a line in extra-words.txt of the private folder: names or topics that must stay out."""
+    p = d / "extra-words.txt"
+    ws = [fold(w.strip()) for w in p.read_text(encoding="utf-8").splitlines() if w.strip()] if p.exists() else []
+    return re.compile(r"(?<!\w)(?:" + "|".join(r"\s+".join(map(re.escape, w.split())) for w in ws) + r")(?!\w)") if ws else None
 
 
 def load_sources(d):
@@ -138,15 +147,15 @@ def load_sources(d):
         h = {k.strip().lower(): v.strip() for k, v in h.items()}
         if h.get("kind") not in ("meeting", "mail") or not re.fullmatch(r"\d{4}-\d\d-\d\d", h.get("date", "")) or not body.strip():
             raise Stop(f"source file {p.stem if re.fullmatch(r'[mt][0-9]{1,2}', p.stem) else '?'} has no kind, date or text")
-        lines, seen = [], set()
+        lines, seen = [], {}
         for l in body.splitlines():
             l = clean(l.strip())
             if not l or (h["kind"] == "mail" and l.startswith(">")):
                 continue
             if h["kind"] == "mail" and len(l) > 30 and not l.startswith("---"):  # a signature or footer again
-                if l in seen:
+                seen[l] = seen.get(l, 0) + 1
+                if seen[l] > (2 if re.search(r"\d", l) else 1):  # a figure may be said again and matter
                     continue
-                seen.add(l)
             while len(l) > 400:  # transcripts can put minutes on one line
                 cut = max(l.rfind(m, 0, 400) for m in (". ", "? ", "! ", ", ", " "))
                 cut = cut + 1 if cut > 100 else 400
@@ -154,12 +163,15 @@ def load_sources(d):
             lines.append(l)
         out.append({"id": p.stem, "kind": h["kind"], "title": clean(h.get("title", "")), "date": h["date"], "people": clean(h.get("people", "")), "lines": lines})
     out.sort(key=lambda s: (s["date"], s["id"]))
+    extra = extra_words(d)
+    for s in out:
+        s["extra"] = [k for k, l in [("title", s["title"]), ("people", s["people"]), *enumerate(s["lines"])] if extra and extra.search(fold(l))]
     return out
 
 
 def flagged(sources):
     every = ((s, k, l) for s in sources for k, l in [("title", s["title"]), ("people", s["people"]), *enumerate(s["lines"])])
-    return [{"key": f"{s['id']}:{k}", "source": s["title"], "text": l} for s, k, l in every if PRIVATE_WORDS.search(fold(l))]
+    return [{"key": f"{s['id']}:{k}", "source": s["title"], "text": l} for s, k, l in every if PRIVATE_WORDS.search(fold(l)) or k in s["extra"]]
 
 
 def without_private(sources, keep):
@@ -446,7 +458,7 @@ def raw_notes(sources, question):
     for s in sources:
         buf = []
         for i, l in enumerate(s["lines"]):
-            buf.append(l)
+            buf.append(re.sub(rf"^{LABEL}\s*:\s*", "", l, flags=re.I) if s["kind"] == "meeting" else l)
             if sum(map(len, buf)) > 600 or i == len(s["lines"]) - 1:
                 chunks[s["id"], i] = f"[{s['title']}, {s['date']}] " + " ".join(buf)
                 buf = []
@@ -477,14 +489,18 @@ def lookup_notes(book, question):
     return fill(row(by[i]) for i in dict.fromkeys(f["id"] for f in order))
 
 
-def no_labels(t):
-    """Only the raw text has speaker labels, so one would give that side away."""
-    return re.sub(r"\b(?:speaker|hablante|ponente|orador) \d+\b", "someone in the meeting", t, flags=re.I)
+LABEL = r"(?:speaker|hablante|ponente|orador|interlocutor|participante?|unknown)[ _]?(?:\d{1,2}|[a-z])?"
+
+
+def no_labels(t, spanish=False):
+    """Only the raw text has speaker labels, so one in an answer would give that side away. The notes have none; this is the net."""
+    who = "alguien en la reunión" if spanish else "someone in the meeting"
+    return re.sub(r"\b(?:(?:el|la|the) )?(?:speaker|hablante|ponente|orador|interlocutor|participante?)[ _](?:\d{1,2}|[A-Z])\b", who, t, flags=re.I)
 
 
 def answer(model, notes, question):
     out = model.ask(ANSWER_PROMPT, f"<notes>\n{safe(notes) or '(nothing found)'}\n</notes>\n\nQuestion: {question}", ANSWER_SCHEMA)
-    return out and {**out, "answer": no_labels(out["answer"])}
+    return out and {**out, "answer": no_labels(out["answer"], bool(re.search(r"\b(el|la|los|las|que|de|del|en|con|cuando|quien|cuanto|como)\b", fold(question))))}
 
 
 # ---------- cost ----------
@@ -547,8 +563,16 @@ class Session:
     def save(self):
         write(self.d / "state.json", self.st)
 
+    def result(self):
+        """Facts and answers of one whole run, in one file: a retry that stops half way leaves the last whole one as it was."""
+        return read(self.d / "run.json")
+
     def book(self):
-        return Book(read(self.d / "facts.json"))
+        return Book((self.result() or {}).get("book"))
+
+    def lost(self):
+        x = self.result() or {}
+        return x.get("lost parts", 0) + x.get("lost answers", 0)
 
     def sample(self):
         fs = self.book().facts
@@ -560,7 +584,7 @@ class Session:
     def view(self):
         """What the page may show now. Facts stay closed until his questions are locked, and it never says which answer is which."""
         with self.lock:
-            st = self.st; v = {"step": st["step"], "run": self.run, "wanted": QUESTIONS, "spent": round(self.model.spent(), 2) if self.model else 0, "limit": LIMIT_USD, "lost": st.get("lost", 0)}
+            st = self.st; v = {"step": st["step"], "run": self.run, "wanted": QUESTIONS, "spent": round(self.model.spent(), 2) if self.model else 0, "limit": LIMIT_USD, "lost": self.lost()}
             if st["step"] == "questions":
                 v["questions"] = st["questions"]
             elif st["step"] == "flagged":
@@ -572,7 +596,7 @@ class Session:
                                "before": by[f["source"]]["lines"][max(0, f["line"] - 3): f["line"]], "said": " ".join(by[f["source"]]["lines"][f["line"]: f["line_end"] + 1]), "after": by[f["source"]]["lines"][f["line_end"] + 1: f["line_end"] + 4]} for f in self.sample()]
                 v["marked"] = st["facts"]
             elif st["step"] == "answers":
-                a = read(self.d / "answers.json")
+                a = self.result()["answers"]
                 v["answers"] = [{"question": x["question"], "a": x["raw" if self.swap(i) else "lookup"]["answer"], "b": x["lookup" if self.swap(i) else "raw"]["answer"]} for i, x in enumerate(a)]
                 v["marked"] = st["answers"]
             elif st["step"] == "who":
@@ -606,7 +630,7 @@ class Session:
             elif do == "who" and st["step"] == "who":
                 st["who"] = {k: {"right": int(w["right"]), "wrong": int(w["wrong"]), "missed": int(w["missed"])} for k, w in a["who"].items()}
                 st["step"] = "pages"
-            elif do == "accept" and st["step"] == "flagged" and st.get("lost") and not self.run["busy"]:
+            elif do == "accept" and st["step"] == "flagged" and self.lost() and not self.run["busy"]:
                 st["step"] = "answers"
             elif do == "next" and st["step"] in ("facts", "answers") and (a.get("anyway") is True or len(st[st["step"]]) >= (len(self.sample()) if st["step"] == "facts" else len(st["questions"]))):
                 st["step"] = {"answers": "facts", "facts": "who"}[st["step"]]
@@ -625,22 +649,20 @@ class Session:
             tick = lambda: self.run.update(done=self.run["done"] + 1)
             book = Book()
             lost = extract(self.model, sources, book, tick)
-            write(self.d / "facts.json", {**book.data(), "lost parts": lost, "parts": sum(1 for s in sources for _ in parts(s))})
-            for name, _, text in book.pages():
-                write(self.d / "pages" / (name + ".md"), text)
-            out = []
+            out, no_answer = [], 0
             for q in self.st["questions"]:
                 x = {"question": q["text"], "type": q["type"]}
                 for way, notes in (("raw", raw_notes(sources, q["text"])), ("lookup", lookup_notes(book, q["text"]))):
                     x[way] = answer(self.model, notes, q["text"]); tick()
                     if x[way] is None:
-                        lost += 1
+                        no_answer += 1
                         x[way] = {"known": False, "answer": "(no answer came back: choose \u201cI can\u2019t tell\u201d)"}
                 out.append(x)
-            write(self.d / "answers.json", out)
+            for name, _, text in book.pages():
+                write(self.d / "pages" / (name + ".md"), text)
             with self.lock:
-                self.st["lost"] = lost
-                self.st["step"] = "flagged" if lost else "answers"  # he hears about a gap before he judges
+                write(self.d / "run.json", {"book": book.data(), "parts": sum(1 for s in sources for _ in parts(s)), "lost parts": lost, "lost answers": no_answer, "answers": out})
+                self.st["step"] = "flagged" if lost + no_answer else "answers"  # he hears about a gap before he judges
                 self.save()
         except Stop as e:
             self.run["problem"] = str(e)
@@ -650,11 +672,11 @@ class Session:
             self.run["busy"] = False
 
     def report(self):
-        st, raw = self.st, read(self.d / "facts.json") or {}
+        st, raw = self.st, self.result() or {}
         fs, an = list(st["facts"].values()), st["answers"]
         types = [q["type"] for q in st["questions"]]
         tally = lambda keys: {m: sum(an.get(str(i)) == m for i in keys) for m in ("lookup", "raw", "both", "neither", "skip")}
-        saved = raw.get("facts", [])
+        saved = raw.get("book", {}).get("facts", [])
         true, right = sum(f["true"] == "yes" for f in fs), sum(f["right"] for f in fs)
         won, lost = tally(range(len(types)))["lookup"], tally(range(len(types)))["raw"]
         n = won + lost
@@ -662,8 +684,8 @@ class Session:
         bar = lambda good, bad: "go" if good else "stop" if bad else "not decided"
         enough = len(fs) == FACTS_JUDGED
         who = st["who"].values()
-        return {"facts saved": len(saved), "marked sensitive": sum(f["sensitive"] for f in saved), "facts replaced by later ones": sum(bool(f["replaced_by"]) for f in saved), "dropped, words not in the source": raw.get("dropped", {}).get("quote", 0),
-                "parts sent": raw.get("parts", 0), "parts lost": raw.get("lost parts", 0), "answers lost": st.get("lost", 0) - raw.get("lost parts", 0),
+        return {"facts saved": len(saved), "marked sensitive": sum(f["sensitive"] for f in saved), "facts replaced by later ones": sum(bool(f["replaced_by"]) for f in saved), "dropped, words not in the source": raw.get("book", {}).get("dropped", {}).get("quote", 0),
+                "parts sent": raw.get("parts", 0), "parts lost": raw.get("lost parts", 0), "answers lost": raw.get("lost answers", 0),
                 "judged": len(fs), "true": true, "half true": sum(f["true"] == "half" for f in fs), "right person or project": right, "worth remembering": sum(f["matters"] for f in fs),
                 "answers": tally(range(len(types))), "answers by type": {t: tally([i for i, x in enumerate(types) if x == t]) for t in ("plain", "changed", "open", "none")},
                 "who was there": {k: sum(w[k] for w in who) for k in ("right", "wrong", "missed")}, "would keep the pages": st["pages"],
@@ -734,7 +756,7 @@ def main(argv=None):
         d = folder(a)
         if a.do == "check":
             s = load_sources(d)
-            print(json.dumps({"meetings": sum(x["kind"] == "meeting" for x in s), "mail threads": sum(x["kind"] == "mail" for x in s), "characters": sum(len(l) for x in s for l in x["lines"]), "lines flagged as private": len(flagged(s)),
+            print(json.dumps({"meetings": sum(x["kind"] == "meeting" for x in s), "mail threads": sum(x["kind"] == "mail" for x in s), "characters": sum(len(l) for x in s for l in x["lines"]), "lines flagged as private": len(flagged(s)), "of them by his own words": sum(len(x["extra"]) for x in s),
                               "estimate": estimate(s), "spent": round(Model(d, "").spent(), 2), "limit": LIMIT_USD}, indent=1))
         elif a.do == "report":
             print(json.dumps(Session(d, Model(d, "")).report(), indent=1, ensure_ascii=False))

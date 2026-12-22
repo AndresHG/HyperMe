@@ -153,14 +153,26 @@ class Private(Case):
     def test_numbers_that_must_go_and_numbers_that_must_stay(self):
         for w in ("2100 0418 4502 0005 1332", "21000418450200051332", "4111 1111 1111 1111", "4111.1111.1111.1111", "4111\u00a01111\u00a01111\u00a01111", "ES9121000418450200051332", "es91 2100 0418 4502 0005 1332", "gh" + "p_" + "a1B2" * 9, "AK" + "IA" + "ABCD1234" * 2, "s" + "k-" + "abc123" * 5):
             out = pilot.clean(f"use {w} now"); self.assertRegex(out, r"^use \[number removed\]", w); self.assertIsNone(re.search(r"\d{3}", out), out)
-        for w in ("from 2026-10-05 to 2026-10-06", "2026-10-05 2026-10-06", "05.10.2026 - 06.10.2026", "48,000 euros in 2026", "+34 600 111 222", "in 25 days more with this team"): self.assertEqual(pilot.clean(w), w)
+        for w in ("from 2026-10-05 to 2026-10-06", "2026-10-05 2026-10-06", "05.10.2026 - 06.10.2026", "48,000 euros in 2026", "+34 600 111 222", "in 25 days more with this team", "1.250.000 1.300.000 1.400.000 euros", "2024 2025 2026 2027", "5.10.2026 10.30 12.30", "48.000 52.000 61.000 70.000"): self.assertEqual(pilot.clean(w), w)
+
+    def test_his_own_words_are_flagged_too(self):
+        source(self.d, "a", "mail", "2026-11-01", ["We met Árbol S.L. today", "nothing here"]); pilot.write(self.d / "extra-words.txt", "arbol\n\n"); s = pilot.load_sources(self.d)
+        self.assertEqual([f["key"] for f in pilot.flagged(s)], ["a:0"]); self.assertEqual(pilot.without_private(s, [])[0]["lines"], ["[line removed]", "nothing here"])
+
+    def test_his_own_words_may_end_in_a_dot_or_hold_spaces(self):
+        pilot.write(self.d / "extra-words.txt", "Orbel S.L.\n@orbel\nOrbel (Madrid)\nOrbel Sur"); x = pilot.extra_words(self.d)
+        for w in ("Firmamos con Orbel S.L. hoy", "Firmamos con Orbel S.L.", "see @orbel", "the Orbel (Madrid) office", "Orbel  Sur, dos espacios"): self.assertTrue(x.search(pilot.fold(w)), w)
+        self.assertFalse(x.search(pilot.fold("Orbelsur")))
 
     def test_links_keep_only_their_site(self):
-        self.assertEqual(pilot.clean("see https://a:b@app.example.com/reset?token=abc123 and <www.example.com/x>."), "see [link app.example.com] and <[link www.example.com]>.".replace("www.", "")); self.assertEqual(pilot.clean("mail me at 10.30"), "mail me at 10.30")
+        self.assertEqual(pilot.clean("see https://a:b@app.example.com/reset?token=abc123 and <www.example.com/x>."), "see [link app.example.com] and <[link www.example.com]>.".replace("www.", "")); self.assertEqual(pilot.clean("app.example.com/reset?token=abc123456"), "[link app.example.com]"); self.assertEqual(pilot.clean("mail me at 10.30, and/or call"), "mail me at 10.30, and/or call")
 
     def test_blobs_and_repeated_footers_go(self):
         foot = "Alex Example, Head of purchasing, Nordvia"; source(self.d, "a", "mail", "2026-11-01", ["one", foot, "A" * 4098, "--- Robin Example Long Name, 2026-11-01", "one", foot, "--- Robin Example Long Name, 2026-11-01"])
         self.assertEqual(pilot.load_sources(self.d)[0]["lines"], ["one", foot, "[code removed]", "--- Robin Example Long Name, 2026-11-01", "one", "--- Robin Example Long Name, 2026-11-01"])
+
+    def test_a_figure_said_again_in_a_mail_stays(self):
+        a, b = "The price for Halden is 48,000 euros a year", "The price for Halden is 52,000 euros a year"; source(self.d, "a", "mail", "2026-11-01", [a, b, a]); self.assertEqual(pilot.load_sources(self.d)[0]["lines"], [a, b, a])
 
     def test_a_long_line_is_cleaned_before_it_is_cut(self):
         source(self.d, "a", "mail", "2026-11-01", ["x " * 195 + "4111 1111 1111 1111 end"]); self.assertNotIn("1111", " ".join(pilot.load_sources(self.d)[0]["lines"]))
@@ -201,6 +213,9 @@ class Facts(Case):
 
     def test_answers_do_not_carry_speaker_labels(self):
         self.assertEqual(pilot.no_labels("Speaker 2 will send it, says speaker 11."), "someone in the meeting will send it, says someone in the meeting.")
+        self.assertEqual(pilot.no_labels("El hablante 2 lo envía", True), "alguien en la reunión lo envía"); self.assertEqual(pilot.no_labels("The speaker agreed"), "The speaker agreed")
+        source(self.d, "m", "meeting", "2026-11-01", ["Speaker 2: the invoice goes out", "Speaker_3: the invoice is late", "Interlocutor A: invoice", "Marta: my invoice"]); n = pilot.raw_notes(pilot.load_sources(self.d), "invoice")
+        self.assertIsNone(re.search("speaker|interlocutor", n, re.I)); self.assertIn("Marta: my invoice", n)
 
     def test_both_ways_get_the_same_room(self):
         world(self.d); s = pilot.load_sources(self.d); m, _ = self.model(); b = pilot.Book(); pilot.extract(m, s, b)
@@ -262,7 +277,7 @@ class WholeSession(Case):
         self.assertEqual((v["step"], v["run"]["problem"]), ("answers", "")); self.assertNotIn("facts", v)
         self.assertEqual(set(v["answers"][0]), {"question", "a", "b"})  # nothing says which is which
         self.assertNotIn("hospital", json.dumps([x["messages"] for x in f.seen])); self.assertNotIn("Quoted words", json.dumps([x["messages"] for x in f.seen]))
-        right = json.loads((self.d / "answers.json").read_text()); sides = set()
+        right = json.loads((self.d / "run.json").read_text())["answers"]; sides = set()
         for i, x in enumerate(v["answers"]):
             if right[i]["lookup"]["answer"] == right[i]["raw"]["answer"]: self.do(do="answer", i=i, mark="both"); continue
             side = "a" if x["a"] == right[i]["lookup"]["answer"] else "b"; sides.add(side); self.do(do="answer", i=i, mark=side)
@@ -286,8 +301,13 @@ class WholeSession(Case):
     def test_a_lost_part_is_said_before_judging_and_can_be_tried_again(self):
         world(self.d); m, f = self.model(["refusal", "refusal"]); s = pilot.Session(self.d, m); self.ready(s); s.work()
         self.assertEqual((s.st["step"], s.view()["lost"]), ("flagged", 1)); n = len(f.seen); s.work(); self.assertEqual((s.st["step"], s.view()["lost"]), ("answers", 0)); self.assertLess(len(f.seen) - n, n)
-        for p in ("state.json", "facts.json"): (self.d / p).unlink()
+        for p in ("state.json", "run.json"): (self.d / p).unlink()
         m, f = self.model(["refusal", "refusal"]); [p.unlink() for p in (self.d / "calls").iterdir()]; s = pilot.Session(self.d, m); self.ready(s); s.work(); s.act({"do": "accept", "step": "flagged"}); self.assertEqual(s.st["step"], "answers"); self.assertEqual(s.report()["parts lost"], 1)
+
+    def test_a_retry_that_stops_leaves_the_last_whole_run(self):
+        world(self.d); m, f = self.model(["refusal", "refusal"]); s = pilot.Session(self.d, m); self.ready(s); s.work(); before = (self.d / "run.json").read_bytes()
+        f.script[:] = [None] * 30 + [401]; s.work(); v = s.view(); self.assertIn("key", v["run"]["problem"]); self.assertEqual(((self.d / "run.json").read_bytes(), v["lost"]), (before, 1))
+        s.act({"do": "accept", "step": "flagged"}); self.assertEqual(s.report()["parts lost"], 1)
 
     def test_a_stopped_run_can_start_again_without_paying_twice(self):
         world(self.d); m, f = self.model([None] * 5 + [401]); s = pilot.Session(self.d, m); self.ready(s); s.work()

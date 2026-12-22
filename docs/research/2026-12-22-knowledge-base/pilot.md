@@ -23,10 +23,10 @@ Part of [the knowledge base proposal](../2026-12-22-knowledge-base.md).
 | Nothing about it reaches the repository | `docs/results/` gets the numbers of the final report only: no names, titles or words |
 | Text inside a source is data | Fenced in the prompt, and a source cannot close the fence. The calls have no tools, so a planted instruction has nothing to act on |
 | No session opens facts, quotes, answers or labels | The program prints numbers and kinds of error, never text and never a traceback. Only the invented documents, which are public, are shown |
-| Private lines stay out | A word list in both languages flags lines, titles and names of people about health, family, pay, dismissals or passwords. **They are left out unless he ticks them.** Card, account and key numbers in their usual shapes are cut, and links are cut to the site's name |
+| Private lines stay out | A word list in both languages flags lines, titles and names of people about health, family, pay, dismissals or passwords, and any word in a private file of his own (`extra-words.txt`). **They are left out unless he ticks them.** Card, account and key numbers in their usual shapes are cut, and links are cut to the site's name |
 | It can be deleted | `rm -r` of that folder, run by him. That does not reach a Time Machine copy, Anthropic's copy (about 30 days, [documentation](https://platform.claude.com/docs/en/manage-claude/cmek-data-retention)) or the session's files of section 3 |
 
-The list catches 13 of the 15 invented sensitive documents, so it misses things, and a number split over two lines is not cut. He should approve only sources he would be content to send whole. The page runs on his Mac and loads nothing from outside, but a browser extension that may read
+The list catches 13 of the 15 invented sensitive documents, so it misses things, and a number split over two lines is not cut. The other way round, some long invoice or phone numbers are cut too, for both ways of answering. He should approve only sources he would be content to send whole. The page runs on his Mac and loads nothing from outside, but a browser extension that may read
 every page can read this one too: a window without extensions is safer.
 
 **Whose data it is.** The sources hold other people's words. He should check that nothing agreed with a customer or partner forbids sending them to Anthropic on a personal account.
@@ -52,7 +52,7 @@ people:
 Speaker 1: ...
 ```
 
-`kind` is `meeting` or `mail`. For a mail, `date` is that of the last message, `people` has the names, and a line `--- Name, 2026-10-05` starts each message. Quoted earlier mails are dropped. Only the
+`kind` is `meeting` or `mail`. For a mail, `date` is that of the last message, `people` has the names, and a line `--- Name, 2026-10-05` starts each message. Quoted earlier mails and repeated signatures are dropped. Only the
 transcript of a meeting is used, never the other product's summary.
 
 ## 4. The data
@@ -70,7 +70,7 @@ It is mostly a test on a few long talks from one project. It cannot show how fac
 
 **One model**, Sonnet 5.6. So the pilot does not say whether a cheaper model would do.
 
-**Two ways to answer**, by the same model, with the same instructions and the same room (6,000 characters of notes). Labels such as "Speaker 2", which only the raw text has, are removed from both answers:
+**Two ways to answer**, by the same model, with the same instructions and the same room (6,000 characters of notes). Labels such as "Speaker 2", which only the raw text has, are taken out of its notes, so that no answer gives its side away:
 
 1. **Raw search**: the best pieces of the transcripts and mails, by words.
 2. **The lookup**: facts on the people and projects named in the question, then facts by words, with what they replaced.
@@ -87,7 +87,7 @@ proposal, without its relations between people and companies.
 | Approve the sources and the cost, check the privacy switch | 5 |
 | Start the program and type the key: once for the real run, up to 3 times for the invented one | 5 |
 | Write 15 questions | 15 |
-| Look at the flagged lines; tick only what may be sent | 5 |
+| Look at the 34 flagged lines; tick only what may be sent | 5 |
 | *The program works alone, up to an hour. He can leave* | – |
 | 15 questions, two unlabelled answers each (45 s) | 12 |
 | 40 facts beside the words they came from (30 s) | 20 |
@@ -147,20 +147,22 @@ invented documents of this pilot are only a first piece of that set.
 
 ## 9. Cost
 
-Worked out from 292 minutes of talk (130 to 170 words a minute) and 83 messages (600 to 2,500 characters), at USD 2 and 10 per million tokens in and out.
+Worked out on the Mac from the fetched files, with nothing sent: 20 sources, 450,000 characters after cleaning, at USD 2 and 10 per million tokens in and out.
 
 | Item | Calls | USD |
 | --- | --- | --- |
-| Facts from the 4 meetings and 16 threads, and 30 answers | 64 to 74 | 2.6 to 3.3 |
-| The invented documents, up to 3 times while the prompt is adjusted | 120 | 1.5 |
-| **Expected** | | **4 to 5** |
-| If the model reasons twice as much as assumed | | about 8 |
+| Facts from the 4 meetings and 16 threads, and 30 answers | 71 | 3.10 |
+| The invented documents, up to 3 times while the prompt is adjusted | 120 | 1.50 |
+| **Expected** | | **about 4.60** |
+| If the model reasons twice as much as assumed | | about 8.50 |
 | **Hard limit** | | **10** |
+
+The answer length is the guess here; the first invented run shows whether it holds.
 
 **How the limit works.** Before each call the program books the most that call could cost, on disk, and does not send it if the total would pass USD 10. Afterwards it corrects the figure to what was
 used. A call that never left the Mac, or that the service refused, costs nothing; an answer lost on the way stays booked at its highest price. Without a connection the run stops and
-can be started again. Only one copy of the program can run at a time. The total covers every run from that folder, and a restart does not reset it. A finished call is kept, so starting again does not pay for it
-twice. The limit counts at list prices; the bill in his Anthropic account is the final word.
+can be started again. Only one copy of the program can run at a time. The total covers every run from that folder, and a restart does not reset it. A run that stopped goes on from where it was, without paying again.
+If the model gives no usable answer for a piece, the page says so before he judges; trying again can cost most of a run, because each piece builds on the ones before, or he goes on without it. The limit counts at list prices; the bill in his Anthropic account is the final word.
 
 `check` gives the estimate for the real texts before anything is sent, and the page shows it beside the button.
 
