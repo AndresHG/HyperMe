@@ -145,6 +145,8 @@ pub const SCHEMA: &[(&str, &[(&str, Kind)])] = &[
             // its history id is reused (review of PR 365).
             ("trace_key", Kind::U64),
             ("retry_of", Kind::U64),
+            // #1224 AC-10: how long before this span started the key was pressed.
+            ("press_wait_us", Kind::U64),
             ("outcome", Kind::Name),
             ("error_kind", Kind::Name),
             ("language", Kind::Name),
@@ -583,11 +585,13 @@ impl TimingLine {
             .span(MIC_START)
             .filter(|s| s.bool("no_audio") != Some(true));
         let first_audio = mic.map(|s| ms(s.end_us()));
-        // #1224: the span's end less the age the microphone gave at that end.
+        // #1224: from the key press: the wait for the engine, then the span's end less the age
+        // the microphone gave at that end. No number without the press.
         let first_sample = mic.and_then(|s| {
+            let wait = root.u64("press_wait_us")?;
             let ago = s.u64("first_sample_ago_us")?;
             // A sample after the frame would be a clock fault: no number rather than a 0.
-            s.end_us().checked_sub(ago).map(ms)
+            s.end_us().checked_sub(ago).map(|at| ms(wait + at))
         });
         Some(TimingLine {
             first_audio_ms: first_audio,
@@ -763,6 +767,12 @@ impl DictationTrace {
         self.root.in_scope(f)
     }
 
+    /// How long the key-down waited for the engine: from the press to this trace's start
+    /// (#1224 AC-10).
+    pub fn press_wait(&self, wait: std::time::Duration) {
+        self.root.record("press_wait_us", wait.as_micros() as u64);
+    }
+
     pub fn history_id(&self, id: i64) {
         self.root.record("history_id", id);
     }
@@ -909,6 +919,7 @@ fn new_root() -> Span {
         "dictation",
         history_id = tracing::field::Empty,
         trace_key = tracing::field::Empty,
+        press_wait_us = tracing::field::Empty,
         retry_of = tracing::field::Empty,
         outcome = tracing::field::Empty,
         error_kind = tracing::field::Empty,

@@ -727,6 +727,11 @@ expect 1 "R-9: a warm-up of cleanup's host alone is red" \
 expect 1 "R-9: a command key press that never landed is red" \
   warm_verdict 4399 rig-scored "$fn_ok" '[{"port":4399,"hit":"models"}]'
 expect 1 "R-9: the rig's requests unread is red" warm_verdict 4399 rig-scored "" ""
+expect 0 "#1224: two real presses with their waits are green" press_wait_verdict "0 43400"
+expect 1 "#1224: a real press with no press time is red" press_wait_verdict "1700 none"
+expect 1 "#1224: a wait from another clock is red" press_wait_verdict "1700 2295438063920"
+expect 1 "#1224: one press traced of two is red" press_wait_verdict "1700"
+expect 1 "#1224: waits not read are red" press_wait_verdict ""
 
 expect 0 "#1061: Home fitted onto the display is green" home_on_screen_verdict "304 40 720 480 0 0 1024 768" "40 720 480"
 expect 1 "#1061: Home centred instead of moved the least is red" home_on_screen_verdict "152 144 720 480 0 0 1024 768" "40 720 480"
@@ -1125,6 +1130,7 @@ verdict_for() {
     panel_menu_keys) echo menu_keys_verdict ;;
     home_on_screen) echo home_on_screen_verdict ;;
     command_key_warms_the_commands_host) echo warm_verdict ;;
+    a_real_key_press_is_timed) echo press_wait_verdict ;;
     panel_focus_stays) echo panel_focus_stays_verdict ;;
     panel_keys_release) echo panel_keys_release_verdict ;;
     panel_ask_box_cursor) echo panel_ask_box_cursor_verdict ;;

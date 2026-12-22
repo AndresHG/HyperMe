@@ -6,8 +6,9 @@
 #
 # Per tap it reports:
 # - `first sample` less `press`, from the perf marks (`HYPERME_PERF_LOG`, the microphone's clock);
-# - the trace's first sample (the `mic_start` span's end less `first_sample_ago_us`) and its first
-#   frame (that end), from the test copy's trace store.
+# - the trace's first sample, from the press too (`press_wait_us`, then the `mic_start` span's end
+#   less `first_sample_ago_us`), and its first frame (that end, from when the engine took the
+#   key-down), from the test copy's trace store.
 #
 # The report gives the median and 90th percentile of each, the framing between them, and
 # whether the trace's first sample agrees with the marks within 2 ms at the median: the two
@@ -63,11 +64,11 @@ marks_ms() {
     $1=="first sample" && open { printf "%.1f\n", ($2-press)/1e6; open=0 }'
 }
 
-# The trace store's rows, one per tap: the `mic_start` span's end and the age it recorded, in us
-# ("-" when the microphone could not tell).
-# Column 1 of traces.tsv is the end, column 2 the age.
+# The trace store's rows, one per tap, in us: column 1 of traces.tsv is the `mic_start` span's end,
+# column 2 the age it recorded ("-" when the microphone could not tell) and column 3 the press's
+# wait for the engine ("-" when the trace has none).
 frame_ms() { awk -F '\t' '{ printf "%.1f\n", $1/1000 }' "$1"; }
-trace_sample_ms() { awk -F '\t' '$2!="-" { printf "%.1f\n", ($1-$2)/1000 }' "$1"; }
+trace_sample_ms() { awk -F '\t' '$2!="-" && $3!="-" { printf "%.1f\n", ($3+$1-$2)/1000 }' "$1"; }
 
 # The median and the 90th percentile (nearest rank) of the numbers on stdin, or "-".
 quantiles() {
@@ -96,8 +97,7 @@ report() {
     echo "Verdict: not measured ($taps taps asked; $n_marks in the marks, $n_traces traces, $n_aged with a first sample)."
     return 1
   fi
-  # Tap by tap, in order: the trace's first sample less the marks'. The trace starts when the
-  # engine takes the key-down: about 1 ms after `press`, but tens of ms on a loaded Mac.
+  # Tap by tap, in order: the trace's first sample less the marks', both from the press.
   marks_ms "$dir/run.marks" > "$dir/a"
   trace_sample_ms "$dir/traces.tsv" > "$dir/b"
   paste "$dir/a" "$dir/b" | awk '{ d=$2-$1; print (d<0)?-d:d }' | sort -n | awk -v t="$taps" '
@@ -162,8 +162,9 @@ until=$(($(date +%s) * 1000))
 # copy dictating in that window would add traces; the count check then says "not measured".
 if [ -f "$store" ]; then
   sqlite3 -readonly -separator "$(printf '\t')" "$store" \
-    "SELECT s.start_us + s.duration_us, COALESCE(json_extract(s.fields, '\$.first_sample_ago_us'), '-')
-       FROM trace t JOIN span s ON s.trace_id = t.id
+    "SELECT s.start_us + s.duration_us, COALESCE(json_extract(s.fields, '\$.first_sample_ago_us'), '-'),
+            COALESCE(json_extract(d.fields, '\$.press_wait_us'), '-')
+       FROM trace t JOIN span s ON s.trace_id = t.id JOIN span d ON d.trace_id = t.id AND d.idx = 0
       WHERE t.kind = 'dictation' AND s.name = 'mic_start' AND t.started_ms >= $since AND t.started_ms <= $until
       ORDER BY t.started_ms" > "$work/traces.tsv"
 else

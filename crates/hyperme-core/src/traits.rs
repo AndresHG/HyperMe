@@ -373,15 +373,16 @@ pub trait FocusInfo {
 }
 
 /// One dictation's stage timings (R-30). Numbers, the language code and flags only: never any
-/// text. `first_audio_ms` and `release_ms` count from key-down; the rest count from key release,
+/// text. `first_audio_ms` and `release_ms` count from key-down (when the engine took it), and
+/// `first_sample_ms` from the key press itself; the rest count from key release,
 /// like flowbench's columns (`stt_ms`, `first_ms`, `total_ms`), so results compare with Phase 0.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TimingLine {
     /// The first captured frame. `None` if no audio arrived.
     pub first_audio_ms: Option<u64>,
-    /// The first captured sample, spec 25 AC-2's measure (#1224): before the first frame by the
-    /// framing (about 21 ms) and any wait of the dictation loop. `None` if no audio arrived or the
-    /// microphone could not tell.
+    /// Key press to the first captured sample, spec 25 AC-2's measure (#1224): the press's wait for
+    /// the engine is in it. `None` if no audio arrived, the microphone could not tell, or no key
+    /// started the dictation.
     pub first_sample_ms: Option<u64>,
     /// Key release, or the maximum length.
     pub release_ms: u64,

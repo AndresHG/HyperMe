@@ -15,6 +15,8 @@ tab=$(printf '\t')
 fail() { echo "FAIL: $1" >&2; failures=$((failures + 1)); }
 
 # run <dir> <ms from press to first sample> <first frame us> <age us or ->, per tap, as triples.
+# The frame counts from the engine, which takes each press `wait` us late (1000, or - for unknown).
+wait=1000
 run() {
   dir=$1
   shift
@@ -28,7 +30,7 @@ run() {
       printf 'mic start%s%d\n' "$tab" $((t + 500000))
       printf 'first sample%s%d\n' "$tab" $((t + $1 * 1000000))
     } >> "$dir/run.marks"
-    printf '%s%s%s\n' "$2" "$tab" "$3" >> "$dir/traces.tsv"
+    printf '%s%s%s%s%s\n' "$2" "$tab" "$3" "$tab" "$wait" >> "$dir/traces.tsv"
     t=$((t + 90000000000))
     shift 3
   done
@@ -36,24 +38,35 @@ run() {
 }
 
 # A run whose trace agrees with the marks: first sample 45, 50, 55 ms; first frame 21 ms later.
-run "$work/agree" 45 66000 21000 50 71000 21000 55 76000 21000
+run "$work/agree" 45 65000 21000 50 70000 21000 55 75000 21000
 out=$(sh "$script" --taps 3 --report "$work/agree") || fail "agreeing clocks exit non-zero: $out"
 case "$out" in *"Within 2 ms: passed"*) ;; *) fail "agreeing clocks: $out" ;; esac
 case "$out" in *"| First sample, perf marks (\`first sample\` less \`press\`) | 3 | 50.0 / 55.0 |"*) ;; *) fail "marks row: $out" ;; esac
 case "$out" in *"| First sample, trace (\`first_sample_ms\`) | 3 | 50.0 / 55.0 |"*) ;; *) fail "trace row: $out" ;; esac
-case "$out" in *"| First frame, trace (\`first_audio_ms\`) | 3 | 71.0 / 76.0 |"*) ;; *) fail "frame row: $out" ;; esac
+case "$out" in *"| First frame, trace (\`first_audio_ms\`) | 3 | 70.0 / 75.0 |"*) ;; *) fail "frame row: $out" ;; esac
 case "$out" in *"| Framing and loop (first frame less first sample, trace) | 3 | 21.0 / 21.0 |"*) ;; *) fail "framing row: $out" ;; esac
 case "$out" in *"Load before the run (one-minute average): 3.10."*) ;; *) fail "load: $out" ;; esac
 
 # Clocks 5 ms apart: failed.
-run "$work/apart" 45 66000 16000 50 71000 16000 55 76000 16000
+run "$work/apart" 45 65000 16000 50 70000 16000 55 75000 16000
 if out=$(sh "$script" --taps 3 --report "$work/apart"); then fail "clocks 5 ms apart passed: $out"; fi
 case "$out" in *"Within 2 ms: failed"*) ;; *) fail "clocks apart: $out" ;; esac
 
 # A tap whose microphone could not tell: not measured.
-run "$work/unknown" 45 66000 21000 50 71000 - 55 76000 21000
+run "$work/unknown" 45 65000 21000 50 70000 - 55 75000 21000
 if out=$(sh "$script" --taps 3 --report "$work/unknown"); then fail "an unknown age passed: $out"; fi
 case "$out" in *"Verdict: not measured"*) ;; *) fail "unknown age: $out" ;; esac
+
+# AC-10: on a loaded Mac the engine takes each press 43 ms late; the trace still agrees.
+wait=43000
+run "$work/loaded" 88 66000 21000 93 71000 21000 98 76000 21000
+out=$(sh "$script" --taps 3 --report "$work/loaded") || fail "a late engine exits non-zero: $out"
+case "$out" in *"| First sample, trace (\`first_sample_ms\`) | 3 | 93.0 / 98.0 |"*) ;; *) fail "late engine: $out" ;; esac
+# A trace without the press's wait: not measured, never the time from the engine.
+wait=-
+run "$work/nowait" 45 65000 21000 50 70000 21000 55 75000 21000
+if out=$(sh "$script" --taps 3 --report "$work/nowait"); then fail "a trace with no wait passed: $out"; fi
+case "$out" in *"3 traces, 0 with a first sample"*) ;; *) fail "no wait: $out" ;; esac
 
 # Fewer taps than asked: not measured.
 if out=$(sh "$script" --taps 20 --report "$work/agree"); then fail "3 of 20 taps passed: $out"; fi

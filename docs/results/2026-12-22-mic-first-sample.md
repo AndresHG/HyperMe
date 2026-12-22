@@ -14,12 +14,16 @@ Numbers only.
 
 ## Result
 
+**Headline: key press to first sample, 57.1 ms at the median and 109.5 at the 90th percentile**, all
+20 taps, on the Mac's uptime clock (`CLOCK_UPTIME_RAW`). This is the one figure to quote and to set
+the target on; the other rows only explain it.
+
 Median / 90th percentile (nearest rank), in ms.
 
 | Measure | All 20 taps | 16 taps, load under 20 | 14 taps, also CPU at least 10% idle |
 | --- | --- | --- | --- |
-| **Key-down to first sample, perf marks** | **57.1 / 109.5** | **54.5 / 76.1** | **54.5 / 68.0** |
-| First sample, trace (`first_sample_ms`) | 55.4 / 87.6 | 53.4 / 75.0 | 53.4 / 65.8 |
+| **Key press to first sample, perf marks** | **57.1 / 109.5** | **54.5 / 76.1** | **54.5 / 68.0** |
+| Engine to first sample, trace (`first_sample_ms` as it was then) | 55.4 / 87.6 | 53.4 / 75.0 | 53.4 / 65.8 |
 | First 20 ms frame, trace (`first_audio_ms`) | 74.2 / 111.0 | 72.7 / 97.5 | 72.5 / 87.1 |
 | First sample to first frame, trace | 21.1 / 23.3 | 21.1 / 21.5 | 21.1 / 21.4 |
 | Key-down to the device's start call (the `mic play` mark) | 2.1 / 7.4 | 2.1 / 4.9 | 2.1 / 4.9 |
@@ -43,7 +47,9 @@ from when the engine takes the key-down, a little later:
 - The 90th percentile of 20 is the 18th value. In the marks that is tap 10 (109.5). In the trace, tap
   19 falls from 131.0 to 87.6 and becomes the 18th. Without tap 19 the two read 109.5 and 108.6.
 
-The next section's query reads the trace, so compare it with the trace row, never with the marks.
+Since this run the trace also holds that wait (`press_wait_us`, #1224 AC-10), so `first_sample_ms` and
+the next section's query now count from the press, as the marks do. This run's own traces have no
+wait: its trace row stays as measured.
 
 The script's own report says 57.2 for all taps: it takes the median of values already rounded to
 0.1 ms. The table is from the unrounded marks.
@@ -82,9 +88,9 @@ idle CPU the lowest sample, from 10 s before a tap to 5 s after it.
 - **Tap 10 took 109.5 ms with no heavy load in the log** (load 9.2, CPU at least 27% idle). It stays
   in every column. One slow start in 16 is too few to say how often this happens.
 - **The 90th percentiles are rough:** with 14 to 20 taps each rests on one tap.
-- **Under load the trace can read low.** It starts when the engine takes the key-down, not at the
-  press. On tap 19 it read 87.6 ms where the marks read 131.0. The count of
-  real dictations will miss that wait.
+- **Under load, this run's trace row reads low.** It starts when the engine takes the key-down, not at
+  the press. On tap 19 it read 87.6 ms where the marks read 131.0. The count of real dictations adds
+  that wait (AC-10).
 - **Disk activity was not logged.** A disk search by another session ran on this Mac from about 12:18 for some
   minutes; those taps are judged by load and CPU only.
 - These are synthetic taps on one Mac and its current input device. Real dictations still set the
@@ -95,8 +101,8 @@ idle CPU the lowest sample, from 10 s before a tap to 5 s after it.
 **The count has not started.** It runs until 100 dictations have a first sample, not for a fixed
 week: the 7 days to 21 December had 47, so expect about two weeks. No release holds this change yet:
 the owner's Mac has 0.3.3, which does not log the first sample. The count starts on the day a release
-with pull request 1230 is installed there. Older dictations have no `first_sample_ago_us`, so the
-query leaves them out by itself and needs no start date.
+with the press's wait (`press_wait_us`, the pull request after 1230) is installed there. Older
+dictations have no `press_wait_us`, so the query leaves them out by itself and needs no start date.
 
 Read it with this query and no other, so that two readings compare. `-readonly` cannot change the
 store, HyperMe can stay open, and only numbers come out. Run it before the history's retention (30
@@ -107,20 +113,21 @@ sqlite3 -readonly -header -column "$HOME/Library/Application Support/HyperMe/his
 WITH starts AS (  -- every microphone start, with the end of its recording
   SELECT t.started_ms AS down_ms,
          t.started_ms + COALESCE(c.start_us + c.duration_us, t.duration_us) / 1000 AS up_ms,
-         m.start_us + m.duration_us AS frame_us,
-         json_extract(m.fields, '$.first_sample_ago_us') AS ago_us,
+         json_extract(d.fields, '$.press_wait_us') + m.start_us + m.duration_us
+           - json_extract(m.fields, '$.first_sample_ago_us') AS sample_us,  -- from the press
          COALESCE(json_extract(m.fields, '$.input'), 'unknown') AS input
     FROM trace t
+    JOIN span d ON d.trace_id = t.id AND d.idx = 0
     JOIN span m ON m.trace_id = t.id AND m.name = 'mic_start'
     LEFT JOIN span c ON c.trace_id = t.id AND c.name = 'capture'
 ), gaps AS (
-  SELECT (frame_us - ago_us) / 1000.0 AS ms, ago_us, input,
+  SELECT sample_us / 1000.0 AS ms, input,
          (down_ms - LAG(up_ms) OVER (ORDER BY down_ms)) / 1000.0 AS gap_s
     FROM starts
 ), sets AS (
-  SELECT 'all' AS input, 'all' AS since_previous, ms FROM gaps WHERE ago_us IS NOT NULL
+  SELECT 'all' AS input, 'all' AS since_previous, ms FROM gaps WHERE ms IS NOT NULL
   UNION ALL
-  SELECT input, 'all', ms FROM gaps WHERE ago_us IS NOT NULL
+  SELECT input, 'all', ms FROM gaps WHERE ms IS NOT NULL
   UNION ALL
   SELECT k.input, CASE WHEN gap_s IS NULL THEN 'no previous'
               WHEN gap_s < 10 THEN 'under 10 s'
@@ -128,7 +135,7 @@ WITH starts AS (  -- every microphone start, with the end of its recording
               ELSE '30 s or more' END, ms
     FROM gaps JOIN (SELECT 'all' AS input UNION SELECT input FROM gaps) k
       ON k.input IN ('all', gaps.input)
-   WHERE ago_us IS NOT NULL
+   WHERE ms IS NOT NULL
 ), ranked AS (
   SELECT input, since_previous, ms,
          ROW_NUMBER() OVER (PARTITION BY input, since_previous ORDER BY ms) AS r,
@@ -144,11 +151,15 @@ SELECT input, since_previous, n AS dictations,
 SQL
 ```
 
-- **What it counts:** every dictation, question and spoken command whose first sample was logged,
-  cancelled ones too, since the microphone started for each. The 90th percentile is the nearest
-  rank, as in `scripts/mic-first-sample.sh`. On this run's 20 taps the query gives the script's
-  trace row, 55.4 and 87.6 ms, not its perf-marks row, 57.1 and 109.5 ms ("Two starting points",
-  above).
+- **The figure:** key press to first sample. It starts at the time macOS stamped on the key event and
+  ends at the first sample's capture time, both on the Mac's uptime clock.
+- **Against this run:** the taps here start inside the app, so 57.1 and 109.5 ms leave out the time
+  macOS takes to hand a real key to HyperMe. Real dictations include it and can read higher for that
+  reason alone.
+- **What it counts:** every dictation, question and spoken command started with a key and whose first
+  sample was logged, cancelled ones too, since the microphone started for each. One started from the
+  ask box's microphone button has no key press and is left out. The 90th percentile is the nearest
+  rank, as in `scripts/mic-first-sample.sh`.
 - **Time since the previous dictation** is from the end of the last recording to this key-down. This
   run's taps are all 90 s apart, so they measure only a cold microphone, the "30 s or more" row. The
   limits follow the earlier probe, which read 56 ms after a 3 s pause and 72 ms after 30 s
@@ -166,6 +177,4 @@ SQL
   Each row needs its own 100 for a 90th percentile, as above.
 - **The output's kind is not the microphone's:** HyperMe can record from the built-in microphone
   while Bluetooth headphones play (`output_mute`).
-- **What it misses:** the wait before the engine takes the key-down (above, tap 19). So these numbers
-  are a lower limit for the time from the press, and the 90th percentile can read well low on a
-  loaded Mac.
+- **What it misses:** the time from the finger to macOS's stamp (the keyboard and its link).

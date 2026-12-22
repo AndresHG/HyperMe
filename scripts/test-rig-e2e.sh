@@ -130,6 +130,33 @@ if command -v sqlite3 > /dev/null; then
   fi
 fi
 
+# #1224 AC-10: a wait of 0 or more passes; none, a word, one over 5 s, no dictation, or a good one
+# beside a dictation with none is red.
+if command -v sqlite3 > /dev/null; then
+  waits=$(
+    for spans in "('dictation', '{\"press_wait_us\":0}')" \
+      "('dictation', '{\"press_wait_us\":1700}')" \
+      "('dictation', '{}')" \
+      "('dictation', '{\"press_wait_us\":\"1700\"}')" \
+      "('dictation', '{\"press_wait_us\":5000001}')" \
+      "('capture', '{\"press_wait_us\":1700}')" \
+      "('dictation', '{\"press_wait_us\":1700}'), ('dictation', '{}')"; do
+      (
+        setup press-wait > /dev/null
+        rm -f "$work/data/history/history.sqlite3"
+        sqlite3 "$work/data/history/history.sqlite3" "CREATE TABLE span (name TEXT, fields TEXT);
+          INSERT INTO span VALUES $spans;"
+        if press_traced; then printf y; else printf n; fi
+      )
+    done
+  )
+  if [ "$waits" = yynnnnn ]; then
+    pass "every dictation says how long its press waited"
+  else
+    fail "every dictation says how long its press waited (got $waits, expected yynnnnn)"
+  fi
+fi
+
 if command -v sqlite3 > /dev/null; then
   verdicts=$(
     setup store > /dev/null

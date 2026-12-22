@@ -1185,6 +1185,7 @@ data_dir="$work/run2c/data"
 warm_port=""
 after_fn=""
 after_command=""
+press_waits=""
 hits_now() { rig_get /rig/hits; }
 hits_count() { hits_now | jq -er 'length' 2> /dev/null; }
 # shellcheck disable=SC2329 # called through until_n
@@ -1194,6 +1195,8 @@ hits_with() {
   hits_now | jq -ec --argjson n "$1" --arg p "$2" --arg h "$3" \
     '.[$n:] | select(any(.[]; .hit == $h and ($p == "" or (.port | tostring) == $p)))' > /dev/null 2>&1
 }
+# shellcheck disable=SC2329 # called through until_n
+two_presses_traced() { [ "$(sql "SELECT count(*) FROM span WHERE name = 'dictation'" 2> /dev/null)" -ge 2 ] 2> /dev/null; }
 hits_from() { hits_now | jq -c --argjson n "$1" '.[$n:]' 2> /dev/null; }
 if HYPERME_NO_WALKTHROUGH=1 start_app run2c "$warm_scenario"; then
   stop
@@ -1228,6 +1231,10 @@ if HYPERME_NO_WALKTHROUGH=1 start_app run2c "$warm_scenario"; then
     # Evidence: every hit of the run, and how the dictation and the command ended.
     hits_now > "$work/run2c/hits.json" 2>&1 || true
     sql "SELECT outcome, count(*) FROM trace GROUP BY outcome" > "$work/run2c/outcomes.txt" 2>&1 || true
+    # #1224 AC-10: each press's wait in microseconds, `none` for a trace without one. A trace is
+    # stored when its dictation ends.
+    until_n 30 two_presses_traced || say "#   run 2c: fewer than two dictations traced 30 s after the presses"
+    press_waits=$(sql "SELECT group_concat(coalesce(json_extract(fields, '\$.press_wait_us'), 'none'), ' ') FROM span WHERE name = 'dictation'" 2> /dev/null) || press_waits=""
   else
     say "#   run 2c: the rig build's driver did not answer in 60 s after the restart"
   fi
@@ -1237,6 +1244,7 @@ else
   say "#   run 2c: the rig build's driver did not answer in 60 s"
 fi
 report_check command_key_warms_the_commands_host warm_verdict "${warm_port:-0}" "$scored_model" "$after_fn" "$after_command"
+report_check a_real_key_press_is_timed press_wait_verdict "$press_waits"
 data_dir=""
 
 # --- Run 3: the soak (AC-8b-1), then idle (design 9) and the budget report (design 4.1) ----------
