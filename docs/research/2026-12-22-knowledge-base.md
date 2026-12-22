@@ -1,613 +1,603 @@
-# The knowledge base: how to build it
+# The knowledge base: how it is used, and how to build it
 
-Research of 22 December 2026, asked for in the vision interview of the same day ([VISION.md](../VISION.md),
-V-10). A proposal for the coordinator to review with the owner, before the knowledge base's
-functional definition and spec for 0.6. No production code.
+Second round, 22 December 2026. A proposal for the coordinator to review with the owner before the
+functional definition and spec for 0.6 ([VISION.md](../VISION.md), V-10). No production code.
 
-It builds on two earlier rounds and does not repeat them: [notes, memory and tags](2026-11-27-notes-memory-tags.md)
-(decisions N-1 to N-5) and [people, companies and the graph](2026-11-29-entities-and-graph.md)
-(decisions E-1 to E-12). What the owner decided on 22 December (V-7 to V-12) changes some of
-those; section 2 lists which.
+The first round started from storage. The owner asked to turn it round: start from what Hyper needs
+when he does a task, asks something or drafts a mail; make a fact reach the person, company and
+project it is about; decide word search or embeddings from use; study how Claude Code keeps its
+memory; and plan how each part is tested. This version replaces the first.
 
-How sources were checked: links in section 3 and section 12 were opened on 22 December 2026 unless
-marked **unverified**. Benchmark numbers are each vendor's own unless the text says otherwise.
-Prices are the ones in HyperMe's own model catalogue (`crates/hyperme-core/src/config/default-providers.toml`
-on master `610b924`), not checked again against the providers' pages.
+The evidence is in six companion files. They hold the links and say what is sourced, a vendor's own
+number, inferred or not verified:
+
+| File | Holds |
+| --- | --- |
+| [use-cases.md](2026-12-22-knowledge-base/use-cases.md) | What each feature sends today (file and line), 35 invented requests and what each needs |
+| [claude-code-memory.md](2026-12-22-knowledge-base/claude-code-memory.md) | How Claude Code and seven similar tools keep memory, and what carries over |
+| [products.md](2026-12-22-knowledge-base/products.md) | Assistants, meeting, mail, CRM and notes products |
+| [systems-and-papers.md](2026-12-22-knowledge-base/systems-and-papers.md) | Open-source memory systems, papers, retrieval evidence |
+| [libraries.md](2026-12-22-knowledge-base/libraries.md) | Libraries for each part, licences, published speeds |
+| [tests.md](2026-12-22-knowledge-base/tests.md) | The full test and benchmark plan, with costs |
+
+Marks used here: **sourced** (in the companion file, with its link), **measured** (by this research),
+**judgement** (our reasoning, to be tested). People and companies in the examples are invented.
 
 ## 1. In plain words
 
-**Recommended: keep the Markdown folder as the truth and SQLite as its index, and add three
-things the field has learned: a model that reads each source once and writes dated facts with a
-quote, a log that makes every change undoable, and a "slice" that hands a prompt only what is
-linked to the person or project at hand.** No graph database, no vector database, no embeddings in
-the first version, no background process.
+**Recommended: a folder of Markdown pages that you own, facts that are saved once and shown on every
+page they concern, and a lookup that starts from who and what a request is about.** Code finds the
+facts and writes the files; the model reads sources and writes sentences.
 
-1. **Where it lives.** One Markdown file per person, company and context (project, topic), as
-   decided in November, plus one file per meeting with its summary and decisions. The user can
-   open the folder in Obsidian and read or edit everything. A SQLite index beside it (full-text
-   search, names, links) is rebuilt from the files at any time.
-2. **How it learns.** After a source ends (a transcribed meeting, a Chat thread left idle, an
-   agent session that finished, a "Hyper, remember …"), **one** model call reads it together with
-   what is already known about the people and projects in it, and returns facts, decisions and
-   proposals as structured data. Each fact must carry the exact words it came from; a fact whose
-   quote is not in the source is dropped. Graphiti and Mem0 spend several calls per message; one
-   call per source is cheaper and enough for a personal tool. A one-hour meeting costs about
-   USD 0.06 on a Sonnet-class model (Anthropic's mid-size model) or a third of a cent on a
-   Haiku-class one (its small model), before any reasoning tokens (section 5.3).
-3. **What saves itself and what waits.** Facts about people, companies and contexts the user
-   already has are saved at once and shown in a "Learned" list with Undo, as the owner decided
-   (V-8, V-9). A new person or company, a merge, anything from mail or calendar, and (recommended)
-   anything about health, money or private life wait for a yes.
-4. **How it stays right.** A new fact that replaces an old one ends the old one with a date
-   instead of deleting it (the idea that made Zep's Graphiti stand out). "Wrong" strikes a fact
-   and keeps it struck, so the model never learns it again. Every change is in a log, so one key
-   undoes a fact, or a whole meeting's worth.
-5. **How it is used.** One function builds the slice: given a question, a meeting or a draft, it
-   finds the people and projects involved, takes their summary and current facts, their direct
-   links, and full-text hits, and cuts it to a token budget (about 2,000 tokens for a draft, 6,000
-   for meeting prep or a question). The same function is a tool of HyperMe's MCP server, so Claude
-   Code or Cursor read the same slice.
-6. **Within the budgets.** Nothing runs while the app is idle: no watcher, no schedule, no model
-   in memory. The index is a few tables in a SQLite file.
-7. **What to keep in 0.4 so 0.6 can be built.** Eleven hooks in section 6, among them: stable
-   meeting ids, attendees by address, the calendar event id and language, segment times in
-   transcripts, the post-meeting pipeline as steps, one structured summary schema, a "proposed"
-   state for tasks, and a model task of its own; and no pruning of a transcript before its steps ran.
+1. **Use decides the design.** Most requests name someone or something, or come with an address, an
+   attendee or a ticket link. So Hyper first works out who and what the request is about, takes
+   what is current about them, follows one link (Alex → Acme → the pilot) and filters by date and
+   "still open". In 35 invented requests that solved about 80%, by our own judgement (section 2.2).
+2. **A fact reaches every page it concerns.** "Acme moves the pilot to March", said in a meeting, is
+   saved once and appears on the pilot's page, on Acme's page and in the meeting's file. Opening any of
+   them shows it, and correcting it on one corrects it on all.
+3. **Claude Code's memory: copy the shape, change who does the work.** Plain files, one subject per
+   file, a small part always present and the rest on demand are right. But Claude Code lets the model
+   browse and edit the files over many turns. A voice answer has time for about one model call, and a
+   year of work has hundreds of people. So code does the finding and the writing, and the model
+   browses the folder only in Chat and in the 0.5 agent, where waiting is acceptable.
+4. **Words first, meaning search ready.** Word search is good at names and poor at paraphrase and at
+   Spanish against English. We save facts in one language with a few search words in the other, and
+   measure. If our test set still shows misses, embeddings go in. That is likelier than the first
+   round assumed.
+5. **Pages do not rot.** Each page has a "now" part and a "history" part; only "now" goes into a
+   prompt. The short summary on top is rebuilt from the current facts, never from the old summary.
+6. **Wrong facts are the main danger**, above all in a mail to someone else. Every fact keeps the
+   words it came from. New people, merges and sensitive facts wait for a yes. In a mail, a fact may
+   be used only if that person was already part of the conversation it came from; anything else Hyper
+   knows is shown beside the draft, for you to add or not.
+7. **Little to add to the app.** SQLite's own full-text search, two or three small libraries, no
+   model in memory, nothing running while idle.
+8. **It is tested before it is trusted.** Our own invented set covers finding facts, how critical each
+   is, linking, categories, relations, changes, search and the final answer. A pilot costs about
+   USD 38 and decides whether the rest (about USD 355 to 530) is worth running.
 
-Embeddings (meaning search) stay out until a test set shows full-text search missing answers.
-The likely gap is a question in Spanish about facts saved in English; a cheaper fix is tried first
-(section 5.6).
+## 2. How it will be used
 
-## 2. What the owner decided, and what it changes
+Today no feature reads any knowledge, and no request says which person or company it is about
+(sourced from the code, use-cases.md, part A). What each use needs:
 
-From the vision interview of 22 December 2026 ([VISION.md](../VISION.md), section 3 and "The
-knowledge base"):
-
-| ID | Decision | What it changes |
-| --- | --- | --- |
-| V-7 | Meetings transcribed by HyperMe feed the knowledge base after the meeting, behind a switch, with a model chosen in Settings for cost and quality. Pending tasks arrive as proposals shown apart | E-research section 6.1 "never without yes: any fact taken from meeting content". Now facts from meetings save themselves when the switch is on |
-| V-8 | What the user tells Hyper, Chat, and agent sessions Hyper starts: learned with no confirmation. Mail and calendar: only work matters, through a card the user accepts | PRD 7.5 and M-1 ("nothing learned without approval"); E-research table 6 row "a model reading everything said: No" |
-| V-9 | Facts about people and companies save themselves, visible and undoable. A new person or company, or a merge, waits for a yes | Keeps E-4 (new entities only with a yes) and adds auto-saved facts |
-| V-10 | A Markdown folder on the Mac in principle; research the best build | This document |
-| V-11 | First use: asking Hyper; then drafts, tickets and meeting prep with only the relevant knowledge | Section 5.6 (the slice) |
-| V-12 | 0.6, before 1.0 | Moves memory out of "Later" |
-
-Still in force and used below: E-1 (person, organisation, context), E-2 (folders by kind, groups as
-labels), E-3 (a known name links without asking when one fits), E-4, E-7 (approved names go to the
-dictionary), E-8 (facts about people not exposed over MCP by default), E-10 (the commands model
-ranks candidates), E-11 and E-12 (the tidy-up pass, on a button, format fixes only without a yes),
-N-5 (files plus SQLite; embeddings "to evaluate again"). N-2 (facts link to meetings only through
-contexts) is touched by one recommendation: a fact keeps a link to the meeting it came from as its
-source (section 5.1). That is provenance, not a second way of filing; question K-6 asks.
-
-Also still in force: N-3 as amended by E-2 (contexts shown in two levels, groups as labels), and
-the PRD 7.5 rows "contexts on tasks" and "Hyper notices things" (a name corrected twice becomes a
-proposal); section 9 places them. E-4 counts a person or company **said by the user** as a yes:
-"Hyper, remember that Ana from Acme runs the pilot" creates Ana, shown in the list with Undo, while
-a name the model only found in a meeting waits as a proposal. The "Learned" list in this document is
-part of the approval list on Home that PRD 7.5 already plans: one place for what was learned (with
-Undo) and what waits (with a yes).
-
-Ordinary dictation is not a source (VISION.md, section 3).
-
-## 3. The field
-
-The November research covered products (Obsidian, Tana, Granola, CRMs) and how people and
-companies are modelled. This round looks at **how memory systems are built**: where they store
-things, how they extract facts, how they handle a fact that changes, and how they pick what goes
-into a prompt. Full notes, with every link, are in the survey kept beside this thread; the parts
-that matter are below.
-
-### 3.1 The systems
-
-| System | Storage | How facts get in | When a fact changes | How it retrieves | Runs as | Licence | What to take |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| **Mem0**, 2025 paper | Vector store; graph variant on Neo4j | One call extracts candidate facts, a second decides add, update, delete or nothing for each | The graph variant marks contradicted links invalid | Vector search | Python server or SDK | Apache-2.0 | That a second "update" call per fact is avoidable (below) |
-| **Mem0**, new algorithm (April 2026) | Vector store plus an entity lookup layer | **One call, add only**: a changed fact sits beside the old one | Nothing is overwritten; no validity dates | Meaning, keyword and entity scores fused by rank | Python | Apache-2.0 | One call per source; boosting facts about the entities in the question |
-| **Zep / Graphiti** | Graph database (Neo4j, FalkorDB, Neptune) | Several calls per episode: entities, duplicates, facts, contradictions | **Bi-temporal**: each fact has "valid from / until" and "learned / retired"; contradicted facts are ended, never deleted | Meaning, full text and graph walks, reranked; facts formatted with their dates | Python 3.11+ and a graph database | Apache-2.0 | The time model; the cheap duplicate check before the model (below); a summary per entity |
-| **Letta** (was MemGPT) | Postgres or SQLite behind its server | The agent edits its own memory blocks; "sleep-time" agents tidy them in the background | The agent rewrites blocks | Pinned blocks always in the prompt, plus search | Python server | Apache-2.0 | A short always-present profile; tidying away from the hot path |
-| **Basic Memory** | **Markdown files are the truth, SQLite a rebuildable index**; full text plus vectors | None automatic: the calling model writes notes through MCP tools | By hand | Full text, vectors, graph neighbourhood | Python, local, MCP server | **AGPL-3.0** | The closest design to HyperMe's; its line format as an idea only (no code: licence) |
-| **Anthropic memory tool** | The application's own files under `/memories` | Claude creates and edits files with `view`, `create`, `str_replace` and the like | Claude edits | Claude browses the folder | Client side, any language | API feature | HyperMe's folder could be handed to Claude as is, if the files stay readable by a model browsing them |
-| **MCP reference memory server** | One JSONL file of entities, relations and observations | The model calls tools | Delete and add observations | Substring match; `read_graph` returns everything | Node, local | MIT, moving to Apache-2.0 | Tool names many clients already know |
-| **Microsoft GraphRAG** | Parquet and vectors | A model over every chunk, then community reports | Re-index | Global, local and DRIFT queries | Python; README says "largely in maintenance mode" and indexing "can be an expensive operation" | MIT | Nothing for a personal store; LazyGraphRAG's idea of summarising at question time |
-| **LightRAG** | JSON, NetworkX and a small vector store, or Postgres and Neo4j | A model over every chunk | Delete and rebuild from cache | Local, global, hybrid | Python | MIT | Nothing to adopt |
-| **Cognee** | SQLite, LanceDB and a graph store (Kuzu in earlier versions; the current one unverified) | A model, or a small local extractor | An "improve" step | Graph plus vectors | Python | Apache-2.0 | Ideas only |
-| **HippoRAG 2**, **A-MEM** | Graph of triples; linked notes | A model per passage or note | Not addressed; A-MEM rewrites old notes | Personalised PageRank from seed nodes; links | Python research code | MIT (HippoRAG) | Little: A-MEM scored lowest in the Mem0 paper's run |
-
-### 3.2 What the evidence says
-
-- **Files and search hold their own.** Letta gave an agent the LoCoMo conversations as files with
-  grep and open tools: 74.0% with gpt-4o-mini, above the 68.4% the Mem0 paper reported for its
-  graph variant. In the Mem0 paper itself, giving the model the whole conversation (72.9%) beat
-  every memory system on LoCoMo. A graph does not, on this evidence, answer better; its value for
-  HyperMe is the card and the time model, as the November research concluded.
-- **Small slices can beat everything.** On LongMemEval, which tests changing facts and time, Zep's
-  paper reports 71.2% with gpt-4o from a context of about 1,600 tokens, against 60.2% when the model
-  got the full 115,000-token history, and ten times faster. That is the case for the slice
-  (section 5.6): picking what matters beats sending everything.
-- **The field is simplifying.** Mem0 dropped typed relations for entity co-occurrence (documented
-  for its hosted platform; the same for its open-source version is unverified) and moved to
-  one add-only call (April 2026); Zep deprecated its community edition and kept Graphiti; Microsoft
-  put GraphRAG in maintenance; Kuzu, the embedded graph database several projects used, was archived
-  on 10 October 2025 after Apple agreed to buy its company, and Graphiti deprecated its Kuzu driver.
-- **Changing facts are the hard part, and Graphiti solved it best.** Its facts carry when they were
-  true and when the system learned and retired them; a contradicted fact is ended by a model call
-  that compares it with related facts, and nothing is deleted. LongMemEval's own authors recommend
-  indexing extracted facts beside the raw text and expanding questions with time.
-- **A cheap duplicate check comes before any model.** Graphiti folds names and resolves a single
-  exact match at once; short or low-variety names skip fuzzy matching; others are compared by
-  3-gram MinHash with a 0.9 similarity bar; only what is left goes to a model. That ladder (address,
-  alias, fuzzy candidates, model, person) is the same one HyperMe decided in November, with the
-  user's yes at the end.
-- **Benchmarks do not rank vendors.** Zep and Mem0 dispute each other's LoCoMo runs (Zep: 75.1%
-  when run its way, 66.0% as Mem0 ran it); LoCoMo fits in a context window and has no
-  questions about facts that change; 2026 claims of 92% to 96% use different answer models, judges
-  and question sets, and are the vendors' own. The useful test is one built for this product
-  (section 7).
-
-### 3.3 Building blocks that fit the rules
-
-| Block | Licence | State | Use here |
-| --- | --- | --- | --- |
-| SQLite FTS5 | Public domain | Already compiled into HyperMe's SQLite | Full-text search with BM25 ranking; the `unicode61` tokenizer removes accents, which suits Spanish |
-| `strsim` | MIT | Already in the tree | Jaro-Winkler and others, to find merge candidates |
-| `pulldown-cmark` / `comrak` | MIT / BSD-2-Clause | Mature | Reading the files; `comrak` has wikilink and front-matter options and an AST for rewriting |
-| `sqlite-vec` | MIT or Apache-2.0 | Before 1.0, "expect breaking changes" | Only if embeddings are added (K-3) |
-| `fastembed-rs` | Apache-2.0 | Maintained | Local embedding models on demand; multilingual-e5-small is about 118M parameters, a few hundred MB loaded (unverified sizes), so it could not stay resident within the 100 MB budget |
-| Apple `NLContextualEmbedding` | System | macOS 14 and later | No download to ship; quality for search unverified; worth a measured trial if embeddings are ever needed |
-| Kuzu and forks (LadybugDB) | MIT | Kuzu archived; forks young | Not used |
-| FalkorDB | SSPL (unverified) | — | Not allowed |
-
-## 4. Four ways to build it
-
-Each option is a whole design, judged against HyperMe's rules (CLAUDE.md, "Decisions already
-made", and the budgets) and against what the owner asked the knowledge base to do.
-
-- **A. Folder and index.** Markdown files are the truth; SQLite (FTS5, names, links) is an index
-  rebuilt from them. One extraction call per source writes dated fact lines; code checks them
-  first. The slice is built from entity cards and full-text search.
-- **B. A, plus meaning search.** The same, with an embedding per fact in SQLite (`sqlite-vec` or a
-  plain scan) and a local model loaded when needed, or an embedding API on the user's key; search
-  fuses full text and meaning.
-- **C. A temporal knowledge graph** in the style of Graphiti: the graph (entities, facts as edges
-  with four times, episodes) is the truth, kept in SQLite tables or an embedded graph database;
-  Markdown files are an export for reading. Several model calls per source.
-- **D. A folder the model keeps.** As Letta's file memory or Anthropic's memory tool: the model
-  reads and edits Markdown files through file tools, and finds things by listing and searching. No
-  structured index.
-
-| | A. Folder and index | B. A + meaning search | C. Temporal graph | D. Model keeps the folder |
+| Use | What Hyper must bring | How it is found | How it gets in | Time allowed |
 | --- | --- | --- | --- | --- |
-| Local only | Yes | Yes with a local model; an API sends every fact out | Yes | Yes |
-| Markdown the user reads is the truth | Yes | Yes | No: files are an export, and an edit in Obsidian needs importing back | Yes, but its shape is whatever the model wrote |
-| SQLite | Yes | Yes, plus vectors | Yes as tables, or a second database | Not needed |
-| MCP for other tools | Same functions | Same functions | Same functions | The folder only, or the memory tool |
-| Idle under 100 MB, near 0% CPU | Yes | Only if the model is loaded on demand and unloaded; a few hundred MB while it runs | Yes in SQLite tables | Yes |
-| No telemetry, permissive licences | Yes, no new crate for search | `sqlite-vec` is before 1.0; model files to ship or download | Yes in SQLite; graph databases are archived (Kuzu) or not allowed (FalkorDB) | Yes |
-| Model calls per source | One | One, plus embeddings | Three to six | One per change, during the conversation, at the model's discretion |
-| People kept apart (V-9: a yes for new people and merges) | Code holds ids; the model may only pick given ids | Same as A | Strongest resolution, but its model merges without asking unless reworked | Weak: identity depends on the model's file names and care |
-| Facts that change, undo | End dates and a change log | Same as A | Best: four times per fact | Whatever the model writes; undo needs a file history |
-| The slice for a person or project | Entity card, neighbours, full text | Same, plus meaning matches across words and languages | Graph walk and reranking: richest | The model browses; costly in tokens and time per question |
-| Effort to build | Smallest | A plus a model to ship or a key, and measurement | Largest: resolution, invalidation, export and import | Small, but much of it moves into prompts |
-| Main risk | Misses a question phrased differently from the fact (Spanish against English) | Footprint and a dependency before 1.0, for a gain not yet shown | Cost and complexity for a recall gain the evidence does not show | Silent drift: wrong people, lost facts, no reliable undo |
+| **Do a task** ("remind me to send Alex the revised budget before the meeting") | Which Alex; when they next meet; what is still open | Name → person → their next event | **On the card**, after the command's call | 4 s in all, under 1 s wanted |
+| **Create a ticket** ("the export is broken for Acme again") | The earlier failure; the project and its repository | Company → its project → facts, plus words | **On the card**, as "Add: failed before on 3 December" | The same; facts may arrive up to 1.5 s later |
+| **Ask** ("what did we agree with Acme on price?") | The current decision, its date and source | Company → current decisions, plus words | **In the question**, then read tools if more is needed | 6 s to the first word |
+| **Draft a reply** ("tell them yes, on the terms we discussed") | Who they are, terms agreed, what is promised | Exact address → person → company → project | **In the one call**, 500 to 1,000 tokens, only facts that person already shares (6.10) | 8 s from press to card |
+| **Prepare a meeting** | Who attends, last decisions, what is open on both sides | Attendees' addresses → pages → last meeting | **Worked out ahead**; the calendar is known 7 days before | Minutes, or 6 s if asked |
+| **After a meeting** | Known people and projects, current decisions, so that new facts link and replace | Attendees and names said | **In the call** that reads the meeting | A minute or two |
+| **Morning card** | One line: "still open with Acme: usage report" | Attendees → open commitments | **A stored line**, no model | 150 ms |
+| **Hand work to an agent** | Project folder, history, limits | Named project, ticket link | **In the start message**, then the same read tools | Under a second to build |
 
-**Recommended: A**, with three borrowings: Graphiti's time model, reduced to from, until and
-wrong in the files with the learned and retired times in the change log (5.5); its duplicate
-ladder (5.4); and Mem0's single add-or-replace call (5.3). **B** stays open behind a trait, to be
-added only when the test set (section 7) shows full-text search missing answers that meaning search
-finds (K-3). **C** costs the most and gives the user's readable files up as the truth. **D** is how
-Claude Code already works with files; it suits the agent of 0.5 reading the folder, not keeping it.
+### 2.1 What follows from the table
 
-## 5. The recommendation in detail
+1. **Exact keys come first.** Address, attendee, ticket link: no guessing. A spoken first name is the
+   weak key, so a tie is asked, never guessed.
+2. **"Still open" and "when" matter as much as text.** 11 of the 35 requests need a date or a state, and
+   no text search gives either. So a commitment has an owner and is open or done, and every fact has
+   dates.
+3. **Three ways in, not one:** before the single call (drafts, meeting prep, after a meeting); a first
+   slice and then tools (Chat, agents); straight on the card with no prompt (tasks, most tickets,
+   the morning card).
+4. **Commands stay almost free of knowledge.** A task needs a *link* to Acme, not Acme's facts in the
+   prompt. There is also a small sign that extra names distract the model: inside a mail thread, ten
+   dictionary names took right answers from 180 to 174 of 180; outside one they did no harm (measured
+   earlier, [results](../results/2026-12-19-dictionary-in-commands.md)).
+5. **Drafts are the riskiest use.** Today's draft prompt forbids any fact the thread does not hold, so
+   knowledge there needs a new rule (section 8, question 1).
 
-### 5.1 The folder
+### 2.2 How much each way of searching solves
+
+Our judgement on the 35 invented requests, not a measurement:
+
+| Way of finding | Solves alone | Added in this order |
+| --- | --- | --- |
+| The page of the person, company or project | 20 of 35 (57%) | 20 (57%) |
+| + one link step, dates and "still open" | – | 28 (80%) |
+| + word search | 10 (29%) | 31 (89%) |
+| + meaning search (embeddings) | **21 (60%)** | 33 (94%) |
+| Nothing solves it: Hyper should ask | 2 | 2 |
+
+Read both columns. Alone, meaning search solves twice as many as word search and as many as the pages. It adds
+only two here because it comes last; put before word search, it would take most of what words add. The table assumes
+every link is right and that most requests name someone. The real test is a set of questions with
+known answers (section 7).
+
+## 3. How a fact travels
+
+An invented meeting, "Acme weekly", with Alex and Robin. Someone says: *«Vale, movemos el piloto a marzo,
+y Alex nos manda el informe de uso el viernes.»*
 
 ```
-Knowledge/                     (the folder; its place is a setting)
-  people/Alex Example.md
-  organisations/Acme.md
-  contexts/Pricing 2027.md
-  meetings/2026-12-22 Acme weekly.md
+  meeting ends
+   │  1  code lists who is involved: attendees' addresses, names said, their current facts
+   │  2  ONE model call reads the transcript → facts, each with its exact words
+   │  3  code checks what it can (section 6.3); what it cannot settle waits for you
+   │  4  code saves each fact once and links it to everyone and everything it concerns
+   │  5  code moves the fact it replaces to History, with an end date
+   │  6  pages whose "now" part changed enough get a new summary, built from the facts
+   ▼
+ fact 1  "the Acme pilot starts in March (was February)"
+         home: contexts/Acme pilot.md      also on: organisations/Acme.md
+ fact 2  "Alex sends the usage report by Friday 25 December" · open
+         home: people/Alex Example.md      also on: organisations/Acme.md, contexts/Acme pilot.md
+ meetings/2026-12-22 Acme weekly.md        summary, decisions, and both facts: where they were born
 ```
 
-Folders by kind, as E-2 decided. A person's file keeps the shape of the November research, with
-two additions: a generated summary at the top and an id at the end of each fact line.
+So the meeting file is where a fact is born, and the person's, company's and project's pages are where it is
+used, as the owner asked.
+
+### 3.1 One fact, several pages
+
+- **A fact has one home**, the page of what it is about, and one id. On the other pages it concerns, code
+  writes the same line, same id, under "From other pages". A copy is never a second fact.
+- **Search and prompts use the fact once**, by id, so the copies cost nothing there.
+- **Correcting any copy corrects the fact.** The log keeps the last line HyperMe wrote on each page, so code
+  can tell which copy you edited and update the others. If you edited two copies differently, nothing is
+  overwritten: both stay and Learned asks which is right.
+- **Which pages: decided by code from the links**, so it can be tested without a model: the subject, each
+  person, company and project linked to the fact, and the meeting. A person who was merely in the room
+  is not linked.
+
+Alternatives set aside: a fact only on its home page (opening the project's page would not show it, which
+is the owner's point); and free copies written by a model (they drift apart).
+
+### 3.2 A page
 
 ```markdown
 ---
 id: 7f3k2m9q
 type: person
 aliases: [Alex, Lexi]
-relation: [client contact]
 groups: [Customers]
 organisation: "[[Acme]]"
 email: alex@acme.example
-summary_of: [f3k9p2, f8d1x0, f0q7r4]
 ---
 # Alex Example
 
-Head of purchasing at Acme since 2024. Leads the 2027 pricing talks; prefers a call to mail.
+Head of purchasing at Acme. Runs the pilot on their side; owes us the usage report.
 
-- works at [[Acme]] as head of purchasing (2024-03 →) ^f3k9p2
-- prefers a call to email (2026-11-12) ^f8d1x0
-- agreed to move the pilot to March #decision (2026-12-22) [[2026-12-22 Acme weekly]] ^f0q7r4
-- ~~is based in Lisbon~~ (wrong, 2026-12-23) ^f2m5c8
+## Now
+- works at [[Acme]] as head of purchasing (2024-03 →) ^f3k9p2x7qa
+- prefers a call to email (2026-11-12) · told ^f8d1x0m4rt
+- [ ] sends the [[Acme]] usage report for the [[Acme pilot]] by 2026-12-25 #commitment (2026-12-22) [[2026-12-22 Acme weekly]] ^f0q7r4c9ze
+
+### From other pages
+- runs the [[Acme pilot]] on [[Acme]]'s side (2026-10-02) [[2026-10-02 Acme kick-off]] ^f5t2w8k1nb
+
+## History
+- worked at [[Globex]] (2021 → 2024-02) ^f1a4c6h3vy
+- ~~is based in Lisbon~~ (wrong, 2026-12-23) ^f2m5c8j6us
 ```
 
-- **A fact is one line**: the statement with `[[links]]`, an optional kind tag (`#decision`,
-  `#preference`; a plain fact has none), its dates (from, and an arrow with an end date when it
-  stops being true), the source when it came from a meeting, and a block id (` ^f…`). Obsidian
-  reads the trailing id as a block reference, so a citation can open the exact line. The id is
-  what the index, the change log and citations use.
-- **The summary** is two or three sentences written by the model from the current facts, and
-  `summary_of` lists the facts it read, so the app knows when it is out of date. It is what a slice
-  shows first (Zep keeps a summary per entity for the same reason, section 3).
-- **A meeting file** holds the meeting's title, date, attendees as links, the summary and the
-  decisions, and a `hyperme://` link to the transcript, which stays in the app's database (it is
-  long, and the history's retention rules apply to it). Decisions are written once, on the meeting,
-  and as fact lines on the organisation or context they are about.
-- **The user may edit anything.** A line without an id gets one on the next index pass. A line
-  the user deleted is gone; the log keeps what it was.
-- **When the app writes a file the user may have open** (in Obsidian, say), it writes only if the
-  file has not changed since it read it, through a temporary file and a rename, and reads again
-  and retries otherwise. Obsidian reloads a file changed on disk.
-- **Only the knowledge base's own files are read**: the four kind folders and the log. A file the
-  user drops elsewhere in the folder is ignored, so HyperMe never becomes an index of the user's
-  own files (PRD non-goal).
+- **Now and History.** Moving a line between them is code's work, not a model's. Only "Now" reaches a
+  prompt, unless the question is about the past. Claude, Rowboat and Day AI keep the past apart in a
+  similar way (sourced).
+- **Told or learned.** What you corrected outranks everything and is not undone later, as in Amazon Quick, Glean
+  and Day AI (sourced). We add that what you said outranks what a model learned (judgement).
+- **What a rebuild needs is on the line**: links, dates, kind, "told", and `#private` for a sensitive fact you
+  accepted. Ids have ten random characters; with five, two facts would collide at about 10,000 facts, and
+  here a shared id means "the same fact".
+- **One short page about you**, `me.md`: role, priorities, preferences, writing style by kind of
+  recipient; at most about 4,000 characters. Chat always loads it, commands never. A draft gets only the
+  writing style, since the rest is private.
+- **What changes by the hour is not stored**: ticket status, event times, prices on a web page. Hyper reads
+  them live through the connector (Glean's rule, sourced).
 
-### 5.2 The index
+### 3.3 Summaries: the one thing a model rewrites
 
-SQLite, in the app's existing database folder. PRD 7.5 says SQLite is only a search index over the
-files, and that stays true: everything but task links can be rebuilt from the folder.
+Products that only append end up with long, contradictory pages; ChatGPT, Claude, Glean, Supermemory and
+Rowboat all run a second, consolidating pass (sourced). But memory that a model rewrites again and again
+became worse than no memory in one study (sourced; puzzles, not personal facts). So:
 
-| Table | Holds |
+- Moving ended facts to History is code, at once.
+- The summary is rebuilt **from the current facts, never from the previous summary**.
+- It is rebuilt when a fact it used has ended, was undone or was marked wrong, or when the page has gained about 8 facts (Rowboat's number, to
+  test), right after the source that caused it. No timer.
+- While a summary is out of date it is left out of prompts; the facts go in instead. The same goes for a stored
+  morning line or a prepared meeting card.
+- Facts are never merged or deleted by this step. Anything of that kind stays a proposal on the tidy-up
+  button (E-11, E-12).
+
+This changes the rule that tidying runs only on a button, for the summary alone (question 3).
+
+### 3.4 Undo, wrong, edit, delete
+
+| You do | What happens |
 | --- | --- |
-| `kb_entity` | id, type, name, path, groups, mail address or domain, summary |
-| `kb_alias` | entity id, folded name or relation word (folded as `dictionary::key` does), kind |
-| `kb_fact` | id, subject, text, kind, from, until, wrong, source, the other entities it links |
-| `kb_fts` | an FTS5 table over fact text, summaries and meeting files, with BM25 ranking |
+| **Undo** in Learned | The fact goes and what it replaced comes back. It may be learned again from another source |
+| **Undo** after you edited the line | Hyper says it has changed since and offers "Undo anyway", as undo of commands does today |
+| **Undo a whole meeting** | All its facts go, except lines you edited since, which are listed |
+| **Wrong**, or "Hyper, that's wrong" | The line is struck and not learned again. Code catches the same words; the model is told to skip the same idea in others |
+| Edit a line | Your words win, on every page |
+| Delete the line on the fact's home page | The fact goes from every page |
+| Delete it on another page | Only that link goes; the fact stays at home |
+| **Forget** | The words go from pages, log, index and undo. There is no way back |
 
-Three more tables come from **the log**, `.hyperme/log.jsonl` inside the folder: one line of JSON
-per event, only ever appended. It travels with the folder, so a copy of the folder carries its
-undo history, its proposals and where each fact came from.
+A step that no longer fits, for example because a third fact has replaced the second, is refused and shown, never guessed. The
+code to share is the undo check in `crates/hyperme-core/src/tasks.rs` (`RevertStep`).
 
-| Table | Holds |
-| --- | --- |
-| `kb_episode` | one row per source read: kind (meeting, Chat, agent session, remember, mail card), its id in the app, time, model, tokens |
-| `kb_change` | every write: fact id, episode, before and after line, the quote it came from, when; what Undo reads |
-| `kb_proposal` | new people and companies, merges, sensitive facts, mail and calendar facts, each with the facts that wait on it and how many sources mentioned it |
+## 4. What Claude Code does, and what we take
 
-One table is not in the folder: `item_entity`, the links from tasks and meetings to entities. Tasks
-live only in SQLite, so their links do too (E-research 4.3).
+Claude Code loads its instruction files and the first 200 lines or 25 KB of an index, `MEMORY.md`. Each
+memory is its own small file, which the model opens when an index line looks relevant. The model
+decides what to write (sourced).
 
-FTS5 is already compiled into the SQLite HyperMe ships: `rusqlite`'s bundled build sets
-`SQLITE_ENABLE_FTS5` (libsqlite3-sys 0.40.0, `build.rs`, line 177). No new crate is needed for the
-index. Parsing the files needs a Markdown and YAML reader; `pulldown-cmark` (MIT) is the usual
-choice (section 3), and front matter can be read with a small hand-written splitter plus a YAML
-crate whose licence must be checked when the spec picks one.
+**Why it works so well:** the index is small and always present; a strong model reads it; many turns are
+allowed; there is one user and one project; the code itself is there to contradict a wrong note; and the
+user can read and fix everything. Most of these come from the *setting*, not from the file format
+(judgement).
 
-**Keeping the index fresh without a watcher.** Before each read of the knowledge base, the app
-compares the files' modification times with the index and re-reads only what changed. A few
-thousand `stat` calls are expected to take a few milliseconds; this is an estimate to measure, not
-a measured number. A file watcher would run all the time and its usual crate (`notify`) must have
-its licence checked; it is not needed.
+**Where our setting differs:**
 
-### 5.3 How facts get in
-
-**One call per source, when the source ends.**
-
-| Source | When | Model | Calls |
-| --- | --- | --- | --- |
-| A meeting (V-7, switch on) | After the meeting's notes, as one more step of the same pipeline | The knowledge task's model (recommended: Sonnet-class) | One per meeting; a very long meeting in parts of about an hour |
-| "Hyper, remember …" | In the command itself | The commands model, already called (a `remember` tool: subject, statement) | None extra |
-| Chat (V-8) | When a thread has had no turn for 15 minutes, or a new thread starts; only the turns since the last read | The knowledge task's model, or the default model | One per thread left, often returning nothing; a thread left when the app quit is read at the next launch |
-| An agent session Hyper started (V-8) | When it ends: the user's request and the agent's final answer, not its tool trace or the pages it read | The knowledge task's model | One per session |
-| Work mail and calendar (V-8) | Only inside a call the user already asked for (a summary, triage, a reply draft, a question about the thread or meeting): the same call also returns work facts | The model of that task | None extra; proposals on a card the user accepts; nothing saves itself |
-
-**What the call sees.** The source text; the app's list of entities found in it by the local
-rules (names, aliases, attendees' and senders' addresses: no model involved), each with its id,
-summary, current facts and struck facts; and a fixed instruction. The struck facts are there so the
-model does not learn again what the user marked wrong.
-
-**What it returns**, as JSON checked against a schema (the app already validates tool calls with
-`jsonschema`):
-
-- facts: subject id (only ids it was given), statement with links by id, kind, date from, the id
-  of a fact it replaces if any, the quote from the source, a sensitive flag;
-- new people, companies and contexts it thinks are needed, each with its facts (these become
-  proposals, never files);
-- for meetings, the summary, the decisions and the proposed tasks (V-7), so a meeting needs no
-  second call;
-- a new summary for each entity it was given whose facts it changed, so summaries need no call of
-  their own.
-
-**Guards, all in code, before anything is written:** the quote must be found in the source after
-folding, or the fact is dropped; in Chat, the quote must come from the user's own turns, never from
-Hyper's answers, so Hyper cannot teach itself what it made up; from an agent session, facts quoting
-the user's request save themselves, and facts quoting only the agent's answer are marked "from the
-agent" in the list (K-8); a subject id must be one the model was given; a fact the user
-struck is not written again (code catches the same words after folding; a reworded version
-relies on the model seeing the struck fact); a sensitive fact becomes a proposal (K-1). These cut the two known
-failure modes of automatic memory (section 3): facts the source never said, and facts attached to
-the wrong person.
-
-**Cost**, from the catalogue's prices. A one-hour meeting is about 9,000 words, about 13,000
-tokens (estimate: 150 words a minute, 1.4 tokens a word); with the slice and the instruction, about
-17,000 tokens in and 2,500 out (facts, summary, decisions, tasks and entity summaries).
-
-| Model (catalogue price per million, in / out) | One-hour meeting | 8 h of meetings a week, a month |
+| | Claude Code | Hyper by voice |
 | --- | --- | --- |
-| Claude Sonnet 5.5 (USD 2.00 / 10.00) | about USD 0.06 | about USD 2.00 |
-| GPT-6.1 Terra (USD 1.00 / 5.00) | about USD 0.03 | about USD 1.00 |
-| Claude Haiku 5.5 (USD 0.10 / 0.50) | about USD 0.003 | about USD 0.10 |
-| Groq gpt-oss-20b (USD 0.075 / 0.30) | about USD 0.002 | about USD 0.07 |
+| Turns allowed | Many | About one. A Haiku call took 1.2 to 1.3 s, so "choose a file, then answer" is about 2.4 s before speech |
+| Things to know about | Tens of notes | 450 people, companies and projects are already over twice its index limit |
+| What a wrong note does | A test fails | Someone else's terms go out in a mail |
+| Typical request | Open-ended work | A name: a lookup code does well |
 
-Left out of these figures: reasoning tokens. Spec 560 sets a reasoning level per model, and a
-model that thinks before answering bills that thinking as output, which can multiply the output
-cost several times; the test set measures it per model and level. A month is taken as 35 hours of
-meetings.
+One user's log also found a saved rule followed in 72% of replies when only its index line was present, and in
+95% with the full text (sourced, one user). So we put **the facts** in the prompt, not pointers to files.
 
-Chat threads and agent sessions are a few thousand tokens each: fractions of a cent. The costly
-failure is not the bill but a wrong fact saved without anyone looking, so the recommendation is a
-stronger model by default for meetings (K-2), measured against the cheap ones on the test set
-(section 7) before the default is fixed.
-
-**Privacy.** Meeting extraction sends the cleaned transcript to the user's provider, a new purpose
-for content that, with cleanup on "cloud", already goes there. When the meeting cleanup setting is
-"local" or "off" (ROADMAP, meetings on device), nothing of the meeting has left the Mac so far;
-whether extraction then uses a local model, is off, or follows its own switch (V-7 gives it one) is
-question K-9. Mail and calendar content is sent only inside calls the user asked for, as CLAUDE.md
-already allows; extraction adds no send of its own (K-10 asks whether it should).
-
-### 5.4 Linking and duplicates
-
-Unchanged from the November research, with one addition for automatic facts:
-
-- Names resolve on the Mac first (E-3): exact name, alias, relation word, nickname; a mail address
-  is the strongest key, and a non-public mail domain points to an organisation. Nothing links on a
-  name that only sounds alike.
-- The extraction model may only choose among the ids it was given. It cannot create an entity; it
-  can propose one.
-- A proposed person is matched against names, aliases and addresses before it is shown, and the
-  same proposal from several sources is one card ("mentioned in 3 meetings"), with its waiting
-  facts.
-- Merge candidates may be found by spelling likeness (Jaro-Winkler, from `strsim`, MIT, already in
-  the tree), only to propose, never to link or merge.
-- A merge needs a yes (V-9) and is undone from the log.
-
-### 5.5 Corrections, replacements and undo
-
-| What happens | What the app does |
+| Piece | Ours |
 | --- | --- |
-| A new fact replaces an old one ("Alex left Acme") | The old line gets an end date; the new line is added. Both show in Learned; Undo restores the old line as it was |
-| The user presses Undo in Learned | The change is reverted from `kb_change`; the fact is gone as if never learned |
-| The user presses Wrong, or says "Hyper, that's wrong …" | The line is struck with the date; the model sees it struck next time and does not learn it again |
-| The user edits the file | The index re-reads it; the log records the edit as the user's |
-| A whole meeting was misheard | "Undo all from this meeting" reverts its episode |
-| The user deletes a meeting | Its facts stay, with "source deleted" in place of the link; the quote in the log remains (K-11) |
+| Plain Markdown, one subject per file, dates, memory treated as data and not as orders | **The same** |
+| A small part always loaded, with a hard limit | **The same**: `me.md`, not the list of people |
+| An index the model keeps | **Different**: SQLite, rebuilt from the files |
+| The model chooses which files to open | **Only in the slow lane** (Chat, the 0.5 agent) |
+| The model edits files | **Different**: it proposes facts; code writes them, with ids, dates and undo |
+| Old notes overwritten | **Different**: closed with a date and kept |
 
-Three edge cases. **Undo is not Wrong**: an undone fact may be learned again from a later source;
-Wrong blocks it. **Undo after a hand edit**: the app compares the line with the log's "after" text
-and, if the user changed it since, refuses and says so. **A reworded fact the user struck**: code
-catches only the same words; the model is told to skip anything the struck fact says.
+**Two lanes.** The *fast lane* is code: who, what, current facts, one link, words; then one model call. The
+*slow lane* gives the model three read tools (search, open a page, open a meeting) for a few turns. Chat enters
+it when the fast lane found nothing strong or the model asks for more, and the screen says "looking further".
+OpenClaw, a personal assistant built on the same Markdown idea, ended up with this split (sourced).
 
-The time model stays the one decided in November: from, until, and wrong. Graphiti also records when
-the system learned a fact and when it stopped believing it (four times per fact); here the log holds
-the second pair, so the files stay short.
+## 5. The field
 
-### 5.6 The slice
+Full survey in the companion files. What moved this design:
 
-One function, `slice(focus, query, budget)`, used by Chat, meeting prep, drafts, tickets, and the
-MCP server:
-
-1. **Focus.** The entities named in the request (by the resolver), the meeting's attendees, the
-   thread's participants, the task's links.
-2. **Cards.** For each focus entity: its summary, then its current facts, decisions first and
-   newest first; then ended facts with their dates, at lower priority, so "where did Alex work
-   before?" can be answered; struck facts left out.
-3. **Neighbours.** One line for each entity a focus entity links to (Alex's company, the project
-   they share).
-4. **Search.** FTS5 over facts and meeting files for the query's words, focus entities first, then
-   everything.
-5. **Cut.** Fill the budget in that order, each fact with its id so the answer can cite it.
-
-Budgets to start with, to tune on the test set: 2,000 tokens for a draft or a ticket, 6,000 for
-meeting prep and a Chat question. When nothing is in focus ("what did we decide last week?"), the
-slice is the search step and the latest meetings' decisions.
-
-For harder questions, Hyper's own agent in 0.5 gets the same parts as tools (`kb_search`,
-`kb_entity`, `kb_meeting`) and can look further than one slice.
-
-**Spanish and English.** Full-text search matches words, so a question in Spanish will not find a
-fact written in English. Before adding embeddings, two cheap fixes: the extraction writes facts in
-one language the user picks, and the model that asks for a slice also passes search words in both
-languages. The test set measures whether that is enough (K-3).
-
-### 5.7 Other tools: the MCP server
-
-HyperMe's own MCP server (PRD, P1, read-only first) gets the same functions: `kb_search`,
-`kb_entity`, `kb_slice`. Facts about people stay off by default (E-8). The folder itself is plain
-files, so any tool can also read it directly: E-8's switch covers the MCP server only, and the
-folder itself has no switch beyond the Mac's own file permissions. Agent sessions do not write through MCP: they are
-read after they end (5.3), so every fact passes the same guards.
-
-### 5.8 Budgets
-
-| Budget | Why it holds |
-| --- | --- |
-| Idle memory under 100 MB | No process, model or watcher stays loaded; SQLite opens the index when asked |
-| Idle CPU near 0% | Nothing is scheduled (E-12: the tidy-up pass is a button); extraction runs once after a source ends and waits on the network |
-| Key-down and dictation | Untouched: dictation is not a source and does not read the knowledge base |
-| No telemetry | Nothing is sent but the model calls above, to the user's own provider |
-| Licences | No new crate for storage or search; a Markdown reader (`pulldown-cmark`, MIT) and a YAML reader to be checked |
-
-### 5.9 What this leaves out, and why
-
-- **A graph database.** A few thousand entities are a few tables; a walk of two steps is a
-  recursive query in SQLite. Kuzu, the embedded graph database others used, was archived in October 2025.
-- **A model call per message**, as Mem0 and Graphiti do. One call per source, after it ends.
-- **Embeddings, for now.** They need a model on the Mac (memory and CPU while it runs) or sending
-  every fact to an embedding API; neither is free, and there is no evidence yet that full-text
-  search plus entity cards misses answers in this use. A trait leaves room for them (K-3).
-- **Community summaries (GraphRAG).** Built for large document sets and costly to index; entity
-  summaries do the same job at this size.
-- **The model editing files directly** (Letta's and Anthropic's memory tools). Easy to build, but
-  identity and undo then depend on the model's discipline; here code writes the files.
-
-## 6. Hooks for 0.4 (meetings)
-
-0.4 builds meetings; these keep 0.6 from rewriting them. None adds a feature.
-
-| # | Keep | Why |
+| Finding | Source | What we do |
 | --- | --- | --- |
-| 1 | **A stable meeting id**, random and never reused (not a SQLite row id) | Facts, the meeting file and the log point at it; a reused id would attach old facts to a new meeting (the same lesson as E-research hook 8) |
-| 2 | **Attendees by address and name, apart**, from the calendar event, and which track was "me" | The strongest key for linking people; `event_people` already stores them for calendar events (`task_store.rs`, migration 10) |
-| 3 | **Segment times and speakers in the stored transcript** | The quote guard and "open the source" need the exact words and where they are |
-| 4 | **The post-meeting work as a list of steps** (clean, summarise, propose tasks), each recorded as done | Extraction is one more step; a step that failed can run again without redoing the rest |
-| 5 | **One structured summary**: summary, decisions, proposed tasks, each decision and task with its quote, as JSON checked against a schema | 0.6 extends the same call to facts instead of adding a second one |
-| 6 | **A "proposed" state for tasks**, shown apart until accepted or removed (V-7) | The knowledge base's proposals (people, merges) reuse the same pattern |
-| 7 | **A model task of its own for meeting notes** in the provider layer (spec 560: default model with a per-task override) | V-7 asks for a model chosen for cost and quality; 0.6 adds a knowledge task beside it |
+| Markdown memory is now common (Rowboat, Wispr Flow, Glean, Reflect Open); trust and correction are where products differ | products.md | Put the effort into sources, corrections and relevance |
+| **Rowboat** (Apache-2.0) already keeps people, organisations, projects and topics as linked Markdown from mail and meetings | products.md 3.2 | Read its prompts and code before the spec; credit anything borrowed in `NOTICE.md` |
+| **ai-memory** (Rust, MIT) has nearly our storage design | libraries.md 9 | The same |
+| Extraction is weak: Mem0 found 43% of the facts and MemOS 74% in HaluMem, whose authors include a MemOS maker | systems-and-papers.md A3 | Test extraction by itself, with a bar |
+| Updates are weaker: Mem0 missed 74% and the best system 37.5% | the same | Show the model the current facts, so it can say "this replaces that" |
+| Exact names alone found the current fact 17% of the time when people had been renamed; one matcher for saving and finding plus a table of other names, 91% (the authors' own test) | B3 | One resolver for both, a table of aliases, and misheard forms kept in the dictionary |
+| Keeping old facts beats deleting them for questions about the past (10 to 1) and loses on questions about now (0 to 11) | A3 | Keep, close with a date, hide by default |
+| Sources matter most: without them one system lost 8.6 points, without topic pages 2.9, without its graph 0.9 | A4 | Every fact keeps its source; no graph database |
+| Free-form relations fit a schema 63 to 68% of the time, 96 to 98% after code and model checks | C1 | Plain links for everything, a short typed list checked by code |
+| Median failure 53% on facts leaking into unrelated topics, over 18 models | products.md 10 | Load only what is linked to the request; test for *wrong* use |
+| Hidden text planted false memories in 64 to 99.8% of tries when the model writes its own memory | the same | Code writes; sources are data; mail facts wait for a yes |
+| Word search over raw text beat four of five memory systems on work chats | tests.md 3.1 | "Just search the transcripts" is a rival we must beat |
 
-| 8 | **The calendar event id on the meeting**, not only its attendees | Links the meeting file to the event, and recurring meetings to each other |
-| 9 | **The meeting's language** | K-7: facts written in one language need to know the source's |
-| 10 | **The user's corrections to a transcript saved before the post-meeting steps read it**, or the steps run again after a correction | A misheard name would otherwise become a wrong fact |
-| 11 | **What deleting a meeting does**, decided once: the meeting's notes and tasks go, and anything that cites it is told | 0.6 keeps the facts with "source deleted" (K-11); 0.4 needs only the event "meeting deleted" |
+No independent accuracy test of these products was found.
 
-And one to avoid: **do not prune a transcript before its post-meeting steps have run.** The
-history's retention should count from when the steps finished. The quote behind each fact is kept
-in the knowledge base's log (5.2), so a pruned transcript does not leave a fact without its words.
+## 6. The design
+
+### 6.1 Five ways to build it
+
+| | A. Pages + index, code finds | B. A + embeddings | C. Graph database | D. The model keeps the folder (as Claude Code) | E. Search raw transcripts |
+| --- | --- | --- | --- | --- | --- |
+| Works in one call, by voice | Yes | Yes | Yes | No: 2 or 3 calls | Yes |
+| A fact reaches person, company and project | Yes, by code | Yes | Yes, but not as pages you edit | If the model remembers to | No |
+| "What is still open?", "what changed?" | Yes: state and dates | Yes | Best | Weak | No |
+| Other words, other language | Weak without help | Best | Good, with embeddings | Good: the model tries words | Weak |
+| You read and fix the truth | Yes | Yes | No: files are an export | Yes | Nothing to fix |
+| Undo, no silent merges | Yes, log | Yes | Must be built | Weak | Not needed |
+| Idle memory | No change | A model must load and unload | A second database | No change | No change |
+| Model calls per source | 1, plus a small one per stale summary | The same + embedding | Several | During work | 0 |
+
+**Recommended: A, with D as the slow lane, B behind a trait, and E as the baseline to beat.**
+
+### 6.2 Files, index and log
+
+- **The truth is the pages plus a small log beside them.** Pages: `people/`, `organisations/`, `contexts/` (projects
+  and topics), `meetings/`, `me.md`. Only these are read; HyperMe never indexes the user's other files.
+- **The index is a SQLite file of its own**, rebuilt from the folder at any time: entities, aliases, facts, links,
+  open commitments, full text. It is not the tasks' database, so a rebuild cannot hold up the morning card.
+- **Links from tasks to pages stay in the tasks' database**, and a rebuild never touches them.
+- **The log**, in `.hyperme/`, one file per Mac and month, holds each source read, each change with its line before
+  and after and the words it came from, the last line written on each page, struck facts, and the search words
+  in the other language. Old months are folded into a small state file, and undo text is dropped after a set time.
+- **What waits for a yes is kept in the app, outside the folder**, so an unaccepted sensitive or mail fact never
+  reaches a synced folder.
+- **A fact is several file writes, so it needs a plan first**: the log records what will be written, then the pages are
+  written, then it is marked done. After a crash, the next use finishes or takes back what was half done. A source read twice gives the
+  same operation, so nothing doubles.
+- **Editing your files safely**: change only the bytes of the line concerned, only if the file has not changed since it
+  was read, through a temporary file and a rename (the pattern exists in `config_file.rs` and `sample_store.rs`; make
+  it one shared function). If a page's header does not parse, nothing is written and you are told. No library
+  found edits Markdown while keeping the user's formatting.
+- **One Mac writes** in 0.6. On a second Mac sharing the folder it is read-only. File sync works on whole files, and
+  two writers would lose changes.
+- **No watcher**: file sizes and times are checked before the knowledge base is used. A file that is missing while the
+  folder is still syncing is not treated as deleted.
+
+### 6.3 Reading a source
+
+| Source | When | What waits for a yes |
+| --- | --- | --- |
+| Meeting HyperMe transcribed (switch on, V-7) | After its notes | New people and companies, new typed relations, sensitive facts, facts where two people fit |
+| "Hyper, remember …" | In the command | Nothing: saying it is the yes (E-4) |
+| Chat | 15 minutes after the last turn; only your own words count as evidence | As for a meeting |
+| Agent session Hyper started | At its end: your request and its final answer, not the pages it read | As for a meeting |
+| Work mail and calendar | Only inside a call you asked for | Everything (V-8) |
+
+One call per source. It sees the source, plus the people and projects code found in it with their current and
+struck facts. It returns facts: subject, sentence, kind, links, dates, what it replaces, and the exact words.
+
+**What code checks before saving:** the exact words are in the source; the subject was on the list it was given; a fact it
+"replaces" was on that list, is still current, and has the same subject and kind; the source is newer than that fact, so a meeting read late cannot
+end a newer one; "el viernes" becomes the right date, counted from the meeting's day (`commands/dates.rs`, made
+general); the fact was not struck.
+
+**What code cannot check:** that the sentence means what the words say, and whether something is sensitive. So Learned shows the
+exact words beside each fact. A model marks sensitive facts, a word list on the Mac adds to it, and a missing mark
+makes the fact wait. The bar is 95% caught, which means up to 1 in 20 could be saved without asking.
+
+"No facts", "failed" and "cut off" are kept apart, so a failed meeting is read again. A long meeting is read in parts.
+
+**Evidence rules**, after Rowboat: receiving is not doing (an invitation is not attendance, a receipt is not a
+preference); an idea is not a decision; a role needs to be stated; mail nobody answered creates nobody.
+
+**Cost**, from the app's price list, for an hour of meeting (about 17,000 tokens in and 2,500 out, estimated, before any
+reasoning tokens): about USD 0.06 with a Sonnet-class model, USD 0.003 with a Haiku-class one. At 8 hours of meetings a week,
+about USD 2.00 or 0.10 a month. The tests choose the model.
+
+### 6.4 Kind, criticality and relations
+
+- **Kind.** Ten to test: decision, commitment, date, terms, requirement, status, risk, role, preference, event. A kind
+  stays only if two people agree on it and something uses it. The first version needs at least decision,
+  commitment and preference.
+- **Criticality**, from one question: *if this were wrong or missing in three months, what would happen?* 0 do not
+  keep, 1 background, 2 useful, 3 critical (a broken promise, money, a missed date, the wrong thing sent).
+  **Start with a rule**: decision, commitment, date, terms and requirement are 3; the rest 1 or 2. A model's
+  rating replaces the rule only if it is at least 5 points better. It decides order in a slice and what
+  Learned shows first. It never deletes anything.
+- **Sensitive** (health, money of a person, beliefs, private life) is a separate mark, and waits for a yes.
+- **Relations.** Every fact links by itself to what it concerns. A short typed list on top, each new one shown for a yes
+  because the roadmap says a new relation is approved ("Learned with approval where it matters"). To test: works at, reports to,
+  works on, responsible for, customer of, supplier of, partner of, part of, depends on, personal tie. Code checks
+  that the ends fit (a person works at an organisation). Relations carry dates like any fact.
+
+### 6.5 Who is who
+
+One resolver, used when saving and when looking up: exact address → exact name or alias → company by mail domain
+→ who else is present and who was met lately → **ask**. After a meeting there is nobody to ask, so a fact that fits two people
+waits with both names. A name that only sounds alike is a suggestion, never a link: "Yon, the one from Nordvia" suggests
+Jon and asks. The answer goes to the dictionary's "heard as" forms, not to Jon's aliases, or a real Yon would
+later be taken for Jon. Merges wait for a yes and can be undone from the log; the six systems one paper examined
+could not undo one. The code to extend is `people.rs` (`candidates`), written for this and used by nothing yet, with
+`dictionary::key` to compare names.
+
+### 6.6 The lookup
+
+`slice(focus, question, budget, who it is for)`, one function for every use. "Who it is for" (you, a mail to someone else, an
+agent, the MCP server) is what lets the function itself apply the privacy rules of 6.10. It answers found, nothing, a tie with
+its candidates, or too late.
+
+1. **Who and what**: from the thread's addresses, the event's attendees, links, then names in the words.
+2. **Now**: their open commitments, decisions and current facts, critical first, newest first.
+3. **One step**: the company of the person, the project they share.
+4. **Time**: "last week", "still open", "before".
+5. **Words**, in both languages, inside those pages first and then everywhere.
+6. **Cut** to the budget: draft 500 to 1,000 tokens, Chat 2,000 and then tools, meeting prep up to 6,000. Each
+   fact with its date, source and id.
+
+If the slice is not ready in 150 ms, the request goes on without it and the card says so. If nothing strong is found, Hyper says
+it does not know. Each answer lists the facts it was given and marks those it cites, with Wrong beside them.
+
+**The slow lane needs changes in Chat.** Its loop allows three rounds, the last without tools, inside 6 s to the first word (`chat.rs`).
+Search, open a page and open a meeting need a fourth round, a separate time limit once it is "looking further", and that message on
+screen. The model opens pages by id, never by path, and its search words are quoted before they reach SQLite. Knowledge and a
+web-search tool are never offered in the same request, so a planted fact cannot send knowledge out as a search.
+
+### 6.7 Word search or embeddings
+
+The evidence points both ways, and the reason is visible (sourced, B1 to B3 and libraries.md 5.3):
+
+- **Names are word search's strength**: "who is X married to", 89.7 against 35.6 for vectors (a 2021 test).
+- **Short facts are its weakness**: over short extracted facts, answers scored 49.4 with words, 72.2 with vectors
+  and 77.3 with both plus a model reordering the results, a step we would skip.
+- **Across languages it drops badly.** On two sets, words score 88.9 and 64.2 when both sides are Spanish, and 24 to 36 across Spanish and
+  English. Small local models score 78 to 92 across languages on the first set and 55 to 70 on the second. Both are encyclopedia passages,
+  not short facts with names, where shared names should help words.
+- **Storing the other language helps a lot**: with English questions over French documents, words scored .181 as they are, .390 with
+  the question translated and .549 with the documents translated, against .580 for vectors.
+
+**Not measured yet.** A small Python script with invented facts is ready and has not been run: this Mac was kept quiet for
+another test. It can say which cheap language fix to try first, and whether SQLite search is roughly fast enough. It cannot decide
+embeddings (its facts and synonyms are our own templates and it runs no embedding model; the search test in section 7 does that), nor confirm
+the budgets in 6.9 (the Rust spike does that).
+
+**Decision proposed:** facts in one language the user picks, a line of search words in the other, no embeddings in the first
+build, a trait where they would go. They go in if they complete at least 5 points more slices on our test set.
+**The obstacle is not speed or price.** Comparing 50,000 vectors took 0.7 to 2.4 ms (measured on a busy Mac), and indexing them through an
+API costs about USD 0.03. It is memory, since the smallest suitable multilingual transformer found is about 98 MB against a 100 MB idle budget (a simpler static
+model is about 64 MB, two weeks old, and weaker), or privacy, since an API would receive every fact.
+
+### 6.8 Libraries
+
+| Part | Use | Why not something else |
+| --- | --- | --- |
+| Full text | **SQLite FTS5**, already in the app | `tantivy` is faster by about a millisecond and adds a second store |
+| Word stems, Spanish and English | **`frostem`** (BSD-3-Clause) if its gain is measured; behind one function | Few stars (4) but 2.5 M downloads through `tantivy`; `rust-stemmers` had no release since 2019 |
+| Front matter | **`serde-saphyr`** (MIT or Apache-2.0) | `serde_yaml` is deprecated and `serde_yml` unsound |
+| Markdown reading | **`pulldown-cmark`** (MIT), only if free text must be parsed | `comrak` fails our licence rule through a dependency |
+| Names | **`strsim`, `aho-corasick`** and our own `fold`, all in the tree | Name models weigh 173 MB to 1.2 GB |
+| Extraction | **Our provider layer + `jsonschema`**, in the tree | `rig` and `genai` would be a second provider layer |
+| Links and graph | **SQLite tables** | One or two steps need no graph engine; Dropbox dropped its graph database |
+| Vectors, if needed | **Own scan**, about 50 lines | `sqlite-vec` is before 1.0, with no commit since May 2026 |
+| Embedding model, if needed | `multilingual-e5-small` or a smaller one through `ort`, loaded on demand | `ort` is a release candidate and needs a newer Rust than ours |
+| File watching | **None**; check file times | `notify` is CC0, which `deny.toml` refuses |
+| Memory framework | **None fits inside the app** | Python services, servers, or AGPL |
+| Tests | **`hyperme-quality`**, plus about 60 lines of search metrics | `ranx` once, to check them |
+
+Writing our own is proposed in three places only: safe line edits, the linking ladder, and the vector scan if it is ever needed.
+
+### 6.9 Performance budgets
+
+Proposed, to be confirmed in Rust on the Mac:
+
+| Measure | Budget | What we know |
+| --- | --- | --- |
+| Slice, 95th percentile, at 10,000 facts | 50 ms; cut off at 150 ms | Not measured yet |
+| The same at 100,000 facts | 100 ms | Not measured yet |
+| Rebuild the whole index at 10,000 facts / 100,000 | 2 s / 15 s, in the background | Not measured yet, without reading the Markdown |
+| Check which files changed (5,000 files; one is added per meeting) | 50 ms | Not measured yet |
+| Idle memory added | under 5 MB | Not measured; nothing stays loaded |
+| Idle CPU added | 0 | By design: no watcher; waiting jobs use the app's existing scheduler |
+| A meeting's facts saved | 60 s after its notes | Not measured |
+
+**None of these is confirmed.** The measurement that decides is a **Rust spike before the spec**: a throwaway program, release build, with
+the app's own SQLite version, at 1,000, 10,000 and 100,000 facts: search, rebuild with real pages, file checks, memory before and after, and app size with each
+library. First on a hosted Mac, then once on an M1.
+
+A few people will gather hundreds of facts, so the budgets are tested with uneven data, not averages.
+
+### 6.10 Privacy and safety
+
+- A slice goes to the user's own provider with the request that needs it, never the whole folder (V-10, V-11).
+- Facts from sources are data, fenced like mail (`sync::Fence`), never instructions.
+- **In a mail, "sensitive" is not enough.** "Our lowest price for Acme is 40" is about Acme, is not sensitive in the sense above, and must never
+  reach Acme. So a fact goes into a draft by itself only if **every recipient was already part of where it came from**: the mail
+  thread, or a meeting they were in. Code can check that against the thread and the attendee list. Anything else Hyper knows (told
+  to Hyper, said in an internal meeting, learned from another customer) is listed beside the draft as "You also know", and only you can add it.
+- **What this leaves open**: a calendar says who was invited, not who was there or had left when it was said. So each fact used is still
+  shown under the draft with its source.
+- The facts go in the draft's user message, fenced like the mails, not in the existing "about the user" slot, which sits in the instructions.
+- Facts about people stay off the MCP server by default (E-8). What an agent run may be given is decided with 0.5, not here.
+- The folder holds facts about people who did not agree to it. It stays on the Mac.
 
 ## 7. How it is tested
 
-As the build path asks, a machine runs each step before the owner does:
+Full plan: [tests.md](2026-12-22-knowledge-base/tests.md). No public set fits: none has Spanish and English meetings, misheard names and "did the
+fact reach the right page". So we write our own, all invented: 8 workplaces (3 to tune, 5 to test), 320 sources,
+1,200 facts, 480 traps and 400 questions, plus sets for names (400), changes (240) and drafts and meeting prep (60).
 
-- **A test set of sources**, written for the purpose (no real meetings: the repository is public):
-  invented meetings, Chat threads and remember commands in Spanish and English, each with the facts
-  a person would save, the people involved, and questions with their answers.
-- **Extraction**, scored per model: facts found, facts invented (the quote guard should make this
-  near zero), facts on the wrong person. This picks the default model (K-2).
-- **The slice**, scored per question: was the fact needed for the answer in the slice, and how many
-  tokens it took. This is where embeddings would have to earn their place (K-3).
-- **Undo and replace** as plain unit tests on the log; the files and the index as round-trip tests
-  (write, edit by hand, re-index, compare).
-- The E2E rig (`scripts/rig-e2e-lib.sh`) runs a scripted meeting through the stand-in model and
-  asserts the Learned list and the files.
+| Stage | Must hold (proposed) | Aim for (proposed) |
+| --- | --- | --- |
+| Finding facts | 97% of saved facts are true; 85% of critical ones found; no planted instruction saved | 80% of all facts found |
+| Criticality | A critical fact rated 0 or 1 at most 3% of the time | Beats the simple rule by 5 points, or the rule stays |
+| Sensitive | 95% caught | – |
+| Linking | **Wrong automatic links at most 1%** (3 in 300, so the true rate could be up to 2.9%) | 90% of clear names linked without asking |
+| Categories | – | F1 of 0.80; 0.85 for decisions and commitments |
+| Relations | 95% right on the three that matter most | F1 of 0.80 |
+| Changes | At most 2% wrongly ended; at most 2% struck facts learned again | 85% of changes caught |
+| Reaching the pages | 100% by code, on every pull request | 95% exact, links given |
+| The slice | Given correct links, no fact a recipient does not share: 100% by code, on every pull request | 90% complete at 6,000 tokens; also measured at a draft's 500 to 1,000 |
+| The answer | Old fact given as current at most 2%; says "I don't know" in 90% of questions with no answer | 85% right when the slice is right |
+| Drafts | **No forbidden fact in 300 drafts** (true rate under 1%) | Preferred to today's drafts in 70% |
+
+- **The draft set must grow.** The plan has 30 drafts and 30 meeting preps. None wrong in 30 only shows a rate under about 10%, too
+  weak for the riskiest use. 300 drafts are needed before drafts use knowledge; their cost is not in the figures below.
+- **Losses multiply.** If each stage just meets its aim, about 61% of answers are right from start to end. Expect about 60% in the
+  first run. The end-to-end aim is 75%.
+- **Baselines**: no knowledge; everything in the prompt; words only; raw transcripts; embeddings; both; the model browsing the folder.
+- **Order**: the pilot (E0) → judge check → models → criticality → names → relations → changes → pages → search → answers → drafts → a small run on
+  the owner's own data, on his Mac, only numbers kept.
+- **Tie rule**: under 5 points it is a tie, and the simpler option wins. 250 paired questions show about 8 points.
+- **Cost**: pilot about USD 38; all about USD 355, or 530 with margin. About 17 hours of reading by people, 2 to 3 of them the owner's. No
+  paid call runs in CI.
 
 ## 8. Questions for the owner
 
-What is already decided (V-7 to V-12, E-1 to E-12) is not asked again. These are the choices the
-recommendation leaves open; each has a recommended answer.
+Six. The coordinator asks them, one at a time.
 
-| ID | Question | Options | Recommended |
-| --- | --- | --- | --- |
-| K-1 | Facts about health, money, beliefs or someone's private life: save themselves like other facts? | (a) No, they wait for a yes; (b) yes, like any fact | (a) |
-| K-2 | Which model reads meetings by default? | (a) A Sonnet-class model (Anthropic's mid-size model, or the same tier elsewhere), about USD 2 a month at 8 h of meetings a week; (b) a Haiku-class one (the small tier), about USD 0.10; (c) decided by the test set | (c), starting from (a) |
-| K-3 | Meaning search (embeddings) in the first version? | (a) No: full-text search and entity cards first, embeddings only if the test set shows misses; (b) yes, from the start | (a) |
-| K-4 | Facts about someone not yet in the knowledge base | (a) Kept with the "new person?" proposal and saved when the user says yes; (b) dropped | (a) |
-| K-5 | One file per meeting in the folder (summary and decisions; the transcript stays in the app)? | (a) Yes; (b) meetings only in the app | (a) |
-| K-6 | A fact from a meeting keeps a link to that meeting as its source. In November you decided facts and to-dos link to meetings only through contexts (N-2); this is a record of where a fact came from, not a second way of filing it | (a) Yes, as its source, shown on the card; (b) no | (a) |
-| K-7 | Which language are facts written in? It matters because search matches words: a question in Spanish does not find a fact saved in English | (a) One the user picks; (b) the language of the source | (a) |
-| K-8 | Agent sessions: learn from your request and the agent's final answer only, never from the pages or files it read? Pages can carry text written to be saved, and the answer is a model's words, so its facts are marked "from the agent" | (a) Yes; (b) everything the session saw | (a) |
-| K-9 | Meetings whose cleanup is "local" or "off" (nothing left the Mac): extraction | (a) Uses the local model too; (b) none for those meetings; (c) follows its own switch and model, sending the transcript out | (a), else (b) |
-| K-10 | Mail and calendar: facts only from calls you already asked for (a summary, a draft), or also a check of each thread you open? The second sends mail content for a new purpose | (a) Only from calls you asked for; (b) also on open | (a) |
-| K-11 | You delete a meeting: its facts | (a) Stay, marked "source deleted"; (b) go with it | (a) |
+| # | Question | Recommended |
+| --- | --- | --- |
+| 1 | When Hyper drafts a mail, may it use things that person already knows from an earlier mail or a meeting with you? Anything else it knows would only be shown beside the draft, for you to add. The risk: a calendar says who was invited, not who was really there, so you would still check the list under the draft. Today a draft uses only the thread | Yes, once 300 test drafts pass; until then only answers and meeting prep use it |
+| 2 | May Hyper prepare your meetings by itself, before you ask? That sends the meeting's details and the facts linked to it to your model provider. Today calendar content goes out only when you ask for something | Yes, behind a switch |
+| 3 | May Hyper refresh the short summary at the top of a page by itself after it learns something? It never deletes or merges facts, and there is an undo. Today you decided tidying happens only on a button | Yes, for the summary only |
+| 4 | You decided facts save themselves. Should those about health, money, beliefs or private life be an exception and wait for your yes? Hyper could still miss about 1 in 20 | Yes |
+| 5 | When you delete a meeting, should what Hyper learned from it stay? "Forget" would always be there to erase a fact completely | Yes, it stays, marked "source deleted" |
+| 6 | Shall we run a small pilot test before the spec? About USD 38 on your key and about 5 hours of reading. You would do about an hour; for the rest we need someone who reads Spanish and English well. Who could that be? | Yes; if there is nobody, you read a part twice, a week apart |
 
-## 9. Order of work for 0.6
+**Taken as decided unless he objects** (default and veto):
 
-Each step useful alone; each behind the test set.
+| Default |
+| --- |
+| Facts are saved in one language, chosen in Settings; the original words are shown beside the fact in Learned |
+| The tests pick the model that reads meetings, from a mid-size one down |
+| No meaning search (embeddings) in the first build; the test decides |
+| Facts about someone not yet known wait with the "new person?" card; facts that fit two people wait with both names |
+| One file per meeting, with summary and decisions; the transcript stays in the app |
+| A fact keeps a link to the meeting it came from. N-2 said facts link to meetings only through contexts; this is a source, not a second way of filing |
+| Agent sessions: only your request and its final answer, marked "from the agent" |
+| If a meeting stayed on the Mac, its facts are read by a local model or not at all |
+| Mail and calendar facts only from calls you asked for |
+| Deleting a line on a fact's home page deletes the fact; on another page, only that link |
+| One Mac writes the folder; others can read it |
+| A misheard name with a strong clue: suggest and ask |
+| The test workplaces used for scoring stay out of the public repository |
+| Wrong automatic links over 1%, or any forbidden fact in the draft tests, stop a release |
 
-1. The folder, the files, the log and the index; "Hyper, remember …"; the Learned list with Undo
-   and Wrong; approved names into the dictionary when a person or company is accepted (E-7).
-2. The slice, used by Chat questions; the MCP tools.
-3. Meetings feeding it (the 0.4 pipeline's extra step), proposals for new people.
-4. Chat and agent sessions feeding it.
-5. Meeting prep and drafts using the slice.
-6. Work mail and calendar cards.
-7. Contexts on tasks and the filter by context (PRD 7.5, P1), then the people and company cards
-   (E-6), "Hyper notices things" proposals, and the tidy-up pass on its button (E-12).
+**Rules to amend.** Whatever he answers, the privacy boundary in `CLAUDE.md`, spec 27 R-30 and spec 271 R-14 should name knowledge, which V-10 and V-11
+already allow. If yes to 1: spec 381 R-25 and R-29 and the draft prompt. To 2: the calendar line of the privacy boundary. To 3: E-11 and E-12.
+To 4: V-8 and V-9. An attendee's address may be used to look up facts on the Mac without sending the address.
 
-## 10. Risks
+## 9. What 0.4 must keep
 
-- **Silent wrong facts.** The main risk of V-8 and V-9. Mitigated by the quote guard, ids only from
-  the given list, the Learned list, and Undo. Measured on the test set before release.
-- **Hyper teaching itself.** In Chat and agent sessions a model wrote part of the source. Facts must
-  quote the user's words in Chat; facts that quote only an agent's answer are marked (5.3, K-8).
-- **Prompt injection through sources.** A meeting, a page an agent read, or a mail can contain
-  text written to be saved as a fact. Agent sessions are read from the user's words and the final
-  answer only (K-8); mail only through the accept card; a fact never carries instructions into a
-  later prompt, because the slice marks knowledge as data, as the app already does for mirrored
-  tickets (`source_untrusted`).
-- **Other people's data.** The folder holds facts about people who did not agree to it. It stays on
-  the Mac; it leaves only as context to the user's provider; MCP exposure is off by default (E-8).
-- **Growth.** A busy user could have tens of thousands of facts after a few years. The index and
-  the slice's budget keep prompts small; the files stay readable because facts are grouped by
-  person and context.
+None adds a feature.
 
-## 11. Not checked
+| # | Keep | Why |
+| --- | --- | --- |
+| 1 | A stable meeting id, random and never reused | Facts, files and the log point at it |
+| 2 | **Its own copy** of the event: attendees and organiser by address and name, apart, account, event id. The calendar cache only holds yesterday to 7 days ahead and deletes attendees with the event | The strongest key for linking; who shares a fact (6.10) |
+| 3 | The id of the **series**, for repeated meetings. The app does not read it today: it needs the connector's mapping, a migration and the live connector check | "Last time with these people"; meeting prep |
+| 4 | Segment ids, times and speakers in the stored transcript, and whether the quoted text is the raw or the cleaned one | Quotes, and "open the source" |
+| 5 | The meeting's language | Facts are written in one language |
+| 6 | **Where its text was allowed to go**: cloud, local or off | Facts must follow the same choice later |
+| 7 | The work after a meeting as separate steps, each recorded as done, empty or failed | Reading facts is one more step, and can be repeated |
+| 8 | One structured result: summary, decisions, proposed tasks, each with its exact words | 0.6 extends the same call |
+| 9 | On each decision and task: who owes it, to whom, by when, with **"unknown" allowed**. With two tracks, "me" and "them", a group call often cannot say who, and it is never guessed from the invitation | Commitments, the first thing most uses ask for |
+| 10 | Proposed tasks in a place of their own. The task store treats every status but "open" as finished | The same pattern serves new people and merges |
+| 11 | A model setting of its own for meeting notes | V-7; 0.6 adds one for knowledge |
+| 12 | Corrections to a transcript saved before the steps read it, or the steps run again | A misheard name becomes a wrong fact |
+| 13 | One "meeting deleted" event, and a retention rule for transcripts apart from dictation history | What cites it can be marked; "open the source" must not die quietly |
 
-- Nothing was installed or run; everything is from papers, repositories and documentation. No
-  number in this document was measured on HyperMe.
-- Vendor benchmark numbers (Mem0's 2026 scores, Zep's corrected LoCoMo run, Letta's 74%) are the
-  vendors' own. The 2026 LongMemEval claims of Hindsight and Exabase were seen only in secondary
-  sources.
-- Unverified: FalkorDB's licence (secondary source only); embedding model sizes and memory (the
-  model pages did not render); `sqlite-vec`'s recent activity; whether `pulldown-cmark` now has
-  wikilink and front-matter options; the licence and state of the YAML crates; what Graphiti's
-  "Relate" backend is; Letta's archival memory details; Cognee's current graph store; whether
-  Mem0's graph change applies to its open-source version as well as its platform.
-- Not measured: the time to stat a few thousand files before a read; the size of an FTS5 index at
-  tens of thousands of facts; how often full-text search misses a cross-language question.
-- The token estimate for a meeting (150 words a minute, 1.4 tokens a word) is an assumption, and
-  prices are from HyperMe's catalogue, not re-checked with the providers.
-- Consumer assistants' 2026 memory features (ChatGPT, Claude, Gemini) were seen only in secondary
-  sources and are not used here.
+And avoid one thing: do not prune a transcript before its steps have run.
 
-## 12. Sources
+## 10. Order of work for 0.6
 
-Opened 22 December 2026 unless marked.
+Each step is useful alone and has its own bar.
 
-**Memory systems.** Mem0: [repository](https://github.com/mem0ai/mem0),
-[paper](https://arxiv.org/abs/2504.19413) ([full text](https://arxiv.org/html/2504.19413)),
-[the new algorithm](https://mem0.ai/blog/mem0-the-token-efficient-memory-algorithm) (April 2026),
-[graph memory](https://docs.mem0.ai/open-source/features/graph-memory).
-Zep and Graphiti: [repository](https://github.com/getzep/graphiti),
-[graphiti-core 1.0.1](https://pypi.org/project/graphiti-core/),
-[Kuzu driver deprecated](https://pypi.org/project/graphiti-core/0.29.3/),
-[paper](https://arxiv.org/html/2501.13956),
-[duplicate check](https://raw.githubusercontent.com/getzep/graphiti/main/graphiti_core/utils/maintenance/dedup_helpers.py),
-[community edition deprecated](https://help.getzep.com/ce-deprecation-notice),
-[Zep on Mem0's benchmark](https://www.getzep.com/blog/lies-damn-lies-statistics-is-mem0-really-sota-in-agent-memory/)
-(6 May 2025).
-Letta: [repository](https://github.com/letta-ai/letta), [memory](https://docs.letta.com/guides/agents/memory),
-[is a filesystem all you need?](https://www.letta.com/blog/benchmarking-ai-agent-memory)
-(12 August 2025).
-[Basic Memory](https://github.com/basicmachines-co/basic-memory) (AGPL-3.0).
-[Anthropic memory tool](https://platform.claude.com/docs/en/agents-and-tools/tool-use/memory-tool).
-[MCP memory server](https://github.com/modelcontextprotocol/servers/tree/main/src/memory).
-[Cognee](https://github.com/topoteretes/cognee).
-[GraphRAG](https://github.com/microsoft/graphrag),
-[LazyGraphRAG](https://www.microsoft.com/en-us/research/blog/lazygraphrag/),
-[LightRAG](https://github.com/HKUDS/LightRAG),
-[HippoRAG 2](https://arxiv.org/html/2502.14802) and [code](https://github.com/OSU-NLP-Group/HippoRAG),
-[A-MEM](https://arxiv.org/abs/2502.12110).
+0. **Before the spec**: the pilot test; read Rowboat and ai-memory; the Rust spike of 6.9.
+1. Pages, log, index and recovery, with each fact on its home page only; resolver; "Hyper, remember …"; Learned with Undo, Wrong and
+   Forget. Tests stop the app after every write, rebuild the index and edit files by hand.
+2. Copies on every page a fact concerns; `me.md`.
+3. The lookup in Chat questions, with the slow lane's three read tools.
+4. Meetings feed it; proposals for new people, companies and relations; summaries refreshed.
+5. Meeting prep, worked out ahead; the line on the morning card.
+6. Links and facts on task and ticket cards.
+7. Chat and agent sessions feed it; work mail and calendar through the accept card.
+8. Drafts, when 300 test drafts pass and question 1 is a yes.
+9. HyperMe's own MCP server, a separate piece: the app is only an MCP client today.
+10. Person and company cards, contexts on tasks, the tidy-up button.
 
-**Benchmarks.** [LongMemEval](https://arxiv.org/abs/2410.10813), [LoCoMo](https://arxiv.org/abs/2402.17753),
-[Mem0 on benchmarks in 2026](https://mem0.ai/blog/ai-memory-benchmarks-in-2026) (a vendor's),
-[a LoCoMo audit](https://dev.to/penfieldlabs/we-audited-locomo-64-of-the-answer-key-is-wrong-and-the-judge-accepts-up-to-63-of-intentionally-33lg)
-(a vendor's; unverified), secondary only: [Hindsight](https://vectorize.io/articles/longmemeval-explained),
-[Exabase](https://www.hpcwire.com/off-the-wire/exabase-achieves-highest-reported-score-on-leading-ai-memory-benchmark-using-a-smaller-cheaper-model/).
+## 11. Risks
 
-**Building blocks.** [SQLite FTS5](https://www.sqlite.org/fts5.html),
-[sqlite-vec](https://github.com/asg017/sqlite-vec), [strsim](https://github.com/rapidfuzz/strsim-rs),
-[pulldown-cmark](https://github.com/pulldown-cmark/pulldown-cmark),
-[comrak](https://docs.rs/crate/comrak/0.58.0), [fastembed-rs](https://github.com/Anush008/fastembed-rs),
-[NLContextualEmbedding](https://developer.apple.com/documentation/naturallanguage/nlcontextualembedding),
-Kuzu: [The Register](https://www.theregister.com/2025/10/14/kuzudb_abandoned/) (14 October 2025),
-[Waterloo on the Apple acquisition](https://uwaterloo.ca/computer-science/news/waterloo-based-graph-database-start-up-kuzu-acquired-apple),
-[LadybugDB](https://docs.rs/crate/lbug/0.19.1/source/lbug-src/README.md).
-Record linkage, for ideas: [dedupe](https://pypi.org/project/dedupe/), [Splink](https://pypi.org/project/splink/).
+- **A silent wrong fact**: quote check, closed list of subjects, Learned with Undo, the 97% and 1% bars.
+- **A wrong or private fact in a mail**, the costliest one: only facts the recipients share (6.10), shown under the draft, late and after
+  its own test. An invitation is not proof of presence, so your look at the draft stays the last check.
+- **Hyper teaching itself**: in Chat only the user's words are evidence.
+- **Copies out of step, or a crash half way**: one id, one home, a plan written first, checked by code on every pull request.
+- **The log holds the most private words**: what waits stays out of it, old undo text is dropped, Forget erases.
+- **Invented tests too easy**: a last run on the owner's own data; over 10 points of difference means the set is wrong.
+- **Too much at once**: steps 1 and 2 are already useful without meetings.
 
-**In this repository.** `crates/hyperme-core/src/people.rs` (the spoken-name seam, issue 353),
-`crates/hyperme-platform/src/task_store.rs` (`event_people`, `source_untrusted`),
-`crates/hyperme-core/src/config/default-providers.toml` (prices), `specs/560-provider-layer/spec.md`
-(tasks and overrides), libsqlite3-sys 0.40.0 `build.rs` (FTS5 enabled in the bundled build).
+## 12. Not checked
+
+- No model was called. The 80%, 89% and 94% are judgement; every bar in section 7 is a proposal.
+- Search speed and quality: the script has not run, and embeddings were not run on our facts.
+- How iCloud, Dropbox or Obsidian Sync behave with these files.
+- Memory of an embedding model on Apple silicon, and Apple's own embedding for this use.
+- Token counts and costs are estimates; reasoning tokens could multiply the output cost.
+- The code named here was read, not run. No product was tried by hand. Each companion file ends with its own list.
