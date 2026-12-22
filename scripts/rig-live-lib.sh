@@ -484,7 +484,8 @@ drag_full_verdict() { # <samples> <notes>
 }
 
 # grip_point <tree> <Hyper's centre "x y">: where a hand takes the grip (5.3): the centre of the
-# element `grip` when the panel names one, else 6 pt inside the window's corner farthest from Hyper.
+# element `grip` when the panel names one, else 6 pt inside the window's corner farthest from Hyper
+# (on the left when the panel is centred over Hyper, as Swift's `gripCorner` draws it).
 grip_point() {
   local f
   panel_point "$1" grip 2> /dev/null && return 0
@@ -492,7 +493,7 @@ grip_point() {
   awk -v f="$f" -v h="$2" 'function abs(v) { return v < 0 ? -v : v }
     BEGIN {
       split(f, a, " "); split(h, p, " ")
-      x = (abs(p[1] - a[1]) > abs(p[1] - a[1] - a[3])) ? a[1] + 6 : a[1] + a[3] - 6
+      x = (abs(p[1] - a[1]) >= abs(p[1] - a[1] - a[3])) ? a[1] + 6 : a[1] + a[3] - 6
       y = (abs(p[2] - a[2]) > abs(p[2] - a[2] - a[4])) ? a[2] + 6 : a[2] + a[4] - 6
       printf "%d %d\n", int(x + 0.5), int(y + 0.5)
     }'
@@ -511,8 +512,13 @@ toward() {
 # a real double-click on the grip), and hyper.txt, Hyper's centre. Green when the drag left the
 # panel that much smaller on each axis (within 2 pt: the grip stays under the pointer) with its
 # corner beside Hyper where it was (within 1 pt), the reopened panel kept that size, and the
-# double-click gave 420 by 520. Not measured (3) without opened.jsonl. Says each fault.
+# double-click gave 420 by 520. A panel centred over Hyper (its middle within GRIP_CENTRED_PT of
+# Hyper's: the bottom centre, where a fresh data folder puts Hyper) shrinks evenly both ways, so
+# twice that across, and keeps its middle and its edge beside Hyper instead of a corner
+# (interface.md, "Resize, hop and drop"). Either way no smaller than 360 by 400 (R-39). Not
+# measured (3) without opened.jsonl. Says each fault.
 GRIP_DRAG_PT=40
+GRIP_CENTRED_PT=2
 grip_verdict() { # <folder>
   local d=$1 o r f bad=0
   [ -r "$d/opened.jsonl" ] || { echo "not measured: the panel never opened (no reader, or no Hyper to click)"; return 3; }
@@ -522,16 +528,21 @@ grip_verdict() { # <folder>
     echo "no panel read after the grip's drag"
     bad=1
   else
-    awk -v o="$o" -v r="$r" -v h="$(cat "$d/hyper.txt")" -v d="$GRIP_DRAG_PT" 'function abs(v) { return v < 0 ? -v : v }
+    awk -v o="$o" -v r="$r" -v h="$(cat "$d/hyper.txt")" -v d="$GRIP_DRAG_PT" -v c="$GRIP_CENTRED_PT" 'function abs(v) { return v < 0 ? -v : v }
       BEGIN {
         split(o, a, " "); split(r, b, " "); split(h, p, " "); bad = 0
-        if (abs(b[3] - (a[3] - d)) > 2 || abs(b[4] - (a[4] - d)) > 2) {
-          printf "the drag on the grip left the panel at %d by %d, not %d by %d\n", b[3], b[4], a[3] - d, a[4] - d; bad = 1
+        centred = abs(p[1] - (a[1] + a[3] / 2)) <= c
+        w = a[3] - (centred ? 2 : 1) * d; if (w < 360) w = 360
+        hh = a[4] - d; if (hh < 400) hh = 400
+        if (abs(b[3] - w) > 2 || abs(b[4] - hh) > 2) {
+          printf "the drag on the grip left the panel at %d by %d, not %d by %d\n", b[3], b[4], w, hh; bad = 1
         }
-        nx = (abs(p[1] - a[1]) < abs(p[1] - a[1] - a[3])) ? 0 : 1
+        nx = centred ? 0.5 : ((abs(p[1] - a[1]) < abs(p[1] - a[1] - a[3])) ? 0 : 1)
         ny = (abs(p[2] - a[2]) < abs(p[2] - a[2] - a[4])) ? 0 : 1
         ax = a[1] + nx * a[3]; ay = a[2] + ny * a[4]; bx = b[1] + nx * b[3]; by = b[2] + ny * b[4]
-        if (abs(ax - bx) > 1 || abs(ay - by) > 1) { printf "the corner beside Hyper moved from %d %d to %d %d (R-38)\n", ax, ay, bx, by; bad = 1 }
+        if (abs(ax - bx) > 1 || abs(ay - by) > 1) {
+          printf "the %s beside Hyper moved from %d %d to %d %d (R-38)\n", centred ? "middle of the edge" : "corner", ax, ay, bx, by; bad = 1
+        }
         exit bad
       }' || bad=1
     if ! f=$(panel_window_frame "$d/reopened.jsonl"); then

@@ -1632,6 +1632,26 @@ expect 0 "R-40: the size forgotten on reopening is red" grip_case 1 forgotten
 expect 0 "5.3: a double-click that did not return to 420 by 520 is red" grip_case 1 noreset
 expect 0 "5.3: no tree after the drag is red" grip_case 1 noresized
 expect 0 "5.3: a panel that never opened is not measured" grip_case 3 unopened
+# The bottom centre (a fresh data folder): the panel centred above Hyper, whose centre is at
+# 960 1000. The grip is top left; 40 pt right and down shrinks it 80 across (to the minimum, 360)
+# and 40 down, its middle and its bottom edge where they were.
+centred_case() { # <want status> <resized x y w h>
+  local d="$scratch/grip-centred" got=0
+  rm -rf "$d"
+  mkdir -p "$d"
+  echo "960 1000" > "$d/hyper.txt"
+  win 750 432 420 520 > "$d/opened.jsonl"
+  win "$2" "$3" "$4" "$5" > "$d/resized.jsonl"
+  win "$2" "$3" "$4" "$5" > "$d/reopened.jsonl"
+  win 750 432 420 520 > "$d/reset.jsonl"
+  grip_verdict "$d" > "$scratch/grip.out" 2>&1 || got=$?
+  [ "$got" = "$1" ]
+}
+expect 0 "R-38: centred over Hyper, evenly smaller to the minimum with its middle and bottom edge still, is green" centred_case 0 780 472 360 480
+expect 0 "R-38: centred over Hyper, a corner kept as beside it is red" centred_case 1 790 472 380 480
+expect 0 "R-38: centred over Hyper, its bottom edge moved is red" centred_case 1 780 462 360 480
+centred_grip() { [ "$(grip_point "$scratch/grip-centred/opened.jsonl" "960 1000")" = "756 438" ]; }
+expect 0 "5.3: centred over Hyper, the grip is looked for top left, as Swift draws it" centred_grip
 far_corner() { [ "$(grip_point "$scratch/grip-good/opened.jsonl" "960 1000")" = "538 438" ]; }
 expect 0 "5.3: the grip is looked for in the corner farthest from Hyper, 6 pt inside" far_corner
 by_id() {
