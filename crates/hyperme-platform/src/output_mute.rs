@@ -255,4 +255,14 @@ mod tests {
         assert_eq!(kind_name(kAudioDeviceTransportTypeVirtual), "virtual");
         assert_eq!(kind_name(0), "other");
     }
+
+    /// #1233 AC-6: with nothing muted there is nothing to give back for the sound, and an output
+    /// that cannot be read (a headset unplugged meanwhile) counts as playing, so it stays muted.
+    #[test]
+    fn an_output_that_cannot_be_read_counts_as_playing() {
+        let mut output = SystemOutputMute::default();
+        assert!(!output.playing());
+        output.taken = Some((AudioObjectID::MAX, vec![]));
+        assert!(output.playing());
+    }
 }
