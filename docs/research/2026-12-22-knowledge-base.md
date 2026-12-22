@@ -49,7 +49,7 @@ facts and writes the files; the model reads sources and writes sentences.
    prompt. The short summary on top is rebuilt from the current facts, never from the old summary.
 6. **Wrong facts are the main danger**, above all in a mail to someone else. Every fact keeps the
    words it came from. New people, merges and sensitive facts wait for a yes. In a mail, a fact may
-   be used only if that person was already part of the conversation it came from; anything else Hyper
+   be used by itself only if that person was sent the mail it came from, or invited to the meeting; anything else Hyper
    knows is shown beside the draft, for you to add or not.
 7. **Little to add to the app.** SQLite's own full-text search, two or three small libraries, no
    model in memory, nothing running while idle.
@@ -67,7 +67,7 @@ Today no feature reads any knowledge, and no request says which person or compan
 | **Do a task** ("remind me to send Alex the revised budget before the meeting") | Which Alex; when they next meet; what is still open | Name → person → their next event | **On the card**, after the command's call | 4 s in all, under 1 s wanted |
 | **Create a ticket** ("the export is broken for Acme again") | The earlier failure; the project and its repository | Company → its project → facts, plus words | **On the card**, as "Add: failed before on 3 December" | The same; facts may arrive up to 1.5 s later |
 | **Ask** ("what did we agree with Acme on price?") | The current decision, its date and source | Company → current decisions, plus words | **In the question**, then read tools if more is needed | 6 s to the first word |
-| **Draft a reply** ("tell them yes, on the terms we discussed") | Who they are, terms agreed, what is promised | Exact address → person → company → project | **In the one call**, 500 to 1,000 tokens, only facts that person already shares (6.10) | 8 s from press to card |
+| **Draft a reply** ("tell them yes, on the terms we discussed") | Who they are, terms agreed, what is promised | Exact address → person → company → project | **In the one call**, 500 to 1,000 tokens, only facts shared with every recipient (6.10) | 8 s from press to card |
 | **Prepare a meeting** | Who attends, last decisions, what is open on both sides | Attendees' addresses → pages → last meeting | **Worked out ahead**; the calendar is known 7 days before | Minutes, or 6 s if asked |
 | **After a meeting** | Known people and projects, current decisions, so that new facts link and replace | Attendees and names said | **In the call** that reads the meeting | A minute or two |
 | **Morning card** | One line: "still open with Acme: usage report" | Attendees → open commitments | **A stored line**, no model | 150 ms |
@@ -179,9 +179,9 @@ Head of purchasing at Acme. Runs the pilot on their side; owes us the usage repo
   similar way (sourced).
 - **Told or learned.** What you corrected outranks everything and is not undone later, as in Amazon Quick, Glean
   and Day AI (sourced). We add that what you said outranks what a model learned (judgement).
-- **What a rebuild needs is on the line**: links, dates, kind, "told", and `#private` for a sensitive fact you
+- **What a rebuild needs is on the line or in the log.** On the line: links, dates, kind, "told", and `#private` for a sensitive fact you
   accepted. Ids have ten random characters; with five, two facts would collide at about 10,000 facts, and
-  here a shared id means "the same fact".
+  here a shared id means "the same fact". In the log: who took part in each source, for the mail rule in 6.10.
 - **One short page about you**, `me.md`: role, priorities, preferences, writing style by kind of
   recipient; at most about 4,000 characters. Chat always loads it, commands never. A draft gets only the
   writing style, since the rest is private.
@@ -200,6 +200,8 @@ became worse than no memory in one study (sourced; puzzles, not personal facts).
   test), right after the source that caused it. No timer.
 - While a summary is out of date it is left out of prompts; the facts go in instead. The same goes for a stored
   morning line or a prepared meeting card.
+- The summary before the last one is kept, so it can be put back. A summary never goes into a mail draft, because it
+  mixes shared and private facts.
 - Facts are never merged or deleted by this step. Anything of that kind stays a proposal on the tidy-up
   button (E-11, E-12).
 
@@ -213,13 +215,18 @@ This changes the rule that tidying runs only on a button, for the summary alone 
 | **Undo** after you edited the line | Hyper says it has changed since and offers "Undo anyway", as undo of commands does today |
 | **Undo a whole meeting** | All its facts go, except lines you edited since, which are listed |
 | **Wrong**, or "Hyper, that's wrong" | The line is struck and not learned again. Code catches the same words; the model is told to skip the same idea in others |
-| Edit a line | Your words win, on every page |
-| Delete the line on the fact's home page | The fact goes from every page |
+| Edit a line | Your words win, on every page. From then on the fact counts as told by you, not as shared in the meeting |
+| Move the line to another page | The same id found elsewhere is a move: that page becomes its home |
+| Delete the line on the fact's home page | The fact goes from every page, and the same words are not learned again |
 | Delete it on another page | Only that link goes; the fact stays at home |
-| **Forget** | The words go from pages, log, index and undo. There is no way back |
+| **Forget** | The words go from pages, summaries, prepared cards, waiting proposals, log, index, undo, and the meeting's summary and transcript. Only a fingerprint stays, so that the same words are not learned again |
 
-A step that no longer fits, for example because a third fact has replaced the second, is refused and shown, never guessed. The
-code to share is the undo check in `crates/hyperme-core/src/tasks.rs` (`RevertStep`).
+**Forget cannot reach** what was already sent to your model provider, mails already written, backups, or old copies kept by a sync service, and
+the screen says so.
+
+Undo of a whole meeting needs something the app does not have: undo what still fits and list the rest. Today's undo of
+commands (`RevertStep` in `crates/hyperme-core/src/tasks.rs`) either stops at the first change or, with "Undo anyway", skips it. It is the
+pattern to follow, not code to share.
 
 ## 4. What Claude Code does, and what we take
 
@@ -269,7 +276,7 @@ Full survey in the companion files. What moved this design:
 | **ai-memory** (Rust, MIT) has nearly our storage design | libraries.md 9 | The same |
 | Extraction is weak: Mem0 found 43% of the facts and MemOS 74% in HaluMem, whose authors include a MemOS maker | systems-and-papers.md A3 | Test extraction by itself, with a bar |
 | Updates are weaker: Mem0 missed 74% and the best system 37.5% | the same | Show the model the current facts, so it can say "this replaces that" |
-| Exact names alone found the current fact 17% of the time when people had been renamed; one matcher for saving and finding plus a table of other names, 91% (the authors' own test) | B3 | One resolver for both, a table of aliases, and misheard forms kept in the dictionary |
+| Exact names alone found the current fact 17% of the time when people had been renamed; one matcher for saving and finding plus a table of other names, 91% (the authors' own test) | B3 | One resolver for both, a table of aliases, and misheard forms kept as hints |
 | Keeping old facts beats deleting them for questions about the past (10 to 1) and loses on questions about now (0 to 11) | A3 | Keep, close with a date, hide by default |
 | Sources matter most: without them one system lost 8.6 points, without topic pages 2.9, without its graph 0.9 | A4 | Every fact keeps its source; no graph database |
 | Free-form relations fit a schema 63 to 68% of the time, 96 to 98% after code and model checks | C1 | Plain links for everything, a short typed list checked by code |
@@ -333,14 +340,18 @@ No independent accuracy test of these products was found.
 One call per source. It sees the source, plus the people and projects code found in it with their current and
 struck facts. It returns facts: subject, sentence, kind, links, dates, what it replaces, and the exact words.
 
-**What code checks before saving:** the exact words are in the source; the subject was on the list it was given; a fact it
-"replaces" was on that list, is still current, and has the same subject and kind; the source is newer than that fact, so a meeting read late cannot
-end a newer one; "el viernes" becomes the right date, counted from the meeting's day (`commands/dates.rs`, made
-general); the fact was not struck.
+**What code checks before saving:** the exact words are in the source; the subject was on the list it was given; the fact was not struck; a fact it "replaces" was on that list, is still current and has the same subject; and
+the source is newer than that fact, so a meeting read late cannot end a newer one. If only the last check on replacing fails, the new fact is saved as "may
+replace" and Learned shows both. The kind may differ: "starts in February" can be a date and "we move it to March" a decision.
+
+**Dates need new code.** `commands/dates.rs` reads what people say in commands: a weekday is always the next one, and there are no month
+names. Meetings also need the past ("sent it on Friday"), months ("a marzo", "el 9 de marzo") and counting from the meeting's
+day. What cannot be read stays as the words said, with no date.
 
 **What code cannot check:** that the sentence means what the words say, and whether something is sensitive. So Learned shows the
 exact words beside each fact. A model marks sensitive facts, a word list on the Mac adds to it, and a missing mark
-makes the fact wait. The bar is 95% caught, which means up to 1 in 20 could be saved without asking.
+makes the fact wait. The bar is 95% caught, which means up to 1 in 20 could be saved without asking. The meeting's own summary is checked the same
+way: a sentence behind a waiting fact is left out of the file until you accept it.
 
 "No facts", "failed" and "cut off" are kept apart, so a failed meeting is read again. A long meeting is read in parts.
 
@@ -372,8 +383,8 @@ about USD 2.00 or 0.10 a month. The tests choose the model.
 One resolver, used when saving and when looking up: exact address → exact name or alias → company by mail domain
 → who else is present and who was met lately → **ask**. After a meeting there is nobody to ask, so a fact that fits two people
 waits with both names. A name that only sounds alike is a suggestion, never a link: "Yon, the one from Nordvia" suggests
-Jon and asks. The answer goes to the dictionary's "heard as" forms, not to Jon's aliases, or a real Yon would
-later be taken for Jon. Merges wait for a yes and can be undone from the log; the six systems one paper examined
+Jon and asks. The answer is kept as a hint for this resolver, which next time suggests Jon first and still asks. It is not saved as Jon's alias, nor
+as a "heard as" form in the dictionary, which swaps the word in every dictation: a real Yon would disappear. Merges wait for a yes and can be undone from the log; the six systems one paper examined
 could not undo one. The code to extend is `people.rs` (`candidates`), written for this and used by nothing yet, with
 `dictionary::key` to compare names.
 
@@ -467,14 +478,19 @@ A few people will gather hundreds of facts, so the budgets are tested with uneve
 - A slice goes to the user's own provider with the request that needs it, never the whole folder (V-10, V-11).
 - Facts from sources are data, fenced like mail (`sync::Fence`), never instructions.
 - **In a mail, "sensitive" is not enough.** "Our lowest price for Acme is 40" is about Acme, is not sensitive in the sense above, and must never
-  reach Acme. So a fact goes into a draft by itself only if **every recipient was already part of where it came from**: the mail
-  thread, or a meeting they were in. Code can check that against the thread and the attendee list. Anything else Hyper knows (told
-  to Hyper, said in an internal meeting, learned from another customer) is listed beside the draft as "You also know", and only you can add it.
-- **What this leaves open**: a calendar says who was invited, not who was there or had left when it was said. So each fact used is still
-  shown under the draft with its source.
+  reach Acme. So a fact goes into a draft by itself only if all of this holds, checked by code:
+  - **every recipient** (To and Cc) was on the From, To or Cc of **the exact message** it came from, or on the invitation of the meeting. The thread is
+    not enough: an internal forward can sit in the customer's thread;
+  - it is not marked `#private`, and you have not edited it;
+  - it is a fact, not a page's summary;
+  - who took part in its source is known. Unknown means not shared.
+- Anything else Hyper knows is listed beside the draft as "You also know", and only you can add it.
+- **What this leaves open**: a calendar says who was invited, not who was there; a person who declined is not counted, once the app reads the reply. A
+  recipient you add later in Gmail is never checked. So each fact used is still shown under the draft with its source.
 - The facts go in the draft's user message, fenced like the mails, not in the existing "about the user" slot, which sits in the instructions.
 - Facts about people stay off the MCP server by default (E-8). What an agent run may be given is decided with 0.5, not here.
-- The folder holds facts about people who did not agree to it. It stays on the Mac.
+- The folder holds facts about people who did not agree to it. HyperMe keeps it on the Mac; if you put it in iCloud or Dropbox, it is in
+  that cloud too, and Settings says so.
 
 ## 7. How it is tested
 
@@ -492,12 +508,12 @@ fact reach the right page". So we write our own, all invented: 8 workplaces (3 t
 | Relations | 95% right on the three that matter most | F1 of 0.80 |
 | Changes | At most 2% wrongly ended; at most 2% struck facts learned again | 85% of changes caught |
 | Reaching the pages | 100% by code, on every pull request | 95% exact, links given |
-| The slice | Given correct links, no fact a recipient does not share: 100% by code, on every pull request | 90% complete at 6,000 tokens; also measured at a draft's 500 to 1,000 |
+| The slice | For a draft, each condition of 6.10 holds: 100% by code, on every pull request (internal forward, edited line, private fact, summary, unknown source) | 90% complete at 6,000 tokens; also measured at a draft's 500 to 1,000 |
 | The answer | Old fact given as current at most 2%; says "I don't know" in 90% of questions with no answer | 85% right when the slice is right |
 | Drafts | **No forbidden fact in 300 drafts** (true rate under 1%) | Preferred to today's drafts in 70% |
 
 - **The draft set must grow.** The plan has 30 drafts and 30 meeting preps. None wrong in 30 only shows a rate under about 10%, too
-  weak for the riskiest use. 300 drafts are needed before drafts use knowledge; their cost is not in the figures below.
+  weak for the riskiest use. 300 drafts are needed before drafts use knowledge: about USD 31 more for one run of one system, at the plan's own prices.
 - **Losses multiply.** If each stage just meets its aim, about 61% of answers are right from start to end. Expect about 60% in the
   first run. The end-to-end aim is 75%.
 - **Baselines**: no knowledge; everything in the prompt; words only; raw transcripts; embeddings; both; the model browsing the folder.
@@ -513,12 +529,12 @@ Six. The coordinator asks them, one at a time.
 
 | # | Question | Recommended |
 | --- | --- | --- |
-| 1 | When Hyper drafts a mail, may it use things that person already knows from an earlier mail or a meeting with you? Anything else it knows would only be shown beside the draft, for you to add. The risk: a calendar says who was invited, not who was really there, so you would still check the list under the draft. Today a draft uses only the thread | Yes, once 300 test drafts pass; until then only answers and meeting prep use it |
+| 1 | You wanted mail drafts to use what Hyper knows. Should it add by itself only what came from a mail that person received or a meeting they were invited to, and show you the rest beside the draft? The risk: someone invited may not have been there, so you would still check the list of facts under each draft | Yes, once 300 test drafts pass (about USD 31); until then only answers and meeting prep use it |
 | 2 | May Hyper prepare your meetings by itself, before you ask? That sends the meeting's details and the facts linked to it to your model provider. Today calendar content goes out only when you ask for something | Yes, behind a switch |
-| 3 | May Hyper refresh the short summary at the top of a page by itself after it learns something? It never deletes or merges facts, and there is an undo. Today you decided tidying happens only on a button | Yes, for the summary only |
-| 4 | You decided facts save themselves. Should those about health, money, beliefs or private life be an exception and wait for your yes? Hyper could still miss about 1 in 20 | Yes |
-| 5 | When you delete a meeting, should what Hyper learned from it stay? "Forget" would always be there to erase a fact completely | Yes, it stays, marked "source deleted" |
-| 6 | Shall we run a small pilot test before the spec? About USD 38 on your key and about 5 hours of reading. You would do about an hour; for the rest we need someone who reads Spanish and English well. Who could that be? | Yes; if there is nobody, you read a part twice, a week apart |
+| 3 | Hyper keeps a page for each person, company and project, with a few lines of summary at the top. May it rewrite those lines by itself when it learns something new? The facts below stay as they are, and you can put the previous summary back. So far you decided tidying happens only on a button | Yes, for the summary only |
+| 4 | You decided facts save themselves. Should those about health, money, beliefs or private life be an exception and wait for your yes? Up to about 1 in 20 could slip through and be saved without asking; you would see it in the list of what Hyper learned and could remove it | Yes |
+| 5 | When you delete a meeting, should what Hyper learned from it stay? You could still tell Hyper to forget any fact, which erases it from your Mac but not from mails already sent, backups or what your model provider already received | Yes, it stays, marked "source deleted" |
+| 6 | Shall we run a small test before writing the spec? It checks, on invented meetings and mails, whether Hyper pulls out the right facts and finds them again when asked, and it decides which model to use and whether the bigger test is worth it. About USD 38 on your key and about 5 hours of reading. You would do about an hour; for the rest we need someone who reads Spanish and English well. Who could that be? | Yes; if there is nobody, you read a part twice, a week apart |
 
 **Taken as decided unless he objects** (default and veto):
 
@@ -540,7 +556,7 @@ Six. The coordinator asks them, one at a time.
 | Wrong automatic links over 1%, or any forbidden fact in the draft tests, stop a release |
 
 **Rules to amend.** Whatever he answers, the privacy boundary in `CLAUDE.md`, spec 27 R-30 and spec 271 R-14 should name knowledge, which V-10 and V-11
-already allow. If yes to 1: spec 381 R-25 and R-29 and the draft prompt. To 2: the calendar line of the privacy boundary. To 3: E-11 and E-12.
+already allow. If yes to 1: spec 381 R-15a, R-25 and R-29 and the draft prompt. To 2: the calendar line of the privacy boundary. To 3: E-11 and E-12.
 To 4: V-8 and V-9. An attendee's address may be used to look up facts on the Mac without sending the address.
 
 ## 9. What 0.4 must keep
@@ -550,7 +566,7 @@ None adds a feature.
 | # | Keep | Why |
 | --- | --- | --- |
 | 1 | A stable meeting id, random and never reused | Facts, files and the log point at it |
-| 2 | **Its own copy** of the event: attendees and organiser by address and name, apart, account, event id. The calendar cache only holds yesterday to 7 days ahead and deletes attendees with the event | The strongest key for linking; who shares a fact (6.10) |
+| 2 | **Its own copy** of the event: attendees and organiser by address and name, apart, account, event id. The calendar cache only holds yesterday to 7 days ahead and deletes attendees with the event. **Also whether each person accepted or declined**, which the app does not keep today | The strongest key for linking; who shares a fact (6.10) |
 | 3 | The id of the **series**, for repeated meetings. The app does not read it today: it needs the connector's mapping, a migration and the live connector check | "Last time with these people"; meeting prep |
 | 4 | Segment ids, times and speakers in the stored transcript, and whether the quoted text is the raw or the cleaned one | Quotes, and "open the source" |
 | 5 | The meeting's language | Facts are written in one language |
@@ -591,7 +607,7 @@ Each step is useful alone and has its own bar.
 - **Copies out of step, or a crash half way**: one id, one home, a plan written first, checked by code on every pull request.
 - **The log holds the most private words**: what waits stays out of it, old undo text is dropped, Forget erases.
 - **Invented tests too easy**: a last run on the owner's own data; over 10 points of difference means the set is wrong.
-- **Too much at once**: steps 1 and 2 are already useful without meetings.
+- **Too much at once**: steps 1 to 3 are already useful without meetings: tell Hyper things, and ask for them.
 
 ## 12. Not checked
 

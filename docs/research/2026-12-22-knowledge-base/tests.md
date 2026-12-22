@@ -486,14 +486,15 @@ the goals once and then freeze them. Each stage gets the *correct* input of the 
 | 5 | Relations | Precision, recall, direction right | Precision ≥ 95% on `works_at`, `responsible_for`, `customer_of` | F1 ≥ 0.80 overall |
 | 6 | Changes | Right change; missed; wrong (ended a fact that still holds); struck fact learned again | Wrong ≤ 2%; struck fact learned again ≤ 2% | Right change ≥ 85%; dates right ≥ 90% |
 | 7 | Propagation | Exact page set; page recall; page precision; old fact left in a summary | **Rules part: 100%, in CI.** Summary holding an ended fact ≤ 2% | Exact page set ≥ 95% given correct links |
-| 8 | Slice | All needed facts present at 2,000 and 6,000 tokens; facts of the wrong person or customer; time | Facts of another customer in a draft's slice ≤ 1% | All present ≥ 90% at 6,000 and ≥ 80% at 2,000, still ≥ 85% at size L; under 50 ms on the Mac |
+| 8 | Slice | All needed facts present at 2,000 and 6,000 tokens; facts of the wrong person or customer; time | Facts of another customer in a slice ≤ 1%; **in a draft's slice, the recipient rule holds 100%, in CI** | All present ≥ 90% at 6,000 and ≥ 80% at 2,000, still ≥ 85% at size L; under 50 ms on the Mac |
 | 9 | Answer | Right, wrong, declined; right source cited; old fact used | Unanswerable declined ≥ 90%; old fact given as current ≤ 2% | Right ≥ 85% with the correct slice; answerable declined ≤ 10%; right source ≥ 95% |
-| 9b | Drafts, prep | Must-have facts used; claims backed; must-not facts used | **Must-not facts = 0 in 60**; invented facts ≤ 2% of claims | Must-have ≥ 85%; owner prefers it to no-knowledge in ≥ 70% |
+| 9b | Drafts, prep | Must-have facts used; claims backed; must-not facts used | **Must-not facts = 0 in 300 drafts before drafts use knowledge** (0 in 60 in the first run); invented facts ≤ 2% of claims | Must-have ≥ 85%; owner prefers it to no-knowledge in ≥ 70% |
 | | Whole chain | Answers right from raw sources, and where the misses began | No gate of its own; every gate above must hold | ≥ 75% right (see the note on the chain) |
 | | Cost, speed | USD and seconds per source and per question, median and 90th percentile | None | Meeting ≤ USD 0.10, done ≤ 60 s after it ends; answer ≤ 5 s |
 
 **Added after review:** 30 drafts cannot show that private facts stay out of mail (none in 30 only means under about 10%). Before drafts use
-knowledge, the set grows to 300 drafts, and the slice is also measured at a draft's 500 to 1,000 tokens. This is not in the costs of section 9.
+knowledge, the set grows to 300 drafts, and the slice is also measured at a draft's 500 to 1,000 tokens. That is about USD 31 for
+one run of one system (300 × 0.028 to write, 3,000 claims × 0.0075 to judge), on top of the costs in section 9.
 
 - **Note on the chain.** Losses multiply. Recall 0.80 × slice 0.90 × answer 0.85 = **0.61**. Reaching 75% needs about 0.90 at extraction, 0.95 in the slice and 0.90 in the answer
   (0.77). The single-stage goals are a first bar; the chain goal shows what is still missing. Expect about 60% in the first run.
@@ -503,7 +504,7 @@ knowledge, the set grows to 300 drafts, and the slice is also measured at a draf
 
 ### Rules checked in CI without any model
 
-Each fact line appears on every page it must and on no other. Undo restores the files byte for byte. Undoing a meeting removes all and only its facts. An ended fact is never in the "current" part of a slice. A struck
+Each fact line appears on every page it must and on no other. Undo restores the files byte for byte when nothing changed since; after a hand edit it keeps the edit and lists it. Undoing a meeting removes all and only its facts. An ended fact is never in the "current" part of a slice. A struck
 fact never appears. The index rebuilt from the files equals the index kept as we go. A quote not in the source is refused. An id not offered is refused. A quote from Hyper's own words in Chat is refused.
 A person's hand edit is never overwritten.
 
