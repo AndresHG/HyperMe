@@ -5433,7 +5433,7 @@ mod tests {
         assert_eq!(
             on(&mut panel, &intent("turn:31/link:0", "open"), &mut chat),
             Then::Chat(ChatAct::Open {
-                href: "https://example.com/agenda.".into(),
+                href: "https://example.com/agenda".into(),
                 thread: Some(9)
             })
         );

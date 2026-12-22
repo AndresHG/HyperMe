@@ -1720,7 +1720,7 @@ extension QuickPanelTests {
         XCTAssertEqual(thread.turns[1].answer, "Couldn't reach the model")
         let answer = try XCTUnwrap(thread.turns[0].answer) as NSString
         XCTAssertEqual(thread.turns[0].links.map { answer.substring(with: NSRange(location: $0.start, length: $0.len)) },
-                       ["https://example.com/agenda."])
+                       ["https://example.com/agenda"])
         XCTAssertEqual(thread.turns[1].links, [])
         XCTAssertTrue(thread.thread)
         XCTAssertFalse(thread.fresh)
@@ -1747,8 +1747,8 @@ extension QuickPanelTests {
             ("\"state\": \"streaming\"", "\"state\": \"asking\""), ("\"plain\": false", "\"mail\": false"),
             ("\"answer\": \"On Friday", "\"reply\": \"On Friday"), ("\"answer\": \"On Friday you have\",", ""),
             ("\"links\": []", "\"links\": null"),
-            ("\"start\": 66", "\"from\": 66"), ("\"len\": 27", "\"length\": 27"),
-            ("\"len\": 27", "\"len\": 27, \"href\": \"x\""), ("\"id\": \"turn:31\"", "\"id\": 31"),
+            ("\"start\": 66", "\"from\": 66"), ("\"len\": 26", "\"length\": 26"),
+            ("\"len\": 26", "\"len\": 26, \"href\": \"x\""), ("\"id\": \"turn:31\"", "\"id\": 31"),
             ("\"caret\": 0", "\"cursor\": 0"), ("\"caret\": 0,", ""), ("\"phase\": \"writing\"", "\"phase\": \"busy\""),
             ("\"line\": \"Writing…\"", "\"status\": \"Writing…\""), ("\"line\": \"Writing…\"", "\"line\": null"),
         ] {
@@ -1792,7 +1792,7 @@ extension QuickPanelTests {
         XCTAssertEqual(first.answer.accessibilityLabel(), first.answer.text)
         XCTAssertEqual(first.answer.textColor, Tokens.Color.pillLabel)
         XCTAssertEqual(first.answer.links.map(\.n), [0])
-        XCTAssertEqual(first.answer.links.map(\.range), [NSRange(location: 66, length: 27)])
+        XCTAssertEqual(first.answer.links.map(\.range), [NSRange(location: 66, length: 26)])
         // A long answer wraps at the panel's width: more than one line, inside the list.
         XCTAssertGreaterThan(first.answer.frame.height, first.question.frame.height * 1.5)
         XCTAssertLessThanOrEqual(first.answer.frame.width, chatView.frame.width)
