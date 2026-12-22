@@ -433,8 +433,8 @@ spread; the thresholds are set above a normal day and below the days of #645.
 
 ### 4.4 The kind of input (slice 2b)
 
-The trace does not say which kind of input a dictation used, so a Bluetooth day and a built-in
-day cannot be told apart. The seam knows the kind since slice 1 (2.2). Slice 2b writes it to the
+The trace did not say which kind of input a dictation used, so a Bluetooth day and a built-in
+day could not be told apart. The seam knows the kind since slice 1 (2.2). Slice 2b writes it to the
 dictation's trace as a declared field, one of `built_in`, `bluetooth`, `usb`, `virtual`,
 `other`, or `unknown` when the input was first seen at that key-down, and never a device's name.
 The report gains key-down per kind. **The field is built** (#1224): `input` on the `mic_start`

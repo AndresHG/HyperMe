@@ -62,7 +62,8 @@ of a public release ([RELEASING.md](../RELEASING.md)); this file links to both.
   "A": a nightly cloud check every night once built; a nightly job on his Mac reading the timing
   log, with both tables published; a red report opens a public issue with speeds and percentages only (his
   words in [section 12](../../specs/671-test-rig/spec.md)). Slices 0 and 1 are merged; 1b,
-  2, 3 and 5 are in 0.3.1 (above); 2b, 4 and 6 to 8 are not started and not in 0.3.1.
+  2, 3 and 5 are in 0.3.1 (above); 2b, 4 and 6 to 8 were not in 0.3.1; of them, 2b's field is built (#1224) and its report per kind is
+  left (#860).
 - Spec 671's CI guards ([#702](https://github.com/AndresHG/hyperme/issues/702)): both Rust
   jobs time the replay suite after the build (`scripts/replay-suite.sh`, under 10 s, AC-5); the
   macOS job builds the app with the release's features and checks its symbols
