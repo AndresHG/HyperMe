@@ -573,11 +573,16 @@ mod tests {
             code: CloseCode::from(CLOSE_QUOTA_EXCEEDED),
             reason: "quota_exceeded".into(),
         };
-        for (refusal, expected) in [
-            (Some(Message::text(error)), ErrorKind::Busy),
-            (Some(Message::Close(Some(close))), ErrorKind::Busy),
+        let busy = "Speechmatics is busy: too many sessions at once. Try again.";
+        for (refusal, kind, words) in [
+            (Some(Message::text(error)), ErrorKind::Busy, busy),
+            (Some(Message::Close(Some(close))), ErrorKind::Busy, busy),
             // Gone without a word: nothing better than a dropped connection is known.
-            (None, ErrorKind::Network),
+            (
+                None,
+                ErrorKind::Network,
+                "speechmatics: the connection dropped: ",
+            ),
         ] {
             let (near, far) = tokio::io::duplex(1024);
             let mut server = WebSocketStream::from_raw_socket(far, Role::Server, None).await;
@@ -588,7 +593,9 @@ mod tests {
             let client = WebSocketStream::from_raw_socket(near, Role::Client, None).await;
             let (mut sink, mut stream) = client.split();
             let sent = send_start("speechmatics", &mut sink, &mut stream, "{}".to_owned()).await;
-            assert_eq!(sent.unwrap_err().kind, expected);
+            let error = sent.unwrap_err();
+            assert_eq!(error.kind, kind);
+            assert!(error.message.starts_with(words), "{}", error.message);
         }
     }
 
