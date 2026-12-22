@@ -55,13 +55,14 @@ func gripCentred(side: UInt8, panel: NSRect, hyper: NSRect?) -> Bool {
 /// motion a 100 ms cross-fade (half out, half in) with nothing sliding. And the grip's reset: a
 /// 180 ms spring, none with Reduce motion.
 enum QuickPanelHop {
+    /// No token for this one: spec 1049, 5.2.
     static let out: TimeInterval = 0.08
-    static let into: TimeInterval = 0.12
-    /// Each half of the cross-fade with Reduce motion.
+    static let into = Tokens.Motion.fast
+    /// Each half of the cross-fade with Reduce motion; no token either.
     static let reduced: TimeInterval = 0.05
-    static let distance: CGFloat = 16
+    static let distance = Tokens.Space.n4
     /// The place that answers the grip's reset springs this long; no other place does.
-    static let spring: TimeInterval = 0.18
+    static let spring = Tokens.Motion.base
     /// The key of the hop's animation on the panel's content.
     static let key = "quickPanel.hop"
 
@@ -140,7 +141,8 @@ final class QuickPanelGrip: NSView {
     init() {
         super.init(frame: NSRect(x: 0, y: 0, width: Self.size, height: Self.size))
         wantsLayer = true
-        lines.strokeColor = Tokens.Color.pillLabelTertiary.cgColor
+        // Not the tertiary label: that is a disabled control's (docs/DESIGN.md, "Behaviour").
+        lines.strokeColor = Tokens.Color.pillLabelSecondary.cgColor
         lines.fillColor = nil
         lines.lineWidth = Tokens.Size.borderWidth
         lines.lineCap = .round
@@ -167,12 +169,12 @@ final class QuickPanelGrip: NSView {
     /// The lines, turned to face the corner. Nothing animates (5.8).
     private func drawLines() {
         // Two lines across the diagonal into the corner, inside the panel's 12 pt rounded corner:
-        // the shorter nearer the corner.
+        // the shorter nearer the corner, about a point clear of the panel's border.
         let c = NSPoint(x: corner.left ? 0 : Self.size, y: corner.top ? Self.size : 0)
         let u = CGVector(dx: (corner.left ? 1 : -1) / 2.0.squareRoot(), dy: (corner.top ? -1 : 1) / 2.0.squareRoot())
         let v = CGVector(dx: -u.dy, dy: u.dx)
         let path = CGMutablePath()
-        for (t, h) in [(7.0, 3.0), (10.5, 5.5)] as [(CGFloat, CGFloat)] {
+        for (t, h) in [(8.0, 2.5), (11.5, 5.0)] as [(CGFloat, CGFloat)] {
             let m = NSPoint(x: c.x + u.dx * t, y: c.y + u.dy * t)
             path.move(to: NSPoint(x: m.x - v.dx * h, y: m.y - v.dy * h))
             path.addLine(to: NSPoint(x: m.x + v.dx * h, y: m.y + v.dy * h))
