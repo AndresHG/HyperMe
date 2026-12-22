@@ -51,7 +51,7 @@ facts and writes the files; the model reads sources and writes sentences.
    prompt. The short summary on top is rebuilt from the current facts, never from the old summary.
 6. **Wrong facts are the main danger**, above all in a mail to someone else. Every fact keeps the
    words it came from. New people, merges and sensitive facts wait for a yes. In a mail, a fact may
-   be used by itself only if that person was sent the mail it came from, or invited to the meeting; anything else Hyper
+   be used by itself only if that person was sent the mail it came from, invited to the meeting, or confirmed by you as present; anything else Hyper
    knows is shown beside the draft, for you to add or not.
 7. **Little to add to the app.** SQLite's own full-text search, two or three small libraries, no
    model in memory, nothing running while idle.
@@ -91,7 +91,7 @@ Today no feature reads any knowledge, and no request says which person or compan
    earlier, [results](../results/2026-12-19-dictionary-in-commands.md)).
 5. **Meeting prep is asked for** (owner: in general only when he asks), so it must be fast without a head start: code gathers the people, open
    commitments and last meeting within the lookup's 150 ms, and one call streams its first word within 6 s. Up to 6,000 tokens go in, which is
-   the largest slice of all, so the pilot and the Rust spike both time this case.
+   the largest slice of all, so the Rust spike times this case.
 6. **Drafts are the riskiest use.** Today's draft prompt forbids any fact the thread does not hold, so
    knowledge there needs a new rule (section 8, answer 1).
 
@@ -553,7 +553,7 @@ fact reach the right page". So we write our own, all invented: 8 workplaces (3 t
 - **Order**: the pilot → judge check → models → criticality → names → relations → changes → pages → search → answers → drafts → a small run on
   the owner's own data, on his Mac, only numbers kept.
 - **Tie rule**: under 5 points it is a tie, and the simpler option wins. 250 paired questions show about 8 points.
-- **Cost**: the pilot about USD 4 to 5, with a hard limit of 10; the full plan after it about USD 355, or 530 with margin. The owner's time: about 70 minutes for the pilot. The full plan needs about 17 hours of reading by people, 2 to 3 of them his. No
+- **Cost**: the pilot about USD 4 to 5, with a hard limit of 10; the full plan after it about USD 355, or 530 with margin. The owner's time: about 72 minutes for the pilot. The full plan needs about 17 hours of reading by people, 2 to 3 of them his. No
   paid call runs in CI.
 
 ## 8. What the owner decided
@@ -643,7 +643,7 @@ Each step is useful alone and has its own bar.
 - **Hyper teaching itself**: in Chat only the user's words are evidence.
 - **Copies out of step, or a crash half way**: one id, one home, a plan written first, checked by code on every pull request.
 - **The log holds the most private words**: what waits stays out of it, old undo text is dropped, Forget erases.
-- **Invented tests too easy**: the pilot on the owner's own work data comes first; over 10 points of difference means the invented set is wrong.
+- **Invented tests too easy**: the pilot on the owner's own work data comes first. Its 40 facts show only a large difference (38 of 40 already means 83% to 99%); one that large means the invented set is wrong.
 - **Too much at once**: steps 1 to 3 are already useful without meetings: tell Hyper things, and ask for them.
 
 ## 12. Not checked

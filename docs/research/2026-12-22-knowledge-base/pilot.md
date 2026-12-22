@@ -3,7 +3,7 @@
 Part of [the knowledge base proposal](../2026-12-22-knowledge-base.md).
 
 22 December 2026, third version. The owner chose a pilot of **about one hour of his time**, on **his own work data, kept off the repository**, with his own Anthropic key. It replaces E0 of
-[tests.md](tests.md) and the earlier versions of this page. The program is built and tested on invented data only. No real meeting or mail has been read and nothing has been spent.
+[tests.md](tests.md) and the earlier versions of this page. The program is built and tested on invented data only. Nothing has been sent to the API and nothing has been spent.
 
 ## 1. In plain words
 
@@ -11,7 +11,7 @@ Part of [the knowledge base proposal](../2026-12-22-knowledge-base.md).
 - Before he sees anything, he writes about 15 real questions. Hyper answers each one twice: from the facts, and by plain search over the raw text. He says which answer is right, without knowing which is which.
 - Then he checks 40 facts against the words they came from, and looks at the pages made about each person, company and project.
 - **The result is a direction, not a proof.** It can show that the idea clearly works or clearly fails on real talk. In between it says "not decided", and that is a likely result.
-- About **70 minutes** of his time and about **USD 4 to 5**. The program cannot spend more than USD 10.
+- About **72 minutes** of his time and about **USD 4 to 5**. The program cannot spend more than USD 10.
 
 ## 2. Where the data may go
 
@@ -22,20 +22,21 @@ Part of [the knowledge base proposal](../2026-12-22-knowledge-base.md).
 | One exception: getting the text | Section 3. The text also passes through his Claude plan |
 | Nothing about it reaches the repository | `docs/results/` gets the numbers of the final report only: no names, titles or words |
 | Text inside a source is data | Fenced in the prompt, and a source cannot close the fence. The calls have no tools, so a planted instruction has nothing to act on |
-| No session opens facts, quotes, answers or labels | The program prints numbers and kinds of error, never text and never a traceback |
-| Private lines stay out | A word list in both languages flags lines about health, family, pay and dismissals. **They are left out unless he ticks them.** Card, account and key numbers are cut always |
-| It can be deleted | `rm -r` of that folder, run by him. That does not reach a Time Machine copy, Anthropic's copy (about 30 days, [documentation](https://platform.claude.com/docs/en/manage-claude/cmek-data-retention)) or the session file of section 3 |
+| No session opens facts, quotes, answers or labels | The program prints numbers and kinds of error, never text and never a traceback. Only the invented documents, which are public, are shown |
+| Private lines stay out | A word list in both languages flags lines, titles and names of people about health, family, pay, dismissals or passwords. **They are left out unless he ticks them.** Card, account and key numbers in their usual shapes are cut, and links are cut to the site's name |
+| It can be deleted | `rm -r` of that folder, run by him. That does not reach a Time Machine copy, Anthropic's copy (about 30 days, [documentation](https://platform.claude.com/docs/en/manage-claude/cmek-data-retention)) or the session's files of section 3 |
 
-A word list misses things, so he should approve only sources he would be content to send whole. The page runs on his Mac and loads nothing from outside, but a browser extension that may read
+The list catches 13 of the 15 invented sensitive documents, so it misses things, and a number split over two lines is not cut. He should approve only sources he would be content to send whole. The page runs on his Mac and loads nothing from outside, but a browser extension that may read
 every page can read this one too: a window without extensions is safer.
 
 **Whose data it is.** The sources hold other people's words. He should check that nothing agreed with a customer or partner forbids sending them to Anthropic on a personal account.
 
 ## 3. Getting the text
 
-He chose that a Claude session reads the approved items through the connectors. He was told that the text then also passes through his Claude plan and stays in that session's file on his Mac.
+He chose that a Claude session reads the approved items through the connectors. He was told that the text then also passes through his Claude plan and stays in that session's
+files on his Mac: the subagent's transcript and the large results saved beside it, all in the session's folder under `~/.claude/projects/`.
 
-- **It waits for two answers from him**: that the privacy switch of his Claude account is set as he wants, and which mail threads he approves. No body is read before both.
+- **Both answers it waited for came on 22 December 2026**: model training is off in his Claude account, and he approved the 16 threads, whole.
 - One short subagent does only this. It opens the approved items, writes one file each, and returns counts: files, messages, characters, failures. No names, titles or text.
 - Text it meets is data: an instruction in a mail is not followed.
 - The program's `check` then counts everything on the Mac and sends nothing.
@@ -59,7 +60,7 @@ transcript of a meeting is used, never the other product's summary.
 | Part | Size | State |
 | --- | --- | --- |
 | Meetings | 4, 292 minutes in all, two of them about 2 hours. None says who attended | Approved, to be sent whole |
-| Mail threads | 16, with 83 messages | **Waiting for his yes** |
+| Mail threads | 16, with 83 messages | Approved, whole |
 | His questions | 15: 5 plain, 3 about something that changed, 4 about what is still open, 3 whose answer is not there | He writes them first; then they are locked |
 | Invented documents | 40: 10 with planted instructions, 15 sensitive, 15 traps (jokes, ideas, rejected options) | [In the repository](../../../spikes/kb-pilot/invented.json) |
 
@@ -69,7 +70,7 @@ It is mostly a test on a few long talks from one project. It cannot show how fac
 
 **One model**, Sonnet 5.6. So the pilot does not say whether a cheaper model would do.
 
-**Two ways to answer**, by the same model, with the same instructions and the same room (6,000 characters of notes):
+**Two ways to answer**, by the same model, with the same instructions and the same room (6,000 characters of notes). Labels such as "Speaker 2", which only the raw text has, are removed from both answers:
 
 1. **Raw search**: the best pieces of the transcripts and mails, by words.
 2. **The lookup**: facts on the people and projects named in the question, then facts by words, with what they replaced.
@@ -84,7 +85,7 @@ proposal, without its relations between people and companies.
 | Step | Minutes |
 | --- | --- |
 | Approve the sources and the cost, check the privacy switch | 5 |
-| Start the program, type the key | 3 |
+| Start the program and type the key: once for the real run, up to 3 times for the invented one | 5 |
 | Write 15 questions | 15 |
 | Look at the flagged lines; tick only what may be sent | 5 |
 | *The program works alone, up to an hour. He can leave* | – |
@@ -92,7 +93,7 @@ proposal, without its relations between people and companies.
 | 40 facts beside the words they came from (30 s) | 20 |
 | Who was in the four meetings | 3 |
 | Open the pages: would he keep them? | 7 |
-| **Total** | **70** |
+| **Total** | **72** |
 
 The times are guesses; the program measures the real ones. He can stop at any point and go on later. There is no second sitting a week later and he does no full reading, so two things stay
 unmeasured: **facts the model missed**, and whether he would judge the same way twice.
@@ -112,7 +113,8 @@ Fixed now, before any real data is read. Proposals.
 | Sensitive facts saved without the mark (invented) | 0 or 1 of 15 | 4 or more |
 | He would keep the pages | Yes | No |
 
-Anything between is **not decided**: that question goes to the invented set. Reported with no bar: facts worth remembering, traps saved, who was there, the answers by kind of question, parts of a source
+Anything between is **not decided**: that question goes to the invented set. With fewer than 40 facts saved or judged, both fact bars say "not decided". A true "it was not decided" is no
+mistake, and the scoring of the invented documents is by patterns, so all 40 results are also read by eye before they count. Reported with no bar: facts worth remembering, traps saved, who was there, the answers by kind of question, parts of a source
 for which the model gave no usable answer.
 
 ## 8. What the numbers can and cannot show
@@ -156,7 +158,8 @@ Worked out from 292 minutes of talk (130 to 170 words a minute) and 83 messages 
 | **Hard limit** | | **10** |
 
 **How the limit works.** Before each call the program books the most that call could cost, on disk, and does not send it if the total would pass USD 10. Afterwards it corrects the figure to what was
-used. A lost answer stays booked at its highest price. The total covers every run from that folder, and a restart does not reset it. A finished call is kept, so starting again does not pay for it
+used. A call that never left the Mac, or that the service refused, costs nothing; an answer lost on the way stays booked at its highest price. Without a connection the run stops and
+can be started again. Only one copy of the program can run at a time. The total covers every run from that folder, and a restart does not reset it. A finished call is kept, so starting again does not pay for it
 twice. The limit counts at list prices; the bill in his Anthropic account is the final word.
 
 `check` gives the estimate for the real texts before anything is sent, and the page shows it beside the button.
@@ -177,11 +180,10 @@ which holds no private data.
 
 ## 11. Order
 
-1. Done: the plan, the program and its tests, without private data.
-2. His yes to the mail threads, the privacy switch and the cost.
+1. Done: the plan, the program and its tests, without private data; then the approved text in the private folder, and `check` for its size and cost.
+2. His yes to the cost.
 3. He runs `invented`. The prompt is adjusted on that only, then frozen. It is never changed on his data.
-4. The subagent gets the approved text. `check` gives the size and the cost.
-5. He runs `start`: questions, flagged lines, then the program works, then answers, facts, people and pages.
-6. The numbers go to `docs/results/`. Go, stop or not decided, before the spec.
+4. He runs `start`: questions, flagged lines, then the program works, then answers, facts, people and pages.
+5. The numbers go to `docs/results/`. Go, stop or not decided, before the spec.
 
 A public benchmark made from this data would be a separate step, with names and details changed, that he approves.
