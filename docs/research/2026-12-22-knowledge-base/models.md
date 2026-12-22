@@ -174,14 +174,14 @@ finished; only how many facts they saved was known (43 and 54), and none had bee
 - Three set-ups were added (section 3).
 - One judge instead of two, and the owner's 30 facts drawn another way (section 4). Nothing from the real sources had been judged.
 
-- The plan was checked against the project's own rules for choosing a model (section 8).
+- The plan was checked against a proposed list of steps for choosing a model (section 8).
 
 The program is `spikes/kb-pilot/pilot.py` as committed with this version. It keeps facts that name nobody, which the invented run of the pilot showed it was throwing away. The instructions to the
 model are the ones frozen before that run.
 
-## 8. Added on 22 December 2026: checked against our rules for choosing
+## 8. Added on 22 December 2026: checked against a proposed way of choosing
 
-The rules are in `docs/HOW_WE_DECIDE.md` (pull request 1245, not merged when this was written). One run of the three Claude models on the 28 invented texts had been
+The list used is the nine steps of `docs/HOW_WE_DECIDE.md` in pull request 1245, **a proposal the owner is still reading, not adopted rules**. One run of the three Claude models on the 28 invented texts had been
 judged by then. No call to a paid model had been made for this comparison. What was missing, and what is done:
 
 **Who plays which part.** Opus 5.6 wrote the invented texts and their keys, other Opus sessions checked the keys, and Opus judges. So it is **the reference and the judge, never a ranked candidate**. Its
