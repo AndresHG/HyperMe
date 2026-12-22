@@ -33,7 +33,7 @@ use hyperme_core::mail::draft::{self, AboutUser, Inputs};
 use hyperme_core::mail::summary::{Kind, SUMMARIZE_MAIL};
 use hyperme_core::sync::{SyncError, ToolCaller};
 use hyperme_core::traits::{Error, ErrorKind};
-use hyperme_platform::history::{HistorySettings, MailRef, SqliteHistory};
+use hyperme_platform::history::{ChatSettings, HistorySettings, MailRef, SqliteHistory};
 use hyperme_platform::trace_store::{TraceSettings, TraceStore};
 use serde_json::{Value, json};
 use tokio::sync::mpsc::UnboundedSender;
@@ -630,6 +630,10 @@ fn open_history(dir: &Path) -> Mutex<SqliteHistory> {
                 enabled: true,
                 retention: Retention::Days(30),
                 size_limit_bytes: 1 << 30,
+            },
+            ChatSettings {
+                keep: true,
+                retention: Retention::Unlimited,
             },
         )
         .unwrap(),
