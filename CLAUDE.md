@@ -25,7 +25,7 @@ itself; a later version may hand a task to Claude Code ([docs/PRD.md](docs/PRD.m
 - `docs/SPEC.md`: requirements, architecture, budgets and safety rules
 - `docs/SPEED_TEST.md`: Phase 0, the first thing to build
 - `docs/ROADMAP.md`: the phases and their gates, and the gap to Wispr Flow (adopted 25 November 2026)
-- `docs/RELEASES.md`: version numbering, what each version (0.1 to 0.5) brings and when, and
+- `docs/RELEASES.md`: version numbering, what each version (0.1 to 0.6) brings and when, and
   triage of new asks into versions (adopted 27 November 2026)
 - `docs/plans/2026-11-26-phases-1-2.md`: phases 1 and 2 cut into chunks for parallel threads
 - `docs/plans/2026-11-29-v0-2.md`: how 0.2 is delivered: the 0.2 preview switch (removed on
@@ -96,7 +96,7 @@ itself; a later version may hand a task to Claude Code ([docs/PRD.md](docs/PRD.m
 - `docs/research/2026-11-27-telemetry-and-tracing.md`: local tracing, what other users' copies may
   send, and backends (research; PRD Q-18 decided: no telemetry, a report bundle)
 - `docs/research/2026-11-29-entities-and-graph.md`: people, companies and the graph for the memory
-  work after 1.0: what exists, the plan, the hooks 0.2 to 0.4 keep (section 8) and the owner's
+  work, now 0.6 before 1.0: what exists, the plan, the hooks 0.2 to 0.4 keep (section 8) and the owner's
   decisions E-1 to E-12 (section 9.1, 29 November 2026)
 - `docs/research/2026-11-29-trackers.md`: GitHub and Linear MCP servers for "create a ticket" and
   task-list mirrors (research for #270; decided 29 November 2026: GitHub device-flow sign-in, Linear in 0.3)
@@ -243,7 +243,7 @@ passes, update this section and record the evidence in `docs/results/`.
 
 The single list is `docs/PRD.md` section 12. The interview of 26 November 2026 settled the
 earlier ones here: Google first for mail and calendar, actions wait for Enter, daily tasks and
-email before meetings, first users are people in tech companies (developers first), and the
+email before meetings, first users are people in tech companies (no group first since 22 December 2026), and the
 research checks are dropped.
 
 ## How the work is organised

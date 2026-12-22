@@ -225,12 +225,14 @@ commands (owner, Q-6). Meetings follow daily tasks and email, or run in parallel
 
 ### 7.5 Memory and learning (J-8)
 
-Decided by the owner on 26 November 2026 (M-1 to M-3); scheduled after 1.0, not phase 3 (owner, 27 November 2026, [RELEASES.md](RELEASES.md)). **Amended 22 December 2026** ([VISION.md](VISION.md), V-6 to V-12): the personal knowledge base is version 0.6, before 1.0; learning is decided feature by feature; facts arrive without approval from meetings HyperMe transcribed (behind a switch), what the user tells Hyper, Chat and agent sessions; work mail and calendar go through an accept card; a new person or company, or a merge, still waits for a yes. Where the bullets below say nothing is learned silently, V-8 and V-9 win. How the learning works is still to be
+Decided by the owner on 26 November 2026 (M-1 to M-3); version 0.6, before 1.0 (owner, 22 December 2026; after 1.0 from 27 November until then, [RELEASES.md](RELEASES.md)). **Amended 22 December 2026** ([VISION.md](VISION.md), V-6 to V-12): the personal knowledge base is version 0.6, before 1.0; learning is decided feature by feature; facts arrive without approval from meetings HyperMe transcribed (behind a switch), what the user tells Hyper, Chat and agent sessions; work mail and calendar go through an accept card; a new person or company, or a merge, still waits for a yes. The bullets below follow these decisions. How the learning works is still to be
 designed: a design proposal will compare how other assistants build memory, before a spec.
 
 - **How it learns.** "Hyper, remember that …" saves at once. Hyper also notices things (a name
-  corrected twice, a person mentioned often) and proposes them as facts. Proposals wait in an
-  approval list on the Home page of the Home window; nothing is learned silently.
+  corrected twice, a person mentioned often). Facts from meetings HyperMe transcribed, what the
+  user tells Hyper, Chat and agent sessions are saved without approval, visible and undoable;
+  facts from work mail and calendar, a new person or company, and a merge wait in an approval
+  list on the Home page of the Home window (owner, 22 December 2026, V-8, V-9).
 - **Where it lives.** A folder of plain Markdown files on the user's Mac (people, projects,
   preferences, facts), readable and editable in any editor and usable as an Obsidian vault, shown
   as a graph. SQLite is only a search index over the files. The folder is the user's data: never
