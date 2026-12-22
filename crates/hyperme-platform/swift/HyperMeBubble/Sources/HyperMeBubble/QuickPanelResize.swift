@@ -124,17 +124,17 @@ final class QuickPanelGrip: NSView {
     /// The size asked for, and whether the button is up.
     var onResize: ((NSSize, Bool) -> Void)?
     var onReset: (() -> Void)?
-    /// Where the pointer is for `event`, in screen points; tests replace it.
-    var pointer: @MainActor (NSEvent) -> NSPoint = { event in
-        event.window.map { $0.convertPoint(toScreen: event.locationInWindow) } ?? event.locationInWindow
-    }
-    /// The press: where it was, the panel's size then, and whether it was centred over Hyper.
-    private var press: (point: NSPoint, size: NSSize, centred: Bool)?
+    /// Where the pointer is, in screen points; tests replace it. Not the event's own place, which
+    /// is inside a window that Rust moves between two events.
+    var pointer: @MainActor (NSEvent) -> NSPoint = { _ in NSEvent.mouseLocation }
+    /// The press: where it was, the panel's size then, the grip's corner and whether the panel was
+    /// centred over Hyper. They hold until the release, wherever a slide takes the panel.
+    private var press: (point: NSPoint, size: NSSize, corner: QuickPanelCorner, centred: Bool)?
     /// The size last reported during this drag.
     private var reported: NSSize?
     private let lines = CAShapeLayer()
 
-    /// A drag of the grip runs: Rust's places apply at once, with no spring.
+    /// A drag of the grip runs: the grip keeps its corner (`placeGrip`).
     var dragging: Bool { press != nil }
 
     init() {
@@ -209,7 +209,13 @@ final class QuickPanelGrip: NSView {
             onReset?()
             return
         }
-        press = (pointer(event), window?.frame.size ?? .zero, centred)
+        press = (pointer(event), window?.frame.size ?? .zero, corner, centred)
+    }
+
+    /// The panel closed: a release that never comes ends nothing later.
+    func letGo() {
+        press = nil
+        reported = nil
     }
 
     override func mouseDragged(with event: NSEvent) {
@@ -232,11 +238,13 @@ final class QuickPanelGrip: NSView {
     /// The size the pointer asks for: the press's size grown by the pointer's move toward the
     /// grip's corner, so the grip stays under the pointer with the corner by Hyper fixed; on a
     /// panel centred over Hyper, which grows evenly both ways, twice the move across. Not
-    /// clamped: Rust owns the limits (R-39).
-    private func asked(_ press: (point: NSPoint, size: NSSize, centred: Bool), _ point: NSPoint) -> NSSize {
+    /// clamped: Rust owns the limits (R-39). Whole points, as the remembered size is.
+    private func asked(
+        _ press: (point: NSPoint, size: NSSize, corner: QuickPanelCorner, centred: Bool), _ point: NSPoint
+    ) -> NSSize {
         NSSize(
-            width: press.size.width
-                + (press.centred ? 2 : 1) * (corner.left ? -1 : 1) * (point.x - press.point.x),
-            height: press.size.height + (corner.top ? 1 : -1) * (point.y - press.point.y))
+            width: (press.size.width
+                + (press.centred ? 2 : 1) * (press.corner.left ? -1 : 1) * (point.x - press.point.x)).rounded(),
+            height: (press.size.height + (press.corner.top ? 1 : -1) * (point.y - press.point.y)).rounded())
     }
 }

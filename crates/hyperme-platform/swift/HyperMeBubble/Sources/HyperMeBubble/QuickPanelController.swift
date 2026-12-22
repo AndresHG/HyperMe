@@ -42,10 +42,15 @@ private struct ResizedEvent: Encodable {
     let w, h: Double
     let done: Bool
 }
-private struct PlacedFrame: Encodable { let x, y, w, h: Double }
+private struct PlacedFrame: Encodable {
+    let x, y, w, h: Double
+    init(_ f: NSRect) { (x, y, w, h) = (f.minX, f.minY, f.width, f.height) }
+}
 private struct PlacedEvent: Encodable {
     let frame: PlacedFrame
     let side: String
+    /// Hyper's frame then, when the panel is its child (interface.md, `placed`).
+    let hyper: PlacedFrame?
 }
 
 /// Room for the geometry function's answer, made once: a sample of a drag allocates nothing.
@@ -102,6 +107,8 @@ final class QuickPanelController {
     private var hop: Hop?
     var hopping: Bool { hop != nil }
     private var spring: Spring?
+    /// The grip was double-clicked: Rust's next place springs to its size (5.3), and only that one.
+    private var resetting = false
     /// A screen changed since Rust last sent the context: its screens may be gone, so no sample
     /// calls the geometry function until Rust sends the new one (it does on every screen change).
     private var contextStale = false
@@ -160,14 +167,17 @@ final class QuickPanelController {
             guard let panel, panel.isVisible, valid(frame, side) else { return }
             if hops {
                 // As after a glide: the same motion as a hop during a drag (5.2).
+                lastHopMs = clock() * 1000
                 hop(panel, to: frame, side: side)
                 return
             }
             settle()
             self.side = side
-            // A new size springs (the grip's reset), except while the grip is dragged: then Rust's
-            // answer follows the pointer at once (5.3).
-            if frame.size != panel.frame.size, !panel.panelView.grip.dragging, !reduceMotion() {
+            // Only the grip's reset springs; Rust's answers to the grip's drag, the one after its
+            // release too, follow the pointer at once (5.3).
+            let springs = resetting && frame.size != panel.frame.size && !reduceMotion()
+            resetting = false
+            if springs {
                 spring(panel, to: frame)
             } else {
                 panel.setFrame(frame, display: true)
@@ -218,6 +228,7 @@ final class QuickPanelController {
             if panel.parent !== bubble.panel { bubble.panel.addChildWindow(panel, ordered: .above) }
             // Hyper's drag moves the panel with it; each sample may hop or shrink it (5.2).
             bubble.onDragSample = { [weak self] hyper in self?.follow(hyper) }
+            bubble.onDragDropped = { [weak self] hyper in self?.dragDropped(hyper) }
         } else {
             panel.parent?.removeChildWindow(panel)
         }
@@ -251,7 +262,10 @@ final class QuickPanelController {
         panel.panelView.grip.onResize = { [weak self] size, done in
             self?.emit(.resized, ResizedEvent(w: size.width, h: size.height, done: done))
         }
-        panel.panelView.grip.onReset = { [weak self] in self?.emit(.gripReset) }
+        panel.panelView.grip.onReset = { [weak self] in
+            self?.resetting = true
+            self?.emit(.gripReset)
+        }
         self.panel = panel
         return panel
     }
@@ -259,7 +273,12 @@ final class QuickPanelController {
     private func close() {
         guard let panel, panel.isVisible || panel.parent != nil else { return }
         settle()
-        if let bubble = bubble(), panel.parent === bubble.panel { bubble.onDragSample = nil }
+        resetting = false
+        panel.panelView.grip.letGo()
+        if let bubble = bubble(), panel.parent === bubble.panel {
+            bubble.onDragSample = nil
+            bubble.onDragDropped = nil
+        }
         watchOutside(false)
         watchScreens(false)
         releasing = true
@@ -301,6 +320,8 @@ final class QuickPanelController {
         // Only as Hyper's child: opened while Hyper was hidden, nothing moves it (R-14c).
         guard let geometry, let panel, panel.isVisible, !contextStale, (1...6).contains(side),
               let parent = panel.parent, let bubble = bubble(), parent === bubble.panel else { return }
+        // A spring moves the panel to frames of its own: ended where it was going, first.
+        settleSpring()
         let hyper = parent.frame
         let dx = estimate.minX - hyper.minX
         let dy = estimate.minY - hyper.minY
@@ -329,7 +350,18 @@ final class QuickPanelController {
         } else {
             // Slid along the edge or shrunk to the room, at once (5.8).
             panel.setFrame(frame, display: true)
+            // A slide changes which side of Hyper the panel leans to.
+            placeGrip(panel, frame: frame)
         }
+    }
+
+    /// Hyper was let go at `hyper` (5.2, "Drop"): one last sample there, then where the panel is, or
+    /// where its hop is taking it, for Rust. A slide's offset depends on the whole way, so only
+    /// Swift knows it.
+    private func dragDropped(_ hyper: NSRect) {
+        follow(hyper)
+        guard let panel, panel.isVisible, (1...6).contains(side) else { return }
+        emitPlaced(hop.flatMap { $0.arrived ? nil : target($0) } ?? panel.frame, side)
     }
 
     /// The hop (5.2): the panel's content slides away from Hyper and fades out, the panel moves to
@@ -443,11 +475,7 @@ final class QuickPanelController {
     /// Ends a hop or a spring at once, where it was going: before a new place, an opening or a
     /// close, so nothing is left running (5.8).
     private func settle() {
-        if let running = spring {
-            running.cancel()
-            spring = nil
-            panel?.setFrame(running.to, display: true)
-        }
+        settleSpring()
         guard let running = hop, let panel else { return }
         running.cancel()
         if !running.arrived {
@@ -458,8 +486,17 @@ final class QuickPanelController {
         landed()
     }
 
-    /// The grip into the corner farthest from Hyper for the side (5.3).
+    private func settleSpring() {
+        guard let running = spring else { return }
+        running.cancel()
+        spring = nil
+        panel?.setFrame(running.to, display: true)
+    }
+
+    /// The grip into the corner farthest from Hyper for the side (5.3), not while it is dragged:
+    /// Rust's answer to the release puts it right.
     private func placeGrip(_ panel: QuickPanel, frame: NSRect) {
+        guard !panel.panelView.grip.dragging else { return }
         let hyper = bubble()?.panel.frame
         panel.panelView.grip.corner = gripCorner(side: side, panel: frame, hyper: hyper)
         panel.panelView.grip.centred = gripCentred(side: side, panel: frame, hyper: hyper)
@@ -504,8 +541,8 @@ final class QuickPanelController {
     /// Where Swift put the panel, or is putting it (a hop, a spring), and on which side.
     private func emitPlaced(_ f: NSRect, _ side: UInt8) {
         emit(.placed, PlacedEvent(
-            frame: PlacedFrame(x: f.minX, y: f.minY, w: f.width, h: f.height),
-            side: panelSideNames[Int(side) - 1]))
+            frame: PlacedFrame(f), side: panelSideNames[Int(side) - 1],
+            hyper: (panel?.parent?.frame).map(PlacedFrame.init)))
     }
 
     /// An event with nothing to say carries no bytes (interface.md; `quick_panel::decode`).

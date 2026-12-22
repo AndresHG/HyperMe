@@ -1503,7 +1503,11 @@ expect 0 "AC-6: one placed with the new side for the one hop, Hyper turned to it
   drag_log_case 0 1 "$opened,$hopped,$dropped"
 expect 0 "AC-6: no placed during the drag (today's app) is red" drag_log_case 1 1 "$opened,$dropped"
 expect 0 "AC-6: two placed for one hop is red" drag_log_case 1 1 "$opened,$hopped,$(n_placed 7 up_left true),$(n_hyper 8 up_left),$dropped"
-expect 0 "AC-6: a placed during the drag on the side it had is red" drag_log_case 1 1 "$opened,$(n_placed 5 up_left true),$(n_hyper 6 up_left),$dropped"
+expect 0 "AC-6: a placed during the drag on the side it had, and no hop, is red" drag_log_case 1 1 "$opened,$(n_placed 5 up_left true),$(n_hyper 6 up_left),$dropped"
+expect 0 "Q-3: the drop's own placed, on the side it has, noted before the drop or after it, is green" \
+  drag_log_case 0 1 "$opened,$hopped,$(n_placed 8 up_right true),$dropped,$(n_placed 10 up_right false)"
+expect 0 "AC-6: a second placed on the side it has during the drag is red" \
+  drag_log_case 1 1 "$opened,$(n_placed 4 up_left true),$hopped,$(n_placed 8 up_right true),$dropped"
 expect 0 "AC-6: Hyper's side not following the hop is red" drag_log_case 1 1 "$opened,$(n_placed 5 up_right true),$(n_hyper 6 up_left),$dropped"
 expect 0 "Q-3: the side changed after the drop is red" drag_log_case 1 1 "$opened,$hopped,$dropped,$(n_placed 10 up_left false)"
 expect 0 "AC-6: no drop in the notes is red" drag_log_case 1 1 "$opened,$hopped"
@@ -1529,7 +1533,8 @@ reset_case() { # <want status> <mode>
   local d="$scratch/reset-$2" got=0 at=1000210
   rm -rf "$d"
   mkdir -p "$d"
-  case "$2" in early) at=1000100 ;; esac
+  echo below > "$d/before.txt"
+  case "$2" in early) at=1000100 ;; above) echo above > "$d/before.txt" ;; esac
   [ "$2" = nofolder ] && rm -rf "$d"
   if [ -d "$d" ]; then
     awk -v mode="$2" -v at="$at" 'BEGIN {
@@ -1563,6 +1568,7 @@ expect 0 "AC-6a: placed once but still outside the usable area is red" reset_cas
 expect 0 "AC-6a: an unreadable log is red" reset_case 1 unread
 expect 0 "AC-6a: frames without the sampler's clock are not measured" reset_case 3 noclock
 expect 0 "AC-6a: Hyper that never glided is not measured" reset_case 3 still
+expect 0 "AC-6a: a panel that lay above Hyper before it had nothing to hop: not measured" reset_case 3 above
 expect 0 "AC-6a: no folder (no panel opened) is not measured" reset_case 3 nofolder
 
 # R-8 (5.2): the idle close waits for the pointer resting on the panel and for a drag, and counts
@@ -1603,7 +1609,13 @@ expect 0 "R-8: a panel that never opened is not measured" idle_case 3 unopened
 # 5.3 (R-38 to R-40): the grip, dragged 40 pt toward Hyper and double-clicked. Hyper's centre at
 # 960 1000; the panel up and to its left, its corner nearest Hyper at 952 952, the grip at the far
 # corner. Trees: opened, resized (after the drag), reopened (closed and opened again), reset
-# (after the double-click).
+# (after the double-click), and Hyper dragged right to 1300 at a margin of 1452, the panel slid
+# there, before (slid) and after (slid-resized) the same drag of its grip.
+slid_grip() { # <folder> <resized x y w h>
+  echo "1300 1000" > "$1/slid-hyper.txt"
+  win 1032 432 420 520 > "$1/slid.jsonl"
+  win "$2" "$3" "$4" "$5" > "$1/slid-resized.jsonl"
+}
 win() { printf '{"depth":0,"role":"AXWindow","title":"Quick panel","frame":[%s,%s,%s,%s]}\n' "$@"; }
 grip_case() { # <want status> <mode>
   local d="$scratch/grip-$2" got=0
@@ -1614,7 +1626,10 @@ grip_case() { # <want status> <mode>
   win 572 472 380 480 > "$d/resized.jsonl"
   win 572 472 380 480 > "$d/reopened.jsonl"
   win 532 432 420 520 > "$d/reset.jsonl"
+  slid_grip "$d" 1072 472 380 480
   case "$2" in
+    twice) slid_grip "$d" 1092 472 360 480 ;;
+    noslid) rm "$d/slid-resized.jsonl" ;;
     unchanged) cp "$d/opened.jsonl" "$d/resized.jsonl" ;;
     corner) win 552 452 380 480 > "$d/resized.jsonl" ;;
     forgotten) win 532 432 420 520 > "$d/reopened.jsonl" ;;
@@ -1631,6 +1646,8 @@ expect 0 "R-38: the corner beside Hyper moved by the resize is red" grip_case 1 
 expect 0 "R-40: the size forgotten on reopening is red" grip_case 1 forgotten
 expect 0 "5.3: a double-click that did not return to 420 by 520 is red" grip_case 1 noreset
 expect 0 "5.3: no tree after the drag is red" grip_case 1 noresized
+expect 0 "R-38: after a slide, the move across counted twice as if still centred is red" grip_case 1 twice
+expect 0 "5.3: no tree of the grip's drag after a slide is red" grip_case 1 noslid
 expect 0 "5.3: a panel that never opened is not measured" grip_case 3 unopened
 # The bottom centre (a fresh data folder): the panel centred above Hyper, whose centre is at
 # 960 1000. The grip is top left; 40 pt right and down shrinks it 80 across (to the minimum, 360)
@@ -1644,6 +1661,7 @@ centred_case() { # <want status> <resized x y w h>
   win "$2" "$3" "$4" "$5" > "$d/resized.jsonl"
   win "$2" "$3" "$4" "$5" > "$d/reopened.jsonl"
   win 750 432 420 520 > "$d/reset.jsonl"
+  slid_grip "$d" 1072 472 380 480
   grip_verdict "$d" > "$scratch/grip.out" 2>&1 || got=$?
   [ "$got" = "$1" ]
 }

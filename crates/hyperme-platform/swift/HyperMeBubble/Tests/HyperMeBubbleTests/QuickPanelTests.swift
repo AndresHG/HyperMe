@@ -2668,6 +2668,81 @@ extension QuickPanelTests {
         c.apply(.close(cause: 0))
     }
 
+    /// 5.2 "Drop", 5.3 (R-38; reviews of PR 1232): a panel centred above Hyper that slides during
+    /// the drag leans to the other side from then on: its grip is in the new far corner, and counts
+    /// the move across once. At the drop, before Rust hears of it, one last sample, then `placed`
+    /// says where the panel is and where Hyper was.
+    func testASlideMovesTheGripAndTheDropSaysWhereThePanelIs() throws {
+        let bubble = makeBubble()
+        let hyper = bubble.panel.frame
+        let above = NSRect(x: hyper.midX - 210, y: hyper.maxY + 8, width: 420, height: 520)
+        let (c, panel) = try movingPanel(
+            bubble: bubble, geometry: fakeGeometryFunction, side: 2, at: above)
+        let grip = panel.panelView.grip
+        c.setGeometryContext([1, 982, 420, 520, 1, 0, 0, 1512, 913])
+        XCTAssertEqual(grip.corner, .topLeft)
+        XCTAssertTrue(grip.centred)
+        let slid = above.offsetBy(dx: 150, dy: 0)
+        fakeGeometry = FakeGeometry(hopFrom: 2, frame: slid, side: 2)
+        let start = NSPoint(x: hyper.midX, y: hyper.midY)
+        bubble.pressBegan(at: start)
+        bubble.beginDrag()
+        bubble.sampleDrag(at: start)
+        XCTAssertEqual(panel.frame, slid)
+        XCTAssertFalse(c.hopping)
+        XCTAssertEqual(grip.corner, .topRight, "it leans right now")
+        XCTAssertFalse(grip.centred)
+        XCTAssertEqual(events.map(\.kind), [], "a slide sends nothing")
+        bubble.pressEnded(at: start)
+        XCTAssertEqual(fakeGeometry.calls.count, 2, "the drop is the last sample")
+        XCTAssertEqual(events.map(\.kind), [10])
+        let said = try XCTUnwrap(object(events[0].json))
+        XCTAssertEqual(said["side"] as? String, "above")
+        XCTAssertEqual((said["frame"] as? NSDictionary)?["x"] as? Double, slid.minX)
+        XCTAssertEqual((said["hyper"] as? NSDictionary)?["x"] as? Double, hyper.minX)
+
+        events = []
+        grip.pointer = { [unowned self] _ in self.pointer }
+        pointer = NSPoint(x: 500, y: 500)
+        grip.mouseDown(with: try mouse(.leftMouseDown, grip))
+        pointer = NSPoint(x: 520, y: 500)
+        grip.mouseDragged(with: try mouse(.leftMouseDragged, grip))
+        XCTAssertEqual(events.map(\.json), ["{\"done\":false,\"h\":520,\"w\":440}"])
+        c.apply(.close(cause: 0))
+    }
+
+    /// 5.3 (R-38; review of PR 1232): the grip keeps its corner and its count from the press to the
+    /// release, when a panel wider than its side slides at the margin and its middle passes
+    /// Hyper's; Rust's answer to the release puts it in the far corner, with no spring.
+    func testTheGripKeepsItsCornerUntilTheRelease() throws {
+        let bubble = makeBubble()
+        let hyper = bubble.panel.frame
+        let above = NSRect(x: hyper.midX - 210, y: hyper.maxY + 8, width: 420, height: 520)
+        let (c, panel) = try movingPanel(bubble: bubble, side: 2, at: above)
+        let grip = panel.panelView.grip
+        grip.pointer = { [unowned self] _ in self.pointer }
+        pointer = NSPoint(x: 500, y: 500)
+        grip.mouseDown(with: try mouse(.leftMouseDown, grip))
+        pointer = NSPoint(x: 400, y: 500)
+        grip.mouseDragged(with: try mouse(.leftMouseDragged, grip))
+        let slid = NSRect(x: hyper.midX - 250, y: above.minY, width: 620, height: 520)
+        c.apply(.place(frame: slid, side: 2, hop: false))
+        XCTAssertEqual(grip.corner, .topLeft)
+        events = []
+        pointer = NSPoint(x: 399, y: 500)
+        grip.mouseDragged(with: try mouse(.leftMouseDragged, grip))
+        grip.mouseUp(with: try mouse(.leftMouseUp, grip))
+        XCTAssertEqual(events.map(\.json), [
+            "{\"done\":false,\"h\":520,\"w\":622}", "{\"done\":true,\"h\":520,\"w\":622}",
+        ])
+        let last = NSRect(x: slid.minX, y: slid.minY, width: 622, height: 520)
+        c.apply(.place(frame: last, side: 2, hop: false))
+        XCTAssertEqual(panel.frame, last, "at once: only the reset springs")
+        XCTAssertEqual(clock.pending, 0)
+        XCTAssertEqual(grip.corner, .topRight)
+        c.apply(.close(cause: 0))
+    }
+
     /// 5.3: a double-click on the grip reports `grip_reset`, with no bytes and no size (a click
     /// that does not move sends nothing). Rust's place at 420 by 520 then springs there over
     /// 180 ms, reported at once; with Reduce motion it is there at once.
@@ -2823,7 +2898,8 @@ struct FakeGeometry {
         var lastHop: Double
     }
     var calls: [Call] = []
-    /// It hops while the panel is on this side, to `frame` on `side`; otherwise "no change".
+    /// While the panel is on this side it goes to `frame` on `side`: a hop, or with the same side a
+    /// slide or a shrink; otherwise "no change".
     var hopFrom: UInt8 = 0
     var frame = NSRect.zero
     var side: UInt8 = 0
@@ -2848,7 +2924,7 @@ func fakeGeometryFunction(
     outFrame[2] = f.width
     outFrame[3] = f.height
     outSide.pointee = fakeGeometry.side
-    return 2
+    return fakeGeometry.side == side ? 1 : 2
 }
 
 /// The test's own time for the row list: timers and the ends of animations run only when the test

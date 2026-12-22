@@ -221,6 +221,9 @@ public final class BubbleController {
     /// Each sample of the window server's drag, with Hyper's frame from the press plus the
     /// pointer's move since (spec 1049, 5.2): the quick panel's geometry call, while it shows.
     var onDragSample: ((NSRect) -> Void)?
+    /// Hyper was let go at this frame, before Rust hears of it: the quick panel's last sample, and
+    /// its report of where it is (spec 1049, 5.2 "Drop").
+    var onDragDropped: ((NSRect) -> Void)?
     /// Commands that came during a drag, applied when it ends (R-47).
     private var pending: [BubbleCommand] = []
     /// Developer probe for the gate (AC-23): each step of a drag with the pointer, the cell and
@@ -528,8 +531,9 @@ public final class BubbleController {
             }
             return
         }
-        dragging = false
         let frame = panel.frame
+        onDragDropped?(frame)
+        dragging = false
         state.origin = frame.origin
         let screen = (panel.screen?.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")]
             as? NSNumber)?.uint32Value ?? 0

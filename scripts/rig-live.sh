@@ -627,8 +627,10 @@ report_check panel_double_click_opens_history double_click_verdict "$double_clic
 panel_log_count() { rig_get /rig/panel-log | jq -er 'length' 2> /dev/null || echo 0; }
 panel_log_since() { rig_get /rig/panel-log | jq -c --argjson n "$1" '.[$n:]' 2> /dev/null; }
 
-# Spec 1049 AC-6: a click on Hyper opens the panel; a 10 s drag of Hyper towards the left edge of
-# the screen, through the hop to the panel's other side; the sampler (rig-windows frames) records
+# Spec 1049 AC-6: Hyper is dragged to the right third of the screen, where the panel opens beside
+# it, up and to its left (straight above, at the bottom centre, it would slide and never hop); a
+# click on Hyper opens the panel; a 10 s drag of Hyper towards the left edge of the screen, through
+# the hop to the panel's other side; the sampler (rig-windows frames) records
 # both frames from the window server at 60 a second, from just before the press to about 3 s past
 # the drop, so the frames after it show the panel still open; Escape closes the panel. Rust's
 # notes from just before the click (drag-log.json) say its first side, each hop's `placed`, the
@@ -636,6 +638,10 @@ panel_log_since() { rig_get /rig/panel-log | jq -c --argjson n "$1" '.[$n:]' 2> 
 # Added red in slice 1 (rig/awaiting-checks.txt); slice 6 brings the hop and the notes. The
 # samples are kept as evidence (drag.tsv).
 if [ -n "${bubble:-}" ]; then
+  # shellcheck disable=SC2086 # the bubble's "x y"
+  "$gesture" drag $bubble 880 "${bubble#* }" 1 > "$work/drag-start.txt" 2>&1 || true
+  sleep 1
+  if bubble_up; then bubble=$(bubble_centre "$work/windows.tsv" "$pid"); fi
   log_from=$(panel_log_count)
   # shellcheck disable=SC2086 # the bubble's "x y"
   "$gesture" click $bubble
@@ -1203,9 +1209,11 @@ report_check panel_key_holds_the_paste panel_key_holds_paste_verdict "$ask_box/k
 #           farthest from Hyper, grip_point) and the cursor shown there is recorded (cursor.txt,
 #           cursor.png: whether the resize cursor shows while another app is in front, 5.3); a
 #           real drag of the grip GRIP_DRAG_PT toward Hyper on each axis; real clicks on Hyper close
-#           and open it again; a real double-click on the grip; the reader's tree after each step
+#           and open it again; a real double-click on the grip; the reader's tree after each step;
+#           then Hyper dragged to the right with the panel open, which slides at the margin, and the
+#           same drag of the grip there (slid*); then Hyper dragged back
 #   reset/  Hyper dragged near the top of the screen with the panel open, so the panel lies below
-#           it; Reset position (Settings' own command, bubble_reset_position) glides Hyper to the
+#           it (its side, as Rust last heard it, in before.txt); Reset position (Settings' own command, bubble_reset_position) glides Hyper to the
 #           bottom centre, where below has no room; the frames sampled from just before it for 3 s,
 #           with the sampler's clock, and Rust's notes from just before it
 #   idle/   in the second start, whose quiet time before the panel closes is PANEL6_IDLE_S
@@ -1259,6 +1267,25 @@ if [ -n "${RIG_READER:-}" ] && HYPERME_NO_WALKTHROUGH=1 start_app panel6-sized "
             "$gesture" doubleclick $grip
             sleep 0.6
             panel_read && cp "$work/panel/tree.jsonl" "$d/reset.jsonl"
+            home_at=$hyper_at
+            # shellcheck disable=SC2086 # Hyper's "x y"
+            "$gesture" drag $hyper_at 860 "${hyper_at#* }" 1 > "$d/slid-drag.txt" 2>&1 || true
+            if until_n 10 hyper_rests; then hyper_at=$rest; fi
+            echo "$hyper_at" > "$d/slid-hyper.txt"
+            if panel_read && cp "$work/panel/tree.jsonl" "$d/slid.jsonl" && grip=$(grip_point "$d/slid.jsonl" "$hyper_at"); then
+              # shellcheck disable=SC2046,SC2086 # two points, "x y" each
+              "$gesture" drag $grip $(toward "$grip" "$hyper_at" "$GRIP_DRAG_PT") 1 > "$d/slid-grip.txt" 2>&1 || true
+              sleep 0.5
+              panel_read && cp "$work/panel/tree.jsonl" "$d/slid-resized.jsonl"
+              # Back to the default size, for the steps after.
+              grip=$(grip_point "$d/slid-resized.jsonl" "$hyper_at")
+              # shellcheck disable=SC2086 # the grip's "x y"
+              "$gesture" doubleclick $grip
+              sleep 0.6
+            fi
+            # shellcheck disable=SC2086 # two points, "x y" each
+            "$gesture" drag $hyper_at $home_at 1 > "$d/slid-back.txt" 2>&1 || true
+            if until_n 10 hyper_rests; then hyper_at=$rest; fi
           fi
         fi
       fi
@@ -1266,10 +1293,12 @@ if [ -n "${RIG_READER:-}" ] && HYPERME_NO_WALKTHROUGH=1 start_app panel6-sized "
     fi
     d="$panel6/reset"
     if click_hyper "run 2f" && until_n 10 panel_read; then
-      # shellcheck disable=SC2046,SC2086 # Hyper's "x y", then the point 140 pt below the top
-      "$gesture" drag $hyper_at $(awk -v a="$hyper_at" 'BEGIN { split(a, p, " "); printf "%d 140\n", p[1] }') 2 > "$d/drag.txt" 2>&1 || true
+      # shellcheck disable=SC2046,SC2086 # Hyper's "x y", then the point 95 pt below the top, where
+      # the runner's 768 pt screen has room below for the whole panel
+      "$gesture" drag $hyper_at $(awk -v a="$hyper_at" 'BEGIN { split(a, p, " "); printf "%d 95\n", p[1] }') 2 > "$d/drag.txt" 2>&1 || true
       sleep 1
       if until_n 10 hyper_rests; then hyper_at=$rest; fi
+      rig_get /rig/panel-log | jq -r '[.[] | select(.what == "placed")] | last | .side' > "$d/before.txt" 2> /dev/null || true
       from=$(panel_log_count)
       rw frames "$pid" 3 "$d/frames.tsv" > "$d/sampler.txt" 2>&1 &
       sampler=$!

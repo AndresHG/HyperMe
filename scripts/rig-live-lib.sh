@@ -443,18 +443,22 @@ drag_verdict() { # <samples>
 # AC-6 (R-54, Q-3): during the drag, Rust received one `placed` per hop (<hops>, from the frames),
 # each on the side other than the one before, and Hyper turned to it (a `hyper_side` with that side
 # before the next `placed`); the drop is in the notes, and no `placed` after it changed the side.
+# Swift's report at the drop is one more `placed` on the same side, handled before the drop's note
+# or after it; a second one during the drag is a fault.
 # Says each fault; 0 when none. An unreadable log is red, never green.
 drag_log_verdict() { # <notes> <hops>
   local why
   why=$(jq -r --argjson hops "$2" '
     if type != "array" then "the panel log (GET /rig/panel-log) was not read" else
-    reduce .[] as $e ({side: null, wait: null, n: 0, dropped: false, faults: []};
+    reduce .[] as $e ({side: null, wait: null, n: 0, same: 0, dropped: false, faults: []};
       if $e.what == "placed" then
         (if .dropped then
            (if .side != null and $e.side != .side then .faults += ["the side changed to \($e.side) after the drop (Q-3)"] else . end)
+         elif $e.dragging == true and $e.side == .side then
+           .same += 1
+           | (if .same == 2 then .faults += ["more than one placed (the drop, once) kept the side \($e.side) during the drag: no hop"] else . end)
          elif $e.dragging == true then
            .n += 1
-           | (if $e.side == .side then .faults += ["a placed during the drag kept the side \($e.side): no hop"] else . end)
            | (if .wait != null then .faults += ["Hyper did not turn to \(.wait) after the hop (set_sheet_open)"] else . end)
            | .wait = $e.side
          else . end)
@@ -512,23 +516,20 @@ toward() {
 # a real double-click on the grip), and hyper.txt, Hyper's centre. Green when the drag left the
 # panel that much smaller on each axis (within 2 pt: the grip stays under the pointer) with its
 # corner beside Hyper where it was (within 1 pt), the reopened panel kept that size, and the
-# double-click gave 420 by 520. A panel centred over Hyper (its middle within GRIP_CENTRED_PT of
-# Hyper's: the bottom centre, where a fresh data folder puts Hyper) shrinks evenly both ways, so
-# twice that across, and keeps its middle and its edge beside Hyper instead of a corner
-# (interface.md, "Resize, hop and drop"). Either way no smaller than 360 by 400 (R-39). Not
-# measured (3) without opened.jsonl. Says each fault.
+# double-click gave 420 by 520. The same drag of the grip again, after a real drag of Hyper to the
+# right that slid the panel (slid.jsonl, slid-resized.jsonl, slid-hyper.txt), did the same: the
+# panel leans left there, so once across and its right edge stays (reviews of PR 1232). A panel
+# centred over Hyper (its middle within GRIP_CENTRED_PT of Hyper's: the bottom centre, where a
+# fresh data folder puts Hyper) shrinks evenly both ways, so twice that across, and keeps its
+# middle and its edge beside Hyper instead of a corner (interface.md, "Resize, hop and drop").
+# Either way no smaller than 360 by 400 (R-39). Not measured (3) without opened.jsonl. Says each
+# fault.
 GRIP_DRAG_PT=40
 GRIP_CENTRED_PT=2
-grip_verdict() { # <folder>
-  local d=$1 o r f bad=0
-  [ -r "$d/opened.jsonl" ] || { echo "not measured: the panel never opened (no reader, or no Hyper to click)"; return 3; }
-  o=$(panel_window_frame "$d/opened.jsonl") || { echo "the opened panel's tree has no window frame"; return 1; }
-  [ -r "$d/hyper.txt" ] || { echo "Hyper's place was not kept (hyper.txt)"; return 1; }
-  if ! r=$(panel_window_frame "$d/resized.jsonl"); then
-    echo "no panel read after the grip's drag"
-    bad=1
-  else
-    awk -v o="$o" -v r="$r" -v h="$(cat "$d/hyper.txt")" -v d="$GRIP_DRAG_PT" -v c="$GRIP_CENTRED_PT" 'function abs(v) { return v < 0 ? -v : v }
+# grip_moved <frame before> <frame after> <Hyper's centre>: the drag of the grip did what grip_verdict
+# asks of it; else what it did instead.
+grip_moved() {
+  awk -v o="$1" -v r="$2" -v h="$3" -v d="$GRIP_DRAG_PT" -v c="$GRIP_CENTRED_PT" 'function abs(v) { return v < 0 ? -v : v }
       BEGIN {
         split(o, a, " "); split(r, b, " "); split(h, p, " "); bad = 0
         centred = abs(p[1] - (a[1] + a[3] / 2)) <= c
@@ -544,7 +545,18 @@ grip_verdict() { # <folder>
           printf "the %s beside Hyper moved from %d %d to %d %d (R-38)\n", centred ? "middle of the edge" : "corner", ax, ay, bx, by; bad = 1
         }
         exit bad
-      }' || bad=1
+      }'
+}
+grip_verdict() { # <folder>
+  local d=$1 o r f bad=0
+  [ -r "$d/opened.jsonl" ] || { echo "not measured: the panel never opened (no reader, or no Hyper to click)"; return 3; }
+  o=$(panel_window_frame "$d/opened.jsonl") || { echo "the opened panel's tree has no window frame"; return 1; }
+  [ -r "$d/hyper.txt" ] || { echo "Hyper's place was not kept (hyper.txt)"; return 1; }
+  if ! r=$(panel_window_frame "$d/resized.jsonl"); then
+    echo "no panel read after the grip's drag"
+    bad=1
+  else
+    grip_moved "$o" "$r" "$(cat "$d/hyper.txt")" || bad=1
     if ! f=$(panel_window_frame "$d/reopened.jsonl"); then
       echo "no panel read after it was closed and opened again"
       bad=1
@@ -560,6 +572,13 @@ grip_verdict() { # <folder>
     echo "a double-click on the grip left the panel at ${f#* * } (w h), not 420 520"
     bad=1
   fi
+  if ! o=$(panel_window_frame "$d/slid.jsonl") || ! r=$(panel_window_frame "$d/slid-resized.jsonl"); then
+    echo "no panel read after Hyper was dragged to the right, or after the grip's drag there"
+    bad=1
+  elif ! f=$(grip_moved "$o" "$r" "$(cat "$d/slid-hyper.txt" 2> /dev/null)"); then
+    echo "after Hyper was dragged to the right: $f"
+    bad=1
+  fi
   return "$bad"
 }
 
@@ -570,7 +589,8 @@ grip_verdict() { # <folder>
 # Rust sent exactly one `place`, no earlier than RESET_EARLY_MS before Hyper's last move (the
 # glide's end, from the frames), and in every frame from RESET_SETTLE_MS after that place (the
 # hop's 200 ms) the panel is on screen and inside the usable area, at least 10 frames of them. Not
-# measured (3) with no frames, no clock or usable area in them, or a Hyper that did not glide.
+# measured (3) with no frames, no clock or usable area in them, a Hyper that did not glide, or a
+# panel that did not lie below Hyper before it (<folder>/before.txt, its side): nothing to hop.
 RESET_EARLY_MS=20
 RESET_SETTLE_MS=300
 reset_verdict() { # <folder>
@@ -578,6 +598,10 @@ reset_verdict() { # <folder>
   [ -r "$d/frames.tsv" ] || { echo "not measured: no frames at $d (the panel never opened)"; return 3; }
   clock=$(sed -n 's/^# clock \([0-9][0-9]*\)$/\1/p' "$d/frames.tsv" | head -1)
   [ -n "$clock" ] || { echo "not measured: the frames carry no clock"; return 3; }
+  case "$(cat "$d/before.txt" 2> /dev/null)" in
+    below | down_left | down_right) ;;
+    *) echo "not measured: the panel lay '$(cat "$d/before.txt" 2> /dev/null)' of Hyper before Reset position, not below it"; return 3 ;;
+  esac
   places=$(jq -er '[.[] | select(.what == "place")] | length' "$d/log.json" 2> /dev/null) || places=""
   at=$(jq -r '[.[] | select(.what == "place")][0].at // empty' "$d/log.json" 2> /dev/null)
   awk -F'\t' -v clock="$clock" -v places="$places" -v at="$at" -v early="$RESET_EARLY_MS" -v settle="$RESET_SETTLE_MS" '
