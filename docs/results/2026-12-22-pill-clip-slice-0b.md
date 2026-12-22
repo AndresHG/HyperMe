@@ -11,29 +11,35 @@ were fixed in the spec before the run; this file does not change them.
 
 ## (a) Memory and CPU at the worst-case stage
 
-Waiting: the changes to `scripts/idle-compare.sh` land after PR 1199, which rewrites that script.
-
+- Run: not yet (`.github/workflows/pill-clip.yml`, label `pill-stage`, or by hand). Run id: —
 - What runs: one rig build in the release profile on both sides, with `HYPERME_STAGE=worst` set on
-  one side only (the web view at 3008 x 1692 pt), in alternating rounds; `HYPERME_PILL_DEMO` passed
-  to both sides for the working state.
+  one side only (the web view at 3008 x 1692 pt), in alternating rounds; `HYPERME_PILL_DEMO=working`
+  passed to both sides for the working state (`scripts/idle-compare.sh --after-env`, `--env`).
 - Rounds: 3 per side of 180 s, plus 1 unmeasured round first. Spread: the largest round mean minus
   the smallest.
 - WebKit helpers counted through `scripts/sample-lib.sh`'s helper finder. Zero helpers found is
-  inconclusive.
+  inconclusive; so is a round without a WebContent, a GPU or a Networking helper, or with another
+  number of helpers than the first round.
+- CPU is every process's (the app and its helpers), as AC-19's is; a process that came or went
+  during a round makes it inconclusive.
+- Proof of the stage: the copy's own answer at both ends of each round (`GET /rig/stage`): the web
+  view's real size, its window's, whether the panel could be seen, and what it showed. The window
+  keeps the pill's size on both sides, so its bounds would not tell. The web view must be
+  3008 x 1692 pt on the one side and no larger than its window on the other.
 
-| State | Side | Round | Helpers found | Helpers' footprint (MB) | App footprint (MB) | CPU at rest (%) |
-| --- | --- | --- | --- | --- | --- | --- |
-| at rest | unset | — | — | — | — | — |
-| at rest | worst | — | — | — | — | — |
-| working | unset | — | — | — | — | — |
-| working | worst | — | — | — | — | — |
+| State | Side | Round | Helpers found | Helpers' footprint (MB) | App footprint (MB) | CPU, every process (%) | Web view (pt) | Window (pt) |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| at rest | unset | — | — | — | — | — | — | — |
+| at rest | worst | — | — | — | — | — | — | — |
+| working | unset | — | — | — | — | — | — | — |
+| working | worst | — | — | — | — | — | — | — |
 
-| Rule (fixed beforehand) | Value | Pass |
-| --- | --- | --- |
-| Helpers' footprint, worst minus unset, times 4 (scale 2 against the VM's 1), under 10 MB | — | — |
-| Idle CPU at rest under 0.5% (`measure-idle.sh` AC-19) | — | — |
-| Idle CPU at rest with the variable no more than without it plus its spread | — | — |
-| Owner's Mac total, 76.5 to 79.4 MB (`2026-12-04-hyper-gate-2.md`), plus the converted difference, under 100 MB | — | — |
+| Rule (fixed beforehand) | At rest | Working | Pass |
+| --- | --- | --- | --- |
+| Helpers' footprint, worst minus unset, times 4 (scale 2 against the VM's 1), under 10 MB | — | — | — |
+| Idle CPU at rest under 0.5% (`measure-idle.sh` AC-19) | — | not judged | — |
+| Idle CPU at rest with the variable no more than without it plus its spread | — | not judged | — |
+| Owner's Mac total, 76.5 to 79.4 MB (`2026-12-04-hyper-gate-2.md`), plus the converted difference, under 100 MB | — | — | — |
 
 The last row adds a number from the owner's Mac to one from the hosted VM: two machines.
 

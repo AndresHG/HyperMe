@@ -6,12 +6,17 @@ name: Pill clip check
 # (b) The native layer lands with the window: rig/clip/Clip.swift, a throwaway WKWebView in a
 #     pill-sized panel pinned by R-7's block, captured with ScreenCaptureKit, judged by
 #     rig/clip/verdict.sh (tested offline by rig/clip/test-verdict.sh in ci.yml).
-# (a) Memory and CPU at the worst-case stage lands in this file with scripts/idle-compare.sh's
-#     changes, after PR 1199 (which rewrites that script) merges.
+# (a) Memory and CPU at the worst-case stage: one rig build in release against itself,
+#     HYPERME_STAGE=worst on one side only, at rest and with the working pill, by
+#     scripts/idle-compare.sh --after-env (its verdict is tested offline by
+#     scripts/test-idle-compare.sh in idle-tools.yml).
 #
-# Started by the label `pill-clip` on a pull request (take it off and put it back to run again), as
-# idle-check.yml is, or by hand once this file is on master: a workflow run only by hand cannot be
-# dispatched before it is on the default branch. Not on every push: macOS runners are scarce
+# Started by a label on a pull request (take it off and put it back to run again), as
+# idle-check.yml is, or by hand once this file is on master (both parts): a workflow run only by
+# hand cannot be dispatched before it is on the default branch. One label each, `pill-clip` for (b)
+# and `pill-stage` for (a): (b) takes minutes and is run again often, (a) holds one of the five
+# shared Mac runners for over an hour, and a rerun of one never cancels the other (the group below
+# holds the label's name). Not on every push: macOS runners are scarce
 # (issue 953). It reads only, needs no secret and no key, and costs nothing on a public
 # repository. The hosted runner's shell may capture windows (the probe,
 # docs/results/2026-12-09-rig-probe.md).
@@ -65,4 +70,80 @@ jobs:
         with:
           name: pill-clip-paint
           path: ${{ runner.temp }}/clip-work
+          retention-days: 14
+
+  stage:
+    name: Worst-case stage, memory and CPU (a) (macos-26)
+    if: github.event_name == 'workflow_dispatch' || github.event.label.name == 'pill-stage'
+    runs-on: macos-26
+    timeout-minutes: 150
+    defaults:
+      run:
+        shell: bash
+    env:
+      CARGO_TERM_COLOR: always
+      CARGO_INCREMENTAL: 0
+    steps:
+      # On a label, the pull request's own head, not the merge commit.
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      # The app's build script builds its pages with Vite.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/web/package-lock.json
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: pill-stage
+
+      # The one build both sides run: the rig feature (it alone knows HYPERME_STAGE) in the release
+      # profile, as a dev-app bundle signed ad hoc.
+      - name: Build the rig build and the helper finder
+        env:
+          HYPERME_LOCAL_IDENTITY: ""
+        run: |
+          start=$(date +%s)
+          TAURI_CONFIG="$(cat app/src-tauri/rig/tauri.rig.json)" \
+            cargo build --release -p hyperme-app --features rig,custom-protocol --locked
+          scripts/bundle-macos.sh --dev --binary target/release/hyperme --dest "$RUNNER_TEMP/app"
+          swiftc -O scripts/responsible-pid.swift -o "$RUNNER_TEMP/responsible-pid"
+          echo "Rig build in release: $(( $(date +%s) - start )) s" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      # Both states always run. Green only when both pass: a fail (1) and an inconclusive run (2) are
+      # both red, so a green (a) never means less than the spec's pass.
+      - name: The stage against today's panel, at rest and with the working pill (a)
+        run: |
+          export HM_RESPONSIBLE_PID="$RUNNER_TEMP/responsible-pid"
+          app="$RUNNER_TEMP/app/HyperMe Dev.app"
+          ev="$RUNNER_TEMP/stage-work"
+          compare() { # NAME OPTIONS...
+            name="$1"; shift
+            code=0
+            mkdir -p "$ev/$name"
+            sh scripts/idle-compare.sh --after-env HYPERME_STAGE=worst "$@" --seconds 180 --rounds 3 \
+              --stacks "$ev/$name" --out "$ev/$name/report.md" "$app" "$app" 2>&1 | tee "$ev/$name/log.txt" || code=$?
+            {
+              echo "## (a) $name"; echo
+              cat "$ev/$name/report.md" 2> /dev/null || { echo "No report, inconclusive:"; echo '```'; tail -5 "$ev/$name/log.txt"; echo '```'; }
+              echo; echo "Exit: $code (0 pass, 1 fail, 2 inconclusive)"; echo
+            } | tee -a "$ev/report.md" >> "$GITHUB_STEP_SUMMARY"
+            return "$code"
+          }
+          red=0
+          compare rest || red=1
+          compare working --env HYPERME_PILL_DEMO=working || red=1
+          exit "$red"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pill-clip-stage
+          path: ${{ runner.temp }}/stage-work
           retention-days: 14
