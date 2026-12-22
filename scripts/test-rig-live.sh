@@ -1050,6 +1050,14 @@ s5_case 1 "#1107: the letter not received by the fixture is red" escape panel_es
 s5_case 0 "5.5: a click in the fixture's field closes the panel and puts the caret there" outside panel_click_outside_verdict
 s5_case 3 "5.5: no panel opened is not measured" outside panel_click_outside_verdict 'rm opened.jsonl'
 s5_case 1 "5.5: the panel still open after the click is red" outside panel_click_outside_verdict 'rm gone'
+# Issue 1213: the red line says how far the press came.
+outside_says() { # <name> <words> <shell that breaks the folder>
+  s5_case 1 "$1" outside panel_click_outside_verdict "rm gone; $3"
+  if grep -qF "$2" "$scratch/s5.out"; then pass "$1: the line says so"; else fail "$1: the line says '$(head -c 300 "$scratch/s5.out")', not '$2'"; fi
+}
+outside_says "#1213: a press no app heard" "another app heard it by: nothing; the app's marks after it: none" "echo 'ready listen=1 tap=1 monitor=1' > presses.txt; rm -f marks.txt"
+outside_says "#1213: a press the tap alone heard" "heard it by: tap; the app's marks after it: none" "echo 'tap 244 344' > presses.txt; : > marks.txt"
+outside_says "#1213: a press the app heard and did not close on" "heard it by: monitor tap; the app's marks after it: panel_event_6" "printf 'tap 244 344\nmonitor 244 344\n' > presses.txt; printf 'panel_event_6\t12\n' > marks.txt"
 s5_case 1 "5.5: the fixture not key after the click is red" outside panel_click_outside_verdict "s5_state 1 0 0,0 5 > after.state"
 s5_case 1 "5.5: the caret not where the click was is red" outside panel_click_outside_verdict "s5_state 1 1 5,0 5 > after.state"
 

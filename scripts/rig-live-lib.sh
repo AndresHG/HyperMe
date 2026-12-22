@@ -605,12 +605,21 @@ panel_esc_back_verdict() {
   return "$bad"
 }
 
+# press_heard <folder>: how far an outside press came (#1213): what another app's monitor and event
+# tap heard (scripts/rig-press-watch.swift), and the app's own marks after it.
+press_heard() {
+  local heard marks
+  heard=$(grep -oE '^(monitor|tap) ' "$1/presses.txt" 2> /dev/null | tr -d ' ' | sort -u | paste -sd ' ' -)
+  marks=$(cut -f1 "$1/marks.txt" 2> /dev/null | paste -sd ',' -)
+  echo "another app heard it by: ${heard:-nothing}; the app's marks after it: ${marks:-none}"
+}
+
 # panel_click_outside_verdict <folder>: 5.5: a real click at the start of the fixture's field
 # closes the panel, and the fixture is key with its caret there. Says each fault.
 panel_click_outside_verdict() {
   local d=$1 bad=0
   [ -r "$d/opened.jsonl" ] || { echo "not measured: no tree of the panel at '$d' (no reader, or no Hyper to click)"; return 3; }
-  if [ "$(cat "$d/gone" 2> /dev/null)" != yes ]; then echo "a click in the fixture's field left the panel on screen"; bad=1; fi
+  if [ "$(cat "$d/gone" 2> /dev/null)" != yes ]; then echo "a click in the fixture's field left the panel on screen ($(press_heard "$d"))"; bad=1; fi
   if ! in_front "$d/after.state"; then echo "after the click the fixture is not key: $(cat "$d/after.state" 2> /dev/null)"; bad=1; fi
   if [ "$(state_of "$d/after.state" sel)" != 0,0 ]; then echo "the click did not reach the fixture's field (caret at $(state_of "$d/after.state" sel), not 0,0)"; bad=1; fi
   return "$bad"

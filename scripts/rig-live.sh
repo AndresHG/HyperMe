@@ -946,6 +946,8 @@ report_check panel_menu_keys menu_keys_verdict "${menu_keys:-$work/menu-keys}"
 #             the fixture's field stays empty (issue 561)
 ask_box="$work/ask-box"
 data_dir="$work/ask-box/data"
+# The app's own marks of this run (each event Swift sent, each close and its cause), for outside/.
+export HYPERME_PERF_LOG="$work/ask-box-marks.tsv"
 if [ -n "${RIG_READER:-}" ] && HYPERME_NO_WALKTHROUGH=1 start_app ask-box "data_dir = \"$data_dir\"
 logs_dir = \"$work/ask-box/logs\"
 [speech]
@@ -1091,8 +1093,18 @@ title = \"Water the plants\""; then
     if open_panel "$d"; then
       field=$(sed -n 's/^ready .* field=\([0-9-]*\),\([0-9-]*\),\([0-9]*\),\([0-9]*\).*/\1 \2 \3 \4/p' "$flog" | head -1)
       read -r field_x field_y _ field_h <<< "$field"
+      # Issue 1213: evidence, not a verdict. What another app hears of this press, and the app's
+      # own marks from the press on.
+      if swiftc -O "$root/scripts/rig-press-watch.swift" -o "$work/rig-press-watch" 2> "$d/watch-build.txt"; then
+        "$work/rig-press-watch" 12 > "$d/presses.txt" 2>&1 &
+        # shellcheck disable=SC2329 # called through until_n
+        watching() { grep -q '^ready ' "$d/presses.txt"; }
+        until_n 5 watching || true
+      fi
+      marks_from=$(($(wc -l < "$HYPERME_PERF_LOG" 2> /dev/null || echo 0) + 1))
       "$gesture" click $((field_x + 4)) $((field_y + field_h / 2))
       until_n 5 panel_gone && echo yes > "$d/gone"
+      tail -n "+$marks_from" "$HYPERME_PERF_LOG" > "$d/marks.txt" 2> /dev/null || true
       fixture_state "$d" after
     fi
     close_panel
@@ -1152,6 +1164,7 @@ elif [ -n "${RIG_READER:-}" ]; then
   stop
   say "#   run 2e: the rig build's driver did not answer in 60 s"
 fi
+unset HYPERME_PERF_LOG
 data_dir=""
 report_check panel_focus_stays panel_focus_stays_verdict "$ask_box/focus"
 report_check panel_keys_release panel_keys_release_verdict "$ask_box/release"
