@@ -548,7 +548,11 @@ fn wire(app: &AppHandle, history: Arc<Mutex<HistoryInner>>) -> Result<(), String
         .ok()
         .and_then(|n| n.parse().ok())
     {
-        tauri::async_runtime::spawn(perf_taps(events.clone(), taps));
+        tauri::async_runtime::spawn(perf_taps(
+            events.clone(),
+            taps,
+            tap_gap(std::env::var("HYPERME_PERF_TAP_GAP_MS").ok().as_deref()),
+        ));
     }
     // Spec 671, R-27: a rig scenario's presses of the dictation key.
     #[cfg(feature = "rig")]
@@ -712,16 +716,27 @@ pub fn rig_shortcut(app: &AppHandle) {
 /// shorter than the minimum hold and no second key-down follows, so each dictation shows the
 /// recording pill and is cancelled; no audio is sent. In the app, not posted as key events, so
 /// the run needs no Accessibility permission; it leaves out only the event tap's delivery.
-async fn perf_taps(events: mpsc::Sender<Event>, taps: u32) {
-    let presses = (0..u64::from(taps))
+/// The first comes 10 s after launch and the rest `gap` apart.
+async fn perf_taps(events: mpsc::Sender<Event>, taps: u32, gap: Duration) {
+    let presses = (0..taps)
         .map(|n| {
             (
-                Duration::from_millis(10_000 + n * 1600),
+                Duration::from_secs(10) + gap * n,
                 Duration::from_millis(100),
             )
         })
         .collect();
     press_keys(events, presses, true).await;
+}
+
+/// The gap between perf taps: `HYPERME_PERF_TAP_GAP_MS` when it is a whole number of at least
+/// 500 ms (a tap's dictation must end before the next), else 1.6 s as before. #1224: the
+/// idle-gap run (`scripts/mic-first-sample.sh`) leaves 90 s between taps.
+fn tap_gap(value: Option<&str>) -> Duration {
+    value
+        .and_then(|v| v.parse::<u64>().ok())
+        .filter(|&ms| ms >= 500)
+        .map_or(Duration::from_millis(1600), Duration::from_millis)
 }
 
 /// Spec 1037 AC-10: a press of the dictation key that an end-to-end test asks for
@@ -4775,6 +4790,16 @@ impl History for SharedHistory {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #1224 AC-6: the idle-gap run sets the perf taps' gap; without it, or with a gap too short
+    /// for one tap's dictation to end, the taps keep their 1.6 s.
+    #[test]
+    fn the_perf_taps_gap_comes_from_the_environment() {
+        assert_eq!(tap_gap(Some("90000")), Duration::from_secs(90));
+        assert_eq!(tap_gap(None), Duration::from_millis(1600));
+        assert_eq!(tap_gap(Some("100")), Duration::from_millis(1600));
+        assert_eq!(tap_gap(Some("soon")), Duration::from_millis(1600));
+    }
 
     /// Spec 1049 AC-8, R-14a (5.4, 5.6): the ⋯ menu lets go of the panel keys and holds them
     /// again only while the sheet shows and the ask box does not have the cursor; with the box

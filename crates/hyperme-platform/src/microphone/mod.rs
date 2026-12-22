@@ -755,6 +755,20 @@ fn first_buffer_times(shared: &Shared, device_rate: u32) -> Option<(u64, u64)> {
     Some((at, at.saturating_sub(length)))
 }
 
+/// #1224: how long before `now` the first sample since the last start was captured, on the
+/// backend's clock: `now` less the first callback's arrival less its length. Only reads, so the
+/// stamp stays for [`first_buffer_times`] at stop. `None` before a callback, or when the clock
+/// tells nothing (0 off macOS) or reads before the sample.
+fn first_sample_ago(shared: &Shared, device_rate: u32, now: u64) -> Option<Duration> {
+    let at = shared.first_at.load(Ordering::SeqCst);
+    if at == 0 || device_rate == 0 || now == 0 {
+        return None;
+    }
+    let frames = shared.first_frames.load(Ordering::SeqCst);
+    let sampled = at.saturating_sub(frames * 1_000_000_000 / u64::from(device_rate));
+    now.checked_sub(sampled).map(Duration::from_nanos)
+}
+
 fn device_error(what: impl fmt::Display) -> Error {
     Error {
         kind: ErrorKind::Device,
@@ -869,6 +883,19 @@ impl<B: InputBackend> Microphone for Capture<B> {
         perf::mark_at("mic play", playing);
         perf::mark_at("mic started", started);
         result
+    }
+
+    /// #1224 AC-1: never waits. The lock is only tried: a start or stop holding it at this
+    /// moment means no number, never a later frame.
+    fn first_sample_ago(&self) -> Option<Duration> {
+        let core = &self.core;
+        let state = match core.state.try_lock() {
+            Ok(state) => state,
+            Err(std::sync::TryLockError::Poisoned(e)) => e.into_inner(),
+            Err(std::sync::TryLockError::WouldBlock) => return None,
+        };
+        let built = state.stream.as_ref()?;
+        first_sample_ago(&built.shared, built.device_rate, (core.clock)())
     }
 
     fn stop(&mut self) {
@@ -1029,6 +1056,26 @@ mod tests {
             Some((1_000_000_000, 990_000_000))
         );
         assert_eq!(first_buffer_times(&shared, 48_000), None);
+    }
+
+    /// #1224 AC-1, AC-5: the first sample's age is the clock now less the first callback's
+    /// arrival less its length, and reading it leaves the stamp for the perf marks at stop.
+    #[test]
+    fn the_first_sample_age_leaves_the_stamp_for_the_marks() {
+        let shared = Shared::default();
+        assert_eq!(first_sample_ago(&shared, 48_000, 2_000_000_000), None);
+        shared.first_at.store(1_000_000_000, Ordering::SeqCst);
+        shared.first_frames.store(512, Ordering::SeqCst);
+        // 512 frames at 48 kHz is 10.666 ms; the frame came 10.666 ms after that arrival.
+        let ago = first_sample_ago(&shared, 48_000, 1_010_666_666).unwrap();
+        assert_eq!(ago.as_micros(), 21_333);
+        assert_eq!(
+            first_buffer_times(&shared, 48_000),
+            Some((1_000_000_000, 989_333_334))
+        );
+        // A clock that reads 0 (no perf clock off macOS) or runs behind tells nothing.
+        shared.first_at.store(1_000_000_000, Ordering::SeqCst);
+        assert_eq!(first_sample_ago(&shared, 48_000, 0), None);
     }
 
     /// A stream that plays or fails, for `play_or_rebuild`.

@@ -378,6 +378,10 @@ impl<M, O: OutputMute> Muting<M, O> {
 }
 
 impl<M: Microphone, O: OutputMute> Microphone for Muting<M, O> {
+    fn first_sample_ago(&self) -> Option<Duration> {
+        self.mic.first_sample_ago()
+    }
+
     fn start(&mut self) -> Result<(), Error> {
         self.mic.start()?;
         let generation = {

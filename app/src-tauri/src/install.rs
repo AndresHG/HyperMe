@@ -439,6 +439,7 @@ pub mod scratch_home {
     pub fn timing_line() -> hyperme_core::traits::TimingLine {
         hyperme_core::traits::TimingLine {
             first_audio_ms: None,
+            first_sample_ms: None,
             release_ms: 1,
             stt_ms: 1,
             first_ms: None,

@@ -856,6 +856,8 @@ mod tests {
         pcm: Vec<i16>,
         /// When the first frame was sent, from key-down.
         first_frame: Option<Duration>,
+        /// What the microphone said, as the first frame came, of its first sample's age (#1224).
+        first_sample_ago: Option<Duration>,
     }
 
     impl Rig {
@@ -903,11 +905,15 @@ mod tests {
             self.mic.start().expect("the dictation starts");
             let mut pcm = Vec::new();
             let mut first_frame = None;
+            let mut first_sample_ago = None;
             let key_up = Duration::from_millis(u64::from(self.air.key_up_ms));
             while self.backend.since_key_down() < key_up {
                 self.backend.advance(MS);
                 while let Ok(Event::Audio(frame)) = self.events.try_recv() {
-                    first_frame.get_or_insert(self.backend.since_key_down());
+                    if first_frame.is_none() {
+                        first_frame = Some(self.backend.since_key_down());
+                        first_sample_ago = self.mic.first_sample_ago();
+                    }
                     pcm.extend(frame);
                 }
             }
@@ -915,7 +921,11 @@ mod tests {
             while let Ok(Event::Audio(frame)) = self.events.try_recv() {
                 pcm.extend(frame);
             }
-            Dictation { pcm, first_frame }
+            Dictation {
+                pcm,
+                first_frame,
+                first_sample_ago,
+            }
         }
 
         /// When the first buffer of this dictation was heard, from key-down.
@@ -1032,6 +1042,30 @@ mod tests {
             .unwrap();
         assert!((16_000..=16_800).contains(&peak), "level changed: {peak}");
         assert_eq!(repeats(&dictation.pcm, RATE, &rig.air), Duration::ZERO);
+    }
+
+    /// #1224 AC-4: the first sample the microphone reports at the first frame, on its own
+    /// clock, lands on the rig's own first sample within 1 ms; the first frame comes 20 ms or
+    /// more after it, so the frame's time overstates the start.
+    #[test]
+    fn the_reported_first_sample_matches_the_rig() {
+        let mut rig = Rig::prepared(Scenario::new(Clip::name_first(), vec![Device::built_in()]));
+        let dictation = rig.dictate();
+        let frame = dictation.first_frame.expect("a frame came");
+        let ago = dictation
+            .first_sample_ago
+            .expect("the microphone knew its first sample");
+        let reported = frame - ago;
+        let truth = rig.first_sample();
+        assert!(
+            reported.abs_diff(truth) <= Duration::from_millis(1),
+            "reported {reported:?}, the rig {truth:?}"
+        );
+        assert!(
+            frame - truth >= Duration::from_millis(20),
+            "first frame {:?} after the sample",
+            frame - truth
+        );
     }
 
     /// AC-2 and AC-3: the kind of a prepared input is learnt at launch, off key-down, and known

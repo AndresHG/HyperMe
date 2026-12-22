@@ -137,6 +137,14 @@ pub trait TextEditor {
 pub trait Microphone {
     fn start(&mut self) -> Result<(), Error>;
     fn stop(&mut self);
+
+    /// How long ago the first sample since the last start was captured (spec 25 AC-2: the first
+    /// callback's arrival less its buffer length), read on the microphone's own clock (#1224).
+    /// Asked once, when the first frame reaches the dictation, so the caller's clock and the
+    /// microphone's meet at that instant. `None` when it is not known, or would mean waiting.
+    fn first_sample_ago(&self) -> Option<std::time::Duration> {
+        None
+    }
 }
 
 /// Puts text at the cursor of the frontmost app (R-15).
@@ -364,6 +372,10 @@ pub trait FocusInfo {
 pub struct TimingLine {
     /// The first captured frame. `None` if no audio arrived.
     pub first_audio_ms: Option<u64>,
+    /// The first captured sample, spec 25 AC-2's measure (#1224): before the first frame by the
+    /// framing (about 21 ms) and any wait of the dictation loop. `None` if no audio arrived or the
+    /// microphone could not tell.
+    pub first_sample_ms: Option<u64>,
     /// Key release, or the maximum length.
     pub release_ms: u64,
     /// The final transcript.
