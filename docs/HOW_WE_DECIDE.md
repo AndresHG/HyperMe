@@ -16,7 +16,7 @@ The weight follows the cost of being wrong, not the size of the diff.
 | Weight | When | What is needed | Where it is written |
 | --- | --- | --- | --- |
 | **Light** | Easy to undo, inside one module, no budget and no output quality at stake | What was looked for in this repository and outside it, and why this one | One line in the issue |
-| **Middle, tuning** | Adjusting a prompt, a threshold or a rule that already exists | Before and after on the set that already scores it: the count, what got better and what got worse. No note, no architect. A theme file may ask for more (reply and summary prompts: [the mail theme](themes/mail-calendar-connectors.md)) | The pull request, numbers in `docs/results/` |
+| **Middle, tuning** | Adjusting an existing prompt, threshold or rule that affects output quality or a budget (any other is light) | Before and after on the set that already scores it, or with no set, on the cases that prompted it and a few ordinary ones: the count, what got better and what got worse. No note, no architect. A paid run still needs his yes. A theme file may ask for more (reply and summary prompts: [the mail theme](themes/mail-calendar-connectors.md)) | The pull request, numbers in `docs/results/` |
 | **Middle, building** | A new library, a new module or pattern, an approach other code will copy | A shortlist: the simplest thing that could work, what we already have, and at least one well-kept outside option. For each: source, licence, upkeep, weight. A small trial if it touches a budget | The issue, or the spec's "Prior art and reuse" |
 | **Full** | Choosing or replacing a model, a provider or an algorithm whose output the user relies on; the prompt for a new job; an architecture or storage choice that is hard to undo; a change of the default model or provider | Every step below | A note in `docs/research/`, numbers in `docs/results/`, the outcome in the theme file |
 
@@ -79,7 +79,7 @@ option added beside the default, off or selectable, may merge before them if it 
 
 ## Performance is part of every choice
 
-Lightness and speed are what set HyperMe apart. Every middle or full choice says what it costs in
+Lightness and speed are what set HyperMe apart. Every full choice, and a middle one that can move a budget, says what it costs in
 idle memory, idle CPU, time the user waits (median and 90th percentile) and app size, measured on
 the built app when it touches a budget (`docs/BUDGETS.md`). Prefer plain code to a model where
 plain code is as good. If the well-known library breaks a budget, bring the numbers to the owner

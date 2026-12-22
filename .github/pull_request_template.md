@@ -2,7 +2,7 @@
 
 <!-- What changed and why, in two or three lines. `Closes #n` if an issue tracks it. -->
 
-Choice: none <!-- none, light, middle or full (docs/HOW_WE_DECIDE.md), and where its evidence is -->
+Choice: <!-- none, light, middle or full (docs/HOW_WE_DECIDE.md), and where its evidence is -->
 
 ## Verification
 

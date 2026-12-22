@@ -22,7 +22,8 @@ find what is wrong before the owner or a user does.
 
 - The spec, or the pull request (its number or its diff against `master`).
 - What was agreed: the issue with its `AC-n`, or the spec.
-- For a full choice: the research note and its numbers, instead of the two above.
+- For a research note reviewed on its own: the note with its numbers, instead of the two above. A
+  pull request that carries out a full choice comes with its diff and the note.
 - **The costly failure**: one or two sentences from the caller on what would hurt most if this
   change were wrong (for example "words are pasted into the wrong app", "a draft is sent",
   "the first words of a dictation are lost"). If the brief does not say, ask for it once; if you

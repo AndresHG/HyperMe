@@ -203,10 +203,10 @@ how Hyper shows that it is listening ([hyper-panel-look.md](hyper-panel-look.md)
     headset went in its case and reconnected, a dictation with its first word.
   - That speech sometimes mishears the name "Hyper", so a command is pasted as text, is known.
     No issue: it is tracked in the
-    [owner's feedback list](README.md#the-owners-feedback-list), and waits for his feedback round.
+    [owner's feedback list](README.md#the-owners-feedback-list).
   - The owner's feedback of 9 December 2026: words from his personal dictionary and proper nouns
-    ("Linear", "Hyper") still come out wrong. Tracked in the same feedback list; not to be built
-    until he triggers it.
+    ("Linear", "Hyper") still come out wrong. Tracked in the same feedback list, started
+    on 17 December 2026.
   **Unverified:** the lid read has never run with the lid really closed, and whether a closed
   lid's microphone still lists is unknown; the silence check (#723) leaves such a microphone
   within the dictation either way. Also unverified: that a Studio Display's microphone reports

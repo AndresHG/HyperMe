@@ -212,7 +212,8 @@ without saying so in the pull request.
    goes to or comes from an outside service; and a full choice, `docs/HOW_WE_DECIDE.md`, at any
    size).** An architect
    pass and a critic pass on the spec and design, each in a clean context, before the spec is
-   approved. Their findings are answered in the spec. For a change to the data flow alone, the
+   approved. Their findings are answered in the spec. For a full choice with no spec, the architect
+   reads the plan before the run and the critic the finished note before the owner sees it. For a change to the data flow alone, the
    architect's pass is a short one on that flow.
 6. **Test first, and only tests that earn their place.** Each test proves one behaviour or one
    logic change and cites its `AC-n`. No test written to raise a count, to restate the code, or to
