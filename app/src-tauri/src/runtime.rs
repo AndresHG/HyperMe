@@ -3207,7 +3207,7 @@ fn place(app: &AppHandle, width: f64) {
     }
 }
 
-/// `HYPERME_PILL_DEMO=done|error|idle|draft`: shows that pill state at launch, for checking its
+/// `HYPERME_PILL_DEMO=done|error|idle|working|draft`: shows that pill state at launch, for checking its
 /// shape and shadow by eye or with `scripts/check-corners.swift` (CONTRIBUTING.md). `draft` shows
 /// the draft panel's preview with invented words through the card path a Draft uses (its frame,
 /// its place, the key window and hints), with no step armed: no model, connector or network
@@ -3221,20 +3221,24 @@ pub fn demo(app: &AppHandle, which: &str) {
         );
         return;
     }
+    show(app, demo_view(which));
+}
+
+/// The pill state `HYPERME_PILL_DEMO` shows for `which`, held: no timer hides it.
+fn demo_view(which: &str) -> View {
     let (kind, label) = match which {
         "error" => ("error", "Speech service failed"),
         "idle" => ("idle", ""),
+        // Spec 1192, slice 0b (a): the working pill with its shimmer, for the idle check.
+        "working" => ("working", ""),
         _ => ("done", "Pasted · 42 words"),
     };
-    show(
-        app,
-        View {
-            kind,
-            label: label.to_owned(),
-            hide_after_ms: None,
-            retry: false,
-        },
-    );
+    View {
+        kind,
+        label: label.to_owned(),
+        hide_after_ms: None,
+        retry: false,
+    }
 }
 
 /// Turns the panel's native shadow on or off. macOS computes it from the panel's pixels when asked,
@@ -3578,6 +3582,17 @@ fn draft_parked(shared: &Shared) -> bool {
 #[cfg(feature = "rig")]
 pub(crate) fn draft_is_parked(app: &AppHandle) -> bool {
     draft_parked(&lock(app))
+}
+
+/// What is on the pill's panel, for the rig's `/rig/stage` (spec 1192, slice 0b (a)): the kind of
+/// its view, `card` for a card with no view, `None` for the empty panel.
+#[cfg(feature = "rig")]
+pub(crate) fn panel_kind(app: &AppHandle) -> Option<&'static str> {
+    let shared = lock(app);
+    match &shared.view {
+        Some(view) => Some(view.kind),
+        None => shared.card.card().map(|_| "card"),
+    }
 }
 
 /// Whether the card on the panel is a Draft's "Writing a draft…" state (spec 577 R-7c, R-15c).
@@ -4775,6 +4790,16 @@ impl History for SharedHistory {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Spec 1192, slice 0b (a) [K-A3]: `HYPERME_PILL_DEMO=working` shows the working pill, its
+    /// shimmer running, and holds it, since no speech stand-in can hold it past 30 s.
+    #[test]
+    fn the_demo_holds_the_working_pill() {
+        let view = demo_view("working");
+        assert_eq!(view.kind, "working");
+        assert_eq!(view.label, "");
+        assert_eq!(view.hide_after_ms, None);
+    }
 
     /// Spec 1049 AC-8, R-14a (5.4, 5.6): the ⋯ menu lets go of the panel keys and holds them
     /// again only while the sheet shows and the ask box does not have the cursor; with the box

@@ -356,6 +356,141 @@ pub fn sheet_idle() -> Option<Duration> {
     SHEET_IDLE.get().copied()
 }
 
+/// Spec 1192, slice 0b (a): `HYPERME_STAGE=worst` gives the pill panel's web view the
+/// worst-case stage, [`WORST_STAGE`], whatever the screen, so the idle check measures what WebKit
+/// keeps for a web view that size. Read once in [`begin`], and only under an accepted scenario,
+/// as [`SHEET_IDLE_ENV`] is. `release_build.rs` checks that this file is the only one naming it.
+pub const STAGE_ENV: &str = "HYPERME_STAGE";
+
+/// The stage for the largest supported display, in points (spec 1192, slice 0b (a)).
+pub const WORST_STAGE: (f64, f64) = (3008.0, 1692.0);
+
+static STAGE: OnceLock<(f64, f64)> = OnceLock::new();
+
+/// [`STAGE_ENV`]'s value as a stage size: `worst` only; anything else, none.
+fn stage_from(value: Option<&str>) -> Option<(f64, f64)> {
+    (value == Some("worst")).then_some(WORST_STAGE)
+}
+
+/// The stage a rig run set at start with [`STAGE_ENV`], if any.
+pub fn stage() -> Option<(f64, f64)> {
+    STAGE.get().copied()
+}
+
+/// Gives the pill panel's web view the stage's size, with no autoresizing, its centre on the
+/// window's centre: the page centres what it draws, so the window shows it. Called at launch and
+/// after each resize of the window, since with no autoresizing the web view's origin no longer
+/// follows the window. Only the size matters to slice 0b (a); R-7's block lands with slice 2.
+pub fn pin_stage(window: &tauri::WebviewWindow, (width, height): (f64, f64)) {
+    let _ = window.with_webview(move |webview| {
+        use tauri_nspanel::objc2_app_kit::{NSAutoresizingMaskOptions, NSView};
+        use tauri_nspanel::{NSPoint, NSRect, NSSize};
+        // SAFETY: on macOS `inner` is wry's WKWebView, an NSView, alive while the window is;
+        // `with_webview` runs this on the main thread, where AppKit may be called.
+        #[allow(unsafe_code)]
+        let (view, parent) = unsafe {
+            let view = &*(webview.inner() as *const NSView);
+            (view, view.superview())
+        };
+        let Some(parent) = parent else {
+            return;
+        };
+        let bounds = parent.bounds();
+        view.setAutoresizingMask(NSAutoresizingMaskOptions::ViewNotSizable);
+        view.setFrame(NSRect::new(
+            NSPoint::new(
+                (bounds.size.width - width) / 2.0,
+                (bounds.size.height - height) / 2.0,
+            ),
+            NSSize::new(width, height),
+        ));
+    });
+}
+
+/// What the pill panel really is on screen, read back from AppKit for `GET /rig/stage`.
+struct StageSeen {
+    /// The web view's own frame, never the size it was asked to take.
+    web: (f64, f64),
+    /// The window's frame: [`pin_stage`] leaves it the pill's, so the window's bounds alone do
+    /// not say whether the stage was applied.
+    window: (f64, f64),
+    /// Pixels per point of the display the window is on: the idle check's memory rule converts
+    /// from a display at 1.
+    scale: f64,
+    ordered_in: bool,
+    /// AppKit's occlusion state: WebKit gives up its tiles and its frames in a window nobody can
+    /// see, so a reading of one says nothing about the stage.
+    visible: bool,
+    /// The working pill's light stands still with Reduce motion on.
+    reduce_motion: bool,
+}
+
+impl StageSeen {
+    /// `<web w>x<web h> <window w>x<window h> <scale> <seen|occluded|ordered-out> <moving|still> <view>`,
+    /// the view the kind on the panel or `none`: the line `scripts/idle-compare.sh` checks.
+    fn line(&self, view: Option<&str>) -> String {
+        let shown = match (self.ordered_in, self.visible) {
+            (false, _) => "ordered-out",
+            (true, false) => "occluded",
+            (true, true) => "seen",
+        };
+        let motion = if self.reduce_motion {
+            "still"
+        } else {
+            "moving"
+        };
+        format!(
+            "{}x{} {}x{} {} {shown} {motion} {}",
+            self.web.0,
+            self.web.1,
+            self.window.0,
+            self.window.1,
+            self.scale,
+            view.unwrap_or("none")
+        )
+    }
+}
+
+/// `GET /rig/stage` (spec 1192, slice 0b (a)): the pill panel as it is now, on a run with
+/// [`STAGE_ENV`] and on one without, so the idle check proves the stage was on the one side and
+/// not on the other. `None` until `setup` kept the handle, or when the main thread does not
+/// answer in 5 s.
+async fn stage_now(app: Option<&tauri::AppHandle>) -> Option<String> {
+    use tauri::Manager;
+    let app = app?;
+    let window = app.get_webview_window(crate::PILL)?;
+    let (sender, receiver) = tokio::sync::oneshot::channel();
+    window
+        .with_webview(move |webview| {
+            use tauri_nspanel::objc2_app_kit::{NSView, NSWindowOcclusionState, NSWorkspace};
+            // SAFETY: as in `pin_stage`: wry's WKWebView, alive while the window is, on the main
+            // thread.
+            #[allow(unsafe_code)]
+            let view = unsafe { &*(webview.inner() as *const NSView) };
+            let Some(window) = view.window() else {
+                return;
+            };
+            let (web, frame) = (view.frame().size, window.frame().size);
+            let _ = sender.send(StageSeen {
+                web: (web.width, web.height),
+                window: (frame.width, frame.height),
+                scale: window.backingScaleFactor(),
+                ordered_in: window.isVisible(),
+                visible: window
+                    .occlusionState()
+                    .contains(NSWindowOcclusionState::Visible),
+                reduce_motion: NSWorkspace::sharedWorkspace()
+                    .accessibilityDisplayShouldReduceMotion(),
+            });
+        })
+        .ok()?;
+    let seen = tokio::time::timeout(Duration::from_secs(5), receiver)
+        .await
+        .ok()?
+        .ok()?;
+    Some(seen.line(crate::runtime::panel_kind(app)))
+}
+
 /// This process's scenario, once [`begin`] accepted one.
 pub fn scenario() -> Option<&'static Scenario> {
     #[cfg(test)]
@@ -905,6 +1040,9 @@ pub fn begin() {
             if let Some(idle) = sheet_idle_from(std::env::var(SHEET_IDLE_ENV).ok().as_deref()) {
                 let _ = SHEET_IDLE.set(idle);
             }
+            if let Some(stage) = stage_from(std::env::var(STAGE_ENV).ok().as_deref()) {
+                let _ = STAGE.set(stage);
+            }
         }
         Err(why) => {
             eprintln!("REFUSED: HyperMe rig: {why}");
@@ -1405,7 +1543,7 @@ mod stand_ins {
     /// this process called the real Keychain, for `scripts/rig-sealed.sh` (AC-26); `GET
     /// /rig/requests` the counts by model (spec 975 R-8a); `GET /rig/hits` every model request and
     /// warm-up in order, by port (spec 1037, R-9); `GET /rig/marks` the mark's state
-    /// (R-16); `GET /rig/drafts` the drafts each scenario account's seed holds (AC-28); `GET
+    /// (R-16); `GET /rig/stage` the pill panel's real sizes (spec 1192, slice 0b (a)); `GET /rig/drafts` the drafts each scenario account's seed holds (AC-28); `GET
     /// /rig/speech-starts` the speech sessions' settings (issue 1021, AC-5); `GET /rig/opened` the
     /// addresses the app would have opened, and `GET /rig/github` the issues the stand-in GitHub
     /// server closed (spec 1049 AC-8).
@@ -1437,6 +1575,18 @@ mod stand_ins {
                 None => "HTTP/1.1 503 Service Unavailable\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
                     .to_owned(),
             };
+            tcp.write_all(response.as_bytes()).await?;
+            return tcp.shutdown().await;
+        }
+        if request.starts_with("GET /rig/stage ") {
+            let (status, body) = match super::stage_now(super::APP.get()).await {
+                Some(line) => ("200 OK", line),
+                None => ("503 Service Unavailable", String::new()),
+            };
+            let response = format!(
+                "HTTP/1.1 {status}\r\ncontent-type: text/plain\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                body.len()
+            );
             tcp.write_all(response.as_bytes()).await?;
             return tcp.shutdown().await;
         }
@@ -2946,6 +3096,59 @@ reasoning = ["off"]
         for value in [None, Some(""), Some("0"), Some("-5"), Some("2s")] {
             assert_eq!(sheet_idle_from(value), None, "{value:?}");
         }
+    }
+
+    /// Spec 1192, slice 0b (a): `HYPERME_STAGE=worst` gives the web view the worst-case stage,
+    /// 3008 x 1692 pt; any other value, or none, gives no stage, so the panel stays as today.
+    #[test]
+    fn the_rig_sets_the_worst_stage_only_for_worst() {
+        assert_eq!(stage_from(Some("worst")), Some((3008.0, 1692.0)));
+        for value in [
+            None,
+            Some(""),
+            Some("Worst"),
+            Some("best"),
+            Some("3008x1692"),
+        ] {
+            assert_eq!(stage_from(value), None, "{value:?}");
+        }
+    }
+
+    /// Spec 1192, slice 0b (a): `/rig/stage`'s line names the web view's real size, its window's,
+    /// whether the window can be seen, whether the working pill moves and what is on the panel, as
+    /// `scripts/idle-compare.sh`'s stage check reads it; with no app kept there is nothing to say.
+    #[test]
+    fn the_stage_line_says_what_the_panel_really_is() {
+        let mut seen = StageSeen {
+            web: (3008.0, 1692.0),
+            window: (120.0, 32.0),
+            scale: 1.0,
+            ordered_in: true,
+            visible: true,
+            reduce_motion: false,
+        };
+        assert_eq!(
+            seen.line(Some("working")),
+            "3008x1692 120x32 1 seen moving working"
+        );
+        seen.web = (120.0, 32.0);
+        assert_eq!(seen.line(None), "120x32 120x32 1 seen moving none");
+        seen.visible = false;
+        assert_eq!(seen.line(None), "120x32 120x32 1 occluded moving none");
+        seen.ordered_in = false;
+        seen.reduce_motion = true;
+        seen.scale = 2.0;
+        // A size that is not whole is written as it is, never rounded onto the stage's.
+        seen.web = (3007.6, 1692.0);
+        assert_eq!(
+            seen.line(None),
+            "3007.6x1692 120x32 2 ordered-out still none"
+        );
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        assert_eq!(runtime.block_on(stage_now(None)), None);
     }
 
     /// Spec 1049 AC-8 (Reply and Join, "the rig records the URL opened"): under a scenario the

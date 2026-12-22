@@ -285,3 +285,53 @@ fn no_replay_in_a_workspace_build() {
         );
     }
 }
+
+/// Every `.rs` file under `dir`, recursively.
+fn rust_files(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            rust_files(&path, out);
+        } else if path.extension().is_some_and(|e| e == "rs") {
+            out.push(path);
+        }
+    }
+}
+
+/// Spec 1192 AC-13 (slice 0b (a), spec 671 AC-6): the test-only variables of the clip design are
+/// named only in `src/rig.rs`, which only the `rig` feature compiles (`main.rs`, `mod rig`), so a
+/// release build has neither. A match anywhere else under `src/` fails. `HYPERME_STAGE` must be
+/// found there, so a renamed file or constant cannot pass by finding nothing.
+/// `HYPERME_RIG_HOLD_SETTLED` does not exist yet (it lands with slice 3); it is checked the same
+/// way, and only its absence elsewhere is required.
+/// This is half of the proof: [`no_rig_in_a_release`] is the other, that no release script or
+/// release feature tree turns the `rig` feature on, so `src/rig.rs` is never compiled into one.
+#[test]
+fn rig_variables_are_not_in_a_release_build() {
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let rig = src.join("rig.rs");
+    assert!(
+        read("app/src-tauri/src/main.rs")
+            .contains("#[cfg(all(target_os = \"macos\", feature = \"rig\"))]\nmod rig;"),
+        "src/rig.rs is no longer compiled only with the rig feature"
+    );
+    let mut files = Vec::new();
+    rust_files(&src, &mut files);
+    for name in ["HYPERME_STAGE", "HYPERME_RIG_HOLD_SETTLED"] {
+        for file in &files {
+            if file != &rig {
+                assert!(
+                    !std::fs::read_to_string(file).unwrap().contains(name),
+                    "{} names {name}, which only src/rig.rs may",
+                    file.display()
+                );
+            }
+        }
+    }
+    assert!(
+        std::fs::read_to_string(&rig)
+            .unwrap()
+            .contains("\"HYPERME_STAGE\""),
+        "src/rig.rs no longer names HYPERME_STAGE, so this check would find nothing"
+    );
+}

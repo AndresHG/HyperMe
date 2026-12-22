@@ -3,7 +3,8 @@
 # measured in turns, and a verdict.
 #
 #   scripts/idle-compare.sh [--seconds N] [--rounds R] [--settle S] [--stacks DIR] [--out FILE]
-#                           [--record COMMIT] [--runner] [--whole] [--home] BEFORE.app AFTER.app
+#                           [--record COMMIT] [--runner] [--whole] [--home]
+#                           [--after-env NAME=VALUE [--env NAME=VALUE]] BEFORE.app AFTER.app
 #
 # Before the rounds each bundle is started once and stopped, and one full round of the before
 # build is run, both unmeasured: the first start of a fresh build and the first round of a
@@ -60,6 +61,28 @@
 # window and clicks, so it runs only on a GitHub-hosted macOS runner. HM_GESTURE names a compiled
 # gesture helper (else `swift rig/fixture/Gesture.swift`), HM_RESPONSIBLE_PID a compiled
 # scripts/responsible-pid.swift.
+#
+# --after-env HYPERME_STAGE=worst (spec 1192, slice 0b (a)) compares one rig build with itself: the
+# after copies ("worst") get the variable, which gives the pill panel's web view the worst-case
+# stage, and the before copies ("unset") do not. --env HYPERME_PILL_DEMO=working goes to both
+# sides, for the working pill; without it the state is at rest. No other variable or value is
+# taken. The rounds are the ones above; the verdict is the spec's own and replaces the one above:
+#   - memory: the helpers' footprint (WebContent, GPU, Networking) with the variable, minus the
+#     footprint without it, times 4 (scale 2 against the runner's 1), is under 10 MB; and that
+#     added to the owner's Mac total (79.4 MB, docs/results/2026-12-04-hyper-gate-2.md) is under
+#     100 MB;
+#   - CPU of every process, at rest only: under 0.5%, and no more than without the variable plus
+#     that side's spread. The working pill's is reported.
+# Exit 0 is PASS, 1 FAIL, 2 inconclusive. A round counts only when the copy itself said, at both
+# ends of its window (GET /rig/stage), that the web view had the stage on the one side and its
+# window's size on the other (the window keeps the pill's size on both, so its bounds would
+# not tell), that the panel could be seen and that it showed that state; when every kind of helper
+# was found, as many as in the first round; when no process was replaced during it; when no
+# footprint and no CPU sum read 0; and when the display's scale was 1. The unmeasured first round is
+# checked the same way, so a bad setup ends the run there. A run that would pass is inconclusive
+# when the app's own process, which the spec does not judge, grew by 10 MB or more times 4. Each copy
+# runs a scenario of its own (HYPERME_RIG), so this is only for a GitHub-hosted macOS runner. It
+# takes at least 3 rounds of 180 s. The scenarios' folders are kept in --stacks DIR/rig.
 set -eu
 # An installed HyperMe this script reaches by any path refuses to start (#820); a test copy starts.
 export HYPERME_REQUIRE_TEST_COPY=1
@@ -78,6 +101,10 @@ record=""
 runner=0
 whole=0
 home=0
+stage=0
+after_env=""
+shared=0
+shared_env=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --seconds) seconds="$2"; shift 2 ;;
@@ -89,6 +116,8 @@ while [ $# -gt 0 ]; do
     --runner) runner=1; shift ;;
     --whole) whole=1; shift ;;
     --home) home=1; shift ;;
+    --after-env) stage=1; after_env="$2"; shift 2 ;;
+    --env) shared=1; shared_env="$2"; shift 2 ;;
     -*) echo "unknown option: $1" >&2; exit 2 ;;
     *) break ;;
   esac
@@ -120,6 +149,26 @@ fi
 # With stand-in rounds (HM_IDLE_SAMPLER, the script's test) nothing is started and nothing clicked.
 if [ "$home" = 1 ] && [ -z "${HM_IDLE_SAMPLER:-}" ]; then
   rig_hosted_check "$(id -un)" || refuse "--home opens Home and clicks it: it runs only on a GitHub-hosted macOS runner"
+fi
+
+if [ "$shared" = 1 ]; then
+  [ "$stage" = 1 ] || refuse "--env goes with --after-env"
+  [ "$shared_env" = HYPERME_PILL_DEMO=working ] || refuse "--env takes HYPERME_PILL_DEMO=working only, not '$shared_env'"
+fi
+view=none
+stage_state="at rest"
+if [ "$stage" = 1 ]; then
+  [ "$after_env" = HYPERME_STAGE=worst ] || refuse "--after-env takes HYPERME_STAGE=worst only, not '$after_env'"
+  [ "$home" = 0 ] && [ -z "$record" ] || refuse "--after-env takes neither --home nor --record"
+  [ "$seconds" -ge 180 ] && [ "$rounds" -ge 3 ] ||
+    refuse "--after-env needs at least --seconds 180 and --rounds 3 (spec 1192, slice 0b), not $seconds s and $rounds"
+  [ "$(cd "$before" 2>/dev/null && pwd -P)" = "$(cd "$after" 2>/dev/null && pwd -P)" ] ||
+    refuse "--after-env compares one bundle with itself, not $before with $after"
+  if [ -z "${HM_IDLE_SAMPLER:-}" ]; then
+    rig_hosted_check "$(id -un)" || refuse "--after-env starts a rig scenario: it runs only on a GitHub-hosted macOS runner"
+  fi
+  whole=1
+  [ "$shared" = 0 ] || { view=working; stage_state=working; }
 fi
 
 plist_value() { # FILE KEY: the string after KEY in a plist written by bundle-macos.sh
@@ -193,27 +242,149 @@ whole_reading() {
   echo "whole $total$parts"
 }
 
+# Starts EXE for ROUND of SIDE with a scenario and folders of its own under $rigs, and sets pid and
+# rig_dir. Each side gets the shared variable; only the after side gets --after-env's, whatever this
+# script's own environment has.
+stage_launch() { # SIDE ROUND EXE
+  rig_dir="$rigs/$1-$2"
+  mkdir -p "$rig_dir"
+  # Speech and cleanup are required and never reached.
+  cat > "$rig_dir/scenario.toml" <<TOML
+data_dir = "$rig_dir/data"
+logs_dir = "$rig_dir/logs"
+[speech]
+transcript = "unused"
+[cleanup]
+text = "Unused."
+TOML
+  side_env=""
+  [ "$1" != after ] || side_env="$after_env"
+  # shellcheck disable=SC2086 # NAME=VALUE or nothing, from the allowed list
+  env -u HYPERME_STAGE -u HYPERME_PILL_DEMO HYPERME_NO_WALKTHROUGH=1 \
+    HYPERME_RIG="$rig_dir/scenario.toml" $shared_env $side_env "$3" > "$rig_dir/app.out" 2>&1 &
+  pid=$!
+}
+
+# What the copy of RIG_DIR says its pill panel is now (app/src-tauri/src/rig.rs, `StageSeen`):
+# "<web view> <window> <scale> <seen|occluded|ordered-out> <moving|still> <view>", or "no-answer".
+stage_reading() { # RIG_DIR
+  port=$(sed -n 's|^endpoint = "http://127.0.0.1:\([0-9]*\)/v1"$|\1|p' "$1/data/config.toml" 2>/dev/null | head -1)
+  curl -sf --max-time 10 "http://127.0.0.1:${port:-1}/rig/stage" 2>/dev/null || echo no-answer
+}
+
+# Why READING is not the panel this side and state should have; nothing when it is.
+stage_wrong() { # SIDE READING
+  echo "$2" | awk -v side="$1" -v view="$view" '
+    { n = NF; split($1, w, "x"); split($2, p, "x") }
+    END {
+      number = "^[0-9]+([.][0-9]+)?$"
+      if (NR != 1 || n != 6 || w[1] !~ number || w[2] !~ number || p[1] !~ number || p[2] !~ number) print "the stage was not read (" $0 ")"
+      else if (side == "after" && $1 != "3008x1692") print "the web view is " $1 ", not the stage"
+      else if (side == "before" && (w[1] > p[1] + 1 || w[2] > p[2] + 1)) print "the web view is " $1 ", larger than its window " $2 ", without the variable"
+      else if (w[1] == 0 || w[2] == 0 || p[1] >= 3008 || p[2] >= 1692) print "the panel is " $2 " with a web view of " $1 ", not a pill panel"
+      else if ($3 != 1) print "the display\047s scale is " $3 ", not 1"
+      else if ($4 != "seen") print "the panel is " $4
+      else if ($6 != view) print "the panel shows " $6 ", not " view
+      else if (view == "working" && $5 != "moving") print "the working pill stands still"
+    }'
+}
+
+# The processor time so far of the copy and every WebKit helper, found now: "pid,pid,... SECONDS".
+# "no-helper" or "unreadable" when that is not every process.
+app_cpu() { # PID
+  helpers=$(hm_responsible_pids "$1" | tr '\n' ' ')
+  [ -n "${helpers# }" ] || { echo no-helper; return 0; }
+  ids=""; used=0
+  for p in "$1" $helpers; do
+    s=$(hm_cpu_seconds "$p")
+    [ -n "$s" ] || { echo unreadable; return 0; }
+    ids="$ids$p,"; used=$(echo "$used $s" | awk '{ printf "%.2f", $1 + $2 }')
+  done
+  echo "$ids $used"
+}
+
+# The seconds between two app_cpu readings of the same processes; "changed" when a process came
+# or went (its time would be missed), else the reading that failed.
+cpu_between() { # START END
+  for v in "$1" "$2"; do case "$v" in *,\ *) ;; *) echo "$v"; return 0 ;; esac; done
+  [ "${1%% *}" = "${2%% *}" ] || { echo changed; return 0; }
+  echo "${1#* } ${2#* }" | awk '{ printf "%.2f\n", $2 - $1 }'
+}
+
+# Why WHOLE (whole_reading's "TOTAL name:kib ...") does not hold every helper and a footprint of
+# each process; nothing when it does.
+helpers_wrong() { # WHOLE
+  for kind in WebContent GPU Networking; do
+    case "$1" in *".WebKit.$kind:"*) ;; *) echo "no $kind helper"; return 0 ;; esac
+  done
+  # A live process never has a footprint of 0: it is a reading that failed.
+  echo "$1" | awk '{ for (i = 2; i <= NF; i++) { k = $i; sub(/.*:/, "", k); if (k + 0 <= 0) { sub(/:[^:]*$/, "", $i); print $i " reads 0"; exit } } }'
+}
+
+# The spec's verdict on FILE's rounds ("side round helpers helpers_kib main_kib cpu_seconds web
+# window scale"). The memory rule adds before it divides, so 10 MB exactly is never rounded under it.
+stage_verdict() { # FILE ROUNDS SECONDS STATE
+  awk -v rounds="$2" -v secs="$3" -v state="$4" '
+    { n[$1]++; seen[$1, $2]++; if (seen[$1, $2] > 1) twice = 1
+      h[$1] += $4; m[$1] += $5; c = $6 / secs * 100; cpu[$1] += c
+      if (!($1 in mxc) || c > mxc[$1]) mxc[$1] = c
+      if (!($1 in mnc) || c < mnc[$1]) mnc[$1] = c
+      if (!($1 in mxh) || $4 > mxh[$1]) mxh[$1] = $4
+      if (!($1 in mnh) || $4 < mnh[$1]) mnh[$1] = $4 }
+    END {
+      if (n["before"] != rounds || n["after"] != rounds || twice) {
+        printf "verdict: INCONCLUSIVE (%d unset and %d worst rounds measured, %d a side planned)\n", n["before"], n["after"], rounds
+        exit
+      }
+      b = cpu["before"] / rounds; a = cpu["after"] / rounds; spread = mxc["before"] - mnc["before"]
+      more = (h["after"] - h["before"]) * 4
+      printf "helpers: unset %.2f MB (range %.2f), worst %.2f MB (range %.2f)\n", h["before"] / rounds / 1024, (mxh["before"] - mnh["before"]) / 1024, h["after"] / rounds / 1024, (mxh["after"] - mnh["after"]) / 1024
+      printf "memory: the difference times 4 is %.2f MB (under 10 MB)\n", more / rounds / 1024
+      grew = (m["after"] - m["before"]) * 4
+      printf "app\047s own process: unset %.2f MB, worst %.2f MB; the difference times 4 is %.2f MB (no rule of the spec; 10 MB or more is inconclusive)\n", m["before"] / rounds / 1024, m["after"] / rounds / 1024, grew / rounds / 1024
+      printf "owner Mac total: 79.4 MB and that is %.1f MB (under 100 MB; the sum mixes two machines)\n", 79.4 + more / rounds / 1024
+      printf "CPU, every process: unset %.3f%% (range %.3f), worst %.3f%% (range %.3f)", b, spread, a, mxc["after"] - mnc["after"]
+      if (state == "at rest") printf " (under 0.5%%, and at most %.3f%%)\n", b + spread
+      else print " (reported, not judged: the CPU rules are for rest)"
+      if (more >= 10240 * rounds) why = why ", memory"
+      if (79.4 * 1024 * rounds + more >= 102400 * rounds) why = why ", over 100 MB on the owner Mac"
+      if (state == "at rest" && a >= 0.5 - 1e-9) why = why ", CPU at rest not under 0.5%"
+      if (state == "at rest" && a > b + spread + 1e-9) why = why ", CPU at rest over the unset side plus its spread"
+      if (why) printf "verdict: FAIL (%s)\n", substr(why, 3)
+      else if (grew >= 10240 * rounds) print "verdict: INCONCLUSIVE (the app\047s own process grew)"
+      else print "verdict: PASS"
+    }' "$1"
+}
+
 # One round of BUNDLE: prints "cpu_seconds footprint_start_kib footprint_end_kib wakeups", then,
-# with --home, the line of home_once and, with --whole, the line of whole_reading.
+# with --home, the line of home_once and, with --whole, the line of whole_reading; with --after-env,
+# "cpu SECONDS" of every process and stage_reading at both ends of the window.
 # HM_IDLE_SAMPLER replaces it in scripts/test-idle-compare.sh with stand-in samples.
 real_round() {
   exe="$1/Contents/MacOS/hyperme"
-  if [ "$home" = 1 ]; then
-    HYPERME_OPEN_HOME=home HYPERME_NO_WALKTHROUGH=1 "$exe" >/dev/null 2>&1 &
+  if [ "$stage" = 1 ]; then
+    stage_launch "$2" "$3" "$exe"
   else
-    HYPERME_NO_WALKTHROUGH=1 "$exe" >/dev/null 2>&1 &
+    if [ "$home" = 1 ]; then
+      HYPERME_OPEN_HOME=home HYPERME_NO_WALKTHROUGH=1 "$exe" >/dev/null 2>&1 &
+    else
+      HYPERME_NO_WALKTHROUGH=1 "$exe" >/dev/null 2>&1 &
+    fi
+    pid=$!
   fi
-  pid=$!
   home_line=""
   [ "$home" = 0 ] || home_line=$(home_once "$pid")
   sleep "$settle"
   kill -0 "$pid" 2>/dev/null || { echo "exited"; return 0; }
+  if [ "$stage" = 1 ]; then stage_start=$(stage_reading "$rig_dir"); app_start=$(app_cpu "$pid"); fi
   c0=$(hm_cpu_seconds "$pid"); f0=$(hm_footprint_kib "$pid"); w0=$(hm_idle_wakeups "$pid")
   sleep "$seconds"
   if ! kill -0 "$pid" 2>/dev/null; then echo "exited"; return 0; fi
   c1=$(hm_cpu_seconds "$pid"); f1=$(hm_footprint_kib "$pid"); w1=$(hm_idle_wakeups "$pid")
+  [ "$stage" = 0 ] || app_end=$(app_cpu "$pid")
   whole_line=""
   [ "$whole" = 0 ] || whole_line=$(whole_reading "$pid")
+  [ "$stage" = 0 ] || stage_end=$(stage_reading "$rig_dir")
   if [ -n "$stacks" ]; then
     sample "$pid" 10 -file "$stacks/$2-$3.txt" >/dev/null 2>&1 || true
   fi
@@ -226,6 +397,11 @@ real_round() {
     awk '{ printf "%.2f %d %d %d\n", $2 - $1, $3, $4, $6 - $5 }'
   [ -z "$home_line" ] || echo "$home_line"
   [ -z "$whole_line" ] || echo "$whole_line"
+  if [ "$stage" = 1 ]; then
+    echo "cpu $(cpu_between "$app_start" "$app_end")"
+    echo "stage start $stage_start"
+    echo "stage end $stage_end"
+  fi
 }
 
 # Stops the process this script started, by its pid, and waits until it is gone.
@@ -245,15 +421,77 @@ round() { # SIDE BUNDLE N
   fi
 }
 
+# Ends the run at a round that measured nothing. With --after-env the rounds before it are still
+# reported, not judged.
+unmeasured() { # ": why"
+  echo "NOT MEASURED: round $i of $side$1" >&2
+  [ "$stage" = 0 ] || stage_report "Not judged: the run stopped at round $i of $side$1. The rounds above were measured before it."
+  exit 2
+}
+
+# Checks the stage round in $out_lines and sets found, total_kib, main_kib, cpu and panel; ends the
+# run when it is not a measured round of SIDE.
+stage_check() { # SIDE
+  wl=$(echo "$out_lines" | sed -n 's/^whole //p')
+  case "$wl" in [0-9]*) ;; *) unmeasured ": the whole app was not read (${wl:-no reading})" ;; esac
+  missed=$(helpers_wrong "$wl"); [ -z "$missed" ] || unmeasured ": $missed"
+  first=$(awk 'NR == 1 { print $3 }' "$stages")
+  # shellcheck disable=SC2086 # the total, the main process, then one word per helper
+  set -- "$1" $wl
+  total_kib=$2; main_kib=${3##*:}; found=$(($# - 3))
+  [ "$found" = "${first:-$found}" ] || unmeasured ": $found helpers, $first in the first round"
+  cpu=$(echo "$out_lines" | sed -n 's/^cpu //p')
+  echo "$cpu" | grep -qxE '[0-9]+(\.[0-9]+)?' || unmeasured ": the CPU of every process was not read (${cpu:-no reading})"
+  # Every process of a running app idle for the whole window to 0.01 s is a reading that failed.
+  echo "$cpu" | grep -q '[1-9]' || unmeasured ": the CPU of every process reads 0"
+  for at in start end; do
+    panel=$(echo "$out_lines" | sed -n "s/^stage $at //p")
+    why=$(stage_wrong "$1" "$panel"); [ -z "$why" ] || unmeasured ": $why, at the $at"
+  done
+}
+
+# Prints the report of the rounds in $stages, then TEXT (the verdict, or why there is none), and
+# writes it to --out.
+stage_report() { # TEXT
+  rows=$(awk -v secs="$seconds" -v state="$stage_state" '{ printf "| %s | %s | %d | %d | %.1f | %.1f | %.3f | %s | %s | %s |\n",
+    state, ($1 == "after" ? "worst" : "unset"), $2, $3, $4 / 1024, $5 / 1024, $6 / secs * 100, $7, $8, $9 }' "$stages")
+  full="# Worst-case stage (spec 1192, slice 0b (a)), $stage_state, $(date +%Y-%m-%d)
+
+- Machine: $(sysctl -n hw.model 2>/dev/null || uname -m), macOS $(sw_vers -productVersion 2>/dev/null || uname -r)
+- Build, both sides: $(plist_value "$after/Contents/Info.plist" HyperMeGitCommit) ($after); worst: with $after_env${shared_env:+; both: with $shared_env}
+- Rounds: $rounds a side, $seconds s each after $settle s to settle, one unmeasured round first
+- Web view, window and scale: the copy's own answer at both ends of every round (GET /rig/stage)
+
+| State | Side | Round | Helpers found | Helpers' footprint (MB) | App footprint (MB) | CPU, every process (%) | Web view (pt) | Window (pt) | Scale |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+$rows
+
+$1
+"
+  printf '%s' "$full"
+  if [ -n "$out" ]; then mkdir -p "$(dirname "$out")"; printf '%s' "$full" > "$out"; fi
+}
+
 results=$(mktemp)
 wholes=$(mktemp)
-trap 'rm -f "$results" "$wholes"' EXIT
+stages=$(mktemp)
+rigs_temp=""
+trap 'rm -f "$results" "$wholes" "$stages"; [ -z "$rigs_temp" ] || rm -rf "$rigs_temp"' EXIT
+if [ "$stage" = 1 ]; then
+  if [ -n "$stacks" ]; then rigs="$stacks/rig"; mkdir -p "$rigs"; else rigs_temp=$(mktemp -d); rigs="$rigs_temp"; fi
+  rigs=$(cd "$rigs" && pwd -P)
+fi
 if [ -z "${HM_IDLE_SAMPLER:-}" ]; then
   for b in "$before" "$after"; do
     echo "Warm-up start of $b, not measured…" >&2
     exe="$b/Contents/MacOS/hyperme"
-    HYPERME_NO_WALKTHROUGH=1 "$exe" >/dev/null 2>&1 &
-    warm=$!
+    if [ "$stage" = 1 ]; then
+      stage_launch before warm "$exe"
+      warm=$pid
+    else
+      HYPERME_NO_WALKTHROUGH=1 "$exe" >/dev/null 2>&1 &
+      warm=$!
+    fi
     sleep "$settle"
     stop "$warm"
   done
@@ -262,7 +500,14 @@ fi
 # and in wake-ups, docs/results/2026-12-11-idle-bisect-839.md), and it would always be the before
 # side's: one full round of the before build is run first and thrown away.
 echo "Round 0, before: idle for $seconds s, not counted…" >&2
-round before "$before" 0 >/dev/null
+if [ "$stage" = 1 ]; then
+  # Checked as the others are, so a bad setup ends here; its numbers are kept nowhere.
+  i=0; side=before
+  out_lines=$(round before "$before" 0)
+  stage_check before
+else
+  round before "$before" 0 >/dev/null
+fi
 i=1
 while [ $i -le "$rounds" ]; do
   if [ $((i % 2)) = 1 ]; then order="before after"; else order="after before"; fi
@@ -279,16 +524,30 @@ while [ $i -le "$rounds" ]; do
       wl=$(echo "$out_lines" | sed -n 's/^whole //p')
       case "$wl" in
         [0-9]*) echo "$side $i $wl" >> "$wholes" ;;
-        *) echo "NOT MEASURED: round $i of $side: the whole app was not read (${wl:-no reading})" >&2; exit 2 ;;
+        *) unmeasured ": the whole app was not read (${wl:-no reading})" ;;
       esac
     fi
+    if [ "$stage" = 1 ]; then
+      stage_check "$side"
+      echo "$side $i $found $((total_kib - main_kib)) $main_kib $cpu ${panel%% seen *}" >> "$stages"
+    fi
     if ! echo "$line" | awk 'NF == 4 { for (i = 1; i <= 4; i++) if ($i !~ /^-?[0-9.]+$/) exit 1; exit 0 } { exit 1 }'; then
-      echo "NOT MEASURED: round $i of $side exited or gave no reading ($line)" >&2; exit 2
+      unmeasured " exited or gave no reading ($line)"
     fi
     echo "$side $i $line" >> "$results"
   done
   i=$((i + 1))
 done
+
+if [ "$stage" = 1 ]; then
+  report=$(stage_verdict "$stages" "$rounds" "$seconds" "$stage_state")
+  stage_report "$report"
+  case "$report" in
+    *"verdict: PASS"*) exit 0 ;;
+    *"verdict: FAIL"*) exit 1 ;;
+    *) exit 2 ;;
+  esac
+fi
 
 # The whole app's budget (--whole): the after build is red when its largest total in a round is
 # not under it ("under 100 MB", CLAUDE.md: exactly 100 MB counts as over). Only the budget is judged, not a difference from the before build (#1193: on the
