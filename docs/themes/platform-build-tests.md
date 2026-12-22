@@ -208,6 +208,13 @@ of a public release ([RELEASING.md](../RELEASING.md)); this file links to both.
   display sleeps (#1111). The Swift job checks for an awake display first and otherwise hands its
   tests to `swift-macos-hosted`, whose pass the gate then requires. A test is never skipped for
   it, and the owner's power settings are never changed for it.
+  From 10 to 16 December 2026 nine such jobs (App start, Live rig, Look) were cancelled. R-3
+  names such a night ("no hosted runner") and judges the night before, whose age still counts:
+  late past 36 hours since a night that ran, red past 60; a real failure is red as before.
+  `e2e.yml` checks every test `scripts/rig-e2e-lib.sh` lists (its `$tests`, so a test added
+  there is checked with no change to the workflow), runs on a change to `rig/google/**`, and keeps
+  the Google stand-in's record and the packet capture (#999; `scripts/test-e2e-workflow.sh` runs the
+  step itself against a stand-in).
 - A pull request in draft starts no Mac job, hosted or on the owner's Mac (#1240, 22 December
   2026: hosted Macs were short, 19 jobs cancelled that day without one). Its Linux jobs and scans
   run, and its `CI gate` is always red: it says the Mac jobs have not run. "Ready for review"
@@ -217,13 +224,6 @@ of a public release ([RELEASING.md](../RELEASING.md)); this file links to both.
   Mac job on pull requests needs `if: github.event.pull_request.draft != true` and the types
   `[opened, synchronize, reopened, ready_for_review]`, never `converted_to_draft`, whose run would
   cancel the one under way.
-  From 10 to 16 December 2026 nine such jobs (App start, Live rig, Look) were cancelled. R-3
-  names such a night ("no hosted runner") and judges the night before, whose age still counts:
-  late past 36 hours since a night that ran, red past 60; a real failure is red as before.
-  `e2e.yml` checks every test `scripts/rig-e2e-lib.sh` lists (its `$tests`, so a test added
-  there is checked with no change to the workflow), runs on a change to `rig/google/**`, and keeps
-  the Google stand-in's record and the packet capture (#999; `scripts/test-e2e-workflow.sh` runs the
-  step itself against a stand-in).
 - 0.3.0 was published on 9 December 2026 from 1ad7d11, after the owner's re-check of that build
   passed. What was left of the milestone moved to 0.3.1, among it the quarantine's gaps
   (#731 to #734).

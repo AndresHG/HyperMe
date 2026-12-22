@@ -78,19 +78,22 @@ on_schedule() {
     END { exit !found }' "$1"
 }
 
-# mac_files: the workflows with a Mac label outside a comment, as " a.yml b.yml ". A job that
-# calls one of them is a Mac job.
-mac_files=" $(for f in "$wf"/*.yml; do
-  if grep -v '^[[:space:]]*#' "$f" | grep -qE 'macos-(latest|[0-9]+)|self-hosted'; then printf '%s ' "$(basename "$f")"; fi
+# linux_files: the workflows whose every job plainly runs on Linux or Windows, " a.yml b.yml ".
+# A job that calls any other workflow is taken as a Mac job.
+linux_files=" $(for f in "$wf"/*.yml; do
+  if ! grep -v '^[[:space:]]*#' "$f" | grep -E '(^|[[:space:]])(runs-on|uses):' \
+    | grep -vE 'runs-on: *(ubuntu|windows)-[a-z0-9.-]+ *(#.*)?$' | grep -qE 'runs-on:|/workflows/'; then printf '%s ' "$(basename "$f")"; fi
 done)"
 
 # draft_gaps <file>: what issue 1240 finds wrong in a workflow, one line each. Only workflows that
 # run when a pull request is opened, pushed to or marked ready are read, so one started by a label
 # is left alone. A job's `if` skips a draft only when one of its `&&` parts, outside any
 # parenthesis and with no `||` beside it, is the draft condition (in ci.yml, also the plan's Mac
-# answer, which is false for a draft).
+# answer, which is false for a draft). It fails closed: a job not plainly on Linux or Windows is a
+# Mac job, and a pull request trigger or jobs it cannot read are a gap. Text outside `${{ }}` in an
+# `if`, which GitHub reads as true, is left to actionlint (the lint-workflows job).
 draft_gaps() {
-  awk -v file="$(basename "$1")" -v macs="$mac_files" '
+  awk -v file="$(basename "$1")" -v linux_files="$linux_files" '
     function add_type(v) { gsub(/["'"'"' \t]/, "", v); if (v != "") { types[v] = 1; typed = 1 } }
     function add_types(v,   n, i, a) { gsub(/[][]/, "", v); n = split(v, a, ","); for (i = 1; i <= n; i++) add_type(a[i]) }
     function add_needs(v,   n, i, a) { gsub(/[][ "'"'"']/, "", v); n = split(v, a, ","); for (i = 1; i <= n; i++) if (a[i] != "") needs[job] = needs[job] " " a[i] }
@@ -107,9 +110,14 @@ draft_gaps() {
       }
       return 0
     }
+    { sub(/\r$/, "") }
     /^[ \t]*#/ || /^[ \t]*$/ { next }
     { sub(/[ \t]+#.*$/, "") }
+    /^["'"'"']on["'"'"']:/ { gsub(/^["'"'"']on["'"'"']/, "on") }
+    /^on:/ && /pull_request/ { named = 1 }
     /^on:[ \t]*[^ \t]/ { if ($0 ~ /pull_request([^_]|$)/) pr = 1; section = ""; next }
+    section == "on" && /^(  )?- / { if ($0 ~ /pull_request/) named = 1; if ($0 ~ /pull_request["'"'"']?[ \t]*$/) pr = 1; next }
+    section == "on" && /^ +["'"'"']?pull_request/ { named = 1 }
     /^[^ ]/ { section = $0; sub(/:.*/, "", section); next }
     section == "on" && /^  [^ ]/ { inpr = ($0 ~ /^  pull_request:/); intypes = 0; if (inpr) pr = 1; next }
     section == "on" && inpr && /^    types:/ { intypes = 1; v = $0; sub(/^[^:]*:/, "", v); add_types(v); next }
@@ -122,19 +130,23 @@ draft_gaps() {
       v = $0; sub(/^[^:]*:[ \t]*/, "", v)
       if (key == "if") { if (v !~ /^[>|][-+]?$/) cond[job] = v; next }
       if (key == "needs") { add_needs(v); next }
-      if (key == "uses") { called = v; sub(/^.*\//, "", called); if (index(macs, " " called " ")) mac[job] = 1 }
+      if (key == "runs-on" && v ~ /^(ubuntu|windows)-[a-z0-9.-]+[ \t]*$/) linux[job] = 1
+      if (key == "uses") {
+        called = v; gsub(/["'"'"' \t]/, "", called)
+        if (sub(/^\.\/\.github\/workflows\//, "", called) && index(linux_files, " " called " ")) linux[job] = 1
+      }
     }
     key == "if" { cond[job] = cond[job] " " $0; next }
     key == "needs" { v = $0; sub(/^ +- /, "", v); add_needs(v); next }
-    key != "steps" && key != "name" && /macos-(latest|[0-9]+)|self-hosted/ { mac[job] = 1 }
     END {
+      if ((named && !pr) || (pr && !count)) print file ": cannot read its pull request trigger or its jobs (issue 1240)"
       if (!pr) exit
       if (!typed) { types["opened"] = types["synchronize"] = types["reopened"] = 1 }
       if ("converted_to_draft" in types)
         print file " runs on '"'"'converted_to_draft'"'"': that run would cancel the one under way (issue 1240)"
       if (!("opened" in types) && !("synchronize" in types) && !("reopened" in types) && !("ready_for_review" in types)) exit
       for (i = 1; i <= count; i++) {
-        any = any || mac[jobs[i]]
+        any = any || !linux[jobs[i]]
         off[jobs[i]] = skips(cond[jobs[i]])
       }
       if (!any) exit
@@ -151,7 +163,7 @@ draft_gaps() {
           for (k = 1; k <= n; k++) if (off[a[k]]) { off[j] = 1; changed = 1 }
         }
       } while (changed)
-      for (i = 1; i <= count; i++) if (mac[jobs[i]] && !off[jobs[i]])
+      for (i = 1; i <= count; i++) if (!linux[jobs[i]] && !off[jobs[i]])
         print file ": a draft would start the Mac job '"'"'" jobs[i] "'"'"' (issue 1240)"
     }' "$1"
 }
@@ -190,6 +202,9 @@ EOF
       *) gap "$file has a macOS job but RERUN_WORKFLOWS in scripts/ci-runs-lib.sh does not name it" ;;
     esac
   fi
+done
+for f in "$wf"/*.yaml; do
+  [ ! -e "$f" ] || gap "$(basename "$f"): name it .yml; no check here reads a .yaml workflow"
 done
 printf '%s\n' "$report" | while IFS= read -r n; do
   [ -z "$n" ] || printf '%s' "$names" | grep -qxF -- "$n" || echo "ci-wiring: master-report.yml follows '$n', which no workflow is named"

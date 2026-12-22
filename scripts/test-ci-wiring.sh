@@ -222,6 +222,43 @@ shape "$types" "  a:\n    if: \${{ $draft_if }}\n$mac"
 passes "1240 AC-7 the condition in an expression"
 shape "" "  a:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo macos-26\n"
 passes "1240 AC-7 a Linux job that prints a Mac's name"
+# Review of #1240: what it cannot read as Linux is a Mac job, and a trigger it cannot read is a gap.
+# job_is_mac <name> <the job's lines>
+job_is_mac() {
+  shape "$types" "  a:\n$2"
+  fails "1240 AC-7 $1" "$would"
+}
+# shellcheck disable=SC2016 # the workflow's own text
+job_is_mac "a Mac version from a matrix" '    strategy:\n      matrix:\n        v: [15, 26]\n    runs-on: macos-${{ matrix.v }}\n'
+job_is_mac "a quoted call" '    uses: "./.github/workflows/app-start.yml"\n'
+# shellcheck disable=SC2016 # the workflow's own text
+job_is_mac "a runner another job picks" '    runs-on: ${{ fromJSON(needs.p.outputs.r) }}\n'
+job_is_mac "a YAML alias" '    runs-on: *mac\n'
+job_is_mac "a runner group" '    runs-on:\n      group: macs\n'
+fresh
+printf 'name: Middle\non:\n  workflow_call:\njobs:\n  m:\n    uses: ./.github/workflows/app-start.yml\n' > "$W/middle.yml"
+{ printf 'name: Shape\non:\n  pull_request:\n    %s\njobs:\n  a:\n    uses: ./.github/workflows/middle.yml\n' "$types"; } > "$W/shape.yml"
+fails "1240 AC-7 a call through a middle workflow" "$would"
+# trigger <name> <on block> <line it must print>
+trigger() {
+  fresh
+  printf 'name: Shape\n%b\njobs:\n  a:\n    runs-on: macos-26\n' "$2" > "$W/shape.yml"
+  fails "1240 AC-7 $1" "$3"
+}
+unready="shape.yml starts a Mac for a pull request but does not run on 'ready_for_review'"
+unread="shape.yml: cannot read"
+trigger "triggers in an indented list" 'on:\n  - push\n  - pull_request' "$unready"
+trigger "triggers in a list that is not indented" 'on:\n- pull_request' "$unready"
+trigger "a quoted on" '"on":\n  pull_request:' "$unready"
+trigger "Windows line ends" 'on:\r\n  pull_request:\r' "$unready"
+trigger "a pull_request key at another depth" 'on:\n    pull_request:' "$unread"
+trigger "pull_request_target" 'on:\n  pull_request_target:' "$unread"
+fresh
+printf 'name: Shape\non:\n  pull_request:\njobs:\n    a:\n        runs-on: macos-26\n' > "$W/shape.yml"
+fails "1240 AC-7 jobs at another depth" "$unread"
+fresh
+printf 'name: Shape\non:\n  pull_request:\n' > "$W/shape.yaml"
+fails "1240 AC-7 a .yaml file, which no check here reads" "shape.yaml: name it .yml"
 # AC-4: a label starts a Mac on a draft, as today.
 shape "types: [labeled]" "  a:\n    if: github.event.label.name == 'x'\n$mac"
 passes "1240 AC-4 a workflow started by a label only"
