@@ -798,6 +798,17 @@ fn candidates(text: &str) -> impl Iterator<Item = &str> {
             }
             _ => piece,
         })
+        // `vscode://file/etc/hosts`, `x:///etc/hosts`: a file on this Mac, to another program.
+        .map(|piece| match piece.split_once("://") {
+            Some((_, rest)) => ["file/", "localhost/", "/"]
+                .iter()
+                .find(|host| {
+                    rest.get(..host.len())
+                        .is_some_and(|start| start.eq_ignore_ascii_case(host))
+                })
+                .map_or(piece, |host| &rest[host.len() - 1..]),
+            None => piece,
+        })
         // A mark no one sees, which the tool may drop.
         .map(|piece| piece.trim_matches('\u{feff}'))
         .filter(|piece| !piece.contains("://"))

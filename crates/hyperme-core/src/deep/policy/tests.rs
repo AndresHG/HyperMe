@@ -804,3 +804,25 @@ fn an_outside_path_is_found_behind_what_stands_before_it() {
         assert_eq!(decided(text), Decision::Allow, "{text}");
     }
 }
+
+/// R-17: a path in an address of another program is a path; its other addresses are the user's
+/// to allow.
+#[test]
+fn a_path_in_another_programs_address_is_found() {
+    let decided = |text: &str| run(&policy(), "mcp__files__open_item", json!({ "q": text }));
+    for text in [
+        "vscode://file/etc/hosts",
+        "open VSCode://File/etc/hosts now",
+        "editor:///etc/hosts",
+        "editor://localhost/etc/hosts",
+    ] {
+        assert_eq!(
+            decided(text),
+            Decision::Refuse(Refusal::OutsideFolders),
+            "{text}"
+        );
+    }
+    for text in ["tracker://issue/12", "https://example.com/etc/hosts"] {
+        assert!(matches!(decided(text), Decision::Ask(_)), "{text}");
+    }
+}
