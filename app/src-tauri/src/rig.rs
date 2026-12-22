@@ -2894,6 +2894,51 @@ reasoning = ["off"]
         assert_eq!(body, r#"{"open":false}"#);
     }
 
+    /// Spec 1049 slice 6 (AC-6, AC-6a, R-8): under a scenario the panel's notes are kept in
+    /// order, each with the wall clock's Unix ms, and `GET /rig/panel-log` answers them as a JSON
+    /// array, as the live job reads them; without a scenario nothing is kept.
+    #[test]
+    fn the_rig_keeps_the_panels_notes_in_order() {
+        note_panel(PanelNote::Closed);
+        let home = Home::new("panel-notes");
+        let _forced = forced::scenario(scenario_in(home.0.join("data"), home.0.join("logs")));
+        note_panel(PanelNote::Placed {
+            side: "up_right".to_owned(),
+            dragging: true,
+        });
+        note_panel(PanelNote::HyperSide {
+            open: true,
+            side: Some("up_right".to_owned()),
+        });
+        note_panel(PanelNote::Place {
+            x: 10.0,
+            y: 20.0,
+            w: 420.0,
+            h: 520.0,
+            hop: true,
+        });
+        note_panel(PanelNote::DragEnded);
+        note_panel(PanelNote::Closed);
+        let (status, body) = panel_request("GET /rig/panel-log HTTP/1.1\r\n\r\n", None).unwrap();
+        assert_eq!(status, "200 OK");
+        let notes: Vec<serde_json::Value> = serde_json::from_str(&body).unwrap();
+        let whats: Vec<&str> = notes.iter().map(|n| n["what"].as_str().unwrap()).collect();
+        assert_eq!(
+            whats,
+            ["placed", "hyper_side", "place", "drag_ended", "closed"],
+            "no scenario: the first close is not kept"
+        );
+        assert_eq!(notes[0]["side"], "up_right");
+        assert_eq!(notes[0]["dragging"], true);
+        assert_eq!(notes[1]["open"], true);
+        assert_eq!(notes[1]["side"], "up_right");
+        assert_eq!(notes[2]["w"], 420.0);
+        assert_eq!(notes[2]["hop"], true);
+        let at: Vec<u64> = notes.iter().map(|n| n["at"].as_u64().unwrap()).collect();
+        assert!(at.windows(2).all(|w| w[0] <= w[1]), "{at:?}");
+        assert!(at[0] > 1_700_000_000_000, "Unix ms: {}", at[0]);
+    }
+
     /// Spec 1049 slice 3 (AC-8): `POST /rig/key/<keys>` names the panel keys of 5.4, in order,
     /// each the key the card-key holder would hand the panel; a name that is no panel key (Esc
     /// included, which the runtime handles) or none at all is refused with the reason, and with
