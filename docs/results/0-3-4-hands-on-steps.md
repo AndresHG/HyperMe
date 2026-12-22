@@ -72,12 +72,15 @@ Shipped with no step here, and why:
 
 ## Not automated yet
 
-No check on the running app reads the menu-bar menu. The step is a machine's, not the owner's;
-#1261 builds its check. By hand, turning Wi-Fi off makes the dictation fail.
+No E2E or live check reads the menu-bar menu. A `[mac]` step can (0.3.1's M-1), but it cannot
+dictate. The step is a machine's, not the owner's; #1261 is its check. By hand: start dictating,
+turn Wi-Fi off (and any other network) once you have said the sentence, then release the key; the
+failure can take half a minute or more. With Wi-Fi off from the start, the recording ends at once
+and there is nothing to retry.
 
 | # | Item (source) | Precondition | Action | Expected | Who | Where the text is |
 | --- | --- | --- | --- | --- | --- | --- |
-| N-12 | [#1250](https://github.com/AndresHG/hyperme/issues/1250) (PR 1260, not merged yet) | History on; the speech service out of reach | "Dictate a sentence, then open the menu-bar menu. Bring the speech service back, choose Retry last dictation, and open the menu again." | The first time, the menu's top line says why speech failed and Retry last dictation can be chosen. After the retry the words are pasted or copied, the top line reads Ready and Retry last dictation is greyed out | MACHINE, no check yet [not automated: #1261] | `app/src-tauri/src/main.rs` (`tray`) |
+| N-12 | [#1250](https://github.com/AndresHG/hyperme/issues/1250) (PR 1260, not merged yet) | History on; speech answers when the dictation starts and fails at its end | "Dictate a sentence, with speech failing once it is said. When the pill offers Retry, open the menu-bar menu. Bring speech back, choose Retry last dictation, and open the menu again when the words arrive." | The first time, the menu's top line says why speech failed and Retry last dictation can be chosen. After the retry the words are pasted or copied, the top line reads Ready and Retry last dictation is greyed out | MACHINE, no check yet [not automated: #1261] | `app/src-tauri/src/main.rs` (`tray`), `app/src-tauri/src/runtime.rs` (`show_statuses`), `crates/hyperme-core/src/dictation.rs` |
 
 ## The owner's sitting
 
