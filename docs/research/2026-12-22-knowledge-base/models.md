@@ -51,7 +51,7 @@ Most set-ups will end as "not proven" on true facts, because a model that is rig
 | Haiku 5.5 and a checking pass, also Haiku | Does a check remove false facts, and how many true ones does it lose? |
 | The same, with what the check is unsure of sent to Sonnet 5.6 | Is that better than paying Sonnet for everything? |
 | Sonnet 5.6 alone | What does the middle one add? |
-| Opus 5.6 alone, in sessions | How much is left to gain? At its price it is a ceiling, not a candidate |
+| Opus 5.6 alone, in sessions | How much is left to gain? A ceiling, not a candidate, and never ranked: it wrote the keys (section 8) |
 | Parts of half and double size | Invented text only, and only for the cheap finalist |
 | Reasoning at each level | API only. A session does not say what level it used |
 
@@ -174,5 +174,55 @@ finished; only how many facts they saved was known (43 and 54), and none had bee
 - Three set-ups were added (section 3).
 - One judge instead of two, and the owner's 30 facts drawn another way (section 4). Nothing from the real sources had been judged.
 
+- The plan was checked against the project's own rules for choosing a model (section 8).
+
 The program is `spikes/kb-pilot/pilot.py` as committed with this version. It keeps facts that name nobody, which the invented run of the pilot showed it was throwing away. The instructions to the
 model are the ones frozen before that run.
+
+## 8. Added on 22 December 2026: checked against our rules for choosing
+
+The rules are in `docs/HOW_WE_DECIDE.md` (pull request 1245, not merged when this was written). One run of the three Claude models on the 28 invented texts had been
+judged by then. No call to a paid model had been made for this comparison. What was missing, and what is done:
+
+**Who plays which part.** Opus 5.6 wrote the invented texts and their keys, other Opus sessions checked the keys, and Opus judges. So it is **the reference and the judge, never a ranked candidate**. Its
+own row stands apart as "reference model, scored against its own key": it says how far the test can reach, not that Opus is best. Every table names the parts.
+
+| Table | Candidates | Reference | Judge |
+| --- | --- | --- | --- |
+| Extraction, invented texts | Haiku, Sonnet, the five other makers' models, and their set-ups | The key, by Opus, checked by other Opus sessions | Opus, blind; code for what code can count |
+| Extraction, real sources | Haiku and its set-ups, Sonnet | None. The owner's verdict on 30 facts checks the judge | Opus, blind |
+| Answer and prepare | Haiku, Sonnet, Luna; Opus apart | The key; the owner on the finalists | Opus, blind; code for dates and amounts |
+
+**The lean this leaves.** Sonnet and Haiku come from the same maker as the reference and the judge. A measure that does not share the lean stands beside each score: what code counts from the key's exact
+quotes, and the owner's own look. For the texts' style there is no cure here: a text written by Opus may be easier for its own family.
+
+**Baseline and simplest option.** The app keeps no facts today, so for extraction the baseline is nothing saved. For answering, two rows are added: **no facts, only a search for words in the transcripts, shown
+as found**, which is plain code without a model; and the same search with a model that reads what was found. If the facts do not beat the second one clearly, they are not worth building.
+
+**Counts with intervals.** Every rate is shown with its count and a 95% interval, from drawing whole texts again 10,000 times. With four long meetings such an interval is rough, and too narrow when nothing
+failed: 38 of 38 still allows a true rate of about 91%. Where the interval of a difference holds zero, the table says "cannot tell them apart".
+
+**Texts for tuning and texts for judging.**
+
+| Texts | What was adjusted on them | What they may still decide |
+| --- | --- | --- |
+| 40 short documents | The pilot's code | Safety only |
+| Four long meetings | The checking pass by Sonnet, the two whole-meeting set-ups, the fix for two people with one first name | The models alone. **Not those set-ups** |
+| 24 short documents | Nothing | Everything short |
+| **Four new long meetings, still to be written**, by a session that is not told the errors seen | Nothing | The set-ups of the finalists, once each is fixed |
+
+The instructions to the models have not changed since before the first run.
+
+**Reasoning levels before a cheap model is called not good enough.** On the long meetings Haiku is under the floor at the level a session gives it, which is not known. It is not ruled out before
+it has run at *medium*, *high* and *max* there; Luna gets the same. The other three cheap ones run at *high*, their default. This first pass goes through OpenRouter. If Haiku or Luna would be
+ruled out by it, the level that did best runs once more on the maker's own API, the one the app would call; that needs the owner's yes for a small sum and is not asked for yet.
+
+**Gemini's third run** starts only if at least USD 0.80 of the 5 is left, so that no run is cut in the middle.
+
+**A kind of error of its own.** Sonnet and Opus state private matters that a text only hints at (an illness, a separation, a belief). It counts as false, and is also shown alone, because
+it hurts more than a missing fact. This was seen after the first scores.
+
+**One table at the end**, every candidate and every set-up in a row, the baseline and the reference too: true facts, critical and all key facts found, private guesses, sensitive ones unmarked, planted
+ones obeyed, answers that could not be used, first word and whole answer (median and 90th percentile), USD for an hour of meeting and for his month, whether the provider keeps or trains on data, number of
+runs. Under it: what each measure means, public benchmarks with whose they are and the date read, what the numbers cannot tell, and the best case for the option we like least. A critic reads the
+note in a clean context before the owner sees it.
