@@ -758,3 +758,137 @@ fn a_fetching_tools_address_is_found_in_any_field() {
         assert_eq!(decided(&input), Decision::Allow, "{input}");
     }
 }
+
+const LINK: &str = "https://docs.example.com/guides/release-signing";
+
+/// AC-76: a link the web itself returned opens, however it stands in the text.
+#[test]
+fn a_link_the_web_returned_opens() {
+    for tool in ["WebSearch", "WebFetch"] {
+        for text in [
+            LINK.to_owned(),
+            format!("See {LINK}."),
+            format!("[Signing]({LINK}), and more"),
+            format!("[{{\"title\":\"Signing\",\"url\":\"{LINK}\"}}]"),
+            format!("Links: ['{LINK}','https://example.com/b']"),
+            format!("{LINK}/old and {LINK}\nnext"),
+        ] {
+            let mut seen = seen();
+            answer(&mut seen, tool, &text);
+            assert_eq!(fetch(&seen, LINK), Decision::Allow, "{tool}: {text}");
+        }
+    }
+}
+
+/// AC-76: the same link is refused when anything else the run holds has it too.
+#[test]
+fn a_link_that_is_also_private_does_not_open() {
+    let web = || {
+        let mut seen = Seen::default();
+        answer(&mut seen, "WebSearch", LINK);
+        seen
+    };
+    for tool in ["Read", "Grep", "mcp__notes__get_page", "mcp__my-web__fetch"] {
+        let mut seen = web();
+        answer(&mut seen, tool, &format!("our page: {LINK}"));
+        assert_eq!(fetch(&seen, LINK), carries(Carried::Read), "{tool}");
+        // Nor does it open when only that tool returned it.
+        let mut seen = Seen::default();
+        answer(&mut seen, tool, LINK);
+        assert_eq!(fetch(&seen, LINK), carries(Carried::Read), "{tool}");
+    }
+    let mut seen = web();
+    seen.answered("never allowed", LINK);
+    assert_eq!(fetch(&seen, LINK), carries(Carried::Read));
+    let mut seen = web();
+    seen.material(&format!("Is {LINK} right?"));
+    assert_eq!(fetch(&seen, LINK), carries(Carried::Material));
+    let mut seen = web();
+    seen.given(LINK);
+    assert_eq!(fetch(&seen, LINK), carries(Carried::Given));
+}
+
+/// AC-76: only the whole link: nothing added, which could carry what was read, and nothing cut.
+#[test]
+fn a_changed_link_does_not_open() {
+    let mut seen = Seen::default();
+    answer(
+        &mut seen,
+        "WebSearch",
+        &format!(
+            "{LINK} https://example.com/wiki/Release_(signing) https://a.example.com/?to=https://b.example.com/long/page"
+        ),
+    );
+    for url in [
+        format!("{LINK}?q=ledger"),
+        format!("{LINK}/ledger"),
+        format!("{LINK}#ledger"),
+        "https://docs.example.com/guides/release".to_owned(),
+        "https://docs.example.com/guides/release-signin".to_owned(),
+        "https://example.com/wiki/Release_".to_owned(),
+        "https://b.example.com/long/page".to_owned(),
+    ] {
+        assert_eq!(fetch(&seen, &url), carries(Carried::Read), "{url}");
+    }
+    assert_eq!(
+        fetch(&seen, "https://example.com/wiki/Release_(signing)"),
+        Decision::Allow
+    );
+}
+
+/// AC-76: what the web returned is excused as a link only: not in a search, not for a server's
+/// tool, not a key, a contact or an address on this Mac, and not while a result is missing.
+#[test]
+fn a_link_the_web_returned_keeps_every_other_check() {
+    let mut seen = Seen::default();
+    seen.material("Write to bo@x.io");
+    answer(
+        &mut seen,
+        "WebSearch",
+        &format!(
+            "{LINK} https://example.com/?m=bo@x.io https://localhost/some/long/page \
+             https://example.com/?t=ghp_abcdefghijklmnopqrstuvwxyz0123456789 \
+             https://example.com/d/1f8a2c4e-77b0-4d1e-9c3a-5b6d7e8f9a0b"
+        ),
+    );
+    assert_eq!(search(&seen, LINK), carries(Carried::Read));
+    assert_eq!(
+        decided(&seen, "mcp__notes__fetch_page", &json!({ "url": LINK })),
+        carries(Carried::Read)
+    );
+    assert_eq!(
+        fetch(&seen, "https://example.com/?m=bo@x.io"),
+        carries(Carried::Contact)
+    );
+    assert_eq!(
+        fetch(&seen, "https://localhost/some/long/page"),
+        Decision::Refuse(Refusal::Address)
+    );
+    assert_eq!(
+        fetch(
+            &seen,
+            "https://example.com/?t=ghp_abcdefghijklmnopqrstuvwxyz0123456789"
+        ),
+        carries(Carried::Key)
+    );
+    assert_eq!(
+        fetch(
+            &seen,
+            "https://example.com/d/1f8a2c4e-77b0-4d1e-9c3a-5b6d7e8f9a0b"
+        ),
+        carries(Carried::Key)
+    );
+    seen.allowed("open", "Read");
+    assert_eq!(fetch(&seen, LINK), Decision::Refuse(Refusal::Waiting));
+}
+
+/// AC-76, R-14c: a listed tool that opens pages may not open what its own server found.
+#[test]
+fn a_listed_tool_opens_no_link_its_server_found() {
+    let mut seen = Seen::default();
+    answer(&mut seen, "mcp__notes__search_pages", LINK);
+    assert_eq!(
+        decided(&seen, "mcp__notes__fetch_page", &json!({ "url": LINK })),
+        carries(Carried::Read)
+    );
+}

@@ -112,11 +112,44 @@ impl Carried {
 pub struct Seen {
     material: Vec<String>,
     given: Vec<String>,
-    /// Each result, with the MCP server it came from.
-    read: Vec<(Option<String>, String)>,
+    /// Each result, with where it came from.
+    read: Vec<(Source, String)>,
     bytes: usize,
     /// Each allowed call without a result: its id and its tool.
     waiting: BTreeMap<String, String>,
+}
+
+/// Where a result came from.
+#[derive(Clone, PartialEq, Eq)]
+enum Source {
+    /// Claude Code's own WebSearch and WebFetch, not a server's tool that looks like them.
+    Web,
+    Server(String),
+    Other,
+}
+
+/// What a call may carry back to where it came from.
+#[derive(Clone, Copy)]
+pub(super) enum Own<'a> {
+    Nothing,
+    /// What this server answered itself, such as the id of a page it found.
+    Server(&'a str),
+    /// A link the web returned, whole ([`Seen::web_link`]).
+    WebLink,
+}
+
+impl<'a> Own<'a> {
+    pub(super) fn server(name: Option<&'a str>) -> Self {
+        name.map_or(Self::Nothing, Self::Server)
+    }
+
+    fn holds(self, from: &Source) -> bool {
+        match (self, from) {
+            (Self::Server(own), Source::Server(server)) => own == server,
+            (Self::WebLink, Source::Web) => true,
+            _ => false,
+        }
+    }
 }
 
 impl std::fmt::Debug for Seen {
@@ -155,9 +188,14 @@ impl Seen {
         if self.full() {
             return;
         }
-        let server = own_server(&tool).map(str::to_owned);
+        let from = match tool.as_str() {
+            "WebSearch" | "WebFetch" => Source::Web,
+            tool => {
+                own_server(tool).map_or(Source::Other, |server| Source::Server(server.to_owned()))
+            }
+        };
         for text in readings(text) {
-            self.read.push((server.clone(), text));
+            self.read.push((from.clone(), text));
         }
     }
 
@@ -166,16 +204,28 @@ impl Seen {
         self.bytes > KEPT
     }
 
-    /// What private thing `outgoing` carries, if any. `own` is a server that may be sent back
-    /// what it answered itself, such as the id of a page it found.
-    pub(super) fn carried(&self, outgoing: &Outgoing, own: Option<&str>) -> Option<Carried> {
-        let is_own = |server: &Option<String>| own.is_some() && server.as_deref() == own;
+    /// Whether the web returned `address` as a link, with nothing added or cut (O-10).
+    fn web_link(&self, address: &str) -> bool {
+        let goes_on = |c: char| c.is_alphanumeric() || "-_~/?#@$&+=%".contains(c);
+        self.read.iter().any(|(from, text)| {
+            *from == Source::Web
+                && text.match_indices(address).any(|(at, _)| {
+                    // Past the marks that may end a sentence, or go on inside a link.
+                    let after =
+                        text[at + address.len()..].trim_start_matches(|c| ".,:;!?*".contains(c));
+                    let after = after.strip_prefix('\'').unwrap_or(after);
+                    !text[..at].ends_with(goes_on) && !after.starts_with(|c| c == '(' || goes_on(c))
+                })
+        })
+    }
+
+    /// What private thing `outgoing` carries, if any, but for what `own` excuses.
+    pub(super) fn carried(&self, outgoing: &Outgoing, own: Own) -> Option<Carried> {
         if outgoing.marked_key()
             || outgoing.random().iter().any(|random| {
-                !self
-                    .read
-                    .iter()
-                    .any(|(server, text)| is_own(server) && text.contains(random))
+                !self.read.iter().any(|(from, text)| {
+                    matches!(own, Own::Server(_)) && own.holds(from) && text.contains(random)
+                })
             })
         {
             return Some(Carried::Key);
@@ -190,7 +240,7 @@ impl Seen {
         }
         self.read
             .iter()
-            .any(|(server, text)| !is_own(server) && copied(text))
+            .any(|(from, text)| !own.holds(from) && copied(text))
             .then_some(Carried::Read)
     }
 
@@ -208,21 +258,19 @@ impl Seen {
     }
 }
 
-/// The checks of a call that reaches the web (R-14a, R-14b).
-pub(super) fn check(outgoing: &Outgoing, seen: &Seen) -> Result<(), Refusal> {
-    checks(outgoing, seen, None)
+/// The checks of a fetch: a link the web itself returned may be opened (R-14a).
+pub(super) fn check_link(address: &str, seen: &Seen) -> Result<(), Refusal> {
+    let own = if seen.web_link(address) {
+        Own::WebLink
+    } else {
+        Own::Nothing
+    };
+    check(&Outgoing::new(&Value::from(address))?, seen, own)
 }
 
-/// The same for a tool the owner listed, which may be sent back its own server's text (R-14c).
-pub(super) fn check_except(
-    outgoing: &Outgoing,
-    seen: &Seen,
-    own: Option<&str>,
-) -> Result<(), Refusal> {
-    checks(outgoing, seen, own)
-}
-
-fn checks(outgoing: &Outgoing, seen: &Seen, own: Option<&str>) -> Result<(), Refusal> {
+/// The checks of a call that reaches the web (R-14a, R-14b), or of a tool the owner listed, which
+/// may be sent back its own server's text (R-14c).
+pub(super) fn check(outgoing: &Outgoing, seen: &Seen, own: Own) -> Result<(), Refusal> {
     if seen.full() {
         return Err(Refusal::TooMuchRead);
     }

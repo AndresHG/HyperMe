@@ -10,7 +10,7 @@ use std::path::{Component, Path, PathBuf};
 use serde_json::Value;
 use unicode_normalization::UnicodeNormalization;
 
-use super::web::{self, Carried, Outgoing, Seen};
+use super::web::{self, Carried, Outgoing, Own, Seen};
 use crate::registry::{Connector, Registry, ToolAccess, glob, send_like};
 
 /// Words that make a tool a write, anywhere in its own name (R-16).
@@ -538,7 +538,7 @@ fn answer(call: &ToolCall<'_>, policy: &RunPolicy, seen: &Seen) -> Result<Decisi
         "WebSearch" => {
             only(&["query", "allowed_domains", "blocked_domains"])?;
             text("query")?.ok_or(Refusal::Unreadable)?;
-            web::check(&Outgoing::new(call.input)?, seen)?;
+            web::check(&Outgoing::new(call.input)?, seen, Own::Nothing)?;
             return Ok(Decision::Allow);
         }
         "WebFetch" => {
@@ -548,7 +548,7 @@ fn answer(call: &ToolCall<'_>, policy: &RunPolicy, seen: &Seen) -> Result<Decisi
             if !web::public_https(url) {
                 return Err(Refusal::Address);
             }
-            web::check(&Outgoing::new(&Value::from(url))?, seen)?;
+            web::check_link(url, seen)?;
             return Ok(Decision::Allow);
         }
         "StructuredOutput" => return Ok(Decision::Allow),
@@ -593,7 +593,7 @@ fn answer_mcp(
         if seen.full() {
             return Err(Refusal::TooMuchRead);
         }
-        let carries = seen.carried(&outgoing, None);
+        let carries = seen.carried(&outgoing, Own::Nothing);
         return Ok(Decision::Ask(Ask::UnknownTool { carries }));
     }
     let mut addresses = outgoing.addresses();
@@ -605,14 +605,14 @@ fn answer_mcp(
         if !addresses.iter().all(|address| web::public_https(address)) {
             return Err(Refusal::Address);
         }
-        web::check(&outgoing, seen)?;
+        web::check(&outgoing, seen, Own::Nothing)?;
     } else if matches!(kind, Kind::Listed) {
-        web::check_except(&outgoing, seen, own_server(call.name))?;
+        web::check(&outgoing, seen, Own::server(own_server(call.name)))?;
     } else {
         if seen.full() {
             return Err(Refusal::TooMuchRead);
         }
-        if let Some(carried) = seen.carried(&outgoing, own_server(call.name)) {
+        if let Some(carried) = seen.carried(&outgoing, Own::server(own_server(call.name))) {
             return Err(Refusal::Carries(carried));
         }
     }
