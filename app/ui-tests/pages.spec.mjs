@@ -627,6 +627,17 @@ test('history-hash-scrolls', async ({ page }) => {
   });
   await page.addInitScript(() => {
     document.addEventListener('DOMContentLoaded', () => { const img = document.createElement('img'); img.src = '/slow-load.png'; img.alt = ''; img.hidden = true; document.body.append(img); });
+    // What a failed wheel did (#1203): whether main scrolled at all, and every write to main's
+    // scrollTop with the code that made it. No wheel listener: even a passive one sends WebKit's
+    // wheels another way, and with it the old id="history" passes this test.
+    const seen = { scrolls: 0, writes: [] };
+    window.__wheelSeen = seen;
+    document.addEventListener('scroll', (e) => { if (e.target.tagName === 'MAIN') seen.scrolls += 1; }, { capture: true, passive: true });
+    const d = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollTop');
+    Object.defineProperty(Element.prototype, 'scrollTop', { ...d, set(v) {
+      if (this.tagName === 'MAIN') seen.writes.push({ to: Math.round(v), by: (new Error().stack ?? '').split('\n')[1] ?? '' });
+      d.set.call(this, v);
+    } });
   });
   await openLongHistory(page, async (p, url) => {
     await p.clock.setFixedTime(new Date('2026-11-27T09:30:00+01:00'));
@@ -647,7 +658,9 @@ test('history-hash-scrolls', async ({ page }) => {
   for (let i = 1; i <= 3; i++) {
     const from = await main.evaluate((m) => m.scrollTop);
     await page.mouse.wheel(0, 500);
-    await expect.poll(() => main.evaluate((m) => m.scrollTop), { message: `wheel ${i}`, timeout: 1500 }).toBeGreaterThan(from + 400);
+    const seen = () => page.evaluate(() => ({ ...window.__wheelSeen, top: document.querySelector('main').scrollTop, readyState: document.readyState }));
+    await expect.poll(() => main.evaluate((m) => m.scrollTop), { message: `wheel ${i}`, timeout: 1500 }).toBeGreaterThan(from + 400)
+      .catch(async (e) => { throw new Error(`wheel ${i} from ${from}: ${JSON.stringify(await seen())}`, { cause: e }); });
   }
   // ↓ walks the rows down from the first; the selected row stays in view as the list scrolls.
   await main.evaluate((m) => { m.scrollTop = 0; });
