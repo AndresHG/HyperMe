@@ -835,6 +835,35 @@ async fn timing_on_writes_one_line_of_numbers_per_dictation() {
     );
 }
 
+/// #1224 AC-1, AC-2: the timing line also gives the first captured sample, which the
+/// microphone reports as an age at the first frame (the fake's is 21 ms, two 512-frame
+/// buffers at 48 kHz); the first frame's own time is unchanged.
+#[tokio::test(start_paused = true)]
+async fn timing_logs_the_first_sample_before_the_first_frame() {
+    let log = Log::new();
+    let timing = FakeTiming::default();
+    let speech = FakeSpeech::new(&log, "please send the quarterly numbers to the team");
+    let cleanup = FakeCleanup::new(&log, "Please send the quarterly numbers to the team.");
+    let mut h = Harness::start_timed(&log, speech, cleanup, settings(), timing.clone(), true);
+
+    h.send(Event::KeyDown).await;
+    tokio::time::sleep(ms(40)).await;
+    h.frames(0, 5).await;
+    tokio::time::sleep(ms(960)).await;
+    h.send(Event::KeyUp).await;
+    h.until(&Status::Done {
+        raw: false,
+        via: None,
+    })
+    .await;
+
+    let line = timing.lines.lock().unwrap()[0].clone();
+    assert_eq!(
+        (line.first_audio_ms, line.first_sample_ms),
+        (Some(40), Some(19))
+    );
+}
+
 /// AC-20: a fallback is marked, and a short dictation has no first cleaned token.
 #[tokio::test(start_paused = true)]
 async fn timing_marks_fallbacks_and_short_dictations() {
@@ -888,6 +917,8 @@ async fn timing_marks_fallbacks_and_short_dictations() {
         (line.first_ms, line.words, line.first_audio_ms),
         (None, 2, None)
     );
+    // #1224 AC-2: no audio, no first sample.
+    assert_eq!(line.first_sample_ms, None);
 }
 
 /// AC-20: with timing off nothing is recorded, and a cancelled dictation records nothing either.

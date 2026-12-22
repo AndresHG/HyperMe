@@ -380,6 +380,10 @@ impl<M, O: OutputMute> Muting<M, O> {
 }
 
 impl<M: Microphone, O: OutputMute> Microphone for Muting<M, O> {
+    fn first_sample_ago(&self) -> Option<Duration> {
+        self.mic.first_sample_ago()
+    }
+
     fn start(&mut self) -> Result<(), Error> {
         self.mic.start()?;
         let generation = {
@@ -695,6 +699,38 @@ mod tests {
     #[derive(Default)]
     struct FakeMic {
         fail: bool,
+    }
+
+    /// #1224 review 1: the app wraps its microphone in `Muting`, so the first sample's age
+    /// must pass through, or every dictation would log none.
+    #[test]
+    fn muting_passes_the_first_sample_on() {
+        struct Aged;
+        impl Microphone for Aged {
+            fn start(&mut self) -> Result<(), Error> {
+                Ok(())
+            }
+            fn stop(&mut self) {}
+            fn first_sample_ago(&self) -> Option<Duration> {
+                Some(Duration::from_millis(21))
+            }
+        }
+        let mic = Muting::new(
+            Aged,
+            FakeOutput::default(),
+            MuteSettings::new(false),
+            Duration::ZERO,
+        );
+        assert_eq!(mic.first_sample_ago(), Some(Duration::from_millis(21)));
+        // A microphone with no clock of its own (the trait's default) tells no first sample,
+        // never a made-up one (#1230 mutants).
+        let plain = Muting::new(
+            FakeMic::default(),
+            FakeOutput::default(),
+            MuteSettings::new(false),
+            Duration::ZERO,
+        );
+        assert_eq!(plain.first_sample_ago(), None);
     }
 
     impl Microphone for FakeMic {

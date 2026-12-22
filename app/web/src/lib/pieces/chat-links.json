@@ -1,0 +1,19 @@
+{
+  "about": "The links of a Chat answer, one rule in two places: ChatTurn.svelte (Home's Chat and the sheet) and panel_chat::links (the native panel). Both tests read this table (spec 271 R-18, spec 1049 AC-7, #1161).",
+  "cases": [
+    { "text": "See (https://example.com/a?b=1) and [http://x.y/z] now", "links": ["https://example.com/a?b=1", "http://x.y/z"] },
+    { "text": "a https:// b http:// c", "links": [] },
+    { "text": "xhttps://a.b\"c", "links": ["https://a.b"] },
+    { "text": "<https://a.b>'s HTTPS://c.d", "links": ["https://a.b"] },
+    { "text": "https://a.b\u00a0c", "links": ["https://a.b"] },
+    { "text": "https://a.b\ufeffc", "links": ["https://a.b"] },
+    { "text": "https://a.b\u0085c", "links": ["https://a.b\u0085c"] },
+    { "text": "https://a.b\nhttps://c.d", "links": ["https://a.b", "https://c.d"] },
+    { "text": "The agenda is at https://example.com/agenda.", "links": ["https://example.com/agenda"] },
+    { "text": "https://a.b/1, https://a.b/2: https://a.b/3; https://a.b/4? https://a.b/5! end", "links": ["https://a.b/1", "https://a.b/2", "https://a.b/3", "https://a.b/4", "https://a.b/5"] },
+    { "text": "Open https://example.com/a.b?c=1 now", "links": ["https://example.com/a.b?c=1"] },
+    { "text": "Really https://a.b/c?! Wait https://a.b/d...", "links": ["https://a.b/c", "https://a.b/d"] },
+    { "text": "(see https://a.b/c.) and https://a.b/d.\nhttps://a.b/e,", "links": ["https://a.b/c", "https://a.b/d", "https://a.b/e"] },
+    { "text": "https://... and https://?!", "links": [] }
+  ]
+}

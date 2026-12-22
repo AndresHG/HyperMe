@@ -702,7 +702,8 @@ where
                     Some(Event::Audio(mut pcm)) => {
                         if !first_audio {
                             first_audio = true;
-                            trace.first_audio();
+                            // #1224: asked now, so its clock and the trace's meet here.
+                            trace.first_audio(mic.first_sample_ago());
                         }
                         warning.take_if(|(_, until)| samples >= *until);
                         if let Some((notch, _)) = &mut warning {
