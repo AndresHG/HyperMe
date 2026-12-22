@@ -136,12 +136,25 @@ red_line() {
   ra=$(printf '%s\n' "$f" | sed -n 3p)
   rf=$(printf '%s\n' "$f" | sed -n 4p)
   case "$ra" in "" | *[!0-9]*) broken "run $rid has no attempt number ('$ra')" ;; esac
+  # GitHub ends a run `failure` when it gave a Mac job no runner, `cancelled` when a person or a
+  # newer push stopped it (scripts/ci-rerun-cancelled.sh re-runs only the first kind).
+  lost=""
   case "$rc" in
     success | skipped | neutral) return 0 ;;
     cancelled) ;;
     *)
-      line_of "$1" "$rc"
-      return 0
+      if [ "$rc" = failure ]; then
+        case " $RERUN_WORKFLOWS " in *" $rf "*)
+          # Jobs that cannot be read leave it a failure, which is written.
+          if kinds=$("$GH" api --paginate "repos/$repo/actions/runs/$rid/attempts/$ra/jobs?per_page=100" 2> /dev/null | job_kinds 2> /dev/null) \
+            && [ -n "$(kind_names unrun)" ] && [ -z "$(kind_names other)" ]; then lost=1; fi
+          ;;
+        esac
+      fi
+      if [ -z "$lost" ]; then
+        line_of "$1" "$rc"
+        return 0
+      fi
       ;;
   esac
   # A cancel: asked as scripts/ci-rerun-cancelled.sh asks it, the newest run of any event.
@@ -165,17 +178,10 @@ red_line() {
     line_of "$1" "cancelled twice"
     return 0
   fi
-  case " $RERUN_WORKFLOWS " in
-    *" $rf "*)
-      jobs=$("$GH" api --paginate "repos/$repo/actions/runs/$rid/attempts/$ra/jobs?per_page=100") \
-        || broken "the jobs of run $rid cannot be read"
-      kinds=$(printf '%s' "$jobs" | job_kinds) || broken "the jobs of run $rid are not what was expected"
-      if [ -n "$(kind_names unrun)" ] && [ -z "$(kind_names other)" ]; then
-        echo "master-checks: run $rid holds only Mac jobs no runner took; rerun-cancelled.yml re-runs it once." >&2
-        return 0
-      fi
-      ;;
-  esac
+  if [ -n "$lost" ]; then
+    echo "master-checks: run $rid failed only on Mac jobs no runner took; rerun-cancelled.yml re-runs it once." >&2
+    return 0
+  fi
   line_of "$1" cancelled
 }
 

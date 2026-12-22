@@ -10,7 +10,7 @@ name: Re-run cancelled Mac jobs
 
 on:
   workflow_run:
-    workflows: [App start, CI, End to end, Live rig, Look, Rig build]
+    workflows: [App start, CI, End to end, Live rig, Look, Release rehearsal, Rig build, Update test, Upgrade fixtures]
     types: [completed]
   workflow_dispatch:
     inputs:
