@@ -924,7 +924,8 @@ mod tests {
     /// The code that runs while a guard from `lock(` is held: to the end of the guard's block, or
     /// its `drop` there, when a `let` keeps it; otherwise to the end of the statement, a `match`
     /// or `if let` with its block, a plain `if` without (its condition's guard goes first). What
-    /// follows a `drop` in an inner block, to that block's end, is left out.
+    /// follows a `drop` in an inner block, to that block's end, is left out. Not seen: a closure
+    /// another function runs under its own guard (`show_when`'s `may`).
     fn under_the_lock(code: &str) -> Vec<String> {
         let mut spans = Vec::new();
         for (at, _) in code.match_indices("lock(") {
@@ -939,7 +940,10 @@ mod tests {
             let start = line.trim();
             // `let shared = lock(app);`, or a reference into it, which keeps it as long.
             let kept = start.starts_with("let ")
-                && (rest.starts_with(';') || start.ends_with('&') || start.ends_with("&mut *"));
+                && (rest.starts_with(';')
+                    || ["= &", "= &mut", "= &mut *"]
+                        .iter()
+                        .any(|r| start.ends_with(r)));
             let name = start.trim_start_matches("let ").trim_start_matches("mut ");
             let dropped = format!("drop({})", name.split(' ').next().unwrap());
             let plain_if =
@@ -947,7 +951,7 @@ mod tests {
             let arm = start.ends_with("=>");
             let (mut blocks, mut parens) = (0, 0);
             let mut gone_in = None;
-            let mut held = format!("{line}{call}");
+            let mut held = call.to_owned();
             for (i, c) in rest.char_indices() {
                 let top = blocks == 0 && parens == 0;
                 match c {
@@ -1065,6 +1069,8 @@ mod tests {
             "if let Some(item) = lock(app).item.as_ref() { item.set_text(line); }",
             "match kind(&lock(app)) { Some(_) => item.set_text(line), None => {} }",
             "let shared = lock(app);\nplace(app);",
+            "let retry = &mut lock(app).retry;\nretry.set_enabled(on);",
+            "spawn(async move { lock(app).retry.set_enabled(on); });",
         ] {
             let code = format!("{place}fn f() {{\n{held}\n}}\n");
             assert_eq!(waits_under_the_lock(&code).len(), 1, "{held}");
@@ -1074,6 +1080,7 @@ mod tests {
             "let item = {\nlet shared = lock(app);\nshared.item.clone()\n};\nitem.set_text(line);",
             "let shared = lock(app);\nlet item = shared.item.clone();\ndrop(shared);\nitem.set_text(line);",
             "if lock(app).busy { place(app); }",
+            "let held = std::mem::take(&mut lock(app).held);\nplace(app);",
             "let shared = lock(app);\nreplace(app);\nwindow.set_size(size);",
             "let shared = lock(app);\nif gone {\ndrop(shared);\nplace(app);\nreturn;\n}\nshared.view = view;",
             "if let Some(card) = lock(app).notice.take() { spawn(async move { place(app); }); }",
