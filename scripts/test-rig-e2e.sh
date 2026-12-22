@@ -643,10 +643,10 @@ verdict_is 0 "AC-7: a double-click opens History at the item and closes the pane
 chat_tab='{"id":"tab:chat","value":1,"frame":[0,40,60,20]}\n'
 todo_shown='{"id":"tab:todo","value":1,"frame":[0,40,60,20]}\n'
 box_at='{"id":"ask","role":"AXTextField","value":"","frame":[0,400,300,30]}\n'
-newest_in='{"id":"turn:3","value":"You can read about leap years at https://docs.example.com/leap-years and in any good almanac.","frame":[0,300,300,60]}\n'
+newest_in='{"id":"turn:3","value":"You can read about leap years at https://docs.example.com/leap-years. Any good almanac has them too.","frame":[0,300,300,60]}\n'
 oldest_above='{"id":"turn:1","value":"The tallest…","frame":[0,-200,300,60]}\n'
 chat_buttons='{"id":"chat:new"}\n{"id":"chat:older","title":"Older chats in HyperMe"}\n'
-a3="You can read about leap years at https://docs.example.com/leap-years and in any good almanac."
+a3="You can read about leap years at https://docs.example.com/leap-years. Any good almanac has them too."
 thread_ok="$chat_tab$box_at$newest_in$oldest_above$chat_buttons"
 verdict_is 0 "AC-7 (5.7): Chat shows the thread scrolled to its newest turn, with New and Older chats" on_tree "$thread_ok" panel_chat_thread_verdict 3 1 "$a3"
 verdict_is 0 "AC-7 (5.7): the oldest turn not drawn at all is scrolled out" on_tree "$chat_tab$box_at$newest_in$chat_buttons" panel_chat_thread_verdict 3 1 "$a3"
