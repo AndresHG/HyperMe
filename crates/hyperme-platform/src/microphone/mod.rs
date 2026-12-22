@@ -1089,6 +1089,8 @@ mod tests {
         // nothing.
         assert_eq!(first_sample_ago(&shared, 48_000, 0), None);
         assert_eq!(first_sample_ago(&shared, 48_000, 900_000_000), None);
+        // A device that reports no rate tells nothing either (#1230 mutants).
+        assert_eq!(first_sample_ago(&shared, 0, 1_010_666_666), None);
     }
 
     /// #1224 review 1: a stream built during a start (a rebuild or a rescue) stamps its first

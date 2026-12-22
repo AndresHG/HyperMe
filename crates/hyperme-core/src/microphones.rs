@@ -691,6 +691,15 @@ mod tests {
             Duration::ZERO,
         );
         assert_eq!(mic.first_sample_ago(), Some(Duration::from_millis(21)));
+        // A microphone with no clock of its own (the trait's default) tells no first sample,
+        // never a made-up one (#1230 mutants).
+        let plain = Muting::new(
+            FakeMic::default(),
+            FakeOutput::default(),
+            MuteSettings::new(false),
+            Duration::ZERO,
+        );
+        assert_eq!(plain.first_sample_ago(), None);
     }
 
     impl Microphone for FakeMic {
