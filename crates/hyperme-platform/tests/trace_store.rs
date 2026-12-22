@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicI64, Ordering};
 use hyperme_core::config::Retention;
 use hyperme_core::trace::{DictationTrace, Outcome, TraceSink, subscriber};
 use hyperme_core::traits::History;
-use hyperme_platform::history::{HistorySettings, SqliteHistory};
+use hyperme_platform::history::{ChatSettings, HistorySettings, SqliteHistory};
 use hyperme_platform::trace_store::{Labels, TraceSettings, TraceStore};
 
 const DAY_MS: i64 = 24 * 60 * 60 * 1000;
@@ -55,6 +55,10 @@ fn history(dir: &Path, enabled: bool) -> SqliteHistory {
             enabled,
             retention: Retention::Days(30),
             size_limit_bytes: 1024 * 1024 * 1024,
+        },
+        ChatSettings {
+            keep: true,
+            retention: Retention::Unlimited,
         },
         || 100 * DAY_MS,
     )
