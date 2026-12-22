@@ -19,6 +19,8 @@ final class QuickPanelTests: XCTestCase {
     private var events: [(kind: UInt8, json: String)] = []
     /// The panel's calls to take the keyboard; giving it back is Rust's `pass_key_on`.
     private var keyCalls = 0
+    /// Where the grip's tests put the pointer (slice 6).
+    private var pointer = NSPoint.zero
 
     private static let modelFolder = URL(fileURLWithPath: #filePath)
         .deletingLastPathComponent().appendingPathComponent("panel-model")
@@ -1504,7 +1506,9 @@ final class QuickPanelTests: XCTestCase {
             if width == 420 {
                 XCTAssertGreaterThanOrEqual(row.titleLabel.frame.width, QuickPanelRowView.titleFour - 0.5)
             } else {
-                // Made wider, the offer opens again and ⏎ comes back.
+                // Made wider, the offer opens again and ⏎ comes back. Reduce motion: the new
+                // size at once, not sprung (slice 6).
+                c.reduceMotion = { true }
                 c.apply(.place(frame: NSRect(x: offscreen, y: offscreen, width: 420, height: 520), side: 1, hop: false))
                 layout(c)
                 layout(c)
@@ -2591,8 +2595,8 @@ extension QuickPanelTests {
         let (c, panel) = try movingPanel(side: 6)
         let grip = panel.panelView.grip
         XCTAssertEqual(grip.corner, .bottomRight)
-        var pointer = NSPoint(x: 500, y: 500)
-        grip.pointer = { _ in pointer }
+        pointer = NSPoint(x: 500, y: 500)
+        grip.pointer = { [unowned self] _ in self.pointer }
         grip.mouseDown(with: try mouse(.leftMouseDown, grip))
         pointer = NSPoint(x: 520, y: 470)
         grip.mouseDragged(with: try mouse(.leftMouseDragged, grip))
