@@ -87,9 +87,9 @@ report() {
   n_aged=$(trace_sample_ms "$dir/traces.tsv" 2>/dev/null | wc -l | tr -d ' ')
   echo "| Measure | Taps | Median / 90th, ms |"
   echo "| --- | --- | --- |"
-  echo "| First sample, perf marks (\`first sample\` less \`press\`) | $n_marks | $(marks_ms "$dir/run.marks" 2>/dev/null | quantiles) |"
-  echo "| First sample, trace (\`first_sample_ms\`) | $n_aged | $(trace_sample_ms "$dir/traces.tsv" 2>/dev/null | quantiles) |"
-  echo "| First frame, trace (\`first_audio_ms\`) | $n_traces | $(frame_ms "$dir/traces.tsv" 2>/dev/null | quantiles) |"
+  echo "| Press to first sample, perf marks (\`first sample\` less \`press\`) | $n_marks | $(marks_ms "$dir/run.marks" 2>/dev/null | quantiles) |"
+  echo "| Press to first sample, trace (\`first_sample_ms\`) | $n_aged | $(trace_sample_ms "$dir/traces.tsv" 2>/dev/null | quantiles) |"
+  echo "| Engine to first frame, trace (\`first_audio_ms\`) | $n_traces | $(frame_ms "$dir/traces.tsv" 2>/dev/null | quantiles) |"
   echo "| Framing and loop (first frame less first sample, trace) | $n_aged | $(awk -F '\t' '$2!="-" { printf "%.1f\n", $2/1000 }' "$dir/traces.tsv" 2>/dev/null | quantiles) |"
   echo
   echo "Load before the run (one-minute average): $(cat "$dir/load" 2>/dev/null || echo -)."

@@ -867,8 +867,8 @@ async fn the_press_time_only_labels_the_trace() {
     h.send(Event::KeyUp).await;
     tokio::time::sleep(ms(50)).await;
     h.send(Event::KeyDown).await;
-    h.send(Event::PressedAt(tokio::time::Instant::now().into_std()))
-        .await;
+    // On a loaded Mac both presses of a double tap can come before the engine takes the first.
+    h.send(Event::PressedAt(pressed + ms(2))).await;
     tokio::time::sleep(ms(900)).await;
     h.send(Event::KeyDown).await;
     h.until(&done).await;

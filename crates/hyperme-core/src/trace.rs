@@ -699,6 +699,8 @@ pub struct DictationTrace {
     key: u64,
     // Last, so every child closes before it.
     root: Span,
+    /// The press that started it is recorded (`press_wait`).
+    pressed: bool,
 }
 
 impl DictationTrace {
@@ -720,6 +722,7 @@ impl DictationTrace {
             cleanup: None,
             insert: None,
             outcome: None,
+            pressed: false,
             key,
             root,
         }
@@ -740,6 +743,7 @@ impl DictationTrace {
             cleanup: None,
             insert: None,
             outcome: None,
+            pressed: false,
             key,
             root,
         };
@@ -768,9 +772,12 @@ impl DictationTrace {
     }
 
     /// How long the key-down waited for the engine: from the press to this trace's start
-    /// (#1224 AC-10).
-    pub fn press_wait(&self, wait: std::time::Duration) {
-        self.root.record("press_wait_us", wait.as_micros() as u64);
+    /// (#1224 AC-10). Only the first press counts: the second of a double tap can also come
+    /// before a late engine starts.
+    pub fn press_wait(&mut self, wait: std::time::Duration) {
+        if !std::mem::replace(&mut self.pressed, true) {
+            self.root.record("press_wait_us", wait.as_micros() as u64);
+        }
     }
 
     pub fn history_id(&self, id: i64) {

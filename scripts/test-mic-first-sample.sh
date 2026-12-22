@@ -41,9 +41,9 @@ run() {
 run "$work/agree" 45 65000 21000 50 70000 21000 55 75000 21000
 out=$(sh "$script" --taps 3 --report "$work/agree") || fail "agreeing clocks exit non-zero: $out"
 case "$out" in *"Within 2 ms: passed"*) ;; *) fail "agreeing clocks: $out" ;; esac
-case "$out" in *"| First sample, perf marks (\`first sample\` less \`press\`) | 3 | 50.0 / 55.0 |"*) ;; *) fail "marks row: $out" ;; esac
-case "$out" in *"| First sample, trace (\`first_sample_ms\`) | 3 | 50.0 / 55.0 |"*) ;; *) fail "trace row: $out" ;; esac
-case "$out" in *"| First frame, trace (\`first_audio_ms\`) | 3 | 70.0 / 75.0 |"*) ;; *) fail "frame row: $out" ;; esac
+case "$out" in *"| Press to first sample, perf marks (\`first sample\` less \`press\`) | 3 | 50.0 / 55.0 |"*) ;; *) fail "marks row: $out" ;; esac
+case "$out" in *"| Press to first sample, trace (\`first_sample_ms\`) | 3 | 50.0 / 55.0 |"*) ;; *) fail "trace row: $out" ;; esac
+case "$out" in *"| Engine to first frame, trace (\`first_audio_ms\`) | 3 | 70.0 / 75.0 |"*) ;; *) fail "frame row: $out" ;; esac
 case "$out" in *"| Framing and loop (first frame less first sample, trace) | 3 | 21.0 / 21.0 |"*) ;; *) fail "framing row: $out" ;; esac
 case "$out" in *"Load before the run (one-minute average): 3.10."*) ;; *) fail "load: $out" ;; esac
 
@@ -61,7 +61,7 @@ case "$out" in *"Verdict: not measured"*) ;; *) fail "unknown age: $out" ;; esac
 wait=43000
 run "$work/loaded" 88 66000 21000 93 71000 21000 98 76000 21000
 out=$(sh "$script" --taps 3 --report "$work/loaded") || fail "a late engine exits non-zero: $out"
-case "$out" in *"| First sample, trace (\`first_sample_ms\`) | 3 | 93.0 / 98.0 |"*) ;; *) fail "late engine: $out" ;; esac
+case "$out" in *"| Press to first sample, trace (\`first_sample_ms\`) | 3 | 93.0 / 98.0 |"*) ;; *) fail "late engine: $out" ;; esac
 # A trace without the press's wait: not measured, never the time from the engine.
 wait=-
 run "$work/nowait" 45 65000 21000 50 70000 21000 55 75000 21000

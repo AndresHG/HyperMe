@@ -708,7 +708,7 @@ where
                         Hold::Locked => break,
                         Hold::Held => {}
                     },
-                    // #1224 AC-10: a later press (the lock's) came after `start`, so it is no wait.
+                    // #1224 AC-10: a press after `start` (a hands-free lock's) is no wait.
                     Some(Event::PressedAt(at)) => {
                         if let Some(wait) = start.into_std().checked_duration_since(at) {
                             trace.press_wait(wait);

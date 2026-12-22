@@ -14,17 +14,19 @@ Numbers only.
 
 ## Result
 
-**Headline: key press to first sample, 57.1 ms at the median and 109.5 at the 90th percentile**, all
-20 taps, on the Mac's uptime clock (`CLOCK_UPTIME_RAW`). This is the one figure to quote and to set
-the target on; the other rows only explain it.
+**Headline: synthetic press inside the app to first sample, 57.1 ms at the median and 109.5 at the
+90th percentile**, all 20 taps, on the Mac's uptime clock (`CLOCK_UPTIME_RAW`). It leaves out the time
+macOS takes to hand a real key to HyperMe, so a real key press reads higher; how much is not measured
+yet. The measure to quote from now on is key press to first sample, and the target is set on it from
+the 100 real dictations (below), not from these taps.
 
 Median / 90th percentile (nearest rank), in ms.
 
 | Measure | All 20 taps | 16 taps, load under 20 | 14 taps, also CPU at least 10% idle |
 | --- | --- | --- | --- |
-| **Key press to first sample, perf marks** | **57.1 / 109.5** | **54.5 / 76.1** | **54.5 / 68.0** |
+| **Synthetic press to first sample, perf marks** | **57.1 / 109.5** | **54.5 / 76.1** | **54.5 / 68.0** |
 | Engine to first sample, trace (`first_sample_ms` as it was then) | 55.4 / 87.6 | 53.4 / 75.0 | 53.4 / 65.8 |
-| First 20 ms frame, trace (`first_audio_ms`) | 74.2 / 111.0 | 72.7 / 97.5 | 72.5 / 87.1 |
+| Engine to first 20 ms frame, trace (`first_audio_ms`) | 74.2 / 111.0 | 72.7 / 97.5 | 72.5 / 87.1 |
 | First sample to first frame, trace | 21.1 / 23.3 | 21.1 / 21.5 | 21.1 / 21.4 |
 | Key-down to the device's start call (the `mic play` mark) | 2.1 / 7.4 | 2.1 / 4.9 | 2.1 / 4.9 |
 | Start call to first sample | 53.3 / 76.5 | 52.6 / 71.6 | 52.6 / 64.9 |
@@ -102,7 +104,7 @@ idle CPU the lowest sample, from 10 s before a tap to 5 s after it.
 week: the 7 days to 21 December had 47, so expect about two weeks. No release holds this change yet:
 the owner's Mac has 0.3.3, which does not log the first sample. The count starts on the day a release
 with the press's wait (`press_wait_us`, the pull request after 1230) is installed there. Older
-dictations have no `press_wait_us`, so the query leaves them out by itself and needs no start date.
+dictations have no first sample, so the query leaves them out by itself and needs no start date.
 
 Read it with this query and no other, so that two readings compare. `-readonly` cannot change the
 store, HyperMe can stay open, and only numbers come out. Run it before the history's retention (30
@@ -115,19 +117,20 @@ WITH starts AS (  -- every microphone start, with the end of its recording
          t.started_ms + COALESCE(c.start_us + c.duration_us, t.duration_us) / 1000 AS up_ms,
          json_extract(d.fields, '$.press_wait_us') + m.start_us + m.duration_us
            - json_extract(m.fields, '$.first_sample_ago_us') AS sample_us,  -- from the press
+         json_extract(m.fields, '$.first_sample_ago_us') IS NOT NULL AS sampled,
          COALESCE(json_extract(m.fields, '$.input'), 'unknown') AS input
     FROM trace t
     JOIN span d ON d.trace_id = t.id AND d.idx = 0
     JOIN span m ON m.trace_id = t.id AND m.name = 'mic_start'
     LEFT JOIN span c ON c.trace_id = t.id AND c.name = 'capture'
 ), gaps AS (
-  SELECT sample_us / 1000.0 AS ms, input,
+  SELECT sample_us / 1000.0 AS ms, sampled, input,
          (down_ms - LAG(up_ms) OVER (ORDER BY down_ms)) / 1000.0 AS gap_s
     FROM starts
 ), sets AS (
-  SELECT 'all' AS input, 'all' AS since_previous, ms FROM gaps WHERE ms IS NOT NULL
+  SELECT 'all' AS input, 'all' AS since_previous, ms FROM gaps WHERE sampled
   UNION ALL
-  SELECT input, 'all', ms FROM gaps WHERE ms IS NOT NULL
+  SELECT input, 'all', ms FROM gaps WHERE sampled
   UNION ALL
   SELECT k.input, CASE WHEN gap_s IS NULL THEN 'no previous'
               WHEN gap_s < 10 THEN 'under 10 s'
@@ -135,17 +138,18 @@ WITH starts AS (  -- every microphone start, with the end of its recording
               ELSE '30 s or more' END, ms
     FROM gaps JOIN (SELECT 'all' AS input UNION SELECT input FROM gaps) k
       ON k.input IN ('all', gaps.input)
-   WHERE ms IS NOT NULL
+   WHERE sampled
 ), ranked AS (
   SELECT input, since_previous, ms,
-         ROW_NUMBER() OVER (PARTITION BY input, since_previous ORDER BY ms) AS r,
-         COUNT(*) OVER (PARTITION BY input, since_previous) AS n
+         ROW_NUMBER() OVER (PARTITION BY input, since_previous ORDER BY ms NULLS LAST) AS r,
+         COUNT(ms) OVER (PARTITION BY input, since_previous) AS n
     FROM sets
 )
 SELECT input, since_previous, n AS dictations,
        ROUND(AVG(CASE WHEN r IN ((n + 1) / 2, (n + 2) / 2) THEN ms END), 1) AS median_ms,
        ROUND(MAX(CASE WHEN r = (9 * n + 9) / 10 THEN ms END), 1) AS p90_ms,
-       ROUND(100.0 * SUM(ms < 50) / n) AS under_50_pct
+       ROUND(100.0 * SUM(ms < 50) / n) AS under_50_pct,
+       COUNT(*) - n AS no_press_time
   FROM ranked GROUP BY input, since_previous, n
  ORDER BY input <> 'all', since_previous <> 'all', input, since_previous;
 SQL
@@ -158,8 +162,12 @@ SQL
   reason alone.
 - **What it counts:** every dictation, question and spoken command started with a key and whose first
   sample was logged, cancelled ones too, since the microphone started for each. One started from the
-  ask box's microphone button has no key press and is left out. The 90th percentile is the nearest
-  rank, as in `scripts/mic-first-sample.sh`.
+  ask box's microphone button has no key press. The 90th percentile is the nearest rank, as in
+  `scripts/mic-first-sample.sh`.
+- **`no_press_time`** counts the starts that have a first sample but no press time, and are in no other
+  number of the row: the ask box's button, a key event with no usable stamp, or a press time that was
+  lost. If it is more than the few times that button was used, dictations are missing, and may be the
+  slow ones: find out why before reading the percentiles.
 - **Time since the previous dictation** is from the end of the last recording to this key-down. This
   run's taps are all 90 s apart, so they measure only a cold microphone, the "30 s or more" row. The
   limits follow the earlier probe, which read 56 ms after a 3 s pause and 72 ms after 30 s
