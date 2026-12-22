@@ -198,9 +198,10 @@ rest follows spec 391 as cited.
   cross-fade.
 - **It also hops when its side is too small to use** *(owner, 22 December 2026, D-10, #1239)*: on
   an axis where its side has less than the smallest usable size (360 wide, 400 high) and the other
-  side has at least that, it hops there, at the remembered size or the room there is. The other
-  side must beat that size by a small margin, so moving Hyper back and forth at that place does not
-  flip the panel; the 400 ms hold stays too.
+  side has at least that, it hops there, at the remembered size or the room there is.
+- **Either hop needs the other side to be 24 pt better** *(#1239)* than the panel's own, so moving
+  Hyper a few points back and forth never flips the panel; until then it shrinks by those points.
+  The 400 ms hold stays too.
 - **Neither side is usable:** it keeps its side and shrinks to the room there is, live, never below
   what fits (R-39: "the minimum gives way"). The remembered size does not change by a hop or a
   shrink. A side that is usable but holds less than the remembered size also shrinks the panel,
@@ -859,8 +860,8 @@ checks are green.
 | 3 | **To do.** Event line and Join, waiting items with Review, task rows with icons, tick and ⌘Z, the GitHub offer's rules, selection, the grown mail row (#1048), Reply and Draft, panel keys | AC-7, AC-8, part of AC-11 |
 | 4 | **Dictations**, with item 20 | AC-7, part of AC-11 |
 | 5 | **Chat and the ask box**: the Chat tab (thread, New, "Older chats in HyperMe"), focus, Esc in the box told apart from ⌘Tab (a second Esc closes the panel), dictation into the box, ↵ phases, streaming, command cards, links, the opening tab | AC-7 (Chat, `e2e::panel_opens_on_the_right_tab`), AC-9, AC-10, AC-10a |
-| 6 | **Resize, hop and shrink, screens**. Not done here, and accepted only while the native panel is off by default: a panel made very tall or very wide can shrink to a few points in a drag and end partly outside the usable area ([#1239](https://github.com/AndresHG/hyperme/issues/1239)); the open, close, tab segment and tab content motions are not built ([#1243](https://github.com/AndresHG/hyperme/issues/1243)) | AC-5 except at those sizes, AC-6 in full, AC-11 except those four motions |
-| 7 | **The switch**, not before #1239 and #1243 are merged: the web sheet and `HYPERME_NATIVE_PANEL` removed (R-17, R-17a), budgets recorded, the look approved, the theme file and DESIGN.md updated (hover growth as the owner's exception, #683) | AC-12 to AC-17, and the rest of AC-5 (#1239) and AC-11 (#1243) |
+| 6 | **Resize, hop and shrink, screens**. Not done here, and accepted only while the native panel is off by default: the open, close, tab segment and tab content motions are not built ([#1243](https://github.com/AndresHG/hyperme/issues/1243)). The hop of a panel made very tall or very wide came right after, in [#1239](https://github.com/AndresHG/hyperme/issues/1239) | AC-5, AC-6 in full, AC-11 except those four motions |
+| 7 | **The switch**, not before #1243 is merged: the web sheet and `HYPERME_NATIVE_PANEL` removed (R-17, R-17a), budgets recorded, the look approved, the theme file and DESIGN.md updated (hover growth as the owner's exception, #683) | AC-12 to AC-17, and the rest of AC-11 (#1243) |
 
 Slice 2's Mac mutants runs left mutants alive in code only the running app reaches (issue 1107).
 Each row there names the slice, 3 to 6, whose check catches it; each slice closes its rows in its

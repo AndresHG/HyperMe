@@ -4973,6 +4973,55 @@ mod tests {
         }
     }
 
+    /// #1239 AC-5, AC-7 (review): on small screens too, where the other side is usable but barely:
+    /// the panel let go on a side with a strip, or no room at all, is on the other one.
+    #[test]
+    fn on_a_small_screen_a_panel_let_go_on_a_strip_hops() {
+        for (width, height, (x, y), below, saved) in [
+            (1280.0, 706.0, (21.0, 467.7), true, (1080.0, 480.0)),
+            (1147.0, 650.0, (849.0, 473.9), true, (721.0, 611.0)),
+            (1024.0, 570.0, (530.0, 459.6), true, (891.0, 461.0)),
+            (1024.0, 545.0, (12.0, 49.0), false, (420.0, 520.0)),
+            // Up to the top and back inside the hold: worse than before #1239 (second review).
+            (1024.0, 540.0, (464.0, 469.0), true, (420.0, 520.0)),
+        ] {
+            let area = Rect {
+                x: 0.0,
+                y: 37.0,
+                width,
+                height,
+            };
+            let saved = Size {
+                width: saved.0,
+                height: saved.1,
+            };
+            let mut panel = Panel::opened(Some(Place::bottom_centre(area)), area, saved, 0);
+            let hyper = cell(x, y);
+            panel.side = if below {
+                PanelSide::Below
+            } else {
+                PanelSide::Above
+            };
+            panel.cell = hyper;
+            panel.frame.y = if below {
+                hyper.bottom() + 8.0
+            } else {
+                hyper.y - 8.0 - panel.frame.height
+            };
+            panel.drag_started();
+            panel.drag_ended(hyper);
+            let f = panel.replace(hyper, &[area], saved, true).unwrap();
+            let want = if below {
+                PanelSide::Above
+            } else {
+                PanelSide::Below
+            };
+            assert_eq!((f.side, f.hopped), (want, true), "{width} by {height}");
+            assert!(area.holds(&f.frame, geometry::MARGIN), "{f:?}");
+            assert!(f.frame.height >= geometry::SHEET_MIN.height, "{f:?}");
+        }
+    }
+
     /// Spec 1049 AC-5, 5.3 (spec 391 R-38; reviews of PR 1232): every size of one drag of the grip
     /// is laid from where the panel was when the grip was taken, so past the margin (where the
     /// panel slides and its middle passes Hyper's) and back gives the frame it had, for a panel

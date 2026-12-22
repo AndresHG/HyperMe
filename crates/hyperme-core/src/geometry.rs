@@ -708,8 +708,8 @@ pub fn resize(place: Place, area: Rect, pointer: Point) -> Sheet {
 /// How long after a hop the panel may not hop back (spec 1049, 5.2).
 pub const HOP_HOLD_MS: f64 = 400.0;
 
-/// By how much the other side must pass the smallest usable size ([`SHEET_MIN`]) before the panel
-/// leaves a side too small to use (#1239, D-10), so a few points back and forth never flip it.
+/// How much more room the other side must have than the panel's own before the panel hops there
+/// (#1239, D-10), so Hyper moved a few points back and forth never flips it.
 pub const HOP_SLACK: f64 = 24.0;
 
 /// The panel's frame and side for one sample of a drag (spec 1049, R-7), and whether it hopped.
@@ -729,7 +729,8 @@ pub struct Follow {
 /// of Hyper only when at its present size it would pass the 12 pt margin on its side (or it is
 /// already shrunk there), the other side has room for the remembered size, and [`HOP_HOLD_MS`]
 /// have passed since the last hop. A side under [`SHEET_MIN`] is too small to use: it leaves that
-/// one as soon as the other side passes the minimum by [`HOP_SLACK`] (D-10, #1239).
+/// one as soon as the other side has the minimum (D-10, #1239). In both cases the other side must
+/// be [`HOP_SLACK`] better.
 /// Otherwise it keeps its side and is as large as the room there allows, up to the remembered
 /// size (the minimum gives way; `saved` itself never changes), so it shrinks and grows back
 /// live. Straight above or below, the axis along the edge keeps the panel's offset from Hyper and
@@ -883,15 +884,15 @@ impl Axis {
     /// Where the panel starts on this axis, its length, and whether it lies on the low side: it
     /// hops only when it is forced (at `now`, its length now, it would pass the margin, or it is
     /// already shrunk below `want` because its side has no room for it), the other side has room
-    /// for `want`, or its own has none for `min` while the other passes `min` by [`HOP_SLACK`]
-    /// (D-10), and a hop `may` happen; else it keeps its side at `want` or the room there is.
+    /// for `want`, or for `min` when its own does not (D-10), the other side is better by
+    /// [`HOP_SLACK`], and a hop `may` happen; else it keeps its side at `want` or the room there is.
     fn place(&self, low: bool, now: f64, want: f64, min: f64, may: bool) -> (f64, f64, bool) {
         const EPS: f64 = 1e-9;
         let room = self.room(low);
         let passes = now > room + EPS || (now + EPS < want && room + EPS < want);
         let other = self.room(!low);
-        let unusable = room + EPS < min && other + EPS >= min + HOP_SLACK;
-        let low = if passes && may && (other + EPS >= want || unusable) {
+        let fits = other + EPS >= want || (room + EPS < min && other + EPS >= min);
+        let low = if passes && may && fits && other + EPS >= room + HOP_SLACK {
             !low
         } else {
             low
@@ -2398,7 +2399,7 @@ mod tests {
     /// #1239 AC-1, AC-2, AC-8 (D-10; the verifier's two cases on PR 1232): a panel made as tall as
     /// the laptop allows, dragged up to the top, ended 4 pt high and outside the margin; one made as
     /// wide, dragged to the left edge, ended 7 pt wide and partly off the screen. Each hops once,
-    /// and is usable and inside the margin on the way and at the end.
+    /// is inside the margin on the way (`drag`), and is usable at the end.
     #[test]
     fn panel_very_tall_or_very_wide_hops_when_its_side_is_unusable() {
         let steps = 188; // 3 s
@@ -2438,8 +2439,8 @@ mod tests {
         }
     }
 
-    /// #1239 AC-1, AC-3: it hops for an unusable side only where the other side passes the
-    /// smallest usable size by [`HOP_SLACK`], and from there a few points back do not flip it.
+    /// #1239 AC-1, AC-3: it leaves an unusable side for one that is usable and [`HOP_SLACK`]
+    /// better, and from there a few points back do not flip it.
     #[test]
     fn panel_hop_from_an_unusable_side_does_not_flip() {
         // The two sides beside Hyper share 744 pt: 360 and 360 + the slack.
@@ -2470,9 +2471,9 @@ mod tests {
         }
         let g = laid(min + HOP_SLACK + 1.0, f.side, f.frame);
         assert_eq!((g.side, g.hopped), (PanelSide::UpLeft, true));
-        // AC-4: one point less in all and neither side is usable: it keeps its side and shrinks.
+        // AC-4: neither side usable, the other one the better: it keeps its side and shrinks.
         let narrow = Rect {
-            width: area.width - 2.0,
+            width: area.width - HOP_SLACK - 2.0,
             ..area
         };
         let h = follow(
@@ -2488,71 +2489,108 @@ mod tests {
         assert_eq!(h.frame.width, min - 1.0);
     }
 
-    /// #1239 AC-7: at the largest sizes the grip gives, over many drags, every sample is inside the
-    /// margin (`drag` asserts it), and usable while the other side is, except inside the 400 ms
-    /// after a hop, when no hop may come (5.2).
+    /// #1239 AC-7: over many drags, at the default size and the largest the grip gives, on the laptop
+    /// and on areas so small that both sides are near the smallest size: every sample is inside the
+    /// margin (`drag` asserts it), and is under the smallest size on an axis only when the other
+    /// side is too, or is not [`HOP_SLACK`] better; except inside the 400 ms after a hop (5.2).
     #[test]
     fn panel_of_any_size_stays_inside_and_usable() {
-        for saved in [
+        let area_of = |width, height| Rect {
+            x: 0.0,
+            y: 25.0,
+            width,
+            height,
+        };
+        let areas = [
+            LAPTOP,
+            area_of(1280.0, 706.0),
+            area_of(1147.0, 650.0),
+            area_of(1024.0, 570.0),
+            area_of(1024.0, 545.0),
+        ];
+        let sizes = [
+            (420.0, 520.0),
             (420.0, 785.0),
             (1488.0, 520.0),
             (1488.0, 785.0),
             (360.0, 400.0),
-        ] {
-            let saved = Size {
-                width: saved.0,
-                height: saved.1,
-            };
-            for place in places(LAPTOP) {
+        ];
+        for (area, (width, height)) in areas.iter().flat_map(|a| sizes.map(|s| (*a, s))) {
+            let saved = Size { width, height };
+            // Hyper's corner at the ends and the middle of the area, less its cell and margin.
+            let (across, down) = (area.width - 120.0, area.height - 120.0);
+            for place in places(area) {
                 let from = place.cell();
-                for (x, y) in [
-                    (12.0, 37.0),
-                    (1404.0, 37.0),
-                    (12.0, 830.0),
-                    (1404.0, 830.0),
-                    (708.0, 400.0),
-                ] {
+                for (u, v) in [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0), (0.5, 0.5)] {
+                    let to = pt(area.x + MARGIN + u * across, area.y + MARGIN + v * down);
                     let path: Vec<Rect> = (1..=250)
                         .map(|n| f64::from(n) / 250.0)
-                        .map(|u| moved(from, (x - from.x) * u, (y - from.y) * u))
+                        .map(|t| moved(from, (to.x - from.x) * t, (to.y - from.y) * t))
                         .collect();
-                    let start = sheet(place, LAPTOP, saved);
                     let mut held = 0;
-                    for (c, f) in drag(start, from, &path, &[LAPTOP], saved) {
+                    for (c, f) in drag(sheet(place, area, saved), from, &path, &[area], saved) {
                         // 25 samples of 16 ms are the hold.
                         held = if f.hopped { 25 } else { held - 1 };
-                        if held > 0 {
-                            continue;
-                        }
-                        let beside = !matches!(f.side, PanelSide::Above | PanelSide::Below);
-                        let up = matches!(
-                            f.side,
-                            PanelSide::UpLeft | PanelSide::Above | PanelSide::UpRight
-                        );
-                        let left = matches!(f.side, PanelSide::UpLeft | PanelSide::DownLeft);
-                        let (top, bottom) = if beside {
-                            (c.bottom(), c.y)
-                        } else {
-                            (c.y - GAP, c.bottom() + GAP)
-                        };
-                        let above = top - LAPTOP.y - MARGIN;
-                        let below = LAPTOP.bottom() - MARGIN - bottom;
-                        let other = if up { below } else { above };
-                        if f.frame.height < SHEET_MIN.height {
-                            assert!(
-                                other < SHEET_MIN.height + HOP_SLACK,
-                                "{saved:?} {c:?} {f:?}"
-                            );
-                        }
-                        let to_left = c.x - GAP - LAPTOP.x - MARGIN;
-                        let to_right = LAPTOP.right() - MARGIN - c.right() - GAP;
-                        let other = if left { to_right } else { to_left };
-                        if beside && f.frame.width < SHEET_MIN.width {
-                            assert!(other < SHEET_MIN.width + HOP_SLACK, "{saved:?} {c:?} {f:?}");
+                        if held <= 0 {
+                            assert_usable_or_no_better(&f, c, area);
                         }
                     }
                 }
             }
+        }
+    }
+
+    /// The panel is at least the smallest usable size on each axis where the other side has that
+    /// size and is [`HOP_SLACK`] better.
+    fn assert_usable_or_no_better(f: &Follow, c: Rect, area: Rect) {
+        let (above_hyper, beside) = match f.side {
+            PanelSide::UpLeft | PanelSide::UpRight => (true, true),
+            PanelSide::DownLeft | PanelSide::DownRight => (false, true),
+            PanelSide::Above => (true, false),
+            PanelSide::Below => (false, false),
+        };
+        let left = matches!(f.side, PanelSide::UpLeft | PanelSide::DownLeft);
+        // Beside Hyper the panel leans on its far edge; above or below, on the near one and a gap.
+        let (top, bottom) = if beside {
+            (c.bottom(), c.y)
+        } else {
+            (c.y - GAP, c.bottom() + GAP)
+        };
+        let above = top - area.y - MARGIN;
+        let below = area.bottom() - MARGIN - bottom;
+        let to_left = c.x - GAP - area.x - MARGIN;
+        let to_right = area.right() - MARGIN - c.right() - GAP;
+        let fine = |now: f64, min: f64, other: f64| {
+            now + 1e-6 >= min || other < min || other < now + HOP_SLACK
+        };
+        let height = if above_hyper { below } else { above };
+        let width = if left { to_right } else { to_left };
+        assert!(
+            fine(f.frame.height, SHEET_MIN.height, height),
+            "{height} pt on the other side of {c:?} in {area:?}: {f:?}"
+        );
+        assert!(
+            !beside || fine(f.frame.width, SHEET_MIN.width, width),
+            "{width} pt on the other side of {c:?} in {area:?}: {f:?}"
+        );
+    }
+
+    /// #1239 AC-3 (review): the older hop, to a side that holds the whole remembered size, does not
+    /// flip either when Hyper moves a few points where both sides hold about that size.
+    #[test]
+    fn panel_hop_to_the_whole_size_does_not_flip() {
+        // Where the two sides are equal: 492.5 pt up and down, then 688 pt left and right.
+        for (x, y, width, height) in [(300.0, 433.5, 420.0, 492.0), (708.0, 300.0, 688.0, 420.0)] {
+            let saved = Size { width, height };
+            let (mut frame, mut side, mut hops) = (cell_at(x, y), PanelSide::UpLeft, 0);
+            for n in 0..40 {
+                let d = if n % 2 == 0 { -4.0 } else { 4.0 };
+                let f = follow(cell_at(x + d, y + d), frame, side, saved, &[LAPTOP], None).unwrap();
+                // The first two lay it out.
+                hops += usize::from(f.hopped && n > 1);
+                (frame, side) = (f.frame, f.side);
+            }
+            assert_eq!(hops, 0, "{hops} hops at {x}, {y}");
         }
     }
 
