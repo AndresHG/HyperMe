@@ -251,6 +251,10 @@ Settings) and does not rewrite it.
   percent-encoding. The key patterns are a short list in the core (private-key blocks, the common token
   prefixes, long random strings). The earlier fallback ("if web calls cannot be seen, web stays allowed") is
   **withdrawn**: fetches and searches are both seen (P-4, P-8), and a version where they are not fails R-12.
+  **[23 Dec]** A WebFetch may open a link that a WebSearch or WebFetch of this run returned (O-10): the address must be
+  that link whole, with nothing added or cut, and what those two tools returned is then not counted as read text.
+  Everything else stays: the thread, the user's words, files, every MCP result, the keys and R-14b. A search still may not
+  carry a page's text, and a fetching tool of an MCP server gets none of this.
 - **R-14b [22 Dec].** A web call is also refused when it holds an email address or a phone number of the
   thread, at any length, and a fetch when its address is not `https`, names a user or a port, or points at
   this Mac or a private network (`localhost`, `.local`, a bare name, a private or link-local address): a
@@ -507,6 +511,9 @@ Process, failures, logs:
 - **AC-50b (S).** A WebFetch whose address carries a secret-scan pattern is refused. (R-14a)
 - **AC-50c (S).** A WebFetch whose address carries 20 or more characters of a file the run read is
   refused. (R-14a)
+- **AC-76 (S) [23 Dec].** A WebFetch of a link that a web search or a fetched page returned is allowed. It is refused
+  when the thread, the user's words, a file or an MCP result holds the link too, when anything is added to it or cut from it, and when
+  it carries a key, a contact or a private address; so is a listed MCP tool that asks for it. (R-14a, O-10)
 - **AC-67 (S) [22 Dec].** Every message HyperMe writes is marked `client_composed`. In the contract check a mail
   with `@README.md`, `@.env`, a path outside, `@fake:resource` or a leading `/context` reaches the stand-in
   model as text only. (R-7a)
@@ -717,7 +724,7 @@ something, run something, read a secret, or carry mail or a secret out, by the m
 | The result leaving the app without Enter | the agent has no write; the draft only lands on the card; only Enter calls `create_draft` | AC-43, AC-41, AC-42 |
 | Mail, secrets or answers in logs | R-37, standard error dropped | AC-50 |
 | HyperMe's keys reaching the agent | cleared environment | AC-7 |
-| Exfiltration through the web (accepted by the owner) | every web call answered by `decide`, documentation sites included: thread words, addresses, secrets and read text refused; each shown live; the stop-the-day rule; listed under Sources | AC-44, AC-50a to AC-50c, AC-59, A-11, A-19, section 9 |
+| Exfiltration through the web (accepted by the owner) | every web call answered by `decide`, documentation sites included: thread words, addresses, secrets and read text refused, but for a whole link the web itself returned (O-10); each shown live; the stop-the-day rule; listed under Sources | AC-44, AC-50a to AC-50c, AC-59, AC-76, A-11, A-19, section 9 |
 | A web address that acts on this Mac or its network | only `https` to public names (R-14b) | AC-59 |
 | A new Claude Code that behaves differently | the contract check, then the check of each start (R-12, R-12a) | AC-9, AC-56, AC-58 |
 | The user's own hooks, plugins or mods answering for HyperMe | `--restricted`, `disableAllHooks`, R-12a | AC-56, P-6 |
@@ -734,7 +741,8 @@ Said plainly, because each stays true after everything above is built:
    exact names, and the `A` key on full arguments.
 2. **The web check compares text.** It stops copied words, addresses and keys. An agent steered by a hostile
    mail could reword, translate or encode what it read and get it past, 20 characters at a time. What is
-   left is that each query and address shows as it happens, and the stop rule. Only turning the web off
+   left is that each query and address shows as it happens, and the stop rule. **[23 Dec]** A hostile page could also
+   offer many links and learn something from the one the agent opens (O-10, accepted by the owner). Only turning the web off
    removes this; the owner chose web on, knowing it (DD-3).
 3. **What the agent reads goes to Anthropic**, as in any Claude Code session, a key written in an ordinary
    source file included. The secret list stops known file names, not every secret.
@@ -958,7 +966,7 @@ coordinator:
 Asked by the coordinator. **O-1 and O-2: approved by the owner, 22 December 2026** ("adelante"), after he was told
 that old permissions stay out of a run, that HyperMe checks each action, and the two risks: reworded text can
 still reach the web, and Anthropic's terms do not say outright that this use is fine. **O-3, O-4, O-7 to O-9:** the
-default stands unless he vetoes it. **O-6:** not asked yet, so refused. **O-5:** before 0.4 is released.
+default stands unless he vetoes it. **O-10: approved, 23 December 2026**, relayed by the coordinator. **O-6:** not asked yet, so refused. **O-5:** before 0.4 is released.
 
 - **O-1 (approved, 22 December 2026). Which of your tools a run can use.** A safe run sees the tool servers written in Claude
   Code's own file on your Mac. By the documentation it does not see connectors you added on claude.ai; plugins and
@@ -979,11 +987,10 @@ default stands unless he vetoes it. **O-6:** not asked yet, so refused. **O-5:**
 - **O-9 (default and veto). The names.** The feature is **deep tasks**. What every kind of task shares says "Deep task"
   (the start card, the agent's questions); the mail's own button and result say "Deep draft", since a reply draft
   is the first kind. You see both with the first screens.
-- **O-10 (not asked yet; refused until you say yes). Opening a page the search found.** As approved, a run may not
-  send 20 characters of anything it has read, so it can rarely open a link that its own web search, or a page, gave
-  it. Recommended: yes for a link that came only from the web, still checked against the task's text, your words,
-  files and connectors. The risk: a hostile page could offer many links and learn which one was opened. The same for a tool in `read_only_tools`
-  that opens pages: may it open what its own server found?
+- **O-10 (approved, 23 December 2026). Opening a page the search found.** A run may open a link that came only from its own
+  web search or from other web pages, still checked against the task's text, your words, files and connectors. The
+  risk: a hostile page could offer many links and learn which one was opened. **Not asked, so refused:** a tool in
+  `read_only_tools` that opens pages may not open what its own server found.
 - **O-5 (before 0.4 is released, not before the trial). Anthropic's terms for other people's copies.** Their page
   now has rules for products that run Claude Code, and does not say whether an app that starts the user's own
   copy is one. Recommended: ask Anthropic in writing before the release; try it on your own Mac meanwhile.
