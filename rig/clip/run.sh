@@ -40,12 +40,18 @@ code=$?
   echo
   # Which reading of each frame's screenRect was the window it shows (Clip.swift's `placed`), for
   # the results file's "Screen rects matched" line.
-  echo "Screen rects matched (reading: steps): $(awk -F '\t' '$1 == "screenrect" { n[$8]++ } END { for (k in n) printf "%s%s: %d", (s++ ? ", " : ""), k, n[k]; if (!s) printf "no screenrect lines" }' "$work/clip.tsv")."
+  # A run whose matched readings mix kinds is flagged: the window was found in one coordinate
+  # system at one step and another at the next, so at least one match is a coincidence.
+  echo "Screen rects matched (reading: steps): $(awk -F '\t' '$1 == "screenrect" { n[$8]++; if ($8 != "none") kinds[$8] = 1 } END { for (k in n) printf "%s%s: %d", (s++ ? ", " : ""), k, n[k]; if (!s) printf "no screenrect lines"; for (k in kinds) m++; if (m > 1) printf "; MIXED: the matched readings are of %d kinds", m }' "$work/clip.tsv")."
+  echo
+  # Frames shown during a block (after its start, at or before its end): evidence for the gates,
+  # not judged (verdict.sh prints an `evidence:` line for a strip or misalignment in one).
+  echo "Frames during the block: $(awk -F '\t' '$1 == "during" { n++; if ($6 + $7 > 0) strip++; if ($8 > 0) mis++ } END { printf "%d, %d with a strip, %d misaligned", n, strip, mis }' "$work/clip.tsv")."
   echo
   echo "Baseline, page sizes and events:"
   echo
   echo '```'
-  grep -E '^(baseline|inner|resize|screenrect|# refused|# stopped)' "$work/clip.tsv"
+  grep -E '^(baseline|inner|resize|screenrect|during|# refused|# stopped)' "$work/clip.tsv"
   cat "$work/clip.out"
   echo '```'
 } > "$work/report.md"

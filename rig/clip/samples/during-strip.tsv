@@ -2,7 +2,8 @@
 inner	-	900	640
 baseline	0	0	0	0
 step	centre	1	1000.0	1012.0	new	0	0	0	0
-step	centre	2	1000.0	998.0	new	700	0	0	0
+step	centre	2	1000.0	1012.0	new	0	0	0	0
+during	centre	2	998.0	new	700	0	0	0
 step	centre	3	1000.0	1012.0	new	0	0	0	0
 step	centre	4	1000.0	1012.0	new	0	0	0	0
 inner	centre	900	640

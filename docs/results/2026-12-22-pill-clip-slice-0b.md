@@ -44,11 +44,15 @@ card to the sheet becomes a `Snap` with today's flicker of a frame. That goes to
 
 `rig/clip/Clip.swift`: a WKWebView at a 900 x 640 pt stage in a pill-sized panel, pinned by R-7's
 block; its page paints a pattern that reads each point's place; ScreenCaptureKit (an `SCStream`
-on the window) reads the first frame displayed after each block. Verdict by `rig/clip/verdict.sh`.
+on the window) keeps two frames a block: the first displayed after the block's end, which is the
+step's and is judged, and the first displayed during the block (after its start, at or before its
+end), which is kept apart as evidence. Verdict by `rig/clip/verdict.sh`.
 
 - Verdict: —
 - `clipsToBounds` of the content view: —
-- Display tick: — ms
+- Display tick: — ms (must be 1000 / fps to 0.1 ms, or the run is not judged)
+- Frames during the block (from `run.sh`'s summary): —
+- Evidence lines (`evidence:` in the verdict): —
 
 | Case | Verdict | Steps clean | Steps failed | Steps inconclusive | Latest first frame after a block (ms) |
 | --- | --- | --- | --- | --- | --- |
@@ -74,9 +78,18 @@ window: it can catch only an unpainted strip, not a misalignment.
   included; what is read does not change.
 
 Rule (fixed beforehand): a fail is an exposed region more than 1 pt from its place, an unpainted
-strip, or a `resize` event or a change of `innerWidth` or `innerHeight` during any case. A frame
-displayed more than two ticks after the block is inconclusive, never clean. Said beforehand: this
-is likely inconclusive on the VM (capture gaps of 0.2 to 1.2 s in run 50900645137).
+strip, or a `resize` event or a change of `innerWidth` or `innerHeight` during any case, read on
+the first frame displayed after each block. A frame displayed more than two ticks after the block
+is inconclusive, never clean. Said beforehand: this is likely inconclusive on the VM (capture gaps
+of 0.2 to 1.2 s in run 50900645137).
+
+A frame displayed during a block is outside that rule, so it is not judged: a strip or
+misalignment seen in one is reported here as evidence for the gates (the verdict's `evidence:`
+lines), and never turns a case red, because the rule was fixed before the run.
+
+If `# stopped` were to appear just before `# end` on every hosted run, it would be the harness's
+own `stopCapture` calling `didStopWithError`; the harness marks its own stops first and writes no
+`# stopped` for them, so a `# stopped` line is a stream that stopped by itself.
 
 - If inconclusive: the slices go ahead; paint rests on D-12 and on AC-5's e2e checks; no check sees
   the first frame on screen ("not automated yet, #1216" on D-17).

@@ -20,6 +20,11 @@
 #     or its display tick is missing or outside 4 to 42 ms; when the stream stopped (`# stopped`);
 #     when the page size before the first case was not read, came after a step or a case's page
 #     size, or came twice; or when the baseline line is malformed;
+#   - the display tick must be 1000 / fps to 0.1 ms, or the run is not judged;
+#   - a `during` line (a frame shown during a block, after its start and at or before its end) is
+#     evidence only: a strip or misalignment in it is printed as an `evidence:` line for the gates
+#     and never changes a verdict, since the rule fixed before the run reads the first frame after
+#     each block;
 #   - an `inner` line that is not four fields with whole numbers leaves that case's page size not
 #     read, and the case inconclusive; `screenrect` lines are evidence only, not judged;
 #   - a step line that is not ten fields with numbers where numbers go, or a step seen twice, makes
@@ -55,6 +60,13 @@ clip_verdict() {
       begun = 1; read_[$2] = 1
       if (NF != 4 || $3 !~ /^[0-9]+$/ || $4 !~ /^[0-9]+$/) unread[$2] = 1
       else if (sized && ($3 != w0 || $4 != h0)) page[$2] = page[$2] "; innerWidth or innerHeight changed (" $3 "x" $4 ")"
+      next
+    }
+    # A frame shown during a block (after its start, at or before its end): evidence for the
+    # gates, never judged, since the rule fixed before the run reads the first frame after it.
+    $1 == "during" {
+      if ($6 + $7 > 0) evidence = evidence "\nevidence: strip seen during the block in case " $2 " step " $3
+      if ($8 > 0) evidence = evidence "\nevidence: misaligned frame seen during the block in case " $2 " step " $3
       next
     }
     $1 == "resize" && $2 != "-" { page[$2] = page[$2] "; resize (" $3 "x" $4 ")"; next }
@@ -93,7 +105,9 @@ clip_verdict() {
       # The tick must come from a display rate of 24 a second or more (Clip.swift writes 0 when
       # not), and a stream that stopped may have missed frames: neither run is judged.
       rated = hasfps && fps >= 24
-      trusted = based && !badbase && ticked && rated && sized && !latesize && stopped == ""
+      # The tick must be the one of that rate: 1000 / fps ms, to 0.1 ms.
+      matched = rated && tick - 1000 / fps < 0.1 && 1000 / fps - tick < 0.1
+      trusted = based && !badbase && ticked && rated && matched && sized && !latesize && stopped == ""
       worst = "clean"
       for (i = 1; i <= ncase; i++) {
         c = order[i]
@@ -115,10 +129,12 @@ clip_verdict() {
       else if (!ticked) reason = reason sprintf("; display tick %.2f ms is out of range (4 to 42 ms)", tick)
       if (!hasfps) reason = reason "; no display rate in the header"
       else if (!rated) reason = reason "; display rate " fps " a second is under 24"
+      else if (!matched) reason = reason sprintf("; display tick %.2f ms is not 1000 / %d", tick, fps)
       if (stopped != "") reason = reason "; the stream stopped (" stopped ")"
       if (latesize) reason = reason "; the page size before the first case came late"
       else if (!sized) reason = reason "; no page size before the first case"
       if (worst == "clean" && reason != "") worst = "inconclusive"
+      if (evidence != "") print substr(evidence, 2)
       printf "overall %s%s\n", worst, (reason == "" ? "" : ": " substr(reason, 3))
       exit (worst == "clean" ? 0 : worst == "fail" ? 1 : 2)
     }

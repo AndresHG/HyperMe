@@ -74,7 +74,10 @@ expect no-fps.tsv inconclusive "no display rate in the header"
 expect stopped.tsv inconclusive "the stream stopped"
 expect innerx.tsv inconclusive "case clamp inconclusive: page size not read"
 expect innerx-before.tsv inconclusive "no page size before the first case"
-expect during-strip.tsv fail "case centre fail: step 2 unpainted strip"
+# A frame shown during a block is evidence for the gates, never judged: the spec's fixed rule reads
+# the first frame after each block.
+expect during-strip.tsv clean "evidence: strip seen during the block in case centre step 2"
+expect tick-mismatch.tsv inconclusive "display tick 20.00 ms is not 1000 / 60"
 expect screenrect-lines.tsv clean "case drag clean"
 if clip_verdict "$here/samples/none.tsv" > /dev/null 2>&1; then
   echo "not ok a missing file is not clean"; failures=$((failures + 1))

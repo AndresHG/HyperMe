@@ -6,8 +6,10 @@
 // every block gives a frame), all inside one CATransaction with actions off.
 // Its page paints a known opaque pattern over the whole stage; ScreenCaptureKit captures the
 // window (an SCStream on it alone, without its shadow, as scripts/rig-windows.swift's `pixels`
-// does on spike/1192-setframe), and the first frame whose display time is after each block is
-// read against where the pattern must be.
+// does on spike/1192-setframe). Each block has two slots: the first frame displayed after the
+// block (its display time after the block's end) is the step's, judged by the spec's fixed rule;
+// the first frame displayed during the block (after its start, at or before its end) is kept apart
+// as evidence only. Both are read against where the pattern must be.
 //
 //   swiftc -O rig/clip/Clip.swift -o clip && ./clip OUT.tsv
 //
@@ -35,7 +37,11 @@
 //       SCStreamFrameInfo.screenRect, or by size when that is missing and the sizes differ;
 //       `unplaced` when it is missing and they do not; `other` for neither), and its points that
 //       are transparent (UNPAINTED, alpha under 250), opaque but not the pattern (UNREADABLE), or
-//       the pattern more than 1 pt from their place (MISALIGNED), with the worst error in points. FRAME_MS and the rest `-` when no frame came within 1.5 s.
+//       the pattern more than 1 pt from their place (MISALIGNED), with the worst error in
+//       points. FRAME_MS and the rest `-` when no frame came after the block within 1.5 s.
+//   during CASE N FRAME_MS SHOWN UNPAINTED UNREADABLE MISALIGNED WORST
+//       the first frame displayed during the block, read the same way, when one was: evidence for
+//       the gates only, never judged (rig/clip/verdict.sh reports it)
 //   screenrect CASE N X Y W H READING  the step's frame's own screenRect as given, and which
 //       reading of it was the window shown (`appkit-pt`, `appkit-px`, `tl-pt`, `tl-px`, or `none`)
 //   resize CASE W H               the page's `resize` event, with innerWidth and innerHeight
@@ -203,16 +209,18 @@ panel.orderFrontRegardless()
 spin(10) { messages.ready }
 guard messages.ready else { refuse("the page did not draw in 10 s") }
 
-// What the first frame of a block is read against, set before the block starts. Its first frame
-// is the first one displayed after `startNs`, so a frame shown during the block is read too: a
-// strip in it fails, and otherwise it leaves the step inconclusive (it was displayed before
-// `blockNs`, the block's end, filled in once the block is committed).
+// What a block's frames are read against, set before the block starts; `blockNs`, the block's end,
+// is filled in once it is committed. Two slots: `during`, the first frame displayed after
+// `startNs` and at or before `blockNs` (or before `blockNs` is known), evidence only; and `got`,
+// the first frame displayed after `blockNs`, the step's.
 struct Expect {
     let name: String, n: Int, startNs: UInt64
     var blockNs: UInt64?
     let new: CGRect, newOffset: CGPoint, old: CGRect, oldOffset: CGPoint
-    /// The first frame's step cells after the two times, and its screenrect line's last cells.
-    var got: (nanos: UInt64, cells: [String], rect: [String])?
+    /// A frame's display time, its cells after the times, and its screenrect line's last cells.
+    typealias Frame = (nanos: UInt64, cells: [String], rect: [String])
+    var during: Frame?
+    var got: Frame?
 }
 
 /// The top of the first screen, to flip AppKit's bottom-left frames to top-left ones.
@@ -268,8 +276,14 @@ final class Sampler: NSObject, SCStreamOutput, SCStreamDelegate {
     var timebase = mach_timebase_info_data_t()
     override init() { super.init(); mach_timebase_info(&timebase) }
 
+    /// Set under `lock` before this harness stops the stream itself, so that stop is not written.
+    var stopping = false
+
     func stream(_ stream: SCStream, didStopWithError error: Error) {
-        put(["# stopped \(error.localizedDescription)"])
+        lock.lock()
+        let ours = stopping
+        lock.unlock()
+        if !ours { put(["# stopped \(error.localizedDescription)"]) }
     }
 
     func stream(_ stream: SCStream, didOutputSampleBuffer sample: CMSampleBuffer, of type: SCStreamOutputType) {
@@ -283,7 +297,18 @@ final class Sampler: NSObject, SCStreamOutput, SCStreamDelegate {
         let nanos = t * UInt64(timebase.numer) / UInt64(timebase.denom)
         lock.lock()
         defer { lock.unlock() }
-        guard baseline || expect.map({ nanos > $0.startNs && $0.got == nil }) == true else { return }
+        // Which slot this frame fills, if any: after the block's end, the step's; before it is
+        // known or at or before it, `during`; each only once.
+        var after = false
+        if !baseline {
+            guard let e = expect, nanos > e.startNs else { return }
+            if let end = e.blockNs, nanos > end {
+                guard e.got == nil else { return }
+                after = true
+            } else {
+                guard e.during == nil else { return }
+            }
+        }
         let scale = (info[.scaleFactor] as? Double) ?? 1
         var rect = CGRect(x: 0, y: 0, width: CVPixelBufferGetWidth(buffer), height: CVPixelBufferGetHeight(buffer))
         if let dict = info[.contentRect] as? NSDictionary, let r = CGRect(dictionaryRepresentation: dict) {
@@ -327,8 +352,9 @@ final class Sampler: NSObject, SCStreamOutput, SCStreamDelegate {
         else { shown = "other"; at = e.newOffset }
         let r = readFrame(first, stride: stride, width: w, height: h, scale: scale, at: at)
         let cells = screen.map { [$0.minX, $0.minY, $0.width, $0.height].map { String(format: "%.1f", $0) } } ?? ["-", "-", "-", "-"]
-        expect?.got = (nanos, [shown, String(r.unpainted), String(r.unreadable), String(r.misaligned), String(r.worst)],
-                       cells + [reading])
+        let frame: Expect.Frame = (nanos, [shown, String(r.unpainted), String(r.unreadable), String(r.misaligned), String(r.worst)],
+                                   cells + [reading])
+        if after { expect?.got = frame } else { expect?.during = frame }
     }
 }
 
@@ -357,6 +383,8 @@ stream.minimumFrameInterval = CMTime(value: 1, timescale: 240)
 stream.ignoreShadowsSingleWindow = true
 stream.captureResolution = .best
 let sampler = Sampler()
+/// Marks the stop that follows as this harness's own, so its callback writes no `# stopped`.
+func stopOurs() { sampler.lock.lock(); sampler.stopping = true; sampler.lock.unlock() }
 sampler.lock.lock()
 sampler.baseAt = offset(window, in: stage)
 sampler.lock.unlock()
@@ -401,6 +429,7 @@ func inner(_ phase: String) -> Bool {
 // The page size every case is held to: read before any block, or the run stops (a late answer
 // would land among the cases' lines).
 guard inner("-") else {
+    stopOurs()
     capture.stopCapture { _ in }
     refuse("the page size before the first case was not read in 2 s")
 }
@@ -411,6 +440,7 @@ sampler.lock.lock()
 let noBaseline = sampler.baseline
 sampler.lock.unlock()
 if noBaseline {
+    stopOurs()
     capture.stopCapture { _ in }
     refuse("no baseline frame")
 }
@@ -439,12 +469,20 @@ for (name, blocks) in cases {
         let blockNs = DispatchTime.now().uptimeNanoseconds
         sampler.lock.lock()
         sampler.expect?.blockNs = blockNs
+        // A frame taken before the end was known but displayed after it is the step's, not `during`.
+        if let early = sampler.expect?.during, early.nanos > blockNs {
+            sampler.expect?.got = early
+            sampler.expect?.during = nil
+        }
         sampler.lock.unlock()
         spin(1.5) { sampler.lock.lock(); defer { sampler.lock.unlock() }; return sampler.expect?.got != nil }
         sampler.lock.lock()
-        let got = sampler.expect?.got
+        let got = sampler.expect?.got, during = sampler.expect?.during
         sampler.expect = nil
         sampler.lock.unlock()
+        if let during {
+            put(["during", name, String(i + 1), ms(during.nanos)] + during.cells)
+        }
         if let got {
             put(["step", name, String(i + 1), ms(blockNs), ms(got.nanos)] + got.cells)
             put(["screenrect", name, String(i + 1)] + got.rect)
@@ -457,6 +495,7 @@ for (name, blocks) in cases {
 }
 
 var stopped = false
+stopOurs()
 capture.stopCapture { _ in stopped = true }
 spin(2) { stopped }
 put(["# end"])
