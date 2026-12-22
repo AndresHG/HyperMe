@@ -256,9 +256,7 @@ pub trait OutputMute: Send + 'static {
     /// back.
     fn unmute(&mut self) -> bool;
     /// Whether anything plays on the output the last `mute` took.
-    fn playing(&self) -> bool {
-        false
-    }
+    fn playing(&self) -> bool;
     /// The output the last `mute` looked at as it is now, or the default output before any.
     fn info(&self) -> OutputInfo {
         OutputInfo::default()
@@ -996,6 +994,8 @@ mod tests {
             mic.stop();
             assert!(!muted.load(Ordering::SeqCst));
         }
+        // A microphone that mutes nothing lets every sound be heard.
+        assert!(FakeMic::default().hear_sound(Duration::from_millis(1500)));
     }
 
     /// Quitting mid-dictation gives the sound back.
