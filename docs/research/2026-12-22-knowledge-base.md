@@ -422,7 +422,7 @@ keeps how it was known:
 
 What each level may do: facts link to a person when the words name them, whatever the level. "Last time with Alex" uses invited and confirmed people. **Mail drafts use only an
 invitation or your confirmation, never a suggestion** (6.10). For meeting prep with no attendees, Hyper starts from the meeting's title and your words ("prepare Acme"), and says so.
-The pilot tests these steps on meetings with no attendees.
+The pilot tests steps 2 and 3 on meetings with no attendees, not the calendar step.
 
 If the slice is not ready in 150 ms, the request goes on without it and the card says so. If nothing strong is found, Hyper says
 it does not know. Each answer lists the facts it was given and marks those it cites, with Wrong beside them.
@@ -553,7 +553,7 @@ fact reach the right page". So we write our own, all invented: 8 workplaces (3 t
 - **Order**: the pilot → judge check → models → criticality → names → relations → changes → pages → search → answers → drafts → a small run on
   the owner's own data, on his Mac, only numbers kept.
 - **Tie rule**: under 5 points it is a tie, and the simpler option wins. 250 paired questions show about 8 points.
-- **Cost**: the pilot about USD 46, or 69 with margin; the full plan after it about USD 355, or 530 with margin. The owner's time: about 5 hours 30 for the pilot (3 hours 25 with one model). The full plan needs about 17 hours of reading by people, 2 to 3 of them his. No
+- **Cost**: the pilot about USD 4 to 5, with a hard limit of 10; the full plan after it about USD 355, or 530 with margin. The owner's time: about 70 minutes for the pilot. The full plan needs about 17 hours of reading by people, 2 to 3 of them his. No
   paid call runs in CI.
 
 ## 8. What the owner decided

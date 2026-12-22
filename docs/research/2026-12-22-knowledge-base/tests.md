@@ -28,7 +28,7 @@ follows. **UNVERIFIED** = from memory or a search extract only, with a link if t
    clearly win, drop the model's rating and keep the rule.
 5. **Size honestly.** With 250 test questions we can see a difference of about 8 points, not 3. The rule:
    below that, it is a tie, and the simpler or cheaper option wins.
-6. **Cost:** about USD 355 for everything here, USD 530 with a 50% margin. The pilot is now apart ([pilot.md](pilot.md), about USD 46)
+6. **Cost:** about USD 355 for everything here, USD 530 with a 50% margin. The pilot is now apart ([pilot.md](pilot.md), about USD 4 to 5)
    (section 9). People's time is the scarcer cost: about 17 hours of checking, of which 2 to 3 must be
    the owner's.
 7. **Start with the pilot**, now on the owner's own work data ([pilot.md](pilot.md)), not two invented worlds. It decides whether the rest is worth running.

@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Pilot</title>
+<style>
+:root{color-scheme:light dark}body{font:16px/1.5 -apple-system,system-ui,sans-serif;max-width:52rem;margin:2rem auto;padding:0 1rem}
+h1{font-size:1.3rem}small,.dim{opacity:.7}button{font:inherit;padding:.45rem .9rem;margin:.2rem .4rem .2rem 0;border-radius:.5rem;border:1px solid #8886;cursor:pointer}
+button.on{background:#2563eb;color:#fff}button.main{background:#2563eb;color:#fff;border:0}button:disabled{opacity:.4}
+.box{border:1px solid #8886;border-radius:.6rem;padding:.8rem 1rem;margin:.8rem 0}.said{font-weight:600}pre{white-space:pre-wrap;font:inherit}
+input[type=text]{font:inherit;width:100%;box-sizing:border-box;padding:.4rem}select,input[type=number]{font:inherit}.two{display:grid;grid-template-columns:1fr 1fr;gap:1rem}
+.row{display:grid;grid-template-columns:1fr 11rem;gap:.5rem;margin:.4rem 0}#problem{color:#dc2626}
+</style>
+<h1 id="title">Loading</h1><p id="help"></p><p id="problem" role="alert"></p><main id="main"></main>
+<script>
+const token=location.hash.slice(1),$=i=>document.getElementById(i);let v,since=Date.now(),at=null,shown=null;
+function el(t,p={},...k){const e=document.createElement(t);for(const[a,b]of Object.entries(p))a in e?e[a]=b:e.setAttribute(a,b);e.append(...k);return e}
+async function call(body){const r=await fetch(body?'/do':'/state',{method:body?'POST':'GET',headers:{'x-token':token},body:body?JSON.stringify(body):undefined});if(!r.ok)throw Error();return r.json()}
+async function act(b){const s=Math.min(120,(Date.now()-since)/1000);since=Date.now();try{v=await call({...b,seconds:s});$('problem').textContent='';draw();return true}catch{$('problem').textContent='That was not saved. Check that the program is still running, then try again.'}}
+function choice(name,opts,state,after){const d=el('div',{},el('div',{},name));for(const[val,label]of opts){const b=el('button',{type:'button',textContent:label});b.onclick=()=>{state[name]=val;for(const x of d.querySelectorAll('button'))x.classList.toggle('on',x===b);after()};d.append(b)}return d}
+function head(t,h){$('title').textContent=t;$('help').textContent=h}
+const draws={
+questions(m){head('1. Your questions',`Write about ${v.wanted} real questions you would ask about this project. In Spanish or English, as you would say them. Aim for 5 plain ones, 3 about something that changed, 4 about what is still open, and 3 whose answer you know is not in these meetings or mails.`);
+ const rows=[];for(let i=0;i<v.wanted;i++){const q=v.questions[i]||{text:'',type:i<5?'plain':i<8?'changed':i<12?'open':'none'};const t=el('input',{type:'text',value:q.text,'aria-label':`Question ${i+1}`}),s=el('select',{'aria-label':`Kind of question ${i+1}`});
+ for(const[a,b]of[['plain','Plain'],['changed','Something changed'],['open','Still open'],['none','Answer not there']])s.append(el('option',{value:a,textContent:b,selected:a===q.type}));rows.push([t,s]);m.append(el('div',{className:'row'},t,s))}
+ const get=()=>rows.map(([t,s])=>({text:t.value,type:s.value}));m.append(el('button',{textContent:'Save for later',onclick:()=>act({do:'questions',questions:get()})}),el('button',{className:'main',textContent:'Done, lock them',onclick:()=>act({do:'questions',questions:get(),lock:true})}))},
+flagged(m){if(v.run.busy){head('Reading',`Step ${v.run.done} of ${v.run.all}. This can take up to an hour. You can leave; come back when it is done.`);m.append(el('p',{textContent:`Spent so far: USD ${v.spent} of ${v.limit}`}));return}
+ $('problem').textContent=v.run.problem?`Stopped: ${v.run.problem}. Starting again does not pay twice for what is done.`:'';
+ head('2. Lines that look private',v.flagged.length?'These lines are left out. You need not read them all: tick only the ones that may be sent. Then start.':'No line looks private, but a word list misses things. Start when you are ready.');
+ const boxes=v.flagged.map(f=>{const c=el('input',{type:'checkbox',checked:v.keep.includes(f.key)});m.append(el('label',{className:'box',style:'display:block'},c,' ',f.text,el('div',{className:'dim',textContent:f.source})));return[c,f.key]});
+ m.append(el('p',{textContent:`This sends the rest to Anthropic: ${v.estimate.sources} sources. About USD ${v.estimate.usd}; it stops by itself at USD ${v.limit}, counting everything spent before.`}),el('button',{className:'main',textContent:'Send and start',onclick:e=>{e.target.disabled=true;act({do:'run',keep:boxes.filter(([c])=>c.checked).map(([,k])=>k)}).then(()=>setTimeout(poll,1500))}}))},
+facts(m){let i=at??v.facts.findIndex(f=>!v.marked[f.id]);const n=Object.keys(v.marked).length;
+ if(i<0||i>=v.facts.length){head('4. Facts',`${n} of ${v.facts.length} done.`);m.append(el('button',{textContent:'Back',disabled:!v.facts.length,onclick:()=>{at=v.facts.length-1;draw()}}),el('button',{className:'main',textContent:'Go on',onclick:()=>{at=null;act({do:'next'})}}));return}
+ const f=v.facts[i],s={};head(`4. Facts: ${i+1} of ${v.facts.length}`,'Is it what was said or written? Half true counts as not true.');
+ const T='Is it true?',R='About the right person or project?',M='Worth remembering?';const send=()=>{if(T in s&&R in s&&M in s){at=null;act({do:'fact',id:f.id,true:s[T],right:s[R],matters:s[M]})}};
+ m.append(el('div',{className:'box said',textContent:f.text}),el('p',{textContent:'About: '+f.about.join(', ')}),choice(T,[['yes','Yes'],['half','Half'],['no','No']],s,send),choice(R,[[true,'Yes'],[false,'No']],s,send),choice(M,[[true,'Yes'],[false,'No']],s,send),
+ el('div',{className:'box'},el('div',{className:'dim',textContent:`${f.source}, ${f.date}`}),...f.before.map(t=>el('div',{className:'dim',textContent:t})),el('div',{className:'said',textContent:f.said}),...f.after.map(t=>el('div',{className:'dim',textContent:t}))),el('button',{textContent:'Back',disabled:!i,onclick:()=>{at=i-1;draw()}}))},
+answers(m){let i=at??v.answers.findIndex((_,k)=>!v.marked[k]);
+ if(i<0||i>=v.answers.length){head('3. Answers','All done.');m.append(el('button',{textContent:'Back',onclick:()=>{at=v.answers.length-1;draw()}}),el('button',{className:'main',textContent:'Go on',onclick:()=>{at=null;act({do:'next'})}}));return}
+ const a=v.answers[i];head(`3. Answers: ${i+1} of ${v.answers.length}`,'Which is right? If the answer is not in the meetings or mails, "I don\u2019t know" is the right one.');const go=k=>{at=null;act({do:'answer',i,mark:k})};
+ m.append(el('div',{className:'box said',textContent:a.question}),el('div',{className:'two'},el('div',{className:'box'},el('b',{textContent:'A'}),el('p',{textContent:a.a})),el('div',{className:'box'},el('b',{textContent:'B'}),el('p',{textContent:a.b}))));
+ for(const[k,l]of[['a','Only A'],['b','Only B'],['both','Both'],['neither','Neither'],['skip','I can\u2019t tell']])m.append(el('button',{textContent:l,onclick:()=>go(k)}));m.append(el('div',{},el('button',{textContent:'Back',disabled:!i,onclick:()=>{at=i-1;draw()}})))},
+who(m){head('5. Who was in each meeting?','Untick anyone who was not there. Then say how many people are missing, not counting you.');const all=v.meetings.map(x=>{const c=x.names.map(n=>{const b=el('input',{type:'checkbox',checked:true});return[b,el('label',{style:'display:block'},b,' ',n)]}),k=el('input',{type:'number',min:0,max:30,value:0,'aria-label':'People missing'});
+ m.append(el('div',{className:'box'},el('b',{textContent:`${x.title}, ${x.date}`}),...(c.length?c.map(y=>y[1]):[el('p',{textContent:'No names proposed.'})]),el('div',{},'Missing: ',k)));return[x.id,c,k]});
+ m.append(el('button',{className:'main',textContent:'Go on',onclick:()=>act({do:'who',who:Object.fromEntries(all.map(([id,c,k])=>[id,{right:c.filter(y=>y[0].checked).length,wrong:c.filter(y=>!y[0].checked).length,missed:Math.max(0,+k.value||0)}]))})}))},
+pages(m){head('6. The pages','Open a few, starting with the longest. Would you keep and use these?');for(const p of v.pages)m.append(el('details',{className:'box'},el('summary',{textContent:p.name}),el('pre',{textContent:p.text})));
+ for(const[k,l]of[['yes','Yes'],['partly','Partly'],['no','No']])m.append(el('button',{className:'main',textContent:l,onclick:()=>act({do:'pages',keep:k})}))},
+done(m){head('Done. Thank you.','You can close this page and press Ctrl-C in the terminal. These numbers hold no words from your data.');m.append(el('pre',{textContent:JSON.stringify(v.report,null,1)}))}};
+function draw(){if(shown!==v.step){at=null;since=Date.now();shown=v.step;scrollTo(0,0)}$('main').replaceChildren();draws[v.step]($('main'))}
+async function poll(){try{const was=v?.step;v=await call();if(!was||v.run.busy||was!==v.step||v.step==='flagged')draw();if(v.run.busy)setTimeout(poll,2000)}catch{head('Not connected','Start the program again in the terminal and use the page it opens.');$('main').replaceChildren()}}
+poll();
+</script></html>

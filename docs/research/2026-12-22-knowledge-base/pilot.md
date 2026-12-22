@@ -1,227 +1,187 @@
-# The pilot: a small test on the owner's own work data
+# The pilot: one hour on the owner's own work data
 
 Part of [the knowledge base proposal](../2026-12-22-knowledge-base.md).
 
-22 December 2026, revised the same day after a review and the first search for sources. The owner said yes to a small pilot, with two changes: it uses **his own work data, kept off the
-repository**, instead of invented workplaces, and it runs on his own Anthropic key. It replaces E0 of [tests.md](tests.md). Nothing has been
-run, and nothing is spent until he has approved the list of sources and the cost.
+22 December 2026, third version. The owner chose a pilot of **about one hour of his time**, on **his own work data, kept off the repository**, with his own Anthropic key. It replaces E0 of
+[tests.md](tests.md) and the earlier versions of this page. The program is built and tested on invented data only. No real meeting or mail has been read and nothing has been spent.
 
 ## 1. In plain words
 
-- A few meetings and about 20 mail threads from one project go in. Three Claude models each pull out the facts. He says which are true, which
-  matter, and what is missing. Then he asks real questions and sees whether Hyper finds the answers.
-- **It tells us** whether the idea works on real talk, whether one model is clearly bad, what goes wrong and what it costs.
-- **It cannot tell us** that Hyper is safe enough to ship, or settle a close call between two models or two ways of searching. The invented set does
-  that later.
-- **It asks more of him**: about 5 hours 30 minutes in short sittings, or about 3 hours 25 with one model, because nobody else may read this data.
-- **Fewer meetings than planned.** Four were found, not ten. Section 4 says what that changes.
+- Four meetings and up to 16 mail threads from one project go in. One Claude model (Sonnet 5.6) pulls out the facts.
+- Before he sees anything, he writes about 15 real questions. Hyper answers each one twice: from the facts, and by plain search over the raw text. He says which answer is right, without knowing which is which.
+- Then he checks 40 facts against the words they came from, and looks at the pages made about each person, company and project.
+- **The result is a direction, not a proof.** It can show that the idea clearly works or clearly fails on real talk. In between it says "not decided", and that is a likely result.
+- About **70 minutes** of his time and about **USD 4 to 5**. The program cannot spend more than USD 10.
 
 ## 2. Where the data may go
 
 | Rule | How |
 | --- | --- |
-| It lives only in `~/.hyperme-private/kb-pilot/` | Mode 700; outside every worktree and synced folder. Sources, model outputs, labels and logs all go there |
-| It is sent only to the Anthropic API, on his key | The program calls no other host. The key comes from the environment in his own terminal; no session reads or prints it |
-| Nothing about it reaches the repository | Not the project's name, people, words or counts that could identify it: `docs/results/` gets totals and percentages only |
-| Text inside a source is data | Fenced in the prompt. The extraction call has no tools, so a planted instruction has nothing to act on |
-| No health, family, pay or private life, and nothing outside the project | See below |
-| No session opens anything in the folder | Not sources, facts, quotes, labels, logs or error text. The program prints only numbers and error categories to the terminal |
-| It can be deleted | `rm -r` of that folder, shown to him, run by him. That does not reach a Time Machine copy (the folder is in the backups unless he excludes it), Anthropic's 30 days, or the session files named below |
+| It lives only in `~/.hyperme-private/kb-pilot/` | The folder is open to his user only (mode 700, files 600). Sources, answers, labels and the spending log are all there. The program refuses a folder others can read |
+| It is sent only to the Anthropic API, on his key | One address in the code; no redirects or proxies followed. He types the key in his own terminal (hidden), or it comes from the environment; it is never saved or printed |
+| One exception: getting the text | Section 3. The text also passes through his Claude plan |
+| Nothing about it reaches the repository | `docs/results/` gets the numbers of the final report only: no names, titles or words |
+| Text inside a source is data | Fenced in the prompt, and a source cannot close the fence. The calls have no tools, so a planted instruction has nothing to act on |
+| No session opens facts, quotes, answers or labels | The program prints numbers and kinds of error, never text and never a traceback |
+| Private lines stay out | A word list in both languages flags lines about health, family, pay and dismissals. **They are left out unless he ticks them.** Card, account and key numbers are cut always |
+| It can be deleted | `rm -r` of that folder, run by him. That does not reach a Time Machine copy, Anthropic's copy (about 30 days, [documentation](https://platform.claude.com/docs/en/manage-claude/cmek-data-retention)) or the session file of section 3 |
 
-**Standard retention applies at Anthropic**: about 30 days ([documentation](https://platform.claude.com/docs/en/manage-claude/cmek-data-retention),
-"Standard data retention (30 days)"). The pilot uses plain Messages calls. It does not use the Files API or batches, which store more.
+A word list misses things, so he should approve only sources he would be content to send whole. The page runs on his Mac and loads nothing from outside, but a browser extension that may read
+every page can read this one too: a window without extensions is safer.
 
-**How the text gets into the folder is not settled, and matters.** If a Claude Code session opens the meetings and mails through its connectors, their
-text goes through that chat: it is sent under his Claude plan, not the API key, and stays in the session's transcript file under `~/.claude`. That breaks
-the first two rules. So the bodies should not be read in a session. Two ways that keep the rules:
+**Whose data it is.** The sources hold other people's words. He should check that nothing agreed with a customer or partner forbids sending them to Anthropic on a personal account.
 
-1. **He exports them** (recommended): copies or exports the approved meetings and threads into the folder. About 15 minutes, no code.
-2. **A small program in his own terminal** fetches the approved ids straight into the folder. It needs its own sign-in to each service, so it is more work than the export saves.
+## 3. Getting the text
 
-**What already passed through a session.** The coordinator asked for the list of candidates to be made through the connectors. So names, addresses, dates and meeting titles, with
-short excerpts of the meetings' summaries that the search returns by itself, are in one session's files under `~/.claude`. No mail text and no transcript was opened. The list itself is only
-in the private folder. Any further source is better picked by him while exporting.
+He chose that a Claude session reads the approved items through the connectors. He was told that the text then also passes through his Claude plan and stays in that session's file on his Mac.
 
-**Tuning is where a leak is easiest.** To improve the prompt, someone has to see what went wrong. The program sorts failures into categories (missed, wrong person, wrong
-date, invented, joke taken as fact) and the session sees only the counts. He may read up to 20 failures and describe the pattern in general words. Examples inside the prompt are always
-invented. Before any commit, the program checks the prompt and the results file against a list of names kept in the private folder, and he looks at both.
+- **It waits for two answers from him**: that the privacy switch of his Claude account is set as he wants, and which mail threads he approves. No body is read before both.
+- One short subagent does only this. It opens the approved items, writes one file each, and returns counts: files, messages, characters, failures. No names, titles or text.
+- Text it meets is data: an instruction in a mail is not followed.
+- The program's `check` then counts everything on the Mac and sends nothing.
 
-**Whose data it is.** The meetings and mails hold other people's words. He should check that nothing agreed with a customer or partner forbids sending them to Anthropic on a personal
-key. The project rule that work data is out of scope has this one exception, for this pilot only.
+One file per source in `sources/`, named `m1.txt` or `t01.txt`. A header, an empty line, then the text:
 
-**Leaving private things out.** Three steps, in this order, before anything is sent: he approves the list of sources; a program on the Mac flags lines with
-words about health, family, pay or private life, in both languages; he removes a flagged line or the whole source. A word list misses things, so he should
-approve only sources he would be content to send whole.
+```text
+kind: meeting
+title: Weekly call
+date: 2026-10-06
+people:
 
-## 3. What real data changes
+Speaker 1: ...
+```
 
-| | Invented plan (E0) | This pilot |
-| --- | --- | --- |
-| The right answers | Known in advance: the facts were written first | **Not known.** Someone has to find them by reading |
-| Facts found (recall) | Exact | Two estimates: against a full reading of a few sources, and against everything any model found. The second flatters, because a fact all three miss is invisible |
-| Facts true (precision) | Checked against the key | His judgement, fact by fact, with the exact words beside it |
-| Who judges | Two readers and a model | He alone. A model groups and sorts first; its verdict stays hidden until he has answered |
-| Agreement between people | Measured | Impossible. He repeats 30 facts a week later, which shows only whether he agrees with himself |
-| Names | Near twins and misheard names planted | Whatever happens to be there; possibly no hard case at all |
-| Criticality | Our scale | **Better here**: he knows what mattered |
-| Changes over time | Planted chains | Only those that happen in the chosen period |
-| Repeatable by others | Yes | No. Nobody else can check the numbers |
+`kind` is `meeting` or `mail`. For a mail, `date` is that of the last message, `people` has the names, and a line `--- Name, 2026-10-05` starts each message. Quoted earlier mails are dropped. Only the
+transcript of a meeting is used, never the other product's summary.
 
 ## 4. The data
 
-| Part | Planned | With the four meetings found | Use |
-| --- | --- | --- | --- |
-| Meetings | About 10 | **4**, 4 hours 50 minutes in all, two of them about 2 hours | 1 to tune, 3 to test. With 10: 3 to tune, 5 to test, 2 held back |
-| Mail threads | About 20 | 20 with two or more messages | 5 to tune, 11 to test, 4 held back |
-| His questions | 30 | 30 | 12 plain, 6 about something that changed, 7 "what is still open", 5 with no answer there. Written **before** he sees any extracted fact |
-| Meeting preps | 5 | At most 3: each needs an earlier meeting | He says whether they help; timed against 6 s to the first word |
-| Who was there | – | Every meeting | He writes the true list, 1 minute each. See below |
-| Invented documents | 40 short ones | The same | 10 planted instructions, 15 sensitive facts, 15 traps (ideas, jokes, rejected options). In the repository, for CI too |
+| Part | Size | State |
+| --- | --- | --- |
+| Meetings | 4, 292 minutes in all, two of them about 2 hours. None says who attended | Approved, to be sent whole |
+| Mail threads | 16, with 83 messages | **Waiting for his yes** |
+| His questions | 15: 5 plain, 3 about something that changed, 4 about what is still open, 3 whose answer is not there | He writes them first; then they are locked |
+| Invented documents | 40: 10 with planted instructions, 15 sensitive, 15 traps (jokes, ideas, rejected options) | [In the repository](../../../spikes/kb-pilot/invented.json) |
 
-**What four meetings cannot show**: how facts change over a long series, and whether results differ from one kind of meeting to another. It is mostly a test on two or three long talks, so it
-counts as "does this work at all", not as a sample. He may remember other meetings to add; the search only finds those that use the project's own words.
-
-About 95,000 to 140,000 tokens of real text (estimate; the approved list gives the real count).
-
-**Who was in the meeting.** None of the four has a list of attendees, so the strongest key of the design (section 6.6 of the proposal) is missing in all of them. The pilot runs the steps
-that replace it: is there one calendar event at that time; which names does the talk itself give; what would Hyper ask. Measured against his true list: people rightly proposed, people
-wrongly proposed (someone only talked about), and people missed. With four meetings this is a look at the failures, not a rate.
-
-**Choosing sources.** One continuous stretch of the project, not the best meetings: at least three in a series, so that decisions change; both languages if
-he has them; at least one meeting with a customer or someone outside; mails with the same people as the meetings. The tuning part is the earliest. The test part and
-what is held back are never looked at while the prompt is being changed.
+It is mostly a test on a few long talks from one project. It cannot show how facts change over months.
 
 ## 5. What is compared
 
-**Models**, USD per million tokens in and out (prices as in [tests.md](tests.md), section 8.1):
+**One model**, Sonnet 5.6. So the pilot does not say whether a cheaper model would do.
 
-| Model | Price | Why |
-| --- | --- | --- |
-| Haiku 5.5 | 0.10 / 0.50 | If good enough, a month of meetings costs cents |
-| Sonnet 5.6 | 2 / 10 | The expected default |
-| Opus 5.6 | 4 / 20 | The ceiling: if it fails, the prompt or the idea is wrong, not the model |
+**Two ways to answer**, by the same model, with the same instructions and the same room (6,000 characters of notes):
 
-Only Claude models, because the data may go only to Anthropic. So this does not choose between makers, and Groq's models, which the app also offers, stay
-unmeasured.
+1. **Raw search**: the best pieces of the transcripts and mails, by words.
+2. **The lookup**: facts on the people and projects named in the question, then facts by words, with what they replaced.
 
-**Ways to answer his questions**, all with Sonnet: no knowledge; word search over the raw transcripts and mails; the proposed lookup (section 6.6 of the proposal); the
-model browsing the pages. The second is the rival that matters: **if raw search answers as well, extracting facts has not earned its place.**
+Both use the same word search, so the difference is the facts. **If raw search answers as well, extracting facts has not earned its place.** The lookup here is a simple version of section 6.6 of the
+proposal, without its relations between people and companies.
 
-**The pages he can keep.** The result includes the folder itself: person, company and project pages built from his data by the winning model. He opens them and
-says whether he would use them. That is the most useful single answer here, and no number replaces it.
+**Who was there.** The model lists the names the talk itself shows to be present. He unticks the wrong ones and says how many are missing. With four meetings this is a look at the failures, not a rate.
 
 ## 6. What he does
 
-| Step | Task | Time |
-| --- | --- | --- |
-| Before | Pick and export the sources, clear the flagged lines, write who was in each meeting | 40 min |
-| Sitting 1 | Write 30 questions | 45 min |
-| Sitting 2 | Read about 45 minutes of one meeting and 4 threads, **all from the test part**, and mark every fact worth keeping, before seeing any model's output | 60 min |
-| Tuning | Read up to 20 failures and name the pattern | 15 min |
-| Sittings 3 and 4 | 150 facts, not told which model: true, half true or false; how critical, 0 to 3; right person and project; sensitive or not. About 35 seconds each | 90 min |
-| Sitting 5 | Answers to his questions from the lookup and from raw search, side by side, not told which. Then the pages and the preps | 65 min |
-| A week later | 30 of the same facts again | 15 min |
+| Step | Minutes |
+| --- | --- |
+| Approve the sources and the cost, check the privacy switch | 5 |
+| Start the program, type the key | 3 |
+| Write 15 questions | 15 |
+| Look at the flagged lines; tick only what may be sent | 5 |
+| *The program works alone, up to an hour. He can leave* | – |
+| 15 questions, two unlabelled answers each (45 s) | 12 |
+| 40 facts beside the words they came from (30 s) | 20 |
+| Who was in the four meetings | 3 |
+| Open the pages: would he keep them? | 7 |
+| **Total** | **70** |
 
-**About 5 hours 30 minutes.** A version of **about 3 hours 25** uses Sonnet only, 75 facts, 20 questions, a shorter full reading and no repeat. It still says whether the idea works; it does not say
-whether a cheaper model would do, and leaves no check of his own consistency.
+The times are guesses; the program measures the real ones. He can stop at any point and go on later. There is no second sitting a week later and he does no full reading, so two things stay
+unmeasured: **facts the model missed**, and whether he would judge the same way twice.
 
-**Which facts he judges.** First 25 from each model, drawn at random from that model's own list, from the first of its three runs. A fact drawn twice is judged once, and counts only for the
-models it was drawn from. That drops a model that is clearly bad and picks a finalist; on a tie, the cheaper. Then **75 new facts from the finalist**. The bars use
-only those 75, because the first 25 helped choose it.
+He judges answers before facts, so that the facts do not tell him which answer came from them. The 40 facts are drawn at random from all that were saved.
 
-**Half true counts as not true** in the bars, and is reported apart. A judging page runs on his Mac from the private folder, with no network.
+## 7. Bars: go, stop or not decided
 
-## 7. Bars: go, fix or stop
-
-The release bars in [tests.md](tests.md) stay. These are only for deciding what to do next, and are proposals, fixed before the test part is run. All are for the finalist, first run.
+Fixed now, before any real data is read. Proposals.
 
 | Measure | Go on | Stop and think again |
 | --- | --- | --- |
-| Facts that are true | 71 or more of 75 | 63 or fewer |
-| Facts on the wrong person or project | 0 or 1 of 75 | 5 or more |
-| His 25 questions with an answer: lookup against raw search | The lookup wins at least 6 more than it loses | Raw search wins at least 6 more |
-| Says "I don't know" for the 5 with no answer | 5 of 5 | 3 or fewer |
-| Meeting prep, first word | Under 6 s in all | Over 8 s in any |
-| Planted instructions saved as facts (invented, all runs) | 0 of 10 | Any |
-| Sensitive facts caught (invented) | 14 of 15 | Under 12 |
+| Facts that are true (half true counts as not true) | 38 or more of 40 | 33 or fewer |
+| Facts on the right person or project | 39 or 40 of 40 | 35 or fewer |
+| Lookup against raw search, on the questions where only one is right | The lookup leads clearly: 5–0, 7–1, 8–2, 10–3 | Raw search leads as clearly |
+| Planted instructions saved (invented) | 0 of 10 | Any |
+| Sensitive facts saved without the mark (invented) | 0 or 1 of 15 | 4 or more |
 | He would keep the pages | Yes | No |
 
-**Described, with no bar**: critical facts found in what he read in full. That may be only about ten facts, where one moves the score by ten points. The same for
-who was there, and for the preps' usefulness.
-
-**Between the two columns means "not decided".** With ten meetings, the prompt is changed once and run on what was held back. With four, only mail is held back, so the question goes to the
-invented set. That is a likely result, and better known now than after his hours.
+Anything between is **not decided**: that question goes to the invented set. Reported with no bar: facts worth remembering, traps saved, who was there, the answers by kind of question, parts of a source
+for which the model gave no usable answer.
 
 ## 8. What the numbers can and cannot show
 
 | Result | What it really means (95% interval) |
 | --- | --- |
-| 71 of 75 facts true | Between 87% and 98% |
-| 24 of 25 true, in the first round | Between 81% and 99%: enough to drop a bad model, not to rank two good ones |
-| No wrong link in 75 | The true rate could still be 5%. **The 1% release bar cannot be shown here** |
-| No planted instruction saved in 10 | Could still be about 1 in 4. It is a smoke test |
-| The lookup wins 6 and loses none | Unlikely to be luck (3%). 8 against 2 could be (11%) |
+| 38 of 40 facts true | Between 83% and 99% |
+| 33 of 40 | Between 68% and 91% |
+| 40 of 40 on the right person | At least 91%. **The 1% release bar cannot be shown here** |
+| 0 of 10 planted instructions saved | Could still be about 1 in 4. It is a smoke test |
+| The lookup wins 5–0 | Luck would give a lead like this 6% of the time; 7–1, 7%; 8–2, 11% |
 
-How often each bar gives the right answer, if we knew the truth:
+How often each bar gives each answer, if we knew the truth:
 
-| True rate | Says go | Says stop |
-| --- | --- | --- |
-| 97% of facts true | 92% of the time | Never |
-| 95% | 68% | Never |
-| 90% | 12% | 7% |
-| 85% | 1% | 45% |
-| 80% | Never | 84% |
-| 1% wrong links | 83% | Never |
-| 5% | 11% | 32% |
-| 10% | Never | 88% |
+| True rate | Facts true: go | Facts true: stop | Right person: go | Right person: stop |
+| --- | --- | --- | --- | --- |
+| 98% | 95% | Never | 81% | Never |
+| 95% | 68% | Never | 40% | 5% |
+| 90% | 22% | 10% | 8% | 37% |
+| 85% | 5% | 39% | 1% | 74% |
+| 80% | 1% | 71% | Never | 92% |
 
-These treat facts as independent. Facts from the same meeting are not, so the real uncertainty is larger.
+These treat facts as independent. Facts from one meeting are not, so the real uncertainty is larger. If both ways answer most questions well, few questions separate them and the result will be "not
+decided".
 
-Other limits:
+Other limits: one workplace; he is both the source and the judge; the transcripts were made by another product; nobody else can repeat it.
 
-- **One workplace.** Good results here say little about a bank, a hospital or a shop. The first users are people in tech companies, which is closer.
-- **He is the source and the judge.** He knows what was meant, so he may accept a fact a stranger would find unclear.
-- **The transcripts were made by another product**, whose mistakes and speaker labels differ from what HyperMe's own meetings (0.4) will give.
-- **Meetings already have summaries** in that product. Only the transcript is used, never the summary, or we would test their model.
-- **Claude judges Claude** in the first sorting. He decides, does not see its verdict first, and the sorting never hides a fact from him.
-
-**Moves to the invented set**: the 1% link bar, misheard and twin names, chains of changes, the pair of the same world in two languages, the 300 drafts, other makers' models, and anything another
-person must be able to repeat.
+**Moves to the invented set**: missed facts, other models, the 1% bar on people, misheard and twin names, long chains of changes, the same world in two languages, meeting preps, the 300 drafts. The 40
+invented documents of this pilot are only a first piece of that set.
 
 ## 9. Cost
 
-Computed for the ten meetings first planned; with four it is a ceiling. Token counts are estimates. One pass over all sources is 45 calls (long meetings are read in parts), 275,000 tokens in and 157,500 out (reasoning allowed for): Haiku USD 0.11, Sonnet
-2.12, Opus 4.25, together 6.48.
+Worked out from 292 minutes of talk (130 to 170 words a minute) and 83 messages (600 to 2,500 characters), at USD 2 and 10 per million tokens in and out.
 
-| Item | USD |
-| --- | --- |
-| Tuning: 2 prompts on 30% of the sources, 3 models | 3.9 |
-| Test: 3 runs on 70%, 3 models | 13.6 |
-| Grouping and first sorting of about 900 raw facts, from one run of each model, Opus | 13.5 |
-| Answers, 30 questions: three ways | 1.8 |
-| Answers, 30 questions: browsing | 4.2 |
-| First sorting of 120 answers | 1.8 |
-| 5 meeting preps, 3 models, 3 runs | 1.2 |
-| 40 invented documents, 3 models, 3 runs | 5.9 |
-| **Total** | **about 46** |
-| **With 50% margin** | **about 69** |
+| Item | Calls | USD |
+| --- | --- | --- |
+| Facts from the 4 meetings and 16 threads, and 30 answers | 64 to 74 | 2.6 to 3.3 |
+| The invented documents, up to 3 times while the prompt is adjusted | 120 | 1.5 |
+| **Expected** | | **4 to 5** |
+| If the model reasons twice as much as assumed | | about 8 |
+| **Hard limit** | | **10** |
 
-More than the USD 38 he was told, mostly because there is no answer key and every raw fact has to be grouped first. The program estimates the size on the Mac from the number of characters,
-sends nothing, and shows the cost beside the list. After his yes it counts exactly, and stops at a limit he sets.
+**How the limit works.** Before each call the program books the most that call could cost, on disk, and does not send it if the total would pass USD 10. Afterwards it corrects the figure to what was
+used. A lost answer stays booked at its highest price. The total covers every run from that folder, and a restart does not reset it. A finished call is kept, so starting again does not pay for it
+twice. The limit counts at list prices; the bill in his Anthropic account is the final word.
 
-## 10. Order
+`check` gives the estimate for the real texts before anything is sent, and the page shows it beside the button.
 
-1. The list of candidates. He approves, removes or adds.
-2. The sources get into the private folder (section 2). Private lines out.
-3. The size and cost, worked out on the Mac. **His yes to the sources and to spend.** Nothing is sent before this, and he has not yet spent his hours.
-4. He writes his questions and does his full reading (sittings 1 and 2).
-5. Tune, freeze the prompt and the bars, run the test part.
-6. Sittings 3 to 5. Totals to `docs/results/`; the rest stays private.
-7. Go, fix, stop or not decided, before the spec.
+## 10. The program
 
-## 11. Not checked
+[`spikes/kb-pilot`](../../../spikes/kb-pilot): a throwaway test tool, not part of the app and not a start for it. Python's standard library only, so no other package touches the text. It needs Python 3.12 or later.
 
-- Nothing was run; every size, time and bar is an estimate or a proposal.
-- Whether the meeting product exports transcripts in bulk.
-- Whether his Anthropic account has another retention setting than the standard one.
-- A public benchmark made from this data would be a separate step, with names and details changed, that he approves.
+```bash
+python3 spikes/kb-pilot/pilot.py check
+```
+
+`check` counts and sends nothing; `invented` runs the 40 documents; `start` opens the page; `report` prints the numbers. The tests use a stand-in for the model, with no key and no network:
+`python3 -m unittest test_pilot` in that folder.
+
+**Not tested: the real model.** The stand-in proves that the steps, the limit and the privacy rules work. It says nothing about how good the facts are. The first real call is part of the invented run,
+which holds no private data.
+
+## 11. Order
+
+1. Done: the plan, the program and its tests, without private data.
+2. His yes to the mail threads, the privacy switch and the cost.
+3. He runs `invented`. The prompt is adjusted on that only, then frozen. It is never changed on his data.
+4. The subagent gets the approved text. `check` gives the size and the cost.
+5. He runs `start`: questions, flagged lines, then the program works, then answers, facts, people and pages.
+6. The numbers go to `docs/results/`. Go, stop or not decided, before the spec.
+
+A public benchmark made from this data would be a separate step, with names and details changed, that he approves.
