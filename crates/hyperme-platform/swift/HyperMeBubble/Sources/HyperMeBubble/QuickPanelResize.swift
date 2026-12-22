@@ -42,6 +42,14 @@ func gripCorner(side: UInt8, panel: NSRect, hyper: NSRect?) -> QuickPanelCorner 
     }
 }
 
+/// Whether the panel is centred over Hyper, straight above or below (within half a point, as
+/// Rust's `geometry::panel_resize`): there a resize keeps the middle and grows the panel evenly
+/// both ways, so the grip's move across counts twice.
+func gripCentred(side: UInt8, panel: NSRect, hyper: NSRect?) -> Bool {
+    guard xSign(side) == 0, let hyper else { return false }
+    return abs(panel.midX - hyper.midX) < 0.5
+}
+
 /// The hop's motion (5.2): 200 ms, the old panel sliding 16 pt away from Hyper and fading out over
 /// the first 80 ms, the new one sliding in 16 pt and fading in over the last 120 ms; with Reduce
 /// motion a 100 ms cross-fade (half out, half in) with nothing sliding. And the grip's reset: a
@@ -111,6 +119,8 @@ final class QuickPanelGrip: NSView {
             window?.invalidateCursorRects(for: self)
         }
     }
+    /// The panel is centred over Hyper (`gripCentred`): the width changes by twice the move across.
+    var centred = false
     /// The size asked for, and whether the button is up.
     var onResize: ((NSSize, Bool) -> Void)?
     var onReset: (() -> Void)?
@@ -118,8 +128,8 @@ final class QuickPanelGrip: NSView {
     var pointer: @MainActor (NSEvent) -> NSPoint = { event in
         event.window.map { $0.convertPoint(toScreen: event.locationInWindow) } ?? event.locationInWindow
     }
-    /// The press: where it was and the panel's size then.
-    private var press: (point: NSPoint, size: NSSize)?
+    /// The press: where it was, the panel's size then, and whether it was centred over Hyper.
+    private var press: (point: NSPoint, size: NSSize, centred: Bool)?
     /// The size last reported during this drag.
     private var reported: NSSize?
     private let lines = CAShapeLayer()
@@ -199,7 +209,7 @@ final class QuickPanelGrip: NSView {
             onReset?()
             return
         }
-        press = (pointer(event), window?.frame.size ?? .zero)
+        press = (pointer(event), window?.frame.size ?? .zero, centred)
     }
 
     override func mouseDragged(with event: NSEvent) {
@@ -220,10 +230,13 @@ final class QuickPanelGrip: NSView {
     }
 
     /// The size the pointer asks for: the press's size grown by the pointer's move toward the
-    /// grip's corner. Not clamped: Rust owns the limits (R-39).
-    private func asked(_ press: (point: NSPoint, size: NSSize), _ point: NSPoint) -> NSSize {
+    /// grip's corner, so the grip stays under the pointer with the corner by Hyper fixed; on a
+    /// panel centred over Hyper, which grows evenly both ways, twice the move across. Not
+    /// clamped: Rust owns the limits (R-39).
+    private func asked(_ press: (point: NSPoint, size: NSSize, centred: Bool), _ point: NSPoint) -> NSSize {
         NSSize(
-            width: press.size.width + (corner.left ? -1 : 1) * (point.x - press.point.x),
+            width: press.size.width
+                + (press.centred ? 2 : 1) * (corner.left ? -1 : 1) * (point.x - press.point.x),
             height: press.size.height + (corner.top ? 1 : -1) * (point.y - press.point.y))
     }
 }

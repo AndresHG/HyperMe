@@ -2637,6 +2637,37 @@ extension QuickPanelTests {
         c.apply(.close(cause: 0))
     }
 
+    /// 5.3 (R-38; interface.md, "Resize, hop and drop"): on a panel centred over Hyper, straight
+    /// above or below, Rust keeps the middle and grows the panel evenly both ways, so the grip's
+    /// size counts the move across twice to stay under the pointer; leaning to one side, once.
+    func testGripDragOnACentredPanelCountsTheMoveAcrossTwice() throws {
+        let bubble = makeBubble()
+        let (c, panel) = try movingPanel(bubble: bubble)
+        let grip = panel.panelView.grip
+        let hyper = bubble.panel.frame
+        grip.pointer = { [unowned self] _ in self.pointer }
+        func drag(at x: CGFloat) throws -> [String] {
+            c.apply(.place(
+                frame: NSRect(x: x, y: hyper.maxY + 8, width: 420, height: 520), side: 2, hop: false))
+            clock.advance(QuickPanelHop.spring)
+            events = []
+            pointer = NSPoint(x: 500, y: 500)
+            grip.mouseDown(with: try mouse(.leftMouseDown, grip))
+            pointer = NSPoint(x: 480, y: 510)
+            grip.mouseDragged(with: try mouse(.leftMouseDragged, grip))
+            grip.mouseUp(with: try mouse(.leftMouseUp, grip))
+            return events.map(\.json)
+        }
+        XCTAssertEqual(try drag(at: hyper.midX - 210), [
+            "{\"done\":false,\"h\":530,\"w\":460}", "{\"done\":true,\"h\":530,\"w\":460}",
+        ], "centred above: 20 pt left is 40 pt wider")
+        XCTAssertEqual(grip.corner, .topLeft)
+        XCTAssertEqual(try drag(at: hyper.maxX - 420), [
+            "{\"done\":false,\"h\":530,\"w\":440}", "{\"done\":true,\"h\":530,\"w\":440}",
+        ], "leaning left: the right edge stays, 20 pt left is 20 pt wider")
+        c.apply(.close(cause: 0))
+    }
+
     /// 5.3: a double-click on the grip reports `grip_reset`, with no bytes and no size (a click
     /// that does not move sends nothing). Rust's place at 420 by 520 then springs there over
     /// 180 ms, reported at once; with Reduce motion it is there at once.

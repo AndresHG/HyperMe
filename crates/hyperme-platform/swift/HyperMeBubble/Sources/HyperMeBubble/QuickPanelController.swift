@@ -460,7 +460,9 @@ final class QuickPanelController {
 
     /// The grip into the corner farthest from Hyper for the side (5.3).
     private func placeGrip(_ panel: QuickPanel, frame: NSRect) {
-        panel.panelView.grip.corner = gripCorner(side: side, panel: frame, hyper: bubble()?.panel.frame)
+        let hyper = bubble()?.panel.frame
+        panel.panelView.grip.corner = gripCorner(side: side, panel: frame, hyper: hyper)
+        panel.panelView.grip.centred = gripCentred(side: side, panel: frame, hyper: hyper)
     }
 
     /// While the panel shows, a screen change makes the context stale until Rust sends the new one.
