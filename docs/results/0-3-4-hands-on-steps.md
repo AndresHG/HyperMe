@@ -1,13 +1,12 @@
 # 0.3.4: every hands-on step, in one place
 
-**Draft, 22 December 2026.** The scope is the coordinator's proposal, which the owner may still
-change. Steps N-4 to N-11 are for work that is not on `master`
-yet (N-4 to N-7 and N-10: PR 1248; N-8, N-9 and most of N-11: PR 1198); if one of those moves to a
-later version, its steps go with it. No candidate is named yet, and no step has
-run on one.
+**Draft, 22 December 2026.** The owner approved the scope that day, as the coordinator relayed it.
+Steps N-4 to N-12 are for work that is not on `master` yet (N-4 to N-7 and N-10: PR 1248; N-8, N-9
+and most of N-11: PR 1198; N-12: PR 1260). No candidate is named yet, and no step has run on one.
 
-0.3.4 ships what was merged since v0.3.3 (`CHANGELOG.md`, 0.3.4). Of its 11 steps, a machine runs
-nine and the owner two, in one sitting.
+0.3.4 ships what was merged since v0.3.3 (`CHANGELOG.md`, 0.3.4). Of its 12 steps, a machine runs
+nine and the owner two, in one sitting. One, N-12, has no check yet (#1261): the version gate's R-1
+is red until it has one.
 
 How to read it: the format, columns and tags are those of
 [0.3.1's steps file](0-3-1-hands-on-steps.md). A step tagged `[run: …]` is run by a machine: an
@@ -23,10 +22,10 @@ steps use his own copy, microphone and keys.
 **The live steps and the hidden panel.** The live job runs the native quick panel, which 0.3.4
 ships switched off. While `live::panel_click_outside` is red (#1213), the report ends with an exit
 other than 0, and the ledger then fails every step tagged `live` in it, N-7 to N-9 included, even
-when its own check is ok.
+when its own check is ok. PR 1257 (not merged yet) is the fix, and that same check is its proof.
 
 Hidden in 0.3.4, and so not here: the native quick panel (spec 1049, slices 0 to 5 and their fixes
-#1142, #1163 and #1212), which runs only when the app starts with `HYPERME_NATIVE_PANEL=1`.
+#1142, #1163, #1212 and #1213), which runs only when the app starts with `HYPERME_NATIVE_PANEL=1`.
 
 Shipped with no step here, and why:
 
@@ -41,6 +40,11 @@ Shipped with no step here, and why:
   animations (`motion-switch-on-tokens`, `motion-onboarding-on-tokens`,
   `motion-reduce-stops-everything`, `pill-voice-rate`). No E2E of the running app; how it feels is
   part of N-11.
+- #1250, the freeze at the end of a dictation (PR 1260, not merged yet): never reproduced, since two
+  threads must meet within one turn of the main thread. A source check holds the cause
+  (`nothing_waits_for_the_main_thread_under_the_runtimes_lock`), and
+  `an_older_status_never_replaces_a_newer_one_on_the_menu` the order of the menu's text. What the
+  change could break, Retry in the menu, is N-12.
 - #1161, links in Chat (PR 1227, not merged yet): the page test `home-chat-links`. The E2E test
   that covers it clicks the link in the hidden panel, not in Home.
 - #1224, the timing of a dictation's first sample (PR 1230, not merged yet) and its follow-up
@@ -65,6 +69,15 @@ Shipped with no step here, and why:
 | N-7 | #1233 AC-3 (PR 1248, not merged yet) | Hyper on screen, a short maximum length | "Hold the key past the limit." | Hyper's own pill counts the last seconds and keeps its size | MACHINE: live check, from captures of its window [run: live::bubble_countdown] | `Hyper.swift` |
 | N-8 | [#1191](https://github.com/AndresHG/hyperme/issues/1191) (PR 1198, not merged yet) | 1,000 dictations in History | "Flick down, then up, fast." | No row overlaps or goes blank, and the list keeps its place | MACHINE: live check, real scroll events [run: live::history_flick_keeps_place] | `app/web/src/home/HistoryList.svelte` |
 | N-9 | As N-8 | The Calendar page | "Flick over the hours." | The hours follow the scroll and settle on a whole hour | MACHINE: live check, real scroll events [run: live::calendar_flick_settles] | `app/web/src/home/CalendarGrid.svelte` |
+
+## Not automated yet
+
+No check on the running app reads the menu-bar menu. The step is a machine's, not the owner's;
+#1261 builds its check. By hand, turning Wi-Fi off makes the dictation fail.
+
+| # | Item (source) | Precondition | Action | Expected | Who | Where the text is |
+| --- | --- | --- | --- | --- | --- | --- |
+| N-12 | [#1250](https://github.com/AndresHG/hyperme/issues/1250) (PR 1260, not merged yet) | History on; the speech service out of reach | "Dictate a sentence, then open the menu-bar menu. Bring the speech service back, choose Retry last dictation, and open the menu again." | The first time, the menu's top line says why speech failed and Retry last dictation can be chosen. After the retry the words are pasted or copied, the top line reads Ready and Retry last dictation is greyed out | MACHINE, no check yet [not automated: #1261] | `app/src-tauri/src/main.rs` (`tray`) |
 
 ## The owner's sitting
 

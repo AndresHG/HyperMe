@@ -38,6 +38,7 @@ History and the calendar scroll more smoothly.
 
 ### Fixed
 
+- In rare cases HyperMe could freeze at the end of a dictation, until you force-quit it (#1250).
 - Chats older than 30 days were deleted each time HyperMe started, even with "Keep chats for"
   set to longer or without a limit. Chats already deleted cannot be brought back (#1183).
 - Ticking off a to-do whose GitHub or Linear issue is already closed no longer offers to close it
