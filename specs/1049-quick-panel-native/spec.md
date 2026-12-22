@@ -512,7 +512,8 @@ Events from Swift to Rust (one callback, kind byte plus UTF-8 JSON for those tha
   and `placed{frame, side}` after every placement Swift applied (a hop included). A click in another
   app has no event of the panel's: Hyper's own monitor, on while the panel is open, reports it, and
   the module installs no second one (issue 1213: two global monitors with different event masks hear
-  nothing once both were removed and added again).
+  nothing once both were removed and added again after a click on a window of the app's own, as seen
+  on macOS 26).
 
 `placed` keeps Rust's view of the panel true: the idle timer's pointer check
 (`sheet_panel::inside`), `hm_bubble_set_sheet_open(open, side)` so Hyper turns to a new side

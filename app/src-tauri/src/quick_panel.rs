@@ -3272,7 +3272,7 @@ mod tests {
     /// an end to end test's injected event and Swift's are the same bytes.
     #[test]
     fn every_event_of_7_2_decodes() {
-        let cases: [(u8, &str, PanelEvent); 12] = [
+        let cases: [(u8, &str, PanelEvent); 11] = [
             (
                 kind::INTENT,
                 r#"{"row_id":"task:7","action":"tick"}"#,
@@ -4232,7 +4232,7 @@ mod tests {
     }
 
     /// Spec 1049 AC-2: an event from the panel reaches its handler: a tab click draws the model
-    /// on that tab; a click outside closes it; `placed` keeps Rust's frame and side and turns
+    /// on that tab; `placed` keeps Rust's frame and side and turns
     /// Hyper; the box's release gives the keyboard back. Nothing reaches a closed panel.
     #[test]
     fn an_event_reaches_the_handler() {
