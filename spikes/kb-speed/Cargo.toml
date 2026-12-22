@@ -10,9 +10,9 @@ publish = false
 
 [dependencies]
 rusqlite = { version = "=0.43.0", default-features = false, features = ["bundled"] }
-frostem = { version = "1", default-features = false, features = ["english", "spanish"], optional = true }
+frostem = { version = "3", default-features = false, features = ["english", "spanish"], optional = true }
 pulldown-cmark = { version = "0.13", default-features = false, optional = true }
-serde-saphyr = { version = "0", optional = true }
+serde-saphyr = { version = "3", optional = true }
 serde = { version = "1", features = ["derive"], optional = true }
 
 [features]
