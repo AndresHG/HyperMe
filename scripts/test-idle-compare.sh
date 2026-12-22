@@ -383,13 +383,9 @@ SH
 chmod +x "$work/nosleep/sleep" "$work/gesture"
 home_run() { # MODE: what home_once prints for a copy of pid 4242
   rm -rf "$work/hs"; mkdir -p "$work/hs"
-  (
-    HM_GESTURE="$work/gesture" HOME_MODE="$1" HOME_STATE="$work/hs" PATH="$work/nosleep:$PATH"
-    export HM_GESTURE HOME_MODE HOME_STATE PATH
-    # shellcheck source=/dev/null
-    . "$work/home_once.sh"
-    home_once 4242
-  )
+  # A child shell, not a ( ) group, so the stand-in PATH is never set in a subshell (SC2030).
+  env HM_GESTURE="$work/gesture" HOME_MODE="$1" HOME_STATE="$work/hs" PATH="$work/nosleep:$PATH" \
+    sh -c ". \"\$1\" && home_once 4242" sh "$work/home_once.sh"
 }
 h=$(home_run closes)
 [ "$h" = "home closed" ] && [ "$(cat "$work/hs/close-pid" 2>/dev/null)" = 4242 ] &&
