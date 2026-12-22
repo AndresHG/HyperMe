@@ -545,8 +545,14 @@ O-19. Three more are written and were seen red on #968 and #978 (O-16, O-18). PR
 them, since it fixes both.
 
 A run is red unless each test reported exactly once (`scripts/test-rig-e2e.sh` proves that
-offline). The driver is registered only under a scenario: curl over the W3C endpoints, no Node. Native menus, the pointer and real keys are out of its reach (slice
-8). What differs from the design is in [design.md 7.1](../../specs/671-test-rig/design.md).
+offline). The driver is registered only under a scenario: curl over the W3C endpoints, no Node. Native menus, the pointer and real keys are out of the driver's reach (slice
+8); the run reads and presses menus through `rig/probe/Reader.swift`. What differs from the design is in [design.md 7.1](../../specs/671-test-rig/design.md).
+
+**The menu-bar menu** (#1261, 22 December 2026): `a_failed_dictation_offers_retry_in_the_menu` reads
+"Retry last dictation" and the top line after a dictation whose speech failed, chooses Retry from
+the menu, and reads both again. Tauri's tray attaches the menu to its icon only while a click has it
+open, so `reader tray` reads a closed one as the icon alone: a check of this menu clicks the icon
+first (`tray_open`) and closes the menu after, since an open one holds the app's main thread.
 
 **The live job** (spec 671 slices 8a and 8b, T-7): the workflow `live.yml`, every night at 03:00 UTC
 and by hand, builds e2e's rig build, the fixture app (`rig/fixture/Fixture.swift`)

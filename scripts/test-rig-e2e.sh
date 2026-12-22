@@ -559,6 +559,62 @@ verdict_is 1 "AC-7: To do's empty line on Dictations is red" on_tree "$empty_lin
 verdict_is 1 "AC-7: a dictation row with the empty line is red" on_tree "$no_dictations"'{"id":"row:dictation:1"}\n' panel_dictations_empty_verdict 0
 verdict_is 1 "AC-7: a start whose history is not empty proves nothing" on_tree "$no_dictations" panel_dictations_empty_verdict 2
 verdict_is 1 "AC-7: no answer from the store proves nothing" on_tree "$no_dictations" panel_dictations_empty_verdict ""
+# Issue 1261: Retry in the menu-bar menu (a_failed_dictation_offers_retry_in_the_menu).
+tray_menu() { # <status line> <Retry enabled>
+  printf '%s' '{"depth":0,"role":"AXMenuBarItem","frame":[900,0,24,24]}\n{"depth":1,"role":"AXMenu"}\n{"depth":2,"role":"AXMenuItem","title":"'"$1"'","enabled":false}\n{"depth":2,"role":"AXMenuItem","title":"Copy last dictation","enabled":true}\n{"depth":2,"role":"AXMenuItem","title":"Retry last dictation","enabled":'"$2"'}\n'
+}
+verdict_is 0 "#1261 AC-1: after a failure Retry is enabled and the top line says why" on_tree "$(tray_menu 'Speech: the rig failed it' true)" tray_failed_verdict
+verdict_is 1 "#1261 AC-3: after a failure Retry greyed out is red" on_tree "$(tray_menu 'Speech: the rig failed it' false)" tray_failed_verdict
+verdict_is 1 "#1261 AC-1: after a failure a top line saying Ready is red" on_tree "$(tray_menu Ready true)" tray_failed_verdict
+verdict_is 0 "#1261 AC-2: after the retry Retry is greyed out and the top line says Ready" on_tree "$(tray_menu Ready false)" tray_done_verdict
+verdict_is 1 "#1261 AC-3: after the retry Retry still enabled is red" on_tree "$(tray_menu Ready true)" tray_done_verdict
+verdict_is 1 "#1261 AC-2: after the retry the failure still on the top line is red" on_tree "$(tray_menu 'Speech: the rig failed it' false)" tray_done_verdict
+verdict_is 1 "#1261: a menu without Retry is red" on_tree '{"depth":1,"role":"AXMenu"}\n{"depth":2,"role":"AXMenuItem","title":"Ready","enabled":false}\n' tray_done_verdict
+verdict_is 1 "#1261: Retry with no state read is red, not greyed out" on_tree '{"depth":2,"role":"AXMenuItem","title":"Ready","enabled":false}\n{"depth":2,"role":"AXMenuItem","title":"Retry last dictation"}\n' tray_done_verdict
+verdict_is 1 "#1261: a closed menu is red" on_tree '{"depth":0,"role":"AXMenuBarItem","frame":[900,0,24,24]}\n' tray_done_verdict
+if [ "$(on_tree "$(tray_menu Ready true)" tray_point)" = "912 12" ]; then
+  pass "#1261: the click goes to the middle of the menu-bar icon"
+else
+  fail "#1261: the click goes to the middle of the menu-bar icon"
+fi
+verdict_is 1 "#1261: no icon read gives no point to click" on_tree '{"error":"the app has no menu-bar icon"}\n' tray_point
+# The whole test, with stand-ins for the app: green as the app is, red with set_retry's two values
+# flipped (AC-3), and red when Retry is chosen and nothing is retried.
+retry_run() { # <enabled after a failure> <enabled after the retry> <state after Retry>
+  (
+    offered=$1 after=$2 next=$3
+    setup "tray-$1-$2-$3" > /dev/null
+    mkdir -p "$work/panel"
+    RIG_READER=stand-in
+    pid=1
+    echo none > "$work/state"
+    speech_fault() { true; }
+    press() { echo failed > "$work/state"; }
+    newest_failed() { if [ "$(cat "$work/state")" = failed ]; then echo 7; else echo 0; fi; }
+    dictation_state() { cat "$work/state"; }
+    pill_settled() { true; }
+    clear_pill() { :; }
+    real_gesture() { true; }
+    tray_read() {
+      if [ "$(cat "$work/state")" = failed ]; then tray_menu "Speech: no" "$offered"; else tray_menu Ready "$after"; fi \
+        | { IFS= read -r lines || :; printf '%b' "$lines"; } > "$work/panel/tray.jsonl"
+    }
+    tray_closed() { true; }
+    tray_choose() { echo "$next" > "$work/state"; }
+    a_failed_dictation_offers_retry_in_the_menu > /dev/null 2>&1
+    grep -E '^(not )?ok ' "$tap"
+  )
+}
+retry_is() { # <want: ok|not ok> <name> <retry_run args...>
+  local got
+  got=$(retry_run "$3" "$4" "$5")
+  if [ "$got" = "$1 a_failed_dictation_offers_retry_in_the_menu" ]; then pass "$2"; else fail "$2 (said: $got)"; fi
+}
+retry_is ok "#1261: enabled after the failure, greyed out after the retry: green" true false "done"
+retry_is "not ok" "#1261 AC-3: the two values flipped are red" false true "done"
+retry_is "not ok" "#1261 AC-3: only the value after the retry flipped is red" true true "done"
+retry_is "not ok" "#1261 AC-3: only the value after the failure flipped is red" false false "done"
+retry_is "not ok" "#1261 AC-2: Retry chosen and the dictation still failed is red" true false failed
 # AC-7 (5.7, R-9): Dictations follows a new dictation (panel_dictations_follow_new_ones).
 dict_tab='{"depth":1,"id":"tab:dictations","role":"AXRadioButton","title":"Dictations","value":1}\n'
 todo_tab='{"depth":1,"id":"tab:todo","role":"AXRadioButton","title":"To do","value":1}\n'
