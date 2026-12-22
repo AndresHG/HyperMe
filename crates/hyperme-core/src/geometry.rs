@@ -2575,17 +2575,27 @@ mod tests {
         );
     }
 
-    /// #1239 AC-3 (review): the older hop, to a side that holds the whole remembered size, does not
-    /// flip either when Hyper moves a few points where both sides hold about that size.
+    /// #1239 AC-3 (reviews): neither hop flips when Hyper moves a few points where the two sides
+    /// are equal: both about the whole remembered size, or both about the smallest usable one.
     #[test]
-    fn panel_hop_to_the_whole_size_does_not_flip() {
-        // Where the two sides are equal: 492.5 pt up and down, then 688 pt left and right.
-        for (x, y, width, height) in [(300.0, 433.5, 420.0, 492.0), (708.0, 300.0, 688.0, 420.0)] {
+    fn panel_between_two_equal_sides_does_not_flip() {
+        let small = Rect {
+            x: 0.0,
+            y: 0.0,
+            width: 1280.0,
+            height: 728.0,
+        };
+        // 492.5 pt up and down, 688 pt left and right, then 397 to 403 pt up and down.
+        for (area, x, y, width, height) in [
+            (LAPTOP, 300.0, 433.5, 420.0, 492.0),
+            (LAPTOP, 708.0, 300.0, 688.0, 420.0),
+            (small, 900.0, 313.0, 420.0, 520.0),
+        ] {
             let saved = Size { width, height };
             let (mut frame, mut side, mut hops) = (cell_at(x, y), PanelSide::UpLeft, 0);
             for n in 0..40 {
                 let d = if n % 2 == 0 { -4.0 } else { 4.0 };
-                let f = follow(cell_at(x + d, y + d), frame, side, saved, &[LAPTOP], None).unwrap();
+                let f = follow(cell_at(x + d, y + d), frame, side, saved, &[area], None).unwrap();
                 // The first two lay it out.
                 hops += usize::from(f.hopped && n > 1);
                 (frame, side) = (f.frame, f.side);

@@ -1249,7 +1249,7 @@ close_if_open() {
 hop_step() {
   local d="$panel6/hop" grip rest=""
   click_hyper "run 2f" && until_n 10 panel_read || return 0
-  cp "$work/panel/tree.jsonl" "$d/opened.jsonl"
+  cp "$work/panel/tree.jsonl" "$d/$1-opened.jsonl"
   if grip=$(grip_point "$work/panel/tree.jsonl" "$hyper_at"); then
     # shellcheck disable=SC2086 # the grip's "x y"
     "$gesture" drag $grip "${2:-${grip% *}}" "${3:-${grip#* }}" 1 > "$d/$1-grip.txt" 2>&1 || true
