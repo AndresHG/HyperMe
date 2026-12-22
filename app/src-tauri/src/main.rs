@@ -887,78 +887,154 @@ mod tests {
         }
     }
 
-    /// The code of `source` that runs while a guard from `lock(` is held: to the end of the
-    /// guard's block, or its `drop` there, when a `let` keeps it; otherwise to the end of the
-    /// statement, a `match` or `if let` with its block.
-    fn under_the_lock(source: &str) -> Vec<String> {
-        let code: String = source
-            .lines()
-            .filter(|l| !l.trim_start().starts_with("//"))
-            .map(|l| format!("{l}\n"))
-            .collect();
-        let locks = code.match_indices("lock(").filter(|(at, _)| {
-            let before = &code[..*at];
-            !before.ends_with("fn ")
-                && !before.ends_with(|c: char| c == '.' || c == '_' || c.is_alphanumeric())
-        });
-        locks
-            .map(|(at, _)| {
-                let line = &code[code[..at].rfind('\n').map_or(0, |n| n + 1)..at];
-                let call = &code[at..at + code[at..].find(')').unwrap() + 1];
-                let rest = &code[at + call.len()..];
-                let kept = rest.starts_with(';').then(|| {
-                    let name = line
-                        .trim()
-                        .trim_start_matches("let ")
-                        .trim_start_matches("mut ");
-                    format!("drop({})", name.trim_end_matches('=').trim_end())
-                });
-                let mut depth = 0;
-                let mut end = rest.len();
-                for (i, c) in rest.char_indices() {
-                    match c {
-                        '{' | '(' | '[' => depth += 1,
-                        '}' | ')' | ']' => depth -= 1,
-                        _ => {}
-                    }
-                    let over = match &kept {
-                        Some(drop) => depth == 0 && rest[i..].starts_with(drop.as_str()),
-                        None => depth == 0 && (c == ';' || c == '}'),
-                    };
-                    if over || depth < 0 {
-                        end = i;
-                        break;
-                    }
-                }
-                format!("{line}{call}{}", &rest[..end])
-            })
-            .collect()
+    /// Whether `code` calls `name` (a function of the same file, or a method written `.name`), not
+    /// a longer name or another module's.
+    fn calls(code: &str, name: &str) -> bool {
+        code.match_indices(&format!("{name}(")).any(|(at, _)| {
+            let before = &code[..at];
+            name.starts_with('.')
+                || !(before.ends_with("fn ")
+                    || before.ends_with(|c: char| ".:_".contains(c) || c.is_alphanumeric()))
+        })
     }
 
-    /// Calls that wait for the main thread: Tauri's menu setters and window and screen getters
-    /// (each posts to it and waits for the answer, with no timeout), and `runtime.rs`'s own
-    /// functions that make one.
-    const WAITS_FOR_MAIN: [&str; 14] = [
-        ".set_text(",
-        ".set_enabled(",
-        ".set_checked(",
-        ".is_visible(",
-        ".is_focused(",
-        ".scale_factor(",
-        ".outer_position(",
-        ".outer_size(",
-        ".inner_size(",
-        "_monitor(",
-        "cursor_position(",
-        "primary_work_area(",
-        "card_room(",
-        "pointer_over_pill(",
+    /// `code` without what it only hands over to run later: a spawned task, one posted to the
+    /// main thread, the sheet keys' sink.
+    fn runs_now(code: &str) -> String {
+        let mut left = code.to_owned();
+        for later in ["spawn(", "run_on_main_thread(", "ordered("] {
+            while let Some(at) = left.find(later) {
+                let mut depth = 0;
+                let end = left[at..].char_indices().find_map(|(i, c)| {
+                    depth += i32::from(c == '(') - i32::from(c == ')');
+                    (c == ')' && depth == 0).then_some(at + i + 1)
+                });
+                left.replace_range(at..end.unwrap_or(left.len()), "later");
+            }
+        }
+        left
+    }
+
+    /// `source` without its comment lines.
+    fn without_comments(source: &str) -> String {
+        let lines = source.lines().filter(|l| !l.trim_start().starts_with("//"));
+        lines.map(|l| format!("{l}\n")).collect()
+    }
+
+    /// The code that runs while a guard from `lock(` is held: to the end of the guard's block, or
+    /// its `drop` there, when a `let` keeps it; otherwise to the end of the statement, a `match`
+    /// or `if let` with its block, a plain `if` without (its condition's guard goes first). What
+    /// follows a `drop` in an inner block, to that block's end, is left out.
+    fn under_the_lock(code: &str) -> Vec<String> {
+        let mut spans = Vec::new();
+        for (at, _) in code.match_indices("lock(") {
+            let line = &code[code[..at].rfind('\n').map_or(0, |n| n + 1)..at];
+            if line.ends_with("fn ")
+                || line.ends_with(|c: char| c == '.' || c == '_' || c.is_alphanumeric())
+            {
+                continue;
+            }
+            let call = &code[at..at + code[at..].find(')').unwrap() + 1];
+            let rest = &code[at + call.len()..];
+            let start = line.trim();
+            // `let shared = lock(app);`, or a reference into it, which keeps it as long.
+            let kept = start.starts_with("let ")
+                && (rest.starts_with(';') || start.ends_with('&') || start.ends_with("&mut *"));
+            let name = start.trim_start_matches("let ").trim_start_matches("mut ");
+            let dropped = format!("drop({})", name.split(' ').next().unwrap());
+            let plain_if =
+                start.trim_start_matches("} else ").starts_with("if") && !start.contains("let ");
+            let arm = start.ends_with("=>");
+            let (mut blocks, mut parens) = (0, 0);
+            let mut gone_in = None;
+            let mut held = format!("{line}{call}");
+            for (i, c) in rest.char_indices() {
+                let top = blocks == 0 && parens == 0;
+                match c {
+                    '{' if top && plain_if => {}
+                    '{' => blocks += 1,
+                    '}' => blocks -= 1,
+                    '(' | '[' => parens += 1,
+                    // A `)` that closes a call around the lock does not end the statement.
+                    ')' | ']' => parens = (parens - 1).max(0),
+                    _ => {}
+                }
+                let drops = kept && gone_in.is_none() && rest[i..].starts_with(&dropped);
+                let over = if kept {
+                    drops && blocks == 0
+                } else {
+                    (top && plain_if && c == '{')
+                        || (blocks == 0 && parens == 0 && (";}".contains(c) || (arm && c == ',')))
+                };
+                if over || blocks < 0 {
+                    break;
+                }
+                if drops {
+                    gone_in = Some(blocks);
+                }
+                gone_in = gone_in.filter(|inner| blocks >= *inner);
+                if gone_in.is_none() {
+                    held.push(c);
+                }
+            }
+            spans.push(held);
+        }
+        spans
+    }
+
+    /// Tauri's calls that wait for the main thread: menu setters, window and screen getters. Each
+    /// posts to it and waits for the answer, with no timeout. Not `emit_to`, `set_size` or
+    /// `set_position`, which only post.
+    const WAITS_FOR_MAIN: [&str; 15] = [
+        ".set_text",
+        ".set_enabled",
+        ".set_checked",
+        ".is_visible",
+        ".is_focused",
+        ".scale_factor",
+        ".outer_position",
+        ".outer_size",
+        ".inner_position",
+        ".inner_size",
+        ".current_monitor",
+        ".primary_monitor",
+        ".available_monitors",
+        ".monitor_from_point",
+        ".cursor_position",
     ];
 
+    /// The spans of `source` under the lock that make one of those calls, or call one of its own
+    /// functions that does, at any depth.
     fn waits_under_the_lock(source: &str) -> Vec<String> {
-        under_the_lock(source)
+        let code = without_comments(source);
+        let functions: Vec<(&str, String)> = code
+            .match_indices("fn ")
+            .filter_map(|(at, _)| {
+                let from = &code[at + 3..];
+                let name = &from[..from.find(['(', '<'])?];
+                let line = &code[code[..at].rfind('\n').map_or(0, |n| n + 1)..at];
+                let indent = &line[..line.len() - line.trim_start().len()];
+                let body = &from[..from.find(&format!("\n{indent}}}\n"))?];
+                Some((name, runs_now(body)))
+            })
+            .collect();
+        let mut waits: Vec<&str> = WAITS_FOR_MAIN.to_vec();
+        loop {
+            let found: Vec<&str> = functions
+                .iter()
+                .filter(|(name, body)| {
+                    !waits.contains(name) && waits.iter().any(|w| calls(body, w))
+                })
+                .map(|(name, _)| *name)
+                .collect();
+            if found.is_empty() {
+                break;
+            }
+            waits.extend(found);
+        }
+        under_the_lock(&code)
             .into_iter()
-            .filter(|held| WAITS_FOR_MAIN.iter().any(|call| held.contains(call)))
+            .filter(|held| waits.iter().any(|w| calls(&runs_now(held), w)))
             .collect()
     }
 
@@ -977,22 +1053,33 @@ mod tests {
     /// The check above sees each shape a guard is held in, and not a call made after it is gone.
     #[test]
     fn the_lock_check_sees_every_shape_of_a_held_guard() {
+        let place = "fn place(app: &A) {\n    area(app);\n}\n\
+                     fn area(app: &A) {\n    app.primary_monitor();\n}\n";
         for held in [
-            "{ let _ = lock(app).menu.status.set_text(line); }",
-            "{ let _ = lock(app).menu.status.clone().set_text(line); }",
-            "{ let shared = lock(&app);\n if on { shared.menu.retry.set_enabled(on); } }",
-            "{ let shared = lock(&app);\n if on { drop(shared); return; }\n item.set_text(line); }",
-            "{ if let Some(item) = lock(app).item.as_ref() { item.set_text(line); } }",
-            "{ match lock(app).kind() { Some(_) => item.set_text(line), None => {} } }",
+            "let _ = lock(app).status.set_text(line);",
+            "let _ = lock(app).status.clone().set_text(line);",
+            "let shared = lock(&app);\nif on { shared.retry.set_enabled(on); }",
+            "let shared = lock(&app);\nif on { drop(shared); return; }\nitem.set_text(line);",
+            "let menu = &lock(app).menu;\nmenu.status.set_text(line);",
+            "let shared = &mut *lock(app);\nshared.status.set_text(line);",
+            "if let Some(item) = lock(app).item.as_ref() { item.set_text(line); }",
+            "match kind(&lock(app)) { Some(_) => item.set_text(line), None => {} }",
+            "let shared = lock(app);\nplace(app);",
         ] {
-            assert_eq!(waits_under_the_lock(held).len(), 1, "{held}");
+            let code = format!("{place}fn f() {{\n{held}\n}}\n");
+            assert_eq!(waits_under_the_lock(&code).len(), 1, "{held}");
         }
         for free in [
-            "{ let item = lock(app).menu.status.clone();\n item.set_text(line); }",
-            "{ let item = { let shared = lock(app);\n shared.item.clone() };\n item.set_text(line); }",
-            "{\n let shared = lock(app);\n let item = shared.item.clone();\n drop(shared);\n item.set_text(line); }",
+            "let item = lock(app).status.clone();\nitem.set_text(line);",
+            "let item = {\nlet shared = lock(app);\nshared.item.clone()\n};\nitem.set_text(line);",
+            "let shared = lock(app);\nlet item = shared.item.clone();\ndrop(shared);\nitem.set_text(line);",
+            "if lock(app).busy { place(app); }",
+            "let shared = lock(app);\nreplace(app);\nwindow.set_size(size);",
+            "let shared = lock(app);\nif gone {\ndrop(shared);\nplace(app);\nreturn;\n}\nshared.view = view;",
+            "if let Some(card) = lock(app).notice.take() { spawn(async move { place(app); }); }",
         ] {
-            assert_eq!(waits_under_the_lock(free), Vec::<String>::new(), "{free}");
+            let code = format!("{place}fn f() {{\n{free}\n}}\n");
+            assert_eq!(waits_under_the_lock(&code), Vec::<String>::new(), "{free}");
         }
     }
 

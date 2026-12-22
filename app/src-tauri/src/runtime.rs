@@ -4916,6 +4916,7 @@ mod tests {
             "nobody waited for the main thread"
         );
         set("No dictation yet", &mut |task| task());
+        assert_eq!(MENU.lock().unwrap().last().unwrap(), "No dictation yet");
         posted.drain(..).for_each(|task| task());
         assert_eq!(MENU.lock().unwrap().last().unwrap(), "No dictation yet");
         // Two from other threads: both posted, shown in their order.
