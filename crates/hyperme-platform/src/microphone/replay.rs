@@ -1046,26 +1046,31 @@ mod tests {
 
     /// #1224 AC-4: the first sample the microphone reports at the first frame, on its own
     /// clock, lands on the rig's own first sample within 1 ms; the first frame comes 20 ms or
-    /// more after it, so the frame's time overstates the start.
+    /// more after it, so the frame's time overstates the start. Also when the prepared stream
+    /// fails at key-down and the start builds another (review 1).
     #[test]
     fn the_reported_first_sample_matches_the_rig() {
-        let mut rig = Rig::prepared(Scenario::new(Clip::name_first(), vec![Device::built_in()]));
-        let dictation = rig.dictate();
-        let frame = dictation.first_frame.expect("a frame came");
-        let ago = dictation
-            .first_sample_ago
-            .expect("the microphone knew its first sample");
-        let reported = frame - ago;
-        let truth = rig.first_sample();
-        assert!(
-            reported.abs_diff(truth) <= Duration::from_millis(1),
-            "reported {reported:?}, the rig {truth:?}"
-        );
-        assert!(
-            frame - truth >= Duration::from_millis(20),
-            "first frame {:?} after the sample",
-            frame - truth
-        );
+        for play_fails in [0, 1] {
+            let mut scenario = Scenario::new(Clip::name_first(), vec![Device::built_in()]);
+            scenario.inputs[0].play_fails = play_fails;
+            let mut rig = Rig::prepared(scenario);
+            let dictation = rig.dictate();
+            let frame = dictation.first_frame.expect("a frame came");
+            let ago = dictation.first_sample_ago.unwrap_or_else(|| {
+                panic!("no first sample was known, play fails {play_fails}");
+            });
+            let reported = frame - ago;
+            let truth = rig.first_sample();
+            assert!(
+                reported.abs_diff(truth) <= Duration::from_millis(1),
+                "reported {reported:?}, the rig {truth:?}, play fails {play_fails}"
+            );
+            assert!(
+                frame - truth >= Duration::from_millis(20),
+                "first frame {:?} after the sample, play fails {play_fails}",
+                frame - truth
+            );
+        }
     }
 
     /// AC-2 and AC-3: the kind of a prepared input is learnt at launch, off key-down, and known
