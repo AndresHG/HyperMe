@@ -146,8 +146,8 @@ pub trait Microphone {
         None
     }
 
-    /// How the input in use is connected: `built_in`, `wired`, `bluetooth` or `other`, never its
-    /// name or id (#1224). Asked once, with [`first_sample_ago`](Self::first_sample_ago). `None`
+    /// How the input in use is connected: `built_in`, `bluetooth`, `usb`, `virtual` or `other`,
+    /// never its name or id (spec 671 AC-18, #1224). Asked once, with [`first_sample_ago`](Self::first_sample_ago). `None`
     /// when it is not known without asking the system, or would mean waiting.
     fn input_kind(&self) -> Option<&'static str> {
         None

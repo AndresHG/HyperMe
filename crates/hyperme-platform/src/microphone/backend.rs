@@ -45,13 +45,14 @@ pub enum InputKind {
 }
 
 impl InputKind {
-    /// The word a trace keeps (#1224), as few as the measure needs.
+    /// The word a trace keeps (spec 671 AC-18). A display's microphone is a USB input.
     pub fn trace_name(self) -> &'static str {
         match self {
             InputKind::BuiltIn => "built_in",
-            InputKind::Display | InputKind::Usb => "wired",
             InputKind::Bluetooth => "bluetooth",
-            InputKind::Virtual | InputKind::Other => "other",
+            InputKind::Display | InputKind::Usb => "usb",
+            InputKind::Virtual => "virtual",
+            InputKind::Other => "other",
         }
     }
 }

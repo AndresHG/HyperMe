@@ -437,7 +437,9 @@ The trace does not say which kind of input a dictation used, so a Bluetooth day 
 day cannot be told apart. The seam knows the kind since slice 1 (2.2). Slice 2b writes it to the
 dictation's trace as a declared field, one of `built_in`, `bluetooth`, `usb`, `virtual`,
 `other`, or `unknown` when the input was first seen at that key-down, and never a device's name.
-The report gains key-down per kind. It lands after #645's fix, by the same thread, so two
+The report gains key-down per kind. **The field is built** (#1224): `input` on the `mic_start`
+span, read when the first frame arrives, so it is the microphone that recorded; a display's
+microphone is `usb`. The report per kind is left. It lands after #645's fix, by the same thread, so two
 threads are never in the dictation path at once. Without it the report still turns red; it only
 cannot say why.
 

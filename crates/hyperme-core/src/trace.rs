@@ -174,7 +174,8 @@ pub const SCHEMA: &[(&str, &[(&str, Kind)])] = &[
             // #1224: how long before this span closed (the first frame) the first sample was
             // captured, as the microphone told it at that instant.
             ("first_sample_ago_us", Kind::U64),
-            // #1224: how the microphone is connected, one of four words, never its name or id.
+            // Spec 671 AC-18: how the microphone is connected, one of five fixed words or
+            // `unknown`, never its name or id.
             ("input", Kind::Name),
         ],
     ),
@@ -773,16 +774,14 @@ impl DictationTrace {
     }
 
     /// The first captured frame, with what the microphone knows at this instant (#1224): its
-    /// kind and the age of its first sample. The age comes last, so it is read last.
+    /// kind (`unknown` when it cannot tell) and the age of its first sample, read last.
     pub fn first_audio(
         &mut self,
         input: Option<&'static str>,
         first_sample_ago: Option<std::time::Duration>,
     ) {
         if let Some(mic) = self.mic_start.take() {
-            if let Some(input) = input {
-                mic.record("input", input);
-            }
+            mic.record("input", input.unwrap_or("unknown"));
             if let Some(ago) = first_sample_ago {
                 mic.record("first_sample_ago_us", ago.as_micros() as u64);
             }

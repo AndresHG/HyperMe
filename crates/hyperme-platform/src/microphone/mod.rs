@@ -915,7 +915,9 @@ impl<B: InputBackend> Microphone for Capture<B> {
         first_sample_ago(&built.shared, built.device_rate, (core.clock)())
     }
 
-    /// #1224 AC-8: from the cache only, and never waits ([`Core::try_lock`]).
+    /// #1224 AC-8: from the backend's cache only, and never waits for a start or stop
+    /// ([`Core::try_lock`]). The cache has a lock of its own, held for a map read or insert and
+    /// never across a system call; `start` takes it too.
     fn input_kind(&self) -> Option<&'static str> {
         let state = self.core.try_lock()?;
         let kind = self.core.kind_of(state.stream.as_ref()?.id.as_ref())?;

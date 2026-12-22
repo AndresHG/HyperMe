@@ -688,7 +688,7 @@ mod tests {
                 Some(Duration::from_millis(21))
             }
             fn input_kind(&self) -> Option<&'static str> {
-                Some("wired")
+                Some("usb")
             }
         }
         let mic = Muting::new(
@@ -698,7 +698,7 @@ mod tests {
             Duration::ZERO,
         );
         assert_eq!(mic.first_sample_ago(), Some(Duration::from_millis(21)));
-        assert_eq!(mic.input_kind(), Some("wired"));
+        assert_eq!(mic.input_kind(), Some("usb"));
         // A microphone with no clock of its own (the trait's default) tells no first sample and
         // no kind, never a made-up one (#1230 mutants).
         let plain = Muting::new(

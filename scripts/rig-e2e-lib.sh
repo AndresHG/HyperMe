@@ -334,13 +334,15 @@ a_dictation_traces_the_output_mute() {
   fi
 }
 
-# #1224 AC-7: the scripted press's trace holds how the microphone is connected, one of four words,
-# with the age of its first sample, and no other field: never the microphone's name or id.
+# Spec 671 AC-18 and #1224 AC-7: the scripted press's trace holds how the microphone is connected,
+# one of five words (`unknown` too would mean the launch did not learn it), with the age of its
+# first sample, and no other field: never the microphone's name or id. Every such span is so.
 microphone_traced() {
-  [ "$(sql "SELECT count(*) FROM span WHERE name = 'mic_start'
-            AND json_extract(fields, '\$.input') IN ('built_in', 'wired', 'bluetooth', 'other')
-            AND json_extract(fields, '\$.first_sample_ago_us') > 0
-            AND (SELECT count(*) FROM json_each(fields)) = 2")" -ge 1 ] 2> /dev/null
+  [ "$(sql "SELECT count(*) > 0 AND count(*) = sum(
+              coalesce(json_extract(fields, '\$.input'), '') IN ('built_in', 'bluetooth', 'usb', 'virtual', 'other')
+              AND coalesce(json_extract(fields, '\$.first_sample_ago_us'), 0) > 0
+              AND (SELECT count(*) FROM json_each(fields)) = 2)
+            FROM span WHERE name = 'mic_start'")" = 1 ]
 }
 a_dictation_traces_the_microphone_kind() {
   if until_n 30 microphone_traced; then

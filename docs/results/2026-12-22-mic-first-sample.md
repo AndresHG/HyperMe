@@ -33,6 +33,18 @@ Median / 90th percentile (nearest rank), in ms.
 - **Clocks (AC-6):** the trace and the perf marks differ by 1.1 ms at the median, so the check
   (2 ms at the median) passed. On the 16 taps the most they differ is 4.6 ms.
 
+**Two starting points, so two sets of numbers.** Both rows cover the same 20 taps, end at the same
+first sample and use the same percentile rule. The perf marks count from the press; the trace counts
+from when the engine takes the key-down, a little later:
+
+- On 18 taps the trace reads 0.3 to 4.6 ms less, on tap 18 it reads 5.0 ms less, and on tap 19 (load
+  32.6) 43.4 ms less.
+- That is the 1.7 ms between the medians, 57.1 and 55.4.
+- The 90th percentile of 20 is the 18th value. In the marks that is tap 10 (109.5). In the trace, tap
+  19 falls from 131.0 to 87.6 and becomes the 18th. Without tap 19 the two read 109.5 and 108.6.
+
+The next section's query reads the trace, so compare it with the trace row, never with the marks.
+
 The script's own report says 57.2 for all taps: it takes the median of values already rounded to
 0.1 ms. The table is from the unrounded marks.
 
@@ -110,11 +122,13 @@ WITH starts AS (  -- every microphone start, with the end of its recording
   UNION ALL
   SELECT input, 'all', ms FROM gaps WHERE ago_us IS NOT NULL
   UNION ALL
-  SELECT 'all', CASE WHEN gap_s IS NULL THEN 'no previous'
+  SELECT k.input, CASE WHEN gap_s IS NULL THEN 'no previous'
               WHEN gap_s < 10 THEN 'under 10 s'
               WHEN gap_s < 30 THEN '10 to 30 s'
               ELSE '30 s or more' END, ms
-    FROM gaps WHERE ago_us IS NOT NULL
+    FROM gaps JOIN (SELECT 'all' AS input UNION SELECT input FROM gaps) k
+      ON k.input IN ('all', gaps.input)
+   WHERE ago_us IS NOT NULL
 ), ranked AS (
   SELECT input, since_previous, ms,
          ROW_NUMBER() OVER (PARTITION BY input, since_previous ORDER BY ms) AS r,
@@ -133,7 +147,8 @@ SQL
 - **What it counts:** every dictation, question and spoken command whose first sample was logged,
   cancelled ones too, since the microphone started for each. The 90th percentile is the nearest
   rank, as in `scripts/mic-first-sample.sh`. On this run's 20 taps the query gives the script's
-  numbers: 55.4 and 87.6 ms.
+  trace row, 55.4 and 87.6 ms, not its perf-marks row, 57.1 and 109.5 ms ("Two starting points",
+  above).
 - **Time since the previous dictation** is from the end of the last recording to this key-down. This
   run's taps are all 90 s apart, so they measure only a cold microphone, the "30 s or more" row. The
   limits follow the earlier probe, which read 56 ms after a 3 s pause and 72 ms after 30 s
@@ -141,10 +156,16 @@ SQL
 - **Why 100:** with 100 dictations in a row of the result, the true 90th percentile lies between the
   84th and the 96th of what was measured (95% confidence). Under 36 the data gives no upper limit at
   all, so read only the median there. The "all" row gets to 100 first; the rows by gap take longer.
-- **By microphone:** `input` is how the microphone that recorded is connected: `built_in`, `wired`
-  (USB, a display's included), `bluetooth` or `other`, never its name or id. `unknown` is an input
-  HyperMe had not met before that dictation: its kind is learnt after the recording, so that
-  key-down never waits for it. Each kind needs its own 100 for a 90th percentile, as above. The
-  *output's* kind (`output_mute`) is not the same thing: HyperMe can record from the built-in
-  microphone while Bluetooth headphones play.
-- **What it misses:** the wait before the engine takes the key-down (above, tap 19).
+- **By microphone:** `input` is how the microphone that recorded is connected: `built_in`,
+  `bluetooth`, `usb` (a display's included), `virtual` or `other`, never its name or id (spec 671,
+  AC-18). `unknown` is a kind HyperMe could not tell without waiting, usually an input first met at
+  that key-down: its kind is learnt after the recording. A headset in the 3.5 mm jack probably
+  counts as `built_in` (not checked).
+- **Compare two microphones only within the same pause**, in the rows that name both. A headset used
+  after long pauses reads slower than a built-in microphone used in a row even if neither is slower.
+  Each row needs its own 100 for a 90th percentile, as above.
+- **The output's kind is not the microphone's:** HyperMe can record from the built-in microphone
+  while Bluetooth headphones play (`output_mute`).
+- **What it misses:** the wait before the engine takes the key-down (above, tap 19). So these numbers
+  are a lower limit for the time from the press, and the 90th percentile can read well low on a
+  loaded Mac.

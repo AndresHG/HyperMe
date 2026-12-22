@@ -1113,7 +1113,7 @@ mod tests {
         assert_eq!(rig.backend.learns(), 1, "asked twice about one input");
     }
 
-    /// #1224 AC-7 and AC-8: at the first frame the microphone gives the trace one of four words
+    /// #1224 AC-7 and AC-8: at the first frame the microphone gives the trace one of five words
     /// for its kind, from the cache: giving it opens nothing, reads no device list and asks the
     /// system for no kind. An input first seen at key-down gives none, and its word at the next
     /// dictation.
@@ -1125,10 +1125,10 @@ mod tests {
         };
         for (kind, word) in [
             (InputKind::BuiltIn, "built_in"),
-            (InputKind::Display, "wired"),
-            (InputKind::Usb, "wired"),
+            (InputKind::Display, "usb"),
+            (InputKind::Usb, "usb"),
             (InputKind::Bluetooth, "bluetooth"),
-            (InputKind::Virtual, "other"),
+            (InputKind::Virtual, "virtual"),
             (InputKind::Other, "other"),
         ] {
             let device = Device {
@@ -1147,6 +1147,16 @@ mod tests {
         assert_eq!(rig.backend.learns(), 0, "the dictation asked the system");
         rig.backend.advance(MS);
         assert_eq!(rig.dictate().input_kind, Some("built_in"));
+    }
+
+    /// #1224 AC-7: the kind is the recording microphone's, not the system default's: with a
+    /// headset as the default and the Mac's own microphone in its place, it is the Mac's.
+    #[test]
+    fn the_trace_gets_the_kind_of_the_microphone_that_records() {
+        let mut rig = Rig::prepared(macbook_with_headset());
+        let (dictation, devices) = recorded_from(&mut rig);
+        assert_eq!(devices, [0], "the Mac's own microphone records");
+        assert_eq!(dictation.input_kind, Some("built_in"));
     }
 
     /// #1224 AC-8: a start or stop holding the lock as the first frame comes means no kind,
