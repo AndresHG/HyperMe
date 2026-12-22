@@ -22,7 +22,9 @@
 //       Both come from one call each time, never one from AppKit and one from the window server:
 //       slice 0 found AppKit's frame of Hyper up to 12 pt behind the window server's during a
 //       drag (docs/results/2026-12-18-quick-panel-slice-0.md), so only like with like compares.
-//       OUT gets `# usable X Y W H` (the main screen's usable area, top-left points), then one
+//       OUT gets `# usable X Y W H` (the main screen's usable area, top-left points), `# clock MS`
+//       (the wall clock's Unix ms at its 0 ms, so its frames line up with the app's notes, `GET
+//       /rig/panel-log`; spec 1049 slice 6), then one
 //       line a sample, tab-separated: milliseconds since the start, Hyper's x y w h, the panel's
 //       x y w h, `-` for a window not on screen. Last, its own cost, which the record states:
 //       `# cost samples=N seconds=S cpu_ms=C per_second_ms=P` (processor time of this process
@@ -170,6 +172,7 @@ func frames(pid: Int, seconds: Double, out: String) {
     }
     let period: UInt64 = 1_000_000_000 / 60
     let start = DispatchTime.now().uptimeNanoseconds
+    put("# clock \(Int64(Date().timeIntervalSince1970 * 1000))")
     let cpuStart = cpuMs()
     var ids = find(pid)
     // The full list is slow (tens of ms on the runner): a missing window is looked for at most

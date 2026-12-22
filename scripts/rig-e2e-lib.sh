@@ -137,6 +137,9 @@ tests="$tests panel_box_waits_for_a_dictation"
 # The box's claim and the idle close, in a start of their own (`idle`) whose quiet time is
 # PANEL_IDLE_S, not two minutes (HYPERME_RIG_SHEET_IDLE_MS, rig builds only).
 tests="$tests panel_box_takes_a_dictation panel_idle_close"
+# Spec 1049 slice 6 (R-15, R-40): the panel opens at the size the grip left, after the app starts
+# again on the same data folder, in a start of its own (`size`). Added red; slice 6 makes it pass.
+tests="$tests panel_opens_at_the_remembered_size"
 # Spec 1049 AC-10a (slice 5): a nudge that comes while the panel is open is held, in a start of its
 # own (`cards`) with a task due a few minutes after it starts.
 tests="$tests panel_holds_cards"
@@ -1683,6 +1686,12 @@ panel_add_task() {
 panel_point() {
   jq -er --arg id "$2" 'select(.id == $id) | .frame | select(type == "array" and length == 4)
     | "\((.[0] + .[2] / 2) | round) \((.[1] + .[3] / 2) | round)"' "$1" 2> /dev/null | head -1 | grep .
+}
+# panel_window_frame <tree>: the panel window's frame from the reader's lines, "x y w h"; fails
+# when the tree has no window with a frame.
+panel_window_frame() {
+  jq -er 'select(.role == "AXWindow") | .frame | select(type == "array" and length == 4) | map(tostring) | join(" ")' \
+    "$1" 2> /dev/null | head -1 | grep .
 }
 # panel_shown_tab <tree>: the id of the tab shown (value 1 or selected), as panel_tabs_verdict reads it.
 panel_shown_tab() {
@@ -4113,6 +4122,58 @@ panel_idle_close() {
   report "$t" "$why"
 }
 
+# Spec 1049 slice 6 (R-15, R-40): the size the grip leaves is the one the panel opens at, after
+# the app starts again. <first> is the reader's tree of the first opening in a fresh data folder,
+# <again> the tree after the size <w> <h> was saved and the app started again on the same folder.
+# Green when the first opened at 420 by 520 and the second at <w> by <h>, each within 1 pt. Says
+# each fault.
+panel_size_verdict() { # <first> <again> <w> <h>
+  local first again bad=0
+  if ! first=$(panel_window_frame "$1"); then
+    echo "no window frame in the first opening's tree"
+    bad=1
+  elif ! awk -v f="$first" 'BEGIN { split(f, a, " "); d = a[3] - 420; e = a[4] - 520; exit !(d * d <= 1 && e * e <= 1) }'; then
+    echo "the first opening in a fresh data folder was ${first#* * } (w h), not 420 520"
+    bad=1
+  fi
+  if ! again=$(panel_window_frame "$2"); then
+    echo "no window frame in the tree read after the restart"
+    bad=1
+  elif ! awk -v f="$again" -v w="$3" -v h="$4" 'BEGIN { split(f, a, " "); d = a[3] - w; e = a[4] - h; exit !(d * d <= 1 && e * e <= 1) }'; then
+    echo "after a restart the panel opened at ${again#* * } (w h), not at the remembered $3 $4"
+    bad=1
+  fi
+  return "$bad"
+}
+PANEL_SIZE_W=380
+PANEL_SIZE_H=460
+# R-15, R-40 (`size`): the panel opened by the rig's click on Hyper; the size saved through the
+# grip's own event, `resized` with `done` (7.2, kind 8: Swift's mouse-up, the one Rust saves on);
+# the app stopped and started again on the same data folder (as `auto`'s restart is); the panel
+# opened again, its frame read by the accessibility reader.
+panel_opens_at_the_remembered_size() {
+  local t=panel_opens_at_the_remembered_size why
+  if why=$(panel_open); then
+    panel_keep "$t-first"
+    if ! panel_event 8 "{\"w\":$PANEL_SIZE_W,\"h\":$PANEL_SIZE_H,\"done\":true}"; then
+      why="the grip's resized event (done) reached no panel"
+    else
+      sleep 1
+      panel_close
+      keep_keychain size
+      stop
+      if ! launch "$work/size/scenario.toml"; then
+        why="the app did not start again on the size start's folder"
+      elif why=$(panel_open); then
+        panel_keep "$t-again"
+        why=$(panel_size_verdict "$work/panel/$t-first.jsonl" "$work/panel/$t-again.jsonl" "$PANEL_SIZE_W" "$PANEL_SIZE_H")
+      fi
+    fi
+  fi
+  panel_close
+  report "$t" "$why"
+}
+
 # panel_holds_verdict <open> <lit> <card while open> <card after> <its words>: AC-10a (R-53): a
 # card that rose on its own while the panel was open (the task's nudge) did not show, rang Hyper
 # (the mark lit), and rose with its words once the panel closed. Says each fault.
@@ -5082,6 +5143,7 @@ start_of() {
     panel_pop_out_opens_the_row) echo chat ;;
     panel_chat_retry_reads_again | panel_box_waits_for_a_dictation) echo chat ;;
     panel_box_takes_a_dictation | panel_idle_close) echo idle ;;
+    panel_opens_at_the_remembered_size) echo size ;;
     panel_holds_cards) echo cards ;;
     panel_shortcut_hyper_hidden) echo hidden ;;
     a_near_form_of_the_name_routes) echo name ;;

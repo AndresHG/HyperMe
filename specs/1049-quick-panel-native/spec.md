@@ -859,8 +859,8 @@ checks are green.
 | 3 | **To do.** Event line and Join, waiting items with Review, task rows with icons, tick and ⌘Z, the GitHub offer's rules, selection, the grown mail row (#1048), Reply and Draft, panel keys | AC-7, AC-8, part of AC-11 |
 | 4 | **Dictations**, with item 20 | AC-7, part of AC-11 |
 | 5 | **Chat and the ask box**: the Chat tab (thread, New, "Older chats in HyperMe"), focus, Esc in the box told apart from ⌘Tab (a second Esc closes the panel), dictation into the box, ↵ phases, streaming, command cards, links, the opening tab | AC-7 (Chat, `e2e::panel_opens_on_the_right_tab`), AC-9, AC-10, AC-10a |
-| 6 | **Resize, hop and shrink, screens** | AC-5, AC-6 in full, AC-11 |
-| 7 | **The switch**: the web sheet and `HYPERME_NATIVE_PANEL` removed (R-17, R-17a), budgets recorded, the look approved, the theme file and DESIGN.md updated (hover growth as the owner's exception, #683) | AC-12 to AC-17 |
+| 6 | **Resize, hop and shrink, screens**. Not done here, and accepted only while the native panel is off by default: a panel made very tall or very wide can shrink to a few points in a drag and end partly outside the usable area ([#1239](https://github.com/AndresHG/hyperme/issues/1239)); the open, close, tab segment and tab content motions are not built ([#1243](https://github.com/AndresHG/hyperme/issues/1243)) | AC-5 except at those sizes, AC-6 in full, AC-11 except those four motions |
+| 7 | **The switch**, not before #1239 and #1243 are merged: the web sheet and `HYPERME_NATIVE_PANEL` removed (R-17, R-17a), budgets recorded, the look approved, the theme file and DESIGN.md updated (hover growth as the owner's exception, #683) | AC-12 to AC-17, and the rest of AC-5 (#1239) and AC-11 (#1243) |
 
 Slice 2's Mac mutants runs left mutants alive in code only the running app reaches (issue 1107).
 Each row there names the slice, 3 to 6, whose check catches it; each slice closes its rows in its

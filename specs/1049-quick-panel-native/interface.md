@@ -57,9 +57,9 @@ JSON with its length (no bytes for an event with nothing to say), decoded by `qu
 | 5 | `ask_focus` | no bytes (length 0) | yes, a click in the ask field (a request: Rust answers with `hm_panel_focus_box`) |
 | 6 | `ask_release` | no bytes (length 0) | yes, when the field loses the cursor any other way than Esc (⌘Tab): a release that is not Esc, so the typing guard stays |
 | 7 | `pointer_over` | `{"over":true}` | yes, on entering and leaving the panel |
-| 8 | `resized` | `{"w":0,"h":0}` | no (slice 6) |
-| 9 | `grip_reset` | no bytes (length 0) | no (slice 6) |
-| 10 | `placed` | `{"frame":{"x":0,"y":0,"w":0,"h":0},"side":"up_left"}` (side by name: `up_left`, `above`, `up_right`, `down_left`, `below`, `down_right`) | yes, after every placement Swift applied |
+| 8 | `resized` | `{"w":W,"h":H,"done":BOOL}` | slice 6: see "Resize, hop and drop" |
+| 9 | `grip_reset` | no bytes (length 0) | slice 6: a double-click on the grip |
+| 10 | `placed` | `{"frame":{"x":0,"y":0,"w":0,"h":0},"side":"up_left"}` (side by name: `up_left`, `above`, `up_right`, `down_left`, `below`, `down_right`), and `"hyper":{"x":0,"y":0,"w":0,"h":0}`, Hyper's frame then, when the panel is its child | yes, after every placement Swift applied, and at the drop of a drag of Hyper |
 | 11 | `dismissed` | no bytes (length 0) | yes, a click in another app while the panel shows |
 | 12 | `ask_escape` | no bytes (length 0) | slice 5: Esc in the field (never also `ask_release`). While the box's dictation listens Rust cancels it first, as the web sheet's Esc does (`QuickSheet.svelte`'s `askKeys`); either way the keyboard then goes back with the text kept and the panel keys are held again, so a second Esc (through the key holder) closes the panel (5.4) |
 
@@ -83,7 +83,55 @@ number that is not finite returns 0 and writes nothing. Slice 2 builds and tests
 calls it from the drag loop.
 
 The context, all `f64`: `[1 (version), flip, saved_w, saved_h, n, then n × (x, y, w, h)]`, each
-screen's usable area as Rust computes it (Dock and menu-bar rules), in AppKit points.
+screen's usable area as Rust computes it (Dock and menu-bar rules), in AppKit points. `saved_w` and
+`saved_h` are the remembered size (slice 6), read on every open; Rust sends the context again when
+the grip is let go or reset.
+
+## Resize, hop and drop (slice 6)
+
+Still `"v": 1`; nothing of this has shipped.
+
+- `resized` (kind 8) payload is `{"w":W,"h":H,"done":BOOL}`. Swift sends the pointer's live size
+  per frame while the grip is dragged, `done: false`, and once with `done: true` on the mouse-up.
+  `done` is always sent. The size is the one that keeps the grip under the pointer with the
+  corner beside Hyper fixed; on a panel centred over Hyper (the bottom centre), which grows
+  evenly both ways, that is twice the pointer's move across. The grip's corner and that count
+  hold from the press to the release. The size may be zero or less (the pointer past the panel's
+  other edge): Rust takes the minimum.
+- Rust answers each `resized` with `hm_panel_place` (hop false): the frame clamped to the
+  minimum (`geometry::SHEET_MIN`, 360 by 400) and the room on the panel's side, 12 pt inside the
+  usable area of the screen under Hyper's middle (R-39; the minimum gives way to a smaller
+  room), keeping the corner beside Hyper fixed (R-38): beside Hyper the corner next to it;
+  straight above or below, the edge on the side the panel leans to, or its middle when it is
+  centred over Hyper, sliding the other way at the margin (`geometry::panel_resize`). The side
+  never changes. Every size of one drag is laid from the frame the panel had when the grip was
+  taken (`Panel.grip`), so wider and back gives the same frame. Rust saves the size the panel
+  shows only on `done: true` (setting `quick_panel_size {w,h}`, default
+  `geometry::SHEET_DEFAULT`, 420 by 520; a value that is not finite counts as the default), one
+  write per resize.
+- `grip_reset` (kind 9): Rust saves 420 by 520 and sends `hm_panel_place` at that size, hop
+  false (clamped to the room the same way; the remembered size is 420 by 520 even where the
+  room shows it smaller). Swift springs to that place over 180 ms; no other place springs.
+- A resize counts as a touch: the two quiet minutes start again.
+- `placed` (kind 10) during a drag of Hyper with a side other than Rust's (`Panel.side`): a hop.
+  Rust takes the side and Hyper's sheet side follows it (`native_bubble::mac::sync_sheet`, the
+  #1107 row).
+- At the drop Swift makes one last sample at Hyper's real frame and sends `placed`, just before
+  Hyper's own `dragEnded`. A slide along the edge depends on the whole way, so Rust never works
+  the frame out from the drop. The two events come through two callbacks, in any order: Rust keeps
+  `frame` and `hyper` together, and Hyper's events move the panel's frame by Hyper's move from
+  that `hyper`, so either order gives the same frame.
+- `drag_ended` keeps the side, through the glide after the drop too (Q-3: nothing is chosen again
+  until the panel closes), and restarts the idle clock from the drop. One exception: let go inside
+  the 400 ms hold (a flick) with less than `SHEET_MIN` on its side, the panel makes the hop the
+  drag had already forced once the glide is over, when the other side has room for the remembered
+  size.
+- The remembered size lives in the data folder's `quick-panel.json`,
+  `{"quick_panel_size":{"w":W,"h":H}}` (window state, like Hyper's `bubble-place.json`, not in
+  `config.toml`). A rig run seeds it there before the app starts.
+- The rig's shortened idle close is `HYPERME_RIG_SHEET_IDLE_MS` (`rig::sheet_idle`, read once in a
+  rig build under an accepted scenario; `sheet_panel::idle_time`). It covers the native panel too
+  (`runtime::watch_sheet_idle`); a build without the rig never reads it.
 
 ## The model, version 1
 
