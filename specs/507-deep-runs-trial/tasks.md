@@ -1,8 +1,8 @@
 # Slices: the deep-runs trial
 
 Spec: [spec.md](spec.md). Each slice is one pull request into `master`, useful or harmless on its own,
-with the switch off by default. None starts until the owner has said yes to the refreshed spec (section
-12, O-1 and O-2). Each follows the build path (`CLAUDE.md`): tests first citing their `AC-n`, clean-context
+with the switch off by default. The owner said yes to the
+refreshed spec on 22 December 2026 (section 12, O-1 and O-2). Each follows the build path (`CLAUDE.md`): tests first citing their `AC-n`, clean-context
 review, verifier. Every review is told the costly failure: **an agent that can write, send, run a command or
 read a secret, or private words leaving in a web query.**
 
@@ -25,7 +25,7 @@ the real Claude Code on this Mac, in place of Anthropic. Fixtures are invented.
 ## Order
 
 - **3 can start first, before anything else is answered:** it changes no behaviour and stands without deep
-  runs. **1 is the first slice of deep runs itself**; it starts on his yes and waits for nothing else.
+  runs. **1 is the first slice of deep runs itself**; it waits for nothing else.
 - 1, then 2, then 4, one after another: they share `crates/hyperme-core/src/deep/`. 3 runs beside any of them.
 - 5, 6 and 7 one after another, and **after** PR #1232 (spec 1049, slice 6) and the pill-motion slices 1 to 4
   (spec 1192; its slice 4 reworks the cards) have merged. Each new card then checks its click with

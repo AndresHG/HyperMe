@@ -6,8 +6,10 @@ after reading the terms sentence of section 12, which he acknowledged. He asked 
 important feature that we will be using in a lot of places". Two rounds of architect and critic
 passes in clean contexts and the General Coordinator's build-path check (section 14).
 **Refreshed on 22 December 2026** against that day's master and Claude Code 2.1.352 (section 0). What he
-decided is unchanged; the lines tagged **[22 Dec]** are new or changed and **wait for his yes**
-(section 12, "Questions of 22 December"). Nothing is built. The slices are in
+decided is unchanged; the lines tagged **[22 Dec]** are new or changed. **He approved the refresh the same day**
+("adelante", in the coordinator's session, to O-1 and O-2 asked together with their two risks; section 12,
+"Questions of 22 December"). O-6 has not been asked and stays refused; O-3, O-4, O-7 and O-8 are defaults he can
+still veto. The slices are in
 [tasks.md](tasks.md); the trial day waits for his word.
 **Issue:** [#507](https://github.com/AndresHG/hyperme/issues/507). **Size:** L by process (the
 owner's request): an outside agent with the user's folders, a card that answers it, and more than
@@ -953,14 +955,17 @@ coordinator:
 
 ### Questions of 22 December 2026
 
-For the owner, through the coordinator. Until he answers, the lines tagged [22 Dec] are proposals.
+Asked by the coordinator. **O-1 and O-2: approved by the owner, 22 December 2026** ("adelante"), after he was told
+that old permissions stay out of a run, that HyperMe checks each action, and the two risks: reworded text can
+still reach the web, and Anthropic's terms do not say outright that this use is fine. **O-3, O-4, O-7, O-8:** the
+default stands unless he vetoes it. **O-6:** not asked yet, so refused. **O-5:** before 0.4 is released.
 
-- **O-1 (blocking). Which of your tools a run can use.** A safe run sees the tool servers written in Claude
+- **O-1 (approved, 22 December 2026). Which of your tools a run can use.** A safe run sees the tool servers written in Claude
   Code's own file on your Mac. By the documentation it does not see connectors you added on claude.ai; plugins and
   your personal instructions file did not load in our tests. You had said "everything it has". Recommended: accept that for the trial, and write in
   the file the one or two servers the day needs. The other way, letting Claude Code load your whole setup,
   also loads permissions you once gave it, and in our test one of those let a send go through unasked.
-- **O-2 (blocking). The refreshed spec.** It is stricter than the one approved: HyperMe decides every call
+- **O-2 (approved, 22 December 2026). The refreshed spec.** It is stricter than the one approved: HyperMe decides every call
   before it runs, and only runs a Claude Code version it has tested.
 - **O-3 (default and veto). Where Deep draft is.** On the draft you are looking at, not also on each mail row.
 - **O-4 (default and veto). Several projects.** The start card shows the first and 1 to 4 pick another.
