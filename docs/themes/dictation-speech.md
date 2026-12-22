@@ -224,7 +224,13 @@ how Hyper shows that it is listening ([hyper-panel-look.md](hyper-panel-look.md)
   **Unverified:** the real state after a signer change and a real grant; they wait for the
   owner's sitting at the end of 0.3.1. Also unverified: whether a probe tap sees keys after a
   grant made while HyperMe runs, or only after a reopen (the card says to reopen).
-- Key-down to recording is over budget ([#441](https://github.com/AndresHG/hyperme/issues/441)); the slowest tenth of dictations misses
+- Key-down to recording is over budget ([#441](https://github.com/AndresHG/hyperme/issues/441)). Until #1224 the log measured the first 20 ms
+  frame, about 21 ms after the first captured sample that spec 25 AC-2 names. The owner chose on
+  22 December 2026 to log the first sample and set the target from real use; the coordinator set
+  the count that day at 100 dictations, about two weeks, from the next release on
+  ([research](../research/2026-12-22-mic-start.md)). Twenty taps on an idle microphone that day: first
+  sample 57 ms at the median and 110 ms at the 90th, 54.5 and 76 ms without the four taps under load
+  ([results](../results/2026-12-22-mic-first-sample.md)). The slowest tenth of dictations misses
   800 ms ([#631](https://github.com/AndresHG/hyperme/issues/631)).
 - Cleaning text in pieces while the user speaks ([#220](https://github.com/AndresHG/hyperme/issues/220),
   [research](../research/2026-12-01-streaming-cleanup.md)).
@@ -281,7 +287,7 @@ how Hyper shows that it is listening ([hyper-panel-look.md](hyper-panel-look.md)
 
 | Measure | Target | Measured by |
 | --- | --- | --- |
-| Key-down to recording | under 50 ms | the trace store; `scripts/gate-391.sh` |
+| Key-down to recording | under 50 ms (to be restated from real use of `first_sample_ms`, owner, 22 December 2026; 100 dictations) | the trace store's `first_sample_ago_us` and `timing.tsv`'s `first_sample_ms` (#1224); `scripts/gate-391.sh`; the idle-gap run `scripts/mic-first-sample.sh` |
 | Key release to cleaned text | under 800 ms | the trace store; `crates/hyperme-quality` |
 
 Idle memory and CPU are in [platform-build-tests.md](platform-build-tests.md).
