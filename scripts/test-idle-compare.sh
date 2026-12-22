@@ -52,6 +52,9 @@ cat > "$work/sampler" <<'SH'
 #!/bin/sh
 if [ "$3" = 0 ]; then
   if [ -f "$SAMPLES/warm" ]; then cat "$SAMPLES/warm"; else sed -n 1p "$SAMPLES/$1"; fi
+  # Its other lines (slice 0b (a) checks them): warm.extra, else the side's first round's.
+  if [ -f "$SAMPLES/warm.extra" ]; then tr ';' '\n' < "$SAMPLES/warm.extra"
+  elif [ -f "$SAMPLES/$1.extra" ]; then sed -n 1p "$SAMPLES/$1.extra" | tr ';' '\n'; fi
   exit 0
 fi
 sed -n "${3}p" "$SAMPLES/$1"
@@ -484,7 +487,7 @@ unset FAKE_HELPER
 # side whose main process is flat; the CPU (seconds, every process) and the helpers' footprint
 # (KiB, split over the three kinds) are the side's in every round.
 stage_line() { # SIDE VIEW
-  if [ "$1" = after ]; then echo "3008x1692 120x32 seen moving $2"; else echo "120x32 120x32 seen moving $2"; fi
+  if [ "$1" = after ]; then echo "3008x1692 120x32 1 seen moving $2"; else echo "120x32 120x32 1 seen moving $2"; fi
 }
 app_line() { # HELPERS_KIB [MAIN_KIB]
   main_kib=${2:-20480}
@@ -540,8 +543,8 @@ set -e
 
 # The pass, and the report's evidence: each side's web view, helpers and numbers.
 stage_is "the same numbers pass" 0 stage "$worst" "verdict: PASS"
-grep -q "^| at rest | unset | 1 | 3 | 32.0 | 20.0 | 0.100 | 120x32 | 120x32 |$" "$work/out" &&
-  grep -q "^| at rest | worst | 3 | 3 | 32.0 | 20.0 | 0.100 | 3008x1692 | 120x32 |$" "$work/out" &&
+grep -q "^| at rest | unset | 1 | 3 | 32.0 | 20.0 | 0.100 | 120x32 | 120x32 | 1 |$" "$work/out" &&
+  grep -q "^| at rest | worst | 3 | 3 | 32.0 | 20.0 | 0.100 | 3008x1692 | 120x32 | 1 |$" "$work/out" &&
   pass "slice 0b (a): the report holds each round's helpers, footprints, CPU and real web view size" ||
   fail "slice 0b (a): report rows: $(cat "$work/out")"
 # Memory: the helpers' difference times 4 is under 10 MB, so 2560 KiB is out and 2559 is in.
@@ -555,6 +558,20 @@ stage_is "the memory rule holds for the working pill too" 1 mem-work "$working" 
 samples mem-main "$same" "$same"
 extra mem-main "$(w3 "$(stage_round before none 0.60 32768)")" "$(w3 "$(stage_round after none 0.60 35840 10240)")"
 stage_is "a smaller main process does not hide the helpers' growth" 1 mem-main "$worst" "verdict: FAIL (memory)"
+# The app's own process is on a line of its own and is no part of the spec's rule; growing by
+# 10 MB at scale 2 it ends the run inconclusive, and never hides a fail.
+main_set() { # NAME AFTER_MAIN_KIB AFTER_HELPERS_KIB
+  samples "$1" "$same" "$same"
+  extra "$1" "$(w3 "$(stage_round before none 0.60 32768)")" "$(w3 "$(stage_round after none 0.60 "$3" "$2")")"
+}
+main_set app-at 23040 32768
+stage_is "the app's own process 2.5 MB more (10 MB at scale 2) is inconclusive" 2 app-at "$worst" "verdict: INCONCLUSIVE (the app's own process grew)"
+grep -q "^app's own process: unset 20.00 MB, worst 22.50 MB; the difference times 4 is 10.00 MB" "$work/out" &&
+  pass "slice 0b (a): the app's difference is on a line of its own" || fail "slice 0b (a): the app's line: $(cat "$work/out")"
+main_set app-in 23039 32768
+stage_is "the app's own process just under 2.5 MB more passes" 0 app-in "$worst" "verdict: PASS"
+main_set app-both 23040 35328
+stage_is "the app's growth never hides a fail" 1 app-both "$worst" "verdict: FAIL (memory)"
 # CPU, every process, at rest: under 0.5% (3 s of 600), and at most the unset side's mean plus
 # its spread.
 stage_set cpu-at none 3.00 3.00 32768 32768
@@ -589,7 +606,7 @@ planted "no stage reading" after 's/;stage end.*//' none "$worst" "NOT MEASURED:
 planted "an app that did not answer" before 's/stage start.*;stage/stage start no-answer;stage/' none "$worst" \
   "NOT MEASURED: round 2 of before: the stage was not read"
 planted "a panel nobody can see" after 's/seen/occluded/g' none "$worst" "NOT MEASURED: round 2 of after: the panel is occluded"
-planted "a panel ordered out" before 's/end 120x32 120x32 seen/end 120x32 120x32 ordered-out/' none "$worst" \
+planted "a panel ordered out" before 's/end 120x32 120x32 1 seen/end 120x32 120x32 1 ordered-out/' none "$worst" \
   "NOT MEASURED: round 2 of before: the panel is ordered-out"
 planted "a working pill not shown" after 's/moving working/moving none/g' working "$working" "NOT MEASURED: round 2 of after: the panel shows none"
 planted "a working pill gone by the end" before 's/\(end .*\) working/\1 done/' working "$working" "NOT MEASURED: round 2 of before: the panel shows done"
@@ -600,6 +617,30 @@ planted "a GPU helper missed" after 's/ com.apple.WebKit.GPU:8192//' none "$wors
 planted "a WebContent helper missed" after 's/ com.apple.WebKit.WebContent:20480//' none "$worst" "NOT MEASURED: round 2 of after: no WebContent helper"
 planted "another number of helpers than round 1" before 's/ com.apple.WebKit.GPU:8192/&&/' none "$worst" "NOT MEASURED: round 2 of before: 4 helpers"
 planted "a helper replaced during the round" after 's/cpu 0.60/cpu changed/' none "$worst" "NOT MEASURED: round 2 of after: the CPU of every process was not read"
+for s in before after; do
+  planted "a WebContent footprint of 0 on the $s side" $s 's/WebContent:20480/WebContent:0/' none "$worst" "NOT MEASURED: round 2 of $s: com.apple.WebKit.WebContent reads 0"
+  planted "an app footprint of 0 on the $s side" $s 's/hyperme:20480/hyperme:0/' none "$worst" "NOT MEASURED: round 2 of $s: hyperme reads 0"
+  planted "a CPU sum of 0 on the $s side" $s 's/cpu 0.60/cpu 0.00/' none "$worst" "NOT MEASURED: round 2 of $s: the CPU of every process reads 0"
+  planted "a display at scale 2 on the $s side" $s 's/ 1 seen/ 2 seen/g' none "$worst" "NOT MEASURED: round 2 of $s: the display's scale is 2, not 1"
+  planted "a display whose scale changed on the $s side" $s 's/\(end .*\) 1 seen/\1 2 seen/' none "$worst" "NOT MEASURED: round 2 of $s: the display's scale is 2, not 1"
+done
+planted "a scale that is no number" after 's/ 1 seen/ x seen/g' none "$worst" "NOT MEASURED: round 2 of after: the display's scale is x, not 1"
+planted "a reading without a scale" after 's/ 1 seen/ seen/g' none "$worst" "NOT MEASURED: round 2 of after: the stage was not read"
+# What was measured before the round that stopped the run is printed and kept, marked not judged.
+grep -q "^| at rest | unset | 1 | 3 | 32.0 | 20.0 | 0.100 | 120x32 | 120x32 | 1 |$" "$work/out" &&
+  grep -q "^Not judged: the run stopped at round 2 of after" "$work/out" &&
+  pass "slice 0b (a): the rounds measured so far are printed, not judged" || fail "slice 0b (a): an early stop printed: $(cat "$work/out")"
+stage_run planted "$worst --out $work/partial.md" > /dev/null
+grep -q "^Not judged: " "$work/partial.md" 2>/dev/null && ! grep -q "verdict:" "$work/partial.md" &&
+  pass "slice 0b (a): and written to --out" || fail "slice 0b (a): --out of an early stop"
+# Round 0 is checked as the others are and stops a bad setup there; its numbers are never counted.
+stage_set zero none 0.60 0.60 32768 32768
+stage_round before none 0.60 32768 | sed 's/ 1 seen/ 1 occluded/g' > "$work/zero/warm.extra"
+stage_is "a bad round 0 stops the run" 2 zero "$worst" "NOT MEASURED: round 0 of before: the panel is occluded"
+! grep -q "^Round 1" "$work/out" && pass "slice 0b (a): before round 1" || fail "slice 0b (a): round 1 ran after a bad round 0"
+stage_round before none 60 65536 > "$work/zero/warm.extra"
+stage_is "round 0's own numbers are not counted" 0 zero "$worst" "verdict: PASS"
+! grep -q "^| at rest | unset | 0 |" "$work/out" && pass "slice 0b (a): nor listed" || fail "slice 0b (a): round 0 is in the table"
 planted "no CPU reading of every process" before 's/;cpu 0.60//' none "$worst" "NOT MEASURED: round 2 of before: the CPU of every process was not read"
 
 # The real functions of a stage round, read out of idle-compare.sh as home_once is above and run in
@@ -645,13 +686,13 @@ cat > "$work/wholebin/curl" <<'SH'
 #!/bin/sh
 for a in "$@"; do url=$a; done
 [ "$url" = "http://127.0.0.1:4242/rig/stage" ] || exit 7
-echo "3008x1692 120x32 seen moving none"
+echo "3008x1692 120x32 1 seen moving none"
 SH
 chmod +x "$work/wholebin/curl"
 mkdir -p "$work/r1/data" "$work/r2/data"
 printf 'endpoint = "ws://127.0.0.1:4141/v2"\nendpoint = "http://127.0.0.1:4242/v1"\n' > "$work/r1/data/config.toml"
 printf 'endpoint = "http://127.0.0.1:4343/v1"\n' > "$work/r2/data/config.toml"
-[ "$(in_stage 'stage_reading "$1"' "$work/r1")" = "3008x1692 120x32 seen moving none" ] &&
+[ "$(in_stage 'stage_reading "$1"' "$work/r1")" = "3008x1692 120x32 1 seen moving none" ] &&
   [ "$(in_stage 'stage_reading "$1"' "$work/r2")" = no-answer ] && [ "$(in_stage 'stage_reading "$1"' "$work/none")" = no-answer ] &&
   pass "slice 0b (a): the stage is read from the copy itself, and no answer is said" || fail "slice 0b (a): stage_reading"
 # CPU over every process: the copy and its helper are summed; a helper ps cannot read, no helper,
@@ -669,6 +710,7 @@ sleep 1
 [ "$(in_stage 'app_cpu 4242')" = "4242,$FAKE_HELPER, 2.50" ] &&
   pass "slice 0b (a): the CPU is the copy's and its helper's" || fail "slice 0b (a): app_cpu: $(in_stage 'app_cpu 4242')"
 # A whole stage round of a stand-in copy: started, read at both ends and stopped, every line there.
+# Its sleeps first wait for the copy to be up (30 s at most): on a busy Mac it once was not in time.
 cat > "$work/stagecopy" <<'SH'
 #!/bin/sh
 d=$(sed -n 's/^data_dir = "\(.*\)"$/\1/p' "$HYPERME_RIG")
@@ -682,9 +724,10 @@ mkdir -p "$work/copy.app/Contents/MacOS"
 cp "$work/stagecopy" "$work/copy.app/Contents/MacOS/hyperme"
 rm -rf "$work/rigs"
 l=$(in_stage 'rigs=$1; stage=1; whole=1; home=0; settle=1; seconds=1; stacks=; after_env=HYPERME_STAGE=worst; shared_env=
+  sleep() { n=0; until [ -f "$rigs/after-2/data/pid" ] || [ $n -ge 60 ]; do command sleep 0.5; n=$((n + 1)); done; command sleep "$1"; }
   real_round "$2" after 2' "$work/rigs" "$work/copy.app")
 copy_pid=$(cat "$work/rigs/after-2/data/pid" 2>/dev/null || echo 0)
-[ "$(echo "$l" | sed 's/^whole .*/whole/' | tr '\n' ';')" = "0.00 10240 10240 0;whole;cpu 0.00;stage start 3008x1692 120x32 seen moving none;stage end 3008x1692 120x32 seen moving none;" ] &&
+[ "$(echo "$l" | sed 's/^whole .*/whole/' | tr '\n' ';')" = "0.00 10240 10240 0;whole;cpu 0.00;stage start 3008x1692 120x32 1 seen moving none;stage end 3008x1692 120x32 1 seen moving none;" ] &&
   echo "$l" | grep -q "^whole 20480 " && [ "$copy_pid" != 0 ] && ! kill -0 "$copy_pid" 2>/dev/null &&
   pass "slice 0b (a): a real round gives the CPU, the whole app and the stage at both ends, and stops its copy" ||
   fail "slice 0b (a): a real stage round gave: $l"

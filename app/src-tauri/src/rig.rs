@@ -414,6 +414,9 @@ struct StageSeen {
     /// The window's frame: [`pin_stage`] leaves it the pill's, so the window's bounds alone do
     /// not say whether the stage was applied.
     window: (f64, f64),
+    /// Pixels per point of the display the window is on: the idle check's memory rule converts
+    /// from a display at 1.
+    scale: f64,
     ordered_in: bool,
     /// AppKit's occlusion state: WebKit gives up its tiles and its frames in a window nobody can
     /// see, so a reading of one says nothing about the stage.
@@ -423,7 +426,7 @@ struct StageSeen {
 }
 
 impl StageSeen {
-    /// `<web w>x<web h> <window w>x<window h> <seen|occluded|ordered-out> <moving|still> <view>`,
+    /// `<web w>x<web h> <window w>x<window h> <scale> <seen|occluded|ordered-out> <moving|still> <view>`,
     /// the view the kind on the panel or `none`: the line `scripts/idle-compare.sh` checks.
     fn line(&self, view: Option<&str>) -> String {
         let shown = match (self.ordered_in, self.visible) {
@@ -437,11 +440,12 @@ impl StageSeen {
             "moving"
         };
         format!(
-            "{}x{} {}x{} {shown} {motion} {}",
+            "{}x{} {}x{} {} {shown} {motion} {}",
             self.web.0,
             self.web.1,
             self.window.0,
             self.window.1,
+            self.scale,
             view.unwrap_or("none")
         )
     }
@@ -470,6 +474,7 @@ async fn stage_now(app: Option<&tauri::AppHandle>) -> Option<String> {
             let _ = sender.send(StageSeen {
                 web: (web.width, web.height),
                 window: (frame.width, frame.height),
+                scale: window.backingScaleFactor(),
                 ordered_in: window.isVisible(),
                 visible: window
                     .occlusionState()
@@ -3117,23 +3122,28 @@ reasoning = ["off"]
         let mut seen = StageSeen {
             web: (3008.0, 1692.0),
             window: (120.0, 32.0),
+            scale: 1.0,
             ordered_in: true,
             visible: true,
             reduce_motion: false,
         };
         assert_eq!(
             seen.line(Some("working")),
-            "3008x1692 120x32 seen moving working"
+            "3008x1692 120x32 1 seen moving working"
         );
         seen.web = (120.0, 32.0);
-        assert_eq!(seen.line(None), "120x32 120x32 seen moving none");
+        assert_eq!(seen.line(None), "120x32 120x32 1 seen moving none");
         seen.visible = false;
-        assert_eq!(seen.line(None), "120x32 120x32 occluded moving none");
+        assert_eq!(seen.line(None), "120x32 120x32 1 occluded moving none");
         seen.ordered_in = false;
         seen.reduce_motion = true;
+        seen.scale = 2.0;
         // A size that is not whole is written as it is, never rounded onto the stage's.
         seen.web = (3007.6, 1692.0);
-        assert_eq!(seen.line(None), "3007.6x1692 120x32 ordered-out still none");
+        assert_eq!(
+            seen.line(None),
+            "3007.6x1692 120x32 2 ordered-out still none"
+        );
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
