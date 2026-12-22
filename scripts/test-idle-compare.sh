@@ -661,6 +661,10 @@ printf 'before 1 3 32768 20480 0.60 a b\nafter 1 3 32768 20480 0.60 a b\nbefore 
 v=$(in_stage 'stage_verdict "$1" 2 180 "at rest"' "$work/short")
 echo "$v" | grep -q "^verdict: INCONCLUSIVE" &&
   pass "slice 0b (a): a missing round is inconclusive" || fail "slice 0b (a): a missing round gave: $v"
+printf 'before 1 3 32768 20480 0.60 a b\nafter 1 3 32768 20480 0.60 a b\nafter 2 3 32768 20480 0.60 a b\n' > "$work/short"
+v=$(in_stage 'stage_verdict "$1" 2 180 "at rest"' "$work/short")
+echo "$v" | grep -q "^verdict: INCONCLUSIVE" &&
+  pass "slice 0b (a): a missing unset round is inconclusive" || fail "slice 0b (a): a missing unset round gave: $v"
 v=$(in_stage 'stage_verdict "$1" 3 180 "at rest"' /dev/null)
 echo "$v" | grep -q "^verdict: INCONCLUSIVE" &&
   pass "slice 0b (a): no rounds are inconclusive" || fail "slice 0b (a): no rounds gave: $v"
