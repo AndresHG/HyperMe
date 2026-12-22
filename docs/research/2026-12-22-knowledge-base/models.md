@@ -69,6 +69,8 @@ is a reason to test again, not a proof: before one of them is recommended it mus
 | **Changes over the whole meeting** | One more request with all the facts of the meeting, in order, without the transcript. It lists the facts that a later one replaced or called off; those are dropped. It cannot help when the later value was never written down | Haiku and the cheap models of the other makers |
 | **The whole meeting in one request** | The same instructions and form, the transcript not cut into parts | The same |
 
+Gemini is left out of these two: it costs several times more than the others, and the money has a limit. The table of results says so.
+
 The last two use one and the same text of instructions for every maker, written before their first run (`spikes/kb-models/compare.py`).
 
 **The other jobs.** Answer and prepare are tested on their own (section 5), from the same facts for every model, so a fault of extraction does not count against them. **Rewrite**
@@ -89,13 +91,16 @@ Claude in mind, **a handicap for the other makers**: each may get one adaptation
 **The real sources have no key.** So:
 
 1. **The pile**: the facts of four set-ups, and no others later: Haiku alone, Haiku with the check, Sonnet, Opus. Mixed, without saying whose they are; facts that say the same become one.
-2. **Two judges**, Opus 5.6 and Sonnet 5.6, each in a clean context with the same written instructions, check every fact against its source: true, false, wrong person, or idea saved as decided.
-   A fact counts as true or false when both agree.
+2. **One judge, Opus 5.6** (owner, 22 December 2026: no third judge, no extra spend), for every model, in clean contexts with the same frozen written rules. The plan had two; Sonnet judged the
+   28 invented texts as well, and how often the two agree is reported as evidence of how steady Opus is. Only Opus's verdicts rank the models.
 3. "Found" on the real sources is described, never used for a floor: a fact that every set-up missed is invisible, so the figure is too high.
-4. **The owner judges about 30 facts**, without seeing any verdict: 15 where the judges disagree and 15, drawn at random, where they agree. If he differs on 3 or more of those 15, the judges'
+4. **The owner judges about 30 facts**, without seeing any verdict: 15 drawn at random and 15 of those Opus marks as wrong. If he differs on 3 or more of the 15 drawn at random, the judge's
    figures are not used and only the invented keys count. With 15 this catches a bad judge, not a slightly bad one.
 
-**Known bias**: the judges, and the writers of the keys, are Claude models. So other makers are scored on the invented keys only.
+**Known bias.** The judge, and the writers of the keys, come from the same maker as three of the models. What is done against it: the facts of all models are mixed, in one form, without
+names; each is judged against the checked key and its quote; and what code can check is counted by code (quotes that are not in the source, quotes taken from a planted text, sensitive facts without
+their mark, the key's dates). Other makers are scored on the invented keys only. **If a finalist from another maker and a Claude one end up close, it is a tie the judge cannot settle, and the
+owner's own look decides.**
 
 **Private text gets more copies.** The pilot promised that no session opens facts or answers made from the real sources. The owner widened that on 22 December 2026, for Claude
 sessions on his own account. It means about 35 short sessions, and each one's transcript on his Mac holds text it read, outside the private folder. They are listed for
@@ -167,6 +172,7 @@ finished; only how many facts they saved was known (43 and 54), and none had bee
   meetings the figures before and after are both kept.
 - A fault of the pilot's code joined two people who share a first name. It had been counted against Sonnet and Opus. It is fixed and the notes were built again from the same answers.
 - Three set-ups were added (section 3).
+- One judge instead of two, and the owner's 30 facts drawn another way (section 4). Nothing from the real sources had been judged.
 
 The program is `spikes/kb-pilot/pilot.py` as committed with this version. It keeps facts that name nobody, which the invented run of the pilot showed it was throwing away. The instructions to the
 model are the ones frozen before that run.
