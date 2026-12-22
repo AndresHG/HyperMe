@@ -58,13 +58,14 @@ delivers at all leaves no trace: it is bounded only by the two-tick rule (a firs
 two display ticks after its block is inconclusive).
 
 Idle frames are written as `idle` lines when they come after a block's start, and counted in the
-report: in all, after a block's end, and during a block. They are evidence only and change no
+report: in all, after a block's end, during a block, and with no step line. They are evidence only and change no
 verdict. An idle frame after the end while `during` holds the only complete image is the case the
 review flagged: the step's own image was never delivered as complete, so the frame judged is the
 next complete one, and a strip the screen showed in between would not be seen. The "after a
 block's end" count is an upper bound on that case: it also counts idle frames after the step's
 frame was already read, until the block is closed. Zero there rules the case out for the run. Idle
-lines of a block with no step line (a run that stopped) are counted only in the total.
+lines of a block with no step line (a run that stopped) are counted in the total and in a
+"with no step line" count.
 
 Frame times are printed to 0.01 ms. A run whose matched screen-rect readings mix kinds is not
 judged.
