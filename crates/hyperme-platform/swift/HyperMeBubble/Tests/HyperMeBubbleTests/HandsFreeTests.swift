@@ -291,6 +291,31 @@ final class HandsFreeTests: XCTestCase {
         controller.apply(.show(false))
     }
 
+    /// #1233 AC-3: Hyper hidden since a hands-free count and shown again on the same second of a
+    /// held one: the digits stand where a held count puts them, not where the last one left them.
+    func testTheCountdownIsPlacedWhenShownAgainOnTheSameSecond() {
+        let held = makeController(activity: .listening)
+        held.apply(.countdown(5))
+        let place = held.view.hyper.countdownText.frame
+        held.apply(.show(false))
+        // Hidden during the hands-free count, or once it has ended.
+        for ended in [false, true] {
+            let controller = makeController(activity: .listening)
+            let hyper = controller.view.hyper
+            controller.apply(.activity(.handsFree))
+            controller.apply(.countdown(5))
+            XCTAssertNotEqual(hyper.countdownText.frame, place)
+            if ended { controller.apply(.activity(.working)) }
+            controller.apply(.show(false))
+            controller.apply(.activity(.listening))
+            controller.apply(.countdown(5))
+            controller.apply(.show(true))
+            XCTAssertEqual(hyper.countdownText.opacity, 1)
+            XCTAssertEqual(hyper.countdownText.frame, place, "ended before it hid: \(ended)")
+            controller.apply(.show(false))
+        }
+    }
+
     /// Held (Recording), the same points are plain clicks: there are no buttons.
     func testHeldListeningHasNoButtons() {
         let controller = makeController(activity: .listening)

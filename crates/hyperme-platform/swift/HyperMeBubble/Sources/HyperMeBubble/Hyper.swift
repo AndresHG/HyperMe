@@ -911,6 +911,8 @@ final class HyperLayer: CALayer {
     /// The seconds left, "0:09", in place of the bars; 0 gives the bars back. A plain change of
     /// text once a second: no fade, no movement and nothing about the window (#1233 AC-3).
     func setCountdown(_ left: UInt8) {
+        // The same second too: hidden, Hyper may have changed between hands-free and held.
+        placeCountdown()
         guard left != countdown else { return }
         countdown = left
         CATransaction.begin()
@@ -919,7 +921,6 @@ final class HyperLayer: CALayer {
         if left > 0 {
             countdownText.path = Self.outline(String(format: "0:%02d", left), in: countdownText.bounds)
         }
-        placeCountdown()
         countdownText.opacity = mode == .listening && left > 0 ? 1 : 0
         layoutBars()
     }
