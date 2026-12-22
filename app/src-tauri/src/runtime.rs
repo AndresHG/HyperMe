@@ -1271,16 +1271,17 @@ async fn show_statuses(app: AppHandle, mut statuses: mpsc::UnboundedReceiver<Sta
             }
             _ => {}
         }
-        if let Status::Failed { message, retry } = &status {
+        if let Status::Failed { message, .. } = &status {
             set_status(&app, message);
-            set_retry(&app, *retry);
         }
         if matches!(status, Status::Done { .. } | Status::Copied { .. }) {
             // Issue 692, AC-6: without Accessibility macOS dropped the paste silently; the card
             // says why once the panel is free (below, at Idle).
             crate::permission_notice::dictation_ended();
             set_status(&app, "Ready");
-            set_retry(&app, false);
+        }
+        if let Some(on) = retry_after(&status) {
+            set_retry(&app, on);
         }
         // Spec 271, R-1, R-24: the answer card holds the question's end, answer or failure;
         // the engine's closing pill does not replace it.
@@ -1430,6 +1431,16 @@ fn set_status(app: &AppHandle, text: &str) {
             let _ = item.set_text(line);
         },
     );
+}
+
+/// What `status` makes of the menu's Retry: on after a failure that can be retried, off after
+/// any other and once the words are in; `None` leaves it as it is.
+fn retry_after(status: &Status) -> Option<bool> {
+    match status {
+        Status::Failed { retry, .. } => Some(*retry),
+        Status::Done { .. } | Status::Copied { .. } => Some(false),
+        _ => None,
+    }
 }
 
 /// Whether the menu offers Retry. Only the status loop sets it, one at a time.
@@ -4895,6 +4906,26 @@ mod tests {
         paint_hidden(app.handle(), show + 1);
         assert_eq!(*hidden.lock().unwrap(), 1);
         assert!(!paint_in_order(show, || {}), "nor a show after that hide");
+    }
+
+    /// R-31, #1250: the menu offers Retry after a failure that can be retried, and not after one
+    /// that cannot or once the words were pasted or copied; other statuses leave it as it is.
+    #[test]
+    fn the_menu_offers_retry_only_after_a_failure_that_can_be_retried() {
+        let failed = |retry| Status::Failed {
+            message: "No connection".to_owned(),
+            retry,
+        };
+        let done = Status::Done {
+            raw: false,
+            via: None,
+        };
+        assert_eq!(retry_after(&failed(true)), Some(true));
+        assert_eq!(retry_after(&failed(false)), Some(false));
+        assert_eq!(retry_after(&done), Some(false));
+        assert_eq!(retry_after(&Status::Copied { raw: false }), Some(false));
+        assert_eq!(retry_after(&Status::Recording), None);
+        assert_eq!(retry_after(&Status::Idle), None);
     }
 
     /// #1250: two statuses close together leave the newer text on the menu, also when the newer
