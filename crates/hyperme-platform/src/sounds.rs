@@ -75,16 +75,35 @@ impl Sounds for SystemSounds {
 /// Plays `sound` through `NSSound` on the calling thread. The thread has no run loop to drain
 /// autoreleased objects, so each sound gets its own pool.
 fn play_now(sound: Sound) {
-    objc2::rc::autoreleasepool(|_| {
-        if let Some(player) = player(sound) {
-            // A sound still playing from the last dictation is restarted.
-            player.stop();
-            player.setVolume(VOLUME);
-            player.play();
-        }
-    });
+    play_at(sound, VOLUME);
     // Key-down timing (#441): when the sound has been handed to the system.
     crate::perf_marks::mark("sound played");
+}
+
+thread_local! {
+    /// The warning's player, made once and kept: AppKit keeps the system's named sounds, but this
+    /// one is ours, and `play` returns long before the sound ends.
+    static WARNING: Option<Retained<NSSound>> = player(Sound::Ending);
+}
+
+/// Starts `sound`, and says whether macOS took it.
+fn play_at(sound: Sound, volume: f32) -> bool {
+    objc2::rc::autoreleasepool(|_| {
+        let player = match sound {
+            Sound::Ending => WARNING.with(Clone::clone),
+            _ => player(sound),
+        };
+        let started = player.is_some_and(|player| {
+            // A sound still playing from the last dictation is restarted.
+            player.stop();
+            player.setVolume(volume);
+            player.play()
+        });
+        if !started {
+            tracing::debug!("sounds: {sound:?} did not start");
+        }
+        started
+    })
 }
 
 /// A thread that runs `play` for each sound sent, in order, until the sender is dropped. A
@@ -203,6 +222,30 @@ mod tests {
         let sound = player(Sound::Ending).expect("a sound");
         let off = (sound.duration() - WARNING_LENGTH.as_secs_f64()).abs();
         assert!(off < 0.01, "{} s", sound.duration());
+    }
+
+    /// #1233 AC-4: the warning goes on playing after the call that starts it returns, twice: the
+    /// place it has reached moves on. At volume 0. (`isPlaying` cannot say when it ends: that
+    /// needs a run loop, and this thread has none.) A machine with no output cannot start any
+    /// sound, a system one included.
+    #[test]
+    fn the_warning_goes_on_playing() {
+        let reached = || WARNING.with(|w| w.as_ref().map_or(0.0, |w| w.currentTime()));
+        for _ in 0..2 {
+            if !play_at(Sound::Ending, 0.0) {
+                assert!(
+                    !play_at(Sound::Start, 0.0),
+                    "only the warning did not start"
+                );
+                return;
+            }
+            let from = reached();
+            let moves = (0..100).any(|_| {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+                reached() > from
+            });
+            assert!(moves, "it does not play");
+        }
     }
 
     /// R-32: two different sounds, both present on every Mac.

@@ -14,8 +14,8 @@
 //       One line for scripts/rig-live-lib.sh's look_verdict (spec 671 AC-31): `diff N TOTAL`, the
 //       pixels whose red, green, blue or alpha differ by more than 24 of 255, of all; `size WxH
 //       WxH` when the two differ in size; `no-capture` or `no-approved` when one cannot be read.
-//   swift scripts/rig-windows.swift words FILE.png
-//       The words macOS's own text recogniser reads in the image, one line (#1233: the countdown in
+//   swift scripts/rig-windows.swift words FILE.png…
+//       The words macOS's own text recogniser reads in each image, one line an image (#1233: the countdown in
 //       Hyper's pill). The image is read four times larger: the digits are 13 points tall.
 //   rig-windows frames PID SECONDS OUT.tsv
 //       Spec 1049, slice 1: the frame sampler of live::panel_follows_drag (AC-6). For SECONDS, at
@@ -248,9 +248,9 @@ case "frames" where arguments.count == 5:
     frames(pid: pid, seconds: seconds, out: arguments[4])
 case "colours" where arguments.count == 3: colours(arguments[2], skipTop: 0)
 case "colours" where arguments.count == 4: colours(arguments[2], skipTop: Int(arguments[3]) ?? 0)
-case "words" where arguments.count == 3: words(arguments[2])
+case "words" where arguments.count >= 3: arguments.dropFirst(2).forEach(words)
 case "compare" where arguments.count == 4: compare(arguments[2], arguments[3])
 default:
-    FileHandle.standardError.write("usage: rig-windows.swift list | words FILE.png | colours FILE.png [SKIP_TOP] | compare CAPTURE.png APPROVED.png | frames PID SECONDS OUT.tsv\n".data(using: .utf8)!)
+    FileHandle.standardError.write("usage: rig-windows.swift list | words FILE.png… | colours FILE.png [SKIP_TOP] | compare CAPTURE.png APPROVED.png | frames PID SECONDS OUT.tsv\n".data(using: .utf8)!)
     exit(2)
 }

@@ -1616,6 +1616,8 @@ async fn the_last_ten_seconds_are_counted_with_one_sound() {
             .filter(|e| *e == "sound Ending")
             .count();
         assert_eq!(sounds, 1);
+        // AC-6: a muted output is given back for the 220 ms tone, not for what may follow it.
+        assert_eq!(log.at("output back 500 ms"), Some(290_000));
         assert_eq!(log.at("finalize"), Some(300_000));
     }
 }
@@ -1633,6 +1635,24 @@ async fn a_release_ends_the_countdown() {
     let seen = h.until(&Status::Idle).await;
     assert_eq!(countdown(&seen), [(10, false), (9, false), (8, false)]);
     assert_eq!(log.at("finalize"), Some(292_500));
+}
+
+/// #1233 AC-2: Esc in the last ten seconds ends the countdown, and nothing is pasted.
+#[tokio::test(start_paused = true)]
+async fn esc_ends_the_countdown() {
+    let log = Log::new();
+    let speech = FakeSpeech::new(&log, "never mind these words at all");
+    let cleanup = FakeCleanup::new(&log, "Never mind these words at all.");
+    let mut h = Harness::start(&log, speech, cleanup, settings());
+    h.send(Event::KeyDown).await;
+    tokio::time::sleep(ms(291_500)).await;
+    h.send(Event::Esc).await;
+    let seen = h.until(&Status::Idle).await;
+    assert_eq!(countdown(&seen), [(10, false), (9, false)]);
+    tokio::time::sleep(ms(20_000)).await;
+    h.settle().await;
+    assert!(log.pasted().is_empty());
+    assert!(!log.has("finalize"));
 }
 
 /// #1233 AC-2, AC-4: a limit under 30 s has no countdown, and with the sounds off, or while the
@@ -1661,14 +1681,11 @@ async fn when_the_countdown_is_silent_or_absent() {
 }
 
 /// #1233 AC-5: the warning's tone, as the microphone hears it, reaches neither the speech
-/// provider nor History; the same tone before the warning is the user's own sound and stays.
+/// provider nor History, even when a slow connection leaves the engine seconds behind the
+/// microphone; the same tone well before and after the warning is the user's own sound and stays.
 #[tokio::test(start_paused = true)]
 async fn the_warning_tone_is_taken_out_of_the_audio() {
-    use hyperme_core::audio::{WARNING_HZ, WARNING_LISTEN};
-    let log = Log::new();
-    let speech = FakeSpeech::new(&log, "words around the warning sound here");
-    let cleanup = FakeCleanup::new(&log, "Words around the warning sound here.");
-    let mut h = Harness::start(&log, speech, cleanup, settings());
+    use hyperme_core::audio::WARNING_HZ;
     // A cosine whose every frame opens at a peak: 480 samples are a whole number of periods.
     let tone: Vec<i16> = (0..480)
         .map(|n| {
@@ -1676,23 +1693,41 @@ async fn the_warning_tone_is_taken_out_of_the_audio() {
             (8000.0 * (std::f64::consts::TAU * f64::from(WARNING_HZ) * t).cos()) as i16
         })
         .collect();
-    let hear = async |h: &mut Harness| {
-        for _ in 0..5 {
-            h.send(Event::Audio(tone.clone())).await;
+    let second = vec![0i16; 24_000];
+    // The seconds of audio still queued when the warning sounds.
+    for behind in [0, 5] {
+        let log = Log::new();
+        let speech = FakeSpeech::new(&log, "words around the warning sound here");
+        let cleanup = FakeCleanup::new(&log, "Words around the warning sound here.");
+        let mut h = Harness::start(&log, speech, cleanup, settings());
+        let hear = async |h: &mut Harness| {
+            for _ in 0..5 {
+                h.send(Event::Audio(tone.clone())).await;
+            }
+            h.settle().await;
+            let heard: Vec<i32> = log
+                .entries()
+                .iter()
+                .filter_map(|e| e.strip_prefix("audio 480 from ")?.parse().ok())
+                .collect();
+            heard[heard.len() - 1].abs()
+        };
+        h.send(Event::KeyDown).await;
+        for _ in 0..(289 - behind) {
+            tokio::time::sleep(ms(1000)).await;
+            h.send(Event::Audio(second.clone())).await;
         }
-        h.settle().await;
-        let heard: Vec<i32> = log
-            .entries()
-            .iter()
-            .filter_map(|e| e.strip_prefix("audio 480 from ")?.parse().ok())
-            .collect();
-        heard[heard.len() - 1].abs()
-    };
-    h.send(Event::KeyDown).await;
-    tokio::time::sleep(ms(289_000)).await;
-    assert_eq!(hear(&mut h).await, 8000);
-    tokio::time::sleep(ms(1_100)).await;
-    assert!(hear(&mut h).await < 80, "{:?}", log.entries());
-    tokio::time::sleep(WARNING_LISTEN).await;
-    assert_eq!(hear(&mut h).await, 8000);
+        assert_eq!(hear(&mut h).await, 8000);
+        tokio::time::sleep(ms(1000 * (1 + behind) + 100)).await;
+        assert!(log.has("sound Ending"));
+        for _ in 0..=behind {
+            h.send(Event::Audio(second.clone())).await;
+        }
+        let heard = hear(&mut h).await;
+        assert!(heard < 80, "{behind} s behind: {heard}");
+        for _ in 0..2 {
+            h.send(Event::Audio(second.clone())).await;
+        }
+        assert_eq!(hear(&mut h).await, 8000);
+    }
 }

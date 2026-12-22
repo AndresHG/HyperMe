@@ -140,7 +140,7 @@ EARS form. "The app" is HyperMe running on macOS.
   with a switch in Settings (owner, 26 November 2026). The countdown's sound (R-7) follows the
   same switch, and shall not reach the speech provider or the kept audio: it is one pure tone, and
   the app takes that frequency out of what it records while it plays. While the output is muted for
-  the dictation, it is given back for the sound only when nothing else is playing on it;
+  the dictation, it is given back for the sound, half a second in all, only when nothing else is playing on it;
   otherwise the countdown is silent (issue 1233).
 
 ## Acceptance criteria

@@ -735,7 +735,9 @@ final class BubbleView: NSView {
         }
         // Hands-free before the mode, so a pill that morphs in already has its ✕ and ✓.
         hyper.setHandsFree(state.activity == .handsFree)
-        hyper.setCountdown(state.countdown)
+        // Once the dictation has ended the digits go with the pill: taking them away first would
+        // flash the bars.
+        if state.activity.listens { hyper.setCountdown(state.countdown) }
         if let next { show(next, animated: true) }
         // Opened, closed, or moved to another side while open (a drag re-places the sheet).
         if panel != sheetPanel(before) { hyper.setPanel(panel) }

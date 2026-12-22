@@ -21,8 +21,12 @@ pub const WARNING_HZ: u16 = 2_650;
 /// How long the warning sounds.
 pub const WARNING_LENGTH: std::time::Duration = std::time::Duration::from_millis(220);
 
-/// How long the captured audio is filtered after the warning is asked for: its length, plus the
-/// time the player and a Bluetooth output take to start.
+/// How long a muted output is given back for the warning (#1233 AC-6): its length, plus a moment
+/// for the player to start. A late output loses the end of the tone; nothing else gets in.
+pub const WARNING_HEARD: std::time::Duration = std::time::Duration::from_millis(500);
+
+/// How much captured audio is filtered from the moment the warning is asked for: its length, plus
+/// the time the player and a Bluetooth output take to start.
 pub const WARNING_LISTEN: std::time::Duration = std::time::Duration::from_millis(1_500);
 
 /// Takes one frequency out of the captured audio and leaves the rest: two notches in a row, each a

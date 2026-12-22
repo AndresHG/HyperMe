@@ -695,8 +695,9 @@ report_check() {
 # #1233 AC-3: <readings>, one line a capture of Hyper's window while a dictation nears its limit:
 # milliseconds, the window's width and height, the words read in it. Hyper counts down: at least
 # four different seconds of the last ten are read, each later one smaller, in a window of one size.
-# The recogniser may miss a capture, so not every second is asked for. No reading at all is not
-# measured only when no window was captured.
+# The recogniser may miss a capture, so not every second is asked for. No second stays for 3 s, and
+# the last two captures have none: the countdown does not outlive the dictation. No capture at all
+# is not measured.
 bubble_countdown_verdict() { # <readings>
   [ -s "$1" ] || { echo "Hyper's window was never captured"; return 3; }
   awk -F'\t' '
@@ -704,12 +705,15 @@ bubble_countdown_verdict() { # <readings>
     match($4, /0:(10|0[1-9])/) {
       left = substr($4, RSTART + 2, 2) + 0
       if (seen && left > last) { print "the countdown went up, from " last " to " left; bad = 1 }
-      if (!seen || left != last) seen++
+      if (!seen || left != last) { seen++; since = $1 }
+      if ($1 - since > 3000 && !stuck++) { print "0:" left " stayed for more than 3 s"; bad = 1 }
       last = left
+      at = NR
     }
     END {
       for (s in size) sizes++
       if (sizes != 1) { print "Hyper\047s window changed size"; bad = 1 }
+      if (seen && NR - at < 2) { print "the countdown is still there at the last capture"; bad = 1 }
       if (seen < 4) { print "only " seen + 0 " of the last ten seconds read in Hyper\047s pill"; bad = 1 }
       exit bad
     }' "$1"

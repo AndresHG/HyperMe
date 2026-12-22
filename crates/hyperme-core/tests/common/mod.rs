@@ -105,7 +105,9 @@ impl Microphone for FakeMic {
         self.log.push("mic stop");
     }
 
-    fn hear_sound(&mut self, _length: Duration) -> bool {
+    fn hear_sound(&mut self, length: Duration) -> bool {
+        self.log
+            .push(format!("output back {} ms", length.as_millis()));
         !self.log.output_busy.load(Ordering::SeqCst)
     }
 }

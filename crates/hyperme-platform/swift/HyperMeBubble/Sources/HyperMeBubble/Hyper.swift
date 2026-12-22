@@ -104,8 +104,9 @@ private enum Layout {
     static let buttonSlop: CGFloat = 2
     static let handsFreeBars = 2...8
     static let handsFreeBarSpan: ClosedRange<CGFloat> = 43.8...76.2
-    /// The countdown's digits (#1233), in the bars' place: they fit between the hands-free buttons.
-    static let countdownFont: CGFloat = 16
+    /// The countdown's digits (#1233), in the bars' place: 13 pt at the bubble's 96, and they
+    /// fit between the hands-free buttons.
+    static let countdownFont: CGFloat = 16.25
     /// How far the face turns and tips in depth for a full turn or pitch, and the perspective.
     static let faceTurn: CGFloat = 16 * .pi / 180
     static let facePitch: CGFloat = 10 * .pi / 180
@@ -914,14 +915,11 @@ final class HyperLayer: CALayer {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
-        // Before the mode is looked at: a pill drawn anew mid-countdown (resume) shows it at once.
         if left > 0 {
             countdownText.path = Self.outline(String(format: "0:%02d", left), in: countdownText.bounds)
         }
         placeCountdown()
-        // Kept as they were while the pill morphs away, as the bars are.
-        guard mode == .listening else { return }
-        countdownText.opacity = left > 0 ? 1 : 0
+        countdownText.opacity = mode == .listening && left > 0 ? 1 : 0
         layoutBars()
     }
 

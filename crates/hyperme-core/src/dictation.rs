@@ -20,7 +20,7 @@ use std::time::Duration;
 use tokio::sync::{mpsc, watch};
 use tokio::time::{Instant, sleep_until, timeout};
 
-use crate::audio::{CAPTURE_RATE, Notch, WARNING_HZ, WARNING_LISTEN};
+use crate::audio::{CAPTURE_RATE, Notch, WARNING_HEARD, WARNING_HZ, WARNING_LISTEN};
 use crate::commands::handler::{Command, Commands, Ran};
 use crate::commands::questions::{self, Asked, Question, Questions};
 use crate::commands::route::{Route, route};
@@ -680,8 +680,8 @@ where
         } else {
             COUNTDOWN_S
         };
-        // The warning's tone is taken out of the audio until then (#1233 AC-5).
-        let mut warning: Option<(Notch, Instant)> = None;
+        // The warning's tone is taken out of the audio up to this sample (#1233 AC-5).
+        let mut warning: Option<(Notch, u64)> = None;
         let mut first_audio = false;
         // Spec 235, R-1: the audio's length, counted here so it is known without a history.
         let mut samples: u64 = 0;
@@ -704,7 +704,7 @@ where
                             first_audio = true;
                             trace.first_audio();
                         }
-                        warning.take_if(|(_, until)| Instant::now() >= *until);
+                        warning.take_if(|(_, until)| samples >= *until);
                         if let Some((notch, _)) = &mut warning {
                             notch.run(&mut pcm);
                         }
@@ -792,11 +792,15 @@ where
                     });
                     if left_s == COUNTDOWN_S
                         && settings.sounds
-                        && mic.hear_sound(WARNING_LISTEN)
+                        && mic.hear_sound(WARNING_HEARD)
                     {
-                        // Filtering starts before the sound does.
+                        // Filtering starts before the sound does, and ends by the audio's own
+                        // length and not by the clock: on a slow connection the frames that
+                        // hold the tone wait in the queue and come late.
                         let notch = Notch::new(f64::from(WARNING_HZ), CAPTURE_RATE);
-                        warning = Some((notch, Instant::now() + WARNING_LISTEN));
+                        let until = start.elapsed() + WARNING_LISTEN;
+                        let until = until.as_millis() as u64 * u64::from(CAPTURE_RATE) / 1000;
+                        warning = Some((notch, until));
                         sounds.play(Sound::Ending);
                     }
                     left_s -= 1;

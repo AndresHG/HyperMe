@@ -1163,12 +1163,26 @@ printf 'report_check other paste_verdict\n' > "$scratch/none.sh"
 expect 1 "AC-29: a listed check with no report_check is refused" wiring "$scratch/none.sh" "$scratch/one.txt"
 
 # --- #1233 AC-3: the countdown in Hyper's pill --------------------------------------------------
-count_is() { printf '%b' "$1" > "$scratch/count.tsv"; bubble_countdown_verdict "$scratch/count.tsv" > /dev/null; }
-expect 0 "#1233: four falling seconds in one window are green" count_is '1\t96\t96\t\n2\t96\t96\t0:10\n3\t96\t96\t0:10\n4\t96\t96\t0:07\n5\t96\t96\t0:03\n6\t96\t96\t0:01\n7\t96\t96\t\n'
-expect 1 "#1233: three seconds read are red" count_is '2\t96\t96\t0:10\n4\t96\t96\t0:07\n5\t96\t96\t0:03\n'
-expect 1 "#1233: a countdown that goes up is red" count_is '2\t96\t96\t0:10\n4\t96\t96\t0:07\n5\t96\t96\t0:08\n6\t96\t96\t0:03\n7\t96\t96\t0:01\n'
-expect 1 "#1233: a window that changes size is red" count_is '2\t96\t96\t0:10\n4\t96\t96\t0:07\n5\t99\t96\t0:05\n6\t96\t96\t0:03\n'
-status_is 3 "#1233: no capture at all is not measured" count_is ''
+# count_is <window width or -> <reading…>: a second a reading; `-` as a reading is none.
+count_is() {
+  local t=0 width=$1 r
+  shift
+  : > "$scratch/count.tsv"
+  for r in "$@"; do
+    t=$((t + 1000))
+    [ "$r" = - ] && r=""
+    [ "$r" = wide ] && { width=99; r=""; }
+    printf '%s\t%s\t96\t%s\n' "$t" "$width" "$r" >> "$scratch/count.tsv"
+  done
+  bubble_countdown_verdict "$scratch/count.tsv"
+}
+expect 0 "#1233: four falling seconds in one window, then none, are green" count_is 96 - 0:10 0:10 0:07 0:03 "X 0:01" - -
+expect 1 "#1233: three seconds read are red" count_is 96 0:10 0:07 0:03 - -
+expect 1 "#1233: a countdown that goes up is red" count_is 96 0:10 0:07 0:08 0:03 0:01 - -
+expect 1 "#1233: a window that changes size is red" count_is 96 0:10 0:07 0:05 0:03 wide - -
+expect 1 "#1233: a countdown there to the end is red" count_is 96 0:10 0:07 0:03 0:01
+expect 1 "#1233: a second that stays, then goes, is red" count_is 96 0:10 0:07 0:03 0:01 0:01 0:01 0:01 0:01 - -
+status_is 3 "#1233: no capture at all is not measured" count_is 96
 
 # --- R-10: a quarantined check still runs and is reported, and does not turn the run red -------
 printf 'live::one\nlive::two\n' > "$scratch/checks-q.txt"

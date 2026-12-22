@@ -655,8 +655,9 @@ report_check native_look look_verdict "$look_results"
 
 # --- Run 2d: a dictation at its limit (#1233) -----------------------------------------------------
 
-# One press held past a limit of 30 s: Hyper's own window, captured about twice a second from the
-# app's start, and the words in it read by macOS's recogniser.
+# One press held past a limit of 30 s: Hyper's own window captured for 65 s, from before the press
+# to after the end, then the words in each capture read by macOS's recogniser. Read afterwards, in
+# one process: the recogniser is slow to start, and would leave seconds out.
 countdown="$work/countdown"
 mkdir -p "$countdown"
 : > "$countdown/readings.tsv"
@@ -672,15 +673,23 @@ text = \"$cleaned\"
 [[keys]]
 at_ms = 20000
 hold_ms = 40000"; then
-  for i in $(seq 1 120); do
+  ends=$(($(now_ms) + 65000))
+  i=1000
+  shots=()
+  while [ "$(now_ms)" -lt "$ends" ]; do
+    i=$((i + 1))
     rw list > "$countdown/windows.tsv" 2> /dev/null
     if n=$(bubble_window "$countdown/windows.tsv" "$pid") \
       && screencapture -x -o -l "$n" "$countdown/$i.png" 2> /dev/null; then
       size=$(awk -F'\t' -v n="$n" '$1 == n { print $8 "\t" $9 }' "$countdown/windows.tsv")
-      printf '%s\t%s\t%s\n' "$(now_ms)" "$size" "$(rw words "$countdown/$i.png" 2> /dev/null)" >> "$countdown/readings.tsv"
+      printf '%s\t%s\n' "$(now_ms)" "$size" >> "$countdown/captures.tsv"
+      shots+=("$countdown/$i.png")
     fi
-    sleep 0.3
+    sleep 0.25
   done
+  if [ "${#shots[@]}" -gt 0 ] && rw words "${shots[@]}" > "$countdown/words.txt" 2> /dev/null; then
+    paste "$countdown/captures.tsv" "$countdown/words.txt" > "$countdown/readings.tsv"
+  fi
 else
   say "#   run 2d: the rig build's driver did not answer in 60 s"
 fi

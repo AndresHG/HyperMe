@@ -145,9 +145,8 @@
   <!-- Each state has an icon and a word, never colour alone (docs/UX.md). -->
   <span class="icon">{#if kind === 'recording'}<span class="dot"></span>{:else if kind === 'notice'}<span class="muted">🔒</span>{:else if kind === 'error'}<span class="alarm">!</span>{:else if kind === 'retry'}<span class="alarm">↻</span>{/if}</span>
   <canvas bind:this={canvas} class:on={moving} aria-hidden="true"></canvas>
+  <!-- VoiceOver does not say the seconds: its voice would be in the dictation. -->
   <span class="label" class:muted class:counting aria-hidden={counting}>{label}</span>
-  <!-- Said once, not every second. -->
-  <span class="said">{counting ? 'Recording stops in 10 seconds' : ''}</span>
   <button class="hf cancel" aria-label="Cancel dictation" title="Cancel (Esc)" onclick={(e) => handsFree(e, false)}>✕</button>
   <button class="hf stop" aria-label="Done, paste" title="Done, paste" onclick={(e) => handsFree(e, true)}>✓</button>
 </div>
@@ -228,6 +227,5 @@
   .label { overflow: hidden; text-overflow: ellipsis; }
   .label:empty { display: none; }
   .label.counting { font-weight: 600; font-variant-numeric: tabular-nums; }
-  .said { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .muted { color: var(--color-pill-label-secondary); }
 </style>

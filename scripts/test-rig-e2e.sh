@@ -1370,18 +1370,20 @@ for stored in laid block; do
   fi
 done
 # #1233 AC-3: the countdown is ok only complete, in order, without bars and at one width.
-count_looks() { # <jq change to the ten looks>
+count_looks() { # <jq change to the ten looks> <what follows them>
   jq -nc "[{kind:\"recording\",label:\"\",width:120,bars:true}]
     + ([range(10; 0; -1) | {kind:\"recording\",label:(\"0:\" + (if . < 10 then \"0\" else \"\" end) + tostring),width:120,bars:false}] | $1)
-    + [{kind:\"working\",label:\"\",width:120,bars:true}]"
+    + $2"
 }
 counted=""
+after='[{kind:"working",label:"",width:120,bars:true}]'
 for change in . '.[:9]' 'reverse' '.[3].width = 140' '.[3].bars = true' '.[3].kind = "locked"'; do
-  if (setup countdown > /dev/null; countdown_verdict "$(count_looks "$change")"); then counted="${counted}y"; else counted="${counted}n"; fi
+  if (setup countdown > /dev/null; countdown_verdict "$(count_looks "$change" "$after")"); then counted="${counted}y"; else counted="${counted}n"; fi
 done
-if [ "$counted" = ynnnnn ]; then
-  pass "the countdown check needs each second in order, no bars and one width"
+if (setup countdown > /dev/null; countdown_verdict "$(count_looks . '[]')"); then counted="${counted}y"; else counted="${counted}n"; fi
+if [ "$counted" = ynnnnnn ]; then
+  pass "the countdown check needs each second in order, no bars, one width and an end"
 else
-  fail "the countdown check needs each second in order, no bars and one width ($counted, not ynnnnn)"
+  fail "the countdown check needs each second in order, no bars and one width and an end ($counted, not ynnnnnn)"
 fi
 exit "$total_failures"
