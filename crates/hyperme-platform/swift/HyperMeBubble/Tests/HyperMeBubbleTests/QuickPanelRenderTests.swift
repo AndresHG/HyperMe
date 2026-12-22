@@ -137,6 +137,13 @@ final class QuickPanelRenderTests: XCTestCase {
                 (turns?.lastObject as? NSMutableDictionary)?.addEntries(from: ["answer": NSNull(), "state": "thinking"])
                 ($0["ask"] as? NSMutableDictionary)?.addEntries(from: ["phase": "working", "line": ""])
             }),
+            // The ask box listening to a dictation (5.5, Q-7): "Listening…" under the empty box.
+            ("chat-listening", try model("v1-chat.json") {
+                ($0["ask"] as? NSMutableDictionary)?.addEntries(from: [
+                    "phase": "listening", "line": "Listening…", "text": "", "caret": 0,
+                ])
+                $0["info"] = NSNull()
+            }),
             // A mail thread's turn (spec 381 R-27): its address in plain text, never a link, under
             // a turn whose link is drawn as one.
             ("chat-mail", try model("v1-chat.json") {
