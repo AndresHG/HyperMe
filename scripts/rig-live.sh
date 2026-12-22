@@ -397,6 +397,39 @@ bubble_up() {
   rw list > "$work/windows.tsv" 2> /dev/null
   bubble_centre "$work/windows.tsv" "$pid" > /dev/null
 }
+# click_hyper <run>: a real click on Hyper where it is now (#1221). It waits up to about 10 s for
+# two window lists 0.5 s apart to find Hyper at the same place (bubble_still), clicks there, and
+# says when Hyper is not where it was last found (hyper_at), or not at rest. Each click's two lists
+# and the list after it are kept in hyper-clicks/ (<n>-rest, <n>-later, <n>-after), so a click that
+# hits Hyper and opens nothing can be read afterwards.
+hyper_at=""
+hyper_clicks=0
+# shellcheck disable=SC2329 # called through until_n
+hyper_rests() {
+  rw list > "$work/windows.tsv" 2> /dev/null
+  sleep 0.5
+  rw list > "$work/windows-later.tsv" 2> /dev/null
+  rest=$(bubble_still "$work/windows.tsv" "$work/windows-later.tsv" "$pid")
+}
+click_hyper() {
+  local rest="" kept="$work/hyper-clicks"
+  hyper_clicks=$((hyper_clicks + 1))
+  mkdir -p "$kept"
+  if ! until_n 5 hyper_rests; then
+    cp "$work/windows-later.tsv" "$kept/$hyper_clicks-later.tsv" 2> /dev/null
+    say "#   $1: Hyper not at rest on screen in about 10 s (no single bubble, or it kept moving; hyper-clicks/$hyper_clicks-later.tsv); no click"
+    return 1
+  fi
+  cp "$work/windows.tsv" "$kept/$hyper_clicks-rest.tsv" 2> /dev/null
+  cp "$work/windows-later.tsv" "$kept/$hyper_clicks-later.tsv" 2> /dev/null
+  if [ -n "$hyper_at" ] && [ "$rest" != "$hyper_at" ]; then
+    say "#   $1: Hyper moved from $hyper_at to $rest since it was last found (#1221)"
+  fi
+  hyper_at=$rest
+  # shellcheck disable=SC2086 # Hyper's "x y"
+  "$gesture" click $hyper_at
+  rw list > "$kept/$hyper_clicks-after.tsv" 2> /dev/null
+}
 if until_n 30 bubble_up; then
   bubble=$(bubble_centre "$work/windows.tsv" "$pid")
   moment bubble_shown "$held"
@@ -820,9 +853,8 @@ features = [\"gmail\", \"calendar\"]"; then
   elif ! until_n 30 bubble_up; then
     say "#   run 2d: no bubble window of the app on screen in 30 s"
   else
-    hover_bubble=$(bubble_centre "$work/windows.tsv" "$pid")
-    # shellcheck disable=SC2086 # the bubble's "x y"
-    "$gesture" click $hover_bubble
+    hyper_at=$(bubble_centre "$work/windows.tsv" "$pid")
+    click_hyper "run 2d"
     until_n 10 panel_read || say "#   run 2d: no window titled $PANEL_TITLE 10 s after a click on Hyper"
     cp "$work/panel/tree.jsonl" "$hover/opened.jsonl" 2> /dev/null
     mail=$(panel_row "$work/panel/tree.jsonl" mail)
@@ -861,8 +893,7 @@ features = [\"gmail\", \"calendar\"]"; then
     }
     front
     from=$(wc -l < "$flog")
-    # shellcheck disable=SC2086 # the bubble's "x y"
-    "$gesture" click $hover_bubble
+    click_hyper "run 2d"
     if until_n 10 panel_read; then
       cp "$work/panel/tree.jsonl" "$menu_keys/opened.jsonl"
       if to_mail "$menu_keys/opened.jsonl"; then
@@ -884,11 +915,9 @@ features = [\"gmail\", \"calendar\"]"; then
         sleep 1
         panel_read && cp "$work/panel/tree.jsonl" "$menu_keys/letgo.jsonl"
       fi
-      # shellcheck disable=SC2086 # the bubble's "x y"
-      "$gesture" click $hover_bubble
+      click_hyper "run 2d"
       until_n 5 panel_gone || say "#   run 2d: the panel still on screen 5 s after a click on Hyper"
-      # shellcheck disable=SC2086 # the bubble's "x y"
-      "$gesture" click $hover_bubble
+      click_hyper "run 2d"
       if until_n 10 panel_read && to_mail "$work/panel/tree.jsonl"; then
         "$gesture" key shift_return hid
         until_n 5 menu_read
@@ -902,11 +931,9 @@ features = [\"gmail\", \"calendar\"]"; then
       # Every key the fixture got over all of that, raw; menu_keys_verdict tells the letter apart.
       # No log, no keys.txt: the verdict is then red, never "none received".
       if [ -r "$flog" ]; then keys_since "$from" > "$menu_keys/keys.txt"; fi
-      # shellcheck disable=SC2086 # the bubble's "x y"
-      "$gesture" click $hover_bubble
+      click_hyper "run 2d"
       until_n 5 panel_gone || say "#   run 2d: the panel still on screen 5 s after a click on Hyper"
-      # shellcheck disable=SC2086 # the bubble's "x y"
-      "$gesture" click $hover_bubble
+      click_hyper "run 2d"
       if until_n 10 panel_read; then
         cp "$work/panel/tree.jsonl" "$menu_keys/third.jsonl"
         from=$(wc -l < "$flog")
@@ -915,8 +942,7 @@ features = [\"gmail\", \"calendar\"]"; then
         keys_since "$from" > "$menu_keys/passed.txt"
         menu_read
         cp "$work/panel/menu.jsonl" "$menu_keys/menu-passed.jsonl" 2> /dev/null
-        # shellcheck disable=SC2086 # the bubble's "x y"
-        "$gesture" click $hover_bubble
+        click_hyper "run 2d"
         until_n 5 panel_gone || say "#   run 2d: the panel still on screen 5 s after a click on Hyper"
       fi
     else
@@ -967,18 +993,16 @@ text = \"$cleaned\"
 title = \"Water the plants\""; then
   mkdir -p "$ask_box"/{focus,release,box,escape,outside,paste,key} "$work/panel"
   if until_n 30 bubble_up; then
-    box_bubble=$(bubble_centre "$work/windows.tsv" "$pid")
+    hyper_at=$(bubble_centre "$work/windows.tsv" "$pid")
     # open_panel <folder>: a real click on Hyper, the panel read into <folder>/opened.jsonl.
     open_panel() {
-      # shellcheck disable=SC2086 # the bubble's "x y"
-      "$gesture" click $box_bubble
+      click_hyper "run 2e"
       until_n 10 panel_read && cp "$work/panel/tree.jsonl" "$1/opened.jsonl"
     }
     # close_panel: a real click on Hyper when the panel still shows.
     close_panel() {
       if panel_read; then
-        # shellcheck disable=SC2086 # the bubble's "x y"
-        "$gesture" click $box_bubble
+        click_hyper "run 2e"
         until_n 5 panel_gone || say "#   run 2e: the panel still on screen 5 s after a click on Hyper"
       fi
     }

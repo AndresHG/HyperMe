@@ -1036,6 +1036,17 @@ bubble_centre() {
   echo "$found"
 }
 
+# bubble_still <list> <later list> <pid>: the bubble's centre when both lists find it at the same
+# place, so a click there lands on Hyper. A bubble found once is not enough: Hyper can move on its
+# own (R-9 places it anew when the screen's usable area changes), and a click at a place it has
+# left lands on the desktop (#1221). Prints nothing, and fails, otherwise.
+bubble_still() {
+  local first
+  first=$(bubble_centre "$1" "$3") || return 1
+  [ "$(bubble_centre "$2" "$3")" = "$first" ] || return 1
+  echo "$first"
+}
+
 # AC-31: the window numbers to capture, from the same list: the bubble's (the rule above), and the
 # pill's panel, which holds the pill and the cards (the app's one other window on screen above
 # normal windows). Each prints nothing, and fails, unless exactly one window matches.
