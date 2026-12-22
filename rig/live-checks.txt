@@ -42,6 +42,7 @@ live::panel_follows_drag
 # of the grip, carried by Hyper to where its side is too small to use and dropped, lies on Hyper's
 # other side, at least 360 by 400, inside the usable area.
 live::panel_hops_when_unusable
+live::panel_fades_out
 # Spec 1049 slice 6 (AC-6a, 5.2): Reset position with the panel open below Hyper at the top of the
 # screen; once the glide ends Rust places the panel once, and it stays inside the usable area.
 live::panel_follows_reset_position

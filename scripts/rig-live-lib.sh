@@ -623,6 +623,34 @@ hop_verdict() { # <folder>
   if [ "$unmeasured" = 1 ]; then return 3; fi
 }
 
+# #1243 (5.1): the panel closed by a real click on Hyper fades out before it leaves the screen.
+# <folder>/frames.tsv is the sampler's file from before the click (its `# clock` as in
+# reset_verdict), <folder>/log.json the panel's notes from then. Green when the panel's window was
+# last on screen FADE_MIN_MS to FADE_MAX_MS after Rust closed it: the fade is 140 ms (100 with Reduce
+# motion), and one hidden at once is gone within a frame or two. Not measured (3) with no frames or
+# no clock. The window's own opacity is not read: only that it stays, then goes.
+FADE_MIN_MS=80
+FADE_MAX_MS=500
+fade_verdict() { # <folder>
+  local d=$1 clock at
+  [ -r "$d/frames.tsv" ] || { echo "not measured: no frames at $d (the panel never opened)"; return 3; }
+  clock=$(sed -n 's/^# clock \([0-9][0-9]*\)$/\1/p' "$d/frames.tsv" | head -1)
+  [ -n "$clock" ] || { echo "not measured: the frames carry no clock"; return 3; }
+  at=$(jq -r '[.[] | select(.what == "closed")][0].at // empty' "$d/log.json" 2> /dev/null)
+  [ -n "$at" ] || { echo "a real click on Hyper did not close the panel (no note of it)"; return 1; }
+  awk -F'\t' -v clock="$clock" -v at="$at" -v least="$FADE_MIN_MS" -v most="$FADE_MAX_MS" '
+    /^#/ || NF < 9 { next }
+    { n++; end = $1; if ($6 != "-") { seen = 1; last = $1 } }
+    END {
+      if (!seen) { print "not measured: the panel is in none of the " n + 0 " frames"; exit 3 }
+      if (last == end) { print "the panel was still on screen in the last frame"; exit 1 }
+      stayed = clock + last - at
+      if (stayed < least) { printf "the panel left %d ms after its close, under %d: it did not fade\n", stayed, least; exit 1 }
+      if (stayed > most) { printf "the panel left %d ms after its close, over %d\n", stayed, most; exit 1 }
+      printf "on screen for %d ms after its close\n", stayed
+    }' "$d/frames.tsv"
+}
+
 # AC-6a (5.2, "Hyper moved without a drag"): Reset position glides Hyper to the bottom centre with
 # the panel open; Rust places the panel again once the glide is over. <folder>/frames.tsv is the
 # sampler's file (`rig-windows frames`, whose `# clock` is the Unix ms of its 0 ms), from before

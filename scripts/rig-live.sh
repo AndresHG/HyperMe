@@ -1216,6 +1216,8 @@ report_check panel_key_holds_the_paste panel_key_holds_paste_verdict "$ask_box/k
 #           it (its side, as Rust last heard it, in before.txt); Reset position (Settings' own command, bubble_reset_position) glides Hyper to the
 #           bottom centre, where below has no room; the frames sampled from just before it for 3 s,
 #           with the sampler's clock, and Rust's notes from just before it
+#   fade/   #1243: a real click on Hyper closes the open panel; the frames sampled from 1 s before
+#           it, with the sampler's clock, and Rust's notes from then
 #   hop/    #1239: the panel made as tall as its side allows by a real drag of the grip, then Hyper
 #           dragged up with it and dropped where above it is too small to use; then, from the
 #           screen's right, the same with a panel made very wide and Hyper dragged left
@@ -1267,7 +1269,7 @@ hop_step() {
   fi
   close_if_open "run 2f"
 }
-mkdir -p "$panel6"/{grip,reset,hop,idle} "$work/panel"
+mkdir -p "$panel6"/{grip,reset,fade,hop,idle} "$work/panel"
 data_dir="$panel6/sized/data"
 if [ -n "${RIG_READER:-}" ] && HYPERME_NO_WALKTHROUGH=1 start_app panel6-sized "$(panel6_scenario sized)"; then
   if until_n 30 bubble_up; then
@@ -1338,6 +1340,19 @@ if [ -n "${RIG_READER:-}" ] && HYPERME_NO_WALKTHROUGH=1 start_app panel6-sized "
       panel_read && cp "$work/panel/tree.jsonl" "$d/after.jsonl"
       close_if_open "run 2f"
     fi
+    d="$panel6/fade"
+    if click_hyper "run 2f" && until_n 10 panel_read; then
+      sleep 1
+      from=$(panel_log_count)
+      rw frames "$pid" 3 "$d/frames.tsv" > "$d/sampler.txt" 2>&1 &
+      sampler=$!
+      sleep 1
+      # shellcheck disable=SC2086 # Hyper's "x y"
+      "$gesture" click $hyper_at
+      wait "$sampler" || true
+      panel_log_since "$from" > "$d/log.json"
+      close_if_open "run 2f"
+    fi
     if until_n 10 hyper_rests; then
       hyper_at=$rest
       home_at=$rest
@@ -1395,6 +1410,7 @@ fi
 data_dir=""
 report_check panel_resizes_from_the_grip grip_verdict "$panel6/grip"
 report_check panel_hops_when_unusable hop_verdict "$panel6/hop"
+report_check panel_fades_out fade_verdict "$panel6/fade"
 report_check panel_follows_reset_position reset_verdict "$panel6/reset"
 report_check panel_idle_waits_for_the_pointer idle_pointer_verdict "$panel6/idle" $((PANEL6_IDLE_S * 1000))
 

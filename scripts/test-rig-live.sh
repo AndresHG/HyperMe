@@ -1132,6 +1132,7 @@ verdict_for() {
     panel_idle_waits_for_the_pointer) echo idle_pointer_verdict ;;
     panel_resizes_from_the_grip) echo grip_verdict ;;
     panel_hops_when_unusable) echo hop_verdict ;;
+    panel_fades_out) echo fade_verdict ;;
     panel_tab_click) echo tab_click_verdict ;;
     panel_paste_again) echo paste_again_verdict ;;
     panel_double_click_opens_history) echo double_click_verdict ;;
@@ -1712,6 +1713,30 @@ expect 0 "#1239: a red one beside one not measured is red" hop_case 1 "tall: dro
 expect 0 "#1239: a panel that never opened is not measured" hop_case 3 "never opened" "rm tall-opened.jsonl wide-opened.jsonl"
 expect 0 "#1239: a panel that did not open for the wide one is not measured, not red" hop_case 3 "wide: not measured: the panel never opened" "rm wide-*"
 expect 0 "#1239: a panel that touches Hyper, without the 8 pt gap, is red" hop_case 1 "not on the other side" "win 302 198 420 490 > tall-dropped.jsonl"
+
+# --- #1243: the panel fades out (fade_verdict) ---
+fade_case() { # <want status> <words> <last frame with the panel, ms> [shell that breaks the folder]
+  local d="$scratch/fade" got=0
+  rm -rf "$d"
+  mkdir -p "$d"
+  awk -v last="$3" 'BEGIN {
+    print "# usable 0 31 1024 677\n# clock 1000000"
+    for (t = 0; t <= 3000; t += 16) print t "\t464\t600\t96\t96\t" (t <= last ? "302\t80\t420\t520" : "-\t-\t-\t-")
+    print "# cost samples=188"
+  }' > "$d/frames.tsv"
+  echo '[{"what":"placed","at":1000100},{"what":"closed","at":1001000}]' > "$d/log.json"
+  if [ -n "${4:-}" ]; then (cd "$d" && eval "$4"); fi
+  fade_verdict "$d" > "$scratch/fade.out" 2>&1 || got=$?
+  [ "$got" = "$1" ] && grep -qF "$2" "$scratch/fade.out"
+}
+expect 0 "#1243: a panel gone 136 ms after its close is green" fade_case 0 "for 136 ms" 1140
+expect 0 "#1243: a panel gone at once is red" fade_case 1 "it did not fade" 1010
+expect 0 "#1243: a panel that lingers is red" fade_case 1 "over 500" 1700
+expect 0 "#1243: a panel that never left is red" fade_case 1 "still on screen" 3000
+expect 0 "#1243: a click that closed nothing is red" fade_case 1 "did not close" 3000 "echo '[]' > log.json"
+expect 0 "#1243: a panel in no frame is not measured" fade_case 3 "in none" -1
+expect 0 "#1243: no frames is not measured" fade_case 3 "never opened" 1140 "rm frames.tsv"
+expect 0 "#1243: frames with no clock are not measured" fade_case 3 "no clock" 1140 "grep -v clock frames.tsv > f; mv f frames.tsv"
 
 echo "# $total failed"
 [ "$total" -eq 0 ]
