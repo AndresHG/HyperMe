@@ -1,8 +1,8 @@
 ## Summary
 
-<!-- What changed and why, in two or three lines. `Closes #n` if an issue tracks it. If it picks a
-model, provider, prompt, algorithm, library or architecture: the options, the baseline and the
-evidence, or a link to them (docs/HOW_WE_DECIDE.md). -->
+<!-- What changed and why, in two or three lines. `Closes #n` if an issue tracks it. -->
+
+Choice: none <!-- none, light, middle or full (docs/HOW_WE_DECIDE.md), and where its evidence is -->
 
 ## Verification
 

@@ -37,29 +37,25 @@ the gates check them.
 
 ## Read first
 
-- The theme file of the area you work in, in `docs/themes/`, and the spec your issue names
+- The theme file of the area you work in, in `docs/themes/`, and the spec your issue names; update
+  the theme file in your pull request
 - `docs/HOW_WE_DECIDE.md` before choosing between options
 - `docs/COORDINATOR.md` if you coordinate or start threads: the role, the routine, the brief
 - `docs/DESIGN.md` before any UI work; a test holds every page to its tokens
 - `docs/VISION.md`, `docs/PRD.md` (the source of truth for scope), `docs/SPEC.md` and
   `docs/RELEASES.md` for what HyperMe is, where it goes and what each version brings
 - `CONTRIBUTING.md` and `specs/README.md`: how a change is sized, specified and tested
-- [docs/README.md](docs/README.md): the index of every other document, plan, spec and research note
+- [docs/README.md](docs/README.md): the index of the other documents, plans, specs and research notes
 
 ## Current phase
 
-**0.3.2 released on 17 December 2026** (three fixes to mail drafts from the 0.3.1 sitting), after 0.3.1 on 13 December (the leftovers of 0.2 and 0.3), 0.3.0 on 9 December (email and calendar), 0.2.0 on 8 December (voice commands and the to-do list) and 0.1.0 on 3 December (dictation, phases 1 and 2). The 0.2.1 fixes shipped inside 0.3.0; there was no separate 0.2.1 (owner, 8 December 2026).
+0.3.3 is the last release (20 December 2026). What is in hand, what each version brought and what
+comes next are in `docs/RELEASES.md`; the coordinator keeps it true. The owner's feedback list was
+started by him on 17 December 2026 and goes out in the 0.3.x versions.
 
-Work now goes into the test system (`docs/plans/2026-12-10-test-system.md`), under the one-coordinator structure (below) with its list frozen; the owner's feedback list comes after, only when he says so (`docs/RELEASES.md`).
-
-**Phase 1: dictation core.** The owner approved it on 26 November 2026 (`docs/PRD.md` Q-2); its
-code is merged and its gate (a week without Wispr Flow, idle budgets) is under way. On the same
-day the owner asked to start phase 2 work, and the design of the Google connector and daily tasks,
-in parallel: `docs/plans/2026-11-26-phases-1-2.md` cuts that work into chunks. The first public
-release still waits for the phase 1 and phase 2 gates. A week of daily use in a gate is an
-important check, but development does not stop to wait for it (owner, 27 November 2026).
-Otherwise, do not start a phase before the gate of the previous one has passed. When a gate
-passes, update this section and record the evidence in `docs/results/`.
+A week of daily use in a gate is an important check, but development does not stop to wait for it
+(owner, 27 November 2026). Otherwise, do not start a phase before the gate of the previous one has
+passed. When a gate passes, record the evidence in `docs/results/`.
 
 ## Decisions already made
 
@@ -212,9 +208,9 @@ without saying so in the pull request.
    `docs/HOW_WE_DECIDE.md` says how much evidence it needs, whatever the size of the change.
 4. **Write it down.** S: the expected behaviour and a repro. M: `AC-n` in the issue. L: a spec,
    approved before production code.
-5. **Review the design (L, and any M that adds a module, changes an interface, changes what
-   data goes to or comes from an outside service, or makes a full choice in the sense of
-   `docs/HOW_WE_DECIDE.md`).** An architect
+5. **Review the design (L; any M that adds a module, changes an interface, or changes what data
+   goes to or comes from an outside service; and a full choice, `docs/HOW_WE_DECIDE.md`, at any
+   size).** An architect
    pass and a critic pass on the spec and design, each in a clean context, before the spec is
    approved. Their findings are answered in the spec. For a change to the data flow alone, the
    architect's pass is a short one on that flow.
@@ -302,8 +298,8 @@ screen. And without exception:
   repository first: if a module already does the job, use it, and if one comes close, generalise
   it so both places share it. Never duplicate code. Then look for a state-of-the-art library:
   well known, maintained and widely used, not a small one-person project. Write our own only
-  when there is a strong reason, such as the existing option missing the budgets above, and say
-  why in the pull request. Keep code modular and follow the language's best practice.
+  when there is a strong reason, and say why in the pull request; when the reason is that the
+  library misses a budget, bring him the numbers first. Keep code modular and follow the language's best practice.
 - Keep dependencies few: no weak or needless crates, but never a reason to rewrite what a strong
   library already does. Say why each new crate is needed in the commit message.
 - When borrowing code, record the source repository, commit and licence in `NOTICE.md`.

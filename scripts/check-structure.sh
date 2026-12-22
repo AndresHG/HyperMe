@@ -70,7 +70,7 @@ claude_words=4500
 if [ -f "$root/CLAUDE.md" ]; then
   words=$(wc -w <"$root/CLAUDE.md" | tr -d ' ')
   [ "$words" -le "$claude_words" ] ||
-    problem "CLAUDE.md has $words words, over $claude_words: move detail out of it"
+    problem "CLAUDE.md has $words words, over $claude_words: move decisions of one area to its theme file"
 else
   problem "CLAUDE.md is missing"
 fi

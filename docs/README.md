@@ -1,7 +1,8 @@
 # Documentation index
 
-Every document a session or a contributor may need, with what it is for. Paths are from the
+The documents a session or a contributor may need, with what each is for. Paths are from the
 repository root. `CLAUDE.md` names the few to read first; add a new document here, not there.
+Numbers from measurements are in `docs/results/`.
 
 - `docs/VISION.md`: where HyperMe is going: a personal assistant for the workday, its three
   pillars (proactive, voice first, learning over time), the knowledge base as 0.6 before 1.0, and
@@ -105,3 +106,37 @@ repository root. `CLAUDE.md` names the few to read first; add a new document her
   links. Read the theme file of the area you work in before you start, and update it in your
   pull request
 - `CONTRIBUTING.md` and `specs/README.md`: how a change is sized, specified and tested
+
+## Also
+
+- `docs/HOW_WE_DECIDE.md`: how much evidence a choice needs, and how a comparison is run
+- `docs/COORDINATOR.md`: the coordinator's role, its routine and the brief each thread gets
+- `docs/DECISION_QUEUE.md`: how a question reaches the owner
+- `docs/BUDGETS.md`: the budget report and its nightly
+- `docs/LAUNCH.md`: the checklist for going public
+- `docs/config-rollback.md`: lines to remove from `config.toml` when going back to an older HyperMe
+- `docs/research/2026-11-26-competitors-and-plan-sign-in.md`: competitors, and signing in with a paid Claude or ChatGPT plan
+- `docs/research/2026-11-27-notes-memory-tags.md`: notetaker prompts, memory capture and tags: how others do it, and options for HyperMe
+- `docs/research/2026-11-27-paid-accounts-and-agent-sessions.md`: paid Claude and ChatGPT accounts, and launching agent tasks
+- `docs/research/2026-11-27-voice-commands.md`: voice commands: how others do it, and what HyperMe should copy
+- `docs/research/2026-11-28-email-drafts-through-claude.md`: Email drafts through the user's own Claude or ChatGPT
+- `docs/research/2026-12-01-streaming-cleanup.md`: cleaning text while the user speaks
+- `docs/research/2026-12-02-bubble-and-home.md`: the bubble's sheet and the Home window: one interface or two?
+- `docs/research/2026-12-02-deep-drafts.md`: deep runs: heavy tasks handed to the user's own Claude Code or Codex
+- `docs/research/2026-12-03-companion-avatar.md`: HyperMe as a companion on the screen: scope and how to build it
+- `docs/research/2026-12-05-chat-page-layout.md`: chat page layout: where the history goes (5 December 2026)
+- `docs/research/2026-12-09-mail-recheck.md`: mail recheck: why archived mail leaves 20 at a time, and what to do instead
+- `docs/research/2026-12-12-audit-test-system.md`: audit of the development and test system (12 to 13 December 2026)
+- `docs/research/2026-12-17-speech-and-cleanup-providers.md`: speech and cleanup providers: the full comparison, 17 and 18 December 2026
+- `docs/research/2026-12-18-command-stage-split.md`: how to split command stages 2 and 3, and which model runs commands
+- `docs/research/2026-12-19-openrouter-models.md`: commands and cleanup on OpenRouter: eight cheap models against Haiku and Groq
+- `docs/research/2026-12-22-mic-start.md`: opening the microphone sooner: where the time goes and what can be done, 22 December 2026
+- `specs/1037-commands-model/spec.md`: Commands on their own model: a measured split per model, and an automatic default
+- `specs/1049-quick-panel-native/spec.md`: The quick panel in native Swift, moving with Hyper
+- `specs/1192-pill-motion/spec.md`: The pill moves in and out, in one step, from Hyper's side (issue 1192)
+- `specs/567-choices/spec.md`: Choices: pick one of a fixed set, with a confidence score, first for routing voice commands
+- `specs/577-draft-in-sheet/spec.md`: Mail Draft in the quick-sheet panel beside Hyper
+- `specs/97-google-connectors/spec.md`: Google account (Calendar and Gmail) and the Connectors settings
+- `specs/975-rig-mail-standin/spec.md`: A stand-in mail and calendar connector for the test rig
+- `specs/98-home-window/spec.md`: Home window and History
+- `specs/research-focus/spec.md`: the source of the product-focus decisions of 24 November 2026

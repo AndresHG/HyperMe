@@ -11,17 +11,21 @@ did this well; this page makes it the rule instead of one good report.
 
 ## How much evidence
 
-The weight follows the cost of being wrong, not the size of the diff. If unsure, take the
-heavier row.
+The weight follows the cost of being wrong, not the size of the diff.
 
 | Weight | When | What is needed | Where it is written |
 | --- | --- | --- | --- |
 | **Light** | Easy to undo, inside one module, no budget and no output quality at stake | What was looked for in this repository and outside it, and why this one | One line in the issue |
-| **Middle** | A new library, a new module or pattern, an approach other code will copy | A shortlist: the simplest thing that could work, what we already have, and at least one well-kept outside option. For each: source, licence, upkeep, weight. A small trial if it touches a budget | The issue, or the spec's "Prior art and reuse" |
-| **Full** | A model, provider, prompt or algorithm whose output the user sees or relies on; an architecture or storage choice that is hard to undo; a change of default | Every step below | A note in `docs/research/`, numbers in `docs/results/`, the outcome in the theme file |
+| **Middle, tuning** | Adjusting a prompt, a threshold or a rule that already exists | Before and after on the set that already scores it: the count, what got better and what got worse. No note, no architect. A theme file may ask for more (reply and summary prompts: [the mail theme](themes/mail-calendar-connectors.md)) | The pull request, numbers in `docs/results/` |
+| **Middle, building** | A new library, a new module or pattern, an approach other code will copy | A shortlist: the simplest thing that could work, what we already have, and at least one well-kept outside option. For each: source, licence, upkeep, weight. A small trial if it touches a budget | The issue, or the spec's "Prior art and reuse" |
+| **Full** | Choosing or replacing a model, a provider or an algorithm whose output the user relies on; the prompt for a new job; an architecture or storage choice that is hard to undo; a change of the default model or provider | Every step below | A note in `docs/research/`, numbers in `docs/results/`, the outcome in the theme file |
 
 A bug fix that restores agreed behaviour needs none of this. Neither does a choice already
 decided in `CLAUDE.md`, a spec or a theme file: follow it, and reopen it only with new evidence.
+
+**When it is due.** Before code: the use, the candidates, the baseline and the decision rule. The
+numbers are due before the choice becomes the default or is given to the owner to choose; an
+option added beside the default, off or selectable, may merge before them if it says so.
 
 ## The steps of a full decision
 
@@ -34,8 +38,8 @@ decided in `CLAUDE.md`, a spec or a theme file: follow it, and reopen it only wi
    current documentation, never from memory. Say which claims are a vendor's own.
 3. **List the candidates.** At least three where the field offers them, always including what we
    have now and the simplest option (often plain code with no model). Do not leave one out in
-   silence: name it and say why. A cheap model is tried with its reasoning levels, through its
-   maker's own API, before it is called not good enough.
+   silence: name it and say why. A cheap model is tried with its reasoning levels, through the API
+   the app would call and not only through a router, before it is called not good enough.
 4. **Set the baseline and the reference.** They are two things:
    - the **baseline** is what the app does today, and doing nothing where that makes sense;
    - the **reference** is the best answer we can get with time and cost set aside: the owner's own
@@ -54,7 +58,8 @@ decided in `CLAUDE.md`, a spec or a theme file: follow it, and reopen it only wi
 7. **Run it fairly**: same inputs, same settings, same conditions, in mixed order; enough repeats
    to see the variation; failures, refusals and timeouts counted, not dropped. Measure the whole
    path the user waits for, as well as the part being compared.
-8. **Check for bias** (the list below), then have the critic read the note in a clean context.
+8. **Check for bias** (the list below), then have the critic read the note in a clean context. The
+   architect has read the plan before the run.
 9. **Bring the whole picture** (below). Then record the choice, what was rejected and why, and
    what would make us look again.
 
@@ -94,8 +99,8 @@ lines what is being built before building tooling or a simulator for it.
 
 ## What the owner gets
 
-He chooses the model or provider, and anything else that changes what the user sees. Before he is
-asked, he has, in plain words and on one page:
+He chooses the default model or provider; any other question follows the classes of the
+[decision queue](DECISION_QUEUE.md). Before he is asked about a full choice, he has, in plain words and on one page:
 
 1. what is being decided and what it changes for him;
 2. **one table with every candidate and every measure**: quality, time (median and 90th

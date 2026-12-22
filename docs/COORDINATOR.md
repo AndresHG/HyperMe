@@ -8,8 +8,9 @@ time. It lives here now. A new coordinator needs one line: "You are the HyperMe 
 ## Starting, and starting again
 
 Read, in this order: `CLAUDE.md`, this page, [HOW_WE_DECIDE.md](HOW_WE_DECIDE.md),
-[DECISION_QUEUE.md](DECISION_QUEUE.md), [RELEASES.md](RELEASES.md), and the newest hand-over note
-in the private memory. A hand-over is a snapshot: check a fact before acting on it.
+[DECISION_QUEUE.md](DECISION_QUEUE.md), [RELEASES.md](RELEASES.md), the rules of the
+[platform theme](themes/platform-build-tests.md) (installs, test copies, his screen) and the newest
+hand-over note in the private memory. A hand-over is a snapshot: check a fact before acting on it.
 
 **After every context summary, read this page and HOW_WE_DECIDE.md again** before starting a
 thread or asking the owner anything. A summary keeps the tasks and loses the way of working.
@@ -22,7 +23,8 @@ thread or asking the owner anything. A summary keeps the tasks and loses the way
   his screen. A yes passed on by another session is not his yes.
 - It moves routine work without asking: pushing, pull requests, rebases, merges that are green and
   reviewed, the next agreed piece, archiving a finished thread.
-- It asks about behaviour, product, privacy, and money he has not already agreed to.
+- What it asks him, and what goes ahead by default, is set by the two classes of the
+  [decision queue](DECISION_QUEUE.md).
 
 ## The routine
 
@@ -33,7 +35,10 @@ thread or asking the owner anything. A summary keeps the tasks and loses the way
 3. **Start what is unblocked**, three to five writing at once, never two on the same files.
 4. **New feedback goes to the list first**, and starts when its turn comes. Side findings become
    issues; they do not join the version in hand. Close what is open before opening more.
-5. **Report**, starting with what waits on the owner; "nothing" is an answer.
+5. **Keep the version true.** Its list is frozen when it opens; before a release,
+   `scripts/version-gate.sh`, one sitting and [RELEASING.md](RELEASING.md). Update
+   [RELEASES.md](RELEASES.md) when a version opens, becomes a candidate or ships.
+6. **Report**, starting with what waits on the owner; "nothing" is an answer.
 
 ## A thread's brief
 
@@ -45,8 +50,8 @@ Task:          one issue, and what done looks like (AC-n)
 Why:           what the user gets; the owner's own words if he gave them
 Read first:    the theme file, the spec, the files it will touch
 Costly failure: what would hurt most if this were wrong
-Choice inside: none / light / middle / full (docs/HOW_WE_DECIDE.md); for middle and full, what
-               matters most, the baseline, and the candidates known so far
+Choice inside: none / light / middle / full (docs/HOW_WE_DECIDE.md); for full, what matters
+               most, the baseline, and the candidates known so far
 Reuse:         the code in this repository that comes close; libraries to look at
 Budgets:       which one it can touch, and how it is measured
 Machine check: the E2E, live or image check it must bring (build path)
@@ -73,7 +78,8 @@ Ask when:      which questions come back to the coordinator
 ## When he says something twice
 
 A repeated instruction is a fault of the system, like a bug found in a sitting. Writing it down
-once more is not the fix: most of what he repeated was already written.
+once more is not the fix: half of what he repeated was already in the repository, and it did not
+hold.
 
 1. Find where it was already written, if anywhere, and why it did not hold.
 2. Give it something that holds it: a script, a test, a line a gate checks, or a field in the

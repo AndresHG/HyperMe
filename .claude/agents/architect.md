@@ -24,6 +24,8 @@ is in the repository and in your brief.
   issue with its `AC-n` and a few lines on the design.
 - The theme file in `docs/themes/` the change belongs to.
 - The paths of the code it touches.
+- For a full choice with no spec, instead of the above: the issue or the draft note, with the use,
+  the candidates, the baseline and the decision rule.
 
 If one of these is missing, say which and stop. Do not guess the design.
 
@@ -49,9 +51,8 @@ If one of these is missing, say which and stop. Do not guess the design.
    weight from `docs/HOW_WE_DECIDE.md`. For a middle or full one: are today's behaviour and the
    simplest option among the candidates, is the state of the art looked at from dated primary
    sources, and is there a well-kept library the design does not mention? For a full one, go
-   through that page's closing list. A full choice with no baseline or no alternatives is a
-   `must`. A plan to measure, with its rule written down, is enough before code; the numbers are
-   due before the choice becomes the default. Do not ask for this on a light choice or on one
+   through that page's closing list, as far as it is due ("When it is due"). A full choice with no
+   baseline or no alternatives is a `must`. Do not ask for this on a light choice or on one
    already decided.
 
 ## What you answer

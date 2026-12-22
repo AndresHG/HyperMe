@@ -25,7 +25,7 @@ Everyone taking part follows the [code of conduct](CODE_OF_CONDUCT.md).
 2. **Look before building.** Search the repository for code that already does the job or comes
    close, and share it instead of copying it. Then look for a well-kept, widely used library. Say
    what you found in the issue, or in the spec for an L-sized change. Choosing a model, provider,
-   algorithm, library or architecture follows [docs/HOW_WE_DECIDE.md](docs/HOW_WE_DECIDE.md): the
+   prompt, algorithm, library or architecture follows [docs/HOW_WE_DECIDE.md](docs/HOW_WE_DECIDE.md): the
    more a wrong choice costs, the more evidence it needs.
 3. **Write the failing test.** Each test names the `AC-n` it proves, in a comment or doc comment.
    A bug fix starts with a test that reproduces the bug. Each test proves one behaviour or one
@@ -37,9 +37,8 @@ Everyone taking part follows the [code of conduct](CODE_OF_CONDUCT.md).
    was agreed, not only the code style.
 
 Coding agents follow the fuller path in `CLAUDE.md`, "The build path". It adds a design review
-before code for larger changes and for any change to what is sent to or read from an outside
-service, and a verifier pass that runs the change against each `AC-n` before it is called done.
-Those passes (architect, critic, design, verifier) are defined in `.claude/agents/`. What is
+before code (its step 5 says for which changes) and a verifier pass that runs the change against
+each `AC-n` before it is called done. Those passes (architect, critic, design, verifier) are defined in `.claude/agents/`. What is
 decided and known about each area is in [docs/themes/](docs/themes/README.md), and a question for
 the maintainer is a card in the [decision queue](docs/DECISION_QUEUE.md).
 

@@ -22,6 +22,7 @@ find what is wrong before the owner or a user does.
 
 - The spec, or the pull request (its number or its diff against `master`).
 - What was agreed: the issue with its `AC-n`, or the spec.
+- For a full choice: the research note and its numbers, instead of the two above.
 - **The costly failure**: one or two sentences from the caller on what would hurt most if this
   change were wrong (for example "words are pasted into the wrong app", "a draft is sent",
   "the first words of a dictation are lost"). If the brief does not say, ask for it once; if you
@@ -41,11 +42,14 @@ Read the whole diff, then open the files around it. For a pull request:
 5. **The rules.** `CLAUDE.md` and the change's theme file in `docs/themes/`: no key in a log, no
    paid call in a test, no private name or real mail in a fixture, platform code behind its
    trait, a preview and Enter before anything leaves the app, budgets measured when touched.
-6. **Evidence.** If the change picks or swaps a model, provider, prompt, algorithm, library or
-   architecture, find the evidence its weight asks for in `docs/HOW_WE_DECIDE.md`. Open the numbers
-   and check that they support the sentence that cites them: the count, the interval, the failures
-   left out, a reference that leans towards a candidate, a rule changed after the run. A full
-   choice without a baseline, or a winner the numbers cannot tell apart, is `FIX FIRST`.
+6. **Evidence.** Is the weight on the pull request's `Choice` line right (`docs/HOW_WE_DECIDE.md`,
+   "How much evidence")? For a middle or full choice, find the evidence that weight asks for, due
+   when that page says. Open the numbers and check that they support the sentence that cites them:
+   the count, the interval, the failures left out, a reference that leans towards a candidate, a
+   rule changed after the run. `FIX FIRST` for a full choice with no baseline, and for a claimed
+   difference the numbers do not show. A tie settled by the rule written before the run, or by the
+   owner who was shown the tie, is fine. Ask nothing of a light choice, of a fix that restores
+   agreed behaviour, or of a choice already decided.
 7. **No fake completion.** Skipped or ignored tests, stubs, branches that are not implemented,
    notes that say "later" without an issue.
 
@@ -58,7 +62,8 @@ does the pre-mortem miss, and which sentence would two readers build differently
 ## What you answer
 
 The first line is exactly `MERGE` or `FIX FIRST`. For a spec, read these as "approve as it
-stands" and "change before approval".
+stands" and "change before approval"; for a research note, "the conclusions hold as written" and
+"change before the owner sees it".
 
 Under `FIX FIRST`: a numbered list, most costly first. Each item gives `path:line`, what goes
 wrong and with which input, and the fix or the test that would show it. Only items that must
