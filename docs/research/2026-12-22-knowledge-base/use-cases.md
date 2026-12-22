@@ -151,7 +151,7 @@ Short paths: `core/` = `crates/hyperme-core/src/`, `providers/` = `crates/hyperm
 
 3. **Keep commands almost free of knowledge.** A to-do needs a link to Acme more than Acme's facts in the prompt. The dictionary result above is a warning that extra names can change what the model does. For tickets, let the call run as today and offer "Add: failed before on 3 December" on the preview card; put facts in the call only when the words point at something ("what we agreed"). This needs the command quality set before and after.
 4. **Drafts need a new rule with the slot.** For example: a fact may come from the thread or from the knowledge block; one from the block is marked on the card with its source; anything else stays a blank. Knowledge that is private to the user (a margin, an opinion about the person) must not reach the draft, so a fact needs a "may be told to them" test, or the card must show each fact used. This is the largest risk I found: a wrong or private fact goes to another person, in the user's name.
-5. **Meeting preparation should be worked out ahead.** The event is known up to seven days before, so a card can be ready long before the two-minute nudge. Refresh it when the event or its facts change, or the user asks.
+5. **Meeting preparation could be worked out ahead.** (The owner decided on 22 December 2026: only when asked, with a switch for this, off by default.) The event is known up to seven days before, so a card can be ready long before the two-minute nudge. Refresh it when the event or its facts change, or the user asks.
 6. **"Open" and "when" matter as much as text.** Many cases ask for what is still pending, the last time, or last week. That needs dates, a state on commitments, and a link to the meeting. No kind of text search gives it.
 7. **Two languages hurt word search.** The KB proposal suggests that the model asking for a slice passes words in both languages. Chat's tool can do that. Commands and drafts have one call, so there is no earlier model to supply them: they depend on the entity, or on facts stored in one language plus a small list of equivalents.
 8. **Knowledge text is untrusted data.** Facts from mail and meetings carry other people's words. They need the same random fence as mail (`core/mail.rs:130-161`), and never the system text.
@@ -214,7 +214,7 @@ Each row gives a fact I assume is stored, in the language I assume it was saved 
 
 ### C.5 Prepare a meeting
 
-**Time allowed:** Minutes, if worked out ahead. Asked by voice: 6 s to the first word.
+**Time allowed:** Asked for: 6 s to the first word. Minutes, only with the switch that prepares ahead.
 
 | # | Request | Knowledge a good answer needs | How it is found | If missing | If wrong |
 | --- | --- | --- | --- | --- | --- |

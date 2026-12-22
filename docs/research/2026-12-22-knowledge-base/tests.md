@@ -28,10 +28,10 @@ follows. **UNVERIFIED** = from memory or a search extract only, with a link if t
    clearly win, drop the model's rating and keep the rule.
 5. **Size honestly.** With 250 test questions we can see a difference of about 8 points, not 3. The rule:
    below that, it is a tie, and the simpler or cheaper option wins.
-6. **Cost:** about USD 38 for a pilot, about USD 355 for everything, USD 530 with a 50% margin
+6. **Cost:** about USD 355 for everything here, USD 530 with a 50% margin. The pilot is now apart ([pilot.md](pilot.md), about USD 46)
    (section 9). People's time is the scarcer cost: about 17 hours of checking, of which 2 to 3 must be
    the owner's.
-7. **Start with the pilot** (two small worlds). It decides whether the rest is worth running.
+7. **Start with the pilot**, now on the owner's own work data ([pilot.md](pilot.md)), not two invented worlds. It decides whether the rest is worth running.
 
 ---
 
@@ -536,7 +536,7 @@ A person's hand edit is never overwritten.
 
 | # | Experiment | Compares | Settles | Stop or go |
 | --- | --- | --- | --- | --- |
-| **E0** | **Pilot**: scorer and two tuning worlds (W3, W4) | Planted right and wrong outputs; 3 models; A, B1, B2, B4 | Is the set too easy or unclear? Do the scorers work? | Stop and fix if B0 answers over 5%, or word search over 90% |
+| **E0** | **Replaced by [pilot.md](pilot.md).** Was: scorer and two tuning worlds (W3, W4) | Planted right and wrong outputs; 3 models; A, B1, B2, B4 | Is the set too easy or unclear? Do the scorers work? | Stop and fix if B0 answers over 5%, or word search over 90% |
 | E1 | People and judge | Two readers; 3 judge candidates on 200 items | Which judge, for which stages; is the scale of criticality usable | Judge fails: people read that stage |
 | E2 | Extraction | 5 models × 2 prompt shapes (one call, or extract then check) on tuning worlds; best 3 on test, 3 runs each | **K-2**: default model for meetings, cheapest tier within 5 points of the best that passes the gates | None passes: facts wait for a yes instead of saving themselves (V-9 goes back to the owner) |
 | E3 | Criticality and kinds (same outputs as E2) | Model rating against the rule; 10 kinds against 3 | Keep the field? How many kinds? | Not better by 5 points: the rule, and 3 kinds |
@@ -590,7 +590,7 @@ allowance for reasoning: 60,000 a world = **0.48M out**. Haiku USD 0.34, gpt-oss
 | **Total** | | **about 355** |
 | **With 50% margin** for reruns and longer reasoning | | **about 530** |
 
-**Pilot only (E0 with E1's judge check):** two worlds 11.6 + judge 9.0 + three models on two worlds 2.6 + 450 judged facts 3.4 + 100 questions × 4 systems × 0.02 = 8.0 + 400 judged answers 3.0 = **about USD 38**.
+**The old pilot, replaced by [pilot.md](pilot.md) (E0 with E1's judge check):** two worlds 11.6 + judge 9.0 + three models on two worlds 2.6 + 450 judged facts 3.4 + 100 questions × 4 systems × 0.02 = 8.0 + 400 judged answers 3.0 = **about USD 38**.
 
 **Not in it:** the readers' 17 hours, building the harness, and tuning beyond E2's ten combinations. The largest unknown is **reasoning tokens**; the pilot measures them. Batch halves the price of single-stage tests, because each has a fixed input. The full chain
 cannot be batched: each source needs the one before. The owner sees the figure before each run.
@@ -608,11 +608,11 @@ cannot be batched: each source needs the one before. The owner sees the figure b
 ## 11. Decisions for the owner
 
 **Answered on 22 December 2026:** the pilot runs on the owner's own work data, kept off the repository, with him as the only reader: see [pilot.md](pilot.md),
-which replaces E0 here. The other rows have not been shown to him.
+which replaces E0 here and row 1 below. The other rows have not been shown to him.
 
 | # | Question | Recommended |
 | --- | --- | --- |
-| 1 | Run the pilot first (about USD 38 and about 5 hours of reading: 2 worlds and the judge check)? | Yes |
+| 1 | Replaced: he answered yes to a pilot on his own data instead of this one (2 invented worlds and the judge check, about USD 38) | – |
 | 2 | Who is the second reader, fluent in both languages? | Someone other than the owner; otherwise he repeats 20% a week later |
 | 3 | Do the two hard gates stand: wrong automatic link ≤ 1%, no other customer's fact in a draft? | Yes |
 | 4 | Test worlds kept out of the public repository, only checksum and scores inside? | Yes |

@@ -72,7 +72,7 @@ Today no feature reads any knowledge, and no request says which person or compan
 | **Draft a reply** ("tell them yes, on the terms we discussed") | Who they are, terms agreed, what is promised | Exact address → person → company → project | **In the one call**, 500 to 1,000 tokens, only facts shared with every recipient (6.10) | 8 s from press to card |
 | **Prepare a meeting** | Who attends, last decisions, what is open on both sides | Attendees' addresses → pages → last meeting | **When you ask**: the slice goes in the one call. A switch, off by default, prepares it ahead | **6 s to the first word** |
 | **After a meeting** | Known people and projects, current decisions, so that new facts link and replace | Attendees and names said | **In the call** that reads the meeting | A minute or two |
-| **Morning card** | One line: "still open with Acme: usage report" | Attendees → open commitments | **A stored line**, no model, under the same switch as meeting prep, off by default | 150 ms |
+| **Morning card** | One line: "still open with Acme: usage report" | Attendees → open commitments | **A stored line**, no model. Proposed under the same switch as meeting prep; not yet shown to him | 150 ms |
 | **Hand work to an agent** | Project folder, history, limits | Named project, ticket link | **In the start message**, then the same read tools | Under a second to build |
 
 ### 2.1 What follows from the table
@@ -410,6 +410,20 @@ its candidates, or too late.
 **"Prepare my meeting with Acme"** takes this same path, from Chat or from a Prepare button on the event. Nothing is sent before you ask. With the
 switch on, the same lookup and call run ahead of the meeting and the result is stored.
 
+**When nobody knows who was in the meeting.** Attendees come first above, but many meetings have none: a call started without an event, a talk in a room, an invitation that lives in
+another calendar. In the owner's own recordings for the pilot, made by another product, 4 of 4 have none. So who was there is worked out in steps, and each answer
+keeps how it was known:
+
+1. **The calendar.** One event overlapping most of the recording: its people are **invited**, not present. Two events at once, or none: next step.
+2. **The talk itself.** Names used to greet or answer someone, or a person saying who they are, matched to pages that exist. A name only talked about does not count.
+   These people are **suggested**, never taken as fact, and the voice track only separates you from the others.
+3. **You.** One card after the meeting, "Who was there?", with the suggestions ready to accept. Not during the call, and never a second time.
+4. **Unknown is allowed.** The facts are still saved on the pages of what they are about, and a promise by an unknown person says "someone in the meeting".
+
+What each level may do: facts link to a person when the words name them, whatever the level. "Last time with Alex" uses invited and confirmed people. **Mail drafts use only an
+invitation or your confirmation, never a suggestion** (6.10). For meeting prep with no attendees, Hyper starts from the meeting's title and your words ("prepare Acme"), and says so.
+The pilot tests these steps on meetings with no attendees.
+
 If the slice is not ready in 150 ms, the request goes on without it and the card says so. If nothing strong is found, Hyper says
 it does not know. Each answer lists the facts it was given and marks those it cites, with Wrong beside them.
 
@@ -431,13 +445,21 @@ The evidence points both ways, and the reason is visible (sourced, B1 to B3 and 
 - **Storing the other language helps a lot**: with English questions over French documents, words scored .181 as they are, .390 with
   the question translated and .549 with the documents translated, against .580 for vectors.
 
-**Not measured yet.** A small Python script with invented facts is ready and has not been run: this Mac was kept quiet for
-another test. It can say which cheap language fix to try first, and whether SQLite search is roughly fast enough. It cannot decide
-embeddings (its facts and synonyms are our own templates and it runs no embedding model; the search test in section 7 does that), nor confirm
-the budgets in 6.9 (the Rust spike does that).
+**Measured on 22 December 2026, on invented facts** ([numbers](../results/2026-12-22-knowledge-search.md)): how often the right fact is in the first ten, among 10,000, averaged over five invented worlds.
 
-**Decision proposed:** facts in one language the user picks, a line of search words in the other, no embeddings in the first
-build, a trait where they would go. They go in if they complete at least 5 points more slices on our test set.
+| Question | Same language | Across languages | Across, with a line of words in the other language |
+| --- | --- | --- | --- |
+| Names the person | 97% | 94% | 97% |
+| No person, another wording | 75% | 24% | 74%; **82%** when the project or company is worked out first |
+| No person, another form of the word | 82% (18% without word stems) | 23% | 81% |
+
+- **Names carry the search**, in either language. That supports working out who and what first.
+- **Word stems earn their place**: from 18% to 82% when only the form of the word changes.
+- **Storing the other language's words fixes most of the gap** between languages, with no model at question time.
+- **It cannot decide embeddings.** The facts and synonyms are our own templates and no embedding model was run. Real wording is more varied, so expect lower numbers; the search test in section 7 decides.
+
+**Decided:** no embeddings in the first build, a trait where they would go. **Proposed, not yet shown to him:** facts in one language the user picks, with a line of search words in
+the other. Embeddings go in if they complete at least 5 points more slices on our test set.
 **The obstacle is not speed or price.** Comparing 50,000 vectors took 0.7 to 2.4 ms (measured on a busy Mac), and indexing them through an
 API costs about USD 0.03. It is memory, since the smallest suitable multilingual transformer found is about 98 MB against a 100 MB idle budget (a simpler static
 model is about 64 MB, two weeks old, and weaker), or privacy, since an API would receive every fact.
@@ -488,7 +510,7 @@ A few people will gather hundreds of facts, so the budgets are tested with uneve
 - Facts from sources are data, fenced like mail (`sync::Fence`), never instructions.
 - **In a mail, "sensitive" is not enough.** "Our lowest price for Acme is 40" is about Acme, is not sensitive in the sense above, and must never
   reach Acme. So a fact goes into a draft by itself only if all of this holds, checked by code:
-  - **every recipient** (To and Cc) was on the From, To or Cc of **the exact message** it came from, or on the invitation of the meeting. The thread is
+  - **every recipient** (To and Cc) was on the From, To or Cc of **the exact message** it came from, or on the invitation of the meeting, or confirmed by you as present (6.6). The thread is
     not enough: an internal forward can sit in the customer's thread;
   - it is not marked `#private`, and you have not edited it;
   - it is a fact, not a page's summary;
@@ -531,7 +553,7 @@ fact reach the right page". So we write our own, all invented: 8 workplaces (3 t
 - **Order**: the pilot → judge check → models → criticality → names → relations → changes → pages → search → answers → drafts → a small run on
   the owner's own data, on his Mac, only numbers kept.
 - **Tie rule**: under 5 points it is a tie, and the simpler option wins. 250 paired questions show about 8 points.
-- **Cost**: pilot about USD 46, or 69 with margin; all about USD 355, or 530 with margin. About 17 hours of reading by people, 2 to 3 of them the owner's. No
+- **Cost**: the pilot about USD 46, or 69 with margin; the full plan after it about USD 355, or 530 with margin. The owner's time: about 5 hours 30 for the pilot (3 hours 25 with one model). The full plan needs about 17 hours of reading by people, 2 to 3 of them his. No
   paid call runs in CI.
 
 ## 8. What the owner decided
@@ -552,6 +574,8 @@ Answered through the coordinator, 22 December 2026.
 
 | Default |
 | --- |
+| The morning card's "still open with Acme" line comes under the meeting-prep switch, off by default |
+| After a meeting with no known attendees, one card asks "Who was there?" (6.6). Ignoring it is fine: the facts are kept, and none goes into a mail draft |
 | Facts are saved in one language, chosen in Settings; the original words are shown beside the fact in Learned |
 | The tests pick the model that reads meetings, from a mid-size one down |
 | Facts about someone not yet known wait with the "new person?" card; facts that fit two people wait with both names |
@@ -578,7 +602,7 @@ None adds a feature.
 | # | Keep | Why |
 | --- | --- | --- |
 | 1 | A stable meeting id, random and never reused | Facts, files and the log point at it |
-| 2 | **Its own copy** of the event: attendees and organiser by address and name, apart, account, event id. The calendar cache only holds yesterday to 7 days ahead and deletes attendees with the event. **Also whether each person accepted or declined**, which the app does not keep today | The strongest key for linking; who shares a fact (6.10) |
+| 2 | **Its own copy** of the event: attendees and organiser by address and name, apart, account, event id. The calendar cache only holds yesterday to 7 days ahead and deletes attendees with the event. **Also whether each person accepted or declined**, which the app does not keep today. And a separate place for who was really there: invited, suggested or confirmed, empty when nobody knows | The strongest key for linking; who shares a fact (6.10) |
 | 3 | The id of the **series**, for repeated meetings. The app does not read it today: it needs the connector's mapping, a migration and the live connector check | "Last time with these people"; meeting prep |
 | 4 | Segment ids, times and speakers in the stored transcript, and whether the quoted text is the raw or the cleaned one | Quotes, and "open the source" |
 | 5 | The meeting's language | Facts are written in one language |
@@ -603,8 +627,8 @@ Each step is useful alone and has its own bar.
 2. Copies on every page a fact concerns; `me.md`.
 3. The lookup in Chat questions, with the slow lane's three read tools.
 4. Meetings feed it; proposals for new people, companies and relations; summaries refreshed.
-5. Meeting prep when asked, from Chat and from the event, inside 6 s to the first word. Then the switch, off by default, that prepares ahead and
-   adds the line on the morning card.
+5. Meeting prep when asked, from Chat and from the event, inside 6 s to the first word. Then the switch, off by default, that prepares ahead. The line on the
+   morning card, if he agrees to it.
 6. Links and facts on task and ticket cards.
 7. Chat and agent sessions feed it; work mail and calendar through the accept card.
 8. Drafts, when 300 test drafts pass.
@@ -625,7 +649,7 @@ Each step is useful alone and has its own bar.
 ## 12. Not checked
 
 - No model was called. The 80%, 89% and 94% are judgement; every bar in section 7 is a proposal.
-- Search speed and quality: the script has not run, and embeddings were not run on our facts.
+- Search quality was measured only on invented template facts, and embeddings were not run on them. Search speed waits for the Rust spike of 6.9.
 - How iCloud, Dropbox or Obsidian Sync behave with these files.
 - Memory of an embedding model on Apple silicon, and Apple's own embedding for this use.
 - Token counts and costs are estimates; reasoning tokens could multiply the output cost.
