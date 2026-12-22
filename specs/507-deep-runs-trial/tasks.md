@@ -83,6 +83,9 @@ the real Claude Code on this Mac, in place of Anthropic. Fixtures are invented.
   coordinator's word against the installed Claude Code, its numbers in `docs/results/`. Running it nightly on
   Linux against the newest Claude Code would tell us of a change before the owner's Mac has it: offered as its
   own small follow-up.
+- **From slice 1's review, two rows more in the contract check:** Grep prints line numbers when `-n` is left out
+  (the secret-file check and the copy check read them), and `Seen::answered` gets the text of a result's blocks,
+  not the JSON around them. `Seen::allowed` follows every allow, a card's `A` included.
 - **Shares:** nothing.
 
 ### 5. A deep draft in the app, with every ask refused

@@ -979,6 +979,11 @@ default stands unless he vetoes it. **O-6:** not asked yet, so refused. **O-5:**
 - **O-9 (default and veto). The names.** The feature is **deep tasks**. What every kind of task shares says "Deep task"
   (the start card, the agent's questions); the mail's own button and result say "Deep draft", since a reply draft
   is the first kind. You see both with the first screens.
+- **O-10 (not asked yet; refused until you say yes). Opening a page the search found.** As approved, a run may not
+  send 20 characters of anything it has read, so it can rarely open a link that its own web search, or a page, gave
+  it. Recommended: yes for a link that came only from the web, still checked against the task's text, your words,
+  files and connectors. The risk: a hostile page could offer many links and learn which one was opened. The same for a tool in `read_only_tools`
+  that opens pages: may it open what its own server found?
 - **O-5 (before 0.4 is released, not before the trial). Anthropic's terms for other people's copies.** Their page
   now has rules for products that run Claude Code, and does not say whether an app that starts the user's own
   copy is one. Recommended: ask Anthropic in writing before the release; try it on your own Mac meanwhile.
