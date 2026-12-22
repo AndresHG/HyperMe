@@ -12,6 +12,7 @@ documents trace back to it:
 | Document | Says | Wins on |
 | --- | --- | --- |
 | `docs/PRD.md` (this file) | What, why, for whom: users, jobs, principles, features and priority, non-goals, success, privacy | Product scope and priority |
+| [VISION.md](VISION.md) | Where it is going: what HyperMe is (a personal assistant), its three pillars, the knowledge base and the direction past 0.5 | The vision and its direction |
 | [ROADMAP.md](ROADMAP.md) | When: phases, their order and their gates | Order and gates |
 | `specs/<issue>-<slug>/` | How, per phase or feature: requirements (`R-n`), acceptance criteria (`AC-n`), design | Behaviour of one feature |
 | [UX.md](UX.md) | How it looks and feels | Surfaces, copy, settings layout |
@@ -24,6 +25,8 @@ corrected in the same pull request. A spec that adds a feature not listed in sec
 this file first.
 
 ## 1. Product in one paragraph
+
+The concept is a personal assistant for your workday that you talk to: proactive, voice first, and learning over time ([VISION.md](VISION.md), owner, 22 December 2026).
 
 HyperMe is a small, open-source desktop copilot that you drive with your voice. You hold one
 key and speak. If you are writing, clean text lands at your cursor, faster than you could type
@@ -73,9 +76,10 @@ agents. Every phase gate is first a gate on the owner's own use ([ROADMAP.md](RO
 
 ### First outside users
 
-Decided by the owner on 26 November 2026 (Q-4): people who work in technology companies, on a
-Mac. Developers first, because they dictate all day into coding agents and chat, already use
-GitHub and can get their own API keys. Product owners, product managers and people who work with
+Decided by the owner on 26 November 2026 (Q-4), amended 22 December 2026 (V-2): people who work in
+technology companies, on a Mac, with no group first: product managers, managers, developers and
+data people alike. (Until then: developers first, because they dictate all day into coding agents and chat, already use
+GitHub and can get their own API keys.) Product owners, product managers and people who work with
 data should feel just as at home: their day is tickets, meetings, mail and quick questions, and
 the trackers they use (GitHub Projects, then Linear) are the first connectors. In the one thread
 with usage reports, commenters described thousands of dictated prompts, mostly into coding
@@ -110,7 +114,7 @@ agents ([RESEARCH.md](RESEARCH.md) section 2).
 | J-5 | face my inbox | get it triaged and replies drafted | mail takes minutes, and nothing is sent without me | 4 |
 | J-6 | finish a meeting | get notes, action points and proposed tickets | the meeting becomes work, not a document | 5 |
 | J-7 | want code written or a bug looked at | say it and have the task handed to Claude Code | I start the work without switching apps; the agent does the coding, not HyperMe | 0.5 (owner, 21 December 2026) |
-| J-8 | use it every day | have it learn my words, names, people, projects and style | it gets better the more I use it | 2 (dictionary), 3 onward |
+| J-8 | use it every day | have it learn my words, names, people, projects and style | it gets better the more I use it | 2 (dictionary), 0.6 (knowledge base; owner, 22 December 2026) |
 
 ## 6. Principles
 
@@ -221,7 +225,7 @@ commands (owner, Q-6). Meetings follow daily tasks and email, or run in parallel
 
 ### 7.5 Memory and learning (J-8)
 
-Decided by the owner on 26 November 2026 (M-1 to M-3); scheduled after 1.0, not phase 3 (owner, 27 November 2026, [RELEASES.md](RELEASES.md)). How the learning works is still to be
+Decided by the owner on 26 November 2026 (M-1 to M-3); scheduled after 1.0, not phase 3 (owner, 27 November 2026, [RELEASES.md](RELEASES.md)). **Amended 22 December 2026** ([VISION.md](VISION.md), V-6 to V-12): the personal knowledge base is version 0.6, before 1.0; learning is decided feature by feature; facts arrive without approval from meetings HyperMe transcribed (behind a switch), what the user tells Hyper, Chat and agent sessions; work mail and calendar go through an accept card; a new person or company, or a merge, still waits for a yes. Where the bullets below say nothing is learned silently, V-8 and V-9 win. How the learning works is still to be
 designed: a design proposal will compare how other assistants build memory, before a spec.
 
 - **How it learns.** "Hyper, remember that …" saves at once. Hyper also notices things (a name
@@ -244,10 +248,10 @@ designed: a design proposal will compare how other assistants build memory, befo
 | Feature | Phase | Priority | Notes |
 | --- | --- | --- | --- |
 | Dictionary learned from corrections, editable by hand | 2 | P0 | See 7.1 |
-| "Hyper, remember …", the approval list, the Markdown folder | Later | P0 | Answers and actions use it for people and projects |
-| Contexts in two levels, as files in the memory folder; matched by name and alias | Later | P0 | Owner, N-3 and N-4 |
-| Contexts on tasks and a filter by context | Later | P1 | Owner, N-4 |
-| Proposed facts from use (dictations, meetings, mail) | Later | P1 | Always through the approval list |
+| "Hyper, remember …", the approval list, the Markdown folder | 0.6 | P0 | Answers and actions use it for people and projects |
+| Contexts in two levels, as files in the memory folder; matched by name and alias | 0.6 | P0 | Owner, N-3 and N-4 |
+| Contexts on tasks and a filter by context | 0.6 | P1 | Owner, N-4 |
+| Facts from use (meetings, what you tell Hyper, Chat, agent sessions; work mail and calendar through a card) | 0.6 | P0 | Without approval except mail, calendar, new people and companies, and merges (V-8, V-9) |
 | Graph view of the knowledge base | Later | P2 | Or open the folder in Obsidian |
 
 ### 7.6 Later
@@ -340,7 +344,7 @@ Asked in the interview of 26 November 2026. Recommendations first.
 | Q-1 | Product identity | "Voice to done"; Wispr Flow as the bar for dictation only | Decided 26 November 2026: voice to done |
 | Q-2 | Phase 0 gate | Declare passed on the Wispr comparison and approve the Phase 1 spec | Decided 26 November 2026: Phase 1 approved to start, with the spec's open questions answered (hotkey Fn, cleanup deadline 1.5 s, speed gate wired only) |
 | Q-3 | One key or two | One key; "Hyper, …" routes to commands; optional command key | Decided 26 November 2026: one key, "Hyper" prefix. 27 November 2026: the name must come in the first words; no intent detection without it ([research](research/2026-11-27-voice-commands.md)) |
-| Q-4 | First outside user | Developers who dictate into coding agents and chat | Decided 26 November 2026: people in tech companies, developers first, product owners and data people too |
+| Q-4 | First outside user | Developers who dictate into coding agents and chat | Decided 26 November 2026: people in tech companies, developers first, product owners and data people too. Amended 22 December 2026 (V-2): no group first |
 | Q-5 | Keys model for outside users | Bring your own keys only in version 1 | Decided 26 November 2026: own keys with a recommended setup and cost estimate; other providers in Advanced; a local mode in a later version |
 | Q-6 | Email (phase 4) before meetings (phase 5) | Keep email first | Decided 26 November 2026: daily tasks and email first, meetings next or in parallel; coding agents move to later, as a hand-off only. Amended 2 December 2026 (DD-7): deep runs, read-only results from the user's own agent, come in 0.4; coding hand-offs stay in Later. Amended 21 December 2026: full delegation of a task to Claude Code or Codex, coding included, moves to 0.5 with Hyper's own agent |
 | Q-7 | Mail and calendar provider | Google first | Decided 26 November 2026: Google first, Microsoft 365 later |
@@ -367,6 +371,7 @@ Asked in the interview of 26 November 2026. Recommendations first.
 | Q-13 | Adopt the trial and baseline checks as gates ([RESEARCH.md](RESEARCH.md) section 1.3) | Drop as gates; the Wispr comparison covers the baseline | Decided 26 November 2026: drop both; read how Handy, Omi and OpenWhispr are built for ideas only |
 | Q-17 | Does onboarding offer "Continue with ChatGPT" for answers beside the recommended keys, or only in Settings | Offer it in onboarding as an option once latency is measured; keep the recommended keys as the default | Open; decide with the phase 3 spec ([competitor research](research/2026-11-26-competitors-and-plan-sign-in.md)) |
 | DD-1 to DD-7 | Deep runs: when, what is sent, what the agent may use, how the user picks, keeping a thread, which account pays, the earlier decisions they change | As in the [research](research/2026-12-02-deep-drafts.md) | Decided 2 December 2026: as recommended, except DD-3: everything in the agent's own setup, read-only, with HyperMe still sending the relevant thread |
+| V-1 to V-14 | The vision: what HyperMe is, for whom, the pillars, the knowledge base, the direction past 0.5, the story | Interview of 22 December 2026 | Decided 22 December 2026: see [VISION.md](VISION.md). V-2 amends Q-4 (no group first); V-8 and V-9 amend M-1 and E-1 to E-12 (facts without approval from some sources); V-12 moves memory and the knowledge base to 0.6, before 1.0 |
 | Q-18 | What other people's copies of HyperMe may send about their use (telemetry, crash reports, diagnostics) | No telemetry in version 1: traces stay on the Mac, a Diagnostics view, and a **Report a problem** bundle the user previews and attaches to an issue; opt-in signals reconsidered after the first release | Decided 27 November 2026: as recommended ([research](research/2026-11-27-telemetry-and-tracing.md)) |
 
 ## 13. Contradictions found in the existing documents
