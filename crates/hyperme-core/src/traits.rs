@@ -145,6 +145,13 @@ pub trait Microphone {
     fn first_sample_ago(&self) -> Option<std::time::Duration> {
         None
     }
+
+    /// How the input in use is connected: `built_in`, `wired`, `bluetooth` or `other`, never its
+    /// name or id (#1224). Asked once, with [`first_sample_ago`](Self::first_sample_ago). `None`
+    /// when it is not known without asking the system, or would mean waiting.
+    fn input_kind(&self) -> Option<&'static str> {
+        None
+    }
 }
 
 /// Puts text at the cursor of the frontmost app (R-15).

@@ -96,33 +96,37 @@ WITH starts AS (  -- every microphone start, with the end of its recording
   SELECT t.started_ms AS down_ms,
          t.started_ms + COALESCE(c.start_us + c.duration_us, t.duration_us) / 1000 AS up_ms,
          m.start_us + m.duration_us AS frame_us,
-         json_extract(m.fields, '$.first_sample_ago_us') AS ago_us
+         json_extract(m.fields, '$.first_sample_ago_us') AS ago_us,
+         COALESCE(json_extract(m.fields, '$.input'), 'unknown') AS input
     FROM trace t
     JOIN span m ON m.trace_id = t.id AND m.name = 'mic_start'
     LEFT JOIN span c ON c.trace_id = t.id AND c.name = 'capture'
 ), gaps AS (
-  SELECT (frame_us - ago_us) / 1000.0 AS ms, ago_us,
+  SELECT (frame_us - ago_us) / 1000.0 AS ms, ago_us, input,
          (down_ms - LAG(up_ms) OVER (ORDER BY down_ms)) / 1000.0 AS gap_s
     FROM starts
 ), sets AS (
-  SELECT 'all' AS since_previous, ms FROM gaps WHERE ago_us IS NOT NULL
+  SELECT 'all' AS input, 'all' AS since_previous, ms FROM gaps WHERE ago_us IS NOT NULL
   UNION ALL
-  SELECT CASE WHEN gap_s IS NULL THEN 'no previous'
+  SELECT input, 'all', ms FROM gaps WHERE ago_us IS NOT NULL
+  UNION ALL
+  SELECT 'all', CASE WHEN gap_s IS NULL THEN 'no previous'
               WHEN gap_s < 10 THEN 'under 10 s'
               WHEN gap_s < 30 THEN '10 to 30 s'
               ELSE '30 s or more' END, ms
     FROM gaps WHERE ago_us IS NOT NULL
 ), ranked AS (
-  SELECT since_previous, ms,
-         ROW_NUMBER() OVER (PARTITION BY since_previous ORDER BY ms) AS r,
-         COUNT(*) OVER (PARTITION BY since_previous) AS n
+  SELECT input, since_previous, ms,
+         ROW_NUMBER() OVER (PARTITION BY input, since_previous ORDER BY ms) AS r,
+         COUNT(*) OVER (PARTITION BY input, since_previous) AS n
     FROM sets
 )
-SELECT since_previous, n AS dictations,
+SELECT input, since_previous, n AS dictations,
        ROUND(AVG(CASE WHEN r IN ((n + 1) / 2, (n + 2) / 2) THEN ms END), 1) AS median_ms,
        ROUND(MAX(CASE WHEN r = (9 * n + 9) / 10 THEN ms END), 1) AS p90_ms,
        ROUND(100.0 * SUM(ms < 50) / n) AS under_50_pct
-  FROM ranked GROUP BY since_previous, n ORDER BY since_previous <> 'all', since_previous;
+  FROM ranked GROUP BY input, since_previous, n
+ ORDER BY input <> 'all', since_previous <> 'all', input, since_previous;
 SQL
 ```
 
@@ -137,9 +141,10 @@ SQL
 - **Why 100:** with 100 dictations in a row of the result, the true 90th percentile lies between the
   84th and the 96th of what was measured (95% confidence). Under 36 the data gives no upper limit at
   all, so read only the median there. The "all" row gets to 100 first; the rows by gap take longer.
-- **Not split by microphone yet:** the trace does not say whether the input was built-in, wired or
-  Bluetooth. `output_mute` has the kind of the *output*, which is not the same thing: HyperMe can
-  record from the built-in microphone while Bluetooth headphones play. The coordinator agreed on
-  22 December 2026 to record the kind, never a name or an id, in a separate pull request before the
-  release that starts the count. That pull request adds the split to this query.
+- **By microphone:** `input` is how the microphone that recorded is connected: `built_in`, `wired`
+  (USB, a display's included), `bluetooth` or `other`, never its name or id. `unknown` is an input
+  HyperMe had not met before that dictation: its kind is learnt after the recording, so that
+  key-down never waits for it. Each kind needs its own 100 for a 90th percentile, as above. The
+  *output's* kind (`output_mute`) is not the same thing: HyperMe can record from the built-in
+  microphone while Bluetooth headphones play.
 - **What it misses:** the wait before the engine takes the key-down (above, tap 19).

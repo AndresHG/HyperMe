@@ -40,7 +40,7 @@ stage starts and dropped where it ends; the engine already has those points.
 dictation  {history_id, outcome, error_kind, language, words, fallback,
             speech_provider, speech_model, cleanup_provider, cleanup_model, cleanup_level,
             retry_of}
-├── mic_start      key-down → first captured frame   {no_audio, first_sample_ago_us}
+├── mic_start      key-down → first captured frame   {no_audio, first_sample_ago_us, input}
 ├── capture        key-down → key release
 ├── speech         release → final transcript   {audio_bytes, attempts}
 ├── dictionary     {entries_applied}

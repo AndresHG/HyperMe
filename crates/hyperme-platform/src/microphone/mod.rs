@@ -292,6 +292,16 @@ impl<B: InputBackend> Core<B> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// The state if it is free now: a start or stop holding it at the first frame means no
+    /// number for the trace, never a later frame (#1224).
+    fn try_lock(&self) -> Option<MutexGuard<'_, State<B>>> {
+        match self.state.try_lock() {
+            Ok(state) => Some(state),
+            Err(std::sync::TryLockError::Poisoned(e)) => Some(e.into_inner()),
+            Err(std::sync::TryLockError::WouldBlock) => None,
+        }
+    }
+
     /// The device a dictation uses (`hyperme_core::microphones::choose`), and whether it is the
     /// Mac's own microphone in place of a Bluetooth default. `failed` is a device that just went
     /// away and may still be listed for a moment; `current` is the healthy stream a start may
@@ -897,17 +907,19 @@ impl<B: InputBackend> Microphone for Capture<B> {
         result
     }
 
-    /// #1224 AC-1: never waits. The lock is only tried: a start or stop holding it at this
-    /// moment means no number, never a later frame.
+    /// #1224 AC-1: never waits ([`Core::try_lock`]).
     fn first_sample_ago(&self) -> Option<Duration> {
         let core = &self.core;
-        let state = match core.state.try_lock() {
-            Ok(state) => state,
-            Err(std::sync::TryLockError::Poisoned(e)) => e.into_inner(),
-            Err(std::sync::TryLockError::WouldBlock) => return None,
-        };
+        let state = core.try_lock()?;
         let built = state.stream.as_ref()?;
         first_sample_ago(&built.shared, built.device_rate, (core.clock)())
+    }
+
+    /// #1224 AC-8: from the cache only, and never waits ([`Core::try_lock`]).
+    fn input_kind(&self) -> Option<&'static str> {
+        let state = self.core.try_lock()?;
+        let kind = self.core.kind_of(state.stream.as_ref()?.id.as_ref())?;
+        Some(kind.trace_name())
     }
 
     fn stop(&mut self) {

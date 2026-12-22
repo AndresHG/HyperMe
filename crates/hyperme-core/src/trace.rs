@@ -174,6 +174,8 @@ pub const SCHEMA: &[(&str, &[(&str, Kind)])] = &[
             // #1224: how long before this span closed (the first frame) the first sample was
             // captured, as the microphone told it at that instant.
             ("first_sample_ago_us", Kind::U64),
+            // #1224: how the microphone is connected, one of four words, never its name or id.
+            ("input", Kind::Name),
         ],
     ),
     (CAPTURE, &[]),
@@ -705,7 +707,8 @@ impl DictationTrace {
                 parent: &root,
                 "mic_start",
                 no_audio = tracing::field::Empty,
-                first_sample_ago_us = tracing::field::Empty
+                first_sample_ago_us = tracing::field::Empty,
+                input = tracing::field::Empty
             )),
             capture: Some(tracing::info_span!(parent: &root, "capture")),
             speech: None,
@@ -769,13 +772,21 @@ impl DictationTrace {
         tracing::info_span!(parent: &self.root, "command", tool = tracing::field::Empty)
     }
 
-    /// The first captured frame, with the microphone's age of its first sample at this instant
-    /// (#1224), when it knows it.
-    pub fn first_audio(&mut self, first_sample_ago: Option<std::time::Duration>) {
-        if let (Some(mic), Some(ago)) = (&self.mic_start, first_sample_ago) {
-            mic.record("first_sample_ago_us", ago.as_micros() as u64);
+    /// The first captured frame, with what the microphone knows at this instant (#1224): its
+    /// kind and the age of its first sample. The age comes last, so it is read last.
+    pub fn first_audio(
+        &mut self,
+        input: Option<&'static str>,
+        first_sample_ago: Option<std::time::Duration>,
+    ) {
+        if let Some(mic) = self.mic_start.take() {
+            if let Some(input) = input {
+                mic.record("input", input);
+            }
+            if let Some(ago) = first_sample_ago {
+                mic.record("first_sample_ago_us", ago.as_micros() as u64);
+            }
         }
-        self.mic_start = None;
     }
 
     /// Key release: capture ends and speech starts.

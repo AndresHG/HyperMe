@@ -287,7 +287,7 @@ how Hyper shows that it is listening ([hyper-panel-look.md](hyper-panel-look.md)
 
 | Measure | Target | Measured by |
 | --- | --- | --- |
-| Key-down to recording | under 50 ms (to be restated from real use of `first_sample_ms`, owner, 22 December 2026; 100 dictations) | the trace store's `first_sample_ago_us` and `timing.tsv`'s `first_sample_ms` (#1224); `scripts/gate-391.sh`; the idle-gap run `scripts/mic-first-sample.sh` |
+| Key-down to recording | under 50 ms (to be restated from real use of `first_sample_ms`, owner, 22 December 2026; 100 dictations) | the trace store's `first_sample_ago_us`, with the microphone's kind (`input`), and `timing.tsv`'s `first_sample_ms` (#1224); `scripts/gate-391.sh`; the idle-gap run `scripts/mic-first-sample.sh` |
 | Key release to cleaned text | under 800 ms | the trace store; `crates/hyperme-quality` |
 
 Idle memory and CPU are in [platform-build-tests.md](platform-build-tests.md).

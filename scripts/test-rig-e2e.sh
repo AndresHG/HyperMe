@@ -100,6 +100,30 @@ else
   fail "a_dictation_reaches_history needs both the store and the History page (store only: $(half in_history_db); page only: $(half on_history))"
 fi
 
+# #1224 AC-7: the microphone's kind passes as one of its four words, beside the first sample's age
+# and nothing else; a name in its place, a field too many or no kind is red.
+if command -v sqlite3 > /dev/null; then
+  kinds=$(
+    for fields in '{"first_sample_ago_us":21000,"input":"other"}' \
+      '{"first_sample_ago_us":21000,"input":"Desk microphone"}' \
+      '{"first_sample_ago_us":21000,"input":"wired","name":"Desk microphone"}' \
+      '{"first_sample_ago_us":21000}'; do
+      (
+        setup mic-kind > /dev/null
+        rm -f "$work/data/history/history.sqlite3"
+        sqlite3 "$work/data/history/history.sqlite3" "CREATE TABLE span (name TEXT, fields TEXT);
+          INSERT INTO span VALUES ('mic_start', '$fields');"
+        if microphone_traced; then printf y; else printf n; fi
+      )
+    done
+  )
+  if [ "$kinds" = ynnn ]; then
+    pass "the microphone's kind is one of four words, never a name"
+  else
+    fail "the microphone's kind is one of four words, never a name (got $kinds, expected ynnn)"
+  fi
+fi
+
 if command -v sqlite3 > /dev/null; then
   verdicts=$(
     setup store > /dev/null

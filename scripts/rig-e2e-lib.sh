@@ -17,7 +17,7 @@
 # A test may join before the code it tests, failing: it then goes on rig/awaiting-checks.txt with
 # the slice that will make it pass, and must report `not ok` once until that slice takes it off
 # (e2e_verdict, below).
-tests="a_dictation_reaches_history a_dictation_traces_the_output_mute a_dock_click_keeps_the_correction home_opens_once a_setting_reaches_the_config a_typed_question_reaches_chat"
+tests="a_dictation_reaches_history a_dictation_traces_the_output_mute a_dictation_traces_the_microphone_kind a_dock_click_keeps_the_correction home_opens_once a_setting_reaches_the_config a_typed_question_reaches_chat"
 # #1029: Today's rows read the stand-in's mail as "Sender · Subject" and carry their source tags.
 tests="$tests todays_rows_show_sender_subject_and_source"
 # Rule 976 (#1150, #1151): History's correction box fits its text (#1050), and the "⋯" menus stay
@@ -331,6 +331,22 @@ a_dictation_traces_the_output_mute() {
     ok "a_dictation_traces_the_output_mute"
   else
     not_ok "a_dictation_traces_the_output_mute" "the output spans: $(sql "SELECT group_concat(name || ' ' || fields, ' | ') FROM span WHERE name LIKE 'output_%'")"
+  fi
+}
+
+# #1224 AC-7: the scripted press's trace holds how the microphone is connected, one of four words,
+# with the age of its first sample, and no other field: never the microphone's name or id.
+microphone_traced() {
+  [ "$(sql "SELECT count(*) FROM span WHERE name = 'mic_start'
+            AND json_extract(fields, '\$.input') IN ('built_in', 'wired', 'bluetooth', 'other')
+            AND json_extract(fields, '\$.first_sample_ago_us') > 0
+            AND (SELECT count(*) FROM json_each(fields)) = 2")" -ge 1 ] 2> /dev/null
+}
+a_dictation_traces_the_microphone_kind() {
+  if until_n 30 microphone_traced; then
+    ok "a_dictation_traces_the_microphone_kind"
+  else
+    not_ok "a_dictation_traces_the_microphone_kind" "the mic_start spans: $(sql "SELECT group_concat(fields, ' | ') FROM span WHERE name = 'mic_start'")"
   fi
 }
 

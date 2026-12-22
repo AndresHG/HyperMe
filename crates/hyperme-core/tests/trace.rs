@@ -66,6 +66,11 @@ async fn a_pasted_dictation_is_one_trace_with_its_stages() {
         trace.span("mic_start").unwrap().u64("first_sample_ago_us"),
         Some(21_000)
     );
+    // #1224 AC-7: and how that microphone is connected.
+    assert_eq!(
+        trace.span("mic_start").unwrap().name("input"),
+        Some("bluetooth")
+    );
     assert_eq!(trace.span("capture").unwrap().end_us(), 1_000_000);
     assert_eq!(trace.span("speech").unwrap().duration_us, 300_000);
     // #195 (R-2): the history write comes after the paste.

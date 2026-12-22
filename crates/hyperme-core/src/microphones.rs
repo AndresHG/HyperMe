@@ -382,6 +382,10 @@ impl<M: Microphone, O: OutputMute> Microphone for Muting<M, O> {
         self.mic.first_sample_ago()
     }
 
+    fn input_kind(&self) -> Option<&'static str> {
+        self.mic.input_kind()
+    }
+
     fn start(&mut self) -> Result<(), Error> {
         self.mic.start()?;
         let generation = {
@@ -670,10 +674,10 @@ mod tests {
         fail: bool,
     }
 
-    /// #1224 review 1: the app wraps its microphone in `Muting`, so the first sample's age
-    /// must pass through, or every dictation would log none.
+    /// #1224 review 1 and AC-7: the app wraps its microphone in `Muting`, so the first sample's
+    /// age and the input's kind must pass through, or every dictation would log none.
     #[test]
-    fn muting_passes_the_first_sample_on() {
+    fn muting_passes_the_first_sample_and_the_kind_on() {
         struct Aged;
         impl Microphone for Aged {
             fn start(&mut self) -> Result<(), Error> {
@@ -683,6 +687,9 @@ mod tests {
             fn first_sample_ago(&self) -> Option<Duration> {
                 Some(Duration::from_millis(21))
             }
+            fn input_kind(&self) -> Option<&'static str> {
+                Some("wired")
+            }
         }
         let mic = Muting::new(
             Aged,
@@ -691,8 +698,9 @@ mod tests {
             Duration::ZERO,
         );
         assert_eq!(mic.first_sample_ago(), Some(Duration::from_millis(21)));
-        // A microphone with no clock of its own (the trait's default) tells no first sample,
-        // never a made-up one (#1230 mutants).
+        assert_eq!(mic.input_kind(), Some("wired"));
+        // A microphone with no clock of its own (the trait's default) tells no first sample and
+        // no kind, never a made-up one (#1230 mutants).
         let plain = Muting::new(
             FakeMic::default(),
             FakeOutput::default(),
@@ -700,6 +708,7 @@ mod tests {
             Duration::ZERO,
         );
         assert_eq!(plain.first_sample_ago(), None);
+        assert_eq!(plain.input_kind(), None);
     }
 
     impl Microphone for FakeMic {
