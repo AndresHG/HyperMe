@@ -370,8 +370,16 @@ set -e
 # stand-ins for footprint (10 MB each), top and the responsible-pid tool: the copy and one stand-in
 # helper whose command line names WebKit are read and summed; with no helper the round is not
 # measured. The tool holds only the stand-in helper against the copy, so a real WebKit process
-# of this machine is never counted.
+# of this machine is never counted. A stand-in ps gives the copy a fixed processor time (its other
+# readings, the process names, are the real ps's): the copy's shell loop gained one ps tick
+# (0.01 s, 1% of a 1 s round) on a busy Mac, and that red CPU verdict failed this case (PR 1199).
 mkdir -p "$work/wholebin"
+real_ps=$(command -v ps)
+cat > "$work/wholebin/ps" <<SH
+#!/bin/sh
+case "\$*" in *time=*) echo "0:00.00"; exit 0 ;; esac
+exec "$real_ps" "\$@"
+SH
 printf '#!/bin/sh\necho "x [1]: 64-bit    Footprint: 10485760 B"\n' > "$work/wholebin/footprint"
 cat > "$work/wholebin/top" <<'SH'
 #!/bin/sh
@@ -384,7 +392,7 @@ app=$1; shift
 echo "$app $app"
 for p in "$@"; do if [ "$p" = "${FAKE_HELPER:-none}" ]; then echo "$p $app"; else echo "$p 1"; fi; done
 SH
-chmod +x "$work/wholebin/footprint" "$work/wholebin/top" "$work/wholebin/responsible"
+chmod +x "$work/wholebin/footprint" "$work/wholebin/top" "$work/wholebin/responsible" "$work/wholebin/ps"
 real_whole() { # the exit code, output in $work/out
   set +e
   env -u HM_IDLE_SAMPLER PATH="$work/wholebin:$PATH" HM_RESPONSIBLE_PID="$work/wholebin/responsible" \
