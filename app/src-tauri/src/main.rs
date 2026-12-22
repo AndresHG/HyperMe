@@ -363,7 +363,7 @@ fn main() {
             if let Some(section) = std::env::var_os("HYPERME_OPEN_SETTINGS") {
                 settings::open(app.handle(), &section.to_string_lossy());
             }
-            // `HYPERME_PILL_DEMO=done|error|idle|draft` shows that pill state (or the draft panel's
+            // `HYPERME_PILL_DEMO=done|error|idle|working|draft` shows that pill state (or the draft panel's
             // preview, invented words, nothing saved) once the page has loaded.
             #[cfg(target_os = "macos")]
             if let Ok(which) = std::env::var("HYPERME_PILL_DEMO") {
@@ -606,6 +606,18 @@ fn pill(app: &AppHandle) -> tauri::Result<()> {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 api.prevent_close();
                 runtime::ask_release(&handle, true);
+            }
+        });
+    }
+    // Spec 1192, slice 0b (a): a rig run's worst-case stage for the web view, kept at every
+    // resize of the panel.
+    #[cfg(feature = "rig")]
+    if let (Some(stage), Some(window)) = (rig::stage(), app.get_webview_window(PILL)) {
+        rig::pin_stage(&window, stage);
+        let pinned = window.clone();
+        window.on_window_event(move |event| {
+            if let tauri::WindowEvent::Resized(_) = event {
+                rig::pin_stage(&pinned, stage);
             }
         });
     }

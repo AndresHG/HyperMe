@@ -356,6 +356,57 @@ pub fn sheet_idle() -> Option<Duration> {
     SHEET_IDLE.get().copied()
 }
 
+/// Spec 1192, slice 0b (a): `HYPERME_STAGE=worst` gives the pill panel's web view the
+/// worst-case stage, [`WORST_STAGE`], whatever the screen, so the idle check measures what WebKit
+/// keeps for a web view that size. Read once in [`begin`], and only under an accepted scenario,
+/// as [`SHEET_IDLE_ENV`] is. `release_build.rs` checks that this file is the only one naming it.
+pub const STAGE_ENV: &str = "HYPERME_STAGE";
+
+/// The stage for the largest supported display, in points (spec 1192, slice 0b (a)).
+pub const WORST_STAGE: (f64, f64) = (3008.0, 1692.0);
+
+static STAGE: OnceLock<(f64, f64)> = OnceLock::new();
+
+/// [`STAGE_ENV`]'s value as a stage size: `worst` only; anything else, none.
+fn stage_from(value: Option<&str>) -> Option<(f64, f64)> {
+    (value == Some("worst")).then_some(WORST_STAGE)
+}
+
+/// The stage a rig run set at start with [`STAGE_ENV`], if any.
+pub fn stage() -> Option<(f64, f64)> {
+    STAGE.get().copied()
+}
+
+/// Gives the pill panel's web view the stage's size, with no autoresizing, its centre on the
+/// window's centre: the page centres what it draws, so the window shows it. Called at launch and
+/// after each resize of the window, since with no autoresizing the web view's origin no longer
+/// follows the window. Only the size matters to slice 0b (a); R-7's block lands with slice 2.
+pub fn pin_stage(window: &tauri::WebviewWindow, (width, height): (f64, f64)) {
+    let _ = window.with_webview(move |webview| {
+        use tauri_nspanel::objc2_app_kit::{NSAutoresizingMaskOptions, NSView};
+        use tauri_nspanel::{NSPoint, NSRect, NSSize};
+        // SAFETY: on macOS `inner` is wry's WKWebView, an NSView, alive while the window is;
+        // `with_webview` runs this on the main thread, where AppKit may be called.
+        #[allow(unsafe_code)]
+        let (view, parent) = unsafe {
+            let view = &*(webview.inner() as *const NSView);
+            (view, view.superview())
+        };
+        let Some(parent) = parent else {
+            return;
+        };
+        let bounds = parent.bounds();
+        view.setAutoresizingMask(NSAutoresizingMaskOptions::ViewNotSizable);
+        view.setFrame(NSRect::new(
+            NSPoint::new(
+                (bounds.size.width - width) / 2.0,
+                (bounds.size.height - height) / 2.0,
+            ),
+            NSSize::new(width, height),
+        ));
+    });
+}
+
 /// This process's scenario, once [`begin`] accepted one.
 pub fn scenario() -> Option<&'static Scenario> {
     #[cfg(test)]
@@ -904,6 +955,9 @@ pub fn begin() {
             let _ = SCENARIO.set(scenario);
             if let Some(idle) = sheet_idle_from(std::env::var(SHEET_IDLE_ENV).ok().as_deref()) {
                 let _ = SHEET_IDLE.set(idle);
+            }
+            if let Some(stage) = stage_from(std::env::var(STAGE_ENV).ok().as_deref()) {
+                let _ = STAGE.set(stage);
             }
         }
         Err(why) => {
@@ -2945,6 +2999,22 @@ reasoning = ["off"]
         );
         for value in [None, Some(""), Some("0"), Some("-5"), Some("2s")] {
             assert_eq!(sheet_idle_from(value), None, "{value:?}");
+        }
+    }
+
+    /// Spec 1192, slice 0b (a): `HYPERME_STAGE=worst` gives the web view the worst-case stage,
+    /// 3008 x 1692 pt; any other value, or none, gives no stage, so the panel stays as today.
+    #[test]
+    fn the_rig_sets_the_worst_stage_only_for_worst() {
+        assert_eq!(stage_from(Some("worst")), Some((3008.0, 1692.0)));
+        for value in [
+            None,
+            Some(""),
+            Some("Worst"),
+            Some("best"),
+            Some("3008x1692"),
+        ] {
+            assert_eq!(stage_from(value), None, "{value:?}");
         }
     }
 
