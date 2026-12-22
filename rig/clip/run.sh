@@ -51,7 +51,7 @@ code=$?
   # Idle frames (the stream's "nothing changed") after a block's start, split by the block's end
   # on its step line: an idle frame after the end while `during` holds the only complete image is
   # the case the review flagged (the step's frame then was never delivered as complete).
-  echo "Idle frames: $(awk -F '\t' 'NR == FNR { if ($1 == "step") end[$2, $3] = $4; next } $1 == "idle" { n++; if (($2, $3) in end && $4 + 0 > end[$2, $3] + 0) after++; else if (($2, $3) in end) during++ } END { printf "%d in all, %d after the end of a block, %d during a block", n, after, during }' "$work/clip.tsv" "$work/clip.tsv")."
+  echo "Idle frames: $(awk -F '\t' 'NR == FNR { if ($1 == "step") end[$2, $3] = $4; next } $1 == "idle" { n++; if (($2, $3) in end && $4 + 0 > end[$2, $3] + 0) after++; else if (($2, $3) in end) during++; else nostep++ } END { printf "%d in all, %d after the end of a block, %d during a block, %d with no step line", n, after, during, nostep }' "$work/clip.tsv" "$work/clip.tsv")."
   echo
   echo "Baseline, page sizes and events:"
   echo

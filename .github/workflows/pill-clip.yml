@@ -24,9 +24,11 @@ on:
 permissions:
   contents: read
 
-# A newer run replaces the running one: only the latest verdict counts.
+# A newer run replaces the running one: only the latest verdict counts. Concurrency is applied
+# before the job's `if`, so a run started by any other label gets a group of its own (its label
+# name); otherwise it would cancel a real run and then be skipped itself.
 concurrency:
-  group: pill-clip-${{ github.event.pull_request.number || github.ref }}
+  group: pill-clip-${{ github.event.pull_request.number || github.ref }}-${{ github.event.label.name || 'dispatch' }}
   cancel-in-progress: true
 
 jobs:
