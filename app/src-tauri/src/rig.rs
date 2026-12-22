@@ -445,13 +445,6 @@ fn opened() -> serde_json::Value {
 /// Spec 1049 slice 6 (AC-6, AC-6a, R-8): one thing the native panel or Hyper did, as the live job
 /// reads it (`GET /rig/panel-log`; `scripts/rig-live-lib.sh`, `drag_log_verdict`, `reset_verdict`,
 /// `idle_pointer_verdict`). Sides are named as `placed` names them (`up_left` … `down_right`).
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "spec 1049 slice 6: quick_panel.rs and native_bubble.rs note the panel (piece A); remove when they land"
-    )
-)]
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
 #[serde(tag = "what", rename_all = "snake_case")]
 pub enum PanelNote {
@@ -477,24 +470,10 @@ pub enum PanelNote {
 static PANEL_NOTES: std::sync::Mutex<Vec<serde_json::Value>> = std::sync::Mutex::new(Vec::new());
 
 /// How many notes [`PANEL_NOTES`] keeps: a night's run notes a few hundred.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "spec 1049 slice 6: quick_panel.rs and native_bubble.rs note the panel (piece A); remove when they land"
-    )
-)]
 const PANEL_NOTES_KEPT: usize = 4096;
 
 /// Under a scenario, keeps `note` with the wall clock's Unix ms (`at`), as the live job's frame
 /// sampler stamps its frames, so the two can be laid side by side. Without one it keeps nothing.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "spec 1049 slice 6: quick_panel.rs and native_bubble.rs note the panel (piece A); remove when they land"
-    )
-)]
 pub fn note_panel(note: PanelNote) {
     if scenario().is_none() {
         return;

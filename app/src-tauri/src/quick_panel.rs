@@ -126,16 +126,27 @@ impl Placed {
     }
 }
 
+/// Each side with its name in `placed`, in the order of [`PanelSide::byte`].
+const SIDE_NAMES: [(&str, PanelSide); 6] = [
+    ("up_left", PanelSide::UpLeft),
+    ("above", PanelSide::Above),
+    ("up_right", PanelSide::UpRight),
+    ("down_left", PanelSide::DownLeft),
+    ("below", PanelSide::Below),
+    ("down_right", PanelSide::DownRight),
+];
+
 fn side_named(name: &str) -> Option<PanelSide> {
-    Some(match name {
-        "up_left" => PanelSide::UpLeft,
-        "above" => PanelSide::Above,
-        "up_right" => PanelSide::UpRight,
-        "down_left" => PanelSide::DownLeft,
-        "below" => PanelSide::Below,
-        "down_right" => PanelSide::DownRight,
-        _ => return None,
-    })
+    SIDE_NAMES.iter().find(|(n, _)| *n == name).map(|(_, s)| *s)
+}
+
+/// The side's name as `placed` names it (the rig's panel notes, spec 1049 slice 6).
+#[cfg(all(target_os = "macos", feature = "rig"))]
+pub fn side_name(side: PanelSide) -> &'static str {
+    SIDE_NAMES
+        .iter()
+        .find(|(_, s)| *s == side)
+        .map_or("", |(n, _)| n)
 }
 
 /// Why bytes from the callback are not an event. The callback drops such an event (a newer
@@ -1161,6 +1172,11 @@ impl Panel {
             }
             PanelEvent::Placed(placed) => match placed.side() {
                 Some(side) => {
+                    #[cfg(all(target_os = "macos", feature = "rig"))]
+                    crate::rig::note_panel(crate::rig::PanelNote::Placed {
+                        side: placed.side.clone(),
+                        dragging: self.dragging,
+                    });
                     // During a drag of Hyper this is a hop (5.2): the child keeps moving with
                     // Hyper after it, so its frame is laid again at the drop (`drag_ended`).
                     if !self.dragging {
@@ -1808,6 +1824,8 @@ pub mod mac {
         FLIP.store(flip.to_bits(), Ordering::Relaxed);
         let main = Main(app.clone());
         send_context(&main, &screens.areas, flip, saved);
+        #[cfg(feature = "rig")]
+        note_place(p.frame, false);
         main.open(
             &bytes,
             super::to_appkit(p.frame, flip),
@@ -1823,6 +1841,18 @@ pub mod mac {
             refresh(app);
         }
         super::Opened::Open(p)
+    }
+
+    /// The rig's note of a place sent to Swift (`frame` top-left points), spec 1049 slice 6.
+    #[cfg(feature = "rig")]
+    fn note_place(frame: Rect, hop: bool) {
+        crate::rig::note_panel(crate::rig::PanelNote::Place {
+            x: frame.x,
+            y: frame.y,
+            w: frame.width,
+            h: frame.height,
+            hop,
+        });
     }
 
     /// The sheet ended (`runtime::set_view`, R-14b): the native panel closes, its box letting go
@@ -1843,6 +1873,8 @@ pub mod mac {
         let mut guard = panel();
         let p = guard.as_mut().filter(|p| p.open)?;
         p.open = false;
+        #[cfg(feature = "rig")]
+        crate::rig::note_panel(crate::rig::PanelNote::Closed);
         super::SHIFT_RETURN.store(false, Ordering::SeqCst);
         p.dragging = false;
         p.pointer_over = false;
@@ -1937,6 +1969,10 @@ pub mod mac {
             .as_mut()
             .filter(|p| p.open)
             .map(|p| p.drag_ended(cell, &areas));
+        #[cfg(feature = "rig")]
+        if done.is_some() {
+            crate::rig::note_panel(crate::rig::PanelNote::DragEnded);
+        }
         if let Some(done) = done {
             then(app, done);
         }
@@ -1997,6 +2033,8 @@ pub mod mac {
             // Swift waits for this context after a screen change (it marks its copy stale).
             send_context(&main, &screens.areas, flip, saved);
             if let Some(f) = placed {
+                #[cfg(feature = "rig")]
+                note_place(f.frame, f.hopped);
                 main.place(super::to_appkit(f.frame, flip), f.side.byte(), f.hopped);
             }
         });
@@ -2993,6 +3031,8 @@ pub mod mac {
             return;
         };
         let (main, flip) = (Main(app.clone()), flip());
+        #[cfg(feature = "rig")]
+        note_place(r.frame, false);
         main.place(super::to_appkit(r.frame, flip), r.side.byte(), false);
         if let Some(size) = r.save {
             crate::settings::save_quick_panel_size(app, size);

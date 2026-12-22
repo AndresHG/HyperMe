@@ -736,6 +736,11 @@ pub mod mac {
             let side = crate::quick_panel::mac::side().filter(|_| open).or(side);
             NATIVE.with(|cell| {
                 if let Some(bubble) = cell.get() {
+                    #[cfg(feature = "rig")]
+                    crate::rig::note_panel(crate::rig::PanelNote::HyperSide {
+                        open,
+                        side: side.map(|s| crate::quick_panel::side_name(s).to_owned()),
+                    });
                     bubble.set_sheet_open(open, side);
                 }
             });
