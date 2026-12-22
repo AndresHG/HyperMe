@@ -1185,14 +1185,14 @@ No new crate. `NSAnimationContext` is not needed: the page draws the motion.
     (`geometry.rs:300`). The sheet and the Draft sit by `sheet_panel::frame_for` (`sheet_panel.rs:442`),
     which is `geometry::sheet` and its `layout` (`geometry.rs:461`). The default place is
     `Place::bottom_centre` (`geometry.rs:141`).
-    - **The corner thirds** of the top and bottom edges (`layout` leans the sheet beside the cell,
-      `geometry.rs:470` to `:499`): the sheet or a Draft to or from each pill width and each card.
+    - **The corner thirds** of the top and bottom edges (`layout` puts the sheet beside the cell,
+      `geometry.rs:470` to `:472` and `:510` to `:512`): the sheet or a Draft to or from each pill width and each card.
     - **The middle third, off the exact default place**, and the whole top edge: the sheet leans to one side
       of the cell (`x = cell.right()` or `cell.x`, `geometry.rs:521` to `:528`), and only the exact default
       place on the bottom edge centres it (`:517` to `:520`). A pill or card is centred on the cell. So the
       sheet or a Draft to or from every pill wider than the 96 pt cell (all but the bead; recording is at
       least 120 pt), and to or from every card.
-    - **The side edges** (`layout`'s `beside`, `geometry.rs:478` to `:484`): a pill lies inside the sheet's
+    - **The side edges** (`layout`'s `beside`, `geometry.rs:478` to `:507`, `:553` to `:554`): a pill lies inside the sheet's
       band, so the sheet or Draft and a pill grow or shrink. The sheet or a Draft to or from every card is a
       `Switch`, since a card is taller than the 96 pt cell and sticks out of the sheet's edge at the cell.
     - **The exact default place**: the sheet or a Draft (420 × 520 pt) to or from a card taller than 520 pt
