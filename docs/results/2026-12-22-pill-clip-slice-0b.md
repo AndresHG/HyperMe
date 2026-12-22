@@ -25,14 +25,21 @@ were fixed in the spec before the run; this file does not change them.
 - Proof of the stage: the copy's own answer at both ends of each round (`GET /rig/stage`): the web
   view's real size, its window's, whether the panel could be seen, and what it showed. The window
   keeps the pill's size on both sides, so its bounds would not tell. The web view must be
-  3008 x 1692 pt on the one side and no larger than its window on the other.
+  3008 x 1692 pt on the one side and no larger than its window on the other. The answer also has
+  the display's scale; any value but 1 is inconclusive, since times 4 converts from scale 1.
+- A footprint of 0 for any process, or a CPU sum of 0 for a round, is a failed reading:
+  inconclusive.
+- The app's own process is outside the spec's memory rule. Its difference is reported on a line of
+  its own; when that times 4 is 10 MB or more, a run that would pass is inconclusive.
 
-| State | Side | Round | Helpers found | Helpers' footprint (MB) | App footprint (MB) | CPU, every process (%) | Web view (pt) | Window (pt) |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| at rest | unset | — | — | — | — | — | — | — |
-| at rest | worst | — | — | — | — | — | — | — |
-| working | unset | — | — | — | — | — | — | — |
-| working | worst | — | — | — | — | — | — | — |
+| State | Side | Round | Helpers found | Helpers' footprint (MB) | App footprint (MB) | CPU, every process (%) | Web view (pt) | Window (pt) | Scale |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| at rest | unset | — | — | — | — | — | — | — | — |
+| at rest | worst | — | — | — | — | — | — | — | — |
+| working | unset | — | — | — | — | — | — | — | — |
+| working | worst | — | — | — | — | — | — | — | — |
+
+- App's own process, worst minus unset, times 4: at rest —, working —
 
 | Rule (fixed beforehand) | At rest | Working | Pass |
 | --- | --- | --- | --- |
@@ -42,6 +49,19 @@ were fixed in the spec before the run; this file does not change them.
 | Owner's Mac total, 76.5 to 79.4 MB (`2026-12-04-hyper-gate-2.md`), plus the converted difference, under 100 MB | — | — | — |
 
 The last row adds a number from the owner's Mac to one from the hosted VM: two machines.
+
+Written before the run:
+
+- **A near miss on the CPU spread is run once more.** If the only failure is "no more than without
+  it plus its spread", and by less than 0.01 percentage point, the run is repeated once and the
+  second result stands, whichever it is. Any other fail stands the first time. Why: with no floor in
+  the rule, the review's simulation gave about 7% false fails for a stage that costs nothing.
+- **"moving" says only that Reduce motion is off**, not that the shimmer draws. The evidence of
+  motion is the working pill's reported CPU.
+- **The proof of the stage is the native web view's frame**, not the page's own `innerWidth` and
+  `innerHeight`, which are not read.
+- **The window server's memory is not counted.** The footprints are the app's and its helpers';
+  anything WindowServer holds for the larger layer does not show here.
 
 Fallback if (a) fails (fixed beforehand): one stage per kind of view (pill, card, sheet); a pill or
 card to the sheet becomes a `Snap` with today's flicker of a frame. That goes to the owner as D-13.
