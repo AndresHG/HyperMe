@@ -76,3 +76,49 @@ those are scored on the invented keys only.
 **What sessions cannot show:** speed, cost, reasoning level, or the exact request the app would send. Their agents also carry a system
 prompt of their own and read several parts in one conversation. So a session result is about quality, and approximate. Speed and
 cost come only from the real API, with the app's own request, dated and with the network named.
+
+## 5. The paid part: speed, cost and other makers
+
+**Nothing here has run. It waits for the owner's yes.** Invented text only. The prices were read on 22 December 2026 on the makers' own pages.
+
+| Model | USD per million tokens, in / out | An hour of meeting | 35 hours, a month | Reasoning can be off | Why it is in |
+| --- | --- | --- | --- | --- | --- |
+| Claude Haiku 5.5 | 0.10 / 0.50 | 0.014 | 0.48 | Yes | The owner's credits; already in the app |
+| GPT-6 Luna | 0.10 / 0.50 | 0.014 | 0.48 | Yes | Already in the app, the owner's choice for commands |
+| Mistral 5 Nano (preview) | 0.105 / 0.30 | 0.010 | 0.35 | Not confirmed | Cheapest with a strict form for the answer |
+| Qwen 3.8 Flash | 0.15 / 0.47 | 0.015 | 0.53 | Yes | A different family |
+| gpt-oss-120b on Groq | 0.33 / 0.71 | 0.027 | 0.94 | No, low at least | Publishes about 500 tokens a second; Groq is in the app |
+| Gemini 3.5 Flash-Lite | 0.30 / 2.50 | 0.061 | 2.15 | Not fully | In the app |
+| Claude Sonnet 5.6 | 2 / 10 | 0.28 | 9.66 | No | The middle option |
+| Claude Opus 5.6 | 4 / 20 | 0.55 | 19.32 | No | The ceiling |
+
+The hour and the month are **estimates**: four parts an hour, 9,500 tokens in and 5,000 out each, reasoning included. How much each model
+really writes is one of the things to measure. Left out: DeepSeek (its policy covers training on personal data, and no strict form), Grok and Terra (ten times dearer or
+more), older or ending models.
+
+| Step | What runs | Cost |
+| --- | --- | --- |
+| 1. Every model once | The 40 short documents and four long meetings (54 requests). Haiku and Luna at three reasoning levels | USD 2.70 |
+| 2. Up to three finalists, twice more | The same, plus the set-ups with a check and with doubtful facts sent up | Up to USD 4.50 |
+| 3. Answer and prepare | 60 questions and 30 meeting preparations: Haiku and Luna at two or three levels, Sonnet at two, Opus at one | USD 6.60 |
+| **Total** | **About 14; hard stop at 20** | |
+
+- **The request is the app's own**, streamed for the two jobs where he waits. For each: time to the first word and to the end, median and
+  90th percentile, with date, hour and network. The set-ups take turns, so a slow minute at one maker does not fall on one model alone.
+  90 requests make the 90th percentile rough.
+- **The limit is 6 s to the first word at the 90th percentile**, lookup included. A set-up over it is out for answering and preparing.
+- **Keys.** Anthropic, OpenAI and Groq are makers the app already uses. Mistral, Qwen and Gemini need one new key, OpenRouter, which passes requests on at
+  the makers' prices plus 5.5% when buying credit. Speed through it is not the maker's own, so it is shown apart. Without that key those three drop out and the rest still stands.
+
+## 6. What comes out
+
+One table (set-up; each floor; facts found; found of the critical ones; first word and total time; cost per meeting and month) and a recommendation per
+job, with the fallback for a user who has another maker's key. Then the owner's pilot, with only the one or two set-ups that won.
+
+**What is thin.** The four long meetings have about 19 facts each, so with the short documents there are about 100 with a known answer.
+That shows gaps of about 10 points most of the time, and not smaller ones. The real sources add more facts, but with a judge
+instead of a key. The keys were written by the same model family that is being tested.
+
+## 7. Changes after the first commit
+
+None to the floors or the rules. Sections 5 to 7 were added after the first real group had started and before any result was seen.
