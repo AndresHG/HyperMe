@@ -584,25 +584,35 @@ retry_run() { # <enabled after a failure> <enabled after the retry> <state after
   (
     offered=$1 after=$2 next=$3
     setup "tray-$1-$2-$3" > /dev/null
-    mkdir -p "$work/panel"
     RIG_READER=stand-in
     pid=1
+    # The app: a dictation's state, the menu's lines (new only once the pill settled), the menu
+    # open only after a click on the icon, and speech that fails while the fault is on.
     echo none > "$work/state"
-    speech_fault() { true; }
-    press() { echo failed > "$work/state"; }
+    tray_menu Ready false > "$work/shown"
+    speech_fault() { echo "$1" > "$work/fault"; }
+    heard() { if [ "$(cat "$work/fault")" = on ]; then echo failed; else echo "$next"; fi > "$work/state"; }
+    press() { heard; }
     newest_failed() { if [ "$(cat "$work/state")" = failed ]; then echo 7; else echo 0; fi; }
     dictation_state() { cat "$work/state"; }
-    pill_settled() { true; }
-    clear_pill() { :; }
-    real_gesture() { true; }
-    tray_read() {
-      if [ "$(cat "$work/state")" = failed ]; then tray_menu "Speech: no" "$offered"; else tray_menu Ready "$after"; fi \
-        | { IFS= read -r lines || :; printf '%b' "$lines"; } > "$work/panel/tray.jsonl"
+    pill_settled() {
+      if [ "$(cat "$work/state")" = failed ]; then tray_menu "Speech: no" "$offered"; else tray_menu Ready "$after"; fi > "$work/shown"
     }
-    tray_closed() { true; }
-    tray_choose() { echo "$next" > "$work/state"; }
+    clear_pill() { :; }
+    real_gesture() {
+      case "$*" in "click 912 12") touch "$work/open" ;; "key escape hid") rm -f "$work/open" ;; esac
+    }
+    tray_read() {
+      if [ -e "$work/open" ]; then
+        printf '%b' "$(cat "$work/shown")"
+      else
+        echo '{"depth":0,"role":"AXMenuBarItem","frame":[900,0,24,24]}'
+      fi > "$work/panel/tray.jsonl"
+    }
+    tray_choose() { [ -e "$work/open" ] && rm "$work/open" && heard; }
     a_failed_dictation_offers_retry_in_the_menu > /dev/null 2>&1
     grep -E '^(not )?ok ' "$tap"
+    if [ -e "$work/open" ]; then echo "the menu was left open"; fi
   )
 }
 retry_is() { # <want: ok|not ok> <name> <retry_run args...>

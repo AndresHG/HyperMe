@@ -3165,6 +3165,7 @@ tray_done_verdict() { tray_verdict "$1" false "Ready"; }
 # and fails when it did not open.
 tray_open() {
   local at
+  mkdir -p "$work/panel"
   if ! until_n 5 tray_read || ! at=$(tray_point "$work/panel/tray.jsonl"); then
     echo "no menu-bar icon with a frame to click: $(head -c 300 "$work/panel/tray.jsonl" 2> /dev/null)"
     return 1
@@ -3175,7 +3176,12 @@ tray_open() {
   fi
   until_n 5 tray_opened
   cp "$work/panel/tray.jsonl" "$work/panel/$1-tray.jsonl" 2> /dev/null
-  tray_opened || { echo "a click at $at opened no menu: $(head -c 300 "$work/panel/tray.jsonl")"; return 1; }
+  if ! tray_opened; then
+    # The icon is drawn by the system, not by the app: the picture shows what the click was on.
+    screencapture -x "$work/panel/$1-screen.png" 2> /dev/null
+    echo "a click at $at opened no menu ($1-screen.png): $(head -c 300 "$work/panel/tray.jsonl")"
+    return 1
+  fi
 }
 # newest_failed: the id of the newest failed dictation; 0 when none.
 newest_failed() { sql "SELECT coalesce(max(id), 0) FROM dictations WHERE state = 'failed'"; }
