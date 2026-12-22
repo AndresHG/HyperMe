@@ -21,6 +21,10 @@ enum QuickPanelMotion {
     static let fold: TimeInterval = Tokens.Motion.base
     /// The selection highlight fades out in this long when the panel keys let go of it.
     static let highlightFade: TimeInterval = Tokens.Motion.fast
+    /// A tab's selected segment moves to the new tab in this long, a spring (5.7).
+    static let segment: TimeInterval = Tokens.Motion.base
+    /// The content cross-fades in this long on a switch of tab.
+    static let tabContent: TimeInterval = Tokens.Motion.fast
     /// With Reduce motion heights change at once and the buttons fade in this long.
     static let reducedFade: TimeInterval = 0.1
     /// `--easing`, an ease-out curve.

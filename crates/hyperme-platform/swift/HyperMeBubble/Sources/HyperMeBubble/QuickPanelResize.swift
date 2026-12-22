@@ -101,6 +101,12 @@ enum QuickPanelHop {
         let k = 7.0
         return 1 - exp(-k * u) * (1 + k * u)
     }
+
+    /// `value` at each step of the 180 ms spring, for a keyframe animation on a layer (120 a second).
+    static func springValues<T>(_ value: (CGFloat) -> T) -> [T] {
+        let steps = Int((spring * 120).rounded(.up))
+        return (0...steps).map { value(CGFloat(springProgress(Double($0) / Double(steps)))) }
+    }
 }
 
 /// The grip (5.3, R-38): two short lines in the panel's corner farthest from Hyper. A drag reports

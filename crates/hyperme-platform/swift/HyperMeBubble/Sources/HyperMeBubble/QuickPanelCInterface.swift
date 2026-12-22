@@ -98,5 +98,5 @@ public func hmPanelFocusBox(_ on: Bool) {
 /// holds the keyboard only while its panel is key (review of PR 568, #1107).
 @_cdecl("hm_panel_is_key")
 public func hmPanelIsKey() -> Bool {
-    MainActor.assumeIsolated { sharedPanelController?.panel?.isKeyWindow == true }
+    MainActor.assumeIsolated { sharedPanelController.map { $0.shows && $0.panel?.isKeyWindow == true } ?? false }
 }

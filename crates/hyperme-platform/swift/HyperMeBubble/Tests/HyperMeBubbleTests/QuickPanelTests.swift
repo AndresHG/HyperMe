@@ -53,6 +53,8 @@ final class QuickPanelTests: XCTestCase {
             },
             geometry: geometry, bubble: { bubble }))
         controller.takeKey = { [unowned self] _ in self.keyCalls += 1 }
+        // Opened and closed at once, but in the tests of those two motions (`showingPanel`).
+        controller.movesOpenAndClose = false
         return controller
     }
 
@@ -1278,8 +1280,17 @@ final class QuickPanelTests: XCTestCase {
 
     /// AC-11 (R-14, section 5): each change's timing: mail grow 160 ms after 250 ms of hover and
     /// collapse 120 ms after 120 ms, ease-out; tick fill 120 ms, then Rust's 600 ms, then fold
-    /// 180 ms; the highlight fades in 120 ms when the selection goes.
+    /// 180 ms; the highlight fades in 120 ms when the selection goes. The open, the close and the
+    /// tabs' motions (5.1, 5.7) have their times here and run in their own tests below.
     func testTimingsMatch() throws {
+        XCTAssertEqual(QuickPanelShow.open, 0.18)
+        XCTAssertEqual(QuickPanelShow.openFade, 0.12)
+        XCTAssertEqual(QuickPanelShow.openScale, 0.94)
+        XCTAssertEqual(QuickPanelShow.close, 0.14)
+        XCTAssertEqual(QuickPanelShow.closeScale, 0.96)
+        XCTAssertEqual(QuickPanelShow.reduced, 0.1)
+        XCTAssertEqual(QuickPanelMotion.segment, 0.18)
+        XCTAssertEqual(QuickPanelMotion.tabContent, 0.12)
         XCTAssertEqual(QuickPanelMotion.mailHoverDelay, 0.25)
         XCTAssertEqual(QuickPanelMotion.mailGrow, 0.16)
         XCTAssertEqual(QuickPanelMotion.mailCollapseDelay, 0.12)
@@ -1435,8 +1446,9 @@ final class QuickPanelTests: XCTestCase {
         let count = try XCTUnwrap(view.countLabels.first)
         XCTAssertTrue(count.isDescendant(of: view.segments[0]))
         XCTAssertTrue(view.tabButtons[0].isDescendant(of: view.segments[0]))
-        XCTAssertEqual(view.segments.map { $0.layer?.backgroundColor == Tokens.Color.pillHover.cgColor },
-                       [true, false, false])
+        layout(c)
+        XCTAssertEqual(view.tabFill.layer?.backgroundColor, Tokens.Color.pillHover.cgColor)
+        XCTAssertEqual(view.segments.map { $0.frame == view.tabFill.frame }, [true, false, false])
         c.apply(.close(cause: 0))
     }
 
@@ -2914,6 +2926,229 @@ extension QuickPanelTests {
         bubble.pressEnded(at: start)
         c.apply(.close(cause: 0))
         XCTAssertFalse(c.watchingScreens)
+    }
+
+    // MARK: #1243: the open, the close and the tabs' motions (5.1, 5.7)
+
+    /// A closed panel, built, whose open and close move, with the test's clock.
+    private func showingPanel(
+        bubble: BubbleController? = nil, reduced: Bool = false
+    ) throws -> (QuickPanelController, QuickPanel) {
+        let (c, panel) = try movingPanel(bubble: bubble, reduced: reduced)
+        c.apply(.close(cause: 0))
+        c.movesOpenAndClose = true
+        return (c, panel)
+    }
+
+    private func showMotion(_ panel: QuickPanel) -> CAAnimationGroup? {
+        panel.panelView.layer?.animation(forKey: QuickPanelShow.key) as? CAAnimationGroup
+    }
+
+    private func scales(_ group: CAAnimationGroup) -> [CATransform3D] {
+        let part = group.animations?.first { ($0 as? CAPropertyAnimation)?.keyPath == "transform" }
+        return ((part as? CAKeyframeAnimation)?.values as? [NSValue])?.map(\.caTransform3DValue) ?? []
+    }
+
+    /// AC-11 (5.1, R-32, #1243): the panel opens with its content drawn, in a 180 ms spring from
+    /// scale 0.94 with a fade that ends at 120 ms, and is whole and still after it; it closes in
+    /// 140 ms, ease-in, to 0.96 with a fade, then is ordered out. With Reduce motion both are a
+    /// 100 ms fade with nothing scaled.
+    func testOpenAndCloseMotions() throws {
+        for reduced in [false, true] {
+            let (c, panel) = try showingPanel(reduced: reduced)
+            open(c)
+            XCTAssertTrue(panel.isVisible)
+            XCTAssertEqual(panel.panelView.tabButtons.count, 3, "its content is in the first frame")
+            let opens = try XCTUnwrap(showMotion(panel))
+            XCTAssertEqual(opens.duration, reduced ? 0.1 : 0.18)
+            XCTAssertEqual(clock.delays.last, opens.duration)
+            let fadeIn = try XCTUnwrap(part(opens, "opacity"))
+            XCTAssertEqual(fadeIn.duration, reduced ? 0.1 : 0.12)
+            XCTAssertEqual(number(fadeIn.fromValue), 0)
+            XCTAssertEqual(number(fadeIn.toValue), 1)
+            let grows = scales(opens).map(\.m11)
+            if reduced {
+                XCTAssertEqual(grows, [], "nothing is scaled")
+            } else {
+                XCTAssertEqual(try XCTUnwrap(grows.first), 0.94, accuracy: 1e-9)
+                XCTAssertEqual(try XCTUnwrap(grows.last), 1, accuracy: 1e-9)
+                XCTAssertEqual(grows, grows.sorted(), "it never passes its size")
+            }
+            XCTAssertFalse(panel.hasShadow, "the shadow does not scale with the content")
+            clock.advance(opens.duration)
+            XCTAssertEqual(running(c), [])
+            XCTAssertEqual(clock.pending, 0)
+            XCTAssertTrue(panel.hasShadow)
+
+            c.apply(.close(cause: 0))
+            XCTAssertTrue(panel.isVisible, "still on screen while it fades")
+            let closes = try XCTUnwrap(showMotion(panel))
+            XCTAssertEqual(closes.duration, reduced ? 0.1 : 0.14)
+            XCTAssertEqual(clock.delays.last, closes.duration)
+            let fadeOut = try XCTUnwrap(part(closes, "opacity"))
+            XCTAssertEqual(fadeOut.duration, closes.duration)
+            XCTAssertEqual(number(fadeOut.fromValue), 1)
+            XCTAssertEqual(number(fadeOut.toValue), 0)
+            if reduced {
+                XCTAssertTrue(scales(closes).isEmpty, "nothing is scaled")
+            } else {
+                XCTAssertEqual(scales(closes).map(\.m11), [1, 0.96])
+                XCTAssertEqual(
+                    controlPoints(closes.timingFunction),
+                    controlPoints(CAMediaTimingFunction(name: .easeIn)))
+            }
+            clock.advance(closes.duration - 0.001)
+            XCTAssertTrue(panel.isVisible)
+            clock.advance(0.001)
+            XCTAssertFalse(panel.isVisible)
+            XCTAssertEqual(running(c), [])
+            XCTAssertEqual(clock.pending, 0)
+            XCTAssertTrue(panel.hasShadow)
+            XCTAssertFalse(panel.ignoresMouseEvents)
+        }
+    }
+
+    /// 5.1: it scales from the corner nearest Hyper on each side; straight above or below, from the
+    /// place on its edge over Hyper's middle.
+    func testItOpensFromTheCornerNearestHyper() {
+        let panel = NSRect(x: 100, y: 100, width: 420, height: 520)
+        let hyper = NSRect(x: 180, y: 0, width: 96, height: 96)
+        let corners: [(UInt8, NSPoint)] = [
+            (1, NSPoint(x: 420, y: 0)), (2, NSPoint(x: 128, y: 0)), (3, NSPoint(x: 0, y: 0)),
+            (4, NSPoint(x: 420, y: 520)), (5, NSPoint(x: 128, y: 520)), (6, NSPoint(x: 0, y: 520)),
+        ]
+        for (side, corner) in corners {
+            XCTAssertEqual(QuickPanelShow.corner(side: side, panel: panel, hyper: hyper), corner, "side \(side)")
+        }
+        XCTAssertEqual(QuickPanelShow.corner(side: 2, panel: panel, hyper: nil).x, 210, "no Hyper: its middle")
+        // That corner stays where it is while the rest is scaled, wherever the layer's anchor is.
+        for anchor in [NSPoint.zero, NSPoint(x: 0.5, y: 0.5)] {
+            let corner = NSPoint(x: 420, y: 0)
+            let t = QuickPanelShow.scaled(0.94, about: corner, in: panel.size, anchor: anchor)
+            let x = corner.x - anchor.x * 420, y = corner.y - anchor.y * 520
+            XCTAssertEqual(x * t.m11 + t.m41, x, accuracy: 1e-9)
+            XCTAssertEqual(y * t.m22 + t.m42, y, accuracy: 1e-9)
+        }
+    }
+
+    /// R-5, 5.1: while it fades out the panel is closed for everything but the eye: not Hyper's
+    /// child, no monitor, no key, no pointer, and no place, focus or outside click is taken.
+    func testWhileItFadesOutThePanelIsClosed() throws {
+        let bubble = makeBubble()
+        let (c, panel) = try showingPanel(bubble: bubble)
+        open(c, parented: true)
+        clock.advance(1)
+        c.apply(.focusBox(true))
+        events = []
+        keyCalls = 0
+        c.apply(.close(cause: 0))
+        XCTAssertTrue(panel.isVisible)
+        XCTAssertFalse(c.shows)
+        XCTAssertNil(panel.parent)
+        XCTAssertTrue(panel.ignoresMouseEvents)
+        XCTAssertFalse(c.watchingOutside)
+        XCTAssertFalse(c.watchingScreens)
+        XCTAssertFalse(panel.canBecomeKey)
+        c.clickedOutside()
+        c.apply(.place(frame: frame.offsetBy(dx: 50, dy: 0), side: 3, hop: true))
+        c.apply(.focusBox(true))
+        XCTAssertFalse(panel.canBecomeKey)
+        XCTAssertEqual(keyCalls, 0)
+        XCTAssertEqual(panel.frame, frame)
+        XCTAssertTrue(events.isEmpty)
+        clock.advance(0.14)
+        XCTAssertFalse(panel.isVisible)
+    }
+
+    /// R-14b, R-11: a card, a Draft or a pill that takes the panel's place never shows beside it:
+    /// the close with that cause has no motion, and ends one already fading.
+    func testWhatTakesItsPlaceEndsItAtOnce() throws {
+        let (c, panel) = try showingPanel()
+        for fading in [false, true] {
+            open(c)
+            clock.advance(1)
+            if fading {
+                c.apply(.close(cause: 0))
+                clock.advance(0.05)
+            }
+            c.apply(.close(cause: QuickPanelShow.replaced))
+            XCTAssertFalse(panel.isVisible)
+            XCTAssertEqual(running(c), [])
+            XCTAssertEqual(clock.pending, 0)
+            XCTAssertTrue(panel.hasShadow)
+        }
+    }
+
+    /// 5.1, 5.4 (review of PR 1149): opened again while it fades out, it stays on screen, starts at
+    /// rest, and the fade's end does not order it out.
+    func testOpenedAgainWhileItFadesOut() throws {
+        let bubble = makeBubble()
+        let (c, panel) = try showingPanel(bubble: bubble)
+        let list = panel.panelView.rowList
+        list.schedule = clock.schedule
+        let opens = PanelCommand.open(model: todoModel, frame: frame, side: 1, parented: true)
+        c.apply(opens)
+        clock.advance(1)
+        let mail = try XCTUnwrap(list.row("mail:14"))
+        mail.mouseEntered(with: NSEvent())
+        clock.advance(1)
+        XCTAssertTrue(mail.grown)
+        c.apply(.close(cause: 0))
+        clock.advance(0.05)
+        c.apply(opens)
+        XCTAssertTrue(c.shows)
+        XCTAssertFalse(panel.ignoresMouseEvents)
+        XCTAssertTrue(panel.parent === bubble.panel)
+        XCTAssertFalse(list.row("mail:14")?.grown ?? true, "nothing grown from the last opening")
+        XCTAssertEqual(showMotion(panel)?.duration, 0.18)
+        clock.advance(1)
+        XCTAssertTrue(panel.isVisible)
+        XCTAssertTrue(c.watchingOutside)
+        XCTAssertEqual(running(c), [])
+        XCTAssertEqual(clock.pending, 0)
+        c.apply(.close(cause: 0))
+        clock.advance(1)
+    }
+
+    /// AC-11 (5.7, #1243): a switch of tab moves the filled segment from the old one's place and
+    /// width to the new one's in a 180 ms spring and cross-fades the content in 120 ms, with no
+    /// slide; with Reduce motion the segment fades in 100 ms and the content changes at once.
+    /// Neither runs for a model on the same tab, and nothing is left after them.
+    func testTabMotions() throws {
+        let chat = todo { $0["tab"] = 2 }
+        for reduced in [false, true] {
+            let (c, _) = try todoPanel(reduced: reduced)
+            let view = try XCTUnwrap(c.panel?.panelView)
+            let fill = try XCTUnwrap(view.tabFill.layer)
+            let old = fill.position
+            c.apply(.update(todoModel))
+            XCTAssertEqual(running(c), [], "the same tab")
+            c.apply(.update(chat))
+            XCTAssertEqual(view.tabFill.frame, view.segments[2].frame)
+            let moves = try XCTUnwrap(fill.animation(forKey: QuickPanelView.segmentKey))
+            let fades = view.content.layer?.animation(forKey: kCATransition) as? CATransition
+            if reduced {
+                XCTAssertEqual((moves as? CABasicAnimation)?.keyPath, "opacity")
+                XCTAssertEqual(moves.duration, 0.1)
+                XCTAssertNil(fades)
+            } else {
+                XCTAssertEqual(moves.duration, 0.18)
+                let parts = ((moves as? CAAnimationGroup)?.animations ?? []).compactMap { $0 as? CAKeyframeAnimation }
+                XCTAssertEqual(parts.map(\.keyPath), ["position", "bounds"])
+                XCTAssertEqual((parts.first?.values?.first as? NSValue)?.pointValue, old)
+                XCTAssertEqual((parts.first?.values?.last as? NSValue)?.pointValue, fill.position)
+                XCTAssertEqual(fades?.type, .fade)
+                XCTAssertEqual(fades?.duration, 0.12)
+            }
+            clock.advance(0.18)
+            XCTAssertEqual(running(c), [])
+            XCTAssertEqual(clock.pending, 0)
+            // Closed in the middle of a switch, nothing runs while hidden (R-5).
+            c.apply(.update(todoModel))
+            c.apply(.close(cause: 0))
+            XCTAssertEqual(running(c), [])
+            XCTAssertEqual(clock.pending, 0)
+        }
     }
 }
 

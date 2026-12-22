@@ -1491,8 +1491,10 @@ fn show_when(app: &AppHandle, view: View, may: impl FnOnce(&Shared) -> bool) -> 
     own_left(app, own.as_ref());
     if sheet_ended {
         // Spec 1049 R-14b: the native panel goes before what replaces it shows.
-        crate::quick_panel::mac::close(app);
+        crate::quick_panel::mac::close(app, crate::quick_panel::CLOSE_REPLACED);
         crate::native_bubble::mac::sync_sheet(app);
+    } else if view.kind != crate::sheet_panel::KIND {
+        crate::quick_panel::mac::make_way(app);
     }
     if keyboard_back {
         give_keyboard_back(app);
@@ -1973,9 +1975,11 @@ fn show_card_as(
             draft_frame = crate::quick_panel::mac::close_for_draft(app);
         }
         if draft_frame.is_none() {
-            crate::quick_panel::mac::close(app);
+            crate::quick_panel::mac::close(app, crate::quick_panel::CLOSE_REPLACED);
         }
         crate::native_bubble::mac::sync_sheet(app);
+    } else {
+        crate::quick_panel::mac::make_way(app);
     }
     // A command card from the ask box (R-53) took the sheet's place, or a draft's card changed
     // under its Edit form: the keyboard goes back.
@@ -3342,8 +3346,9 @@ fn hide_as(app: &AppHandle, replaced: bool, may: impl FnOnce(&Shared) -> bool) -
     // A card that rose on its own and left without an answer: its mark (spec 391, R-31).
     own_left(app, own.as_ref());
     if sheet_ended {
-        // Spec 1049 R-14b: the native panel goes before what replaces it shows.
-        crate::quick_panel::mac::close(app);
+        // Spec 1049, 5.1: nothing takes the native panel's place, so it fades out; a card that
+        // rises below ends the fade first (`make_way`).
+        crate::quick_panel::mac::close(app, crate::quick_panel::CLOSE_FADES);
         crate::native_bubble::mac::sync_sheet(app);
     }
     // The sheet closed while its box had the cursor (review of PR 461), or the card under an

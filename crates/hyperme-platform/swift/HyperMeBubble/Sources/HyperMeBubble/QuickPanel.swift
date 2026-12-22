@@ -36,7 +36,8 @@ final class QuickPanel: NSPanel {
         hasShadow = true
         // A child of Hyper's panel: the window server moves it; it never moves on its own.
         isMovable = false
-        // Section 5's motion is the controller's own (the hop, the reset's spring); AppKit's none.
+        // Section 5's motion is the controller's own (the open, the hop, the reset's
+        // spring, the close); AppKit's none.
         animationBehavior = .none
         contentView = panelView
     }
@@ -238,8 +239,18 @@ final class QuickPanelView: NSView {
     private(set) var tabButtons: [QuickPanelTab] = []
     /// A count inside each tab's segment whose model has one (`count:<tab>`); To do's in v1.
     private(set) var countLabels: [NSTextField] = []
-    /// Each tab's segment in the track: the shown one is filled.
+    /// Each tab's segment in the track.
     private(set) var segments: [NSView] = []
+    /// The fill behind the shown tab's segment; it moves there on a switch (5.7).
+    let tabFill = NSView()
+    private var fillEdges: [NSLayoutConstraint] = []
+    /// What a tab shows, between the tabs and the ask box: the empty line, the rows or Chat's
+    /// thread, the red line and the quiet line. It cross-fades on a switch (5.7).
+    let content = NSStackView()
+    /// The key of the segment's motion on `tabFill`.
+    static let segmentKey = "quickPanel.segment"
+    /// The motions of a switch of tab under way: cancels each one's timer.
+    private var tabEnds: [() -> Void] = []
     /// Today's date, as Rust wrote it.
     let dateLabel = NSTextField(labelWithString: "")
     /// "Open in HyperMe ⌘↑": what ⌘↑ does (`home` / `open`).
@@ -322,6 +333,12 @@ final class QuickPanelView: NSView {
         tabBar.layer?.cornerRadius = Tokens.Radius.control
         let inset = Tokens.Size.segmentInset
         tabBar.edgeInsets = NSEdgeInsets(top: inset, left: inset, bottom: inset, right: inset)
+        tabFill.wantsLayer = true
+        tabFill.layer?.backgroundColor = Tokens.Color.pillHover.cgColor
+        tabFill.layer?.cornerRadius = Tokens.Radius.small
+        tabFill.translatesAutoresizingMaskIntoConstraints = false
+        // Before any segment, so it is behind them.
+        tabBar.addSubview(tabFill)
         let tabRow = NSStackView(views: [tabBar, NSView()])
         tabRow.orientation = .horizontal
 
@@ -385,9 +402,15 @@ final class QuickPanelView: NSView {
         infoLabel.isHidden = true
 
         let separators = [separator(), separator()]
+        for view in [emptyLabel, rowList, chatView, noteLine, infoLabel] { content.addArrangedSubview(view) }
+        content.orientation = .vertical
+        content.alignment = .centerX
+        content.distribution = .fill
+        content.spacing = Tokens.Space.n3
+        content.setHuggingPriority(.defaultLow, for: .vertical)
+        content.wantsLayer = true
         let column = NSStackView(views: [
-            header, tabRow, separators[0], emptyLabel, rowList, chatView, noteLine, infoLabel, separators[1],
-            askField, askLine,
+            header, tabRow, separators[0], content, separators[1], askField, askLine,
         ])
         column.orientation = .vertical
         // Centred: the separators run edge to edge, the rest sits inside the panel's inset.
@@ -423,6 +446,7 @@ final class QuickPanelView: NSView {
         ]
         askHeight = askField.heightAnchor.constraint(equalToConstant: Tokens.Size.controlHeightLarge)
         constraints.append(askHeight)
+        constraints.append(content.widthAnchor.constraint(equalTo: column.widthAnchor))
         for v in [header, tabRow, rowList, chatView, noteLine, askField] as [NSView] {
             constraints.append(v.widthAnchor.constraint(equalTo: column.widthAnchor, constant: inner))
         }
@@ -456,18 +480,22 @@ final class QuickPanelView: NSView {
         return line
     }
 
-    /// Draws `model`. The tab buttons are built again only when the tabs themselves change.
-    func draw(_ model: PanelModel) {
+    /// Draws `model`. The tab buttons are built again only when the tabs themselves change. With
+    /// `moves` (the panel is open), a switch of tab moves (5.7).
+    func draw(_ model: PanelModel, moves: Bool = false) {
+        var switches = moves && model.tab != shownTab
         if model.tabs.map(\.id) != drawnTabs.map(\.id) || model.tabs.map(\.title) != drawnTabs.map(\.title)
             || model.tabs.map({ $0.count == nil }) != drawnTabs.map({ $0.count == nil })
         {
             buildTabs(model.tabs)
+            switches = false
         }
+        if switches { fadeContent() }
         drawnTabs = model.tabs
         for (n, button) in tabButtons.enumerated() {
             button.shown = n == model.tab
-            segments[n].layer?.backgroundColor = (n == model.tab ? Tokens.Color.pillHover : NSColor.clear).cgColor
         }
+        if model.tab != shownTab || fillEdges.isEmpty { fillSegment(model.tab, moves: switches) }
         var labels = countLabels.makeIterator()
         for tab in model.tabs {
             if let count = tab.count { labels.next()?.stringValue = String(count) }
@@ -539,7 +567,75 @@ final class QuickPanelView: NSView {
         grip.place()
     }
 
+    /// A switch of tab cross-fades the content (5.7); with Reduce motion it changes at once.
+    private func fadeContent() {
+        settleTabs()
+        guard !rowList.reduceMotion() else { return }
+        let fade = CATransition()
+        fade.type = .fade
+        fade.timingFunction = QuickPanelMotion.easing
+        // Core Animation keeps a transition under this key whatever key it is given.
+        run(fade, on: content.layer, key: kCATransition, for: QuickPanelMotion.tabContent)
+    }
+
+    /// Puts the fill behind segment `n`, moving there in a spring when `moves` (5.7); with Reduce
+    /// motion it fades in there.
+    private func fillSegment(_ n: Int, moves: Bool) {
+        fillEdges.forEach { $0.isActive = false }
+        fillEdges = []
+        tabFill.isHidden = !segments.indices.contains(n)
+        guard !tabFill.isHidden else { return }
+        let segment = segments[n]
+        let old = (tabFill.layer?.position, tabFill.layer?.bounds)
+        fillEdges = [
+            tabFill.leadingAnchor.constraint(equalTo: segment.leadingAnchor),
+            tabFill.trailingAnchor.constraint(equalTo: segment.trailingAnchor),
+            tabFill.topAnchor.constraint(equalTo: segment.topAnchor),
+            tabFill.bottomAnchor.constraint(equalTo: segment.bottomAnchor),
+        ]
+        fillEdges.forEach { $0.isActive = true }
+        guard moves, let layer = tabFill.layer, let from = old.0, let size = old.1?.size else { return }
+        tabBar.layoutSubtreeIfNeeded()
+        if rowList.reduceMotion() {
+            let fade = CABasicAnimation(keyPath: "opacity")
+            fade.fromValue = 0
+            fade.toValue = 1
+            run(fade, on: layer, key: Self.segmentKey, for: QuickPanelMotion.reducedFade)
+            return
+        }
+        let (to, bounds) = (layer.position, layer.bounds)
+        let move = CAKeyframeAnimation(keyPath: "position")
+        move.values = QuickPanelHop.springValues {
+            NSValue(point: NSPoint(x: from.x + (to.x - from.x) * $0, y: from.y + (to.y - from.y) * $0))
+        }
+        let resize = CAKeyframeAnimation(keyPath: "bounds")
+        resize.values = QuickPanelHop.springValues {
+            NSValue(rect: NSRect(
+                x: 0, y: 0, width: size.width + (bounds.width - size.width) * $0,
+                height: size.height + (bounds.height - size.height) * $0))
+        }
+        let group = CAAnimationGroup()
+        group.animations = [move, resize]
+        run(group, on: layer, key: Self.segmentKey, for: QuickPanelMotion.segment)
+    }
+
+    /// Runs `motion` on `layer` for `time` on the rows' clock, then takes it off (5.8).
+    private func run(_ motion: CAAnimation, on layer: CALayer?, key: String, for time: TimeInterval) {
+        motion.duration = time
+        layer?.add(motion, forKey: key)
+        tabEnds.append(rowList.schedule(time) { [weak layer] in layer?.removeAnimation(forKey: key) })
+    }
+
+    /// Ends a switch's motions at once: before another switch, and when the panel closes.
+    func settleTabs() {
+        tabEnds.forEach { $0() }
+        tabEnds = []
+        tabFill.layer?.removeAnimation(forKey: Self.segmentKey)
+        content.layer?.removeAnimation(forKey: kCATransition)
+    }
+
     private func buildTabs(_ tabs: [PanelTab]) {
+        fillEdges = []
         tabBar.arrangedSubviews.forEach { $0.removeFromSuperview() }
         tabButtons = []
         countLabels = []
@@ -566,8 +662,6 @@ final class QuickPanelView: NSView {
             ).isActive = true
             segment.spacing = Tokens.Space.n1
             segment.edgeInsets = NSEdgeInsets(top: 0, left: Tokens.Space.n3, bottom: 0, right: Tokens.Space.n3)
-            segment.wantsLayer = true
-            segment.layer?.cornerRadius = Tokens.Radius.small
             segment.heightAnchor.constraint(equalToConstant: Tokens.Size.controlHeight).isActive = true
             if tab.count != nil {
                 let label = NSTextField(labelWithString: "")

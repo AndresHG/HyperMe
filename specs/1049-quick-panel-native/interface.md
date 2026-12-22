@@ -36,9 +36,9 @@ All on the main thread (`MainActor.assumeIsolated`), like `hm_bubble_*`. Every n
 | `hm_panel_open` | `model: *const u8`, `len: usize`, `x, y, w, h: f64`, `side: u8`, `parented: bool` | Builds the panel on the first open, shows it at the frame with the model drawn in its first frame, as a child of Hyper's panel when `parented` (R-14c: not when Hyper is hidden). Emits `placed`. |
 | `hm_panel_update` | `model: *const u8`, `len: usize` | Draws a new model in the next frame. |
 | `hm_panel_place` | `x, y, w, h: f64`, `side: u8`, `hop: bool` | Moves it. Dropped when it arrives during a drag (AC-6a). Emits `placed`. |
-| `hm_panel_close` | `cause: u8` | Hides it (ordered out, kept built), removes it as a child. Nothing runs while hidden (R-5). |
+| `hm_panel_close` | `cause: u8` | Closes it: removed as a child, its monitors, key and pointer gone at once, then hidden (ordered out, kept built). `cause` 0: nothing takes its place, so it fades out over 140 ms first (spec 5.1), and an open in that time takes over from the fade. `cause` 1: something shows in its place (R-14b, a Draft, R-11), so it is hidden at once; sent again during a fade, it ends it. Nothing runs while hidden (R-5). |
 | `hm_panel_focus_box` | `on: bool` | `canBecomeKey` follows it; on: the panel becomes key and the ask field takes the cursor; off: the field lets go and the panel resigns key. |
-| `hm_panel_is_key` | none; returns `bool` | Whether the panel is the key window now (false while closed). A query, answered at once, never queued behind a drag. A dictation's start asks it: the box holds the keyboard only while its panel is key (`sheet_panel::field_stale`, #1107; E2E run 50668125428). |
+| `hm_panel_is_key` | none; returns `bool` | Whether the panel is the key window now (false while closed or fading out). A query, answered at once, never queued behind a drag. A dictation's start asks it: the box holds the keyboard only while its panel is key (`sheet_panel::field_stale`, #1107; E2E run 50668125428). |
 
 While Hyper is dragged (`BubbleController.dragging`), every command except `hm_panel_place`
 (and the query `hm_panel_is_key`) waits and runs, in order, after the drop; a place that came during the drag is dropped.

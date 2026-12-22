@@ -89,6 +89,13 @@ private struct Spring {
     var cancel: () -> Void = {}
 }
 
+/// The panel opening or closing (5.1). While it closes it is only a picture that fades: closed for
+/// Rust and for every command.
+private struct Showing {
+    let closing: Bool
+    var cancel: () -> Void = {}
+}
+
 @MainActor
 final class QuickPanelController {
     /// The panel, built on the first open and kept (ordered out) after a close.
@@ -112,6 +119,11 @@ final class QuickPanelController {
     private var hop: Hop?
     var hopping: Bool { hop != nil }
     private var spring: Spring?
+    private var showing: Showing?
+    /// The panel is open: on screen, and not on its way out.
+    var shows: Bool { panel?.isVisible == true && showing?.closing != true }
+    /// Off in the tests that are not about the open and the close: both are at once.
+    var movesOpenAndClose = true
     /// The grip was double-clicked: Rust's next place springs to its size (5.3), and only that one.
     private var resetting = false
     /// A screen changed since Rust last sent the context: its screens may be gone, so no sample
@@ -167,9 +179,9 @@ final class QuickPanelController {
         case .update(let bytes):
             guard let panel, let model = try? PanelModel.decode(bytes) else { return }
             self.model = model
-            panel.panelView.draw(model)
+            panel.panelView.draw(model, moves: shows)
         case .place(let frame, let side, let hops):
-            guard let panel, panel.isVisible, valid(frame, side) else { return }
+            guard let panel, shows, valid(frame, side) else { return }
             if hops {
                 // As after a glide: the same motion as a hop during a drag (5.2).
                 lastHopMs = clock() * 1000
@@ -190,10 +202,10 @@ final class QuickPanelController {
             }
             placeGrip(panel, frame: frame)
             emitPlaced(frame, side)
-        case .close:
-            close()
+        case .close(let cause):
+            close(atOnce: cause == QuickPanelShow.replaced)
         case .focusBox(let on):
-            guard let panel, panel.isVisible else { return }
+            guard let panel, shows else { return }
             focusBox(on, panel)
         }
     }
@@ -212,13 +224,22 @@ final class QuickPanelController {
 
     private func open(_ model: PanelModel, frame: NSRect, side: UInt8, parented: Bool) {
         let panel = self.panel ?? build(frame)
+        // Opened again while it fades out: it stays on screen and opens from how it looks now.
+        var from: (opacity: CGFloat, scale: CGFloat)?
+        let appears = !shows
+        if let fading = showing, fading.closing {
+            fading.cancel()
+            showing = nil
+            panel.ignoresMouseEvents = false
+            from = panel.panelView.layer?.presentation().map { (CGFloat($0.opacity), $0.transform.m11) }
+        }
         settle()
         self.model = model
         self.side = side
         lastHopMs = -1
-        // A new opening starts at rest (5.4): nothing grown or hovered from the last one. Slice 6's
-        // close fade must keep this for a reopen during the fade (review of PR 1149).
-        if !panel.isVisible { panel.panelView.rowList.reopened() }
+        // A new opening starts at rest (5.4): nothing grown or hovered from the last one, also when
+        // it was still fading out (review of PR 1149).
+        if appears { panel.panelView.rowList.reopened() }
         // The content is in the first frame (R-32): drawn before the panel is ordered in.
         panel.panelView.draw(model)
         panel.setFrame(frame, display: true)
@@ -227,6 +248,8 @@ final class QuickPanelController {
         // turn (5.7).
         if model.selected == nil { panel.panelView.rowList.toTop() }
         if !panel.panelView.chatView.isHidden { panel.panelView.chatView.toTheEnd() }
+        // Before it is ordered in, so its first frame is the motion's first.
+        if appears { show(panel, closing: false, from: from) }
         panel.orderFrontRegardless()
         // A child of Hyper's panel, so the window server moves both together (5.2); none when
         // Hyper is hidden (R-14c).
@@ -277,9 +300,16 @@ final class QuickPanelController {
         return panel
     }
 
-    private func close() {
+    /// Closes the panel: at once what it does, and `atOnce` or after its fade (5.1) its window.
+    private func close(atOnce: Bool) {
         guard let panel, panel.isVisible || panel.parent != nil else { return }
+        if showing?.closing == true {
+            // Something takes its place before the fade ended (R-14b).
+            if atOnce { settleShowing() }
+            return
+        }
         settle()
+        panel.panelView.settleTabs()
         resetting = false
         panel.panelView.grip.letGo()
         if let bubble = bubble(), panel.parent === bubble.panel {
@@ -291,8 +321,43 @@ final class QuickPanelController {
         releasing = true
         panel.allowsKey = false
         panel.parent?.removeChildWindow(panel)
-        panel.orderOut(nil)
+        if atOnce || !panel.isVisible || !movesOpenAndClose {
+            panel.orderOut(nil)
+        } else {
+            panel.ignoresMouseEvents = true
+            show(panel, closing: true)
+        }
         releasing = false
+    }
+
+    /// Starts the open or the close on the panel's content (5.1); its end is `settleShowing`.
+    private func show(
+        _ panel: QuickPanel, closing: Bool, from: (opacity: CGFloat, scale: CGFloat)? = nil
+    ) {
+        guard movesOpenAndClose, let layer = panel.panelView.layer else { return }
+        let motion = QuickPanelShow.motion(
+            closing: closing, reduced: reduceMotion(),
+            corner: QuickPanelShow.corner(side: side, panel: panel.frame, hyper: bubble()?.panel.frame),
+            size: panel.frame.size, anchor: layer.anchorPoint, from: from)
+        // The window's shadow does not follow its content, as in the hop: none while it moves.
+        panel.hasShadow = false
+        layer.add(motion, forKey: QuickPanelShow.key)
+        showing = Showing(closing: closing)
+        showing?.cancel = schedule(motion.duration) { [weak self] in self?.settleShowing() }
+    }
+
+    /// Ends the open or the close: the panel is whole, or off the screen.
+    private func settleShowing() {
+        guard let running = showing, let panel else { return }
+        running.cancel()
+        showing = nil
+        if running.closing {
+            panel.orderOut(nil)
+            panel.ignoresMouseEvents = false
+        }
+        panel.panelView.layer?.removeAnimation(forKey: QuickPanelShow.key)
+        panel.hasShadow = true
+        panel.invalidateShadow()
     }
 
     private func focusBox(_ on: Bool, _ panel: QuickPanel) {
@@ -325,7 +390,7 @@ final class QuickPanelController {
     /// No allocation: the call and, when the answer changes something, one frame.
     func follow(_ estimate: NSRect) {
         // Only as Hyper's child: opened while Hyper was hidden, nothing moves it (R-14c).
-        guard let geometry, let panel, panel.isVisible, !contextStale, (1...6).contains(side),
+        guard let geometry, let panel, shows, !contextStale, (1...6).contains(side),
               let parent = panel.parent, let bubble = bubble(), parent === bubble.panel else { return }
         // A spring moves the panel to frames of its own: ended where it was going, first.
         settleSpring()
@@ -367,7 +432,7 @@ final class QuickPanelController {
     /// Swift knows it.
     private func dragDropped(_ hyper: NSRect) {
         follow(hyper)
-        guard let panel, panel.isVisible, (1...6).contains(side) else { return }
+        guard let panel, shows, (1...6).contains(side) else { return }
         emitPlaced(hop.flatMap { $0.arrived ? nil : target($0) } ?? panel.frame, side)
     }
 
@@ -479,9 +544,10 @@ final class QuickPanelController {
         spring = running
     }
 
-    /// Ends a hop or a spring at once, where it was going: before a new place, an opening or a
-    /// close, so nothing is left running (5.8).
+    /// Ends an opening, a hop or a spring at once, where it was going: before a new place, an
+    /// opening or a close, so nothing is left running (5.8).
     private func settle() {
+        settleShowing()
         settleSpring()
         guard let running = hop, let panel else { return }
         running.cancel()
@@ -539,7 +605,7 @@ final class QuickPanelController {
     }
 
     func clickedOutside() {
-        guard panel?.isVisible == true else { return }
+        guard shows else { return }
         emit(.dismissed)
     }
 

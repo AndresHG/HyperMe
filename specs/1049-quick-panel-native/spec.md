@@ -180,6 +180,9 @@ rest follows spec 391 as cited.
   Hyper turns to the panel and presents it (R-54).
 - **Close** *(new numbers inside spec 391's 180 ms family)*: 140 ms ease-in, scaling to 0.96, with
   a fade. It closes on everything R-26 lists **except the start of a drag** (section 5.2).
+  *(#1243)* While it fades it is already closed for the keyboard, the pointer and every command.
+  When a card, a Draft or a dictation's pill takes its place it goes at once, with no fade (R-14b),
+  and opened again during the fade it opens from how it looks then.
 - **Reduce motion:** every movement becomes a 100 ms fade.
 
 ### 5.2 Dragging Hyper with the panel open (feedback item 3)
@@ -327,7 +330,7 @@ on PR #1056: "creo que es mejor tener solo una pestaña, que es el todo, y así 
 poder añadir quizá otra pestaña más adelante"). This replaces spec 391 R-16's four tabs: Today and
 Waiting become one tab, which answers feedback item 4. ⌘4 does nothing until a fourth tab exists.
 The selected segment moves in a 180 ms spring, and the content cross-fades in 120 ms with no slide
-(none with Reduce motion). Counts show only when there is a number and change without animation.
+(none with Reduce motion, where the segment fades in at its new place in 100 ms). Counts show only when there is a number and change without animation.
 
 - **To do** is everything that needs doing, in one list with icons for the source, in this order:
   the next event today (time, Join); what waits for the owner's yes (a connector's OK, a draft to
@@ -804,7 +807,8 @@ and while the panel shrinks the offset is the one geometry gives for that frame.
   160 ms after 250 ms of hover and collapse 120 ms after 120 ms, tick fill 120 ms then 600 ms then
   fold 180 ms, panel-key highlight fade 120 ms, grip reset 180 ms spring; and
   after a change no animation or transaction remains running. [check: QuickPanelRenderTests::*,
-  QuickPanelTests::testTimingsMatch, QuickPanelTests::testNoAnimationAtRest]
+  QuickPanelTests::testTimingsMatch, QuickPanelTests::testOpenAndCloseMotions,
+  QuickPanelTests::testTabMotions, QuickPanelTests::testNoAnimationAtRest]
 - AC-12 (look): live: captures of the open panel and a grown row match their approved images in
   `rig/look/`, and the design pass judged them against the web Draft panel's frame. [check:
   live::panel_look]
@@ -860,8 +864,8 @@ checks are green.
 | 3 | **To do.** Event line and Join, waiting items with Review, task rows with icons, tick and ⌘Z, the GitHub offer's rules, selection, the grown mail row (#1048), Reply and Draft, panel keys | AC-7, AC-8, part of AC-11 |
 | 4 | **Dictations**, with item 20 | AC-7, part of AC-11 |
 | 5 | **Chat and the ask box**: the Chat tab (thread, New, "Older chats in HyperMe"), focus, Esc in the box told apart from ⌘Tab (a second Esc closes the panel), dictation into the box, ↵ phases, streaming, command cards, links, the opening tab | AC-7 (Chat, `e2e::panel_opens_on_the_right_tab`), AC-9, AC-10, AC-10a |
-| 6 | **Resize, hop and shrink, screens**. Not done here, and accepted only while the native panel is off by default: the open, close, tab segment and tab content motions are not built ([#1243](https://github.com/AndresHG/hyperme/issues/1243)). The hop of a panel made very tall or very wide came right after, in [#1239](https://github.com/AndresHG/hyperme/issues/1239) | AC-5, AC-6 in full, AC-11 except those four motions |
-| 7 | **The switch**, not before #1243 is merged: the web sheet and `HYPERME_NATIVE_PANEL` removed (R-17, R-17a), budgets recorded, the look approved, the theme file and DESIGN.md updated (hover growth as the owner's exception, #683) | AC-12 to AC-17, and the rest of AC-11 (#1243) |
+| 6 | **Resize, hop and shrink, screens**. Right after it, each in its own pull request: the hop of a panel made very tall or very wide ([#1239](https://github.com/AndresHG/hyperme/issues/1239)), and the open, close, tab segment and tab content motions ([#1243](https://github.com/AndresHG/hyperme/issues/1243)) | AC-5, AC-6 and AC-11 in full |
+| 7 | **The switch**: the web sheet and `HYPERME_NATIVE_PANEL` removed (R-17, R-17a), budgets recorded, the look approved, the theme file and DESIGN.md updated (hover growth as the owner's exception, #683) | AC-12 to AC-17 |
 
 Slice 2's Mac mutants runs left mutants alive in code only the running app reaches (issue 1107).
 Each row there names the slice, 3 to 6, whose check catches it; each slice closes its rows in its

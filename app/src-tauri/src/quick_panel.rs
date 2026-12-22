@@ -765,6 +765,13 @@ fn place_in(
     Some((to_appkit(f.frame, flip), f.side.byte(), code))
 }
 
+/// `hm_panel_close`'s cause: nothing takes the panel's place, so it fades out (5.1).
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub const CLOSE_FADES: u8 = 0;
+/// `hm_panel_close`'s cause: something shows in the panel's place (R-14b, R-11), so it goes at once.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub const CLOSE_REPLACED: u8 = 1;
+
 /// The commands Rust sends the panel (interface.md, "Commands, Rust to Swift"), behind a trait so
 /// the handler is tested with a fake on every platform. Frames are AppKit's. Only the Mac opens,
 /// places and closes a panel, so elsewhere those methods are called by nothing but the tests.
@@ -1604,7 +1611,7 @@ pub mod mac {
     use hyperme_platform::task_store::SqliteTaskStore;
     use tauri::AppHandle;
 
-    use super::{Frame, Panel, PanelEvent, Renderer, Then};
+    use super::{CLOSE_FADES, CLOSE_REPLACED, Frame, Panel, PanelEvent, Renderer, Then};
     use crate::panel_chat;
     use crate::panel_dictations::{self, Act, Dictation};
     use crate::panel_todo::{self, Do, TaskId, Todo, WaitFrom};
@@ -1850,6 +1857,8 @@ pub mod mac {
         FLIP.store(flip.to_bits(), Ordering::Relaxed);
         let main = Main(app.clone());
         send_context(&main, &screens.areas, flip, saved);
+        // Opened again during its fade: Swift takes over from it (5.1).
+        FADING.store(false, Ordering::SeqCst);
         #[cfg(feature = "rig")]
         note_place(p.frame, false);
         main.open(
@@ -1883,14 +1892,25 @@ pub mod mac {
 
     /// The sheet ended (`runtime::set_view`, R-14b): the native panel closes, its box letting go
     /// first. Nothing when it is not open.
-    pub fn close(app: &AppHandle) {
+    pub fn close(app: &AppHandle, cause: u8) {
         if closed(app).is_none() {
             return;
         }
+        FADING.store(cause == CLOSE_FADES, Ordering::SeqCst);
         let main = Main(app.clone());
         main.focus_box(false);
-        // Interface.md gives the cause no values yet; 0 until a slice needs them.
-        main.close(0);
+        main.close(cause);
+    }
+
+    /// The panel closed with a fade (5.1) and nothing has shown since: it may still be on screen.
+    static FADING: AtomicBool = AtomicBool::new(false);
+
+    /// A card or a pill state is about to show: a panel still fading out goes first, so the two
+    /// are never on screen together (R-14b). A held card rises right after the close.
+    pub fn make_way(app: &AppHandle) {
+        if FADING.swap(false, Ordering::SeqCst) {
+            Main(app.clone()).close(CLOSE_REPLACED);
+        }
     }
 
     /// The open panel as Rust knows it is closed (the window is not touched); the panel as it
@@ -1951,7 +1971,7 @@ pub mod mac {
         };
         if out {
             hyperme_platform::perf_marks::mark(super::left_mark(why));
-            Main(app.clone()).close(0);
+            Main(app.clone()).close(CLOSE_REPLACED);
         }
     }
 
