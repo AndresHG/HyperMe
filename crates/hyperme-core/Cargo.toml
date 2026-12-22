@@ -43,6 +43,9 @@ jsonschema = { version = "0.63", default-features = false }
 # card's Open may follow it (spec 232 R-29; security review of PR 517). Already in the tree
 # through reqwest and jsonschema; MIT OR Apache-2.0.
 url = "2.5"
+# Undoes percent-encoding before what a deep run sends is compared with what it read (spec 507,
+# R-14a). By url's authors and already in the tree through it; MIT OR Apache-2.0.
+percent-encoding = "2.3"
 # The Unicode general category of a character, so the untrusted-text wrapper drops every format
 # character (Cf), the tag block included (#416). Already in the tree through jsonschema and rmcp;
 # Apache-2.0.
