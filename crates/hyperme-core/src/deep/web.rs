@@ -114,6 +114,8 @@ pub struct Seen {
     given: Vec<String>,
     /// Each result, with where it came from.
     read: Vec<(Source, String)>,
+    /// What the web returned, as it came and without the escapes of JSON: where its links are.
+    web: Vec<String>,
     bytes: usize,
     /// Each allowed call without a result: its id and its tool.
     waiting: BTreeMap<String, String>,
@@ -177,7 +179,11 @@ impl Seen {
     /// To be called after each allow, the user's own included. A call is decided once: a web
     /// call that arrives a second time under its id gets the first answer.
     pub fn allowed(&mut self, id: &str, tool: &str) {
-        self.waiting.insert(id.to_owned(), tool.to_owned());
+        let known = self.waiting.entry(id.to_owned()).or_insert(tool.to_owned());
+        if known != tool {
+            // Whose result it will be cannot be told, so nothing in it is excused.
+            known.clear();
+        }
     }
 
     /// The result of the call `id`, an error included: the agent reads those too. `text` is that
@@ -194,6 +200,10 @@ impl Seen {
                 own_server(tool).map_or(Source::Other, |server| Source::Server(server.to_owned()))
             }
         };
+        if from == Source::Web {
+            self.web.extend(unescaped(text));
+            self.web.push(text.to_owned());
+        }
         for text in readings(text) {
             self.read.push((from.clone(), text));
         }
@@ -204,18 +214,28 @@ impl Seen {
         self.bytes > KEPT
     }
 
-    /// Whether the web returned `address` as a link, with nothing added or cut (O-10).
+    /// Whether the web returned `address` as a link, with nothing added or cut (O-10), but for a
+    /// `#part`, which never reaches the site.
     fn web_link(&self, address: &str) -> bool {
-        let goes_on = |c: char| c.is_alphanumeric() || "-_~/?#@$&+=%".contains(c);
-        self.read.iter().any(|(from, text)| {
-            *from == Source::Web
-                && text.match_indices(address).any(|(at, _)| {
-                    // Past the marks that may end a sentence, or go on inside a link.
-                    let after =
-                        text[at + address.len()..].trim_start_matches(|c| ".,:;!?*".contains(c));
-                    let after = after.strip_prefix('\'').unwrap_or(after);
-                    !text[..at].ends_with(goes_on) && !after.starts_with(|c| c == '(' || goes_on(c))
-                })
+        let goes_on = |c: char| c.is_alphanumeric() || "-_~/?@$&+=%".contains(c);
+        let part = |c: char| {
+            goes_on(c)
+                || "([{|\\\u{2026}".contains(c)
+                || (!c.is_whitespace() && !c.is_control() && plain(c).next().is_none())
+        };
+        self.web.iter().any(|text| {
+            text.match_indices(address).any(|(at, _)| {
+                // Past the marks that may end a sentence, or go on inside a link.
+                let after =
+                    text[at + address.len()..].trim_start_matches(|c| ".,:;!?*".contains(c));
+                let after = after.strip_prefix('\'').unwrap_or(after);
+                // What stands before it with no break may be a link that holds this one.
+                let before = text[..at]
+                    .rsplit(|c: char| c.is_whitespace() || "\"'<>()[]{}|,".contains(c))
+                    .next()
+                    .unwrap_or_default();
+                !before.contains("://") && !after.starts_with(part)
+            })
         })
     }
 

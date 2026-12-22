@@ -772,6 +772,8 @@ fn a_link_the_web_returned_opens() {
             format!("[{{\"title\":\"Signing\",\"url\":\"{LINK}\"}}]"),
             format!("Links: ['{LINK}','https://example.com/b']"),
             format!("{LINK}/old and {LINK}\nnext"),
+            format!("{LINK}#top"),
+            format!("{{\"text\":\"Go to\\n{LINK}\\nnext\"}}"),
         ] {
             let mut seen = seen();
             answer(&mut seen, tool, &text);
@@ -800,6 +802,13 @@ fn a_link_that_is_also_private_does_not_open() {
     let mut seen = web();
     seen.answered("never allowed", LINK);
     assert_eq!(fetch(&seen, LINK), carries(Carried::Read));
+    // One id for two tools: whose result it is cannot be told.
+    for tools in [["Read", "WebFetch"], ["WebFetch", "Read"]] {
+        let mut seen = Seen::default();
+        tools.iter().for_each(|tool| seen.allowed("one", tool));
+        seen.answered("one", LINK);
+        assert_eq!(fetch(&seen, LINK), carries(Carried::Read), "{tools:?}");
+    }
     let mut seen = web();
     seen.material(&format!("Is {LINK} right?"));
     assert_eq!(fetch(&seen, LINK), carries(Carried::Material));
@@ -819,6 +828,31 @@ fn a_changed_link_does_not_open() {
             "{LINK} https://example.com/wiki/Release_(signing) https://a.example.com/?to=https://b.example.com/long/page"
         ),
     );
+    for tail in [
+        ".html",
+        ";x=1",
+        "'s",
+        "[1]",
+        "|x",
+        "{x}",
+        "\u{2026}",
+        "\u{200b}x",
+        "\u{301}",
+        "\\u0026t=1",
+        "/",
+    ] {
+        let mut seen = Seen::default();
+        answer(&mut seen, "WebFetch", &format!("{LINK}{tail}"));
+        assert_eq!(fetch(&seen, LINK), carries(Carried::Read), "{tail}");
+    }
+    for head in [
+        "https://a.example.com/r?to=:1:",
+        "https://a.example.com/r-1-",
+    ] {
+        let mut seen = Seen::default();
+        answer(&mut seen, "WebFetch", &format!("{head}{LINK}"));
+        assert_eq!(fetch(&seen, LINK), carries(Carried::Read), "{head}");
+    }
     for url in [
         format!("{LINK}?q=ledger"),
         format!("{LINK}/ledger"),
