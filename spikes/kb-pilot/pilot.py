@@ -223,10 +223,10 @@ def without_private(sources, keep, drop=(), flags=None):
     return [{**s, "title": out(s, "title", s["title"], "[title removed]"), "people": out(s, "people", s["people"], ""), "lines": [out(s, i, l, "[line removed]") for i, l in enumerate(s["lines"])]} for s in sources if s["id"] not in drop]
 
 
-def parts(s):
+def parts(s, chars=None):
     part, n = [], 0
     for i, l in enumerate(s["lines"]):
-        if n + len(l) > PART_CHARS and part:
+        if n + len(l) > (chars or PART_CHARS) and part:
             yield part
             part, n = [], 0
         part.append((i, l)); n += len(l)
@@ -393,10 +393,12 @@ class Book:
 
     def find(self, name):
         k = fold(name).strip()
-        return next((n for n in self.names if k in n["keys"]), None)
+        return next((n for n in self.names if k == n["keys"][0]), None) or next((n for n in self.names if k in n["keys"]), None)  # a name of its own before a short name
 
-    def add_name(self, name, kind="context", aliases=()):
+    def add_name(self, name, kind="context", aliases=(), people=()):
         n = self.find(name)
+        if n and kind == n["type"] == "person" and n["keys"][0] != fold(name).strip() and n["keys"][0] in people:  # "Alex" and "Alex Reed" listed side by side are two people
+            n = None
         if not n:
             n = {"id": f"n{len(self.names):04}", "name": name.strip(), "type": kind, "keys": [fold(name).strip()]}
             self.names.append(n)
@@ -417,9 +419,17 @@ class Book:
         text = {i: l for i, l in part}
         flat = [(w, i) for i, l in part for w in re.findall(r"\w+", fold(l))]
         offered = {f["id"] for f in self.known(" ".join(text.values()))[1]}
+        people = {fold(n["name"]).strip() for n in out["names"] if n["type"] == "person"}
+        here, short = {}, {}  # what this answer itself says a name stands for goes before what earlier ones said
         for n in out["names"]:
             if n["name"].strip():
-                self.add_name(n["name"], n["type"], n["aliases"])
+                aliases = [a for a in n["aliases"] if a.strip() and not (n["type"] == "person" and fold(a).strip() in people - {fold(n["name"]).strip()})]
+                who = here.setdefault(fold(n["name"]).strip(), self.add_name(n["name"], n["type"], aliases, people))
+                who["keys"] += [k for k in dict.fromkeys(fold(a).strip() for a in n["aliases"] if a not in aliases) if k and k not in who["keys"]]  # two people side by side: the short name stays known as the long one's too
+                for k in (fold(a).strip() for a in aliases):  # a name that already stands on its own is not taken by a long one it was never known for
+                    if k in who["keys"] or not any(k == x["keys"][0] for x in self.names):
+                        short.setdefault(k, who)
+        stands_for = lambda a: here.get(fold(a).strip()) or short.get(fold(a).strip()) or self.add_name(a)
         if source["kind"] == "meeting":
             seen = self.present.setdefault(source["id"], [])
             seen += [p for p in out["present"] if fold(p) not in map(fold, seen)]
@@ -434,7 +444,7 @@ class Book:
                 continue
             k = min(at, key=lambda k: abs(flat[k][1] - f["line"]))
             line, end = flat[k][1], flat[k + len(q) - 1][1]
-            new = {"id": f"f{len(self.facts):05}", "text": f["text"].strip(), "kind": f["kind"], "about": list(dict.fromkeys(self.add_name(a)["id"] for a in f["about"] if a.strip())),
+            new = {"id": f"f{len(self.facts):05}", "text": f["text"].strip(), "kind": f["kind"], "about": list(dict.fromkeys(stands_for(a)["id"] for a in f["about"] if a.strip())),
                    "critical": f["critical"], "open": f["open"], "sensitive": f["sensitive"], "source": source["id"], "date": source["date"], "line": line, "line_end": end, "quote": f["quote"],
                    "other": f["other_language"], "replaced_by": None}
             self.facts.append(new)
@@ -459,10 +469,10 @@ def safe(t):
     return re.sub(r"<(\s*/?\s*(?:source|known|notes))", r"‹\1", t, flags=re.I)
 
 
-def extract(model, sources, book, tick=lambda: None):
+def extract(model, sources, book, tick=lambda: None, chars=None):
     lost = 0
     for s in sources:
-        for part in parts(s):
+        for part in parts(s, chars):
             text = "\n".join(f"{i}: {l}" for i, l in part)
             names, facts = book.known(text)
             known = "\n".join(["Names: " + "; ".join(names)] + [f"{f['id']}: {f['text']} ({f['date']})" for f in facts])

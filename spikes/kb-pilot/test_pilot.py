@@ -260,6 +260,34 @@ class Facts(Case):
         b.add({"id": "b", "kind": "mail", "date": "2026-02-01"}, [(0, "Halden: the price is now 52k")], {"names": [], "present": [], "facts": [{**f, "text": "The price is now 52k", "about": [], "quote": "the price is now 52k", "replaces": [b.facts[0]["id"]]}]})
         self.assertIn("52k", pilot.lookup_notes(b, "What does Halden pay?")); page = next(x for n, c, x in b.pages() if n.endswith("Halden")); self.assertLess(page.index("52k"), page.index("## History")); self.assertLess(page.index("## History"), page.index("48k"))
 
+    def test_two_people_with_one_first_name_stay_two(self):
+        fact = lambda who, line, quote: {"text": quote, "kind": "role", "about": [who], "critical": 1, "open": False, "sensitive": False, "line": line, "quote": quote, "other_language": "", "replaces": []}
+        name = lambda n, *a: {"name": n, "type": "person", "aliases": list(a)}
+        s = {"id": "m1", "kind": "meeting", "date": "2026-03-01"}
+        for first in ([name("Alex Reed", "Alex")], [name("Alex Reed", "Alex"), name("Alex")], [name("Alex"), name("Alex Reed", "Alex")]):
+            b = pilot.Book()
+            b.add(s, [(0, "Alex Reed runs the ferries")], {"names": first, "present": [], "facts": [fact("Alex Reed", 0, "Alex Reed runs the ferries")]})
+            b.add(s, [(1, "the other Alex drives the van")], {"names": [name("Alex Reed", "Alex"), name("Alex")], "present": [], "facts": [fact("Alex", 1, "the other Alex drives the van")]})
+            self.assertEqual([[n["name"] for n in b.names if n["id"] in f["about"]] for f in b.facts], [["Alex Reed"], ["Alex"]])
+        # in the next source "Alex" is again the short name of Alex Reed, and it says so
+        b.add({**s, "id": "m2"}, [(0, "Alex sends the ferry plan")], {"names": [name("Alex Reed", "Alex")], "present": [], "facts": [fact("Alex", 0, "Alex sends the ferry plan")]})
+        self.assertEqual([n["name"] for n in b.names if n["id"] in b.facts[-1]["about"]], ["Alex Reed"])
+        b.add({**s, "id": "m3"}, [(0, "Alex sends the ferry plan")], {"names": [name("Alex Reed", "Alex")], "present": [], "facts": [fact("Alex", 0, "Alex sends the ferry plan")]})
+        self.assertEqual([n["name"] for n in b.names if n["id"] in b.facts[-1]["about"]], ["Alex Reed"])
+        firm = lambda n, *a: {"name": n, "type": "organisation", "aliases": list(a)}  # only people share first names
+        b = pilot.Book()
+        b.add(s, [(0, "Nordvia signs the contract")], {"names": [firm("Nordvia Logistics", "Nordvia"), firm("Nordvia")], "present": [], "facts": [fact("Nordvia", 0, "Nordvia signs the contract")]})
+        self.assertEqual([n["name"] for n in b.names], ["Nordvia Logistics"])
+        for short, long, of in (("Halden", "Halden Group", firm), ("Marta", "Marta Gil", name)):  # the short name came first: still one
+            b = pilot.Book(); first, then = f"{short} signs the paper", f"{short} pays the bill"
+            b.add(s, [(0, first)], {"names": [of(short)], "present": [], "facts": [fact(short, 0, first)]})
+            b.add({**s, "id": "m2"}, [(0, then)], {"names": [of(long, short)], "present": [], "facts": [fact(short, 0, then)]})
+            b.add({**s, "id": "m3"}, [(0, then)], {"names": [of(long, short), of(long, short)], "present": [], "facts": [fact(short, 0, then)]})
+            self.assertEqual(b.facts[0]["about"], b.facts[1]["about"]); self.assertEqual(b.facts[0]["about"], b.facts[2]["about"])
+        b = pilot.Book()  # a short name alone is still the person it was a short name for
+        b.add(s, [(0, "Alex Reed runs the ferries")], {"names": [name("Alex Reed", "Alex")], "present": [], "facts": []})
+        self.assertEqual(b.add_name("Alex")["name"], "Alex Reed")
+
     def test_a_fact_written_in_the_other_language_is_found_by_its_source_words(self):
         b = pilot.Book(); f = {"text": "El proveedor entrega las pantallas el 12 de octubre", "kind": "date", "about": [], "critical": 2, "open": True, "sensitive": False, "line": 0, "quote": "The supplier delivers the screens on 12 October", "other_language": "", "replaces": []}
         b.add({"id": "m", "kind": "mail", "date": "2026-01-01"}, [(0, f["quote"])], {"names": [], "present": [], "facts": [f]}); notes = pilot.lookup_notes(b, "When do the screens arrive from the supplier?"); self.assertIn("pantallas", notes); self.assertNotIn("screens", notes)
