@@ -195,6 +195,8 @@ live checks cover. For the owner, on his day: idle memory and CPU with the switc
 - **Its clean-up at launch** also covers a tool server that outlives a stopped run (R-43): it fitted here, so it has no issue of its own.
 - **From slice 5's last review:** a start that waits for the run before to be gone looks at Claude Code once more after that wait
   (today an update in that wait is only noticed by the version the program says as it starts).
+- **Built as [23 Dec]:** the quick draft travels with the deep one, in memory, from the card it was asked on to the result; `DraftWrites` holds
+  it while the run lives, so whoever ends the run takes it, once. The contract check has two more rows, a refused sign-in and a reached limit (38).
 - **What it can't prove here:** the real program's words at a plan's limit come only with a plan sign-in. "Not signed in" is caught before the
   start. A limit HyperMe does not recognise says that Claude Code ended before it had a draft. Slice 8, with the owner signed in, reads the real one.
   This slice changes the adapter, so the contract check runs once more at its end.
