@@ -51,8 +51,10 @@ VALUES
    'example-cleanup', 'example-small', 'light'),
   (502, 202, 'dictation', 1795269720000, 6100000, 'ok', 'example-speech', 'example-1',
    'example-cleanup', 'example-small', 'light');
+-- The timing of the first sample, as 0.3.4 writes it (#1224): an update must keep these fields.
 INSERT INTO span (trace_id, idx, parent, name, start_us, duration_us, fields, events)
 VALUES
-  (501, 0, NULL, 'dictation', 0, 4200000, '{}', '[]'),
+  (501, 0, NULL, 'dictation', 0, 4200000, '{"press_wait_us":1200}', '[]'),
   (501, 1, 0, 'speech', 3500000, 400000, '{}', '[]'),
+  (501, 2, 0, 'mic_start', 0, 38000, '{"first_sample_ago_us":2500,"input":"built_in"}', '[]'),
   (502, 0, NULL, 'dictation', 0, 6100000, '{}', '[]');
