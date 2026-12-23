@@ -1390,4 +1390,19 @@ if [ "$counted" = ynnnnnnny ]; then
 else
   fail "the countdown check needs each second in order, no bars and one width and an end ($counted, not ynnnnnnny)"
 fi
+# What the countdown tests keep of each dictation: how it ended and how long the insert took.
+inserts=$(
+  setup inserts > /dev/null
+  sqlite3 "$work/data/history/history.sqlite3" "
+    CREATE TABLE trace (id INTEGER, outcome TEXT);
+    CREATE TABLE span (trace_id INTEGER, name TEXT, duration_us INTEGER);
+    INSERT INTO trace VALUES (1, 'pasted'), (2, 'copied');
+    INSERT INTO span VALUES (1, 'insert', 4200), (2, 'speech', 9000), (2, 'insert', 251000);"
+  insert_times | command paste -sd ',' -
+)
+if [ "$inserts" = "pasted 4,copied 251" ]; then
+  pass "#1233: each dictation's outcome and insert time are read from its trace"
+else
+  fail "#1233: each dictation's outcome and insert time are read from its trace (read: $inserts)"
+fi
 exit "$total_failures"

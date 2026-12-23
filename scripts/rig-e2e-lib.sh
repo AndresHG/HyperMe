@@ -467,6 +467,14 @@ countdown_verdict() {
       and all($count[]; .kind == $kind and (.bars | not) and .width == $before.width)
   ' > /dev/null 2>&1
 }
+# insert_times: one line per dictation, `<outcome> <ms the insert step took>`. A dictation is
+# `copied` when a panel of HyperMe's is key or the main thread did not say within 250 ms
+# (runtime.rs, PANEL_KEY_WAIT): 250 or more is the second, a few ms the first.
+insert_times() {
+  sql "SELECT t.outcome || ' ' || (s.duration_us / 1000) FROM trace t
+       JOIN span s ON s.trace_id = t.id AND s.name = 'insert' ORDER BY t.id"
+}
+inserts_kept() { [ "$(insert_times | grep -c .)" -ge "$1" ]; }
 # counts_down <test> <kind> <shot> <dictations done after it>
 counts_down() {
   local why="" looks done_after=$4
@@ -487,6 +495,10 @@ counts_down() {
   if [ -z "$why" ] && ! until_n 10 count_gone; then why="the seconds stay on the pill after the dictation"; fi
   looks=$(pill_looks)
   if [ -z "$why" ] && ! countdown_verdict "$looks" "$2"; then why="the countdown is not as asked"; fi
+  until_n 10 inserts_kept "$done_after" || true
+  say "#   inserts, outcome and ms: $(insert_times | command paste -sd ',' -)"
+  mkdir -p "$work/panel"
+  cp "$work/perf.log" "$work/panel/$1-perf.log" 2> /dev/null
   # The next test sees only its own dictation.
   js pill "window.__looks = []; return true" > /dev/null
   report "$1" "${why:+$why; what the pill showed: $looks}"
