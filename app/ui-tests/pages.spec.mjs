@@ -7027,6 +7027,14 @@ test('pill-deep-ask', async ({ page }) => {
   await emit(asks(5, { held: true, question: { ...several, options: plans.options } }));
   await expect(panel.locator('.option[aria-pressed="true"]')).toHaveCount(0);
   await expect(panel.locator('.option').first()).toBeFocused();
+  // WebKit gives a clicked button no keyboard: after the redraw what is typed goes to the field again.
+  await panel.locator('.option').first().evaluate((o) => o.blur());
+  await panel.locator('.option').first().click();
+  await emit(asks(5, { held: true, question: several }));
+  await page.keyboard.type('also');
+  await expect(panel.getByLabel('Your answer')).toHaveValue('also');
+  await panel.getByLabel('Your answer').fill('');
+  await emit(asks(5, { held: true, question: { ...several, options: plans.options } }));
   await page.evaluate(() => { window.__mockInvokes.length = 0; window.__mockEmit('ask-phase', 'listening'); });
   await page.keyboard.press('Enter');
   await page.evaluate(() => window.__mockEmit('ask-phase', 'idle'));
@@ -7103,6 +7111,12 @@ test('pill-deep-ask', async ({ page }) => {
   await settled(page);
   await expect(page).toHaveScreenshot('pill-deep-ask-unread.png');
   expect(await presses()).toEqual([]);
+  // The click on Show all left no key dead: End reads to the end, and back.
+  await page.keyboard.press('End');
+  await expect.poll(async () => (await presses()).map((p) => p.kind).sort()).toEqual(['other', 'seen']);
+  await page.keyboard.press('Home');
+  await expect.poll(() => panel.locator('.ask').evaluate((box) => box.scrollTop)).toBe(0);
+  await page.evaluate(() => { window.__mockInvokes.length = 0; });
   await panel.locator('.ask').hover();
   await page.mouse.wheel(0, 9000);
   await expect(panel.locator('.argument').last()).toBeInViewport({ ratio: 1 });

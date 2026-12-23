@@ -448,7 +448,6 @@ impl Notes {
 
 /// A run that ended with nothing: its card, whose Retry shows the start card again.
 pub fn failure_view(failure: Failure, project: &DeepProject) -> CommandView {
-    let minutes = project.time_limit_min;
     let (title, line) = match failure {
         Failure::NoResult => (
             "The agent did not return a draft",
@@ -492,7 +491,7 @@ pub fn failure_view(failure: Failure, project: &DeepProject) -> CommandView {
         ),
         Failure::Time => (
             "No draft from the deep task",
-            format!("Stopped after {minutes} minutes. Nothing was saved."),
+            "Stopped at its time limit. Nothing was saved.".to_owned(),
         ),
         Failure::SignIn => (
             "No draft from the deep task",

@@ -86,7 +86,8 @@ live::panel_key_holds_the_paste
 # Spec 507 AC-33, AC-34, AC-75 (slice 7): the question card of a deep draft over the fixture. Before
 # a click, a real digit and a real "a" reach the fixture and answer nothing; after a real click a
 # digit picks, a second one 60 ms later does not, and ↵ sends; the next card needs a click of its
-# own; A allows its call, and the letter after it reaches the fixture again.
+# own; a click back into the fixture takes the keyboard off it, a letter lands there, and a third
+# click gives it back; A allows its call, and the letter after it reaches the fixture again.
 live::ask_card_keys
 # Design 9: idle after the soak under wide limits on a shared runner (130 MB, 2% of one core).
 live::idle

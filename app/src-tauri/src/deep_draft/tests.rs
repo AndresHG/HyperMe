@@ -242,7 +242,7 @@ fn an_end_with_nothing_says_why() {
     assert_eq!(view.title, "Stopped. Nothing was saved.");
     assert!(view.lines.is_empty() && view.main.is_none());
     for (failure, words) in [
-        (Failure::Time, "Stopped after 10 minutes."),
+        (Failure::Time, "Stopped at its time limit."),
         (Failure::Turns, "Stopped after 40 steps."),
         (Failure::Budget, "Stopped at the $1.00 limit."),
         (Failure::Agent, "Claude Code ended before it had a draft."),

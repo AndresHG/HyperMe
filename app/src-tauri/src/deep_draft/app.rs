@@ -50,7 +50,7 @@ pub fn launch(app: &AppHandle) {
         let _one = ONE_RUN.lock().await;
         let ended = tokio::task::spawn_blocking(move || agent::end_leftover(&record)).await;
         if ended.unwrap_or(false) {
-            tracing::warn!("deep draft: ended a run that was left behind");
+            tracing::warn!("deep task: ended a run that was left behind");
         }
     });
 }
@@ -61,7 +61,7 @@ pub fn quit(data: &Path) {
     ENDING.store(true, Ordering::SeqCst);
     let record = data.join(RUNNING);
     if record.exists() && agent::end_leftover(&record) {
-        tracing::info!("deep draft: ended with HyperMe");
+        tracing::info!("deep task: ended with HyperMe");
     }
 }
 
@@ -319,7 +319,7 @@ async fn run(app: &AppHandle, id: u64, quick: Quick, was: Told, said: Said) -> N
     let watch = running.end();
     let Some((quick, said)) = runtime::deep_run_ends(app, id) else {
         // The quick draft came back, or ended, where it was stopped: this result is not wanted.
-        tracing::info!("deep draft: stopped");
+        tracing::info!("deep task: stopped");
         return (Command::Notice(None), stopped_view());
     };
     let failed = |quick: Quick, view: CommandView| {
@@ -329,7 +329,7 @@ async fn run(app: &AppHandle, id: u64, quick: Quick, was: Told, said: Said) -> N
     };
     match went {
         Ok((deep::Answer::Reply(reply), connector, read)) => {
-            tracing::info!("deep draft: a reply");
+            tracing::info!("deep task: a reply");
             let body = reply.body.clone();
             let card = card_of(target, connector, read, reply, watch);
             match mail_draft::rebuilt(app, &card) {
@@ -346,7 +346,7 @@ async fn run(app: &AppHandle, id: u64, quick: Quick, was: Told, said: Said) -> N
             }
         }
         Ok((deep::Answer::NoReply(why), _, read)) => {
-            tracing::info!("deep draft: no reply needed");
+            tracing::info!("deep task: no reply needed");
             let quick = quick.noted(mail_draft::NO_REPLY_LINE);
             (
                 deep(Step::Says(quick), said),
@@ -507,7 +507,7 @@ async fn drive(
             );
         }
         Action::Failed(failure) => {
-            tracing::warn!("deep draft: {failure:?}");
+            tracing::warn!("deep task: {failure:?}");
             last = Some(Err(Not::View(Box::new(failure_view(failure, project)))));
         }
         Action::Write(_) | Action::Kill | Action::Close => {}
@@ -519,7 +519,7 @@ async fn drive(
             NotStarted::Program(_) => ("program", "Claude Code did not start"),
             NotStarted::Record(_) => ("record", "HyperMe could not write down the run"),
         };
-        tracing::warn!("deep draft: not started, {kind}");
+        tracing::warn!("deep task: not started, {kind}");
         return Err(Not::Before(format!("{words}. Nothing was sent to it.")));
     }
     last.unwrap_or(Err(Not::Stopped))

@@ -31,8 +31,9 @@
       box?.scrollTo(0, 0);
       focused = false;
     }
-    // Once, so a redraw never takes the keyboard back from an option or a button.
-    if (ask.held && !focused) focus();
+    // A redraw never takes the keyboard from an option or a button the user tabbed to. A click on one
+    // leaves the keyboard nowhere in WebKit: then it comes back here.
+    if (ask.held && !(focused && document.activeElement instanceof HTMLButtonElement)) focus();
     focused = ask.held;
   });
   // A question's field, or a tool's card itself, so the arrow keys scroll it.
