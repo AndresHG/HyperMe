@@ -4,6 +4,11 @@
 > version. The owner has shelved the subject and will come back to it another day. One answer he did
 > give: for now, "send it" does not press Return. The order, the proposals and the versions named
 > below are this note's own.
+>
+> **Alerts were decided elsewhere.** This note was written before
+> [spec 1291](../../specs/1291-alerts/spec.md) was approved (23 December 2026, not built yet). That
+> spec, not this note, holds for the alert at the hour, "Remind me later", the pause, and to-dos that
+> wait during a call. Sections 2.3, 5 and 7.5 and question 4 describe the state before it.
 
 Research, 23 December 2026, on master `d8988a1` (0.3.3 released, 0.3.4 on its way). It looks at the product as its user lives it and ends with a ranked shortlist for the
 owner. Not covered, because other threads have them: the phone app, meetings, deep runs, the
@@ -124,12 +129,13 @@ summary, so weaker. "Own claim" means the company says it about itself.
   ([docs](https://docs.wisprflow.ai/articles/2503460374-retry-failed-transcriptions)) Its iPhone
   notetaker does transcribe offline recordings on reconnecting (19 November 2026). [P]
   ([what's new](https://wisprflow.ai/whats-new))
-- Handy, the most used open-source app in our list: among recent ideas the most voted is a shortcut
-  to paste the last transcript (12 votes); an older one asks for separate keys for tap and hold (8).
+- Handy, the most used open-source app in our list: one idea with 12 votes is a shortcut
+  to paste the last transcript; an older one asks for separate keys for tap and hold (8).
   VoiceInk has two requests for a double tap (6 and 5). Small counts, and people who file issues are
   not typical. [P] ([Handy 1379](https://github.com/cjpais/Handy/discussions/1379),
   [Handy 170](https://github.com/cjpais/Handy/discussions/170),
-  [VoiceInk 531](https://github.com/Beingpax/VoiceInk/issues/531))
+  [VoiceInk 531](https://github.com/Beingpax/VoiceInk/issues/531),
+  [VoiceInk 450](https://github.com/Beingpax/VoiceInk/issues/450))
 - Correcting costs more than dictating: a Microsoft paper of 2003 says users spent much more time on
   corrections than on dictating new text. Recognition was far worse then. [S]
   ([Larson and Mowatt](https://www.microsoft.com/en-us/research/uploads/prod/2021/06/Larson-Mowatt-2003-speech-error-correction-the-story-of-the-alternates-list.pdf))
@@ -184,16 +190,16 @@ summary, so weaker. "Own claim" means the company says it about itself.
 
 ## 5. Already decided or asked for, and missing
 
-These are not new ideas and are not in the ranking. They cost little and I would do them first.
+These are not new ideas and are not in the ranking. They cost little, and I would suggest them first.
 
 | What | Where it was decided | State |
 | --- | --- | --- |
 | Open at login | `docs/UX.md`, Settings → General, phase 1 | No code; no open or closed issue found |
 | A shortcut for Paste last dictation | `docs/UX.md`, menu, ⌃⌥V, phase 1 | In the menu, with no shortcut; no issue found |
-| "Pause Hyper for 1 hour" | Spec 92, R-23; `docs/UX.md` | **Built and tested in the core; nothing in the app calls it** |
+| "Pause Hyper for 1 hour" | Spec 92, R-23; `docs/UX.md` | **Built and tested in the core; nothing in the app calls it**. Now in spec 1291, R-61 |
 | A "what's new" card | `docs/UX.md` | Not built |
 | Keep listening when the network drops, **without** a second provider | Spec 96, R-26, decided it for people with a fallback | A repair, S or M: the same behaviour, then the present Retry |
-| Remind me later; managing alerts | The owner's feedback, items 57 and 60 | In the pool |
+| Remind me later; managing alerts | The owner's feedback, items 57 and 60 | Now in spec 1291, approved, not built |
 
 For items 57 and 60, two facts from this walk: today nothing alerts **at** the hour, and a to-do set
 less than ten minutes ahead never alerts. "Remind me in five minutes" is a likely first thing to
@@ -374,6 +380,9 @@ Contents are invented. None changes what leaves the Mac, and none sends anything
 
 ### 7.5 Quiet when it should be
 
+Spec 1291 has since decided this for to-dos (R-60: they wait, one hour at most; meetings do not). What
+follows is the idea as it was before.
+
 1. You are in a call. A to-do's alert and the morning card wait; Hyper only shows its small mark.
 2. The next meeting's card still appears, because that one is about calls.
 3. When the call ends, one card: "While you were in your call: 2 things."
@@ -457,5 +466,6 @@ the owner saying that one of these does not matter to him.
    default and never in mail. It bends "nothing leaves without Enter". **Answered: not for now**
    (owner, 24 December 2026).
 3. May "tap to start, tap to stop" replace the double tap for those who choose it (it amends U-3)?
-4. In a call, may Hyper hold everything except the next meeting?
+4. In a call, may Hyper hold everything except the next meeting? **Answered for to-dos** by spec 1291,
+   R-60 (one hour at most).
 5. Is making HyperMe good for people whose hands hurt a goal, or a welcome side effect?
