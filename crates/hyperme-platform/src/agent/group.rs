@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 
 use super::GRACE;
+use crate::whole_file::write_atomically;
 
 /// Sends a signal to every process of a group. One that is gone is no error.
 #[allow(unsafe_code)]
@@ -46,7 +47,7 @@ impl Leftover {
             "group": self.group,
             "started": self.started,
         });
-        std::fs::write(file, line.to_string())
+        write_atomically(file, &line.to_string())
     }
 
     fn read(file: &Path) -> Option<Leftover> {

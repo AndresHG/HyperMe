@@ -590,7 +590,13 @@ fn a_leftover_is_ended_only_if_it_is_the_same_process() {
     }
     assert!(!end_leftover(&note), "no note");
 
+    // A new note takes the old one's place whole: whoever has the old one open still reads all of it.
+    std::fs::write(&note, "the old one").unwrap();
+    let mut old = std::fs::File::open(&note).unwrap();
     leader.write(&note).unwrap();
+    let mut read = String::new();
+    std::io::Read::read_to_string(&mut old, &mut read).unwrap();
+    assert_eq!(read, "the old one");
     let waits = std::thread::spawn(move || child.wait().unwrap());
     assert!(end_leftover(&note));
     assert!(!waits.join().unwrap().success());

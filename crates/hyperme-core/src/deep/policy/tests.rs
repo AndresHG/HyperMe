@@ -323,6 +323,10 @@ fn a_secret_file_is_refused_and_denied() {
         ("prod.env", "*.env"),
         ("staging.env.local", "*.env.local"),
         ("staging.env.production", "*.env.production"),
+        ("api.env.staging", "*.env.staging"),
+        ("api.env.development", "*.env.development"),
+        ("api.env.test", "*.env.test"),
+        ("api.env.staging.local", "*.env.*.local"),
         (".dev.vars", ".dev.vars*"),
         ("server.PEM", "*.pem"),
         ("a.key", "*.key"),
@@ -389,6 +393,7 @@ fn a_secret_file_is_refused_and_denied() {
         ("secret.txt", "secret.txt"),
         ("secret.toml", "secret.toml"),
         ("client_secret_12.json", "*secret*.json"),
+        ("secret.json", "*secret*.json"),
         ("db-secret.yaml", "*secret*.yaml"),
         ("db-secret.yml", "*secret*.yml"),
         ("service-account.json", "service-account*.json"),
@@ -402,6 +407,7 @@ fn a_secret_file_is_refused_and_denied() {
         (".ftpconfig", ".ftpconfig"),
         ("filezilla.xml", "filezilla.xml"),
         (".zsh_history", ".*_history"),
+        (".bash_history", ".*_history"),
         ("wp-config.php", "wp-config.php"),
         (".mcp.json", ".mcp.json"),
         ("2026.ledger", "*.ledger"),
@@ -703,6 +709,22 @@ fn a_link_out_of_the_folder_or_to_a_secret_is_refused() {
                 "{name} {to}"
             );
         }
+    }
+    // A link to a folder where only some files are secret, told by the folder's own name.
+    for (name, input) in [
+        (
+            "Grep",
+            json!({"pattern": "x", "path": "cfg", "glob": "config.json"}),
+        ),
+        ("Glob", json!({"pattern": "cfg/config*"})),
+        ("Glob", json!({"pattern": "config*", "path": "cfg"})),
+    ] {
+        let links = [("cfg", "/work/sample/.docker")];
+        assert_eq!(
+            decide_linked(&policy, name, &input, &Seen::default(), &links),
+            Decision::Refuse(Refusal::SecretFile),
+            "{input}"
+        );
     }
     // A bare name may be a link, and a secret's name is refused wherever its link leads.
     for (path, to, refusal) in [

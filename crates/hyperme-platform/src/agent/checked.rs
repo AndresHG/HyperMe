@@ -53,7 +53,7 @@ impl Checked {
             "modified": self.modified,
             "ours": self.ours,
         });
-        std::fs::write(file, record.to_string())
+        crate::whole_file::write_atomically(file, &record.to_string())
     }
 
     /// The version to run, when `program` is still the one that passed and so is HyperMe's side.
