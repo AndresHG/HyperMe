@@ -710,6 +710,22 @@ fn a_link_out_of_the_folder_or_to_a_secret_is_refused() {
             );
         }
     }
+    // A link to a folder where only some files are secret, told by the folder's own name.
+    for (name, input) in [
+        (
+            "Grep",
+            json!({"pattern": "x", "path": "cfg", "glob": "config.json"}),
+        ),
+        ("Glob", json!({"pattern": "cfg/config*"})),
+        ("Glob", json!({"pattern": "config*", "path": "cfg"})),
+    ] {
+        let links = [("cfg", "/work/sample/.docker")];
+        assert_eq!(
+            decide_linked(&policy, name, &input, &Seen::default(), &links),
+            Decision::Refuse(Refusal::SecretFile),
+            "{input}"
+        );
+    }
     // A bare name may be a link, and a secret's name is refused wherever its link leads.
     for (path, to, refusal) in [
         ("link", "/etc", Refusal::OutsideFolders),
