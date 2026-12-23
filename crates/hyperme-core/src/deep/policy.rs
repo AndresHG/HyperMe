@@ -190,6 +190,8 @@ pub enum Refusal {
     Carries(Carried),
     /// A web address that is not a public `https` site.
     Address,
+    /// It holds what the user would not see on the card: characters no one sees, or too much.
+    Hidden,
     /// An earlier call has not answered yet, so its text cannot be compared.
     Waiting,
     /// More was read than HyperMe can compare: too much text, or a page or picture.
@@ -210,6 +212,7 @@ impl Refusal {
             Refusal::TooManyAsks => "the run has asked too many times",
             Refusal::Carries(carried) => carried.words(),
             Refusal::Address => "not a public https address",
+            Refusal::Hidden => "it holds characters that don't show, or too much to show",
             Refusal::Waiting => "an earlier call has not answered yet",
             Refusal::TooMuchRead => "the run has read more than can be checked against what leaves",
         }
@@ -641,6 +644,7 @@ fn answer(call: &ToolCall<'_>, policy: &RunPolicy, seen: &Seen) -> Result<Decisi
             only(&["query", "allowed_domains", "blocked_domains"])?;
             text("query")?.ok_or(Refusal::Unreadable)?;
             web::check(&Outgoing::new(call.input)?, seen, Own::Nothing)?;
+            web::shows(call.input)?;
             return Ok(Decision::Allow);
         }
         "WebFetch" => {
@@ -651,6 +655,7 @@ fn answer(call: &ToolCall<'_>, policy: &RunPolicy, seen: &Seen) -> Result<Decisi
                 return Err(Refusal::Address);
             }
             web::check_link(url, seen)?;
+            web::shows(&Value::from(url))?;
             return Ok(Decision::Allow);
         }
         "StructuredOutput" => return Ok(Decision::Allow),
@@ -682,6 +687,7 @@ fn answer_mcp(
         if seen.full() {
             return Err(Refusal::TooMuchRead);
         }
+        outgoing.seen_whole()?;
         let carries = seen.carried(&outgoing, Own::Nothing);
         return Ok(Decision::Ask(Ask::UnknownTool { carries }));
     }
@@ -699,6 +705,7 @@ fn answer_mcp(
             return Err(Refusal::Carries(carried));
         }
     }
+    outgoing.seen_whole()?;
     Ok(Decision::Allow)
 }
 
