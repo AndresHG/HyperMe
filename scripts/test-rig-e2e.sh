@@ -560,8 +560,8 @@ verdict_is 1 "AC-7: a dictation row with the empty line is red" on_tree "$no_dic
 verdict_is 1 "AC-7: a start whose history is not empty proves nothing" on_tree "$no_dictations" panel_dictations_empty_verdict 2
 verdict_is 1 "AC-7: no answer from the store proves nothing" on_tree "$no_dictations" panel_dictations_empty_verdict ""
 # Issue 1261: Retry in the menu-bar menu (a_failed_dictation_offers_retry_in_the_menu).
-tray_menu() { # <status line> <Retry enabled>
-  printf '%s' '{"depth":0,"role":"AXMenuBarItem","frame":[900,0,24,24]}\n{"depth":1,"role":"AXMenu"}\n{"depth":2,"role":"AXMenuItem","title":"'"$1"'","enabled":false}\n{"depth":2,"role":"AXMenuItem","title":"Copy last dictation","enabled":true}\n{"depth":2,"role":"AXMenuItem","title":"Retry last dictation","enabled":'"$2"'}\n'
+tray_menu() { # <status line> <Retry enabled> [the menu's frame: closed when its size is 0]
+  printf '%s' '{"depth":0,"role":"AXMenuBarItem","frame":[900,0,24,24]}\n{"depth":1,"role":"AXMenu","frame":'"${3:-[755,31,250,272]}"'}\n{"depth":2,"role":"AXMenuItem","title":"'"$1"'","enabled":false}\n{"depth":2,"role":"AXMenuItem","title":"Copy last dictation","enabled":true}\n{"depth":2,"role":"AXMenuItem","title":"Retry last dictation","enabled":'"$2"'}\n'
 }
 verdict_is 0 "#1261 AC-1: after a failure Retry is enabled and the top line says why" on_tree "$(tray_menu 'Speech: the rig failed it' true)" tray_failed_verdict
 verdict_is 1 "#1261 AC-3: after a failure Retry greyed out is red" on_tree "$(tray_menu 'Speech: the rig failed it' false)" tray_failed_verdict
@@ -578,6 +578,20 @@ else
   fail "#1261: the click goes to the middle of the menu-bar icon"
 fi
 verdict_is 1 "#1261: no icon read gives no point to click" on_tree '{"error":"the app has no menu-bar icon"}\n' tray_point
+# Run 51188668284: once opened, a closed menu keeps its items for a reader, with a size of 0.
+tray_seen() { # <lines> <function>
+  (
+    setup s3 > /dev/null
+    mkdir -p "$work/panel"
+    printf '%b' "$1" > "$work/panel/tray.jsonl"
+    tray_read() { true; }
+    "$2"
+  )
+}
+verdict_is 0 "#1261: a menu with a size on screen is open" tray_seen "$(tray_menu Ready false)" tray_opened
+verdict_is 1 "#1261: a menu of size 0 is not open, its items still listed" tray_seen "$(tray_menu Ready false '[0,768,0,0]')" tray_opened
+verdict_is 0 "#1261: a menu of size 0 is closed" tray_seen "$(tray_menu Ready false '[0,768,0,0]')" tray_closed
+verdict_is 1 "#1261: a menu with a size on screen is not closed" tray_seen "$(tray_menu Ready false)" tray_closed
 # The whole test, with stand-ins for the app: green as the app is, red with set_retry's two values
 # flipped (AC-3), and red when Retry is chosen and nothing is retried.
 retry_run() { # <enabled after a failure> <enabled after the retry> <state after Retry>
@@ -600,11 +614,13 @@ retry_run() { # <enabled after a failure> <enabled after the retry> <state after
     }
     clear_pill() { :; }
     real_gesture() {
-      case "$*" in "click 912 12") touch "$work/open" ;; "key escape hid") rm -f "$work/open" ;; esac
+      case "$*" in "click 912 12") touch "$work/open" "$work/opened" ;; "key escape hid") rm -f "$work/open" ;; esac
     }
     tray_read() {
       if [ -e "$work/open" ]; then
         printf '%b' "$(cat "$work/shown")"
+      elif [ -e "$work/opened" ]; then
+        printf '%b' "$(sed 's/\[755,31,250,272\]/[0,768,0,0]/' "$work/shown")"
       else
         echo '{"depth":0,"role":"AXMenuBarItem","frame":[900,0,24,24]}'
       fi > "$work/panel/tray.jsonl"

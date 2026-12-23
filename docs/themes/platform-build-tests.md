@@ -551,8 +551,9 @@ offline). The driver is registered only under a scenario: curl over the W3C endp
 **The menu-bar menu** (#1261, 22 December 2026): `a_failed_dictation_offers_retry_in_the_menu` reads
 "Retry last dictation" and the top line after a dictation whose speech failed, chooses Retry from
 the menu, and reads both again. Tauri's tray attaches the menu to its icon only while a click has it
-open, so `reader tray` reads a closed one as the icon alone: a check of this menu clicks the icon
-first (`tray_open`) and closes the menu after, since an open one holds the app's main thread.
+open, so a check of this menu clicks the icon first (`tray_open`) and closes the menu after, since an open
+one holds the app's main thread. Closed again, macOS 26 still lists the menu and its items, at a size
+of 0 (run 51188668284): only a menu with a size is open.
 
 **The live job** (spec 671 slices 8a and 8b, T-7): the workflow `live.yml`, every night at 03:00 UTC
 and by hand, builds e2e's rig build, the fixture app (`rig/fixture/Fixture.swift`)

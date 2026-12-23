@@ -3135,14 +3135,16 @@ panel_dictations_follow_new_ones() {
 # --- Issue 1261: Retry in the menu-bar menu ---------------------------------------------------------
 #
 # The app's own menu (main.rs, `tray`): its top line is the status, and "Retry last dictation" is
-# offered only after a failure that can be retried (runtime.rs). The menu exists for a reader only
-# while it is open, so it is opened with a real click on its icon.
+# offered only after a failure that can be retried (runtime.rs). Tauri attaches the menu to
+# its icon only while a click has it open, so it is opened with a real click before each reading.
 TRAY_RETRY="Retry last dictation"
 # tray_read: the menu-bar icon, with its menu when open, into <work>/panel/tray.jsonl.
 tray_read() { [ -n "${RIG_READER:-}" ] && [ -n "$pid" ] && "$RIG_READER" tray "$pid" > "$work/panel/tray.jsonl" 2>&1; }
 # tray_choose <title>: that item of the open menu pressed, as a click on it.
 tray_choose() { [ -n "${RIG_READER:-}" ] && "$RIG_READER" tray "$pid" --choose "$1" > "$work/panel/chose.json" 2>&1; }
-tray_opened() { tray_read && jq -se 'any(.[]; .role == "AXMenuItem")' "$work/panel/tray.jsonl" > /dev/null 2>&1; }
+# tray_opened: the menu is on screen. Once opened, a closed one is still listed with its items, at
+# a size of 0 (macOS 26, run 51188668284), so items alone do not say it is open.
+tray_opened() { tray_read && jq -se 'any(.[]; .role == "AXMenu" and (.frame[2] // 0) > 0)' "$work/panel/tray.jsonl" > /dev/null 2>&1; }
 tray_closed() { tray_read && ! tray_opened; }
 # tray_point <lines>: the middle of the icon, `x y`; fails when none was read.
 tray_point() {

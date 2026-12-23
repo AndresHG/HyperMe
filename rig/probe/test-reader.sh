@@ -108,8 +108,9 @@ if [ -n "$pid" ]; then
 fi
 
 # 5. Issue 1261: the app's menu-bar icon and its menu. Closed, the icon alone is read, with a frame
-# to click; open (the fixture attaches the menu only while it shows, as Tauri's tray does), its items
-# with whether each can be chosen, and --choose presses one. An app with no icon is an error.
+# to click; open, on screen with a size (the fixture attaches the menu only while it shows, as Tauri's tray does), its items
+# with whether each can be chosen, and --choose presses one, which closes it: choosing again is an error, though macOS may still list
+# the closed menu's items (run 51188668284). An app with no icon is an error.
 if [ -n "$pid" ]; then
   "$reader" tray "$pid" > "$out/tray-closed.jsonl" 2>&1
   if jq -se -e '.[0].role == "AXMenuBarItem" and (.[0].frame | length) == 4 and .[0].frame[2] > 0 and all(.[]; .role != "AXMenuItem")' "$out/tray-closed.jsonl" > /dev/null 2>&1; then
@@ -123,7 +124,7 @@ if [ -n "$pid" ]; then
     grep -q AXMenuItem "$out/tray.jsonl" && break
     sleep 0.25
   done
-  if jq -se -e '[.[] | select(.role == "AXMenuItem") | [.title, .enabled]] == [["Can", true], ["Cannot", false]]' "$out/tray.jsonl" > /dev/null 2>&1; then
+  if jq -se -e 'any(.[]; .role == "AXMenu" and .frame[2] > 0) and [.[] | select(.role == "AXMenuItem") | [.title, .enabled]] == [["Can", true], ["Cannot", false]]' "$out/tray.jsonl" > /dev/null 2>&1; then
     ok "an open menu-bar menu's items, each with whether it can be chosen"
   else
     not_ok "an open menu-bar menu's items, each with whether it can be chosen" "$(head -c 600 "$out/tray.jsonl")"
@@ -134,6 +135,19 @@ if [ -n "$pid" ]; then
     ok "--choose presses the menu-bar menu's item, as a click on it does"
   else
     not_ok "--choose presses the menu-bar menu's item, as a click on it does" "$(cat "$out/tray-chose.json"); log: $(tr '\n' ' ' < "$out/fixture.log")"
+  fi
+  for _ in $(seq 1 20); do
+    "$reader" tray "$pid" --choose Can > "$out/tray-again.json" 2>&1
+    status=$?
+    [ "$status" = 1 ] && break
+    sleep 0.25
+  done
+  "$reader" tray "$pid" > "$out/tray-after.jsonl" 2>&1
+  if [ "$status" = 1 ] && jq -e '.error == "the menu-bar menu is not open"' "$out/tray-again.json" > /dev/null 2>&1 \
+    && jq -se -e '.[0].role == "AXMenuBarItem" and all(.[]; .role != "AXMenu" or .frame[2] == 0)' "$out/tray-after.jsonl" > /dev/null 2>&1; then
+    ok "a menu closed again is not open: no size, and --choose is an error"
+  else
+    not_ok "a menu closed again is not open: no size, and --choose is an error" "exit $status: $(cat "$out/tray-again.json") $(head -c 400 "$out/tray-after.jsonl")"
   fi
 fi
 "$reader" tray $$ > "$out/no-tray.jsonl" 2>&1

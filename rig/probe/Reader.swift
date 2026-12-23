@@ -20,8 +20,9 @@
 //   reader tray PID [--choose TITLE]   the app's menu-bar icon (AXExtrasMenuBar, #1261), as `tree`
 //                                      prints it, and under it its menu and items while it is
 //                                      open: Tauri's tray attaches the menu only while it shows,
-//                                      so a closed one reads as the icon alone, whose frame is
-//                                      where to click. With --choose, presses that item of the
+//                                      so before its first opening it reads as the icon alone,
+//                                      whose frame is where to click. Closed again, macOS may
+//                                      still list it and its items, at a size of 0. With --choose, presses that item of the
 //                                      open menu and prints {"chose": …}. Exits 1, with one
 //                                      {"error": …} line, when there is no icon or no such item.
 //   reader fixture LOG                 opens the reader's own fixture window, whose tree is known,
@@ -139,6 +140,13 @@ func openMenu(_ pid: pid_t) -> AXUIElement? {
     return nil
 }
 
+/// Whether `element` has a size: a closed menu-bar menu stays listed at 0 by 0 (#1261).
+func onScreen(_ element: AXUIElement) -> Bool {
+    var size = CGSize.zero
+    guard let value = attribute(element, kAXSizeAttribute) else { return false }
+    return AXValueGetValue(value as! AXValue, .cgSize, &size) && size.width > 0 && size.height > 0
+}
+
 /// Presses the item of `menu` titled `title`, as a click on it does; prints what it chose.
 func choose(_ title: String, in menu: AXUIElement) {
     let items = (attribute(menu, kAXChildrenAttribute) as? [AXUIElement]) ?? []
@@ -193,7 +201,7 @@ case "tray":
         walk(icon, 0)
     } else {
         let menus = ((attribute(icon, kAXChildrenAttribute) as? [AXUIElement]) ?? [])
-            .filter { string($0, kAXRoleAttribute) == kAXMenuRole }
+            .filter { string($0, kAXRoleAttribute) == kAXMenuRole && onScreen($0) }
         guard let menu = menus.first else { fail("the menu-bar menu is not open", ["pid": Int(pid)]) }
         choose(args[3], in: menu)
     }
