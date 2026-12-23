@@ -68,8 +68,8 @@ waits**. What cannot be shown now keeps waiting, and nothing replaces anything.
 | Another moment comes while an alert is up | the same alert, now with both | each has its own 60 s | by what it now shows | one mark |
 | Away at the time | on return, all that waits: "While you were away / Call Ana 9:00, Send the budget 9:30" | 60 s | the same | one mark |
 | Nobody there | the alert rises and stays | the 60 s start at the first touch | none until that touch; clicks only if it was a key | |
-| Dictating, dragging Hyper, the quick panel open, a Draft or another card in the place, or an answer on its way | only the mark; when that is over, one alert with all that waits | 60 s | the same | one mark |
-| An alert is up and the user starts to dictate | it stays, and its time stops until the dictation ends | what was left | the same | one mark |
+| Dictating, dragging Hyper, the quick panel open, a Draft or another card in the place, or an answer on its way | only the mark; when that is over, one alert with all that waits. A card or a Draft left untouched for 2 minutes gives way (R-6) | 60 s | the same; clicks only after a dictation | one mark |
+| An alert is up and the user starts to dictate | it stays, and its time stops until the dictation ends | what was left | clicks only after a dictation | one mark |
 | In a call | to-dos: the mark at once, one alert when the call ends, or after an hour. Meetings rise as always | 60 s | the same | one mark |
 | Sharing the screen with no call | not detected: the alert shows (section 8) | | | |
 | Full screen | it rises (spec 1276, D-11) | | | |
@@ -93,8 +93,12 @@ waits**. What cannot be shown now keeps waiting, and nothing replaces anything.
   - the user is away, or has paused alerts;
   - the user is dictating or dragging Hyper. An alert already up stays, with its time stopped, and nothing joins it until that ends;
   - the user asked Hyper for something and it is working on it, or its answer, preview or question is up;
-  - the quick panel is open, a Draft or any other card holds the place (R-12 for the morning card), or R-25's field is open. A card other than a Draft, a preview or an edited text among them, that has stood 2 minutes untouched shall
-    give its place to the alert and come back after it as it was.
+  - the quick panel is open, a Draft or any other card holds the place (R-12 for the morning card), or R-25's field is open. Two limits win over every hold by a card in this list:
+    - a card other than a Draft, a preview or an edited text among them, that has stood 2 minutes untouched shall give its place to the alert and come back after it as it was;
+    - a Draft that has stood 2 minutes untouched with its Edit form closed, or that is parked, shall give its place to a meeting's *join* only, and come back after it as spec 577 restores one (R-8a to R-8c). To-dos and calendar reminders keep waiting. Text the user typed
+      shall never be lost or changed by this.
+
+    Untouched is no key, no click and no pointer on the card. A card or a Draft that comes back holds no keys.
 - R-7. A press shall answer only the moments it is about, among those the alert showed when it was pressed:
   - **Esc** or Close: all of them. **Open Today**: all of them.
   - **Join**: every waiting moment of that meeting. The rest stays up for what is left of its time.
@@ -117,7 +121,7 @@ waits**. What cannot be shown now keeps waiting, and nothing replaces anything.
   before the card, or takes its place, and the card comes (back) after it. A to-do moment that comes while the card is up waits until the card has gone. A card that could not rise lets nothing go, and one that has not risen a minute after it could holds nothing back. One that rises before a reminder's hour says nothing of it, and the reminder alerts at its hour. A call does not hold the card.
 - R-13. When an alert rises with nobody there, its 60 seconds shall not start until the first input and it shall hold no keys, so
   the first key of someone who comes back goes to their own app; if that first input is a key, the alert shall stay click-only until it leaves, whatever joins it.
-  So shall one that is up when a dictation ends, or rises because it ended: the next ↵ is the one that sends what was dictated.
+  An alert that is up during a dictation, or rises within 30 seconds after one ended, shall take clicks only until it leaves: the next ↵ is the one that sends what was dictated.
   With someone there, keys work as on any alert (spec 1276, R-23).
 - R-14. A moment already past when it is first planned shall be let go without an alert, except a meeting's *join* before the meeting starts. So the first launch with this version, a newly synced event, a late edit, ⌘Z and
   Bring back now never speak for a time already past, and always for what is still ahead.
@@ -136,8 +140,9 @@ waits**. What cannot be shown now keeps waiting, and nothing replaces anything.
 - R-21. Pick a day and time shall take typed words ("thursday", "jueves a las 5", "in 2 days") through the same reader as
   the voice commands, or a day from a small calendar. A time already past shall not be accepted, and says so.
 - R-22. A day with no hour shall mean 9:00.
-- R-23. The due time never moves. A to-do that has a day takes the reminder's day, so its roll-overs start again; one with no day keeps none. When the user gives a to-do a day, a due time or a new
-  reminder, that clears the reminder it had, ahead or past, so "the budget is due today at 5" brings back one put off to Monday. A tracker's change does not. ⌘Z undoes all of it: in a list, like a tick; from an alert, on the Done card that voice commands already show for 5 seconds ("Put off to 16:50 · ⌘Z"), after which a meeting that was up comes back with the time it had left.
+- R-23. The due time never moves. A to-do that has a day takes the reminder's day, so its roll-overs start again; one with no day keeps none. When the user gives a to-do a day or a new
+  reminder, that clears the reminder it had, ahead or past. A due time the user gives clears it only when it falls before the reminder (a due day with no hour counts to the end of that day): "the budget is due today at 5" brings back one put off to Monday, and
+  "due Friday at 5" leaves Monday's reminder as it is. A tracker's change clears nothing. ⌘Z undoes all of it: in a list, like a tick; from an alert, on the Done card that voice commands already show for 5 seconds ("Put off to 16:50 · ⌘Z"), after which a meeting that was up comes back with the time it had left.
 - R-24. On an alert, ⌘K or a click on Later shall open the choices in the alert; a digit or a click picks one, and Esc shall go back. Digits are
   held only while the choices are open, and the 60 seconds stop and nothing joins the alert meanwhile. Any other key, a click elsewhere, or 15 seconds with no choice shall close the choices and let the digits go; that key or click also reaches the app it was meant for.
 - R-25. Pick a day and time needs a field, and an alert never takes the focus. So on an alert it shall open the quick panel on that to-do with the field ready ("Put off 3 to-dos" when there are several), or Home's Today where there is
@@ -315,7 +320,7 @@ Until its bubble ships, all of this is on today's card.
 - Reading macOS Focus: Apple asks for a permission and, as far as we know, an entitlement (not verified).
 - Starting HyperMe when the Mac starts, planned in `docs/UX.md` ("Launch at login") and not built. Until it is, a reminder due after a restart waits until someone opens HyperMe (R-11).
 - Detecting a shared screen. We found no public macOS call that tells an app. Most sharing happens in a call, which R-60 covers for to-dos.
-- A Draft left in the place holds every alert, meetings too, for as long as it is there, with only the mark: today's rule (spec 577, R-8f), not changed here.
+- A limit on how long a Draft holds to-dos and calendar reminders: they wait, with only the mark, for as long as it is there, as today (spec 577, R-8f). Only a meeting's *join* gets past it (R-6).
 - Writing reminders back to Google, GitHub or Linear. Calendars other than the main one, which HyperMe does not read.
 - Google's own notifications: someone who has them on in the browser will see both.
 
@@ -337,11 +342,11 @@ A clause that needs a later slice is proved in that slice, by the same test grow
 
 - AC-6 (R-7, R-8, R-11, R-15): with the Mac asleep, locked, HyperMe closed, or killed or locked while the alert was up, what passed is up within 10 s of the return, once, also with a calendar server that does not answer. Three to-dos are one alert, each named once; an ended meeting is not named. With two to-dos, a meeting running and one starting in a minute: ↵ joins the one starting; the other meeting and the to-dos stay up; Later then puts off the to-dos and the running meeting stays; Esc ends it. An hour passed by flying east alerts at once with the user there, on return if not; one answered does not alert again after flying west, but put off again to the same hour it does. [check: e2e::missed_alerts_come_back_as_one, e2e::a_mixed_alert, e2e::a_slow_sync_does_not_hold_alerts, alerts::a_zone_change_neither_loses_nor_repeats]
 - AC-7 (R-13): with no input the alert is still up after 3 minutes, five to-dos later it is one alert, and it leaves 60 s after the first input; ↵ and Esc as that first input reach the app in front and answer nothing; with someone at the Mac a minute before, ↵ answers it at the first press. [check: e2e::alert_waits_for_someone, e2e::alert_answers_the_first_key, live::first_key_goes_to_the_app]
-- AC-35 (R-13): a meeting's *join* comes during a dictation; the words are pasted, the alert rises, and ↵ reaches the app in front, not the meeting; the same with an alert that was already up. [check: live::enter_after_a_dictation_goes_to_the_app]
+- AC-35 (R-13): a meeting's *join* comes during a dictation; the words are pasted, the alert rises, and ↵ reaches the app in front, not the meeting; the same with an alert that was already up, and with one that rises 20 s after the dictation ended; one that rises 40 s after it takes ↵. [check: e2e::keys_after_a_dictation, live::enter_after_a_dictation_goes_to_the_app]
 - AC-8 (R-6, R-8, R-9): Ana (due 16:00) and Budget (a reminder) rise together at 15:59:30; at 16:00 the alert still names both, Ana once; Budget is let go at 16:00:30 and Ana at 16:01. Three to-dos 20 s apart are one alert that names the three. Two meetings at one time are both named and ↵ opens Today; one at its join moment beside another's 30-minute reminder has Join for the first; a meeting that joins just before ↵ is not opened by it. [check: e2e::alerts_at_once, alerts::which_join, e2e::a_joining_moment_takes_no_old_press]
 - AC-9 (R-12): a return at 9:20 with the morning card due shows the card, the to-dos with a missed reminder or due time first, and no alert for them; at 9:19, with the card up, a meeting at 9:21 takes its place with Join, and the card is back after it; a card at 8:00 says nothing of a 9:00 reminder, which alerts at 9:00; a card that a dictation kept from rising, one cut short, and one that rises with nobody there let nothing go. [check: e2e::morning_card_counts_as_the_alert]
 - AC-10 (R-11): on a real Mac that sleeps across the moment, the alert is there after waking. The hosted runners have not been shown to sleep and wake, so this is one run in the coordinator's slot; AC-6 is its machine half. [needs his Mac: M] [record: docs/results/<date>-alert-after-sleep.md]
-- AC-11 (R-6, R-9): three to-dos and a meeting come due with the quick panel open, again with a Draft in the place, and again during one dictation: only the mark, then one alert with the four. An alert up for 20 s when Chat is opened in the panel comes back for 40 s; one up when To do is opened does not. Three dictations 30 s apart leave the alert up, and it goes after 60 s without counting them. With a to-do waiting, a spoken question and a ticket preview each keep their card until it leaves, "remind me of it" acts before anything rises, and the alert comes after; an edited text left up for 2 minutes gives way to a meeting and is back after it, unchanged. [check: e2e::everything_held_rises_as_one, e2e::alert_time_adds_up, e2e::an_alert_never_covers_an_answer]
+- AC-11 (R-6, R-9): three to-dos and a meeting come due with the quick panel open, again with a Draft just touched in the place, and again during one dictation: only the mark, then one alert with the four. An alert up for 20 s when Chat is opened in the panel comes back for 40 s; one up when To do is opened does not. Three dictations 30 s apart leave the alert up, and it goes after 60 s without counting them. With a to-do waiting, a spoken question and a ticket preview each keep their card until it leaves, "remind me of it" acts before anything rises, and the alert comes after; an edited text left up for 2 minutes gives way to a meeting and is back after it, unchanged and holding no keys, and one touched a minute ago does not give way. A Draft untouched for 2 minutes, and a parked one, give way to a meeting's *join* and are back after it with every word typed in them, holding no keys; with its Edit form open, or typed in a minute ago, it stays and the meeting waits; a to-do waits in every case. [check: e2e::a_join_passes_a_draft_and_no_word_is_lost, e2e::everything_held_rises_as_one, e2e::alert_time_adds_up, e2e::an_alert_never_covers_an_answer]
 - AC-34 (R-70): with 200 to-dos and no moment due there is one timer and no input read; the idle budgets hold on the built app. [check: alerts::one_timer_for_the_next, job::idle_reads_nothing] [record: docs/results/<date>-alerts-idle.md]
 
 **Slice 3**
@@ -351,7 +356,7 @@ A clause that needs a later slice is proved in that slice, by the same test grow
 - AC-14 (R-20, R-24): the same from a row of the quick panel, by keys alone. [check: e2e::put_off_from_the_panel]
 - AC-15 (R-30 to R-32, R-34): both lists show the line, the order, three rows and the count; the numbers of today leave put-off ones out. [check: e2e::put_off_below_the_line, pages::today with put-off to-dos]
 - AC-16 (R-33, R-4): a to-do planned for Friday and put off 1 hour today is in today's list when it comes, and at once with Bring back now, which raises no alert; at its time the to-do is first among the active ones, also after a restart, and alerts once; ignored, it does not alert again. [check: e2e::put_off_comes_back_once]
-- AC-17 (R-5, R-16): put off past its due time, it is silent at the due time and shows it as past due on return; put off from its alert at 15:51 and brought back at 15:52, by ⌘Z or Bring back now, it is silent then and alerts at 16:00; a reminder answered at 15:55 silences 16:00; one put off to Monday and then given a due time today by voice is in today's list and alerts for it, and a tracker's new due time leaves it put off. [check: alerts::put_off_silences_the_due_time, alerts::brought_back_alerts_again]
+- AC-17 (R-5, R-16): put off past its due time, it is silent at the due time and shows it as past due on return; put off from its alert at 15:51 and brought back at 15:52, by ⌘Z or Bring back now, it is silent then and alerts at 16:00; a reminder answered at 15:55 silences 16:00; one put off to Monday 9:00 and then given a due time today by voice is in today's list and alerts for it; given a due time on Friday at 17:00 instead, it still speaks on Monday at 9:00, and is in today's list then; a tracker's new due time leaves it put off. [check: e2e::a_due_time_by_voice_brings_it_back, alerts::a_later_due_time_keeps_the_reminder, alerts::put_off_silences_the_due_time, alerts::brought_back_alerts_again]
 - AC-18 (section 5): any open to-do is in exactly one of the two lists, in Rust and in the store, at every minute; every put-off one has its moment planned; a GitHub or Linear sync leaves the reminder; the tracker is sent nothing. [check: task_store::every_open_task_is_in_one_list, task_store::a_sync_keeps_the_reminder]
 - AC-19 (R-15): "in 1 hour" keeps its instant and "Thursday 9:00" its hour when the zone moves. [check: alerts::a_length_and_an_hour_across_zones]
 
@@ -359,7 +364,7 @@ A clause that needs a later slice is proved in that slice, by the same test grow
 
 - AC-20 (R-20, R-24, R-25): on an alert, ⌘K and 2 put it off one hour, with and without "0 At 16:00" in the list; Esc from the choices goes back, Esc again closes it and it does not return; a letter closes the choices and reaches the app, and so does the next digit; 15 s close them; before ⌘K a typed digit reaches the app in front. 6 opens the quick panel on that to-do with the cursor in the field: "jueves" puts it off; the panel closed without a day brings the alert back. [check: e2e::later_on_an_alert, e2e::pick_a_day_from_an_alert, live::digits_reach_the_app]
 - AC-21 (R-20): on the alert ahead, "At 16:00" is first, is 0, and alerts at 16:00. [check: e2e::later_at_its_time]
-- AC-22 (R-7): Later on an alert of three puts off the three, and ⌘Z on the Done card brings back the three; with a meeting in it, the meeting is back after the card. [check: e2e::later_on_several]
+- AC-22 (R-7): Later on an alert of three puts off the three, and ⌘Z on the Done card brings back the three; with a meeting in it, the meeting is back after the card with the time it had left. The card running out leaves the three put off; a dictation started during its 5 seconds neither undoes it nor loses the meeting, which is back after both. [check: e2e::later_done_card, e2e::later_on_several]
 
 **Slice 5**
 
@@ -429,7 +434,7 @@ It is three months later and this failed. Why?
 | Q-5 | During a call | to-dos wait until it ends, meetings do not | everything shows |
 | Q-6 | "Thursday" with no hour | an alert at 9:00, also when the morning card came earlier; for someone who arrives after 9:00, that card | no alert: on that day's morning card |
 
-**Taken here, his to overrule:** declined events do not alert (R-52); Remind me later replaces Tomorrow (R-26); one list below the line for put off and planned for later (R-30); no sound (R-8).
+**Taken here, his to overrule:** declined events do not alert (R-52); Remind me later replaces Tomorrow (R-26); one list below the line for put off and planned for later (R-30); no sound (R-10); a meeting's *join* takes the place of a Draft that is parked or was left untouched for 2 minutes, and the Draft comes back after it (R-6), which amends spec 577, R-8f.
 
 | D | Decision | Who |
 | --- | --- | --- |
@@ -454,7 +459,8 @@ Later passes, each by a fresh critic:
 | Second | FIX FIRST, 6 findings | keys work at once for someone at the desk; the choices let the digits go; a hold that ends, or a flight, always raises what waits |
 | Third | FIX FIRST, 7 findings | sections 3 to 5 written again around one idea (D-4), which removes the rules for replacing, merging and missing; mixed alerts (R-7, R-8); where "Pick a day" opens (R-25); a to-do planned for later comes back into today (R-33); keys of meeting moments; everything held rises as one (R-6) |
 | Fourth | FIX FIRST, 4 findings | an alert never covers what the user asked for (R-6); 60 seconds per moment, added up, and an alert that is up stays during a dictation (R-9); the morning card waits for someone too (R-12); Q-4 and Q-6 say what the mornings are like |
-| Fifth | FIX FIRST, 4 findings | no keys after a dictation (R-13); a day or due time given by the user ends the put-off (R-23); where ⌘Z lives after Later (R-23); a card left up holds an alert for 2 minutes at most (R-6). No gate has read these answers yet |
+| Fifth | FIX FIRST, 4 findings | no keys after a dictation (R-13); a day or due time given by the user ends the put-off (R-23); where ⌘Z lives after Later (R-23); a card left up holds an alert for 2 minutes at most (R-6) |
+| Sixth | FIX FIRST, sentences only: the model holds | a later due time keeps the reminder (R-23); a meeting's *join* passes a Draft left alone (R-6); clicks only for 30 seconds after a dictation (R-13). The same critic is to confirm these answers; until it does, no gate has said MERGE |
 
 The rule numbers in the first table are those of the version it read; R-6 to R-16 have changed since.
 
