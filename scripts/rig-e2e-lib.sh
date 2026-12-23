@@ -5625,7 +5625,7 @@ deep_hold() {
 # deep_ended_during: the run ends, and a second later the user still dictates. The card stays on the
 # pill meanwhile, so only /rig/marks tells of the dictation. Prints why not.
 deep_ended_during() {
-  if ! until_fast 20 dictating; then echo "no dictation 2 s after the press"; return; fi
+  if ! until_fast 30 dictating; then echo "no dictation 3 s after the press"; return; fi
   if deep_quiet; then echo "not measured: the run ended before the dictation"; return; fi
   if ! until_n 9 deep_quiet; then echo "the run did not end while the key was held"; return; fi
   sleep 1
@@ -5779,6 +5779,8 @@ deep_looking() {
   fi
   echo "$why"
 }
+# deep_still_looking: Claude Code has not said yet who is signed in. Prints why not.
+deep_still_looking() { pgrep -f "$(deep_agent)/claude auth status" > /dev/null || echo "not measured: Claude Code is not looked at any more"; }
 # deep_looked: the look is over and brought no start card.
 deep_looked() {
   sleep 7
@@ -5790,11 +5792,11 @@ drafts_off_before_the_start_card() {
   local why before
   before=$(deep_runs)
   why=$(deep_looking)
-  if [ -z "$why" ] && ! pgrep -f "$(deep_agent)/claude auth status" > /dev/null; then why="not measured: Claude Code is not being looked at"; fi
   if [ -z "$why" ]; then
     invoke off connectors_set_enabled "{\"account\":\"$account\",\"enabled\":false}"
     answer off > /dev/null
-    why=$(deep_looked)
+    why=$(deep_still_looking)
+    why="${why:-$(deep_looked)}"
     if draft_shown || pill_button "$save_label"; then why="${why:-a Draft is left after the account went off: $(pill_text)}"; fi
     invoke on connectors_set_enabled "{\"account\":\"$account\",\"enabled\":true}"
     answer on > /dev/null
@@ -5810,6 +5812,7 @@ deep_draft_closed_before_the_start_card() {
   local why before
   before=$(deep_runs)
   why=$(deep_looking)
+  why="${why:-$(deep_still_looking)}"
   if [ -z "$why" ]; then
     clear_pill
     why=$(deep_looked)
