@@ -1,10 +1,11 @@
 # Alerts and "Remind me later" (issue 1291)
 
-**Status: draft, not approved.** The owner has not decided section 11's open questions.
+**Status:** approved by the owner on 23 December 2026, by button ("Sí a las seis"), after the architect and critic
+passes (section 12). The six decisions are D-5 to D-10 of section 11. No slice has started; slice 1 is planned in [tasks.md](tasks.md).
 
 This spec says **when** Hyper speaks up, **why**, and **what can be done about it**.
-[Spec 1276](../1276-hyper-moves/spec.md) says how an alert looks and moves (on its own branch while
-this is written); section 7 lists the five places where this one touches it.
+[Spec 1276](../1276-hyper-moves/spec.md) says how an alert looks and moves; section 7 lists the five
+places where this one changes it.
 
 ## 1. Problem
 
@@ -302,7 +303,9 @@ already reads both languages and needs four more forms.
 
 **Reused:** the scheduler and its presence events, `own cards` and the waiting mark, `Act::Move`, `TaskGuard` and ⌘Z, the "which one?" question, `dates.rs`, the Later group of #531, the Google pull.
 
-## 7. What this asks of spec 1276
+## 7. What this changes in spec 1276
+
+Written into that spec on 24 December 2026 (its D-12). Where a point names one of its rules, it means the rule as it read before.
 
 1. The bubble of a to-do has Later opening the choices (R-24), and its key line reads "↵ Open · ⌘K Later · esc Close". Spec 1276 labels Esc "Later" but it only closes.
 2. The choices are a state of the same bubble window, not a new one.
@@ -423,18 +426,7 @@ It is three months later and this failed. Why?
 
 ## 11. Decisions
 
-**Open, for the owner** (his page has the same six, with drawings):
-
-| # | Question | Proposed | Otherwise |
-| --- | --- | --- | --- |
-| Q-1 | When does a to-do with a time speak? | 10 minutes before, and at its time if nobody pressed anything on the first | only at its time; or always both |
-| Q-2 | On the alert, what do Later and Esc do? | Later opens the times; Esc closes it for good | Esc puts it off 30 minutes |
-| Q-3 | Meetings | Google's reminders, plus 2 minutes before with Join | only Google's; or as today |
-| Q-4 | What was missed while away | one alert on return with all of it; in the morning, the morning card with it first | only the mark |
-| Q-5 | During a call | to-dos wait until it ends, meetings do not | everything shows |
-| Q-6 | "Thursday" with no hour | an alert at 9:00, also when the morning card came earlier; for someone who arrives after 9:00, that card | no alert: on that day's morning card |
-
-**Taken here, his to overrule:** declined events do not alert (R-52); Remind me later replaces Tomorrow (R-26); one list below the line for put off and planned for later (R-30); no sound (R-10); a meeting's *join* takes the place of a Draft that is parked or was left untouched for 2 minutes, and the Draft comes back after it (R-6), which amends spec 577, R-8f. With the Draft's Edit form open, the meeting waits with only the mark.
+**Taken here, his to overrule** (in the spec he approved, but not named in the question he answered): declined events do not alert (R-52); Remind me later replaces Tomorrow (R-26); one list below the line for put off and planned for later (R-30); no sound (R-10); a meeting's *join* takes the place of a Draft that is parked or was left untouched for 2 minutes, and the Draft comes back after it (R-6), which amends spec 577, R-8f. With the Draft's Edit form open, the meeting waits with only the mark.
 
 | D | Decision | Who |
 | --- | --- | --- |
@@ -442,6 +434,12 @@ It is three months later and this failed. Why?
 | D-2 | Alerts are Hyper's own, never macOS notifications | `docs/UX.md` and spec 92, unchanged |
 | D-3 | Reminder and due time are two things | this draft: a tracker overwrites the due time, and a deadline should not move because someone was busy |
 | D-4 | Moments are answered one by one and the alert is only a view of those that wait | this draft, after the third critic. Rejected: an alert answered as a whole, with rules for replacing, merging, holding and returning; each rule lost or repeated something in a case the others made |
+| D-5 | A to-do with a time speaks 10 minutes before, and at its time if nobody pressed anything on the first (was Q-1). Not taken: only at its time; always both | Owner, 23 December 2026, by button |
+| D-6 | On the alert, Later opens the times and Esc closes it for good (Q-2). Not taken: Esc puts it off 30 minutes | Owner, 23 December 2026, by button |
+| D-7 | Meetings speak when Google Calendar's reminders say, and 2 minutes before with Join (Q-3). Not taken: only Google's; as today | Owner, 23 December 2026, by button |
+| D-8 | What was missed while away comes as one alert on return; in the morning, the morning card with it first (Q-4). Not taken: only the mark | Owner, 23 December 2026, by button |
+| D-9 | During a call to-dos wait until it ends and meetings do not (Q-5). Not taken: everything shows | Owner, 23 December 2026, by button |
+| D-10 | "Thursday" with no hour alerts at 9:00, also when the morning card came earlier; for someone who arrives after 9:00, that card is the alert (Q-6). Not taken: only that day's morning card | Owner, 23 December 2026, by button |
 
 ## 12. Design review
 

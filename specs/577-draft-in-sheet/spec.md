@@ -121,7 +121,11 @@ Function names belong to section 7; the requirements say what the user sees.
 - **R-8f.** While a Draft shows or is parked, cards that rise on their own (the morning card,
   alerts) shall wait, and a held card shall rise when the Draft ends, or when the panel is free
   with no Draft shown or parked (amended after the critic of slice 1, 7 December 2026, section
-  14).
+  14). Amended again by [spec 1291](../1291-alerts/spec.md), R-6 (approved 23 December 2026), once
+  its slice 2 is built: a meeting's alert at its join moment takes the place of a parked Draft, or
+  of one left untouched (no key, click or pointer) for 2 minutes with its Edit form closed. The
+  Draft comes back after it as R-8a to R-8c say, with every typed word. With the Edit form open the
+  meeting waits with only the mark. To-dos and calendar reminders keep waiting in every case.
 
 ### Keys and focus
 

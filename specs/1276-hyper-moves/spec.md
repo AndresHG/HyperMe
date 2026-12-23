@@ -1,7 +1,8 @@
 # Hyper's moves and its speech bubble (issue 1276)
 
 **Status:** approved by the owner on 23 December 2026, by button, after the architect, critic and design
-passes (section 12). Slice 0 comes first and only measures.
+passes (section 12). Slice 0 comes first and only measures. Amended on 24 December 2026 for
+[spec 1291](../1291-alerts/spec.md), which says when alerts fire (D-12).
 
 Size L: a new native window, a wider interface between Rust and Swift, and work next to the live
 dictation path. The moves are drawn in [round seven](../../docs/ux/hyper-round-7.html); the inventory,
@@ -108,15 +109,21 @@ every 20 to 60 s while awake, and what clears the amber mark.
 ### The speech bubble
 
 - R-20. Every alert card with no text to copy shall be a speech bubble beside Hyper, dark on any desktop, with its main
-  button and Later. Where the native Hyper is not shown (hidden, Linux, Windows), today's card stays.
+  button and, for to-dos, Later. Where the native Hyper is not shown (hidden, Linux, Windows), today's card stays.
+- R-20a. Later, once spec 1291 slice 4 is built, shall open the choices of its R-24 as a state of the same bubble window, never a new one. Until then, and on a
+  meeting, the second button is Close.
 - R-21. The bubble and its move are one: a newer alert replaces both, and the older one stays as its mark, as today. The
   bubble shall appear 0.5 s after its move starts, or at once if no move plays. It scales and fades in on the
   tokens' durations; with Reduce motion it only fades, in 0.2 s.
+- R-21a. From spec 1291 slice 2 on, R-21's replacing holds only between an alert of to-dos and meetings and any other card. Those to-dos and
+  meetings share one alert (spec 1291, R-6): a newer moment joins it in place and plays its own move, the meeting is named first, and neither is lost.
 - R-22. When an alert rises while the user dictates or drags Hyper, it shall wait and rise when that is over, with its move and its minutes worked out
   again, if it still applies (owner; today it only leaves its mark). While the panel or a Draft holds the place, it waits as today.
 - R-23. The bubble shall keep what the card does: the buttons, ↵ and Esc and when it may hold them, updates in
   place, being withdrawn, never taking focus. Its hint line, above the buttons with its height always kept, says "↵ Join · esc
-  Later", "Click to confirm" or "Keys need Accessibility · click".
+  Close", "↵ Open · ⌘K Later · esc Close" for a to-do (without "⌘K Later" until R-20a's Later is built), "Click to confirm" or "Keys need Accessibility · click".
+- R-23a. From spec 1291 slice 2 on, an alert shall hold no keys until someone is there, and shall take clicks only when it is up during a dictation or rises within 30 s after one ended (its R-13).
+  When what ↵ would do changes, the alert shall take a new serial and hold its keys anew (its R-9); only a joining moment that brings a move of its own plays one (R-21a).
 - R-24. The title shall be the time and the detail the name: "In 15 min · 10:00–10:30" and "Weekly planning"; "Due in 10 min ·
   16:00" and "Call Ana". The red "!", which every alert shows today, stays only
   on alerts about a fault: a missing permission, a provider that keeps failing, a limit reached, a failed job. One that asks for the user's OK is not a fault.
@@ -137,6 +144,8 @@ every 20 to 60 s while awake, and what clears the amber mark.
   over the card, not when the card appears under it. Whatever the pointer does, ↵ and Esc are let go when they are today.
 - R-32. While a dictation runs, the line and the time shall stop, and start again in full when it is over.
 - R-33. An update shall not send the line back. A card that does not leave by itself shows no line.
+- R-33a. From spec 1291 slice 2 on, on an alert of to-dos and meetings, in place of R-32 and R-33: the line shows the moment that has most time left. It starts at the first input when nobody was there, stops
+  during a dictation and while the choices of R-20a are open, and then goes on with what was left. It goes back only when a moment joins.
 - R-34. The line shall move in steps of 1 s, by transform, on the web cards and in the bubble.
 
 ### The cost
@@ -172,7 +181,7 @@ time as input and is tested without a window. Rust keeps the day's counts. This 
 | `hm_bubble_hush(serial)` | take it away, and drop an update of that serial that still waits | applies |
 
 **An alert during a drag** has one owner: Rust holds a new one from `dragStarted` to `dragEnded`, as it does during a dictation, and works
-it out again (R-22). One that crossed the start is worked out again at the drop as well, and holds no keys until then. **A move plays once per serial**: an update never plays it again.
+it out again (R-22). One that crossed the start is worked out again at the drop as well, and holds no keys until then. **A move plays once per serial**: an update never plays it again. Two exceptions come from spec 1291: a serial that is new only because ↵ changed (R-23a) carries no move, and a moment that joins (R-21a) carries its own.
 
 Events back, through today's callback, each with the serial (an old serial is ignored): main button, Later,
 pointer on or off; "played" for the party; and "rare move due", which Rust answers with `play` or not at all.
@@ -227,7 +236,7 @@ timer. It is taken by typed and spoken questions, Home's Chat, summaries, draft 
 
 ## 7. Not in this spec
 
-- When alerts fire, how far ahead, how they are set, and snoozing: the coordinator has them as their own item. The bubble shows whatever minutes the alert gives.
+- When alerts fire, how far ahead, how they are set, and snoozing: [spec 1291](../1291-alerts/spec.md). The bubble shows whatever minutes the alert gives.
 - Moves the owner did not choose, among them following the pointer, showing a meeting's notes and the dot's errand.
 - A ring around Hyper: he likes the idea for later, for work whose length is known; nothing has that today.
 - Sounds. A switch to turn the moves off: Reduce motion and hiding Hyper exist. Linux and Windows.
@@ -261,7 +270,7 @@ to end tests, and `live::full_screen_is_seen`, where the fixture really enters a
   [check: HyperMovesTests::testRareMoves, HyperMovesTests::testSleepAndWake, hyper_signals::tests::*]
 - AC-13 (R-16): a 10 s drag moves the window as before; the body leans while dragged and is level and clean 0.8 s after the drop. [check: live::hyper_drag_swings]
 - AC-14 (R-17): the panel's opening and closing take the same time, and the pull starts, ends and returns to the presenting pose. [check: QuickPanelTests::testPullKeepsTheTimes]
-- AC-15 (R-14a, R-20 to R-24, R-27, R-28): a to-do's alert rings the bell and shows the bubble 0.5 s later; ↵ opens Today, Esc leaves, unanswered it leaves its mark; a meeting's alert plays the watch and its main button opens the meeting's link; one meeting and one to-do 1 s apart, in both orders, show the newer with its own move; a closed to-do takes its bubble away; one updated in place keeps its serial and does not ring again; a failed job's alert, which has no move, ends the bell; an old serial does nothing; in full screen an alert still has its move and its bubble.
+- AC-15 (R-14a, R-20 to R-24, R-27, R-28): a to-do's alert rings the bell and shows the bubble 0.5 s later; ↵ opens Today, Esc leaves, unanswered it leaves its mark; a meeting's alert plays the watch and its main button opens the meeting's link; one meeting and one to-do 1 s apart, in both orders, show the newer with its own move (from spec 1291 slice 2 on, one alert with both, the meeting first, and the newer's move); a closed to-do takes its bubble away; one updated in place keeps its serial and does not ring again; a failed job's alert, which has no move, ends the bell; an old serial does nothing; in full screen an alert still has its move and its bubble.
   [check: e2e::nudge_speaks_in_a_bubble, e2e::two_alerts_one_bubble]
 - AC-16 (R-22): an alert during a dictation, and one during a drag, rises after it with its move and the right minutes; one that no longer applies does not, a to-do closed in the middle of the drag among them. [check: e2e::alert_waits_for_dictation, live::alert_waits_for_drag]
 - AC-17 (R-23): with the fixture in front, the bubble shows and is clicked, and the fixture keeps focus and gets no key meant for the bubble. [check: live::speech_bubble_keeps_focus]
@@ -269,7 +278,7 @@ to end tests, and `live::full_screen_is_seen`, where the fixture really enters a
   [check: SpeechBubbleTests::testWordsFit, SpeechBubbleRenderTests::*]
 - AC-19 (R-26): from every edge and corner of two screens the bubble opens inside the usable area with its tail on Hyper; dragged to an edge and dropped, it is inside again. [check: SpeechBubbleTests::testPlacement]
 - AC-20 (R-20, R-26): with Hyper hidden, before or during, today's card shows, with the time that was left once slice 3 is in; an edited text keeps its card. [check: e2e::alert_card_without_hyper]
-- AC-21 (R-30 to R-34): the time runs, stops and starts again as written, an update or a streaming answer never sends it back, a resting pointer does not hold it, the keys go on time; each web card's line matches and a draft has none.
+- AC-21 (R-30 to R-34): the time runs, stops and starts again as written, an update or a streaming answer never sends it back (on an alert of to-dos and meetings, from spec 1291 slice 2 on, as R-33a says), a resting pointer does not hold it, the keys go on time; each web card's line matches and a draft has none.
   [check: time_left::tests::*, pages::time_line, e2e::time_line_on_a_bubble]
 - AC-22 (R-40, R-41): on every slice's pull request, the build against slice 0's within the limits, awake, asleep and with a bubble; over a limit is red. [job: Hyper's cost against the baseline]
 - AC-23 (R-43): the key-down comparison at rest, mid-move, asleep and at the first bubble, for slices 1, 2 and 7, in the coordinator's slot. [needs his Mac: M] [record: docs/results/<date>-hyper-moves-keydown.md]
@@ -333,6 +342,7 @@ It is three months later and this failed. Why?
 | D-9 | Defaults: the party needs three done; 4 rare moves a day; 10 minutes to sleep; the bubble goes along when Hyper is dragged; the time first in an alert's title; what plays with the panel open; the order of importance, and that a move missed is not replayed; no switch to turn moves off; typing starts after 3 s; the red "!" only on faults; no rare moves in full screen, Low Power Mode or a transcribed meeting; sharing a window is not detected | Owner, 23 December 2026, with the spec; the main ones were named in the question, the rest are here |
 | D-11 | In full screen, alerts move and speak; mail and new to-dos only leave their mark | Owner, 23 December 2026, by button |
 | D-10 | The speech bubble is a small native window | Owner, 23 December 2026, with the spec; slice 0 can overturn it |
+| D-12 | Changes for spec 1291: R-20a, R-21a, R-23a and R-33a, the hint line of R-23 (Esc closes, it never meant later), AC-15 and AC-21 | Owner, 23 December 2026, by approving spec 1291, whose section 7 asks for them; what Later and Esc do was in the question, the rest was not named in it |
 
 ## 12. Design review
 
