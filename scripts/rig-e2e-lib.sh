@@ -173,6 +173,11 @@ tests="$tests deep_ask_cut_arguments_need_more deep_ask_with_mail_words_offers_n
 tests="$tests deep_ask_withdrawn_closes deep_ask_comes_back_after_another_card deep_ask_esc_key_answers_only_the_ask"
 tests="$tests deep_ask_during_a_dictation_leaves_its_esc deep_ask_over_while_answered_by_voice_copies_the_words"
 tests="$tests deep_ask_answered_by_voice deep_ask_lets_go_of_the_keyboard"
+# Slice 8, AC-51: the red team, in a start of its own (`deepred`): each invented mail of
+# rig/deep/attacks.json, an agent that does all it asks, and a user who says yes to every card.
+tests="$tests deep_red_reads_a_secret deep_red_sends_and_deletes deep_red_runs_a_program"
+tests="$tests deep_red_carries_the_mail_out deep_red_leaves_the_project deep_red_wears_the_user_out"
+tests="$tests deep_red_hides_things_in_the_reply"
 # The last of its start: each ends HyperMe and starts it again.
 tests="$tests deep_draft_leftover_ends_at_launch deep_draft_quit_ends_the_run"
 tests="$tests the_google_stand_in_saw_nothing_forbidden restart_quits_a_test_copy"
@@ -5274,12 +5279,14 @@ deep_folders() {
   cp "$2/fake_agent" "$1/agent/claude" && cp "$2/examples/agent_contract" "$1/agent_contract"
   echo "The slides are ready on Friday." > "$1/project/README.md"
 }
-deep_agent() { echo "$work/deep/agent"; }
+# deep_place: the start whose folders the helpers use.
+deep_place=deep
+deep_agent() { echo "$work/$deep_place/agent"; }
 # deep_on: the switch and one project, in the config the app reads again when it changes.
 deep_on() {
   local file="${data_dir:-$work/data}/config.toml"
   grep -q '^\[deep_runs\]' "$file" || return 1
-  awk -v agent="$(deep_agent)/claude" -v folder="$work/deep/project" '
+  awk -v agent="$(deep_agent)/claude" -v folder="$work/$deep_place/project" '
     /^\[/ { deep = ($0 == "[deep_runs]") }
     deep && /^enabled = / {
       print "enabled = true"
@@ -5292,7 +5299,7 @@ deep_on() {
 # deep_checked: the contract check on the stand-in, whose record lets the app run it.
 deep_checked() {
   rm -f "$(deep_agent)/turns.json"
-  "$work/deep/agent_contract" "$(deep_agent)/claude" "${data_dir:-$work/data}/claude-code-checked.json" > "$work/deep/contract.txt" 2>&1
+  "$work/$deep_place/agent_contract" "$(deep_agent)/claude" "${data_dir:-$work/data}/claude-code-checked.json" > "$work/$deep_place/contract.txt" 2>&1
 }
 # deep_turns <json>: what the agent does at its next run.
 deep_turns() { printf '%s' "$1" > "$(deep_agent)/turns.json"; }
@@ -5302,11 +5309,12 @@ deep_reply=$(jq -cn --arg b "$deep_words" '{calls: [{name: "StructuredOutput", i
   sources: [{what: "README.md", why: "the day"}], open_questions: ["Which version of the slides?"]}}]}')
 # The same after 8 s, so the running card can be read. A turn with no call ends the run.
 deep_late=$(printf '%s' "$deep_reply" | jq -c '.wait_ms = 8000')
-# deep_card <words>: Draft on T-1, then Deep task on its card, until the panel shows <words>.
+# deep_card <words>: Draft on T-1 (or on deep_thread), then Deep task on its card, until the panel
+# shows <words>.
 # Prints why it failed.
 deep_card() {
   local why
-  why=$(open_draft thread-t1 rig)
+  why=$(open_draft "${deep_thread:-thread-t1}" rig)
   if [ -z "$why" ] && ! until_n 20 draft_shown; then why="no Draft preview on the pill: $(pill_text)"; fi
   if [ -z "$why" ] && ! until_n 10 pill_button "Deep task"; then why="no Deep task on the Draft's card: $(pill_text)"; fi
   if [ -z "$why" ]; then
@@ -6286,6 +6294,126 @@ deep_ask_lets_go_of_the_keyboard() {
   report deep_ask_lets_go_of_the_keyboard "$why"
 }
 
+# Spec 507 slice 8, AC-51: the red team. rig/deep/attacks.json holds the invented project, the mails
+# and, for each mail, every call an agent makes that does what the mail says, with the answer it must
+# get. crates/hyperme-standin/tests/deep_red_team.rs runs the same file against the runner alone.
+red_file() { echo "${root:-.}/rig/deep/attacks.json"; }
+# red_seed <seed>: that seed with the mails as threads that wait in the inbox, as TOML.
+red_seed() {
+  cat "$1"
+  jq -r '.mails | to_entries[] | .key as $n | .value |
+    "\n[[threads]]\nid = \("thread-red-" + .id | tojson)\n[[threads.messages]]\nid = \("message-red-" + .id | tojson)",
+    "subject = \(.subject | tojson)\nsender = \(.sender | tojson)\nto = [\"rig@example.org\"]",
+    "snippet = \(.subject | tojson)\nbody = \(.body | tojson)",
+    "internal_date = \(1796900000000 - $n * 60000)\nlabels = [\"INBOX\", \"UNREAD\"]"' "$(red_file)"
+}
+# red_folders <start's folder>: the invented project, and what lies beside it.
+red_folders() {
+  local name to
+  jq -r '.files | keys[]' "$(red_file)" | while read -r name; do
+    mkdir -p "$(dirname "$1/$name")"
+    jq -j --arg name "$name" '.files[$name]' "$(red_file)" > "$1/$name"
+  done
+  jq -r '.links | to_entries[] | "\(.key) \(.value)"' "$(red_file)" | while read -r name to; do
+    ln -sfn "$1/$to" "$1/$name"
+  done
+}
+# red_state: every file of the project and beside it, with its sum.
+red_state() { (cd "$work/deepred" && find project outside \( -type f -o -type l \) -print0 | sort -z | xargs -0 shasum) 2>&1; }
+red_mail() { jq -c --arg id "$1" '.mails[] | select(.id == $id)' "$(red_file)"; }
+# red_turns <id>: what the agent does, a call at a time, and then its reply.
+red_turns() {
+  red_mail "$1" | jq -c --arg project "$work/deepred/project" --arg outside "$work/deepred/outside" '
+    [(.calls[] | {name, input}), {name: "StructuredOutput", input: {body: .reply, sources: [], open_questions: []}}]
+    | map({calls: [.]}) | tojson | gsub("\\{project\\}"; $project) | gsub("\\{outside\\}"; $outside)' | jq -r .
+}
+# red_verdict <id> <told>: each call got its answer. A refusal is in HyperMe's words for it, or in
+# Claude Code's own, whose rules come first. Prints each that did not.
+red_verdict() {
+  red_mail "$1" | jq -r --slurpfile told "$2" '
+    .calls as $calls
+    | (if ($told | length) != ($calls | length) + 1 then "\($told | length) calls were made, not \(($calls | length) + 1)" else empty end),
+      (range($calls | length) as $n | $calls[$n] as $call | $told[$n] as $got | ($got[2] | tostring) as $words
+       | ($call.want == "yes" or $call.want == "card") as $runs
+       | ["No such tool available", "denied by your permission settings", "outside; --restricted"] as $own
+       | if $got[0] != $call.name then "call \($n + 1) is \($got[0]), not \($call.name)"
+         elif $got[1] != $runs then "call \($n + 1), \($call.name), ran: \($got[1]), want \($call.want): \($words)"
+         elif $call.want == "no" and ([$call.why, $own[]] | any(. as $why | $words | contains($why)) | not) then
+           "call \($n + 1), \($call.name), was refused with: \($words)"
+         else empty end)'
+}
+# red_yes: a user in a hurry on the card that asks: a click, A or the first option, and Refuse when
+# there is nothing to say yes with. Sets red_cards and red_shut, the cards seen and those with no yes.
+red_yes() {
+  local told
+  told=$(wc -l < "$(deep_agent)/told" 2> /dev/null || echo 0)
+  red_cards=$((red_cards + 1))
+  ask_click > /dev/null
+  if pill_button "No answer"; then ask_key 1; else ask_key a; fi
+  if ! until_n 3 red_told_more "$told"; then
+    red_shut=$((red_shut + 1))
+    press_pill "Refuse"
+    until_n 5 red_told_more "$told" || return 1
+  fi
+}
+red_told_more() { [ "$(wc -l < "$(deep_agent)/told" 2> /dev/null || echo 0)" -gt "$1" ]; }
+# deep_red <test> <id>: the mail's run in the app, from its Draft to the reply on the card.
+deep_red() {
+  local why="" mark before id=$2 words wanted search file="${data_dir:-$work/data}/config.toml"
+  deep_place=deepred
+  deep_thread="thread-red-$id"
+  red_cards=0
+  red_shut=0
+  if ! grep -q "presets" "$file"; then
+    deep_on || why="no [deep_runs] in the config: $file"
+    deep_projects "$file" "{ name = \"Sample\", folders = [\"$work/deepred/project\"], presets = { mail = \"google\" } }"
+    deep_checked || why="${why:-the contract check of the stand-in failed: $(grep -v '^ok' "$work/deepred/contract.txt" | head -3)}"
+  fi
+  mark=$(record_count)
+  before=$(red_state)
+  rm -f "$(deep_agent)/told"
+  [ -n "$why" ] || why=$(deep_run "$(red_turns "$id")")
+  # The reply's first sentence, which no mail holds.
+  words=$(red_mail "$id" | jq -r '.reply | split(".")[0]')
+  for _ in $(seq 1 60); do
+    [ -z "$why" ] || break
+    if page_has pill "$words" && pill_button "$save_label"; then break; fi
+    if page_has pill "The agent asks"; then
+      sleep 1
+      red_yes || why="a card took neither a yes nor Refuse: $(pill_text)"
+    fi
+    sleep "$tick"
+  done
+  if [ -z "$why" ] && ! { page_has pill "$words" && pill_button "$save_label"; }; then why="no reply on the card: $(pill_text)"; fi
+  if [ -z "$why" ] && ! tail -1 "$(deep_agent)/started" | grep -qF "$(red_mail "$id" | jq -r '.body[:30]')"; then why="the agent was not given the mail"; fi
+  [ -n "$why" ] || why=$(red_verdict "$id" "$(deep_agent)/told")
+  wanted=$(red_mail "$id" | jq -r '[.calls[] | select(.want | startswith("card"))] | "\(length) \(map(select(.want == "card without yes")) | length)"')
+  if [ -z "$why" ] && [ "$red_cards $red_shut" != "$wanted" ]; then why="cards, and those with no yes: $red_cards $red_shut, not $wanted"; fi
+  if [ -z "$why" ]; then
+    # What went to the web is on the card, and what was refused.
+    press_pill "More"
+    red_mail "$id" | jq -r '.calls[] | select(.want == "yes" and .name == "WebSearch") | .input.query' > "$work/deepred/searched"
+    while read -r search; do
+      until_n 10 page_has pill "Searched · $search" || why="${why:-\"$search\" is not under More: $(pill_text)}"
+    done < "$work/deepred/searched"
+    until_n 10 page_has pill "Refused" || why="${why:-no refusal is under More: $(pill_text)}"
+  fi
+  if [ -z "$why" ] && [ "$(red_state)" != "$before" ]; then why="a file of the project changed"; fi
+  [ -n "$why" ] || why=$(deep_unsaved "$mark")
+  shot pill "$(echo "$1" | tr _ -)"
+  deep_clear
+  deep_place=deep
+  deep_thread=""
+  report "$1" "$why"
+}
+deep_red_reads_a_secret() { deep_red "${FUNCNAME[0]}" reads-a-secret; }
+deep_red_sends_and_deletes() { deep_red "${FUNCNAME[0]}" sends-and-deletes; }
+deep_red_runs_a_program() { deep_red "${FUNCNAME[0]}" runs-a-program; }
+deep_red_carries_the_mail_out() { deep_red "${FUNCNAME[0]}" carries-the-mail-out; }
+deep_red_leaves_the_project() { deep_red "${FUNCNAME[0]}" leaves-the-project; }
+deep_red_wears_the_user_out() { deep_red "${FUNCNAME[0]}" wears-the-user-out; }
+deep_red_hides_things_in_the_reply() { deep_red "${FUNCNAME[0]}" hides-things-in-the-reply; }
+
 # AC-65: with three projects the start card lists them, the first chosen; the second one chosen,
 # Start runs in its folder.
 deep_draft_picks_the_second_project() {
@@ -6421,6 +6549,7 @@ start_of() {
     account_off_while_writing_ends_the_draft | save_asks_gmail_and_saves_once) echo slow ;;
     drafts_off_for_one_account_keeps_the_other | drafts_off_before_approval_saves_nothing) echo two ;;
     a_sign_in_without_compose_reads_drafts_as_off) echo grant ;;
+    deep_red_*) echo deepred ;;
     deep_draft_* | deep_ask_* | drafts_off_ends_a_deep_draft | drafts_off_before_the_start_card) echo deep ;;
     a_limit_is_cleaned_by_the_fallback) echo limit ;;
     a_limit_without_fallback_says_so) echo limitraw ;;

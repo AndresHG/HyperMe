@@ -42,6 +42,8 @@ on:
       - "rig/google/**"
       # Spec 1049 slice 3: the stand-in GitHub server's seed for the panel's starts.
       - "rig/github/**"
+      # Spec 507 slice 8: the red team's mails, project and calls.
+      - "rig/deep/**"
       - ".github/workflows/e2e.yml"
   push:
     branches: [master]

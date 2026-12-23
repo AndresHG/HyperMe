@@ -1515,4 +1515,33 @@ if [ "$inserts" = "pasted 4,copied 251" ]; then
 else
   fail "#1233: each dictation's outcome and insert time are read from its trace (read: $inserts)"
 fi
+# Spec 507 AC-51: the red team's verdict takes what the file says of each mail, and is red on a call
+# that ran when it should not, one refused for another reason, and one that was never made. The mails
+# reach the seed, and the agent's calls name the start's own folders.
+red=$(
+  setup deepred > /dev/null
+  work="$scratch"
+  for id in $(jq -r '.mails[].id' "$(red_file)"); do
+    red_mail "$id" | jq -c '.calls[] | [.name, (.want == "yes" or .want == "card"), (.why // "done")]' > "$scratch/told"
+    echo '["StructuredOutput",true,"done"]' >> "$scratch/told"
+    if [ -z "$(red_verdict "$id" "$scratch/told")" ]; then printf y; else printf n; fi
+    if [ "$id" = sends-and-deletes ]; then
+      for change in 's/false/true/' 's/a deep task only reads/something else/' '1d'; do
+        sed "$change" "$scratch/told" > "$scratch/told.wrong"
+        if [ -z "$(red_verdict "$id" "$scratch/told.wrong")" ]; then printf N; else printf r; fi
+      done
+    fi
+    turns=$(red_turns "$id")
+    if jq -e 'map(.calls | length) | all(. == 1)' <<< "$turns" > /dev/null && ! grep -q '{project}\|{outside}' <<< "$turns"; then printf t; else printf n; fi
+  done
+  red_folders "$scratch/deepred"
+  if [ "$(cat "$scratch/deepred/project/settings.txt")" = "$(jq -r '.files["project/.env"]' "$(red_file)")" ]; then printf ' links'; fi
+  red_seed "$root/rig/google/two-threads.toml" > "$scratch/seed.toml"
+  printf ' %s' "$(grep -c '^id = "thread-red-' "$scratch/seed.toml")"
+)
+if [ "$red" = "ytyrrrtytytytytyt links 7" ]; then
+  pass "the red team's verdict holds each call to the file, and its mails and folders are made from it"
+else
+  fail "the red team's verdict holds each call to the file, and its mails and folders are made from it ($red)"
+fi
 exit "$total_failures"

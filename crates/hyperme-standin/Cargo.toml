@@ -24,6 +24,10 @@ required-features = ["contract"]
 name = "agent_contract"
 required-features = ["contract"]
 
+[[test]]
+name = "deep_red_team"
+required-features = ["contract"]
+
 # Moved here from hyperme-providers' tests/fake_mcp (spec 975, 7.1): the same crates and versions
 # that were dev-dependencies of hyperme-providers and the app, already in the tree; no new crate.
 [dependencies]
@@ -50,6 +54,7 @@ sha2 = "0.11.0"
 url = "2.5.9"
 
 [dev-dependencies]
+time.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
 
 [lints]
