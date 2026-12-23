@@ -228,12 +228,14 @@ Settings) and does not rewrite it.
   There the mail's own words may go, also when a file or another server's answer holds the same words; whatever
   goes past them in a file, another server's answer or anything else HyperMe gave the run (his words, the email style, typed answers) is still
   refused at 20 characters **[23 Dec]**. On an unknown tool's card the rule is R-24's: no `A`.
-- **R-14d [23 Dec].** What leaves is what the user sees. A call to the web or to a server is refused when it holds a character no one
+- **R-14d [23 Dec].** What leaves is what the user sees. A call to the web or to a server is refused unless every character is one known to show: Latin, Greek, Cyrillic, Chinese,
+  Japanese and Korean letters, figures, signs and emoji. That leaves out what no one
   sees (tags, direction marks, variation selectors, fillers, private and unassigned characters) or marks piled on one letter, as written
   or percent-decoded; a review hid a file's text that way behind a
   harmless search. A web call is refused too when it has odd or repeated spaces, or more than 3,500 characters, which the card would
   not show whole. A search shows with the sites it names, which must be words in a list. The cost: a search that holds an emoji with its
-  selector, a no-break space or Persian joiners is refused, and the agent asks again in other words. **Known limits:** a read of the user's own server is compared
+  selector or a no-break space is refused, and so is one in Arabic, Hebrew, Hindi, Thai or another script written with marks; the agent
+  asks again in other words. That is a default he can veto; the reply itself may be in any script. **Known limits:** a read of the user's own server is compared
   with what was read, but its spaces, switches and length are not limited, and the card shows only the tool; text reversed or in
   look-alike letters is not found, though a web call shows it.
 - **R-15.** The **deny list**, passed on every run: `Bash`; for each folder, reads of the secret files, by name **[23 Dec: longer]**:
