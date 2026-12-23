@@ -238,7 +238,12 @@ pub fn start_view(projects: &[DeepProject], chosen: usize, ready: &Ready) -> Com
     let mut lines = vec![
         "Runs in your Claude Code".to_owned(),
         paid,
-        format!("{} min at most", project.time_limit_min),
+        // The clock stops while a card of the agent's is open, up to twice the limit (R-30).
+        format!(
+            "Up to {} min, or {} if it asks you something",
+            project.time_limit_min,
+            project.time_limit_min * 2
+        ),
     ];
     if project.keep_thread {
         lines.push("Keeps a thread you can open".to_owned());

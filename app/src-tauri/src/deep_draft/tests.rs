@@ -49,7 +49,7 @@ fn the_start_card_says_what_a_run_is() {
         [
             "Runs in your Claude Code",
             "Counts against your Claude plan",
-            "10 min at most",
+            "Up to 10 min, or 20 if it asks you something",
             "Keeps a thread you can open",
         ]
     );

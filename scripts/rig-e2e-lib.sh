@@ -5379,7 +5379,7 @@ deep_draft_esc_on_start_runs_nothing() {
   before=$(deep_runs)
   deep_turns "[$deep_reply]"
   [ -n "$why" ] || why=$(deep_card "Counts against your Claude plan")
-  if [ -z "$why" ] && ! page_has pill "10 min at most"; then why="the start card does not say how long: $(pill_text)"; fi
+  if [ -z "$why" ] && ! page_has pill "Up to 10 min, or 20 if it asks you something"; then why="the start card does not say how long: $(pill_text)"; fi
   shot pill deep-draft-start
   [ -n "$why" ] || press_pill "Close"
   if [ -z "$why" ] && ! until_n 10 pill_without "Runs in your Claude Code"; then why="Close left the start card: $(pill_text)"; fi
