@@ -281,3 +281,44 @@ fn shapes_that_linked_wrongly() {
         assert_eq!(given(who(asked, &known)), (want, ids), "{said}");
     }
 }
+
+/// AC-9: what the second review found: who drops out of a tie, and what decides one too easily.
+#[test]
+fn nobody_drops_out_of_a_tie() {
+    let page = |id: &str, kind, name: &str, uses| Known {
+        kind,
+        email: vec![format!("{id}@acme.example")],
+        ..person(id, name, uses)
+    };
+    let known = [
+        page("juan", Kind::Person, "Juan Soler Gil", 20),
+        page("pedro", Kind::Person, "Pedro Soler Vidal", 1),
+        page("tina", Kind::Person, "Tina Ruiz", 34),
+        page("tina-i", Kind::Person, "Tina Ibáñez", 1),
+        page("tina-y", Kind::Person, "Tina Yáñez", 1),
+        page("vera", Kind::Person, "Vera Morgan", 1),
+        page("morgan", Kind::Organisation, "Morgan Stanfield", 9),
+        page("diego", Kind::Person, "Diego Alejandro Prats", 5),
+        page("emma", Kind::Person, "Emma Louise Clark", 5),
+    ];
+    let present = ["juan".to_owned()];
+    for (said, address, want, ids) in [
+        ("Soler", None, "one", "juan"),
+        ("Tina I.", None, "one", "tina-i"),
+        ("Tina Y.", None, "one", "tina-y"),
+        ("Morgan", None, "ask", "morgan vera"),
+        ("Alejandro Prats", None, "suggest", "diego"),
+        ("Louise Clark", None, "suggest", "emma"),
+        // The surname of the address's owner, and another first name.
+        ("Rita Ruiz", Some("tina@acme.example"), "suggest", "tina"),
+        ("Tina Ruis", Some("tina@acme.example"), "one", "tina"),
+    ] {
+        let asked = Asked {
+            said: Some(said),
+            address,
+            present: &present,
+        };
+        let ids: Vec<_> = ids.split_whitespace().map(str::to_owned).collect();
+        assert_eq!(given(who(asked, &known)), (want, ids), "{said}");
+    }
+}

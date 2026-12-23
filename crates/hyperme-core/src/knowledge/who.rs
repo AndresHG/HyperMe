@@ -75,7 +75,7 @@ pub fn who(asked: Asked<'_>, known: &[Known]) -> Who {
         if !both.is_empty() {
             return settle(both, asked.present);
         }
-        let alike = |k: &&Known| said.words.is_empty() || shares_a_word(&said.words, k);
+        let alike = |k: &&Known| said.words.is_empty() || shares_a_word(&said.words[..1], k);
         return if fits.is_empty() && owners.iter().any(alike) {
             settle(owners, asked.present)
         } else {
@@ -154,9 +154,7 @@ const BEFORE: [&str; 23] = [
 ];
 const PROJECT: [&str; 2] = ["proyecto", "project"];
 /// Inside a surname, and left out as often as not: "de la Fuente".
-const PARTICLES: [&str; 11] = [
-    "de", "del", "la", "las", "los", "y", "i", "da", "van", "von", "der",
-];
+const PARTICLES: [&str; 9] = ["de", "del", "la", "las", "los", "da", "van", "von", "der"];
 
 impl Said {
     fn read(said: &str) -> Self {
@@ -192,8 +190,9 @@ impl Said {
     }
 }
 
-/// Given names that come second: with one of them, a name of three words has one surname.
-const SECOND: [&str; 24] = [
+/// Given names that come second: with one of them, a name of three words has one surname. The
+/// commonest only: with another one, the second given name is taken for a surname.
+const SECOND: [&str; 30] = [
     "José",
     "María",
     "Carlos",
@@ -218,6 +217,12 @@ const SECOND: [&str; 24] = [
     "Anne",
     "Jane",
     "Lou",
+    "Louise",
+    "Marie",
+    "Alejandro",
+    "Daniel",
+    "Felipe",
+    "Carmen",
 ];
 /// Given names another often follows. After one of them, a second word that is not in the list
 /// above may still be a given name.
@@ -348,7 +353,12 @@ fn by_name<'a>(said: &Said, known: &[&'a Known]) -> Named<'a> {
         may(k) && k.kind == Kind::Organisation && names(k).any(|n| n.starts_with(words))
     };
     if !fits.is_empty() {
-        let more = find(&|k| begins(k) && !whole(k));
+        // So does a person whose second word may be that surname, or a given name.
+        let unsure = |k: &Known| {
+            let name = Parts::of(&k.name);
+            may(k) && k.kind == Kind::Person && name.unsure && name.surnames.starts_with(words)
+        };
+        let more = find(&|k| (begins(k) && !whole(k)) || (unsure(k) && !calls(words, k)));
         fits.extend(more);
         return Named::Fit(fits);
     }
@@ -377,7 +387,12 @@ fn settle(fits: Vec<&Known>, present: &[String]) -> Who {
     match fits.as_slice() {
         [] => Who::Nobody,
         [one] => Who::One(one.id.clone()),
-        [first, next, ..] if first.uses >= USUAL && first.uses >= next.uses * TIMES => {
+        // Never a company: people are what a name on its own most often means.
+        [first, next, ..]
+            if first.kind != Kind::Organisation
+                && first.uses >= USUAL
+                && first.uses >= next.uses * TIMES =>
+        {
             Who::One(first.id.clone())
         }
         all => Who::Ask(all.iter().map(|k| k.id.clone()).collect()),
@@ -404,7 +419,7 @@ fn close_to(said: &Said, known: &[&Known]) -> Who {
     }
 }
 
-/// Whether a name can be that of an address's owner, however it is written.
+/// Whether the first word of a name can be that of an address's owner, however it is written.
 fn shares_a_word(said: &[String], known: &Known) -> bool {
     names(known).any(|name| said.iter().any(|s| name.iter().any(|n| close(s, n))))
 }
