@@ -234,7 +234,7 @@ fn system_now_ms() -> i64 {
 }
 
 /// A WAV header for `data_bytes` of 24 kHz mono PCM16.
-fn wav_header(data_bytes: u32) -> [u8; HEADER_BYTES as usize] {
+pub(crate) fn wav_header(data_bytes: u32) -> [u8; HEADER_BYTES as usize] {
     let mut h = [0u8; HEADER_BYTES as usize];
     h[0..4].copy_from_slice(b"RIFF");
     h[4..8].copy_from_slice(&(36 + data_bytes).to_le_bytes());

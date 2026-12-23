@@ -16,7 +16,7 @@ use hyperme_core::config;
 use hyperme_core::traits::{Error, ErrorKind, LiveSession, SpeechProvider, Transcript};
 use serde_json::{Value, json};
 use tokio::task::JoinHandle;
-use tokio::time::timeout;
+use tokio::time::{Instant, timeout};
 use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 use tokio_tungstenite::tungstenite::{self, Message};
 
@@ -29,8 +29,6 @@ pub const MAX_CHUNK_SAMPLES: usize = SAMPLE_RATE as usize / 10;
 
 /// Speechmatics warns that a session can take seconds to start.
 const STARTED_TIMEOUT: Duration = Duration::from_secs(20);
-/// How long to wait for the final transcript after the end of speech.
-const FINAL_TIMEOUT: Duration = Duration::from_secs(30);
 /// Close code for `not_authorised`.
 const CLOSE_NOT_AUTHORISED: u16 = 4001;
 /// Close code for `quota_exceeded`: the account has as many sessions open as its plan allows.
@@ -134,6 +132,8 @@ impl Speechmatics {
             sink,
             reader: Some(reader),
             sent: 0,
+            samples: 0,
+            opened: Instant::now(),
         })
     }
 }
@@ -220,6 +220,9 @@ pub struct SpeechmaticsSession {
     reader: Option<JoinHandle<Read>>,
     /// Binary frames sent, for `EndOfStream`'s `last_seq_no`.
     sent: u64,
+    /// Samples sent, for [`ws::final_wait`].
+    samples: u64,
+    opened: Instant,
 }
 
 impl fmt::Debug for SpeechmaticsSession {
@@ -236,6 +239,7 @@ impl SpeechmaticsSession {
     }
 
     async fn reader_result(&mut self) -> Read {
+        let wait = ws::final_wait(self.samples, SAMPLE_RATE, self.opened.elapsed());
         let Some(mut reader) = self.reader.take() else {
             let error = provider_error(
                 &self.provider,
@@ -244,7 +248,7 @@ impl SpeechmaticsSession {
             );
             return (Err(error), None);
         };
-        match timeout(FINAL_TIMEOUT, &mut reader).await {
+        match timeout(wait, &mut reader).await {
             Ok(Ok(result)) => result,
             Ok(Err(_)) => (
                 Err(provider_error(
@@ -259,7 +263,7 @@ impl SpeechmaticsSession {
                 let error = provider_error(
                     &self.provider,
                     ErrorKind::Network,
-                    format!("no final transcript within {} s", FINAL_TIMEOUT.as_secs()),
+                    format!("no final transcript within {} s", wait.as_secs()),
                 );
                 (Err(error), None)
             }
@@ -305,6 +309,7 @@ impl SpeechmaticsSession {
                 )
             })?;
         self.sent += 1;
+        self.samples += pcm.len() as u64;
         Ok(())
     }
 }

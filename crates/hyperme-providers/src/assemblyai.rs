@@ -42,10 +42,6 @@ use crate::ws::{self, Closer, Stream, auth_error, busy_error, dropped, provider_
 
 /// How long to wait for `Begin`.
 const BEGIN_TIMEOUT: Duration = Duration::from_secs(20);
-/// How long to wait for `Termination` after the end of speech, on top of the audio still queued.
-const FINAL_TIMEOUT: Duration = Duration::from_secs(30);
-/// How much faster than real time AssemblyAI works through queued audio, at most.
-const THROUGHPUT: f64 = 1.25;
 /// The documented limits on key terms.
 pub const MAX_KEYTERMS: usize = 100;
 pub const MAX_KEYTERM_CHARS: usize = 50;
@@ -219,15 +215,6 @@ impl SpeechProvider for AssemblyAi {
     }
 }
 
-/// How long to wait for `Termination` (AC-4): [`FINAL_TIMEOUT`], plus the time AssemblyAI needs
-/// for the audio sent faster than real time (`sent` beyond the time the session has been open),
-/// at [`THROUGHPUT`]. A live dictation, sent as it was spoken, waits the plain 30 s; a Retry of
-/// 120 s of saved audio, sent at once, about 126 s.
-pub fn final_wait(sent: Duration, open_for: Duration) -> Duration {
-    let backlog = sent.saturating_sub(open_for);
-    FINAL_TIMEOUT + backlog.div_f64(THROUGHPUT)
-}
-
 /// One streaming dictation. Dropping it closes the connection.
 pub struct AssemblyAiSession {
     provider: String,
@@ -236,7 +223,7 @@ pub struct AssemblyAiSession {
     /// Audio waiting for a chunk of at least 50 ms.
     pending: Vec<i16>,
     opened: Instant,
-    /// Samples sent, for [`final_wait`].
+    /// Samples sent, for [`ws::final_wait`].
     sent: u64,
 }
 
@@ -355,8 +342,7 @@ impl LiveSession for AssemblyAiSession {
                 break;
             }
         }
-        let sent = Duration::from_secs_f64(self.sent as f64 / f64::from(SAMPLE_RATE));
-        let wait = final_wait(sent, self.opened.elapsed());
+        let wait = ws::final_wait(self.sent, SAMPLE_RATE, self.opened.elapsed());
         let result = self.reader_result(wait).await;
         self.close();
         result
@@ -686,14 +672,5 @@ mod tests {
         assert_eq!(get("keyterms_prompt"), Some(r#"["Hyper"]"#));
         let plain = session_url("wss://x/v3/ws", "m", &[]).unwrap();
         assert!(!plain.as_str().contains("keyterms_prompt"));
-    }
-
-    /// AC-4: the final wait grows with audio sent faster than real time, not with audio sent as
-    /// it was spoken, so a stuck live dictation still fails at 30 s and a Retry is not cut off.
-    #[test]
-    fn the_final_wait_grows_with_the_backlog_only() {
-        let s = Duration::from_secs;
-        assert_eq!(final_wait(s(120), s(121)), s(30), "a live dictation");
-        assert_eq!(final_wait(s(120), Duration::ZERO), s(30 + 96), "a Retry");
     }
 }
