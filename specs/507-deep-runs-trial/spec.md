@@ -229,9 +229,13 @@ Settings) and does not rewrite it.
   goes past them in a file, another server's answer or anything else HyperMe gave the run (his words, the email style, typed answers) is still
   refused at 20 characters **[23 Dec]**. On an unknown tool's card the rule is R-24's: no `A`.
 - **R-14d [23 Dec].** What leaves is what the user sees. A call to the web or to a server is refused when it holds a character no one
-  sees (tags, direction marks, variation selectors, fillers), as written or percent-decoded; a review hid a file's text that way behind a
+  sees (tags, direction marks, variation selectors, fillers, private and unassigned characters) or marks piled on one letter, as written
+  or percent-decoded; a review hid a file's text that way behind a
   harmless search. A web call is refused too when it has odd or repeated spaces, or more than 3,500 characters, which the card would
-  not show whole. A search shows with the sites it names. The cost: a search that holds an emoji is refused, and the agent asks again in words.
+  not show whole. A search shows with the sites it names, which must be words in a list. The cost: a search that holds an emoji with its
+  selector, a no-break space or Persian joiners is refused, and the agent asks again in other words. **Known limits:** a read of the user's own server is compared
+  with what was read, but its spaces, switches and length are not limited, and the card shows only the tool; text reversed or in
+  look-alike letters is not found, though a web call shows it.
 - **R-15.** The **deny list**, passed on every run: `Bash`; for each folder, reads of the secret files, by name **[23 Dec: longer]**:
   - environments: `.env*`, `*.env`, `*.env.local`, `*.env.production`, `.envrc`, `.dev.vars*`;
   - keys and key stores: `*.pem`, `*.key`, `*.p8`, `*.p12`, `*.pfx`, `*.pkcs12`, `*.ppk`, `*.jks`, `*.keystore`, `*.keychain`, `*.keychain-db`,
@@ -384,7 +388,7 @@ Settings) and does not rewrite it.
   A valid result lands in the Draft card with the header "Deep draft · <project>" and, under ⌘K,
   Open questions, Sources, On the web and Refused, all plain text with R-19, key and path marks. **[23 Dec]** Sources are the
   agent's words; On the web is what HyperMe saw leave, apart, so one cannot pass for the other. Characters the user could not see
-  are taken out of the reply and the lists, and so are spaces at the end of a line or repeated between words, since a file could
+  are taken out of the reply and the lists, and so are spaces at the end of a line or repeated between words, and all but one of several empty lines, since a file could
   leave in a saved draft that way; an emoji joined from several shows as its parts.
 - **R-33.** An invalid or missing object shows "The agent did not return a draft" with Retry and
   creates nothing.
