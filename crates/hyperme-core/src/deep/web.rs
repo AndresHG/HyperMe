@@ -403,6 +403,42 @@ pub fn unseen(c: char) -> bool {
             ))
 }
 
+/// The text with each accent joined to its letter, and without marks that draw over each other or
+/// strike a letter out, in which text can be written too. A mark that joins no letter stays only on
+/// a letter of a script that is written with such marks (Hebrew, Arabic, Hindi, Thai), three on one
+/// at most, none twice.
+pub fn few_marks(text: &str) -> String {
+    let mut kept = String::with_capacity(text.len());
+    let mut own_script = false;
+    let mut marks = Vec::new();
+    for c in text.nfc() {
+        let emoji = matches!(c, '\u{FE00}'..='\u{FE0F}');
+        let kind = get_general_category(c);
+        let over = matches!(
+            kind,
+            GeneralCategory::NonspacingMark | GeneralCategory::EnclosingMark
+        );
+        if over && !emoji {
+            let any_script = matches!(c, '\u{300}'..='\u{36F}' | '\u{1AB0}'..='\u{1AFF}'
+                | '\u{1DC0}'..='\u{1DFF}' | '\u{20D0}'..='\u{20FF}' | '\u{FE20}'..='\u{FE2F}');
+            if any_script || !own_script || marks.len() == 3 || marks.contains(&c) {
+                continue;
+            }
+            marks.push(c);
+        } else if !emoji {
+            own_script = c >= '\u{590}';
+            marks.clear();
+        }
+        kept.push(c);
+    }
+    kept
+}
+
+/// Whether text holds what the user would not see on a card.
+fn hides(text: &str) -> bool {
+    text.contains(unseen) || few_marks(text) != text.nfc().collect::<String>()
+}
+
 /// Whether a tool's full name says it reaches the web (R-14c).
 pub(super) fn looks_like_web(name: &str) -> bool {
     let name = fold(name);
@@ -487,7 +523,7 @@ pub(super) struct Outgoing {
     /// All of them joined, so text split over two arguments in this order is still found: without case or
     /// spacing.
     plain: Vec<char>,
-    /// It holds a character that is [`unseen`], as written or decoded.
+    /// It [`hides`] something, as written or decoded.
     hidden: bool,
 }
 
@@ -497,9 +533,9 @@ impl Outgoing {
         let mut texts = Vec::new();
         let mut hidden = false;
         for text in strings(input) {
-            hidden |= text.contains(unseen);
+            hidden |= hides(&text);
             let (text, whole) = decoded(&text);
-            hidden |= text.contains(unseen);
+            hidden |= hides(&text);
             if !whole {
                 return Err(Refusal::Unreadable);
             }

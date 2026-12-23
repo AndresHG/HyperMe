@@ -654,6 +654,7 @@ fn answer(call: &ToolCall<'_>, policy: &RunPolicy, seen: &Seen) -> Result<Decisi
         "WebFetch" => {
             // `prompt` stays with the agent; only the address reaches the site (R-14a).
             only(&["url", "prompt", "offset"])?;
+            counts(&["url", "prompt"])?;
             let url = text("url")?.ok_or(Refusal::Unreadable)?;
             if !web::public_https(url) {
                 return Err(Refusal::Address);
