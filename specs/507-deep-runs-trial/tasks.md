@@ -37,12 +37,12 @@ the real Claude Code on this Mac, in place of Anthropic. Fixtures are invented.
 - **O-11 is open** (a project's own tool servers). The strict version is built meanwhile; the recommended answer adds a
   row to slice 4's contract check and an attack to slice 8, and no code.
 
-## Hosted checks, when 0.3.4 is cut
+## Hosted checks, now that 0.3.4 is out
 
 Nothing here has run yet: each starts a hosted Mac. In this order, a red one fixed before the next slice merges.
 
 1. **Pull request #1258 (slice 3)** out of draft: a full CI run, then merge. Then slices 1, 2 and 4, each on the one before.
-2. **Slice 5, `e2e.yml`** (the start `deep` of `scripts/rig-e2e.sh`). Read **AC-43 first**: no local test proves it.
+2. **Slice 5, `e2e.yml`,** once PR #1232 and spec 1192's slices 1 to 4 have merged, or the coordinator changes the order (the start `deep` of `scripts/rig-e2e.sh`). Read **AC-43 first**: no local test proves it.
 
 | Order | Check | Proves |
 | --- | --- | --- |
@@ -114,7 +114,7 @@ live checks cover. For the owner, on his day: idle memory and CPU with the switc
   `a_message_is_always_client_composed` (AC-67).
 - **Where the lines are:** `result.rs` checks an object against the schema it is given. The draft's schema and
   `draft::checked` (AC-42) come with slice 5, since `deep` knows nothing of mail. `run.rs` counts the time limits
-  itself (R-30). It holds AC-35 to AC-38 without a window; the cards' keys are slice 6's.
+  itself (R-30). It holds AC-35 to AC-38 without a window; the cards' keys are slice 7's.
 - **Machine check of the app:** none yet, as slice 1.
 - **Shares:** nothing.
 
@@ -205,7 +205,7 @@ live checks cover. For the owner, on his day: idle memory and CPU with the switc
   it while the run lives, so whoever ends the run takes it, once. The contract check has two more rows, a refused sign-in and a reached limit (38).
 - **What it can't prove here:** the real program's words at a plan's limit come only with a plan sign-in. "Not signed in" is caught before the
   start. A limit HyperMe does not recognise says that Claude Code ended before it had a draft. Slice 8, with the owner signed in, reads the real one.
-  This slice changes the adapter, so the contract check runs once more at its end.
+  This slice changes the adapter, so the contract check ran once more at its end: 38 of 38, twice.
 - **Machine check of the app,** end to end: that one; `deep_draft_says_why_it_failed` (AC-49: not signed in, plan
   limit, budget); `deep_draft_no_reply_needed` (AC-61); `deep_draft_survives_a_dictation` (AC-63);
   `drafts_off_ends_a_deep_draft` (AC-64); `deep_draft_picks_the_second_project` (AC-65);
@@ -223,8 +223,7 @@ live checks cover. For the owner, on his day: idle memory and CPU with the switc
 
 ### 7. The question card
 
-- **Files:** `app/src-tauri/src/{deep_draft,pill,runtime,approvals}.rs` (`approvals::Pending` moved where both can
-  use it; a key holder for this card beside the Edit form's), `app/web/src/pill/` (a new `AskCard.svelte`),
+- **Files:** `app/src-tauri/src/{deep_draft,pill,runtime,approvals}.rs` (a key holder for this card beside the Edit form's), `app/web/src/pill/` (a new `AskCard.svelte`),
   `app/ui-tests/`, `scripts/rig-e2e*.sh`, `scripts/rig-live*.sh`, `rig/live-checks.txt`. **No letter is added to the
   key tap** (R-27a).
 - **First failing test:** `pill::tests::enter_never_allows_a_call` (AC-26).

