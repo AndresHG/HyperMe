@@ -1274,9 +1274,9 @@ night_word() { # <checks> <final report> <unreliable> <quarantined>
 # travel, or the flick was not cold and is not measured (a long momentum that ends over warm rows
 # is still measured). In every frame the rows neither overlap
 # nor leave a gap in the viewport; between frames the first row in view never moves against the
-# flick (FLICK_SLACK_PT), nor jumps with it (FLICK_JUMP_PT, below); <cold> covers at least FLICK_MIN_SHARE of <up>'s distance, so measuring
-# rows on the way does not cut the momentum short. A flick that moved under FLICK_MIN_PT, or a
-# recording with too few frames, is not measured.
+# flick (FLICK_SLACK_PT), nor jumps with it (FLICK_JUMP_PT, below); <cold> covers at least
+# FLICK_MIN_SHARE of <up>'s distance, so measuring rows on the way does not cut the momentum short.
+# A flick that moved under FLICK_MIN_PT, or a recording with too few frames, is not measured.
 #
 # A jump with the flick (#1273): the list corrects its rows and its scroll position in one step, so
 # a correction kept leaves the rows moving as the flick does and only the scroll position is off the
@@ -1284,8 +1284,11 @@ night_word() { # <checks> <final report> <unreliable> <quarantined>
 # rows off it. So in a pair of frames where the row's move and the scroll's differ by over
 # FLICK_JUMP_PT, the row's must be the nearer of the two to a step of the flick: one of the three
 # pairs before or after where both agree, twice that (a frame dropped; the least likely) or none (a
-# frame with no scroll). A correction as large as the step itself cannot be told: red. It holds near the top too, where the list corrects while the scroll runs, and for the
-# list before #1273, which corrected in any frame.
+# frame with no scroll). A correction kept while the flick runs can still show as red, when it is as
+# large as the step or as small as the flick's own unevenness: the list makes one only near its top
+# (HistoryList.svelte), so these flicks stay away from there, and one that reaches the top needs
+# another rule. A lost correction taller than the viewport leaves no row in both frames: red when
+# the list scrolled under half the viewport between them.
 FLICK_SLACK_PT=0.5
 FLICK_JUMP_PT=1.5
 FLICK_MIN_PT=200
@@ -1318,6 +1321,8 @@ flick_stats() { # <recording> <direction 1|-1>
        lost: ([$pairs[] | select(.lost)] | length),
        against: ([$pairs[] | select(.moved != null and .moved * $dir < -$slack)] | first),
        jumped: ($jumps | first),
+       swapped: ([$pairs[] | select(.lost) | .lost as $i | ($f[$i][1] - $f[$i - 1][1]) as $by
+         | select(($by | fabs) < $f[$i][2] / 2) | {i: $i, by: $by}] | first),
        bad: ($bad | first), badcount: ($bad | length)}' "$1" 2> /dev/null
 }
 flick_verdict() { # <down> <up> <cold> <seen>
@@ -1369,6 +1374,10 @@ flick_verdict() { # <down> <up> <cold> <seen>
     fi
     if [ "$(jq '.jumped != null' <<< "$stats")" = true ]; then
       jq -r --arg n "$name" '"\($n): the row in view moved \(.jumped.moved) pt where the list scrolled \(.jumped.scrolled) at frame \(.jumped.i): a correction of the scroll was lost"' <<< "$stats"
+      red=1
+    fi
+    if [ "$(jq '.swapped != null' <<< "$stats")" = true ]; then
+      jq -r --arg n "$name" '"\($n): no row in view at frame \(.swapped.i - 1) was still there at frame \(.swapped.i), where the list scrolled \(.swapped.by) pt"' <<< "$stats"
       red=1
     fi
     if [ "$(jq '.bad != null' <<< "$stats")" = true ]; then

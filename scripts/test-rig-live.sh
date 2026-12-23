@@ -1113,13 +1113,14 @@ held 3 "issue 561: a run with no paste step outcome is not measured" 'rm paste/o
 # tall moving <points a frame> towards the end times <dir>, through a 600 pt viewport; the rows'
 # keys count from <first key> (0). A fault is overlap, gap or against, or a 40 pt correction of the
 # scroll (#1273): kept or lost, at frame 20 with the flick running or (-rest) three frames after it
-# stops at frame 34. Kept, only the scroll position moves; lost, only the rows do.
+# stops at frame 34. Kept, only the scroll position moves; lost, only the rows do. `lost-tall-rest`
+# is a lost one of 700 pt, over the viewport's height, so no row is in both frames.
 flick_file() {
   jq -n --argjson dir "$2" --argjson step "$3" --argjson n "$4" --arg fault "${5:-}" --argjson base "${6:-0}" '
     {posted: "posted 59 scroll events", wheel: 59,
      frames: [range(0; $n) as $i
        | (if $fault | endswith("-rest") then [$i, 34] | min else $i end) as $steps
-       | (if $i >= (if $fault | endswith("-rest") then 37 else 20 end) then $dir * 40 else 0 end) as $by
+       | (if $i >= (if $fault | endswith("-rest") then 37 else 20 end) then $dir * (if $fault | startswith("lost-tall") then 700 else 40 end) else 0 end) as $by
        | ($dir * $step * $steps + (if $fault | startswith("kept") then -$by else 0 end)) as $scroll
        | ($dir * $step * $steps + (if $fault | startswith("lost") then $by else 0 end)) as $s
        | ($s - ($s / 70 | floor) * 70) as $off
@@ -1158,6 +1159,7 @@ expect 0 "#1273: a correction of the scroll once the flick stops is green" flick
 expect 0 "#1273: a correction of the scroll near the top, with the flick running, is green" flick_is 0 "cold for" 30 kept
 expect 0 "#1273: a correction lost once the flick stops is red" flick_is 1 "moved -40 pt where the list scrolled 0 at frame 37: a correction of the scroll was lost" 30 lost-rest
 expect 0 "#1273: a correction lost with the flick running is red" flick_is 1 "moved -70 pt where the list scrolled -30 at frame 20: a correction of the scroll was lost" 30 lost
+expect 0 "#1273: a lost correction taller than the viewport is red" flick_is 1 "no row in view at frame 36 was still there at frame 37, where the list scrolled 0 pt" 30 lost-tall-rest
 expect 0 "#1191: a cold flick over rows drawn before is not measured" flick_is 3 "it was not cold" 30 "" '["r990","r991","r992","r993","r994","r995","r996","r997","r998","r999","r980","r981","r982"]'
 # Rows drawn before only where the momentum ends (the last fifth of the travel): still measured.
 expect 0 "#1191: a cold flick that ends over rows drawn before is measured" flick_is 0 "cold for" 30 "" '["r985","r984"]'

@@ -929,19 +929,30 @@ test('history-new-first-row-measured-near-the-top', async ({ page }) => {
   expect(first).toBe(0);
 });
 
-// The window gets wider: every row not drawn yet has another estimate, and what is in view stays.
+// The window gets wider, then narrow: every row not drawn yet has another estimate, and the first
+// row whole under the top edge, by place and not by order in the page, stays. (One cut by the edge
+// keeps its bottom.)
 test('history-resize-keeps-place', async ({ page }) => {
   await historyScroller(page);
   await page.evaluate(() => window.__scrollTo(60000));
   const row = () => page.evaluate(async () => {
     await new Promise((r) => setTimeout(r, 400));
     const top = document.querySelector('main').getBoundingClientRect().top;
-    const row = window.__row ??= [...document.querySelectorAll('#list .row')].find((r) => r.getBoundingClientRect().top >= top);
+    const row = window.__row ??= [...document.querySelectorAll('#list .row')].filter((r) => r.getBoundingClientRect().top >= top)
+      .sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top)[0];
     return row.isConnected ? row.getBoundingClientRect().top - top : null;
   });
   const was = await row();
   await page.setViewportSize({ width: 1200, height: 600 });
   expect(Math.abs((await row()) - was)).toBeLessThanOrEqual(1);
+  // Narrow enough that the page puts more above the list.
+  const above = () => page.evaluate(() => document.getElementById('list').offsetTop);
+  const wide = await above();
+  await page.evaluate(() => { window.__row = undefined; });
+  const then = await row();
+  await page.setViewportSize({ width: 760, height: 600 });
+  expect(Math.abs((await row()) - then)).toBeLessThanOrEqual(1);
+  expect(await above()).not.toBe(wide);
 });
 
 // An arrow key with height still waiting to go into the scroll: the row it selects is whole in

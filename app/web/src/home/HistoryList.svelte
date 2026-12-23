@@ -21,8 +21,9 @@
 
   const DAY_H = 40;
   /** The characters on a line of a row's text in a list this wide: 226 points go to the row's
-   *  other columns, about 16 to the word that did not fit, and a character takes about 6.1. */
-  const lineLength = (width: number) => (width - 242) / 6.1;
+   *  other columns, about 16 to the word that did not fit, and a character takes about 6.1. Never
+   *  near zero, where the page would hang on endless heights. */
+  const lineLength = (width: number) => Math.max(20, (width - 242) / 6.1);
   /** A row's height before it is drawn: padding, the app line, and its text's lines. */
   const estimate = (item: Item) => 42 + 19 * Math.max(1, Math.ceil((item.text || item.message || '').length / perLine));
   const OVERSCAN = 600;
@@ -145,11 +146,13 @@
     if (day !== today) today = day;
     const next = { top: scroller.scrollTop, height: scroller.clientHeight, offset: el?.offsetTop ?? 0, width: el?.clientWidth ?? 0 };
     if (next.width !== view.width) {
-      // Every row not drawn yet has another estimate: the first row in view keeps its place.
+      // Every row not drawn yet has another estimate, and what is above the list may change height:
+      // the first row in view keeps its place.
       const at = view.top - view.offset;
+      const lower = next.offset - view.offset;
       const first = visible.find((v) => 'item' in v.entry && v.top + height(v.entry) > at);
       view = next;
-      if (first && 'item' in first.entry) shift = tops[cards.index.get(first.entry.item.id)!]! - first.top;
+      if (first && 'item' in first.entry) shift = tops[cards.index.get(first.entry.item.id)!]! - first.top + lower;
       if (!settle) fold();
     } else if (next.top !== view.top || next.height !== view.height || next.offset !== view.offset) view = next;
     if (nearTop()) fold();
@@ -165,7 +168,9 @@
   }
 
   // Set while a scroll runs: the timer that ends it. The end waits for one more frame, which first
-  // tells of any scroll made while the page was too busy to hear it.
+  // tells of any scroll made while the page was too busy to hear it: in a real trackpad scroll the
+  // page's own scroll position can be behind what is on screen, which no headless test shows. Keep
+  // the frame and its cancel.
   let settle = 0;
   let ending = 0;
   function scrolled() {
