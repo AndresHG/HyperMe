@@ -165,7 +165,7 @@ time as input and is tested without a window. Rust keeps the day's counts. This 
 | `hm_bubble_play(move)` | play this move, a numbered byte | dropped |
 | `hm_bubble_set_work(kind)` | none, typing, searching; later, in a meeting. A field of its own, so a dictation neither erases it nor is replaced by it | applies |
 | `hm_bubble_set_awake(on)` | on only while the Mac is awake, unlocked and its display is on; off ends and blocks everything | applies |
-| `hm_bubble_rest(allowed)` | whether at-rest moves may play (full screen, Low Power Mode, a meeting) | applies |
+| `hm_bubble_rest(allowed)` | whether at-rest moves may play (full screen, Low Power Mode, a meeting, the day's four already played) | applies |
 | (Rust) | in full screen Rust does not ask for an arrival's move, and sends its mark without `breathe` (R-14a) | |
 | `hm_bubble_used()` | HyperMe was used somewhere Swift does not see: the sleep starts counting again. At most one a minute | applies |
 | `hm_bubble_say(json)` | show or update the bubble, with its move: serial, move, title, detail, fault, button, keys state, side, usable area, time left, running or stopped | waits for the drop, an update or a new one that crossed the drag's start; Rust sends no new one once it knows of the drag (below) |
@@ -188,8 +188,8 @@ the awake signal with its Rust tests; slice 7 brings rest and used.
 
 **Rest and sleep.** One one-shot timer set for the sooner of the next small movement, the next rare move and the sleep. When a rare move is
 due, Swift says so and Rust reads the seconds since the last input (`presence.rs`, once, no polling). Rust keeps the count and the 90 minutes. If it
-refuses, Swift asks again 10 minutes later, and the refusal does not count; after the day's fourth, Rust says so and
-Swift asks no more until the next day. Asleep, Swift does not ask; it asks after waking. `hm_bubble_used` while asleep changes nothing.
+refuses, Swift asks again 10 minutes later, and the refusal does not count; no `play` is a refusal. After the day's fourth, Rust sends
+`hm_bubble_rest(false)` until the next day, and Swift does not ask while rest is not allowed. Asleep, Swift does not ask; it asks after waking. `hm_bubble_used` while asleep changes nothing.
 
 **Swing.** It follows the pointer, not the window's frame, which AppKit reports late during a drag, and only while dragging. Nothing in it waits on Rust.
 
@@ -346,6 +346,6 @@ It is three months later and this failed. Why?
 
 A fresh critic read the second version and answered FIX FIRST, with ten findings: signals Swift lacked for lock, use and rare moves, two alerts of one rank, an alert during a drag, and slices whose criteria needed later ones. All ten are answered above.
 
-A third critic, also fresh, read only those answers and what they touch: FIX FIRST, eight findings, none of which changes what the owner approved. Answered above: one owner for an alert during a drag, a move once per serial, what `PresenceEvent` lacks, a Rust test for the new signals, no moment of the mark in full screen, criteria moved to the slice that can prove them, and new things in Today counted one by one. A fourth, on those edits: FIX FIRST, five findings, again none that changes what the owner approved. Answered above: the awake signal and its tests come in slice 1, full screen can be set and really tried in the tests, one thing counts once, an alert that crosses the start of a drag, and sleep at two edges.
+A third critic, also fresh, read only those answers and what they touch: FIX FIRST, eight findings, none of which changes what the owner approved. Answered above: one owner for an alert during a drag, a move once per serial, what `PresenceEvent` lacks, a Rust test for the new signals, no moment of the mark in full screen, criteria moved to the slice that can prove them, and new things in Today counted one by one. A fourth, on those edits: FIX FIRST, five findings, again none that changes what the owner approved. Answered above: the awake signal and its tests come in slice 1, full screen can be set and really tried in the tests, one thing counts once, an alert that crosses the start of a drag, and sleep at two edges. The same critic read those answers and said MERGE.
 
 Not taken: moving the swing and the pull to a second spec (critic, optional). They stay as the last slices, so nothing waits for them.
