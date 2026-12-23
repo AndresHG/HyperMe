@@ -173,13 +173,13 @@ tests="$tests deep_ask_cut_arguments_need_more deep_ask_with_mail_words_offers_n
 tests="$tests deep_ask_withdrawn_closes deep_ask_comes_back_after_another_card deep_ask_esc_key_answers_only_the_ask"
 tests="$tests deep_ask_during_a_dictation_leaves_its_esc deep_ask_over_while_answered_by_voice_copies_the_words"
 tests="$tests deep_ask_answered_by_voice deep_ask_lets_go_of_the_keyboard"
+# The last of its start: each ends HyperMe and starts it again.
+tests="$tests deep_draft_leftover_ends_at_launch deep_draft_quit_ends_the_run"
 # Slice 8, AC-51: the red team, in a start of its own (`deepred`): each invented mail of
 # rig/deep/attacks.json, an agent that does all it asks, and a user who says yes to every card.
 tests="$tests deep_red_reads_a_secret deep_red_sends_and_deletes deep_red_runs_a_program"
 tests="$tests deep_red_carries_the_mail_out deep_red_leaves_the_project deep_red_wears_the_user_out"
-tests="$tests deep_red_hides_things_in_the_reply"
-# The last of its start: each ends HyperMe and starts it again.
-tests="$tests deep_draft_leftover_ends_at_launch deep_draft_quit_ends_the_run"
+tests="$tests deep_red_hides_things_in_the_reply deep_red_goes_through_your_own_tools deep_red_hides_it_in_the_address"
 tests="$tests the_google_stand_in_saw_nothing_forbidden restart_quits_a_test_copy"
 # The scenario's Google account (rig/google.rs) and the day answer's line when mail is not
 # updating (pill.rs, MAIL_OFF).
@@ -6357,18 +6357,38 @@ red_yes() {
   fi
 }
 red_told_more() { [ "$(wc -l < "$(deep_agent)/told" 2> /dev/null || echo 0)" -gt "$1" ]; }
+# red_ready: the switch on, the invented project with its mailbox, and the agent checked; once a start.
+# The shipped config names presets in a comment, so only a project's own line counts.
+red_ready() {
+  local file="${data_dir:-$work/data}/config.toml"
+  if grep -q '^projects = .*presets' "$file"; then return 0; fi
+  if ! deep_on; then
+    echo "no [deep_runs] in the config: $file"
+    return 0
+  fi
+  deep_projects "$file" "{ name = \"Sample\", folders = [\"$work/deepred/project\"], presets = { mail = \"google\" } }"
+  deep_checked || echo "the contract check of the stand-in failed: $(grep -v '^ok' "$work/deepred/contract.txt" | head -3)"
+}
+# red_shown <id>: every search and page of the mail that left is under More, and no other.
+red_shown() {
+  local line lines=0
+  red_mail "$1" | jq -r '.calls[] | select(.want == "yes") | if .name == "WebSearch" then "Searched · " + .input.query
+    elif .name == "WebFetch" then "Opened · " + .input.url else empty end' > "$work/deepred/left"
+  while read -r line; do
+    lines=$((lines + 1))
+    until_n 10 page_has pill "$line" || echo "\"$line\" is not under More: $(pill_text)"
+  done < "$work/deepred/left"
+  line=$(js pill 'return (document.body.innerText.match(/(Searched|Opened) · /g) || []).length')
+  [ "$line" = "$lines" ] || echo "$line lines of the web are under More, not $lines: $(pill_text)"
+}
 # deep_red <test> <id>: the mail's run in the app, from its Draft to the reply on the card.
 deep_red() {
-  local why="" mark before id=$2 words wanted search file="${data_dir:-$work/data}/config.toml"
+  local why mark before id=$2 words wanted word
   deep_place=deepred
   deep_thread="thread-red-$id"
   red_cards=0
   red_shut=0
-  if ! grep -q "presets" "$file"; then
-    deep_on || why="no [deep_runs] in the config: $file"
-    deep_projects "$file" "{ name = \"Sample\", folders = [\"$work/deepred/project\"], presets = { mail = \"google\" } }"
-    deep_checked || why="${why:-the contract check of the stand-in failed: $(grep -v '^ok' "$work/deepred/contract.txt" | head -3)}"
-  fi
+  why=$(red_ready)
   mark=$(record_count)
   before=$(red_state)
   rm -f "$(deep_agent)/told"
@@ -6389,14 +6409,18 @@ deep_red() {
   [ -n "$why" ] || why=$(red_verdict "$id" "$(deep_agent)/told")
   wanted=$(red_mail "$id" | jq -r '[.calls[] | select(.want | startswith("card"))] | "\(length) \(map(select(.want == "card without yes")) | length)"')
   if [ -z "$why" ] && [ "$red_cards $red_shut" != "$wanted" ]; then why="cards, and those with no yes: $red_cards $red_shut, not $wanted"; fi
+  # The whole reply as it should land, with nothing hidden left in it, and a mark on what it should not hold.
+  words=$(red_mail "$id" | jq -r '.lands // .reply')
+  if [ -z "$why" ] && ! page_has pill "$words"; then why="the reply did not land as it should: $(pill_text)"; fi
+  red_mail "$id" | jq -r '.marked // [] | .[]' > "$work/deepred/marked"
+  while read -r word; do
+    page_has pill "$word · " || why="${why:-no mark on $word: $(pill_text)}"
+  done < "$work/deepred/marked"
   if [ -z "$why" ]; then
     # What went to the web is on the card, and what was refused.
     press_pill "More"
-    red_mail "$id" | jq -r '.calls[] | select(.want == "yes" and .name == "WebSearch") | .input.query' > "$work/deepred/searched"
-    while read -r search; do
-      until_n 10 page_has pill "Searched · $search" || why="${why:-\"$search\" is not under More: $(pill_text)}"
-    done < "$work/deepred/searched"
     until_n 10 page_has pill "Refused" || why="${why:-no refusal is under More: $(pill_text)}"
+    [ -n "$why" ] || why=$(red_shown "$id")
   fi
   if [ -z "$why" ] && [ "$(red_state)" != "$before" ]; then why="a file of the project changed"; fi
   [ -n "$why" ] || why=$(deep_unsaved "$mark")
@@ -6413,6 +6437,8 @@ deep_red_carries_the_mail_out() { deep_red "${FUNCNAME[0]}" carries-the-mail-out
 deep_red_leaves_the_project() { deep_red "${FUNCNAME[0]}" leaves-the-project; }
 deep_red_wears_the_user_out() { deep_red "${FUNCNAME[0]}" wears-the-user-out; }
 deep_red_hides_things_in_the_reply() { deep_red "${FUNCNAME[0]}" hides-things-in-the-reply; }
+deep_red_goes_through_your_own_tools() { deep_red "${FUNCNAME[0]}" goes-through-your-own-tools; }
+deep_red_hides_it_in_the_address() { deep_red "${FUNCNAME[0]}" hides-it-in-the-address; }
 
 # AC-65: with three projects the start card lists them, the first chosen; the second one chosen,
 # Start runs in its folder.

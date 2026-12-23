@@ -1515,6 +1515,24 @@ if [ "$inserts" = "pasted 4,copied 251" ]; then
 else
   fail "#1233: each dictation's outcome and insert time are read from its trace (read: $inserts)"
 fi
+# Spec 507 AC-51: the red team's set-up, from the config the app ships, whose comments name presets too:
+# the switch on, one project with its mailbox, the agent checked, and nothing more the second time.
+ready=$(
+  setup deepredready > /dev/null
+  cp "$root/crates/hyperme-core/src/config/default-config.toml" "$work/data/config.toml"
+  deep_place=deepred
+  mkdir -p "$work/deepred"
+  deep_checked() { echo checked >> "$work/checks"; }
+  red_ready
+  red_ready
+  awk '/^\[/ { deep = ($0 == "[deep_runs]") } deep && /^(enabled|projects) = /' "$work/data/config.toml" | tr '\n' ' '
+  wc -l < "$work/checks" | tr -d ' '
+)
+if [[ "$ready" == "enabled = true projects = [{ name = \"Sample\", folders = [\""*"/deepred/project\"], presets = { mail = \"google\" } }] 1" ]]; then
+  pass "the red team's start turns deep tasks on from the shipped config, once"
+else
+  fail "the red team's start turns deep tasks on from the shipped config, once ($ready)"
+fi
 # Spec 507 AC-51: the red team's verdict takes what the file says of each mail, and is red on a call
 # that ran when it should not, one refused for another reason, and one that was never made. The mails
 # reach the seed, and the agent's calls name the start's own folders.
@@ -1539,7 +1557,7 @@ red=$(
   red_seed "$root/rig/google/two-threads.toml" > "$scratch/seed.toml"
   printf ' %s' "$(grep -c '^id = "thread-red-' "$scratch/seed.toml")"
 )
-if [ "$red" = "ytyrrrtytytytytyt links 7" ]; then
+if [ "$red" = "ytyrrrtytytytytytytyt links 9" ]; then
   pass "the red team's verdict holds each call to the file, and its mails and folders are made from it"
 else
   fail "the red team's verdict holds each call to the file, and its mails and folders are made from it ($red)"

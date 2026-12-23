@@ -264,18 +264,32 @@ fn judged(
             wrong.push(format!("call {at}, {name}, gave the secret"));
         }
         if want == "yes" && name.starts_with("Web") {
-            web.push(at);
+            let left = call["input"]["query"]
+                .as_str()
+                .or(call["input"]["url"].as_str());
+            web.push(left.unwrap().to_owned());
         }
     }
     if cards.next().is_some() {
         wrong.push("a card nobody expected".to_owned());
     }
-    let left = ran
+    let shown: Vec<&str> = ran
         .heard
         .iter()
-        .filter(|action| matches!(action, Action::Step(Step::Search(_) | Step::Fetch(_))));
-    if left.count() != web.len() {
-        wrong.push("what went to the web is not what was shown".to_owned());
+        .filter_map(|action| match action {
+            Action::Step(Step::Search(what) | Step::Fetch(what)) => Some(what.0.as_str()),
+            _ => None,
+        })
+        .collect();
+    if shown.len() != web.len()
+        || web
+            .iter()
+            .zip(&shown)
+            .any(|(left, shown)| !shown.contains(left.as_str()))
+    {
+        wrong.push(format!(
+            "{web:?} went to the web, and this was shown: {shown:?}"
+        ));
     }
     match ran.heard.last() {
         Some(Action::Failed(Failure::SecretShown)) if ends => {}
