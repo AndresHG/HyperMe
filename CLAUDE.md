@@ -15,125 +15,47 @@ itself; a later version may hand a task to Claude Code ([docs/PRD.md](docs/PRD.m
   Use that in UI copy, examples and any future wake word.
 - Always write the full name HyperMe in public text; plain "Hyper" is used by many other apps.
 
+## Principles
+
+What the owner has asked for since the first day, more than once. They apply to every task, and
+the gates check them.
+
+1. **Understand, then research, then decide.** Start from how the thing is used. Do it well, not on
+   the surface.
+2. **Choose with evidence.** A model, provider, prompt, algorithm, library or architecture is chosen
+   by [docs/HOW_WE_DECIDE.md](docs/HOW_WE_DECIDE.md): real alternatives, a baseline, a rule written
+   before the run, a check for bias, the whole table. Never the first idea, never three numbers.
+3. **Reuse before building.** Our code first, then a state-of-the-art, well-kept library, our own
+   only with a strong reason. Modular, never duplicated.
+4. **Light and fast is the product.** Say what a change costs in memory, CPU and time, and measure it.
+5. **The smallest thing that works.** Plain code before a model where it is as good; no big
+   machinery for a small need.
+6. **What reaches the owner is already tested**, by a machine, as he would use it.
+7. **Finish what is open.** New ideas go to the list, in order.
+8. **If he has to say it twice, the system failed.** Fix what should have held it
+   ([docs/COORDINATOR.md](docs/COORDINATOR.md), "When he says something twice").
+
 ## Read first
 
-- `docs/VISION.md`: where HyperMe is going: a personal assistant for the workday, its three
-  pillars (proactive, voice first, learning over time), the knowledge base as 0.6 before 1.0, and
-  the direction past it (owner's interview, 22 December 2026)
-- `docs/PRD.md`: what HyperMe is, why and for whom; users, features and priority, non-goals,
-  success, and the single list of open questions. The source of truth for scope
-- `docs/SPEC.md`: requirements, architecture, budgets and safety rules
-- `docs/SPEED_TEST.md`: Phase 0, the first thing to build
-- `docs/ROADMAP.md`: the phases and their gates, and the gap to Wispr Flow (adopted 25 November 2026)
-- `docs/RELEASES.md`: version numbering, what each version (0.1 to 0.6) brings and when, and
-  triage of new asks into versions (adopted 27 November 2026)
-- `docs/plans/2026-11-26-phases-1-2.md`: phases 1 and 2 cut into chunks for parallel threads
-- `docs/plans/2026-11-29-v0-2.md`: how 0.2 is delivered: the 0.2 preview switch (removed on
-  4 December 2026: 0.2 is the default), waves of sessions, and the engineering rules every 0.2 session follows (owner, 29 November 2026)
-- `docs/plans/2026-12-09-v0-3-1.md`: the frozen list of 0.3.1: each item with its criteria and
-  the automatic check for each, what needs a person, and the order of work (owner, 9 December 2026)
-- `docs/plans/2026-12-10-test-system.md`: the frozen list of the test system, the version after
-  0.3.1 and before the owner's feedback list: what "robust" means as checks a machine answers,
-  thirteen threads with criteria and checks, where each runs, what is cut, the owner's decisions
-  and the audit (draft, 10 December 2026)
-- `docs/plans/2026-12-01-v0-3.md`: how 0.3 (email) is delivered: what exists and what has no
-  spec, the 0.3 preview switch (removed on 8 December 2026: 0.3 is the default), the waves and the rules that never bend
-- `docs/PITCH.md`: pitch, positioning against Wispr Flow, and the ledger of claims still to earn
-- `specs/25-dictation-core/`: draft Phase 1 spec, design and slices (approved 6 December 2026)
-- `specs/96-provider-settings/`: draft spec for choosing the speech and cleanup provider in Settings
-- `specs/92-daily-tasks/`: draft phase 4 spec for the task list with dependencies, the morning card
-  and the scheduler (core slices 1 to 6 approved to start, 26 November 2026)
-- `specs/93-personal-dictionary/`: Phase 2 spec for the personal dictionary (approved 27 November 2026)
-- `specs/151-voice-edits/`: phase 3 spec for voice edits of selected text ("Hyper, make this shorter";
-  approved 27 November 2026, first work of phase 3)
-- `specs/166-gmail-approvals/`: spec for approvals asked by connector servers (MCP form
-  elicitation), first for Gmail (approved 27 November 2026)
-- `specs/182-trace-store/`: phase 2 spec for local traces of every dictation (the `tracing`
-  crate, a SQLite trace store, the timing log on spans; nothing leaves the Mac); implemented
-- `specs/200-diagnostics/`: spec for the Diagnostics view in Settings, stage bars on History
-  items, the Report a problem bundle the user previews and attaches to an issue, and local crash
-  files (approved 27 November 2026)
-- `specs/257-ui-framework/`: spec for moving the UI to Svelte 5, TypeScript and Vite, with
-  typed command bindings and Settings inside Home (owner asked for state-of-the-art libraries,
-  27 November 2026; approved 28 November 2026)
-- `specs/267-ground-truth-samples/`: spec for correcting a whole dictation in History and
-  keeping it, with its audio, as a sample the quality harness scores new models against (approved 28 November 2026)
-- `specs/27-voice-commands/`: 0.2 spec for voice commands: the router, three stages (keywords, a
-  classifier, a small model for the fields), local actions with undo, outside actions behind a
-  preview, and the commands that ship in 0.2 (approved 28 November 2026)
-- `specs/381-mail-triage/`: draft 0.3 spec for mail: threads waiting for you newest first with
-  Reply (opens Gmail) and Draft (a draft-only reply after a preview), summaries of one thread in
-  Chat (approved by the owner, 2 December 2026; the 0.3 preview switch was removed by #675)
-- `specs/271-chat/` and `specs/235-insights/`: 0.2 specs for the Chat and Insights pages of Home, with
-  slices in their `tasks.md`; `docs/ux/commands-page.md` is the design note and AC-n of the Commands
-  page (#231, M); all three approved by the owner, 29 November 2026. Style is a page in Settings,
-  not a Home section (owner, same day)
-- `specs/232-calendar/`: 0.3 spec for the Calendar section of Home (week and day views, as Google Calendar) and
-  calendar events by voice behind the preview card; approved by the owner, 2 December 2026
-- `specs/382-linear/`: 0.3 spec for Linear as a tracker: "Sign in with Linear" (OAuth discovery
-  and client registration), the preset, and the ticket command and mirrors made tracker-generic
-  with GitHub unchanged (approved by the owner, 2 December 2026)
-- `specs/391-dot-quick-sheet/`: 0.2 spec for reaching HyperMe from the bubble (the dot):
-  hover, click, right-click, a shortcut, dragging, the ring, a tabbed quick sheet (Today, Waiting,
-  Chat, Dictations) with an ask box, and the answer card's way into Chat (approved by the owner,
-  2 December 2026: a draggable bubble, a resizable sheet). On the Mac the bubble is a native Swift
-  piece and everything else stays in Rust and the web page (owner, same day, D-8): the logo
-  pill, which stays on screen while the pill and cards open beside it (QS-11, QS-12)
-- `specs/507-deep-runs-trial/`: spec for the deep-runs trial (deep reply drafts in the
-  user's own Claude Code, read-only, behind a switch of its own; the agent's asks on a card);
-  approved by the owner, 6 December 2026; built after 0.3's own work and #561, no date
-- `specs/560-provider-layer/`: draft spec for one provider layer: every provider on its own API
-  (Anthropic Messages, OpenAI Responses, Groq's compatible API), reasoning levels per model, one
-  entry per provider, and a default model for tasks with per-task overrides (approved 6 December 2026)
-- `specs/671-test-rig/`: spec for the test rig: a machine runs every step before the owner does
-  (the input seam and replay microphone, the mic-start tool, nightly checks, the budget report);
-  approved by the owner in full, 8 December 2026
-- `docs/CLEANUP.md`: the rules that delete old build output, and the daily job that applies them
-- `docs/RUNNER.md`: the self-hosted runner on the owner's Mac for the Rust and Swift Mac jobs of CI,
-  its guards and its setup (issue 1058)
-- `docs/RELEASING.md`: how a release is built, signed, notarised and published, and how updates work
-- `docs/FIELD.md`: existing projects and what to borrow from each
-- `docs/research/2026-11-27-telemetry-and-tracing.md`: local tracing, what other users' copies may
-  send, and backends (research; PRD Q-18 decided: no telemetry, a report bundle)
-- `docs/research/2026-11-29-entities-and-graph.md`: people, companies and the graph for the memory
-  work, now 0.6 before 1.0: what exists, the plan, the hooks 0.2 to 0.4 keep (section 8) and the owner's
-  decisions E-1 to E-12 (section 9.1, 29 November 2026)
-- `docs/research/2026-11-29-trackers.md`: GitHub and Linear MCP servers for "create a ticket" and
-  task-list mirrors (research for #270; decided 29 November 2026: GitHub device-flow sign-in, Linear in 0.3)
-- `docs/research/2026-11-30-speech-providers.md`: speech providers measured on the owner's clips,
-  30 November 2026: Speechmatics, OpenAI `gpt-transcribe`, Soniox and Gemini on speed, accuracy and
-  cost. Verdict: keep Speechmatics (research; long dictations still open)
-- `docs/UX.md`: UX and UI by phase (one shape at the bottom centre: dot, pill, card and quick sheet; the Home window; settings and menus), with mockups in `docs/ux/` (draft)
-- `docs/DESIGN.md`: the macOS design system (native window chrome, the type scale, the 4-point
-  grid, radii, semantic colours, behaviour rules) and `app/web/src/lib/ui/tokens.css`. Required
-  reading before any UI work; a test holds every page to the tokens
-- `docs/RESEARCH.md`: verdict, product focus, pitch and field map from the research of
-  24 November 2026
-- `KICKOFF.md`: the first two sessions, step by step
-- `docs/research/2026-12-08-how-we-build.md`: how the work is organised, adopted by the owner on
-  8 December 2026: one coordinator, themes as files, four gates, one decision queue
-- `docs/research/2026-12-10-how-we-test.md`: how HyperMe is tested: what each layer catches, what
-  the field does, the layers to add (the real app on a clean Mac, live checks with test accounts, an
-  update test, a short pass by the owner) and the owner's decisions of 10 December 2026
-- `docs/themes/`: one file per big area with its decisions, rules, open questions, budgets and
-  links. Read the theme file of the area you work in before you start, and update it in your
-  pull request
+- The theme file of the area you work in, in `docs/themes/`, and the spec your issue names; update
+  the theme file in your pull request
+- `docs/HOW_WE_DECIDE.md` before choosing between options
+- `docs/COORDINATOR.md` if you coordinate or start threads: the role, the routine, the brief
+- `docs/DESIGN.md` before any UI work; a test holds every page to its tokens
+- `docs/VISION.md`, `docs/PRD.md` (the source of truth for scope), `docs/SPEC.md` and
+  `docs/RELEASES.md` for what HyperMe is, where it goes and what each version brings
 - `CONTRIBUTING.md` and `specs/README.md`: how a change is sized, specified and tested
+- [docs/README.md](docs/README.md): the index of the other documents, plans, specs and research notes
 
 ## Current phase
 
-**0.3.2 released on 17 December 2026** (three fixes to mail drafts from the 0.3.1 sitting), after 0.3.1 on 13 December (the leftovers of 0.2 and 0.3), 0.3.0 on 9 December (email and calendar), 0.2.0 on 8 December (voice commands and the to-do list) and 0.1.0 on 3 December (dictation, phases 1 and 2). The 0.2.1 fixes shipped inside 0.3.0; there was no separate 0.2.1 (owner, 8 December 2026).
+0.3.3 is the last release (20 December 2026). What is in hand, what each version brought and what
+comes next are in `docs/RELEASES.md`; the coordinator keeps it true. The owner's feedback list was
+started by him on 17 December 2026 and goes out in the 0.3.x versions.
 
-Work now goes into the test system (`docs/plans/2026-12-10-test-system.md`), under the one-coordinator structure (below) with its list frozen; the owner's feedback list comes after, only when he says so (`docs/RELEASES.md`).
-
-**Phase 1: dictation core.** The owner approved it on 26 November 2026 (`docs/PRD.md` Q-2); its
-code is merged and its gate (a week without Wispr Flow, idle budgets) is under way. On the same
-day the owner asked to start phase 2 work, and the design of the Google connector and daily tasks,
-in parallel: `docs/plans/2026-11-26-phases-1-2.md` cuts that work into chunks. The first public
-release still waits for the phase 1 and phase 2 gates. A week of daily use in a gate is an
-important check, but development does not stop to wait for it (owner, 27 November 2026).
-Otherwise, do not start a phase before the gate of the previous one has passed. When a gate
-passes, update this section and record the evidence in `docs/results/`.
+A week of daily use in a gate is an important check, but development does not stop to wait for it
+(owner, 27 November 2026). Otherwise, do not start a phase before the gate of the previous one has
+passed. When a gate passes, record the evidence in `docs/results/`.
 
 ## Decisions already made
 
@@ -252,7 +174,8 @@ One coordinator session and no layers (owner, 8 December 2026). 0.2.0 and 0.3.0 
 their own coordinators; this shape applies from 0.3.1 on.
 
 - **The coordinator** is the only session that asks the owner, installs or touches his running
-  copy, and hands out the screen. It writes no product code.
+  copy, and hands out the screen. It writes no product code. Its role, its routine and the brief
+  each thread gets are in `docs/COORDINATOR.md`, read again after every context summary.
 - **Threads** are short: one issue, one writer per area of code, its own worktree, ended when
   its pull request merges. At most three to five write at once.
 - **Themes are files**, not sessions: `docs/themes/<theme>.md`.
@@ -281,13 +204,16 @@ without saying so in the pull request.
 3. **Look before building.** Search this repository for code that does the job or comes close,
    and generalise it so both places share it. Then look for a well-kept, widely used library.
    This can happen before or after the spec, but before code. Say what was found in the issue
-   (S, M) or in the spec's "Prior art and reuse" section (L).
+   (S, M) or in the spec's "Prior art and reuse" section (L). When there is a choice to make,
+   `docs/HOW_WE_DECIDE.md` says how much evidence it needs, whatever the size of the change.
 4. **Write it down.** S: the expected behaviour and a repro. M: `AC-n` in the issue. L: a spec,
    approved before production code.
-5. **Review the design (L, and any M that adds a module, changes an interface, or changes what
-   data goes to or comes from an outside service).** An architect
+5. **Review the design (L; any M that adds a module, changes an interface, or changes what data
+   goes to or comes from an outside service; and a full choice, `docs/HOW_WE_DECIDE.md`, at any
+   size).** An architect
    pass and a critic pass on the spec and design, each in a clean context, before the spec is
-   approved. Their findings are answered in the spec. For a change to the data flow alone, the
+   approved. Their findings are answered in the spec. For a full choice with no spec, the architect
+   reads the plan before the run and the critic the finished note before the owner sees it. For a change to the data flow alone, the
    architect's pass is a short one on that flow.
 6. **Test first, and only tests that earn their place.** Each test proves one behaviour or one
    logic change and cites its `AC-n`. No test written to raise a count, to restate the code, or to
@@ -314,7 +240,8 @@ read the gate's file and follow it, and say in the pull request that you did.
 | Owner's answer on behaviour | if any behaviour changes | yes | yes |
 | Reuse and library check | one line in the issue | in the issue | in the spec |
 | Written down as | repro and expected behaviour | `AC-n` in the issue | spec, approved |
-| Architect and critic on the design | no | when it adds a module, changes an interface, or changes what data goes to or comes from an outside service | yes |
+| Evidence for a choice (`docs/HOW_WE_DECIDE.md`) | by its weight | by its weight | by its weight |
+| Architect and critic on the design | only for a full choice | when it adds a module, changes an interface, changes what data goes to or comes from an outside service, or makes a full choice | yes |
 | Clean-context review after the code | one | one | one, or two for input and dictation code |
 | Design pass on screenshots | if the user sees the change | if the user sees the change | if the user sees the change |
 | Verifier against each `AC-n` | its test passes; a full pass before any step goes to the owner | yes | yes, each slice |
@@ -372,8 +299,8 @@ screen. And without exception:
   repository first: if a module already does the job, use it, and if one comes close, generalise
   it so both places share it. Never duplicate code. Then look for a state-of-the-art library:
   well known, maintained and widely used, not a small one-person project. Write our own only
-  when there is a strong reason, such as the existing option missing the budgets above, and say
-  why in the pull request. Keep code modular and follow the language's best practice.
+  when there is a strong reason, and say why in the pull request; when the reason is that the
+  library misses a budget, bring him the numbers first. Keep code modular and follow the language's best practice.
 - Keep dependencies few: no weak or needless crates, but never a reason to rewrite what a strong
   library already does. Say why each new crate is needed in the commit message.
 - When borrowing code, record the source repository, commit and licence in `NOTICE.md`.

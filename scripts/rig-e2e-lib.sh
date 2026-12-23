@@ -3326,7 +3326,8 @@ CHAT_Q4="what is the longest river in europe"
 CHAT_A4="The longest river in Europe is the Volga, which runs for about three thousand five hundred kilometres through Russia from the hills north west of Moscow down to the Caspian Sea, and carries more water than any other river on the continent."
 CHAT_Q5="where can I read about leap years"
 CHAT_LINK="https://docs.example.com/leap-years"
-CHAT_A5="You can read about leap years at $CHAT_LINK and in any good almanac."
+# #1161: the link ends a sentence, so its full stop is never part of the link the click opens.
+CHAT_A5="You can read about leap years at $CHAT_LINK. Any good almanac has them too."
 CHAT_STREAM_Q="how many days are in a leap year"
 CHAT_STREAM_A="A leap year has three hundred and sixty six days, one more than a common year, because February gets a twenty ninth day to keep the calendar in step with the seasons."
 # shellcheck disable=SC2034 # the cleanup stand-in's scripted answer (scripts/rig-e2e.sh)

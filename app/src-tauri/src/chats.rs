@@ -1674,7 +1674,7 @@ mod tests {
     use hyperme_core::commands::tools::Tool;
     use hyperme_core::config::{Config, Retention};
     use hyperme_core::traits::{DictationId, Error, ErrorKind};
-    use hyperme_platform::history::{HistorySettings, SqliteHistory, TurnState};
+    use hyperme_platform::history::{ChatSettings, HistorySettings, SqliteHistory, TurnState};
     use tokio::sync::mpsc::UnboundedSender;
 
     use super::{Setup, Threads, run_question};
@@ -1763,7 +1763,17 @@ mod tests {
             retention: Retention::Days(30),
             size_limit_bytes: 1 << 30,
         };
-        Mutex::new(SqliteHistory::open(&dir, settings).unwrap())
+        Mutex::new(
+            SqliteHistory::open(
+                &dir,
+                settings,
+                ChatSettings {
+                    keep: true,
+                    retention: Retention::Unlimited,
+                },
+            )
+            .unwrap(),
+        )
     }
 
     /// A model that fails with a body, never answers, or answers.

@@ -2901,7 +2901,7 @@ reasoning = ["off"]
             body,
             serde_json::json!({"event": {"event": "tab", "n": 1}, "delivered": false, "why": "no panel"})
         );
-        let (status, _) = panel_request(&post("/rig/panel/11", ""), None).unwrap();
+        let (status, _) = panel_request(&post("/rig/panel/12", ""), None).unwrap();
         assert_eq!(status, "409 Conflict");
         for (path, body) in [
             ("/rig/panel/2", r#"{"n":7}"#),
