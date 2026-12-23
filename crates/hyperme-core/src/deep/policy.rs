@@ -192,7 +192,7 @@ pub enum Refusal {
     Address,
     /// An earlier call has not answered yet, so its text cannot be compared.
     Waiting,
-    /// More text was read than HyperMe keeps to compare.
+    /// More was read than HyperMe can compare: too much text, or a page or picture.
     TooMuchRead,
 }
 
@@ -211,7 +211,7 @@ impl Refusal {
             Refusal::Carries(carried) => carried.words(),
             Refusal::Address => "not a public https address",
             Refusal::Waiting => "an earlier call has not answered yet",
-            Refusal::TooMuchRead => "the run has read too much to check what leaves",
+            Refusal::TooMuchRead => "the run has read more than can be checked against what leaves",
         }
     }
 }

@@ -2,6 +2,7 @@
 //! know (spec 507, R-21 to R-31). One shows at a time, in order.
 
 use std::collections::VecDeque;
+use std::fmt;
 use std::time::Duration;
 
 use serde_json::Value;
@@ -33,7 +34,7 @@ pub enum Asked {
     },
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Question {
     pub text: String,
     /// Empty when only a typed answer will do.
@@ -41,10 +42,23 @@ pub struct Question {
     pub several: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Choice {
     pub label: String,
     pub description: String,
+}
+
+/// The agent's words, which may be the task's (R-37).
+impl fmt::Debug for Question {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("(private)")
+    }
+}
+
+impl fmt::Debug for Choice {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("(private)")
+    }
 }
 
 /// The user's answer to one question: options by place, or their own words.
