@@ -42,3 +42,23 @@ nice -n 10 .venv/bin/python llm_bench.py mlx-community/Qwen3-4B-Instruct-2507-4b
 
 Python is used here because the MLX model ports are Python packages. The product stays Rust
 (`CLAUDE.md`); this folder is a measurement tool only.
+
+## Several recognizers at once, live (T-1)
+
+`apple/live.swift` feeds files to several of Apple's recognizers at real speed; `live_bench.py` makes the invented speech
+with macOS voices, runs the cases and prints the table. Results:
+`docs/results/2026-12-23-two-recognizers.md`. Files only: no microphone, no permission, no key.
+
+```bash
+xcrun swiftc -parse-as-library -O apple/live.swift -o apple/applelive && python3 live_bench.py clips
+```
+
+```bash
+python3 live_bench.py run 3 && python3 live_bench.py table
+```
+
+The English half may download Apple's English model through macOS, so it needs the owner's yes. About 30 minutes:
+
+```bash
+python3 live_bench.py english && python3 live_bench.py table
+```

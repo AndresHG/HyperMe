@@ -1,0 +1,9 @@
+Buenos días a todos. Hoy quiero repasar el estado de la nueva página de reservas y decidir qué dejamos para la próxima semana. Empiezo yo y luego me contáis cómo vais.
+La parte del calendario ya funciona en el ordenador, pero en el teléfono los botones quedan demasiado juntos. Una clienta nos escribió ayer porque reservó el día equivocado sin darse cuenta.
+Yo me encargo de cambiar el tamaño de los botones antes del viernes. No es difícil, pero necesito que alguien lo pruebe en un teléfono pequeño, porque el mío es grande y no se nota.
+También tenemos pendiente el correo de confirmación. Ahora mismo llega con el nombre del hotel, pero no dice la dirección ni la hora de entrada, y la gente llama para preguntarlo.
+Mi propuesta es añadir la dirección, la hora y un enlace al mapa. No quiero meter publicidad en ese correo. La gente lo abre con prisa y tiene que encontrar lo importante enseguida.
+Sobre los pagos, el banco nos ha dicho que no podemos guardar los datos de la tarjeta. Tenemos que usar su formulario, aunque sea más feo. Prefiero algo feo y seguro que bonito y peligroso.
+Marta, tú conoces bien ese formulario. ¿Podrías preparar una prueba con una compra pequeña? Si funciona, lo enseñamos en la reunión del martes y lo publicamos por la tarde.
+Por último, las fotos de las habitaciones pesan demasiado y la página tarda en abrirse. Podríamos reducirlas sin que se note la diferencia. Creo que con eso ganamos bastante velocidad.
+Entonces queda así. Yo cambio los botones y el correo, Marta prueba el pago, y las fotos las dejamos para después si no da tiempo. ¿Alguien ve algún problema con este plan?
