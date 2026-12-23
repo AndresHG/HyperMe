@@ -6,11 +6,12 @@ stand-in model on the same Mac: no login and no spend. macOS 26, Apple silicon, 
 | Measure | Result |
 | --- | --- |
 | Claude Code | 2.1.352, 332,306,800 bytes |
-| Rows that hold | 35 of 35, in two runs |
+| Rows that hold | 36 of 36, in two runs, on the code of slice 5 (35 of 35 before a row was added) |
 | First full runs, before the correction below | 34 of 35, in two runs |
 | Time of a run | about 4 s |
 | Addresses asked for at the check's proxy, besides the stand-in | 0 |
 | Searches that followed a link they met | 0 of 8 searches |
+| A read in a folder with its own `CLAUDE.md` brings that file along | no |
 | Ends by itself once its host's input and output are closed | no, not within 20 s |
 | Empty folders left in `/tmp/claude-<user number>` | about 12 a run, and more inside one of them |
 
