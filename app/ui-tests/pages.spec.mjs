@@ -2661,7 +2661,7 @@ test('home-chat-links', async ({ page }) => {
     };
   }, table.cases);
   await open(page, 'home.html#chat');
-  const answers = page.locator('#chat .answer');
+  const answers = page.locator('#page-chat .answer');
   await expect(answers).toHaveCount(table.cases.length);
   for (const [i, c] of table.cases.entries()) {
     const links = answers.nth(i).locator('a');
