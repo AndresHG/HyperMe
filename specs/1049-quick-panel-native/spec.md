@@ -889,7 +889,8 @@ own pull request, and every row is closed before slice 7 turns the native panel 
 Until slice 7, the native panel is used only when the app starts with `HYPERME_NATIVE_PANEL=1`
 (R-17a), which the rig, the end to end job and the live job set; otherwise a click and ⌥Space open
 the web sheet as before, so no slice ships an unfinished panel to the owner. Slice 7 removes the
-variable and the web sheet (AC-16).
+variable and the web sheet (AC-16), with no value left that brings the web sheet back: spec 1192
+takes its measurement over the web sheet before slice 7 (coordinator, 23 December 2026).
 The exact interface slice 2 builds is `interface.md` beside this file.
 
 Slices 3 to 5 can run in parallel once slice 2 has merged; each touches its own tab's files, and
