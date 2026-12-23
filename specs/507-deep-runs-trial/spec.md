@@ -405,6 +405,9 @@ Settings) and does not rewrite it.
   brings it back. **Defaults he may veto:** it also comes back when he closes the start card, or one that says why nothing can start. It
   comes back as any parked Draft does: its buttons work and it holds no keys, so a second Esc cannot drop it. So does the running
   line after a dictation: its Stop button works, and an Esc meant for another app does not stop the run.
+  **[23 Dec, slice 6]** A card of a deep draft that leaves by itself, or that another card replaces, leaves the quick draft parked, never
+  lost; after a failure or "no reply needed" the draft then carries the reason in a line, since the card may have gone unread. Cards that
+  rise on their own wait while the run's line is on screen, as they do for a parked Draft. With drafts turned off (R-46) nothing comes back.
 - **R-46 [22 Dec].** Turning email drafts off, or removing the account, during a run stops it as Esc does
   (as #639 for a quick draft).
 - **R-34.** Enter on the Draft card saves the Gmail draft through spec 381's existing path, and
