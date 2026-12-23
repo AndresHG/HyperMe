@@ -30,8 +30,13 @@ serde_json.workspace = true
 tracing = { version = "0.1.44", default-features = false, features = ["std"] }
 # The task store's local dates (task_store.rs), as in hyperme-core.
 time.workspace = true
-# time: the macOS clock's timer (presence.rs).
-tokio = { workspace = true, features = ["sync", "time"] }
+# time: the macOS clock's timer (presence.rs). The rest starts and drives a deep run's agent
+# (agent.rs, spec 507); `process` brings signal-hook-registry, MIT OR Apache-2.0.
+tokio = { workspace = true, features = ["io-util", "macros", "process", "rt", "sync", "time"] }
+
+# Signals to a deep run's process group and who leads it (agent.rs). Already in the tree.
+[target.'cfg(unix)'.dependencies]
+libc = "0.2.191"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 core-graphics = "0.25.0"
@@ -63,6 +68,8 @@ objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std"
 swift-rs = { version = "=1.0.9", features = ["build"] }
 
 [dev-dependencies]
+# Makes the odd paths that no one writes by hand (`agent::tests`).
+proptest = { version = "1.12.0", default-features = false, features = ["std"] }
 tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }
 # T-8's upgrade check (tests/upgrade/check.rs) reads each fixture's config.toml as plain TOML, to
 # compare the invented settings whatever the current Config calls them. Already in the tree

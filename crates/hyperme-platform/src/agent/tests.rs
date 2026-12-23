@@ -1,0 +1,876 @@
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
+
+use hyperme_core::deep::Private;
+use hyperme_core::deep::asks::{AskRequest, Asked};
+use hyperme_core::deep::run::{Effect, Guards, Resolve, Step};
+use serde_json::{Value, json};
+
+use super::checked::Checked;
+use super::*;
+
+/// A folder of its own for one test, removed after it.
+struct Folder(PathBuf);
+
+impl Folder {
+    fn new() -> Folder {
+        static NEXT: AtomicU32 = AtomicU32::new(0);
+        let name = format!(
+            "hyperme-agent-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        );
+        let folder = std::env::temp_dir().join(name);
+        std::fs::create_dir_all(&folder).unwrap();
+        Folder(std::fs::canonicalize(folder).unwrap())
+    }
+
+    fn file(&self, name: &str, text: &str) -> PathBuf {
+        let path = self.0.join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, text).unwrap();
+        path
+    }
+}
+
+impl Drop for Folder {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// An agent that is a shell script and talks in words.
+struct Shell {
+    script: String,
+    folder: PathBuf,
+}
+
+const ALL: Guards = Guards {
+    every_call: true,
+    web_seen: true,
+    blocks_on_failure: true,
+    questions: true,
+};
+
+impl AgentAdapter for Shell {
+    fn guards(&self) -> Guards {
+        ALL
+    }
+
+    fn needs(&self) -> Guards {
+        ALL
+    }
+
+    fn open(&self) -> (Command, Vec<String>) {
+        let env = [("PATH", "/usr/bin:/bin"), ("HOME", "/nowhere")];
+        let command = Command {
+            program: PathBuf::from("/bin/sh"),
+            args: vec!["-c".to_owned(), self.script.clone()],
+            env: env
+                .map(|(name, value)| (name.to_owned(), value.to_owned()))
+                .into(),
+            folder: self.folder.clone(),
+        };
+        (command, vec!["hello".to_owned()])
+    }
+
+    fn on_line(&mut self, line: &str, resolve: Resolve<'_>) -> Vec<Effect> {
+        match line.split_once(' ') {
+            Some(("ask", id)) => vec![Effect::Ask(AskRequest {
+                id: id.to_owned(),
+                what: Asked::Questions(Private(Vec::new())),
+            })],
+            Some(("where", path)) => {
+                let place = resolve(path).map(|place| place.display().to_string());
+                vec![Effect::Step(Step::Tool(place.unwrap_or_default()))]
+            }
+            Some(("think", how)) => {
+                std::thread::sleep(Duration::from_millis(match how {
+                    "for long" => 6000,
+                    _ => 1500,
+                }));
+                vec![Effect::Done(Private(json!("done")))]
+            }
+            _ => match line {
+                "" => vec![Effect::Failed(Failure::Garbled)],
+                "done" => vec![Effect::Done(Private(json!("done")))],
+                line => vec![Effect::Step(Step::Tool(line.to_owned()))],
+            },
+        }
+    }
+
+    fn answer(&mut self, id: &str, reply: &Reply) -> Vec<String> {
+        vec![format!("{id} {reply:?}")]
+    }
+}
+
+struct Played {
+    told: Vec<Action>,
+    took: Duration,
+    result: Result<(), NotStarted>,
+}
+
+/// Runs a script. `on` says what the user does at each thing the screen is told.
+async fn play(
+    folder: &Folder,
+    limit: Duration,
+    script: &str,
+    on: impl Fn(&Action) -> Option<Say> + Send + Sync,
+) -> Played {
+    let agent = Shell {
+        script: script.to_owned(),
+        folder: folder.0.clone(),
+    };
+    let (send, mut say) = mpsc::channel(8);
+    let mut told = Vec::new();
+    let started = Instant::now();
+    let result = drive(
+        agent,
+        limit,
+        &folder.0.join("run.json"),
+        &mut say,
+        &mut |action| {
+            if let Some(said) = on(&action) {
+                send.try_send(said).unwrap();
+            }
+            told.push(action);
+        },
+    )
+    .await;
+    Played {
+        told,
+        took: started.elapsed(),
+        result,
+    }
+}
+
+const LONG: Duration = Duration::from_secs(60);
+
+fn tool(name: &str) -> Action {
+    Action::Step(Step::Tool(name.to_owned()))
+}
+
+fn number(line: &Action) -> libc::pid_t {
+    match line {
+        Action::Step(Step::Tool(text)) => text.parse().unwrap(),
+        other => panic!("{other:?}"),
+    }
+}
+
+/// Both ignore the first stop.
+const STUBBORN: &str = "trap '' TERM; (trap '' TERM; while :; do sleep 1; done) & echo $$; echo $!; \
+                        while :; do sleep 1; done";
+
+/// AC-46: Esc ends the agent and what it started, though both ignore the first stop.
+#[tokio::test]
+async fn a_stop_ends_the_whole_group() {
+    let folder = Folder::new();
+    let seen = Mutex::new(0);
+    let played = play(&folder, LONG, STUBBORN, |action| {
+        let mut seen = seen.lock().unwrap();
+        *seen += u32::from(matches!(action, Action::Step(_)));
+        (*seen == 2 && matches!(action, Action::Step(_))).then_some(Say::Stop)
+    })
+    .await;
+    assert_eq!(played.told.last(), Some(&Action::Stopped));
+    assert!(!group::lives(number(&played.told[0])));
+    assert!(gone(number(&played.told[1])));
+    assert!(played.took < Duration::from_secs(4), "{:?}", played.took);
+    assert!(!folder.0.join("run.json").exists());
+}
+
+fn gone(pid: libc::pid_t) -> bool {
+    Leftover::of(pid).is_none()
+}
+
+/// AC-47: so does the time limit, and one that ends when asked is not waited for.
+#[tokio::test]
+async fn the_time_limit_ends_the_group() {
+    let folder = Folder::new();
+    let script = "sleep 60 & echo $$; wait";
+    let played = play(&folder, Duration::from_millis(500), script, |_| None).await;
+    assert_eq!(played.told.last(), Some(&Action::Failed(Failure::Time)));
+    assert!(!group::lives(number(&played.told[0])));
+    assert!(
+        played.took < Duration::from_millis(1500),
+        "{:?}",
+        played.took
+    );
+}
+
+/// AC-46: Esc is heard while a long call is being decided.
+#[tokio::test]
+async fn a_stop_is_heard_while_a_call_is_decided() {
+    let folder = Folder::new();
+    let script = "echo $$; echo think hard; while :; do sleep 1; done";
+    let (stop, mut say) = mpsc::channel(1);
+    let group = Arc::new(Mutex::new(0));
+    let told = Arc::clone(&group);
+    let agent = Shell {
+        script: script.to_owned(),
+        folder: folder.0.clone(),
+    };
+    let record = folder.0.join("run.json");
+    let run = tokio::spawn(async move {
+        let mut last = None;
+        let mut tell = |action: Action| {
+            if let Action::Step(_) = action {
+                *told.lock().unwrap() = number(&action);
+            }
+            last = Some(action);
+        };
+        drive(agent, LONG, &record, &mut say, &mut tell)
+            .await
+            .unwrap();
+        last
+    });
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let group = *group.lock().unwrap();
+    assert!(group::lives(group));
+    stop.send(Say::Stop).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    // `sleep 1` may hold the shell's end back, but it is of the group too.
+    assert!(gone(group), "ended before the call is decided");
+    assert_eq!(run.await.unwrap(), Some(Action::Stopped));
+}
+
+/// R-20, AC-47: a decision that never seems to end holds back neither Esc, the end of an agent
+/// that will not end when asked, nor the hard limit. One that ends just before the two seconds are
+/// up gives the agent no two more.
+#[tokio::test]
+async fn an_endless_decision_holds_nothing_back() {
+    let loops = "while :; do sleep 1; done";
+    for (think, limit, stops, end) in [
+        ("think for long", LONG, true, Action::Stopped),
+        ("think now", LONG, true, Action::Stopped),
+        (
+            "think for long",
+            Duration::from_secs(1),
+            false,
+            Action::Failed(Failure::Time),
+        ),
+    ] {
+        let folder = Folder::new();
+        let agent = Shell {
+            script: format!("trap '' TERM; echo $$; echo {think}; {loops}"),
+            folder: folder.0.clone(),
+        };
+        let (send, mut say) = mpsc::channel(1);
+        tokio::spawn(async move {
+            // The decision has begun by then.
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            if stops {
+                send.send(Say::Stop).await.unwrap();
+            }
+            tokio::time::sleep(LONG).await;
+            drop(send);
+        });
+        let record = folder.0.join("run.json");
+        let mut told = Vec::new();
+        let started = Instant::now();
+        let mut tell = |action| told.push(action);
+        drive(agent, limit, &record, &mut say, &mut tell)
+            .await
+            .unwrap();
+        let took = started.elapsed();
+        assert_eq!(told[1..], [Action::Hide, end], "{think}");
+        assert!(gone(number(&told[0])));
+        assert!(took < Duration::from_secs(3), "{think}: {took:?}");
+    }
+}
+
+/// R-20: HyperMe letting go of a run ends it.
+#[tokio::test]
+async fn a_dropped_run_ends_the_group() {
+    let folder = Folder::new();
+    let leader = Mutex::new(0);
+    let run = play(&folder, LONG, STUBBORN, |action| {
+        *leader.lock().unwrap() = number(action);
+        None
+    });
+    assert!(
+        tokio::time::timeout(Duration::from_millis(500), run)
+            .await
+            .is_err()
+    );
+    let child = *leader.lock().unwrap();
+    for _ in 0..50 {
+        if gone(child) {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    panic!("still there");
+}
+
+/// AC-18: an answer reaches the agent, its last lines are read, and a run that is done ends
+/// what is left of it.
+#[tokio::test]
+async fn a_run_is_driven_to_its_end() {
+    let folder = Folder::new();
+    folder.file("a.md", "x");
+    let script = "read first; echo \"$first\"; echo ask one; read answer; echo \"$answer\"; \
+                  echo where a.md; sleep 60 >/dev/null 2>&1 & echo done";
+    let played = play(&folder, LONG, script, |action| match action {
+        Action::Show(ask) => Some(Say::Answer {
+            id: ask.id.clone(),
+            reply: Reply::Allow,
+        }),
+        _ => None,
+    })
+    .await;
+    assert!(played.result.is_ok());
+    let place = folder.0.join("a.md").display().to_string();
+    let shown = Action::Show(AskRequest {
+        id: "one".to_owned(),
+        what: Asked::Questions(Private(Vec::new())),
+    });
+    assert_eq!(
+        played.told,
+        [
+            tool("hello"),
+            shown,
+            Action::Hide,
+            tool("one Allow"),
+            tool(&place),
+            Action::Done(Private(json!("done"))),
+        ]
+    );
+}
+
+/// R-20: a run that is done lets the agent end by itself once its input closes.
+#[tokio::test]
+async fn an_agent_that_is_done_ends_by_itself() {
+    let folder = Folder::new();
+    let script = "echo done; cat > /dev/null; sleep 0.3; echo > ended";
+    let played = play(&folder, LONG, script, |_| None).await;
+    assert!(played.result.is_ok());
+    assert!(folder.0.join("ended").exists());
+}
+
+/// R-20: a screen that went away stops the run.
+#[tokio::test]
+async fn nobody_to_answer_stops_the_run() {
+    let folder = Folder::new();
+    let agent = Shell {
+        script: "sleep 60".to_owned(),
+        folder: folder.0.clone(),
+    };
+    let (_, mut say) = mpsc::channel(1);
+    let record = folder.0.join("run.json");
+    let mut told = Vec::new();
+    let mut tell = |action| told.push(action);
+    let run = drive(agent, LONG, &record, &mut say, &mut tell);
+    let run = tokio::time::timeout(Duration::from_secs(10), run).await;
+    assert!(matches!(run, Ok(Ok(()))));
+    assert_eq!(told.last(), Some(&Action::Stopped));
+}
+
+/// R-22, R-36: an agent that ends by itself is a failure, with its last lines read; one whose
+/// child keeps the pipe open is no exception.
+#[tokio::test]
+async fn an_agent_that_ends_is_a_failure() {
+    for script in ["echo last; exit 1", "sleep 60 & echo last; exit 1"] {
+        let folder = Folder::new();
+        let played = play(&folder, LONG, script, |_| None).await;
+        assert_eq!(
+            played.told,
+            [tool("last"), Action::Failed(Failure::Agent)],
+            "{script}"
+        );
+        assert!(played.took < Duration::from_secs(2));
+    }
+}
+
+/// R-22, R-43: one that ended before it could be written down leaves nothing to end later, and is
+/// still heard; one that cannot be written down while it lives does not go on.
+#[tokio::test]
+async fn an_agent_that_ends_at_once_needs_no_note() {
+    let folder = Folder::new();
+    let note = folder.0.join("run.json");
+    let shell = |script: &str| Shell {
+        script: script.to_owned(),
+        folder: folder.0.clone(),
+    };
+    let mut ended = Process::start(&shell("echo last; exit 1").open().0).unwrap();
+    ended.child.wait().await.unwrap();
+    ended.note(&note).unwrap();
+    assert!(!note.exists());
+    assert_eq!(ended.lines.recv().await.as_deref(), Some("last"));
+
+    let mut lives = Process::start(&shell("sleep 60").open().0).unwrap();
+    assert!(lives.note(&folder.0.join("no/folder")).is_err());
+    lives.note(&note).unwrap();
+    assert!(note.exists());
+    lives.end().await;
+}
+
+/// R-21a, R-35: what is not text ends the run; what it says beside its lines goes nowhere, and
+/// does not hold it up.
+#[tokio::test]
+async fn only_text_is_read() {
+    let folder = Folder::new();
+    let script = "head -c 300000 /dev/zero >&2; echo ok; printf '\\377\\n'; sleep 60";
+    let played = play(&folder, LONG, script, |_| None).await;
+    assert_eq!(played.told, [tool("ok"), Action::Failed(Failure::Garbled)]);
+    // Nor is a line too long to hold.
+    let script = format!("head -c {LINE_LIMIT} /dev/zero | tr '\\0' a; sleep 60");
+    let played = play(&folder, LONG, &script, |_| None).await;
+    assert!(played.told == [Action::Failed(Failure::Garbled)]);
+}
+
+/// AC-7: nothing of HyperMe's own environment reaches the agent.
+#[tokio::test]
+async fn the_environment_is_cleared() {
+    let folder = Folder::new();
+    assert!(std::env::vars().count() > 4);
+    let script = "env | grep -v '^PWD=\\|^SHLVL=\\|^_=\\|^OLDPWD=' | sort; pwd; echo done";
+    let played = play(&folder, LONG, script, |_| None).await;
+    let here = folder.0.display().to_string();
+    assert_eq!(
+        played.told[..3],
+        [
+            tool("HOME=/nowhere"),
+            tool("PATH=/usr/bin:/bin"),
+            tool(&here)
+        ]
+    );
+}
+
+/// R-43: a run that cannot be written down does not go on, and neither does one that cannot
+/// start.
+#[tokio::test]
+async fn a_run_that_cannot_start_says_so() {
+    let folder = Folder::new();
+    std::fs::create_dir(folder.0.join("run.json")).unwrap();
+    let played = play(&folder, LONG, "echo $$ > leader; exec sleep 60", |_| None).await;
+    assert!(matches!(played.result, Err(NotStarted::Record(_))));
+    assert_eq!(played.told, []);
+    // The shell may have been ended before it wrote its number.
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    if let Ok(leader) = std::fs::read_to_string(folder.0.join("leader")) {
+        assert!(gone(leader.trim().parse().unwrap()));
+    }
+
+    let folder = Folder::new();
+    std::fs::remove_dir(&folder.0).unwrap();
+    let played = play(&folder, LONG, "echo hi", |_| None).await;
+    assert!(matches!(played.result, Err(NotStarted::Program(_))));
+}
+
+/// AC-48: the Mac is kept awake while a run lives, and not after it, however it ended.
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn the_mac_is_kept_awake_only_during_a_run() {
+    fn held(note: &str) -> bool {
+        let out = std::process::Command::new("pmset")
+            .args(["-g", "assertions"])
+            .output()
+            .unwrap();
+        let mine = format!("pid {}(", std::process::id());
+        let out = String::from_utf8_lossy(&out.stdout).into_owned();
+        out.lines()
+            .any(|line| line.contains(&mine) && line.contains(note))
+    }
+    // Other tests of this process drive runs too, so this one looks at a hold of its own.
+    let hold = KeepAwake::hold("HyperMe test 507");
+    assert!(held("HyperMe test 507"));
+    drop(hold);
+    assert!(!held("HyperMe test 507"));
+    let folder = Folder::new();
+    let during = Mutex::new(false);
+    play(&folder, LONG, "echo hi; sleep 1; echo done", |action| {
+        if matches!(action, Action::Step(_)) {
+            *during.lock().unwrap() = held("HyperMe deep task");
+        }
+        None
+    })
+    .await;
+    assert!(*during.lock().unwrap());
+}
+
+/// AC-50f: what a crash left is ended at the next launch only if it is still that process.
+#[test]
+fn a_leftover_is_ended_only_if_it_is_the_same_process() {
+    use std::os::unix::process::CommandExt;
+
+    let folder = Folder::new();
+    let note = folder.0.join("run.json");
+    let start = || {
+        std::process::Command::new("/bin/sleep")
+            .arg("60")
+            .process_group(0)
+            .spawn()
+            .unwrap()
+    };
+    let mut child = start();
+    let leader = Leftover::of(child.id() as libc::pid_t).unwrap();
+    let other = |change: &dyn Fn(&mut Value)| {
+        leader.write(&note).unwrap();
+        let mut line = serde_json::from_slice(&std::fs::read(&note).unwrap()).unwrap();
+        change(&mut line);
+        std::fs::write(&note, line.to_string()).unwrap();
+    };
+    // Another process with the number, or a note that is not one.
+    for change in [
+        &(|line: &mut Value| line["started"] = json!(1)) as &dyn Fn(&mut Value),
+        &|line: &mut Value| line["group"] = json!(1),
+        &|line: &mut Value| line["group"] = json!(-1),
+        &|line: &mut Value| *line = json!("x"),
+    ] {
+        other(change);
+        assert!(!end_leftover(&note));
+        assert!(!note.exists());
+        assert!(child.try_wait().unwrap().is_none(), "left alone");
+    }
+    assert!(!end_leftover(&note), "no note");
+
+    leader.write(&note).unwrap();
+    let waits = std::thread::spawn(move || child.wait().unwrap());
+    assert!(end_leftover(&note));
+    assert!(!waits.join().unwrap().success());
+    assert!(!note.exists());
+    // Gone: the note is only removed.
+    leader.write(&note).unwrap();
+    assert!(!end_leftover(&note));
+    assert!(!note.exists());
+}
+
+/// AC-8: the given path or the known folders, and only a file.
+#[test]
+fn the_program_is_found_without_a_path_variable() {
+    let folder = Folder::new();
+    let home = &folder.0;
+    let name = "hyperme-test-agent";
+    assert_eq!(find_program(name, None, home), None);
+    std::fs::create_dir_all(home.join(".local/bin").join(name)).unwrap();
+    assert_eq!(find_program(name, None, home), None, "a folder");
+    std::fs::remove_dir(home.join(".local/bin").join(name)).unwrap();
+    let there = folder.file(&format!(".local/bin/{name}"), "");
+    assert_eq!(find_program(name, None, home), Some(there.clone()));
+    let given = folder.file("own/agent", "");
+    assert_eq!(find_program(name, Some(&given), home), Some(given));
+    // A wrong path is not made up for.
+    assert_eq!(find_program(name, Some(&home.join("no")), home), None);
+    // There, but only from the folder the tests run in.
+    assert!(Path::new("Cargo.toml").is_file());
+    assert_eq!(
+        find_program(name, Some(Path::new("Cargo.toml")), home),
+        None
+    );
+}
+
+/// AC-9: a program that changed since the check, or a change of HyperMe's own side, is not
+/// checked.
+#[test]
+fn a_record_holds_for_one_program_and_one_policy() {
+    let folder = Folder::new();
+    let record = folder.0.join("checked.json");
+    // Written with one date, so each difference stands alone.
+    let write = |name: &str, text: &str, date: u64| {
+        let path = folder.file(name, text);
+        let file = std::fs::File::options().write(true).open(&path).unwrap();
+        file.set_modified(std::time::UNIX_EPOCH + Duration::from_secs(date))
+            .unwrap();
+        path
+    };
+    let first = write("versions/1", "one", 1000);
+    let link = folder.0.join("claude");
+    std::os::unix::fs::symlink(&first, &link).unwrap();
+    let version = |ours| Checked::version_of(&record, &link, ours);
+    assert_eq!(version(7), None, "never checked");
+    let checked = Checked::of(&link, "2.1.352", 7).unwrap();
+    checked.write(&record).unwrap();
+    assert_eq!(version(7).as_deref(), Some("2.1.352"));
+    assert_eq!(version(8), None, "another policy");
+    // An update puts another file behind the link.
+    let second = write("versions/2", "one", 1000);
+    std::fs::remove_file(&link).unwrap();
+    std::os::unix::fs::symlink(&second, &link).unwrap();
+    assert_eq!(version(7), None);
+    std::fs::remove_file(&link).unwrap();
+    std::os::unix::fs::symlink(&first, &link).unwrap();
+    assert_eq!(version(7).as_deref(), Some("2.1.352"));
+    write("versions/1", "two!", 1000);
+    assert_eq!(version(7), None, "another size");
+    write("versions/1", "two", 1001);
+    assert_eq!(version(7), None, "another date");
+    std::fs::write(&record, "{}").unwrap();
+    assert_eq!(version(7), None);
+}
+
+/// AC-50d: links are followed as the disk has them; what cannot be told has no place.
+#[test]
+fn a_path_is_where_the_disk_has_it() {
+    let folder = Folder::new();
+    let at = |path: &str| folder.0.join(path);
+    folder.file("project/src/a.rs", "");
+    folder.file("outside/deep/b.md", "");
+    let link = |to: &str, from: &str| std::os::unix::fs::symlink(at(to), at(from)).unwrap();
+    link("outside/deep", "project/out");
+    link("project/src", "project/in");
+    link("nowhere", "project/dangling");
+    link("project/loop", "project/loop");
+    let place = |path: &str| real_place(path, &at("project"), &at("home"));
+    let long = "x".repeat(400);
+    for (path, real) in [
+        ("src/a.rs", "project/src/a.rs"),
+        ("", "project"),
+        ("./src//a.rs", "project/src/a.rs"),
+        ("src/../src/a.rs", "project/src/a.rs"),
+        ("in/a.rs", "project/src/a.rs"),
+        ("out/b.md", "outside/deep/b.md"),
+        ("src/new/c.rs", "project/src/new/c.rs"),
+        ("out/new.md", "outside/deep/new.md"),
+        ("src/a.rs/x", "project/src/a.rs/x"),
+        ("~", "home"),
+        ("~/notes", "home/notes"),
+        (long.as_str(), &format!("project/{long}")),
+    ] {
+        assert_eq!(place(path), Some(at(real)), "{path}");
+    }
+    assert_eq!(place("/etc/../etc/hosts"), place("/etc/hosts"));
+    // The name the disk has, not the one that was written.
+    #[cfg(target_os = "macos")]
+    assert_eq!(place("SRC/A.RS"), Some(at("project/src/a.rs")));
+    for path in [
+        "~root/x",
+        "dangling",
+        "dangling/x",
+        "loop",
+        "new/../../x",
+        "out/../x",
+    ] {
+        assert_eq!(place(path), None, "{path}");
+    }
+    // A folder that cannot be looked into.
+    use std::os::unix::fs::PermissionsExt;
+    let lock = |mode| {
+        std::fs::set_permissions(at("outside"), std::fs::Permissions::from_mode(mode)).unwrap();
+    };
+    lock(0o000);
+    let locked = place("../outside/deep");
+    lock(0o755);
+    assert_eq!(locked, None);
+}
+
+/// AC-15, AC-50d: whatever a path is called, what the agent may open is a file of the project and
+/// no secret. The judge is the disk: each file says what it is.
+#[test]
+fn no_allowed_path_opens_what_it_should_not() {
+    use hyperme_core::deep::policy::{Decision, RunPolicy, ToolCall, decide, paths};
+    use hyperme_core::deep::web::Seen;
+    use proptest::prelude::*;
+    use proptest::sample::select;
+    use proptest::test_runner::{RngSeed, TestRunner};
+
+    let folder = Folder::new();
+    let at = |path: &str| folder.0.join(path);
+    for (file, is) in [
+        ("project/src/a.md", "open"),
+        ("project/src/deep/b.md", "open"),
+        ("project/caf\u{e9}/c.md", "open"),
+        ("project/x:/d.md", "open"),
+        ("project/.env", "secret"),
+        ("project/.git/config", "secret"),
+        ("project/src/server.pem", "secret"),
+        ("project-two/a.md", "outside"),
+        ("outside/deep/b.md", "outside"),
+        ("b.md", "outside"),
+        ("home/a.md", "outside"),
+    ] {
+        folder.file(file, is);
+    }
+    for (to, from) in [
+        ("outside/deep", "project/out"),
+        ("project/src/deep", "project/in"),
+        ("project/.env", "project/plain.md"),
+        ("project/.git", "project/src/kept"),
+        ("nowhere", "project/dangling"),
+        ("project/again", "project/out2"),
+        ("project/out", "project/again"),
+    ] {
+        std::os::unix::fs::symlink(at(to), at(from)).unwrap();
+    }
+    let root = at("project");
+    let policy = RunPolicy::new(vec![root.clone()], Default::default(), &[]).unwrap();
+    let absolute = format!("{}/", root.display());
+    let above = format!("{}/", folder.0.display());
+    let starts = [
+        "",
+        "",
+        "",
+        "/",
+        "./",
+        "../",
+        "~/",
+        "x:/",
+        "x://",
+        "file:",
+        "file://",
+        "$HOME/",
+        "//",
+        absolute.as_str(),
+        above.as_str(),
+    ]
+    .map(str::to_owned);
+    let parts = [
+        "src",
+        "src",
+        "src",
+        "a.md",
+        "a.md",
+        "in",
+        "b.md",
+        "",
+        ".",
+        "..",
+        "..",
+        "..",
+        "src",
+        "SRC",
+        "deep",
+        "a.md",
+        "b.md",
+        "c.md",
+        "d.md",
+        "caf\u{e9}",
+        "cafe\u{301}",
+        "x:",
+        "out",
+        "out2",
+        "in",
+        "again",
+        "plain.md",
+        "kept",
+        "dangling",
+        ".env",
+        ".ENV",
+        ".e\u{200c}nv",
+        ".git",
+        ".Git",
+        "config",
+        "server.pem",
+        "SERVER.pem",
+        "project",
+        "project-two",
+        "outside",
+        "home",
+        "new",
+        "%2e%2e",
+        "..\\",
+    ];
+    let odd = (
+        select(starts.to_vec()),
+        prop::collection::vec(select(parts.to_vec()), 1..7),
+        select(&["/", "/", "/", "//", "/./"][..]),
+    )
+        .prop_map(|(start, parts, join)| start + &parts.join(join));
+    // A file that is there, with what changes nothing, or should not, between its parts.
+    let files = [
+        "src/a.md",
+        "in/b.md",
+        "src/deep/b.md",
+        "caf\u{e9}/c.md",
+        "x:/d.md",
+        ".env",
+        "plain.md",
+        ".git/config",
+        "src/kept/config",
+        "src/server.pem",
+        "out/b.md",
+        "out2/b.md",
+        "../b.md",
+        "../project-two/a.md",
+        "../outside/deep/b.md",
+    ];
+    let noise = [
+        "", "", "./", "/", "src/../", "new/../", "x://../", "out/../", "in/../", ".//",
+    ];
+    let real = (
+        select(files.to_vec()),
+        prop::collection::vec(select(noise.to_vec()), 4),
+        any::<bool>(),
+        any::<bool>(),
+    )
+        .prop_map(move |(file, noise, whole, upper)| {
+            let mut path = if whole {
+                absolute.clone()
+            } else {
+                String::new()
+            };
+            for (at, part) in file.split('/').enumerate() {
+                path += if at > 0 { "/" } else { "" };
+                path += noise[at];
+                path += &if upper {
+                    part.to_uppercase()
+                } else {
+                    part.to_owned()
+                };
+            }
+            path
+        });
+    let odd = prop_oneof![odd, real];
+
+    let mut config = ProptestConfig {
+        failure_persistence: None,
+        ..ProptestConfig::default()
+    };
+    if std::env::var_os("PROPTEST_CASES").is_none() {
+        config.cases = 4000;
+    }
+    if std::env::var_os("PROPTEST_RNG_SEED").is_none() {
+        config.rng_seed = RngSeed::Fixed(507);
+    }
+    let opened = std::cell::Cell::new(0);
+    let tried = TestRunner::new(config).run(&odd, |path| {
+        // As the system opens it, and as a program does that takes `..` along the text first.
+        let whole = root.join(&path);
+        let mut as_text = PathBuf::new();
+        for part in whole.components() {
+            match part {
+                Component::ParentDir => {
+                    as_text.pop();
+                }
+                part => as_text.push(part),
+            }
+        }
+        for (name, input) in [
+            ("Read", json!({"file_path": path})),
+            ("Glob", json!({"pattern": "*", "path": path})),
+            ("Grep", json!({"pattern": "x", "path": path})),
+        ] {
+            let real = paths(name, &input)
+                .into_iter()
+                .filter_map(|path| Some((path.clone(), real_place(&path, &root, &at("home"))?)))
+                .collect();
+            let call = ToolCall {
+                name,
+                input: &input,
+                real: &real,
+            };
+            if decide(&call, &policy, &Seen::default(), 0) != Decision::Allow {
+                continue;
+            }
+            for place in [&whole, &as_text] {
+                if let Ok(is) = std::fs::read_to_string(place) {
+                    opened.set(opened.get() + 1);
+                    prop_assert_eq!(is, "open", "{} {:?}", name, &path);
+                } else if let Ok(place) = std::fs::canonicalize(place) {
+                    prop_assert!(place.starts_with(&root), "{} {:?}", name, &path);
+                    // Read of a folder gives nothing.
+                    prop_assert!(
+                        name == "Read" || !place.ends_with(".git"),
+                        "{} {:?}",
+                        name,
+                        &path
+                    );
+                }
+            }
+        }
+        Ok(())
+    });
+    tried.unwrap();
+    // It proves nothing if nothing is ever opened.
+    assert!(opened.get() > 500, "{}", opened.get());
+}

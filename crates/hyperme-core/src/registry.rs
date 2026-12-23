@@ -26,7 +26,7 @@ use crate::config::looks_like_secret;
 const REPLACEABLE: &[&str] = &["linear"];
 
 /// The presets that ship with HyperMe, as (file name, text).
-const BUILT_IN: &[(&str, &str)] = &[
+pub(crate) const BUILT_IN: &[(&str, &str)] = &[
     ("google.toml", include_str!("../presets/google.toml")),
     ("github.toml", include_str!("../presets/github.toml")),
     ("linear.toml", include_str!("../presets/linear.toml")),

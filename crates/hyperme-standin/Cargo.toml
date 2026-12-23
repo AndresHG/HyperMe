@@ -7,11 +7,29 @@ license.workspace = true
 publish.workspace = true
 rust-version.workspace = true
 
+[features]
+# Spec 507, slice 4: the contract check, which drives the real runner. Off for the other users of
+# this crate, who would build all of hyperme-platform for nothing.
+contract = ["dep:hyperme-platform", "tokio/macros"]
+
+[[bin]]
+name = "fake_agent"
+required-features = ["contract"]
+
+[[example]]
+name = "agent_contract"
+required-features = ["contract"]
+
+[[test]]
+name = "agent_contract"
+required-features = ["contract"]
+
 # Moved here from hyperme-providers' tests/fake_mcp (spec 975, 7.1): the same crates and versions
 # that were dev-dependencies of hyperme-providers and the app, already in the tree; no new crate.
 [dependencies]
 # The preset's forbidden tools and `send_like` (R-4): read from core, never written out twice.
 hyperme-core.workspace = true
+hyperme-platform = { path = "../hyperme-platform", optional = true }
 # rmcp's own streamable HTTP server; Apache-2.0.
 rmcp = { version = "3.12.0", default-features = false, features = ["server", "transport-streamable-http-server"] }
 # The small server in front of rmcp that checks the bearer token and keeps the record. Server
@@ -30,6 +48,9 @@ tokio = { workspace = true, features = ["io-util", "net", "rt", "sync", "time"] 
 base64 = "0.22.1"
 sha2 = "0.11.0"
 url = "2.5.9"
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
 
 [lints]
 workspace = true

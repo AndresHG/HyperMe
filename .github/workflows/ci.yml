@@ -489,6 +489,19 @@ jobs:
             exit 1
           fi
 
+      - name: Contract check of deep runs (spec 507, AC-58)
+        # `hyperme-standin`'s `contract` feature is off by default: it drives the real runner, so it
+        # builds hyperme-platform. The agent is a fake one; Claude Code is not on this machine.
+        if: matrix.crate == '.'
+        env:
+          NEXTEST_PROFILE: ci
+        run: |
+          cargo clippy -p hyperme-standin --all-targets --features contract --locked -- -D warnings
+          status=0
+          cargo nextest run -p hyperme-standin --features contract --locked --no-fail-fast -E 'binary(agent_contract)' || status=$?
+          cp target/nextest/ci/junit.xml target/rig-reports/linux/agent-contract.junit.xml
+          exit "$status"
+
       # spikes/flowbench's tests are not kept: it has no nextest profile of its own, and no spec
       # names its tests.
       - name: Keep the reports for the ledger
