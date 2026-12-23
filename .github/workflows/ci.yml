@@ -49,6 +49,13 @@ jobs:
       # Here for the same reason: these files change in documentation-only pull requests.
       - name: themes, gates and how-we-work files
         run: sh scripts/check-structure.sh
+      # Issue 1277: nothing reaches HyperMe's own Keychain entries through macOS's security tool.
+      # Here because a recipe in a document counts as much as a program.
+      - name: HyperMe's keys and the security tool
+        run: |
+          shellcheck scripts/check-key-entry.sh scripts/test-check-key-entry.sh
+          sh scripts/rig-ledger.sh --record-shell scripts/test-check-key-entry.sh --runner lint
+          sh scripts/check-key-entry.sh
 
       # The reports this job made, for the test rig's ledger (`scripts/rig-ledger.sh --from-ci`,
       # issue 764). Also on a red run: the ledger reads a failure as failed, never as missing.
