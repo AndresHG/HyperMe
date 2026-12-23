@@ -20,20 +20,28 @@ steps use his own copy, microphone and keys.
 **The live steps and the hidden panel.** The live job also checks the native quick panel, which
 0.3.4 ships switched off, and N-7 to N-9 pass only if the job's whole report does. So any check of
 `rig/live-checks.txt` that is red or not measured on both tries fails all three steps, even when
-their own checks are ok. Ok on one of the two tries is enough. Two things are excused:
-`live::panel_follows_drag`, by name in `rig/awaiting-checks.txt`, for as long as it reports red; and
-soak, idle and budgets, in a run started without the soak. An entry in the quarantine turns the job
-green but not these steps ([the theme file](../themes/platform-build-tests.md), "The live job").
+their own checks are ok. Ok on one of the two tries is enough, except for soak, idle and budgets:
+the second try never runs them, so in a run with the soak one bad result of theirs fails the steps.
+
+Excused are `live::panel_follows_drag`, by name in `rig/awaiting-checks.txt`, for as long as it
+reports red; and soak, idle and budgets, in a run started without the soak. An entry in the
+quarantine does not help: the job can turn green, but these steps still fail while that check is
+red ([the theme file](../themes/platform-build-tests.md), "The live job"). Beyond that, only the
+owner's own exception for each failed step, in the candidate's record, gets past the gate.
 
 On 23 December, before the candidate, these stood in the way:
 
-- `live::panel_mail_row_hover`, with `live::panel_menu_keys` not measured behind it: the panel does
-  not open on a click on Hyper. Red on both tries of the last two runs (51259004857 and
-  51283284923). The cause is not known (#1221, open).
-- `live::dock_click_keeps_home` (#1244) and N-9's own check, which some runs could not measure:
-  PR 1272 corrects both checks.
+- `live::panel_mail_row_hover`, with `live::panel_menu_keys` not measured behind it: in this check's
+  own start of the app, the panel does not open on a click on Hyper. It comes and goes: red on both
+  tries of the last two runs (51259004857 and 51283284923), ok on both tries of the two before. The
+  cause is not known (#1221, open).
+- `live::dock_click_keeps_home` (#1244): red on both tries of 51283284923, ok on one of 51259004857.
+- N-9's own check: not measured on either try of 51259004857.
 
-N-7's check was ok on both tries of 51283284923, and N-8's on both tries of 51259004857.
+PR 1272 changes the last two checks. No live run has shown yet that they pass with it.
+
+N-7's check was ok on both tries of 51283284923, and N-8's on both tries of 51259004857. Both runs
+were red, and on branches, so neither step has passed. No run yet has had all three checks ok.
 
 Hidden in 0.3.4, and so not here: the native quick panel (spec 1049, slices 0 to 5 and their fixes
 #1142, #1163, #1212 and #1213), which runs only when the app starts with `HYPERME_NATIVE_PANEL=1`.

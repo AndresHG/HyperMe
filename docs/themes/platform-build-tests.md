@@ -584,9 +584,10 @@ the tracking issue), red twice is a red night. `live-report.yml`, the only part 
 (issues), opens, adds to or closes "Nightly rig is red" for scheduled runs of `master`; R-3 and the
 morning report read `live.yml` from `scripts/nightly-jobs.txt`, red until its first night. A
 quarantined live check is a line `live live <check> …` in `.config/quarantine.txt`. It
-turns the job green, not the report the version gate reads: that still ends `# exit 1`, so every
-step tagged `live` fails, and a step on the quarantined check itself is "not run" even when it
-passes (tried on 23 December 2026). Cost cap 0
+can turn the job green, not the report the version gate reads: while that check is red or not
+measured, the report ends with an exit other than 0 and every step tagged `live` fails. When it is
+the only red one there is no second try either, and a step on the quarantined check itself is "not
+run" even when it passes (tried on 23 December 2026). Cost cap 0
 USD still. See [design.md 9.2](../../specs/671-test-rig/design.md), with the fixed waits.
 A hand start without the soak (`--no-soak`) ends its report `# exit 0` when every check it ran
 is ok: soak, idle and budgets stay `# SKIP` (not run, never passed) and do not turn the exit line
