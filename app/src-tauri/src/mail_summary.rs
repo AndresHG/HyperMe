@@ -186,6 +186,7 @@ pub fn choose_view(choices: &[Choice]) -> CommandView {
         similar: Vec::new(),
         note: None,
         draft: None,
+        ask: None,
         sheet_frame: false,
         working: None,
         tone: crate::pill::Tone::Plain,

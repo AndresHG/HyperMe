@@ -965,6 +965,17 @@ good_folder() {
   mkdir -p "$d"
   printf '{"id":"tab:todo","value":1,"frame":[0,0,60,20]}\n{"id":"ask","role":"AXTextField","value":"","frame":[0,300,300,30]}\n' > "$d/opened.jsonl"
   case "$1" in
+    asks)
+      : > "$d/asked"
+      echo yes > "$d/clicked-1"
+      echo yes > "$d/clicked-2"
+      for n in start:4 unclicked:6 answered:6 next:7 after:8; do s5_state 1 1 0,0 "${n#*:}" > "$d/${n%:*}.state"; done
+      : > "$d/told-unclicked.txt"
+      printf '%s\n' '["AskUserQuestion",true,"Your questions have been answered: {\"Which day suits you?\":\"Monday\"}"]' > "$d/told-answered.txt"
+      cp "$d/told-answered.txt" "$d/told-next.txt"
+      cp "$d/told-answered.txt" "$d/told-after.txt"
+      echo '["mcp__own__look",true,"ran with {}"]' >> "$d/told-after.txt"
+      ;;
     focus)
       for n in before open keys after; do s5_state 1 1 4,0 4 > "$d/$n.state"; done
       echo yes > "$d/gone"
@@ -1014,6 +1025,17 @@ s5_case 1 "AC-9: a ↵ that reached the fixture is red" focus panel_focus_stays_
 s5_case 1 "AC-9: an Esc that reached the fixture is red" focus panel_focus_stays_verdict "echo 'keydown code=53' > keys.txt"
 s5_case 1 "AC-9: no log of the fixture's keys is red" focus panel_focus_stays_verdict 'rm keys.txt'
 s5_case 1 "AC-9: no state line before is red" focus panel_focus_stays_verdict ': > before.state'
+
+s5_case 0 "507 AC-75: the card's keys answer only after a click, and the letters reach the fixture" asks ask_keys_verdict
+s5_case 3 "507 AC-75: no question card is not measured" asks ask_keys_verdict 'rm asked'
+s5_case 1 "507 AC-34: keys typed into the fixture that answered are red" asks ask_keys_verdict 'cp told-answered.txt told-unclicked.txt'
+s5_case 1 "507 AC-34: a letter the card kept from the fixture is red" asks ask_keys_verdict 's5_state 1 1 0,0 5 > unclicked.state'
+s5_case 1 "507 AC-34: a digit for the card that reached the fixture is red" asks ask_keys_verdict 's5_state 1 1 0,0 7 > answered.state'
+s5_case 1 "507 AC-33: a second digit at once that counted is red" asks ask_keys_verdict "sed 's/Monday/Monday, Friday/' told-next.txt > told-answered.txt"
+s5_case 1 "507 AC-33: a key that answered the next card is red" asks ask_keys_verdict 'cp told-after.txt told-next.txt'
+s5_case 1 "507 AC-75: a click that gave no keyboard is red" asks ask_keys_verdict 'echo no > clicked-2'
+s5_case 1 "507 AC-75: an A that did not allow is red" asks ask_keys_verdict 'cp told-next.txt told-after.txt'
+s5_case 1 "507 AC-75: a fixture not key after the ask is red" asks ask_keys_verdict 's5_state 1 0 0,0 8 > after.state'
 
 s5_case 0 "5.4: a letter reaches the fixture, the panel says Click to choose, a ↓ after it reaches the fixture" release panel_keys_release_verdict
 s5_case 3 "5.4: no panel opened is not measured" release panel_keys_release_verdict 'rm opened.jsonl'
@@ -1133,6 +1155,7 @@ verdict_for() {
     panel_click_outside) echo panel_click_outside_verdict ;;
     panel_dictation_pastes) echo panel_dictation_pastes_verdict ;;
     panel_key_holds_the_paste) echo panel_key_holds_paste_verdict ;;
+    ask_card_keys) echo ask_keys_verdict ;;
     *) return 1 ;;
   esac
 }

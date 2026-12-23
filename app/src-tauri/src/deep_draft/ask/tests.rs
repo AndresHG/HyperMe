@@ -1,0 +1,360 @@
+use hyperme_core::deep::asks::Choice;
+use serde_json::{Value, json};
+
+use super::*;
+use crate::mail_draft::quick;
+
+const LATER: Duration = Duration::from_secs(1);
+
+fn asking(what: Asked, shown_at: Instant) -> Asking {
+    let ask = AskRequest {
+        id: "ask-1".to_owned(),
+        what,
+    };
+    let mut asking = Asking::new(7, "Sample", ask, &quick("google:personal").0);
+    asking.shows(shown_at);
+    asking
+}
+
+fn tool(input: Value, carries: Option<Carried>) -> Asked {
+    Asked::Tool {
+        name: "mcp__own__look".to_owned(),
+        input: Private(input),
+        carries,
+    }
+}
+
+fn question(text: &str, options: &[&str], several: bool) -> Question {
+    let options = options.iter().map(|label| Choice {
+        label: (*label).to_owned(),
+        description: format!("About {label}"),
+    });
+    Question {
+        text: text.to_owned(),
+        options: options.collect(),
+        several,
+    }
+}
+
+fn questions(all: Vec<Question>) -> Asked {
+    Asked::Questions(Private(all))
+}
+
+fn call(asking: &Asking) -> AskCall {
+    asking.view(true).ask.unwrap().call.unwrap()
+}
+
+fn typed(text: &str) -> Answer {
+    Answer::Typed(Private(text.to_owned()))
+}
+
+fn send(text: &str) -> AskPress {
+    AskPress::Send {
+        text: text.to_owned(),
+    }
+}
+
+/// AC-26, AC-27 (R-24): on a tool nobody listed `A` allows the call; Enter, Esc and the button
+/// refuse it; no other press answers it.
+#[test]
+fn only_a_allows_a_call() {
+    let start = Instant::now();
+    let now = start + LATER;
+    for (press, reply) in [
+        (AskPress::Allow, Some(Reply::Allow)),
+        (AskPress::Enter, Some(Reply::Refuse)),
+        (AskPress::Esc, Some(Reply::Refuse)),
+        (AskPress::Refuse, Some(Reply::Refuse)),
+        (AskPress::Other, None),
+        (AskPress::More, None),
+        (AskPress::Digit { n: 1 }, None),
+        (AskPress::Pick { n: 1 }, None),
+        (send("a"), None),
+    ] {
+        let mut asking = asking(tool(json!({"q": 1}), None), start);
+        let done = asking.press(press, true, now);
+        assert_eq!(done, reply.map_or(Pressed::Nothing, Pressed::Reply));
+    }
+}
+
+/// AC-18 (R-22): once there is an answer, no other goes.
+#[test]
+fn one_answer_and_no_more() {
+    let start = Instant::now();
+    let mut asking = asking(tool(json!({}), None), start);
+    let now = start + LATER;
+    assert_eq!(
+        asking.press(AskPress::Refuse, false, now),
+        Pressed::Reply(Reply::Refuse)
+    );
+    assert_eq!(
+        asking.press(AskPress::Allow, true, now + LATER),
+        Pressed::Nothing
+    );
+    assert_eq!(asking.ends().1, Some(Reply::Refuse));
+}
+
+/// AC-33, AC-34, AC-75 (R-27, R-27a): without the keyboard only Esc and clicks are the card's; half a
+/// second must pass after it shows, each time it does, and for `A` and digits after the last key.
+#[test]
+fn a_key_meant_for_something_else_answers_nothing() {
+    let start = Instant::now();
+    let at = |ms| start + Duration::from_millis(ms);
+    let new = |shown_at| asking(tool(json!({}), None), shown_at);
+    let keys = [
+        AskPress::Allow,
+        AskPress::Enter,
+        AskPress::Digit { n: 1 },
+        AskPress::Other,
+    ];
+    for key in keys {
+        assert_eq!(new(start).press(key, false, at(900)), Pressed::Nothing);
+    }
+    let esc = new(start).press(AskPress::Esc, false, at(900));
+    assert_eq!(esc, Pressed::Reply(Reply::Refuse));
+    for press in [
+        AskPress::Allow,
+        AskPress::Enter,
+        AskPress::Esc,
+        AskPress::Refuse,
+    ] {
+        assert_eq!(new(start).press(press, true, at(499)), Pressed::Nothing);
+    }
+    // Typing under way when the card came: no letter of it allows anything.
+    let mut asking = new(start);
+    for ms in [100, 400, 700, 1000] {
+        assert_eq!(
+            asking.press(AskPress::Allow, true, at(ms)),
+            Pressed::Nothing
+        );
+    }
+    assert_eq!(
+        asking.press(AskPress::Other, true, at(1499)),
+        Pressed::Nothing
+    );
+    assert_eq!(
+        asking.press(AskPress::Allow, true, at(1998)),
+        Pressed::Nothing
+    );
+    assert_eq!(
+        asking.press(AskPress::Allow, true, at(2498)),
+        Pressed::Reply(Reply::Allow)
+    );
+    // Back after another card, it waits again; and one that never showed takes nothing.
+    let mut asking = new(start);
+    asking.shows(at(5000));
+    assert_eq!(
+        asking.press(AskPress::Allow, true, at(5400)),
+        Pressed::Nothing
+    );
+    let mut hidden = new(start);
+    hidden.shown_at = None;
+    assert_eq!(
+        hidden.press(AskPress::Refuse, true, at(900)),
+        Pressed::Nothing
+    );
+}
+
+/// AC-28 (R-24): long arguments show in part, and `A` waits until ⌘K has shown them all.
+#[test]
+fn cut_arguments_show_whole_before_a() {
+    let start = Instant::now();
+    let long = json!({"first": "x".repeat(500), "last": "end"});
+    let mut asking = asking(tool(long, None), start);
+    let shows = |asking: &Asking| {
+        let lines = call(asking).arguments;
+        lines
+            .iter()
+            .map(|line| line.text.clone())
+            .collect::<String>()
+    };
+    assert!(call(&asking).cut && call(&asking).may_allow);
+    assert_eq!(shows(&asking).chars().count(), CUT_CHARS);
+    let at = |ms| start + Duration::from_millis(ms);
+    assert_eq!(
+        asking.press(AskPress::Allow, true, at(600)),
+        Pressed::Nothing
+    );
+    assert_eq!(asking.press(AskPress::More, true, at(2000)), Pressed::Draw);
+    assert!(!call(&asking).cut && shows(&asking).ends_with(r#""last": "end""#));
+    assert_eq!(
+        asking.press(AskPress::Allow, true, at(2400)),
+        Pressed::Nothing
+    );
+    assert_eq!(
+        asking.press(AskPress::Allow, true, at(3000)),
+        Pressed::Reply(Reply::Allow)
+    );
+    // Many short ones are cut too.
+    let many: serde_json::Map<String, Value> =
+        (0..9).map(|n| (format!("k{n}"), json!(n))).collect();
+    let many = self::asking(tool(Value::Object(many), None), start);
+    assert!(call(&many).cut && call(&many).arguments.len() == CUT_LINES);
+}
+
+/// AC-29 (R-24, R-14a): a call that would send something private is never offered with `A`, and says
+/// why; nor is one nobody could read whole.
+#[test]
+fn a_call_that_carries_something_private_has_no_a() {
+    let start = Instant::now();
+    let refused = |mut asking: Asking, why: &str| {
+        let shows = call(&asking);
+        assert!(!shows.may_allow);
+        assert!(shows.warning.unwrap().starts_with(why));
+        asking.press(AskPress::More, true, start + LATER);
+        let done = asking.press(AskPress::Allow, true, start + 2 * LATER);
+        assert_eq!(done, Pressed::Nothing);
+    };
+    for (carries, why) in [
+        (Carried::Material, "This sends words from the mail"),
+        (Carried::Given, "This sends words you wrote"),
+        (Carried::Contact, "This sends an address or a phone number"),
+        (Carried::Key, "This sends what looks like a key"),
+        (Carried::Read, "This sends text the agent has read"),
+    ] {
+        refused(asking(tool(json!({"q": 1}), Some(carries)), start), why);
+    }
+    let long = json!({"a": "x".repeat(MOST_CHARS), "b": "hidden at the end"});
+    refused(asking(tool(long, None), start), "This is too long to show");
+}
+
+/// AC-25, AC-31, AC-32 (R-24, R-26): the card says who asks, which server and tool, and every
+/// argument on a line of its own with nothing hidden, and marks what to look at twice.
+#[test]
+fn a_tools_card_says_all_of_the_call() {
+    let start = Instant::now();
+    let input = json!({
+        "query": "a\u{200b}b\nserver: other",
+        "folder": "/Users/sam/notes",
+        "name": "report.md",
+    });
+    let asking = asking(tool(input, None), start);
+    let view = asking.view(false);
+    assert_eq!(view.title, "The agent asks · Deep task · Sample");
+    assert_eq!(
+        view.lines,
+        [
+            "Asked by the agent; the mail it read may have shaped this",
+            "HyperMe can't tell whether this tool only reads",
+        ]
+    );
+    let call = call(&asking);
+    assert_eq!((call.server.as_str(), call.tool.as_str()), ("own", "look"));
+    let mut lines: Vec<&str> = call.arguments.iter().map(|l| l.text.as_str()).collect();
+    lines.sort_unstable();
+    assert_eq!(
+        lines,
+        [
+            r#""folder": "/Users/sam/notes""#,
+            r#""name": "report.md""#,
+            r#""query": "a\u{200b}b\nserver: other""#,
+        ]
+    );
+    let folder = call.arguments.iter().find(|l| l.text.contains("folder"));
+    let folder = folder.unwrap();
+    assert_eq!(folder.marked, ["/Users/sam/notes"]);
+    assert!(folder.words.contains(&"a path".to_owned()));
+    // The running card's place, without a button of its own.
+    assert!(view.working == Some(Working::Deep) && view.sheet_frame && view.main.is_none());
+}
+
+/// AC-20, AC-23, AC-24 (R-23): a digit or a click gives its option, typing goes as typed, and a
+/// question without options takes only that.
+#[test]
+fn a_question_takes_an_option_or_words() {
+    let start = Instant::now();
+    let now = start + LATER;
+    let one = || questions(vec![question("Which plan?", &["A", "B"], false)]);
+    let answers = |answer| Pressed::Reply(Reply::Answers(vec![answer]));
+    for (press, done) in [
+        (AskPress::Digit { n: 2 }, answers(Answer::Picked(vec![1]))),
+        (AskPress::Pick { n: 1 }, answers(Answer::Picked(vec![0]))),
+        (
+            send(" Neither, ask Sam "),
+            answers(typed(" Neither, ask Sam ")),
+        ),
+        (AskPress::Digit { n: 0 }, Pressed::Nothing),
+        (AskPress::Digit { n: 3 }, Pressed::Nothing),
+        (AskPress::Enter, Pressed::Nothing),
+        (send("  "), Pressed::Nothing),
+        (AskPress::Allow, Pressed::Nothing),
+        (AskPress::Esc, Pressed::Reply(Reply::Refuse)),
+    ] {
+        assert_eq!(asking(one(), start).press(press, true, now), done);
+    }
+    let mut open = asking(questions(vec![question("Which day?", &[], false)]), start);
+    assert_eq!(
+        open.press(AskPress::Digit { n: 1 }, true, now),
+        Pressed::Nothing
+    );
+    assert_eq!(
+        open.press(send("Friday"), true, now),
+        answers(typed("Friday"))
+    );
+}
+
+/// AC-22 (R-23): where several may be chosen each digit puts one in or out, and Enter sends them.
+#[test]
+fn a_question_that_takes_several_waits_for_enter() {
+    let start = Instant::now();
+    let at = |s| start + s * LATER;
+    let mut asking = asking(
+        questions(vec![question("Which?", &["A", "B", "C"], true)]),
+        start,
+    );
+    for (s, n) in [(1, 3), (2, 2), (3, 1), (4, 2)] {
+        assert_eq!(
+            asking.press(AskPress::Digit { n }, true, at(s)),
+            Pressed::Draw
+        );
+    }
+    let shows = asking.view(true).ask.unwrap().question.unwrap();
+    let picked: Vec<bool> = shows.options.iter().map(|option| option.picked).collect();
+    assert_eq!(picked, [true, false, true]);
+    assert_eq!(
+        asking.press(AskPress::Enter, true, at(5)),
+        Pressed::Reply(Reply::Answers(vec![Answer::Picked(vec![0, 2])]))
+    );
+}
+
+/// AC-21 (R-23): one question after another, all answered together at the last; Esc on any leaves
+/// them all without an answer. A key that answered one never answers the next.
+#[test]
+fn questions_are_answered_together() {
+    let start = Instant::now();
+    let at = |ms| start + Duration::from_millis(ms);
+    let three = || {
+        questions(vec![
+            question("One?", &["A", "B"], false),
+            question("Two?", &[], false),
+            question("Three?", &["C", "D"], false),
+        ])
+    };
+    let mut asking = asking(three(), start);
+    let place = |asking: &Asking| {
+        let shows = asking.view(true).ask.unwrap().question.unwrap();
+        (shows.text.text, shows.at, shows.of)
+    };
+    assert_eq!(place(&asking), ("One?".to_owned(), 1, 3));
+    assert_eq!(
+        asking.press(AskPress::Digit { n: 2 }, true, at(1000)),
+        Pressed::Draw
+    );
+    assert_eq!(place(&asking), ("Two?".to_owned(), 2, 3));
+    assert_eq!(asking.press(send("b"), true, at(1200)), Pressed::Nothing);
+    assert_eq!(asking.press(send("Friday"), true, at(2000)), Pressed::Draw);
+    assert_eq!(
+        asking.press(AskPress::Pick { n: 1 }, true, at(3000)),
+        Pressed::Reply(Reply::Answers(vec![
+            Answer::Picked(vec![1]),
+            typed("Friday"),
+            Answer::Picked(vec![0]),
+        ]))
+    );
+    let mut asking = self::asking(three(), start);
+    asking.press(AskPress::Digit { n: 1 }, true, at(1000));
+    assert_eq!(
+        asking.press(AskPress::Esc, false, at(2000)),
+        Pressed::Reply(Reply::Refuse)
+    );
+}

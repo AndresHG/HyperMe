@@ -1204,6 +1204,93 @@ report_check panel_click_outside panel_click_outside_verdict "$ask_box/outside"
 report_check panel_dictation_pastes panel_dictation_pastes_verdict "$ask_box/paste" "$cleaned"
 report_check panel_key_holds_the_paste panel_key_holds_paste_verdict "$ask_box/key" "$ask_box/paste"
 
+# --- Run 2f: the question card and real keys (spec 507 slice 7, AC-33, AC-34, AC-75) -------------
+
+# A start of its own: Gmail's stand-in with one mail, the stand-in for Claude Code, the fixture in
+# front. A deep draft asks one question (several answers) and then for a tool nobody listed.
+ask_keys="$work/ask-keys"
+data_dir="$work/ask-keys/data"
+mkdir -p "$ask_keys" "$work/deep"
+deep_folders "$work/deep" "$(dirname "$binary")" || echo "no stand-in for Claude Code beside the app" > "$ask_keys/why.txt"
+if HYPERME_NO_WALKTHROUGH=1 start_app ask-keys "data_dir = \"$data_dir\"
+logs_dir = \"$work/ask-keys/logs\"
+[speech]
+transcript = \"remind me to water the plants on friday\"
+delay_ms = 120
+[cleanup]
+text = \"$cleaned\"
+[google]
+seed = \"$root/rig/google/two-threads.toml\"
+[[google.accounts]]
+label = \"rig\"
+features = [\"gmail\", \"gmail.drafts\", \"calendar\"]"; then
+  draft_words=$cleaned
+  # ask_at <moment>: the fixture's state and what the agent has been told, by then.
+  ask_at() {
+    local tag="$1-$RANDOM"
+    fx "state $tag"
+    sleep 1
+    grep "^state $tag " "$flog" | tail -1 > "$ask_keys/$1.state"
+    cp "$(deep_agent)/told" "$ask_keys/told-$1.txt" 2> /dev/null || : > "$ask_keys/told-$1.txt"
+  }
+  # ask_real_click <name>: a real click on the card's title.
+  ask_real_click() {
+    local window at
+    rw list > "$ask_keys/windows.tsv" 2> /dev/null
+    window=$(panel_window "$ask_keys/windows.tsv" "$pid") || { echo "no one window of the card" > "$ask_keys/$1"; return; }
+    at=$(js pill "const r = document.querySelector('#draft-panel .title').getBoundingClientRect();
+      return Math.round(r.x + r.width / 2) + ' ' + Math.round(r.y + r.height / 2)" | jq -r '. // empty')
+    at=$(awk -F'\t' -v id="$window" -v at="$at" '$1 == id { split(at, p, " "); print int($6 + p[1]), int($7 + p[2]) }' "$ask_keys/windows.tsv")
+    # shellcheck disable=SC2086 # the title's "x y"
+    "$gesture" click $at
+    if until_n 5 ask_held; then echo yes > "$ask_keys/$1"; else echo "a click at $at" > "$ask_keys/$1"; fi
+  }
+  if ! deep_on || ! deep_checked; then
+    echo "the deep task could not be set up: $(tail -3 "$work/deep/contract.txt" 2> /dev/null)" > "$ask_keys/why.txt"
+  else
+    front
+    ask_at start
+    ask_why=$(deep_asks "$(jq -cn --argjson q "$(questions "$(question "Which day suits you?" true Monday Friday)")" \
+      --argjson l "$(looks '{"query":"slide sizes"}')" '$q + $l')")
+    ask_why="${ask_why:-$(ask_up "Which day suits you?")}"
+    if [ -n "$ask_why" ]; then
+      echo "$ask_why" > "$ask_keys/why.txt"
+    else
+      : > "$ask_keys/asked"
+      sleep 1
+      "$gesture" type 2a hid
+      sleep 1
+      ask_at unclicked
+      ask_real_click clicked-1
+      sleep 1
+      "$gesture" type 12 hid
+      sleep 1
+      "$gesture" key return hid
+      until_n 10 page_has pill "slide sizes"
+      ask_at answered
+      "$gesture" key a hid
+      sleep 1
+      ask_at next
+      ask_real_click clicked-2
+      sleep 1
+      "$gesture" key a hid
+      until_n 10 deep_told_has 2 "true"
+      sleep 1
+      "$gesture" key a hid
+      sleep 1
+      ask_at after
+      until_n 20 deep_landed || say "#   run 2f: no deep draft after the asks: $(pill_text)"
+    fi
+    deep_clear
+  fi
+  stop
+else
+  stop
+  echo "the rig build's driver did not answer in 60 s" > "$ask_keys/why.txt"
+fi
+data_dir=""
+report_check ask_card_keys ask_keys_verdict "$ask_keys"
+
 # --- Run 2c: the command key opens the Commands host (spec 1037, R-9) ---------------------------
 
 # Automatic with a scored Commands model on a host of its own (automatic_config, the scored

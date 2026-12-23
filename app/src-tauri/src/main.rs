@@ -1176,6 +1176,9 @@ mod tests {
             runtime
                 .matches("holder.released(pill::KeyHolder::EditForm)")
                 .count()
+                + runtime
+                    .matches("take_keyboard(&app, pill::KeyHolder::EditForm)")
+                    .count()
                 + 1
         );
         let edit = &runtime[runtime
@@ -1187,16 +1190,25 @@ mod tests {
         // Live check of PR 470: typing reached the form only after a click. The key panel makes
         // the page its first responder, through the webview's focus (never the window's, which
         // activates the app), and only while the Edit form holds the keys.
-        let main_thread = &edit[edit.find("run_on_main_thread").expect("main thread")..];
-        let guard = main_thread
-            .find("key_holder() != pill::KeyHolder::EditForm")
-            .expect("guard");
+        assert!(edit.contains("take_keyboard(&app, pill::KeyHolder::EditForm)"));
+        let take = &runtime[runtime.find("fn take_keyboard(").expect("one place")..];
+        let take = &take[..take.find("\n}\n").unwrap()];
+        let main_thread = &take[take.find("run_on_main_thread").expect("main thread")..];
+        let guard = main_thread.find("key_holder() != holder").expect("guard");
         let key = main_thread.find("make_key_window()").expect("key");
         let responder = main_thread
             .find("AsRef::<tauri::Webview>::as_ref(&page).set_focus()")
             .expect("first responder");
         assert!(guard < key && key < responder);
-        assert!(!edit.contains("page.set_focus()"));
+        assert!(!take.contains("page.set_focus()"));
+        // Spec 507 AC-34, AC-75 (R-27a): a question card gets the keyboard in one place too, by a
+        // click on it while it is the one on screen.
+        assert_eq!(runtime.matches("|_| pill::KeyHolder::AskCard)").count(), 1);
+        let hold = &runtime[runtime.find("pub fn deep_ask_hold(").expect("the click")..];
+        let hold = &hold[..hold.find("\n}\n").unwrap()];
+        assert!(hold.contains("if !ask_shown(&shared, id)"));
+        assert!(hold.contains("update_key_holder(|_| pill::KeyHolder::AskCard)"));
+        assert_eq!(runtime.matches("deep_ask_hold(").count(), 1);
         assert!(!runtime.contains("resign_key_window"));
         // Spec 391, R-53 (review of PR 535): a held card rises only as the last thing `hide_as`
         // does, so nothing after it hides the card or leaves its keys held; every other path

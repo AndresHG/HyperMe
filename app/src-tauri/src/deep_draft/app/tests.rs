@@ -8,6 +8,7 @@ use hyperme_core::mail::draft::ReplyFields;
 use hyperme_core::sync::ThreadMessage;
 use serde_json::{Value, json};
 
+use super::super::AskPress;
 use super::super::tests::project;
 use super::*;
 
@@ -111,13 +112,23 @@ fn done(object: &Value) -> Value {
     json!({"type": "result", "subtype": "success", "is_error": false, "structured_output": object})
 }
 
+/// The card of a run that asks nothing.
+fn unasked(watch: &Mutex<Watch>) -> RunCard<'_> {
+    RunCard {
+        watch,
+        draw: &|| {},
+        asks: &|_| panic!("an ask"),
+        asked: &|| None,
+    }
+}
+
 /// A whole run of `turns`: how it ended, what the card showed, and what the program was told.
 async fn ran(
     name: &str,
     turns: &[Vec<Value>],
     end: &str,
 ) -> (Result<deep::Answer, Not>, Vec<String>, String) {
-    ran_with(name, "When does the export open?", None, turns, end).await
+    ran_with(name, "When does the export open?", None, turns, end, &[]).await
 }
 
 async fn ran_with(
@@ -126,6 +137,7 @@ async fn ran_with(
     words: Option<&str>,
     turns: &[Vec<Value>],
     end: &str,
+    presses: &[Vec<AskPress>],
 ) -> (Result<deep::Answer, Not>, Vec<String>, String) {
     let folder = Folder::new(name);
     let spec = RunSpec {
@@ -134,17 +146,34 @@ async fn ran_with(
     };
     let watch = Mutex::new(Watch::new("Sample"));
     let (say, mut heard) = mpsc::channel(32);
-    let weak = say.downgrade();
-    let went = drive(
-        spec,
-        words,
-        &project(),
-        &folder.0,
-        (&watch, &|| {}),
-        weak,
-        &mut heard,
-    )
-    .await;
+    // The user, who presses the next of `presses` on each card, a second after it shows.
+    let writes = Mutex::new(crate::mail_draft::DraftWrites::default());
+    let id = writes.lock().unwrap().begin("google:personal").unwrap();
+    let view = Watch::new("Sample").view(Duration::ZERO);
+    let quick = Box::new(crate::mail_draft::quick("google:personal"));
+    let began = writes.lock().unwrap().runs(id, say, view, quick);
+    assert!(began.is_ok());
+    let presses = Mutex::new(presses.iter().cloned());
+    let asks = |ask| {
+        let mut writes = writes.lock().unwrap();
+        assert!(writes.asks(id, "Sample", ask));
+        let card = writes.run_view().unwrap().ask.expect("the ask's card").id;
+        let mut now = Instant::now();
+        writes.ask_shows(card, now);
+        for press in presses.lock().unwrap().next().expect("one more ask") {
+            now += Duration::from_secs(1);
+            writes.ask_press(card, press, true, now);
+        }
+    };
+    let asked = || writes.lock().unwrap().asked(id);
+    let card = RunCard {
+        watch: &watch,
+        draw: &|| {},
+        asks: &asks,
+        asked: &asked,
+    };
+    let went = drive(spec, words, &project(), &folder.0, card, &mut heard).await;
+    assert!(presses.lock().unwrap().next().is_none(), "every ask came");
     assert!(
         !folder.0.join(RUNNING).exists(),
         "its process is written down only while it lives"
@@ -154,13 +183,14 @@ async fn ran_with(
     (went, lines, told)
 }
 
-/// AC-40, AC-18, AC-45: the reply comes back; an unmapped tool and a question are refused at once
-/// with no card, and a send is refused; each shows once.
+/// AC-40, AC-18, AC-20, AC-27, AC-35, AC-45: the reply comes back; each ask gets the answer the
+/// user gave on its card and no other, the same tool asks again on its next call, and a send is
+/// refused with no card.
 #[tokio::test]
-async fn a_run_gives_its_reply_and_every_ask_is_refused() {
+async fn a_run_gives_its_reply_and_every_ask_gets_its_answer() {
     let look = json!({"q": "invoices"});
     let question = json!({"questions": [{"question": "Which plan?", "header": "Plan",
-        "options": [{"label": "A", "description": "a"}, {"label": "B", "description": "b"}],
+        "options": [{"label": "Basic", "description": "a"}, {"label": "Full", "description": "b"}],
         "multiSelect": false}]});
     let turns = [
         vec![hook(
@@ -170,31 +200,45 @@ async fn a_run_gives_its_reply_and_every_ask_is_refused() {
         )],
         vec![hook("c2", "mcp__own__look", &look)],
         vec![permission("c2", "mcp__own__look", &look)],
-        vec![hook("c3", "AskUserQuestion", &question)],
-        vec![permission("c3", "AskUserQuestion", &question)],
+        vec![hook("c3", "mcp__own__look", &look)],
+        vec![permission("c3", "mcp__own__look", &look)],
+        vec![hook("c4", "AskUserQuestion", &question)],
+        vec![permission("c4", "AskUserQuestion", &question)],
         vec![done(&json!({
             "body": "Hi Sam, it opens on Tuesday.",
             "sources": [{"what": "docs/plan.md", "why": "the date"}],
             "open_questions": [],
         }))],
     ];
-    let (went, lines, told) = ran("reply", &turns, "").await;
+    let presses = [
+        vec![AskPress::Allow, AskPress::Esc],
+        vec![AskPress::Enter, AskPress::Allow],
+        vec![AskPress::Digit { n: 2 }],
+    ];
+    let mail = "When does the export open?";
+    let (went, lines, told) = ran_with("reply", mail, None, &turns, "", &presses).await;
     assert_eq!(body(went), "Hi Sam, it opens on Tuesday.");
-    assert_eq!(lines.len(), 4, "{lines:?}");
-    assert!(
-        lines[1].starts_with("A question, not answered · Which plan?"),
-        "{lines:?}"
-    );
-    assert!(lines[2].starts_with("Refused · own · look"), "{lines:?}");
-    assert!(
-        lines[3].starts_with("Refused · fake · send_mail"),
-        "{lines:?}"
-    );
-    assert!(
-        told.contains("When does the export open?"),
-        "R-7: on its standard input"
-    );
-    assert!(!told.contains(r#""behavior":"allow""#), "{told}");
+    let starts = [
+        "You answered · Which plan?",
+        "Refused · own · look · you did not allow it",
+        "You allowed · own · look",
+        "Refused · fake · send_mail",
+    ];
+    assert_eq!(lines.len(), 5, "{lines:?}");
+    for (line, start) in lines[1..].iter().zip(starts) {
+        assert!(line.starts_with(start), "{lines:?}");
+    }
+    assert!(told.contains(mail), "R-7: on its standard input");
+    // What the agent was told of each.
+    let answer = |id: &str| {
+        let id = format!(r#""request_id":"ask-{id}""#);
+        let said: Vec<&str> = told.lines().filter(|line| line.contains(&id)).collect();
+        assert_eq!(said.len(), 1, "one answer to each: {told}");
+        said[0].to_owned()
+    };
+    assert!(answer("c2").contains(r#""behavior":"allow""#), "{told}");
+    assert!(answer("c3").contains(r#""behavior":"deny""#), "{told}");
+    assert!(answer("c4").contains(r#""Which plan?":"Full""#), "{told}");
 }
 
 fn body(went: Result<deep::Answer, Not>) -> String {
@@ -212,7 +256,7 @@ async fn a_run_says_why_there_is_no_draft() {
     let none = [vec![done(&none)]];
     // A user who asked for a reply in their own words gets no such answer.
     let mail = "Your receipt.";
-    let (went, ..) = ran_with("asked", mail, Some("say thanks"), &none, "").await;
+    let (went, ..) = ran_with("asked", mail, Some("say thanks"), &none, "", &[]).await;
     assert!(matches!(went, Err(Not::View(_))), "{went:?}");
     let (went, ..) = ran("none", &none, "").await;
     let Ok(deep::Answer::NoReply(why)) = went else {
@@ -256,11 +300,9 @@ async fn an_update_during_the_wait_starts_nothing() {
     let spec = spec(&folder.0, program.clone());
     std::fs::write(&program, "#!/bin/sh\necho $$ > pid\n").unwrap();
     let watch = Mutex::new(Watch::new("Sample"));
-    let (say, mut heard) = mpsc::channel(32);
-    let weak = say.downgrade();
-    let drawn: Drawn<'_> = (&watch, &|| {});
+    let (_say, mut heard) = mpsc::channel(32);
     let project = project();
-    let went = drive(spec, None, &project, &folder.0, drawn, weak, &mut heard).await;
+    let went = drive(spec, None, &project, &folder.0, unasked(&watch), &mut heard).await;
     assert!(matches!(went, Err(Not::Changed(_))), "{went:?}");
     assert!(!folder.0.join("pid").exists());
 }
@@ -288,7 +330,6 @@ async fn a_run_let_go_of_is_stopped() {
     let spec = spec(&folder.0, program);
     let watch = Mutex::new(Watch::new("Sample"));
     let (say, mut heard) = mpsc::channel(32);
-    let weak = say.downgrade();
     let project = project();
     let pid = folder.0.join("pid");
     let stop = async {
@@ -297,15 +338,7 @@ async fn a_run_let_go_of_is_stopped() {
         }
         drop(say);
     };
-    let run = drive(
-        spec,
-        None,
-        &project,
-        &folder.0,
-        (&watch, &|| {}),
-        weak,
-        &mut heard,
-    );
+    let run = drive(spec, None, &project, &folder.0, unasked(&watch), &mut heard);
     let (went, ()) = tokio::join!(run, stop);
     assert!(matches!(went, Err(Not::Stopped)), "{went:?}");
     assert!(!alive(&pid));
@@ -346,7 +379,6 @@ async fn a_quit_ends_the_run() {
     let (_say, mut heard) = mpsc::channel(32);
     let watch = Mutex::new(Watch::new("Sample"));
     let project = project();
-    let weak = _say.downgrade();
     let quit = async {
         while std::fs::read_to_string(&pid).unwrap_or_default().is_empty() {
             tokio::time::sleep(Duration::from_millis(20)).await;
@@ -357,15 +389,7 @@ async fn a_quit_ends_the_run() {
             .unwrap();
         assert!(!alive(&pid));
     };
-    let run = drive(
-        spec,
-        None,
-        &project,
-        &folder.0,
-        (&watch, &|| {}),
-        weak,
-        &mut heard,
-    );
+    let run = drive(spec, None, &project, &folder.0, unasked(&watch), &mut heard);
     let (went, ()) = tokio::join!(run, quit);
     assert!(went.is_err());
     std::fs::remove_file(folder.0.join("pid")).unwrap();
@@ -547,6 +571,7 @@ pub async fn marked_runs(marker: &str) {
     let output = json!({"type": "user", "message": {"role": "user", "content": [
         {"type": "tool_result", "tool_use_id": "c1", "content": marker}]},
         "tool_use_result": {"type": "text", "file": {"filePath": "a.md", "content": marker}}});
+    let picks = [vec![AskPress::Digit { n: 1 }]];
     let turns = |last: Value| {
         [
             vec![hook("c1", "Read", &file)],
@@ -563,7 +588,7 @@ pub async fn marked_runs(marker: &str) {
         &json!({"body": marker, "sources": [{"what": marker, "why": marker}],
         "open_questions": [marker]}),
     );
-    let (went, lines, told) = ran_with("marked", marker, None, &turns(reply), "").await;
+    let (went, lines, told) = ran_with("marked", marker, None, &turns(reply), "", &picks).await;
     assert_eq!(body(went), marker);
     assert!(lines.iter().any(|line| line.contains(marker)), "{lines:?}");
     assert!(told.contains(marker));
@@ -574,6 +599,7 @@ pub async fn marked_runs(marker: &str) {
         None,
         &turns(broken),
         "echo oops >&2; exit 1",
+        &picks,
     )
     .await;
     assert!(went.is_err());

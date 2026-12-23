@@ -4,11 +4,12 @@
 //! task meets mail: `hyperme_core::deep` knows nothing of it.
 
 mod app;
+mod ask;
 
 use std::time::Duration;
 
 use hyperme_core::config::DeepProject;
-use hyperme_core::deep::asks::Asked;
+use hyperme_core::deep::asks::{Asked, Reply};
 use hyperme_core::deep::claude::SignIn;
 use hyperme_core::deep::run::{Failure, Step as RunStep};
 use hyperme_core::mail::deep::{DeepReply, marks, shown, shown_whole};
@@ -22,6 +23,7 @@ use crate::voice_commands::{Said, Step as Command};
 #[cfg(test)]
 pub use app::tests::marked_runs;
 pub use app::{launch, main, pick, pressed, quit};
+pub use ask::{AskPress, Asking, Pressed};
 
 /// The second button of a quick Draft's card.
 pub const BUTTON: &str = "Deep draft";
@@ -62,6 +64,11 @@ impl Quick {
 
     pub fn account(&self) -> &str {
         &self.card.target.account
+    }
+
+    /// A line of the agent's, with what to look at twice in it: not in this mail, nor the user's.
+    fn marked(&self, line: String) -> DraftNote {
+        noted(line, &mail_draft::user_words(&self.card), &self.card.thread)
     }
 
     /// The same, asked again from the command card `serial` that is on the panel (Retry).
@@ -253,7 +260,9 @@ pub struct Watch {
     last: String,
     web: Vec<String>,
     refused: Vec<String>,
-    /// Both, in the order they came.
+    /// The calls the user allowed.
+    allowed: Vec<String>,
+    /// All of them, in the order they came.
     lines: Vec<String>,
 }
 
@@ -290,19 +299,33 @@ impl Watch {
         self.lines.push(line);
     }
 
-    /// An ask of the agent's, which this version always refuses.
-    pub fn asked(&mut self, asked: &Asked) {
-        let line = match asked {
-            Asked::Questions(questions) => {
+    /// An ask of the agent's is over, with the user's answer, if they gave one.
+    pub fn asked(&mut self, asked: &Asked, reply: Option<&Reply>) {
+        let (line, kept) = match (asked, reply) {
+            (Asked::Questions(questions), reply) => {
                 let texts: Vec<&str> = questions.0.iter().map(|q| q.text.as_str()).collect();
-                format!("A question, not answered · {}", texts.join(" "))
+                let texts = texts.join(" ");
+                match reply {
+                    Some(Reply::Answers(_)) => (format!("You answered · {texts}"), None),
+                    _ => (
+                        format!("A question, not answered · {texts}"),
+                        Some(&mut self.refused),
+                    ),
+                }
             }
-            Asked::Tool { name, input, .. } => {
-                refused(name, &input.0, "HyperMe can't ask you about it yet")
-            }
+            (Asked::Tool { name, input, .. }, Some(Reply::Allow)) => (
+                format!("{ALLOWED}{} · {}", tool(name), input.0),
+                Some(&mut self.allowed),
+            ),
+            (Asked::Tool { name, input, .. }, _) => (
+                refused(name, &input.0, "you did not allow it"),
+                Some(&mut self.refused),
+            ),
         };
         let line = shown_whole(&line);
-        self.refused.push(line.clone());
+        if let Some(kept) = kept {
+            kept.push(line.clone());
+        }
         self.lines.push(line);
     }
 
@@ -321,16 +344,17 @@ impl Watch {
 
     /// What the result's card keeps besides the reply.
     pub fn notes(self, reply: &DeepReply) -> Notes {
+        let bare = |lines: &[String], start: &str| -> Vec<String> {
+            let bare = |line: &String| line.strip_prefix(start).unwrap_or(line).to_owned();
+            lines.iter().map(bare).collect()
+        };
         Notes {
             project: self.project,
             sources: reply.sources.clone(),
             questions: reply.questions.clone(),
             web: self.web,
-            refused: self
-                .refused
-                .iter()
-                .map(|line| line.strip_prefix(REFUSED).unwrap_or(line).to_owned())
-                .collect(),
+            allowed: bare(&self.allowed, ALLOWED),
+            refused: bare(&self.refused, REFUSED),
         }
     }
 }
@@ -345,6 +369,25 @@ fn tool(name: &str) -> String {
 
 /// How the running card's line of a refusal starts; the result's list has it as its title.
 const REFUSED: &str = "Refused · ";
+
+/// The same of a call the user allowed.
+const ALLOWED: &str = "You allowed · ";
+
+/// A line of the agent's, with what to look at twice in it and why (R-32).
+fn noted(line: String, said: &[&str], thread: &[ThreadMessage]) -> DraftNote {
+    let found = marks(&line, said, thread);
+    let mut words: Vec<String> = Vec::new();
+    for (_, why) in &found {
+        if !words.iter().any(|word| word == why) {
+            words.push((*why).to_owned());
+        }
+    }
+    DraftNote {
+        text: line,
+        marked: found.into_iter().map(|(text, _)| text).collect(),
+        words,
+    }
+}
 
 /// A refused call. The reason comes before the arguments, which may be long and are cut.
 fn refused(name: &str, input: &serde_json::Value, why: &str) -> String {
@@ -362,6 +405,7 @@ pub struct Notes {
     sources: Vec<String>,
     questions: Vec<String>,
     web: Vec<String>,
+    allowed: Vec<String>,
     refused: Vec<String>,
 }
 
@@ -377,6 +421,7 @@ impl Notes {
             // The agent's words, apart from what HyperMe saw leave.
             ("Sources", &self.sources),
             ("On the web", &self.web),
+            ("You allowed", &self.allowed),
             ("Refused", &self.refused),
         ]
         .into_iter()
@@ -385,20 +430,7 @@ impl Notes {
             title: title.to_owned(),
             lines: lines
                 .iter()
-                .map(|line| {
-                    let found = marks(line, said, thread);
-                    let mut words: Vec<String> = Vec::new();
-                    for (_, why) in &found {
-                        if !words.iter().any(|word| word == why) {
-                            words.push((*why).to_owned());
-                        }
-                    }
-                    DraftNote {
-                        text: line.clone(),
-                        marked: found.into_iter().map(|(text, _)| text).collect(),
-                        words,
-                    }
-                })
+                .map(|line| noted(line.clone(), said, thread))
                 .collect(),
         })
         .collect()

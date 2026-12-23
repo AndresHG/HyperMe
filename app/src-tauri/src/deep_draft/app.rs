@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use hyperme_core::config::{Config, DeepProject};
-use hyperme_core::deep::asks::Reply;
+use hyperme_core::deep::asks::{AskRequest, Asked, Reply};
 use hyperme_core::deep::claude::{self, Claude, SignIn};
 use hyperme_core::deep::policy::RunPolicy;
 use hyperme_core::deep::run::{Account, Action, Failure, RunSpec};
@@ -293,7 +293,6 @@ async fn run(app: &AppHandle, id: u64, quick: Quick, was: Told, said: Said) -> N
     let project = projects[chosen].clone();
     let target = quick.target().clone();
     let (say, mut heard) = mpsc::channel(32);
-    let weak = say.downgrade();
     let running = Running::start(app, id, &project.name, say, (quick, said));
     let went = tokio::select! {
         biased;
@@ -305,8 +304,13 @@ async fn run(app: &AppHandle, id: u64, quick: Quick, was: Told, said: Said) -> N
         Ok((spec, connector, read)) => {
             let words = target.chat.as_ref().map(|chat| chat.words.as_str());
             let data = runtime::data_dir(app);
-            let drawn: Drawn<'_> = (&running.watch, &|| running.draw());
-            drive(spec, words, &project, &data, drawn, weak, &mut heard)
+            let card = RunCard {
+                watch: &running.watch,
+                draw: &|| running.draw(),
+                asks: &|ask| runtime::deep_run_asks(app, id, &project.name, ask),
+                asked: &|| runtime::deep_run_asked(app, id),
+            };
+            drive(spec, words, &project, &data, card, &mut heard)
                 .await
                 .map(|result| (result, connector, read))
         }
@@ -447,7 +451,14 @@ async fn prepare(
 }
 
 /// What the running card shows, and what draws it again.
-type Drawn<'a> = (&'a Mutex<Watch>, &'a (dyn Fn() + Sync));
+struct RunCard<'a> {
+    watch: &'a Mutex<Watch>,
+    draw: &'a (dyn Fn() + Sync),
+    /// Asks the user: an answer comes back to the run as [`Say::Answer`].
+    asks: &'a (dyn Fn(AskRequest) + Sync),
+    /// That ask is over: what was asked, and what the user answered, if they did.
+    asked: &'a (dyn Fn() -> Option<(Asked, Option<Reply>)> + Sync),
+}
 
 /// The run itself, once the one before is gone. That the mail needs no reply is an answer (R-44),
 /// but not to a user who asked for one in `words` of their own. `data` is HyperMe's data folder.
@@ -456,8 +467,7 @@ async fn drive(
     words: Option<&str>,
     project: &DeepProject,
     data: &Path,
-    (watch, draw): Drawn<'_>,
-    say: mpsc::WeakSender<Say>,
+    card: RunCard<'_>,
     heard: &mut mpsc::Receiver<Say>,
 ) -> Result<deep::Answer, Not> {
     let program = (spec.program.clone(), spec.version.clone());
@@ -476,19 +486,15 @@ async fn drive(
     let mut last = None;
     let mut tell = |action: Action| match action {
         Action::Step(step) => {
-            locked(watch).step(&step);
-            draw();
+            locked(card.watch).step(&step);
+            (card.draw)();
         }
-        // No card asks the user yet (slice 7): every ask is refused.
-        Action::Show(ask) => {
-            locked(watch).asked(&ask.what);
-            draw();
-            if let Some(say) = say.upgrade() {
-                let _ = say.try_send(Say::Answer {
-                    id: ask.id,
-                    reply: Reply::Refuse,
-                });
+        Action::Show(ask) => (card.asks)(ask),
+        Action::Hide => {
+            if let Some((ask, reply)) = (card.asked)() {
+                locked(card.watch).asked(&ask, reply.as_ref());
             }
+            (card.draw)();
         }
         Action::Stopped => last = Some(Err(Not::Stopped)),
         Action::Done(result) => {
@@ -501,7 +507,7 @@ async fn drive(
             tracing::warn!("deep draft: {failure:?}");
             last = Some(Err(Not::View(Box::new(failure_view(failure, project)))));
         }
-        Action::Write(_) | Action::Kill | Action::Close | Action::Hide => {}
+        Action::Write(_) | Action::Kill | Action::Close => {}
     };
     let started = agent::drive(claude, limit, &data.join(RUNNING), heard, &mut tell).await;
     if let Err(error) = started {

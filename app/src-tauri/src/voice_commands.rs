@@ -559,6 +559,10 @@ pub async fn retry(app: &AppHandle, words: String, of: i64, ticket: bool) -> Res
 }
 
 /// What text typed in the quick sheet's ask box comes to (spec 391, R-23).
+#[expect(
+    clippy::large_enum_variant,
+    reason = "one is made for each typed text and used at once"
+)]
 pub enum Typed {
     /// A command: its step and first card, shown from the sheet with its usual preview.
     Card(Box<Step>, Option<CommandView>),
@@ -1538,6 +1542,7 @@ async fn undo_done(
                     similar: Vec::new(),
                     note: None,
                     draft: None,
+                    ask: None,
                     sheet_frame: false,
                     working: None,
                     tone: crate::pill::Tone::Plain,
@@ -2149,6 +2154,7 @@ fn notice(title: &str, line: &str) -> CommandView {
         similar: Vec::new(),
         note: None,
         draft: None,
+        ask: None,
         sheet_frame: false,
         working: None,
         tone: crate::pill::Tone::Plain,
@@ -2220,6 +2226,7 @@ fn unclear(command: Command, said: Said) -> (Step, CommandView) {
         similar: Vec::new(),
         note: Some(said.words.clone()),
         draft: None,
+        ask: None,
         sheet_frame: false,
         working: None,
         tone: crate::pill::Tone::Plain,
@@ -2243,6 +2250,7 @@ fn done_card(title: &str, lines: Vec<String>) -> CommandView {
         similar: Vec::new(),
         note: None,
         draft: None,
+        ask: None,
         sheet_frame: false,
         working: None,
         tone: crate::pill::Tone::Plain,
@@ -2265,6 +2273,7 @@ fn confirm_card(plan: &Plan, open: &[Task]) -> CommandView {
         similar: Vec::new(),
         note: None,
         draft: None,
+        ask: None,
         sheet_frame: false,
         working: None,
         tone: crate::pill::Tone::Plain,
@@ -2304,6 +2313,7 @@ fn ticket_card(plan: &TicketPlan, said: &Said) -> CommandView {
         similar: Vec::new(),
         note: None,
         draft: None,
+        ask: None,
         sheet_frame: false,
         working: None,
         tone: crate::pill::Tone::Plain,
@@ -2344,6 +2354,7 @@ fn choose_card(plan: &Plan, said_by: &Said) -> CommandView {
         similar: Vec::new(),
         note: None,
         draft: None,
+        ask: None,
         sheet_frame: false,
         working: None,
         tone: crate::pill::Tone::Plain,

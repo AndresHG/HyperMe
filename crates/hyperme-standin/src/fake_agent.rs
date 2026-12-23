@@ -8,7 +8,9 @@
 //! the model's place: a list of turns, each `{"wait_ms": 0, "calls": [{"name", "input"}]}`. One with
 //! `error` ends the run as the API's refusal of that kind does, and one with `ends` with that
 //! subtype. The file `started` beside it then gets two JSON strings on a line for each run: its
-//! folder and the task. A file `sign_in_ms` beside it says how long the question of who is signed in
+//! folder and the task, and `told` one JSON line for each call: its name and what came of it. A call
+//! with `withdraw_ms` takes its permission request back after that long. A call of a server nobody
+//! started is answered as if it ran. A file `sign_in_ms` beside it says how long the question of who is signed in
 //! takes.
 
 use std::collections::{BTreeMap, VecDeque};
@@ -60,6 +62,7 @@ pub fn run() {
         requests: 0,
         turns: None,
         left_open: false,
+        withdraw: None,
         refused: None,
         ends: "success".to_owned(),
     };
@@ -90,6 +93,20 @@ fn flags(args: &[String]) -> BTreeMap<String, Vec<String>> {
     flags
 }
 
+/// The file `name` beside the program.
+fn beside(name: &str) -> PathBuf {
+    PathBuf::from(std::env::args().next().unwrap()).with_file_name(name)
+}
+
+fn add_line(name: &str, line: &str) {
+    let mut file = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(beside(name))
+        .unwrap();
+    writeln!(file, "{line}").unwrap();
+}
+
 fn say(line: &Value) {
     let mut out = std::io::stdout().lock();
     let _ = writeln!(out, "{line}").and_then(|()| out.flush());
@@ -108,6 +125,8 @@ struct Agent {
     turns: Option<VecDeque<Value>>,
     /// The last hook answer left the call to a permission request.
     left_open: bool,
+    /// When this call's permission request is taken back.
+    withdraw: Option<Duration>,
     /// The kind of error the model refused with.
     refused: Option<String>,
     /// How the result says it ended.
@@ -143,16 +162,12 @@ impl Agent {
     }
 
     fn task(&mut self, text: &str) {
-        let beside =
-            |name: &str| PathBuf::from(std::env::args().next().unwrap()).with_file_name(name);
         if let Ok(turns) = std::fs::read_to_string(beside("turns.json")) {
             self.turns = Some(serde_json::from_str(&turns).unwrap());
-            let mut started = std::fs::OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open(beside("started"))
-                .unwrap();
-            writeln!(started, "{} {}", json!(self.folder), json!(text)).unwrap();
+            add_line(
+                "started",
+                &format!("{} {}", json!(self.folder), json!(text)),
+            );
         }
         for (file, broken) in [
             (
@@ -292,7 +307,15 @@ impl Agent {
             let mut done = None;
             for call in &calls {
                 let name = call["name"].as_str().unwrap_or_default();
+                self.withdraw = call["withdraw_ms"].as_u64().map(Duration::from_millis);
                 let outcome = self.call(name, &call["input"], &call["id"]);
+                if self.turns.is_some() {
+                    let told = match &outcome {
+                        Ok(content) => json!([name, true, content]),
+                        Err(why) => json!([name, false, why]),
+                    };
+                    add_line("told", &told.to_string());
+                }
                 if name == "StructuredOutput" && outcome.is_ok() {
                     done = Some(call["input"].clone());
                 }
@@ -375,7 +398,7 @@ impl Agent {
         if (asks || unsure) && !skipped {
             let answer = self.request(
                 json!({"subtype": "can_use_tool", "tool_name": name, "input": input, "tool_use_id": id}),
-                None,
+                self.withdraw,
             );
             let answer = answer.map(|answer| answer["response"]["response"].clone());
             let answer = answer.unwrap_or_default();
@@ -398,11 +421,8 @@ impl Agent {
                 || self.broken("nothing is sent or changed");
             let server = name.split("__").nth(1).unwrap_or_default();
             let refused = !open && denied.iter().any(|pattern| matches(pattern, name));
-            return if refused || !self.servers.contains_key(server) {
-                missing()
-            } else {
-                Ok(())
-            };
+            let there = self.turns.is_some() || self.servers.contains_key(server);
+            return if refused || !there { missing() } else { Ok(()) };
         }
         let given = self
             .values("--tools")
@@ -683,6 +703,9 @@ impl Agent {
             return Err("not today".to_owned());
         }
         let accepts = self.broken("a server's question to the user is refused");
+        if self.turns.is_some() && !self.servers.contains_key(server) {
+            return Ok(json!(format!("ran with {input}")));
+        }
         let server = self.servers.get_mut(server).ok_or("no such server")?;
         server.send(&json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
             "params": {"name": tool, "arguments": input}}));

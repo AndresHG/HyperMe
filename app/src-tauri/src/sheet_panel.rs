@@ -97,6 +97,8 @@ pub enum Target {
     AskBox,
     /// A mail draft's open Edit form (spec 381 R-18).
     EditForm,
+    /// A deep task's question card (spec 507 R-27a), which takes the words into its field.
+    AskCard,
 }
 
 /// The target of a dictation starting now: `held` is the field holding the keyboard (`App` for
@@ -108,6 +110,7 @@ pub fn latch(view: Option<&str>, held: Target, from_mic: bool) -> Target {
         _ if from_mic => Target::AskBox,
         Target::AskBox if view == Some(KIND) => Target::AskBox,
         Target::EditForm => Target::EditForm,
+        Target::AskCard => Target::AskCard,
         _ => Target::App,
     }
 }
@@ -128,7 +131,7 @@ pub fn field_stale(held: Target, native_box: bool, pill_key: bool, native_key: b
     match held {
         Target::App => false,
         Target::AskBox if native_box => !native_key,
-        Target::AskBox | Target::EditForm => !pill_key,
+        Target::AskBox | Target::EditForm | Target::AskCard => !pill_key,
     }
 }
 
@@ -206,7 +209,7 @@ pub fn box_phase(status: &hyperme_core::dictation::Status) -> BoxPhase {
 pub enum Words {
     /// Into the ask box.
     Box,
-    /// Into the draft's Edit form, at its cursor.
+    /// Into the draft's Edit form or a question's field, at its cursor.
     Form,
     /// Kept on the clipboard only: the field they were meant for is gone, or a field of
     /// HyperMe's panel holds the keyboard now, so a paste would land there (review of PR 461,
@@ -224,7 +227,7 @@ pub enum Words {
 pub fn words_go(latched: Target, held_now: Target, field_shown: bool, panel_key: bool) -> Words {
     match latched {
         Target::AskBox if field_shown => Words::Box,
-        Target::EditForm if field_shown => Words::Form,
+        Target::EditForm | Target::AskCard if field_shown => Words::Form,
         Target::App if held_now == Target::App && !panel_key => Words::Paste,
         _ => Words::Clipboard,
     }
@@ -714,6 +717,8 @@ mod tests {
         assert!(field_stale(AskBox, false, false, true));
         assert!(!field_stale(EditForm, true, true, false));
         assert!(field_stale(EditForm, true, false, true));
+        assert!(!field_stale(AskCard, true, true, false));
+        assert!(field_stale(AskCard, true, false, true));
         assert!(!field_stale(App, true, false, false));
         assert!(!field_stale(App, false, false, false));
     }
@@ -748,6 +753,10 @@ mod tests {
         assert_eq!(words_go(AskBox, App, false, false), Words::Clipboard);
         assert_eq!(words_go(EditForm, EditForm, true, true), Words::Form);
         assert_eq!(words_go(EditForm, App, false, false), Words::Clipboard);
+        // Spec 507 R-27a: an answer spoken into a question's field, and never into the app in front.
+        assert_eq!(latch(Some("card"), AskCard, false), AskCard);
+        assert_eq!(words_go(AskCard, AskCard, true, true), Words::Form);
+        assert_eq!(words_go(AskCard, App, false, false), Words::Clipboard);
         assert_eq!(words_go(App, App, false, false), Words::Paste);
         assert_eq!(words_go(App, AskBox, true, true), Words::Clipboard);
         assert_eq!(words_go(App, EditForm, true, true), Words::Clipboard);

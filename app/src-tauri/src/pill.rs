@@ -920,6 +920,9 @@ pub struct CommandView {
     /// card (spec 577 R-1, R-1a, D-1): set by every `mail_draft` view builder. The page draws it
     /// as the draft panel.
     pub sheet_frame: bool,
+    /// What a deep task's agent asks while it waits (spec 507 R-23, R-24): drawn in place of `lines`,
+    /// in the running card's place.
+    pub ask: Option<Box<AskView>>,
     /// A step runs ("Writing a draft…", "Saving…"): with `sheet_frame`, the panel does not close
     /// on a timer (spec 577 R-14), and the page draws the state quietly with the bar disabled.
     pub working: Option<Working>,
@@ -1064,10 +1067,57 @@ impl std::fmt::Debug for DraftForm {
     }
 }
 
+/// The question card (spec 507 R-23 to R-27a). What each key does is Rust's to say
+/// (`deep_draft::ask`): the page only tells which it got.
+#[cfg(target_os = "macos")]
+#[derive(Clone, PartialEq, Eq, Serialize, specta::Type)]
+pub struct AskView {
+    pub id: u64,
+    /// Clicked: the card has the keyboard.
+    pub held: bool,
+    pub question: Option<AskQuestion>,
+    pub call: Option<AskCall>,
+}
+
+/// One of the agent's questions, `at` of `of`.
+#[cfg(target_os = "macos")]
+#[derive(Clone, PartialEq, Eq, Serialize, specta::Type)]
+pub struct AskQuestion {
+    pub text: DraftNote,
+    /// None when only the user's own words will do.
+    pub options: Vec<AskOption>,
+    pub several: bool,
+    pub at: u32,
+    pub of: u32,
+}
+
+#[cfg(target_os = "macos")]
+#[derive(Clone, PartialEq, Eq, Serialize, specta::Type)]
+pub struct AskOption {
+    pub label: DraftNote,
+    pub description: DraftNote,
+    pub picked: bool,
+}
+
+/// A call of a tool HyperMe does not know.
+#[cfg(target_os = "macos")]
+#[derive(Clone, PartialEq, Eq, Serialize, specta::Type)]
+pub struct AskCall {
+    pub server: String,
+    pub tool: String,
+    pub arguments: Vec<DraftNote>,
+    /// More of them waits behind ⌘K, and `A` with it.
+    pub cut: bool,
+    /// Why the user can't allow it.
+    pub warning: Option<String>,
+    pub may_allow: bool,
+}
+
 /// Who may make the pill's panel key (R-23: otherwise typing stays in the app in front): nobody,
 /// the quick sheet's ask box while it has the cursor (spec 391, R-24), or a draft's Edit form
-/// while it is open (spec 381 R-18 as amended, owner, 4 December 2026). One at a time: the form is
-/// on a card, never on the sheet. `runtime` keeps it in one atomic the panel's
+/// while it is open (spec 381 R-18 as amended, owner, 4 December 2026), or a deep task's question
+/// card once it is clicked (spec 507 R-27a). One at a time: the form and the question are on a card,
+/// never on the sheet. `runtime` keeps it in one atomic the panel's
 /// `canBecomeKeyWindow` reads.
 #[cfg(target_os = "macos")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1076,6 +1126,7 @@ pub enum KeyHolder {
     Nobody = 0,
     AskBox = 1,
     EditForm = 2,
+    AskCard = 3,
 }
 
 #[cfg(target_os = "macos")]
@@ -1084,6 +1135,7 @@ impl KeyHolder {
         match raw {
             1 => Self::AskBox,
             2 => Self::EditForm,
+            3 => Self::AskCard,
             _ => Self::Nobody,
         }
     }
@@ -1093,21 +1145,32 @@ impl KeyHolder {
         if self == who { Self::Nobody } else { self }
     }
 
-    /// After any view change: an Edit form's leave ends (security review of PR 470; only
-    /// `card_draft_edit` gives it again, once its form is on screen), while the ask box keeps the
+    /// After any view change: the leave of an Edit form and of a question card ends (security review
+    /// of PR 470; only `card_draft_edit` gives it again, once its form is on screen, and only a click
+    /// on the question on screen gives a question's, spec 507 R-27a), while the ask box keeps the
     /// cursor through the sheet's own updates and loses it only when the sheet ends (spec 391).
     pub fn after_view_change(self) -> Self {
-        self.released(Self::EditForm)
+        self.released(Self::EditForm).released(Self::AskCard)
     }
 }
 
 /// Whether the pill may take focus with `view` on its panel and `card` in its slot: only when
-/// the view is a card and that card is a draft's open Edit form (owner, 4 December 2026). A
-/// dictation's pill, another card, the card closed or the form closed all say no.
+/// the view is a card and that card is a draft's open Edit form (owner, 4 December 2026) or a deep
+/// task's question (spec 507 R-27a). A dictation's pill, another card, the card closed or the form closed all say no.
 #[cfg(target_os = "macos")]
 pub fn focus_after(view: Option<&View>, card: Option<&Card>) -> bool {
     view.is_some_and(|v| v.kind == "card")
-        && matches!(card, Some(Card::Command(c)) if c.draft.as_ref().is_some_and(|d| d.editing))
+        && matches!(card, Some(Card::Command(c))
+            if c.ask.is_some() || c.draft.as_ref().is_some_and(|d| d.editing))
+}
+
+/// The ask of a deep task on `card`.
+#[cfg(target_os = "macos")]
+pub fn ask_on(card: Option<&Card>) -> Option<&AskView> {
+    match card {
+        Some(Card::Command(view)) => view.ask.as_deref(),
+        _ => None,
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -1611,6 +1674,8 @@ pub enum CardAnswer {
     Pick(u8),
     /// ⌘K on a draft's card: its actions (spec 381 R-18).
     CommandMore,
+    /// Esc on the question card of this number (spec 507 R-27a).
+    AskEsc(u64),
 }
 
 /// The answer card (spec 271, R-1 to R-4; docs/ux/chat.svg): the question as its title, up to
@@ -1866,6 +1931,11 @@ impl Card {
             Card::Command(view) if view.keys_until.is_some_and(|until| now_ms >= until.get()) => {
                 vec![]
             }
+            // Spec 507 R-27a: only Esc, and nothing once the card has the keyboard: the page hears it.
+            Card::Command(CommandView { ask: Some(ask), .. }) => match ask.held {
+                true => vec![],
+                false => vec![CardKey::Escape],
+            },
             Card::Command(view) => {
                 let mut keys = match view.step {
                     CommandStep::Done => vec![CardKey::CmdZ],
@@ -1954,6 +2024,9 @@ impl Card {
             (Card::Answer(_), CardKey::CmdR) => Some(CardAnswer::Regenerate),
             (Card::Alert(alert), CardKey::Return) if alert.copy.is_some() => Some(CardAnswer::Copy),
             (Card::Alert(_), CardKey::Return) => Some(CardAnswer::Action),
+            (Card::Command(CommandView { ask: Some(ask), .. }), _) => {
+                (key == CardKey::Escape).then_some(CardAnswer::AskEsc(ask.id))
+            }
             (Card::Command(view), _) if view.draft.as_ref().is_some_and(|d| d.editing) => None,
             (Card::Command(view), CardKey::Return)
                 if view.draft.as_ref().is_some_and(|d| !d.ready) =>
@@ -3414,6 +3487,7 @@ mod level_tests {
                 similar: Vec::new(),
                 note: None,
                 draft: None,
+                ask: None,
                 sheet_frame: false,
                 working: None,
                 tone: crate::pill::Tone::Plain,
@@ -3870,6 +3944,7 @@ mod draft_card_tests {
                 typed: false,
                 restored: false,
             })),
+            ask: None,
             sheet_frame: true,
             working: None,
             tone: crate::pill::Tone::Plain,
@@ -3940,6 +4015,47 @@ mod draft_card_tests {
         assert_eq!(empty.keys(0), [CardKey::CmdK, CardKey::Escape]);
         assert_eq!(empty.answer(CardKey::Return, 0), None);
         assert_eq!(empty.answer(CardKey::Escape, 0), Some(CardAnswer::Dismiss));
+    }
+
+    /// Spec 507 AC-26, AC-34, AC-75 (R-24, R-27a): of the keys HyperMe takes from the app in front, a
+    /// question card has Esc alone, which answers the question and never stops the run, and none once
+    /// the card itself has the keyboard. Its panel may take the keyboard.
+    #[test]
+    fn enter_never_allows_a_call() {
+        let asks = |held| {
+            Card::Command(CommandView {
+                working: Some(Working::Deep),
+                ask: Some(Box::new(AskView {
+                    id: 9,
+                    held,
+                    question: None,
+                    call: None,
+                })),
+                ..crate::mail_draft::notice("The agent asks", vec![], None)
+            })
+        };
+        let card = asks(false);
+        assert_eq!(card.keys(0), [CardKey::Escape]);
+        assert_eq!(card.answer(CardKey::Escape, 0), Some(CardAnswer::AskEsc(9)));
+        for key in [
+            CardKey::Return,
+            CardKey::CmdReturn,
+            CardKey::CmdK,
+            CardKey::Digit(1),
+        ] {
+            assert_eq!(card.answer(key, 0), None);
+        }
+        assert!(asks(true).keys(0).is_empty());
+        assert_eq!(asks(true).answer(CardKey::Escape, 0), None);
+        assert!(!card.lingers() && card.sheet_frame());
+        assert!(focus_after(Some(&view("card")), Some(&card)));
+        assert!(!focus_after(Some(&view("recording")), Some(&card)));
+        // Any other view in its place takes the keyboard from it.
+        assert_eq!(KeyHolder::AskCard.after_view_change(), KeyHolder::Nobody);
+        assert_eq!(
+            KeyHolder::from_u8(KeyHolder::AskCard as u8),
+            KeyHolder::AskCard
+        );
     }
 
     /// R-18 as amended (owner, 4 December 2026), R-23: the Edit form holds no card key, so the

@@ -262,6 +262,8 @@ pub struct DraftWrites {
     /// The write in flight is a deep draft's.
     deep: bool,
     last: u64,
+    /// The number of the last ask's card (spec 507 R-28).
+    last_ask: u64,
     writing: Option<u64>,
     /// The account of the write in flight (issue 639): switching its drafts off ends it.
     account: Option<String>,
@@ -270,10 +272,19 @@ pub struct DraftWrites {
     behind: bool,
 }
 
+use std::time::Instant;
+
+use hyperme_core::deep::asks::{AskRequest, Asked, Reply};
+use hyperme_platform::agent::Say;
+
+use crate::deep_draft::{AskPress, Asking, Pressed};
+
 /// A deep draft while it runs: what stops it, and its card as it is now.
 struct DeepRun {
-    _say: tokio::sync::mpsc::Sender<hyperme_platform::agent::Say>,
+    say: tokio::sync::mpsc::Sender<hyperme_platform::agent::Say>,
     view: CommandView,
+    /// What its agent asks now, on its card in place of `view` (spec 507 R-28).
+    asking: Option<Asking>,
 }
 
 /// See [`DraftWrites::quick`].
@@ -290,7 +301,11 @@ impl DraftWrites {
         quick: DeepQuick,
     ) -> Result<(), DeepQuick> {
         self.looks(id, quick)?;
-        self.run = Some(DeepRun { _say: say, view });
+        self.run = Some(DeepRun {
+            say,
+            view,
+            asking: None,
+        });
         Ok(())
     }
 
@@ -351,9 +366,71 @@ impl DraftWrites {
         }
     }
 
-    /// The card of the deep draft that runs, if one does.
-    pub fn run_view(&self) -> Option<&CommandView> {
-        self.run.as_ref().map(|run| &run.view)
+    /// The card of the deep draft that runs, if one does: what its agent asks, else how it goes.
+    pub fn run_view(&self) -> Option<CommandView> {
+        let run = self.run.as_ref()?;
+        Some(match &run.asking {
+            // Shown anew it has no keyboard: that takes a click on it (spec 507 R-27a).
+            Some(asking) => asking.view(false),
+            None => run.view.clone(),
+        })
+    }
+
+    /// The agent of the run `id` asks. False when the run is no longer wanted.
+    pub fn asks(&mut self, id: u64, project: &str, ask: AskRequest) -> bool {
+        let (Some(run), Some(quick)) = (&mut self.run, &self.quick) else {
+            return false;
+        };
+        if self.writing != Some(id) {
+            return false;
+        }
+        self.last_ask += 1;
+        run.asking = Some(Asking::new(self.last_ask, project, ask, &quick.0));
+        true
+    }
+
+    /// The ask of the run `id` is over: what was asked, and what the user answered, if they did.
+    pub fn asked(&mut self, id: u64) -> Option<(Asked, Option<Reply>)> {
+        let run = self.run.as_mut().filter(|_| self.writing == Some(id))?;
+        run.asking.take().map(Asking::ends)
+    }
+
+    /// The ask `id` came to the screen.
+    pub fn ask_shows(&mut self, id: u64, now: Instant) {
+        if let Some(asking) = self.asking(id) {
+            asking.shows(now);
+        }
+    }
+
+    /// The ask `id`, as its card is now.
+    pub fn ask_view(&mut self, id: u64, held: bool) -> Option<CommandView> {
+        self.asking(id).map(|asking| asking.view(held))
+    }
+
+    /// The user pressed something on the ask `id`. Whether its card changed: an answer goes to the
+    /// agent, once, and the card goes when the run says so.
+    pub fn ask_press(&mut self, id: u64, press: AskPress, held: bool, now: Instant) -> bool {
+        let Some(asking) = self.asking(id) else {
+            return false;
+        };
+        match asking.press(press, held, now) {
+            Pressed::Nothing => false,
+            Pressed::Draw => true,
+            Pressed::Reply(reply) => {
+                let id = asking.agents_id().to_owned();
+                if let Some(run) = &self.run
+                    && run.say.try_send(Say::Answer { id, reply }).is_err()
+                {
+                    tracing::warn!("deep draft: an answer did not reach the run");
+                }
+                false
+            }
+        }
+    }
+
+    fn asking(&mut self, id: u64) -> Option<&mut Asking> {
+        let asking = self.run.as_mut()?.asking.as_mut()?;
+        (asking.id == id).then_some(asking)
     }
 
     /// A Draft asked for: its write's id, or where the open Draft is ([`draft_request`]).
@@ -624,6 +701,7 @@ pub(crate) fn notice(title: &str, lines: Vec<String>, main: Option<&str>) -> Com
         similar: Vec::new(),
         note: None,
         draft: None,
+        ask: None,
         sheet_frame: true,
         working: None,
         tone: crate::pill::Tone::Plain,
@@ -808,7 +886,7 @@ fn title_of(to: &[String], thread: &[ThreadMessage]) -> String {
 }
 
 /// What the user said or typed in the Chat thread the draft was asked in (R-19).
-fn user_words(card: &DraftCard) -> Vec<&str> {
+pub fn user_words(card: &DraftCard) -> Vec<&str> {
     card.target
         .chat
         .iter()
@@ -1634,6 +1712,9 @@ pub use app::{drafts_changed, main, open_thread, rebuilt, start};
 pub(crate) use app::{said_after, write_draft};
 
 #[cfg(test)]
+pub(crate) use tests::quick;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use hyperme_core::config::Connectors;
@@ -2172,7 +2253,7 @@ mod tests {
     }
 
     /// The quick draft a deep one is asked from, on its card, and its command.
-    fn quick(account: &str) -> (crate::deep_draft::Quick, Said) {
+    pub(crate) fn quick(account: &str) -> (crate::deep_draft::Quick, Said) {
         let mut card = card(&["alex@example.test"], false, "Hi Alex");
         card.target.account = account.to_owned();
         let view = notice("Reply to Alex", vec![], None);

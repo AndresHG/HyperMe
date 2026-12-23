@@ -186,6 +186,11 @@ fn visible(text: &str) -> String {
 /// which text can be written too. A mail may be in any script, so marks stay: one accent on a
 /// letter, or four marks on one of a script written with them, no two of the same place.
 fn few_marks(text: &str) -> String {
+    few_marks_or(text, |_, _| {})
+}
+
+/// `text` with `instead` in the place of each mark that [`few_marks`] takes out.
+fn few_marks_or(text: &str, instead: impl Fn(&mut String, char)) -> String {
     let mut kept = String::with_capacity(text.len());
     let mut own_script = false;
     let mut marks = Vec::new();
@@ -194,13 +199,20 @@ fn few_marks(text: &str) -> String {
         if matches!(c, '\u{2DD}' | '\u{674}' | '\u{1CD3}' | '\u{6E5}' | '\u{6E6}' | '\u{1843}'
             | '\u{FC5E}'..='\u{FC63}' | '\u{FE70}'..='\u{FE7F}')
         {
+            instead(&mut kept, c);
             continue;
         }
         let emoji = matches!(c, '\u{FE0E}' | '\u{FE0F}');
         let mark = match get_general_category(c) {
             // Around or through a letter.
-            GeneralCategory::EnclosingMark => continue,
-            _ if matches!(c, '\u{334}'..='\u{338}') => continue,
+            GeneralCategory::EnclosingMark => {
+                instead(&mut kept, c);
+                continue;
+            }
+            _ if matches!(c, '\u{334}'..='\u{338}') => {
+                instead(&mut kept, c);
+                continue;
+            }
             GeneralCategory::NonspacingMark | GeneralCategory::SpacingMark => !emoji,
             _ => false,
         };
@@ -215,6 +227,7 @@ fn few_marks(text: &str) -> String {
             let place = canonical_combining_class(c);
             let same = |&(other, there): &(char, u8)| other == c || (place != 0 && there == place);
             if marks.len() >= most || marks.iter().any(same) {
+                instead(&mut kept, c);
                 continue;
             }
             marks.push((c, place));
@@ -258,6 +271,22 @@ pub fn shown(text: &str) -> String {
 /// The same for what went to the web or was refused.
 pub fn shown_whole(text: &str) -> String {
     line_of(text, WHOLE_CHARS)
+}
+
+/// Every character of what is about to leave, when the user is asked: what no one would see, and any
+/// space but the plain one, by its number, such as `\u{200b}`.
+pub fn shown_exactly(text: &str) -> String {
+    let number = |out: &mut String, c: char| out.extend(c.escape_unicode());
+    let marked = few_marks_or(text, number);
+    let mut line = String::with_capacity(marked.len());
+    for c in marked.chars() {
+        if unseen(c) || (c.is_whitespace() && c != ' ') {
+            number(&mut line, c);
+        } else {
+            line.push(c);
+        }
+    }
+    line
 }
 
 fn line_of(text: &str, most: usize) -> String {
@@ -316,6 +345,23 @@ fn is_path(word: &str) -> bool {
 mod tests {
     use super::*;
     use crate::mail::draft::ReplyFields;
+
+    /// Spec 507 AC-25, AC-32: nothing in what a tool would get is hidden from the user.
+    #[test]
+    fn ac25_507_what_no_one_sees_shows_by_its_number() {
+        for (text, shows) in [
+            ("a  b", "a  b"),
+            ("caf\u{e9} cafe\u{301} हिन्दी", "caf\u{e9} caf\u{e9} हिन्दी"),
+            ("a\u{200b}b", "a\\u{200b}b"),
+            ("a\u{202e}b", "a\\u{202e}b"),
+            ("a\u{a0}b\nc", "a\\u{a0}b\\u{a}c"),
+            ("a\u{e0041}", "a\\u{e0041}"),
+            ("x\u{334}", "x\\u{334}"),
+            ("e\u{323}\u{331}\u{332}", "\u{1eb9}\u{331}\\u{332}"),
+        ] {
+            assert_eq!(shown_exactly(text), shows);
+        }
+    }
 
     fn read() -> ReadForReply {
         ReadForReply {

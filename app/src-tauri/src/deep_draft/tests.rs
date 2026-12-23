@@ -1,5 +1,5 @@
 use hyperme_core::deep::Private;
-use hyperme_core::deep::asks::{Asked, Question};
+use hyperme_core::deep::asks::{Answer, Asked, Question, Reply};
 use hyperme_core::deep::policy::Refusal;
 use serde_json::json;
 
@@ -150,26 +150,44 @@ fn the_running_card_shows_what_left_and_what_was_refused() {
     assert!(!card.lingers());
 }
 
-/// AC-18: every ask is refused in this version, and shows as refused.
+/// AC-18, AC-27: the running card says how each ask ended, and the result keeps what was allowed,
+/// which left for the tool, apart from what was not.
 #[test]
-fn an_ask_shows_as_refused() {
+fn an_ask_shows_how_it_ended() {
     let mut watch = Watch::new("Sample");
-    watch.asked(&Asked::Questions(Private(vec![Question {
+    let question = Asked::Questions(Private(vec![Question {
         text: "Which plan?\u{202e}".to_owned(),
         options: Vec::new(),
         several: false,
-    }])));
-    watch.asked(&Asked::Tool {
+    }]));
+    let tool = Asked::Tool {
         name: "mcp__own__look".to_owned(),
         input: Private(json!({"q": 1})),
         carries: None,
-    });
-    let lines = watch.view(Duration::ZERO).lines;
+    };
+    let answers = Reply::Answers(vec![Answer::Typed(Private("the private one".to_owned()))]);
+    watch.asked(&question, None);
+    watch.asked(&question, Some(&answers));
+    watch.asked(&tool, Some(&Reply::Refuse));
+    watch.asked(&tool, Some(&Reply::Allow));
     assert_eq!(
-        lines[1],
-        r#"Refused · own · look · HyperMe can't ask you about it yet · {"q":1}"#
+        watch.view(Duration::ZERO).lines[1..],
+        [
+            r#"You allowed · own · look · {"q":1}"#,
+            r#"Refused · own · look · you did not allow it · {"q":1}"#,
+            "You answered · Which plan?",
+            "A question, not answered · Which plan?",
+        ]
     );
-    assert_eq!(lines[2], "A question, not answered · Which plan?");
+    let reply = DeepReply {
+        body: "Hi".to_owned(),
+        sources: Vec::new(),
+        questions: Vec::new(),
+    };
+    let views = watch.notes(&reply).views(&[], &[]);
+    let titles: Vec<&str> = views.iter().map(|list| list.title.as_str()).collect();
+    assert_eq!(titles, ["You allowed", "Refused"]);
+    assert_eq!(views[0].lines[0].text, r#"own · look · {"q":1}"#);
 }
 
 /// AC-44, AC-45 (R-32): the result keeps the lists, with what to look at twice. The agent's own

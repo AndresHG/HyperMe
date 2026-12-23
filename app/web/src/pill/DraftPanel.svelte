@@ -8,6 +8,9 @@
   import { onMount } from 'svelte';
   import { commands, on, type Card } from '../lib/ipc';
   import Button from '../lib/ui/Button.svelte';
+  import AskCard from './AskCard.svelte';
+  import Marked from './Marked.svelte';
+  import { pieces } from './pieces';
 
   type Command = Extract<Card, { kind: 'command' }>;
   // `keys`: `held` while the panel answers to its keys (R-10, R-12a), else click-only.
@@ -17,6 +20,17 @@
   const working = $derived(card.working != null);
   // Spec 507: a deep draft's run. Its lines change while it lives, and its button stops it.
   const deep = $derived(card.working === 'deep');
+  // Its agent asks something (R-23, R-24): the question card in the middle, with its own keys.
+  const ask = $derived(card.ask ?? null);
+  let answer = $state('');
+  const askHint = $derived.by(() => {
+    if (!ask) return '';
+    const no = ask.call ? 'Refuse' : 'No answer';
+    if (!ask.held) return ['Click to answer', keys === 'held' && `esc ${no}`].filter(Boolean).join(' · ');
+    if (ask.call) return [ask.call.may_allow && (ask.call.cut ? '⌘K Show all' : 'A Allow once'), '↵ or esc Refuse'].filter(Boolean).join(' · ');
+    const options = ask.question?.options.length;
+    return [options && `1–${options} ${ask.question?.several ? 'Choose' : 'Answer'}`, '↵ Send', 'esc No answer'].filter(Boolean).join(' · ');
+  });
 
   // Spec 381 R-17, R-18 (owner, 4 December 2026): the Edit form. The panel takes focus only
   // while it is open; ⌘↵ applies and the Draft is built again, Esc leaves it as it was.
@@ -117,32 +131,14 @@
       commands.cardDraftEditCancel(serial);
     }
   }
-  // Spec 381 R-12: a Draft's square-bracket blanks, highlighted; the text stays plain (R-27).
-  const pieces = (text: string, blanks: string[]) => {
-    if (!blanks.length) return [{ text, blank: false }];
-    const out: { text: string; blank: boolean }[] = [];
-    let rest = text;
-    for (const blank of blanks) {
-      const at = rest.indexOf(blank);
-      if (at < 0) continue;
-      if (at > 0) out.push({ text: rest.slice(0, at), blank: false });
-      out.push({ text: blank, blank: true });
-      rest = rest.slice(at + blank.length);
-    }
-    if (rest) out.push({ text: rest, blank: false });
-    return out;
-  };
-
-  // Spec 507 R-32: what to look at twice in a line of the agent's, marked in the plain text.
-  const found = (text: string, marked: string[]) =>
-    pieces(text, [...marked].sort((a, b) => text.indexOf(a) - text.indexOf(b)));
-
   // Answer 2: the keys' hint sits in the note line, never in a button, and fades by opacity only
   // when the keys go, so nothing moves. Answer 3: the form's hint shows while it holds the
   // keyboard. Without Accessibility the keys cannot be held, and the line says so (as Card.svelte).
   const unavailable = $derived(!editing && keys === 'unavailable');
   const hint = $derived(
-    editing
+    ask
+      ? askHint
+      : editing
       ? '⌘↵ Apply · esc Cancel'
       : unavailable
         ? 'Keys need Accessibility · click'
@@ -150,7 +146,7 @@
         ? [draft.ready && '↵ Save', card.second && `⌘↵ ${card.second}`, '⌘K More', 'esc Drop'].filter(Boolean).join(' · ')
         : [card.chosen && `1–${card.options.length} Project`, card.main && `↵ ${card.main}`, deep ? 'esc Stop' : 'esc Close'].filter(Boolean).join(' · '),
   );
-  const hintShown = $derived(editing ? formFocused && pageFocused : keys === 'held' || unavailable);
+  const hintShown = $derived(ask ? true : editing ? formFocused && pageFocused : keys === 'held' || unavailable);
   // Once the hint has shown for this card, its line keeps its height after it fades.
   let hintSeen = $state(false);
   let seenFor = -1;
@@ -183,10 +179,12 @@
 <div id="draft-panel" class="sheet-frame scheme-dark" role="dialog" aria-label="Draft">
   <!-- Answer 1: the title where the sheet has its date, the account under it; no close button. -->
   <header>
-    <h1 class="title" class:quiet={working}>{card.title}</h1>
+    <h1 class="title" class:quiet={working && !ask}>{card.title}</h1>
     {#if draft}<div class="account">{draft.account}</div>{/if}
   </header>
-  {#if editing && draft}
+  {#if ask}
+    <AskCard {ask} lines={card.lines} bind:text={answer} />
+  {:else if editing && draft}
     {@const serial = card.serial}
     <!-- Answer 3: To and Subject at 28 pt, the text takes the rest and scrolls inside itself, one
          error line always reserved, so the form never jumps. -->
@@ -219,7 +217,7 @@
         <div class="field-line"><span class="label">To</span>{#if draft.to}<span class="value">{draft.to}</span>{:else}<span class="value empty">empty</span>{/if}</div>
         <div class="field-line"><span class="label">Subject</span><span class="value">{draft.subject}</span></div>
       </div>
-      <div class="draft-text">{#each pieces(draft.text, draft.blanks) as piece, i (i)}{#if piece.blank}<mark>{piece.text}</mark>{:else}{piece.text}{/if}{/each}</div>
+      <div class="draft-text">{#each pieces(draft.text, draft.blanks) as piece, i (i)}{#if piece.found}<mark>{piece.text}</mark>{:else}{piece.text}{/if}{/each}</div>
       {#if draft.more}
         <!-- ⌘K's action (R-18): Open the thread in Gmail. -->
         <div class="more-actions">
@@ -231,7 +229,7 @@
             {#each draft.notes as list, i (i)}
               <h2>{list.title}</h2>
               {#each list.lines as line, j (j)}
-                <div class="listed">{#each found(line.text, line.marked) as piece, k (k)}{#if piece.blank}<span class="marked">{piece.text}</span>{:else}{piece.text}{/if}{/each}{#if line.words.length}{` · ${line.words.join(', ')}`}{/if}</div>
+                <div class="listed"><Marked {line} /></div>
               {/each}
             {/each}
           </div>
@@ -269,7 +267,17 @@
   </footer>
   <!-- Answer 2: Save first, Edit and More, Drop alone at the right edge. -->
   <div class="bar">
-    {#if editing}
+    {#if ask}
+      <!-- Spec 507 R-24: no button allows a call, only `A`. Stop is the run's. -->
+      {#if ask.call}
+        <Button variant="primary" onclick={() => commands.deepAskPress(ask.id, { kind: 'refuse' })}>Refuse</Button>
+        {#if ask.call.cut}<Button onclick={() => commands.deepAskPress(ask.id, { kind: 'more' })}>Show all</Button>{/if}
+      {:else}
+        <Button variant="primary" disabled={!answer.trim() && !ask.question?.options.some((option) => option.picked)} onclick={() => commands.deepAskPress(ask.id, { kind: 'send', text: answer })}>Send</Button>
+        <Button onclick={() => commands.deepAskPress(ask.id, { kind: 'refuse' })}>No answer</Button>
+      {/if}
+      <span class="end"><Button onclick={() => commands.cardDraftClose(card.serial)}>Stop</Button></span>
+    {:else if editing}
       <Button variant="primary" onclick={() => applyEdit(card.serial)}>Apply</Button>
       <Button onclick={() => commands.cardDraftEditCancel(card.serial)}>Cancel</Button>
     {:else if draft}
@@ -313,7 +321,6 @@
   .draft-text { min-height: calc(4 * var(--leading-line) + var(--space-2)); padding-bottom: 0; margin-bottom: var(--space-2); }
   .notes { flex: 0 1 auto; min-height: calc(2 * var(--leading-line)); max-height: calc(10 * var(--leading-line)); overflow-y: auto; padding: 0 var(--space-4) var(--space-2); font-size: var(--text-subheadline); line-height: var(--leading-line); color: var(--color-label-secondary); overflow-wrap: anywhere; user-select: text; }
   .notes h2 { margin: 0; font: var(--weight-semibold) var(--text-subheadline) var(--font-system); line-height: var(--leading-line); color: var(--color-label); }
-  .notes .marked { color: var(--color-orange-text); }
   /* Answer 8: at most four 20 pt lines, then the block scrolls by itself. */
   .marks { flex: none; max-height: calc(4 * var(--leading-line)); overflow-y: auto; padding: 0 var(--space-4); border-top: var(--border-width) solid var(--color-separator); font-size: var(--text-subheadline); }
   .mark { line-height: var(--leading-line); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--color-label-secondary); }

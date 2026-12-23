@@ -605,6 +605,36 @@ panel_esc_back_verdict() {
   return "$bad"
 }
 
+# ask_keys_verdict <folder>: spec 507 AC-33, AC-34, AC-75: the question card and real keys. The
+# fixture's text counts the letters that reached it; told-<moment>.txt is what the agent had been
+# told by then, a line a call. Says each fault.
+ask_keys_verdict() {
+  local d=$1 bad=0 was now want f
+  [ -e "$d/asked" ] || { echo "not measured: no question card on the pill: $(cat "$d/why.txt" 2> /dev/null)"; return 3; }
+  for f in clicked-1 clicked-2; do
+    if [ "$(cat "$d/$f" 2> /dev/null)" != yes ]; then echo "a real click did not give the card the keyboard ($f)"; bad=1; fi
+  done
+  was=$(state_of "$d/start.state" text)
+  # <moment>:<letters in the fixture by then>
+  for want in unclicked:2 answered:2 next:3 after:4; do
+    f=${want%:*}
+    now=$(state_of "$d/$f.state" text)
+    if ! [ "${was:-x}" -ge 0 ] 2> /dev/null || [ "${now:-}" != $((was + ${want#*:})) ]; then
+      echo "the fixture's field holds ${now:-unread} letters ($f), not ${want#*:} more than ${was:-unread}"
+      bad=1
+    fi
+    if ! in_front "$d/$f.state"; then echo "the fixture is not key ($f): $(cat "$d/$f.state" 2> /dev/null)"; bad=1; fi
+  done
+  if [ -s "$d/told-unclicked.txt" ]; then echo "keys typed into the fixture answered: $(cat "$d/told-unclicked.txt")"; bad=1; fi
+  if ! grep -qF '\"Which day suits you?\":\"Monday\"' "$d/told-answered.txt" 2> /dev/null; then
+    echo "after the click 1, a 2 at once and ↵ the agent was told: $(cat "$d/told-answered.txt" 2> /dev/null)"
+    bad=1
+  fi
+  if [ "$(grep -c . "$d/told-next.txt" 2> /dev/null)" != 1 ]; then echo "a key answered the next card without a click: $(cat "$d/told-next.txt" 2> /dev/null)"; bad=1; fi
+  if ! grep -qF '["mcp__own__look",true,' "$d/told-after.txt" 2> /dev/null; then echo "A did not allow the call: $(cat "$d/told-after.txt" 2> /dev/null)"; bad=1; fi
+  return "$bad"
+}
+
 # panel_click_outside_verdict <folder>: 5.5: a real click at the start of the fixture's field
 # closes the panel, and the fixture is key with its caret there. Says each fault.
 panel_click_outside_verdict() {

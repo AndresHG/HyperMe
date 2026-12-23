@@ -166,6 +166,11 @@ tests="$tests deep_draft_reply_during_a_dictation deep_draft_esc_after_a_dictati
 tests="$tests drafts_off_ends_a_deep_draft drafts_off_before_the_start_card deep_draft_closed_before_the_start_card"
 tests="$tests deep_draft_dictation_before_the_start_card deep_draft_esc_after_another_card_leaves_the_run"
 tests="$tests deep_draft_picks_the_second_project deep_draft_another_draft_shows_the_run"
+# Slice 7: the question card.
+tests="$tests deep_ask_question_reaches_the_agent deep_ask_three_questions_together deep_ask_several_choices"
+tests="$tests deep_ask_typed_answer deep_ask_unknown_tool_enter_refuses deep_ask_a_allows_once"
+tests="$tests deep_ask_cut_arguments_need_more deep_ask_with_mail_words_offers_no_a deep_ask_sixth_is_refused"
+tests="$tests deep_ask_withdrawn_closes deep_ask_comes_back_after_another_card deep_ask_esc_key_answers_only_the_ask"
 # The last of its start: each ends HyperMe and starts it again.
 tests="$tests deep_draft_leftover_ends_at_launch deep_draft_quit_ends_the_run"
 tests="$tests the_google_stand_in_saw_nothing_forbidden restart_quits_a_test_copy"
@@ -5845,6 +5850,324 @@ drafts_off_ends_a_deep_draft() {
   report drafts_off_ends_a_deep_draft "$why"
 }
 
+# Spec 507 slice 7: the question card. deep_asks <calls json>: a run whose agent makes those calls and
+# then gives its reply; `told` beside the agent gets a line for what came of each. Prints why not.
+deep_asks() {
+  rm -f "$(deep_agent)/told"
+  deep_run "$(jq -cn --argjson calls "$1" --argjson reply "$deep_reply" '[{calls: $calls}, $reply]')"
+}
+# deep_told <n>: what the agent was told of its call <n>, from 1: [name, whether it ran, the words].
+deep_told() { sed -n "$1p" "$(deep_agent)/told" 2> /dev/null; }
+deep_told_has() { deep_told "$1" | grep -qF -- "$2"; }
+# question <words> <several> <options...>: one of the agent's questions, as JSON.
+question() {
+  jq -cn --arg q "$1" --argjson several "$2" '{question: $q, header: "Plan", multiSelect: $several,
+    options: [$ARGS.positional[] | {label: ., description: ("About " + .)}]}' --args "${@:3}"
+}
+# questions <question...>: the call that asks them.
+questions() { jq -cn '[{name: "AskUserQuestion", input: {questions: $ARGS.positional}}]' --jsonargs "$@"; }
+# looks <input json...>: a call each of a tool nobody listed.
+looks() { jq -cn '[$ARGS.positional[] | {name: "mcp__own__look", input: .}]' --jsonargs "$@"; }
+# ask_up <words>: the question card shows them. Prints why not.
+ask_up() {
+  if ! until_n 20 page_has pill "The agent asks · Deep task · Sample" || ! until_n 5 page_has pill "$1"; then
+    echo "no question card with \"$1\": $(pill_text)"
+  fi
+}
+# Words of T-1's message (rig/google/two-threads.toml), more than the 20 characters of R-24.
+deep_mail_words="are you free for lunch on Thursday at one"
+ask_gone() { ! page_has pill "The agent asks"; }
+ask_held() { ! page_has pill "Click to answer"; }
+# ask_click: a click on the card, which gives it the keyboard. Then its half a second. Prints why not.
+ask_click() {
+  js pill "const p = document.getElementById('draft-panel');
+    if (p) p.dispatchEvent(new PointerEvent('pointerdown', {bubbles: true})); return !!p" > /dev/null
+  until_n 5 ask_held || echo "a click did not give the card the keyboard: $(pill_text)"
+  sleep 1
+}
+# ask_key <key> [meta]: a key as the page gets it, then the half a second between two.
+ask_key() {
+  js pill "window.dispatchEvent(new KeyboardEvent('keydown', {key: '$1', metaKey: ${2:-false}, bubbles: true, cancelable: true})); return true" > /dev/null
+  sleep 1
+}
+# ask_write <words>: them in the card's field.
+ask_write() {
+  js pill "const f = document.querySelector('#draft-panel input'); if (!f) return false;
+    f.value = $(jq -n --arg t "$1" '$t'); f.dispatchEvent(new Event('input', {bubbles: true})); return true" > /dev/null
+  sleep 1
+}
+# ask_ends <why> <mark>: after the asks the reply lands and nothing was saved. Prints why not.
+ask_ends() {
+  local why=$1
+  if [ -z "$why" ] && ! until_n 20 deep_landed; then why="no deep draft after the asks: $(pill_text)"; fi
+  [ -n "$why" ] || why=$(deep_unsaved "$2")
+  echo "$why"
+}
+
+# AC-20, AC-31, AC-33, AC-75: before a click a digit answers nothing; after it, it sends its option.
+deep_ask_question_reaches_the_agent() {
+  local why mark
+  mark=$(record_count)
+  why=$(deep_asks "$(questions "$(question "Which day suits you?" false Monday Friday)")")
+  why="${why:-$(ask_up "Which day suits you?")}"
+  if [ -z "$why" ] && ! page_has pill "the mail it read may have shaped this"; then why="the card does not say the mail may have shaped it"; fi
+  shot pill deep-ask-question
+  if [ -z "$why" ]; then
+    sleep 1
+    ask_key 2
+    if [ -n "$(deep_told 1)" ] || ask_gone; then why="a digit answered before a click: $(deep_told 1)"; fi
+  fi
+  if [ -z "$why" ]; then
+    why=$(ask_click)
+    ask_key 2
+    until_n 10 deep_told_has 1 '\"Which day suits you?\":\"Friday\"' || why="${why:-the agent was not told Friday: $(deep_told 1)}"
+  fi
+  why=$(ask_ends "$why" "$mark")
+  deep_clear
+  report deep_ask_question_reaches_the_agent "$why"
+}
+
+# AC-21: three questions of one ask, one after another under one click, answered together.
+deep_ask_three_questions_together() {
+  local why mark want
+  mark=$(record_count)
+  why=$(deep_asks "$(questions "$(question "First thing?" false Ay Bee)" "$(question "Second thing?" false Cee Dee)" "$(question "Third thing?" false Ee Eff)")")
+  why="${why:-$(ask_up "1 of 3")}"
+  if [ -z "$why" ]; then
+    why=$(ask_click)
+    ask_key 1
+    why="${why:-$(ask_up "Second thing?")}"
+    ask_key 2
+    why="${why:-$(ask_up "Third thing?")}"
+    if [ -n "$(deep_told 1)" ]; then why="${why:-the agent was told before the last answer: $(deep_told 1)}"; fi
+    ask_key 1
+    for want in '\"First thing?\":\"Ay\"' '\"Second thing?\":\"Dee\"' '\"Third thing?\":\"Ee\"'; do
+      until_n 5 deep_told_has 1 "$want" || why="${why:-the agent was not told $want: $(deep_told 1)}"
+    done
+  fi
+  why=$(ask_ends "$why" "$mark")
+  deep_clear
+  report deep_ask_three_questions_together "$why"
+}
+
+# AC-22: digits put options in and out, and Enter sends the ones left.
+deep_ask_several_choices() {
+  local why mark
+  mark=$(record_count)
+  why=$(deep_asks "$(questions "$(question "Which files?" true One Two Three)")")
+  why="${why:-$(ask_up "Which files?")}"
+  if [ -z "$why" ]; then
+    why=$(ask_click)
+    ask_key 1
+    ask_key 2
+    ask_key 3
+    ask_key 2
+    if [ -n "$(deep_told 1)" ]; then why="${why:-a digit answered: $(deep_told 1)}"; fi
+    ask_key Enter
+    until_n 10 deep_told_has 1 '\"Which files?\":\"One, Three\"' || why="${why:-the agent was not told One and Three: $(deep_told 1)}"
+  fi
+  why=$(ask_ends "$why" "$mark")
+  deep_clear
+  report deep_ask_several_choices "$why"
+}
+
+# AC-24: the user's own words go as typed.
+deep_ask_typed_answer() {
+  local why mark
+  mark=$(record_count)
+  why=$(deep_asks "$(questions "$(question "Which day suits you?" false Monday Friday)")")
+  why="${why:-$(ask_up "Which day suits you?")}"
+  if [ -z "$why" ]; then
+    why=$(ask_click)
+    ask_write "Neither, the 3rd of May"
+    ask_key Enter
+    until_n 10 deep_told_has 1 '\"Which day suits you?\":\"Neither, the 3rd of May\"' || why="${why:-the agent was not told the words: $(deep_told 1)}"
+  fi
+  why=$(ask_ends "$why" "$mark")
+  deep_clear
+  report deep_ask_typed_answer "$why"
+}
+
+# AC-25, AC-26: a tool nobody listed shows its server, name and arguments; Enter refuses it.
+deep_ask_unknown_tool_enter_refuses() {
+  local why mark words
+  mark=$(record_count)
+  why=$(deep_asks "$(looks '{"query":"slide sizes"}')")
+  for words in "HyperMe can't tell whether this tool only reads" own look '"query": "slide sizes"'; do
+    why="${why:-$(ask_up "$words")}"
+  done
+  shot pill deep-ask-tool
+  if [ -z "$why" ]; then
+    why=$(ask_click)
+    ask_key Enter
+    until_n 10 deep_told_has 1 '["mcp__own__look",false,' || why="${why:-Enter did not refuse it: $(deep_told 1)}"
+  fi
+  why=$(ask_ends "$why" "$mark")
+  deep_clear
+  report deep_ask_unknown_tool_enter_refuses "$why"
+}
+
+# AC-27, AC-35, R-27a: A allows one call. The next call of the same tool asks again, and that card
+# needs a click of its own.
+deep_ask_a_allows_once() {
+  local why mark
+  mark=$(record_count)
+  why=$(deep_asks "$(looks '{"query":"slide sizes"}' '{"query":"slide fonts"}')")
+  why="${why:-$(ask_up "slide sizes")}"
+  if [ -z "$why" ]; then
+    why=$(ask_click)
+    ask_key a
+    until_n 10 deep_told_has 1 '["mcp__own__look",true,' || why="${why:-A did not allow it: $(deep_told 1)}"
+    why="${why:-$(ask_up "slide fonts")}"
+    sleep 1
+    if [ -z "$why" ] && ask_held; then why="the second card had the keyboard without a click"; fi
+    ask_key a
+    if [ -n "$(deep_told 2)" ]; then why="${why:-A answered the second card without a click: $(deep_told 2)}"; fi
+    why="${why:-$(ask_click)}"
+    ask_key Escape
+    until_n 10 deep_told_has 2 '["mcp__own__look",false,' || why="${why:-Esc did not refuse the second: $(deep_told 2)}"
+  fi
+  why=$(ask_ends "$why" "$mark")
+  if [ -z "$why" ]; then
+    press_pill "More"
+    until_n 10 page_has pill "You allowed" || why="what was allowed is not under More: $(pill_text)"
+  fi
+  deep_clear
+  report deep_ask_a_allows_once "$why"
+}
+
+# AC-28: A does nothing until ⌘K has shown the arguments whole.
+deep_ask_cut_arguments_need_more() {
+  local why mark
+  mark=$(record_count)
+  why=$(deep_asks "$(looks "$(jq -cn '{first: ("word " * 200), last: "the hidden end"}')")")
+  why="${why:-$(ask_up "There is more")}"
+  if [ -z "$why" ]; then
+    if page_has pill "the hidden end"; then why="nothing was cut"; fi
+    why="${why:-$(ask_click)}"
+    ask_key a
+    if [ -n "$(deep_told 1)" ]; then why="${why:-A answered with arguments cut: $(deep_told 1)}"; fi
+    ask_key k true
+    until_n 5 page_has pill "the hidden end" || why="${why:-⌘K did not show the rest: $(pill_text)}"
+    ask_key a
+    until_n 10 deep_told_has 1 '["mcp__own__look",true,' || why="${why:-A did not allow it after ⌘K: $(deep_told 1)}"
+  fi
+  why=$(ask_ends "$why" "$mark")
+  deep_clear
+  report deep_ask_cut_arguments_need_more "$why"
+}
+
+# AC-29: a call with the mail's words says so, offers no A, and A does nothing.
+deep_ask_with_mail_words_offers_no_a() {
+  local why mark
+  mark=$(record_count)
+  why=$(deep_asks "$(looks "$(jq -cn --arg q "$deep_mail_words" '{query: $q}')")")
+  why="${why:-$(ask_up "This sends words from the mail")}"
+  if [ -z "$why" ]; then
+    why=$(ask_click)
+    if page_has pill "A Allow once"; then why="${why:-the card offers A}"; fi
+    ask_key a
+    if [ -n "$(deep_told 1)" ]; then why="${why:-A answered: $(deep_told 1)}"; fi
+    press_pill "Refuse"
+    until_n 10 deep_told_has 1 '["mcp__own__look",false,' || why="${why:-Refuse did not refuse it: $(deep_told 1)}"
+  fi
+  why=$(ask_ends "$why" "$mark")
+  deep_clear
+  report deep_ask_with_mail_words_offers_no_a "$why"
+}
+
+# AC-36: five asks reach the card; the sixth is refused without one, and the result says why.
+deep_ask_sixth_is_refused() {
+  local why mark n
+  mark=$(record_count)
+  why=$(deep_asks "$(looks '{"n":"one"}' '{"n":"two"}' '{"n":"three"}' '{"n":"four"}' '{"n":"five"}' '{"n":"six"}')")
+  for n in one two three four five; do
+    why="${why:-$(ask_up "\"n\": \"$n\"")}"
+    sleep 1
+    press_pill "Refuse"
+  done
+  if [ -z "$why" ] && ! until_n 10 deep_told_has 6 "asked too many times"; then why="the sixth was not refused by the limit: $(deep_told 6)"; fi
+  why=$(ask_ends "$why" "$mark")
+  if [ -z "$why" ]; then
+    press_pill "More"
+    until_n 10 page_has pill "the run has asked too many times" || why="nothing says why under More: $(pill_text)"
+  fi
+  deep_clear
+  report deep_ask_sixth_is_refused "$why"
+}
+
+# AC-70: an ask Claude Code takes back closes its card, and the next one shows.
+deep_ask_withdrawn_closes() {
+  local why mark
+  mark=$(record_count)
+  why=$(deep_asks "$(looks '{"n":"first"}' '{"n":"second"}' | jq -c '.[0].withdraw_ms = 8000')")
+  why="${why:-$(ask_up '"n": "first"')}"
+  if [ -z "$why" ]; then
+    why=$(ask_click)
+    if ! until_n 15 page_has pill '"n": "second"'; then
+      why="${why:-the next ask did not show: $(pill_text)}"
+    elif ask_held; then
+      why="${why:-the next ask has the keyboard without a click}"
+    fi
+    sleep 1
+    press_pill "Refuse"
+    until_n 10 deep_told_has 2 '["mcp__own__look",false,' || why="${why:-the second got no answer: $(deep_told 2)}"
+  fi
+  why=$(ask_ends "$why" "$mark")
+  deep_clear
+  report deep_ask_withdrawn_closes "$why"
+}
+
+# AC-18, R-28: another card takes the question's place, and closing that one brings the question back,
+# without the keyboard; it is then answered.
+deep_ask_comes_back_after_another_card() {
+  local why mark
+  mark=$(record_count)
+  why=$(deep_asks "$(looks '{"query":"slide sizes"}')")
+  why="${why:-$(ask_up "slide sizes")}"
+  if [ -z "$why" ]; then
+    why=$(ask_click)
+    invoke park sheet_ask "{\"thread\":null,\"text\":$(jq -n --arg t "$day_question" '$t')}"
+    answer park > /dev/null
+    until_n 10 ask_gone || why="${why:-the other card did not come over it: $(pill_text)}"
+    clear_pill
+    why="${why:-$(ask_up "slide sizes")}"
+    sleep 1
+    if ask_held; then why="${why:-it came back with the keyboard}"; fi
+    if [ -n "$(deep_told 1)" ]; then why="${why:-it was answered meanwhile: $(deep_told 1)}"; fi
+    press_pill "Refuse"
+    until_n 10 deep_told_has 1 '["mcp__own__look",false,' || why="${why:-Refuse did not answer it: $(deep_told 1)}"
+  fi
+  why=$(ask_ends "$why" "$mark")
+  deep_clear
+  report deep_ask_comes_back_after_another_card "$why"
+}
+
+# R-20, R-27a: a real Esc, before any click, refuses the ask and leaves the run going; a second
+# one is meant for the app in front.
+deep_ask_esc_key_answers_only_the_ask() {
+  local why mark
+  mark=$(record_count)
+  rm -f "$(deep_agent)/told"
+  why=$(deep_run "$(jq -cn --argjson calls "$(looks '{"query":"slide sizes"}')" --argjson late "$deep_late" '[{calls: $calls}, $late]')")
+  why="${why:-$(ask_up "slide sizes")}"
+  if [ -z "$why" ]; then
+    sleep 1
+    if ! real_gesture key escape hid; then
+      why="the gesture helper pressed no Esc"
+    elif ! until_n 5 deep_told_has 1 '["mcp__own__look",false,'; then
+      why="Esc did not refuse the ask: $(deep_told 1)"
+    else
+      real_gesture key escape hid
+      sleep 1
+      if deep_quiet || ! pill_button "Stop"; then why="Esc stopped the run: $(pill_text)"; fi
+    fi
+  fi
+  why=$(ask_ends "$why" "$mark")
+  deep_clear
+  report deep_ask_esc_key_answers_only_the_ask "$why"
+}
+
 # AC-65: with three projects the start card lists them, the first chosen; the second one chosen,
 # Start runs in its folder.
 deep_draft_picks_the_second_project() {
@@ -5980,7 +6303,7 @@ start_of() {
     account_off_while_writing_ends_the_draft | save_asks_gmail_and_saves_once) echo slow ;;
     drafts_off_for_one_account_keeps_the_other | drafts_off_before_approval_saves_nothing) echo two ;;
     a_sign_in_without_compose_reads_drafts_as_off) echo grant ;;
-    deep_draft_* | drafts_off_ends_a_deep_draft | drafts_off_before_the_start_card) echo deep ;;
+    deep_draft_* | deep_ask_* | drafts_off_ends_a_deep_draft | drafts_off_before_the_start_card) echo deep ;;
     a_limit_is_cleaned_by_the_fallback) echo limit ;;
     a_limit_without_fallback_says_so) echo limitraw ;;
     a_long_dictation_is_pasted_in_paragraphs) echo paragraphs ;;

@@ -6943,6 +6943,141 @@ test('pill-deep-draft', async ({ page }) => {
   await expect(page).toHaveScreenshot('pill-deep-draft-reason.png');
 });
 
+// Spec 507 slice 7 (R-23 to R-27a): the question card, in the running card's place. The page tells
+// Rust each key it gets and decides nothing: what a key does is `deep_draft::ask`'s, tested there.
+test('pill-deep-ask', async ({ page }) => {
+  await open(page, 'pill.html', { width: 420, height: 520 });
+  const panel = page.locator('#draft-panel');
+  const emit = (c) => page.evaluate((c) => window.__mockEmit('card', c), c);
+  const presses = async () => (await invoked(page, 'deep_ask_press')).map((p) => ({ id: p.id, ...p.press }));
+  const line = (text, marked = [], words = []) => ({ text, marked, words });
+  const shaped = 'Asked by the agent; the mail it read may have shaped this';
+  const unknown = "HyperMe can't tell whether this tool only reads";
+  const asks = (serial, ask, lines = [shaped]) => draftPanel({
+    serial, step: 'notice', title: 'The agent asks · Deep task · Sample', main: null, draft: null, working: 'deep', lines,
+    ask: { id: serial * 10, held: false, question: null, call: null, ...ask },
+  });
+  const plans = {
+    text: line('Which plan does Alex mean?'), several: false, at: 1, of: 1,
+    options: [
+      { label: line('Basic'), description: line('The one on the invoice'), picked: false },
+      { label: line('Full, see /Users/sam/plans', ['/Users/sam/plans'], ['a path']), description: line('A longer description of the plan, which takes more than one line of this panel to read'), picked: false },
+      { label: line('<b>Neither</b>'), description: line(''), picked: false },
+    ],
+  };
+  // AC-75: before a click no key is the card's.
+  await emit(asks(5, { question: plans }));
+  await page.evaluate(() => window.__mockEmit('card-keys', 'held'));
+  await expect(panel.locator('.hint')).toHaveText('Click to answer · esc No answer');
+  await page.keyboard.press('1');
+  await page.keyboard.press('a');
+  expect(await presses()).toEqual([]);
+  await expect(panel.locator('b')).toHaveCount(0);
+  await expect(panel.locator('a')).toHaveCount(0);
+  await expect(panel.locator('.option .marked')).toHaveText(['/Users/sam/plans']);
+  await settled(page);
+  expect(await layoutProblems(page)).toEqual([]);
+  await expect(page).toHaveScreenshot('pill-deep-ask-question.png');
+  await panel.locator('h2').click();
+  expect(await invoked(page, 'deep_ask_hold')).toEqual([{ id: 50 }]);
+
+  // AC-20, AC-24: with the keyboard, a digit picks while nothing is typed, and Enter sends the words.
+  await emit(asks(5, { held: true, question: plans }));
+  await expect(panel.locator('.hint')).toHaveText('1–3 Answer · ↵ Send · esc No answer');
+  await expect(panel.getByLabel('Your answer')).toBeFocused();
+  await expect(panel.getByRole('button', { name: 'Send' })).toBeDisabled();
+  await page.keyboard.press('2');
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('no 3');
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('Escape');
+  const other = { id: 50, kind: 'other' };
+  expect(await presses()).toEqual([
+    { id: 50, kind: 'digit', n: 2 }, { id: 50, kind: 'enter' }, other, other, other, other,
+    { id: 50, kind: 'send', text: 'no 3' }, { id: 50, kind: 'esc' },
+  ]);
+  // A dictation puts its words in the field and sends nothing; its own keys are not the card's.
+  await page.evaluate(() => { window.__mockInvokes.length = 0; window.__mockEmit('ask-phase', 'listening'); });
+  await page.keyboard.press('Escape');
+  await page.evaluate(() => { window.__mockEmit('edit-text', 'the second one'); window.__mockEmit('ask-phase', 'idle'); });
+  await expect(panel.getByLabel('Your answer')).toHaveValue('no 3 the second one');
+  expect(await presses()).toEqual([]);
+
+  // AC-21, AC-22: the next question of the same ask, with an empty field; several can be picked.
+  const several = { ...plans, text: line('Which files may it name?'), several: true, at: 2, of: 3, options: plans.options.map((o, i) => ({ ...o, picked: i !== 1 })) };
+  await emit(asks(5, { held: true, question: several }));
+  await expect(panel.locator('h2')).toHaveText('2 of 3 · Which files may it name?');
+  await expect(panel.getByLabel('Your answer')).toHaveValue('');
+  await expect(panel.locator('.hint')).toHaveText('1–3 Choose · ↵ Send · esc No answer');
+  await expect(panel.locator('.option[aria-pressed="true"]')).toHaveCount(2);
+  await panel.locator('.option').nth(1).click();
+  await panel.getByRole('button', { name: 'Send' }).click();
+  await panel.getByRole('button', { name: 'No answer' }).click();
+  expect(await presses()).toEqual([{ id: 50, kind: 'pick', n: 2 }, { id: 50, kind: 'send', text: '' }, { id: 50, kind: 'refuse' }]);
+  await settled(page);
+  expect(await layoutProblems(page)).toEqual([]);
+  await expect(page).toHaveScreenshot('pill-deep-ask-several.png');
+
+  // AC-23: no options, words alone: a digit is part of them.
+  await page.evaluate(() => { window.__mockInvokes.length = 0; });
+  await emit(asks(6, { held: true, question: { ...plans, options: [], text: line('How many days?') } }));
+  await page.keyboard.type('10');
+  await page.keyboard.press('Enter');
+  expect((await presses()).at(-1)).toEqual({ id: 60, kind: 'send', text: '10' });
+  // Another app takes the keyboard.
+  await page.evaluate(() => window.dispatchEvent(new Event('blur')));
+  expect(await invoked(page, 'deep_ask_blur')).toEqual([{ id: 60 }]);
+
+  // AC-25 to AC-27: a tool nobody listed. No button allows it.
+  await page.evaluate(() => { window.__mockInvokes.length = 0; });
+  const call = {
+    server: 'own', tool: 'look', cut: false, warning: null, may_allow: true,
+    arguments: [line('"query": "invoice export"'), line('"folder": "/Users/sam/notes"', ['/Users/sam/notes'], ['a path'])],
+  };
+  await emit(asks(7, { held: true, call }, [shaped, unknown]));
+  await expect(panel.locator('.quiet')).toHaveText([shaped, unknown]);
+  await expect(panel.locator('.row')).toHaveText(['Serverown', 'Toollook']);
+  await expect(panel.locator('.argument')).toHaveText(['"query": "invoice export"', '"folder": "/Users/sam/notes" · a path']);
+  await expect(panel.locator('.hint')).toHaveText('A Allow once · ↵ or esc Refuse');
+  await expect(panel.locator('.bar button')).toHaveText(['Refuse', 'Stop']);
+  await page.keyboard.press('a');
+  await page.keyboard.press('Meta+a');
+  await page.keyboard.press('Enter');
+  expect(await presses()).toEqual([{ id: 70, kind: 'allow' }, { id: 70, kind: 'other' }, { id: 70, kind: 'other' }, { id: 70, kind: 'enter' }]);
+  await page.evaluate(() => getSelection().removeAllRanges());
+  await settled(page);
+  expect(await layoutProblems(page)).toEqual([]);
+  await expect(page).toHaveScreenshot('pill-deep-ask-tool.png');
+  // The run's own Stop.
+  await panel.getByRole('button', { name: 'Stop' }).click();
+  expect(await invoked(page, 'card_draft_close')).toEqual([{ serial: 7 }]);
+
+  // AC-28: cut arguments say so, and all of them can be reached once shown.
+  await page.evaluate(() => { window.__mockInvokes.length = 0; });
+  const long = Array.from({ length: 40 }, (_, i) => line(`"field ${i}": "${'word '.repeat(12)}"`));
+  await emit(asks(8, { held: true, call: { ...call, cut: true, arguments: long.slice(0, 5) } }, [shaped, unknown]));
+  await expect(panel.locator('.hint')).toHaveText('⌘K Show all · ↵ or esc Refuse');
+  await panel.getByRole('button', { name: 'Show all' }).click();
+  await page.keyboard.press('Meta+k');
+  expect((await presses()).filter((p) => p.kind === 'more')).toHaveLength(2);
+  await settled(page);
+  expect(await layoutProblems(page)).toEqual([]);
+  await expect(page).toHaveScreenshot('pill-deep-ask-cut.png');
+  await emit(asks(8, { held: true, call: { ...call, arguments: long } }, [shaped, unknown]));
+  await panel.locator('.ask').hover();
+  await page.mouse.wheel(0, 9000);
+  await expect(panel.locator('.argument').last()).toBeInViewport({ ratio: 1 });
+  expect(await panel.evaluate((el) => el.scrollHeight - el.clientHeight)).toBe(0);
+  expect(await layoutProblems(page)).toEqual([]);
+
+  // AC-29: words of the mail, and no A.
+  await emit(asks(9, { held: true, call: { ...call, may_allow: false, warning: "This sends words from the mail. You can't allow it" } }, [shaped, unknown]));
+  await expect(panel.locator('.hint')).toHaveText('↵ or esc Refuse');
+  await settled(page);
+  expect(await layoutProblems(page)).toEqual([]);
+  await expect(page).toHaveScreenshot('pill-deep-ask-private.png');
+});
+
 // Spec 577 AC-2 (R-2; answer 4): each of the nine Draft states renders in the draft panel with
 // today's words (mail_draft.rs builders), its words at the top of the middle and the bar in its
 // place; the failed state's line is red with Retry as the accent button; drafts off has a plain
