@@ -515,7 +515,7 @@ Input and command line:
   forbidden, off, ask and `plan_only` tools, the R-16 patterns under user and `mcp__claude_ai_`
   names, and the shell, terminal, browser and code-running patterns. (R-15, R-16)
 - **AC-13 [22 Dec].** `decide` allows the presets' read tools on their mapped server when what they carry passes R-14c. It never allows
-  by itself a call of any other server's tool, whatever it is given: it refuses what R-17 and R-25 refuse, and asks for the rest (R-17b).
+  by itself a call of any other server's tool, whatever it is given: it refuses what R-14d, R-17, R-17a and R-25 refuse, and asks for the rest (R-17b).
   It allows nothing the deny list matches, and the command line holds no `--allowedTools`. (R-9, R-14)
 - **AC-14.** `--disallowedTools` is built from `decide`'s table: for every row, the argument and
   `decide` agree. (R-13)
