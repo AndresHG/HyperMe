@@ -1485,7 +1485,7 @@ flick_verdict() { # <down> <up> <cold> <seen>
   return "$red"
 }
 
-# flick_top_verdict <recording>: a flick up that goes all the way to the list's start (#1273). Near
+# flick_top_verdict <recording> <the newest row's key>: a flick up that goes all the way to the list's start (#1273). Near
 # the start the list puts its waiting height into the scroll while the flick runs; if that write
 # ended the momentum, the flick stops short. Judged on where it ends: the scroll at 0, the first day
 # heading and the newest row in their places, and nothing moving for FLICK_REST_MS. On the way there
@@ -1514,13 +1514,13 @@ flick_top_verdict() {
     red=1
   fi
   jq -r 'select(.jumped != null) | "top: said only: the row in view moved \(.jumped.moved) pt where the list scrolled \(.jumped.scrolled) at frame \(.jumped.i)"' <<< "$stats"
-  end=$(jq -r --argjson rest "$FLICK_REST_MS" --argjson slack "$FLICK_SLACK_PT" '
+  end=$(jq -r --arg newest "${2:-}" --argjson rest "$FLICK_REST_MS" --argjson slack "$FLICK_SLACK_PT" '
     def near($a; $b): ($a - $b | fabs) <= $slack;
     .frames as $f | $f[-1] as $l | ($l[5] | sort_by(.[1])) as $e
     | [$f[] | select(.[0] >= $l[0] - $rest)] as $still
     | [ (if $l[1] != 0 then "the flick stopped \($l[1]) pt short of the top" else empty end),
-        (if ($e | length) < 2 or ($e[0][0] | startswith("d") | not) or ($e[1][0] | startswith("r") | not) or (near($e[0][1]; $l[3]) | not)
-           then "the list does not begin with its first day at its own top (\($l[3])): \($e[:2] | map("\(.[0]) at \(.[1])") | join(", "))" else empty end),
+        (if ($e | length) < 2 or ($e[0][0] | startswith("d") | not) or $e[1][0] != $newest or (near($e[0][1]; $l[3]) | not)
+           then "the list does not begin with its first day at its own top and \($newest) under it (\($l[3])): \($e[:2] | map("\(.[0]) at \(.[1])") | join(", "))" else empty end),
         (if $l[0] - $f[0][0] < $rest or ([$still[] | [.[1], .[5]]] | unique | length) > 1
            then "the list was still moving in its last \($rest) ms" else empty end) ]
     | .[]' "$1" 2> /dev/null) || { echo "where the flick ended could not be worked out"; return 1; }

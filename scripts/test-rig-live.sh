@@ -1323,13 +1323,13 @@ top_file() {
     | (90 - $s + (if $fault == "lost" and $i >= 20 then -30 else 0 end) + (if $fault == "moving" and $i == 70 then 5 else 0 end)
         + (if $fault == "against" and $i == 5 then -200 else 0 end)) as $t
     | [$i * 17, $s, 600, (90 - $s), 3000,
-       [(["dToday", $t, 40], (range(0; 40) as $k | ["r\(900 - $k)", ($t + 40 + 70 * $k + (if $fault == "blank" and $k == 0 then 9 else 0 end)), 70]))
+       [(["dToday", $t, 40], (range(0; 40) as $k | ["r\(900 - $k)", ($t + 40 + 70 * $k + (if ($fault == "blank" and $k == 3) or ($fault == "gap" and $i == 12 and $k == 12) then 9 else 0 end)), 70]))
         | select(.[1] + .[2] > 0 and .[1] < 600)]]]}' > top.json
 }
 top_is() { # <status> <words> [fault]
   local got=0
   top_file "${3:-}"
-  flick_top_verdict top.json > top.out || got=$?
+  flick_top_verdict top.json r900 > top.out || got=$?
   [ "$got" -eq "$1" ] && grep -q "$2" top.out
 }
 expect 0 "#1273: a flick that ends at the list's start, still, is green" top_is 0 "frames to the top"
@@ -1338,10 +1338,35 @@ expect 0 "#1273: a flick whose momentum ends short of the top is red" top_is 1 "
 expect 0 "#1273: a list whose start is out of its place at the end is red" top_is 1 "does not begin with its first day at its own top" lost
 expect 0 "#1273: a list still moving at the end is red" top_is 1 "still moving in its last 500 ms" moving
 expect 0 "#1273: a row that moves against the flick on the way to the top is red" top_is 1 "against the flick" against
-expect 0 "#1273: a blank under the first day is red" top_is 1 "rows overlapping or a blank at the end" blank
-top_none() { flick_top_verdict nothing.json > /dev/null; [ $? -eq 3 ]; }
+expect 0 "#1273: a blank at the end is red" top_is 1 "rows overlapping or a blank at the end" blank
+expect 0 "#1273: a blank on the way to the top is red" top_is 1 "1 frames with rows overlapping or a blank, first at frame 12" gap
+top_changed() { # <words> <jq change>: that recording is red with those words
+  local got=0
+  top_file; jq -c "$2" top.json > top2.json
+  flick_top_verdict top2.json r900 > top.out || got=$?
+  [ "$got" -eq 1 ] && grep -q "$1" top.out
+}
+expect 0 "#1273: a list that ends without its newest row is red" top_changed "and r900 under it" '.frames[][5] |= map(if .[0] == "r900" then .[0] = "r42" else . end)'
+expect 0 "#1273: a list that ends without its first day is red" top_changed "first day at its own top" '.frames[][5] |= map(if .[0] == "dToday" then .[0] = "rToday" else . end)'
+expect 0 "#1273: a recording too short to show the list at rest is red" top_changed "still moving in its last" '.frames |= .[:25]'
+top_small() { top_file; jq -c '.frames |= .[17:]' top.json > top2.json; flick_top_verdict top2.json r900 > top.out; [ $? -eq 3 ] && grep -q "^top: 3 frames" top.out; }
+expect 0 "#1273: a flick that moved under 200 pt is not measured" top_small
+# The finger must leave the list above where it folds (about 700 pt), and the momentum (0.8 of the
+# finger's points in Gesture.swift) must be enough for the rest.
+top_flick_fits() { # <rig-live.sh>
+  local start points
+  start=$(sed -n '/history_shown; then$/,/flick_top/s/.*flick_scroll_to \([0-9]*\)$/\1/p' "$1" | tail -1)
+  # shellcheck disable=SC2016 # the script's own words, written as is
+  points=$(sed -n 's/.*main -\([0-9]*\) "$flick_top".*/\1/p' "$1")
+  [ $((start - points)) -ge 850 ] && [ $((points * 18 / 10)) -ge $((start + 300)) ]
+}
+expect 0 "#1273: the flick to the top gets there by its momentum" top_flick_fits "$root/scripts/rig-live.sh"
+# shellcheck disable=SC2016 # the script's own words, written as is
+sed 's/main -2000 "$flick_top"/main -3000 "$flick_top"/' "$root/scripts/rig-live.sh" > "$scratch/top-long.sh"
+expect 1 "#1273: a finger that reaches the top by itself is caught" top_flick_fits "$scratch/top-long.sh"
+top_none() { flick_top_verdict nothing.json r900 > /dev/null; [ $? -eq 3 ]; }
 expect 0 "#1273: a flick to the top not recorded is not measured" top_none
-top_unmoved() { top_file; jq -c '.frames |= .[25:]' top.json > top2.json; flick_top_verdict top2.json > /dev/null; [ $? -eq 3 ]; }
+top_unmoved() { top_file; jq -c '.frames |= .[25:]' top.json > top2.json; flick_top_verdict top2.json r900 > /dev/null; [ $? -eq 3 ]; }
 expect 0 "#1273: a flick that never left the top is not measured" top_unmoved
 # macOS's bash 3.2 expands braces with a comma inside a quoted "$(...)", so that run's page got two
 # broken scripts for one and the list never grew. The real line, its page a stand-in; and, as the

@@ -997,12 +997,14 @@ features = [\"gmail\", \"calendar\"]"; then
     else
       calendar_why="no hour grid on Calendar in 15 s"
     fi
-    # Back from the calendar the list is new: nothing measured but the rows at its start. A flick of
-    # twice the points from 3,000 down goes well past the start, over rows not drawn yet (#1273).
+    # Back from the calendar the list is new: nothing measured but the rows at its start. From 3,000
+    # down the finger leaves the list 1,000 pt short of the start and the momentum, some 1,600 pt,
+    # takes it there over rows not drawn yet (#1273). The list folds from about 700 pt on: the finger
+    # must stop above that, or no momentum runs when it does.
     js home "location.hash = 'history'; return true" > /dev/null
     if until_n 15 history_shown; then
       flick_scroll_to 3000
-      flick_record "$history_recorder" main -3000 "$flick_top" || say "#   run 2f: the flick to the top was not recorded"
+      flick_record "$history_recorder" main -2000 "$flick_top" || say "#   run 2f: the flick to the top was not recorded"
     else
       say "#   run 2f: History not shown again in 15 s"
     fi
@@ -1015,7 +1017,7 @@ fi
 [ -n "$calendar_why" ] && say "#   run 2f: calendar: $calendar_why"
 data_dir=""
 report_check history_flick_keeps_place flick_verdict "$flick_down" "$flick_up" "$flick_cold" "$flick_seen"
-report_check history_flick_reaches_top flick_top_verdict "$flick_top"
+report_check history_flick_reaches_top flick_top_verdict "$flick_top" r1000
 report_check calendar_flick_settles calendar_flick_verdict "$flick_cal"
 
 # --- Run 2d: a hovered mail row and the panel's keys (spec 1049 slice 3, AC-8, R-10, 5.4, 5.6) -
