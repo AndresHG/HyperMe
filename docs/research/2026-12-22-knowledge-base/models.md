@@ -285,7 +285,7 @@ owner's real sources Haiku and Sonnet both did worse than on invented ones.
 
 ## 10. The second test: Luna or Sonnet, and the parts together (23 December 2026)
 
-**The result, by the rule fixed before it ran: Luna does not win, and Sonnet stays the default.** Nothing is chosen; the owner decides. He started the paid half himself: Luna, 24 meetings, USD 0.278 of a limit of 0.50, no part lost, no unusable answer. Sonnet's half ran in Claude sessions at medium
+**The result, by the rule fixed before it ran: Luna does not win, and Sonnet stays the default.** The owner chose afterwards (section 12). He started the paid half himself: Luna, 24 meetings, USD 0.278 of a limit of 0.50, no part lost, no unusable answer. Sonnet's half ran in Claude sessions at medium
 reasoning. Opus judged 2,059 facts, mixed and without names, with the rules of 22 December.
 
 | Luna (API) minus Sonnet (sessions), three runs each | All 32 texts (the rule) | The four new meetings | All eight long meetings |
@@ -318,7 +318,7 @@ reasoning. Opus judged 2,059 facts, mixed and without names, with the rules of 2
 
 It meets the 60 seconds and finds as much, but writes down more values that changed later in the meeting (22 against 9), and the pass for changes does not catch them all. By the rule, order stays. Nobody waits for this job, so speed is not worth that.
 
-**Left to test:** Sonnet through the API on the new meetings, three times (about USD 3.10, not prepared); and Sonnet on more of the owner's own meetings, in sessions, which costs plan usage and no money.
+**Left to test:** Sonnet through the API on the new meetings, three times (about USD 3.10, not prepared); and Sonnet on more of the owner's own meetings, in sessions, which costs plan usage and no money (planned in section 13).
 
 ## 11. How the second test was planned (written before it ran)
 
@@ -355,3 +355,70 @@ together against parts in order, on the same four meetings.
 **What the owner's plan pays** (Anthropic's pages, read on 23 December 2026). Ultra includes USD 200 a month of [API credits](https://platform.claude.com/docs/en/about-claude/api-credits-for-subscribers), Max 100. They are claimed once, for one Console organization, do not carry over, and cover the Claude API with the user's own key;
 they do not cover apps connected through linked billing. At the measured cost that is about 780 long meetings with Sonnet or 9,700 with Haiku. At 35 hours of meetings a month, an estimate, Sonnet uses about 9. An app may not route requests through a user's plan sign-in
 ([terms](https://code.claude.com/docs/en/legal-and-compliance)). This confirms the decision of 27 November 2026.
+
+## 12. The owner's choice (23 December 2026)
+
+After reading the one-page comparison he answered by button: "Elijo Sonnet ya". The option read: "Sonnet queda elegido para ti y seguimos con el diseño. La prueba con tus reuniones se haría después".
+
+| | |
+| --- | --- |
+| **Decided** | Claude Sonnet 5.6 writes down the facts from meetings and mail, **for him**, with his own API key. It is a setting of his copy; model names stay in config |
+| **Not decided** | The default for other people, who may have no plan credit. The model that answers questions or prepares meetings: not measured |
+| **Confidence when he chose** | Medium that Sonnet is better than Luna for this job; low that it is good enough for his own meetings |
+
+| Rejected for him | Why |
+| --- | --- |
+| GPT-6 Luna | About 22 times cheaper, but it finds fewer facts and does not prove the 97% floor on 32 texts. By the rule it does not win, narrowly |
+| Claude Haiku 5.5, Qwen 4 35B | Under the floor for true facts; Qwen also saved a planted text |
+| Gemini 3.8 Flash | Passed every floor in its one run, with the fewest facts found. Never run three times, so not compared as a finalist |
+| Mistral 5 Flash, DeepSeek V4.1 Flash | Not proven, with parts of meetings lost; no usable result |
+
+**What reopens it:** Sonnet clearly worse through the API than in the sessions that measured it (the margin of section 3: more than 5 points on true or critical facts), or under the 97% floor for true facts on his real meetings (section 13).
+
+## 13. Sonnet on more of his own meetings: the plan and the rule (written before the run)
+
+23 December 2026. He accepted this test for after his choice. **Nothing has been fetched or run, and the new meetings need his yes first.**
+
+**It cannot start yet: there are no more meetings to draw from.** A search the same day, by title and notes, found no other recording of that project than the four already used. So the 20 have to come from other
+recordings he names, outside his day job, or from meetings still to be recorded. Repeating the same four would show how much one run differs from the next, not how Sonnet does on other talk.
+
+**The question.** On the four real meetings of 22 December, 174 of 185 facts were true: 94% (90–98). The floor is 97%. Is that Sonnet's real level on his talk, or four unlucky meetings?
+
+**How many meetings.** Facts of one meeting share its trouble (noise, names, jargon), so more meetings help and more runs of the same ones hardly do. A simulation with about 40 facts a meeting, as in those four, and two guesses at how much meetings differ:
+
+| New meetings | If the truth is 94%, how often the test shows it is under the floor | If it is 97%, how often it says so wrongly | If it is 99%, how often it proves the floor |
+| --- | --- | --- | --- |
+| 8 | 48 to 61% | 3% | 73 to 79% |
+| 12 | 61 to 79% | 2% | 78 to 88% |
+| 16 | 72 to 89% | 2 to 3% | 82 to 94% |
+| **20** | **81 to 94%** | 2% | 89 to 97% |
+| 30 | 95 to 99% | 2 to 3% | 95 to 100% |
+
+**So: 20 new meetings, once each. Sixteen is the fewest worth running.** If the truth is 97% or 98% the likely answer is "not proven", even with 30: no test of a reasonable size can show a floor from so close above it.
+
+**How they are chosen**, before anyone reads them:
+
+1. The list: his own recordings of the projects he agrees to, with a transcript, 15 minutes or longer, not the four already used, not another person's notes. His day job stays out, titles included. The list lives in the private folder.
+2. He goes through it and strikes whatever he wants. What he does not approve is not fetched.
+3. Code draws 20 at random from what is left, spread over short, middle and long meetings in the proportion of the list, with a seed written down. No swapping afterwards. With fewer than 20 approved, all are used.
+4. The word filter for private matters cuts flagged lines with what surrounds them, as in the pilot. The cuts stay out, and are counted.
+
+**What runs.** The same instructions, parts and code as before, unchanged; Sonnet 5.6 at medium reasoning in Claude sessions on his account; one run a meeting; at most three sessions at a time. No paid call. Sessions stand in for the API here: section 9 found no difference beyond chance, and that is a limit of this test.
+
+**Who judges.** Opus 5.6 alone (owner, 22 December), with the rules frozen that day, in clean sessions that did not extract. With a single model there are no names to hide, so two checks on the judge are added:
+
+- **Spoiled facts.** Code copies 40 facts, changes a date, an amount or a person in each, and mixes them in. The judge is told only that some facts may be wrong. If it misses more than 4, its figure is too kind and the result is "not proven" at best. They never count in Sonnet's score.
+- **His own look.** 30 facts, about 15 minutes: 15 at random and 15 of those marked wrong, without seeing the verdicts. If he differs on 3 or more of the random 15, the judge's figure is not used. Where he says a fact marked wrong is right, both figures are shown.
+
+**The rule**, on the new meetings alone; the first four are shown beside them and never mixed in, because they are why the test exists.
+
+| Result for true facts | What it is called | What happens |
+| --- | --- | --- |
+| The whole 95% interval is under 97% | **Under the floor** | The coordinator is told at once. His choice is open again |
+| The figure is under 97%, the interval reaches it | **Under, not proven** | Told at once too. He decides whether it reopens; with no answer, Sonnet stays |
+| The figure is 97% or more, the interval goes below | **Not proven** | Sonnet stays |
+| The whole interval is at 97% or more | **Passed** | Sonnet stays, with the reason for doubt gone |
+
+If the truth is 98%, about 1 test in 12 would still land just under 97% by chance; that is the price of telling him early. Also reported, with no bar: errors by kind, private facts without their mark, facts per hour. **Critical facts missed cannot be measured**: real meetings have no key.
+
+**What stays private.** Text, facts, verdicts, titles and the list stay in the private folder; only totals come out. The files of the sessions that read private text are added to the list he will decide on. Nothing is deleted without his word.
