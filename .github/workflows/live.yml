@@ -193,6 +193,8 @@ jobs:
             # The clicks and the screen after each check, on the retry too (clicks.tsv,
             # after-checks.tsv; the red nights of 21 December 2026).
             ${{ runner.temp }}/live-retry/*.tsv
+            # What the app printed, on the retry too: the first try's is below.
+            ${{ runner.temp }}/live-retry/*.out
             ${{ runner.temp }}/live/look
             ${{ runner.temp }}/live/run3/budgets.*
             ${{ runner.temp }}/live/run3/memory.txt

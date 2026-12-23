@@ -49,6 +49,9 @@
 //
 //   swiftc -O rig/fixture/Gesture.swift -o gesture
 //
+// Each press and release of the mouse button is waited for (#1221, below): the helper ends when the
+// system has taken them. When it has not in 2 s, it says so and ends with status 3: posted, not taken.
+//
 // It is not part of any product.
 
 import AppKit
@@ -81,7 +84,56 @@ func post(_ event: CGEvent?) {
     event?.flags = []
     event?.post(tap: .cghidEventTap)
     usleep(60_000)
+    stayFor(event?.type)
 }
+
+// #1221: macOS refuses an event whose sender has ended by the time it handles it ("Sender is
+// prohibited from synthesizing events"), and while HyperMe starts it handled a release up to 661 ms
+// late: the button then stayed down (run 51431033257: 27 of 240 clicks with this helper gone within
+// 60 ms of the release, 0 of 160 with it there for 2 s). So after each press and release it stays
+// until the button reads as posted, at the HID level and in the login session. The press too: a
+// button not yet down reads as let go. Keys, moves and scrolls are not waited for.
+// BUTTON-WAIT begin
+/// What the system did not take in 2 s: the first press or release, said at the end.
+var untaken: String?
+
+func say(_ why: String) {
+    FileHandle.standardError.write("gesture: #1221: \(why)\n".data(using: .utf8)!)
+}
+
+func buttonReads(_ down: Bool) -> Bool {
+    [CGEventSourceStateID.hidSystemState, .combinedSessionState].allSatisfy { CGEventSource.buttonState($0, button: .left) == down }
+}
+
+/// Stays until the button reads as an event of this type leaves it; other events need no wait.
+func stayFor(_ type: CGEventType?, reads: (Bool) -> Bool = buttonReads,
+             clock: () -> Double = { Double(clock_gettime_nsec_np(CLOCK_UPTIME_RAW)) / 1e6 },
+             pause: () -> Void = { usleep(5_000) }) {
+    let down: Bool
+    switch type {
+    case .leftMouseDown: down = true
+    case .leftMouseUp: down = false
+    default: return
+    }
+    let from = clock()
+    while !reads(down) {
+        if clock() - from >= 2000 {
+            untaken = untaken ?? (down ? "press" : "release")
+            return
+        }
+        pause()
+    }
+    let waited = clock() - from
+    if waited > 100 { say("the system took the \(down ? "press" : "release") at least \(Int(waited)) ms late") }
+}
+
+/// The helper's status at its end: 3 when an event was posted and not taken.
+func status() -> Int32 {
+    guard let untaken else { return 0 }
+    say("the button's \(untaken) was posted, and the system had not taken it 2 s later")
+    return 3
+}
+// BUTTON-WAIT end
 
 // Option with the right Option key's device bit (NX_DEVICERALTKEYMASK, 0x40), as a keyboard's
 // right Option sends it.
@@ -261,6 +313,7 @@ case "drag":
     send(.mouseMoved, from)
     usleep(300_000)
     send(.leftMouseDown, from)
+    stayFor(.leftMouseDown)
     usleep(100_000)
     let n = max(1, Int(seconds * 120))
     let start = Date()
@@ -275,6 +328,7 @@ case "drag":
     let took = Date().timeIntervalSince(start)
     usleep(200_000)
     send(.leftMouseUp, to)
+    stayFor(.leftMouseUp)
     print(String(format: "posted %d drag events over %.1f s (%.0f a second; paced for 120)", n, took, Double(n) / took))
 case "scroll":
     guard args.count == 5, let x = Double(args[1]), let y = Double(args[2]), let dy = Double(args[3]),
@@ -421,3 +475,5 @@ case "hold":
 default:
     usage()
 }
+
+exit(status())

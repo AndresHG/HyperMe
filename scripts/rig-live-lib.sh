@@ -791,7 +791,8 @@ report_check() {
 # #1221: the left button, `up` or `down`, as the window server has it; empty when it cannot be read.
 button_state() { rw pointer 2> /dev/null | sed -n 's/^.* left //p'; }
 button_not_down() { [ "$(button_state)" != down ]; }
-# name_stuck_click <file> <gesture>: a line in <file> when the button is still down 2 s after it.
+# name_stuck_click <file> <gesture>: a line in <file> when the button is still down 2 s after the
+# gesture helper ended (it stays up to 2 s of its own for the button, Gesture.swift).
 # The gesture is not sent again. The report says that, and a release that came late, whatever the
 # checks say (not on stdout: some callers keep the gesture's output).
 name_stuck_click() {
@@ -827,8 +828,12 @@ start_click() {
     return
   fi
   say "#   #1221: the click in the app's start comes $(($(now_ms) - ${app_started_ms:-0})) ms after it"
-  "$gesture" click "$1" "$2" || return
+  local status=0
+  "$gesture" click "$1" "$2" || status=$?
+  # Status 3: posted, and the press or the release not taken by the system in 2 s.
+  [ "$status" -eq 0 ] || [ "$status" -eq 3 ] || return
   start_click_word "$3" > "$4"
+  if [ "$status" -eq 3 ] && [ "$(cat "$4")" != lost ]; then echo untaken > "$4"; fi
   for _ in 1 2 3; do
     button_not_down && break
     "$gesture_bin" click "$1" "$2"
@@ -836,13 +841,15 @@ start_click() {
   if button_not_down; then : > "$3"; else say "#   #1221: the button is still down after three more clicks"; fi
 }
 # start_click_verdict <file with start_click_word's word>: how one click on the fixture's field
-# about 2 s after a start ended (#1221). In 1 start of 7 to 1 of 40, by the run, the button stays down, so one click
-# that ended well does not say the fault is gone, and the words say so.
+# about 2 s after a start ended (#1221). While the gesture helper ended 60 ms after the release, the
+# button stayed down in 1 start of 7 to 1 of 40, by the run; now that it stays (Gesture.swift,
+# stayFor), none should.
 start_click_verdict() {
   case "$(cat "$1" 2> /dev/null)" in
-    up) echo "#1221: 1 click in the app's start, 0 stuck (1 in 7 to 1 in 40 sticks, by the run, so this does not say it is gone)" ;;
-    late) echo "#1221: 1 click in the app's start, 1 stuck: the button stayed down over 2 s, then went up by itself"; return 1 ;;
-    lost) echo "#1221: 1 click in the app's start, 1 stuck: the button was still down after 5 s"; return 1 ;;
+    up) echo "#1221: 1 click in the app's start, 0 stuck" ;;
+    late) echo "#1221: 1 click in the app's start, 1 stuck: the button was still down 2 s after the helper ended, then went up by itself"; return 1 ;;
+    lost) echo "#1221: 1 click in the app's start, 1 stuck: the button was still down 5 s after the helper ended"; return 1 ;;
+    untaken) echo "#1221: 1 click in the app's start, its press or release not taken by the system in 2 s"; return 1 ;;
     *) echo "#1221: not measured: no click in the app's start, or the button could not be read"; return 3 ;;
   esac
 }
