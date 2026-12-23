@@ -1,4 +1,5 @@
-//! Issue #1279: a replay keeps its timings whatever else in the process runs an engine.
+//! Issue #1279: a replay keeps its timings when a thread nobody listens to reaches the engine's
+//! spans first.
 //!
 //! Its own test binary: `tracing` decides once per process whether a span is wanted, when any
 //! thread first reaches it, and this test chooses that thread.

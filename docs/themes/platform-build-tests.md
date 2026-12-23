@@ -92,8 +92,10 @@ of a public release ([RELEASING.md](../RELEASING.md)); this file links to both.
   that thread's own. An engine without one, in a parallel test, switched the dictation's spans off
   for a replay beside it: the text was pasted and its timings were missing. The replay now holds a
   second subscriber for its whole run (`tests/replay_timing.rs` forces that order). The app has
-  one subscriber for the whole process, installed before the engine starts, so its dictations
-  cannot meet this (`hyperme-core/tests/trace_install.rs`).
+  one subscriber for the whole process, and installing it switches the spans on again for every
+  thread (`hyperme-core/tests/trace_install.rs`). `runtime::start` installs it before the engine
+  starts (by reading, no test), so a dictation cannot meet this. A span first reached during the
+  install itself still can ([#1281](https://github.com/AndresHG/hyperme/issues/1281)).
 - The harness's glue (T-13, [#808](https://github.com/AndresHG/hyperme/issues/808),
   [#817](https://github.com/AndresHG/hyperme/issues/817)): both replay paths, frames and late
   input, start a sample through one step (`replay::start`): drain, key-down, wait for Recording.
