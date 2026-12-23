@@ -94,10 +94,10 @@ waits**. What cannot be shown now keeps waiting, and nothing replaces anything.
   - **Esc** or Close: all of them. **Open Today**: all of them.
   - **Join**: every waiting moment of that meeting. The rest stays up for what is left of the 60 seconds.
   - **Later**: it answers nothing. It puts off the to-dos shown, and so their old moments are no longer planned (R-5). Meetings stay up. With no to-do there is no Later.
-- R-8. ↵ shall be Join when a meeting with a link is at its join moment: with several, the one that starts last, so with one running and one about to start it is the one about to start. When two of
+- R-8. ↵ shall be Join when the alert has a meeting with a link whose *join* waits: with several, the one that starts last, so with one running and one about to start it is the one about to start. When two of
   them start together, and in any other case, ↵ shall be Open Today, where each meeting has its own Join.
-- R-9. When an alert has been up for 60 seconds with someone there, what it showed shall be let go and leave its mark. A moment that joins starts the 60 seconds again, and its keys are held anew, as on a new alert, so
-  a press meant for what was there before does not act. An alert cut short lets nothing go: its moments wait on. One exception: opening Today, or To do in the quick panel, while an alert is up
+- R-9. When an alert has been up for 60 seconds with someone there, what it showed shall be let go and leave its mark. A moment that joins starts the 60 seconds again. Whenever what ↵ would do changes, the keys are held anew, as on a new alert, so
+  a press, or a second one, meant for what was there before does not act. An alert cut short lets nothing go: its moments wait on. One exception: opening Today, or To do in the quick panel, while an alert is up
   lets go what it showed, since the user is looking at it.
 - R-10. The words: a meeting comes first, the one ↵ joins or else the next to start, and the rest under "Also"; to-dos alone read as in section 3. "While you were away" is the title of several to-dos that waited for a return. No alert shall make a sound, take the
   focus, or be a macOS notification.
@@ -106,8 +106,8 @@ waits**. What cannot be shown now keeps waiting, and nothing replaces anything.
 
 - R-11. Every moment shall be written down when it is planned, with whether it was answered or let go, so a restart, a sleep, a crash or an update of HyperMe loses none. On return from being away, R-6 shall hold
   within 10 seconds and before any sync.
-- R-12. When the morning card is up, it shall list the to-dos with a waiting moment first and be their alert: its press answers them, and its leaving unanswered lets them go. While the card is due or up, an alert shall hold only meetings: it goes
-  before the card, or takes its place, and the card comes (back) after it. A card that could not rise changes nothing. One that rises before a reminder's hour says nothing of it, and the reminder alerts at its hour.
+- R-12. When the morning card rises, it shall list first the to-dos with a moment that waits, and be their alert: its press answers those moments, and its leaving unanswered lets them go. While the card is due or up, an alert shall hold only meetings: it goes
+  before the card, or takes its place, and the card comes (back) after it. A to-do moment that comes while the card is up waits until the card has gone. A card that could not rise changes nothing, and one that has not risen a minute after it could holds nothing back. One that rises before a reminder's hour says nothing of it, and the reminder alerts at its hour.
 - R-13. When an alert rises with nobody there, its 60 seconds shall not start until the first input and it shall hold no keys, so
   the first key of someone who comes back goes to their own app; if that first input is a key, the alert shall stay click-only.
   With someone there, keys work as on any alert (spec 1276, R-23).
@@ -219,7 +219,7 @@ Everything is in `hyperme.sqlite3`; no new data leaves the Mac.
 - `hyperme-core/alerts.rs` (new, pure): `wanted(tasks, meetings, rows, settings, zone)`, `reconcile(rows, wanted, now)`, and `view(rows, now, conditions)`, which gives the alert to show or none. It replaces `nudges_for`,
   `nudge_card` and, for these alerts, `held_rises`. Local time to instant is `sync::local_midnight`'s method, made general and used by both.
 - The scheduler keeps its one timer, set for the next open row. It stops dropping: a moment whose time has come, late or not, only asks for the view again. So does everything that changes a condition: `Woke`, `Unlocked`, `Launched`, `ClockChanged`,
-  `ZoneChanged` (these plan again first), the end of a dictation, a drag, a call or a pause, the quick panel or a Draft letting the place go, an answer, and the end of the 60 seconds. One function decides what is up, from the rows and what is true now, whatever asked.
+  `ZoneChanged` (these plan again first), the end of a dictation, a drag, a call or a pause, the quick panel or a Draft letting the place go, an answer, and the end of the 60 seconds. One function decides what is up, from the rows and what is true now, whatever asked. The same timer also serves the end of a held hour, of a pause and of a row's `until`.
 - **Alerts before syncs.** Today the loop awaits each job, so a slow sync on waking holds up the alerts. Slice 2 runs the syncs beside the loop, one at a time.
 - One writer: planning, putting off, answering and letting go each are one transaction, one after another, so an older plan never lands on a newer one. The runtime reports how an alert left (pressed, ran out, cut short) with **the keys it showed**; only those rows change.
   A moment that joined as the press landed stays open.
@@ -377,7 +377,7 @@ Slice 1 first adds `POST /rig/clock/<ms>`: it moves every clock the app reads (t
 
 | Slice | What | Criteria | Waits for |
 | --- | --- | --- | --- |
-| 1 | **The two known faults:** an alert at the hour, and one for a to-do set under 10 minutes ahead. The written plan and the right local hour come with it | AC-1 to AC-5 | nothing |
+| 1 | **The two known faults:** an alert at the hour, and one for a to-do set under 10 minutes ahead. The rows, the view and the right local hour come with it. What a dictation, the panel or a Draft holds is still held as today until slice 2 | AC-1 to AC-5 | nothing |
 | 2 | Nothing is lost: away, locked, closed, several at once; syncs beside the loop | AC-6 to AC-11, AC-34 | 1. Display-off joins when spec 1276 slice 1 is in |
 | 3 | Remind me later in Home and the quick panel, and the list below the line | AC-12 to AC-19 | 2, or a reminder due with the lid shut would never speak |
 | 4 | Later on the alert itself | AC-20 to AC-22 | 3; on the card if spec 1276 slice 2 is not in |
