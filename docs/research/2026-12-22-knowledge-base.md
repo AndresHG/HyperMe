@@ -681,7 +681,7 @@ rewording. So:
 
 - **A task for you has either your knowledge or the web**, chosen on the start card. With the web on there is no pack and no lookup. With knowledge on, **every** tool that searches or fetches the web is refused, also those of the user's own setup, and not only Claude Code's
   two. A tool HyperMe cannot tell apart is refused. A run that had knowledge is never continued with the web on.
-- **A reply can have both**, because its facts are ones the recipients already have. A reworded one could still reach a search site.
+- **A reply can have both**, because its facts are ones the recipients already have. If you added a fact they have not been told, or the reply starts from a result made for you, it runs with the web off. A reworded one could still reach a search site.
 - **In every run**, the 20-character check covers the facts HyperMe gave, in what is sent to **any** outside tool. Today's spec checks only the two web tools.
 
 **The kept thread.** Deep runs keep a thread you can open later (DD-5). Opened, it is ordinary Claude Code: the project's facts are in it, next to the web, a shell and tools that write, with none of these rules. Say there "now mail Alex the plan" and
@@ -720,10 +720,10 @@ agent, a project chosen by the one function above, and room for one more allowed
 | K-3 | When a ticket closes, is the promise behind it done? | **Ask you**, also when you tick it yourself. Closing it alone is quicker, but would tell you something was delivered when it may not be |
 | K-4 | A deep reply: may HyperMe give the agent more than it gives a quick draft? | **No**, because the text goes to the same person. The agent can still find other things with its own tools, so the draft needs your reading |
 | K-5 | A deep task for you: may HyperMe give the agent what is known about the project, including its people's part in it? | **Yes, only facts of that project.** The start card lists the first ones; the agent can look up others of the same project while it runs, and you see each lookup. One key leaves all of it out. This adds to what you allowed on 2 December, which was the task's own material and your words |
-| K-6 | Your knowledge and the web in the same deep task? | **One or the other** in tasks for you; **both in replies**. In both cases the risk is a planted text that makes the agent send a fact to a web site. In a reply those facts are ones the recipients already have, so less is lost. This narrows your "web yes", and for replies it is an exception to "knowledge and web never together" |
+| K-6 | Your knowledge and the web in the same deep task? | **One or the other** in tasks for you; **both in replies**. In both cases the risk is a planted text that makes the agent send a fact to a web site. In a reply those facts are ones the recipients already have, so less is lost. This narrows your "web yes" of 2 December. It also narrows your answer of 6 December: in a task for you with knowledge on, a tool HyperMe cannot recognise is refused and you cannot allow it for one call. For replies this is an exception to "knowledge and web never together" |
 | K-7 | Does a deep task **for you** that carried your knowledge keep its thread? | **No, unless you ask on the start card.** As decided on 2 December, every deep run would keep it. An open thread holds those facts beside tools that can write and send. Replies would keep theirs |
 | K-8 | When does the project view come? | **Right after asking questions works**, before meetings feed the knowledge base. It was near the end. At first it shows your tickets and what you told Hyper; decisions from meetings arrive with the next step |
-| K-9 | Codex can read any file on the Mac, so also the knowledge folder. May Codex run once that folder exists? | **Not until a way to block the folder is found and tested.** This would stop Codex runs planned for 0.4 and 0.5 when 0.6 arrives; Claude Code runs go on. The other choice is to allow it with a warning, knowing it can read your private facts |
+| K-9 | Some runs can read any file on the Mac, so also the knowledge folder: every Codex run, and any Claude Code run with a shell. May they run once that folder exists? | **Not until a way to block the folder is found and tested.** When 0.6 arrives this would stop Codex runs **and the coding tasks handed to Claude Code** that you decided for 0.5; only read-only Claude Code runs go on. So finding that block becomes part of 0.6. The other choice is to allow them with a warning, knowing they can read your private facts |
 
 K-4 to K-7 and K-9 change what can leave the Mac, so they need his yes before any spec. The others can start from the recommendation.
 
@@ -798,7 +798,7 @@ Answered through the coordinator, 22 December 2026.
 
 **Rules to amend, in the spec's own pull request.** The privacy boundary in `CLAUDE.md`, spec 27 R-30 and spec 271 R-14 should name knowledge, which V-10 and
 V-11 already allow. Spec 381 R-15a, R-25 and R-29 and the draft prompt (answer 1). The calendar line of the privacy boundary, only for the case where the
-switch is on (answer 2). E-11 and E-12, for the summary (answer 3). V-8 and V-9, for sensitive facts (answer 4). For deep runs, if he agrees to K-4 to K-7 and K-9: the deep-runs decision in `CLAUDE.md` (only the task's material and his words go to the agent), DD-3 and DD-5, and spec 507 R-7, R-14, R-14a and R-39. An attendee's address may be
+switch is on (answer 2). E-11 and E-12, for the summary (answer 3). V-8 and V-9, for sensitive facts (answer 4). For deep runs, if he agrees to K-4 to K-7 and K-9: the deep-runs decision in `CLAUDE.md` (only the task's material and his words go to the agent), DD-3 and DD-5, and spec 507 R-7, R-14, R-14a, R-17, R-24 and R-39. An attendee's address may be
 used to look up facts on the Mac without sending the address.
 
 **Still to decide:** the nine questions on projects, mail and deep tasks (K-1 to K-9) at the end of section 6.11.
