@@ -172,11 +172,11 @@ async fn job_table(app: &tauri::AppHandle, store: &SqliteTaskStore) -> Result<Ve
     Ok(hyperme_core::scheduler::seed(stored, builtin))
 }
 
-/// Starts the scheduler (R-30). Called once from setup, on the main thread, where the presence
-/// observers must live. Without a store the app runs without daily tasks; with no config it
+/// Starts the scheduler (R-30) on `presence`, the events Hyper reads first
+/// (`native_bubble::mac::watch_presence`). Called once from setup. Without a store the app runs without daily tasks; with no config it
 /// opens the store and starts nothing else.
-pub fn start(app: &tauri::AppHandle) {
-    use hyperme_platform::presence::{MacClock, MacPresence};
+pub fn start(app: &tauri::AppHandle, presence: hyperme_platform::presence::MacPresence) {
+    use hyperme_platform::presence::MacClock;
     use tauri::Manager;
 
     let path = crate::runtime::data_dir(app).join("hyperme.sqlite3");
@@ -207,10 +207,6 @@ pub fn start(app: &tauri::AppHandle) {
         drop(commands_rx);
         return;
     }
-    let (presence, observers) = MacPresence::start();
-    // The observers deliver on the main queue and stop when dropped: keep them for the life of
-    // the app.
-    std::mem::forget(observers);
     let (signals_tx, mut signals) = tokio::sync::mpsc::unbounded_channel();
     // Home's Home page showed Today: what arrived until now is no longer "new" (R-21), the dot
     // goes, and Today's part of the mark on Hyper clears (spec 391, R-13). Its waiting part

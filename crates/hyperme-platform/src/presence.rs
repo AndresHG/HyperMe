@@ -54,6 +54,38 @@ mod ffi {
     }
 }
 
+/// Whether the screen is locked now. The key is not documented, as the lock notifications above;
+/// without it the answer is no.
+pub fn screen_locked() -> bool {
+    use core_foundation::base::{CFType, TCFType};
+    use core_foundation::boolean::CFBoolean;
+    use core_foundation::dictionary::{CFDictionary, CFDictionaryRef};
+    use core_foundation::string::CFString;
+
+    #[allow(unsafe_code)]
+    #[link(name = "CoreGraphics", kind = "framework")]
+    unsafe extern "C" {
+        safe fn CGSessionCopyCurrentDictionary() -> CFDictionaryRef;
+    }
+    let session = CGSessionCopyCurrentDictionary();
+    if session.is_null() {
+        return false;
+    }
+    // SAFETY: a dictionary we own (Copy), with string keys.
+    #[allow(unsafe_code)]
+    let session: CFDictionary<CFString, CFType> =
+        unsafe { CFDictionary::wrap_under_create_rule(session) };
+    session
+        .find(CFString::from_static_string("CGSSessionScreenIsLocked"))
+        .and_then(|locked| locked.downcast::<CFBoolean>())
+        .is_some_and(bool::from)
+}
+
+/// Whether the main display is asleep now.
+pub fn displays_asleep() -> bool {
+    core_graphics::display::CGDisplay::main().is_asleep()
+}
+
 /// `kCGEventSourceStateCombinedSessionState`.
 const COMBINED_SESSION_STATE: i32 = 0;
 /// `kCGAnyInputEventType`.
@@ -250,6 +282,11 @@ impl MacPresence {
             tx: tx.clone(),
         });
         (MacPresence { events }, observers)
+    }
+
+    /// The same events, passed on by whoever read them first: one stream serves the scheduler and Hyper.
+    pub fn relayed(events: mpsc::UnboundedReceiver<PresenceEvent>) -> MacPresence {
+        MacPresence { events }
     }
 
     /// The next event if one is waiting, without blocking.

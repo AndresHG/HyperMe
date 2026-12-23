@@ -13,17 +13,21 @@ pub struct Awake {
 }
 
 impl Default for Awake {
-    /// HyperMe starts in front of someone.
     fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Awake {
+    /// Somebody is at the Mac: all three hold.
+    pub const fn new() -> Self {
         Self {
             mac: true,
             unlocked: true,
             displays: true,
         }
     }
-}
 
-impl Awake {
     pub fn on(self) -> bool {
         self.mac && self.unlocked && self.displays
     }
@@ -37,7 +41,7 @@ impl Awake {
             PresenceEvent::Locked => self.unlocked = false,
             // Someone is at the Mac, so all three hold: a wake that never came cannot leave Hyper
             // still for good.
-            PresenceEvent::Unlocked => *self = Self::default(),
+            PresenceEvent::Unlocked => *self = Self::new(),
             PresenceEvent::DisplaysOff => self.displays = false,
             // A lit display is an awake Mac, for the same reason. Not the other way round: a Mac can
             // wake with its displays dark.
@@ -61,7 +65,7 @@ mod tests {
 
     /// What each event tells the bubble.
     fn told(events: &[PresenceEvent]) -> Vec<Option<bool>> {
-        let mut awake = Awake::default();
+        let mut awake = Awake::new();
         events.iter().map(|e| awake.event(*e)).collect()
     }
 

@@ -464,14 +464,17 @@ pub mod mac {
     use std::sync::Mutex;
     use std::sync::atomic::{AtomicBool, Ordering};
 
+    use hyperme_core::scheduler::Presence as _;
     use hyperme_platform::native_bubble::macos::NativeBubble;
     use hyperme_platform::native_bubble::{Bubble, Event};
-    use hyperme_platform::presence::Observers;
+    use hyperme_platform::presence::{self, MacPresence, Observers};
     use tauri::AppHandle;
 
     use super::{Action, Build, Cause, Next, Screens, Spot, Tried};
     use crate::bubble_place::{self, Dock, DockSide, Places};
     use hyperme_core::geometry::Rect;
+    use hyperme_core::hyper_signals::Awake;
+    use hyperme_core::scheduler::PresenceEvent;
 
     thread_local! {
         /// The bubble, on the main thread only (it holds a `MainThreadMarker`).
@@ -490,6 +493,8 @@ pub mod mac {
     /// A screen appeared during a dictation: the try waits for its end (#602).
     static AFTER_DICTATION: AtomicBool = AtomicBool::new(false);
     static ACTIVE: AtomicBool = AtomicBool::new(false);
+    /// Whether anybody can see Hyper (spec 1276, R-4), kept while there is no bubble yet too.
+    static AWAKE: Mutex<Awake> = Mutex::new(Awake::new());
     static SHOWN: AtomicBool = AtomicBool::new(false);
     static SPOT: Mutex<Option<Spot>> = Mutex::new(None);
     /// The saved places (R-9), read once at install and written on each drop and reset.
@@ -535,6 +540,62 @@ pub mod mac {
         *SPOT
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(spot);
+    }
+
+    fn awake() -> std::sync::MutexGuard<'static, Awake> {
+        AWAKE
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Starts the one stream of presence events (spec 1276, section 5) and tells Hyper what it needs
+    /// of it; the events go on to the scheduler through what this returns, whether or not anybody
+    /// reads them there. Once, from setup, on the main thread, where the observers must live.
+    pub fn watch_presence(app: &AppHandle) -> MacPresence {
+        let (mut presence, observers) = MacPresence::start();
+        // They deliver on the main queue and stop when dropped: kept for the life of the app.
+        std::mem::forget(observers);
+        // The state at launch, which no notification says.
+        for (true_now, event) in [
+            (presence::screen_locked(), PresenceEvent::Locked),
+            (presence::displays_asleep(), PresenceEvent::DisplaysOff),
+        ] {
+            if true_now {
+                saw(app, event);
+            }
+        }
+        let (tx, events) = tokio::sync::mpsc::unbounded_channel();
+        let app = app.clone();
+        tauri::async_runtime::spawn(async move {
+            while let Some(event) = presence.next_event().await {
+                saw(&app, event);
+                let _ = tx.send(event);
+            }
+        });
+        MacPresence::relayed(events)
+    }
+
+    fn saw(app: &AppHandle, event: PresenceEvent) {
+        if awake().event(event).is_some() {
+            send_awake(app);
+        }
+    }
+
+    /// The user pressed the dictation key or touched Hyper, so somebody is there, whatever the last
+    /// notification said: a lost one cannot leave Hyper still for good. Any thread.
+    pub fn somebody_there(app: &AppHandle) {
+        let was = std::mem::take(&mut *awake());
+        if !was.on() {
+            send_awake(app);
+        }
+    }
+
+    /// Sends the answer as it is when the main thread gets to it, so two sends never cross.
+    fn send_awake(app: &AppHandle) {
+        let _ = app.run_on_main_thread(|| {
+            let on = awake().on();
+            with_native(|b| b.set_awake(on));
+        });
     }
 
     /// Creates the bubble at the place saved for this screen arrangement or else the bottom
@@ -665,6 +726,7 @@ pub mod mac {
         };
         set_spot(start);
         super::command(&Action::Place(start), &bubble, screens.main_height);
+        bubble.set_awake(awake().on());
         set_shown(&bubble, show_while_idle(app));
         NATIVE.with(|cell| cell.set(Some(bubble)));
         ACTIVE.store(true, Ordering::Relaxed);
@@ -759,6 +821,13 @@ pub mod mac {
     fn handle(app: &AppHandle, event: Event) {
         #[cfg(feature = "gate391")]
         crate::gate391::event(app, event);
+        // Not the pointer's entry: Hyper can come under a pointer that nobody moves.
+        if matches!(
+            event,
+            Event::Click | Event::RightClick { .. } | Event::DragStarted
+        ) {
+            somebody_there(app);
+        }
         // Only a drag end and a screen change need the screens (review of PR 413).
         let screens = if matches!(event, Event::DragEnded { .. } | Event::ScreensChanged) {
             let Some(screens) = screens(app) else {
@@ -1336,6 +1405,9 @@ mod tests {
         }
         fn set_countdown(&self, left_s: u8) {
             self.0.borrow_mut().push(format!("countdown {left_s}"));
+        }
+        fn set_awake(&self, on: bool) {
+            self.0.borrow_mut().push(format!("awake {on}"));
         }
     }
 

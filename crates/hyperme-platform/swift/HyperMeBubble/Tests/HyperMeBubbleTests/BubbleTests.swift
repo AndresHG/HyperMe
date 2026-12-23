@@ -810,6 +810,48 @@ final class BubbleTests: XCTestCase {
         controller.apply(.show(false))
     }
 
+    /// Spec 1276, AC-1 (R-4): with nobody to see it, Hyper stays on screen with nothing attached and no
+    /// timer, whatever arrives; then it shows what is
+    /// true and replays nothing.
+    func testNobodyToSeeItRunsNothing() {
+        let controller = makeShownController()
+        let hyper = controller.view.hyper
+        XCTAssertTrue(hyper.gestureScheduled)
+        controller.apply(.awake(false))
+        XCTAssertFalse(hyper.isHidden)
+        for command: BubbleCommand in [
+            .waitingKind(.meeting), .ring(on: true, breathe: true), .label("Hold Fn to talk"), .sheetOpen(true),
+            .sheetOpen(false),
+        ] {
+            controller.apply(command)
+            XCTAssertTrue(attached(controller).isEmpty, "\(command)")
+            XCTAssertFalse(hyper.gestureScheduled, "\(command)")
+            XCTAssertFalse(hyper.listeningForReduceMotion, "\(command)")
+        }
+        controller.apply(.awake(true))
+        XCTAssertEqual(hyper.mode, bubbleWaitingMode)
+        XCTAssertEqual(hyper.waitingMark, .meeting)
+        XCTAssertNil(hyper.mark.animation(forKey: HyperEffect.markKey), "no moment replayed")
+        XCTAssertTrue(hyper.gestureScheduled)
+        controller.apply(.show(false))
+    }
+
+    /// Spec 1276, AC-1 (R-1): a dictation draws its pill whatever was said about who is there, and Hyper
+    /// rests again after it.
+    func testADictationShowsWithNobodyThere() {
+        let controller = makeShownController()
+        let hyper = controller.view.hyper
+        controller.apply(.awake(false))
+        controller.apply(.activity(.listening))
+        XCTAssertEqual(hyper.mode, .listening)
+        controller.apply(.activity(.working))
+        XCTAssertEqual(hyper.mode, .working)
+        controller.apply(.activity(.idle))
+        XCTAssertTrue(attached(controller).isEmpty)
+        XCTAssertFalse(hyper.gestureScheduled)
+        controller.apply(.show(false))
+    }
+
     /// R-47, R-51, AC-22: each level command draws the bars once while listening and shown, and
     /// nothing runs between commands.
     func testEachLevelDrawsOnceOnlyWhileListening() {

@@ -79,12 +79,14 @@ public enum BubbleCommand: Equatable, Sendable {
     case level(Float)
     /// The seconds left before the dictation stops by itself (#1233); 0 is none.
     case countdown(UInt8)
+    /// Whether anybody can see Hyper (spec 1276, R-4).
+    case awake(Bool)
 
-    /// The activity, the level and the countdown only recolour or animate the bubble, so they are
-    /// shown at once, even mid-drag.
+    /// The activity, the level, the countdown and awake only recolour or animate the bubble, so they
+    /// are shown at once, even mid-drag.
     var isActivity: Bool {
         switch self {
-        case .activity, .level, .countdown: true
+        case .activity, .level, .countdown, .awake: true
         default: false
         }
     }
@@ -120,6 +122,11 @@ public struct DrawnState: Equatable, Sendable {
     public var activity = BubbleActivity.idle
     public var level: Float = 0
     public var countdown: UInt8 = 0
+    public var awake = true
+
+    /// Whether Hyper moves: on screen with somebody there to see it (spec 1276, R-4), or drawing a
+    /// dictation, which a late signal must never keep away (R-1).
+    var moves: Bool { shown && (awake || activity != .idle) }
 }
 
 /// The bubble's cell, as `hyperme_core::geometry::CELL`.
@@ -326,6 +333,8 @@ public final class BubbleController {
             // As the level: one queued before Listening or after it is dropped.
             guard state.activity.listens else { return }
             state.countdown = left
+        case .awake(let on):
+            state.awake = on
         case .activity(let activity):
             if activity != state.activity { state.level = 0 }
             // A held dictation that becomes hands-free goes on, and so does its countdown.
@@ -650,7 +659,7 @@ final class BubbleView: NSView {
     private var modes = HyperActivity(base: bubbleWaitingMode)
     /// The state drawn last, nil before the first draw.
     private var drawn: DrawnState?
-    /// Whether Hyper is on screen and following the state (the bubble shows).
+    /// Whether Hyper is following the state (`DrawnState.moves`).
     private var live = false
     /// The backing scale every layer is drawn at.
     private var scale: CGFloat = 2
@@ -697,7 +706,7 @@ final class BubbleView: NSView {
 
     /// Draws the state through Hyper (R-46, R-47, R-51). Swift only follows the commands, and
     /// recording never waits on this (AC-22): each command changes what it names and nothing else.
-    /// While the bubble is hidden Hyper rests: no animation attached, no timer armed; shown again,
+    /// While the bubble is hidden, or nobody can see it (spec 1276, R-4), Hyper rests: no animation attached, no timer armed; shown again,
     /// it shows what the state says, without replaying effects.
     ///
     /// The controller calls this after every command, `.place` and the commands replayed after a
@@ -710,13 +719,15 @@ final class BubbleView: NSView {
         drawn = state
         let next = modes.activity(state.activity)
         let wasLive = live
-        live = state.shown
+        live = state.moves
+        var hidden = !state.shown
         #if HYPER_SPIKE
         live = live && !blank
+        hidden = hidden || blank
         #endif
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        built?.isHidden = !live
+        built?.isHidden = hidden
         // D-16: the mark for what waits, on every draw (a kind already drawn changes nothing;
         // hidden or dictating, Hyper only records it). Never the moment: that is below.
         built?.setWaitingMark(Self.hyperWaiting(state.waitingKind))

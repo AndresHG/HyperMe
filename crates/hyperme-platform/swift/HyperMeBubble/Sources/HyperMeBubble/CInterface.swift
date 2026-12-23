@@ -82,6 +82,13 @@ public func hmBubbleSetCountdown(_ left: UInt8) {
     MainActor.assumeIsolated { sharedController?.apply(.countdown(left)) }
 }
 
+/// Off while nobody can see Hyper: the Mac asleep, locked or its displays off (spec 1276, R-4). Hyper
+/// then rests, as while hidden. A dictation draws its pill all the same (R-1).
+@_cdecl("hm_bubble_set_awake")
+public func hmBubbleSetAwake(_ on: Bool) {
+    MainActor.assumeIsolated { sharedController?.apply(.awake(on)) }
+}
+
 /// 0 idle, 1 listening, 2 working, 3 done, 4 error, 5 hands-free; anything else is ignored.
 @_cdecl("hm_bubble_set_activity")
 public func hmBubbleSetActivity(_ activity: UInt8) {

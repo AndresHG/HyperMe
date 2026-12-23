@@ -346,7 +346,10 @@ fn main() {
             bubble::mac::install(app.handle());
             // Daily tasks: roll-over, the morning card and the connectors' syncs (#92).
             #[cfg(target_os = "macos")]
-            tasks::start(app.handle());
+            tasks::start(
+                app.handle(),
+                native_bubble::mac::watch_presence(app.handle()),
+            );
             // Spec 391, slice 5: what waits at start shows on Hyper as a still mark.
             #[cfg(target_os = "macos")]
             waiting_mark::refresh(app.handle());
