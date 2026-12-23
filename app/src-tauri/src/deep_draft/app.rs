@@ -18,8 +18,8 @@ use tauri::{AppHandle, Manager};
 use tokio::sync::mpsc;
 
 use super::{
-    ALREADY_RUNNING, Next, Quick, Ready, Step, Told, Watch, failure_view, gives_back,
-    no_reply_view, start_view, stopped_view,
+    ALREADY_RUNNING, Next, Quick, Ready, Step, Told, Watch, failure_view, no_reply_view,
+    start_view, stopped_view,
 };
 use crate::mail_draft::{self, DraftCard, Target, failed_view, label_of};
 use crate::pill::CommandView;
@@ -65,18 +65,27 @@ pub fn quit(data: &Path) {
     }
 }
 
-/// ⌘↵ or Deep draft on a quick Draft's card: the start card. When that card was closed, or
-/// another came, while Claude Code was looked at, the quick draft comes back instead.
+/// Deep draft on a quick Draft's card, or Retry: the start card, once Claude Code was looked at.
+/// When the card on the panel was closed meanwhile, or another came, the quick draft comes back
+/// instead. Nothing when drafts were turned off meanwhile, or another Draft's card was closed.
 pub fn pressed(app: &AppHandle, quick: Quick, mut said: Said) {
     let app = app.clone();
     let seen = runtime::shown_now(&app);
     said.steps.push("Deep draft".to_owned());
+    let Some(id) = runtime::deep_look_begins(&app, quick, said) else {
+        return;
+    };
     tauri::async_runtime::spawn(async move {
-        let (step, view) = start_card(&app, quick, said).await;
+        let looked = look_for(&app).await;
+        let Some((quick, said)) = runtime::deep_run_ends(&app, id) else {
+            return;
+        };
         if runtime::card_still_shown(&app, seen) {
+            let (step, mut view) = start_card(quick, looked, said);
+            view.write = std::num::NonZeroU64::new(id);
             runtime::show_command_card(&app, step, view);
-        } else if let Ok((step, view)) = gives_back(step) {
-            runtime::quick_draft_back(&app, step, view);
+        } else {
+            runtime::quick_draft_back(&app, id, quick.back(said));
         }
     });
 }
@@ -84,8 +93,8 @@ pub fn pressed(app: &AppHandle, quick: Quick, mut said: Said) {
 /// Enter on a deep draft's card.
 pub async fn main(app: &AppHandle, step: Step, said: Said) -> Option<Next> {
     match step {
-        Step::Failed(quick) => Some(start_card(app, quick, said).await),
-        Step::Says(quick) => Some(quick.back(said)),
+        // Retry looks at Claude Code first ([`pressed`]).
+        Step::Failed(quick) | Step::Says(quick) => Some(quick.back(said)),
         Step::Start(quick, told) => {
             let Some(id) = runtime::draft_write_begins(app, &quick.target().account) else {
                 return Some(quick.noted(ALREADY_RUNNING).back(said));
@@ -130,16 +139,21 @@ fn projects_of(config: &Config) -> Result<(Option<String>, Vec<DeepProject>), St
     Ok((config.deep_runs.claude_path.clone(), projects))
 }
 
-async fn start_card(app: &AppHandle, quick: Quick, said: Said) -> Next {
-    let (given, projects) = match projects(app) {
-        Ok(found) => found,
-        Err(why) => return off(quick, said, &why),
-    };
+/// What the start card tells: the projects, and Claude Code as it is now.
+async fn look_for(app: &AppHandle) -> Result<(Vec<DeepProject>, Ready), String> {
+    let (given, projects) = projects(app)?;
     let ready = match account(app) {
         Some(account) => look(&checked(app), &account, given.as_deref()).await.0,
         None => Ready::Missing,
     };
-    told(quick, projects, 0, &ready, said)
+    Ok((projects, ready))
+}
+
+fn start_card(quick: Quick, looked: Result<(Vec<DeepProject>, Ready), String>, said: Said) -> Next {
+    match looked {
+        Ok((projects, ready)) => told(quick, projects, 0, &ready, said),
+        Err(why) => off(quick, said, &why),
+    }
 }
 
 fn told(
@@ -331,7 +345,10 @@ async fn run(app: &AppHandle, id: u64, quick: Quick, was: Told, said: Said) -> N
         Ok((deep::Answer::NoReply(why), _, read)) => {
             tracing::info!("deep draft: no reply needed");
             let quick = quick.noted(mail_draft::NO_REPLY_LINE);
-            (deep(Step::Says(quick), said), no_reply_view(&read, &why))
+            (
+                deep(Step::Says(quick), said),
+                no_reply_view(&read, &why, watch),
+            )
         }
         // HyperMe is ending.
         Err(Not::Stopped) => quick.stopped(said),

@@ -2639,13 +2639,47 @@ pub fn deep_run_begins(
     }
 }
 
-/// A quick draft whose deep one never came to its start card (spec 507 R-45): parked, and shown
-/// when the panel is free. It takes the place of nothing.
+/// Claude Code is looked at for a deep draft's start card (spec 507 R-4): its write's id. None
+/// while another Draft is written: the quick draft then only comes back.
+pub fn deep_look_begins(
+    app: &AppHandle,
+    quick: crate::deep_draft::Quick,
+    said: crate::voice_commands::Said,
+) -> Option<u64> {
+    let refused = {
+        let writes = &mut lock(app).draft_writes;
+        let quick = Box::new((quick, said));
+        match writes.begin(quick.0.account()) {
+            Some(id) => match writes.looks(id, quick) {
+                Ok(()) => return Some(id),
+                Err(quick) => quick,
+            },
+            None => quick,
+        }
+    };
+    let (quick, said) = *refused;
+    let (step, view) = quick.back(said);
+    parked_back(app, step, view);
+    None
+}
+
+/// The write `id` was a look at Claude Code that came to no start card (spec 507 R-45): the quick
+/// draft comes back, unless its account may no longer draft.
 pub fn quick_draft_back(
     app: &AppHandle,
-    step: crate::voice_commands::Step,
-    view: pill::CommandView,
+    id: u64,
+    (step, view): (crate::voice_commands::Step, pill::CommandView),
 ) {
+    let wanted = lock(app).draft_writes.delivered(id);
+    if wanted {
+        parked_back(app, step, view);
+    } else {
+        crate::voice_commands::dropped(app, step);
+    }
+}
+
+/// Parks a Draft, shown when the panel is free: it takes the place of nothing.
+fn parked_back(app: &AppHandle, step: crate::voice_commands::Step, view: pill::CommandView) {
     let refused = park(app, &mut lock(app), step, view, false);
     if let Some(step) = refused {
         crate::voice_commands::dropped(app, step);
@@ -2805,16 +2839,18 @@ fn dismiss_card_when(
     }
     // Esc on a command's card drops it: nothing more is written (R-19). Never a command whose
     // card came after the key's (#545).
-    let (dropped, parked, stopped, quick, busy) = {
+    let (dropped, parked, quick, busy) = {
         let mut shared = lock(app);
         let shared = &mut *shared;
         if !shown(shared) {
             return false;
         }
-        let run = shared.draft_writes.run_view().is_some();
         // Spec 577 R-15c: closing "Writing a draft…" ends that Draft: its write's result is
         // dropped when it comes, and one already parked behind the state goes now (W3).
         let closes = shared.card.answers(serial) && writing_shown(shared);
+        if closes && shared.draft_writes.landing() {
+            return true;
+        }
         // Spec 507 R-45: a deep draft's run gives back the quick draft it was asked from.
         let quick = closes.then(|| shared.draft_writes.quick()).flatten();
         let parked = if closes && shared.draft_writes.cancel() {
@@ -2827,7 +2863,6 @@ fn dismiss_card_when(
         (
             pill::command_dismissed(&shared.card, &mut shared.command, serial),
             parked,
-            run && shared.draft_writes.run_view().is_none() && !shared.busy,
             quick,
             shared.busy,
         )
@@ -2853,11 +2888,6 @@ fn dismiss_card_when(
         if busy {
             settle_when(app, |shared| shown(shared) && shared.card.answers(serial));
         }
-        return true;
-    }
-    if stopped {
-        // Spec 507 R-20: a deep draft's run says that it was stopped, in its place.
-        show_command_notice(app, crate::deep_draft::stopped_view());
         return true;
     }
     settle_when(app, |shared| shown(shared) && shared.card.answers(serial));
@@ -3189,6 +3219,14 @@ pub fn card_command_main(app: AppHandle, serial: u64) {
     let Some(step) = lock(&app).command.take_for(serial) else {
         return;
     };
+    // Retry on a deep draft (spec 507): the card stays until the next is ready.
+    let step = match step {
+        crate::voice_commands::Step::Mail {
+            step: crate::mail_draft::Step::Deep(crate::deep_draft::Step::Failed(quick)),
+            said: Some(said),
+        } => return crate::deep_draft::pressed(&app, quick.shown_as(serial), said),
+        step => step,
+    };
     tauri::async_runtime::spawn(async move {
         let next = crate::voice_commands::main(&app, step).await;
         next_command_card(&app, next);
@@ -3201,15 +3239,12 @@ pub fn card_command_main(app: AppHandle, serial: u64) {
 pub fn card_command_second(app: AppHandle, serial: u64) {
     let (step, view) = {
         let mut shared = lock(&app);
-        if !shared.card.answers(Some(serial)) {
-            return;
+        let s = &mut *shared;
+        let buffer = s.draft_buffer.as_ref();
+        match pill::second_of(s.card.card(), &mut s.command, buffer, serial) {
+            Some(taken) => taken,
+            None => return,
         }
-        let buffer = shared.draft_buffer.as_ref();
-        let view = pill::parked_draft(shared.card.card(), Some(serial), buffer);
-        let Some(step) = shared.command.take_for(serial) else {
-            return;
-        };
-        (step, view)
     };
     // Deep draft on a quick Draft's card (spec 507 R-4): the card stays until the next is ready.
     let step = match (step, view) {

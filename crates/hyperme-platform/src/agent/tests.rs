@@ -234,6 +234,25 @@ async fn a_stop_is_heard_while_a_call_is_decided() {
     assert_eq!(run.await.unwrap(), Some(Action::Stopped));
 }
 
+/// AC-49 (R-43): an agent that ends in its first moments needs no note, and is not taken for a run
+/// that could not be written down.
+#[tokio::test]
+async fn an_agent_that_is_just_ending_needs_no_note() {
+    let folder = Folder::new();
+    let agent = Shell {
+        script: "exit 1".to_owned(),
+        folder: folder.0.clone(),
+    };
+    let (command, _) = agent.open();
+    for tried in 0..50 {
+        let mut process = Process::start(&command).unwrap();
+        // The moment the system tells nothing of it any more.
+        while Leftover::of(process.group).is_some() {}
+        let noted = process.note(&folder.0.join("run.json")).await;
+        assert!(noted.is_ok(), "{tried}: {noted:?}");
+    }
+}
+
 /// R-20, AC-47: a decision that never seems to end holds back neither Esc, the end of an agent
 /// that will not end when asked, nor the hard limit. One that ends just before the two seconds are
 /// up gives the agent no two more.
@@ -256,8 +275,10 @@ async fn an_endless_decision_holds_nothing_back() {
             folder: folder.0.clone(),
         };
         let (send, mut say) = mpsc::channel(1);
+        let (spoke, spoken) = tokio::sync::oneshot::channel();
         tokio::spawn(async move {
             // The decision has begun by then.
+            let _ = spoken.await;
             tokio::time::sleep(Duration::from_millis(300)).await;
             if stops {
                 send.send(Say::Stop).await.unwrap();
@@ -268,7 +289,13 @@ async fn an_endless_decision_holds_nothing_back() {
         let record = folder.0.join("run.json");
         let mut told = Vec::new();
         let started = Instant::now();
-        let mut tell = |action| told.push(action);
+        let mut spoke = Some(spoke);
+        let mut tell = |action| {
+            told.push(action);
+            if let Some(spoke) = spoke.take() {
+                let _ = spoke.send(());
+            }
+        };
         drive(agent, limit, &record, &mut say, &mut tell)
             .await
             .unwrap();
@@ -394,13 +421,13 @@ async fn an_agent_that_ends_at_once_needs_no_note() {
     };
     let mut ended = Process::start(&shell("echo last; exit 1").open().0).unwrap();
     ended.child.wait().await.unwrap();
-    ended.note(&note).unwrap();
+    ended.note(&note).await.unwrap();
     assert!(!note.exists());
     assert_eq!(ended.lines.recv().await.as_deref(), Some("last"));
 
     let mut lives = Process::start(&shell("sleep 60").open().0).unwrap();
-    assert!(lives.note(&folder.0.join("no/folder")).is_err());
-    lives.note(&note).unwrap();
+    assert!(lives.note(&folder.0.join("no/folder")).await.is_err());
+    lives.note(&note).await.unwrap();
     assert!(note.exists());
     lives.end().await;
 }
@@ -514,7 +541,8 @@ async fn a_run_that_cannot_start_says_so() {
     assert_eq!(played.told, []);
     // The shell may have been ended before it wrote its number.
     tokio::time::sleep(Duration::from_millis(300)).await;
-    if let Ok(leader) = std::fs::read_to_string(folder.0.join("leader")) {
+    let leader = std::fs::read_to_string(folder.0.join("leader")).unwrap_or_default();
+    if !leader.is_empty() {
         assert!(gone(leader.trim().parse().unwrap()));
     }
 
@@ -661,6 +689,11 @@ async fn a_server_left_by_a_stopped_run_is_ended() {
         std::fs::write(&changed, line.to_string()).unwrap();
         assert!(!end_leftover(&changed));
         assert!(!gone(server), "left alone");
+        // So it is when it lives in another group than the one written down.
+        let mut line: Value = serde_json::from_slice(&kept).unwrap();
+        line["group"] = json!(libc::pid_t::MAX);
+        std::fs::write(&changed, line.to_string()).unwrap();
+        assert!(!end_leftover(&changed));
         let found = tokio::task::spawn_blocking(move || end_leftover(&note));
         assert!(found.await.unwrap());
         assert!(gone(server));

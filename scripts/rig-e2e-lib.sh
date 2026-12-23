@@ -5624,7 +5624,7 @@ drafts_off_ends_a_deep_draft() {
     answer off > /dev/null
     if ! until_n 10 deep_quiet; then
       why="the agent runs on 10 s after the account went off"
-    elif ! until_n 5 pill_without "$draft_words" || pill_button "$save_label"; then
+    elif sleep 3 && { draft_shown || pill_button "$save_label"; }; then
       why="a Draft is left after the account went off: $(pill_text)"
     fi
     invoke on connectors_set_enabled "{\"account\":\"$account\",\"enabled\":true}"

@@ -251,11 +251,16 @@ pub fn draft_request(writing: bool, shown: bool, parked: bool) -> DraftRequest {
 /// its own id: a request takes one under the same lock as its check, a delivered result gives it
 /// back, and closing the "Writing a draft…" state cancels that id only, so a closed write's
 /// result never shows beside a newer Draft.
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub struct DraftWrites {
     /// The deep draft's run that is the write in flight (spec 507 R-45). Letting go of it stops
     /// the run.
     run: Option<DeepRun>,
+    /// The quick draft a deep one was asked from, with its command, while Claude Code is looked at
+    /// or runs: until someone takes it, the result or what ends it (spec 507 R-45).
+    quick: Option<DeepQuick>,
+    /// The write in flight is a deep draft's.
+    deep: bool,
     last: u64,
     writing: Option<u64>,
     /// The account of the write in flight (issue 639): switching its drafts off ends it.
@@ -269,19 +274,10 @@ pub struct DraftWrites {
 struct DeepRun {
     _say: tokio::sync::mpsc::Sender<hyperme_platform::agent::Say>,
     view: CommandView,
-    /// The quick draft it was asked from, with its command, until someone takes it: the run's end
-    /// or what stops it (R-45).
-    quick: Option<DeepQuick>,
 }
 
-/// A quick draft and its command, while a deep one runs in its place.
-pub type DeepQuick = Box<(crate::deep_draft::Quick, Said)>;
-
-impl std::fmt::Debug for DeepRun {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("DeepRun")
-    }
-}
+/// See [`DraftWrites::quick`].
+type DeepQuick = Box<(crate::deep_draft::Quick, Said)>;
 
 impl DraftWrites {
     /// The write `id` is a deep draft's run. When it is no longer wanted `say` goes, and the run
@@ -293,25 +289,45 @@ impl DraftWrites {
         view: CommandView,
         quick: DeepQuick,
     ) -> Result<(), DeepQuick> {
-        if self.writing != Some(id) {
-            return Err(quick);
-        }
-        self.run = Some(DeepRun {
-            _say: say,
-            view,
-            quick: Some(quick),
-        });
+        self.looks(id, quick)?;
+        self.run = Some(DeepRun { _say: say, view });
         Ok(())
     }
 
-    /// The quick draft of the run, once: for whoever ends it.
-    pub fn quick(&mut self) -> Option<DeepQuick> {
-        self.run.as_mut()?.quick.take()
+    /// The write `id` looks at Claude Code for the start card (spec 507 R-4): `quick` is kept here,
+    /// where another Draft asked for and drafts turned off find it.
+    pub fn looks(&mut self, id: u64, quick: DeepQuick) -> Result<(), DeepQuick> {
+        if self.writing != Some(id) {
+            return Err(quick);
+        }
+        self.quick = Some(quick);
+        self.deep = true;
+        Ok(())
     }
 
-    /// The same for the run `id` itself, which has its result: none when it was stopped.
+    /// The quick draft of the deep one, once: for whoever ends it.
+    pub fn quick(&mut self) -> Option<DeepQuick> {
+        self.quick.take()
+    }
+
+    /// The same for the write `id` itself, which has its result: none when it was stopped.
     pub fn ended(&mut self, id: u64) -> Option<DeepQuick> {
         (self.writing == Some(id)).then(|| self.quick())?
+    }
+
+    /// A deep draft has its result, which is about to show: too late to stop it, and a stop now
+    /// would lose both drafts.
+    pub fn landing(&self) -> bool {
+        self.writing.is_some() && self.deep && self.quick.is_none()
+    }
+
+    /// No write is in flight.
+    fn clear(&mut self) {
+        self.writing = None;
+        self.account = None;
+        self.run = None;
+        self.quick = None;
+        self.deep = false;
     }
 
     /// The card of the run `id` changed. False when the run is no longer wanted.
@@ -356,9 +372,7 @@ impl DraftWrites {
     pub fn delivered(&mut self, id: u64) -> bool {
         let wanted = self.writing == Some(id);
         if wanted {
-            self.writing = None;
-            self.account = None;
-            self.run = None;
+            self.clear();
         }
         wanted
     }
@@ -393,9 +407,7 @@ impl DraftWrites {
     /// The "Writing a draft…" state was closed (R-15c): the write in flight is no longer
     /// wanted. Returns whether a result already parked behind it must be dropped too (W3).
     pub fn cancel(&mut self) -> bool {
-        self.writing = None;
-        self.account = None;
-        self.run = None;
+        self.clear();
         std::mem::take(&mut self.behind)
     }
 }
@@ -490,7 +502,10 @@ pub fn end_drafts<B>(
     if slots.writes.writing_for().is_some_and(|a| !may(a)) {
         // Spec 507 R-46: with the run goes the draft it was asked from.
         if let Some((quick, said)) = slots.writes.quick().map(|quick| *quick) {
-            ending.steps.push(quick.back(said).0);
+            let (step, view) = quick.back(said);
+            // While Claude Code is looked at, the card it was asked on is still there.
+            ending.settle = Some(view.serial);
+            ending.steps.push(step);
         }
         slots.writes.cancel();
         ending.writing_closes |= writing_shown;
@@ -2107,6 +2122,7 @@ mod tests {
                 .is_err_and(|e| e == tokio::sync::mpsc::error::TryRecvError::Empty)
         );
         // AC-62: whoever stops it gets the quick draft, and its own result then finds none.
+        assert!(!writes.landing());
         assert!(writes.quick().is_some());
         writes.cancel();
         assert!(writes.ended(id).is_none());
@@ -2121,6 +2137,17 @@ mod tests {
         let (say, _heard) = tokio::sync::mpsc::channel(1);
         assert!(writes.runs(id, say, view("two"), quick()).is_ok());
         assert!(writes.ended(id).is_some() && writes.ended(id).is_none());
+        // Until its card is there, a Stop would lose both drafts: there is nothing left to stop.
+        assert!(writes.landing());
+        assert!(writes.delivered(id) && !writes.landing());
+        // AC-73: while Claude Code is looked at, another Draft does not start either.
+        let id = writes.begin("google:personal").expect("starts");
+        assert!(writes.looks(id, quick()).is_ok() && writes.run_view().is_none());
+        let asked = writes.request(false, false, "google:work");
+        assert_eq!(asked, Err(OpenDraft::Writing));
+        assert!(writes.ended(id).is_some());
+        writes.cancel();
+        assert!(!writes.landing() && writes.looks(id, quick()).is_err());
     }
 
     /// The quick draft a deep one is asked from, on its card, and its command.
@@ -2162,6 +2189,27 @@ mod tests {
             gives_back(back.0).is_err(),
             "a quick draft closed is dropped"
         );
+    }
+
+    /// Spec 507 AC-64 (R-46): the same while Claude Code is looked at for the start card: the quick
+    /// draft ends there, with the card it was asked on.
+    #[test]
+    fn ac64_507_drafts_off_while_claude_code_is_looked_at() {
+        let mut writes = DraftWrites::default();
+        let id = writes.begin("google:personal").expect("starts");
+        let (quick, said) = quick("google:personal");
+        let quick = Box::new((quick.shown_as(7), said));
+        assert!(writes.looks(id, quick).is_ok());
+        let slots = DraftSlots::<()> {
+            command: &mut crate::pill::CommandSlot::default(),
+            parked: &mut None,
+            restoring: &mut None,
+            writes: &mut writes,
+            buffer: &mut None,
+        };
+        let ending = end_drafts(slots, false, |_| false);
+        assert_eq!((ending.steps.len(), ending.settle), (1, Some(7)));
+        assert!(writes.ended(id).is_none(), "nothing comes back");
     }
 
     /// Spec 507 AC-64 (R-46): drafts turned off for its account end the run, and the quick draft

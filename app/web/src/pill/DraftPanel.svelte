@@ -254,7 +254,7 @@
         <!-- Spec 507 R-4a: the project a deep draft runs in. A click or its digit only chooses. -->
         <div class="choices" role="radiogroup" aria-label="Project">
           {#each card.options as option, i (i)}
-            <button class="choice" role="radio" aria-checked={i + 1 === card.chosen} onclick={() => commands.cardCommandPick(card.serial, i + 1)}>
+            <button class="choice" role="radio" title={option} aria-checked={i + 1 === card.chosen} onclick={() => commands.cardCommandPick(card.serial, i + 1)}>
               <span class="digit">{i + 1}</span><span class="name">{option}</span><span class="check" aria-hidden="true">{i + 1 === card.chosen ? '✓' : ''}</span>
             </button>
           {/each}
@@ -265,7 +265,7 @@
   <!-- Answer 9: the note line (spec 577 R-5's line, read out) left, the keys' hint right. -->
   <footer class:silent={!speaking}>
     <span class="note" role="status">{card.note ?? ''}</span>
-    <span class="hint" class:shown={hintShown} aria-hidden={!hintShown}>{hint}</span>
+    <span class="hint" class:shown={hintShown} class:away={card.note && !hintShown && !hintSeen} aria-hidden={!hintShown}>{hint}</span>
   </footer>
   <!-- Answer 2: Save first, Edit and More, Drop alone at the right edge. -->
   <div class="bar">
@@ -341,15 +341,19 @@
   .choice { display: flex; align-items: center; gap: var(--space-2); height: var(--control-height-large); padding: 0 var(--field-padding-x); border: var(--border-width) solid var(--color-control-border); border-radius: var(--radius-control); background: transparent; color: var(--color-label); font: var(--text-body) var(--font-system); text-align: left; cursor: default; }
   .choice:hover { background: var(--color-hover); }
   .choice[aria-checked='true'] { background: var(--color-accent-soft); border-color: var(--color-accent); }
-  .digit { flex: none; color: var(--color-label-secondary); }
+  .choice:active { background: var(--color-pressed); }
+  .digit { flex: none; font-variant-numeric: tabular-nums; color: var(--color-label-secondary); }
   .name { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .check { flex: none; width: var(--space-4); text-align: center; color: var(--color-accent-text); }
   /* Answer 9: one left-aligned line, the hint at its right; no height when it has nothing. */
-  footer { flex: none; display: flex; align-items: center; gap: var(--space-2); min-height: var(--leading-line); padding: var(--space-1) var(--space-4); font-size: var(--text-subheadline); line-height: var(--leading-line); color: var(--color-label-secondary); }
+  footer { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); min-height: var(--leading-line); padding: var(--space-1) var(--space-4); font-size: var(--text-subheadline); line-height: var(--leading-line); color: var(--color-label-secondary); }
   footer.silent { min-height: 0; height: 0; padding-block: 0; overflow: hidden; }
-  .note { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .hint { flex: none; opacity: 0; transition: opacity var(--duration) var(--easing); }
+  /* Spec 507 R-45: a line that says why there is no deep draft is read whole. When the hint does not
+     fit beside it, the hint goes below; one that never showed for this card takes no room. */
+  .note { flex: 1 1 auto; max-width: 100%; overflow-wrap: anywhere; }
+  .hint { flex: none; margin-left: auto; opacity: 0; transition: opacity var(--duration) var(--easing); }
   .hint.shown { opacity: 1; }
+  .hint.away { display: none; }
   /* Answer 2: the bottom bar. */
   .bar { flex: none; display: flex; align-items: center; gap: var(--space-2); padding: var(--space-2) var(--space-4); border-top: var(--border-width) solid var(--color-separator); }
   .end { margin-left: auto; display: flex; }

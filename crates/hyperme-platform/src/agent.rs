@@ -69,7 +69,7 @@ where
     let (run, command, first) = Run::start(agent, limit).map_err(|_| NotStarted::Unguarded)?;
     let mut process = Process::start(&command).map_err(NotStarted::Program)?;
     let _awake = KeepAwake::hold("HyperMe deep task");
-    if let Err(error) = process.note(record) {
+    if let Err(error) = process.note(record).await {
         process.end().await;
         return Err(NotStarted::Record(error));
     }
@@ -250,15 +250,18 @@ impl Process {
     }
 
     /// Writes it down for the next launch (R-43). One that has ended already needs no note.
-    fn note(&mut self, record: &Path) -> io::Result<()> {
+    async fn note(&mut self, record: &Path) -> io::Result<()> {
         match Leftover::of(self.group) {
             Some(leader) => {
                 leader.write(record)?;
                 self.noted = Some((record.to_owned(), leader));
                 Ok(())
             }
-            None if self.child.try_wait()?.is_some() => Ok(()),
-            None => Err(io::Error::other("the system does not know the program")),
+            // While it ends the system tells nothing of it, a moment before it can be waited for.
+            None => match tokio::time::timeout(GRACE, self.child.wait()).await {
+                Ok(ended) => ended.map(drop),
+                Err(_) => Err(io::Error::other("the system does not know the program")),
+            },
         }
     }
 

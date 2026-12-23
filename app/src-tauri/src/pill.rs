@@ -1557,6 +1557,25 @@ pub fn command_dismissed<S, C, T: hyperme_platform::card_keys::CardKeyTap>(
     }
 }
 
+/// The step a card's second button (or ⌘↵) takes, once, and a Draft's card as it would be parked
+/// ([`parked_draft`]). `serial` is the command's, never a key's: the panel's keys count apart. A
+/// Draft whose card is not the one on the panel keeps its step.
+#[cfg(target_os = "macos")]
+pub fn second_of<S>(
+    card: Option<&Card>,
+    slot: &mut CommandSlot<S>,
+    buffer: Option<&DraftBuffer>,
+    serial: u64,
+) -> Option<(S, Option<CommandView>)> {
+    if !shows_command(card, serial) {
+        return None;
+    }
+    Some((
+        slot.take_for(serial)?,
+        parked_draft(card, Some(serial), buffer),
+    ))
+}
+
 /// Whether `card`, on the panel, is the command card with `serial`: a click read under another
 /// card acts on nothing (spec 577 R-13a, #545).
 #[cfg(target_os = "macos")]
@@ -4485,6 +4504,28 @@ mod draft_card_tests {
         assert_eq!(run(true, None, false), None);
         let freed = |closed| panel_freed(false, closed, false, false, false, true, false, false);
         assert_eq!((freed(true), freed(false)), (Some(Freed::Kept), None));
+    }
+
+    /// Spec 507 AC-3, spec 27 R-23: a card's second button takes its step by the command's serial,
+    /// once, and only from the card on the panel.
+    #[test]
+    fn ac3_507_the_second_button_takes_the_step_of_its_card() {
+        let mut slot = CommandSlot::default();
+        let (first, _) = slot.arm("first");
+        let shown = |serial| match card(true, "Hi") {
+            Card::Command(view) => Card::Command(CommandView { serial, ..view }),
+            card => card,
+        };
+        let card = shown(first);
+        let taken = second_of(Some(&card), &mut slot, None, first);
+        let (step, view) = taken.expect("its step");
+        assert_eq!(step, "first");
+        assert!(view.is_some_and(|view| view.draft.is_some_and(|draft| draft.restored)));
+        assert!(second_of(Some(&card), &mut slot, None, first).is_none());
+        let (second, _) = slot.arm("second");
+        assert!(second_of(Some(&card), &mut slot, None, second).is_none());
+        assert!(second_of(None, &mut slot, None, second).is_none());
+        assert_eq!(slot.current(), Some(second), "it keeps its step");
     }
 
     /// Spec 577 AC-10 (R-8f as amended): cards that rise on their own wait while the sheet or a

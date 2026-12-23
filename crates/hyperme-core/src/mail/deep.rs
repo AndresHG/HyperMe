@@ -132,11 +132,13 @@ impl std::fmt::Debug for Answer {
 }
 
 /// Reads an object that fits [`schema`]: its reply ([`reply`]), or, where that is an answer
-/// (`may_be_none`: the user asked for none in their own words), why the mail needs none.
+/// (`may_be_none`: the user asked for none in their own words), why the mail needs none. A body
+/// that would not do is never read as "no reply needed".
 pub fn answer(result: &Value, may_be_none: bool) -> Option<Answer> {
     reply(result).map(Answer::Reply).or_else(|| {
         let why = shown(result["no_reply"].as_str()?);
-        (may_be_none && !why.is_empty()).then_some(Answer::NoReply(why))
+        let empty = result["body"].as_str()?.trim().is_empty();
+        (may_be_none && empty && !why.is_empty()).then_some(Answer::NoReply(why))
     })
 }
 
@@ -412,6 +414,8 @@ mod tests {
         let mut both = none.clone();
         both["body"] = json!("Hi");
         assert_eq!(super::answer(&both, true), reply(&both).map(Answer::Reply));
+        both["body"] = json!("Yes,\u{7} Friday");
+        assert_eq!(super::answer(&both, true), None);
         let mut neither = none;
         neither["no_reply"] = json!(" \u{200b}");
         assert_eq!(super::answer(&neither, true), None);

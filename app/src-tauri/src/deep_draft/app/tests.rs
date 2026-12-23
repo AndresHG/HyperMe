@@ -212,8 +212,19 @@ async fn a_run_says_why_there_is_no_draft() {
     let Ok(deep::Answer::NoReply(why)) = went else {
         panic!("{went:?}")
     };
-    let view = no_reply_view(&read(), &why);
-    assert_eq!(view.lines, [mail_draft::NO_REPLY_LINE, "A receipt."]);
+    let mut watch = Watch::new("Sample");
+    watch.step(&hyperme_core::deep::run::Step::Search(
+        hyperme_core::deep::Private("receipts".to_owned()),
+    ));
+    let view = no_reply_view(&read(), &why, watch);
+    assert_eq!(
+        view.lines,
+        [
+            mail_draft::NO_REPLY_LINE,
+            "Claude Code says: A receipt.",
+            "Searched · receipts"
+        ]
+    );
     assert!(view.main.is_none() && view.draft.is_none());
     for (kind, words) in [
         ("authentication_failed", "Sign in to Claude Code first"),

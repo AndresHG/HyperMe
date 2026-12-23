@@ -2196,6 +2196,7 @@ pub fn passive(view: CommandView, said: Option<&Said>) -> (Step, CommandView) {
     let view = CommandView {
         step: CommandStep::Notice,
         options: vec![],
+        chosen: None,
         main: None,
         second: words.as_ref().map(|_| "Paste as text".to_owned()),
         ..view

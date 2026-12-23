@@ -6894,7 +6894,10 @@ test('pill-deep-draft', async ({ page }) => {
   await settled(page);
   expect(await layoutProblems(page)).toEqual([]);
   await expect(page).toHaveScreenshot('pill-deep-draft-sign-in.png');
-  await emit({ ...start, serial: 13, step: 'notice', main: null, title: 'Reply to Alex', lines: ['This mail needs no reply', 'A receipt for an order.'] });
+  await emit({ ...start, serial: 13, step: 'notice', main: null, title: 'Reply to Alex', lines: ['This mail needs no reply', 'Claude Code says: A receipt for an order.', 'Searched · receipt formats'] });
+  await settled(page);
+  expect(await layoutProblems(page)).toEqual([]);
+  await expect(page).toHaveScreenshot('pill-deep-draft-no-reply.png');
   await expect(panel.locator('.bar button')).toHaveText(['Close']);
 
   // AC-65 (R-4a): several projects, the first chosen; a click only chooses.
@@ -6919,6 +6922,18 @@ test('pill-deep-draft', async ({ page }) => {
   await settled(page);
   expect(await layoutProblems(page)).toEqual([]);
   await expect(page).toHaveScreenshot('pill-deep-draft-stopped.png');
+  // The longest reason is read whole, with the keys' hint too.
+  const reason = `No deep draft. ${signIn}`;
+  await emit(draftPanel({ serial: 17, second: 'Deep draft', note: reason }, { restored: true }));
+  for (const keys of [null, 'held']) {
+    await page.evaluate((keys) => window.__mockEmit('card-keys', keys), keys);
+    await expect(panel.locator('.note')).toHaveText(reason);
+    expect(await panel.locator('.note').evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
+    expect(await panel.evaluate((el) => el.scrollHeight - el.clientHeight)).toBe(0);
+  }
+  await settled(page);
+  expect(await layoutProblems(page)).toEqual([]);
+  await expect(page).toHaveScreenshot('pill-deep-draft-reason.png');
 });
 
 // Spec 577 AC-2 (R-2; answer 4): each of the nine Draft states renders in the draft panel with

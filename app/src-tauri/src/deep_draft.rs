@@ -56,6 +56,16 @@ impl Quick {
         &self.card.target
     }
 
+    pub fn account(&self) -> &str {
+        &self.card.target.account
+    }
+
+    /// The same, asked again from the command card `serial` that is on the panel (Retry).
+    pub fn shown_as(mut self, serial: u64) -> Quick {
+        self.view.serial = serial;
+        self
+    }
+
     /// The same, with what its card says when it comes back by itself.
     fn noted(mut self, note: &str) -> Quick {
         self.view.note = Some(note.to_owned());
@@ -427,10 +437,12 @@ pub fn failure_view(failure: Failure, project: &DeepProject) -> CommandView {
     failed_view(title, &line, true)
 }
 
-/// The mail needs no reply (R-44): a quick draft's card for it, with the agent's reason.
-pub fn no_reply_view(read: &ReadForReply, why: &str) -> CommandView {
+/// The mail needs no reply (R-44): a quick draft's card for it, with the agent's reason as its own
+/// words, and what left for the web or was refused, which has no other card to be on.
+pub fn no_reply_view(read: &ReadForReply, why: &str, watch: Watch) -> CommandView {
     let mut view = mail_draft::no_reply_view(&read.fields, &read.thread);
-    view.lines.push(why.to_owned());
+    view.lines.push(format!("Claude Code says: {why}"));
+    view.lines.extend(watch.lines);
     view
 }
 
