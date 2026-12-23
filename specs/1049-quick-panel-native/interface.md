@@ -125,7 +125,7 @@ Still `"v": 1`; nothing of this has shipped.
   until the panel closes), and restarts the idle clock from the drop. One exception: let go inside
   the 400 ms hold (a flick) with less than `SHEET_MIN` on its side, the panel makes the hop the
   drag had already forced once the glide is over, when the other side has room for the remembered
-  size.
+  size or at least `SHEET_MIN`, and is 24 pt better (spec 5.2).
 - The remembered size lives in the data folder's `quick-panel.json`,
   `{"quick_panel_size":{"w":W,"h":H}}` (window state, like Hyper's `bubble-place.json`, not in
   `config.toml`). A rig run seeds it there before the app starts.

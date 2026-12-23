@@ -720,9 +720,14 @@ and while the panel shrinks the offset is the one geometry gives for that frame.
   pt, two screens), through the `extern "C"` function with its context: a drag from the bottom
   right to the left edge keeps the side until the margin, hops once, never hops back within 400 ms,
   never leaves the usable area of the screen under Hyper's middle, shrinks when neither side fits
-  and keeps the remembered size; a drop changes nothing; a panic inside returns "no change"; frames
+  and keeps the remembered size; at any size the grip can give, it hops when its side is under 360
+  by 400 and the other side is usable and 24 pt better (D-10), so a panel left on its side is at
+  most 24 pt under that; a drop changes nothing, except inside the 400 ms hold on such a side, where
+  the hop that was due is made; a panic inside returns "no change"; frames
   cross in bottom-left points and match the top-left geometry. [check: geometry::tests::panel_*,
-  quick_panel::tests::geometry_fn_*]
+  quick_panel::tests::geometry_fn_*,
+  quick_panel::tests::a_very_wide_or_tall_panel_let_go_on_an_unusable_side_hops,
+  live::panel_hops_when_unusable]
 - AC-6 (R-6, R-8, R-19): live: with the panel open, Hyper is dragged across the screen for 10 s,
   through a hop; the panel is still open after the drop; in every sampled frame the offset follows
   R-19 within 1 pt and the panel is inside the usable area; Rust received one `placed` per hop with
