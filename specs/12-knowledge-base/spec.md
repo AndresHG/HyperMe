@@ -65,8 +65,8 @@ gets nothing (R-50).
 - R-5. Before the knowledge is used, HyperMe shall check which files changed, by size and time. It shall run
   no file watcher and no timer.
 - R-6. One Mac shall write the folder. On another Mac that opens it, HyperMe shall only read, and say so.
-- R-7. When the folder is missing, unreadable or full, HyperMe shall treat nothing as deleted. When one page is
-  missing, its facts shall be in no request, no page shall be written back, and Learned shall ask "deleted, or
+- R-7. When the folder is missing, unreadable or full, HyperMe shall treat nothing as deleted. A page that was
+  renamed or moved is known by the id in its header. When one page is missing, its facts shall be in no request, no page shall be written back, and Learned shall ask "deleted, or
   still syncing?". A yes to deleted deletes its facts, with Undo. A fact just told shall be kept in the app and shown as "not saved in your folder yet".
 - R-8. When the folder is in a synced place, Settings shall say that its facts, private ones included, are in
   that cloud too, and that other tools signed in to it can read them.
@@ -142,7 +142,7 @@ gets nothing (R-50).
   matches, or when the mark is missing. A **told** one is saved at once with the mark, and the card shows it
   (Q-C). A **learned** one waits for a yes and keeps the mark once accepted. A line **typed or edited** in the
   files goes through no model: the word list and the user's own `#private` decide, and Settings says so. An
-  edit never removes this mark, nor the one of R-34. Only the user can take the private mark off.
+  edit never removes this mark, nor the one of R-34. Only the user can take the private mark off, in Learned.
 - R-27. When the user says "Hyper, that's wrong" after an answer that used facts, HyperMe shall show those
   facts and strike the one they pick.
 
@@ -181,8 +181,9 @@ gets nothing (R-50).
 
 - R-38. Code shall decide whether a question is about the user's knowledge: it names a known person, company
   or project, or uses words from a short list ("we agreed", "still open", "I promised", and in Spanish). A
-  question that names nobody, in a thread whose last answer used knowledge ("and when is it due?"), takes its
-  people and projects from that answer. Any other question shall look nothing up and be answered as today;
+  follow-up takes its people and projects from the last answer, if that one used knowledge. It is a follow-up
+  only when it names nobody, has at most eight words **and** holds a word from a second list ("and", "it",
+  "that", "they", and in Spanish), as in "and when is it due?". In doubt it is a general question. Any other question shall look nothing up and be answered as today;
   earlier answers that used knowledge are then left out of what is sent.
 - R-39. An answer that uses knowledge shall list the facts it cites, each with date, source and Wrong. When the
   question is about the user's knowledge and nothing is found, Hyper shall say it has nothing saved about it;
@@ -249,7 +250,7 @@ and the report bundle.
 | Reader | Current | Past | Private | Waiting | Struck | Must stay on the Mac |
 | --- | --- | --- | --- | --- | --- | --- |
 | **You**, on screen | Yes | Yes | Yes, marked | Yes, in Learned | Yes, in History | Yes |
-| **Chat model** | Yes | When asked | Only when the question names the person it is about, or says "me" for `me.md` | No | No | No |
+| **Chat model** | Yes | When asked | Only when the question names the person it is about, or says "me" for `me.md`. People taken from an earlier answer (R-38) never count as named | No | No | No |
 | **Preparing a meeting** | Yes | No | No | No | No | No |
 | **Reading model** | Yes | No | No | No | Yes, to not learn them again | No |
 | **Summary model** | Yes | No | No | No | No | No |
@@ -336,8 +337,8 @@ place that holds words, or a request.**
   cases, makes no model call, and returns a tie, nothing or too late where the fixture says so. (R-35 to
   R-37) Slice 3 [check: kb_find::fixture_questions, kb_find::late_goes_on_without]
 - AC-16. Of 100 general questions, none carries a fact because of a stray word, and each is still answered;
-  60 questions about the user's work all look; a follow-up that names nobody finds the same people; a general
-  question after an answer about Acme sends neither facts nor that answer. (R-38) Slice 3
+  60 questions about the user's work all look; a follow-up that names nobody finds the same people; 20
+  general questions that name nobody, asked after an answer about Acme, send neither facts nor that answer. (R-38) Slice 3
   [check: kb_chat::follow_up_keeps_the_subject, kb_chat::unrelated_question_sends_no_old_answer, kb_chat::general_questions_carry_nothing, kb_chat::work_questions_look]
 - AC-17. In Chat, an answer lists its facts with date and source; with nothing found it says so and marks what
   is not from the notes; "looking further" shows before the tools run; "that's wrong" strikes the fact
@@ -352,7 +353,8 @@ place that holds words, or a request.**
   or struck line. (R-40) Slice 3 [check: kb_find::words_are_data, kb_gate::tools_return_lines_only]
 - AC-20. For each row of section 5, one planted fact of each kind marked "No" never appears in what is sent: in
   the request, in a second turn after an answer that repeats a fact without citing it, in Regenerate, after a change of model, in a summary, in a mail draft made
-  from a thread. The same for facts of two kinds at once. A use with no reader gets nothing. (R-49 to R-51, R-53, R-55) Slice 3
+  from a thread. The same for facts of two kinds at once, and for a private fact about someone only
+  the earlier answer named. A use with no reader gets nothing. (R-49 to R-51, R-53, R-55) Slice 3
   [check: kb_gate::every_no_in_the_table, kb_gate::second_turn, kb_gate::no_reader_no_facts, kb_gate::mail_draft_has_none]
 - AC-21. A thread that used knowledge once offers no web tool in any later turn. (R-52) Slice 3
   [check: kb_chat::never_with_the_web_again]
@@ -443,7 +445,7 @@ Each is useful alone and stays off until 0.6, as [RELEASES.md](../../docs/RELEAS
 
 **Slice 5 is not turned on for the owner** unless the test on more of his real meetings
 ([models.md](../../docs/research/2026-12-22-knowledge-base/models.md), section 13) gives 97% of true facts or
-more. If it gives less, gives no result or never runs, only his own yes turns it on, knowing the figure.
+more **and** the judge passed both of its checks. If it gives less, a check fails, gives no result or never runs, only his own yes turns it on, knowing the figure.
 
 ## 10. It is three months later and this failed. Why?
 
@@ -507,4 +509,6 @@ runs; no silent default model; tickets need a query of their own; bars that a ma
 by slice; and five later parts moved to specs of their own. **Second pass**, the same day: the first findings
 closed, all but one line; it raised twelve small new points, all answered in the text (a deleted page, typed lines, follow-up questions,
 facts sent but not cited, names from a meeting kept on the Mac, HyperMe's own data folder, slice 5's condition
-and its baseline). Those last edits were not read again by either gate.
+and its baseline). **Third pass**, by the critic, on those edits only: eleven of twelve closed, three sentences to
+add (what counts as a follow-up, private facts in one, the judge's checks before slice 5). They were added with its wording and
+not read again.
