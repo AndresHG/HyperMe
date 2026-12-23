@@ -3014,6 +3014,12 @@ reasoning = ["off"]
         note_panel(PanelNote::DragEnded);
         note_panel(PanelNote::HyperMoved);
         note_panel(PanelNote::Closed);
+        note_panel(PanelNote::Draft {
+            x: 302.0,
+            y: 100.0,
+            w: 420.0,
+            h: 520.0,
+        });
         let (status, body) = panel_request("GET /rig/panel-log HTTP/1.1\r\n\r\n", None).unwrap();
         assert_eq!(status, "200 OK");
         let notes: Vec<serde_json::Value> = serde_json::from_str(&body).unwrap();
@@ -3026,7 +3032,8 @@ reasoning = ["off"]
                 "place",
                 "drag_ended",
                 "hyper_moved",
-                "closed"
+                "closed",
+                "draft"
             ],
             "no scenario: the first close is not kept"
         );
@@ -3036,6 +3043,10 @@ reasoning = ["off"]
         assert_eq!(notes[1]["side"], "up_right");
         assert_eq!(notes[2]["w"], 420.0);
         assert_eq!(notes[2]["hop"], true);
+        assert_eq!(
+            (&notes[6]["x"], &notes[6]["w"]),
+            (&302.0.into(), &420.0.into())
+        );
         let at: Vec<u64> = notes.iter().map(|n| n["at"].as_u64().unwrap()).collect();
         assert!(at.windows(2).all(|w| w[0] <= w[1]), "{at:?}");
         assert!(at[0] > 1_700_000_000_000, "Unix ms: {}", at[0]);

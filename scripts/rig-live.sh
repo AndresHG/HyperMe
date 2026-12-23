@@ -1390,6 +1390,8 @@ features = [\"gmail\", \"gmail.drafts\", \"calendar\"]"; then
         until_n 20 draft_shown || say "#   run 2e: no Draft on screen (round $n)"
         if until_n 10 hyper_rests; then hyper_at=$rest; echo "$rest" > "$d/$n-hyper.txt"; fi
         panel_log_since "$from" > "$d/$n-log.json"
+        # Kept to look at, not judged: where the window server has the windows.
+        rw list > "$d/$n-windows.tsv" 2> /dev/null || true
       else
         say "#   run 2e: no panel with a mail row to pick Draft on (round $n)"
       fi
