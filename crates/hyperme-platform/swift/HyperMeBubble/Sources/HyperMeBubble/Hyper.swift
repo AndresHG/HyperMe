@@ -1404,6 +1404,19 @@ struct HyperActivity: Equatable, Sendable {
     }
 }
 
+/// With `HYPERME_PERF_LOG` naming a file Rust has begun, hands what was just drawn to the render
+/// server and writes `name` there with the time, on the clock of `perf_marks.rs`; otherwise nothing.
+@MainActor
+func markFrame(_ name: String) {
+    guard let path = ProcessInfo.processInfo.environment["HYPERME_PERF_LOG"],
+        let file = FileHandle(forWritingAtPath: path)
+    else { return }
+    CATransaction.flush()
+    file.seekToEndOfFile()
+    file.write(Data("\(name)\t\(clock_gettime_nsec_np(CLOCK_UPTIME_RAW))\n".utf8))
+    try? file.close()
+}
+
 #if HYPER_SPIKE
 /// The panel's and Hyper's side in a measuring build (`HyperSpike.size`). A value of
 /// `HYPERME_HYPER_SIZE` that is not used is said on stderr at start-up (and in the spike's log).
@@ -1477,7 +1490,6 @@ final class HyperSpike {
 
     private let view: BubbleView
     private let log: FileHandle?
-    private let perfLog = ProcessInfo.processInfo.environment["HYPERME_PERF_LOG"]
     /// Keeps App Nap from deferring the phase timers (in the first run the "still" phase started
     /// 70 s late, 3 December 2026). Ended when the plan's last phase starts, since it also keeps
     /// the Mac from sleeping when idle.
@@ -1500,11 +1512,7 @@ final class HyperSpike {
         activityToken = ProcessInfo.processInfo.beginActivity(
             options: [.userInitiated, .idleSystemSleepDisabled], reason: "Hyper spike phases")
         view.hyper.onGesture = { [weak self] kind in self?.mark("gesture-\(kind)") }
-        // The listening frame is handed to the render server here.
-        view.onListening = { [weak self] in
-            CATransaction.flush()
-            self?.perfMark("hyper listening")
-        }
+        view.onListening = { markFrame("hyper listening") }
         let plan: [(at: Double, name: String, mode: HyperMode, fakeLevel: Bool)]
         if Self.gatePlan {
             plan = [(160, "alive", .alive, false), (260, "listening", .listening, true), (360, "gestures", .alive, false)]
@@ -1544,13 +1552,6 @@ final class HyperSpike {
     private func mark(_ phase: String) {
         let line = "\(phase) \(ProcessInfo.processInfo.systemUptime)\n"
         log?.write(Data(line.utf8))
-    }
-
-    private func perfMark(_ name: String) {
-        guard let perfLog, let file = FileHandle(forWritingAtPath: perfLog) else { return }
-        file.seekToEndOfFile()
-        file.write(Data("\(name)\t\(clock_gettime_nsec_np(CLOCK_UPTIME_RAW))\n".utf8))
-        try? file.close()
     }
 }
 #else

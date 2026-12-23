@@ -1082,6 +1082,7 @@ s5_case 1 "5.5: the caret not where the click was is red" outside panel_click_ou
 s5_case 0 "#1256: a click outside closes the panel after each way of opening it" ways panel_outside_ways_verdict
 s5_case 3 "#1256: a way that was not run is not measured" ways panel_outside_ways_verdict 'rm hidden/opened.jsonl'
 s5_case 1 "#1256: the panel left open after one way is red" ways panel_outside_ways_verdict 'rm drag/gone'
+s5_case 1 "#1256: a drag that closes the panel is red" ways panel_outside_ways_verdict 'touch drag/dragged-shut'
 s5_case 1 "#1256: a way that is red is red though another was not run" ways panel_outside_ways_verdict 'rm shortcut/gone hidden/opened.jsonl'
 s5_case 1 "#1256: a Draft that did not come back is red" ways panel_outside_ways_verdict 'rm returned/back'
 s5_case 0 "#1271: after Esc and a click on Hyper the window, Rust and Hyper agree, each round" again panel_again_verdict
@@ -1157,6 +1158,8 @@ verdict_for() {
     paste_lands) echo paste_verdict ;;
     secure_field_is_silent) echo secure_verdict ;;
     native_look) echo look_verdict ;;
+    panel_look) echo look_verdict ;;
+    panel_open_ms) echo panel_open_verdict ;;
     soak) echo soak_verdict ;;
     idle) echo idle_verdict ;;
     budgets) echo budgets_verdict ;;
@@ -1247,6 +1250,32 @@ none_flaky() { [ -z "$(unreliable_checks "$scratch/green.tap" "$scratch/green.ta
 expect 0 "R-10: a first run all ok leaves nothing unreliable" none_flaky
 
 # --- AC-31: the native look ----------------------------------------------------------------------
+# AC-13: 20 opens a side, the first apart.
+opens() { # <file> <first> <each of the rest> [<how many>]
+  local n
+  echo "$2" > "$scratch/$1"
+  for ((n = 2; n <= ${4:-20}; n++)); do echo "$3" >> "$scratch/$1"; done
+}
+open_case() { status_is "$1" "$2" panel_open_verdict "$scratch/web.tsv" "$scratch/native.tsv"; }
+opens web.tsv 596.0 56.0
+opens native.tsv 80.0 20.5
+open_case 0 "AC-13: the native panel no slower than the web one"
+opens native.tsv 80.0 56.1
+open_case 1 "AC-13: a slower median is red"
+opens native.tsv 600.0 20.5
+open_case 1 "AC-13: a slower first open is red"
+opens native.tsv 80.0 20.5 19
+open_case 3 "AC-13: an open that was not timed is not measured"
+rm "$scratch/native.tsv"
+open_case 3 "AC-13: no times are not measured"
+printf 'click\t1000000\ndrawn panel\t21500000\ndrawn panel\t30000000\nclick\t40000000\nclick\t50000000\ndrawn panel\t60000000\n' > "$scratch/marks.tsv"
+marks_named() { # the names run 2g reads are the ones the app writes
+  grep -qF 'markFrame("drawn panel")' "$here/crates/hyperme-platform/swift/HyperMeBubble/Sources/HyperMeBubble/QuickPanelController.swift" &&
+    grep -qF 'mark("click")' "$here/app/src-tauri/src/native_bubble.rs" &&
+    grep -qF 'mark="drawn panel"' "$here/scripts/rig-live.sh" && grep -qF 'mark="drawn sheet"' "$here/scripts/rig-live.sh"
+}
+expect 0 "AC-13: the marks run 2g reads are the ones the app writes" marks_named
+if [ "$(open_times "$scratch/marks.tsv" "drawn panel" | paste -sd ' ' -)" = "20.5 10.0" ]; then pass "AC-13: each click to the first frame after it"; else fail "AC-13: each click to the first frame after it"; fi
 # look_verdict <results>: one line a window, `<name> <result>` as rig-live.sh writes it from
 # `rig-windows.swift compare`: `diff <differing> <total>`, `size <capture> <approved>`,
 # `no-capture` or `no-approved`.

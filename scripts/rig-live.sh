@@ -186,6 +186,9 @@ newest_traced() { [ -n "$(outcome_of_newest)" ]; }
 # The quick sheet: the web sheet in the pill's page, or (spec 1049, R-17a, HYPERME_NATIVE_PANEL=1)
 # the app's window named "Quick panel" on screen, as the window server lists it.
 # shellcheck disable=SC2329 # called by sheet_open
+# native_panel_window <window list>: that window's number; empty when it is not on screen.
+native_panel_window() { awk -F'\t' -v pid="$pid" '$2 == pid && $5 == 1 && $10 == "Quick panel" { print $1 }' "$1" 2> /dev/null | head -1; }
+# shellcheck disable=SC2329 # called by sheet_open
 native_panel_shown() { [ -n "$(rw list 2> /dev/null | awk -F'\t' -v pid="$pid" '$2 == pid && $5 == 1 && $10 == "Quick panel"')" ]; }
 # shellcheck disable=SC2329 # called through until_n
 sheet_open() { [ "$(js pill "return !!document.getElementById('sheet')")" = true ] || native_panel_shown; }
@@ -269,8 +272,9 @@ start_app() {
   echo "$2" > "$work/$1.toml"
   # HYPERME_DEV_KEYS=1: a test copy holds the card and sheet keys (Escape) only with it (#845);
   # this script runs only on a hosted runner, where no other HyperMe listens (review 2 of PR 959).
-  # Spec 1049 R-17a: the native quick panel in place of the web sheet, until slice 7.
-  HYPERME_NATIVE_PANEL=1 HYPERME_DEV_KEYS=1 HYPERME_RIG="$work/$1.toml" TAURI_WEBDRIVER_PORT=$port "$binary" > "$work/app-$1.out" 2>&1 &
+  # Spec 1049 R-17a: the native quick panel in place of the web sheet, until slice 7; the web
+  # sheet when `native_panel` is 0 (run 2g).
+  HYPERME_NATIVE_PANEL=${native_panel:-1} HYPERME_DEV_KEYS=1 HYPERME_RIG="$work/$1.toml" TAURI_WEBDRIVER_PORT=$port "$binary" > "$work/app-$1.out" 2>&1 &
   pid=$!
   # shellcheck disable=SC2329 # called through until_n
   ready() { wd GET /status | jq -e '.value.ready == true' > /dev/null 2>&1; }
@@ -839,6 +843,8 @@ report_check home_on_screen home_on_screen_verdict "$home_frame" "40 720 480"
 # panel for 700 ms (120 ms before it collapses, then 120 ms). The trees are kept as evidence
 # (hover/), and Escape closes the panel.
 hover="$work/hover"
+panel_look="$work/look/panel-results.txt"
+: > "$panel_look"
 data_dir="$work/hover/data"
 if [ -n "${RIG_READER:-}" ] && HYPERME_NO_WALKTHROUGH=1 start_app hover "data_dir = \"$data_dir\"
 logs_dir = \"$work/hover/logs\"
@@ -863,12 +869,18 @@ features = [\"gmail\", \"calendar\"]"; then
     click_hyper "run 2d"
     until_n 10 panel_read || say "#   run 2d: no window titled $PANEL_TITLE 10 s after a click on Hyper"
     cp "$work/panel/tree.jsonl" "$hover/opened.jsonl" 2> /dev/null
+    # AC-12: the open panel once its motion is over, then the grown mail row.
+    sleep 0.5
+    windows_now panel
+    look_results=$panel_look look_capture panel "$(native_panel_window "$work/look/windows-panel.tsv")"
     mail=$(panel_row "$work/panel/tree.jsonl" mail)
     if [ -n "$mail" ] && at=$(panel_point "$work/panel/tree.jsonl" "row:$mail"); then
       # shellcheck disable=SC2086 # the row's "x y"
       "$gesture" move $at
       sleep 0.7
       panel_read && cp "$work/panel/tree.jsonl" "$hover/over.jsonl"
+      windows_now panel-row
+      look_results=$panel_look look_capture panel-row "$(native_panel_window "$work/look/windows-panel-row.tsv")"
       "$gesture" move 5 "${at#* }"
       sleep 0.7
       panel_read && cp "$work/panel/tree.jsonl" "$hover/away.jsonl"
@@ -962,6 +974,7 @@ elif [ -n "${RIG_READER:-}" ]; then
 fi
 data_dir=""
 report_check panel_mail_row_hover hover_verdict "$hover"
+report_check panel_look look_verdict "$panel_look" "panel panel-row"
 report_check panel_menu_keys menu_keys_verdict "${menu_keys:-$work/menu-keys}"
 
 # --- Run 2e: the panel and the keyboard, and the ask box (spec 1049 slice 5, AC-9, AC-10, #1107) -
@@ -1171,8 +1184,15 @@ title = \"Water the plants\""; then
       # shellcheck disable=SC2086 # Hyper's "x y"
       "$gesture" drag $hyper_at $((${hyper_at%% *} + 60)) "${hyper_at#* }" 1 > "$d/drag.txt" 2>&1 || true
       if until_n 10 hyper_rests; then hyper_at=$rest; fi
-      if [ "$hyper_at" != "$home_at" ] && panel_read; then
-        click_outside "$d"
+      if [ $((${hyper_at%% *} - ${home_at%% *})) -ge 30 ]; then
+        if panel_read; then
+          click_outside "$d"
+        elif ! native_panel_shown; then
+          echo yes > "$d/dragged-shut"
+        else
+          rm -f "$d/opened.jsonl"
+          say "#   run 2e: the panel's tree was not read after the drag"
+        fi
         close_panel
         # shellcheck disable=SC2086 # two points, "x y" each
         "$gesture" drag $hyper_at $home_at 1 > "$d/back.txt" 2>&1 || true
@@ -1274,7 +1294,11 @@ fi
 # #1256, two starts of their own. `hidden`: Hyper hidden while idle, the panel opened with ⌥Space.
 # `draft`: a Draft on thread-t1 shows; a real click on Hyper parks it and opens the panel, and a
 # click outside closes the panel and brings the Draft back; then the same once more, now that a
-# parked Draft has returned (`returned`).
+# parked Draft has returned (`returned`). The fixture's field holds a letter meanwhile, so `front`
+# leaves the caret after it and only a click that lands brings it to the start.
+fx "clear"
+front
+"$gesture" key a hid
 data_dir="$outside_ways/hidden-start/data"
 if [ -n "${RIG_READER:-}" ] && HYPERME_NO_WALKTHROUGH=1 start_app outside-hidden "hide_hyper = true
 data_dir = \"$data_dir\"
@@ -1345,6 +1369,7 @@ elif [ -n "${RIG_READER:-}" ]; then
   say "#   run 2e: the rig build's driver did not answer in 60 s (draft)"
 fi
 data_dir=""
+fx "clear"
 report_check panel_focus_stays panel_focus_stays_verdict "$ask_box/focus"
 report_check panel_keys_release panel_keys_release_verdict "$ask_box/release"
 report_check panel_ask_box_cursor panel_ask_box_cursor_verdict "$ask_box/box"
@@ -1354,6 +1379,46 @@ report_check panel_click_outside_every_way panel_outside_ways_verdict "$outside_
 report_check panel_closes_and_opens_again panel_again_verdict "$ask_box/again"
 report_check panel_dictation_pastes panel_dictation_pastes_verdict "$ask_box/paste" "$cleaned"
 report_check panel_key_holds_the_paste panel_key_holds_paste_verdict "$ask_box/key" "$ask_box/paste"
+
+# --- Run 2g: how soon the panel shows (spec 1049 AC-13, R-18) -------------------------------------
+
+# The same start twice, first with the web panel (native_panel=0), then with the native one, each
+# with one task: OPEN_MS_OPENS real clicks on Hyper, each open closed with a real Escape. The times
+# from the perf marks go to open-ms-web.tsv and open-ms-native.tsv.
+for side in web native; do
+  data_dir="$work/open-ms-$side/data"
+  marks="$work/open-ms-$side.marks"
+  native_panel=1
+  mark="drawn panel"
+  if [ "$side" = web ]; then native_panel=0 mark="drawn sheet"; fi
+  if HYPERME_PERF_LOG="$marks" HYPERME_NO_WALKTHROUGH=1 start_app "open-ms-$side" "data_dir = \"$data_dir\"
+logs_dir = \"$work/open-ms-$side/logs\"
+[speech]
+transcript = \"unused\"
+[cleanup]
+text = \"Unused.\"
+[[tasks]]
+title = \"Water the plants\"" && until_n 30 bubble_up; then
+    hyper_at=$(bubble_centre "$work/windows.tsv" "$pid")
+    front
+    sleep 5
+    for ((n = 1; n <= OPEN_MS_OPENS; n++)); do
+      click_hyper "run 2g"
+      until_n 10 sheet_open || say "#   run 2g: $side, open $n: no panel 10 s after the click"
+      sleep 0.5
+      "$gesture" key escape hid
+      until_n 10 sheet_closed || say "#   run 2g: $side, open $n: the panel still open 10 s after Escape"
+      sleep 0.5
+    done
+  else
+    say "#   run 2g: $side: the rig build's driver did not answer, or Hyper did not show"
+  fi
+  stop
+  open_times "$marks" "$mark" > "$work/open-ms-$side.tsv"
+done
+native_panel=1
+data_dir=""
+report_check panel_open_ms panel_open_verdict "$work/open-ms-web.tsv" "$work/open-ms-native.tsv"
 
 # --- Run 2f: the grip, Reset position and the idle close (spec 1049 slice 6, 5.2, 5.3, R-8) ------
 

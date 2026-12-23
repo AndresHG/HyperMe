@@ -940,6 +940,7 @@ panel_outside_ways_verdict() {
   local way said got bad=0 unread=0
   for way in shortcut drag hidden draft returned; do
     got=0
+    if [ -e "$1/$way/dragged-shut" ]; then echo "$way: the drag of Hyper closed the panel"; bad=1; continue; fi
     said=$(panel_click_outside_verdict "$1/$way") || got=$?
     if [ -n "$said" ]; then echo "$way: ${said//$'\n'/; }"; fi
     case "$got" in
@@ -1333,17 +1334,52 @@ unreliable_checks() {
     done
 }
 
+# open_times <perf log> <mark>: each click on Hyper (`click`) to the first frame after it (<mark>:
+# `drawn sheet` for the web panel, `drawn panel` for the native one), in ms, one a line, in order.
+open_times() {
+  [ -r "$1" ] || return 0
+  sort -t "$(printf '\t')" -k2,2n "$1" | awk -F '\t' -v mark="$2" '
+    $1 == "click" { click = $2; open = 1 }
+    $1 == mark && open { printf "%.1f\n", ($2 - click) / 1e6; open = 0 }'
+}
+# open_stats <times>: "<first> <median> <90th> <slowest> <timed after the first>", the first open
+# apart from the rest; fails with fewer than two.
+open_stats() {
+  sed 1d "$1" 2> /dev/null | sort -n | awk -v first="$(sed -n 1p "$1" 2> /dev/null)" '
+    { t[NR] = $1 }
+    END { if (NR == 0) exit 1; print first, t[int((NR - 1) * 0.5) + 1], t[int((NR - 1) * 0.9) + 1], t[NR], NR }'
+}
+# panel_open_verdict <web times> <native times>: AC-13, R-18: the native panel's first frame comes
+# no later after the click than the web panel's of the same run, at the median and on the first
+# open. Not measured when fewer than OPEN_MS_OPENS of either side's opens were timed: the first
+# one timed may then not be the first. Slice 7 takes the web panel away; its recorded numbers
+# (docs/results/) then stand in for the first side. Says both sides' numbers.
+OPEN_MS_OPENS=20
+panel_open_verdict() {
+  local side stats web="" native="" short=0 bad=0
+  for side in web native; do
+    if [ "$side" = web ]; then stats=$(open_stats "$1"); else stats=$(open_stats "$2"); fi
+    [ -z "$stats" ] || echo "$side: $(echo "$stats" | awk '{ printf "first %s ms, median %s, 90th %s, slowest %s, of %s more", $1, $2, $3, $4, $5 }')"
+    if [ "$(echo "$stats" | awk '{ print $5 + 1 }')" != "$OPEN_MS_OPENS" ]; then echo "$side: not measured: not all $OPEN_MS_OPENS opens were timed"; short=1; fi
+    if [ "$side" = web ]; then web=$stats; else native=$stats; fi
+  done
+  [ "$short" = 0 ] || return 3
+  if echo "$web $native" | awk '{ exit !($7 > $2) }'; then echo "the native panel's median is slower than the web panel's"; bad=1; fi
+  if echo "$web $native" | awk '{ exit !($6 > $1) }'; then echo "the native panel's first open is slower than the web panel's"; bad=1; fi
+  return "$bad"
+}
+
 # AC-31: the native look. <results> holds one line a window of LOOK_WINDOWS, `<name> <result>`, as
 # rig-live.sh writes it from `swift scripts/rig-windows.swift compare <capture> <approved>`:
 # `diff <differing pixels> <pixels>`, `size <capture WxH> <approved WxH>`, `no-capture` or
-# `no-approved`. A window over LOOK_MAX_PERMILLE thousandths of changed pixels, or of another size,
+# `no-approved`. Other windows are named as <windows>. A window over LOOK_MAX_PERMILLE thousandths of changed pixels, or of another size,
 # is red; a window with no capture, no approved image, or no readable result is not measured
 # (status 3), never green. Says each window's result on stdout.
 LOOK_WINDOWS="bubble pill card"
 LOOK_MAX_PERMILLE=10
 look_verdict() {
   local status=0 w line differing pixels
-  for w in $LOOK_WINDOWS; do
+  for w in ${2:-$LOOK_WINDOWS}; do
     line=$(awk -v w="$w" '$1 == w { $1 = ""; sub(/^ /, ""); print; exit }' "$1" 2> /dev/null)
     case "$line" in
       "diff "*)

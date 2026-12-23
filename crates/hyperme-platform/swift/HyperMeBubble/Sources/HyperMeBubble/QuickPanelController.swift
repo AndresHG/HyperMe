@@ -271,6 +271,8 @@ final class QuickPanelController {
         }
         watchScreens(true)
         emitPlaced(frame, side)
+        // Click to the first frame with content (spec 1049 AC-13).
+        markFrame("drawn panel")
     }
 
     private func build(_ frame: NSRect) -> QuickPanel {
