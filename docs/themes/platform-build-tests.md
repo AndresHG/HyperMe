@@ -599,7 +599,7 @@ run" even when it passes (tried on 23 December 2026). Cost cap 0
 USD still. See [design.md 9.2](../../specs/671-test-rig/design.md), with the fixed waits.
 In the first seconds of a start the left button can stay down after a posted click (#1221, cause
 not known): run 2d clicks the fixture once at that moment and the report says how it ended, and
-runs 2d, 2e and 2f wait 20 s before their first click on HyperMe. A check that is not green after
+runs 2b, 2d, 2e and 2f wait 20 s before their first click on HyperMe. A check that is not green after
 a click that left the button down says `#1221`; the click is not sent again.
 A hand start without the soak (`--no-soak`) ends its report `# exit 0` when every check it ran
 is ok: soak, idle and budgets stay `# SKIP` (not run, never passed) and do not turn the exit line

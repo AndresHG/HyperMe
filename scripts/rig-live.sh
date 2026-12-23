@@ -352,7 +352,8 @@ report_check virtual_input input_verdict "$input" "$output" "$playing"
 
 # #1221: in the first seconds of a start the left button can stay down after a click, whatever it
 # lands on, 0.3.3 included: 6 of 40 clicks 1.4 to 4.3 s after a start in run 51338850577. None of
-# the 10 clicks made 20 s later in that run stuck, nor the 16 in run 51331247087; few, so not proof.
+# the 106 clicks made 20 s or more after a start stuck (16, 10 and 80 of them in runs 51331247087,
+# 51338850577 and 51398984539).
 # A check about something else waits this long after its start before its first real click.
 SETTLED_S=20
 keys=""
@@ -798,6 +799,7 @@ delay_ms = 120
 [cleanup]
 text = \"$cleaned\""; then
   if dock_why=$(open_correction); then
+    sleep "$SETTLED_S" # #1221
     # The fixture is raised once, so only after Home has come up (#1244).
     until_n 10 home_up || say "#   run 2b: Home not in front over the fixture's field at rest in about 30 s"
     home_frame=$("$gesture" frame "$pid" 2>&1)
