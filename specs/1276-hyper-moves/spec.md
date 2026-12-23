@@ -183,13 +183,14 @@ image files. The error's hold (`ERROR_HOLD`, 1.5 s) stays for the pill; the drop
 
 **What Rust must learn for it.** `PresenceEvent` says wake, sleep, lock and unlock; it gains display off and on, and its one stream, read only by the
 scheduler today, is shared and starts at launch even when daily tasks cannot. A wake while still locked is not awake. Low Power Mode has
-its own observer, because `PowerChanged` also means a battery under 20% and is not sent when only one of the two changes. Slice 1 brings
+its own observer, because `PowerChanged` also means a battery under 20% and is not sent when one of the two changes while the other holds. Slice 1 brings
 the awake signal with its Rust tests; slice 7 brings rest and used.
 
 **Rest and sleep.** One one-shot timer set for the sooner of the next small movement, the next rare move and the sleep. When a rare move is
 due, Swift says so and Rust reads the seconds since the last input (`presence.rs`, once, no polling). Rust keeps the count and the 90 minutes. If it
-refuses, Swift asks again 10 minutes later, and the refusal does not count; no `play` is a refusal. After the day's fourth, Rust sends
-`hm_bubble_rest(false)` until the next day, and Swift does not ask while rest is not allowed. Asleep, Swift does not ask; it asks after waking. `hm_bubble_used` while asleep changes nothing.
+refuses, Swift asks again 10 minutes later, and the refusal does not count; no `play` is a refusal. When Swift asks again after the day's
+fourth, Rust answers with `hm_bubble_rest(false)`, never together with the fourth's `play`, which it would cut; it allows rest again the next
+day. Swift does not ask while rest is not allowed. Asleep, Swift does not ask; it asks after waking. `hm_bubble_used` while asleep changes nothing.
 
 **Swing.** It follows the pointer, not the window's frame, which AppKit reports late during a drag, and only while dragging. Nothing in it waits on Rust.
 
@@ -257,7 +258,7 @@ to end tests, and `live::full_screen_is_seen`, where the fixture really enters a
 - AC-11 (R-13, section 3): ticks from the panel, Home and voice give a high five; tick, untick and tick give one; the last of three gives the party once, not again after a restart; a sync's close gives nothing; a learned word gives the book, a suggestion does not; the morning card gives the coffee once.
   [check: e2e::hyper_celebrates, e2e::hyper_book_and_coffee, played_today::tests::*]
 - AC-12 (R-14, R-15): over simulated days: at most 4 rare moves, 90 minutes apart, at different hours, none within 10 s of input or when rest is not allowed; asleep at 10 minutes, use of Home counted, the Zs stop, each cause wakes it, only the pointer stretches.
-  Rust sends awake, rest and used for a lock, a wake while locked, the display, Low Power Mode, full screen and a click in Home, and refuses a rare move 5 s after a key; none is asked for asleep, or after the fourth until the next day.
+  Rust sends awake, rest and used for a lock, a wake while locked, the display, Low Power Mode, full screen and a click in Home, and refuses a rare move 5 s after a key; none is asked for asleep; the fourth plays to its end, and after the first refusal that follows it none is asked for until the next day.
   [check: HyperMovesTests::testRareMoves, HyperMovesTests::testSleepAndWake, hyper_signals::tests::*]
 - AC-13 (R-16): a 10 s drag moves the window as before; the body leans while dragged and is level and clean 0.8 s after the drop. [check: live::hyper_drag_swings]
 - AC-14 (R-17): the panel's opening and closing take the same time, and the pull starts, ends and returns to the presenting pose. [check: QuickPanelTests::testPullKeepsTheTimes]
