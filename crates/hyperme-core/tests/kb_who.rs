@@ -94,6 +94,9 @@ fn at_most_three_wrong() {
         links.0, links.1
     );
     assert!(wrong.len() <= 3, "linked wrongly: {wrong:?}");
+    // Asking about everything would link nothing wrongly.
+    assert!(links.0 * 100 >= links.1 * 97, "links made: {links:?}");
+    assert!(right * 100 >= seen * 95, "as labelled: {right} of {seen}");
 }
 
 fn person(id: &str, name: &str, uses: u32) -> Known {
@@ -150,5 +153,131 @@ fn sound_alike_suggests() {
             present: &present,
         };
         assert_eq!(who(asked, &known), Who::Suggest(vec!["a".into()]), "{said}");
+    }
+}
+
+/// AC-9: shapes the 300 names do not have, found by a review that tried to make it link wrongly.
+#[test]
+fn shapes_that_linked_wrongly() {
+    let page = |id: &str, kind, name: &str, uses, email: &str| Known {
+        kind,
+        email: vec![email.to_owned()],
+        ..person(id, name, uses)
+    };
+    let known = [
+        page(
+            "jose",
+            Kind::Person,
+            "José Amaro Pinto",
+            9,
+            "jose@acme.example",
+        ),
+        page(
+            "juan",
+            Kind::Person,
+            "Juan Carlos Pérez",
+            9,
+            "jc@acme.example",
+        ),
+        page(
+            "mary",
+            Kind::Person,
+            "Mary Ann Smith",
+            9,
+            "mary@acme.example",
+        ),
+        page(
+            "ana",
+            Kind::Person,
+            "Ana García García",
+            40,
+            "casa@home.example",
+        ),
+        page("luis", Kind::Person, "Luis Vega", 1, "casa@home.example"),
+        page(
+            "fuente",
+            Kind::Person,
+            "Vera de la Fuente Gil",
+            2,
+            "vera@acme.example",
+        ),
+        page("rosa", Kind::Person, "Rosa Vidal", 6, "rosa@acme.example"),
+        page("tina", Kind::Person, "Tina Ruiz", 34, "tina@acme.example"),
+        page("tina2", Kind::Person, "Tina Soto", 1, "tina2@acme.example"),
+        page(
+            "alonso",
+            Kind::Person,
+            "Martín Alonso",
+            3,
+            "martin@acme.example",
+        ),
+        page("weekly", Kind::Meeting, "Tina Ruiz", 0, ""),
+        page("me", Kind::Me, "Rosa Example", 0, "me@acme.example"),
+        page("larosa", Kind::Organisation, "La Rosa", 1, ""),
+        page("corte", Kind::Organisation, "El Corte Azul", 1, ""),
+        page("banco", Kind::Organisation, "Banco Olmedo", 9, ""),
+        page("apolo", Kind::Context, "Proyecto Apolo", 1, ""),
+    ];
+    let me = ["me".to_owned()];
+    for (said, address, want, ids) in [
+        // Two given names in a name of three words.
+        ("Carlos", None, "suggest", "juan"),
+        ("Carlos Pérez", None, "suggest", "juan"),
+        ("Ann Smith", None, "suggest", "mary"),
+        ("Juan Pérez", None, "one", "juan"),
+        ("Juan Carlos", None, "one", "juan"),
+        // "Amaro" may be a second given name or a surname: alone, it is not enough.
+        ("Amaro", None, "suggest", "jose"),
+        ("José Amaro", None, "one", "jose"),
+        // A meeting with a person's name; the user, who is in every meeting.
+        ("Tina Ruiz", None, "one", "tina"),
+        ("Rosa", None, "one", "rosa"),
+        // An address two people share, and one with a name that is not its owner's.
+        ("Luis Vega", Some("casa@home.example"), "one", "luis"),
+        (
+            "Gareth Plumley",
+            Some("rosa@acme.example"),
+            "suggest",
+            "rosa",
+        ),
+        (
+            "Rosa Vidal (Acme)",
+            Some("rosa@acme.example"),
+            "one",
+            "rosa",
+        ),
+        (
+            "Tina",
+            Some("rosa@acme.example"),
+            "suggest",
+            "rosa tina tina2",
+        ),
+        ("Tina Ruiz", Some(" "), "one", "tina"),
+        // The same words, but not the same name.
+        ("Ana García Pinto", None, "nobody", ""),
+        ("Alonso Martín", None, "suggest", "alonso"),
+        // Names that begin with a word people also say before a name.
+        ("La Rosa", None, "one", "larosa"),
+        ("El Corte Azul", None, "one", "corte"),
+        ("Corte Azul", None, "one", "corte"),
+        ("Proyecto Apolo", None, "one", "apolo"),
+        ("Apolo", None, "one", "apolo"),
+        ("el banco", None, "suggest", "banco"),
+        // As people say and write them.
+        ("Tina's", None, "one", "tina"),
+        ("Tina\u{2019}s", None, "one", "tina"),
+        ("De la Fuente", None, "one", "fuente"),
+        ("Vera Fuente", None, "one", "fuente"),
+        ("Prof. Vidal", None, "one", "rosa"),
+        ("de la", None, "nobody", ""),
+        ("", None, "nobody", ""),
+    ] {
+        let asked = Asked {
+            said: Some(said),
+            address,
+            present: &me,
+        };
+        let ids: Vec<_> = ids.split_whitespace().map(str::to_owned).collect();
+        assert_eq!(given(who(asked, &known)), (want, ids), "{said}");
     }
 }
