@@ -285,13 +285,16 @@ fixture_under() {
   case "$(window_at "$work/front-windows.tsv" "$1" "$2")" in *"'Rig live fixture'") return 0 ;; esac
   return 1
 }
+# The middle of the fixture's text field, "x y", from its ready line.
+field_centre() {
+  sed -n 's/^ready .* field=\([0-9-]*\),\([0-9-]*\),\([0-9]*\),\([0-9]*\).*/\1 \2 \3 \4/p' "$flog" | head -1 \
+    | awk '{ print $1 + int($3 / 2), $2 + int($4 / 2) }'
+}
 # front: a real click in the fixture's text field, so it is in front and key whatever the app's
 # start did, then the caret at the end of its text.
 front() {
-  local field
-  field=$(sed -n 's/^ready .* field=\([0-9-]*\),\([0-9-]*\),\([0-9]*\),\([0-9]*\).*/\1 \2 \3 \4/p' "$flog" | head -1)
-  # shellcheck disable=SC2086 # four numbers
-  set -- $field
+  # shellcheck disable=SC2046 # two numbers
+  set -- $(field_centre)
   # Its window over any other (Home fitted onto the runner's display covers the field, #1061), so
   # the click lands on the field; the click itself brings the fixture to the front.
   # The fixture reads its control file every 100 ms; the click's pointer move waits 300 ms before
@@ -300,10 +303,10 @@ front() {
   # Only on the fixture's own window: a click on the wallpaper reveals the desktop, which pushes
   # every window off screen and turns each later check red (the live night of 21 December 2026:
   # on the retry the fixture's window was not on screen under its field, run 50796626271).
-  if until_n 3 fixture_under $(($1 + $3 / 2)) $(($2 + $4 / 2)); then
-    "$gesture" click $(($1 + $3 / 2)) $(($2 + $4 / 2))
+  if until_n 3 fixture_under "$1" "$2"; then
+    "$gesture" click "$1" "$2"
   else
-    say "#   front: no click; under the fixture's field at $(($1 + $3 / 2)) $(($2 + $4 / 2)) is $(window_at "$work/front-windows.tsv" $(($1 + $3 / 2)) $(($2 + $4 / 2))), not the fixture's window"
+    say "#   front: no click; under the fixture's field at $1 $2 is $(window_at "$work/front-windows.tsv" "$1" "$2"), not the fixture's window"
   fi
   sleep 1
   fx "focus text"
@@ -673,6 +676,18 @@ home_shown() { [ "$(js home "return document.visibilityState")" = '"visible"' ];
 home_hidden() { [ "$(js home "return document.visibilityState")" = '"hidden"' ]; }
 # The front app's pid in a state line the fixture wrote.
 front_of() { grep "^state $1 " "$flog" | tail -1 | sed -n 's/.* front=\([0-9]*\).*/\1/p'; }
+# home_up: Home has come to the front and stays there, looked at twice 0.5 s apart (home_settled).
+# shellcheck disable=SC2329 # called through until_n
+home_up() {
+  local tag="up-$RANDOM"
+  rw list > "$work/home-windows.tsv" 2> /dev/null
+  sleep 0.5
+  rw list > "$work/home-windows-later.tsv" 2> /dev/null
+  fx "state $tag"
+  sleep 0.5
+  # shellcheck disable=SC2046 # two numbers
+  home_settled "$work/home-windows.tsv" "$work/home-windows-later.tsv" "$pid" "$(front_of "$tag")" $(field_centre)
+}
 # come_back <dock|switch|click>: the fixture in front (its own log says so), then the way back a
 # person takes: a real click on the app's Dock tile, a real ⌘Tab, or a real click on Home's title
 # strip; then the app in front. Otherwise the reason.
@@ -725,6 +740,8 @@ delay_ms = 120
 [cleanup]
 text = \"$cleaned\""; then
   if dock_why=$(open_correction); then
+    # The fixture is raised once, so only after Home has come up (#1244).
+    until_n 10 home_up || say "#   run 2b: Home not in front over the fixture's field at rest in about 30 s"
     home_frame=$("$gesture" frame "$pid" 2>&1)
     dock_open=$(came_back dock)
     # The owner's question of 17 December: ⌘Tab and a click on Home keep it too.

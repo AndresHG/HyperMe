@@ -679,6 +679,18 @@ fixture_frame() {
   awk -F'\t' '$10 == "Rig live fixture" { printf "%s,%s %sx%s\n", $6, $7, $8, $9; found = 1; exit } END { if (!found) print "none" }' "$1" 2> /dev/null || echo none
 }
 
+# home_settled <list> <later list> <pid> <front pid> <x> <y>: Home has finished coming to the front:
+# the app is the front app, and in both lists its normal window (layer 0) is the one a click at the
+# fixture's field, <x> <y>, lands on. Until then a raise of the fixture does not hold: Home comes up
+# over it (#1244, the red first try of the night of 22 December 2026).
+home_settled() {
+  local list
+  [ -n "$3" ] && [ "$4" = "$3" ] || return 1
+  for list in "$1" "$2"; do
+    case "$(window_at "$list" "$5" "$6")" in *" ($3) layer 0 "*) ;; *) return 1 ;; esac
+  done
+}
+
 # report_check <check> <verdict> [arguments...]: runs the verdict and reports the check from it.
 # scripts/rig-live.sh reports every check through here, never with a bare `ok` (the verifier of PR
 # 959: a verdict's wiring to its line had no offline test), and scripts/test-rig-live.sh holds both.

@@ -1579,6 +1579,28 @@ expect 0 "21 Dec: an education window off screen, or another owner naming it, is
 printf '107\t23673\tWindowManagerShowDesktopEducati\t0\t1\t12\t40\t392\t148\t\n' >> "$scratch/list.tsv"
 prompt_up() { [ "$(desktop_prompt "$scratch/list.tsv")" = up ]; }
 expect 0 "21 Dec: the education window on screen, the prompt is up" prompt_up
+
+# --- #1244: the fixture is raised only once Home has come to the front (home_settled) --------------
+# Lists as `rig-windows list` prints them: Home (pid 77) over the fixture's field at 500 344, and
+# the fixture over Home, as it was on the night of 22 December 2026 before Home came up.
+fixture_line=$(printf '29\t7235\tfixture\t0\t1\t200\t236\t600\t232\tRig live fixture')
+home_line=$(printf '40\t77\thyperme\t0\t1\t304\t40\t720\t480\tHyperMe')
+printf '%s\n' "$home_line" "$fixture_line" > "$scratch/home-over.tsv"
+printf '%s\n' "$fixture_line" "$home_line" > "$scratch/fixture-over.tsv"
+printf '41\t77\thyperme\t25\t1\t440\t328\t120\t32\t\n%s\n' "$fixture_line" > "$scratch/pill-over.tsv"
+expect 0 "#1244: Home over the field in both looks, its app in front, has settled" home_settled "$scratch/home-over.tsv" "$scratch/home-over.tsv" 77 77 500 344
+expect 1 "#1244: Home that comes up after the first look has not settled" home_settled "$scratch/fixture-over.tsv" "$scratch/home-over.tsv" 77 77 500 344
+expect 1 "#1244: the fixture over Home in the second look is not settled" home_settled "$scratch/home-over.tsv" "$scratch/fixture-over.tsv" 77 77 500 344
+expect 1 "#1244: Home drawn over the field with the fixture still the front app is not settled" home_settled "$scratch/home-over.tsv" "$scratch/home-over.tsv" 77 7235 500 344
+expect 1 "#1244: the app's pill over the field is not Home" home_settled "$scratch/pill-over.tsv" "$scratch/pill-over.tsv" 77 77 500 344
+expect 1 "#1244: no window list, no pid or no front app is not settled" home_settled "$scratch/none.tsv" "$scratch/none.tsv" "" "" 500 344
+home_waited() {
+  awk '/^  if dock_why=\$\(open_correction\); then$/ { opened = NR }
+    /^    until_n 10 home_up / && opened { waited = NR }
+    /^    dock_open=\$\(came_back dock\)$/ { found = waited && waited > opened }
+    END { exit !found }' "$here/scripts/rig-live.sh"
+}
+expect 0 "#1244: rig-live.sh waits for Home after opening the correction and before the first Dock click" home_waited
 frame_of() { [ "$(fixture_frame "$scratch/list.tsv")" = "92,100 600x232" ] && [ "$(fixture_frame "$scratch/none.tsv")" = none ]; }
 expect 0 "21 Dec: the fixture's frame, or none with no list" frame_of
 
