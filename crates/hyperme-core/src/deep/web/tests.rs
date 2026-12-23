@@ -1119,7 +1119,7 @@ fn a_search_with_sites_the_card_cannot_show_does_not_leave() {
 }
 
 /// AC-50b (R-14d): marks set on one letter draw over each other, so text written in them shows as one
-/// odd letter. The accents of a language stay, one letter with its accent or in two parts.
+/// odd letter. Accents stay, one letter with its accent or in two parts.
 #[test]
 fn marks_on_a_letter_hide_nothing() {
     let mut seen = seen();
@@ -1131,6 +1131,14 @@ fn marks_on_a_letter_hide_nothing() {
         ['\u{20dd}', '\u{20de}'],
         ['\u{5b0}', '\u{5b1}'],
         ['\u{64b}', '\u{64c}'],
+        // No marks to Unicode, and drawn over each other all the same.
+        ['\u{1d165}', '\u{1d166}'],
+        ['\u{16ff0}', '\u{16ff1}'],
+        ['\u{11f34}', '\u{11f35}'],
+        ['\u{113b8}', '\u{113b9}'],
+        ['\u{6e5}', '\u{6e6}'],
+        ['\u{fc5e}', '\u{fc5f}'],
+        ['\u{fe76}', '\u{fe78}'],
     ] {
         let bits = |b: u8| (0..8).map(move |bit| if b >> bit & 1 == 1 { one } else { zero });
         let marks: String = FILE.bytes().flat_map(bits).collect();
@@ -1148,9 +1156,9 @@ fn marks_on_a_letter_hide_nothing() {
     for query in [
         "cancio\u{301}n pingu\u{308}ino man\u{303}ana",
         "ti\u{1ebf}ng Vi\u{1ec7}t, tie\u{302}\u{301}ng Vie\u{323}\u{302}t",
-        "\u{939}\u{93f}\u{928}\u{94d}\u{926}\u{940}",
-        "\u{5e9}\u{5b8}\u{5c1}\u{5dc}\u{5d5}\u{5b9}\u{5dd}",
-        "\u{e17}\u{e35}\u{e48}",
+        "\u{3c4}\u{3b9}\u{3bc}\u{3ae}, \u{446}\u{435}\u{43d}\u{430} \u{439}\u{43e}\u{433}\u{443}\u{440}\u{442}\u{430}",
+        "\u{5024}\u{6bb5} \u{306d}\u{3060}\u{3093} \u{ac00}\u{aca9}",
+        "\u{bf}Cu\u{e1}nto? \u{ab}50 %\u{bb} \u{2014} \u{201c}10 \u{20ac}\u{201d}\u{2026} C++ \u{2192} \u{1f680}",
     ] {
         assert_eq!(search(&seen, query), Decision::Allow, "{query}");
     }
