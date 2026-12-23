@@ -380,6 +380,24 @@ bare_posts() { # <swift file>: each post has `<same event>.flags = []` (or `= .m
 here="$(cd "$(dirname "$0")/.." && pwd -P)"
 expect 0 "issue 960: every event the gesture helper posts carries no modifier" bare_posts "$here/rig/fixture/Gesture.swift"
 expect 0 "issue 960: every event the probe posts carries no modifier" bare_posts "$here/rig/probe/Probe.swift"
+# #1221: macOS refuses an event whose sender has ended by the time it handles it, so the helper stays
+# after each press and release until the button reads that way. rig/fixture/test-button-wait.sh holds
+# how it waits (on a Mac); this holds that every press and release goes through it, with the real button.
+stays_for_button() { # <swift file>
+  awk '/^[[:space:]]*\/\// { next }
+       /^func post\(/ { inpost = 1 } inpost && $0 == "    stayFor(event?.type)" { post = 1 } /^}/ { inpost = 0 }
+       want != "" { if ($0 == "    stayFor(" want ")") drag++; want = "" }
+       /^    send\(\.leftMouse(Down|Up),/ { want = $0; sub(/^    send\(/, "", want); sub(/,.*/, "", want) }
+       index($0, "[CGEventSourceStateID.hidSystemState, .combinedSessionState].allSatisfy { CGEventSource.buttonState($0, button: .left) == down }") { real++ }
+       index($0, "reads: (Bool) -> Bool = buttonReads,") { real++ }
+       { last = $0 }
+       END { exit !(post && drag == 2 && real == 2 && last == "exit(status())") }' "$1"
+}
+expect 0 "#1221: the gesture helper stays for each press and release" stays_for_button "$here/rig/fixture/Gesture.swift"
+for gone in 'stayFor(event?.type)' 'stayFor(.leftMouseDown)' 'stayFor(.leftMouseUp)' '.allSatisfy' '= buttonReads,' 'exit(status())'; do
+  grep -vF "$gone" "$here/rig/fixture/Gesture.swift" > "$scratch/no-wait.swift" || true
+  expect 1 "#1221: the helper without \`$gone\` is caught" stays_for_button "$scratch/no-wait.swift"
+done
 refused() { printf '%b' "$1" > "$scratch/g.swift"; ! bare_posts "$scratch/g.swift"; }
 expect 0 "issue 960: a post with no flags line before it is refused" refused 'event.flags = []\nevent.post(tap: at)\nevent.post(tap: at)\n'
 expect 0 "issue 960: a flags line in a comment does not count" refused '// event.flags = []\nevent.post(tap: at)\n'
@@ -965,6 +983,10 @@ expect 0 "#1221: a stuck one is read before it is freed, and then not blamed on"
 expect 0 "#1221: one that cannot be freed stays named" block_is yes 0 "down" "lost 3 1"
 expect 0 "#1221: with the fixture not under the point nothing is clicked" block_is no 0 "up" "none 0 0"
 expect 0 "#1221: a click that was not posted has no word" block_is yes 1 "up" "none 0 0"
+expect 0 "#1221: one posted but not taken by the system (status 3) is read, not left out" block_is yes 3 "$downs down down up" "lost 2 0"
+expect 0 "#1221: a press the system never took is not a click that ended well" block_is yes 3 "up" "untaken 0 0"
+untaken_red() { local got=0 why; echo untaken > "$scratch/untaken.txt"; why=$(start_click_verdict "$scratch/untaken.txt") || got=$?; [ "$got" = 1 ] && [[ "$why" == "#1221: "*"not taken"* ]]; }
+expect 0 "#1221: that click is red, by its number" untaken_red
 late_said() { (tap="$scratch/late.tap" tick=0; : > "$tap"; echo 0 > "$scratch/n"
   # shellcheck disable=SC2329 # called by name_stuck_click
   button_state() { local n; n=$(cat "$scratch/n"); echo $((n + 1)) > "$scratch/n"; if [ "$n" -lt 2 ]; then echo down; else echo up; fi; }
@@ -1002,6 +1024,21 @@ wrapper_status() {
     logged_gesture click 1 2
   )
 }
+gesture_said() ( # what the helper said about #1221 goes to the report; the caller still gets its output
+  # shellcheck disable=SC2329 # called by logged_gesture
+  fails() { echo "1 2"; echo "gesture: #1221: the system took the release 412 ms late" >&2; return 0; }
+  wrapper_status() (
+    work="$scratch" tap="$scratch/w.tap" clicks="$scratch/w-clicks.tsv" stuck_clicks="$scratch/stuck.txt"
+    last_check=x last_prompt=down last_gesture=x gesture_bin=fails
+    # shellcheck disable=SC2329 # these are called by logged_gesture
+    { rw() { echo "pointer 1 2 left up"; }; desktop_prompt() { echo down; }; front_app() { echo x; }; window_at() { echo x; }; }
+    eval "$(sed -n '/^logged_gesture() {/,/^}/p' "$root/scripts/rig-live.sh")"
+    logged_gesture dock 1
+  )
+  : > "$scratch/w.tap"
+  [ "$(wrapper_status 2> /dev/null)" = "1 2" ] && grep -qxF '#   #1221: the system took the release 412 ms late: dock 1' "$scratch/w.tap"
+)
+expect 0 "#1221: a release the system took late is in the report" gesture_said
 status_kept() { local got=0; wrapper_status || got=$?; [ "$got" = 4 ]; }
 expect 0 "#1221: a click that was not posted is told to its caller" status_kept
 # shellcheck disable=SC2016 # the script's own words, written as is

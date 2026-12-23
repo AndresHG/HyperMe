@@ -119,7 +119,10 @@ logged_gesture() {
   before=$(desktop_prompt "$work/gesture-before.tsv")
   front=$(front_app)
   # title, dock and minimise find their own point and print it, as the callers read it.
-  out=$("$gesture_bin" "$@") || status=$?
+  out=$("$gesture_bin" "$@" 2> "$work/gesture-said.txt") || status=$?
+  # What the helper says about the button (#1221) goes to the report, the rest where it went.
+  sed -n "s|^gesture: #1221: \(.*\)|#   #1221: \1: $*|p" "$work/gesture-said.txt" >> "$tap"
+  cat "$work/gesture-said.txt" >&2
   name_stuck_click "$stuck_clicks" "$*"
   [ -n "$out" ] && printf '%s\n' "$out"
   case "$1" in
@@ -350,11 +353,11 @@ report_check virtual_input input_verdict "$input" "$output" "$playing"
 
 # --- Run 1: dictations, the secure field, the bubble and the quick sheet ----------------------
 
-# #1221: in the first seconds of a start the left button can stay down after a click, whatever it
-# lands on, 0.3.3 included: 6 of 40 clicks 1.4 to 4.3 s after a start in run 51338850577. None of
-# the 106 clicks made 20 s or more after a start stuck (16, 10 and 80 of them in runs 51331247087,
-# 51338850577 and 51398984539); not proof, since early clicks stuck only 2 times in 80 in the last.
-# A check about something else waits this long after its start before its first real click.
+# #1221: in the first seconds of a start macOS can handle a click's release up to 661 ms late (run
+# 51431033257), and refused it when the gesture helper had ended by then: the button stayed down. The
+# helper now stays until the button is let go. None of the 106 clicks made 20 s or more after a
+# start stuck even before that. A check about something else still waits this long after its start
+# before its first real click, until nights with the new helper say it can go.
 SETTLED_S=20
 keys=""
 for i in $(seq 0 $((MIN_DICTATIONS - 1))); do
