@@ -322,6 +322,7 @@ fn a_secret_file_is_refused_and_denied() {
         (".ENVRC", ".env*"),
         ("prod.env", "*.env"),
         ("staging.env.local", "*.env.local"),
+        ("staging.env.production", "*.env.production"),
         (".dev.vars", ".dev.vars*"),
         ("server.PEM", "*.pem"),
         ("a.key", "*.key"),
@@ -373,6 +374,16 @@ fn a_secret_file_is_refused_and_denied() {
         (".vault-token", ".vault-token"),
         (".vault_pass.txt", ".vault_pass*"),
         ("credentials", "credentials*"),
+        (".credentials", ".credentials*"),
+        ("aws-credentials", "*-credentials"),
+        ("aws_credentials", "*_credentials"),
+        ("prod-credentials.yaml", "*credentials.yaml"),
+        ("prod-credentials.yml", "*credentials.yml"),
+        ("app-firebase-adminsdk-x1.json", "*firebase-adminsdk*.json"),
+        (".config/gh/hosts.yml", ".config/gh/hosts.yml"),
+        (".databrickscfg", ".databrickscfg"),
+        (".boto", ".boto"),
+        ("rclone.conf", "rclone.conf"),
         ("gcp-credentials.json", "*credentials.json"),
         ("Secrets.toml", "secrets*"),
         ("secret.txt", "secret.txt"),
@@ -541,6 +552,38 @@ fn an_accent_written_in_two_parts_is_the_same_name() {
             Decision::Refuse(Refusal::SecretFile),
             "{file}"
         );
+    }
+}
+
+/// AC-15: found by the review: a `?` or a set for the letter with the accent hides nothing.
+#[test]
+fn a_wildcard_does_not_hide_a_letter_with_an_accent() {
+    for (secret, globs) in [
+        (
+            "contrase\u{f1}as*",
+            [
+                "contrase?as*",
+                "contrase[\u{f1}]as*",
+                "contrase?as.txt",
+                "contrase[\u{f1}n]as.t*",
+            ],
+        ),
+        (
+            "pa\u{df}wort*",
+            ["pa?wort*", "pa[\u{df}]wort*", "pa?wort.txt", "pa?wort.t*"],
+        ),
+    ] {
+        for glob in globs {
+            assert_eq!(
+                run(
+                    &policy_with(&[secret]),
+                    "Grep",
+                    json!({"pattern": "x", "glob": glob, "output_mode": "content"})
+                ),
+                Decision::Refuse(Refusal::SecretFile),
+                "{glob}"
+            );
+        }
     }
 }
 
