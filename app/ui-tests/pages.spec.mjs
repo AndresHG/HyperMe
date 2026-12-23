@@ -7035,8 +7035,10 @@ test('pill-deep-ask', async ({ page }) => {
   await expect(panel.getByLabel('Your answer')).toHaveValue('also');
   await panel.getByLabel('Your answer').fill('');
   await emit(asks(5, { held: true, question: { ...several, options: plans.options } }));
+  await panel.locator('.option').first().focus();
   await page.evaluate(() => { window.__mockInvokes.length = 0; window.__mockEmit('ask-phase', 'listening'); });
   await page.keyboard.press('Enter');
+  await page.keyboard.press('Space');
   await page.evaluate(() => window.__mockEmit('ask-phase', 'idle'));
   expect(await presses()).toEqual([]);
   await settled(page);
