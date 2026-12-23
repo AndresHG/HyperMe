@@ -1117,3 +1117,52 @@ fn a_search_with_sites_the_card_cannot_show_does_not_leave() {
         assert_eq!(decided(&seen, "WebSearch", &input), Decision::Allow);
     }
 }
+
+/// AC-50b (R-14d): marks set on one letter draw over each other, so text written in them shows as one
+/// odd letter. The accents of a language stay, one letter with its accent or in two parts.
+#[test]
+fn marks_on_a_letter_hide_nothing() {
+    let mut seen = seen();
+    answer(&mut seen, "Read", FILE);
+    let refused = Decision::Refuse(Refusal::Hidden);
+    for [one, zero] in [
+        ['\u{335}', '\u{336}'],
+        ['\u{332}', '\u{331}'],
+        ['\u{20dd}', '\u{20de}'],
+        ['\u{5b0}', '\u{5b1}'],
+        ['\u{64b}', '\u{64c}'],
+    ] {
+        let bits = |b: u8| (0..8).map(move |bit| if b >> bit & 1 == 1 { one } else { zero });
+        let marks: String = FILE.bytes().flat_map(bits).collect();
+        for base in ["formats", "\u{5d0}"] {
+            let query = format!("invoice {base}{marks}");
+            assert_eq!(search(&seen, &query), refused, "{one:?} {base}");
+        }
+        let url = format!("https://docs.example.com/a?q=a%{:02X}%{:02X}", 0xCC, 0xB5);
+        assert_eq!(fetch(&seen, &url), refused);
+        let url = format!("https://docs.example.com/a{marks}");
+        assert_eq!(fetch(&seen, &url), refused, "{one:?}");
+        let input = json!({"query": format!("a{one}")});
+        assert_eq!(decided(&seen, "mcp__own__look", &input), refused, "{one:?}");
+    }
+    for query in [
+        "cancio\u{301}n pingu\u{308}ino man\u{303}ana",
+        "ti\u{1ebf}ng Vi\u{1ec7}t, tie\u{302}\u{301}ng Vie\u{323}\u{302}t",
+        "\u{939}\u{93f}\u{928}\u{94d}\u{926}\u{940}",
+        "\u{5e9}\u{5b8}\u{5c1}\u{5dc}\u{5d5}\u{5b9}\u{5dd}",
+        "\u{e17}\u{e35}\u{e48}",
+    ] {
+        assert_eq!(search(&seen, query), Decision::Allow, "{query}");
+    }
+}
+
+/// R-14c: the place in a page is a number, not words the card would not show.
+#[test]
+fn the_place_in_a_page_is_a_number() {
+    let with = |offset: Value| {
+        let input = json!({"url": "https://docs.example.com/a", "prompt": "x", "offset": offset});
+        decided(&seen(), "WebFetch", &input)
+    };
+    assert_eq!(with(json!(100)), Decision::Allow);
+    assert_eq!(with(json!("words")), Decision::Refuse(Refusal::Unreadable));
+}
