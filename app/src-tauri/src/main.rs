@@ -412,7 +412,10 @@ fn main() {
                 walkthrough::bring_to_front(_app);
                 open_links(_app, links.ready());
             }
-            tauri::RunEvent::Exit => runtime::flush_exports(),
+            tauri::RunEvent::Exit => {
+                deep_draft::quit(_app);
+                runtime::flush_exports();
+            }
             // `hyperme://` links from outside the app: a notification, a browser, `open`
             // (#140). The bundle's Info.plist registers the scheme (scripts/bundle-macos.sh);
             // macOS hands the links over at launch, maybe before setup, and while running.

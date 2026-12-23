@@ -161,7 +161,7 @@ pub fn end_when_let_go(step: &Step) -> End {
         | Step::Start(_)
         | Step::Pick(_)
         | Step::Summary(_)
-        | Step::Deep(crate::deep_draft::Step::Start(_)) => End::Dropped,
+        | Step::Deep(crate::deep_draft::Step::Start(..)) => End::Dropped,
         Step::Failed(_) | Step::DraftsOff | Step::Deep(crate::deep_draft::Step::Failed(_)) => {
             End::Failed
         }

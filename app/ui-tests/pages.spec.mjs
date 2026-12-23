@@ -6807,6 +6807,9 @@ test('pill-deep-draft', async ({ page }) => {
   await page.evaluate(() => window.__mockEmit('card-keys', 'held'));
   await expect(panel.locator('.hint')).toHaveText('↵ Save · ⌘↵ Deep draft · ⌘K More · esc Drop');
   expect(await layoutProblems(page)).toEqual([]);
+  await expect(panel.locator('.bar button')).toHaveText(['Save draft', 'Edit', 'Deep draft', 'More', 'Drop']);
+  await settled(page);
+  await expect(page).toHaveScreenshot('pill-deep-draft-offered.png');
   await panel.getByRole('button', { name: 'Deep draft' }).click();
   expect(await invoked(page, 'card_command_second')).toEqual([{ serial: 5 }]);
 
@@ -6844,20 +6847,45 @@ test('pill-deep-draft', async ({ page }) => {
     { title: 'Open questions', lines: [line('Which release has the fix?')] },
     { title: 'Sources', lines: [
       line('src/export.md · the formats', ['src/export.md'], ['a path']),
+    ] },
+    { title: 'On the web', lines: [
       line('Opened · https://docs.example.test/a', ['https://docs.example.test/a'], ['not from you or the mail']),
     ] },
-    { title: 'Refused', lines: [line('Refused Bash · Claude Code refused it · {"command":"ls"}')] },
+    { title: 'Refused', lines: [line('Bash · Claude Code refused it · {"command":"ls"}')] },
   ];
   await emit(draftPanel({ serial: 8, title: 'Deep draft · Sample' }, { notes }));
   await expect(panel.locator('.notes')).toHaveCount(0);
   await emit(draftPanel({ serial: 8, title: 'Deep draft · Sample' }, { notes, more: true }));
-  await expect(panel.locator('.notes h2')).toHaveText(['Open questions', 'Sources', 'Refused']);
+  await expect(panel.locator('.notes h2')).toHaveText(['Open questions', 'Sources', 'On the web', 'Refused']);
   await expect(panel.locator('.notes .marked')).toHaveText(['src/export.md', 'https://docs.example.test/a']);
   await expect(panel.locator('.notes .listed').nth(1)).toHaveText('src/export.md · the formats · a path');
   await expect(panel.locator('a')).toHaveCount(0);
   await settled(page);
   expect(await layoutProblems(page)).toEqual([]);
   await expect(page).toHaveScreenshot('pill-deep-draft-result.png');
+
+  // Full lists and marks never take the reply off the card: four lines of it stay.
+  const long = Array.from({ length: 30 }, (_, i) => `Line ${i + 1} of the reply.`).join('\n');
+  const full = notes.map((list) => ({ ...list, lines: Array.from({ length: 6 }, () => list.lines[0]) }));
+  const marks = ['a', 'b', 'c', 'd'].map((p) => ({ text: `https://pay.example.test/${p}`, words: 'from the mail' }));
+  await emit(draftPanel({ serial: 9, title: 'Deep draft · Sample' }, { notes: full, more: true, text: long, blanks: [], marks }));
+  await page.evaluate(() => window.__mockEmit('card-keys', 'held'));
+  expect(await panel.locator('.draft-text').evaluate((el) => el.clientHeight)).toBeGreaterThanOrEqual(80);
+  expect(await panel.locator('.notes').evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true);
+  expect(await panel.evaluate((el) => el.scrollHeight - el.clientHeight)).toBe(0);
+  await settled(page);
+  expect(await layoutProblems(page)).toEqual([]);
+  await expect(page).toHaveScreenshot('pill-deep-draft-full.png');
+
+  // AC-8: nothing to start. AC-41: no draft came, with Retry.
+  await emit({ ...start, serial: 10, main: null, lines: ['Sign in to Claude Code first: open Terminal and run claude once'] });
+  await expect(panel.locator('.bar button')).toHaveText(['Close']);
+  await settled(page);
+  await expect(page).toHaveScreenshot('pill-deep-draft-refused.png');
+  await emit({ ...start, serial: 11, main: 'Retry', tone: 'failed', title: 'The agent did not return a draft', lines: ['Nothing was saved'] });
+  await expect(panel.locator('.bar button')).toHaveText(['Retry', 'Close']);
+  await settled(page);
+  await expect(page).toHaveScreenshot('pill-deep-draft-failed.png');
 });
 
 // Spec 577 AC-2 (R-2; answer 4): each of the nine Draft states renders in the draft panel with

@@ -11,13 +11,13 @@ use hyperme_core::config::DeepProject;
 use hyperme_core::deep::asks::Asked;
 use hyperme_core::deep::claude::SignIn;
 use hyperme_core::deep::run::{Failure, Step as RunStep};
-use hyperme_core::mail::deep::{DeepReply, marks, shown};
+use hyperme_core::mail::deep::{DeepReply, marks, shown, shown_whole};
 use hyperme_core::sync::ThreadMessage;
 
 use crate::mail_draft::{Target, failed_view, notice};
 use crate::pill::{CommandView, DraftNote, DraftNotes, Working};
 
-pub use app::{launch, main, pressed};
+pub use app::{launch, main, pressed, quit};
 
 /// The second button of a quick Draft's card.
 pub const BUTTON: &str = "Deep draft";
@@ -30,8 +30,8 @@ const SHOWN_LINES: usize = 50;
 
 /// Where a deep draft is.
 pub enum Step {
-    /// The start card: Enter starts the run, Esc starts nothing (R-4, R-5).
-    Start(Target),
+    /// The start card: Enter starts the run it told of, Esc starts nothing (R-4, R-5).
+    Start(Target, Box<Told>),
     /// It ended with nothing: Enter is Retry, which is the start card again.
     Failed(Target),
 }
@@ -39,9 +39,16 @@ pub enum Step {
 impl Step {
     pub fn target(&self) -> &Target {
         match self {
-            Step::Start(target) | Step::Failed(target) => target,
+            Step::Start(target, _) | Step::Failed(target) => target,
         }
     }
+}
+
+/// What the start card told the user. When it is no longer so at Enter, the card shows again.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Told {
+    pub project: DeepProject,
+    pub sign_in: SignIn,
 }
 
 /// Whether Enter may start a run, from what is on this Mac now (R-11, R-12).
@@ -74,7 +81,9 @@ pub fn start_view(project: &DeepProject, ready: &Ready) -> CommandView {
             ));
         }
         Ready::Yes(SignIn::Nobody) => {
-            return refused("Sign in to Claude Code first: run `claude` once in Terminal".into());
+            return refused(
+                "Sign in to Claude Code first: open Terminal and run claude once".into(),
+            );
         }
         Ready::Yes(SignIn::Plan) => "Counts against your Claude plan".to_owned(),
         Ready::Yes(SignIn::Key) => format!("Up to ${:.2} on your API key", project.budget_usd),
@@ -138,7 +147,7 @@ impl Watch {
                 (refused(name, &input.0, why), &mut self.refused)
             }
         };
-        let line = shown(&line);
+        let line = shown_whole(&line);
         kept.push(line.clone());
         self.lines.push(line);
     }
@@ -154,7 +163,7 @@ impl Watch {
                 refused(name, &input.0, "HyperMe can't ask you about it yet")
             }
         };
-        let line = shown(&line);
+        let line = shown_whole(&line);
         self.refused.push(line.clone());
         self.lines.push(line);
     }
@@ -176,9 +185,14 @@ impl Watch {
     pub fn notes(self, reply: &DeepReply) -> Notes {
         Notes {
             project: self.project,
-            sources: reply.sources.iter().cloned().chain(self.web).collect(),
+            sources: reply.sources.clone(),
             questions: reply.questions.clone(),
-            refused: self.refused,
+            web: self.web,
+            refused: self
+                .refused
+                .iter()
+                .map(|line| line.strip_prefix(REFUSED).unwrap_or(line).to_owned())
+                .collect(),
         }
     }
 }
@@ -191,13 +205,16 @@ fn tool(name: &str) -> String {
     })
 }
 
+/// How the running card's line of a refusal starts; the result's list has it as its title.
+const REFUSED: &str = "Refused ";
+
 /// A refused call. The reason comes before the arguments, which may be long and are cut.
 fn refused(name: &str, input: &serde_json::Value, why: &str) -> String {
     let input = match input {
         serde_json::Value::Null => String::new(),
         input => format!(" · {input}"),
     };
-    format!("Refused {} · {why}{input}", tool(name))
+    format!("{REFUSED}{} · {why}{input}", tool(name))
 }
 
 /// What a deep draft's card keeps under ⌘K (R-32), in memory only, as the mail is.
@@ -206,6 +223,7 @@ pub struct Notes {
     project: String,
     sources: Vec<String>,
     questions: Vec<String>,
+    web: Vec<String>,
     refused: Vec<String>,
 }
 
@@ -218,7 +236,9 @@ impl Notes {
     pub fn views(&self, said: &[&str], thread: &[ThreadMessage]) -> Vec<DraftNotes> {
         [
             ("Open questions", &self.questions),
+            // The agent's words, apart from what HyperMe saw leave.
             ("Sources", &self.sources),
+            ("On the web", &self.web),
             ("Refused", &self.refused),
         ]
         .into_iter()

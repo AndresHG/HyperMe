@@ -316,6 +316,11 @@ fn a_deep_task_has_no_way_round_the_record() {
     // The program that starts is what `look` found with a record, and nothing else.
     assert_eq!(run.matches("Ready::Yes(sign_in), Some(").count(), 1);
     assert_eq!(run.matches("Some((program, version))").count(), 2);
+    assert_eq!(run.matches("Checked::version_of(").count(), 2);
+    // A quit drops nothing, so it ends the run itself.
+    let main = read("app/src-tauri/src/main.rs");
+    let exit = main.split_once("RunEvent::Exit =>").unwrap().1;
+    assert!(exit[..120].contains("deep_draft::quit("));
     assert!(!run.contains("feature =") && !run.contains("cfg!("));
     for (at, _) in run.match_indices("env::var(") {
         let rest = &run[at..];

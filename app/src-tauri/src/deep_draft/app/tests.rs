@@ -220,9 +220,67 @@ async fn a_run_let_go_of_is_stopped() {
     );
     let (went, ()) = tokio::join!(run, stop);
     assert!(matches!(went, Err(Not::Stopped)), "{went:?}");
+    assert!(!alive(&pid));
+}
+
+/// Whether the process whose id is in the file lives.
+fn alive(pid: &Path) -> bool {
     let pid = std::fs::read_to_string(pid).unwrap();
-    let alive = std::process::Command::new("/bin/kill")
-        .args(["-0", pid.trim()])
-        .output();
-    assert!(!alive.unwrap().status.success());
+    let mut kill = std::process::Command::new("/bin/kill");
+    kill.args(["-0", pid.trim()])
+        .output()
+        .unwrap()
+        .status
+        .success()
+}
+
+/// AC-46: HyperMe's quit runs no destructor, so it ends the run by its record, as [`quit`] does.
+/// The real program goes on for long after its input and output are closed.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_quit_ends_the_run() {
+    let folder = Folder::new("quit");
+    let program = program(&folder.0, &[vec![]], "echo $$ > pid\nexec sleep 60\n");
+    let spec = spec(&folder.0, program);
+    let record = folder.0.join(RUNNING);
+    let pid = folder.0.join("pid");
+    let (_say, mut heard) = mpsc::channel(32);
+    let watch = Mutex::new(Watch::new("Sample"));
+    let project = project();
+    let weak = _say.downgrade();
+    let limit = Duration::from_secs(30);
+    let quit = async {
+        while std::fs::read_to_string(&pid).unwrap_or_default().is_empty() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        let record = record.clone();
+        assert!(
+            tokio::task::spawn_blocking(move || agent::end_leftover(&record))
+                .await
+                .unwrap()
+        );
+        assert!(!alive(&pid));
+    };
+    let run = drive(
+        spec,
+        limit,
+        &project,
+        &record,
+        (&watch, &|| {}),
+        weak,
+        &mut heard,
+    );
+    let (went, ()) = tokio::join!(run, quit);
+    assert!(went.is_err());
+}
+
+/// AC-5 (R-7): nothing of the task is in the arguments or the environment.
+#[test]
+fn the_command_line_holds_nothing_of_the_mail() {
+    use hyperme_core::deep::run::AgentAdapter;
+    let folder = Folder::new("line");
+    let (command, lines) = Claude::new(spec(&folder.0, folder.0.join("claude")))
+        .unwrap()
+        .open();
+    let told = format!("{:?} {:?} {}", command.args, command.env, lines.join(" "));
+    assert!(!told.contains("When does the export open?"));
 }

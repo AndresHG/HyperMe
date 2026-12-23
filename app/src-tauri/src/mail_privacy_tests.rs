@@ -512,7 +512,7 @@ async fn scenario(history: &Mutex<SqliteHistory>, gmail: &GmailWrite) {
         };
         let google = gmail.registry.get("google").unwrap();
         let shown = crate::mail_draft::card_view(&result, google, &gmail.account);
-        assert_eq!(shown.draft.as_ref().unwrap().notes.len(), 3);
+        assert_eq!(shown.draft.as_ref().unwrap().notes.len(), 4);
         tracing::warn!("deep draft: running {running:?}, result {shown:?}");
         let mut said = crate::mail_draft::said(&target);
         said.steps.push("Deep draft".to_owned());

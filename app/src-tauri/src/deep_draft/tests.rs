@@ -129,8 +129,8 @@ fn an_ask_shows_as_refused() {
     assert_eq!(lines[2], "A question, not answered · Which plan?");
 }
 
-/// AC-44, AC-45 (R-32): the result keeps the lists, the web beside the agent's own sources, with
-/// what to look at twice.
+/// AC-44, AC-45 (R-32): the result keeps the lists, with what to look at twice. The agent's own
+/// sources are apart from what HyperMe saw leave, which they could look like.
 #[test]
 fn the_result_keeps_its_lists_with_marks() {
     let reply = DeepReply {
@@ -144,21 +144,25 @@ fn the_result_keeps_its_lists_with_marks() {
     let titles: Vec<&str> = views.iter().map(|list| list.title.as_str()).collect();
     assert_eq!(
         titles,
-        ["Sources", "Refused"],
+        ["Sources", "On the web", "Refused"],
         "an empty list does not show"
     );
-    let sources: Vec<&str> = views[0].lines.iter().map(|l| l.text.as_str()).collect();
+    let lines =
+        |list: usize| -> Vec<&str> { views[list].lines.iter().map(|l| l.text.as_str()).collect() };
+    assert_eq!(lines(0), ["src/plan.md · the date"]);
     assert_eq!(
-        sources,
+        lines(1),
         [
-            "src/plan.md · the date",
             "Searched · invoice export formats",
             "Opened · https://docs.example.test/a",
         ]
     );
+    assert_eq!(
+        lines(2)[1],
+        r#"Bash · Claude Code refused it · {"command":"ls ~/work"}"#
+    );
     assert_eq!(views[0].lines[0].marked, ["src/plan.md"]);
     assert_eq!(views[0].lines[0].words, ["a path"]);
-    assert_eq!(views[1].lines.len(), 2);
 }
 
 /// AC-41: no object that fits says so, with Retry.

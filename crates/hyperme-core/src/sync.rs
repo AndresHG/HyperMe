@@ -2078,8 +2078,9 @@ fn selector(c: char) -> bool {
 /// second selector after it, or one after any other character, is dropped. A keycap such as
 /// `1️⃣` loses its selector and reaches the model as `1⃣`. The kept selector cannot hide a
 /// letter: it sits only after a symbol, never inside a word or a tag name, and [`as_read`] drops
-/// every selector for the tag-absence check. Stored and displayed text is untouched (#443).
-fn shown(text: &str) -> String {
+/// every selector for the tag-absence check. Stored and displayed text is untouched (#443), but
+/// for a deep task's reply, whose writer has read files (spec 507, R-32).
+pub(crate) fn shown(text: &str) -> String {
     use unicode_general_category::{GeneralCategory, get_general_category};
     let mut out = String::with_capacity(text.len());
     let mut after_base = false;

@@ -19,6 +19,9 @@ const PROFILE: &str = "profile";
 /// The longest line of the agent's that the card shows.
 const LINE_CHARS: usize = 300;
 
+/// The longest of what went to the web or was refused, which is shown whole (R-19).
+const WHOLE_CHARS: usize = 4000;
+
 /// What the agent gets, all through its standard input (R-7): HyperMe's fixed words, then the
 /// thread, the user's words, and their style and name, each in its fence. `words` is what the
 /// user said when they asked for the draft in Chat.
@@ -34,7 +37,8 @@ pub fn parts(read: &ReadForReply, words: Option<&str>, today: Date) -> Vec<Part>
     let task = format!(
         "Prepare the reply to the email thread below, for the user. They read your draft, edit it \
          and save it themselves. Today is {today}.\n\
-         Look up what the reply needs before you write: the files of this project first, then the \
+         Look up what the reply needs before you write: the files of this project first (when its \
+         folder has a CLAUDE.md, read that one before the others, for where things are), then the \
          connectors you have, then the web. You can only read. A call that writes, sends or runs \
          something is refused, and so is a web search or address that holds words of the mail or of \
          a file: search in general words of your own, and when a call is refused, go on without it. \
@@ -101,7 +105,8 @@ impl std::fmt::Debug for DeepReply {
 }
 
 /// Reads an object that fits [`schema`]. None when its body would not do for a quick draft
-/// either (R-33).
+/// either (R-33). What the user could not see in the body is taken out: the agent has read
+/// files, and a mail could have it carry one out that way.
 pub fn reply(result: &Value) -> Option<DeepReply> {
     let list = |name: &str| {
         result[name]
@@ -111,7 +116,7 @@ pub fn reply(result: &Value) -> Option<DeepReply> {
     };
     let text = |value: &Value| value.as_str().unwrap_or_default().to_owned();
     Some(DeepReply {
-        body: draft::checked(result["body"].as_str()?).ok()?,
+        body: draft::checked(&crate::sync::shown(result["body"].as_str()?)).ok()?,
         sources: list("sources")
             .iter()
             .map(|source| {
@@ -132,14 +137,23 @@ pub fn reply(result: &Value) -> Option<DeepReply> {
 /// Text the mail may have shaped, as one plain line of the card: nothing hidden or reordered in
 /// it, and not endless.
 pub fn shown(text: &str) -> String {
-    let plain: String = text
+    line_of(text, LINE_CHARS)
+}
+
+/// The same for what went to the web or was refused.
+pub fn shown_whole(text: &str) -> String {
+    line_of(text, WHOLE_CHARS)
+}
+
+fn line_of(text: &str, most: usize) -> String {
+    let plain: String = crate::sync::shown(text)
         .chars()
         .map(|c| if c.is_whitespace() { ' ' } else { c })
         .filter(|c| !is_hidden(*c))
         .collect();
     let plain = plain.split(' ').filter(|word| !word.is_empty());
     let line = plain.collect::<Vec<_>>().join(" ");
-    match line.char_indices().nth(LINE_CHARS) {
+    match line.char_indices().nth(most) {
         Some((end, _)) => format!("{}…", &line[..end]),
         None => line,
     }
@@ -265,6 +279,36 @@ mod tests {
         assert_eq!(reply.sources, ["a.md · the date"]);
         assert_eq!(reply.questions, ["Is it Friday?"]);
         assert!(!format!("{reply:?}").contains("Friday"));
+    }
+
+    /// AC-42 (R-32): nothing the user can't see is in the reply they save, nor in the lists: a
+    /// file could leave that way.
+    #[test]
+    fn nothing_hidden_is_in_a_reply() {
+        let hide = |text: &str| {
+            let tags = text
+                .chars()
+                .map(|c| char::from_u32(0xE0000 + u32::from(c)).unwrap());
+            tags.collect::<String>()
+        };
+        let secret = hide("quillfeather");
+        let given = json!({
+            "body": format!("Hi\u{200b} Sam,\n\tyes\u{202e}\u{e0100} \u{2764}\u{fe0f}.{secret}"),
+            "sources": [{"what": format!("a.md{secret}"), "why": "a\u{fe01}b"}],
+            "open_questions": [format!("Is it Friday?{secret}")],
+        });
+        let reply = reply(&given).unwrap();
+        assert_eq!(reply.body, "Hi Sam,\n\tyes \u{2764}\u{fe0f}.");
+        assert_eq!(reply.sources, ["a.md · ab"]);
+        assert_eq!(reply.questions, ["Is it Friday?"]);
+        assert_eq!(shown_whole(&"a".repeat(3000)).len(), 3000);
+    }
+
+    /// The contract check on 2.1.352: a run does not read the project's rules by itself.
+    #[test]
+    fn the_agent_is_told_to_read_the_projects_rules() {
+        let parts = parts(&read(), None, time::macros::date!(2026 - 12 - 23));
+        assert!(matches!(&parts[0], Part::Task(task) if task.contains("CLAUDE.md")));
     }
 
     /// AC-40 (R-32): links, keys and paths are marked; ordinary words are not.

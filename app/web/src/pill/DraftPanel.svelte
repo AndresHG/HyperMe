@@ -265,8 +265,8 @@
     {:else if draft}
       <Button variant="primary" disabled={!draft.ready} onclick={() => commands.cardCommandMain(card.serial)}>{card.main}</Button>
       <Button onclick={() => commands.cardDraftEdit(card.serial)}>Edit</Button>
-      <Button onclick={() => commands.cardCommandMore(card.serial)}>More</Button>
       {#if card.second}<Button onclick={() => commands.cardCommandSecond(card.serial)}>{card.second}</Button>{/if}
+      <Button onclick={() => commands.cardCommandMore(card.serial)}>More</Button>
       <span class="end"><Button onclick={() => commands.cardDraftDrop(card.serial)}>Drop</Button></span>
     {:else}
       {#if working && !deep}
@@ -298,8 +298,10 @@
   .draft-text { flex: 1; min-height: 0; overflow-y: auto; padding: var(--space-2) var(--space-4); line-height: var(--leading-line); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
   .draft-text mark { background: var(--color-accent-soft); color: var(--color-accent-text); border-radius: var(--radius-small); padding: 0 var(--space-1); }
   .more-actions { display: flex; gap: var(--space-2); padding: 0 var(--space-4) var(--space-2); }
-  /* Spec 507 R-32: the lists take at most ten lines, then scroll by themselves. */
-  .notes { flex: none; max-height: calc(10 * var(--leading-line)); overflow-y: auto; padding: 0 var(--space-4) var(--space-2); font-size: var(--text-subheadline); line-height: var(--leading-line); color: var(--color-label-secondary); overflow-wrap: anywhere; user-select: text; }
+  /* Spec 507 R-32: the lists take at most ten lines, then scroll by themselves. The reply, which is
+     what is saved, keeps four lines whatever they hold. */
+  .draft-text { min-height: calc(4 * var(--leading-line)); }
+  .notes { flex: 0 1 auto; min-height: calc(2 * var(--leading-line)); max-height: calc(10 * var(--leading-line)); overflow-y: auto; padding: 0 var(--space-4) var(--space-2); font-size: var(--text-subheadline); line-height: var(--leading-line); color: var(--color-label-secondary); overflow-wrap: anywhere; user-select: text; }
   .notes h2 { margin: 0; font: var(--weight-semibold) var(--text-subheadline) var(--font-system); line-height: var(--leading-line); color: var(--color-label); }
   .notes .marked { color: var(--color-orange-text); }
   /* Answer 8: at most four 20 pt lines, then the block scrolls by itself. */
@@ -322,6 +324,7 @@
   .state.failed .state-line { color: var(--color-red-text); display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
   /* Spec 507 R-19: the run's lines, the time and the last step first. */
   .state.run { overflow-y: auto; }
+  .state.run .state-line { padding-left: var(--space-4); text-indent: calc(-1 * var(--space-4)); }
   .state.quiet.run .state-line:first-child { color: var(--color-label); }
   /* Answer 9: one left-aligned line, the hint at its right; no height when it has nothing. */
   footer { flex: none; display: flex; align-items: center; gap: var(--space-2); min-height: var(--leading-line); padding: var(--space-1) var(--space-4); font-size: var(--text-subheadline); line-height: var(--leading-line); color: var(--color-label-secondary); }

@@ -16,7 +16,7 @@ use hyperme_platform::agent::{self, NotStarted, Say};
 use tauri::{AppHandle, Manager};
 use tokio::sync::mpsc;
 
-use super::{ALREADY_RUNNING, Ready, Step, Watch, failure_view, start_view, stopped_view};
+use super::{ALREADY_RUNNING, Ready, Step, Told, Watch, failure_view, start_view, stopped_view};
 use crate::mail_draft::{self, DraftCard, Target, failed_view, label_of};
 use crate::pill::CommandView;
 use crate::runtime;
@@ -50,6 +50,15 @@ pub fn launch(app: &AppHandle) {
     });
 }
 
+/// At the end of HyperMe, which drops nothing: ends the run that lives. Claude Code would go on
+/// without its host.
+pub fn quit(app: &AppHandle) {
+    let record = runtime::data_dir(app).join(RUNNING);
+    if record.exists() && agent::end_leftover(&record) {
+        tracing::info!("deep draft: ended with HyperMe");
+    }
+}
+
 /// ⌘↵ or Deep draft on a quick Draft's card: the start card, unless the card was closed or
 /// another came while Claude Code was looked at.
 pub fn pressed(app: &AppHandle, card: DraftCard, mut said: Said) {
@@ -70,14 +79,14 @@ pub fn pressed(app: &AppHandle, card: DraftCard, mut said: Said) {
 pub async fn main(app: &AppHandle, step: Step, said: Said) -> Option<Next> {
     match step {
         Step::Failed(target) => Some(start_card(app, target, said).await),
-        Step::Start(target) => {
+        Step::Start(target, told) => {
             let Some(id) = runtime::draft_write_begins(app, &target.account) else {
                 voice_commands::ended(app, End::Dropped, &said, None);
                 let mut view = runtime::writing_view(app);
                 view.note = Some(ALREADY_RUNNING.to_owned());
                 return Some((Command::Notice(None), view));
             };
-            let (step, mut view) = run(app, id, target, said).await;
+            let (step, mut view) = run(app, id, target, *told, said).await;
             view.write = std::num::NonZeroU64::new(id);
             Some((step, view))
         }
@@ -104,14 +113,24 @@ async fn start_card(app: &AppHandle, target: Target, said: Said) -> Next {
         Ok(found) => found,
         Err(why) => return off(app, said, &why),
     };
-    let ready = look(app, given.as_deref()).await;
-    let view = start_view(&project, &ready.0);
-    if view.main.is_none() {
-        // Nothing to start: the card only says why.
-        voice_commands::ended(app, End::Failed, &said, None);
-        return (Command::Notice(None), view);
+    let (ready, _) = look(app, given.as_deref()).await;
+    told(app, target, project, &ready, said)
+}
+
+fn told(app: &AppHandle, target: Target, project: DeepProject, ready: &Ready, said: Said) -> Next {
+    let view = start_view(&project, ready);
+    match ready {
+        Ready::Yes(sign_in) if view.main.is_some() => {
+            let sign_in = *sign_in;
+            let told = Box::new(Told { project, sign_in });
+            (deep(Step::Start(target, told), said), view)
+        }
+        _ => {
+            // Nothing to start: the card only says why.
+            voice_commands::ended(app, End::Failed, &said, None);
+            (Command::Notice(None), view)
+        }
     }
-    (deep(Step::Start(target), said), view)
 }
 
 fn off(app: &AppHandle, said: Said, why: &str) -> Next {
@@ -169,17 +188,22 @@ async fn look(app: &AppHandle, given: Option<&str>) -> (Ready, Option<(PathBuf, 
 enum Not {
     Stopped,
     /// A card of its own.
-    View(CommandView),
+    View(Box<CommandView>),
+    /// It is no longer as the start card told: that card again.
+    Changed(Ready),
     /// In a line, before Claude Code was started.
     Before(String),
 }
 
 /// The run `id`, from Enter to the card with its reply.
-async fn run(app: &AppHandle, id: u64, target: Target, said: Said) -> Next {
+async fn run(app: &AppHandle, id: u64, target: Target, was: Told, said: Said) -> Next {
     let (given, project) = match project(app) {
         Ok(found) => found,
         Err(why) => return off(app, said, &why),
     };
+    if project != was.project {
+        return start_card(app, target, said).await;
+    }
     let (say, mut heard) = mpsc::channel(32);
     let weak = say.downgrade();
     let running = Running::start(app, id, &project.name, say);
@@ -187,7 +211,7 @@ async fn run(app: &AppHandle, id: u64, target: Target, said: Said) -> Next {
         biased;
         // Nothing is said before the run listens but that it is over.
         _ = heard.recv() => Err(Not::Stopped),
-        ready = prepare(app, &target, given.as_deref(), &project) => ready,
+        ready = prepare(app, &target, given.as_deref(), &was) => ready,
     };
     let went = match went {
         Ok((spec, connector, read)) => {
@@ -209,9 +233,10 @@ async fn run(app: &AppHandle, id: u64, target: Target, said: Said) -> Next {
         Err(Not::Stopped) => {
             tracing::info!("deep draft: stopped");
             // Said already where it was stopped: this result is no longer wanted.
-            (deep(Step::Start(target), said), stopped_view())
+            (deep(Step::Failed(target), said), stopped_view())
         }
-        Err(Not::View(view)) => (deep(Step::Failed(target), said), view),
+        Err(Not::Changed(ready)) => told(app, target, project, &ready, said),
+        Err(Not::View(view)) => (deep(Step::Failed(target), said), *view),
         Err(Not::Before(why)) => (
             deep(Step::Failed(target), said),
             failed_view("No deep draft", &why, true),
@@ -264,13 +289,14 @@ async fn prepare(
     app: &AppHandle,
     target: &Target,
     given: Option<&str>,
-    project: &DeepProject,
+    told: &Told,
 ) -> Result<(RunSpec, String, ReadForReply), Not> {
     let before = Not::Before;
+    let project = &told.project;
     // Looked at again: it may have been updated since the card (R-12).
     let (ready, program) = look(app, given).await;
-    let (Ready::Yes(_), Some((program, version))) = (&ready, program) else {
-        return Err(Not::View(start_view(project, &ready)));
+    let Some((program, version)) = program.filter(|_| ready == Ready::Yes(told.sign_in)) else {
+        return Err(Not::Changed(ready));
     };
     let account = account(app).ok_or_else(|| before("There is no home folder".to_owned()))?;
     let mut folders = Vec::new();
@@ -303,6 +329,11 @@ async fn prepare(
     .ok_or_else(|| before("The mail was not read in time".to_owned()))?
     .map_err(|error| before(error.words(label_of(&target.account))))?;
 
+    // Once more, since the read may have waited: what starts is what passed the check.
+    let record = runtime::data_dir(app).join(CHECKED);
+    if Checked::version_of(&record, &program, OURS).as_ref() != Some(&version) {
+        return Err(Not::Changed(Ready::Unchecked(None)));
+    }
     let words = target.chat.as_ref().map(|chat| chat.words.as_str());
     let input = deep::parts(&read, words, today);
     let spec = RunSpec {
@@ -365,12 +396,12 @@ async fn drive(
         Action::Done(result) => {
             last = Some(
                 deep::reply(&result.0)
-                    .ok_or_else(|| Not::View(failure_view(Failure::NoResult, project))),
+                    .ok_or_else(|| Not::View(Box::new(failure_view(Failure::NoResult, project)))),
             );
         }
         Action::Failed(failure) => {
             tracing::warn!("deep draft: {failure:?}");
-            last = Some(Err(Not::View(failure_view(failure, project))));
+            last = Some(Err(Not::View(Box::new(failure_view(failure, project)))));
         }
         Action::Write(_) | Action::Kill | Action::Close | Action::Hide => {}
     };

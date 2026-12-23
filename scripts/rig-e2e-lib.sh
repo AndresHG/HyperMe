@@ -158,6 +158,8 @@ tests="$tests deep_draft_off_shows_nothing deep_draft_unchecked_version_refuses"
 tests="$tests deep_draft_esc_on_start_runs_nothing deep_draft_lands_and_saves_once"
 tests="$tests deep_draft_second_run_refused deep_draft_refuses_a_send deep_draft_web_line_shows"
 tests="$tests deep_draft_stop_saves_nothing deep_draft_no_object_offers_retry"
+# The last of its start, which it ends.
+tests="$tests deep_draft_quit_ends_the_run"
 tests="$tests the_google_stand_in_saw_nothing_forbidden restart_quits_a_test_copy"
 # The scenario's Google account (rig/google.rs) and the day answer's line when mail is not
 # updating (pill.rs, MAIL_OFF).
@@ -5313,6 +5315,8 @@ deep_unsaved() {
   if [ "$(calls_since "$1" create_draft)" -ne 0 ]; then echo "the stand-in received create_draft"; fi
   if ! until_n 10 deep_quiet; then echo "the agent is still running: $(pgrep -lf "$(deep_agent)/claude" | head -2)"; fi
 }
+# deep_works <runs before>: the agent has its task and lives, so a Stop has something to end.
+deep_works() { [ "$(deep_runs)" -gt "$1" ] && ! deep_quiet; }
 deep_quiet() { ! pgrep -f "$(deep_agent)/claude" > /dev/null; }
 
 # AC-1: with the switch off, a Draft's card offers nothing and nothing runs.
@@ -5402,7 +5406,8 @@ deep_draft_second_run_refused() {
   before=$(deep_runs)
   mark=$(record_count)
   why=$(deep_run "[{\"wait_ms\":60000}]")
-  if [ -z "$why" ] && ! until_n 20 pill_button "Stop"; then why="no Stop while it runs: $(pill_text)"; fi
+  if [ -z "$why" ] && ! until_n 20 deep_works "$before"; then why="the agent did not start: $(pill_text)"; fi
+  if [ -z "$why" ] && ! until_n 5 pill_button "Stop"; then why="no Stop while it runs: $(pill_text)"; fi
   if [ -z "$why" ]; then
     why=$(open_draft thread-t2 rig)
     until_n 10 page_has pill "A deep draft is already running" || why="no word that one runs: $(pill_text)"
@@ -5429,7 +5434,7 @@ deep_draft_refuses_a_send() {
   if [ -z "$why" ] && ! until_n 30 deep_landed; then why="no Draft after the refusals: $(pill_text)"; fi
   if [ -z "$why" ]; then
     press_pill "More"
-    until_n 10 page_has pill "Refused mail · send_message" || why="the refusal is not under More: $(pill_text)"
+    until_n 10 page_has pill "mail · send_message · Claude Code refused it" || why="the refusal is not under More: $(pill_text)"
   fi
   [ -n "$why" ] || why=$(deep_unsaved "$mark")
   clear_pill
@@ -5454,10 +5459,12 @@ deep_draft_web_line_shows() {
 
 # AC-46: Stop (Esc) ends the run: the card says so, nothing is saved, no process is left.
 deep_draft_stop_saves_nothing() {
-  local why mark
+  local why mark before
+  before=$(deep_runs)
   mark=$(record_count)
   why=$(deep_run "[{\"wait_ms\":60000}]")
-  if [ -z "$why" ] && ! until_n 20 pill_button "Stop"; then why="no Stop while it runs: $(pill_text)"; fi
+  if [ -z "$why" ] && ! until_n 20 deep_works "$before"; then why="the agent did not start: $(pill_text)"; fi
+  if [ -z "$why" ] && ! until_n 5 pill_button "Stop"; then why="no Stop while it runs: $(pill_text)"; fi
   if [ -z "$why" ]; then
     press_pill "Stop"
     until_n 5 page_has pill "Stopped. Nothing was saved." || why="no word that it stopped: $(pill_text)"
@@ -5477,6 +5484,36 @@ deep_draft_no_object_offers_retry() {
   [ -n "$why" ] || why=$(deep_unsaved "$mark")
   clear_pill
   report deep_draft_no_object_offers_retry "$why"
+}
+
+# AC-46: HyperMe quits (Restart, which quits a test copy) while a run lives: the run ends with it.
+deep_draft_quit_ends_the_run() {
+  local why before
+  before=$(deep_runs)
+  why=$(deep_run "[{\"wait_ms\":60000}]")
+  if [ -z "$why" ] && ! until_n 20 deep_works "$before"; then why="the agent did not start: $(pill_text)"; fi
+  if [ -z "$why" ]; then
+    keep_keychain deep
+    open_home home
+    until_n 10 privacy_selects
+    js home "const s = document.querySelectorAll('#privacy select')[1]; s.value = 'unlimited';
+      s.dispatchEvent(new Event('change', {bubbles: true})); return s.value" > /dev/null
+    if ! until_n 10 banner; then
+      why="no Restart HyperMe after a setting was saved"
+    else
+      js home "document.querySelector('#banner button.main').click(); return true" > /dev/null
+      if ! until_n 15 gone; then
+        why="still running 15 s after Restart HyperMe"
+      else
+        wait "$pid"
+        pid=""
+        session=""
+        started=""
+        deep_quiet || why="the agent outlived HyperMe"
+      fi
+    fi
+  fi
+  report deep_draft_quit_ends_the_run "$why"
 }
 
 # start_of <test>: the start a test runs in (scripts/rig-e2e.sh): `main`, `slow` or `two`; none
