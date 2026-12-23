@@ -27,6 +27,15 @@ pub struct Model {
 
 impl Model {
     pub async fn start(turns: Vec<Turn>) -> io::Result<Model> {
+        Model::serve(turns, None).await
+    }
+
+    /// One that answers every request with an error of this status and kind.
+    pub async fn refusing(status: u16, kind: &'static str) -> io::Result<Model> {
+        Model::serve(Vec::new(), Some((status, kind))).await
+    }
+
+    async fn serve(turns: Vec<Turn>, refusal: Option<(u16, &'static str)>) -> io::Result<Model> {
         let listener = TcpListener::bind(("127.0.0.1", 0)).await?;
         let port = listener.local_addr()?.port();
         let asked: Arc<Mutex<Vec<Value>>> = Arc::default();
@@ -35,7 +44,7 @@ impl Model {
             while let Ok((stream, _)) = listener.accept().await {
                 let (turns, record) = (Arc::clone(&turns), Arc::clone(&record));
                 let answer = service_fn(move |request| {
-                    answer(request, Arc::clone(&turns), Arc::clone(&record))
+                    answer(request, Arc::clone(&turns), refusal, Arc::clone(&record))
                 });
                 tokio::spawn(http1::Builder::new().serve_connection(TokioIo::new(stream), answer));
             }
@@ -66,6 +75,7 @@ impl Drop for Model {
 async fn answer(
     request: Request<Incoming>,
     turns: Arc<Vec<Turn>>,
+    refusal: Option<(u16, &'static str)>,
     record: Arc<Mutex<Vec<Value>>>,
 ) -> Result<Response<Full<Bytes>>, Infallible> {
     let reply = |status: StatusCode, kind: &str, body: String| {
@@ -87,6 +97,15 @@ async fn answer(
         Err(_) => Value::Null,
     };
     record.lock().unwrap().push(body.clone());
+    if let Some((status, kind)) = refusal {
+        let error = json!({"type": "error", "error": {"type": kind, "message": "not now"}});
+        let status = StatusCode::from_u16(status).unwrap();
+        let mut answer = reply(status, "application/json", error.to_string());
+        // As the API says when another try would give the same.
+        let again = hyper::header::HeaderValue::from_static("false");
+        answer.headers_mut().insert("x-should-retry", again);
+        return Ok(answer);
+    }
     if counting {
         let body = json!({"input_tokens": 10}).to_string();
         return Ok(reply(StatusCode::OK, "application/json", body));

@@ -33,19 +33,48 @@ pub(super) fn lives(group: libc::pid_t) -> bool {
 pub struct Leftover {
     group: libc::pid_t,
     started: u64,
+    /// The rest of the group when the run was asked to end, each with its start: one of them may
+    /// outlive the leader, and while it does no other group gets this number.
+    others: Vec<(libc::pid_t, u64)>,
 }
 
 impl Leftover {
     /// The leader of `group` as the system knows it now. None when it is gone.
     pub(super) fn of(group: libc::pid_t) -> Option<Leftover> {
-        let started = started(group)?;
-        Some(Leftover { group, started })
+        let (_, started) = place(group)?;
+        Some(Leftover {
+            group,
+            started,
+            others: Vec::new(),
+        })
+    }
+
+    /// The same, with who is in the group now.
+    pub(super) fn with_others(&self) -> Leftover {
+        let others = members(self.group).into_iter();
+        let others = others.filter(|pid| *pid != self.group).filter_map(|pid| {
+            let (group, started) = place(pid)?;
+            (group == self.group).then_some((pid, started))
+        });
+        Leftover {
+            others: others.collect(),
+            ..self.clone()
+        }
+    }
+
+    /// Whether one of its processes still lives in it, so the group is the one written down.
+    fn lives(&self) -> bool {
+        let leader = place(self.group).is_some_and(|(_, started)| started == self.started);
+        let still =
+            |&(pid, started): &(libc::pid_t, u64)| place(pid) == Some((self.group, started));
+        leader || self.others.iter().any(still)
     }
 
     pub(super) fn write(&self, file: &Path) -> io::Result<()> {
         let line = json!({
             "group": self.group,
             "started": self.started,
+            "others": self.others,
         });
         write_atomically(file, &line.to_string())
     }
@@ -55,16 +84,17 @@ impl Leftover {
         Some(Leftover {
             group: line["group"].as_i64()?.try_into().ok()?,
             started: line["started"].as_u64()?,
+            others: serde_json::from_value(line["others"].clone()).unwrap_or_default(),
         })
     }
 }
 
-/// At launch: ends the run a crash left behind, if its leader is still the process that was
+/// At launch: ends the run a crash left behind, if a process of it is still the one that was
 /// written down, and removes the note. Whether there was one to end.
 pub fn end_leftover(file: &Path) -> bool {
     let found = Leftover::read(file)
-        .filter(|leader| Leftover::of(leader.group).as_ref() == Some(leader))
-        .map(|leader| leader.group);
+        .filter(|run| run.group > 1 && run.lives())
+        .map(|run| run.group);
     if let Some(group) = found {
         for sent in [libc::SIGTERM, libc::SIGKILL] {
             signal(group, sent);
@@ -81,10 +111,36 @@ pub fn end_leftover(file: &Path) -> bool {
     found.is_some()
 }
 
-/// When a process started, in the system's own unit.
+/// Who is in a group. Not all of a very large one.
 #[cfg(target_os = "macos")]
 #[allow(unsafe_code)]
-fn started(pid: libc::pid_t) -> Option<u64> {
+fn members(group: libc::pid_t) -> Vec<libc::pid_t> {
+    /// `PROC_PGRP_ONLY` of `sys/proc_info.h`.
+    const BY_GROUP: u32 = 2;
+    let mut pids: Vec<libc::pid_t> = vec![0; 1024];
+    let size = size_of_val(pids.as_slice()) as libc::c_int;
+    let of = group.unsigned_abs();
+    // SAFETY: the list is as long as the size given with it.
+    let read = unsafe { libc::proc_listpids(BY_GROUP, of, pids.as_mut_ptr().cast(), size) };
+    let found = usize::try_from(read).unwrap_or(0) / size_of::<libc::pid_t>();
+    pids.truncate(found);
+    pids.retain(|pid| *pid > 0);
+    pids
+}
+
+#[cfg(not(target_os = "macos"))]
+fn members(group: libc::pid_t) -> Vec<libc::pid_t> {
+    let entries = std::fs::read_dir("/proc").into_iter().flatten().flatten();
+    entries
+        .filter_map(|entry| entry.file_name().to_str()?.parse().ok())
+        .filter(|&pid| place(pid).is_some_and(|(of, _)| of == group))
+        .collect()
+}
+
+/// The group a process is in and when it started, in the system's own unit.
+#[cfg(target_os = "macos")]
+#[allow(unsafe_code)]
+fn place(pid: libc::pid_t) -> Option<(libc::pid_t, u64)> {
     let size = size_of::<libc::proc_bsdinfo>() as libc::c_int;
     // SAFETY: a struct of numbers and byte arrays, for which zeros are a value.
     let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
@@ -92,12 +148,16 @@ fn started(pid: libc::pid_t) -> Option<u64> {
     let read =
         unsafe { libc::proc_pidinfo(pid, libc::PROC_PIDTBSDINFO, 0, (&raw mut info).cast(), size) };
     let started = info.pbi_start_tvsec * 1_000_000 + info.pbi_start_tvusec;
-    (read == size).then_some(started)
+    let group = libc::pid_t::try_from(info.pbi_pgid).ok()?;
+    (read == size).then_some((group, started))
 }
 
 #[cfg(not(target_os = "macos"))]
-fn started(pid: libc::pid_t) -> Option<u64> {
+fn place(pid: libc::pid_t) -> Option<(libc::pid_t, u64)> {
     let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
-    // The name, in brackets, may hold spaces; the start time is the 20th field after it.
-    stat.rsplit_once(") ")?.1.split(' ').nth(19)?.parse().ok()
+    // The name, in brackets, may hold spaces; the group is the 3rd field after it, and the start
+    // time the 20th.
+    let mut fields = stat.rsplit_once(") ")?.1.split(' ').skip(2);
+    let group = fields.next()?.parse().ok()?;
+    Some((group, fields.nth(16)?.parse().ok()?))
 }

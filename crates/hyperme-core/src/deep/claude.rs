@@ -53,6 +53,8 @@ pub struct Claude {
     open: BTreeMap<String, String>,
     /// Asks that reached the card (R-29).
     asks: u32,
+    /// What the last message of the agent's says went wrong, when it is an error's.
+    refused: Option<Failure>,
     unknown_lines: u32,
     unreadable: u32,
 }
@@ -110,6 +112,7 @@ impl Claude {
             requests: BTreeSet::new(),
             open: BTreeMap::new(),
             asks: 0,
+            refused: None,
             unknown_lines: 0,
             unreadable: 0,
         })
@@ -373,6 +376,11 @@ impl Claude {
     /// The calls the agent announces. One that would run on Anthropic's side, out of `decide`'s
     /// sight, ends the run.
     fn announced(&mut self, message: &Value) -> Vec<Effect> {
+        self.refused = match message["error"].as_str() {
+            Some("authentication_failed") => Some(Failure::SignIn),
+            Some("rate_limit" | "billing_error") => Some(Failure::Limit),
+            _ => None,
+        };
         for block in blocks(message) {
             let kind = block["type"].as_str().unwrap_or_default();
             if kind == "tool_use" {
@@ -485,7 +493,7 @@ impl Claude {
             Some("error_max_structured_output_retries") => Failure::NoResult,
             Some("error_max_turns") => Failure::Turns,
             Some("error_max_budget_usd") => Failure::Budget,
-            _ => Failure::Agent,
+            _ => self.refused.unwrap_or(Failure::Agent),
         };
         self.fail(failure)
     }

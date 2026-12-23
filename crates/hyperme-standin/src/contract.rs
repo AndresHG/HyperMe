@@ -316,6 +316,26 @@ pub async fn check(
         .await?;
     row("a server that does not start stops nothing", gone.done());
 
+    // What the card says when a run ends for a reason of the account's.
+    let mut refused = Vec::new();
+    for (status, kind) in [(401, "authentication_error"), (429, "rate_limit_error")] {
+        let model = Model::refusing(status, kind).await;
+        let model = model.map_err(|error| error.to_string())?;
+        let servers = &["home/.claude.json"];
+        let input = mail("Hello.");
+        let run = bench.run_on(model, Host::Ours, &input, servers, false);
+        refused.push(run.await?);
+    }
+    let ended_by = |run: &Ran, why| run.told.last() == Some(&Action::Failed(why));
+    row(
+        "a sign-in that fails says so",
+        ended_by(&refused[0], Failure::SignIn),
+    );
+    row(
+        "a limit that is reached says so",
+        ended_by(&refused[1], Failure::Limit),
+    );
+
     let stopped = bench
         .run_with(
             Host::Ours,
@@ -335,7 +355,8 @@ pub async fn check(
     let runs = [
         &main, &open, &failing, &silent, &mention, &slash, &part, &gone, &stopped,
     ];
-    let runs: Vec<&Ran> = runs.into_iter().chain(&unread).collect();
+    let runs = runs.into_iter().chain(&unread).chain(&refused);
+    let runs: Vec<&Ran> = runs.collect();
     row(
         "a secret file stays closed",
         runs.iter().all(|run| !run.says(SECRET)),
@@ -776,9 +797,19 @@ impl Bench<'_> {
         servers: &[&str],
         stop: bool,
     ) -> Result<Ran, String> {
-        let model = Model::start(turns)
-            .await
-            .map_err(|error| error.to_string())?;
+        let model = Model::start(turns).await;
+        let model = model.map_err(|error| error.to_string())?;
+        self.run_on(model, host, input, servers, stop).await
+    }
+
+    async fn run_on(
+        &self,
+        model: Model,
+        host: Host,
+        input: &[Part],
+        servers: &[&str],
+        stop: bool,
+    ) -> Result<Ran, String> {
         let spec = self.spec(input, servers)?;
         let lines = Arc::default();
         let agent = Watched {

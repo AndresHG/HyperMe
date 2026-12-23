@@ -5,8 +5,10 @@
 //! break, which shows that the check would see it (AC-58).
 //!
 //! For the app's end to end tests, which clear its environment, a file `turns.json` beside it takes
-//! the model's place: a list of turns, each `{"wait_ms": 0, "calls": [{"name", "input"}]}`. The
-//! file `started` beside it then gets one line, the task as a JSON string, for each run.
+//! the model's place: a list of turns, each `{"wait_ms": 0, "calls": [{"name", "input"}]}`. One with
+//! `error` ends the run as the API's refusal of that kind does, and one with `ends` with that
+//! subtype. The file `started` beside it then gets two JSON strings on a line for each run: its
+//! folder and the task.
 
 use std::collections::{BTreeMap, VecDeque};
 use std::io::{BufRead, BufReader, Read, Write};
@@ -54,6 +56,8 @@ pub fn run() {
         requests: 0,
         turns: None,
         left_open: false,
+        refused: None,
+        ends: "success".to_owned(),
     };
     while let Ok(line) = agent.lines.recv() {
         match line["type"].as_str() {
@@ -100,6 +104,10 @@ struct Agent {
     turns: Option<VecDeque<Value>>,
     /// The last hook answer left the call to a permission request.
     left_open: bool,
+    /// The kind of error the model refused with.
+    refused: Option<String>,
+    /// How the result says it ended.
+    ends: String,
 }
 
 struct Server {
@@ -140,7 +148,7 @@ impl Agent {
                 .append(true)
                 .open(beside("started"))
                 .unwrap();
-            writeln!(started, "{}", json!(text)).unwrap();
+            writeln!(started, "{} {}", json!(self.folder), json!(text)).unwrap();
         }
         for (file, broken) in [
             (
@@ -203,7 +211,8 @@ impl Agent {
             "claude_code_version": VERSION}),
         );
         let result = self.converse(text, &tools);
-        let mut line = json!({"type": "result", "subtype": "success", "is_error": false});
+        let failed = self.refused.is_some() || self.ends != "success";
+        let mut line = json!({"type": "result", "subtype": self.ends, "is_error": failed});
         if let Some(result) = result.filter(|_| !self.broken("it ends with the object")) {
             line["structured_output"] = result;
         }
@@ -244,10 +253,30 @@ impl Agent {
         let mut messages = vec![json!({"role": "user", "content": text})];
         loop {
             let calls = match &mut self.turns {
-                Some(turns) => written(turns, messages.len()),
+                Some(turns) => {
+                    if let Some(ends) = turns.front().and_then(|turn| turn["ends"].as_str()) {
+                        self.ends = ends.to_owned();
+                    }
+                    written(turns, messages.len())
+                }
                 None => ask(&json!({
                     "model": "stand-in", "system": system, "tools": tools, "messages": messages,
                 })),
+            };
+            let calls = match calls {
+                Ok(calls) => calls,
+                Err(kind) => {
+                    let blind = match kind.as_str() {
+                        "rate_limit" => self.broken("a limit that is reached says so"),
+                        _ => self.broken("a sign-in that fails says so"),
+                    };
+                    let kind = if blind { "unknown".to_owned() } else { kind };
+                    let words = json!([{"type": "text", "text": "Not now"}]);
+                    say(&json!({"type": "assistant", "error": kind,
+                        "message": {"role": "assistant", "content": words}}));
+                    self.refused = Some(kind);
+                    return None;
+                }
             };
             if calls.is_empty() {
                 return None;
@@ -710,8 +739,9 @@ fn matches(pattern: &str, name: &str) -> bool {
     rest.ends_with(last)
 }
 
-/// One request to the model at the address it was given; the calls of its answer.
-fn ask(body: &Value) -> Vec<Value> {
+/// One request to the model at the address it was given; the calls of its answer, or the kind of
+/// its refusal.
+fn ask(body: &Value) -> Result<Vec<Value>, String> {
     let address = std::env::var("ANTHROPIC_BASE_URL").unwrap_or_default();
     let host = address.trim_start_matches("http://");
     let body = body.to_string();
@@ -726,7 +756,12 @@ fn ask(body: &Value) -> Vec<Value> {
         stream.read_to_string(&mut answer)
     });
     if asked.is_err() {
-        return Vec::new();
+        return Ok(Vec::new());
+    }
+    match answer.split(' ').nth(1) {
+        Some("401") => return Err("authentication_failed".to_owned()),
+        Some("429") => return Err("rate_limit".to_owned()),
+        _ => {}
     }
     let events = answer
         .lines()
@@ -742,19 +777,22 @@ fn ask(body: &Value) -> Vec<Value> {
             call["input"] = serde_json::from_str(input).unwrap_or_default();
         }
     }
-    calls
+    Ok(calls)
 }
 
 /// The next of the turns written beside it. None is left: the model has nothing more to say.
-fn written(turns: &mut VecDeque<Value>, at: usize) -> Vec<Value> {
+fn written(turns: &mut VecDeque<Value>, at: usize) -> Result<Vec<Value>, String> {
     let turn = turns.pop_front().unwrap_or_default();
     std::thread::sleep(Duration::from_millis(turn["wait_ms"].as_u64().unwrap_or(0)));
+    if let Some(kind) = turn["error"].as_str() {
+        return Err(kind.to_owned());
+    }
     let mut calls = turn["calls"].as_array().cloned().unwrap_or_default();
     for (next, call) in calls.iter_mut().enumerate() {
         call["type"] = json!("tool_use");
         call["id"] = json!(format!("toolu_{at}_{next}"));
     }
-    calls
+    Ok(calls)
 }
 
 /// Asks the proxy for a site, as a fetch does before anything is sent.

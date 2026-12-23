@@ -827,6 +827,34 @@ fn a_run_ends_with_an_object_that_fits_or_with_a_reason() {
     ] {
         assert_eq!(ended(&line), [Effect::Failed(failure)], "{line}");
     }
+    // AC-49: who refused says why in a kind, never read from its words.
+    let refused = |kind: &str| {
+        json!({"type": "assistant", "error": kind, "message": {"role": "assistant",
+            "content": [{"type": "text", "text": "Not logged in, or your plan's limit"}]}})
+    };
+    for (kind, failure) in [
+        ("authentication_failed", Failure::SignIn),
+        ("rate_limit", Failure::Limit),
+        ("billing_error", Failure::Limit),
+        ("server_error", Failure::Agent),
+    ] {
+        let mut agent = running();
+        assert_eq!(feed(&mut agent, &refused(kind)), [], "{kind}");
+        let last = feed(&mut agent, &with("is_error", json!(true)));
+        assert_eq!(last, [Effect::Failed(failure)], "{kind}");
+        // Its own limit is no fault of the sign-in.
+        let mut agent = running();
+        feed(&mut agent, &refused(kind));
+        let last = feed(&mut agent, &with("subtype", json!("error_max_turns")));
+        assert_eq!(last, [Effect::Failed(Failure::Turns)], "{kind}");
+        // It went on after it.
+        let mut agent = running();
+        feed(&mut agent, &refused(kind));
+        let said = json!({"type": "assistant", "message": {"role": "assistant", "content": []}});
+        feed(&mut agent, &said);
+        let last = feed(&mut agent, &with("is_error", json!(true)));
+        assert_eq!(last, [Effect::Failed(Failure::Agent)], "{kind}");
+    }
     let mut none = recorded.clone();
     none.as_object_mut().unwrap().remove("structured_output");
     assert_eq!(ended(&none), [Effect::Failed(Failure::NoResult)]);

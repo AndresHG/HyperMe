@@ -203,6 +203,8 @@ struct Process {
     /// Lines to write, in order. None once its input is closed.
     input: Option<mpsc::UnboundedSender<String>>,
     lines: mpsc::Receiver<String>,
+    /// Where it is written down, and what is.
+    noted: Option<(PathBuf, Leftover)>,
     /// When it was first asked to end.
     asked: Option<Instant>,
     ended: bool,
@@ -241,6 +243,7 @@ impl Process {
             group,
             input: Some(input),
             lines,
+            noted: None,
             asked: None,
             ended: false,
         })
@@ -249,9 +252,21 @@ impl Process {
     /// Writes it down for the next launch (R-43). One that has ended already needs no note.
     fn note(&mut self, record: &Path) -> io::Result<()> {
         match Leftover::of(self.group) {
-            Some(leader) => leader.write(record),
+            Some(leader) => {
+                leader.write(record)?;
+                self.noted = Some((record.to_owned(), leader));
+                Ok(())
+            }
             None if self.child.try_wait()?.is_some() => Ok(()),
             None => Err(io::Error::other("the system does not know the program")),
+        }
+    }
+
+    /// Writes down the whole group, once it is about to end: what it started may outlive it, and
+    /// HyperMe may be gone by then. The note of the leader stays when this one can't be written.
+    fn note_all(&self) {
+        if let Some((record, leader)) = &self.noted {
+            let _ = leader.with_others().write(record);
         }
     }
 
@@ -263,12 +278,16 @@ impl Process {
     }
 
     fn signal(&mut self, signal: libc::c_int) {
-        self.asked.get_or_insert_with(Instant::now);
+        if self.asked.is_none() {
+            self.note_all();
+            self.asked = Some(Instant::now());
+        }
         group::signal(self.group, signal);
     }
 
     /// Closes its input and lets it end by itself.
     async fn finish(&mut self) {
+        self.note_all();
         self.input = None;
         let _ = tokio::time::timeout(GRACE, self.child.wait()).await;
     }

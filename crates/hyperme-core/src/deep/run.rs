@@ -169,6 +169,10 @@ pub enum Failure {
     Turns,
     Budget,
     Time,
+    /// Nobody is signed in to the agent program, or not any more.
+    SignIn,
+    /// The user's plan or credits are used up.
+    Limit,
     /// The agent program failed or ended by itself.
     Agent,
 }

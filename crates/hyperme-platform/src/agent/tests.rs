@@ -630,6 +630,45 @@ fn a_leftover_is_ended_only_if_it_is_the_same_process() {
     assert!(!note.exists());
 }
 
+/// AC-50f: a tool server that outlives the run it belonged to is ended, though the leader is gone;
+/// another process with a number that was written down is not.
+#[tokio::test]
+async fn a_server_left_by_a_stopped_run_is_ended() {
+    let folder = Folder::new();
+    let note = folder.0.join("run.json");
+    // The leader ends when asked; what it started does not.
+    let script = "echo $$; /bin/sh -c 'trap \"\" TERM; echo $$; while :; do sleep 1; done' & wait";
+    let (leader, server) = (Mutex::new(0), Mutex::new(0));
+    let run = play(&folder, LONG, script, |action| {
+        let Action::Step(_) = action else { return None };
+        let first = *leader.lock().unwrap() == 0;
+        *if first { &leader } else { &server }.lock().unwrap() = number(action);
+        (!first).then_some(Say::Stop)
+    });
+    let quit = async {
+        while *server.lock().unwrap() == 0 || !gone(*leader.lock().unwrap()) {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        let server = *server.lock().unwrap();
+        assert!(!gone(server), "it did not outlive the run");
+        let kept = std::fs::read(&note).unwrap();
+        // With its number and another start it is another process.
+        let mut line: Value = serde_json::from_slice(&kept).unwrap();
+        for other in line["others"].as_array_mut().unwrap() {
+            other[1] = json!(1);
+        }
+        let changed = folder.0.join("changed.json");
+        std::fs::write(&changed, line.to_string()).unwrap();
+        assert!(!end_leftover(&changed));
+        assert!(!gone(server), "left alone");
+        let found = tokio::task::spawn_blocking(move || end_leftover(&note));
+        assert!(found.await.unwrap());
+        assert!(gone(server));
+    };
+    let (played, ()) = tokio::join!(run, quit);
+    assert_eq!(played.told.last(), Some(&Action::Stopped));
+}
+
 /// AC-8: the given path or the known folders, and only a file.
 #[test]
 fn the_program_is_found_without_a_path_variable() {

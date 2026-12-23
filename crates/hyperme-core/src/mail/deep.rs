@@ -24,6 +24,11 @@ const LINE_CHARS: usize = 300;
 /// The longest of what went to the web or was refused, which is shown whole (R-19).
 const WHOLE_CHARS: usize = 4000;
 
+/// Said when the user gave no words of their own: a reply they asked for is always written.
+const NO_REPLY: &str = "\nWhen the mail needs no reply at all (a newsletter, an automated notice, \
+    a receipt, a promotion), leave body empty and say in no_reply, in one short line, why. \
+    Otherwise leave no_reply out.";
+
 /// What the agent gets, all through its standard input (R-7): HyperMe's fixed words, then the
 /// thread, the user's words, and their style and name, each in its fence. `words` is what the
 /// user said when they asked for the draft in Chat.
@@ -64,7 +69,10 @@ pub fn parts(read: &ReadForReply, words: Option<&str>, today: Date) -> Vec<Part>
         profile = fence.name(),
     );
     let mut parts = vec![
-        Part::Task(task),
+        Part::Task(format!(
+            "{task}{}",
+            if words.is_none() { NO_REPLY } else { "" }
+        )),
         Part::Material(Private(wrapped.mail.join("\n\n"))),
     ];
     parts.extend(wrapped.words.map(|words| Part::Given(Private(words))));
@@ -85,6 +93,7 @@ pub fn schema() -> Option<ResultSchema> {
                 "properties": {"what": {"type": "string"}, "why": {"type": "string"}},
             }},
             "open_questions": {"type": "array", "maxItems": 10, "items": {"type": "string"}},
+            "no_reply": {"type": "string"},
         },
     }))
 }
@@ -104,6 +113,31 @@ impl std::fmt::Debug for DeepReply {
             .field("questions", &self.questions.len())
             .finish_non_exhaustive()
     }
+}
+
+/// What a run gave: a reply, or why the mail needs none. Its `Debug` holds no word of it.
+#[derive(Clone, PartialEq, Eq)]
+pub enum Answer {
+    Reply(DeepReply),
+    NoReply(String),
+}
+
+impl std::fmt::Debug for Answer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Answer::Reply(reply) => reply.fmt(f),
+            Answer::NoReply(_) => f.write_str("NoReply"),
+        }
+    }
+}
+
+/// Reads an object that fits [`schema`]: its reply ([`reply`]), or, where that is an answer
+/// (`may_be_none`: the user asked for none in their own words), why the mail needs none.
+pub fn answer(result: &Value, may_be_none: bool) -> Option<Answer> {
+    reply(result).map(Answer::Reply).or_else(|| {
+        let why = shown(result["no_reply"].as_str()?);
+        (may_be_none && !why.is_empty()).then_some(Answer::NoReply(why))
+    })
 }
 
 /// Reads an object that fits [`schema`]. None when its body would not do for a quick draft
@@ -357,6 +391,35 @@ mod tests {
         assert_eq!(reply.sources, ["a.md · the date"]);
         assert_eq!(reply.questions, ["Is it Friday?"]);
         assert!(!format!("{reply:?}").contains("Friday"));
+    }
+
+    /// AC-61 (R-44): that the mail needs no reply is an answer, with the reason, only where a quick
+    /// draft may say so too: never when the user asked for a reply in their own words.
+    #[test]
+    fn a_mail_may_need_no_reply() {
+        let schema = schema().unwrap();
+        let none = json!({
+            "body": "", "sources": [], "open_questions": [],
+            "no_reply": "A newsletter,\u{202e}\nwith no question.",
+        });
+        assert!(schema.accepts(&none));
+        let why = "A newsletter, with no question.";
+        let answer = answer(&none, true).unwrap();
+        assert_eq!(answer, Answer::NoReply(why.to_owned()));
+        assert!(!format!("{answer:?}").contains("newsletter"));
+        assert_eq!(super::answer(&none, false), None);
+        // A reply it wrote anyway is the reply; no words at all are neither.
+        let mut both = none.clone();
+        both["body"] = json!("Hi");
+        assert_eq!(super::answer(&both, true), reply(&both).map(Answer::Reply));
+        let mut neither = none;
+        neither["no_reply"] = json!(" \u{200b}");
+        assert_eq!(super::answer(&neither, true), None);
+        let task = |words| match &parts(&read(), words, time::macros::date!(2026 - 12 - 23))[0] {
+            Part::Task(task) => task.contains("no_reply"),
+            _ => panic!("no task"),
+        };
+        assert!(task(None) && !task(Some("say yes")));
     }
 
     /// AC-42 (R-32): nothing the user can't see is in the reply they save, nor in the lists: a
