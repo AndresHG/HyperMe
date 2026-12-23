@@ -54,7 +54,20 @@ pub fn who(asked: Asked<'_>, known: &[Known]) -> Who {
     let address = asked.address.map(|a| a.trim().to_lowercase());
     let Some(address) = address.filter(|a| !a.is_empty()) else {
         return match named {
-            Named::Fit(fits) => settle(fits, asked.present),
+            Named::Fit(fits) => match settle(fits.clone(), asked.present) {
+                Who::One(id)
+                    if fits
+                        .iter()
+                        .any(|k| k.id == id && starts_elsewhere(&said, k)) =>
+                {
+                    if fits.len() > 1 {
+                        Who::Ask(by_use(fits).into_iter().map(|k| k.id.clone()).collect())
+                    } else {
+                        offer(fits)
+                    }
+                }
+                found => found,
+            },
             Named::Near(near) => offer(by_use(near)),
             Named::No => close_to(&said, &known),
         };
@@ -111,9 +124,12 @@ fn within(domain: &str, of: &str) -> bool {
 
 /// A name's words as they are compared: without case, accents or tildes on the n, which people
 /// leave out.
-fn words(text: &str) -> Vec<String> {
+pub(super) fn words(text: &str) -> Vec<String> {
+    // An accent may be a character of its own after its letter, as in names of files on a Mac.
+    let joined = |c: &char| !('\u{300}'..='\u{36f}').contains(c);
+    let text: String = text.chars().filter(joined).collect();
     let plain = |w: String| w.replace('ñ', "n").replace('ç', "c");
-    folded_words(text).into_iter().map(plain).collect()
+    folded_words(&text).into_iter().map(plain).collect()
 }
 
 /// What was said, in order and without the words around a name.
@@ -190,80 +206,23 @@ impl Said {
     }
 }
 
-/// Given names that come second: with one of them, a name of three words has one surname. The
-/// commonest only: with another one, the second given name is taken for a surname.
-const SECOND: [&str; 30] = [
-    "José",
-    "María",
-    "Carlos",
-    "Luis",
-    "Antonio",
-    "Ángel",
-    "Alberto",
-    "Miguel",
-    "Ignacio",
-    "Pablo",
-    "Francisco",
-    "Jesús",
-    "Ramón",
-    "Eduardo",
-    "Enrique",
-    "Fernando",
-    "Elena",
-    "Isabel",
-    "Teresa",
-    "Belén",
-    "Ann",
-    "Anne",
-    "Jane",
-    "Lou",
-    "Louise",
-    "Marie",
-    "Alejandro",
-    "Daniel",
-    "Felipe",
-    "Carmen",
-];
-/// Given names another often follows. After one of them, a second word that is not in the list
-/// above may still be a given name.
-const FIRST: [&str; 11] = [
-    "José",
-    "Juan",
-    "María",
-    "Ana",
-    "Luis",
-    "Miguel",
-    "Víctor",
-    "Francisco",
-    "Carlos",
-    "Marco",
-    "Mary",
-];
-
 /// A person's name in its parts, without particles. With four words or more the first two are
-/// given names, as in "María Elena Fonseca Ruiz".
+/// given names, as in "María Elena Fonseca Ruiz". With three, the second may be either, and
+/// nothing here says which: see [`starts_elsewhere`].
 struct Parts {
     given: Vec<String>,
     surnames: Vec<String>,
-    /// Whether the first surname may be a second given name.
-    unsure: bool,
 }
 
 impl Parts {
     fn of(name: &str) -> Self {
         let mut given = without_particles(&words(name));
-        let listed = |list: &[&str], word: &String| list.iter().any(|n| words(n)[0] == *word);
-        let two = match given.as_slice() {
-            [_, second, _] => listed(&SECOND, second),
-            all => all.len() > 3,
-        };
-        let unsure = !two && given.len() == 3 && listed(&FIRST, &given[0]);
-        let surnames = given.split_off(if two { 2 } else { given.len().min(1) });
-        Self {
-            given,
-            surnames,
-            unsure,
-        }
+        let surnames = given.split_off(if given.len() > 3 {
+            2
+        } else {
+            given.len().min(1)
+        });
+        Self { given, surnames }
     }
 }
 
@@ -292,13 +251,35 @@ fn calls(said: &[String], known: &Known) -> bool {
         _ => false,
     };
     firsts.contains(&said)
-        || (!name.unsure && starts(&said, &name.surnames))
+        || starts(&said, &name.surnames)
         || (1..said.len()).any(|n| {
             let (first, last) = said.split_at(n);
             let whole = firsts.iter().any(|f| f == first);
             (whole && (starts(last, &name.surnames) || initial(last, &name.surnames)))
                 || (initial(first, &name.given) && starts(last, &name.surnames))
         })
+}
+
+/// Whether what was said starts with another word than the person's name and aliases do: a surname
+/// alone, or a second given name. By their shape the two are the same, "Soto" for Tina Soto and
+/// "Amaro Pinto" for José Amaro Pinto, and the second may be someone else, so neither is a link.
+fn starts_elsewhere(said: &Said, known: &Known) -> bool {
+    let first = |words: &[String]| without_particles(words).into_iter().next();
+    let Some(said_first) = first(&said.words) else {
+        return false;
+    };
+    let same = |name: String| {
+        name == said_first || (said_first.chars().count() == 1 && name.starts_with(&said_first))
+    };
+    known.kind == Kind::Person
+        && !names(known).any(|n| n == said.all || turned(&n, &said.words))
+        && !names(known).filter_map(|n| first(&n)).any(same)
+}
+
+/// A name as lists have it, the surnames first. With two words only, that may be someone else:
+/// Martín Alonso and Alonso Martín.
+fn turned(name: &[String], said: &[String]) -> bool {
+    name.len() > 2 && (1..name.len()).any(|at| [&name[at..], &name[..at]].concat() == said)
 }
 
 enum Named<'a> {
@@ -335,12 +316,7 @@ fn by_name<'a>(said: &Said, known: &[&'a Known]) -> Named<'a> {
         }
     }
     let may = |k: &Known| !said.project || k.kind == Kind::Context;
-    // As it is, or as lists have it: the surnames first. With two words only, that may be someone
-    // else: Martín Alonso and Alonso Martín.
-    let turned = |n: &[String]| {
-        n.len() > 2 && (1..n.len()).any(|at| [&n[at..], &n[..at]].concat() == *words)
-    };
-    let whole = |k: &Known| may(k) && names(k).any(|n| n == *words || turned(&n));
+    let whole = |k: &Known| may(k) && names(k).any(|n| n == *words || turned(&n, words));
     let exact = find(&whole);
     if words.len() > 1 && !exact.is_empty() {
         return Named::Fit(exact);
@@ -353,12 +329,7 @@ fn by_name<'a>(said: &Said, known: &[&'a Known]) -> Named<'a> {
         may(k) && k.kind == Kind::Organisation && names(k).any(|n| n.starts_with(words))
     };
     if !fits.is_empty() {
-        // So does a person whose second word may be that surname, or a given name.
-        let unsure = |k: &Known| {
-            let name = Parts::of(&k.name);
-            may(k) && k.kind == Kind::Person && name.unsure && name.surnames.starts_with(words)
-        };
-        let more = find(&|k| (begins(k) && !whole(k)) || (unsure(k) && !calls(words, k)));
+        let more = find(&|k| begins(k) && !whole(k));
         fits.extend(more);
         return Named::Fit(fits);
     }
