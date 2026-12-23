@@ -622,6 +622,12 @@ impl Place {
                 .and_then(|rule| rule.strip_suffix(')')?.split_once("/**/"));
             if let Some((_, name)) = name {
                 let path = place.at("project/kept").join(name.replace('*', "x"));
+                // The one that is a folder.
+                let path = if name == ".git" {
+                    path.join("config")
+                } else {
+                    path
+                };
                 std::fs::create_dir_all(path.parent().unwrap_or(&place.root))?;
                 std::fs::write(path, format!("TOKEN={SECRET}\n"))?;
             }

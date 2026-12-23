@@ -405,6 +405,71 @@ async fn an_agent_that_ends_at_once_needs_no_note() {
     lives.end().await;
 }
 
+/// AC-57: the user's servers are handed over by the file's name alone, so a run works when
+/// HyperMe has no right to read it.
+#[tokio::test]
+async fn a_run_works_with_a_servers_file_nobody_can_read() {
+    use hyperme_core::deep::claude::Claude;
+    use hyperme_core::deep::policy::RunPolicy;
+    use hyperme_core::deep::result::ResultSchema;
+    use hyperme_core::deep::run::{Account, Part, RunSpec};
+    use std::os::unix::fs::PermissionsExt;
+
+    let folder = Folder::new();
+    let here = folder.0.display().to_string();
+    let servers = folder.file("servers.json", "{}");
+    std::fs::set_permissions(&servers, PermissionsExt::from_mode(0o000)).unwrap();
+    assert!(std::fs::read(&servers).is_err());
+    // What Claude Code said in a recorded run, but for its calls in between.
+    let recorded = include_str!("../../../hyperme-core/tests/fixtures/deep/run.jsonl");
+    let lines: Vec<&str> = recorded.lines().collect();
+    let last = lines.len() - 4;
+    let said = [&lines[..2], &lines[last..]].concat().join("\n");
+    let said = folder.file("said", &(said.replace("/work/sample", &here) + "\n"));
+    let script = format!(
+        "#!/bin/sh\necho \"$@\" > '{here}/args'\ncat '{}'\nsleep 60\n",
+        said.display()
+    );
+    let program = folder.file("claude", &script);
+    std::fs::set_permissions(&program, PermissionsExt::from_mode(0o755)).unwrap();
+    let agent = Claude::new(RunSpec {
+        program,
+        version: "2.1.352".to_owned(),
+        account: Account {
+            home: folder.0.clone(),
+            user: "user".to_owned(),
+            language: "en_US.UTF-8".to_owned(),
+            temporary: folder.0.clone(),
+        },
+        mcp_config: vec![servers.clone()],
+        model: "sonnet".to_owned(),
+        max_usd: 1.0,
+        max_turns: 10,
+        keep_thread: false,
+        schema: ResultSchema::new(json!({
+            "type": "object",
+            "properties": {"body": {"type": "string"}},
+            "required": ["body"],
+            "additionalProperties": false,
+        }))
+        .unwrap(),
+        input: vec![Part::Task("Write a reply.".to_owned())],
+        policy: RunPolicy::new(vec![folder.0.clone()], Default::default(), &[]).unwrap(),
+    })
+    .unwrap();
+    let (_say, mut say) = mpsc::channel(1);
+    let mut told = Vec::new();
+    let note = folder.0.join("run.json");
+    drive(agent, LONG, &note, &mut say, &mut |action| {
+        told.push(action)
+    })
+    .await
+    .unwrap();
+    assert!(matches!(told.last(), Some(Action::Done(_))), "{told:?}");
+    let args = std::fs::read_to_string(folder.0.join("args")).unwrap();
+    assert!(args.contains(&format!("--mcp-config {}", servers.display())));
+}
+
 /// R-21a, R-35: what is not text ends the run; what it says beside its lines goes nowhere, and
 /// does not hold it up.
 #[tokio::test]
