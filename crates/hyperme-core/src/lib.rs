@@ -23,6 +23,7 @@ pub mod field_watch;
 pub mod geometry;
 pub mod health;
 pub mod hints;
+pub mod hyper_signals;
 pub mod lang;
 pub mod learning;
 pub mod llm;

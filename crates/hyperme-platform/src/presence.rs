@@ -28,8 +28,8 @@ use objc2::rc::Retained;
 use objc2::runtime::{NSObjectProtocol, ProtocolObject};
 use objc2_app_kit::{
     NSApplicationDidChangeScreenParametersNotification, NSWorkspace,
-    NSWorkspaceDidWakeNotification, NSWorkspaceScreensDidWakeNotification,
-    NSWorkspaceWillSleepNotification,
+    NSWorkspaceDidWakeNotification, NSWorkspaceScreensDidSleepNotification,
+    NSWorkspaceScreensDidWakeNotification, NSWorkspaceWillSleepNotification,
 };
 use objc2_core_foundation::{CFRetained, CFRunLoop, CFRunLoopSource, kCFRunLoopCommonModes};
 use objc2_foundation::{
@@ -167,10 +167,12 @@ impl MacPresence {
 
         // SAFETY: these are Foundation and AppKit's own constant strings.
         #[allow(unsafe_code)]
-        let (wake, sleep, clock, zone, power) = unsafe {
+        let (wake, sleep, displays_off, displays_on, clock, zone, power) = unsafe {
             (
                 NSWorkspaceDidWakeNotification,
                 NSWorkspaceWillSleepNotification,
+                NSWorkspaceScreensDidSleepNotification,
+                NSWorkspaceScreensDidWakeNotification,
                 NSSystemClockDidChangeNotification,
                 NSSystemTimeZoneDidChangeNotification,
                 NSProcessInfoPowerStateDidChangeNotification,
@@ -196,6 +198,20 @@ impl MacPresence {
             sleep,
             &tx,
             fixed(PresenceEvent::Asleep),
+        );
+        observe(
+            &mut observers,
+            &workspace,
+            displays_off,
+            &tx,
+            fixed(PresenceEvent::DisplaysOff),
+        );
+        observe(
+            &mut observers,
+            &workspace,
+            displays_on,
+            &tx,
+            fixed(PresenceEvent::DisplaysOn),
         );
         observe(
             &mut observers,
@@ -334,19 +350,22 @@ impl Presence for MacPresence {
     }
 }
 
-/// Posts the clock-change and zone-change notifications to this process's own default center,
+/// Posts the clock-change, zone-change and displays notifications to this process's own centers,
 /// for the probe's self-test. Nothing outside the process sees them.
 pub fn post_local_test_notifications() {
     let center = NSNotificationCenter::defaultCenter();
-    // SAFETY: Foundation's own constant strings.
+    let workspace = NSWorkspace::sharedWorkspace().notificationCenter();
+    // SAFETY: Foundation and AppKit's own constant strings.
     #[allow(unsafe_code)]
-    let names = unsafe {
+    let posts = unsafe {
         [
-            NSSystemClockDidChangeNotification,
-            NSSystemTimeZoneDidChangeNotification,
+            (&center, NSSystemClockDidChangeNotification),
+            (&center, NSSystemTimeZoneDidChangeNotification),
+            (&workspace, NSWorkspaceScreensDidSleepNotification),
+            (&workspace, NSWorkspaceScreensDidWakeNotification),
         ]
     };
-    for name in names {
+    for (center, name) in posts {
         // SAFETY: no object and no user info.
         #[allow(unsafe_code)]
         unsafe {
