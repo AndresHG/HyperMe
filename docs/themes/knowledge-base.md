@@ -35,6 +35,18 @@ Not here: recording and transcribing meetings (0.4), mail and its drafts
     was the reference and the judge, never a candidate.
   - **What reopens it**: Sonnet clearly worse through the API than in the sessions that measured it,
     or under the 97% floor for true facts on his real meetings.
+- **Telling, forgetting and asking** (owner, 23 December 2026, by button). Something sensitive he tells
+  Hyper is saved at once, marked private, with Undo; from a meeting it still waits for his yes ("Lo guarda
+  ya, privado"). Forget shows the chats and dictations that hold the fact, audio included, in the same
+  card, and he decides ("Me los enseña y pregunta"). With nothing saved, Hyper says so and, if it can,
+  answers in general, marked as not from his notes ("Lo dice y ayuda").
+- **More real sources** (owner, 23 December 2026): "No tengo más reuniones. Utilizar los correos y seguir
+  avanzando." Mail does not prove meetings: learning from meetings stays unproven, and off for him, until
+  there are recordings.
+- **Sonnet stays, and the meetings test is repeated later** (owner, 23 December 2026): "Cuando haya más
+  reuniones en el futuro volveremos a hacer benchmark, de momento así." **What reopens the test:** 16 or
+  more new recordings he agrees to. Its plan and rule are ready in
+  [models.md](../research/2026-12-22-knowledge-base/models.md), section 13; [#1280](https://github.com/AndresHG/hyperme/issues/1280) keeps it.
 
 ## Rules
 
@@ -48,10 +60,9 @@ Not here: recording and transcribing meetings (0.4), mail and its drafts
 
 ## Open questions
 
-- K-1 to K-9 (projects, tickets, what a deep task may be given) and Q-A, Q-C, Q-D (asking, private
-  facts, forgetting): [the draft spec](../../specs/12-knowledge-base/spec.md), section 11.
+- K-1 to K-9 (projects, tickets, what a deep task may be given): [the draft spec](../../specs/12-knowledge-base/spec.md), section 11.
 - Is Sonnet good enough on real meetings? 94% true (90 to 98) on four, under the floor. The test
-  is planned, and waits for meetings to use, in [models.md](../research/2026-12-22-knowledge-base/models.md), section 13.
+  on meetings waits for recordings ([#1280](https://github.com/AndresHG/hyperme/issues/1280)); its plan is in [models.md](../research/2026-12-22-knowledge-base/models.md), section 13.
 - The default model for other people, and the models for answering and preparing.
 - Speed and memory: the Rust measurement has not run.
 - Deep runs that extract facts ([#508](https://github.com/AndresHG/hyperme/issues/508)).

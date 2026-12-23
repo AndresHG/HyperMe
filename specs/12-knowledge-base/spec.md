@@ -1,7 +1,7 @@
 # The knowledge base: what Hyper knows about your work
 
 - **Status:** draft, 23 December 2026, revised once after the architect and the critic. Not approved: the
-  questions in section 11 are the owner's.
+  questions still open in section 11 are the owner's.
 - **Issue:** [#12](https://github.com/AndresHG/hyperme/issues/12). **Size:** L. **Version:** 0.6.
 - **Traces to:** V-6 to V-12 ([VISION.md](../../docs/VISION.md)); E-1 to E-12
   ([research](../../docs/research/2026-11-29-entities-and-graph.md), section 9.1); the owner's answers of
@@ -52,8 +52,8 @@ gets nothing (R-50).
 ### The folder
 
 - R-1. HyperMe shall keep the knowledge in one folder the user can choose, as Markdown: `people/`,
-  `organisations/`, `contexts/`, `meetings/` and `me.md`, in the form of the proposal's section 3.2. It
-  shall read no other file, and follow no link out of the folder.
+  `organisations/`, `contexts/`, `meetings/` and `me.md`, in the form of the proposal's section 3.2.
+  Unless the user picks another, it is `~/HyperMe`, which iCloud does not sync. It shall read no other file, and follow no link out of the folder.
 - R-2. Each kind of state shall have the one owner of section 6. The index shall be a SQLite file of its
   own, outside the folder, that can be deleted and rebuilt with nothing lost.
 - R-3. When it saves a change, HyperMe shall first write to the log what it will do, and make sure the log
@@ -436,9 +436,9 @@ Each is useful alone and stays off until 0.6, as [RELEASES.md](../../docs/RELEAS
 | # | What | Needs |
 | --- | --- | --- |
 | 0 | The Rust measurement (speed, memory, size), throwaway; Rowboat and `ai-memory` read. **A missed budget reopens this design** | – |
-| 1 | Folder, log, index, recovery; who is who; "Hyper, remember"; Learned with Undo, Wrong and Forget; the folder refused to agent runs | 0; Q-C, Q-D |
+| 1 | Folder, log, index, recovery; who is who; "Hyper, remember"; Learned with Undo, Wrong and Forget; the folder refused to agent runs | 0 |
 | 2 | A fact on every page it concerns, and edits on any of them | 1 |
-| 3 | Finding, the gate, and answers in Chat | 2; Q-A; a tested model for answers |
+| 3 | Finding, the gate, and answers in Chat | 2; a tested model for answers |
 | 4 | Projects and the chip on tasks (place set by K-8). E-6 put the chip first; V-11 puts asking first, so it follows slice 3 | 3; K-1 to K-3 |
 | 5 | Meetings feed it; what waits; summaries | 3; 0.4 |
 | 6 | Preparing a meeting; the switch | 5; a tested model for preparing |
@@ -464,7 +464,14 @@ more **and** the judge passed both of its checks. If it gives less, a check fail
 ## 11. Decisions
 
 **Decided by the owner:** the approach, the switches, summaries, sensitive facts, deleted meetings and mail
-drafts (22 December 2026); Sonnet 5.6 to write down **his** facts, with his own key (23 December 2026).
+drafts (22 December 2026); Sonnet 5.6 to write down **his** facts, with his own key (23 December 2026). And, on
+23 December 2026, by button:
+
+| # | Question | His answer | Where |
+| --- | --- | --- | --- |
+| Q-C | You tell Hyper something sensitive: save at once, or wait for a yes? | "Lo guarda ya, privado". Saved at once, marked private, with Undo. Sensitive facts from a meeting still wait for his yes | R-26, AC-14, AC-27 |
+| Q-D | Forget: also delete the chats and dictations that hold the words? | "Me los enseña y pregunta". The same card shows them, audio included, and he decides | R-18, AC-8 |
+| Q-A | You ask about your work and nothing is saved: what does Hyper do? | "Lo dice y ayuda". It says nothing is saved and, if it can help, answers in general, marked as not from his notes | R-39, AC-17 |
 
 **Models not decided:** the default for other people (each picks one, R-29); page summaries, which use the
 reading model only once AC-30 passes; answering (slice 3) and preparing (slice 6). The last two are full
@@ -474,9 +481,6 @@ choices under [HOW_WE_DECIDE.md](../../docs/HOW_WE_DECIDE.md), with today's Chat
 
 | # | Question | Recommended, and used here | Needed by |
 | --- | --- | --- | --- |
-| Q-C | You tell Hyper something sensitive: save at once, or wait for a yes? | Save at once, marked private. It is an exception to his answer of 22 December (sensitive facts wait for a yes); V-8 and E-4 count telling Hyper as the yes | Slice 1 |
-| Q-D | Forget: also delete the chats and dictations that hold the words? | Show them and ask, in the same card | Slice 1 |
-| Q-A | You ask about your work and nothing is saved: only say so, or also answer in general? | Say so, then answer, marked as not from your notes | Slice 3 |
 | K-8 | When does the project view come? | Right after asking works | Slice 4's place |
 | K-1 | One project fits but it is not certain: suggest or link? | Suggest, with one key to confirm | Slice 4 |
 | K-3 | A ticket closes: is the promise done? | Ask | Slice 4 |
@@ -496,7 +500,11 @@ choices under [HOW_WE_DECIDE.md](../../docs/HOW_WE_DECIDE.md), with today's Chat
   wait with the "new person?" card;
 - a meeting that stayed on the Mac is read by a model on the Mac or not at all;
 - one Mac writes; deleting a line at home deletes the fact, elsewhere only the link;
-- up to 50 names go with the dictionary.
+- up to 50 names go with the dictionary;
+- the folder is `~/HyperMe`, in his home folder and out of iCloud, unless he picks another.
+
+**What slices 0 to 3 still need from him:** his approval of this spec, and later his choice of the model that
+answers, when its test is done (AC-18). None of K-1 to K-9 is needed for them.
 
 **Set aside:** a model ranking the candidates for a name (E-10 allows it); code orders them by recent use, and
 it can be added if that proves weak.

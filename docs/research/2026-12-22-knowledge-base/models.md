@@ -379,8 +379,7 @@ After reading the one-page comparison he answered by button: "Elijo Sonnet ya". 
 
 23 December 2026. He accepted this test for after his choice. **Nothing has been fetched or run, and the new meetings need his yes first.**
 
-**It cannot start yet: there are no more meetings to draw from.** A search the same day, by title and notes, found no other recording of that project than the four already used. So the 20 have to come from other
-recordings he names, outside his day job, or from meetings still to be recorded. Repeating the same four would show how much one run differs from the next, not how Sonnet does on other talk.
+**It cannot start yet: there are no more meetings to draw from.** A search the same day, by title and notes, found no other recording of that project than the four already used. He has no others (23 December), and decided: "Cuando haya más reuniones en el futuro volveremos a hacer benchmark, de momento así." **So Sonnet stays, and this plan is used as it stands once there are 16 or more new recordings** ([#1280](https://github.com/AndresHG/hyperme/issues/1280)). Repeating the same four would show how much one run differs from the next, not how Sonnet does on other talk.
 
 **The question.** On the four real meetings of 22 December, 174 of 185 facts were true: 94% (90–98). The floor is 97%. Is that Sonnet's real level on his talk, or four unlucky meetings?
 
@@ -422,3 +421,36 @@ recordings he names, outside his day job, or from meetings still to be recorded.
 If the truth is 98%, about 1 test in 12 would still land just under 97% by chance; that is the price of telling him early. Also reported, with no bar: errors by kind, private facts without their mark, facts per hour. **Critical facts missed cannot be measured**: real meetings have no key.
 
 **What stays private.** Text, facts, verdicts, titles and the list stay in the private folder; only totals come out. The files of the sessions that read private text are added to the list he will decide on. Nothing is deleted without his word.
+
+## 14. Sonnet on more of his mail: the plan and the rule (written before the run)
+
+23 December 2026. The owner: "No tengo más reuniones. Utilizar los correos y seguir avanzando." When this was written the threads had been listed and drawn by code, and none had been opened.
+
+**What it can and cannot say.** It says how often Sonnet's facts from his mail are true. **It does not prove meetings.** Mail is written, short and signed; the errors of the four meetings came from spoken talk. Whatever the result, learning from meetings stays unproven, and off by default for him, until section 13 has run.
+
+**The threads.** The same mailbox and project as the first 16, and none of those 16. Of 214 threads found, 66 were candidates. Left out by subject and the start of the last message: 126 automatic, 16 already used, 5 not clearly of the project, 1 with a password in it. The test takes **50**:
+
+| Kind | Candidates | Taken |
+| --- | --- | --- |
+| Two messages or more | 25 | All |
+| One message | 21 | All |
+| One message, the project's repeated release notice | 20 | 4, drawn by code with a fixed seed: twenty of the same would count one kind of text twenty times |
+
+There is no swapping. A thread that turns out on opening to be private, from his day job or not of the project is left out and counted. Lines with a password or key, and what the pilot's word filter flags, are cut before any model reads them. With fewer than 40 left, the result is "not proven" at best.
+
+**What 50 can show**, by the same simulation as section 13, with 7 facts a thread as in the first 16:
+
+| If the truth is | Shown to be under the floor | Floor proven | Figure lands under 97% |
+| --- | --- | --- | --- |
+| 94% | 59 to 72% | 0% | 99 to 100% |
+| 97% | 1 to 2% | 5 to 8% | 43 to 48% |
+| 98% | 0% | 29 to 34% | 10 to 16% |
+| 99% | 0% | 74 to 87% | 0 to 1% |
+
+So a figure just under 97% says little by itself, and "not proven" is a likely answer even for a good model.
+
+**What runs.** The instructions, parts and code of the first test, unchanged; Sonnet 5.6 in Claude sessions on his account, once a thread. No paid call.
+
+**Who judges.** Opus 5.6 alone, with the frozen rules, in sessions that did not extract. 40 spoiled facts are mixed in, ten of each kind of section 13; if it misses more than 4, the result is "not proven" at best. His own look at 30 facts is offered and not needed: until he does it, the figure is called "judged by Opus only".
+
+**The rule** is the table of section 13, on these threads alone, with whole threads redrawn for the interval. Under the floor, or a figure under 97%, is told to the coordinator at once. The first 16 threads (113 of 117 true, 97%) are shown beside it and not mixed in. Also reported, with no bar: errors by kind and private facts without their mark.
