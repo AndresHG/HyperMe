@@ -241,6 +241,7 @@ async fn a_provider_still_busy_says_so() {
 /// Speechmatics refuses right after the handshake, before it reads `StartRecognition`, and the
 /// socket is reset: sending `StartRecognition` then usually fails before the refusal is read. The
 /// user is still told the provider is busy, not that the connection was lost (review of PR 367).
+/// Over a plain socket only: over TLS on the Mac the same reset can still hide it (#1282).
 #[tokio::test]
 async fn a_refusal_before_start_recognition_is_still_busy() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
