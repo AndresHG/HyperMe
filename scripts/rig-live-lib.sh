@@ -691,10 +691,37 @@ keep_missing_panel() {
   screencapture -x -o "$to/screen.png" 2> /dev/null
   {
     echo "front: $(front_app)"
+    rw pointer 2> /dev/null
     echo "pill's page: $(js pill "return document.body.outerHTML.slice(0, 4000)" 2> /dev/null)"
   } > "$to/state.txt"
   cp "$work/app-$1.out" "$to/app.txt" 2> /dev/null
   cat "$work/$1/logs/"*.log > "$to/logs.txt" 2> /dev/null
+  return 0
+}
+
+# keep_after_click <name>: after a click on Hyper opened no panel and the next click, on the fixture,
+# was made (#1221): did Hyper go with the pointer, as a press ended late would take it? Beside that
+# panel's evidence, the window list as that click ended (the pointer is in it, as the Window Server's
+# window "Cursor") and one now, about 3.5 s later, Hyper's centre in each, the pointer, its button and
+# the app in front. `front` may make no click: the last list is then the one of the click on Hyper, so
+# it is not kept, and the last gesture is named.
+# Nothing for a panel that opened. Evidence only: it judges nothing.
+keep_after_click() {
+  local to="$work/look/no-panel-$1" list
+  [ -d "$to" ] || return 0
+  if [ "${last_gesture:-}" = "click $(field_centre)" ]; then
+    cp "$work/gesture-after.tsv" "$to/windows-click-ended.tsv" 2> /dev/null
+  fi
+  rw list > "$to/windows-after-click.tsv" 2> /dev/null
+  {
+    echo "last gesture: ${last_gesture:-unknown}"
+    rw pointer 2> /dev/null
+    echo "front: $(front_app)"
+    for list in windows-at-click windows windows-click-ended windows-after-click; do
+      [ -s "$to/$list.tsv" ] || { echo "Hyper in $list: no list"; continue; }
+      echo "Hyper in $list: $(bubble_centre "$to/$list.tsv" "$pid" 2> /dev/null || echo none)"
+    done
+  } > "$to/after-click.txt"
   return 0
 }
 

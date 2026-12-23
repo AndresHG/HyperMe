@@ -1735,6 +1735,43 @@ missing_kept() (
     && grep -q '^front: fixture' state.txt && grep -q page state.txt
 )
 expect 0 "#1221: a panel that did not open keeps what was on screen" missing_kept
+# The next click, on the fixture at 500,344: Hyper beside its place or gone with the pointer.
+after_click_kept() (
+  work="$scratch/missing" pid=77 last_gesture=$1
+  rm -f "$work/look/no-panel-first/windows-click-ended.tsv"
+  field_centre() { echo "500 344"; }
+  hyper_at() { printf '205\t77\thyperme\t19\t1\t%s\t%s\t96\t96\t\n' "$1" "$2"; }
+  hyper_at 464 600 > "$work/look/no-panel-first/windows-at-click.tsv"
+  hyper_at 464 600 > "$work/gesture-after.tsv"
+  rw() { if [ "$1" = pointer ]; then echo "pointer 500 344 left up"; else hyper_at 452 296; fi; }; front_app() { echo HyperMe; }
+  keep_after_click first
+  cat "$work/look/no-panel-first/after-click.txt"
+)
+after_click_told() {
+  [ "$(after_click_kept "click 500 344")" = "last gesture: click 500 344
+pointer 500 344 left up
+front: HyperMe
+Hyper in windows-at-click: 512 648
+Hyper in windows: none
+Hyper in windows-click-ended: 512 648
+Hyper in windows-after-click: 500 344" ]
+}
+expect 0 "#1221: after the next click, where Hyper and the pointer were" after_click_told
+# `front` made no click: the last list is the one of the click on Hyper, and is not told as another's.
+no_click_told() {
+  after_click_kept "click 512 648" > "$scratch/no-click.txt"
+  grep -qx "last gesture: click 512 648" "$scratch/no-click.txt" && grep -qx "Hyper in windows-click-ended: no list" "$scratch/no-click.txt"
+}
+expect 0 "#1221: with no click on the fixture, the earlier click's list is not kept as its own" no_click_told
+# In the run: straight after `front`, before the next click on Hyper writes over the list.
+after_click_used() { grep -A1 '^    front$' "$root/scripts/rig-live.sh" | grep -qx '    keep_after_click first'; }
+expect 0 "#1221: run 2d keeps it straight after the fixture's click" after_click_used
+after_click_quiet() (
+  work="$scratch/missing-none" pid=77; mkdir -p "$work"
+  rw() { touch "$work/asked"; }
+  keep_after_click first && [ -z "$(ls -A "$work")" ]
+)
+expect 0 "#1221: a panel that opened leaves nothing and asks nothing" after_click_quiet
 
 echo "# $total failed"
 [ "$total" -eq 0 ]

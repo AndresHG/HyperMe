@@ -1063,6 +1063,7 @@ features = [\"gmail\", \"calendar\"]"; then
       sleep 0.5
     }
     front
+    keep_after_click first
     from=$(wc -l < "$flog")
     # shellcheck disable=SC2086 # the bubble's "x y"
     "$gesture" click $hover_bubble
