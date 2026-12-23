@@ -239,15 +239,17 @@ async fn a_provider_still_busy_says_so() {
 }
 
 /// Speechmatics refuses right after the handshake, before it reads `StartRecognition`, and the
-/// socket is reset: sending `StartRecognition` can then fail before the refusal is read. When
-/// the refusal is there to read, the user is told the provider is busy, not that the connection
-/// was lost (review of PR 367).
+/// socket is reset: sending `StartRecognition` then usually fails before the refusal is read. The
+/// user is still told the provider is busy, not that the connection was lost (review of PR 367).
 #[tokio::test]
 async fn a_refusal_before_start_recognition_is_still_busy() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("ws://{}/v2", listener.local_addr().unwrap());
     tokio::spawn(async move {
         while let Ok((tcp, _)) = listener.accept().await {
+            // Sent at once. Held back until the client acknowledges the handshake (Nagle), the
+            // refusal would be thrown away unsent by the reset below (#810).
+            tcp.set_nodelay(true).unwrap();
             tokio::spawn(async move {
                 let Ok(mut socket) = accept_async(tcp).await else {
                     return;
@@ -268,18 +270,9 @@ async fn a_refusal_before_start_recognition_is_still_busy() {
         }
     });
     let speech = speech(&base);
-    let mut kinds = Vec::new();
+    // Many times, since the send does not fail on every one.
     for _ in 0..200 {
-        kinds.push(speech.open().await.unwrap_err().kind);
+        let error = speech.open().await.unwrap_err();
+        assert_eq!(error.kind, ErrorKind::Busy, "{}", error.message);
     }
-    // A reset can make the kernel discard the refusal before it is read; then nothing better
-    // than "the connection dropped" is known. Whenever the refusal arrived, it is Busy: 145 to
-    // 186 of 200 on an M1 Pro (30 November 2026); 0 of 200 before the fix.
-    let busy = kinds.iter().filter(|k| **k == ErrorKind::Busy).count();
-    assert!(busy >= 20, "only {busy} of 200 refusals read as busy");
-    assert!(
-        kinds
-            .iter()
-            .all(|k| matches!(k, ErrorKind::Busy | ErrorKind::Network))
-    );
 }
