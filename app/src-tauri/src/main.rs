@@ -1185,6 +1185,18 @@ mod tests {
         // A held-up opening draws and sets nothing: both places ask whether it is still open.
         assert!(body("pub fn open(app").contains("still_open(guard.as_ref(), opening)"));
         assert!(body("fn open(&self, opening").contains("still_open(panel().as_ref(), opening)"));
+        // #1176: a model is queued with the panel's state it was made from still held, so an older
+        // one never reaches Swift after a newer one.
+        for (head, queued) in [
+            ("fn draw(app", ".update(&bytes)"),
+            ("pub fn open(app", "main.open("),
+        ] {
+            let body = body(head);
+            let held = body.find("guard = panel();").expect("the panel held");
+            let sent = body.find(queued).expect("the model queued");
+            let let_go = body.find("drop(guard)").expect("let go");
+            assert!(held < sent && sent < let_go, "{head}");
+        }
         let back = &runtime[runtime
             .find("fn native_key_back()")
             .expect("native_key_back")..];

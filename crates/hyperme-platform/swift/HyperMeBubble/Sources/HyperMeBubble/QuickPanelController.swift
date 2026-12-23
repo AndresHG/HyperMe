@@ -328,6 +328,8 @@ final class QuickPanelController {
         watchScreens(false)
         releasing = true
         panel.allowsKey = false
+        // Rust empties the box as the panel closes: nothing typed before goes on what comes next.
+        panel.panelView.askField.forget()
         panel.parent?.removeChildWindow(panel)
         if atOnce || !panel.isVisible || !movesOpenAndClose {
             panel.orderOut(nil)

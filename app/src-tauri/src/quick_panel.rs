@@ -1250,8 +1250,14 @@ impl Panel {
                 Then::Nothing
             }
             PanelEvent::AskEdited(edited) => {
-                chat.ask
+                let taken = chat
+                    .ask
                     .typed(edited.text.clone(), edited.caret, edited.rev, edited.n);
+                if !taken {
+                    // For the e2e: the letter and Rust's change did cross (#1176).
+                    #[cfg(target_os = "macos")]
+                    hyperme_platform::perf_marks::mark("ask_edit_left_out");
+                }
                 Then::Touch
             }
             PanelEvent::AskSubmit(submit) => {
@@ -1920,8 +1926,9 @@ pub mod mac {
             reads_dictations.then(|| (todo().dictations.next_read(), dictations_now(app)));
         // So is Chat's thread, with an answer still coming from before the close (5.7).
         let chatted = reads_chat.then(|| chat_first(app));
+        // Held until the opening is queued, so a model made after this one comes after it (#1176).
+        let mut guard = panel();
         let bytes = {
-            let mut guard = panel();
             // Closed, or opened anew, while this one read: what follows is the newer opening's
             // (its rows, its offer, its menu).
             if !super::still_open(guard.as_ref(), opening) {
@@ -1970,6 +1977,7 @@ pub mod mac {
             p.side.byte(),
             p.parented,
         );
+        drop(guard);
         if tab == 0 {
             // To do shown clears both parts of the ring (5.7).
             crate::sheet::shown(app, SheetTab::Today);
@@ -2545,14 +2553,16 @@ pub mod mac {
         }
     }
 
-    /// Draws the panel's model now, and again when a ticked row folds or the offer arms.
+    /// Draws the panel's model now, and again when a ticked row folds or the offer arms. Queued
+    /// with the panel's state held, as every model is: Swift gets them in the order they were made
+    /// (#1176).
     fn draw(app: &AppHandle) {
         let now = now_ms();
+        let guard = panel();
+        let Some(p) = guard.filter(|p| p.open) else {
+            return;
+        };
         let (bytes, later) = {
-            let guard = panel();
-            let Some(p) = guard.filter(|p| p.open) else {
-                return;
-            };
             let t = todo();
             note_shift_return(&p, &t.todo, now);
             let later = [t.todo.folds_at(now), t.todo.arms_at(now)]
@@ -2565,6 +2575,7 @@ pub mod mac {
             )
         };
         Main(app.clone()).update(&bytes);
+        drop(guard);
         if let Some(at) = later {
             let app = app.clone();
             tauri::async_runtime::spawn(async move {

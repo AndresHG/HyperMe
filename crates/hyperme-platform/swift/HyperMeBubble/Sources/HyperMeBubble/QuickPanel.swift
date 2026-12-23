@@ -112,15 +112,18 @@ final class QuickPanelAskField: NSTextField, NSTextFieldDelegate {
     private var reported: (text: String, caret: Int)?
     /// The number of the last edit sent; they count up, past Rust's `seen` in a new window too.
     private(set) var sent = 0
-    /// The texts and carets sent since Rust's text was last taken, by number, from the last one Rust is known
-    /// to have: what Rust changed may have been made on any of them (`ask.seen`). Rust is never
-    /// more than a few behind, so only the last ones are kept.
+    /// The texts and carets sent since Rust's text was last taken, by number: what Rust changed
+    /// may have been made on any of them (`ask.seen`). Rust is a few behind, more only while
+    /// Hyper is dragged, which holds its models back; the last thousand are kept.
     private var texts: [(n: Int, text: String, caret: Int)] = []
-    /// Rust's text and `rev` as last taken into the box, and the edits sent by then; none before
+    /// Rust's text and `rev` as last taken into the box; none before
     /// an opening's first model. The same `rev` again brings nothing new: Rust's text is what the
     /// box sent, or was before Rust read what was typed since (#1163). A new one is a change Rust
     /// made on its own, and what Rust had not read by then goes on it (#1176).
-    private var taken: (text: String, rev: Int, sent: Int)?
+    private var taken: (text: String, rev: Int)?
+    /// Rust's change, held while an accent or an input method's text is unfinished in the box:
+    /// putting text in then would make it real text, and the finished letter come after it.
+    private var held: PanelAsk?
     /// Set while Rust's text is put in the box, so that is not reported back.
     private var applying = false
 
@@ -140,6 +143,7 @@ final class QuickPanelAskField: NSTextField, NSTextFieldDelegate {
         case #selector(NSResponder.insertNewline(_:)):
             let event = currentEvent()
             onSubmit?(textView.string, event?.type == .keyDown && event?.isARepeat == true, taken?.rev ?? 0)
+            takeHeld()
             return true
         case #selector(NSResponder.insertTab(_:)), #selector(NSResponder.insertBacktab(_:)):
             // #1212, AC-9: Tab does nothing in the box. Left to AppKit it ends editing and moves
@@ -153,6 +157,17 @@ final class QuickPanelAskField: NSTextField, NSTextFieldDelegate {
     func controlTextDidChange(_ obj: Notification) {
         onTextChange?()
         report()
+        takeHeld()
+    }
+
+    /// The cursor left the box: nothing in it is unfinished any more.
+    override func textDidEndEditing(_ notification: Notification) {
+        super.textDidEndEditing(notification)
+        takeHeld()
+    }
+
+    private func takeHeld() {
+        if let held { apply(held) }
     }
 
     /// The field editor's caret moved.
@@ -171,13 +186,14 @@ final class QuickPanelAskField: NSTextField, NSTextFieldDelegate {
     private func send(_ text: String, _ caret: Int) {
         sent += 1
         texts.append((sent, text, caret))
-        if texts.count > 64 { texts.removeFirst() }
+        if texts.count > 1000 { texts.removeFirst() }
         onEdited?(text, caret, taken?.rev ?? 0, sent)
     }
 
-    /// An opening: the next model is drawn as it is.
+    /// A close or an opening: the next model is drawn as it is.
     func forget() {
         taken = nil
+        held = nil
         texts = []
     }
 
@@ -186,11 +202,20 @@ final class QuickPanelAskField: NSTextField, NSTextFieldDelegate {
     /// neither side's words are lost and a sent question does not come back. With the cursor in
     /// the box the caret moves there; the cursor stays.
     func apply(_ ask: PanelAsk) {
-        if let taken, taken.rev == ask.rev, !texts.isEmpty {
-            texts.removeAll { $0.n < ask.seen }
-            return
+        if let taken {
+            // Made before the text the box has.
+            if ask.rev < taken.rev { return }
+            if ask.rev == taken.rev, !texts.isEmpty {
+                texts.removeAll { $0.n < ask.seen }
+                return
+            }
         }
         let editor = currentEditor()
+        if taken != nil, (editor as? NSTextView)?.hasMarkedText() == true {
+            held = ask
+            return
+        }
+        held = nil
         var now = (text: ask.text, caret: ask.caret)
         if let taken {
             let unread = texts.drop { $0.n <= ask.seen }
@@ -202,7 +227,7 @@ final class QuickPanelAskField: NSTextField, NSTextFieldDelegate {
             }
         }
         sent = max(sent, ask.seen)
-        taken = (ask.text, ask.rev, sent)
+        taken = (ask.text, ask.rev)
         texts = []
         let caret = min(max(now.caret, 0), (now.text as NSString).length)
         if let editor {
@@ -219,7 +244,8 @@ final class QuickPanelAskField: NSTextField, NSTextFieldDelegate {
             reported = nil
             if stringValue != now.text { stringValue = now.text }
         }
-        if now.text != ask.text { send(now.text, reported?.caret ?? caret) }
+        let shown = reported?.caret ?? caret
+        if now.text != ask.text || now.caret != ask.caret { send(now.text, shown) }
     }
 
     /// Takes the cursor in `window` at Rust's caret. Nothing is reported on the way: AppKit

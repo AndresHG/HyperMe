@@ -151,12 +151,14 @@ impl AskBox {
     /// Swift's edit number `n`, made on the text of `rev` (`ask_edited`). One made before Swift
     /// saw what Rust changed since is left out: its text would undo that change (the sent
     /// question back in the box, dictated words gone). Swift puts what was typed on the new text
-    /// and sends it again (#1176).
-    pub fn typed(&mut self, text: String, caret: u32, rev: u32, n: u32) {
-        if rev == self.rev {
+    /// and sends it again (#1176). Whether it was taken.
+    pub fn typed(&mut self, text: String, caret: u32, rev: u32, n: u32) -> bool {
+        let taken = rev == self.rev;
+        if taken {
             self.edited(text, caret);
             self.seen = n;
         }
+        taken
     }
 
     /// The box holds this text and caret, the caret clamped to the text.

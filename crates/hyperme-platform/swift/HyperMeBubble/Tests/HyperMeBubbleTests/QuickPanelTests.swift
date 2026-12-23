@@ -2242,8 +2242,7 @@ extension QuickPanelTests {
         XCTAssertEqual(editor.string, "xy")
     }
 
-    /// #1176: dictated words that land while a letter is on its way keep both, at the caret; a
-    /// failed question's words back too.
+    /// #1176: dictated words that land while a letter is on its way keep both, at the caret.
     func testDictatedWordsAndALetterOnItsWayBothStay() throws {
         let (field, editor) = try boxOffScreen()
         type(editor, "Note: end")
@@ -2254,6 +2253,64 @@ extension QuickPanelTests {
         XCTAssertEqual(editor.string, "Note:! two words end")
         XCTAssertEqual(editor.selectedRange(), NSRange(location: 6, length: 0), "typing goes on after the !")
         XCTAssertEqual(reports.last?.text, "Note:! two words end")
+    }
+
+    /// #1176: a failed question's words come back with a letter on its way: both stay.
+    func testAFailedQuestionsWordsAndALetterBothStay() throws {
+        let (field, editor) = try boxOffScreen()
+        type(editor, "hello")
+        let hello = field.sent
+        field.apply(try ask("", 0, 1, seen: hello))
+        type(editor, "x")
+        field.apply(try ask("hello", 5, 2, seen: hello))
+        XCTAssertEqual(editor.string, "x hello")
+        XCTAssertEqual(reports.last?.text, "x hello")
+        XCTAssertEqual(reports.last?.rev, 2)
+    }
+
+    /// #1176: a model Rust made before the one the box has changes nothing: the sent question does
+    /// not come back, and what is typed goes on being sent on the newer text.
+    func testAModelOlderThanTheBoxsIsLeftOut() throws {
+        let (field, editor) = try boxOffScreen()
+        type(editor, "hello")
+        let hello = field.sent
+        field.apply(try ask("", 0, 1, seen: hello))
+        type(editor, "x")
+        field.apply(try ask("hello", 5, 0, seen: hello))
+        XCTAssertEqual(editor.string, "x")
+        type(editor, "y")
+        XCTAssertEqual(reports.last?.text, "xy")
+        XCTAssertEqual(reports.last?.rev, 1)
+    }
+
+    /// #1176: Rust's change waits for an unfinished accent, so "´" and then "e" is "é" alone.
+    func testAnUnfinishedAccentIsFinishedBeforeRustsText() throws {
+        let (field, editor) = try boxOffScreen()
+        type(editor, "hello")
+        let hello = field.sent
+        editor.setMarkedText("´", selectedRange: NSRange(location: 1, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
+        XCTAssertTrue(editor.hasMarkedText())
+        field.apply(try ask("", 0, 1, seen: hello))
+        XCTAssertEqual(editor.string, "hello´")
+        type(editor, "é")
+        XCTAssertEqual(editor.string, "é")
+        XCTAssertEqual(reports.last?.text, "é")
+        XCTAssertEqual(reports.last?.rev, 1)
+    }
+
+    /// #1176: letters typed and deleted while words land leave Rust the caret the box shows.
+    func testTheCaretIsSentBackWhenOnlyItDiffers() throws {
+        let (field, editor) = try boxOffScreen()
+        var sent: [[Int]] = []
+        type(editor, "hel")
+        let seen = field.sent
+        field.onEdited = { _, caret, rev, _ in sent.append([caret, rev]) }
+        type(editor, "l")
+        editor.deleteBackward(nil)
+        field.apply(try ask("hel words", 9, 1, seen: seen))
+        XCTAssertEqual(editor.string, "hel words")
+        XCTAssertEqual(editor.selectedRange().location, 3)
+        XCTAssertEqual(sent.last, [3, 1], "sent back on Rust's new text")
     }
 
     /// #1176: a new opening's box is Rust's as it is: a letter typed as the panel closed, which
@@ -2320,6 +2377,7 @@ extension QuickPanelTests {
             for _ in 0..<40 { try step(random(10)) }
             while !toRust.isEmpty || !toSwift.isEmpty { try step(toRust.isEmpty ? 8 : 6) }
             XCTAssertEqual(editor.string, rust.text, "round \(round)")
+            XCTAssertEqual(editor.selectedRange().location, rust.caret, "round \(round): the caret")
             let all = (questions + [rust.text]).joined()
             for mark in used {
                 XCTAssertEqual(all.components(separatedBy: mark).count, 2, "round \(round): '\(mark)' in \(all)")

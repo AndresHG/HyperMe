@@ -286,13 +286,16 @@ dictation into the box is written); `quick_panel::tests::golden_model_chat*`.
   edit's message). A dictation's failure is not in `line`: it is the red `note` (no Retry) on every
   tab, under a tab's own note, until the next dictation's status or the next opening.
   Rust puts dictated words at `caret` (a space on each side where needed) and sends the new text
-  and caret; it empties the box after a send and when the panel closes. A model with the
-  `rev` Swift already has changes nothing in the box: its `text` is what Swift sent, or was before
+  and caret; it empties the box after a send and when the panel closes. Swift gets
+  the models in the order Rust made them, and leaves out one with an older `rev`. Once an edit was
+  sent, a model with the `rev` Swift already has changes nothing in the box: its `text` is what Swift sent, or was before
   Rust read what was typed since. A new `rev` is a change of Rust's own and is drawn, with each edit
   after `seen` put on it where it was typed and the whole sent back as an edit on the new `rev`. Rust
   leaves out an edit made on an older `rev`, and a ↵ on one sends nothing (its words were not on
   screen). So a letter typed just after ↵ stays alone in the box, and dictated words and a letter on
-  its way both stay (#1176). An opening's first model is drawn as it is. On `focus_box(true)` the
+  its way both stay (#1176). A change
+  waits while an accent or an input method's text is unfinished in the box. An opening's first
+  model is drawn as it is. On `focus_box(true)` the
   box takes the cursor at `caret` and reports nothing for that change.
 
 Intents on Chat (kind 1):

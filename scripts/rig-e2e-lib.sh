@@ -3404,6 +3404,8 @@ panel_chat() {
 chat_turn_of() { sql "SELECT max(id) FROM chat_turns WHERE question = '$1'"; }
 chat_turns_now() { sql "SELECT count(*) FROM chat_turns"; }
 turn_answered() { [ "$(sql "SELECT count(*) FROM chat_turns WHERE thread_id = $1 AND question = '$2' AND state = 'answered'")" -ge 1 ] 2> /dev/null; }
+answered_count() { sql "SELECT count(*) FROM chat_turns WHERE question = '$1' AND state = 'answered'"; }
+answered_since() { [ "$(answered_count "$1")" -gt "$2" ] 2> /dev/null; }
 # asked_count <words>: how many model requests, on any of the stand-in's ports, carried those words;
 # empty when the rig gave no JSON answer.
 asked_count() {
@@ -3714,24 +3716,32 @@ panel_letter_verdict() {
 }
 # #1176 (`chat`): a question typed with real keys, then ↵ and a letter posted together, so the
 # letter reaches the box before Rust has emptied it: it stays there alone, without the question,
-# also once the answer has streamed, and the question is asked once.
+# also once the answer is in the store, and the question is asked once. Rust notes the edit it left
+# out (`ask_edit_left_out`); up to three questions, each checked, until one crossed so, else not
+# measured. Each answer is waited for: one still coming would hold the next test's ↵ back.
 panel_letter_after_return() {
-  local t=panel_letter_after_return why at before
-  if why=$(panel_open); then
+  local t=panel_letter_after_return why at before answered from round crossed=no
+  for round in 1 2 3; do
+    why=$(panel_open) || break
     before=$(asked_count "$CHAT_STREAM_Q")
+    answered=$(answered_count "$CHAT_STREAM_Q")
+    from=$(perf_lines)
     if ! at=$(panel_point "$work/panel/tree.jsonl" ask) || ! real_gesture click "${at% *}" "${at#* }" || ! until_n 5 box_focused; then
       why="a real click on the ask box did not give it the cursor"
     elif ! real_gesture type "$CHAT_STREAM_Q"$'\nx' hid; then
       why="no real keys typed into the box (RIG_GESTURE: ${RIG_GESTURE:-not set})"
     else
-      until_n 5 chat_shown
-      sleep 2
+      until_n 30 answered_since "$CHAT_STREAM_Q" "${answered:-0}" || why="the question was not answered in the store in 30 s; "
       panel_read
-      panel_keep "$t"
-      why=$(panel_letter_verdict "$(box_text)" x "$before" "$(asked_count "$CHAT_STREAM_Q")")
+      panel_keep "$t-$round"
+      why="$why$(panel_letter_verdict "$(box_text)" x "$before" "$(asked_count "$CHAT_STREAM_Q")")"
+      tail -n +$((from + 1)) "$work/perf.log" 2> /dev/null | grep -q '^ask_edit_left_out' && crossed=yes
     fi
-  fi
+    panel_close
+    if [ -n "$why" ] || [ "$crossed" = yes ]; then break; fi
+  done
   panel_close
+  if [ -z "$why" ] && [ "$crossed" = no ]; then why="not measured: in three questions the letter never reached the box before Rust had emptied it"; fi
   report "$t" "$why"
 }
 
