@@ -46,7 +46,8 @@ arrives. Every rule below is on one side of that line, and section 10 checks bot
 - **Moment:** one planned alert: a to-do's *ahead*, *on time* or *reminder*, a meeting's *calendar*
   or *join*.
 - **Answered:** the user pressed any of its buttons or keys, Esc among them. **Ignored:** it stood its 60 seconds
-  with someone at the Mac and nobody pressed anything. **Missed:** its time passed, or it was cut short, while the user was away.
+  with someone at the Mac and nobody pressed anything. **Missed:** its time passed, or it was cut short, or a hold on it ended, while the user was away.
+- **Nobody there:** the Mac is awake and unlocked, but had no input for the 2 minutes before the alert rose, and none since.
 - **Away:** the Mac is asleep, locked or shut, its display is off, HyperMe is not running, or alerts are paused. An alert that is up when this begins is missed.
 
 ## 3. What happens, moment by moment
@@ -81,12 +82,13 @@ Times are examples. "Mark" is the amber mark on Hyper, cleared by looking at Tod
 - R-3. When a due time is set with less than 10 minutes to go, HyperMe shall alert only at the due time.
 - R-4. When a reminder's time comes and its to-do is open, HyperMe shall alert once. A to-do with neither a
   due time nor a reminder shall never alert.
-- R-5. While a to-do is put off, HyperMe shall raise none of its due alerts; those after its reminder stay.
-- R-6. Moments in the same local minute shall be one alert. If a meeting is among them, the meetings have the alert
+- R-5. While a to-do is put off, HyperMe shall raise none of its due alerts; those after its reminder stay, except that a reminder answered
+  10 minutes or less before the due time silences the due time too.
+- R-6. Moments planned for the same minute come due together and shall be one alert. If a meeting is among them, the meetings have the alert
   and the to-dos follow when it leaves. Meetings that share it shall all be named. ↵ is Join when exactly one of them is at its join
   moment and has a link; otherwise it is Open Today, where each meeting has its own Join.
 - R-7. When a newer alert replaces one that was not answered (spec 1276, R-21), the older one shall rise once more after
-  the newer leaves, if it stood less than its 60 seconds and still applies.
+  the newer leaves, if it stood less than its 60 seconds and still applies. A newer alert about the same to-do takes the older one's place for good.
 - R-8. No alert shall make a sound, take the focus, or be a macOS notification.
 
 ### What is never lost
@@ -96,19 +98,21 @@ Times are examples. "Mark" is the amber mark on Hyper, cleared by looking at Tod
 - R-11. When the user comes back from being away, HyperMe shall raise one alert, within 10 seconds and before any sync, with every
   moment that was missed and still applies, each to-do named once. A meeting about to start shall be named with its minutes, one still
   running with "started 5 min ago", both with Join under R-6's rule; one that ended shall not be named.
-- R-12. When the morning card rises on that same return, it shall list the to-dos whose reminder has passed, first, and shall count as their
-  alert, once it is really up. A card that rises before a reminder's hour says nothing of it, and the reminder alerts at its hour.
-- R-13. While an alert is up and there has been no input since it rose, its 60 seconds shall not start and it shall hold no keys, so
-  the first key of someone who comes back goes to their own app. If that first input is a key, the alert shall stay click-only. Moments that
-  come meanwhile shall join that one alert, by R-11's rules, instead of replacing it.
+- R-12. When the morning card is due on that same return, it shall come first. It shall list the to-dos whose reminder or due time was missed, first, and shall count as their
+  alert, once it is really up. A meeting about to start or running still has its own alert, which rises at once over the card (R-7 brings the card back). A card that rises before a
+  reminder's hour says nothing of it, and the reminder alerts at its hour.
+- R-13. When an alert rises with nobody there, its 60 seconds shall not start until the first input and it shall hold no keys, so
+  the first key of someone who comes back goes to their own app; if that first input is a key, the alert shall stay click-only. Moments that
+  come meanwhile shall join that one alert, by R-11's rules, instead of replacing it. With someone there, keys work as on any alert (spec 1276, R-24).
 - R-14. When a moment is first planned after its time: a due moment or a calendar reminder shall be closed without an alert; a meeting's join
   moment shall alert at once if the meeting has not started; a reminder shall alert at once, never be closed. So the first launch with this version, a newly synced
   event or a late edit raises nothing old.
 - R-15. When the Mac wakes, its clock or its zone changes, HyperMe shall plan again. A due time and a reminder
   given as an hour or a day keep their local hour, across zones and summer time; one given as a length ("in 30 minutes") keeps
-  its instant. One whose hour has passed in the new zone is missed (R-11), not closed; one that already alerted shall not alert again.
+  its instant. One whose hour has passed in the new zone shall alert at once, or on return if the user is away; one that already alerted shall not alert again.
 - R-16. When a to-do is done, dropped or put off, or its time changes, or a meeting moves or is cancelled, its old moments shall be
-  closed, and its alert shall leave if it is up. When that is undone (⌘Z, Bring back now, a time set back), the moments still ahead shall be planned again.
+  closed, and its alert shall leave if it is up. When that is undone (⌘Z, Bring back now, a time set back), the moments still ahead shall be planned again, and an answer that was
+  the put-off itself is undone with it, so the due time alerts. Changing a setting plans what is ahead and never alerts again for what was answered.
 
 ### Remind me later
 
@@ -121,7 +125,7 @@ Times are examples. "Mark" is the amber mark on Hyper, cleared by looking at Tod
 - R-22. A day with no hour shall mean 9:00.
 - R-23. Putting off to another day shall set the to-do's day to it; within the day it shall leave the day as it is. The due time never moves. ⌘Z undoes it, like a tick.
 - R-24. On an alert, ⌘K or a click on Later shall open the choices, 1 to 6 or a click pick one, and Esc shall go back. Digits are
-  held only while the choices are open. The 60 seconds stop meanwhile.
+  held only while the choices are open. The 60 seconds stop meanwhile. Any other key, a click elsewhere, or 15 seconds with no choice shall close the choices and let the digits go.
 - R-25. Esc, or Close, on a to-do's alert shall close it, count as an answer, and not bring it back.
 - R-26. "Remind me later" shall replace Tomorrow in the row's ⋯ menu. The question about a to-do that rolled over many days keeps
   its own buttons.
@@ -147,7 +151,7 @@ Times are examples. "Mark" is the amber mark on Hyper, cleared by looking at Tod
   alert, HyperMe shall ask which. It shall never guess.
 - R-43. For reminders, the date reader shall also read, in both languages, a length in minutes or hours ("in 30 minutes", "en media hora", "dentro de 2
   horas"), "this afternoon" (16:00), "tonight" (20:00) and "next week" (Monday, 9:00), and its answer shall win over the model's. A bare hour from 1 to 6 is in the
-  afternoon, as for events ("at 5" is 17:00); from 7 to 12 with no day it is the next one to come. A due time and an event are read as today.
+  afternoon, as for events ("at 5" is 17:00, and tomorrow's when 17:00 has passed); from 7 to 12 with no day it is the next one to come. A due time and an event are read as today.
 - R-44. "Later" with no time ("luego", "más tarde"), and a part of the day already past, shall open the choices of R-20, not pick one.
 
 ### Meetings
@@ -162,7 +166,7 @@ Times are examples. "Mark" is the amber mark on Hyper, cleared by looking at Tod
 ### In a call, and silence
 
 - R-60. While another app has used the microphone for 30 seconds or more, HyperMe shall hold to-do alerts: their mark shows at once,
-  and one alert with all of them rises when the call ends, or when the oldest has waited an hour, whichever comes first. One held after that starts its own hour.
+  and one alert with all of them rises when the call ends, or when the oldest has waited an hour, whichever comes first. One held after that starts its own hour. If the user is away when the hold ends, those alerts are missed and follow R-11.
   Where the Mac cannot say which app uses the microphone, nothing is held.
 - R-61. Hyper's menu shall have "Pause alerts for 1 hour", and "Resume alerts" while it runs. The morning card waits too. What was due meanwhile follows R-11 and R-12.
   A restart does not end the pause.
@@ -308,16 +312,16 @@ Slice 1 first adds `POST /rig/clock/<ms>`: it moves every clock the app reads (t
 
 - AC-1 (R-1, R-2): a to-do due in 20 minutes alerts 10 before; left alone, it alerts once more at its time and then never; answered with ↵ or Esc at the first, it does not. [check: e2e::todo_alerts_ahead_and_on_time]
 - AC-2 (R-3, R-14): a to-do set 5 minutes ahead raises nothing at once and one alert at its time. [check: e2e::todo_set_late_alerts_on_time]
-- AC-3 (R-15): a due time beyond a summer-time change, and one after the zone moves, alert at their local hour; one that already alerted does not alert again after flying west; one whose hour has passed after flying east is missed, not closed; planning twice gives the same rows. [check: alerts::keeps_the_local_hour, alerts::a_zone_change_neither_loses_nor_repeats, alerts::planning_twice_changes_nothing]
+- AC-3 (R-15): a due time beyond a summer-time change, and one after the zone moves, alert at their local hour; one that already alerted does not alert again after flying west; one whose hour has passed after flying east alerts at once if the zone changes with the user there, on return if not; planning twice gives the same rows. [check: alerts::keeps_the_local_hour, alerts::a_zone_change_neither_loses_nor_repeats, alerts::planning_twice_changes_nothing]
 - AC-4 (R-14): the first start on a store from the version before raises nothing for times already past; each kind of moment planned late does what R-14 says. [check: task_store::alert_migration_raises_nothing_old, alerts::planned_late]
 - AC-5 (R-4, R-16): a to-do with no time never plans a moment; one done, dropped or moved closes its own, and its alert leaves; a tick undone, and a time changed and set back, alert as if nothing had happened. [check: alerts::no_time_no_alert, e2e::closed_todo_takes_its_alert, alerts::undo_plans_again]
 
 **Slice 2**
 
 - AC-6 (R-10, R-11): with the Mac asleep, locked, HyperMe closed, or killed or locked while the alert was up, a moment that passes is raised within 10 s of the return, once, also with a calendar server that does not answer; three are one alert that names each to-do once; an ended meeting is not named, and one that starts in a minute and a running one are, with Join. [check: e2e::missed_alerts_come_back_as_one, e2e::a_slow_sync_does_not_hold_alerts]
-- AC-7 (R-13): with no input the alert is still up after 3 minutes, five to-dos later it is one alert, and it leaves 60 s after the first input; ↵ and Esc as that first input reach the app in front and answer nothing. [check: e2e::alert_waits_for_someone, live::first_key_goes_to_the_app]
-- AC-8 (R-6, R-7): two meetings at one time are both named and ↵ opens Today; one at its join moment beside another's 30-minute reminder has Join for the first; a to-do and a meeting in one minute show the meeting, then the to-do; a to-do or a meeting replaced after 5 s returns once. [check: e2e::alerts_at_once, alerts::which_join]
-- AC-9 (R-12): a return at 9:20 with the morning card due shows only the card, the returned to-dos first; a card at 8:00 says nothing of a 9:00 reminder, which alerts at 9:00; a card that a dictation kept from rising does not count. [check: e2e::morning_card_counts_as_the_alert]
+- AC-7 (R-13): with no input the alert is still up after 3 minutes, five to-dos later it is one alert, and it leaves 60 s after the first input; ↵ and Esc as that first input reach the app in front and answer nothing; with someone at the Mac a minute before, ↵ answers it at the first press. [check: e2e::alert_waits_for_someone, e2e::alert_answers_the_first_key, live::first_key_goes_to_the_app]
+- AC-8 (R-6, R-7): two meetings at one time are both named and ↵ opens Today; one at its join moment beside another's 30-minute reminder has Join for the first; a to-do and a meeting in one minute show the meeting, then the to-do; a to-do or a meeting replaced after 5 s returns once; a return at 15:59:30 for a to-do due at 16:00 ends in one alert that does not come back. [check: e2e::alerts_at_once, alerts::which_join]
+- AC-9 (R-12): a return at 9:20 with the morning card due shows only the card, the to-dos with a missed reminder or due time first; with a meeting at 9:21, its alert with Join too; a card at 8:00 says nothing of a 9:00 reminder, which alerts at 9:00; a card that a dictation kept from rising does not count. [check: e2e::morning_card_counts_as_the_alert]
 - AC-10 (R-10): on a real Mac that sleeps across the moment, the alert is there after waking. The hosted runners have not been shown to sleep and wake, so this is one run in the coordinator's slot; AC-6 is its machine half. [needs his Mac: M] [record: docs/results/<date>-alert-after-sleep.md]
 - AC-11 (R-70): with 200 to-dos and no moment due there is one timer and no input read; the idle budgets hold on the built app. [check: alerts::one_timer_for_the_next, job::idle_reads_nothing] [record: docs/results/<date>-alerts-idle.md]
 
@@ -328,13 +332,13 @@ Slice 1 first adds `POST /rig/clock/<ms>`: it moves every clock the app reads (t
 - AC-14 (R-20, R-24): the same from a row of the quick panel, by keys alone. [check: e2e::put_off_from_the_panel]
 - AC-15 (R-30 to R-32, R-34): both lists show the line, the order, three rows and the count; the numbers of today leave put-off ones out. [check: e2e::put_off_below_the_line, pages::today with put-off to-dos]
 - AC-16 (R-33, R-4): at its time the to-do is first among the active ones, also after a restart, and alerts once; ignored, it does not alert again. [check: e2e::put_off_comes_back_once]
-- AC-17 (R-5, R-16): put off past its due time, it is silent at the due time and shows it as past due on return; ⌘Z or Bring back now before the due time, and it alerts for it. [check: alerts::put_off_silences_the_due_time, alerts::brought_back_alerts_again]
+- AC-17 (R-5, R-16): put off past its due time, it is silent at the due time and shows it as past due on return; ⌘Z or Bring back now before the due time, also when it was put off from its alert at 15:50, and it alerts at 16:00; a reminder answered at 15:55 silences 16:00. [check: alerts::put_off_silences_the_due_time, alerts::brought_back_alerts_again]
 - AC-18 (section 5): any open to-do is in exactly one of the two lists, in Rust and in the store, at every minute; every put-off one has its moment planned; a GitHub or Linear sync leaves the reminder; the tracker is sent nothing. [check: task_store::every_open_task_is_in_one_list, task_store::a_sync_keeps_the_reminder]
 - AC-19 (R-15): "in 1 hour" keeps its instant and "Thursday 9:00" its hour when the zone moves. [check: alerts::a_length_and_an_hour_across_zones]
 
 **Slice 4**
 
-- AC-20 (R-24, R-25): on an alert, ⌘K and 2 put it off one hour; Esc from the choices goes back, Esc again closes it and it does not return; before ⌘K a typed digit reaches the app in front. [check: e2e::later_on_an_alert, live::digits_reach_the_app]
+- AC-20 (R-24, R-25): on an alert, ⌘K and 2 put it off one hour; Esc from the choices goes back, Esc again closes it and it does not return; a letter, or 15 s, closes the choices and the next digit reaches the app; before ⌘K a typed digit reaches the app in front. [check: e2e::later_on_an_alert, live::digits_reach_the_app]
 - AC-21 (R-20): on the alert ahead, "At 16:00" is first and alerts at 16:00. [check: e2e::later_at_its_time]
 - AC-22 (R-6): Later on an alert of three puts off the three, and ⌘Z brings back the three. [check: e2e::later_on_several]
 
@@ -358,7 +362,7 @@ Slice 1 first adds `POST /rig/clock/<ms>`: it moves every clock the app reads (t
 
 **Slice 8**
 
-- AC-32 (R-60): with a scripted call, a to-do shows only its mark and rises at the end; at one hour it rises anyway; a meeting rises at once; Hyper's own dictation, and music on a headset, are not a call. [check: e2e::a_call_holds_todos, alerts::what_is_a_call]
+- AC-32 (R-60): with a scripted call, a to-do shows only its mark and rises at the end; at one hour it rises anyway; a call that ends with the Mac locked leaves it for the return; a meeting rises at once; Hyper's own dictation, and music on a headset, are not a call. [check: e2e::a_call_holds_todos, alerts::what_is_a_call]
 - AC-33 (R-60): another process that opens the microphone on a real Mac is seen, and seen to stop, with idle CPU unchanged. [check: live::call_is_noticed]
 
 ### Slices, in order
@@ -383,7 +387,7 @@ It is three months later and this failed. Why?
 | It nagged: every to-do spoke twice, then again | the second alert only if the first got no answer (R-2); a reminder comes once (R-4); no time, no alert; one alert for several (R-6, R-11) |
 | Monday at 9:00 there were nine alerts | same minute, one alert; the morning card counts (R-12) |
 | A reminder never came and nobody knew | the written plan (R-10); the row returns to the top by itself (R-33), so a lost bubble is still not a lost to-do |
-| Esc was pressed by habit and the reminder was gone | the to-do stays first in the list; only its alert is over |
+| Esc was pressed by habit and the reminder was gone | the to-do stays among the active ones, first if it was a reminder; only its alert is over |
 | ⌘K or a digit was stolen from the app in front | digits only after ⌘K (R-24). ⌘K itself is held while the alert is up, 60 seconds: to watch in use |
 | Someone put things off until the list below was a graveyard | three rows and a count; nothing hidden. How many are put off more than three times is worth a look at local counts later |
 | "Remind me of it" moved the wrong to-do | three known referents or a question (R-42), and ⌘Z |
@@ -421,6 +425,10 @@ Both gates read the first version, each in a clean context, on 23 December 2026.
 | --- | --- | --- |
 | Critic | FIX FIRST, 11 findings | the alert at the hour comes when the first was ignored (R-2); undo and Bring back now plan again (R-16); zone changes neither lose nor repeat (R-15); meetings about to start are named on return (R-11); no flood of old calendar reminders (R-14); the morning card counts only once the hour has passed (R-12); "at 5" is 17:00 (R-43); alerts nobody was there for merge (R-13); slice 3 waits for slice 2; what keeps a returned to-do first (R-33); what Join opens (R-6) |
 | Architect | CHANGE FIRST, 14 findings | the row's key is the time as given; why a row closed; what planning reads; `remind_at` is kept; no keys held with nobody there; alerts before syncs; per-process microphone use; one writer; the pause is stored; a reading of its own for reminders; how the calendar's defaults reach each event; one clock for tests; honest tags on AC-10 and AC-26; migration numbers left open |
+
+A fresh critic read the second version: FIX FIRST, six findings, all answered above. Keys work at once for someone at the desk (R-13, "nobody there"); undoing a put-off made from an alert undoes its answer (R-16); one
+to-do never speaks twice in a row (R-5, R-7); the morning card and a meeting on the same return (R-12); a hold that ends, or a flight, always has something that raises the alert (R-15, R-60); the choices let the digits go
+(R-24). These last answers have not been read by a gate.
 
 **Not taken, and why:** holding ⌘K only near the pointer (critic, optional) stays as a thing to watch, in section 10. An undated to-do put off to another day does get that day, and so counts roll-overs from then on: the user gave it
 a day. Whether hosted runners can sleep was not tried.
