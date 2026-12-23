@@ -161,7 +161,9 @@ pub fn end_when_let_go(step: &Step) -> End {
         | Step::Start(_)
         | Step::Pick(_)
         | Step::Summary(_)
-        | Step::Deep(crate::deep_draft::Step::Start(..)) => End::Dropped,
+        | Step::Deep(crate::deep_draft::Step::Start(..) | crate::deep_draft::Step::Stopped(_)) => {
+            End::Dropped
+        }
         Step::Failed(_) | Step::DraftsOff | Step::Deep(crate::deep_draft::Step::Failed(_)) => {
             End::Failed
         }
@@ -1911,6 +1913,13 @@ mod tests {
             End::Dropped
         );
         assert_eq!(end_when_let_go(&Step::DraftsOff), End::Failed);
+        // Spec 507 AC-46: a deep draft the user stopped did not fail.
+        let stopped = crate::deep_draft::Step::Stopped(Target {
+            account: "a".into(),
+            thread: "t".into(),
+            chat: None,
+        });
+        assert_eq!(end_when_let_go(&Step::Deep(stopped)), End::Dropped);
     }
 
     /// Spec 577 AC-1 (R-1, R-1a, D-2): every Draft state is drawn at the sheet's frame, the

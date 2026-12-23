@@ -34,12 +34,14 @@ pub enum Step {
     Start(Target, Box<Told>),
     /// It ended with nothing: Enter is Retry, which is the start card again.
     Failed(Target),
+    /// The user stopped it, or closed its card: the same, and no failure.
+    Stopped(Target),
 }
 
 impl Step {
     pub fn target(&self) -> &Target {
         match self {
-            Step::Start(target, _) | Step::Failed(target) => target,
+            Step::Start(target, _) | Step::Failed(target) | Step::Stopped(target) => target,
         }
     }
 }
@@ -206,7 +208,7 @@ fn tool(name: &str) -> String {
 }
 
 /// How the running card's line of a refusal starts; the result's list has it as its title.
-const REFUSED: &str = "Refused ";
+const REFUSED: &str = "Refused · ";
 
 /// A refused call. The reason comes before the arguments, which may be long and are cut.
 fn refused(name: &str, input: &serde_json::Value, why: &str) -> String {
@@ -273,7 +275,7 @@ pub fn failure_view(failure: Failure, project: &DeepProject) -> CommandView {
     let (title, line) = match failure {
         Failure::NoResult => (
             "The agent did not return a draft",
-            "Nothing was saved".to_owned(),
+            "Nothing was saved.".to_owned(),
         ),
         Failure::Start { given: false } => (
             "No deep draft",

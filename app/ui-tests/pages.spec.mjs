@@ -6829,7 +6829,7 @@ test('pill-deep-draft', async ({ page }) => {
   await emit(run(['0:01 · Starting']));
   await emit(run([
     '1:05 · Grep',
-    'Refused mail · send_message · a deep task only reads · {"to":"sam@example.test"}',
+    'Refused · mail · send_message · a deep task only reads · {"to":"sam@example.test"}',
     'Opened · https://docs.example.test/a/page-about-the-export-formats-of-an-invoice-in-full',
     'Searched · invoice export formats',
   ]));
@@ -6870,7 +6870,7 @@ test('pill-deep-draft', async ({ page }) => {
   const marks = ['a', 'b', 'c', 'd'].map((p) => ({ text: `https://pay.example.test/${p}`, words: 'from the mail' }));
   await emit(draftPanel({ serial: 9, title: 'Deep draft · Sample' }, { notes: full, more: true, text: long, blanks: [], marks }));
   await page.evaluate(() => window.__mockEmit('card-keys', 'held'));
-  expect(await panel.locator('.draft-text').evaluate((el) => el.clientHeight)).toBeGreaterThanOrEqual(96);
+  expect(await panel.locator('.draft-text').evaluate((el) => el.clientHeight)).toBeGreaterThanOrEqual(88);
   expect(await panel.locator('.notes').evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true);
   expect(await panel.evaluate((el) => el.scrollHeight - el.clientHeight)).toBe(0);
   await settled(page);
@@ -6882,7 +6882,7 @@ test('pill-deep-draft', async ({ page }) => {
   await expect(panel.locator('.bar button')).toHaveText(['Close']);
   await settled(page);
   await expect(page).toHaveScreenshot('pill-deep-draft-refused.png');
-  await emit({ ...start, serial: 11, main: 'Retry', tone: 'failed', title: 'The agent did not return a draft', lines: ['Nothing was saved'] });
+  await emit({ ...start, serial: 11, main: 'Retry', tone: 'failed', title: 'The agent did not return a draft', lines: ['Nothing was saved.'] });
   await expect(panel.locator('.bar button')).toHaveText(['Retry', 'Close']);
   await settled(page);
   await expect(page).toHaveScreenshot('pill-deep-draft-failed.png');

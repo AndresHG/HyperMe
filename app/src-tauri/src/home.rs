@@ -719,6 +719,8 @@ mod window {
         }
 
         fn restart(&self) {
+            // This way out sends no Exit event, and a deep task would go on by itself.
+            crate::deep_draft::quit(self);
             AppHandle::restart(self);
         }
     }

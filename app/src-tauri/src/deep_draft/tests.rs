@@ -96,8 +96,8 @@ fn the_running_card_shows_what_left_and_what_was_refused() {
         view.lines,
         [
             "1:05 · mail · search_threads",
-            r#"Refused Bash · Claude Code refused it · {"command":"ls ~/work"}"#,
-            r#"Refused mail · send_message · a deep task only reads · {"to":"sam@example.test"}"#,
+            r#"Refused · Bash · Claude Code refused it · {"command":"ls ~/work"}"#,
+            r#"Refused · mail · send_message · a deep task only reads · {"to":"sam@example.test"}"#,
             "Opened · https://docs.example.test/a",
             "Searched · invoice export formats",
         ]
@@ -124,7 +124,7 @@ fn an_ask_shows_as_refused() {
     let lines = watch.view(Duration::ZERO).lines;
     assert_eq!(
         lines[1],
-        r#"Refused own · look · HyperMe can't ask you about it yet · {"q":1}"#
+        r#"Refused · own · look · HyperMe can't ask you about it yet · {"q":1}"#
     );
     assert_eq!(lines[2], "A question, not answered · Which plan?");
 }

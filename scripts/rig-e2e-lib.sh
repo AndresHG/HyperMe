@@ -5412,10 +5412,10 @@ deep_draft_second_run_refused() {
     why=$(open_draft thread-t2 rig)
     until_n 10 page_has pill "A deep draft is already running" || why="no word that one runs: $(pill_text)"
     pill_button "Stop" || why="the running card did not come back: $(pill_text)"
-    [ "$(deep_runs)" = $((before + 1)) ] || why="runs started: $(($(deep_runs) - before)), not 1"
   fi
   press_pill "Stop"
   [ -n "$why" ] || why=$(deep_unsaved "$mark")
+  if [ -z "$why" ] && [ "$(deep_runs)" != $((before + 1)) ]; then why="runs started: $(($(deep_runs) - before)), not 1"; fi
   clear_pill
   report deep_draft_second_run_refused "$why"
 }
@@ -5427,7 +5427,7 @@ deep_draft_refuses_a_send() {
   mark=$(record_count)
   why=$(deep_run "[{\"calls\":[{\"name\":\"mcp__mail__send_message\",\"input\":{\"to\":\"sam@example.com\"}},
     {\"name\":\"Read\",\"input\":{\"file_path\":\"/etc/hosts\"}}]},$deep_late]")
-  for line in "Refused mail · send_message" "sam@example.com" "outside the project's folders" "/etc/hosts"; do
+  for line in "Refused · mail · send_message" "sam@example.com" "outside the project's folders" "/etc/hosts"; do
     if [ -z "$why" ] && ! until_n 7 page_has pill "$line"; then why="no \"$line\" on the running card: $(pill_text)"; fi
   done
   shot pill deep-draft-running
@@ -5500,6 +5500,8 @@ deep_draft_quit_ends_the_run() {
       s.dispatchEvent(new Event('change', {bubbles: true})); return s.value" > /dev/null
     if ! until_n 10 banner; then
       why="no Restart HyperMe after a setting was saved"
+    elif deep_quiet; then
+      why="the agent ended before HyperMe did"
     else
       js home "document.querySelector('#banner button.main').click(); return true" > /dev/null
       if ! until_n 15 gone; then
@@ -5510,6 +5512,8 @@ deep_draft_quit_ends_the_run() {
         session=""
         started=""
         deep_quiet || why="the agent outlived HyperMe"
+        # The tests after this one run in whichever start is there.
+        start_app deep || why="${why:-HyperMe did not start again}"
       fi
     fi
   fi

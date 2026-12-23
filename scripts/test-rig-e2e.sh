@@ -1472,6 +1472,34 @@ if [ "$counted" = ynnnnnnny ]; then
 else
   fail "the countdown check needs each second in order, no bars and one width and an end ($counted, not ynnnnnnny)"
 fi
+# Spec 507 AC-46: the check that quits HyperMe is red when the agent lives on or was gone before,
+# and leaves the app started again for the tests after it.
+for agent in ends stays early; do
+  out=$(
+    setup "deep-quit-$agent" > /dev/null
+    deep_run() { :; }
+    deep_works() { :; }
+    keep_keychain() { :; }
+    open_home() { :; }
+    privacy_selects() { :; }
+    banner() { :; }
+    gone() { [ "$agent" = early ] || : > "$work/quit"; }
+    deep_quiet() { [ "$agent" = early ] || { [ "$agent" = ends ] && [ -e "$work/quit" ]; }; }
+    start_app() { echo "started $1" >> "$tap"; }
+    deep_draft_quit_ends_the_run > /dev/null 2>&1
+    tr '\n' ' ' < "$tap"
+  )
+  case "$agent" in
+    ends) want="started deep ok deep_draft_quit_ends_the_run" ;;
+    stays) want="started deep not ok deep_draft_quit_ends_the_run" ;;
+    early) want="not ok deep_draft_quit_ends_the_run" ;;
+  esac
+  if [[ "$out" == "$want"* ]]; then
+    pass "the quit check with an agent that $agent"
+  else
+    fail "the quit check with an agent that $agent (it printed: $out)"
+  fi
+done
 # What the countdown tests keep of each dictation: how it ended and how long the insert took.
 inserts=$(
   setup inserts > /dev/null

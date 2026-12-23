@@ -168,9 +168,9 @@ async fn a_run_gives_its_reply_and_every_ask_is_refused() {
         lines[1].starts_with("A question, not answered · Which plan?"),
         "{lines:?}"
     );
-    assert!(lines[2].starts_with("Refused own · look"), "{lines:?}");
+    assert!(lines[2].starts_with("Refused · own · look"), "{lines:?}");
     assert!(
-        lines[3].starts_with("Refused fake · send_mail"),
+        lines[3].starts_with("Refused · fake · send_mail"),
         "{lines:?}"
     );
     assert!(

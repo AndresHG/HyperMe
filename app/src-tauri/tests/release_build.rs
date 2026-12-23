@@ -321,6 +321,9 @@ fn a_deep_task_has_no_way_round_the_record() {
     let main = read("app/src-tauri/src/main.rs");
     let exit = main.split_once("RunEvent::Exit =>").unwrap().1;
     assert!(exit[..120].contains("deep_draft::quit("));
+    let home = read("app/src-tauri/src/home.rs");
+    let (before, _) = home.split_once("AppHandle::restart(self)").unwrap();
+    assert!(before[before.len() - 120..].contains("deep_draft::quit("));
     assert!(!run.contains("feature =") && !run.contains("cfg!("));
     for (at, _) in run.match_indices("env::var(") {
         let rest = &run[at..];

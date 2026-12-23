@@ -4,11 +4,10 @@
 use serde_json::{Value, json};
 use time::Date;
 
-use crate::commands::similar::is_hidden;
 use crate::deep::Private;
 use crate::deep::result::ResultSchema;
 use crate::deep::run::Part;
-use crate::deep::web::looks_like_key;
+use crate::deep::web::{looks_like_key, unseen};
 use crate::mail::draft::{self, EMAIL_STYLE, ReadForReply};
 use crate::mail::{MailParts, one_line, wrap};
 use crate::sync::{Fence, ThreadMessage};
@@ -116,7 +115,10 @@ pub fn reply(result: &Value) -> Option<DeepReply> {
     };
     let text = |value: &Value| value.as_str().unwrap_or_default().to_owned();
     Some(DeepReply {
-        body: draft::checked(&crate::sync::shown(result["body"].as_str()?)).ok()?,
+        body: {
+            let whole = draft::checked(result["body"].as_str()?).ok()?;
+            draft::checked(&visible_body(&whole)).ok()?
+        },
         sources: list("sources")
             .iter()
             .map(|source| {
@@ -134,6 +136,31 @@ pub fn reply(result: &Value) -> Option<DeepReply> {
     })
 }
 
+/// `text` without what no one sees but the mark that makes a sign before it an emoji.
+fn visible(text: &str) -> String {
+    let emoji = |c| matches!(c, '\u{FE0E}' | '\u{FE0F}');
+    let seen: String = text.chars().filter(|c| emoji(*c) || !unseen(*c)).collect();
+    crate::sync::shown(&seen)
+}
+
+/// The same for the reply, whose spaces could say something too: none at the end of a line, one
+/// between words, and before the first one at most eight.
+fn visible_body(text: &str) -> String {
+    let line = |line: &str| {
+        let indent = line.chars().take_while(|c| *c == ' ').count().min(8);
+        let words: Vec<&str> = line.split_whitespace().collect();
+        if words.is_empty() {
+            return String::new();
+        }
+        format!("{:indent$}{}", "", words.join(" "))
+    };
+    visible(text)
+        .lines()
+        .map(line)
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 /// Text the mail may have shaped, as one plain line of the card: nothing hidden or reordered in
 /// it, and not endless.
 pub fn shown(text: &str) -> String {
@@ -146,10 +173,9 @@ pub fn shown_whole(text: &str) -> String {
 }
 
 fn line_of(text: &str, most: usize) -> String {
-    let plain: String = crate::sync::shown(text)
+    let plain: String = visible(text)
         .chars()
         .map(|c| if c.is_whitespace() { ' ' } else { c })
-        .filter(|c| !is_hidden(*c))
         .collect();
     let plain = plain.split(' ').filter(|word| !word.is_empty());
     let line = plain.collect::<Vec<_>>().join(" ");
@@ -293,15 +319,29 @@ mod tests {
         };
         let secret = hide("quillfeather");
         let given = json!({
-            "body": format!("Hi\u{200b} Sam,\n\tyes\u{202e}\u{e0100} \u{2764}\u{fe0f}.{secret}"),
+            "body": format!("Hi\u{200b} Sam,\n  yes\u{202e}\u{e0100} \u{2764}\u{fe0f}.{secret}"),
             "sources": [{"what": format!("a.md{secret}"), "why": "a\u{fe01}b"}],
             "open_questions": [format!("Is it Friday?{secret}")],
         });
         let reply = reply(&given).unwrap();
-        assert_eq!(reply.body, "Hi Sam,\n\tyes \u{2764}\u{fe0f}.");
+        assert_eq!(reply.body, "Hi Sam,\n  yes \u{2764}\u{fe0f}.");
         assert_eq!(reply.sources, ["a.md · ab"]);
         assert_eq!(reply.questions, ["Is it Friday?"]);
         assert_eq!(shown_whole(&"a".repeat(3000)).len(), 3000);
+        for hidden in [
+            "\u{e0200}\u{e0fff}",
+            "\u{3164}\u{115f}\u{1160}\u{ffa0}",
+            "\u{34f}\u{180b}\u{180f}\u{17b4}",
+            "\u{2800}\u{fe0f}",
+            " \t \u{2003}\u{a0}",
+        ] {
+            let hidden = hidden.repeat(100);
+            let given = json!({
+                "body": format!("Hi{hidden}\nBye{hidden} now"), "sources": [], "open_questions": [],
+            });
+            let body = super::reply(&given).unwrap().body;
+            assert_eq!(body, "Hi\nBye now", "{hidden:?}");
+        }
     }
 
     /// The contract check on 2.1.352: a run does not read the project's rules by itself.

@@ -1,6 +1,7 @@
 //! The run of a deep draft in the app: what is looked up on this Mac, the one run, and its end.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -33,6 +34,9 @@ const QUESTION_LIMIT: Duration = Duration::from_secs(10);
 /// Held from before a run starts until its last process is gone (R-6).
 static ONE_RUN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
+/// HyperMe is ending: no run starts any more.
+static ENDING: AtomicBool = AtomicBool::new(false);
+
 type Next = (Command, CommandView);
 
 /// At launch: ends the run a crash left behind (R-43). No run starts until that is done.
@@ -53,6 +57,7 @@ pub fn launch(app: &AppHandle) {
 /// At the end of HyperMe, which drops nothing: ends the run that lives. Claude Code would go on
 /// without its host.
 pub fn quit(app: &AppHandle) {
+    ENDING.store(true, Ordering::SeqCst);
     let record = runtime::data_dir(app).join(RUNNING);
     if record.exists() && agent::end_leftover(&record) {
         tracing::info!("deep draft: ended with HyperMe");
@@ -78,7 +83,7 @@ pub fn pressed(app: &AppHandle, card: DraftCard, mut said: Said) {
 /// Enter on a deep draft's card.
 pub async fn main(app: &AppHandle, step: Step, said: Said) -> Option<Next> {
     match step {
-        Step::Failed(target) => Some(start_card(app, target, said).await),
+        Step::Failed(target) | Step::Stopped(target) => Some(start_card(app, target, said).await),
         Step::Start(target, told) => {
             let Some(id) = runtime::draft_write_begins(app, &target.account) else {
                 voice_commands::ended(app, End::Dropped, &said, None);
@@ -201,9 +206,6 @@ async fn run(app: &AppHandle, id: u64, target: Target, was: Told, said: Said) ->
         Ok(found) => found,
         Err(why) => return off(app, said, &why),
     };
-    if project != was.project {
-        return start_card(app, target, said).await;
-    }
     let (say, mut heard) = mpsc::channel(32);
     let weak = say.downgrade();
     let running = Running::start(app, id, &project.name, say);
@@ -211,7 +213,7 @@ async fn run(app: &AppHandle, id: u64, target: Target, was: Told, said: Said) ->
         biased;
         // Nothing is said before the run listens but that it is over.
         _ = heard.recv() => Err(Not::Stopped),
-        ready = prepare(app, &target, given.as_deref(), &was) => ready,
+        ready = prepare(app, &target, given.as_deref(), &project, &was) => ready,
     };
     let went = match went {
         Ok((spec, connector, read)) => {
@@ -233,7 +235,7 @@ async fn run(app: &AppHandle, id: u64, target: Target, was: Told, said: Said) ->
         Err(Not::Stopped) => {
             tracing::info!("deep draft: stopped");
             // Said already where it was stopped: this result is no longer wanted.
-            (deep(Step::Failed(target), said), stopped_view())
+            (deep(Step::Stopped(target), said), stopped_view())
         }
         Err(Not::Changed(ready)) => told(app, target, project, &ready, said),
         Err(Not::View(view)) => (deep(Step::Failed(target), said), *view),
@@ -289,13 +291,14 @@ async fn prepare(
     app: &AppHandle,
     target: &Target,
     given: Option<&str>,
+    project: &DeepProject,
     told: &Told,
 ) -> Result<(RunSpec, String, ReadForReply), Not> {
     let before = Not::Before;
-    let project = &told.project;
     // Looked at again: it may have been updated since the card (R-12).
     let (ready, program) = look(app, given).await;
-    let Some((program, version)) = program.filter(|_| ready == Ready::Yes(told.sign_in)) else {
+    let same = *project == told.project && ready == Ready::Yes(told.sign_in);
+    let Some((program, version)) = program.filter(|_| same) else {
         return Err(Not::Changed(ready));
     };
     let account = account(app).ok_or_else(|| before("There is no home folder".to_owned()))?;
@@ -375,6 +378,9 @@ async fn drive(
         _ = heard.recv() => return Err(Not::Stopped),
         one = ONE_RUN.lock() => one,
     };
+    if ENDING.load(Ordering::SeqCst) {
+        return Err(Not::Stopped);
+    }
     let mut last = None;
     let mut tell = |action: Action| match action {
         Action::Step(step) => {
