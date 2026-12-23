@@ -205,6 +205,13 @@ live checks cover. For the owner, on his day: idle memory and CPU with the switc
   `drafts_off_ends_a_deep_draft` (AC-64); `deep_draft_picks_the_second_project` (AC-65);
   `deep_draft_another_draft_shows_the_run` (AC-73); `deep_draft_leftover_ends_at_launch` (AC-50f). Approved
   images: several projects, one failure.
+- **Added from its reviews,** written: `deep_draft_esc_key_stops` (AC-46) and `deep_draft_no_words_offers_retry` (AC-42).
+- **Still to write before its pull request is ready:** faults the verifier made on purpose [23 Dec] that no check sees, local or hosted.
+  A result or a failure that comes during a dictation keeps the quick draft (AC-62, AC-63); so does another card that takes the place of a
+  deep draft's (AC-62). Drafts turned off, or the card closed, while Claude Code is looked at: no start card (AC-64, R-45). An Esc after a
+  dictation, with the running line back, does not stop the run (R-45). "No reply needed" with the user's own words is no draft (AC-61). A Stop
+  in the instant the result lands can't be timed from outside: a check of `dismiss_card_when` itself.
+- **Seven of its ten criteria (AC-46, AC-61 to AC-65, AC-73) are proved whole only by the hosted checks,** which have not run yet.
 - **Shares:** as slice 5.
 
 ### 7. The question card
