@@ -187,6 +187,12 @@ how Hyper shows that it is listening ([hyper-panel-look.md](hyper-panel-look.md)
   "keeps failing" notice, which no longer counts limited cleanups. Chat, mail and voice edits on
   the limited model fail at once with the limit's words, as they have no fallback of their own
   (spec 381 R-28) or use cleanup's.
+- No code waits for the main thread while it holds the runtime's lock (`runtime::lock`), because
+  the main thread takes that lock too: Tauri's menu setters and window getters post to it and
+  wait with no timeout. Take a handle out under the lock, let the lock go, then call. The menu's
+  status line goes through `runtime::set_status`, which never leaves an older text over a newer
+  one. A source check in `main.rs` holds this
+  ([#1250](https://github.com/AndresHG/hyperme/issues/1250)).
 
 ## Open questions
 
