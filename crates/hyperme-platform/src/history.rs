@@ -252,15 +252,17 @@ fn wav_header(data_bytes: u32) -> [u8; HEADER_BYTES as usize] {
 }
 
 impl SqliteHistory {
-    /// Opens or creates the history in `dir`.
-    pub fn open(dir: &Path, settings: HistorySettings) -> Result<Self, Error> {
-        Self::open_with_clock(dir, settings, system_now_ms)
+    /// Opens or creates the history in `dir`. Its first cleanup applies `chat`'s days before the
+    /// size limit, so an expired thread goes before an older dictation would (issue 1185).
+    pub fn open(dir: &Path, settings: HistorySettings, chat: ChatSettings) -> Result<Self, Error> {
+        Self::open_with_clock(dir, settings, chat, system_now_ms)
     }
 
     /// As [`open`](Self::open), with a clock in milliseconds since the Unix epoch, for tests.
     pub fn open_with_clock(
         dir: &Path,
         settings: HistorySettings,
+        chat: ChatSettings,
         now: impl Fn() -> i64 + Send + 'static,
     ) -> Result<Self, Error> {
         std::fs::create_dir_all(dir.join("audio"))
@@ -298,14 +300,7 @@ impl SqliteHistory {
             dir: dir.to_owned(),
             db,
             settings,
-            // Chat's own days are not known yet: the caller sets them with
-            // `set_chat_settings`, which cleans up again. Until then no thread is old enough to
-            // go, or a Chat kept longer than the default lost its threads at every launch
-            // (issue 1183).
-            chat: ChatSettings {
-                keep: true,
-                retention: Retention::Unlimited,
-            },
+            chat,
             open_thread: None,
             writers: HashMap::new(),
             now: Box::new(now),

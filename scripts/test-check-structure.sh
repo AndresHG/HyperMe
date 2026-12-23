@@ -9,12 +9,27 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 failed=0
 
+# An empty file for each relative Markdown link of the given files: stand_in <their folder> <file>...
+stand_in() {
+  from=$1
+  shift
+  grep -oh ']([^)#]*\.md' "$@" | sed 's/^](//' | grep -v '^http' | sort -u |
+    while IFS= read -r link; do
+      [ -e "$from/$link" ] && continue
+      mkdir -p "$(dirname "$from/$link")" && : >"$from/$link"
+    done
+}
+
 # A fresh copy of what the check reads, with every file a theme links to standing in as empty.
 fresh() {
   rm -rf "${work:?}/root"
   mkdir -p "$work/root/docs" "$work/root/.claude"
   cp -R "$repo/docs/themes" "$work/root/docs/themes"
   cp -R "$repo/.claude/agents" "$work/root/.claude/agents"
+  cp "$repo/CLAUDE.md" "$work/root/CLAUDE.md"
+  cp "$repo/docs/HOW_WE_DECIDE.md" "$repo/docs/COORDINATOR.md" "$work/root/docs/"
+  stand_in "$work/root" "$work/root/CLAUDE.md"
+  stand_in "$work/root/docs" "$work/root/docs/HOW_WE_DECIDE.md" "$work/root/docs/COORDINATOR.md"
   grep -oh '](\.\./[^)#]*' "$work"/root/docs/themes/*.md | sed 's/^](//' | sort -u |
     while IFS= read -r link; do
       target="$work/root/docs/themes/$link"
@@ -123,5 +138,21 @@ expect fail "a gate that does not say what it must not do" "no '## What you must
 fresh
 rm "$work/root/.claude/agents/verifier.md"
 expect fail "a missing gate" "verifier.md is missing"
+
+fresh
+rm "$work/root/docs/HOW_WE_DECIDE.md"
+expect fail "a missing decision page" "docs/HOW_WE_DECIDE.md is missing"
+
+fresh
+sed 's/COORDINATOR/ELSEWHERE/g' "$work/root/CLAUDE.md" >"$work/t" && mv "$work/t" "$work/root/CLAUDE.md"
+expect fail "a CLAUDE.md that does not name the coordinator page" "CLAUDE.md does not name docs/COORDINATOR.md"
+
+fresh
+awk 'BEGIN { for (i = 0; i < 4600; i++) printf "word "; print "" }' >>"$work/root/CLAUDE.md"
+expect fail "a CLAUDE.md over its word limit" "words, over"
+
+fresh
+echo "See [nothing](nothing.md)." >>"$work/root/docs/COORDINATOR.md"
+expect fail "a coordinator page link that leads nowhere" "COORDINATOR.md: link"
 
 exit "$failed"

@@ -101,6 +101,12 @@ impl Microphone for FakeMic {
     fn stop(&mut self) {
         self.log.push("mic stop");
     }
+
+    /// #1224: its first sample was captured 21 ms before the first frame, as with two
+    /// 512-frame buffers at 48 kHz.
+    fn first_sample_ago(&self) -> Option<Duration> {
+        Some(Duration::from_millis(21))
+    }
 }
 
 #[derive(Clone)]

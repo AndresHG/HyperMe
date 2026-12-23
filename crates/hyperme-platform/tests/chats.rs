@@ -46,9 +46,9 @@ fn open_store(
 ) -> (SqliteHistory, Arc<AtomicI64>) {
     let clock = Arc::new(AtomicI64::new(100 * DAY_MS));
     let now = clock.clone();
-    let mut store =
-        SqliteHistory::open_with_clock(dir, settings, move || now.load(Ordering::SeqCst)).unwrap();
-    store.set_chat_settings(chat).unwrap();
+    let store =
+        SqliteHistory::open_with_clock(dir, settings, chat, move || now.load(Ordering::SeqCst))
+            .unwrap();
     (store, clock)
 }
 
@@ -188,13 +188,56 @@ fn a_launch_keeps_threads_older_than_the_default_days() {
     drop(store);
 
     let later = 200 * DAY_MS;
-    let mut store = SqliteHistory::open_with_clock(&dir, settings, move || later).unwrap();
-    store
-        .set_chat_settings(chats(true, Retention::Unlimited))
-        .unwrap();
+    let store = SqliteHistory::open_with_clock(
+        &dir,
+        settings,
+        chats(true, Retention::Unlimited),
+        move || later,
+    )
+    .unwrap();
     let threads = store.threads(None, 50).unwrap();
     assert_eq!(threads.len(), 1);
     assert_eq!(threads[0].id, thread);
+}
+
+/// Issue 1185: the first cleanup at launch knows Chat's days. A store over its size limit at
+/// launch loses its expired thread first, and keeps the older dictation that then fits; with
+/// interim days the size limit took that dictation before the thread expired.
+#[test]
+fn the_first_cleanup_at_launch_expires_threads_before_the_size_limit() {
+    let dir = temp_dir("launch-expires-first");
+    let chat = chats(true, Retention::Days(30));
+    let (mut store, clock) = open_store(&dir, history(true, Retention::Unlimited, 1024), chat);
+    let older = dictate(&mut store, "Older dictation.", 60_000);
+    clock.fetch_add(DAY_MS, Ordering::SeqCst);
+    let q = speak(&mut store, 60_000);
+    let (thread, turn) = store.ask(None, "Old question", Some(q)).unwrap();
+    store.answered(turn, "Old answer", None).unwrap();
+    store.card_closed(thread).unwrap();
+    clock.fetch_add(DAY_MS, Ordering::SeqCst);
+    let newer = dictate(&mut store, "Newer dictation.", 60_000);
+    drop(store);
+
+    // Forty days on, at a launch with a limit that holds two of the three minutes: the thread is
+    // past Chat's 30 days, the dictations are kept without limit.
+    let later = clock.load(Ordering::SeqCst) + 40 * DAY_MS;
+    let store = SqliteHistory::open_with_clock(
+        &dir,
+        history(true, Retention::Unlimited, 6),
+        chat,
+        move || later,
+    )
+    .unwrap();
+    assert!(
+        store.threads(None, 50).unwrap().is_empty(),
+        "the thread expired"
+    );
+    let ids: Vec<i64> = store.items().unwrap().iter().map(|i| i.id).collect();
+    assert_eq!(
+        ids,
+        vec![newer, older],
+        "no dictation went for the size limit"
+    );
 }
 
 /// AC-10, R-19a: the size limit removes the oldest items, dictations and threads alike.

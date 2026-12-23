@@ -11,7 +11,7 @@ use std::path::PathBuf;
 use hyperme_core::traits::{TimingLine, TimingLog};
 
 /// The header line, written when the file is new.
-pub const HEADER: &str = "unix_ms\tfirst_audio_ms\trelease_ms\tstt_ms\tfirst_ms\ttotal_ms\tpaste_ms\tlanguage\twords\tfallback\tspeech_provider\tspeech_model\tcleanup_provider\tcleanup_model\tedit_read\tselection_words\tselection_read_ms";
+pub const HEADER: &str = "unix_ms\tfirst_audio_ms\trelease_ms\tstt_ms\tfirst_ms\ttotal_ms\tpaste_ms\tlanguage\twords\tfallback\tspeech_provider\tspeech_model\tcleanup_provider\tcleanup_model\tedit_read\tselection_words\tselection_read_ms\tfirst_sample_ms";
 
 /// The providers and models a dictation used, from the config.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -93,6 +93,9 @@ impl FileTimingLog {
                 .map_or_else(|| "-".to_owned(), |e| clean(&e.read)),
             opt(t.edit.as_ref().map(|e| e.words as u64)),
             opt(t.edit.as_ref().map(|e| e.read_ms)),
+            // #1224: the first captured sample (spec 25 AC-2). Last, so older files keep their
+            // columns.
+            opt(t.first_sample_ms),
         ]
         .join("\t")
     }

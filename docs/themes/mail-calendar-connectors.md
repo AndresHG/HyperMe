@@ -87,7 +87,7 @@ Card against Today after the 18:04 sync: at 18:13, after the 17:34 sync (the 18:
   20 a run in turns, instead of giving up silently. Mail archived or deleted in Gmail then
   drops out within one sync, even on a busy inbox. The inbox pull asks for 50 threads a page.
 - **0.3.1** is the leftovers list, built under the one-coordinator structure with a frozen list,
-  before the owner's feedback list. His feedback comes after, only when he says so. The list,
+  before the owner's feedback list. His feedback came after, on his word of 17 December 2026. The list,
   with each item's criteria and checks, is [the 0.3.1 plan](../plans/2026-12-09-v0-3-1.md).
 - 9 December 2026. Each of these is the owner's own answer, 9 December 2026, given in the first HyperMe Coordinator session, quoted:
   - **"Aprobar la lista (Recomendado)"**: the 0.3.1 list is frozen. From this theme: #745, #749,
