@@ -1004,6 +1004,13 @@ good_folder() {
       echo yes > "$d/gone"
       s5_state 1 1 0,0 5 > "$d/after.state"
       ;;
+    again)
+      for n in 1 3 5 7; do echo "$n window=yes rust=true hyper=true"; done > "$d/rounds.txt"
+      for n in 2 4 6 8; do echo "$n window=no rust=false hyper=false"; done >> "$d/rounds.txt"
+      echo yes > "$d/gone"
+      s5_state 1 1 0,0 5 > "$d/before.state"
+      s5_state 1 1 1,0 6 > "$d/after.state"
+      ;;
   esac
 }
 # s5_case <want 0|1|3> <name> <check> <verdict> [<shell that breaks the folder, in it>]
@@ -1062,6 +1069,18 @@ s5_case 3 "5.5: no panel opened is not measured" outside panel_click_outside_ver
 s5_case 1 "5.5: the panel still open after the click is red" outside panel_click_outside_verdict 'rm gone'
 s5_case 1 "5.5: the fixture not key after the click is red" outside panel_click_outside_verdict "s5_state 1 0 0,0 5 > after.state"
 s5_case 1 "5.5: the caret not where the click was is red" outside panel_click_outside_verdict "s5_state 1 1 5,0 5 > after.state"
+
+s5_case 0 "#1271: after Esc and a click on Hyper the window, Rust and Hyper agree, each round" again panel_again_verdict
+s5_case 3 "#1271: no panel opened is not measured" again panel_again_verdict 'rm opened.jsonl'
+s5_case 3 "#1271: a panel that opened again in no round is not measured" again panel_again_verdict 'sed -i.bak "s/window=yes rust=true hyper=true/window=no rust=false hyper=false/" rounds.txt'
+s5_case 1 "#1271: no window while Rust holds the panel for open is red" again panel_again_verdict 'sed -i.bak "3s/window=yes/window=no/" rounds.txt'
+s5_case 1 "#1271: a window Rust holds for closed is red" again panel_again_verdict 'sed -i.bak "3s/rust=true/rust=false/" rounds.txt'
+s5_case 1 "#1271: Hyper told of a panel that is not open is red" again panel_again_verdict 'sed -i.bak "6s/hyper=false/hyper=true/" rounds.txt'
+s5_case 1 "#1271: a round not read is red" again panel_again_verdict 'sed -i.bak 8d rounds.txt'
+s5_case 1 "#1271: an answer that could not be read is red" again panel_again_verdict 'sed -i.bak "6s/rust=false/rust=/" rounds.txt'
+s5_case 1 "#1271: a panel that does not close at the end is red" again panel_again_verdict 'rm gone'
+s5_case 1 "#1271: a letter that did not reach the fixture at the end is red" again panel_again_verdict "s5_state 1 1 0,0 5 > after.state"
+s5_case 1 "#1271: the fixture not key at the end is red" again panel_again_verdict "s5_state 1 0 1,0 6 > after.state"
 
 # Issue 561, AC-9: a dictation with the panel open, not key, pastes into the fixture.
 pastes() { # <setup in the folder>: the verdict on a good folder after it
@@ -1143,6 +1162,7 @@ verdict_for() {
     panel_ask_box_cursor) echo panel_ask_box_cursor_verdict ;;
     panel_esc_gives_the_keyboard_back) echo panel_esc_back_verdict ;;
     panel_click_outside) echo panel_click_outside_verdict ;;
+    panel_closes_and_opens_again) echo panel_again_verdict ;;
     panel_dictation_pastes) echo panel_dictation_pastes_verdict ;;
     panel_key_holds_the_paste) echo panel_key_holds_paste_verdict ;;
     *) return 1 ;;

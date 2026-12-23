@@ -860,6 +860,36 @@ panel_click_outside_verdict() {
   return "$bad"
 }
 
+# panel_again_verdict <folder>: #1271: rounds.txt has one line a round, `<round> window=<yes|no>
+# rust=<true|false> hyper=<true|false>`, read once a real Esc and a real click on Hyper right after
+# it are over: whether the panel's window is on screen, whether Rust holds the panel for open, and
+# what Rust last told Hyper. The three agree in each of the PANEL_AGAIN_ROUNDS rounds. Not measured
+# when no round ended open: then no opening came after a close. After the last, the panel closed, a
+# real letter lands in the fixture's field. Says each fault.
+PANEL_AGAIN_ROUNDS=8
+panel_again_verdict() {
+  local d=$1 bad=0 n line before after
+  [ -r "$d/opened.jsonl" ] || { echo "not measured: no tree of the panel at '$d' (no reader, or no Hyper to click)"; return 3; }
+  for ((n = 1; n <= PANEL_AGAIN_ROUNDS; n++)); do
+    line=$(grep "^$n " "$d/rounds.txt" 2> /dev/null)
+    case "$line" in
+      "$n window=yes rust=true hyper=true" | "$n window=no rust=false hyper=false") ;;
+      "") echo "round $n was not read"; bad=1 ;;
+      *) echo "after Esc and a click on Hyper the panel's window, Rust and Hyper do not agree: $line"; bad=1 ;;
+    esac
+  done
+  if [ "$(cat "$d/gone" 2> /dev/null)" != yes ]; then echo "the panel did not close at the end"; bad=1; fi
+  if ! in_front "$d/after.state"; then echo "at the end the fixture is not key: $(cat "$d/after.state" 2> /dev/null)"; bad=1; fi
+  before=$(state_of "$d/before.state" text)
+  after=$(state_of "$d/after.state" text)
+  if ! [ "${before:-x}" -ge 0 ] 2> /dev/null || [ "${after:-}" != $((before + 1)) ]; then
+    echo "a letter typed at the end did not land in the fixture's field (its text ${before:-unread}, then ${after:-unread})"
+    bad=1
+  fi
+  [ "$bad" = 0 ] || return 1
+  grep -q ' window=yes ' "$d/rounds.txt" || { echo "not measured: the panel opened again in none of the rounds"; return 3; }
+}
+
 # panel_dictation_pastes_verdict <folder> <text>: issue 561, AC-9: with the panel opened over the
 # fixture by a real click (so not key), a dictation for the app is pasted into the fixture's
 # emptied field, not only copied: the field holds exactly <text> and the trace says `pasted`. The

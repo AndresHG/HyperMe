@@ -1554,7 +1554,7 @@ fn show_when(app: &AppHandle, view: View, may: impl FnOnce(&Shared) -> bool) -> 
     own_left(app, own.as_ref());
     if sheet_ended {
         // Spec 1049 R-14b: the native panel goes before what replaces it shows.
-        crate::quick_panel::mac::close(app);
+        crate::quick_panel::mac::close(app, generation);
         crate::native_bubble::mac::sync_sheet(app);
     }
     if keyboard_back {
@@ -2033,10 +2033,10 @@ fn show_card_as(
     let mut draft_frame = None;
     if sheet_ended {
         if card.sheet_frame() {
-            draft_frame = crate::quick_panel::mac::close_for_draft(app);
+            draft_frame = crate::quick_panel::mac::close_for_draft(app, generation);
         }
         if draft_frame.is_none() {
-            crate::quick_panel::mac::close(app);
+            crate::quick_panel::mac::close(app, generation);
         }
         crate::native_bubble::mac::sync_sheet(app);
     }
@@ -3406,7 +3406,7 @@ fn hide_as(app: &AppHandle, replaced: bool, may: impl FnOnce(&Shared) -> bool) -
     own_left(app, own.as_ref());
     if sheet_ended {
         // Spec 1049 R-14b: the native panel goes before what replaces it shows.
-        crate::quick_panel::mac::close(app);
+        crate::quick_panel::mac::close(app, generation);
         crate::native_bubble::mac::sync_sheet(app);
     }
     // The sheet closed while its box had the cursor (review of PR 461), or the card under an
@@ -3739,6 +3739,11 @@ fn update_key_holder(change: impl FnOnce(pill::KeyHolder) -> pill::KeyHolder) {
 /// The pill panel's `canBecomeKeyWindow` (`main.rs`).
 fn panel_may_become_key() -> bool {
     key_holder() != pill::KeyHolder::Nobody
+}
+
+/// The quick panel's ask box holds the cursor now, read on the main thread without the lock.
+pub(crate) fn ask_box_has_cursor() -> bool {
+    key_holder() == pill::KeyHolder::AskBox
 }
 
 fn set_ask_cursor(shared: &mut Shared, on: bool) {

@@ -426,7 +426,10 @@ unless replaced here (section 12).
   (`runtime::set_view`), so that the panel, the cards, the Draft panel and the dictation pill stay
   one at a time as today: a command card from the ask box replaces it (spec 391 R-53), a Draft
   parked by a click on Hyper comes back when it closes (spec 577 R-8), and cards that would rise
-  on their own wait while it is open and rise after (spec 391 R-53).
+  on their own wait while it is open and rise after (spec 391 R-53). *(#1271)* An opening of the
+  panel is known by its view's generation: a close ends only an opening older than the view change
+  it is for, so closing and opening at the same moment always end with the window, Rust and Hyper
+  agreeing.
 - R-14c. When the panel opens with ⌥Space while Hyper is hidden ("Show while idle" off), the panel
   shall open on its own, with no parent window, beside the place Hyper would be (Q-12), and Hyper
   shall stay hidden.
@@ -778,7 +781,8 @@ and while the panel shrinks the offset is the one geometry gives for that frame.
   ⌘↑ opens Home on the tab's place, and with a task, a mail thread or a dictation selected on that
   row's place, as its Open in HyperMe or its double-click does, and with a waiting item selected
   on that item's own place, as its Review does (Q-8: yes; 4.3's table). [check:
-  e2e::panel_idle_close, live::panel_click_outside, e2e::panel_holds_cards,
+  e2e::panel_idle_close, live::panel_click_outside, live::panel_closes_and_opens_again,
+  quick_panel::tests::a_late_close_leaves_a_newer_opening_alone, e2e::panel_holds_cards,
   e2e::panel_parked_draft_returns, e2e::panel_pop_out, e2e::panel_pop_out_opens_the_row,
   e2e::panel_pop_out_opens_waiting_and_mail, quick_panel::tests::pop_out_opens_the_selected_row,
   quick_panel::tests::the_pop_out_key_opens_the_selected_row,
@@ -854,7 +858,7 @@ checks are green.
 | 4 | **Dictations**, with item 20 | AC-7, part of AC-11 |
 | 5 | **Chat and the ask box**: the Chat tab (thread, New, "Older chats in HyperMe"), focus, Esc in the box told apart from ⌘Tab (a second Esc closes the panel), dictation into the box, ↵ phases, streaming, command cards, links, the opening tab | AC-7 (Chat, `e2e::panel_opens_on_the_right_tab`), AC-9, AC-10, AC-10a |
 | 6 | **Resize, hop and shrink, screens**. Not done here, and accepted only while the native panel is off by default: a panel made very tall or very wide can shrink to a few points in a drag and end partly outside the usable area ([#1239](https://github.com/AndresHG/hyperme/issues/1239)); the open, close, tab segment and tab content motions are not built, and the Chat tab has no approved image of its listening state (both [#1243](https://github.com/AndresHG/hyperme/issues/1243)) | AC-5 except at those sizes, AC-6 in full, AC-11 except those four motions and that image |
-| 7 | **The switch**, not before #1239 and #1243 are merged, #1243 with the approved image of the Chat tab while it is listening: the web sheet and `HYPERME_NATIVE_PANEL` removed (R-17, R-17a), budgets recorded, the look approved, the theme file and DESIGN.md updated (hover growth as the owner's exception, #683) | AC-12 to AC-17, and the rest of AC-5 (#1239) and AC-11 (#1243) |
+| 7 | **The switch**, not before #1239, #1243 and #1271 are merged, #1243 with the approved image of the Chat tab while it is listening: the web sheet and `HYPERME_NATIVE_PANEL` removed (R-17, R-17a), budgets recorded, the look approved, the theme file and DESIGN.md updated (hover growth as the owner's exception, #683) | AC-12 to AC-17, and the rest of AC-5 (#1239) and AC-11 (#1243) |
 
 Slice 2's Mac mutants runs left mutants alive in code only the running app reaches (issue 1107).
 Each row there names the slice, 3 to 6, whose check catches it; each slice closes its rows in its
