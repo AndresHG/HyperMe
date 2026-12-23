@@ -392,7 +392,8 @@ Settings) and does not rewrite it.
 - **R-43.** When a run starts, HyperMe records its process group id in the app's data; when the
   run ends, it removes it. At the next launch, a recorded group still alive whose leader is the
   Claude Code binary is ended (stop, then kill after 2 s) and the record removed. **[22 Dec]** The record holds the start time too, so a
-  reused number is never mistaken for a run. If only the MCP servers are left, they are not touched: a server
+  reused number is never mistaken for a run. **[23 Dec]** Number and start time are the whole test: a program may start
+  another in its own place, so its path says nothing. If only the MCP servers are left, they are not touched: a server
   over standard input is meant to end when its input closes. The contract check proves it for a fake one; we cannot
   promise it for every server of the user's.
 

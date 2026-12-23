@@ -88,6 +88,11 @@ the real Claude Code on this Mac, in place of Anthropic. Fixtures are invented.
   coordinator's word against the installed Claude Code, its numbers in `docs/results/`. Running it nightly on
   Linux against the newest Claude Code would tell us of a change before the owner's Mac has it: offered as its
   own small follow-up.
+- **As built (23 December):** the check is behind `hyperme-standin`'s feature `contract`, so that crate's other users do
+  not build all of `hyperme-platform`; CI turns it on in a step of its own. The fake MCP server is
+  `mcp_program.rs`. Each row has a fault of the fake agent that breaks it, and a test that goes through them all.
+  The agent is started with tokio's `process`, which brings one small crate
+  (`signal-hook-registry`, MIT OR Apache-2.0). Unix only: Windows needs job objects in place of groups.
 - **From slice 1's review, two rows more in the contract check:** Grep prints line numbers when `-n` is left out
   (the secret-file check and the copy check read them), and `Seen::answered` gets the text of a result's blocks,
   not the JSON around them. `Seen::allowed` follows every allow, a card's `A` included.
