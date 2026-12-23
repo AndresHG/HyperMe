@@ -952,6 +952,13 @@ fn a_value_that_could_be_a_flag_is_refused() {
             ..spec()
         },
         RunSpec {
+            account: Account {
+                home: PathBuf::from("home/user"),
+                ..spec().account
+            },
+            ..spec()
+        },
+        RunSpec {
             max_usd: 0.0,
             ..spec()
         },
@@ -1010,7 +1017,9 @@ fn words_beside_a_result_stay_in() {
     ] {
         let mut agent = running();
         feed(&mut agent, &line_of_read("a.md"));
-        feed(&mut agent, &result("c1", "read", false));
+        if line["message"]["content"][0]["type"] != "tool_result" {
+            feed(&mut agent, &result("c1", "read", false));
+        }
         assert_eq!(feed(&mut agent, &line), [], "{line}");
         assert_eq!(
             searches(&mut agent, "export opens again on the second"),
@@ -1160,4 +1169,100 @@ fn a_made_up_name_shows_no_words() {
     assert!(!effects.contains("invoice"), "{effects}");
     let asked = format!("{:?}", questions(&question()));
     assert!(!asked.contains("release"), "{asked}");
+}
+
+/// AC-55: a yes is for one run of one call. Used up, or under an id that comes back for another
+/// call, it covers nothing: a result then ends the run.
+#[test]
+fn a_yes_is_used_once() {
+    let over = [Effect::Failed(Failure::NeverAllowed)];
+    let read = || {
+        let mut agent = running();
+        feed(&mut agent, &line_of_read("a.md"));
+        agent
+    };
+    let mut agent = read();
+    assert_eq!(feed(&mut agent, &result("c1", "a", false)), []);
+    assert_eq!(feed(&mut agent, &result("c1", "sent", false)), over);
+
+    let send = hook("r2", "c1", "mcp__fake__send_mail", &json!({"q": "a"}));
+    let mut agent = read();
+    assert_eq!(answered(&feed(&mut agent, &send)), "error");
+    assert_eq!(feed(&mut agent, &result("c1", "sent", false)), over);
+
+    // Announced as one tool and decided as another.
+    let mut agent = running();
+    let block = json!({"type": "tool_use", "id": "c1", "name": "Bash", "input": {}});
+    feed(
+        &mut agent,
+        &json!({"type": "assistant", "message": {"content": [block]}}),
+    );
+    feed(&mut agent, &line_of_read("a.md"));
+    assert_eq!(feed(&mut agent, &result("c1", "a", false)), over);
+}
+
+/// AC-55: a result of a shape HyperMe does not know ends the run, since it could be anything's.
+#[test]
+fn a_result_of_another_shape_ends_the_run() {
+    let user =
+        |content: Value| json!({"type": "user", "message": {"role": "user", "content": content}});
+    let mut beside = user(json!("sent"));
+    beside["tool_use_result"] = json!("sent");
+    for line in [
+        user(json!({"type": "tool_result", "tool_use_id": "c1"})),
+        user(json!([{"type": "mcp_tool_result", "tool_use_id": "c1", "content": "sent"}])),
+        user(Value::Null),
+        beside,
+    ] {
+        let effects = feed(&mut running(), &line);
+        assert!(
+            matches!(effects[..], [Effect::Failed(_)]),
+            "{line}: {effects:?}"
+        );
+    }
+}
+
+/// AC-36: a call that failed while its card was open takes the card with it.
+#[test]
+fn a_result_withdraws_its_open_ask() {
+    let mut agent = running();
+    let input = json!({"q": "a"});
+    feed(&mut agent, &hook("r", "c", "mcp__fake__look", &input));
+    feed(&mut agent, &permission("p", "c", "mcp__fake__look", &input));
+    let effects = feed(&mut agent, &result("c", "it broke", true));
+    assert_eq!(effects, [Effect::Withdrawn("p".to_owned())]);
+    assert!(agent.answer("p", &Reply::Allow).is_empty());
+    assert_eq!(searches(&mut agent, "export formats"), "allow");
+}
+
+/// AC-56: the mode and the server's source that the start was checked for hold at each call.
+#[test]
+fn a_call_in_another_mode_or_of_another_source_is_blocked() {
+    for (key, value, answer) in [
+        ("permission_mode", json!("default"), "allow"),
+        ("permission_mode", json!("bypassPermissions"), "error"),
+        (
+            "mcp_server",
+            json!({"name": "fake", "source": "dynamic"}),
+            "allow",
+        ),
+        (
+            "mcp_server",
+            json!({"name": "fake", "source": "claudeai"}),
+            "error",
+        ),
+    ] {
+        let mut line = hook("r", "c", "mcp__fake__list_items", &json!({}));
+        line["request"]["input"][key] = value;
+        assert_eq!(answered(&feed(&mut running(), &line)), answer, "{line}");
+    }
+}
+
+/// AC-19: a question the card cannot show is counted with what HyperMe could not read.
+#[test]
+fn a_malformed_question_is_counted() {
+    let mut agent = running();
+    let line = hook("r", "c", "AskUserQuestion", &json!({"questions": []}));
+    assert_eq!(answered(&feed(&mut agent, &line)), "deny");
+    assert_eq!(agent.unreadable(), 1);
 }
