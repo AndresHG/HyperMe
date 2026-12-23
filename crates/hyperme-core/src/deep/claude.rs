@@ -715,8 +715,19 @@ fn send(line: &Value) -> Effect {
 
 fn step_of(name: &str, input: &Value) -> Step {
     let text = |key: &str| Private(input[key].as_str().unwrap_or_default().to_owned());
+    // The sites of a search go out with it.
+    let sites = |key: &str, words: &str| {
+        let sites = input[key].as_array().into_iter().flatten();
+        let sites: Vec<&str> = sites.filter_map(Value::as_str).collect();
+        (!sites.is_empty()).then(|| format!(" · {words} {}", sites.join(", ")))
+    };
     match name {
-        "WebSearch" => Step::Search(text("query")),
+        "WebSearch" => {
+            let mut search = text("query").0;
+            search.extend(sites("allowed_domains", "only on"));
+            search.extend(sites("blocked_domains", "not on"));
+            Step::Search(Private(search))
+        }
         "WebFetch" => Step::Fetch(text("url")),
         name => Step::Tool(name.to_owned()),
     }
