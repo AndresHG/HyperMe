@@ -32,6 +32,10 @@ pub const ALREADY_RUNNING: &str = "A deep draft is already running";
 /// The line on the quick draft that comes back after a stop (R-20, R-45).
 pub const STOPPED: &str = "Deep draft stopped. Nothing was saved.";
 
+/// Said after a dictation that came before the start card (AC-63).
+const INTERRUPTED: &str = "You dictated before it could start, and nothing ran. Close this for \
+    your draft and press Deep draft again.";
+
 /// The most lines the running card shows, newest first.
 const SHOWN_LINES: usize = 50;
 
@@ -133,8 +137,9 @@ pub fn parks(step: Command, on_card: Option<CommandView>) -> Result<Next, Box<Co
 }
 
 /// A dictation runs as the card of `step` comes, which then never offers it: what to park, or the
-/// step to end, and the card to show afterwards as information. A start card has nothing to tell.
-pub fn interrupted(step: Command, view: CommandView) -> (Result<Next, Box<Command>>, Option<Next>) {
+/// step to end, and the card to show afterwards as information, in the place of the one on the panel
+/// whose step is gone. A start card could no longer start anything, so it says that nothing ran.
+pub fn interrupted(step: Command, view: CommandView) -> (Result<Next, Box<Command>>, Next) {
     let offers = matches!(
         &step,
         Command::Mail {
@@ -144,8 +149,12 @@ pub fn interrupted(step: Command, view: CommandView) -> (Result<Next, Box<Comman
     );
     let left = gives_back(step);
     let said = left.as_ref().err().and_then(|step| step.said());
-    let told = (!offers).then(|| crate::voice_commands::passive(view, said));
-    (left, told)
+    let view = match offers {
+        true => notice("No deep draft", vec![INTERRUPTED.to_owned()], None),
+        false => view,
+    };
+    let after = crate::voice_commands::passive(view, said);
+    (left, after)
 }
 
 /// What the start card told the user. When it is no longer so at Enter, the card shows again.

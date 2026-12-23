@@ -2238,8 +2238,12 @@ mod tests {
             matches!(step, Step::Card(card) if card.body == "Hi Alex") && said.is_some()
         };
         let starts = |quick| Deep::Start(quick, Box::new(told.clone()));
-        let ends: [(&dyn Fn(_) -> Deep, _); 3] =
-            [(&Deep::Failed, true), (&Deep::Says, true), (&starts, false)];
+        let ends: [(&dyn Fn(_) -> Deep, _); 3] = [
+            (&Deep::Failed, "Why"),
+            (&Deep::Says, "Why"),
+            // Never nothing: the card on the panel then stays, with buttons that do nothing.
+            (&starts, "nothing ran"),
+        ];
         for (deep, tells) in ends {
             let retry = || CommandView {
                 main: Some("Retry".to_owned()),
@@ -2247,8 +2251,8 @@ mod tests {
             };
             let (left, after) = interrupted(step(deep), retry());
             assert!(left.is_ok_and(|(step, _)| is_quick(&step)));
-            assert_eq!(after.is_some(), tells);
-            assert!(after.is_none_or(|(_, view)| view.main.is_none() && view.lines == ["Why"]));
+            let (_, view) = after;
+            assert!(view.main.is_none() && view.lines[0].contains(tells));
             assert!(parks(step(deep), None).is_ok_and(|(step, _)| is_quick(&step)));
         }
         // A Draft's own card parks as it is on the panel; any other step ends.

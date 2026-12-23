@@ -3087,7 +3087,7 @@ fn arm_command_card(
             // The new dictation's own command, if it has one waiting, comes first: the parked
             // card is only information and never takes its place (review of #539).
             if shared.command_pending.is_none() {
-                shared.command_pending = after.map(|(step, view)| (step, Some(view)));
+                shared.command_pending = Some((after.0, Some(after.1)));
             }
             drop(shared);
             if let Some(step) = ends {
