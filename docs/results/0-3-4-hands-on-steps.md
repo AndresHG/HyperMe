@@ -26,22 +26,22 @@ the second try never runs them, so in a run with the soak one bad result of thei
 Excused are `live::panel_follows_drag`, by name in `rig/awaiting-checks.txt`, for as long as it
 reports red; and soak, idle and budgets, in a run started without the soak. An entry in the
 quarantine does not help: the job can turn green, but these steps still fail while that check is
-red or not measured ([the theme file](../themes/platform-build-tests.md), "The live job"). Beyond that, only the
-owner's own exception for each failed step, in the candidate's record, gets past the gate.
+red or not measured ([the theme file](../themes/platform-build-tests.md), "The live job"). Beyond
+that, only the owner's own exception for each failed step, in the candidate's record, gets past the
+gate.
 
-On 23 December, before the candidate, these stood in the way:
+On 23 December, before the candidate, run 51296234749, on PR 1272's branch at 346e0f6 (with PR 1198,
+without PR 1263), ended green: the checks of N-7 to N-9 were ok on its first try, and the Dock's
+(#1244), red or mixed in the runs before, on both. It is not the candidate, so no step has passed.
+Two checks can still turn a try red:
 
 - `live::panel_mail_row_hover`, with `live::panel_menu_keys` not measured behind it: in this check's
   own start of the app, the panel does not open on a click on Hyper. It comes and goes: red on both
-  tries of the last two runs (51259004857 and 51283284923), ok on both tries of the two before. The
-  cause is not known (#1221, open).
-- `live::dock_click_keeps_home` (#1244): red on both tries of 51283284923, ok on one of 51259004857.
-- N-9's own check: not measured on either try of 51259004857.
-
-PR 1272 changes the last two checks. No live run has shown yet that they pass with it.
-
-N-7's check was ok on both tries of 51283284923, and N-8's on both tries of 51259004857. Both runs
-were red, and on branches, so neither step has passed. No run yet has had all three checks ok.
+  tries of 51259004857 and 51283284923, and on the first of 51296234749. The cause is not known
+  (#1221, open).
+- N-8's own check: red on the second try of 51296234749. On a fast flick up, the row in view can
+  jump about 30 pt and come back. It is a known issue, and 0.3.4 ships with it (#1273; the
+  coordinator's decision, which the owner can veto).
 
 Hidden in 0.3.4, and so not here: the native quick panel (spec 1049, slices 0 to 5 and their fixes
 #1142, #1163, #1212 and #1213), which runs only when the app starts with `HYPERME_NATIVE_PANEL=1`.
@@ -98,4 +98,4 @@ his own speech and cleanup keys.
 | # | Item (source) | Precondition | Action | Expected | Who | Where the text is |
 | --- | --- | --- | --- | --- | --- | --- |
 | N-10 | #1233 AC-4 to AC-6 (PR 1248) | Settings → General: "Start and stop sounds" and "Mute audio while dictating" on, and "Show advanced", which is off each time Settings opens. Then, without closing Settings, Advanced: type 40 in "Maximum length (s)", press Return, and press "Restart HyperMe" at the prompt "Saved. Restart HyperMe to use the new settings." (without the restart the old limit stays; if the prompt is gone, quit HyperMe and open it again). The speakers, not a headset. Every music or video app and tab closed: a paused one can count as playing | "Talk for 40 seconds without stopping, with nothing playing. Do it again with music playing. Listen to both in History. Then turn Show advanced on again, set Maximum length (s) back to 300, press Return and press Restart HyperMe. Put back either sound switch you had off." | At 30 seconds the countdown starts at 0:10, and at the end the dictation stops by itself. With nothing playing, one extra soft sound comes with 0:10, and History's audio has your voice without it. With music, it goes quiet while you talk, stays quiet at 0:10 with no extra sound, and comes back when the dictation ends; History's audio has no music after its first quarter second. In both, no word near second 30 is missing or cut. The usual start and stop sounds play both times | A real speaker into a real microphone, and whether the sound is soft enough [person: P1] | `crates/hyperme-platform/src/sounds.rs` |
-| N-11 | #1191 and [#1190](https://github.com/AndresHG/hyperme/issues/1190) (PRs 1198 and 1195) | Home open, with a long History | "Flick through History and over the Calendar, then turn a switch in Settings off and on." | It feels smooth and nothing jumps | Taste; N-8 and N-9 have already proved that nothing jumps [person: P3] | `app/web/src/home/` |
+| N-11 | #1191 and [#1190](https://github.com/AndresHG/hyperme/issues/1190) (PRs 1198 and 1195) | Home open, with a long History | "Flick through History and over the Calendar, then turn a switch in Settings off and on." | It feels smooth. A small jump that comes back at once, on a fast flick up in History, is known (#1273) | Taste; N-8 and N-9 have already looked for jumps [person: P3] | `app/web/src/home/` |

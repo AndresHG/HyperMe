@@ -43,7 +43,8 @@ History and the calendar scroll more smoothly.
   set to longer or without a limit. Chats already deleted cannot be brought back (#1183).
 - Ticking off a to-do whose GitHub or Linear issue is already closed no longer offers to close it
   (#1138).
-- In History, scrolling up through a long list keeps your place (#1191).
+- History holds its place much better when you scroll up fast through a long list. Known issue: now
+  and then the list can still make a small jump and come back (#1191, #1273).
 - In Chat, a link at the end of a sentence no longer takes in the full stop (#1161).
 
 ## [0.3.3] - 2026-12-20
