@@ -1,0 +1,458 @@
+//! One page of the knowledge base: a Markdown file the user may edit at any time (spec 12, R-1,
+//! R-4). It is read a line at a time and changed a line at a time: no Markdown library writes a
+//! file back as it was, so every byte a change does not concern is copied as it is.
+
+use serde::{Deserialize, Serialize};
+
+/// What a page is about: its folder, and `type` in its header.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Kind {
+    Person,
+    Organisation,
+    /// A project or a topic.
+    #[serde(alias = "project", alias = "topic")]
+    Context,
+    Meeting,
+    Me,
+}
+
+/// The lines between the two `---` at the top of a page.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Header {
+    /// Known by this when the file is renamed or moved (R-7).
+    pub id: String,
+    #[serde(rename = "type")]
+    pub kind: Kind,
+    #[serde(default)]
+    pub aliases: OneOrMany,
+    #[serde(default)]
+    pub email: OneOrMany,
+}
+
+/// `email: a@b.example` and `email: [a@b.example]` say the same.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(untagged)]
+pub enum OneOrMany {
+    Many(Vec<String>),
+    One(String),
+    /// `aliases:` with nothing after it.
+    None,
+}
+
+impl Default for OneOrMany {
+    fn default() -> Self {
+        Self::None
+    }
+}
+
+impl OneOrMany {
+    pub fn as_slice(&self) -> &[String] {
+        match self {
+            Self::Many(all) => all,
+            Self::One(one) => std::slice::from_ref(one),
+            Self::None => &[],
+        }
+    }
+}
+
+/// The header cannot be read, so nothing is written to the page (R-4). Says no word of the page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BrokenHeader;
+
+/// The two parts of a page HyperMe writes facts in. A line anywhere else is the user's own (R-16).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Section {
+    Now,
+    History,
+}
+
+impl Section {
+    fn heading(self) -> &'static str {
+        match self {
+            Self::Now => "## Now",
+            Self::History => "## History",
+        }
+    }
+}
+
+/// A fact's line and the part of the page it is in, without its line ending.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Placed {
+    pub section: Section,
+    pub line: String,
+}
+
+/// One fact's line on one page: what it was, and what it becomes. `None` is "not there". Because
+/// it says both, applying it twice changes nothing the second time, which is how a change cut
+/// short by a crash is finished (R-3), and a line the user edited meanwhile is never written over.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LineEdit {
+    pub fact: String,
+    pub from: Option<Placed>,
+    pub to: Option<Placed>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Applied {
+    /// The page's new text.
+    Changed(String),
+    /// The page already says so.
+    Already,
+    /// The line is neither what it was nor what it becomes: the user changed it, and that wins.
+    Theirs,
+}
+
+/// Reads a page's header. A fact's id and a page's id are never made up here.
+pub fn header(text: &str) -> Result<Header, BrokenHeader> {
+    let (inside, _) = split_header(text).ok_or(BrokenHeader)?;
+    let header: Header = serde_saphyr::from_str(inside).map_err(|_| BrokenHeader)?;
+    if header.id.trim().is_empty() {
+        return Err(BrokenHeader);
+    }
+    Ok(header)
+}
+
+/// The header's own lines, and where the rest of the page starts.
+fn split_header(text: &str) -> Option<(&str, usize)> {
+    let mut lines = text.split_inclusive('\n');
+    let first = lines.next().filter(|l| bare(l) == "---")?;
+    let mut at = first.len();
+    for line in lines {
+        if bare(line) == "---" {
+            return Some((&text[first.len()..at], at + line.len()));
+        }
+        at += line.len();
+    }
+    None
+}
+
+/// A line without its ending and without spaces after it.
+fn bare(line: &str) -> &str {
+    line.trim_end()
+}
+
+/// The id at the end of a fact's line: `- words ^f3k9p2x7qa`.
+pub fn fact_id(line: &str) -> Option<&str> {
+    let (words, id) = bare(line).rsplit_once(" ^")?;
+    let ours = id.len() == 10
+        && id
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit());
+    (ours && words.starts_with("- ")).then_some(id)
+}
+
+struct Line<'a> {
+    start: usize,
+    /// With its ending.
+    text: &'a str,
+    /// The part this line is directly under; `None` under any other heading, before the first,
+    /// and inside a block of code.
+    section: Option<Section>,
+    heading: bool,
+}
+
+fn lines(text: &str) -> Vec<Line<'_>> {
+    let mut at = split_header(text).map_or(0, |(_, rest)| rest);
+    let (mut section, mut fence) = (None, None::<&str>);
+    let mut all = Vec::new();
+    for line in text[at..].split_inclusive('\n') {
+        let word = bare(line).trim_start();
+        let mark = ["```", "~~~"].into_iter().find(|m| word.starts_with(m));
+        let inside = fence.is_some();
+        if let Some(mark) = mark {
+            match fence {
+                None => fence = Some(mark),
+                Some(open) if open == mark => fence = None,
+                Some(_) => {}
+            }
+        }
+        let code = inside || mark.is_some();
+        let level = line.bytes().take_while(|b| *b == b'#').count();
+        let heading = !code && (1..=6).contains(&level) && line[level..].starts_with([' ', '\t']);
+        if heading {
+            section = [Section::Now, Section::History]
+                .into_iter()
+                .find(|s| s.heading() == bare(line));
+        }
+        all.push(Line {
+            start: at,
+            text: line,
+            section: if code { None } else { section },
+            heading,
+        });
+        at += line.len();
+    }
+    all
+}
+
+/// Every fact on the page, in order, with its id.
+pub fn facts(text: &str) -> Vec<(String, Placed)> {
+    lines(text)
+        .iter()
+        .filter_map(|l| {
+            let id = fact_id(l.text)?;
+            let line = bare(l.text).to_owned();
+            Some((
+                id.to_owned(),
+                Placed {
+                    section: l.section?,
+                    line,
+                },
+            ))
+        })
+        .collect()
+}
+
+/// Applies one edit to a page's text. The header must be readable (R-4).
+pub fn apply(text: &str, edit: &LineEdit) -> Result<Applied, BrokenHeader> {
+    header(text)?;
+    let all = lines(text);
+    let is =
+        |l: &Line<'_>, p: &Placed| l.section == Some(p.section) && bare(l.text) == bare(&p.line);
+    let mut there = all
+        .iter()
+        .filter(|l| l.section.is_some() && fact_id(l.text) == Some(&edit.fact))
+        .peekable();
+    let done = match &edit.to {
+        Some(to) => there.clone().any(|l| is(l, to)),
+        None => there.peek().is_none(),
+    };
+    if done {
+        return Ok(Applied::Already);
+    }
+    let old = match &edit.from {
+        Some(from) => match there.find(|l| is(l, from)) {
+            Some(line) => Some(line),
+            None => return Ok(Applied::Theirs),
+        },
+        None if there.peek().is_some() => return Ok(Applied::Theirs),
+        None => None,
+    };
+    let ending = if text
+        .split_inclusive('\n')
+        .next()
+        .is_some_and(|l| l.ends_with("\r\n"))
+    {
+        "\r\n"
+    } else {
+        "\n"
+    };
+    let new = match (old, &edit.to) {
+        // In its place, with the line ending it had.
+        (Some(old), Some(to)) if old.section == Some(to.section) => {
+            let words = bare(old.text).len();
+            splice(text, old.start, words, &to.line)
+        }
+        (old, to) => {
+            let cut = match old {
+                Some(old) => splice(text, old.start, old.text.len(), ""),
+                None => text.to_owned(),
+            };
+            match to {
+                Some(to) => insert(&cut, to, ending),
+                None => cut,
+            }
+        }
+    };
+    Ok(Applied::Changed(new))
+}
+
+fn splice(text: &str, at: usize, len: usize, new: &str) -> String {
+    [&text[..at], new, &text[at + len..]].concat()
+}
+
+/// Puts a line after the last one of its part; a part that is not there yet is made, Now before
+/// History.
+fn insert(text: &str, placed: &Placed, ending: &str) -> String {
+    let all = lines(text);
+    let line = bare(&placed.line);
+    let head = all
+        .iter()
+        .position(|l| l.heading && l.section == Some(placed.section));
+    let (at, new) = if let Some(head) = head {
+        let end = all[head + 1..]
+            .iter()
+            .position(|l| l.heading)
+            .map_or(all.len(), |n| head + 1 + n);
+        // After its last line with words; the empty lines before the next heading stay below.
+        let last = all[head..end]
+            .iter()
+            .rfind(|l| !bare(l.text).is_empty())
+            .unwrap_or(&all[head]);
+        (last.start + last.text.len(), format!("{line}{ending}"))
+    } else {
+        let part = format!("{}{ending}{line}{ending}", placed.section.heading());
+        let history = all
+            .iter()
+            .find(|l| l.heading && l.section == Some(Section::History));
+        match history {
+            Some(history) => (history.start, format!("{part}{ending}")),
+            None => {
+                let gap = all.last().is_some_and(|l| !bare(l.text).is_empty());
+                let gap = if gap { ending } else { "" };
+                (text.len(), format!("{gap}{part}"))
+            }
+        }
+    };
+    // The file's last line may have no ending.
+    let join = if at > 0 && !text[..at].ends_with('\n') {
+        ending
+    } else {
+        ""
+    };
+    splice(text, at, 0, &format!("{join}{new}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const PAGE: &str = "---\nid: 7f3k2m9q\ntype: person\naliases: [Alex, Lexi]\nemail: alex@acme.example\ncolour:   'mine'\n---\n# Alex  Example\n\n*My own words*  \n\n## Now\n- works at [[Acme]] (2024-03 →) ^f3k9p2x7qa\n*  a star of mine\n- prefers a call to email (2026-11-12) · told ^f8d1x0m4rt\n\n\n## Notes\n- mine, not a fact\n```\n## Now\n- in code ^faaaaaaaaa\n```\n\n## History\n- worked at [[Globex]] ^f1a4c6h3vy";
+
+    fn at(section: Section, line: &str) -> Option<Placed> {
+        Some(Placed {
+            section,
+            line: line.into(),
+        })
+    }
+
+    fn edit(fact: &str, from: Option<Placed>, to: Option<Placed>) -> LineEdit {
+        LineEdit {
+            fact: fact.into(),
+            from,
+            to,
+        }
+    }
+
+    const OLD: &str = "- prefers a call to email (2026-11-12) · told ^f8d1x0m4rt";
+    const NEW: &str = "- prefers email (2026-12-23) · told ^f8d1x0m4rt";
+    const ADDED: &str = "- plays chess ^f0q7r4c9ze";
+
+    /// The page after an edit, which must be all it takes: a second time changes nothing (AC-1).
+    #[track_caller]
+    fn applied(text: &str, edit: &LineEdit) -> String {
+        let Applied::Changed(new) = apply(text, edit).unwrap() else {
+            panic!("nothing changed")
+        };
+        assert_eq!(apply(&new, edit), Ok(Applied::Already));
+        new
+    }
+
+    /// AC-3: each kind of edit changes its line and no other byte, with either line ending.
+    #[test]
+    fn only_the_line_changes() {
+        let cases = [
+            (
+                edit("f8d1x0m4rt", at(Section::Now, OLD), at(Section::Now, NEW)),
+                PAGE.replace(OLD, NEW),
+            ),
+            (
+                edit("f8d1x0m4rt", at(Section::Now, OLD), None),
+                PAGE.replace(&format!("{OLD}\n"), ""),
+            ),
+            (
+                edit("f0q7r4c9ze", None, at(Section::Now, ADDED)),
+                PAGE.replace(OLD, &format!("{OLD}\n{ADDED}")),
+            ),
+            // The last line has no ending: it gets one, and only it.
+            (
+                edit(
+                    "f8d1x0m4rt",
+                    at(Section::Now, OLD),
+                    at(Section::History, OLD),
+                ),
+                PAGE.replace(&format!("{OLD}\n"), "") + "\n" + OLD + "\n",
+            ),
+        ];
+        for (edit, want) in cases {
+            assert_eq!(applied(PAGE, &edit), want);
+            let windows = |s: &str| s.replace('\n', "\r\n");
+            assert_eq!(applied(&windows(PAGE), &edit), windows(&want));
+        }
+    }
+
+    /// AC-3: a part that is missing is made, Now above History.
+    #[test]
+    fn a_missing_part_is_made() {
+        let head = "---\nid: a\ntype: me\n---\n";
+        let now = edit("f0q7r4c9ze", None, at(Section::Now, ADDED));
+        assert_eq!(applied(head, &now), format!("{head}## Now\n{ADDED}\n"));
+        let text = format!("{head}# Me\n\n## History\n{OLD}\n");
+        assert_eq!(
+            applied(&text, &now),
+            format!("{head}# Me\n\n## Now\n{ADDED}\n\n## History\n{OLD}\n")
+        );
+        let text = format!("{head}# Me");
+        assert_eq!(
+            applied(&text, &now),
+            format!("{head}# Me\n\n## Now\n{ADDED}\n")
+        );
+    }
+
+    /// AC-3, R-16: a line the user changed, moved or deleted is not written over.
+    #[test]
+    fn the_users_line_wins() {
+        let change = edit("f8d1x0m4rt", at(Section::Now, OLD), at(Section::Now, NEW));
+        let theirs = [
+            PAGE.replace("a call to email", "a letter"),
+            PAGE.replace(&format!("{OLD}\n"), ""),
+            PAGE.replace(&format!("{OLD}\n"), "") + "\n" + OLD,
+        ];
+        for text in theirs {
+            assert_eq!(apply(&text, &change), Ok(Applied::Theirs), "{text}");
+        }
+        let add = edit("f8d1x0m4rt", None, at(Section::Now, NEW));
+        assert_eq!(apply(PAGE, &add), Ok(Applied::Theirs));
+    }
+
+    /// R-16: only lines with an id under Now and History are facts; code and other parts are not.
+    #[test]
+    fn facts_are_read_from_their_two_parts() {
+        let found: Vec<_> = facts(PAGE)
+            .into_iter()
+            .map(|(id, p)| (id, p.section))
+            .collect();
+        let want = [
+            ("f3k9p2x7qa", Section::Now),
+            ("f8d1x0m4rt", Section::Now),
+            ("f1a4c6h3vy", Section::History),
+        ];
+        assert_eq!(found, want.map(|(id, s)| (id.to_owned(), s)));
+    }
+
+    #[test]
+    fn a_header_is_read_as_the_user_may_write_it() {
+        let read = header(PAGE).unwrap();
+        assert_eq!((read.id.as_str(), read.kind), ("7f3k2m9q", Kind::Person));
+        assert_eq!(read.aliases.as_slice(), ["Alex", "Lexi"]);
+        assert_eq!(read.email.as_slice(), ["alex@acme.example"]);
+        let read = header("---\r\nid: '12345'\r\ntype: project\r\naliases:\r\n---").unwrap();
+        assert_eq!((read.id.as_str(), read.kind), ("12345", Kind::Context));
+        assert!(read.aliases.as_slice().is_empty());
+        // An id of digits alone, unquoted, is still the user's id.
+        assert_eq!(
+            header("---\nid: 12345\ntype: me\n---\n").unwrap().id,
+            "12345"
+        );
+    }
+
+    /// AC-3: nothing is written to a page whose header cannot be read.
+    #[test]
+    fn a_broken_header_is_left_alone() {
+        let add = edit("f0q7r4c9ze", None, at(Section::Now, ADDED));
+        for head in [
+            "",
+            "# Alex\n",
+            "---\nid: a\ntype: person\n",
+            "---\nid: [a\ntype: person\n---\n",
+            "---\ntype: person\n---\n",
+            "---\nid: ''\ntype: person\n---\n",
+            "---\nid: a\ntype: starship\n---\n",
+            "---\nid: a\nid: b\ntype: person\n---\n",
+        ] {
+            assert_eq!(apply(head, &add), Err(BrokenHeader), "{head}");
+        }
+    }
+}

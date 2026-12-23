@@ -1,0 +1,4 @@
+//! The knowledge base's rules (spec 12): pages, and the plan of a change. No files, no clock, no
+//! network; `hyperme-platform`'s `knowledge_store` keeps them on disk.
+
+pub mod page;

@@ -51,6 +51,10 @@ unicode-general-category = "1.1.0"
 # file whole (safe_write.rs, spec 12 R-3). Already in the tree through native-tls; MIT OR
 # Apache-2.0.
 tempfile = "3.27"
+# Reads the header of a knowledge page, which the user may write by hand (knowledge/page.rs, spec
+# 12). Reading only: HyperMe never writes a header back through it. No unsafe parser in C, limits on
+# hostile input; `serde_yaml` is no longer kept. MIT OR Apache-2.0.
+serde-saphyr = { version = "3.1", default-features = false, features = ["deserialize"] }
 
 [features]
 specta = ["dep:specta"]
