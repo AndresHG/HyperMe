@@ -237,7 +237,8 @@ Settings) and does not rewrite it.
   selector or a no-break space is refused, and so is one in Arabic, Hebrew, Hindi, Thai or another script written with marks; the agent
   asks again in other words. That is a default he can veto; the reply itself may be in any script. **Known limits:** a read of the user's own server is compared
   with what was read, but its spaces, switches and length are not limited, and the card shows only the tool; text reversed or in
-  look-alike letters is not found, though a web call shows it.
+  look-alike letters is not found, though a web call shows it. In a reply an indent, an emoji selector, or the marks of a script written with them can
+  still carry a few bits each. Rare Latin (phonetic letters, joined `fi`) is refused in a search too.
 - **R-15.** The **deny list**, passed on every run: `Bash`; for each folder, reads of the secret files, by name **[23 Dec: longer]**:
   - environments: `.env*`, `*.env`, `*.env.local`, `*.env.production`, `.envrc`, `.dev.vars*`;
   - keys and key stores: `*.pem`, `*.key`, `*.p8`, `*.p12`, `*.pfx`, `*.pkcs12`, `*.ppk`, `*.jks`, `*.keystore`, `*.keychain`, `*.keychain-db`,
