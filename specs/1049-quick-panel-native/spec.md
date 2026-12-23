@@ -246,8 +246,9 @@ As spec 391 R-38 to R-42, now drawn natively: the grip is always drawn in the co
 Hyper, and it moves to the new far corner after a hop. The far edge and the side edge at the grip
 also resize, if the slice 0 spike shows the resize cursor works while another app is in front.
 The edge follows the pointer at the display's frame rate, with no animation. The minimum is
-360 by 400 pt. One size is remembered. A double-click on the grip returns to 420 by 520 with a
-180 ms spring. Resizing never activates the app.
+360 by 400 pt. One size is remembered; a side shown shorter than it for lack of room keeps its
+remembered length, unless the drag shortens it by 12 pt or more (#1235). A double-click on the grip
+returns to 420 by 520 with a 180 ms spring. Resizing never activates the app.
 
 ### 5.4 Focus and keys
 
@@ -420,7 +421,8 @@ unless replaced here (section 12).
   the pointer leaves or the selection moves (section 5.6).
 - R-11. Reply shall open the thread in Gmail; ⋯ shall offer the items Q-5 decides. When the user
   picks Draft, the native panel shall close and the web Draft panel (spec 577) shall open in the
-  same frame Rust computed for the panel; the native panel is ordered out only once the web view
+  same frame Rust computed for the panel, or beside Hyper when Hyper has just moved and the panel
+  not yet (#1251); the native panel is ordered out only once the web view
   reports its first frame drawn (`pill_drawn`), so neither shows for at most one frame. None of these
   sends, saves or creates anything outside the Mac; Draft and Summarise in Chat send the thread's
   text to the user's own model provider only after he picks them.

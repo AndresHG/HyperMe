@@ -2298,6 +2298,22 @@ extension QuickPanelTests {
         XCTAssertEqual(reports.last?.rev, 1)
     }
 
+    /// #1176: an accent finished by a click in the box lets Rust's text in at once, not at the next
+    /// letter: AppKit reports a text change for it.
+    func testAnAccentFinishedByAClickLetsRustsTextIn() throws {
+        let (field, editor) = try boxOffScreen()
+        type(editor, "hello")
+        let hello = field.sent
+        editor.setMarkedText("´", selectedRange: NSRange(location: 1, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
+        field.apply(try ask("", 0, 1, seen: hello))
+        editor.unmarkText()
+        editor.setSelectedRange(NSRange(location: 2, length: 0))
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        XCTAssertEqual(editor.string, "´")
+        XCTAssertEqual(reports.last?.text, "´")
+        XCTAssertEqual(reports.last?.rev, 1)
+    }
+
     /// #1176: letters typed and deleted while words land leave Rust the caret the box shows.
     func testTheCaretIsSentBackWhenOnlyItDiffers() throws {
         let (field, editor) = try boxOffScreen()

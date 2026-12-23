@@ -898,6 +898,34 @@ pub enum Opened {
     NoScreen,
 }
 
+/// The least a grip's drag shortens a side already shown short of its remembered length, in
+/// points, to count as the user's choice: the grip's own size (`QuickPanel.swift`).
+const CHOSEN_PT: f64 = 12.0;
+
+/// One side of the size a drag of the grip leaves remembered (R-41): how long it is `now`. A side
+/// that was shown shorter than its `saved` length for lack of room when the grip was taken
+/// (`from`) keeps that length, unless the drag shortened it further: the room was not the user's
+/// choice (#1235).
+fn chosen(saved: f64, from: f64, now: f64) -> f64 {
+    let lacked_room = from < saved - 0.5;
+    if lacked_room && now > from - CHOSEN_PT {
+        saved
+    } else {
+        now
+    }
+}
+
+/// Where a Draft that takes the panel's place opens (R-11): the panel's frame, unless Hyper is by
+/// now at another cell than the one `panel` was placed against. A drop or Reset position moves
+/// Hyper at once and the panel only when the glide is over; the Draft then opens beside Hyper,
+/// as any card does (`None`, #1251). `hyper` is `None` while it is hidden.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub fn draft_frame(panel: &Panel, hyper: Option<Rect>) -> Option<Rect> {
+    let moved =
+        hyper.is_some_and(|h| (h.x - panel.cell.x).abs() > 0.5 || (h.y - panel.cell.y).abs() > 0.5);
+    (!panel.parented || !moved).then_some(panel.frame)
+}
+
 fn guard(slot: &std::sync::Mutex<Option<Panel>>) -> std::sync::MutexGuard<'_, Option<Panel>> {
     slot.lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -1349,7 +1377,10 @@ impl Panel {
         let frame = geometry::panel_resize(cell, from, self.side, wanted, areas)?;
         self.frame = frame;
         let save = match grip {
-            Grip::Drag { done: true, .. } => Some(frame.size()),
+            Grip::Drag { done: true, .. } => Some(Size {
+                width: chosen(self.saved.width, from.width, frame.width),
+                height: chosen(self.saved.height, from.height, frame.height),
+            }),
             Grip::Drag { .. } => None,
             Grip::Reset => Some(geometry::SHEET_DEFAULT),
         };
@@ -1887,7 +1918,8 @@ pub mod mac {
     /// (R-14c).
     /// Not under the runtime's lock; the slot is checked again after the panel is set
     /// ([`super::open_in`]). Never from the main thread: its commands would run at once, ahead of
-    /// a close another thread queued before (#1271).
+    /// a close another thread queued before (#1271), and wait for ever for the panel's state held
+    /// here (#1176).
     pub fn open(app: &AppHandle, opening: u64) -> super::Opened {
         let screens = crate::native_bubble::mac::screens(app);
         let screen = crate::runtime::screen(app).filter(|_| screens.is_some());
@@ -2048,9 +2080,9 @@ pub mod mac {
     /// R-11: a Draft takes the sheet's place. The panel closes now as Rust knows it (its events
     /// and keys go nowhere, its box lets go), but stays on screen until the page reports the
     /// Draft's first frame ([`drawn`]) or [`super::DRAFT_DRAWN_WAIT`] passed, so neither shows
-    /// alone or both for longer than a frame. Returns the frame Rust computed for the panel (top
-    /// left), where the Draft opens; `None` when the panel was not open.
-    pub fn close_for_draft(app: &AppHandle, ended: u64) -> Option<Rect> {
+    /// alone or both for longer than a frame. Returns the panel as it closed, for the Draft's
+    /// place ([`super::draft_frame`]); `None` when the panel was not open.
+    pub fn close_for_draft(app: &AppHandle, ended: u64) -> Option<Panel> {
         let p = close_for(app, ended, None)?;
         *LEAVING
             .lock()
@@ -2060,7 +2092,7 @@ pub mod mac {
             tokio::time::sleep(super::DRAFT_DRAWN_WAIT).await;
             leave(&app, super::Leave::Timeout(p.opening));
         });
-        Some(p.frame)
+        Some(p)
     }
 
     /// The pill's page drew the first frame of `kind` (`runtime::pill_drawn`): a Draft's orders
@@ -4903,6 +4935,52 @@ mod tests {
         let shown = size(LAPTOP.width - 2.0 * geometry::MARGIN, 450.0);
         assert_eq!((r.frame.size(), r.save), (shown, Some(shown)));
         assert_eq!(panel.saved, shown, "followed by the next drag and opening");
+    }
+
+    /// #1235 (R-41): the panel shown shorter than its remembered 700 for lack of room. A drag of
+    /// the grip that changes the width, or moves by a point or two, keeps the 700; one that makes
+    /// the panel clearly shorter remembers that.
+    #[test]
+    fn a_side_short_of_room_keeps_its_remembered_length() {
+        let short = Rect {
+            height: 600.0,
+            ..LAPTOP
+        };
+        let open = || {
+            Panel::opened(
+                Some(Place::bottom_centre(short)),
+                short,
+                size(500.0, 700.0),
+                0,
+            )
+        };
+        let shown = open().frame.size();
+        assert!(shown.width == 500.0 && shown.height < 690.0, "{shown:?}");
+        for (dw, dh, want) in [
+            (40.0, 0.0, size(540.0, 700.0)),
+            (-1.0, -2.0, size(499.0, 700.0)),
+            (0.0, 30.0, size(500.0, 700.0)),
+            (0.0, -40.0, size(500.0, shown.height - 40.0)),
+        ] {
+            let mut panel = open();
+            let grip = drag(shown.width + dw, shown.height + dh, true);
+            let r = panel.resize(grip, &[short]).unwrap();
+            assert_eq!((r.save, panel.saved), (Some(want), want), "{dw} {dh}");
+        }
+    }
+
+    /// #1251 (R-11): a Draft opens at the panel's frame while Hyper is where the panel was placed
+    /// against it, or hidden; once Hyper has moved and the panel not yet, beside Hyper.
+    #[test]
+    fn a_draft_opens_beside_hyper_when_the_panel_lags_behind() {
+        let mut panel = open_panel();
+        let here = panel.cell;
+        let moved = cell(here.x - 200.0, here.y);
+        assert_eq!(draft_frame(&panel, Some(here)), Some(panel.frame));
+        assert_eq!(draft_frame(&panel, Some(moved)), None);
+        assert_eq!(draft_frame(&panel, None), Some(panel.frame));
+        panel.parented = false;
+        assert_eq!(draft_frame(&panel, Some(moved)), Some(panel.frame));
     }
 
     /// Spec 1049 5.3 (spec 391 R-40): a double-click on the grip places the panel at 420 by 520

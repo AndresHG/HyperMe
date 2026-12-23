@@ -2032,12 +2032,12 @@ fn show_card_as(
     own_left(app, replaced_own.as_ref());
     // Spec 1049 R-11: a Draft in the native panel's place opens at the panel's frame, and the
     // panel leaves once the Draft is drawn; any other card shows after the panel went (R-14b).
-    let mut draft_frame = None;
+    let mut draft_from = None;
     if sheet_ended {
         if card.sheet_frame() {
-            draft_frame = crate::quick_panel::mac::close_for_draft(app, generation);
+            draft_from = crate::quick_panel::mac::close_for_draft(app, generation);
         }
-        if draft_frame.is_none() {
+        if draft_from.is_none() {
             crate::quick_panel::mac::close(app, generation, true);
         }
         crate::native_bubble::mac::sync_sheet(app);
@@ -2063,7 +2063,12 @@ fn show_card_as(
     }
     // Painted only if no later show has painted yet, in the order the shows took the lock
     // (#707): a show that lost the race to the page paints nothing, the later one being there.
-    let frame = draft_frame.or_else(|| card_frame_for(app, &card));
+    let frame = draft_from
+        .and_then(|panel| {
+            let hyper = screen(app).and_then(|(place, _)| place);
+            crate::quick_panel::draft_frame(&panel, hyper.map(|place| place.cell()))
+        })
+        .or_else(|| card_frame_for(app, &card));
     paint_in_order(generation, || {
         if let Some(frame) = frame {
             set_card_frame(app, frame);

@@ -245,7 +245,7 @@ final class QuickPanelAskField: NSTextField, NSTextFieldDelegate {
             if stringValue != now.text { stringValue = now.text }
         }
         let shown = reported?.caret ?? caret
-        if now.text != ask.text || now.caret != ask.caret { send(now.text, shown) }
+        if now.text != ask.text || shown != ask.caret { send(now.text, shown) }
     }
 
     /// Takes the cursor in `window` at Rust's caret. Nothing is reported on the way: AppKit
