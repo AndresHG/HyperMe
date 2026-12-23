@@ -10,7 +10,9 @@ use hyperme_core::config::Retention;
 use hyperme_core::schedule::Zone;
 use hyperme_core::traits::{EditRecord, History};
 use hyperme_core::usage::CommandOutcome;
-use hyperme_platform::history::{DictationUsage, HistorySettings, SqliteHistory, UsageDay};
+use hyperme_platform::history::{
+    ChatSettings, DictationUsage, HistorySettings, SqliteHistory, UsageDay,
+};
 use time::{Date, Month, UtcDateTime, UtcOffset};
 
 const DAY_MS: i64 = 24 * 60 * 60 * 1000;
@@ -54,8 +56,16 @@ const START_MS: i64 = 1_767_268_800_000;
 fn open_store(dir: &Path, settings: HistorySettings) -> (SqliteHistory, Arc<AtomicI64>) {
     let clock = Arc::new(AtomicI64::new(START_MS));
     let now = clock.clone();
-    let mut store =
-        SqliteHistory::open_with_clock(dir, settings, move || now.load(Ordering::SeqCst)).unwrap();
+    let mut store = SqliteHistory::open_with_clock(
+        dir,
+        settings,
+        ChatSettings {
+            keep: true,
+            retention: Retention::Unlimited,
+        },
+        move || now.load(Ordering::SeqCst),
+    )
+    .unwrap();
     store.set_usage_zone(Box::new(Plus1));
     (store, clock)
 }
@@ -419,11 +429,16 @@ fn one_week_boundary_across_a_dst_change() {
     let dir = temp_dir("dst-week");
     let clock = Arc::new(AtomicI64::new(0));
     let now = clock.clone();
-    let mut store =
-        SqliteHistory::open_with_clock(&dir, settings(true, Retention::Days(30)), move || {
-            now.load(Ordering::SeqCst)
-        })
-        .unwrap();
+    let mut store = SqliteHistory::open_with_clock(
+        &dir,
+        settings(true, Retention::Days(30)),
+        ChatSettings {
+            keep: true,
+            retention: Retention::Unlimited,
+        },
+        move || now.load(Ordering::SeqCst),
+    )
+    .unwrap();
     store.set_usage_zone(Box::new(Madrid));
     // 18 October 2026 22:30 UTC: Monday 19 October 00:30 in Madrid.
     let monday_early = 1_792_362_600_000;

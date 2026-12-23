@@ -244,8 +244,8 @@ Not here: the tools a command calls on a connector
   shows: default and veto, the code left as it is
   ([#813](https://github.com/AndresHG/hyperme/issues/813)).
 - Proper nouns such as "Linear" and "Hyper" are still misheard
-  ([dictation-speech.md](dictation-speech.md)): on the owner's feedback list, not to be built
-  until he triggers it.
+  ([dictation-speech.md](dictation-speech.md)): on the owner's feedback list, started on
+  17 December 2026; the coordinator hands it out.
 - Routing through the provider's own choice feature waits for an owner answer and his feedback
   list ([#567](https://github.com/AndresHG/hyperme/issues/567)). It is off the 0.3.1 list, with
   no milestone (9 December 2026).

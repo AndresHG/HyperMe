@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicI64, Ordering};
 use hyperme_core::config::Retention;
 use hyperme_core::schedule::Zone;
 use hyperme_platform::history::{
-    CommandGroup, CommandOutcome, HistorySettings, NewCommand, SqliteHistory, UndoEnd,
+    ChatSettings, CommandGroup, CommandOutcome, HistorySettings, NewCommand, SqliteHistory, UndoEnd,
 };
 use time::{UtcDateTime, UtcOffset};
 
@@ -32,8 +32,16 @@ fn open(dir: &Path, enabled: bool) -> (SqliteHistory, Arc<AtomicI64>) {
         retention: Retention::Days(30),
         size_limit_bytes: 1 << 30,
     };
-    let store =
-        SqliteHistory::open_with_clock(dir, settings, move || now.load(Ordering::SeqCst)).unwrap();
+    let store = SqliteHistory::open_with_clock(
+        dir,
+        settings,
+        ChatSettings {
+            keep: true,
+            retention: Retention::Unlimited,
+        },
+        move || now.load(Ordering::SeqCst),
+    )
+    .unwrap();
     (store, clock)
 }
 

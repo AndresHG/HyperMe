@@ -665,7 +665,8 @@ where
                     Some(Event::Audio(pcm)) => {
                         if !first_audio {
                             first_audio = true;
-                            trace.first_audio();
+                            // #1224: asked now, so its clock and the trace's meet here.
+                            trace.first_audio(mic.first_sample_ago());
                         }
                         samples += pcm.len() as u64;
                         if let Some(id) = id {

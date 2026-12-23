@@ -4,7 +4,7 @@
 //! the model and the geometry function live in the app (`quick_panel.rs`), which builds on every
 //! platform (R-16); only this file is macOS.
 
-/// The event callback: a kind byte (1 to 11) and UTF-8 JSON with its length.
+/// The event callback: a kind byte (1 to 12; 11 is unused) and UTF-8 JSON with its length.
 pub type EventFn = extern "C" fn(u8, *const u8, usize);
 
 /// Rust's geometry function, which Swift calls during a drag (interface.md, "The geometry

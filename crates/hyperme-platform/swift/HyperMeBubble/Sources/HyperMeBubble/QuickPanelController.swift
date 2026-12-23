@@ -15,7 +15,9 @@ enum PanelCommand {
 /// The event kinds of interface.md, "Events, Swift to Rust".
 enum PanelEventKind: UInt8 {
     case intent = 1, tab, askEdited, askSubmit, askFocus, askRelease, pointerOver, resized,
-        gripReset, placed, dismissed, askEscape
+        gripReset, placed
+    // 11 was `dismissed`, no longer sent (issue 1213): Hyper's monitor closes the panel.
+    case askEscape = 12
 }
 
 /// A side's name in `placed`, by the byte `hm_bubble_set_sheet_open` uses (1 to 6).
@@ -130,9 +132,6 @@ final class QuickPanelController {
     private let bubble: @MainActor () -> BubbleController?
     /// Commands that came during a drag of Hyper, run in order after the drop (5.2, AC-6a).
     private var pending: [PanelCommand] = []
-    /// The global mouse-down monitor, only while the panel shows.
-    private var outside: Any?
-    var watchingOutside: Bool { outside != nil }
     /// Set while Swift itself moves the keyboard away, so that is not reported as `ask_release`.
     private var releasing = false
 
@@ -238,7 +237,6 @@ final class QuickPanelController {
         } else {
             panel.parent?.removeChildWindow(panel)
         }
-        watchOutside(true)
         watchScreens(true)
         emitPlaced(frame, side)
     }
@@ -286,7 +284,6 @@ final class QuickPanelController {
             bubble.onDragSample = nil
             bubble.onDragDropped = nil
         }
-        watchOutside(false)
         watchScreens(false)
         releasing = true
         panel.allowsKey = false
@@ -521,26 +518,6 @@ final class QuickPanelController {
             NotificationCenter.default.removeObserver(observer)
             screens = nil
         }
-    }
-
-    // MARK: Outside clicks
-
-    /// A global monitor sees presses in other apps only, and only while the panel shows; it needs
-    /// no Accessibility permission (mouse events only).
-    private func watchOutside(_ on: Bool) {
-        if on, outside == nil {
-            outside = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown]) { [weak self] _ in
-                MainActor.assumeIsolated { self?.clickedOutside() }
-            }
-        } else if !on, let monitor = outside {
-            NSEvent.removeMonitor(monitor)
-            outside = nil
-        }
-    }
-
-    func clickedOutside() {
-        guard panel?.isVisible == true else { return }
-        emit(.dismissed)
     }
 
     // MARK: Events

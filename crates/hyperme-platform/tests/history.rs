@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicI64, Ordering};
 
 use hyperme_core::config::Retention;
 use hyperme_core::traits::History;
-use hyperme_platform::history::{HistorySettings, SqliteHistory};
+use hyperme_platform::history::{ChatSettings, HistorySettings, SqliteHistory};
 
 const DAY_MS: i64 = 24 * 60 * 60 * 1000;
 
@@ -47,8 +47,16 @@ fn off() -> HistorySettings {
 fn open_store(dir: &Path, settings: HistorySettings) -> (SqliteHistory, Arc<AtomicI64>) {
     let clock = Arc::new(AtomicI64::new(100 * DAY_MS));
     let now = clock.clone();
-    let store =
-        SqliteHistory::open_with_clock(dir, settings, move || now.load(Ordering::SeqCst)).unwrap();
+    let store = SqliteHistory::open_with_clock(
+        dir,
+        settings,
+        ChatSettings {
+            keep: true,
+            retention: Retention::Unlimited,
+        },
+        move || now.load(Ordering::SeqCst),
+    )
+    .unwrap();
     (store, clock)
 }
 
