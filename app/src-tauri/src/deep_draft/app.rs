@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use hyperme_core::config::DeepProject;
+use hyperme_core::config::{Config, DeepProject};
 use hyperme_core::deep::asks::Reply;
 use hyperme_core::deep::claude::{self, Claude, SignIn};
 use hyperme_core::deep::policy::RunPolicy;
@@ -55,10 +55,10 @@ pub fn launch(app: &AppHandle) {
 }
 
 /// At the end of HyperMe, which drops nothing: ends the run that lives. Claude Code would go on
-/// without its host.
-pub fn quit(app: &AppHandle) {
+/// without its host. `data` is HyperMe's data folder.
+pub fn quit(data: &Path) {
     ENDING.store(true, Ordering::SeqCst);
-    let record = runtime::data_dir(app).join(RUNNING);
+    let record = data.join(RUNNING);
     if record.exists() && agent::end_leftover(&record) {
         tracing::info!("deep draft: ended with HyperMe");
     }
@@ -108,6 +108,10 @@ fn deep(step: Step, said: Said) -> Command {
 /// The first project of the config, while the switch is on.
 fn project(app: &AppHandle) -> Result<(Option<String>, DeepProject), String> {
     let config = runtime::config(app).map_err(|e| e.to_string())?;
+    project_of(&config)
+}
+
+fn project_of(config: &Config) -> Result<(Option<String>, DeepProject), String> {
     let project = config.deep_runs.usable().first().cloned();
     let project = project.ok_or("Deep tasks are off, or have no project, in the config")?;
     Ok((config.deep_runs.claude_path.clone(), project))
@@ -118,7 +122,10 @@ async fn start_card(app: &AppHandle, target: Target, said: Said) -> Next {
         Ok(found) => found,
         Err(why) => return off(app, said, &why),
     };
-    let (ready, _) = look(app, given.as_deref()).await;
+    let ready = match account(app) {
+        Some(account) => look(&checked(app), &account, given.as_deref()).await.0,
+        None => Ready::Missing,
+    };
     told(app, target, project, &ready, said)
 }
 
@@ -163,22 +170,26 @@ fn account(app: &AppHandle) -> Option<Account> {
     })
 }
 
+fn checked(app: &AppHandle) -> PathBuf {
+    runtime::data_dir(app).join(CHECKED)
+}
+
 /// Claude Code as it is on this Mac now, and what to start when it is the one that passed the
 /// check. It is asked nothing but its version until it is.
-async fn look(app: &AppHandle, given: Option<&str>) -> (Ready, Option<(PathBuf, String)>) {
-    let Some(account) = account(app) else {
-        return (Ready::Missing, None);
-    };
+async fn look(
+    record: &Path,
+    account: &Account,
+    given: Option<&str>,
+) -> (Ready, Option<(PathBuf, String)>) {
     let given = given.map(|path| whole(path, &account.home));
     let Some(program) = agent::find_program("claude", given.as_deref(), &account.home) else {
         return (Ready::Missing, None);
     };
     let ask = async |args: &[&str]| {
-        let question = claude::question(&program, &account, args)?;
+        let question = claude::question(&program, account, args)?;
         agent::answer_of(&question, QUESTION_LIMIT).await
     };
-    let record = runtime::data_dir(app).join(CHECKED);
-    let Some(version) = Checked::version_of(&record, &program, OURS) else {
+    let Some(version) = Checked::version_of(record, &program, OURS) else {
         let says = ask(&["--version"]).await.unwrap_or_default();
         let version = says.split_whitespace().next().map(deep::shown);
         return (Ready::Unchecked(version), None);
@@ -186,6 +197,29 @@ async fn look(app: &AppHandle, given: Option<&str>) -> (Ready, Option<(PathBuf, 
     let sign_in = ask(claude::SIGN_IN).await;
     let sign_in = sign_in.map_or(SignIn::Unknown, |answer| claude::sign_in(&answer));
     (Ready::Yes(sign_in), Some((program, version)))
+}
+
+/// Looks again at Enter: the program to start, when all is still as the start card told. It may
+/// have been updated since (R-12).
+async fn as_told(
+    record: &Path,
+    account: &Account,
+    given: Option<&str>,
+    project: &DeepProject,
+    told: &Told,
+) -> Result<(PathBuf, String), Not> {
+    let (ready, program) = look(record, account, given).await;
+    let same = *project == told.project && ready == Ready::Yes(told.sign_in);
+    program.filter(|_| same).ok_or(Not::Changed(ready))
+}
+
+/// What starts is what passed the check.
+fn still(record: &Path, (program, version): &(PathBuf, String)) -> Result<(), Not> {
+    if Checked::version_of(record, program, OURS).as_ref() == Some(version) {
+        Ok(())
+    } else {
+        Err(Not::Changed(Ready::Unchecked(None)))
+    }
 }
 
 /// Why a run gave no reply.
@@ -256,7 +290,6 @@ fn finished(
     reply: deep::DeepReply,
     watch: Watch,
 ) -> Next {
-    let notes = watch.notes(&reply);
     if let Some(chat) = &target.chat {
         crate::mail_summary::shown(
             chat.thread,
@@ -264,15 +297,7 @@ fn finished(
             &reply.body,
         );
     }
-    let card = DraftCard {
-        target,
-        connector,
-        fields: read.fields,
-        original: reply.body.clone(),
-        body: reply.body,
-        thread: read.thread,
-        deep: Some(Box::new(notes)),
-    };
+    let card = card_of(target, connector, read, reply, watch);
     match mail_draft::rebuilt(app, &card) {
         Ok(view) => (
             Command::Mail {
@@ -282,6 +307,26 @@ fn finished(
             view,
         ),
         Err(why) => off(app, said, &why),
+    }
+}
+
+/// Who it goes to, its subject and its thread are what HyperMe read, never the agent's (R-8).
+fn card_of(
+    target: Target,
+    connector: String,
+    read: ReadForReply,
+    reply: deep::DeepReply,
+    watch: Watch,
+) -> DraftCard {
+    let notes = watch.notes(&reply);
+    DraftCard {
+        target,
+        connector,
+        fields: read.fields,
+        original: reply.body.clone(),
+        body: reply.body,
+        thread: read.thread,
+        deep: Some(Box::new(notes)),
     }
 }
 
@@ -295,13 +340,9 @@ async fn prepare(
     told: &Told,
 ) -> Result<(RunSpec, String, ReadForReply), Not> {
     let before = Not::Before;
-    // Looked at again: it may have been updated since the card (R-12).
-    let (ready, program) = look(app, given).await;
-    let same = *project == told.project && ready == Ready::Yes(told.sign_in);
-    let Some((program, version)) = program.filter(|_| same) else {
-        return Err(Not::Changed(ready));
-    };
     let account = account(app).ok_or_else(|| before("There is no home folder".to_owned()))?;
+    let record = checked(app);
+    let claude = as_told(&record, &account, given, project, told).await?;
     let mut folders = Vec::new();
     for folder in &project.folders {
         let real = std::fs::canonicalize(whole(folder, &account.home));
@@ -332,11 +373,9 @@ async fn prepare(
     .ok_or_else(|| before("The mail was not read in time".to_owned()))?
     .map_err(|error| before(error.words(label_of(&target.account))))?;
 
-    // Once more, since the read may have waited: what starts is what passed the check.
-    let record = runtime::data_dir(app).join(CHECKED);
-    if Checked::version_of(&record, &program, OURS).as_ref() != Some(&version) {
-        return Err(Not::Changed(Ready::Unchecked(None)));
-    }
+    // Once more, since the read may have waited.
+    still(&record, &claude)?;
+    let (program, version) = claude;
     let words = target.chat.as_ref().map(|chat| chat.words.as_str());
     let input = deep::parts(&read, words, today);
     let spec = RunSpec {
@@ -481,4 +520,4 @@ fn locked(watch: &Mutex<Watch>) -> std::sync::MutexGuard<'_, Watch> {
 }
 
 #[cfg(test)]
-mod tests;
+pub mod tests;

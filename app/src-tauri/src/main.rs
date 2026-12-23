@@ -413,7 +413,7 @@ fn main() {
                 open_links(_app, links.ready());
             }
             tauri::RunEvent::Exit => {
-                deep_draft::quit(_app);
+                deep_draft::quit(&runtime::data_dir(_app));
                 runtime::flush_exports();
             }
             // `hyperme://` links from outside the app: a notification, a browser, `open`

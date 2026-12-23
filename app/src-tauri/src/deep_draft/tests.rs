@@ -173,6 +173,37 @@ fn no_draft_offers_retry() {
     assert_eq!(view.main.as_deref(), Some("Retry"));
 }
 
+/// AC-46, AC-47 (R-20, R-36): each end says what stopped it and that nothing was saved, and only
+/// a failure offers Retry.
+#[test]
+fn an_end_with_nothing_says_why() {
+    let view = stopped_view();
+    assert_eq!(view.title, "Stopped. Nothing was saved.");
+    assert!(view.lines.is_empty() && view.main.is_none());
+    for (failure, words) in [
+        (Failure::Time, "Stopped after 10 minutes."),
+        (Failure::Turns, "Stopped after 40 steps."),
+        (Failure::Budget, "Stopped at the $1.00 limit."),
+        (Failure::Agent, "Claude Code ended before it had a draft."),
+        (
+            Failure::Garbled,
+            "Claude Code wrote something HyperMe can't read.",
+        ),
+        (
+            Failure::NeverAllowed,
+            "Claude Code made a call HyperMe had not allowed.",
+        ),
+        (
+            Failure::SecretShown,
+            "A search showed a file that may hold secrets.",
+        ),
+    ] {
+        let view = failure_view(failure, &project());
+        assert_eq!(view.lines, [format!("{words} Nothing was saved.")]);
+        assert_eq!(view.main.as_deref(), Some("Retry"));
+    }
+}
+
 /// AC-56 (R-12a): the words say whether the mail was given.
 #[test]
 fn a_wrong_start_says_whether_the_mail_was_given() {

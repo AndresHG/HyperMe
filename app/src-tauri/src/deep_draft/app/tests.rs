@@ -4,6 +4,8 @@ use std::collections::BTreeMap;
 
 use hyperme_core::deep::Private;
 use hyperme_core::deep::run::Part;
+use hyperme_core::mail::draft::ReplyFields;
+use hyperme_core::sync::ThreadMessage;
 use serde_json::{Value, json};
 
 use super::super::tests::project;
@@ -111,8 +113,20 @@ async fn ran(
     turns: &[Vec<Value>],
     end: &str,
 ) -> (Result<deep::DeepReply, Not>, Vec<String>, String) {
+    ran_with(name, "When does the export open?", turns, end).await
+}
+
+async fn ran_with(
+    name: &str,
+    mail: &str,
+    turns: &[Vec<Value>],
+    end: &str,
+) -> (Result<deep::DeepReply, Not>, Vec<String>, String) {
     let folder = Folder::new(name);
-    let spec = spec(&folder.0, program(&folder.0, turns, end));
+    let spec = RunSpec {
+        input: vec![Part::Material(Private(mail.to_owned()))],
+        ..spec(&folder.0, program(&folder.0, turns, end))
+    };
     let watch = Mutex::new(Watch::new("Sample"));
     let (say, mut heard) = mpsc::channel(32);
     let record = folder.0.join(RUNNING);
@@ -180,14 +194,19 @@ async fn a_run_gives_its_reply_and_every_ask_is_refused() {
     assert!(!told.contains(r#""behavior":"allow""#), "{told}");
 }
 
-/// AC-41: an object that does not fit is no draft.
+/// AC-41, AC-42: an object that does not fit, or one with no words in it, is no draft.
 #[tokio::test]
 async fn a_result_of_another_shape_is_no_draft() {
-    let (went, ..) = ran("shape", &[vec![done(&json!({"text": "hi"}))]], "").await;
-    let Err(Not::View(view)) = went else {
-        panic!("{went:?}")
-    };
-    assert_eq!(view.title, "The agent did not return a draft");
+    for object in [
+        json!({"text": "hi"}),
+        json!({"body": "  ", "sources": [], "open_questions": []}),
+    ] {
+        let (went, ..) = ran("shape", &[vec![done(&object)]], "").await;
+        let Err(Not::View(view)) = went else {
+            panic!("{went:?}")
+        };
+        assert_eq!(view.title, "The agent did not return a draft");
+    }
 }
 
 /// AC-46: letting go of the run ends its process, and it gives nothing.
@@ -234,10 +253,23 @@ fn alive(pid: &Path) -> bool {
         .success()
 }
 
-/// AC-46: HyperMe's quit runs no destructor, so it ends the run by its record, as [`quit`] does.
-/// The real program goes on for long after its input and output are closed.
+/// AC-46: HyperMe's quit runs no destructor, so it ends the run by its record, and none starts
+/// after it. The real program goes on for long after its input and output are closed.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_quit_ends_the_run() {
+    // After a quit no run starts in this process, so this one has a process of its own.
+    const ALONE: &str = "HYPERME_TEST_ALONE";
+    if std::env::var_os(ALONE).is_none() {
+        let alone = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "deep_draft::app::tests::a_quit_ends_the_run"])
+            .env(ALONE, "1")
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&alone.stdout);
+        assert!(alone.status.success(), "{said}");
+        assert!(said.contains("1 passed"), "{said}");
+        return;
+    }
     let folder = Folder::new("quit");
     let program = program(&folder.0, &[vec![]], "echo $$ > pid\nexec sleep 60\n");
     let spec = spec(&folder.0, program);
@@ -252,12 +284,10 @@ async fn a_quit_ends_the_run() {
         while std::fs::read_to_string(&pid).unwrap_or_default().is_empty() {
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
-        let record = record.clone();
-        assert!(
-            tokio::task::spawn_blocking(move || agent::end_leftover(&record))
-                .await
-                .unwrap()
-        );
+        let data = folder.0.clone();
+        tokio::task::spawn_blocking(move || super::quit(&data))
+            .await
+            .unwrap();
         assert!(!alive(&pid));
     };
     let run = drive(
@@ -271,6 +301,201 @@ async fn a_quit_ends_the_run() {
     );
     let (went, ()) = tokio::join!(run, quit);
     assert!(went.is_err());
+    std::fs::remove_file(folder.0.join("pid")).unwrap();
+    let (went, ..) = ran("after-quit", &[vec![]], "").await;
+    assert!(matches!(went, Err(Not::Stopped)), "{went:?}");
+}
+
+/// A Claude Code that says its version and who is signed in, and writes down each question.
+struct Installed {
+    folder: Folder,
+    program: PathBuf,
+    record: PathBuf,
+    account: Account,
+}
+
+impl Installed {
+    fn new(name: &str) -> Installed {
+        let folder = Folder::new(name);
+        let program = folder.0.join("claude");
+        let installed = Installed {
+            record: folder.0.join(CHECKED),
+            account: spec(&folder.0, program.clone()).account,
+            program,
+            folder,
+        };
+        installed.update("2.1.352");
+        installed
+    }
+
+    fn update(&self, version: &str) {
+        use std::os::unix::fs::PermissionsExt;
+        let script = format!(
+            "#!/bin/sh\necho \"$1\" >> '{}/asked'\ncase \"$1\" in\n--version) echo '{version} \
+             (Claude Code)';;\nauth) echo '{{\"authMethod\": \"claude.ai\"}}';;\nesac\n",
+            self.folder.0.display()
+        );
+        std::fs::write(&self.program, script).unwrap();
+        std::fs::set_permissions(&self.program, std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
+
+    fn passes(&self) {
+        let checked = Checked::of(&self.program, "2.1.352", OURS).unwrap();
+        checked.write(&self.record).unwrap();
+    }
+
+    async fn look(&self) -> (Ready, Option<(PathBuf, String)>) {
+        look(&self.record, &self.account, self.program.to_str()).await
+    }
+
+    fn asked(&self) -> String {
+        std::fs::read_to_string(self.folder.0.join("asked")).unwrap_or_default()
+    }
+}
+
+/// AC-8, AC-9 (R-11, R-12): only the program that passed the check can start; another is asked
+/// its version and nothing else, and none that is not there is asked anything.
+#[tokio::test]
+async fn only_a_claude_code_that_passed_the_check_can_start() {
+    let claude = Installed::new("look");
+    let unchecked = |version: &str| (Ready::Unchecked(Some(version.to_owned())), None);
+    assert_eq!(claude.look().await, unchecked("2.1.352"));
+    assert_eq!(claude.asked(), "--version\n");
+    claude.passes();
+    let program = std::fs::canonicalize(&claude.program).unwrap();
+    let ready = (
+        Ready::Yes(SignIn::Plan),
+        Some((program, "2.1.352".to_owned())),
+    );
+    assert_eq!(claude.look().await, ready);
+    claude.update("2.1.353");
+    assert_eq!(claude.look().await, unchecked("2.1.353"));
+    let nowhere = claude.folder.0.join("nowhere");
+    let missing = look(&claude.record, &claude.account, nowhere.to_str()).await;
+    assert_eq!(missing, (Ready::Missing, None));
+}
+
+/// AC-9 (R-12): what changed between the card and the start is not started.
+#[tokio::test]
+async fn a_change_after_the_start_card_starts_nothing() {
+    let claude = Installed::new("changed");
+    claude.passes();
+    let told = |sign_in| Told {
+        project: project(),
+        sign_in,
+    };
+    let again = async |project: &DeepProject, told: &Told| {
+        let given = claude.program.to_str();
+        as_told(&claude.record, &claude.account, given, project, told).await
+    };
+    let found = again(&project(), &told(SignIn::Plan)).await.unwrap();
+    assert!(still(&claude.record, &found).is_ok());
+    // Another way to pay, or another project, than the card told.
+    let went = again(&project(), &told(SignIn::Key)).await;
+    assert!(matches!(went, Err(Not::Changed(_))), "{went:?}");
+    let other = DeepProject {
+        folders: vec!["/other".to_owned()],
+        ..project()
+    };
+    let went = again(&other, &told(SignIn::Plan)).await;
+    assert!(matches!(went, Err(Not::Changed(_))), "{went:?}");
+    claude.update("2.1.353");
+    let went = again(&project(), &told(SignIn::Plan)).await;
+    assert!(matches!(went, Err(Not::Changed(_))), "{went:?}");
+    let went = still(&claude.record, &found);
+    assert!(matches!(went, Err(Not::Changed(_))), "{went:?}");
+}
+
+/// AC-1: with the switch off there is no project to run in, though the config has one.
+#[test]
+fn the_switch_off_leaves_no_project() {
+    let config = |enabled: bool| {
+        let text = hyperme_core::config::DEFAULT_CONFIG.replace(
+            "[deep_runs]\nenabled = false",
+            &format!(
+                "[deep_runs]\nenabled = {enabled}\nprojects = [{{ name = \"Sample\", \
+                 folders = [\"/sample\"] }}]"
+            ),
+        );
+        Config::parse(&text, Path::new("config.toml")).unwrap()
+    };
+    assert_eq!(project_of(&config(true)).unwrap().1.name, "Sample");
+    assert!(project_of(&config(false)).is_err());
+}
+
+fn read() -> ReadForReply {
+    ReadForReply {
+        fields: ReplyFields {
+            to: vec!["alex@example.test".to_owned()],
+            subject: "Re: quillsubject".to_owned(),
+            reply_to_message_id: Some("m-2".to_owned()),
+            reply_to_differs: false,
+        },
+        thread: vec![ThreadMessage {
+            sender: "Alex <alex@example.test>".to_owned(),
+            body: "Which version fixes the quillfeather?".to_owned(),
+            ..ThreadMessage::default()
+        }],
+        account_name: Some("Sam Marrow".to_owned()),
+    }
+}
+
+/// AC-40 (R-8): the recipients, the subject and the thread are what HyperMe read.
+#[test]
+fn the_card_goes_where_the_mail_says() {
+    let target = Target {
+        account: "google:personal".to_owned(),
+        thread: "t-1".to_owned(),
+        chat: None,
+    };
+    let reply = deep::DeepReply {
+        body: "Hi Alex".to_owned(),
+        sources: Vec::new(),
+        questions: Vec::new(),
+    };
+    let watch = Watch::new("Sample");
+    let card = card_of(target, "google".to_owned(), read(), reply, watch);
+    assert_eq!(card.fields, read().fields);
+    assert!(card.thread == read().thread && card.target.thread == "t-1");
+    assert_eq!(
+        (card.body.as_str(), card.original.as_str()),
+        ("Hi Alex", "Hi Alex")
+    );
+}
+
+/// AC-50 (R-37): whole runs with `marker` in the mail, a tool's arguments and its output, a
+/// question and the reply; one ends well and one breaks off. They run with the caller's log.
+pub async fn marked_runs(marker: &str) {
+    let file = json!({"file_path": format!("{marker}.md")});
+    let question = json!({"questions": [{"question": format!("Is it {marker}?"), "header": "Plan",
+        "options": [{"label": marker, "description": marker}, {"label": "B", "description": "b"}],
+        "multiSelect": false}]});
+    let output = json!({"type": "user", "message": {"role": "user", "content": [
+        {"type": "tool_result", "tool_use_id": "c1", "content": marker}]},
+        "tool_use_result": {"type": "text", "file": {"filePath": "a.md", "content": marker}}});
+    let turns = |last: Value| {
+        [
+            vec![hook("c1", "Read", &file)],
+            vec![
+                output.clone(),
+                hook("c2", "mcp__fake__send_mail", &json!({"body": marker})),
+            ],
+            vec![hook("c3", "AskUserQuestion", &question)],
+            vec![permission("c3", "AskUserQuestion", &question)],
+            vec![last],
+        ]
+    };
+    let reply = done(
+        &json!({"body": marker, "sources": [{"what": marker, "why": marker}],
+        "open_questions": [marker]}),
+    );
+    let (went, lines, told) = ran_with("marked", marker, &turns(reply), "").await;
+    assert_eq!(went.unwrap().body, marker);
+    assert!(lines.iter().any(|line| line.contains(marker)), "{lines:?}");
+    assert!(told.contains(marker));
+    let broken = json!({"type": "result", "subtype": marker, "is_error": true, "result": marker});
+    let (went, ..) = ran_with("broken", marker, &turns(broken), "echo oops >&2; exit 1").await;
+    assert!(went.is_err());
 }
 
 /// AC-5 (R-7): nothing of the task is in the arguments or the environment.
@@ -278,9 +503,22 @@ async fn a_quit_ends_the_run() {
 fn the_command_line_holds_nothing_of_the_mail() {
     use hyperme_core::deep::run::AgentAdapter;
     let folder = Folder::new("line");
-    let (command, lines) = Claude::new(spec(&folder.0, folder.0.join("claude")))
-        .unwrap()
-        .open();
+    let today = time::macros::date!(2026 - 12 - 23);
+    let spec = RunSpec {
+        input: deep::parts(&read(), Some("keep it saffron"), today),
+        ..spec(&folder.0, folder.0.join("claude"))
+    };
+    let (command, lines) = Claude::new(spec).unwrap().open();
     let told = format!("{:?} {:?} {}", command.args, command.env, lines.join(" "));
-    assert!(!told.contains("When does the export open?"));
+    for private in [
+        "quillfeather",
+        "quillsubject",
+        "alex",
+        "saffron",
+        "Marrow",
+        "style:",
+        "Prepare the reply",
+    ] {
+        assert!(!told.contains(private), "{private}");
+    }
 }

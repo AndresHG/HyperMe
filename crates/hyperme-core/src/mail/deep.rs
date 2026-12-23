@@ -155,7 +155,7 @@ fn few_marks(text: &str) -> String {
     let mut marks = Vec::new();
     for c in text.nfc() {
         // Old forms and rare signs that a font draws over the one before.
-        if matches!(c, '\u{2DD}' | '\u{674}' | '\u{6E5}' | '\u{6E6}' | '\u{1843}'
+        if matches!(c, '\u{2DD}' | '\u{674}' | '\u{1CD3}' | '\u{6E5}' | '\u{6E6}' | '\u{1843}'
             | '\u{FC5E}'..='\u{FC63}' | '\u{FE70}'..='\u{FE7F}')
         {
             continue;
@@ -392,7 +392,7 @@ mod tests {
             "\u{16ff0}\u{16ff1}",
             "\u{11f34}\u{11f35}",
             "\u{113b8}\u{113b9}",
-            "\u{6e5}\u{6e6}\u{fc5e}\u{fc5f}\u{fe76}\u{fe78}",
+            "\u{1cd3}\u{6e5}\u{6e6}\u{fc5e}\u{fc5f}\u{fe76}\u{fe78}",
             " \t \u{2003}\u{a0}",
         ] {
             let hidden = hidden.repeat(100);

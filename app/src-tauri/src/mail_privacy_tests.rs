@@ -517,6 +517,8 @@ async fn scenario(history: &Mutex<SqliteHistory>, gmail: &GmailWrite) {
         let mut said = crate::mail_draft::said(&target);
         said.steps.push("Deep draft".to_owned());
         log(End::Dropped, &said);
+        // And whole runs of the agent, of which nothing at all may be on the disk.
+        crate::deep_draft::marked_runs(BODY).await;
     }
 
     // The same, with Gmail refusing the write in words that quote the draft.

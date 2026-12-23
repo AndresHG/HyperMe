@@ -17,6 +17,8 @@ use hyperme_core::sync::ThreadMessage;
 use crate::mail_draft::{Target, failed_view, notice};
 use crate::pill::{CommandView, DraftNote, DraftNotes, Working};
 
+#[cfg(test)]
+pub use app::tests::marked_runs;
 pub use app::{launch, main, pressed, quit};
 
 /// The second button of a quick Draft's card.

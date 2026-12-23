@@ -315,7 +315,7 @@ fn a_deep_task_has_no_way_round_the_record() {
     assert_eq!(run.matches("agent::drive(").count(), 1);
     // The program that starts is what `look` found with a record, and nothing else.
     assert_eq!(run.matches("Ready::Yes(sign_in), Some(").count(), 1);
-    assert_eq!(run.matches("Some((program, version))").count(), 2);
+    assert_eq!(run.matches("Some((program, version))").count(), 1);
     assert_eq!(run.matches("Checked::version_of(").count(), 2);
     // A quit drops nothing, so it ends the run itself.
     let main = read("app/src-tauri/src/main.rs");
