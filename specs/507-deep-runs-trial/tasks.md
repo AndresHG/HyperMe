@@ -137,6 +137,12 @@ the real Claude Code on this Mac, in place of Anthropic. Fixtures are invented.
   start card, running line, result. Live: none new; Enter and ⌘↵ go through the existing key tap.
 - **Shares:** with PR #1232 `rig.rs`, `scripts/rig-e2e*.sh`; with spec 1192 `runtime.rs`, `pill.rs`, the page's
   payload. Hence after both.
+- **As built [23 Dec], defaults the owner may veto:** the first project of the config is used; Enter's button says Start; an
+  unknown sign-in reads "Counts against your Claude account, up to $X"; Enter is refused when nobody is signed in; if the project
+  or the sign-in changed since the card, the card shows again; Esc stops a run while its card holds the keys, 60 s, and the Stop button after that; the
+  quick draft is not given back until slice 6.
+- **Added from its reviews:** `deep_draft_quit_ends_the_run` (AC-46), and an approved image each for the button, a refused start, a
+  failure and full lists. The end-to-end checks run only on a hosted Mac and have not run yet.
 
 ### 6. Its other endings
 

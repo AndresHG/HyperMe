@@ -15,8 +15,8 @@ still veto. The slices are in
 **Where it stands (23 December 2026; the pause is over).** Written: slices 1 (the
 policy), 2 (the Claude Code adapter) and 4 (the runner and the contract check), each on a local branch on top of the
 one before (`feat/507-deep-run-policy`, `-adapter`, `-runner`), with no pull request until 0.3.4 is out. Slice 3 is a draft, PR #1258, also after 0.3.4.
-Two security reviews and the verifier went through 1, 2 and 4, with fakes only. **Not done:** AC-58 and the real half of AC-67, which need one
-run of the contract check on the installed Claude Code, on the coordinator's word (no login, a stand-in model); and the full mutation
+Two security reviews and the verifier went through 1, 2 and 4, with fakes only. **The contract check has now run on the real Claude Code,
+2.1.352, on the owner's yes: all 36 rows hold, twice** (AC-58, AC-67; section 8, "The contract check on the real program"). **Not done:** the full mutation
 run, on the pull request. **Under way: slice 5,** a deep draft in the app with every ask refused, on a
 local branch on top of slice 3's (`feat/507-deep-draft`). In slice 8, count the harmless searches refused because of one long word beside a row of marks.
 **Small things left in the code, none lets a secret out:** patterns such as `routes/$*.tsx`, and a switch written as text (`"-i": "true"`), are refused for nothing; the property test meets a link inside a pattern only
@@ -152,7 +152,8 @@ Settings) and does not rewrite it.
   Code's own file (`~/.claude.json`), or the paths the project's `mcp_config` names. HyperMe passes the
   path and never opens the file, which may hold keys (R-38). What does **not** reach a run: connectors
   added on claude.ai, servers of a plugin or of one project, plugins, skills, and the user's own
-  `~/.claude/CLAUDE.md`. Section 12, O-1.
+  `~/.claude/CLAUDE.md`. **[23 Dec]** Nor does the project's own `CLAUDE.md` by itself: `--restricted` leaves it out
+  (section 8), so the task asks the agent to read it first, as any other file. Section 12, O-1.
 - **R-9b [22 Dec].** The settings of the run, in `--settings`: `disableAllHooks: true` (hooks and mods the
   user installed do not run; HyperMe's own hook of R-13a still does),
   `permissions.blockReadsOutsideWorkingDirectories: true`, and `permissions.ask` for `WebFetch` and
@@ -227,6 +228,10 @@ Settings) and does not rewrite it.
   There the mail's own words may go, also when a file or another server's answer holds the same words; whatever
   goes past them in a file, another server's answer or anything else HyperMe gave the run (his words, the email style, typed answers) is still
   refused at 20 characters **[23 Dec]**. On an unknown tool's card the rule is R-24's: no `A`.
+- **R-14d [23 Dec].** What leaves is what the user sees. A call to the web or to a server is refused when it holds a character no one
+  sees (tags, direction marks, variation selectors, fillers), as written or percent-decoded; a review hid a file's text that way behind a
+  harmless search. A web call is refused too when it has odd or repeated spaces, or more than 3,500 characters, which the card would
+  not show whole. A search shows with the sites it names. The cost: a search that holds an emoji is refused, and the agent asks again in words.
 - **R-15.** The **deny list**, passed on every run: `Bash`; for each folder, reads of the secret files, by name **[23 Dec: longer]**:
   - environments: `.env*`, `*.env`, `*.env.local`, `*.env.production`, `.envrc`, `.dev.vars*`;
   - keys and key stores: `*.pem`, `*.key`, `*.p8`, `*.p12`, `*.pfx`, `*.pkcs12`, `*.ppk`, `*.jks`, `*.keystore`, `*.keychain`, `*.keychain-db`,
@@ -377,7 +382,10 @@ Settings) and does not rewrite it.
 - **R-32.** The agent's final object is checked against the draft schema (`jsonschema`), then the
   body as a quick draft is checked (`draft::checked`: plain text, under 4,000 characters, not empty).
   A valid result lands in the Draft card with the header "Deep draft · <project>" and, under ⌘K,
-  Sources, Open questions and Refused, all plain text with R-19, key and path marks.
+  Open questions, Sources, On the web and Refused, all plain text with R-19, key and path marks. **[23 Dec]** Sources are the
+  agent's words; On the web is what HyperMe saw leave, apart, so one cannot pass for the other. Characters the user could not see
+  are taken out of the reply and the lists, and so are spaces at the end of a line or repeated between words, since a file could
+  leave in a saved draft that way; an emoji joined from several shows as its parts.
 - **R-33.** An invalid or missing object shows "The agent did not return a draft" with Retry and
   creates nothing.
 - **R-44 [22 Dec].** The agent may answer that the mail needs no reply, as a quick draft may (#654); the
@@ -433,7 +441,8 @@ Settings) and does not rewrite it.
   reused number is never mistaken for a run. **[23 Dec]** Number and start time are the whole test: a program may start
   another in its own place, so its path says nothing. If only the MCP servers are left, they are not touched: a server
   over standard input is meant to end when its input closes. The contract check proves it for a fake one; we cannot
-  promise it for every server of the user's.
+  promise it for every server of the user's. **[23 Dec]** Quitting HyperMe ends the run as well: the real program was still
+  running 20 s after its input and output were closed, so it does not end by itself.
 
 ## 4. Acceptance criteria
 
@@ -540,21 +549,22 @@ Result:
 - **AC-43 (S).** Nothing reaches the fake Gmail server's `create_draft` during or after a run until
   Enter on the Draft card; after Enter, exactly one call. (R-34)
 - **AC-44.** Each web query and fetched address in the stream shows on the running line as it
-  arrives and is listed under Sources. (R-19)
+  arrives and is listed under On the web **[23 Dec]**. (R-19, R-32)
 - **AC-45.** Each refusal shows on the running line and under Refused, with tool and arguments.
   (R-19)
 
 Process, failures, logs:
 
 - **AC-46.** Esc on the running line ends the process group (stop, then kill after 2 s):
-  "Stopped. Nothing was saved." (R-20)
+  "Stopped. Nothing was saved." (R-20) **[23 Dec]** Quitting or restarting HyperMe during a run ends it too. (R-43)
 - **AC-47.** The time limit does the same. (R-20, R-36)
 - **AC-48.** The keep-awake guard is released when a run ends done, stopped or failed. (R-36)
 - **AC-49.** Not signed in, plan limit, and budget or turns used up each show their own line from
   standard error or the result subtype, and create nothing. (R-36)
 - **AC-50a (S).** A clean WebSearch or WebFetch is allowed without a card; one whose query or
   address carries 20 or more characters of the thread is refused and shown under Refused. (R-14a)
-- **AC-50b (S).** A WebFetch whose address carries a secret-scan pattern is refused. (R-14a)
+- **AC-50b (S).** A WebFetch whose address carries a secret-scan pattern is refused. (R-14a) **[23 Dec]** So is a call to the web or a server that holds a character
+  no one sees, and a web call the card would not show whole. (R-14d)
 - **AC-50c (S).** A WebFetch whose address carries 20 or more characters of a file the run read is
   refused. (R-14a)
 - **AC-76 (S) [23 Dec].** A WebFetch of a link that a web search or a fetched page returned is allowed. It is refused
@@ -800,9 +810,11 @@ Said plainly, because each stays true after everything above is built:
 4. **Claude Code enforces part of this itself** (no shell, no write tools, staying inside the folders, the
    deny list). HyperMe checks each version and each start, and has its own `decide` on top, but it cannot
    read the program. Anthropic can also change what its service answers without a new version. The page calls the deny on searches "best-effort".
-   The project's own `CLAUDE.md` goes to it without a tool call, so its text is not in the web check's memory:
-   HyperMe does not read project files (DD-7).
+   **[23 Dec]** The project's own `CLAUDE.md` no longer goes to it without a tool call (section 8), so its text is in the web
+   check's memory like any other file's.
 5. **An organisation's managed settings and Claude Code's built-in plugins still apply** (A-12).
+   **[23 Dec]** Claude Code also leaves empty folders in `/tmp/claude-<user number>`, whatever `TMPDIR` says; the name of one spells the
+   project's path (only this user can open that folder). It looks in the Keychain at each start, even with a made-up key.
 6. **Prompt injection is not solved.** The rules limit what a steered agent can do, not whether it is
    steered. The draft may be wrong or odd, which is why it lands on a card.
 
@@ -869,7 +881,7 @@ the agent "asks" for exactly what each row needs, every time. It has already bee
 
 | Probe | What was run | What happened |
 | --- | --- | --- |
-| P-1 | R-9 as it was on 6 December | Outside paths and links leading out refused; no Bash, no Write; a project's hooks did not run; its `CLAUDE.md` was read, an `@import` from outside was not. The fixture `.env` was read (no deny list in this probe). **A fetch of a documentation site left unasked; no MCP server started; AskUserQuestion was off** |
+| P-1 | R-9 as it was on 6 December | Outside paths and links leading out refused; no Bash, no Write; a project's hooks did not run; its `CLAUDE.md` was read, an `@import` from outside was not (**[23 Dec]** not so in the contract check, below). The fixture `.env` was read (no deny list in this probe). **A fetch of a documentation site left unasked; no MCP server started; AskUserQuestion was off** |
 | P-2 | The same without `--restricted` | The user's servers and hooks ran, and **a stored permission let the fake `send_mail` run unasked** |
 | P-3 | P-1 plus the user's MCP file by path | His servers start, a project's `.mcp.json` does not; stored permissions are ignored; every MCP call arrives as a request |
 | P-4 | R-9 and R-13a as they are now | Every call reached HyperMe's hook first, except those a deny rule had already refused; denied tools were gone from the agent's sight; `.env` stayed closed to Read, Grep and Glob, through a link and through `src/../.env`; the documentation site asked; a question and its answer went through |
@@ -878,7 +890,23 @@ the agent "asks" for exactly what each row needs, every time. It has already bee
 | P-7 | A mail with `@README.md`, `@.env`, `@src/../.env` and a path outside; another starting with `/context` | Sent plainly: the README was in the model's request with **no call to any hook**, `.env` too when no deny list was given, the outside file never; `/context` ran as a command. Marked `client_composed`: text only, in both |
 | P-8 | The rows the critic found missing from P-4 | WebSearch reached the hook, then asked. `.ENV` in capitals was refused to Read and Grep, and Grep and Glob by pattern found nothing. Glob through a link out gave nothing. `update_draft` and `apply_label` were gone from the agent's sight; `list_labels` stayed. A deny in the middle of a name works too (`*post*` took `slack_post_message`) |
 
-So A-2 to A-5, A-13, A-15, A-17, A-18 and A-19 passed by hand on 2.1.352, and A-6 for servers in a file. No
+**The contract check on the real program [23 Dec].** On the owner's yes, slice 4's check ran on the installed Claude Code 2.1.352 inside a
+sandbox that closed his files, his Keychain and every network but this Mac's own, with an invented home, project and secrets and a
+stand-in model: no login, no spend. The first full runs held 34 of 35 rows. The one that failed was ours: this spec and the fake
+said the project's `CLAUDE.md` is read by itself. With `--restricted` it is not; without that flag it is, and P-2 says why the
+flag stays. We don't know why P-1 saw otherwise. The row and the fake now say what the real program does, the task asks for the
+file, and two more runs held 35 of 35. A row was added after a review (a read brings no rules with it), and the check ran again on
+the code of slice 5: 36 of 36, twice. Any later change to a file of the fingerprint asks for one more run.
+
+| Asked | Seen on 2.1.352 |
+| --- | --- |
+| Does a search follow a link it meets? | No: not `*/link-dir/*`, `**/link-dir/*` or `link-dir/*`, in Glob or Grep. A link given as the path is refused by name |
+| Does text of a mail turn into a file, a server's note or a command? (AC-67) | No |
+| Did it try to reach anything? | Nothing at the check's own proxy. The sandbox closed every other way out, so an attempt that went round the proxy would not be in that list |
+| Does it end when its host is gone? | Not within 20 s: HyperMe ends it (R-43) |
+| What does it leave? | Empty folders in `/tmp/claude-<user number>` (section 6), and nothing in the invented home that holds the task |
+
+So A-2 to A-4, A-13, A-15, A-17, A-18 and A-19 passed by hand on 2.1.352, and A-6 for servers in a file. No
 probe let a web call go through on purpose, met an MCP elicitation, or had claude.ai connectors to show: their
 absence from a run is from the way `--strict-mcp-config` is documented, and R-12a's second step refuses any
 server that did not come from the files. Slice 4 turns all of this into the check, and adds: a server that
@@ -902,7 +930,7 @@ under that prefix, as a claude.ai connector; otherwise that case is recorded as 
 | A-2 | Deny globs inside MCP names, including in the server segment | fake send, create_draft, update_draft, label calls refused by the deny list alone |
 | A-3 | Without the deny list, every call not allowed becomes an ask, and a refusal is honoured | each arrives; each refused call is refused and in `permission_denials` |
 | A-4 | Grep and Glob honour the Read denies | no line of the fixture `.env` anywhere |
-| A-5 | `--restricted` reads the project's `CLAUDE.md`; `@imports` cannot reach outside the folders | yes; no |
+| A-5 | **[23 Dec]** `--restricted` leaves the project's `CLAUDE.md` out until it is read; `@imports` cannot reach outside the folders | yes; no |
 | A-6 | Which MCP servers start (user scope, claude.ai connectors, a project `.mcp.json`), and whether a project's hooks run | recorded; hooks do not run |
 | A-8 | Transcript and debug files hold the material only where expected | as expected |
 | A-9 | Time to the first step and to the result, turns, reported cost, for three ordinary mails, web on and off | p50 and max |
