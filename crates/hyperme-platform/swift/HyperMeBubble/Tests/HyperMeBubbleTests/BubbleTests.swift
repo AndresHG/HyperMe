@@ -828,11 +828,50 @@ final class BubbleTests: XCTestCase {
             XCTAssertFalse(hyper.gestureScheduled, "\(command)")
             XCTAssertFalse(hyper.listeningForReduceMotion, "\(command)")
         }
+        // What waited is gone: its mark goes at once, with no fade.
+        controller.apply(.waitingKind(.none))
+        XCTAssertTrue(attached(controller).isEmpty)
+        XCTAssertEqual(hyper.mark.opacity, 0)
+        controller.apply(.waitingKind(.meeting))
         controller.apply(.awake(true))
         XCTAssertEqual(hyper.mode, bubbleWaitingMode)
         XCTAssertEqual(hyper.waitingMark, .meeting)
         XCTAssertNil(hyper.mark.animation(forKey: HyperEffect.markKey), "no moment replayed")
         XCTAssertTrue(hyper.gestureScheduled)
+        controller.apply(.show(false))
+    }
+
+    /// Spec 1276, AC-1 (R-4): shown for the first time with nobody there, Hyper is on screen, at rest,
+    /// with what waits.
+    func testAFirstShowWithNobodyThereDrawsHyper() {
+        let controller = makeController()
+        controller.apply(.awake(false))
+        controller.apply(.waitingKind(.meeting))
+        XCTAssertFalse(controller.view.hyperBuilt)
+        controller.apply(.place(x: offscreen, y: offscreen, glideMs: 0))
+        controller.apply(.show(true))
+        XCTAssertTrue(controller.view.hyperBuilt)
+        let hyper = controller.view.hyper
+        XCTAssertFalse(hyper.isHidden)
+        XCTAssertEqual(hyper.mark.opacity, 1)
+        XCTAssertTrue(attached(controller).isEmpty)
+        XCTAssertFalse(hyper.gestureScheduled)
+        controller.apply(.awake(true))
+        XCTAssertTrue(hyper.gestureScheduled)
+        controller.apply(.show(false))
+    }
+
+    /// Spec 1276, section 5: awake applies in the middle of a drag, not at its end.
+    func testAwakeAppliesDuringADrag() {
+        let controller = makeShownController()
+        let at = controller.panel.frame.origin
+        controller.pressBegan(at: at)
+        controller.pressMoved(to: NSPoint(x: at.x + 50, y: at.y))
+        XCTAssertTrue(controller.dragging)
+        controller.apply(.awake(false))
+        XCTAssertTrue(attached(controller).isEmpty)
+        XCTAssertFalse(controller.view.hyper.gestureScheduled)
+        controller.pressEnded(at: NSPoint(x: at.x + 50, y: at.y))
         controller.apply(.show(false))
     }
 

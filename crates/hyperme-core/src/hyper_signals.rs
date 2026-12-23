@@ -1,8 +1,10 @@
 //! What Hyper must know about the Mac before it moves (specs/1276-hyper-moves, section 5, "What
-//! Rust must learn for it"). Pure: presence events in, and what to tell the bubble out, only when
-//! it changes.
+//! Rust must learn for it"): presence events in, and what to tell the bubble out, only when it
+//! changes; and the relay that lets Hyper and the scheduler share one stream of them.
 
-use crate::scheduler::PresenceEvent;
+use tokio::sync::mpsc::UnboundedSender;
+
+use crate::scheduler::{Presence, PresenceEvent};
 
 /// Whether anybody could see Hyper: the Mac is awake, unlocked and its displays are on (R-4).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -56,6 +58,25 @@ impl Awake {
         }
         (self.on() != was).then(|| self.on())
     }
+
+    /// The user dictated or touched Hyper, so all three hold whatever the last event said. The new
+    /// answer if it changed.
+    pub fn somebody_there(&mut self) -> Option<bool> {
+        self.event(PresenceEvent::Unlocked)
+    }
+}
+
+/// Shows `saw` each presence event and passes it on to `next`, all of them and in order, until they
+/// stop. `saw` still gets them when nobody reads `next` (daily tasks off).
+pub async fn relay(
+    mut presence: impl Presence,
+    mut saw: impl FnMut(PresenceEvent) + Send,
+    next: UnboundedSender<PresenceEvent>,
+) {
+    while let Some(event) = presence.next_event().await {
+        saw(event);
+        let _ = next.send(event);
+    }
 }
 
 #[cfg(test)]
@@ -105,6 +126,60 @@ mod tests {
             told(&[DisplaysOff, Asleep, DisplaysOn, Woke]),
             [Some(false), None, Some(true), None]
         );
+    }
+
+    /// A dictation or a click shows that somebody is there, whatever was missed; it says so once.
+    #[test]
+    fn a_touch_makes_up_for_anything_lost() {
+        for lost in [Locked, DisplaysOff, Asleep] {
+            let mut awake = Awake::new();
+            awake.event(lost);
+            assert_eq!(awake.somebody_there(), Some(true), "{lost:?}");
+            assert_eq!(awake.somebody_there(), None, "{lost:?}");
+        }
+    }
+
+    struct Events(std::vec::IntoIter<PresenceEvent>);
+
+    impl Presence for Events {
+        async fn next_event(&mut self) -> Option<PresenceEvent> {
+            self.0.next()
+        }
+        fn seconds_since_input(&self) -> u64 {
+            0
+        }
+    }
+
+    /// Section 5: the scheduler gets every event it got before Hyper shared them, in order, and Hyper
+    /// gets them also when no scheduler reads them.
+    #[tokio::test]
+    async fn the_relay_passes_every_event_on() {
+        let all = vec![
+            Launched,
+            PowerChanged { low: true },
+            Locked,
+            DisplaysOff,
+            Asleep,
+            Woke,
+            DisplaysOn,
+            Unlocked,
+            ClockChanged,
+            ZoneChanged,
+        ];
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let mut seen = Vec::new();
+        relay(Events(all.clone().into_iter()), |e| seen.push(e), tx).await;
+        assert_eq!(seen, all);
+        let mut passed = Vec::new();
+        while let Some(event) = rx.recv().await {
+            passed.push(event);
+        }
+        assert_eq!(passed, all);
+
+        let (tx, _) = tokio::sync::mpsc::unbounded_channel();
+        seen.clear();
+        relay(Events(all.clone().into_iter()), |e| seen.push(e), tx).await;
+        assert_eq!(seen, all);
     }
 
     /// An unlock says it all, also when the wake before it never came.

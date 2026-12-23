@@ -464,7 +464,6 @@ pub mod mac {
     use std::sync::Mutex;
     use std::sync::atomic::{AtomicBool, Ordering};
 
-    use hyperme_core::scheduler::Presence as _;
     use hyperme_platform::native_bubble::macos::NativeBubble;
     use hyperme_platform::native_bubble::{Bubble, Event};
     use hyperme_platform::presence::{self, MacPresence, Observers};
@@ -473,7 +472,7 @@ pub mod mac {
     use super::{Action, Build, Cause, Next, Screens, Spot, Tried};
     use crate::bubble_place::{self, Dock, DockSide, Places};
     use hyperme_core::geometry::Rect;
-    use hyperme_core::hyper_signals::Awake;
+    use hyperme_core::hyper_signals::{self, Awake};
     use hyperme_core::scheduler::PresenceEvent;
 
     thread_local! {
@@ -552,7 +551,7 @@ pub mod mac {
     /// of it; the events go on to the scheduler through what this returns, whether or not anybody
     /// reads them there. Once, from setup, on the main thread, where the observers must live.
     pub fn watch_presence(app: &AppHandle) -> MacPresence {
-        let (mut presence, observers) = MacPresence::start();
+        let (presence, observers) = MacPresence::start();
         // They deliver on the main queue and stop when dropped: kept for the life of the app.
         std::mem::forget(observers);
         // The state at launch, which no notification says.
@@ -566,12 +565,11 @@ pub mod mac {
         }
         let (tx, events) = tokio::sync::mpsc::unbounded_channel();
         let app = app.clone();
-        tauri::async_runtime::spawn(async move {
-            while let Some(event) = presence.next_event().await {
-                saw(&app, event);
-                let _ = tx.send(event);
-            }
-        });
+        tauri::async_runtime::spawn(hyper_signals::relay(
+            presence,
+            move |event| saw(&app, event),
+            tx,
+        ));
         MacPresence::relayed(events)
     }
 
@@ -584,8 +582,8 @@ pub mod mac {
     /// The user pressed the dictation key or touched Hyper, so somebody is there, whatever the last
     /// notification said: a lost one cannot leave Hyper still for good. Any thread.
     pub fn somebody_there(app: &AppHandle) {
-        let was = std::mem::take(&mut *awake());
-        if !was.on() {
+        let changed = awake().somebody_there();
+        if changed.is_some() {
             send_awake(app);
         }
     }
@@ -682,6 +680,8 @@ pub mod mac {
         });
         if build == Build::Built {
             tracing::info!("a screen appeared: Hyper built");
+            // It is lit: with no screen at launch, `displays_asleep` said the displays were off.
+            saw(app, PresenceEvent::DisplaysOn);
             run_with_bubble(app);
             crate::runtime::bubble_built(app);
             crate::waiting_mark::resend(app);
@@ -827,6 +827,10 @@ pub mod mac {
             Event::Click | Event::RightClick { .. } | Event::DragStarted
         ) {
             somebody_there(app);
+        }
+        // A display plugged in again may come without `DisplaysOn`.
+        if matches!(event, Event::ScreensChanged) && !presence::displays_asleep() {
+            saw(app, PresenceEvent::DisplaysOn);
         }
         // Only a drag end and a screen change need the screens (review of PR 413).
         let screens = if matches!(event, Event::DragEnded { .. } | Event::ScreensChanged) {

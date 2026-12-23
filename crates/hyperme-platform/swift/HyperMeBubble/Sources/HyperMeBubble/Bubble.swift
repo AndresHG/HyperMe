@@ -637,7 +637,7 @@ final class BubbleView: NSView {
         let hyper = HyperLayer(size: panelSide)
         hyper.frame = bounds
         hyper.reduceMotion = reduceMotion
-        hyper.isHidden = !live
+        hyper.isHidden = concealed
         drawing.addSublayer(hyper)
         built = hyper
         layerTree(hyper).forEach {
@@ -661,6 +661,8 @@ final class BubbleView: NSView {
     private var drawn: DrawnState?
     /// Whether Hyper is following the state (`DrawnState.moves`).
     private var live = false
+    /// Whether Hyper is off screen: at rest with nobody there, it is neither live nor concealed.
+    private var concealed = true
     /// The backing scale every layer is drawn at.
     private var scale: CGFloat = 2
     #if DEBUG
@@ -720,17 +722,19 @@ final class BubbleView: NSView {
         let next = modes.activity(state.activity)
         let wasLive = live
         live = state.moves
-        var hidden = !state.shown
+        concealed = !state.shown
         #if HYPER_SPIKE
         live = live && !blank
-        hidden = hidden || blank
+        concealed = concealed || blank
         #endif
+        // Built by the first show, also with nobody there to see it: it is on screen, at rest.
+        if !concealed { _ = hyper }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        built?.isHidden = hidden
+        built?.isHidden = concealed
         // D-16: the mark for what waits, on every draw (a kind already drawn changes nothing;
         // hidden or dictating, Hyper only records it). Never the moment: that is below.
-        built?.setWaitingMark(Self.hyperWaiting(state.waitingKind))
+        built?.setWaitingMark(Self.hyperWaiting(state.waitingKind), animated: live)
         CATransaction.commit()
         let panel = sheetPanel(state)
         guard live else {

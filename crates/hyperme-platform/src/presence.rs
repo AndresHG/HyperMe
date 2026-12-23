@@ -1,6 +1,6 @@
 //! Presence and the clock on macOS (specs/92-daily-tasks, design.md, "Presence on macOS"):
-//! system notifications turned into the scheduler's [`PresenceEvent`]s, the seconds since the
-//! last input, and a [`Clock`] on the wall clock in the Mac's current zone.
+//! system notifications turned into [`PresenceEvent`]s for the scheduler and for Hyper (specs/1276-hyper-moves,
+//! section 5), whether the screen is locked or the displays asleep now, the seconds since the last input, and a [`Clock`] on the wall clock in the Mac's current zone.
 //!
 //! The notification names were checked against the macOS 26 SDK headers on 26 November 2026:
 //! `NSWorkspaceDidWakeNotification` and `NSWorkspaceWillSleepNotification` (NSWorkspace.h,
@@ -81,7 +81,7 @@ pub fn screen_locked() -> bool {
         .is_some_and(bool::from)
 }
 
-/// Whether the main display is asleep now.
+/// Whether the main display is asleep now; also yes with no display at all.
 pub fn displays_asleep() -> bool {
     core_graphics::display::CGDisplay::main().is_asleep()
 }
@@ -133,7 +133,7 @@ extern "C-unwind" fn power_sources_changed(context: *mut c_void) {
     check_power(&context.watch, &context.tx);
 }
 
-/// The scheduler's presence events from macOS.
+/// The presence events from macOS.
 #[derive(Debug)]
 pub struct MacPresence {
     events: mpsc::UnboundedReceiver<PresenceEvent>,
