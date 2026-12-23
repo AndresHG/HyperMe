@@ -889,10 +889,17 @@ calendar_recorder="const g = document.querySelector('.grid'); const r = window._
     r.frames.push([Math.round(performance.now()), Number(g.dataset.start), Math.round(top * 1000) / 1000]); requestAnimationFrame(tick); };
   requestAnimationFrame(tick); return true"
 # flick_record <recorder> <selector> <dy> <out>: the recorder on, a flick at the middle of that
-# element, 2 s for the momentum and the settle, the recorder off; the recording in <out>.
+# element, 2 s for the momentum and the settle, the recorder off; the recording in <out>. The
+# morning card (it rises on a start from 06:00) can lie over Home's middle and take the flick, so
+# it is dismissed first; any other window there is named, its list kept (run 51259004857).
 flick_record() {
   local at posted
+  if page_has pill "Good morning"; then clear_pill; sleep 1; fi
   at=$(flick_point "$2") || { echo "no point for $2"; return 1; }
+  rw list > "$4.windows.tsv" 2> /dev/null
+  # shellcheck disable=SC2086 # the point's "x y"
+  flick_on_home "$4.windows.tsv" "$pid" $at \
+    || say "#   run 2f: under the flick on $2 at $at is $(window_at "$4.windows.tsv" $at), not Home"
   js home "$1" > /dev/null
   # shellcheck disable=SC2086 # the point's "x y"
   "$gesture" scroll $at "$3" 0.125 > "$4.events" 2>&1 || { echo "gesture scroll: $(tail -1 "$4.events")"; return 1; }

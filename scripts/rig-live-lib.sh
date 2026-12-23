@@ -663,6 +663,13 @@ window_at() {
   } END { if (!found) print "none" }' "$1" 2> /dev/null || echo none
 }
 
+# flick_on_home <window list> <pid> <x> <y>: that app's Home (its layer 0 window) is the window at
+# the point; false too with no list.
+flick_on_home() {
+  case "$(window_at "$1" "$3" "$4")" in *" ($2) layer 0 "*) return 0 ;; esac
+  return 1
+}
+
 # Whether macOS's "Click wallpaper to reveal desktop" window (WindowManager's one-time education
 # window) is on screen in a window list: "up" or "down".
 desktop_prompt() {

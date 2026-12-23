@@ -1636,5 +1636,40 @@ expect 0 "#1244: rig-live.sh waits for Home after opening the correction and bef
 frame_of() { [ "$(fixture_frame "$scratch/list.tsv")" = "92,100 600x232" ] && [ "$(fixture_frame "$scratch/none.tsv")" = none ]; }
 expect 0 "21 Dec: the fixture's frame, or none with no list" frame_of
 
+# Live run 51259004857: both tries posted the calendar flick and the page saw no wheel event. The
+# morning card can lie over Home's middle: run 2f dismisses it before each flick, and names any
+# window that is not Home under the flick's point.
+printf '%s\n' \
+  "$(printf '40\t77\thyperme\t25\t1\t332\t394\t360\t198\tTauri App')" \
+  "$(printf '41\t77\thyperme\t0\t1\t150\t40\t720\t480\tHyperMe')" > "$scratch/flick.tsv"
+expect 0 "#1191: Home under the flick's point" flick_on_home "$scratch/flick.tsv" 77 614 300
+expect 1 "#1191: the app's own card over Home is not Home" flick_on_home "$scratch/flick.tsv" 77 614 420
+expect 1 "#1191: another app's window is not Home" flick_on_home "$scratch/flick.tsv" 78 614 300
+expect 1 "#1191: no window list is not Home" flick_on_home "$scratch/none.tsv" 77 614 300
+# The real flick_record, with the page, the driver and the gesture as stand-ins: the order of what
+# it did, and what it said.
+# shellcheck disable=SC1091,SC2034,SC2329 # the sourced flick_record reads and calls them
+flick_order() { # <what page_has answers> <window list>
+  sed -n '/^flick_record()/,/^}/p' "$here/scripts/rig-live.sh" > flick-record.sh
+  ( . ./flick-record.sh
+    pid=77 gesture=gesture_stub; rm -f order.txt
+    card=$1; page_has() { return "$card"; }
+    clear_pill() { echo dismiss >> order.txt; }
+    sleep() { :; }
+    flick_point() { echo "614 420"; }
+    rw() { cat "$list"; }; list=$2
+    js() { echo page >> order.txt; echo '"{}"'; }
+    gesture_stub() { echo flick >> order.txt; echo "posted 1"; }
+    say() { echo "$*" >> order.txt; }
+    flick_record recorder .grid 60 flick-out.json )
+  cat order.txt
+}
+flick_dismisses() { [ "$(flick_order 0 "$scratch/flick.tsv" | grep -E '^(dismiss|flick)$' | tr '\n' ' ')" = "dismiss flick " ]; }
+expect 0 "#1191: the morning card is dismissed before the flick" flick_dismisses
+flick_leaves() { ! flick_order 1 "$scratch/flick.tsv" | grep -q '^dismiss$'; }
+expect 0 "#1191: with no morning card nothing is dismissed" flick_leaves
+flick_names() { flick_order 1 "$scratch/flick.tsv" | grep -qF "under the flick on .grid at 614 420 is hyperme (77) layer 25 'Tauri App', not Home"; }
+expect 0 "#1191: a window over the flick's point is named" flick_names
+
 echo "# $total failed"
 [ "$total" -eq 0 ]
