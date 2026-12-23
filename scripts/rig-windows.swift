@@ -7,6 +7,9 @@
 //       the others. A window's name is visible only to a process
 //       allowed to record the screen: on a hosted runner the job's shell is (the image grants
 //       bash), so the names of the app's windows are read.
+//   swift scripts/rig-windows.swift pointer
+//       `pointer X Y left up` (or `down`): the pointer, top-left points as the list's, and whether
+//       the window server has the left button pressed.
 //   swift scripts/rig-windows.swift colours FILE.png [SKIP_TOP]
 //       The number of distinct colours in the image, below its top SKIP_TOP points (a window's
 //       title bar; the image's own scale is read from its width against the window's, so give
@@ -65,6 +68,12 @@ func list() {
         }
         print([String(number), String(pid), owner, String(layer), String(onScreen), String(x), String(y), String(w), String(h), name].joined(separator: "\t"))
     }
+}
+
+func pointer() {
+    guard let at = CGEvent(source: nil)?.location else { print("pointer unknown"); return }
+    let down = CGEventSource.buttonState(.combinedSessionState, button: .left)
+    print("pointer \(Int(at.x)) \(Int(at.y)) left \(down ? "down" : "up")")
 }
 
 /// The image's pixels as RGBA bytes, with its width and height; nil if it cannot be read.
@@ -245,6 +254,7 @@ func frames(pid: Int, seconds: Double, out: String) {
 let arguments = CommandLine.arguments
 switch arguments.count > 1 ? arguments[1] : "" {
 case "list": list()
+case "pointer": pointer()
 case "frames" where arguments.count == 5:
     guard let pid = Int(arguments[2]), let seconds = Double(arguments[3]), seconds > 0 else {
         FileHandle.standardError.write("frames needs a pid and a number of seconds\n".data(using: .utf8)!)
@@ -256,6 +266,6 @@ case "colours" where arguments.count == 4: colours(arguments[2], skipTop: Int(ar
 case "words" where arguments.count >= 3: arguments.dropFirst(2).forEach(words)
 case "compare" where arguments.count == 4: compare(arguments[2], arguments[3])
 default:
-    FileHandle.standardError.write("usage: rig-windows.swift list | words FILE.png… | colours FILE.png [SKIP_TOP] | compare CAPTURE.png APPROVED.png | frames PID SECONDS OUT.tsv\n".data(using: .utf8)!)
+    FileHandle.standardError.write("usage: rig-windows.swift list | pointer | words FILE.png… | colours FILE.png [SKIP_TOP] | compare CAPTURE.png APPROVED.png | frames PID SECONDS OUT.tsv\n".data(using: .utf8)!)
     exit(2)
 }

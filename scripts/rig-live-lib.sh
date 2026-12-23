@@ -691,10 +691,37 @@ keep_missing_panel() {
   screencapture -x -o "$to/screen.png" 2> /dev/null
   {
     echo "front: $(front_app)"
+    rw pointer 2> /dev/null
     echo "pill's page: $(js pill "return document.body.outerHTML.slice(0, 4000)" 2> /dev/null)"
   } > "$to/state.txt"
   cp "$work/app-$1.out" "$to/app.txt" 2> /dev/null
   cat "$work/$1/logs/"*.log > "$to/logs.txt" 2> /dev/null
+  return 0
+}
+
+# keep_after_click <name>: after a click on Hyper opened no panel and the next click, on the fixture,
+# was made (#1221): did Hyper go with the pointer, as a press ended late would take it? Beside that
+# panel's evidence, the window list as that click ended (the pointer is in it, as the Window Server's
+# window "Cursor") and one now, about 3.5 s later, Hyper's centre in each, the pointer, its button and
+# the app in front. `front` may make no click: the last list is then the one of the click on Hyper, so
+# it is not kept, and the last gesture is named.
+# Nothing for a panel that opened. Evidence only: it judges nothing.
+keep_after_click() {
+  local to="$work/look/no-panel-$1" list
+  [ -d "$to" ] || return 0
+  if [ "${last_gesture:-}" = "click $(field_centre)" ]; then
+    cp "$work/gesture-after.tsv" "$to/windows-click-ended.tsv" 2> /dev/null
+  fi
+  rw list > "$to/windows-after-click.tsv" 2> /dev/null
+  {
+    echo "last gesture: ${last_gesture:-unknown}"
+    rw pointer 2> /dev/null
+    echo "front: $(front_app)"
+    for list in windows-at-click windows windows-click-ended windows-after-click; do
+      [ -s "$to/$list.tsv" ] || { echo "Hyper in $list: no list"; continue; }
+      echo "Hyper in $list: $(bubble_centre "$to/$list.tsv" "$pid" 2> /dev/null || echo none)"
+    done
+  } > "$to/after-click.txt"
   return 0
 }
 
@@ -752,10 +779,72 @@ report_check() {
   local name=$1 why status=0
   shift
   why=$("$@") || status=$?
+  # #1221: a click that left the button down is named with every check of that start of the app
+  # that is not green: a run clicks first and reports its checks after.
+  if [ "$status" -ne 0 ] && [ -s "${stuck_clicks:-}" ]; then why="#1221, $(tr '\n' ';' < "$stuck_clicks") $why"; fi
   report_measured "$name" "$status" "$why"
   # scripts/rig-live.sh notes the screen after each check (where the desktop prompt and the
   # fixture are); the offline tests define no such hook.
   if declare -F live_after_check > /dev/null; then live_after_check "$name"; fi
+}
+
+# #1221: the left button, `up` or `down`, as the window server has it; empty when it cannot be read.
+button_state() { rw pointer 2> /dev/null | sed -n 's/^.* left //p'; }
+button_not_down() { [ "$(button_state)" != down ]; }
+# name_stuck_click <file> <gesture>: a line in <file> when the button is still down 2 s after it.
+# The gesture is not sent again. The report says that, and a release that came late, whatever the
+# checks say (not on stdout: some callers keep the gesture's output).
+name_stuck_click() {
+  local said
+  button_not_down && return 0
+  if until_n 2 button_not_down; then
+    said="the left button was still down after a gesture, and up within 2 s: $2"
+  else
+    said="the left button was still down 2 s after: $2"
+    echo "$said" >> "$1"
+  fi
+  echo "#   #1221: $said" >> "$tap"
+}
+# start_click_word <file>: how the click at a start ended, after name_stuck_click wrote <file>:
+# `up`; `late`, let go by itself in the 3 s after those 2; `lost`, still down then; or `unread`.
+start_click_word() {
+  local state
+  if [ ! -s "$1" ]; then
+    state=$(button_state)
+    echo "${state:-unread}"
+  elif until_n 3 button_not_down; then
+    echo late
+  else
+    echo lost
+  fi
+}
+# start_click <x> <y> <stuck file> <word file>: one click on the fixture there, how it ended into
+# <word file>, then the button let go, so the checks after it start clean. No word when nothing was
+# clicked. A button that cannot be let go stays in <stuck file>.
+start_click() {
+  if ! until_n 3 fixture_under "$1" "$2"; then
+    say "#   #1221: no click in the app's start: the fixture is not under $1 $2"
+    return
+  fi
+  say "#   #1221: the click in the app's start comes $(($(now_ms) - ${app_started_ms:-0})) ms after it"
+  "$gesture" click "$1" "$2" || return
+  start_click_word "$3" > "$4"
+  for _ in 1 2 3; do
+    button_not_down && break
+    "$gesture_bin" click "$1" "$2"
+  done
+  if button_not_down; then : > "$3"; else say "#   #1221: the button is still down after three more clicks"; fi
+}
+# start_click_verdict <file with start_click_word's word>: how one click on the fixture's field
+# about 2 s after a start ended (#1221). In 1 start of 7 to 1 of 40, by the run, the button stays down, so one click
+# that ended well does not say the fault is gone, and the words say so.
+start_click_verdict() {
+  case "$(cat "$1" 2> /dev/null)" in
+    up) echo "#1221: 1 click in the app's start, 0 stuck (1 in 7 to 1 in 40 sticks, by the run, so this does not say it is gone)" ;;
+    late) echo "#1221: 1 click in the app's start, 1 stuck: the button stayed down over 2 s, then went up by itself"; return 1 ;;
+    lost) echo "#1221: 1 click in the app's start, 1 stuck: the button was still down after 5 s"; return 1 ;;
+    *) echo "#1221: not measured: no click in the app's start, or the button could not be read"; return 3 ;;
+  esac
 }
 
 # #1233 AC-3: <readings>, one line a capture of Hyper's window while a dictation nears its limit:
@@ -1237,6 +1326,9 @@ merge_reports() { # <checks> <first> <retry> [no soak: true|false]
       esac
     fi
   done
+  # #1221: how the click in a start ended, on each try: a retry never takes a stuck one away.
+  sed -n 's/^#   #1221: /#   #1221, first try: /p' "$2" 2> /dev/null
+  sed -n 's/^#   #1221: /#   #1221, retry: /p' "$3" 2> /dev/null
   echo "# exit $bad"
 }
 
