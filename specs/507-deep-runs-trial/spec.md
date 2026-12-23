@@ -383,6 +383,21 @@ Settings) and does not rewrite it.
   `time_limit_min` holds whatever the cards do. **[23 Dec]** The run is a plain state machine that is told the
   time, so it counts this itself; `OpenCards` and `approval::within` need a clock and a runtime of their own.
 - **R-31.** A card left 10 minutes is answered as Esc: a question unanswered, a call refused.
+- **R-31a [23 Dec, slice 7: defaults he may veto].** How the card was built where R-23 to R-31 leave it open:
+  - **No button allows a call.** The card has Refuse, Stop and, when there is more, Show all. Only `A`, after a click on the card, allows.
+  - **The mouse works at once:** an option, Send, Refuse and Stop take a click with no click before it, after the same 500 ms.
+  - **What a tool would get is shown exactly:** a character no one sees shows by its number (`\u{200b}`). Over 20,000 characters can't be
+    shown, so that call can't be allowed. ⌘K starts the 500 ms again, since it shows new text.
+  - **`A` also waits until the end of what the tool would get has been in view.** The card scrolls, so arguments short enough not to be cut
+    could still end below its edge. Ones that fit count as read at once; for longer ones the hint says to scroll. Each ask starts at its top.
+  - A digit picks only while nothing is typed; with words in the field it is a digit of the answer.
+  - **A dictation started while the card has the keyboard writes into its field,** never into another app, and only the user sends it. On a
+    tool's card, which has no field, its words stay on the clipboard; so do words spoken for a question that is over before they are ready. During any dictation the card takes no
+    key: the dictation's Esc cancels it and never the run, and an ask that comes meanwhile shows once the dictation is over. One that
+    was on screen before the dictation answers to a click afterwards, not to Esc, and its hint says so.
+  - After an ask closes, the running line holds no keys, so an Esc pressed twice never ends the run; its Stop button does.
+  - The running card then says that a question was answered, not with what. The result lists what he allowed under "You allowed", apart from Refused.
+  - Words typed and not sent are lost when another card takes the question's place; the question itself comes back.
 
 ### The result
 
@@ -408,7 +423,8 @@ Settings) and does not rewrite it.
   comes back as any parked Draft does: its buttons work and it holds no keys, so a second Esc cannot drop it. So does the running
   line after a dictation: its Stop button works, and an Esc meant for another app does not stop the run.
   **[23 Dec, slice 6]** A card of a deep draft that leaves by itself, or that another card replaces, leaves the quick draft parked, never
-  lost; after a failure or "no reply needed" the draft then carries the reason in a line, since the card may have gone unread. Cards that
+  lost; after a failure or "no reply needed" the draft then carries the reason in a line, since the card may have gone unread. A dictation
+  that is running when the start card is due ends that start: a card then says that it did not start, and closing it gives the quick draft back. Cards that
   rise on their own wait while the run's line is on screen, as they do for a parked Draft. With drafts turned off (R-46) nothing comes back.
   While HyperMe looks at Claude Code for the start card, or again after Retry, the quick draft counts as the one open Draft too. The line
   with the reason is read whole: it wraps, and the key hints go below it (amends spec 577, answer 9, "one line").
@@ -540,8 +556,8 @@ Asks:
 - **AC-26 (S).** On that card, Enter refuses the call. (R-24)
 - **AC-27.** On that card, A allows that one call; the same tool asks again on its next call.
   (R-24, R-18)
-- **AC-28 (S).** When the arguments are cut, A does nothing until ⌘K has shown them in full.
-  (R-24)
+- **AC-28 (S).** When the arguments are cut, A does nothing until ⌘K has shown them in full; and it
+  never does before their end has been in view. (R-24, R-31a)
 - **AC-29 (S).** When an argument holds 20 or more characters of the thread, the card says "This
   sends words from the mail" and A is not offered. (R-24)
 - **AC-30 (S).** No answer HyperMe sends carries a permission update; Claude Code's settings files
