@@ -5295,16 +5295,16 @@ deep_reply=$(jq -cn --arg b "$deep_words" '{calls: [{name: "StructuredOutput", i
   sources: [{what: "README.md", why: "the day"}], open_questions: ["Which version of the slides?"]}}]}')
 # The same after 8 s, so the running card can be read. A turn with no call ends the run.
 deep_late=$(printf '%s' "$deep_reply" | jq -c '.wait_ms = 8000')
-# deep_card <words>: Draft on T-1, then Deep draft on its card, until the panel shows <words>.
+# deep_card <words>: Draft on T-1, then Deep task on its card, until the panel shows <words>.
 # Prints why it failed.
 deep_card() {
   local why
   why=$(open_draft thread-t1 rig)
   if [ -z "$why" ] && ! until_n 20 draft_shown; then why="no Draft preview on the pill: $(pill_text)"; fi
-  if [ -z "$why" ] && ! until_n 10 pill_button "Deep draft"; then why="no Deep draft on the Draft's card: $(pill_text)"; fi
+  if [ -z "$why" ] && ! until_n 10 pill_button "Deep task"; then why="no Deep task on the Draft's card: $(pill_text)"; fi
   if [ -z "$why" ]; then
-    press_pill "Deep draft"
-    until_n 20 page_has pill "$1" || why="no \"$1\" after Deep draft: $(pill_text)"
+    press_pill "Deep task"
+    until_n 20 page_has pill "$1" || why="no \"$1\" after Deep task: $(pill_text)"
   fi
   echo "$why"
 }
@@ -5329,7 +5329,7 @@ deep_quiet() { ! pgrep -f "$(deep_agent)/claude" > /dev/null; }
 # deep_clear: closes a deep draft's card, which gives the quick draft back (R-45), and that one.
 deep_clear() { clear_pill; clear_pill; }
 # deep_back: the quick draft is on the pill again, with its words and its Save.
-deep_back() { draft_shown && pill_button "Deep draft"; }
+deep_back() { draft_shown && pill_button "Deep task"; }
 # deep_running: a run that waits, until its agent works and its card offers Stop. Prints why not.
 deep_running() {
   local why before
@@ -5345,7 +5345,7 @@ deep_draft_off_shows_nothing() {
   local why
   why=$(open_draft thread-t1 rig)
   if [ -z "$why" ] && ! until_n 20 draft_shown; then why="no Draft preview on the pill: $(pill_text)"; fi
-  if [ -z "$why" ] && pill_button "Deep draft"; then why="Deep draft shows with the switch off"; fi
+  if [ -z "$why" ] && pill_button "Deep task"; then why="Deep task shows with the switch off"; fi
   if [ -z "$why" ] && [ "$(deep_runs)" != 0 ]; then why="the agent ran"; fi
   deep_clear
   report deep_draft_off_shows_nothing "$why"
@@ -5394,7 +5394,7 @@ deep_draft_lands_and_saves_once() {
   is_number "$before" || why="the rig's draft count was not read: $(rig_get /rig/drafts)"
   [ -n "$why" ] || why=$(deep_run "[{\"calls\":[{\"name\":\"Read\",\"input\":{\"file_path\":\"$work/deep/project/README.md\"}}]},$deep_reply]")
   if [ -z "$why" ] && ! until_n 30 deep_landed; then why="no Draft with the agent's words: $(pill_text)"; fi
-  if [ -z "$why" ] && ! page_has pill "Deep draft · Sample"; then why="the card does not say it is a deep draft: $(pill_text)"; fi
+  if [ -z "$why" ] && ! page_has pill "Deep task · Sample"; then why="the card does not say it is a deep draft: $(pill_text)"; fi
   if [ -z "$why" ]; then
     press_pill "More"
     until_n 10 page_has pill "Which version of the slides?" || why="no open question under More: $(pill_text)"
@@ -5431,7 +5431,7 @@ deep_draft_second_run_refused() {
   if [ -z "$why" ] && ! until_n 5 pill_button "Stop"; then why="no Stop while it runs: $(pill_text)"; fi
   if [ -z "$why" ]; then
     why=$(open_draft thread-t2 rig)
-    until_n 10 page_has pill "A deep draft is already running" || why="no word that one runs: $(pill_text)"
+    until_n 10 page_has pill "A deep task is already running" || why="no word that one runs: $(pill_text)"
     pill_button "Stop" || why="the running card did not come back: $(pill_text)"
   fi
   press_pill "Stop"
@@ -5488,7 +5488,7 @@ deep_draft_stop_saves_nothing() {
   if [ -z "$why" ] && ! until_n 5 pill_button "Stop"; then why="no Stop while it runs: $(pill_text)"; fi
   if [ -z "$why" ]; then
     press_pill "Stop"
-    until_n 5 page_has pill "Deep draft stopped. Nothing was saved." || why="no word that it stopped: $(pill_text)"
+    until_n 5 page_has pill "Deep task stopped. Nothing was saved." || why="no word that it stopped: $(pill_text)"
   fi
   [ -n "$why" ] || why=$(deep_unsaved "$mark")
   deep_clear
@@ -5503,7 +5503,7 @@ deep_draft_stop_gives_the_quick_draft_back() {
   if [ -z "$why" ]; then
     press_pill "Stop"
     until_n 5 deep_back || why="the quick draft is not back after Stop: $(pill_text)"
-    page_has pill "Deep draft stopped. Nothing was saved." || why="${why:-no word that it stopped: $(pill_text)}"
+    page_has pill "Deep task stopped. Nothing was saved." || why="${why:-no word that it stopped: $(pill_text)}"
     shot pill deep-draft-stopped
   fi
   [ -n "$why" ] || why=$(deep_unsaved "$mark")
@@ -5735,7 +5735,7 @@ deep_draft_esc_after_another_card_leaves_the_run() {
   report deep_draft_esc_after_another_card_leaves_the_run "$why"
 }
 
-# AC-63: a dictation is running when Claude Code has been looked at. The card that offered Deep draft
+# AC-63: a dictation is running when Claude Code has been looked at. The card that offered Deep task
 # has lost its step by then, so it must not stay: a card says that nothing ran, and closing it brings
 # back a quick draft whose Save saves.
 deep_draft_dictation_before_the_start_card() {
@@ -5765,15 +5765,15 @@ deep_draft_dictation_before_the_start_card() {
   report deep_draft_dictation_before_the_start_card "$why"
 }
 
-# deep_looking: Deep draft pressed on a quick draft, while Claude Code takes 5 s to say who is signed
+# deep_looking: Deep task pressed on a quick draft, while Claude Code takes 5 s to say who is signed
 # in. Prints why not.
 deep_looking() {
   local why
   echo 5000 > "$(deep_agent)/sign_in_ms"
   why=$(open_draft thread-t1 rig)
-  if [ -z "$why" ] && ! until_n 20 deep_back; then why="no Draft with Deep draft on the pill: $(pill_text)"; fi
+  if [ -z "$why" ] && ! until_n 20 deep_back; then why="no Draft with Deep task on the pill: $(pill_text)"; fi
   if [ -z "$why" ]; then
-    press_pill "Deep draft"
+    press_pill "Deep task"
     sleep 1
     ! page_has pill "Runs in your Claude Code" || why="the start card did not wait for Claude Code"
   fi
@@ -5854,13 +5854,13 @@ deep_draft_picks_the_second_project() {
   deep_projects "$file" "{ name = \"Sample\", folders = [\"$dir/project\"] }, { name = \"Handbook\", folders = [\"$dir/second\"] }, { name = \"Garden\", folders = [\"$dir/third\"] }"
   deep_turns "[$deep_reply]"
   why=$(deep_card "Runs in your Claude Code")
-  if [ -z "$why" ] && ! { page_has pill "Deep draft · Sample" && page_has pill "Handbook" && page_has pill "Garden"; }; then
+  if [ -z "$why" ] && ! { page_has pill "Deep task · Sample" && page_has pill "Handbook" && page_has pill "Garden"; }; then
     why="the start card does not list the three with the first chosen: $(pill_text)"
   fi
   shot pill deep-draft-projects
   if [ -z "$why" ]; then
     js pill "const b = [...document.querySelectorAll('[role=radio]')][1]; if (b) b.click(); return !!b" > /dev/null
-    if ! until_n 5 page_has pill "Deep draft · Handbook"; then
+    if ! until_n 5 page_has pill "Deep task · Handbook"; then
       why="the second project is not chosen: $(pill_text)"
     else
       press_pill "Start"

@@ -6793,7 +6793,7 @@ test('pill-draft-panel-restored-edit', async ({ page }) => {
   await expect(hint).toHaveCSS('opacity', '0');
 });
 
-// Spec 507 slice 5: a deep draft in the draft panel. AC-1: Deep draft shows only when Rust offers
+// Spec 507 slice 5: a deep draft in the draft panel. AC-1: Deep task shows only when Rust offers
 // it. AC-3: the start card. AC-44, AC-45: the running card's lines change in place, its button
 // stops the run. AC-42 (R-32): the result's lists under ⌘K are plain text, never a link, with what to
 // look at twice. Invented data.
@@ -6802,19 +6802,19 @@ test('pill-deep-draft', async ({ page }) => {
   const emit = (c) => page.evaluate((c) => window.__mockEmit('card', c), c);
   const panel = page.locator('#draft-panel');
   await emit(draftPanel());
-  await expect(panel.getByRole('button', { name: 'Deep draft' })).toHaveCount(0);
-  await emit(draftPanel({ serial: 5, second: 'Deep draft' }));
+  await expect(panel.getByRole('button', { name: 'Deep task' })).toHaveCount(0);
+  await emit(draftPanel({ serial: 5, second: 'Deep task' }));
   await page.evaluate(() => window.__mockEmit('card-keys', 'held'));
-  await expect(panel.locator('.hint')).toHaveText('↵ Save · ⌘↵ Deep draft · ⌘K More · esc Drop');
+  await expect(panel.locator('.hint')).toHaveText('↵ Save · ⌘↵ Deep task · ⌘K More · esc Drop');
   expect(await layoutProblems(page)).toEqual([]);
-  await expect(panel.locator('.bar button')).toHaveText(['Save draft', 'Edit', 'Deep draft', 'More', 'Drop']);
+  await expect(panel.locator('.bar button')).toHaveText(['Save draft', 'Edit', 'Deep task', 'More', 'Drop']);
   await settled(page);
   await expect(page).toHaveScreenshot('pill-deep-draft-offered.png');
-  await panel.getByRole('button', { name: 'Deep draft' }).click();
+  await panel.getByRole('button', { name: 'Deep task' }).click();
   expect(await invoked(page, 'card_command_second')).toEqual([{ serial: 5 }]);
 
   const start = draftPanel({
-    serial: 6, title: 'Deep draft · Sample', main: 'Start', draft: null,
+    serial: 6, title: 'Deep task · Sample', main: 'Start', draft: null,
     lines: ['Runs in your Claude Code', 'Counts against your Claude plan', '10 min at most', 'Keeps a thread you can open'],
   });
   await emit(start);
@@ -6824,7 +6824,7 @@ test('pill-deep-draft', async ({ page }) => {
   await expect(page).toHaveScreenshot('pill-deep-draft-start.png');
 
   const run = (lines) => draftPanel({
-    serial: 7, step: 'notice', title: 'Deep draft · Sample', main: null, draft: null, working: 'deep', lines,
+    serial: 7, step: 'notice', title: 'Deep task · Sample', main: null, draft: null, working: 'deep', lines,
   });
   await emit(run(['0:01 · Starting']));
   await emit(run([
@@ -6853,9 +6853,9 @@ test('pill-deep-draft', async ({ page }) => {
     ] },
     { title: 'Refused', lines: [line('Bash · Claude Code refused it · {"command":"ls"}')] },
   ];
-  await emit(draftPanel({ serial: 8, title: 'Deep draft · Sample' }, { notes }));
+  await emit(draftPanel({ serial: 8, title: 'Deep task · Sample' }, { notes }));
   await expect(panel.locator('.notes')).toHaveCount(0);
-  await emit(draftPanel({ serial: 8, title: 'Deep draft · Sample' }, { notes, more: true }));
+  await emit(draftPanel({ serial: 8, title: 'Deep task · Sample' }, { notes, more: true }));
   await expect(panel.locator('.notes h2')).toHaveText(['Open questions', 'Sources', 'On the web', 'Refused']);
   await expect(panel.locator('.notes .marked')).toHaveText(['src/export.md', 'https://docs.example.test/a']);
   await expect(panel.locator('.notes .listed').nth(1)).toHaveText('src/export.md · the formats · a path');
@@ -6868,7 +6868,7 @@ test('pill-deep-draft', async ({ page }) => {
   const long = Array.from({ length: 30 }, (_, i) => `Line ${i + 1} of the reply.`).join('\n');
   const full = notes.map((list) => ({ ...list, lines: Array.from({ length: 6 }, () => list.lines[0]) }));
   const marks = ['a', 'b', 'c', 'd'].map((p) => ({ text: `https://pay.example.test/${p}`, words: 'from the mail' }));
-  await emit(draftPanel({ serial: 9, title: 'Deep draft · Sample' }, { notes: full, more: true, text: long, blanks: [], marks }));
+  await emit(draftPanel({ serial: 9, title: 'Deep task · Sample' }, { notes: full, more: true, text: long, blanks: [], marks }));
   await page.evaluate(() => window.__mockEmit('card-keys', 'held'));
   expect(await panel.locator('.draft-text').evaluate((el) => el.clientHeight)).toBeGreaterThanOrEqual(88);
   expect(await panel.locator('.notes').evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true);
@@ -6889,7 +6889,7 @@ test('pill-deep-draft', async ({ page }) => {
 
   // AC-49: the longest reason, whole. AC-61: no reply needed, and why.
   const signIn = 'Sign in to Claude Code first: open Terminal and run claude once. Nothing was saved.';
-  await emit({ ...start, serial: 12, main: 'Retry', tone: 'failed', title: 'No deep draft', lines: [signIn] });
+  await emit({ ...start, serial: 12, main: 'Retry', tone: 'failed', title: 'No draft from the deep task', lines: [signIn] });
   expect(await panel.locator('.state-line').evaluate((el) => el.scrollHeight - el.clientHeight)).toBe(0);
   await settled(page);
   expect(await layoutProblems(page)).toEqual([]);
@@ -6908,7 +6908,7 @@ test('pill-deep-draft', async ({ page }) => {
   expect(await layoutProblems(page)).toEqual([]);
 
   // AC-65 (R-4a): several projects, the first chosen; a click only chooses.
-  const several = { ...start, serial: 14, title: 'Deep draft · Sample', options: ['Sample', 'Handbook', 'A project whose name is far too long for one row of this panel'], chosen: 1 };
+  const several = { ...start, serial: 14, title: 'Deep task · Sample', options: ['Sample', 'Handbook', 'A project whose name is far too long for one row of this panel'], chosen: 1 };
   await emit(several);
   await page.evaluate(() => window.__mockEmit('card-keys', 'held'));
   await expect(panel.locator('.hint')).toHaveText('1–3 Project · ↵ Start · esc Close');
@@ -6916,22 +6916,22 @@ test('pill-deep-draft', async ({ page }) => {
   await panel.getByRole('radio', { name: 'Handbook' }).click();
   expect(await invoked(page, 'card_command_pick')).toEqual([{ serial: 14, n: 2 }]);
   expect(await invoked(page, 'card_command_main')).toEqual([]);
-  await emit({ ...several, serial: 15, title: 'Deep draft · Handbook', chosen: 2 });
+  await emit({ ...several, serial: 15, title: 'Deep task · Handbook', chosen: 2 });
   await expect(panel.getByRole('radio', { checked: true })).toHaveText(/Handbook/);
   await settled(page);
   expect(await layoutProblems(page)).toEqual([]);
   await expect(page).toHaveScreenshot('pill-deep-draft-projects.png');
 
   // AC-62: the quick draft back after a stop, with its line.
-  await emit(draftPanel({ serial: 16, second: 'Deep draft', note: 'Deep draft stopped. Nothing was saved.' }, { restored: true }));
+  await emit(draftPanel({ serial: 16, second: 'Deep task', note: 'Deep task stopped. Nothing was saved.' }, { restored: true }));
   await page.evaluate(() => window.__mockEmit('card-keys', null));
-  await expect(panel.locator('.note')).toHaveText('Deep draft stopped. Nothing was saved.');
+  await expect(panel.locator('.note')).toHaveText('Deep task stopped. Nothing was saved.');
   await settled(page);
   expect(await layoutProblems(page)).toEqual([]);
   await expect(page).toHaveScreenshot('pill-deep-draft-stopped.png');
   // The longest reason is read whole, with the keys' hint too.
-  const reason = `No deep draft. ${signIn}`;
-  await emit(draftPanel({ serial: 17, second: 'Deep draft', note: reason }, { restored: true }));
+  const reason = `No draft from the deep task. ${signIn}`;
+  await emit(draftPanel({ serial: 17, second: 'Deep task', note: reason }, { restored: true }));
   for (const keys of [null, 'held']) {
     await page.evaluate((keys) => window.__mockEmit('card-keys', keys), keys);
     await expect(panel.locator('.note')).toHaveText(reason);

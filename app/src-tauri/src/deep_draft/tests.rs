@@ -43,7 +43,7 @@ fn watched() -> Watch {
 #[test]
 fn the_start_card_says_what_a_run_is() {
     let view = start_view(&[project()], 0, &Ready::Yes(SignIn::Plan));
-    assert_eq!(view.title, "Deep draft · Sample");
+    assert_eq!(view.title, "Deep task · Sample");
     assert_eq!(
         view.lines,
         [
@@ -83,7 +83,7 @@ fn the_start_card_lists_the_projects() {
     assert_eq!(card.options, ["One", "Two", "Three"]);
     assert_eq!(
         (card.chosen, card.title.as_str()),
-        (Some(1), "Deep draft · One")
+        (Some(1), "Deep task · One")
     );
     let card = Card::Command(card);
     assert_eq!(card.answer(CardKey::Digit(2), 0), Some(CardAnswer::Pick(2)));
@@ -97,7 +97,7 @@ fn the_start_card_lists_the_projects() {
     let card = view(&told);
     assert_eq!(
         (card.chosen, card.title.as_str()),
-        (Some(2), "Deep draft · Two")
+        (Some(2), "Deep task · Two")
     );
     for none in [0, 4] {
         told.pick(none);
@@ -182,7 +182,7 @@ fn the_result_keeps_its_lists_with_marks() {
         questions: Vec::new(),
     };
     let notes = watched().notes(&reply);
-    assert_eq!(notes.title(), "Deep draft · Sample");
+    assert_eq!(notes.title(), "Deep task · Sample");
     let views = notes.views(&[], &[]);
     let titles: Vec<&str> = views.iter().map(|list| list.title.as_str()).collect();
     assert_eq!(

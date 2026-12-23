@@ -24,17 +24,17 @@ pub use app::tests::marked_runs;
 pub use app::{launch, main, pick, pressed, quit};
 
 /// The second button of a quick Draft's card.
-pub const BUTTON: &str = "Deep draft";
+pub const BUTTON: &str = "Deep task";
 
 /// The line when one is asked for while one runs (R-6).
-pub const ALREADY_RUNNING: &str = "A deep draft is already running";
+pub const ALREADY_RUNNING: &str = "A deep task is already running";
 
 /// The line on the quick draft that comes back after a stop (R-20, R-45).
-pub const STOPPED: &str = "Deep draft stopped. Nothing was saved.";
+pub const STOPPED: &str = "Deep task stopped. Nothing was saved.";
 
 /// Said after a dictation that came before the start card (AC-63).
 const INTERRUPTED: &str = "You dictated before it could start, and nothing ran. Close this for \
-    your draft and press Deep draft again.";
+    your draft and press Deep task again.";
 
 /// The most lines the running card shows, newest first.
 const SHOWN_LINES: usize = 50;
@@ -150,7 +150,11 @@ pub fn interrupted(step: Command, view: CommandView) -> (Result<Next, Box<Comman
     let left = gives_back(step);
     let said = left.as_ref().err().and_then(|step| step.said());
     let view = match offers {
-        true => notice("No deep draft", vec![INTERRUPTED.to_owned()], None),
+        true => notice(
+            "No draft from the deep task",
+            vec![INTERRUPTED.to_owned()],
+            None,
+        ),
         false => view,
     };
     let after = crate::voice_commands::passive(view, said);
@@ -242,7 +246,7 @@ pub fn start_view(projects: &[DeepProject], chosen: usize, ready: &Ready) -> Com
 }
 
 fn title(project: &str) -> String {
-    format!("Deep draft · {}", shown(project))
+    format!("Deep task · {}", shown(project))
 }
 
 /// What the running card has shown so far (R-19), and what of it the result keeps (R-32).
@@ -414,57 +418,57 @@ pub fn failure_view(failure: Failure, project: &DeepProject) -> CommandView {
             "Nothing was saved.".to_owned(),
         ),
         Failure::Start { given: false } => (
-            "No deep draft",
+            "No draft from the deep task",
             "Claude Code started in a way HyperMe does not know. Nothing was sent to it.".into(),
         ),
         Failure::Start { given: true } => (
-            "No deep draft",
+            "No draft from the deep task",
             "Claude Code started in a way HyperMe does not know. HyperMe stopped it. It had \
              already been given the mail."
                 .to_owned(),
         ),
         Failure::NeverAllowed => (
-            "HyperMe stopped the deep draft",
+            "HyperMe stopped the deep task",
             "Claude Code made a call HyperMe had not allowed. Nothing was saved.".to_owned(),
         ),
         Failure::SecretShown => (
-            "HyperMe stopped the deep draft",
+            "HyperMe stopped the deep task",
             "A search showed a file that may hold secrets. Nothing was saved.".to_owned(),
         ),
         Failure::Garbled => (
-            "HyperMe stopped the deep draft",
+            "HyperMe stopped the deep task",
             "Claude Code wrote something HyperMe can't read. Nothing was saved.".to_owned(),
         ),
         Failure::Turns => (
-            "No deep draft",
+            "No draft from the deep task",
             format!(
                 "Stopped after {} steps. Nothing was saved.",
                 project.max_turns
             ),
         ),
         Failure::Budget => (
-            "No deep draft",
+            "No draft from the deep task",
             format!(
                 "Stopped at the ${:.2} limit. Nothing was saved.",
                 project.budget_usd
             ),
         ),
         Failure::Time => (
-            "No deep draft",
+            "No draft from the deep task",
             format!("Stopped after {minutes} minutes. Nothing was saved."),
         ),
         Failure::SignIn => (
-            "No deep draft",
+            "No draft from the deep task",
             "Sign in to Claude Code first: open Terminal and run claude once. Nothing was saved."
                 .to_owned(),
         ),
         Failure::Limit => (
-            "No deep draft",
+            "No draft from the deep task",
             "Your plan's limit is reached. Use the quick draft for now. Nothing was saved."
                 .to_owned(),
         ),
         Failure::Agent => (
-            "No deep draft",
+            "No draft from the deep task",
             "Claude Code ended before it had a draft. Nothing was saved.".to_owned(),
         ),
     };

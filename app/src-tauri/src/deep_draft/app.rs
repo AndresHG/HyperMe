@@ -65,13 +65,13 @@ pub fn quit(data: &Path) {
     }
 }
 
-/// Deep draft on a quick Draft's card, or Retry: the start card, once Claude Code was looked at.
+/// Deep task on a quick Draft's card, or Retry: the start card, once Claude Code was looked at.
 /// When the card on the panel was closed meanwhile, or another came, the quick draft comes back
 /// instead. Nothing when drafts were turned off meanwhile, or another Draft's card was closed.
 pub fn pressed(app: &AppHandle, quick: Quick, mut said: Said) {
     let app = app.clone();
     let seen = runtime::shown_now(&app);
-    said.steps.push("Deep draft".to_owned());
+    said.steps.push("Deep task".to_owned());
     let Some(id) = runtime::deep_look_begins(&app, quick, said) else {
         return;
     };
@@ -180,7 +180,7 @@ fn told(
 }
 
 fn off(quick: Quick, said: Said, why: &str) -> Next {
-    let view = failed_view("No deep draft", why, false);
+    let view = failed_view("No draft from the deep task", why, false);
     (deep(Step::Says(quick), said), view)
 }
 
@@ -353,7 +353,10 @@ async fn run(app: &AppHandle, id: u64, quick: Quick, was: Told, said: Said) -> N
         Err(Not::Stopped) => quick.stopped(said),
         Err(Not::Changed(ready)) => told(quick, projects, chosen, &ready, said),
         Err(Not::View(view)) => failed(quick, *view),
-        Err(Not::Before(why)) => failed(quick, failed_view("No deep draft", &why, true)),
+        Err(Not::Before(why)) => failed(
+            quick,
+            failed_view("No draft from the deep task", &why, true),
+        ),
     }
 }
 

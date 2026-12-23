@@ -3235,7 +3235,7 @@ pub fn card_command_second(app: AppHandle, serial: u64) {
             None => return,
         }
     };
-    // Deep draft on a quick Draft's card (spec 507 R-4): the card stays until the next is ready.
+    // Deep task on a quick Draft's card (spec 507 R-4): the card stays until the next is ready.
     let step = match (step, view) {
         (
             crate::voice_commands::Step::Mail {
