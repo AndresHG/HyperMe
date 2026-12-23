@@ -39,3 +39,4 @@ pub mod sounds;
 pub mod task_store;
 pub mod timing;
 pub mod trace_store;
+pub mod whole_file;
