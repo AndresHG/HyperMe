@@ -1327,7 +1327,8 @@ merge_reports() { # <checks> <first> <retry> [no soak: true|false]
     fi
   done
   # #1221: how the click in a start ended, on each try: a retry never takes a stuck one away.
-  grep -h '^#   #1221: ' "$2" "$3" 2> /dev/null || true
+  sed -n 's/^#   #1221: /#   #1221, first try: /p' "$2" 2> /dev/null
+  sed -n 's/^#   #1221: /#   #1221, retry: /p' "$3" 2> /dev/null
   echo "# exit $bad"
 }
 

@@ -988,15 +988,29 @@ expect 0 "#1221: a check not measured after a stuck button names it" stuck_named
 expect 0 "#1221: a red check with no stuck button does not" stuck_named "" 1 "#   no panel" "#1221"
 # shellcheck disable=SC2016 # the script's own line, written as is
 expect 0 "#1221: the click's own line is written by the real gesture wrapper" grep -qxF '  name_stuck_click "$stuck_clicks" "$*"' "$root/scripts/rig-live.sh"
+# shellcheck disable=SC2016 # the script's own line, written as is
 forgets() { sed -n '/^start_app() {/,/^}/p' "$root/scripts/rig-live.sh" | grep -qxF '  : > "$stuck_clicks"'; }
 expect 0 "#1221: a new start of the app forgets the last one's stuck clicks" forgets
+# The real wrapper, with stand-ins for what it calls: a gesture that failed is still a failure.
+wrapper_status() {
+  (
+    work="$scratch" tap="$scratch/w.tap" clicks="$scratch/w-clicks.tsv" stuck_clicks="$scratch/stuck.txt"
+    last_check=x last_prompt=down last_gesture=x gesture_bin=fails
+    # shellcheck disable=SC2329 # these are called by logged_gesture
+    { fails() { return 4; }; rw() { echo "pointer 1 2 left up"; }; desktop_prompt() { echo down; }; front_app() { echo x; }; window_at() { echo x; }; }
+    eval "$(sed -n '/^logged_gesture() {/,/^}/p' "$root/scripts/rig-live.sh")"
+    logged_gesture click 1 2
+  )
+}
+status_kept() { local got=0; wrapper_status || got=$?; [ "$got" = 4 ]; }
+expect 0 "#1221: a click that was not posted is told to its caller" status_kept
 # shellcheck disable=SC2016 # the script's own words, written as is
 start_click_said() { [ "$(grep -cxF 'say "#   $(start_click_verdict "$work/start-click.txt")"' "$1")" = 1 ]; }
 expect 0 "#1221: the report says once how the click in a start ended" start_click_said "$root/scripts/rig-live.sh"
 printf 'live::one\nlive::two\n' > "$scratch/checks-sc.txt"
 printf '# live\n#   #1221: 1 click, 1 stuck\nok one\nnot ok two\n' > "$scratch/sc1.tap"
 printf '# live\n#   #1221: 1 click, 0 stuck\nok one\nok two\n' > "$scratch/sc2.tap"
-both_said() { [ "$(merge_reports "$scratch/checks-sc.txt" "$scratch/sc1.tap" "$scratch/sc2.tap" | tail -3 | tr '\n' '|')" = "#   #1221: 1 click, 1 stuck|#   #1221: 1 click, 0 stuck|# exit 0|" ]; }
+both_said() { [ "$(merge_reports "$scratch/checks-sc.txt" "$scratch/sc1.tap" "$scratch/sc2.tap" | tail -3 | tr '\n' '|')" = "#   #1221, first try: 1 click, 1 stuck|#   #1221, retry: 1 click, 0 stuck|# exit 0|" ]; }
 expect 0 "#1221: a stuck click in a start stays in the merged report beside the retry's" both_said
 # Runs 2e and 2f: the wait comes after the app is up and before their first real click.
 # shellcheck disable=SC2016 # written as is

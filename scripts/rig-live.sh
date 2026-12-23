@@ -1040,6 +1040,7 @@ features = [\"gmail\", \"calendar\"]"; then
     start_click $(field_centre) "$stuck_clicks" "$work/start-click.txt"
     # The mail row's check is about the mail row, so it clicks a settled app.
     sleep "$SETTLED_S"
+    bubble_up || say "#   run 2d: Hyper not on screen after the wait; its last place is clicked"
     hover_bubble=$(bubble_centre "$work/windows.tsv" "$pid")
     # shellcheck disable=SC2086 # the bubble's "x y"
     "$gesture" click $hover_bubble
@@ -1194,6 +1195,7 @@ title = \"Water the plants\""; then
   mkdir -p "$ask_box"/{focus,release,box,escape,outside,paste,key} "$work/panel"
   if until_n 30 bubble_up; then
     sleep "$SETTLED_S" # #1221
+    bubble_up || say "#   run 2e: Hyper not on screen after the wait; its last place is clicked"
     box_bubble=$(bubble_centre "$work/windows.tsv" "$pid")
     # open_panel <folder>: a real click on Hyper, the panel read into <folder>/opened.jsonl.
     open_panel() {
