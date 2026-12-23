@@ -779,10 +779,49 @@ report_check() {
   local name=$1 why status=0
   shift
   why=$("$@") || status=$?
+  # #1221: a click that left the button down is named with any check that then was not green.
+  if [ -s "${stuck_clicks:-}" ]; then
+    if [ "$status" -ne 0 ]; then why="#1221, $(tr '\n' ';' < "$stuck_clicks") $why"; fi
+    : > "$stuck_clicks"
+  fi
   report_measured "$name" "$status" "$why"
   # scripts/rig-live.sh notes the screen after each check (where the desktop prompt and the
   # fixture are); the offline tests define no such hook.
   if declare -F live_after_check > /dev/null; then live_after_check "$name"; fi
+}
+
+# #1221: the left button, `up` or `down`, as the window server has it; empty when it cannot be read.
+button_state() { rw pointer 2> /dev/null | sed -n 's/^.* left //p'; }
+button_not_down() { [ "$(button_state)" != down ]; }
+# name_stuck_click <file> <gesture>: a line in <file> when the button is still down 2 s after it.
+# The gesture is not sent again.
+name_stuck_click() {
+  button_not_down || until_n 2 button_not_down \
+    || echo "the left button was still down 2 s after: $2" >> "$1"
+}
+# start_click_word <file>: how the click at a start ended, after name_stuck_click wrote <file>:
+# `up`; `late`, let go by itself in the 3 s after those 2; `lost`, still down then; or `unread`.
+start_click_word() {
+  local state
+  if [ ! -s "$1" ]; then
+    state=$(button_state)
+    echo "${state:-unread}"
+  elif until_n 3 button_not_down; then
+    echo late
+  else
+    echo lost
+  fi
+}
+# start_click_verdict <file with start_click_word's word>: how one click on the fixture's field
+# about 2 s after a start ended (#1221). In about 1 start of 8 the button stays down, so one click
+# that ended well does not say the fault is gone, and the words say so.
+start_click_verdict() {
+  case "$(cat "$1" 2> /dev/null)" in
+    up) echo "#1221: 1 click in the app's start, 0 stuck (about 1 in 8 sticks, so this does not say it is gone)" ;;
+    late) echo "#1221: 1 click in the app's start, 1 stuck: the button stayed down over 2 s, then went up by itself"; return 1 ;;
+    lost) echo "#1221: 1 click in the app's start, 1 stuck: the button was still down after 5 s"; return 1 ;;
+    *) echo "#1221: not measured: no click in the app's start, or the button could not be read"; return 3 ;;
+  esac
 }
 
 # #1233 AC-3: <readings>, one line a capture of Hyper's window while a dictation nears its limit:
@@ -1264,6 +1303,8 @@ merge_reports() { # <checks> <first> <retry> [no soak: true|false]
       esac
     fi
   done
+  # #1221: how the click in a start ended, on each try: a retry never takes a stuck one away.
+  grep -h '^#   #1221: ' "$2" "$3" 2> /dev/null || true
   echo "# exit $bad"
 }
 
