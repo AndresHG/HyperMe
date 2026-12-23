@@ -1046,6 +1046,11 @@ fn what_no_one_sees_does_not_leave() {
         hide(0xE0200),
         "\u{200b}\u{200c}\u{2060}".to_owned(),
         "\u{3164}\u{115f}\u{1160}\u{ffa0}".to_owned(),
+        // A screen draws these as nothing, or as a gap: private use, and what Unicode has not given out.
+        "\u{f860}\u{f861}".to_owned(),
+        "\u{fffc}".to_owned(),
+        "\u{e00}".to_owned(),
+        "\u{181a}\u{a48d}\u{fb0f}".to_owned(),
         "\u{34f}\u{180b}\u{180f}\u{2800}\u{fe0f}\u{202e}".to_owned(),
     ];
     for hidden in &hidden {
@@ -1091,4 +1096,24 @@ fn a_longer_web_call_than_the_card_shows_does_not_leave() {
     let many: Vec<String> = (0..300).map(|n| format!("site-{n}.example.com")).collect();
     let input = json!({"query": "formats", "allowed_domains": many});
     assert_eq!(decided(&seen, "WebSearch", &input), refused);
+}
+
+/// AC-44 (R-19): the sites of a search show with it, so they are words in a list and nothing else.
+#[test]
+fn a_search_with_sites_the_card_cannot_show_does_not_leave() {
+    let seen = seen();
+    for key in ["allowed_domains", "blocked_domains"] {
+        for sites in [
+            json!("a.example.com"),
+            json!([7]),
+            json!([["a.example.com"]]),
+            json!({"a": "b"}),
+        ] {
+            let input = json!({"query": "formats", key: sites});
+            let refused = Decision::Refuse(Refusal::Hidden);
+            assert_eq!(decided(&seen, "WebSearch", &input), refused, "{input}");
+        }
+        let input = json!({"query": "formats", key: ["a.example.com"]});
+        assert_eq!(decided(&seen, "WebSearch", &input), Decision::Allow);
+    }
 }
