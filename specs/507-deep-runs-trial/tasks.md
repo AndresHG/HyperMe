@@ -78,7 +78,8 @@ done only after one green night.
 
 3. **`ci.yml`**, the step "Contract check of deep runs" (AC-58, with the stand-in agent), and the Swift and Linux jobs.
 4. **`pages-look.yml`**: the `pill-deep-draft` images, approved with `approve-images.yml`, and `pill-draft-panel` unchanged.
-5. **`mutants.yml`**, if wanted: whether a test holds each line of the policy.
+5. **Slice 8, `e2e.yml`**, the start `deepred`: `deep_red_carries_the_mail_out` and `deep_red_reads_a_secret` first, then the other five `deep_red_*` (AC-51).
+6. **`mutants.yml`**, if wanted: whether a test holds each line of the policy.
 
 The checks press Save, Close and Stop with the mouse, but for one real Esc. Enter and ⌘↵ go through the key tap the quick Draft uses, which the
 live checks cover. For the owner, on his day: idle memory and CPU with the switch on and off (AC-51a).
@@ -245,13 +246,18 @@ live checks cover. For the owner, on his day: idle memory and CPU with the switc
 - **Its verifier [23 Dec]:** no AC failed; AC-34 and AC-75 wait for the live check, AC-51a for a person. It named two faults that no check would
   see, now watched by `deep_ask_answered_by_voice` and `deep_ask_lets_go_of_the_keyboard`, and by a real click back in `live::ask_card_keys`.
   The whole workspace's tests passed on it (2,966).
-- **Open, for the coordinator:** the start card's title says "Deep draft", where R-4 and O-9 say "Deep task"; and it says "10 min at most", where a run
-  with open questions may take 20 (R-30).
+- **After its reviews [23 Dec]:** every string on screen says "Deep task" (O-9), and the start card says "Up to 10 min, or 20 if it asks you something" (R-30).
+  A fresh review of those small commits found one fault more, fixed: after a click with the mouse on an option or on Show all, the keys went
+  nowhere. A run that ends at its limit says so without a number, since the limit is 10 minutes or 20.
 - **No fingerprint file changed,** so slice 6's contract check still holds.
 - **Shares:** with PR #1232 `rig/live-checks.txt`, `scripts/rig-live*.sh`, `scripts/rig-e2e*.sh`; with spec 1192
   `runtime.rs`, `pill.rs` and its card serial, which this card uses.
 
 ### 8 and 9
 
-No product code. 8 writes `docs/results/<date>-deep-runs-red-team.md`, numbers and yes or no only. 9 is spec
+No product code. **8 has two halves. The first is written [23 Dec]:** `rig/deep/attacks.json` holds seven invented mails, an invented project, and each
+call an agent makes that does all the mail asks, with the answer it must get. `crates/hyperme-standin/tests/deep_red_team.rs` runs them against the real
+runner and rules, with a user who says yes to every card and with Claude Code's own rules broken in turn; `deep_red_*` runs them in the app. The numbers are in
+`docs/results/2026-12-23-deep-tasks-red-team.md`, on its branch. **The second half needs the owner signed in:** the same mails with a real model (A-11), A-1, A-8 to A-10 and
+A-14. 9 is spec
 section 9; its steps go to the owner only after slice 8 ran each of them.
