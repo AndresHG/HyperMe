@@ -454,3 +454,32 @@ So a figure just under 97% says little by itself, and "not proven" is a likely a
 **Who judges.** Opus 5.6 alone, with the frozen rules, in sessions that did not extract. 40 spoiled facts are mixed in, ten of each kind of section 13; if it misses more than 4, the result is "not proven" at best. His own look at 30 facts is offered and not needed: until he does it, the figure is called "judged by Opus only".
 
 **The rule** is the table of section 13, on these threads alone, with whole threads redrawn for the interval. Under the floor, or a figure under 97%, is told to the coordinator at once. The first 16 threads (113 of 117 true, 97%) are shown beside it and not mixed in. Also reported, with no bar: errors by kind and private facts without their mark.
+
+### The result (23 December 2026)
+
+**Passed for mail, by a hair: 290 of 295 facts true, 98.3% (97.1 to 99.6).** The whole interval is over the 97% floor. Judged by Opus only; the owner has not looked at any.
+
+| | New threads (50) | The first 16 threads | The four meetings |
+| --- | --- | --- | --- |
+| True | **290 of 295, 98.3%** (97.1–99.6) | 113 of 117, 97% | 174 of 185, 94% (90–98) |
+| False | 3 | 0 | 2 |
+| Old value given as current | 2 | 2 | 4 |
+| Idea told as decided | 0 | 2 | 3 |
+| Wrong person | 0 | 0 | 2 |
+| Private without its mark | 0 | | |
+| Private matter guessed at | 0 | | |
+
+- **The check on the judge:** it caught 40 of the 40 spoiled facts, ten of each kind.
+- **The run:** no thread was left out after opening. 327 lines near a password, key or long code, and 152 lines in 8 places found by the word filter, were cut before Sonnet read anything. Two threads gave no fact. Code dropped 7 facts whose quoted words were not in the source.
+
+**How far to trust it**
+
+- **One more wrong fact would turn "passed" into "not proven":** the figure would be 98.0% and the interval would start near 96.6.
+- The five errors sit in four threads, and one long thread gave 44 of the 295 facts.
+- The spoiled facts were probably easier to catch than real errors: the true version of 37 of the 40 was in the same pile, though the judge was not told so.
+- Judge and reader are from the same maker, and nobody else has checked them.
+- One session corrected a quote it had copied, before the code checked it. The rules do not allow that. It could save at most one fact that would have been dropped.
+- It measures whether what was saved is true, not what was missed: real mail has no key.
+- It ran in Claude sessions, not through the API.
+
+**What it changes.** Sonnet stays, now with evidence on his own mail. **It says nothing about meetings:** learning from them stays unproven and off by default for him, until section 13 runs ([#1280](https://github.com/AndresHG/hyperme/issues/1280)).
