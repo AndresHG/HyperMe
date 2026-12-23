@@ -1213,7 +1213,7 @@ flick_stats() { # <recording> <direction 1|-1>
 }
 flick_verdict() { # <down> <up> <cold> <seen>
   local name file dir stats red=0 moved=() i=0 cold
-  [ -r "${4:-}" ] || { echo "not measured: no list of the rows drawn before at '${4:-}'"; return 3; }
+  jq -e 'type == "array"' "${4:-}" > /dev/null 2>&1 || { echo "not measured: no list of the rows drawn before at '${4:-}'"; return 3; }
   [ -r "$1" ] && [ -r "$2" ] && [ -r "$3" ] && cold=$(jq -rn --slurpfile seen "$4" --slurpfile down "$1" --slurpfile up "$2" --slurpfile cold "$3" --argjson least "$FLICK_MIN_COLD" '
     ([$seen[0][], ($down[0], $up[0] | .frames[][5][][0])] | map({key: ., value: true}) | from_entries) as $warm
     | ($cold[0].frames) as $f

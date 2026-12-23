@@ -1153,6 +1153,22 @@ flick_missing() { flick_verdict down.json nothing.json cold.json seen.json > /de
 expect 0 "#1191: a recording not kept is not measured" flick_missing
 flick_no_seen() { flick_verdict down.json up.json cold.json none.json > /dev/null; [ $? -eq 3 ]; }
 expect 0 "#1191: no list of the rows drawn before is not measured" flick_no_seen
+# Live run 51235965717: the page's error was kept as that list, and its strings are no rows.
+flick_seen_error() { flick_case 30 "" '{"error": "javascript error", "message": "undefined is not an object"}' > flick.out; [ $? -eq 3 ] && grep -q "no list of the rows drawn before" flick.out; }
+expect 0 "#1191: an error in place of the rows drawn before is not measured" flick_seen_error
+# macOS's bash 3.2 expands braces with a comma inside a quoted "$(...)", so that run's page got two
+# broken scripts for one and the list never grew. The real line, its page a stand-in; and, as the
+# bash of CI's Linux does not do that, no such braces in the source either.
+history_long_whole() {
+  sed -n '/^history_long_js=/,/46000"$/p; /^history_long()/,/}$/p' "$here/scripts/rig-live.sh" > long.sh
+  # shellcheck disable=SC2016 # expanded by the bash that runs it
+  /bin/bash -c 'js() { printf "%s\n--\n" "$2" >> long.txt; echo true; }; . ./long.sh; rm -f long.txt; history_long' 2> /dev/null &&
+    [ "$(grep -c '^--$' long.txt)" -eq 1 ] && grep -qF '{ids: [], stops: []}' long.txt
+}
+expect 0 "#1191: the page gets History's load script whole" history_long_whole
+quoted_js_braces() { perl -0ne 'while (/"\$\(js (.*?)\)"/sg) { my $js = $1; print "$js\n" if $js =~ /\{[^{}]*,[^{}]*\}/ }' "$@"; }
+no_quoted_js_braces() { [ -z "$(quoted_js_braces "$here"/scripts/rig-live.sh "$here"/scripts/rig-live-lib.sh "$here"/scripts/rig-e2e-lib.sh)" ]; }
+expect 0 "#1191: no script to the page has braces that bash 3.2 expands" no_quoted_js_braces
 # cal_file <file> <tops...>: the window's top in hours, one a frame, start the floor of each.
 cal_file() {
   local f=$1

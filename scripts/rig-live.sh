@@ -848,10 +848,13 @@ flick_scroll_to() { js home "const m = document.querySelector('main'); m.scrollT
 history_shown() { [ "$(js home "return location.hash.startsWith('#history') && !!document.querySelector('#list .row')")" = true ]; }
 # Pages of 50 come as the end comes near. Each try first notes the rows drawn where the last one
 # stopped (they are measured now) and that stop, then goes to the end again.
-# shellcheck disable=SC2329 # called through until_n
-history_long() { [ "$(js home "const m = document.querySelector('main'); const w = window.__flickSeen = window.__flickSeen || {ids: [], stops: []};
+# A variable, not in the call: inside a quoted "$(...)" macOS's bash 3.2 expands {ids: [], stops: []}
+# into two broken scripts (live run 51235965717).
+history_long_js="const m = document.querySelector('main'); const w = window.__flickSeen = window.__flickSeen || {ids: [], stops: []};
   for (const r of document.querySelectorAll('#list .row')) w.ids.push('r' + r.dataset.id);
-  w.stops.push(m.scrollTop); m.scrollTop = m.scrollHeight; return m.scrollHeight > 46000")" = true ]; }
+  w.stops.push(m.scrollTop); m.scrollTop = m.scrollHeight; return m.scrollHeight > 46000"
+# shellcheck disable=SC2329 # called through until_n
+history_long() { [ "$(js home "$history_long_js")" = true ]; }
 # The cold flick's start <travel>: just above a loading stop deep in the list, so neither that
 # stop's rows nor the one before's are drawn while a flick of <travel> points runs (the overscan
 # is 600 pt each way), or empty when no stop is deep enough.
