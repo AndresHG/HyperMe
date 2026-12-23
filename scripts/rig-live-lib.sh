@@ -861,11 +861,12 @@ panel_click_outside_verdict() {
 }
 
 # panel_again_verdict <folder>: #1271: rounds.txt has one line a round, `<round> window=<yes|no>
-# rust=<true|false> hyper=<true|false>`, read once a real Esc and a real click on Hyper right after
-# it are over: whether the panel's window is on screen, whether Rust holds the panel for open, and
+# rust=<true|false> hyper=<true|false>`, read once a real Esc and a real click on Hyper at about the
+# same moment, in either order, are over: whether the panel's window is on screen, whether Rust holds the panel for open, and
 # what Rust last told Hyper. The three agree in each of the PANEL_AGAIN_ROUNDS rounds. Not measured
-# when no round ended open: then no opening came after a close. After the last, the panel closed, a
-# real letter lands in the fixture's field. Says each fault.
+# when fewer than two rounds ended open: then hardly an opening came right after a close. After the
+# last, ⌥Space opens the panel with the cursor in the box (box.jsonl), a click on Hyper closes it,
+# and a real letter lands in the fixture's field. Says each fault.
 PANEL_AGAIN_ROUNDS=8
 panel_again_verdict() {
   local d=$1 bad=0 n line before after
@@ -875,9 +876,10 @@ panel_again_verdict() {
     case "$line" in
       "$n window=yes rust=true hyper=true" | "$n window=no rust=false hyper=false") ;;
       "") echo "round $n was not read"; bad=1 ;;
-      *) echo "after Esc and a click on Hyper the panel's window, Rust and Hyper do not agree: $line"; bad=1 ;;
+      *) echo "after Esc and a click on Hyper at once the panel's window, Rust and Hyper do not agree: $line"; bad=1 ;;
     esac
   done
+  if ! box_has_cursor "$d/box.jsonl"; then echo "⌥Space at the end did not open the panel with the cursor in the box"; bad=1; fi
   if [ "$(cat "$d/gone" 2> /dev/null)" != yes ]; then echo "the panel did not close at the end"; bad=1; fi
   if ! in_front "$d/after.state"; then echo "at the end the fixture is not key: $(cat "$d/after.state" 2> /dev/null)"; bad=1; fi
   before=$(state_of "$d/before.state" text)
@@ -887,7 +889,8 @@ panel_again_verdict() {
     bad=1
   fi
   [ "$bad" = 0 ] || return 1
-  grep -q ' window=yes ' "$d/rounds.txt" || { echo "not measured: the panel opened again in none of the rounds"; return 3; }
+  n=$(grep -c ' window=yes ' "$d/rounds.txt")
+  [ "$n" -ge 2 ] || { echo "not measured: the panel opened again in only $n of the $PANEL_AGAIN_ROUNDS rounds"; return 3; }
 }
 
 # panel_dictation_pastes_verdict <folder> <text>: issue 561, AC-9: with the panel opened over the

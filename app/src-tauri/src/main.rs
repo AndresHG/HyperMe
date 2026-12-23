@@ -1155,7 +1155,7 @@ mod tests {
             &from[..from.find("\n    }\n").expect("end of fn")]
         };
         assert!(body("pub fn open(app").contains("|| close(app, opening)"));
-        assert!(body("pub fn focus_box(app").contains("ask_box_has_cursor() == on"));
+        assert!(body("pub fn focus_box(app").contains("runtime::ask_box_is(on)"));
         // Only those three change the view, through `set_view`, which ends an Edit form's leave
         // at every change (security review of PR 470).
         assert_eq!(runtime.matches(" = set_view(").count(), 3);

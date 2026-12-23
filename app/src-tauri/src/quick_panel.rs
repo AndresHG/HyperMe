@@ -879,6 +879,12 @@ fn guard(slot: &std::sync::Mutex<Option<Panel>>) -> std::sync::MutexGuard<'_, Op
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
+/// Whether opening `opening` is still the panel that is open: work of an opening held up until it
+/// closed, or until a newer one opened, draws and changes nothing (#1271).
+fn still_open(panel: Option<&Panel>, opening: u64) -> bool {
+    panel.is_some_and(|p| p.open && p.opening == opening)
+}
+
 /// Closes the panel in `slot` for the view change `ended` that took the sheet away (#1271): only
 /// a panel opened before it, so a close that comes late leaves a newer opening alone. Marking it
 /// closed, `left` and queueing the commands (the box lets go, then the window goes with cause
@@ -908,14 +914,18 @@ pub fn close_in(
 /// Opens the panel as opening `opening` in `slot` on `screen` (Hyper's place, `None` when
 /// hidden, and the usable area) at the remembered size `saved`. `end_older` first closes a panel
 /// still open from before ([`close_in`]), whose own close is late; a newer opening already there
-/// is left alone (#1271). The panel is set first, then `still` (the view slot's check, taken under the runtime's lock, never with `slot` held) says
-/// whether the sheet is still the slot's view. A view that took the slot after the check finds the panel set and closes it; one
-/// that took it before makes this undo the open, unless the panel was opened again meanwhile.
+/// is left alone (#1271). The panel is set first, then `still` (the view slot's check, taken
+/// under the runtime's lock, never with `slot` held) says whether the sheet is still the slot's
+/// view. A view that took the slot after the check finds the panel set and closes it; one that
+/// took it before makes this undo the open, unless the panel was opened again meanwhile. Undoing
+/// also takes a window off the screen that was still up for a Draft (R-11): that Draft's own
+/// [`orders_out`] no longer does, once a later opening was set.
 pub fn open_in(
     slot: &std::sync::Mutex<Option<Panel>>,
     screen: Option<(Option<Place>, Rect)>,
     opening: u64,
     saved: Size,
+    to: &impl Renderer,
     end_older: impl FnOnce(),
     still: impl FnOnce() -> bool,
 ) -> Opened {
@@ -944,6 +954,7 @@ pub fn open_in(
         .filter(|q| q.open && q.opening == opening)
     {
         q.open = false;
+        to.close(0);
     }
     Opened::Replaced
 }
@@ -1752,7 +1763,7 @@ pub mod mac {
             self.run(move |p| {
                 // Closed again before the main thread got here (a card took the slot): nothing
                 // opens (R-14b), nor when a newer opening is on its way with its own (#1271).
-                if panel().is_some_and(|q| q.open && q.opening == opening) {
+                if super::still_open(panel().as_ref(), opening) {
                     p.open(&model, tuple(frame), side, parented);
                 }
             });
@@ -1827,6 +1838,7 @@ pub mod mac {
             screen,
             opening,
             saved,
+            &Main(app.clone()),
             || close(app, opening),
             || crate::runtime::sheet_still_shown(app, opening),
         );
@@ -1855,7 +1867,12 @@ pub mod mac {
         let chatted = reads_chat.then(|| chat_first(app));
         let bytes = {
             let mut guard = panel();
-            if let Some(q) = guard.as_mut().filter(|q| q.opening == opening) {
+            // Closed, or opened anew, while this one read: what follows is the newer opening's
+            // (its rows, its offer, its menu).
+            if !super::still_open(guard.as_ref(), opening) {
+                return super::Opened::Replaced;
+            }
+            if let Some(q) = guard.as_mut() {
                 q.tab = tab;
             }
             p.tab = tab;
@@ -1986,7 +2003,7 @@ pub mod mac {
     pub fn focus_box(app: &AppHandle, on: bool) {
         if is_open() {
             Main(app.clone()).run(move |p| {
-                if crate::runtime::ask_box_has_cursor() == on {
+                if crate::runtime::ask_box_is(on) {
                     p.focus_box(on);
                 }
             });
@@ -2102,7 +2119,7 @@ pub mod mac {
     /// To do's state while the panel shows, with what its rows act on that stays here: each
     /// waiting row's place, and each mail row's thread. Lock order: PANEL, then TODO, then the
     /// runtime's lock (`deliver` asks `claim_ask_cursor` holding both). The main thread takes
-    /// PANEL (`Renderer::open`'s `is_open`, `native_bubble`'s `side`), so neither PANEL nor TODO
+    /// PANEL (`Renderer::open`'s `still_open`, `native_bubble`'s `side`), so neither PANEL nor TODO
     /// is ever held across a wait on the main thread (`sheet_review`, Home or Settings opening:
     /// bind what is needed, let the guard go, then call; review of slice 3).
     #[derive(Default)]
@@ -5079,6 +5096,7 @@ mod tests {
             area,
             1,
             SHEET_DEFAULT,
+            &Fake::default(),
             || (),
             || {
                 seen.set(
@@ -5091,7 +5109,15 @@ mod tests {
         );
         assert!(seen.get(), "set before the check");
         assert_eq!(opened, Opened::Open(slot.lock().unwrap().unwrap()));
-        let replaced = open_in(&slot, area, 2, SHEET_DEFAULT, || (), || false);
+        let replaced = open_in(
+            &slot,
+            area,
+            2,
+            SHEET_DEFAULT,
+            &Fake::default(),
+            || (),
+            || false,
+        );
         assert_eq!(replaced, Opened::Replaced);
         assert!(!slot.lock().unwrap().unwrap().open, "undone");
         // Opened again (5) while 4 was being checked: undoing 4 leaves 5 alone.
@@ -5100,6 +5126,7 @@ mod tests {
             area,
             4,
             SHEET_DEFAULT,
+            &Fake::default(),
             || (),
             || {
                 *slot.lock().unwrap() = Some(Panel {
@@ -5118,7 +5145,15 @@ mod tests {
         // Item 5: no screen, nothing set.
         let empty = std::sync::Mutex::new(None::<Panel>);
         assert_eq!(
-            open_in(&empty, None, 6, SHEET_DEFAULT, || (), || true),
+            open_in(
+                &empty,
+                None,
+                6,
+                SHEET_DEFAULT,
+                &Fake::default(),
+                || (),
+                || true
+            ),
             Opened::NoScreen
         );
         assert!(empty.lock().unwrap().is_none());
@@ -5166,9 +5201,25 @@ mod tests {
         for hides in [Some(0), None] {
             let slot = std::sync::Mutex::new(None::<Panel>);
             let fake = Fake::default();
-            open_in(&slot, area, 1, SHEET_DEFAULT, || (), || true);
+            open_in(
+                &slot,
+                area,
+                1,
+                SHEET_DEFAULT,
+                &Fake::default(),
+                || (),
+                || true,
+            );
             let opens = || {
-                open_in(&slot, area, 3, SHEET_DEFAULT, || (), || true);
+                open_in(
+                    &slot,
+                    area,
+                    3,
+                    SHEET_DEFAULT,
+                    &Fake::default(),
+                    || (),
+                    || true,
+                );
                 fake.calls.borrow_mut().push("open 3".to_owned());
             };
             let racing = Racing {
@@ -5198,12 +5249,20 @@ mod tests {
         let close = |ended, hides| {
             close_in(&slot, ended, &fake, hides, |p| left.set(p.opening)).map(|p| p.opening)
         };
-        open_in(&slot, area, 1, SHEET_DEFAULT, || (), || true);
+        open_in(
+            &slot,
+            area,
+            1,
+            SHEET_DEFAULT,
+            &Fake::default(),
+            || (),
+            || true,
+        );
         // The view ended at 2; before its close got here, the panel opened again at 3.
         let end_older = || {
             assert_eq!(close(3, Some(0)), Some(1));
         };
-        let opened = open_in(&slot, area, 3, SHEET_DEFAULT, end_older, || true);
+        let opened = open_in(&slot, area, 3, SHEET_DEFAULT, &fake, end_older, || true);
         assert!(matches!(opened, Opened::Open(p) if p.opening == 3));
         assert_eq!(*fake.calls.borrow(), ["focus_box false", "close 0"]);
         assert_eq!(left.get(), 1, "the older opening left once, as any close");
@@ -5223,10 +5282,50 @@ mod tests {
     fn a_late_opening_leaves_a_newer_one_alone() {
         let area = Some((Some(Place::bottom_centre(LAPTOP)), LAPTOP));
         let slot = std::sync::Mutex::new(None::<Panel>);
-        let newer = open_in(&slot, area, 3, SHEET_DEFAULT, || (), || true);
-        let late = open_in(&slot, area, 1, SHEET_DEFAULT, || (), || false);
+        let newer = open_in(
+            &slot,
+            area,
+            3,
+            SHEET_DEFAULT,
+            &Fake::default(),
+            || (),
+            || true,
+        );
+        let late = open_in(
+            &slot,
+            area,
+            1,
+            SHEET_DEFAULT,
+            &Fake::default(),
+            || (),
+            || false,
+        );
         assert_eq!(late, Opened::Replaced);
         assert_eq!(newer, Opened::Open(guard(&slot).unwrap()));
+        // What it still has to draw and set, once held up after its own check, is dropped too.
+        let now = *guard(&slot);
+        assert!(still_open(now.as_ref(), 3));
+        assert!(!still_open(now.as_ref(), 1), "a newer one is open");
+        let closed = now.map(|p| Panel { open: false, ..p });
+        assert!(!still_open(closed.as_ref(), 3), "closed since");
+        assert!(!still_open(None, 3));
+    }
+
+    /// #1271: the panel closed for a Draft and its window is still up; Hyper is clicked and yet
+    /// another view takes the slot before that opening is checked. Undoing it takes the window
+    /// off the screen, as the Draft's own order out is refused from then on.
+    #[test]
+    fn an_opening_undone_leaves_no_window_of_an_older_one() {
+        let area = Some((Some(Place::bottom_centre(LAPTOP)), LAPTOP));
+        let slot = std::sync::Mutex::new(None::<Panel>);
+        let fake = Fake::default();
+        open_in(&slot, area, 1, SHEET_DEFAULT, &fake, || (), || true);
+        close_in(&slot, 2, &fake, None, |_| ());
+        let undone = open_in(&slot, area, 3, SHEET_DEFAULT, &fake, || (), || false);
+        assert_eq!(undone, Opened::Replaced);
+        let now = guard(&slot).map(|p| (p.opening, p.open));
+        assert!(!orders_out(Some(1), now, Leave::Timeout(1)));
+        assert_eq!(*fake.calls.borrow(), ["focus_box false", "close 0"]);
     }
 
     /// Spec 1049 R-8: the cursor's pixels become points by the screen's scale, so the pointer

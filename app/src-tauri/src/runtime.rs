@@ -3741,9 +3741,10 @@ fn panel_may_become_key() -> bool {
     key_holder() != pill::KeyHolder::Nobody
 }
 
-/// The quick panel's ask box holds the cursor now, read on the main thread without the lock.
-pub(crate) fn ask_box_has_cursor() -> bool {
-    key_holder() == pill::KeyHolder::AskBox
+/// Whether the quick panel's ask box holds the cursor (`on`) or not, now: read on the main thread
+/// without the lock.
+pub(crate) fn ask_box_is(on: bool) -> bool {
+    key_holder().ask_box_is(on)
 }
 
 fn set_ask_cursor(shared: &mut Shared, on: bool) {
@@ -3947,7 +3948,7 @@ fn give_keyboard_back(app: &AppHandle) {
 
 /// Main thread only (AppKit). The native quick panel ("Quick panel", spec 1049) still key after
 /// its box let go: the keyboard goes back to the app in front (`pass_key_on`). Nothing when
-/// another of HyperMe's windows, or none, is key.
+/// another of HyperMe's windows, or none, is key, or the box took the cursor again meanwhile.
 fn native_key_back() {
     use tauri_nspanel::objc2::MainThreadMarker;
     use tauri_nspanel::objc2_app_kit::NSApplication;
@@ -3955,7 +3956,8 @@ fn native_key_back() {
         return;
     };
     let key = NSApplication::sharedApplication(mtm).keyWindow();
-    if key.is_some_and(|w| w.title().to_string() == crate::quick_panel::TITLE) {
+    let native = key.is_some_and(|w| w.title().to_string() == crate::quick_panel::TITLE);
+    if pill::native_key_back(key_holder(), native) == pill::KeyBack::PassOn {
         pass_key_on();
     }
 }
