@@ -1378,8 +1378,8 @@ night_word() { # <checks> <final report> <unreliable> <quarantined>
 # pairs before or after where both agree, twice that (a frame dropped; the least likely) or none (a
 # frame with no scroll). A correction kept while the flick runs can still show as red, when it is as
 # large as the step or as small as the flick's own unevenness: the list makes one only near its top
-# (HistoryList.svelte), so these flicks stay away from there, and one that reaches the top needs
-# another rule. A lost correction taller than the viewport leaves no row in both frames: red when
+# (HistoryList.svelte), so these flicks stay away from there, and one that reaches the top has a
+# rule of its own (flick_top_verdict). A lost correction taller than the viewport leaves no row in both frames: red when
 # the list scrolled under half the viewport between them.
 FLICK_SLACK_PT=0.5
 FLICK_JUMP_PT=1.5
@@ -1480,6 +1480,56 @@ flick_verdict() { # <down> <up> <cold> <seen>
   done
   if awk -v up="${moved[1]}" -v cold="${moved[2]}" -v share="$FLICK_MIN_SHARE" 'BEGIN { exit !(-cold < share * -up) }'; then
     echo "the flick over rows never drawn covered ${moved[2]} pt, under $FLICK_MIN_SHARE of the ${moved[1]} pt over measured rows: measuring them cut the momentum short"
+    red=1
+  fi
+  return "$red"
+}
+
+# flick_top_verdict <recording>: a flick up that goes all the way to the list's start (#1273). Near
+# the start the list puts its waiting height into the scroll while the flick runs; if that write
+# ended the momentum, the flick stops short. Judged on where it ends: the scroll at 0, the first day
+# heading and the newest row in their places, and nothing moving for FLICK_REST_MS. On the way there
+# the rows stay whole and never move against the flick. From the first frame at the top on, only the
+# end counts (the rubber band moves the rows). A step where the rows and the scroll part is said, not
+# judged: a correction the list keeps looks like one it lost when it is as large as the flick's step.
+FLICK_REST_MS=500
+flick_top_verdict() {
+  local way stats end red=0
+  [ -r "${1:-}" ] || { echo "not measured: no recording at '${1:-}'"; return 3; }
+  way="$1.way"
+  jq -c '.frames |= (. as $f | ([range(0; $f | length) | select($f[.][1] <= 0)] | first) as $top | if $top == null then $f else $f[:$top] end)' "$1" > "$way" 2> /dev/null
+  stats=$(flick_stats "$way" -1) || stats=""
+  [ -n "$stats" ] || { echo "not measured: the recording could not be read"; return 3; }
+  jq -r '"top: \(.frames) frames to the top, \(.moved | . * 10 | round / 10) pt moved, \(.wheel) wheel events seen by the page; \(.posted)"' <<< "$stats"
+  if ! jq -e --argjson min "$FLICK_MIN_PT" '.frames >= 5 and .moved <= -$min' <<< "$stats" > /dev/null; then
+    echo "not measured: the flick did not land, or began at the top"
+    return 3
+  fi
+  if jq -e '.against != null' <<< "$stats" > /dev/null; then
+    jq -r '"top: the row in view moved \(.against.moved) pt against the flick at frame \(.against.i)"' <<< "$stats"
+    red=1
+  fi
+  if jq -e '.bad != null' <<< "$stats" > /dev/null; then
+    jq -r '"top: \(.badcount) frames with rows overlapping or a blank, first at frame \(.bad.frame)"' <<< "$stats"
+    red=1
+  fi
+  jq -r 'select(.jumped != null) | "top: said only: the row in view moved \(.jumped.moved) pt where the list scrolled \(.jumped.scrolled) at frame \(.jumped.i)"' <<< "$stats"
+  end=$(jq -r --argjson rest "$FLICK_REST_MS" --argjson slack "$FLICK_SLACK_PT" '
+    def near($a; $b): ($a - $b | fabs) <= $slack;
+    .frames as $f | $f[-1] as $l | ($l[5] | sort_by(.[1])) as $e
+    | [$f[] | select(.[0] >= $l[0] - $rest)] as $still
+    | [ (if $l[1] != 0 then "the flick stopped \($l[1]) pt short of the top" else empty end),
+        (if ($e | length) < 2 or ($e[0][0] | startswith("d") | not) or ($e[1][0] | startswith("r") | not) or (near($e[0][1]; $l[3]) | not)
+           then "the list does not begin with its first day at its own top (\($l[3])): \($e[:2] | map("\(.[0]) at \(.[1])") | join(", "))" else empty end),
+        (if $l[0] - $f[0][0] < $rest or ([$still[] | [.[1], .[5]]] | unique | length) > 1
+           then "the list was still moving in its last \($rest) ms" else empty end) ]
+    | .[]' "$1" 2> /dev/null) || { echo "where the flick ended could not be worked out"; return 1; }
+  # The last frame whole: the same rule as on the way.
+  jq -c '.frames |= [.[-1], .[-1]]' "$1" > "$way" 2> /dev/null
+  jq -e '.bad == null' <<< "$(flick_stats "$way" -1)" > /dev/null || end="${end:+$end
+}rows overlapping or a blank at the end"
+  if [ -n "$end" ]; then
+    while IFS= read -r line; do echo "top: $line"; done <<< "$end"
     red=1
   fi
   return "$red"

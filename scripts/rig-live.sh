@@ -876,6 +876,7 @@ flick_down="$flick/down.json"
 flick_up="$flick/up.json"
 flick_cold="$flick/cold.json"
 flick_cal="$flick/calendar.json"
+flick_top="$flick/top.json"
 flick_seen="$flick/seen.json"
 history_seed_sql "$(($(date +%s) * 1000))" > "$flick/seed.sql"
 flick_ready=""
@@ -996,6 +997,15 @@ features = [\"gmail\", \"calendar\"]"; then
     else
       calendar_why="no hour grid on Calendar in 15 s"
     fi
+    # Back from the calendar the list is new: nothing measured but the rows at its start. A flick of
+    # twice the points from 3,000 down goes well past the start, over rows not drawn yet (#1273).
+    js home "location.hash = 'history'; return true" > /dev/null
+    if until_n 15 history_shown; then
+      flick_scroll_to 3000
+      flick_record "$history_recorder" main -3000 "$flick_top" || say "#   run 2f: the flick to the top was not recorded"
+    else
+      say "#   run 2f: History not shown again in 15 s"
+    fi
   fi
   stop
 else
@@ -1005,6 +1015,7 @@ fi
 [ -n "$calendar_why" ] && say "#   run 2f: calendar: $calendar_why"
 data_dir=""
 report_check history_flick_keeps_place flick_verdict "$flick_down" "$flick_up" "$flick_cold" "$flick_seen"
+report_check history_flick_reaches_top flick_top_verdict "$flick_top"
 report_check calendar_flick_settles calendar_flick_verdict "$flick_cal"
 
 # --- Run 2d: a hovered mail row and the panel's keys (spec 1049 slice 3, AC-8, R-10, 5.4, 5.6) -

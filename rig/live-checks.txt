@@ -35,6 +35,9 @@ live::home_on_screen
 # rows never overlap or leave a blank, the row in view never moves against the flick, and a flick
 # up over rows never drawn covers at least 90% of the same flick over measured rows.
 live::history_flick_keeps_place
+# #1273: a real trackpad flick up to History's start, over rows never drawn, ends there: the scroll
+# at 0, the first day and the newest row in their places, nothing moving after it.
+live::history_flick_reaches_top
 # #1191 (spec 232 R-3c): a real trackpad flick over the calendar's hour grid moves the window by
 # the point, never by an hour's jump, and settles on a whole hour.
 live::calendar_flick_settles

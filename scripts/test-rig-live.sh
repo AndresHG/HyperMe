@@ -1314,6 +1314,35 @@ flick_cold_fails() {
   [ $? -eq 1 ] && grep -q "how cold the cold flick was could not be worked out" flick.out
 }
 expect 0 "#1191: a cold flick whose coldness cannot be worked out is red" flick_cold_fails
+# top_file [fault]: a flick up from 1,200 pt, 60 pt a frame, to a list that starts 90 pt down the
+# page (a day heading of 40 pt, then rows of 70), and 60 frames at rest there.
+top_file() {
+  jq -nc --arg fault "${1:-}" '{posted: "p", wheel: 9, frames: [range(0; 80) as $i
+    | ([1200 - 60 * $i, (if $fault == "short" then 300 else 0 end)] | max) as $s
+    | (if $fault == "band" and $i >= 21 and $i < 26 then -20 else $s end) as $s
+    | (90 - $s + (if $fault == "lost" and $i >= 20 then -30 else 0 end) + (if $fault == "moving" and $i == 70 then 5 else 0 end)
+        + (if $fault == "against" and $i == 5 then -200 else 0 end)) as $t
+    | [$i * 17, $s, 600, (90 - $s), 3000,
+       [(["dToday", $t, 40], (range(0; 40) as $k | ["r\(900 - $k)", ($t + 40 + 70 * $k + (if $fault == "blank" and $k == 0 then 9 else 0 end)), 70]))
+        | select(.[1] + .[2] > 0 and .[1] < 600)]]]}' > top.json
+}
+top_is() { # <status> <words> [fault]
+  local got=0
+  top_file "${3:-}"
+  flick_top_verdict top.json > top.out || got=$?
+  [ "$got" -eq "$1" ] && grep -q "$2" top.out
+}
+expect 0 "#1273: a flick that ends at the list's start, still, is green" top_is 0 "frames to the top"
+expect 0 "#1273: the rubber band at the top is not judged" top_is 0 "frames to the top" band
+expect 0 "#1273: a flick whose momentum ends short of the top is red" top_is 1 "stopped 300 pt short of the top" short
+expect 0 "#1273: a list whose start is out of its place at the end is red" top_is 1 "does not begin with its first day at its own top" lost
+expect 0 "#1273: a list still moving at the end is red" top_is 1 "still moving in its last 500 ms" moving
+expect 0 "#1273: a row that moves against the flick on the way to the top is red" top_is 1 "against the flick" against
+expect 0 "#1273: a blank under the first day is red" top_is 1 "rows overlapping or a blank at the end" blank
+top_none() { flick_top_verdict nothing.json > /dev/null; [ $? -eq 3 ]; }
+expect 0 "#1273: a flick to the top not recorded is not measured" top_none
+top_unmoved() { top_file; jq -c '.frames |= .[25:]' top.json > top2.json; flick_top_verdict top2.json > /dev/null; [ $? -eq 3 ]; }
+expect 0 "#1273: a flick that never left the top is not measured" top_unmoved
 # macOS's bash 3.2 expands braces with a comma inside a quoted "$(...)", so that run's page got two
 # broken scripts for one and the list never grew. The real line, its page a stand-in; and, as the
 # bash of CI's Linux does not do that, no such braces in the source either.
@@ -1403,6 +1432,7 @@ verdict_for() {
     panel_dictation_pastes) echo panel_dictation_pastes_verdict ;;
     panel_key_holds_the_paste) echo panel_key_holds_paste_verdict ;;
     history_flick_keeps_place) echo flick_verdict ;;
+    history_flick_reaches_top) echo flick_top_verdict ;;
     calendar_flick_settles) echo calendar_flick_verdict ;;
     *) return 1 ;;
   esac

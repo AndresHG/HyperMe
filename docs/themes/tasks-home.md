@@ -103,6 +103,7 @@ the Commands page's content ([commands-router.md](commands-router.md)), and the 
   width (`lineLength`, from the row's columns and the body font): change it with either, so little
   is left to correct. Page checks count the reads and labels
   (`history-scroll-*`), and a real trackpad flick runs it nightly (`live::history_flick_keeps_place`,
+  and `live::history_flick_reaches_top` for the list's start,
   `scripts/rig-live.sh` run 2f); keep them when changing the list.
 - Home's reports to Rust that a later decision reads (`home_draft_changed`, which Quit reads)
   are synchronous commands, so they land in the order sent; an async one can land late
