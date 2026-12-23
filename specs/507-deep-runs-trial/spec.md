@@ -526,7 +526,7 @@ Process, failures, logs:
 - **AC-67 (S) [22 Dec].** Every message HyperMe writes is marked `client_composed`. In the contract check a mail
   with `@README.md`, `@.env`, a path outside, `@fake:resource` or a leading `/context` reaches the stand-in
   model as text only. (R-7a)
-- **AC-68 (S) [22 Dec].** A web call holding 20 characters of the user's words, the style, a typed answer or a
+- **AC-68 (S) [22 Dec].** A web call whose query or address holds 20 characters of the user's words, the style, a typed answer or a
   failed tool's output is refused; so is one while an earlier call has no result, one past the 20 MB, and **[23 Dec]** one after a PDF or a picture was
   opened. (R-14a)
 - **AC-69 (S) [22 Dec].** A read-list tool that looks like the web gets the web checks; another is refused when
