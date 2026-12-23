@@ -1,8 +1,7 @@
 # 0.3.4: every hands-on step, in one place
 
-**Draft, 22 December 2026.** The owner approved the scope that day, as the coordinator relayed it.
-Steps N-8, N-9 and most of N-11 are for work that is not on `master` yet (PR 1198). No candidate is
-named yet, and no step has run on one.
+**Draft, 23 December 2026.** The owner approved the scope on 22 December, as the coordinator
+relayed it, and all of it is on `master`. No candidate is named yet, and no step has run on one.
 
 0.3.4 ships what was merged since v0.3.3 (`CHANGELOG.md`, 0.3.4). Of its 12 steps, a machine runs
 ten and the owner two, in one sitting.
@@ -18,13 +17,23 @@ with the rig feature) on a hosted Mac. Speech, cleanup, GitHub and Linear are lo
 answer as the real ones do. The live steps use real clicks, keys and scrolling. The owner's two
 steps use his own copy, microphone and keys.
 
-**The live steps and the hidden panel.** The live job runs the native quick panel, which 0.3.4
-ships switched off. While any check of that job is red or not measured, and not waived in
-`rig/awaiting-checks.txt`, the report ends with an exit other than 0, and the ledger then fails every
-step tagged `live` in it, N-7 to N-9 included, even when its own check is ok. On 23 December, before
-their fixes met on `master`, three stood in the way: `live::panel_click_outside` (#1213, fixed by PR
-1257), `live::dock_click_keeps_home`, in its own setup by its report (#1244), and N-8's own check, not
-measured on both tries. PR 1198 carries the fixes of the last two.
+**The live steps and the hidden panel.** The live job also checks the native quick panel, which
+0.3.4 ships switched off, and N-7 to N-9 pass only if the job's whole report does. So any check of
+`rig/live-checks.txt` that is red or not measured on both tries fails all three steps, even when
+their own checks are ok. Ok on one of the two tries is enough. Two things are excused:
+`live::panel_follows_drag`, by name in `rig/awaiting-checks.txt`, for as long as it reports red; and
+soak, idle and budgets, in a run started without the soak. An entry in the quarantine turns the job
+green but not these steps ([the theme file](../themes/platform-build-tests.md), "The live job").
+
+On 23 December, before the candidate, these stood in the way:
+
+- `live::panel_mail_row_hover`, with `live::panel_menu_keys` not measured behind it: the panel does
+  not open on a click on Hyper. Red on both tries of the last two runs (51259004857 and
+  51283284923). The cause is not known (#1221, open).
+- `live::dock_click_keeps_home` (#1244) and N-9's own check, which some runs could not measure:
+  PR 1272 corrects both checks.
+
+N-7's check was ok on both tries of 51283284923, and N-8's on both tries of 51259004857.
 
 Hidden in 0.3.4, and so not here: the native quick panel (spec 1049, slices 0 to 5 and their fixes
 #1142, #1163, #1212 and #1213), which runs only when the app starts with `HYPERME_NATIVE_PANEL=1`.
@@ -50,8 +59,8 @@ Shipped with no step here, and why:
 - #1161, links in Chat (PR 1227): the page test `home-chat-links`. The E2E test
   that covers it clicks the link in the hidden panel, not in Home.
 - #1224, the timing of a dictation's first sample (PR 1230) and its follow-up
-  (PR 1263, not merged yet): local traces only; nothing on screen changes. The follow-up brings two
-  E2E tests and a live check of its own.
+  (PR 1263): local traces only; nothing on screen changes. The follow-up brought two E2E tests and
+  a live check of its own.
 
 ## Dictation and Today (stand-ins)
 
@@ -70,7 +79,7 @@ Shipped with no step here, and why:
 | # | Item (source) | Precondition | Action | Expected | Who | Where the text is |
 | --- | --- | --- | --- | --- | --- | --- |
 | N-7 | #1233 AC-3 (PR 1248) | Hyper on screen, a short maximum length | "Hold the key past the limit." | Hyper's own pill counts the last seconds and keeps its size | MACHINE: live check, from captures of its window [run: live::bubble_countdown] | `Hyper.swift` |
-| N-8 | [#1191](https://github.com/AndresHG/hyperme/issues/1191) (PR 1198, not merged yet) | 1,000 dictations in History | "Flick down, then up, fast." | No row overlaps or goes blank, and the list keeps its place | MACHINE: live check, real scroll events [run: live::history_flick_keeps_place] | `app/web/src/home/HistoryList.svelte` |
+| N-8 | [#1191](https://github.com/AndresHG/hyperme/issues/1191) (PR 1198) | 1,000 dictations in History | "Flick down, then up, fast." | No row overlaps or goes blank, and the list keeps its place | MACHINE: live check, real scroll events [run: live::history_flick_keeps_place] | `app/web/src/home/HistoryList.svelte` |
 | N-9 | As N-8 | The Calendar page | "Flick over the hours." | The hours follow the scroll and settle on a whole hour | MACHINE: live check, real scroll events [run: live::calendar_flick_settles] | `app/web/src/home/CalendarGrid.svelte` |
 
 ## The owner's sitting
@@ -81,4 +90,4 @@ his own speech and cleanup keys.
 | # | Item (source) | Precondition | Action | Expected | Who | Where the text is |
 | --- | --- | --- | --- | --- | --- | --- |
 | N-10 | #1233 AC-4 to AC-6 (PR 1248) | Settings → General: "Start and stop sounds" and "Mute audio while dictating" on, and "Show advanced", which is off each time Settings opens. Then, without closing Settings, Advanced: type 40 in "Maximum length (s)", press Return, and press "Restart HyperMe" at the prompt "Saved. Restart HyperMe to use the new settings." (without the restart the old limit stays; if the prompt is gone, quit HyperMe and open it again). The speakers, not a headset. Every music or video app and tab closed: a paused one can count as playing | "Talk for 40 seconds without stopping, with nothing playing. Do it again with music playing. Listen to both in History. Then turn Show advanced on again, set Maximum length (s) back to 300, press Return and press Restart HyperMe. Put back either sound switch you had off." | At 30 seconds the countdown starts at 0:10, and at the end the dictation stops by itself. With nothing playing, one extra soft sound comes with 0:10, and History's audio has your voice without it. With music, it goes quiet while you talk, stays quiet at 0:10 with no extra sound, and comes back when the dictation ends; History's audio has no music after its first quarter second. In both, no word near second 30 is missing or cut. The usual start and stop sounds play both times | A real speaker into a real microphone, and whether the sound is soft enough [person: P1] | `crates/hyperme-platform/src/sounds.rs` |
-| N-11 | #1191 and [#1190](https://github.com/AndresHG/hyperme/issues/1190) (PR 1198, not merged yet; PR 1195) | Home open, with a long History | "Flick through History and over the Calendar, then turn a switch in Settings off and on." | It feels smooth and nothing jumps | Taste; N-8 and N-9 have already proved that nothing jumps [person: P3] | `app/web/src/home/` |
+| N-11 | #1191 and [#1190](https://github.com/AndresHG/hyperme/issues/1190) (PRs 1198 and 1195) | Home open, with a long History | "Flick through History and over the Calendar, then turn a switch in Settings off and on." | It feels smooth and nothing jumps | Taste; N-8 and N-9 have already proved that nothing jumps [person: P3] | `app/web/src/home/` |
