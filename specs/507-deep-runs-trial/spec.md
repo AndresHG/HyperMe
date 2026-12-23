@@ -400,7 +400,11 @@ Settings) and does not rewrite it.
 - **R-45 [22 Dec].** A run is the app's one Draft while it lives: another Draft asked for meanwhile
   brings the running line back instead. A dictation or a command's card parks the running line as it
   parks a Draft; the run goes on. The quick draft the run started from is kept: a run that is stopped,
-  fails or needs no reply gives it back as it was.
+  fails or needs no reply gives it back as it was. **[23 Dec, the owner's answer O-13]** After Stop it comes back at once, with
+  the line "Deep draft stopped. Nothing was saved."; after a failure or "no reply needed", a card says why first, and closing that card
+  brings it back. **Defaults he may veto:** it also comes back when he closes the start card, or one that says why nothing can start. It
+  comes back as any parked Draft does: its buttons work and it holds no keys, so a second Esc cannot drop it. So does the running
+  line after a dictation: its Stop button works, and an Esc meant for another app does not stop the run.
 - **R-46 [22 Dec].** Turning email drafts off, or removing the account, during a run stops it as Esc does
   (as #639 for a quick draft).
 - **R-34.** Enter on the Draft card saves the Gmail draft through spec 381's existing path, and
@@ -448,10 +452,10 @@ Settings) and does not rewrite it.
   reused number is never mistaken for a run. **[23 Dec]** Number and start time are the whole test: a program may start
   another in its own place, so its path says nothing. If only the MCP servers are left, they are not touched: a server
   over standard input is meant to end when its input closes. The contract check proves it for a fake one; we cannot
-  promise it for every server of the user's. **[23 Dec]** Quitting HyperMe ends the run as well: the real program was still
-  running 20 s after its input and output were closed, so it does not end by itself. **Known gap:** a run stopped less than
-  2 s before HyperMe quits, whose tool server ignores the first stop, can leave that server behind: the group's leader is gone, so the
-  next launch does not touch it.
+  promise it for every server of the user's. **[23 Dec, slice 6]** When a run is asked to end, its processes are written down too, each with its
+  start time. If one of them is still in the group at quit or at the next launch, the group is ended, also with its leader gone. **[23 Dec]** Quitting HyperMe ends the run as well: the real program was still
+  running 20 s after its input and output were closed, so it does not end by itself. **Known gap:** a server left alone by a run that nobody stopped (HyperMe
+  crashed, then Claude Code ended by itself) is not touched.
 
 ## 4. Acceptance criteria
 
@@ -565,11 +569,12 @@ Result:
 Process, failures, logs:
 
 - **AC-46.** Esc on the running line ends the process group (stop, then kill after 2 s):
-  "Stopped. Nothing was saved." (R-20) **[23 Dec]** Quitting or restarting HyperMe during a run ends it too. (R-43)
+  "Deep draft stopped. Nothing was saved." (R-20, R-45) **[23 Dec]** Quitting or restarting HyperMe during a run ends it too. (R-43)
 - **AC-47.** The time limit does the same. (R-20, R-36)
 - **AC-48.** The keep-awake guard is released when a run ends done, stopped or failed. (R-36)
 - **AC-49.** Not signed in, plan limit, and budget or turns used up each show their own line from
-  standard error or the result subtype, and create nothing. (R-36)
+  the result's subtype or **[23 Dec]** the kind of error Claude Code gives with it (`authentication_failed`, `rate_limit`,
+  `billing_error`), never from its words, and create nothing. (R-36)
 - **AC-50a (S).** A clean WebSearch or WebFetch is allowed without a card; one whose query or
   address carries 20 or more characters of the thread is refused and shown under Refused. (R-14a)
 - **AC-50b (S).** A WebFetch whose address carries a secret-scan pattern is refused. (R-14a) **[23 Dec]** So is a call to the web or a server that holds a character
@@ -605,7 +610,8 @@ Process, failures, logs:
 - **AC-60 [22 Dec].** A line of an unknown type is skipped and the run ends normally; a line that is not
   JSON ends the run. (R-21a)
 - **AC-61 [22 Dec].** A no-reply answer shows the no-reply state and creates nothing. (R-44)
-- **AC-62 [22 Dec].** After Esc, a failure or a no-reply, the quick draft is back with its text. (R-45)
+- **AC-62 [22 Dec].** After Esc, a failure or a no-reply, the quick draft is back with its text **[23 Dec]**: at once after Esc,
+  after the card that says why in the others. (R-45)
 - **AC-63 [22 Dec].** A dictation during a run leaves the run alive and the running line comes back. (R-45)
 - **AC-64 (S) [22 Dec].** Drafts turned off during a run end the agent's process group. (R-46)
 - **AC-66 (S) [22 Dec].** A run whose adapter lacks a guard its policy needs is refused before anything is
@@ -618,7 +624,8 @@ Process, failures, logs:
   list. (R-15)
 - **AC-50f.** A recorded process group still alive at launch, led by the process that was recorded (number and start time), is
   ended and the record removed; a record whose group is gone is only removed; a group led by
-  another process is left alone. (R-43)
+  another process is left alone. **[23 Dec]** A group whose leader is gone is ended when a process written down as the run was
+  stopped is still in it. (R-43)
 - **AC-50 (S).** No marker word from the material, the result, a question, a typed answer, a tool
   argument or a tool output reaches the command log, traces or log files (slice 6's marker-word
   test over a full run with asks). (R-37, R-35)
@@ -1087,6 +1094,8 @@ default stands unless he vetoes it. **O-10: approved, 23 December 2026**, relaye
   web search or from other web pages, still checked against the task's text, your words, files and connectors. The
   risk: a hostile page could offer many links and learn which one was opened. **Any other tool that opens pages** shows its card each time, and
   a link that its own server or the web returned counts there as text the run has read, so `A` is not offered.
+- **O-13 (answered, 23 December 2026). How the quick draft comes back.** The owner's words: "Primero el motivo". After Stop it comes
+  back at once; after a failure or "no reply needed", a card says why first, and closing it brings the draft back (R-45).
 - **O-11 (open, 23 December 2026). The tools a project already has.** You expect a run in a project to have the tools
   a session opened there has. Today it has only the servers in Claude Code's own file on your Mac (O-1).
   **Recommended: yes, chosen one by one, and in the trial.** At setup we go through the project's tool servers with you, and

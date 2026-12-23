@@ -55,13 +55,28 @@ Nothing here has run yet: each starts a hosted Mac. In this order, a red one fix
 | 7 | `deep_draft_off_shows_nothing` | AC-1 on screen |
 | 8 | `deep_draft_second_run_refused` | AC-4, by a quick Draft |
 | 9 | `deep_draft_no_object_offers_retry` | AC-41: nothing saved |
+| 10 | `deep_draft_no_words_offers_retry` | AC-42: a reply with no words, nothing saved (comes with slice 6) |
+
+**Slice 6, `e2e.yml`,** after slice 5 is green:
+
+| Order | Check | Proves |
+| --- | --- | --- |
+| 1 | `deep_draft_stop_gives_the_quick_draft_back` | AC-62, AC-46 |
+| 2 | `deep_draft_esc_key_stops` | AC-46 with a real Esc, and a second Esc drops nothing |
+| 3 | `deep_draft_says_why_it_failed` | AC-49, AC-62: sign-in, limit, budget, turns |
+| 4 | `deep_draft_no_reply_needed` | AC-61 |
+| 5 | `deep_draft_survives_a_dictation` | AC-63 |
+| 6 | `drafts_off_ends_a_deep_draft` | AC-64 |
+| 7 | `deep_draft_picks_the_second_project` | AC-65 |
+| 8 | `deep_draft_another_draft_shows_the_run` | AC-73 |
+| 9 | `deep_draft_leftover_ends_at_launch` | AC-50f |
 
 3. **`ci.yml`**, the step "Contract check of deep runs" (AC-58, with the stand-in agent), and the Swift and Linux jobs.
 4. **`pages-look.yml`**: the `pill-deep-draft` images, approved with `approve-images.yml`, and `pill-draft-panel` unchanged.
 5. **`mutants.yml`**, if wanted: whether a test holds each line of the policy.
 
-The checks press Save, Close and Stop with the mouse. Enter, Esc and ⌘↵ go through the key tap the quick Draft uses, which the live checks
-cover. For the owner, on his day: idle memory and CPU with the switch on and off (AC-51a).
+The checks press Save, Close and Stop with the mouse, but for one real Esc. Enter and ⌘↵ go through the key tap the quick Draft uses, which the
+live checks cover. For the owner, on his day: idle memory and CPU with the switch on and off (AC-51a).
 
 ## Each slice
 
@@ -175,10 +190,9 @@ cover. For the owner, on his day: idle memory and CPU with the switch on and off
 - **Files:** those of slice 5, plus `lifecycle.rs` (R-43) and `crates/hyperme-platform/src/card_keys/` only if a
   fourth pick needs it.
 - **First failing test:** `e2e::deep_draft_stop_gives_the_quick_draft_back` (AC-62).
-- **Before its code [23 Dec]:** the spec gives a run that ends with nothing a card that says why (R-20, R-33, R-36, R-44) and gives the
-  quick draft back (R-45), and does not say how both show. **Recommended:** after a stop, the quick draft comes back at once with the line
-  "Deep draft stopped. Nothing was saved."; after a failure or "no reply needed", the card that says why shows first, and closing it brings the
-  quick draft back.
+- **Decided [23 Dec], O-13:** after Stop the quick draft comes back at once; after a failure or "no reply needed", the card that says why
+  shows first, and closing it brings the quick draft back (R-45, with its two defaults).
+- **Its clean-up at launch** also covers a tool server that outlives a stopped run (R-43): it fitted here, so it has no issue of its own.
 - **From slice 5's last review:** a start that waits for the run before to be gone looks at Claude Code once more after that wait
   (today an update in that wait is only noticed by the version the program says as it starts).
 - **What it can't prove here:** the real program's words at a plan's limit come only with a plan sign-in. "Not signed in" is caught before the
