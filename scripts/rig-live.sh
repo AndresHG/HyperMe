@@ -894,7 +894,10 @@ calendar_recorder="const g = document.querySelector('.grid'); const r = window._
 # it is dismissed first; any other window there is named, its list kept (run 51259004857).
 flick_record() {
   local at posted
-  if page_has pill "Good morning"; then clear_pill; sleep 1; fi
+  if page_has pill "Good morning"; then
+    clear_pill
+    until_n 5 card_gone || say "#   run 2f: the morning card is still shown 5 s after it was dismissed"
+  fi
   at=$(flick_point "$2") || { echo "no point for $2"; return 1; }
   rw list > "$4.windows.tsv" 2> /dev/null
   # shellcheck disable=SC2086 # the point's "x y"
@@ -969,7 +972,9 @@ features = [\"gmail\", \"calendar\"]"; then
     fi
     js home "location.hash = 'calendar'; return true" > /dev/null
     if until_n 15 grid_shown; then
-      flick_record "$calendar_recorder" .grid 60 "$flick_cal" || calendar_why="not recorded"
+      calendar_window=$(js home "const g = document.querySelector('.grid'); return g.dataset.start + ' ' + g.dataset.hours" | jq -r .)
+      # shellcheck disable=SC2086 # the window's first hour and its hours
+      flick_record "$calendar_recorder" .grid "$(calendar_flick_points $calendar_window)" "$flick_cal" || calendar_why="not recorded"
     else
       calendar_why="no hour grid on Calendar in 15 s"
     fi

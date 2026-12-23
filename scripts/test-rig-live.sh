@@ -1656,6 +1656,8 @@ flick_order() { # <what page_has answers> <window list>
     card=$1; page_has() { return "$card"; }
     clear_pill() { echo dismiss >> order.txt; }
     sleep() { :; }
+    until_n() { shift; "$@"; }
+    card_gone() { echo gone >> order.txt; }
     flick_point() { echo "614 420"; }
     rw() { cat "$list"; }; list=$2
     js() { echo page >> order.txt; echo '"{}"'; }
@@ -1664,12 +1666,34 @@ flick_order() { # <what page_has answers> <window list>
     flick_record recorder .grid 60 flick-out.json )
   cat order.txt
 }
-flick_dismisses() { [ "$(flick_order 0 "$scratch/flick.tsv" | grep -E '^(dismiss|flick)$' | tr '\n' ' ')" = "dismiss flick " ]; }
+flick_dismisses() { [ "$(flick_order 0 "$scratch/flick.tsv" | grep -E '^(dismiss|gone|flick)$' | tr '\n' ' ')" = "dismiss gone flick " ]; }
 expect 0 "#1191: the morning card is dismissed before the flick" flick_dismisses
 flick_leaves() { ! flick_order 1 "$scratch/flick.tsv" | grep -q '^dismiss$'; }
 expect 0 "#1191: with no morning card nothing is dismissed" flick_leaves
 flick_names() { flick_order 1 "$scratch/flick.tsv" | grep -qF "under the flick on .grid at 614 420 is hyperme (77) layer 25 'Tauri App', not Home"; }
 expect 0 "#1191: a window over the flick's point is named" flick_names
+
+# From 17:00 the calendar's window ends at 24:00, where a flick down moves nothing; before 04:00
+# it starts at 00:00, where a flick up moves nothing. The flick goes where three hours are left.
+flick_way() { [ "$(calendar_flick_points "$1" 10)" = "$2" ]; }
+every_hour_has_room() {
+  local hour start
+  for hour in $(seq 0 23); do
+    start=$((hour - 3)); [ "$start" -lt 0 ] && start=0; [ "$start" -gt 14 ] && start=14
+    if [ "$(calendar_flick_points "$start" 10)" -gt 0 ]; then
+      [ $((24 - 10 - start)) -ge 3 ] || return 1
+    else
+      [ "$start" -ge 3 ] || return 1
+    fi
+  done
+}
+expect 0 "#1191: a window at the day's start is flicked later" flick_way 0 60
+expect 0 "#1191: a window at the day's end is flicked earlier" flick_way 14 -60
+expect 0 "#1191: at any hour the flick has three hours to move" every_hour_has_room
+expect 0 "#1191: with no start read the flick goes later" flick_way "" 60
+# shellcheck disable=SC2016 # the script's own text
+calendar_way_used() { grep -qF 'flick_record "$calendar_recorder" .grid "$(calendar_flick_points $calendar_window)" "$flick_cal"' "$here/scripts/rig-live.sh"; }
+expect 0 "#1191: rig-live.sh flicks the calendar the way there is room" calendar_way_used
 
 echo "# $total failed"
 [ "$total" -eq 0 ]

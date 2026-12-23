@@ -670,6 +670,12 @@ flick_on_home() {
   return 1
 }
 
+# calendar_flick_points <start> <hours>: run 2f's calendar flick, later (60) when the window has
+# three hours of the day after it, else earlier (-60): from 17:00 it ends at 24:00 (#1191).
+calendar_flick_points() {
+  if [ $((${1:-0} + ${2:-10} + 3)) -le 24 ]; then echo 60; else echo -60; fi
+}
+
 # Whether macOS's "Click wallpaper to reveal desktop" window (WindowManager's one-time education
 # window) is on screen in a window list: "up" or "down".
 desktop_prompt() {
