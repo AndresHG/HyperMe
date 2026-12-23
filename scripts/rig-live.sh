@@ -981,6 +981,10 @@ report_check panel_menu_keys menu_keys_verdict "${menu_keys:-$work/menu-keys}"
 #   escape/   ⌥Space opens the panel with the cursor in the box; Esc gives the keyboard back: a
 #             real letter then lands in the fixture's field (#1107)
 #   outside/  a real click in the fixture's field closes the panel and puts the caret there (5.5)
+#   again/    eight times, a real click on Hyper and a real Esc at about the same moment, in
+#             either order; a second after, whether the window shows, whether Rust holds the
+#             panel for open and what it last told Hyper (rounds.txt); at the end ⌥Space opens it
+#             with the cursor in the box, a click on Hyper closes it, and a real letter (#1271)
 #   paste/    with the panel open over the fixture (not key), a dictation's words are pasted into
 #             the fixture's field, not only copied (issue 561: only a key panel holds a paste)
 #   key/      with the rig saying the native panel is key (`/rig/panels-key/native`, the moment
@@ -997,7 +1001,7 @@ delay_ms = 120
 text = \"$cleaned\"
 [[tasks]]
 title = \"Water the plants\""; then
-  mkdir -p "$ask_box"/{focus,release,box,escape,outside,paste,key} "$work/panel"
+  mkdir -p "$ask_box"/{focus,release,box,escape,outside,again,paste,key} "$work/panel"
   if until_n 30 bubble_up; then
     hyper_at=$(bubble_centre "$work/windows.tsv" "$pid")
     # open_panel <folder>: a real click on Hyper, the panel read into <folder>/opened.jsonl.
@@ -1137,6 +1141,38 @@ title = \"Water the plants\""; then
     fi
     close_panel
 
+    # #1271: a click on Hyper as the Esc closes the panel. The gesture's click is let go about
+    # 420 ms after it starts, so it starts first and Esc comes from well before to just after.
+    d="$ask_box/again"
+    front
+    if open_panel "$d"; then
+      for ((n = 1; n <= PANEL_AGAIN_ROUNDS; n++)); do
+        # The round before may have left it closed: open again, by a click of its own.
+        panel_read || open_panel "$d" || continue
+        # shellcheck disable=SC2086 # Hyper's "x y"
+        "$gesture" click $hyper_at &
+        click=$!
+        sleep "$(echo 0.25 0.30 0.34 0.37 0.39 0.41 0.43 0.46 | cut -d ' ' -f "$n")"
+        "$gesture" key escape hid
+        wait "$click"
+        sleep 1
+        window=no
+        native_panel_shown && window=yes
+        echo "$n window=$window rust=$(rig_get /rig/panel-selection | jq -r '.open' 2> /dev/null) hyper=$(rig_get /rig/panel-log | jq -r '[.[] | select(.what == "hyper_side")] | last.open' 2> /dev/null)" >> "$d/rounds.txt"
+      done
+      close_panel
+      front
+      "$gesture" key option_space hid
+      until_n 10 panel_read && sleep 1 && keep "$d" box
+      close_panel
+      panel_gone && echo yes > "$d/gone"
+      fixture_state "$d" before
+      "$gesture" key a hid
+      sleep 1
+      fixture_state "$d" after
+    fi
+    close_panel
+
     # Issue 561, AC-9: a dictation with the panel open, not key, pastes into the fixture.
     d="$ask_box/paste"
     front
@@ -1198,6 +1234,7 @@ report_check panel_keys_release panel_keys_release_verdict "$ask_box/release"
 report_check panel_ask_box_cursor panel_ask_box_cursor_verdict "$ask_box/box"
 report_check panel_esc_gives_the_keyboard_back panel_esc_back_verdict "$ask_box/escape"
 report_check panel_click_outside panel_click_outside_verdict "$ask_box/outside"
+report_check panel_closes_and_opens_again panel_again_verdict "$ask_box/again"
 report_check panel_dictation_pastes panel_dictation_pastes_verdict "$ask_box/paste" "$cleaned"
 report_check panel_key_holds_the_paste panel_key_holds_paste_verdict "$ask_box/key" "$ask_box/paste"
 

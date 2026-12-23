@@ -436,7 +436,10 @@ unless replaced here (section 12).
   (`runtime::set_view`), so that the panel, the cards, the Draft panel and the dictation pill stay
   one at a time as today: a command card from the ask box replaces it (spec 391 R-53), a Draft
   parked by a click on Hyper comes back when it closes (spec 577 R-8), and cards that would rise
-  on their own wait while it is open and rise after (spec 391 R-53).
+  on their own wait while it is open and rise after (spec 391 R-53). *(#1271)* An opening of the
+  panel is known by its view's generation: a close ends only an opening older than the view change
+  it is for, so closing and opening at the same moment always end with the window, Rust and Hyper
+  agreeing.
 - R-14c. When the panel opens with ⌥Space while Hyper is hidden ("Show while idle" off), the panel
   shall open on its own, with no parent window, beside the place Hyper would be (Q-12), and Hyper
   shall stay hidden.
@@ -794,7 +797,8 @@ and while the panel shrinks the offset is the one geometry gives for that frame.
   ⌘↑ opens Home on the tab's place, and with a task, a mail thread or a dictation selected on that
   row's place, as its Open in HyperMe or its double-click does, and with a waiting item selected
   on that item's own place, as its Review does (Q-8: yes; 4.3's table). [check:
-  e2e::panel_idle_close, live::panel_click_outside, e2e::panel_holds_cards,
+  e2e::panel_idle_close, live::panel_click_outside, live::panel_closes_and_opens_again,
+  quick_panel::tests::a_late_close_leaves_a_newer_opening_alone, e2e::panel_holds_cards,
   e2e::panel_parked_draft_returns, e2e::panel_pop_out, e2e::panel_pop_out_opens_the_row,
   e2e::panel_pop_out_opens_waiting_and_mail, quick_panel::tests::pop_out_opens_the_selected_row,
   quick_panel::tests::the_pop_out_key_opens_the_selected_row,

@@ -1146,6 +1146,25 @@ mod tests {
                 "{path} gives the keyboard back"
             );
         }
+        // #1271: an opening ends the panel before it, and the runtime's word on the ask box counts
+        // only while it is still true on the main thread.
+        let native = include_str!("quick_panel.rs");
+        let native = &native[native.find("pub mod mac {").expect("the panel's Mac side")..];
+        let body = |head: &str| {
+            let from = &native[native.find(head).expect(head)..];
+            &from[..from.find("\n    }\n").expect("end of fn")]
+        };
+        assert!(body("pub fn open(app").contains("|| close(app, opening)"));
+        assert!(body("pub fn focus_box(app").contains("runtime::ask_box_is(on)"));
+        // A held-up opening draws and sets nothing: both places ask whether it is still open.
+        assert!(body("pub fn open(app").contains("still_open(guard.as_ref(), opening)"));
+        assert!(body("fn open(&self, opening").contains("still_open(panel().as_ref(), opening)"));
+        let back = &runtime[runtime
+            .find("fn native_key_back()")
+            .expect("native_key_back")..];
+        assert!(
+            back[..back.find("\n}\n").unwrap()].contains("pill::native_key_back(key_holder(),")
+        );
         // Only those three change the view, through `set_view`, which ends an Edit form's leave
         // at every change (security review of PR 470).
         assert_eq!(runtime.matches(" = set_view(").count(), 3);
