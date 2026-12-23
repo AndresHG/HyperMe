@@ -3,18 +3,20 @@
 Test T-1 of the [meetings research](../research/2026-12-23-meetings-0-4.md): can macOS 26 transcribe both sides of a call
 live? Apple says it "normally limits simultaneous analyses to a conservative number" and does not publish the number.
 
-**Result, for Spanish on this Mac.** Yes. Two and three recognizers ran at the same time, live, with no error, the same
+**Result, for Spanish, English and both together, on this Mac.** Yes. Two and three recognizers ran at the same time, live, with no error, the same
 accuracy as one alone and the same delay. We did not find the limit: 24 at once also ran, for 40 s, same language, one program. The first grey words come about 0.6 s after
 they are said, but only with Apple's "fast results" option; without it they come in blocks, up to 11 s late. **Final text is slow**: a middle value of
 6 s when people take turns, and up to a minute when someone talks without a pause.
 
-**English, and Spanish with English, were not run.** They need the owner's yes (see "Not run").
+The night runs were Spanish only. The owner allowed Apple's English model in the morning, and the English half is in
+["English, and both languages"](#english-and-both-languages-the-morning-run). There, reading 30 seconds of sound in both languages told Spanish from English
+16 times out of 16, on clean voices reading two texts per language, sometimes by a small margin.
 
 ## Setup
 
 | Item | Value |
 | --- | --- |
-| Date | 2026-12-23, 02:15 to 04:07, Madrid |
+| Date | 2026-12-23, 02:15 to 04:07, Madrid (Spanish); 09:31 to 10:43 (English and both). The figures up to "After the call" are from the night |
 | Machine | MacBook Pro M1 Pro (10 CPU cores, 16 GB), macOS 26.6.2, on mains power |
 | Network | Not used by the test. The recognizer runs on the Mac, and the tool refuses to start if a model is missing |
 | Other load | Shared with compiles. Mean load per run 2.1 to 8.3 for the live cases, up to 17.6 for the 12, 24 and after-the-call cases |
@@ -104,11 +106,62 @@ two people take turns; more talk over each other would take longer. The 24 minut
 On the harder voice this reading had 10% of words wrong, against 15% for the live fast text. The likely reason is the option, not the second
 reading: live, the default option was already better than the fast one (8% against 14%).
 
+## English, and both languages: the morning run
+
+**The model.** It was on the disk already. Turning it on took 1 second and the files on the disk did not change, so nothing was downloaded.
+
+**Load.** The Mac was compiling: mean load per run from 4.6 to 203, most of the first round above 60. So three Spanish cases were run again in the same rounds:
+their error rates are the same as at night. Grey text with the fast option kept its 0.4 to 0.7 s even at a load of 203. The rest slowed a little in the most loaded runs:
+grey text by default 6.1 s against 5.4, final text 0.4 to 1.5 s later, and the end up to 1.3 s after the sound against 0.7 s. No recognizer in any of the 48 runs gave an error, and all ran to the end of their sound.
+"Clear voice" is Mónica as before; the English voices are Samantha (first) and Daniel (second).
+
+| Case, three runs each | Words wrong | Grey delay, middle / 95% | Final delay, middle / 95% |
+| --- | --- | --- | --- |
+| English alone, first voice, default / fast | 2.0% / 2.3% | 2.1 to 2.3 / 3.8 s; fast 0.7 / 1.1 s | 4.5 to 4.9 / 7 to 8 s; fast 2.9 / 6 s |
+| English alone, second voice, default / fast | 1.0% / 1.0% | 2.1 / 3.8 to 3.9 s; fast 0.7 / 1.0 s | 4.7 to 4.9 / 9 s; fast 2.9 / 7 s |
+| English and English, fast | 2.3%, 1.0% | 0.7 / 1.1 s | 3 / 6 to 8 s |
+| **Spanish and English, default** | 1.7%, 1.0% | 5.5 / 11 s, 2.1 / 3.8 s | 23 / 54 s, 4.8 / 9 s |
+| **Spanish and English, fast** | 1.4 to 1.7%, 1.0% | 0.4 to 0.6 / 1.0 s, 0.7 / 1.0 s | 21 / 59 s, 2.9 / 7 s |
+| **Spanish and English taking turns, fast** | 2.1%, 0.7% | 0.6 / 1.1 s, 0.7 / 1.1 s | 6 / 10 s, 2.9 / 7 s |
+| Spanish, English and Spanish (harder voice), fast | 1.7%, 1.0%, 13.3 to 14.7% | 0.5 to 0.7 / 1.1 s | as above |
+| 12 Spanish and 12 English at once, 40 s, fast | not computed | 0.9 / 1.2 s for the slowest | not computed |
+
+- Together they are as good as alone, for the clips that were also run alone. The Spanish turns clip (2.1%) was not, live; read from the file it had 1.4%. Final text is much quicker in English than in Spanish.
+- Load for Spanish and English, live and fast: 4.0 to 5.2% of one core for Apple's service and 139 to 217 MB; our tool 1.0 to 1.9%. 24 at once: 1.1 to 1.3 cores and up to 1.7 GB.
+- After the call, a 175 s pair in both languages took 2.1, 2.2 and 4.3 s, or 2.4, 2.6 and 5.6 s with the program's start. Too short to project to an hour.
+
+**One recognizer with both languages attached** works too: the same sound gives one text for each language, side by side. The right one is as good
+as alone (1.0 to 1.7% wrong). It does not choose: the text in the other language comes too. It costs two to four times one language (6 to 11% of one core, 177 to 244 MB), more than two separate recognizers.
+
+**A wrong language can look right.** Spanish read as English is nonsense: 53 to 58% of words wrong, confidence 0.32. English read as Spanish is almost readable: 17 to 18% wrong,
+confidence 0.87. A user could miss it.
+
+### Telling the language from a sample
+
+Sixteen invented clips: two texts in each language, four voices each (Spain and Mexico; United States, United Kingdom, Australia, India). The start of each was read as fast as the
+Mac allows, once in Spanish and once in English. The guess is the language whose words have the higher mean confidence. Load 11 to 22.
+
+| Sound read | Right | Confidence in the right language | In the wrong one | Smallest gap | Time for both readings, middle value |
+| --- | --- | --- | --- | --- | --- |
+| 60 s | 16 of 16 | 0.91 to 0.98 | 0 to 0.87 | 0.08 | 2.8 s |
+| 30 s | 16 of 16 | 0.91 to 0.99 | 0 to 0.88 | 0.08 | 1.7 s |
+| 10 s | 15 of 16 | 0.91 to 0.99 | 0 to 0.93 | −0.01 | 1.0 s |
+| 5 s | 14 of 16 | 0.90 to 1.00 | 0 to 0.95 | −0.01 | 0.8 s |
+
+All three misses are English taken for Spanish. At 30 s the gap is 0.08 to 0.17 for English clips and 0.31 to 0.92 for Spanish ones. The confidence of 0 is two Spanish clips where the
+English reading gave no words. So this can *suggest* a language, not
+settle it. Only clean speech, one voice per clip, no silence and no mixing of languages; each clip was read once. Grey text carries no confidence, so the live text alone cannot
+tell until the first final words.
+
 ## The reviewer's check
 
 A reviewer in a clean context recomputed the results from the raw logs with separate code. Confirmed: the recognizers advance together with the clock and are
 not queued (three at once, and 24); the feed runs at real speed; no error in 58 logs; the error rates, delays and times. It corrected the limit, the CPU remark, the
-order of the runs and the reason for the better text after the call; this page has those corrections. It did not run the tool again or listen to the clips.
+order of the runs and the reason for the better text after the call; this page has those corrections. It did not run the tool again or listen to the clips. This was the night half.
+
+It then checked the morning half the same way: the main result is sound (two languages advance together with the clock, 48 runs without an error, tables and language test
+reproduced). It corrected the claim that the wrong language always gives nonsense, the effect of the load, the cost of two languages in one recognizer, and the limits of the
+language test. The time to turn the model on was seen on screen and has no log.
 
 ## What synthetic voices cannot tell us
 
@@ -120,8 +173,5 @@ order of the runs and the reason for the better text after the call; this page h
 
 ## Not run
 
-- **English, Spanish with English, and one recognizer with both languages.** Apple's English model is on this Mac's disk (400 MB, from 26 November), but macOS
-  reports it as not installed for this tool. Apple's pages do not say whether claiming it can start a download, so it waits for the owner's yes. Then:
-  `python3 live_bench.py english`. The limit may differ with two languages, since two models would be loaded.
-- Telling the language from a one-minute sample: it needs both models.
+- Two languages mixed inside one track, a long run with both languages, English in two programs at once.
 - Real capture (microphone and system sound) at the same time, dictation at the same time, battery, an hour live, other Macs.
