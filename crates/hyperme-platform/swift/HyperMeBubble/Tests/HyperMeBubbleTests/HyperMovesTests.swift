@@ -88,15 +88,15 @@ final class HyperMovesTests: XCTestCase {
     /// AC-3 (R-2): for every pair, a lower number ends the move and plays, the same or a higher one is
     /// dropped; of two alerts the newer plays, the same kind included.
     func testRanks() {
-        for first in HyperMove.allCases {
-            for second in HyperMove.allCases {
+        for (first, _, firstRank, firstLength) in Self.table {
+            for (second, _, secondRank, secondLength) in Self.table {
                 var moves = rules()
                 XCTAssertTrue(moves.play(first, at: 0))
                 let alerts: [HyperMove] = [.watch, .bell]
-                let wins = second.rank < first.rank || (alerts.contains(first) && alerts.contains(second))
+                let wins = secondRank < firstRank || (alerts.contains(first) && alerts.contains(second))
                 XCTAssertEqual(moves.play(second, at: 0.5), wins, "\(first), then \(second)")
                 XCTAssertEqual(moves.move, wins ? second : first)
-                XCTAssertEqual(moves.endsAt, wins ? 0.5 + second.length : first.length)
+                XCTAssertEqual(moves.endsAt, wins ? 0.5 + secondLength : firstLength)
             }
         }
     }
@@ -161,11 +161,21 @@ final class HyperMovesTests: XCTestCase {
         }
     }
 
-    /// The bytes that cross from Rust stay the ones agreed: a reordered case must fail here.
-    func testTheBytes() {
-        XCTAssertEqual(HyperMove.allCases.map(\.rawValue), Array(1...14))
-        XCTAssertEqual(HyperMove(rawValue: 3), .sign)
-        XCTAssertEqual(HyperMove(rawValue: 4), .droppedDot)
-        XCTAssertEqual(HyperWork.allCases.map(\.rawValue), [0, 1, 2])
+    /// Section 3's table, and the bytes agreed with Rust, copied by hand: a wrong one in the code fails here.
+    private static let table: [(move: HyperMove, byte: UInt8, rank: Int, length: Double)] = [
+        (.watch, 1, 1, 3.4), (.bell, 2, 1, 3.2), (.sign, 3, 2, 3.4), (.droppedDot, 4, 2, 3.6),
+        (.party, 5, 3, 3), (.letter, 6, 4, 3.3), (.note, 7, 4, 3.2), (.book, 8, 4, 3.6),
+        (.coffee, 9, 4, 4), (.highFive, 10, 4, 1.7), (.pull, 11, 4, 0.6), (.stretch, 12, 4, 2.3),
+        (.somersault, 13, 5, 1.9), (.dotGame, 14, 5, 3.6),
+    ]
+
+    func testTheTable() {
+        XCTAssertEqual(Self.table.map(\.move), HyperMove.allCases)
+        for row in Self.table {
+            XCTAssertEqual(row.move.rawValue, row.byte, "\(row.move)")
+            XCTAssertEqual(row.move.rank, row.rank, "\(row.move)")
+            XCTAssertEqual(row.move.length, row.length, "\(row.move)")
+        }
+        XCTAssertEqual([HyperWork.none, .typing, .searching].map(\.rawValue), [0, 1, 2])
     }
 }

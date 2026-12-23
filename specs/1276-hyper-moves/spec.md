@@ -181,6 +181,17 @@ pointer on or off; "played" for the party; and "rare move due", which Rust answe
 builds its own. Clean-up walks the table, not a list written by hand. Props are layers made at the start and released at the end; no
 image files. The error's hold (`ERROR_HOLD`, 1.5 s) stays for the pill; the dropped dot plays after it.
 
+**Edges the player keeps to.**
+
+- *Dictating* in the rules is listening, hands-free, and cleaning the text. The hop of "done" and the hold of "error" are not: a move may play over
+  them. Rust asks for the dropped dot when the hold ends.
+- A spoken question stops being dictation when its words are understood: Rust then sends the activity idle and a work kind of its own that draws
+  today's circling dot, until R-11's 3 s. Slice 5 adds that kind; until then a question keeps today's look and drops moves.
+- With Reduce motion a still pose lasts as long as its move. When the setting is turned on in the middle of one, it changes to its still pose for the time
+  left; the stretch and the at-rest moves end.
+- The panel's state is set before the pull is asked for, so what played before has ended.
+- Awake is read once at launch (the lock and the displays), and a dictation or a click on Hyper proves that someone is there and sets it on.
+
 **What Rust must learn for it.** `PresenceEvent` says wake, sleep, lock and unlock; it gains display off and on, and its one stream, read only by the
 scheduler today, is shared and starts at launch even when daily tasks cannot. A wake while still locked is not awake. Low Power Mode has
 its own observer, because `PowerChanged` also means a battery under 20% and is not sent when one of the two changes while the other holds. Slice 1 brings

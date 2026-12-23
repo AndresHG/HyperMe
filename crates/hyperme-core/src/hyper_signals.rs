@@ -39,7 +39,12 @@ impl Awake {
             // still for good.
             PresenceEvent::Unlocked => *self = Self::default(),
             PresenceEvent::DisplaysOff => self.displays = false,
-            PresenceEvent::DisplaysOn => self.displays = true,
+            // A lit display is an awake Mac, for the same reason. Not the other way round: a Mac can
+            // wake with its displays dark.
+            PresenceEvent::DisplaysOn => {
+                self.mac = true;
+                self.displays = true;
+            }
             PresenceEvent::Launched
             | PresenceEvent::ClockChanged
             | PresenceEvent::ZoneChanged
@@ -84,15 +89,18 @@ mod tests {
         assert_eq!(told(&[DisplaysOff, DisplaysOn]), [Some(false), Some(true)]);
     }
 
-    /// Without a lock screen, a sleep ends when both the Mac and the displays are back, in either order.
+    /// Without a lock screen, a sleep ends when the displays are back, also when the wake comes late or
+    /// never; a wake with the displays dark is not enough.
     #[test]
     fn a_sleep_without_a_lock() {
-        for back in [[Woke, DisplaysOn], [DisplaysOn, Woke]] {
-            assert_eq!(
-                told(&[DisplaysOff, Asleep, back[0], back[1]]),
-                [Some(false), None, None, Some(true)]
-            );
-        }
+        assert_eq!(
+            told(&[DisplaysOff, Asleep, Woke, DisplaysOn]),
+            [Some(false), None, None, Some(true)]
+        );
+        assert_eq!(
+            told(&[DisplaysOff, Asleep, DisplaysOn, Woke]),
+            [Some(false), None, Some(true), None]
+        );
     }
 
     /// An unlock says it all, also when the wake before it never came.
