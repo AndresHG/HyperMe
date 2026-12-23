@@ -458,17 +458,21 @@ fn a_result_from_a_secret_file_ends_the_run() {
 #[test]
 fn what_the_run_read_stays_in() {
     let words = "the export opens again on the second of March";
-    for content in [
-        json!(words),
-        json!([{"type": "text", "text": words}]),
-        json!([{"type": "resource", "resource": {"text": words}}]),
+    for (content, failed) in [
+        (json!(words), false),
+        (json!(words), true),
+        (json!([{"type": "text", "text": words}]), false),
+        (
+            json!([{"type": "resource", "resource": {"text": words}}]),
+            false,
+        ),
     ] {
         let mut agent = running();
         feed(
             &mut agent,
             &hook("r1", "c1", "Read", &json!({"file_path": "a.md"})),
         );
-        let mut line = result("c1", "", false);
+        let mut line = result("c1", "", failed);
         line["message"]["content"][0]["content"] = content.clone();
         assert_eq!(feed(&mut agent, &line), []);
         let search = |request: &str, query: &str| {
@@ -483,7 +487,7 @@ fn what_the_run_read_stays_in() {
             &mut agent,
             &search("r2", "export opens again on the second"),
         );
-        assert_eq!(answered(&effects), "deny", "{content}");
+        assert_eq!(answered(&effects), "deny", "{content} {failed}");
         let effects = feed(
             &mut agent,
             &search("r3", "when does the invoice export open again"),
