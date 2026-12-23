@@ -12,7 +12,8 @@ use super::Private;
 use super::asks::{AskRequest, Asked, Reply, questions};
 use super::policy::{Ask, Decision, PolicyError, Refusal, ToolCall, decide, paths, shows_secret};
 use super::run::{
-    AgentAdapter, Command, Effect, Failure, Guards, Part, Resolve, RunSpec, Step, install_folders,
+    Account, AgentAdapter, Command, Effect, Failure, Guards, Part, Resolve, RunSpec, Step,
+    install_folders,
 };
 use super::web::Seen;
 
@@ -611,15 +612,20 @@ impl AgentAdapter for Claude {
     }
 }
 
+fn unusable(what: &str) -> PolicyError {
+    PolicyError(format!("{what} can't be used for a deep run"))
+}
+
+/// A path as an argument: whole and absolute.
+fn text(path: &Path) -> Result<String, PolicyError> {
+    path.to_str()
+        .filter(|text| text.starts_with('/'))
+        .map(str::to_owned)
+        .ok_or_else(|| unusable(&path.display().to_string()))
+}
+
 /// The fixed command line and environment (R-9 to R-10). Nothing of the task is in it.
 fn command(spec: &RunSpec) -> Result<Command, PolicyError> {
-    let unusable = |what: &str| PolicyError(format!("{what} can't be used for a deep run"));
-    let text = |path: &std::path::Path| {
-        path.to_str()
-            .filter(|text| text.starts_with('/'))
-            .map(str::to_owned)
-            .ok_or_else(|| unusable(&path.display().to_string()))
-    };
     if spec.model.is_empty() || spec.model.starts_with('-') {
         return Err(unusable("the model's name"));
     }
@@ -668,26 +674,65 @@ fn command(spec: &RunSpec) -> Result<Command, PolicyError> {
     if !spec.keep_thread {
         add("--no-session-persistence", Vec::new());
     }
-    let search: Vec<String> = install_folders(&spec.account.home)
+    Ok(Command {
+        program: spec.program.clone(),
+        args,
+        env: environment(&spec.account)?,
+        folder: folders[0].clone(),
+    })
+}
+
+/// All a program of the user's gets of their environment (R-10).
+fn environment(account: &Account) -> Result<BTreeMap<String, String>, PolicyError> {
+    let search: Vec<String> = install_folders(&account.home)
         .iter()
         .map(|path| text(path))
         .collect::<Result<_, _>>()?;
     let env = [
-        ("HOME", text(&spec.account.home)?),
-        ("USER", spec.account.user.clone()),
-        ("LANG", spec.account.language.clone()),
-        ("TMPDIR", text(&spec.account.temporary)?),
+        ("HOME", text(&account.home)?),
+        ("USER", account.user.clone()),
+        ("LANG", account.language.clone()),
+        ("TMPDIR", text(&account.temporary)?),
         ("PATH", search.join(":")),
         // Without them a run fetches switches from afar, or another version of itself.
         ("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1".to_owned()),
         ("DISABLE_AUTOUPDATER", "1".to_owned()),
     ];
-    Ok(Command {
-        program: spec.program.clone(),
-        args,
-        env: env.map(|(name, value)| (name.to_owned(), value)).into(),
-        folder: folders[0].clone(),
+    Ok(env.map(|(name, value)| (name.to_owned(), value)).into())
+}
+
+/// A short question to the program itself, such as its version, outside any run.
+pub fn question(program: &Path, account: &Account, args: &[&str]) -> Option<Command> {
+    Some(Command {
+        program: program.to_owned(),
+        args: args.iter().map(|&arg| arg.to_owned()).collect(),
+        env: environment(account).ok()?,
+        folder: account.temporary.clone(),
     })
+}
+
+/// Asks how the user is signed in. HyperMe reads the kind and nothing else of the answer (R-38).
+pub const SIGN_IN: &[&str] = &["auth", "status", "--json"];
+
+/// How the user is signed in, which says who pays for a run (R-4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SignIn {
+    Plan,
+    Key,
+    Nobody,
+    /// It answered nothing HyperMe knows.
+    Unknown,
+}
+
+/// Reads the answer to [`SIGN_IN`].
+pub fn sign_in(answer: &str) -> SignIn {
+    let answer: Value = serde_json::from_str(answer).unwrap_or_default();
+    match answer["authMethod"].as_str() {
+        Some("claude.ai" | "oauth_token") => SignIn::Plan,
+        Some("api_key" | "api_key_helper") => SignIn::Key,
+        Some("none") => SignIn::Nobody,
+        _ => SignIn::Unknown,
+    }
 }
 
 /// A message to the agent. `client_composed`: it is passed on as written, so an `@file` or a

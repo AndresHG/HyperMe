@@ -446,6 +446,7 @@ mod tests {
             body: "Hi Alex".to_owned(),
             original: "Hi Alex".to_owned(),
             thread: Vec::new(),
+            deep: None,
         };
         let end = crate::mail_draft::write_draft(
             &gmail.server,

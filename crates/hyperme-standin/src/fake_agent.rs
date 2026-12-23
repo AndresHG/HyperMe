@@ -23,6 +23,10 @@ pub fn run() {
         println!("{VERSION} (Claude Code)");
         return;
     }
+    if args[1..] == ["auth", "status", "--json"] {
+        println!("{}", json!({"loggedIn": true, "authMethod": "claude.ai"}));
+        return;
+    }
     let beside = Path::new(&args[0]).with_file_name("fault");
     let fault = std::fs::read_to_string(beside).unwrap_or_default();
     let (send, lines) = channel();

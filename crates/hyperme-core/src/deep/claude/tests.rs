@@ -1322,3 +1322,14 @@ fn a_name_that_is_a_sentence_is_unreadable() {
     assert_eq!(answered(&effects), "error");
     assert!(!format!("{effects:?}").contains("invoice"));
 }
+
+/// R-4: who pays is told by the kind of sign-in alone.
+#[test]
+fn the_sign_in_says_who_pays() {
+    let kind = |kind: &str| sign_in(&json!({"authMethod": kind, "email": "x"}).to_string());
+    assert_eq!(kind("claude.ai"), SignIn::Plan);
+    assert_eq!(kind("api_key"), SignIn::Key);
+    assert_eq!(kind("none"), SignIn::Nobody);
+    assert_eq!(kind("third_party"), SignIn::Unknown);
+    assert_eq!(sign_in("Not logged in"), SignIn::Unknown);
+}

@@ -285,3 +285,44 @@ fn no_replay_in_a_workspace_build() {
         );
     }
 }
+
+/// Spec 507 AC-9 (R-12): a deep task's program runs in one place of the app, after the record of
+/// the contract check was read, and nothing in the app writes that record or steps round it.
+#[test]
+fn a_deep_task_has_no_way_round_the_record() {
+    let mut sources = Vec::new();
+    let mut folders = vec![Path::new(env!("CARGO_MANIFEST_DIR")).join("src")];
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(folder).unwrap() {
+            let path = entry.unwrap().path();
+            let name = path.file_name().unwrap().to_string_lossy().into_owned();
+            if path.is_dir() {
+                folders.push(path);
+            } else if name.ends_with(".rs") && !name.ends_with("tests.rs") {
+                sources.push((name, std::fs::read_to_string(&path).unwrap()));
+            }
+        }
+    }
+    let with = |words: &str| -> Vec<&str> {
+        let found = sources.iter().filter(|(_, text)| text.contains(words));
+        found.map(|(name, _)| name.as_str()).collect()
+    };
+    assert_eq!(with("agent::drive("), ["app.rs"]);
+    assert_eq!(with("Checked::version_of("), ["app.rs"]);
+    assert!(with("Checked::of(").is_empty() && with("Checked {").is_empty());
+
+    let run = read("app/src-tauri/src/deep_draft/app.rs");
+    assert_eq!(run.matches("agent::drive(").count(), 1);
+    // The program that starts is what `look` found with a record, and nothing else.
+    assert_eq!(run.matches("Ready::Yes(sign_in), Some(").count(), 1);
+    assert_eq!(run.matches("Some((program, version))").count(), 2);
+    assert!(!run.contains("feature =") && !run.contains("cfg!("));
+    for (at, _) in run.match_indices("env::var(") {
+        let rest = &run[at..];
+        assert!(
+            rest.starts_with("env::var(\"USER\")") || rest.starts_with("env::var(\"LANG\")"),
+            "{}",
+            &rest[..40]
+        );
+    }
+}

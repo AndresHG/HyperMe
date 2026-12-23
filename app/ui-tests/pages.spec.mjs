@@ -6617,7 +6617,7 @@ const draftPanel = (over = {}, draft = {}) => ({
     account: 'Google · personal', to: 'alex@example.test', subject: 'Re: Invoice 1042',
     text: 'Hi Alex,\nWe will pay invoice 1042 on [date].\nThanks for the reminder.',
     blanks: ['[date]'], marks: [{ text: 'https://pay.example.test/1042', words: 'from the mail' }], warnings: [], ready: true,
-    more: false, editing: false, form: null, restored: false,
+    more: false, notes: [], editing: false, form: null, restored: false,
     ...draft,
   },
   ...over,
@@ -6791,6 +6791,73 @@ test('pill-draft-panel-restored-edit', async ({ page }) => {
   await page.evaluate(() => { document.hasFocus = () => false; window.dispatchEvent(new Event('blur')); });
   await page.getByLabel('Text').focus();
   await expect(hint).toHaveCSS('opacity', '0');
+});
+
+// Spec 507 slice 5: a deep draft in the draft panel. AC-1: Deep draft shows only when Rust offers
+// it. AC-3: the start card. AC-44, AC-45: the running card's lines change in place, its button
+// stops the run. AC-42 (R-32): the result's lists under ⌘K are plain text, never a link, with what to
+// look at twice. Invented data.
+test('pill-deep-draft', async ({ page }) => {
+  await open(page, 'pill.html', { width: 420, height: 520 });
+  const emit = (c) => page.evaluate((c) => window.__mockEmit('card', c), c);
+  const panel = page.locator('#draft-panel');
+  await emit(draftPanel());
+  await expect(panel.getByRole('button', { name: 'Deep draft' })).toHaveCount(0);
+  await emit(draftPanel({ serial: 5, second: 'Deep draft' }));
+  await page.evaluate(() => window.__mockEmit('card-keys', 'held'));
+  await expect(panel.locator('.hint')).toHaveText('↵ Save · ⌘↵ Deep draft · ⌘K More · esc Drop');
+  expect(await layoutProblems(page)).toEqual([]);
+  await panel.getByRole('button', { name: 'Deep draft' }).click();
+  expect(await invoked(page, 'card_command_second')).toEqual([{ serial: 5 }]);
+
+  const start = draftPanel({
+    serial: 6, title: 'Deep draft · Sample', main: 'Start', draft: null,
+    lines: ['Runs in your Claude Code', 'Counts against your Claude plan', '10 min at most', 'Keeps a thread you can open'],
+  });
+  await emit(start);
+  await expect(panel.locator('.hint')).toHaveText('↵ Start · esc Close');
+  await settled(page);
+  expect(await layoutProblems(page)).toEqual([]);
+  await expect(page).toHaveScreenshot('pill-deep-draft-start.png');
+
+  const run = (lines) => draftPanel({
+    serial: 7, step: 'notice', title: 'Deep draft · Sample', main: null, draft: null, working: 'deep', lines,
+  });
+  await emit(run(['0:01 · Starting']));
+  await emit(run([
+    '1:05 · Grep',
+    'Refused mail · send_message · a deep task only reads · {"to":"sam@example.test"}',
+    'Opened · https://docs.example.test/a/page-about-the-export-formats-of-an-invoice-in-full',
+    'Searched · invoice export formats',
+  ]));
+  await expect(panel.locator('.state-line')).toHaveCount(4);
+  await expect(panel.locator('.bar button')).toHaveText(['Stop']);
+  await expect(panel.locator('.hint')).toHaveText('esc Stop');
+  await settled(page);
+  expect(await layoutProblems(page)).toEqual([]);
+  await expect(page).toHaveScreenshot('pill-deep-draft-running.png');
+  await panel.getByRole('button', { name: 'Stop' }).click();
+  expect(await invoked(page, 'card_draft_close')).toEqual([{ serial: 7 }]);
+
+  const line = (text, marked = [], words = []) => ({ text, marked, words });
+  const notes = [
+    { title: 'Open questions', lines: [line('Which release has the fix?')] },
+    { title: 'Sources', lines: [
+      line('src/export.md · the formats', ['src/export.md'], ['a path']),
+      line('Opened · https://docs.example.test/a', ['https://docs.example.test/a'], ['not from you or the mail']),
+    ] },
+    { title: 'Refused', lines: [line('Refused Bash · Claude Code refused it · {"command":"ls"}')] },
+  ];
+  await emit(draftPanel({ serial: 8, title: 'Deep draft · Sample' }, { notes }));
+  await expect(panel.locator('.notes')).toHaveCount(0);
+  await emit(draftPanel({ serial: 8, title: 'Deep draft · Sample' }, { notes, more: true }));
+  await expect(panel.locator('.notes h2')).toHaveText(['Open questions', 'Sources', 'Refused']);
+  await expect(panel.locator('.notes .marked')).toHaveText(['src/export.md', 'https://docs.example.test/a']);
+  await expect(panel.locator('.notes .listed').nth(1)).toHaveText('src/export.md · the formats · a path');
+  await expect(panel.locator('a')).toHaveCount(0);
+  await settled(page);
+  expect(await layoutProblems(page)).toEqual([]);
+  await expect(page).toHaveScreenshot('pill-deep-draft-result.png');
 });
 
 // Spec 577 AC-2 (R-2; answer 4): each of the nine Draft states renders in the draft panel with

@@ -884,9 +884,10 @@ pub enum CommandStep {
     Notice,
 }
 
-/// A voice command's card (spec 27, slice 6): what was understood, and what the keys do.
+/// A voice command's card (spec 27, slice 6): what was understood, and what the keys do. Its
+/// `Debug` holds none of its lines: a deep draft's are what it asked for (spec 507 R-37).
 #[cfg(target_os = "macos")]
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
+#[derive(Clone, PartialEq, Eq, Serialize, specta::Type)]
 #[serde(rename = "CommandCard")]
 pub struct CommandView {
     /// Which card this is: the page sends it back with a click, and only the card on screen is
@@ -931,6 +932,22 @@ pub struct CommandView {
     pub write: Option<std::num::NonZeroU64>,
 }
 
+#[cfg(target_os = "macos")]
+impl std::fmt::Debug for CommandView {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CommandView")
+            .field("serial", &self.serial)
+            .field("step", &self.step)
+            .field("title", &self.title)
+            .field("lines", &self.lines.len())
+            .field("main", &self.main)
+            .field("second", &self.second)
+            .field("draft", &self.draft)
+            .field("working", &self.working)
+            .finish_non_exhaustive()
+    }
+}
+
 /// A reply draft as its card shows it (spec 381 R-12, R-17 to R-19): the exact arguments ↵
 /// sends, the blanks to highlight, the marks and the warnings. Its `Debug` holds no mail text,
 /// address or subject (R-30).
@@ -951,6 +968,8 @@ pub struct DraftView {
     pub marks: Vec<DraftMark>,
     /// "Reply-To differs from the sender" and the like: warnings, not blocks.
     pub warnings: Vec<String>,
+    /// A deep draft's lists under ⌘K (spec 507 R-32): empty on any other.
+    pub notes: Vec<DraftNotes>,
     /// ↵ saves: To has someone (R-17).
     pub ready: bool,
     /// ⌘K's actions are open: Open in Gmail (R-18).
@@ -970,6 +989,23 @@ pub struct DraftView {
     /// it holds no keys for the rest of that Draft, and the page does not put the cursor in an
     /// Edit form it comes back in.
     pub restored: bool,
+}
+
+/// One list a deep draft's card shows under ⌘K: Sources, Open questions or Refused.
+#[cfg(target_os = "macos")]
+#[derive(Clone, PartialEq, Eq, Serialize, specta::Type)]
+pub struct DraftNotes {
+    pub title: String,
+    pub lines: Vec<DraftNote>,
+}
+
+/// A line of the agent's, as plain text, with what to look at twice in it and why.
+#[cfg(target_os = "macos")]
+#[derive(Clone, PartialEq, Eq, Serialize, specta::Type)]
+pub struct DraftNote {
+    pub text: String,
+    pub marked: Vec<String>,
+    pub words: Vec<String>,
 }
 
 /// How the draft panel draws a state's words and main button (spec 577 R-2; the style
@@ -995,13 +1031,15 @@ pub enum Working {
     Writing,
     /// "Saving…": the one write runs.
     Saving,
+    /// A deep draft's run (spec 507 R-19): its lines change while it lives.
+    Deep,
 }
 
-/// Whether `view` is a Draft's "Writing a draft…" state, told by its view and not its words, so
-/// the caller of [`on_ready`] knows the Draft's own writing state from its saving state.
+/// Whether `view` is a Draft's "Writing a draft…" state or a deep draft's run, told by its view
+/// and not its words, so the caller of [`on_ready`] knows the Draft's own writing state from its saving state.
 #[cfg(target_os = "macos")]
 pub fn is_writing(view: &CommandView) -> bool {
-    view.working == Some(Working::Writing)
+    matches!(view.working, Some(Working::Writing | Working::Deep))
 }
 
 /// What a draft's Edit form holds (issue 561).
@@ -3789,6 +3827,7 @@ mod draft_card_tests {
                     words: "not from you or the mail".into(),
                 }],
                 warnings: vec![],
+                notes: vec![],
                 ready,
                 more: false,
                 editing: false,

@@ -33,6 +33,9 @@ const LAST_LINES: Duration = Duration::from_millis(500);
 /// A longer line is one HyperMe does not read.
 const LINE_LIMIT: u64 = 32 << 20;
 
+/// The most of an answer to a short question that is read.
+const ANSWER_LIMIT: u64 = 64 << 10;
+
 /// What the user does while a run lives.
 #[derive(Debug)]
 pub enum Say {
@@ -345,6 +348,29 @@ pub fn find_program(name: &str, given: Option<&Path>, home: &Path) -> Option<Pat
             .map(|folder| folder.join(name))
             .find(there),
     }
+}
+
+/// What a program of the user's prints when it is asked a short question, whatever it ends with.
+/// None when it cannot start or takes longer than `limit`.
+pub async fn answer_of(command: &Command, limit: Duration) -> Option<String> {
+    let mut child = tokio::process::Command::new(&command.program)
+        .args(&command.args)
+        .env_clear()
+        .envs(&command.env)
+        .current_dir(&command.folder)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .kill_on_drop(true)
+        .spawn()
+        .ok()?;
+    let mut answer = String::new();
+    let mut from = child.stdout.take()?.take(ANSWER_LIMIT);
+    tokio::time::timeout(limit, from.read_to_string(&mut answer))
+        .await
+        .ok()?
+        .ok()?;
+    Some(answer)
 }
 
 /// The real place of a path the agent wrote (`hyperme_core::deep::run::Resolve`). A program may

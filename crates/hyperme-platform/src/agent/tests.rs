@@ -939,3 +939,19 @@ fn no_allowed_path_opens_what_it_should_not() {
     // It proves nothing if nothing is ever opened.
     assert!(opened.get() > 500, "{}", opened.get());
 }
+
+/// R-10, R-12: a short question is asked in the run's own environment, and one that hangs is left.
+#[tokio::test]
+async fn a_short_question_is_answered_or_left() {
+    let command = |script: &str| Command {
+        program: PathBuf::from("/bin/sh"),
+        args: vec!["-c".to_owned(), script.to_owned()],
+        env: [("ONLY".to_owned(), "this".to_owned())].into(),
+        folder: std::env::temp_dir(),
+    };
+    let limit = Duration::from_secs(5);
+    let answer = answer_of(&command("echo $ONLY-$HOME; exit 1"), limit).await;
+    assert_eq!(answer.as_deref(), Some("this-\n"));
+    let hangs = command("echo a; exec sleep 30");
+    assert_eq!(answer_of(&hangs, Duration::from_millis(200)).await, None);
+}

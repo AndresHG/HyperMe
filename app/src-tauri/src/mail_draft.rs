@@ -78,6 +78,8 @@ pub struct DraftCard {
     /// The text the model wrote: after an Edit, a link the user typed is theirs, not marked.
     pub original: String,
     pub thread: Vec<ThreadMessage>,
+    /// What a deep draft brings besides its text (spec 507 R-32).
+    pub deep: Option<Box<crate::deep_draft::Notes>>,
 }
 
 impl DraftCard {
@@ -134,6 +136,8 @@ pub enum Step {
     /// A summary of one thread (R-22): run once the dictation has ended, or after ↵ on "Read
     /// this thread?" when the user set the read to Ask (R-14b).
     Summary(Box<crate::mail_summary::Plan>),
+    /// A deep draft's start card, or its Retry (spec 507).
+    Deep(crate::deep_draft::Step),
 }
 
 impl Step {
@@ -156,8 +160,11 @@ pub fn end_when_let_go(step: &Step) -> End {
         | Step::Saved(_)
         | Step::Start(_)
         | Step::Pick(_)
-        | Step::Summary(_) => End::Dropped,
-        Step::Failed(_) | Step::DraftsOff => End::Failed,
+        | Step::Summary(_)
+        | Step::Deep(crate::deep_draft::Step::Start(_)) => End::Dropped,
+        Step::Failed(_) | Step::DraftsOff | Step::Deep(crate::deep_draft::Step::Failed(_)) => {
+            End::Failed
+        }
     }
 }
 
@@ -188,7 +195,7 @@ pub fn is_open_state(step: &crate::voice_commands::Step) -> bool {
     matches!(
         step,
         crate::voice_commands::Step::Mail {
-            step: Step::ReadFirst(_) | Step::Failed(_),
+            step: Step::ReadFirst(_) | Step::Failed(_) | Step::Deep(_),
             ..
         }
     )
@@ -244,6 +251,9 @@ pub fn draft_request(writing: bool, shown: bool, parked: bool) -> DraftRequest {
 /// result never shows beside a newer Draft.
 #[derive(Debug, Default)]
 pub struct DraftWrites {
+    /// The deep draft's run that is the write in flight (spec 507 R-45). Letting go of it stops
+    /// the run.
+    run: Option<DeepRun>,
     last: u64,
     writing: Option<u64>,
     /// The account of the write in flight (issue 639): switching its drafts off ends it.
@@ -253,7 +263,50 @@ pub struct DraftWrites {
     behind: bool,
 }
 
+/// A deep draft while it runs: what stops it, and its card as it is now.
+struct DeepRun {
+    _say: tokio::sync::mpsc::Sender<hyperme_platform::agent::Say>,
+    view: CommandView,
+}
+
+impl std::fmt::Debug for DeepRun {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("DeepRun")
+    }
+}
+
 impl DraftWrites {
+    /// The write `id` is a deep draft's run. False when it is no longer wanted: then `say` goes,
+    /// and the run with it.
+    pub fn runs(
+        &mut self,
+        id: u64,
+        say: tokio::sync::mpsc::Sender<hyperme_platform::agent::Say>,
+        view: CommandView,
+    ) -> bool {
+        let wanted = self.writing == Some(id);
+        if wanted {
+            self.run = Some(DeepRun { _say: say, view });
+        }
+        wanted
+    }
+
+    /// The card of the run `id` changed. False when the run is no longer wanted.
+    pub fn moved(&mut self, id: u64, view: CommandView) -> bool {
+        match &mut self.run {
+            Some(run) if self.writing == Some(id) => {
+                run.view = view;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// The card of the deep draft that runs, if one does.
+    pub fn run_view(&self) -> Option<&CommandView> {
+        self.run.as_ref().map(|run| &run.view)
+    }
+
     /// A Draft asked for: its write's id, or where the open Draft is ([`draft_request`]).
     pub fn request(&mut self, shown: bool, parked: bool, account: &str) -> Result<u64, OpenDraft> {
         match draft_request(self.writing.is_some(), shown, parked) {
@@ -282,6 +335,7 @@ impl DraftWrites {
         if wanted {
             self.writing = None;
             self.account = None;
+            self.run = None;
         }
         wanted
     }
@@ -318,6 +372,7 @@ impl DraftWrites {
     pub fn cancel(&mut self) -> bool {
         self.writing = None;
         self.account = None;
+        self.run = None;
         std::mem::take(&mut self.behind)
     }
 }
@@ -343,6 +398,7 @@ pub fn draft_account(step: &crate::voice_commands::Step) -> Option<&str> {
             Step::ReadFirst(target) | Step::Failed(target) | Step::Start(target) => {
                 Some(&target.account)
             }
+            Step::Deep(step) => Some(&step.target().account),
             Step::DraftsOff | Step::Saved(_) | Step::Pick(_) | Step::Summary(_) => None,
         },
         _ => None,
@@ -493,13 +549,13 @@ pub fn record_task(root: &tracing::Span, provider: &str, reasoning: Option<&str>
 }
 
 /// The account's label from its id: `personal` from `google:personal`.
-fn label_of(account: &str) -> &str {
+pub(crate) fn label_of(account: &str) -> &str {
     account.split_once(':').map_or(account, |(_, label)| label)
 }
 
 /// A card that only says something: every Draft state is drawn at the sheet's frame (spec 577
 /// R-1, R-1a).
-fn notice(title: &str, lines: Vec<String>, main: Option<&str>) -> CommandView {
+pub(crate) fn notice(title: &str, lines: Vec<String>, main: Option<&str>) -> CommandView {
     CommandView {
         serial: 0,
         step: if main.is_some() {
@@ -547,6 +603,7 @@ pub fn demo_view() -> CommandView {
         blanks: draft::blanks(&text),
         marks: vec![],
         warnings: vec![],
+        notes: vec![],
         ready: true,
         more: false,
         editing: false,
@@ -593,25 +650,35 @@ pub fn card_view(
     if to.is_empty() {
         warnings.push("To is empty: nobody to save it for".to_owned());
     }
+    let said = user_words(card);
+    let marks: Vec<(String, &str)> = match card.deep {
+        Some(_) => hyperme_core::mail::deep::marks(&text, &said, &card.thread),
+        None => draft::marks(&text, &said, &card.thread)
+            .into_iter()
+            .map(|m| (m.text, m.origin.words()))
+            .collect(),
+    };
+    let title = card.deep.as_ref().map(|deep| deep.title());
     let view = DraftView {
         account: format!("{} · {}", connector.name, account.label),
         to: to.join(", "),
         subject: args["subject"].as_str().unwrap_or_default().to_owned(),
         blanks: draft::blanks(&text),
-        marks: draft::marks(&text, &user_words(card), &card.thread)
+        marks: marks
             .into_iter()
             // What the user typed in an Edit is theirs (R-19): only what the model wrote is marked.
-            .filter(|m| {
-                card.original
-                    .to_lowercase()
-                    .contains(&m.text.to_lowercase())
-            })
-            .map(|m| DraftMark {
-                text: m.text,
-                words: m.origin.words().to_owned(),
+            .filter(|(text, _)| card.original.to_lowercase().contains(&text.to_lowercase()))
+            .map(|(text, words)| DraftMark {
+                text,
+                words: words.to_owned(),
             })
             .collect(),
         warnings,
+        notes: card
+            .deep
+            .as_ref()
+            .map(|deep| deep.views(&said, &card.thread))
+            .unwrap_or_default(),
         ready: !to.is_empty(),
         more: false,
         editing: false,
@@ -624,11 +691,23 @@ pub fn card_view(
         draft: Some(Box::new(view)),
         lines: vec![],
         ..notice(
-            &title_of(&card.fields.to, &card.thread),
+            &title.unwrap_or_else(|| title_of(&card.fields.to, &card.thread)),
             vec![],
             Some(&preview.enter),
         )
     }
+}
+
+/// Deep draft on a quick Draft's card, only while the config has a project for it (spec 507 R-1).
+fn offered(
+    mut view: CommandView,
+    card: &DraftCard,
+    config: &hyperme_core::config::Config,
+) -> CommandView {
+    if card.deep.is_none() && !config.deep_runs.usable().is_empty() {
+        view.second = Some(crate::deep_draft::BUTTON.to_owned());
+    }
+    view
 }
 
 /// The draft panel's line when the mail needs no reply (#654, owner, 8 December 2026).
@@ -795,7 +874,13 @@ mod app {
                     || (crate::voice_commands::Step::Notice(None), writing()),
                     |open| *open,
                 );
-                view.note = Some(ALREADY_OPEN.to_owned());
+                let deep = view.working == Some(crate::pill::Working::Deep);
+                let line = if deep {
+                    crate::deep_draft::ALREADY_RUNNING
+                } else {
+                    ALREADY_OPEN
+                };
+                view.note = Some(line.to_owned());
                 return (step, view);
             }
         };
@@ -941,6 +1026,7 @@ mod app {
                     original: body.clone(),
                     body,
                     thread,
+                    deep: None,
                 };
                 let Ok(found) = place.connector() else {
                     root.record("outcome", "failed");
@@ -953,6 +1039,7 @@ mod app {
                     );
                 };
                 let view = card_view(&card, found, &place.entry);
+                let view = offered(view, &card, &place.config);
                 (mail(Step::Card(Box::new(card)), said), view)
             }
             Err(Prepare::TooLong) => (
@@ -996,9 +1083,6 @@ mod app {
         target: &Target,
         cards: &OpenCards,
     ) -> Result<(String, Prepared), Prepare> {
-        use hyperme_core::schedule::Zone;
-        use hyperme_core::scheduler::Clock;
-        use hyperme_platform::presence::MacClock;
         let place = place(app, &target.account).map_err(Prepare::Not)?;
         let (caller, pull) =
             mail_caller(app, &place, &target.account, cards, false).map_err(Prepare::Not)?;
@@ -1019,16 +1103,7 @@ mod app {
             &task.provider,
             task.reasoning.as_deref(),
         );
-        let cached = crate::tasks::shared_store(app)
-            .and_then(|store| store.all(Some(&target.account)).ok())
-            .unwrap_or_default();
-        let fallback = cached
-            .iter()
-            .find(|t| t.id == target.thread)
-            .map(|t| t.subject.clone())
-            .unwrap_or_default();
-        let now = MacClock.now();
-        let today = now.to_offset(MacClock.offset_at(now)).date();
+        let (cached, fallback, today) = cached(app, target);
         let inputs = Inputs {
             thread: &target.thread,
             fallback_subject: &fallback,
@@ -1067,6 +1142,28 @@ mod app {
         .await
         .map_err(Prepare::Error)?;
         Ok((place.entry.connector.clone(), ready))
+    }
+
+    /// What the Mac knows before the thread is read: the account's cached threads, this one's
+    /// subject among them, and today's date.
+    pub(crate) fn cached(
+        app: &AppHandle,
+        target: &Target,
+    ) -> (Vec<hyperme_core::sync::MailMeta>, String, time::Date) {
+        use hyperme_core::schedule::Zone;
+        use hyperme_core::scheduler::Clock;
+        use hyperme_platform::presence::MacClock;
+        let cached = crate::tasks::shared_store(app)
+            .and_then(|store| store.all(Some(&target.account)).ok())
+            .unwrap_or_default();
+        let fallback = cached
+            .iter()
+            .find(|t| t.id == target.thread)
+            .map(|t| t.subject.clone())
+            .unwrap_or_default();
+        let now = MacClock.now();
+        let today = now.to_offset(MacClock.offset_at(now)).date();
+        (cached, fallback, today)
     }
 
     /// The thread read of `account` through `place`, whose server approvals show Gmail's card
@@ -1125,7 +1222,7 @@ mod app {
     /// Whether `account` may still draft, from the settings as they are now (issue 639): the
     /// Draft's write asks it at each step, and Save right before Gmail is called and when
     /// Gmail's approval is answered.
-    fn may_draft_now(settings: &impl crate::tasks::LiveSettings, account: &str) -> bool {
+    pub(crate) fn may_draft_now(settings: &impl crate::tasks::LiveSettings, account: &str) -> bool {
         match (settings.config(), settings.registry()) {
             (Ok(config), Ok(registry)) => {
                 draft::may_draft(&registry, &config.connectors.accounts, account)
@@ -1165,7 +1262,7 @@ mod app {
                 // R-5: with another write in flight, its writing state comes back instead.
                 let Some(id) = crate::runtime::draft_write_begins(app, &target.account) else {
                     crate::voice_commands::ended(app, End::Dropped, &said, None);
-                    let mut view = writing();
+                    let mut view = crate::runtime::writing_view(app);
                     view.note = Some(ALREADY_OPEN.to_owned());
                     return Some((crate::voice_commands::Step::Notice(None), view));
                 };
@@ -1188,6 +1285,7 @@ mod app {
                 Some((mail(Step::Pick(choices), said), view))
             }
             Step::Summary(plan) => crate::mail_summary::summarize(app, *plan, said).await,
+            Step::Deep(step) => crate::deep_draft::main(app, step, said).await,
         }
     }
 
@@ -1406,7 +1504,8 @@ mod app {
     /// The card again after an Edit, from the arguments ↵ will now send (R-18).
     pub fn rebuilt(app: &AppHandle, card: &DraftCard) -> Result<CommandView, String> {
         let place = place(app, &card.target.account)?;
-        Ok(card_view(card, place.connector()?, &place.entry))
+        let view = card_view(card, place.connector()?, &place.entry);
+        Ok(offered(view, card, &place.config))
     }
 
     /// Open the thread in Gmail, from ⌘K on the card (R-18): the mail pull's link for it.
@@ -1474,7 +1573,7 @@ mod app {
 }
 
 #[cfg(target_os = "macos")]
-pub(crate) use app::{Place, mail_caller, place, requested};
+pub(crate) use app::{Place, cached, mail_caller, may_draft_now, place, requested};
 #[cfg(target_os = "macos")]
 pub use app::{drafts_changed, main, open_thread, rebuilt, start};
 // The save's core, driven by the marker-word test (spec 381 AC-17) against a fake server.
@@ -1523,6 +1622,7 @@ mod tests {
                 body: "Pay at https://pay.example.test/1042".to_owned(),
                 ..ThreadMessage::default()
             }],
+            deep: None,
         }
     }
 
@@ -1954,6 +2054,71 @@ mod tests {
         assert_eq!(writes.begin("google:personal"), None);
         assert!(writes.delivered(first));
         assert!(writes.begin("google:personal").is_some());
+    }
+
+    /// Spec 507 AC-4, AC-46 (R-6, R-45): a deep draft's run is the one Draft while it lives; its
+    /// card changes only while it is wanted, and closing it lets go of what keeps the run alive.
+    #[test]
+    fn ac4_507_a_run_is_the_one_draft_until_it_is_let_go_of() {
+        let view = |title: &str| notice(title, vec![], None);
+        let mut writes = DraftWrites::default();
+        let id = writes.begin("google:personal").expect("starts");
+        let (say, mut heard) = tokio::sync::mpsc::channel(1);
+        assert!(writes.runs(id, say, view("one")));
+        assert_eq!(writes.begin("google:personal"), None, "one at a time");
+        assert!(writes.moved(id, view("two")));
+        assert_eq!(writes.run_view().unwrap().title, "two");
+        assert!(
+            heard
+                .try_recv()
+                .is_err_and(|e| e == tokio::sync::mpsc::error::TryRecvError::Empty)
+        );
+        writes.cancel();
+        assert!(heard.blocking_recv().is_none(), "nobody keeps the run");
+        assert!(!writes.moved(id, view("three")) && writes.run_view().is_none());
+        // One stopped before it had begun never lives.
+        let (say, mut heard) = tokio::sync::mpsc::channel(1);
+        assert!(!writes.runs(id, say, view("late")));
+        assert!(heard.blocking_recv().is_none());
+    }
+
+    /// Spec 507 AC-1, R-32: Deep draft shows on a quick Draft only while the config has a project,
+    /// never on a deep draft's own card, whose title says where it came from.
+    #[test]
+    fn ac1_507_deep_draft_is_offered_only_when_it_is_on() {
+        use hyperme_core::config::{Config, DEFAULT_CONFIG};
+        let parse = |text: &str| Config::parse(text, std::path::Path::new("config.toml")).unwrap();
+        let off = parse(DEFAULT_CONFIG);
+        let projects = "projects = [{ name = \"Sample\", folders = [\"/sample\"] }]";
+        let with = |switch: &str| {
+            parse(&DEFAULT_CONFIG.replace(
+                "[deep_runs]\nenabled = false",
+                &format!("[deep_runs]\nenabled = {switch}\n{projects}"),
+            ))
+        };
+        let registry = cs::registry(None, &Connectors::default()).unwrap();
+        let google = registry.get("google").unwrap();
+        let mut card = card(&["alex@example.test"], false, "Hi");
+        let view = card_view(&card, google, &account());
+        for (config, shown) in [
+            (&off, None),
+            (&with("false"), None),
+            (&with("true"), Some("Deep draft")),
+        ] {
+            let view = offered(view.clone(), &card, config);
+            assert_eq!(view.second.as_deref(), shown);
+        }
+        let reply = hyperme_core::mail::deep::DeepReply {
+            body: "Hi".to_owned(),
+            sources: vec![],
+            questions: vec![],
+        };
+        card.deep = Some(Box::new(
+            crate::deep_draft::Watch::new("Sample").notes(&reply),
+        ));
+        let view = offered(card_view(&card, google, &account()), &card, &with("true"));
+        assert_eq!(view.title, "Deep draft · Sample");
+        assert_eq!(view.second, None);
     }
 
     /// Spec 577 AC-4 (R-5): "Read this thread?" and Retry count as an open Draft; its end

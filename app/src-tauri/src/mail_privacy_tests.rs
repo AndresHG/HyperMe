@@ -403,6 +403,7 @@ async fn save(
         body: body_of(ready),
         original: body_of(ready),
         thread: Vec::new(),
+        deep: None,
     };
     let end = crate::mail_draft::write_draft(
         &gmail.server,
@@ -453,6 +454,7 @@ async fn scenario(history: &Mutex<SqliteHistory>, gmail: &GmailWrite) {
         body: body_of(&ready),
         original: body_of(&ready),
         thread: Vec::new(),
+        deep: None,
     };
     let mut shown =
         crate::mail_draft::card_view(&card, gmail.registry.get("google").unwrap(), &gmail.account);
@@ -479,6 +481,43 @@ async fn scenario(history: &Mutex<SqliteHistory>, gmail: &GmailWrite) {
     assert!(crate::pill::park_into(&mut slot, (step, parked)).is_none());
     let (_, restored) = slot.take().expect("restored");
     tracing::warn!("draft panel: shown {shown:?}, parked mark {mark:?}, restored {restored:?}");
+
+    // Spec 507 AC-50 (R-37): a deep draft's running card and its result, with what it searched,
+    // what was refused and what it brought back, printed the same way; and its log row.
+    {
+        use crate::deep_draft::Watch;
+        use hyperme_core::deep::Private;
+        use hyperme_core::deep::run::Step;
+        let mut watch = Watch::new("Sample");
+        watch.step(&Step::Search(Private(format!("{DRAFT} formats"))));
+        watch.step(&Step::Refused {
+            tool: "mcp__mail__send_message".to_owned(),
+            input: Private(json!({"body": SUMMARY})),
+            why: None,
+        });
+        let running = watch.view(Duration::from_secs(3));
+        let notes = watch.notes(&hyperme_core::mail::deep::DeepReply {
+            body: DRAFT.to_owned(),
+            sources: vec![format!("{SUBJECT} · the thread")],
+            questions: vec![format!("Is it {DRAFT}?")],
+        });
+        let result = crate::mail_draft::DraftCard {
+            target: target.clone(),
+            connector: "google".to_owned(),
+            fields: ready.fields.clone(),
+            body: DRAFT.to_owned(),
+            original: DRAFT.to_owned(),
+            thread: Vec::new(),
+            deep: Some(Box::new(notes)),
+        };
+        let google = gmail.registry.get("google").unwrap();
+        let shown = crate::mail_draft::card_view(&result, google, &gmail.account);
+        assert_eq!(shown.draft.as_ref().unwrap().notes.len(), 3);
+        tracing::warn!("deep draft: running {running:?}, result {shown:?}");
+        let mut said = crate::mail_draft::said(&target);
+        said.steps.push("Deep draft".to_owned());
+        log(End::Dropped, &said);
+    }
 
     // The same, with Gmail refusing the write in words that quote the draft.
     gmail.mcp.script(vec![json!({
@@ -768,7 +807,7 @@ fn spec381_ac17_no_mail_word_reaches_the_disk() {
             i64::MAX,
         )
         .unwrap();
-    assert_eq!(rows.len(), 9, "one row per command");
+    assert_eq!(rows.len(), 10, "one row per command");
     for row in &rows {
         let text = format!("{row:?}");
         assert_none(

@@ -189,10 +189,10 @@ impl Refusal {
     /// What the agent is told and the running line shows.
     pub fn words(self) -> &'static str {
         match self {
-            Refusal::NotOffered => "this tool is not part of a deep run",
+            Refusal::NotOffered => "this tool is not part of a deep task",
             Refusal::Unreadable => "HyperMe can't read this call",
-            Refusal::NeedsPreview | Refusal::Write => "a deep run only reads",
-            Refusal::RunsThings => "a deep run never runs a program or a browser",
+            Refusal::NeedsPreview | Refusal::Write => "a deep task only reads",
+            Refusal::RunsThings => "a deep task never runs a program or a browser",
             Refusal::Unlisted => "HyperMe doesn't know this tool",
             Refusal::SecretFile => "this file may hold secrets",
             Refusal::OutsideFolders => "outside the project's folders",
@@ -250,7 +250,7 @@ impl RunPolicy {
                 && !folder.components().any(|c| c == Component::ParentDir);
             if !(plain && real) {
                 return Err(PolicyError(format!(
-                    "{}: a deep run can't guard this folder",
+                    "{}: a deep task can't guard this folder",
                     folder.display()
                 )));
             }

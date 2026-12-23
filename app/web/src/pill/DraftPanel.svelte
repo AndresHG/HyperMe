@@ -15,6 +15,8 @@
   const draft = $derived(card.draft ?? null);
   const editing = $derived(Boolean(draft?.editing));
   const working = $derived(card.working != null);
+  // Spec 507: a deep draft's run. Its lines change while it lives, and its button stops it.
+  const deep = $derived(card.working === 'deep');
 
   // Spec 381 R-17, R-18 (owner, 4 December 2026): the Edit form. The panel takes focus only
   // while it is open; ⌘↵ applies and the Draft is built again, Esc leaves it as it was.
@@ -131,6 +133,10 @@
     return out;
   };
 
+  // Spec 507 R-32: what to look at twice in a line of the agent's, marked in the plain text.
+  const found = (text: string, marked: string[]) =>
+    pieces(text, [...marked].sort((a, b) => text.indexOf(a) - text.indexOf(b)));
+
   // Answer 2: the keys' hint sits in the note line, never in a button, and fades by opacity only
   // when the keys go, so nothing moves. Answer 3: the form's hint shows while it holds the
   // keyboard. Without Accessibility the keys cannot be held, and the line says so (as Card.svelte).
@@ -141,8 +147,8 @@
       : unavailable
         ? 'Keys need Accessibility · click'
         : draft
-        ? [draft.ready && '↵ Save', '⌘K More', 'esc Drop'].filter(Boolean).join(' · ')
-        : [card.main && `↵ ${card.main}`, 'esc Close'].filter(Boolean).join(' · '),
+        ? [draft.ready && '↵ Save', card.second && `⌘↵ ${card.second}`, '⌘K More', 'esc Drop'].filter(Boolean).join(' · ')
+        : [card.main && `↵ ${card.main}`, deep ? 'esc Stop' : 'esc Close'].filter(Boolean).join(' · '),
   );
   const hintShown = $derived(editing ? formFocused && pageFocused : keys === 'held' || unavailable);
   // Once the hint has shown for this card, its line keeps its height after it fades.
@@ -219,6 +225,17 @@
         <div class="more-actions">
           <Button onclick={() => commands.cardDraftOpenThread(card.serial)}>Open in Gmail</Button>
         </div>
+        {#if draft.notes.length}
+          <!-- Spec 507 R-32: a deep draft's lists, as plain text: never a link. -->
+          <div class="notes">
+            {#each draft.notes as list, i (i)}
+              <h2>{list.title}</h2>
+              {#each list.lines as line, j (j)}
+                <div class="listed">{#each found(line.text, line.marked) as piece, k (k)}{#if piece.blank}<span class="marked">{piece.text}</span>{:else}{piece.text}{/if}{/each}{#if line.words.length}{` · ${line.words.join(', ')}`}{/if}</div>
+              {/each}
+            {/each}
+          </div>
+        {/if}
       {/if}
     </div>
     {#if marked}
@@ -231,7 +248,7 @@
     {/if}
   {:else}
     <!-- Answer 4: a state's words at the top of the middle, on the 16 pt edge, in its tone. -->
-    <div class="middle state {card.tone}" class:quiet={working}>
+    <div class="middle state {card.tone}" class:quiet={working} class:run={deep}>
       {#each card.lines as line, i (i)}<div class="state-line">{line}</div>{/each}
     </div>
   {/if}
@@ -249,9 +266,10 @@
       <Button variant="primary" disabled={!draft.ready} onclick={() => commands.cardCommandMain(card.serial)}>{card.main}</Button>
       <Button onclick={() => commands.cardDraftEdit(card.serial)}>Edit</Button>
       <Button onclick={() => commands.cardCommandMore(card.serial)}>More</Button>
+      {#if card.second}<Button onclick={() => commands.cardCommandSecond(card.serial)}>{card.second}</Button>{/if}
       <span class="end"><Button onclick={() => commands.cardDraftDrop(card.serial)}>Drop</Button></span>
     {:else}
-      {#if working}
+      {#if working && !deep}
         <!-- Answer 4: while writing or saving, the bar is there, disabled. -->
         <Button variant="primary" disabled>Save</Button>
         <Button disabled>Edit</Button>
@@ -259,7 +277,7 @@
       {:else if card.main}
         <Button variant={card.tone === 'quiet' ? 'default' : 'primary'} onclick={() => commands.cardCommandMain(card.serial)}>{card.main}</Button>
       {/if}
-      <span class="end"><Button onclick={() => commands.cardDraftClose(card.serial)}>Close</Button></span>
+      <span class="end"><Button onclick={() => commands.cardDraftClose(card.serial)}>{deep ? 'Stop' : 'Close'}</Button></span>
     {/if}
   </div>
 </div>
@@ -280,6 +298,10 @@
   .draft-text { flex: 1; min-height: 0; overflow-y: auto; padding: var(--space-2) var(--space-4); line-height: var(--leading-line); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
   .draft-text mark { background: var(--color-accent-soft); color: var(--color-accent-text); border-radius: var(--radius-small); padding: 0 var(--space-1); }
   .more-actions { display: flex; gap: var(--space-2); padding: 0 var(--space-4) var(--space-2); }
+  /* Spec 507 R-32: the lists take at most ten lines, then scroll by themselves. */
+  .notes { flex: none; max-height: calc(10 * var(--leading-line)); overflow-y: auto; padding: 0 var(--space-4) var(--space-2); font-size: var(--text-subheadline); line-height: var(--leading-line); color: var(--color-label-secondary); overflow-wrap: anywhere; user-select: text; }
+  .notes h2 { margin: 0; font: var(--weight-semibold) var(--text-subheadline) var(--font-system); line-height: var(--leading-line); color: var(--color-label); }
+  .notes .marked { color: var(--color-orange-text); }
   /* Answer 8: at most four 20 pt lines, then the block scrolls by itself. */
   .marks { flex: none; max-height: calc(4 * var(--leading-line)); overflow-y: auto; padding: 0 var(--space-4); border-top: var(--border-width) solid var(--color-separator); font-size: var(--text-subheadline); }
   .mark { line-height: var(--leading-line); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--color-label-secondary); }
@@ -298,6 +320,9 @@
   .state-line { line-height: var(--leading-line); overflow-wrap: anywhere; }
   .state.quiet, .state.quiet .state-line { color: var(--color-label-secondary); }
   .state.failed .state-line { color: var(--color-red-text); display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  /* Spec 507 R-19: the run's lines, the time and the last step first. */
+  .state.run { overflow-y: auto; }
+  .state.quiet.run .state-line:first-child { color: var(--color-label); }
   /* Answer 9: one left-aligned line, the hint at its right; no height when it has nothing. */
   footer { flex: none; display: flex; align-items: center; gap: var(--space-2); min-height: var(--leading-line); padding: var(--space-1) var(--space-4); font-size: var(--text-subheadline); line-height: var(--leading-line); color: var(--color-label-secondary); }
   footer.silent { min-height: 0; height: 0; padding-block: 0; overflow: hidden; }

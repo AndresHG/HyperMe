@@ -3051,6 +3051,7 @@ mod tests {
             body: "Hi Alex, we pay on [date].".to_owned(),
             original: "Hi Alex, we pay on [date].".to_owned(),
             thread: Vec::new(),
+            deep: None,
         };
         let app = Rows::default();
         let said = crate::mail_draft::said(&target);

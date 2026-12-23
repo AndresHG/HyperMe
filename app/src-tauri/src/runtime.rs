@@ -1974,7 +1974,7 @@ fn show_card_as(
         #[cfg(target_os = "macos")]
         if update
             && let pill::Card::Command(view) = &card
-            && shared.command.current() != Some(view.serial)
+            && !may_update(&shared, view)
         {
             return CardFate::Refused;
         }
@@ -2067,7 +2067,7 @@ fn show_card_as(
     #[cfg(target_os = "macos")]
     if update
         && let pill::Card::Command(view) = &card
-        && lock(app).command.current() != Some(view.serial)
+        && !may_update(&lock(app), view)
     {
         return CardFate::Refused;
     }
@@ -2117,6 +2117,19 @@ fn show_card_as(
         }
     });
     CardFate::Shown
+}
+
+/// Whether an update of a command card may be drawn: its card still holds its step, or is a deep
+/// draft's running card (spec 507 R-19), which holds none.
+#[cfg(target_os = "macos")]
+fn may_update(shared: &Shared, view: &pill::CommandView) -> bool {
+    let deep = Some(pill::Working::Deep);
+    shared.command.current() == Some(view.serial)
+        || (view.working == deep
+            && matches!(
+                shared.card.card(),
+                Some(pill::Card::Command(on)) if on.working == deep && on.serial == view.serial
+            ))
 }
 
 /// How often a card's linger looks whether the dictation it waits for is over (issue 561).
@@ -2588,8 +2601,52 @@ pub fn draft_asked(
             parked_changed(app, &shared, false);
             Err(back)
         }
-        Err(crate::mail_draft::OpenDraft::Writing) => Err(None),
+        Err(crate::mail_draft::OpenDraft::Writing) => {
+            // A deep draft's run comes back as it is now (spec 507 R-45).
+            let run = shared.draft_writes.run_view().cloned();
+            Err(run.map(|view| Box::new((crate::voice_commands::Step::Notice(None), view))))
+        }
     }
+}
+
+/// The state of the write in flight, to show again: a deep draft's run as it is now, or
+/// "Writing a draft…".
+pub fn writing_view(app: &AppHandle) -> pill::CommandView {
+    let run = lock(app).draft_writes.run_view().cloned();
+    run.unwrap_or_else(crate::mail_draft::writing)
+}
+
+/// The write `id` is a deep draft's run (spec 507): its card shows, and `say` is held until the
+/// run is over or stopped. Nothing when it was stopped already: then `say` goes.
+pub fn deep_run_begins(
+    app: &AppHandle,
+    id: u64,
+    say: tokio::sync::mpsc::Sender<hyperme_platform::agent::Say>,
+    view: pill::CommandView,
+) {
+    if lock(app).draft_writes.runs(id, say, view.clone()) {
+        show_command_notice(app, view);
+    }
+}
+
+/// The card of the run `id` changed: drawn in its place while it is the one on the panel, and
+/// kept for when it is asked for again.
+pub fn deep_run_moved(app: &AppHandle, id: u64, mut view: pill::CommandView) {
+    {
+        let mut shared = lock(app);
+        if !shared.draft_writes.moved(id, view.clone()) {
+            return;
+        }
+        match shared.card.card() {
+            Some(pill::Card::Command(on)) if on.working == Some(pill::Working::Deep) => {
+                view.serial = on.serial;
+                view.keys_until = on.keys_until;
+                view.note = on.note.clone();
+            }
+            _ => return,
+        }
+    }
+    show_card(app, pill::Card::Command(view), true);
 }
 
 /// A write of the Draft already open starts (↵ on "Read this thread?", Retry): its id, or `None`
@@ -2602,10 +2659,11 @@ pub fn draft_write_begins(app: &AppHandle, account: &str) -> Option<u64> {
 /// longer draft (`may` answers no) ends, on the panel, parked or still being written; its card
 /// settles if it is still on screen.
 pub fn end_drafts_of(app: &AppHandle, may: impl Fn(&str) -> bool) {
-    let (mut ending, generation) = {
+    let (mut ending, generation, stopped) = {
         let mut shared = lock(app);
         let writing = writing_shown(&shared);
         let generation = shared.generation;
+        let run = shared.draft_writes.run_view().is_some();
         let s = &mut *shared;
         let ending = crate::mail_draft::end_drafts(
             crate::mail_draft::DraftSlots {
@@ -2621,12 +2679,16 @@ pub fn end_drafts_of(app: &AppHandle, may: impl Fn(&str) -> bool) {
         if ending.parked_changed {
             parked_changed(app, &shared, false);
         }
-        (ending, generation)
+        let stopped = run && shared.draft_writes.run_view().is_none() && !shared.busy;
+        (ending, generation, stopped)
     };
     for step in std::mem::take(&mut ending.steps) {
         crate::voice_commands::dropped(app, step);
     }
-    if ending.writing_closes {
+    if ending.writing_closes && stopped {
+        // Spec 507 R-46.
+        show_command_notice(app, crate::deep_draft::stopped_view());
+    } else if ending.writing_closes {
         // Only the writing state seen under the lock: a newer Draft's is left alone.
         settle_when(app, |shared| {
             shared.generation == generation && writing_shown(shared)
@@ -2710,12 +2772,13 @@ fn dismiss_card_when(
     }
     // Esc on a command's card drops it: nothing more is written (R-19). Never a command whose
     // card came after the key's (#545).
-    let (dropped, parked) = {
+    let (dropped, parked, stopped) = {
         let mut shared = lock(app);
         let shared = &mut *shared;
         if !shown(shared) {
             return false;
         }
+        let run = shared.draft_writes.run_view().is_some();
         // Spec 577 R-15c: closing "Writing a draft…" ends that Draft: its write's result is
         // dropped when it comes, and one already parked behind the state goes now (W3).
         let parked =
@@ -2730,10 +2793,16 @@ fn dismiss_card_when(
         (
             pill::command_dismissed(&shared.card, &mut shared.command, serial),
             parked,
+            run && shared.draft_writes.run_view().is_none() && !shared.busy,
         )
     };
     for step in [dropped, parked].into_iter().flatten() {
         crate::voice_commands::dropped(app, step);
+    }
+    if stopped {
+        // Spec 507 R-20: a deep draft's run says that it was stopped, in its place.
+        show_command_notice(app, crate::deep_draft::stopped_view());
+        return true;
     }
     settle_when(app, |shared| shown(shared) && shared.card.answers(serial));
     true
@@ -3028,6 +3097,11 @@ pub fn show_command_notice(app: &AppHandle, view: pill::CommandView) -> u64 {
     lock(app).generation
 }
 
+/// What is on the panel now, for [`card_still_shown`].
+pub fn shown_now(app: &AppHandle) -> u64 {
+    lock(app).generation
+}
+
 /// Whether the view shown at `generation` is still the one on the panel: nothing has replaced it
 /// or put it away (Esc, a new dictation, another card).
 pub fn card_still_shown(app: &AppHandle, generation: u64) -> bool {
@@ -3054,6 +3128,14 @@ pub fn card_command_main(app: AppHandle, serial: u64) {
 pub fn card_command_second(app: AppHandle, serial: u64) {
     let Some(step) = lock(&app).command.take_for(serial) else {
         return;
+    };
+    // Deep draft on a quick Draft's card (spec 507 R-4): the card stays until the next is ready.
+    let step = match step {
+        crate::voice_commands::Step::Mail {
+            step: crate::mail_draft::Step::Card(card),
+            said: Some(said),
+        } => return crate::deep_draft::pressed(&app, *card, said),
+        step => step,
     };
     settle(&app);
     tauri::async_runtime::spawn(async move {

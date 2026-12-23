@@ -1025,10 +1025,16 @@ export type CloseOfferView = {
 	question: string,
 };
 
-/**  A voice command's card (spec 27, slice 6): what was understood, and what the keys do. */
+/**
+ *  A voice command's card (spec 27, slice 6): what was understood, and what the keys do. Its
+ *  `Debug` holds none of its lines: a deep draft's are what it asked for (spec 507 R-37).
+ */
 export type CommandCard = CommandCard_Serialize | CommandCard_Deserialize;
 
-/**  A voice command's card (spec 27, slice 6): what was understood, and what the keys do. */
+/**
+ *  A voice command's card (spec 27, slice 6): what was understood, and what the keys do. Its
+ *  `Debug` holds none of its lines: a deep draft's are what it asked for (spec 507 R-37).
+ */
 export type CommandCard_Deserialize = {
 	/**
 	 *  Which card this is: the page sends it back with a click, and only the card on screen is
@@ -1074,7 +1080,10 @@ export type CommandCard_Deserialize = {
 	tone: DraftTone,
 };
 
-/**  A voice command's card (spec 27, slice 6): what was understood, and what the keys do. */
+/**
+ *  A voice command's card (spec 27, slice 6): what was understood, and what the keys do. Its
+ *  `Debug` holds none of its lines: a deep draft's are what it asked for (spec 507 R-37).
+ */
 export type CommandCard_Serialize = {
 	/**
 	 *  Which card this is: the page sends it back with a click, and only the card on screen is
@@ -1839,6 +1848,8 @@ export type DraftCard_Deserialize = {
 	marks: DraftMark[],
 	/**  "Reply-To differs from the sender" and the like: warnings, not blocks. */
 	warnings: string[],
+	/**  A deep draft's lists under ⌘K (spec 507 R-32): empty on any other. */
+	notes: DraftNotes[],
 	/**  ↵ saves: To has someone (R-17). */
 	ready: boolean,
 	/**  ⌘K's actions are open: Open in Gmail (R-18). */
@@ -1881,6 +1892,8 @@ export type DraftCard_Serialize = {
 	marks: DraftMark[],
 	/**  "Reply-To differs from the sender" and the like: warnings, not blocks. */
 	warnings: string[],
+	/**  A deep draft's lists under ⌘K (spec 507 R-32): empty on any other. */
+	notes: DraftNotes[],
 	/**  ↵ saves: To has someone (R-17). */
 	ready: boolean,
 	/**  ⌘K's actions are open: Open in Gmail (R-18). */
@@ -1916,6 +1929,19 @@ export type DraftMark = {
 	text: string,
 	/**  "from the mail" or "not from you or the mail". */
 	words: string,
+};
+
+/**  A line of the agent's, as plain text, with what to look at twice in it and why. */
+export type DraftNote = {
+	text: string,
+	marked: string[],
+	words: string[],
+};
+
+/**  One list a deep draft's card shows under ⌘K: Sources, Open questions or Refused. */
+export type DraftNotes = {
+	title: string,
+	lines: DraftNote[],
 };
 
 /**
@@ -3490,7 +3516,9 @@ export type Working =
 /**  "Writing a draft…": the thread is read and the reply written. */
 "writing" | 
 /**  "Saving…": the one write runs. */
-"saving";
+"saving" | 
+/**  A deep draft's run (spec 507 R-19): its lines change while it lives. */
+"deep";
 
 /* Tauri Specta runtime */
 type EventEmit<T> = [T] extends [null] ? () => Promise<void> : (payload: T) => Promise<void>;
