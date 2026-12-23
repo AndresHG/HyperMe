@@ -1349,7 +1349,7 @@ top_changed() { # <words> <jq change>: that recording is red with those words
 expect 0 "#1273: a list that ends without its newest row is red" top_changed "and r900 under it" '.frames[][5] |= map(if .[0] == "r900" then .[0] = "r42" else . end)'
 expect 0 "#1273: a list that ends without its first day is red" top_changed "first day at its own top" '.frames[][5] |= map(if .[0] == "dToday" then .[0] = "rToday" else . end)'
 expect 0 "#1273: a recording too short to show the list at rest is red" top_changed "still moving in its last" '.frames |= .[:25]'
-top_small() { top_file; jq -c '.frames |= .[17:]' top.json > top2.json; flick_top_verdict top2.json r900 > top.out; [ $? -eq 3 ] && grep -q "^top: 3 frames" top.out; }
+top_small() { top_file; jq -c '.frames = [range(0; 30) as $i | .frames[0]]' top.json > top2.json; flick_top_verdict top2.json r900 > top.out; [ $? -eq 3 ] && grep -q "^top: 30 frames" top.out; }
 expect 0 "#1273: a flick that moved under 200 pt is not measured" top_small
 # The finger must leave the list above where it folds (about 700 pt), and the momentum (0.8 of the
 # finger's points in Gesture.swift) must be enough for the rest.
