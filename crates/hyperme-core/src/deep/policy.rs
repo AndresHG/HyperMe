@@ -312,6 +312,11 @@ impl RunPolicy {
         })
     }
 
+    /// The project's folders, never none: the first is the one the agent starts in.
+    pub fn folders(&self) -> &[PathBuf] {
+        &self.folders
+    }
+
     /// The command line's deny list (R-15): what Claude Code itself refuses, before [`decide`]
     /// is asked. Everything here is refused by [`decide`] too; `decide` also refuses more.
     pub fn denied_tools(&self) -> Vec<String> {
