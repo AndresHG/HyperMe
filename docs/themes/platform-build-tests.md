@@ -86,6 +86,14 @@ of a public release ([RELEASING.md](../RELEASING.md)); this file links to both.
   `tasks::LiveSettings`, `connectors::Disconnecting`, `runtime::CardPanel`). The verifier's named
   mutation of each line is applied by hand and turns a test red; `mutants.yml` runs on the diff.
   What stays untested is the app's own implementation of each trait, one call per method.
+- An engine in a test binary that reads traces runs under a subscriber of its own
+  ([#1279](https://github.com/AndresHG/hyperme/issues/1279)). `tracing` decides once per process
+  whether a span is wanted, when a thread first reaches it; with one subscriber alive it asks only
+  that thread's own. An engine without one, in a parallel test, switched the dictation's spans off
+  for a replay beside it: the text was pasted and its timings were missing. The replay now holds a
+  second subscriber for its whole run (`tests/replay_timing.rs` forces that order). The app has
+  one subscriber for the whole process, installed before the engine starts, so its dictations
+  cannot meet this (`hyperme-core/tests/trace_install.rs`).
 - The harness's glue (T-13, [#808](https://github.com/AndresHG/hyperme/issues/808),
   [#817](https://github.com/AndresHG/hyperme/issues/817)): both replay paths, frames and late
   input, start a sample through one step (`replay::start`): drain, key-down, wait for Recording.
