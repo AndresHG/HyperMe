@@ -272,3 +272,33 @@ Seconds: the parts one after the other, repeated answers included, averaged over
 
 **What weakens it.** One run judged. The judge comes from the same maker as Haiku and Sonnet, and wrote the keys. Judges differ on small matters, such as when half a key fact counts; that is the same for every model within a text. Invented texts are cleaner than real talk: on the
 owner's real sources Haiku and Sonnet both did worse than on invented ones.
+
+## 10. The cheapest next tests (proposed, nothing decided)
+
+No paid run starts without the owner's yes, and no model counts as chosen. Costs are worked out from what the first run really paid for each meeting. They leave out OpenRouter's fee for buying credit.
+
+**Already known without paying.** If a meeting takes as long as its slowest part, the answers we have give this:
+
+| Model | Slowest part of a meeting, median and worst | Meetings under 60 s |
+| --- | --- | --- |
+| Sonnet | 33 s, 41 s | 4 of 4 |
+| Luna | 47 s, 58 s | 12 of 12 |
+| Gemini | 49 s, 56 s | 4 of 4 |
+| Haiku | 52 s, 67 s | 10 of 12 |
+| Qwen | 91 s, 192 s | 0 of 12 |
+| Mistral | 236 s, 272 s | 0 of 12 |
+
+So sending the parts together probably meets the 60 seconds with Luna and Sonnet. It is an estimate: the parts were never sent at the same time. **The catch is quality.** Today each part is told what the earlier ones found, which is how a later part knows a name
+or sees that a date has changed. Sent together, they lose that, so the test has to look at the facts as well as the clock.
+
+| Test | What it answers | What runs | Cost, USD | Also needs |
+| --- | --- | --- | --- | --- |
+| **1. Parts together** | Is it under 60 s, and does it lose facts? | Luna, the same four long meetings, three times | **about 0.15** (once: 0.05) | A small change to the test program; about 500 facts judged |
+| **2. More long meetings** | Luna or Sonnet? | Four new long meetings, once each with both | **about 1.10** (Luna 0.05, Sonnet 1.03) | Writing the meetings and their keys, in sessions; about 400 facts judged |
+| 2b. The same, three times each | The same, with the spread between runs | As above, three times | about 3.25 | About 1,200 facts judged |
+| **1 and 2 in one run** | Both | Test 1, and test 2 once | **about 1.25** | Both of the above |
+
+**Recommended: 1 and 2 in one run, with a hard stop at USD 2.** What it may not settle: with eight long meetings instead of four, the interval between Luna and Sonnet should shrink by about a third, and it may still not rule out a loss of 5 points of the critical facts. If so, the rule of section 3 stands: "not decided", and the
+more accurate one is the default. New meetings help more than new runs of the same ones, because the texts differ more than the runs do.
+
+Judging uses the weekly plan, not money. Runs 2 and 3 of Luna and Haiku, already paid, are judged first, after the plan's reset on 25 December.
