@@ -368,7 +368,7 @@
   <span class="time">{timeFormat.format(t.updated_ms)}</span>
 {/snippet}
 
-<section id="chat" aria-labelledby="chat-title">
+<section id="page-chat" aria-labelledby="chat-title">
   <header>
     <div>
       <h1 id="chat-title">Chat</h1>
@@ -527,7 +527,7 @@
 <style>
   /* One column for the conversation, centred and of a readable width (L-3); the page itself
      spans Home's whole content area, unlike the other sections' 860-point limit. */
-  #chat { display: flex; flex-direction: column; height: 100%; max-width: none; }
+  #page-chat { display: flex; flex-direction: column; height: 100%; max-width: none; }
   .tools { display: flex; align-items: center; gap: var(--space-2); flex: none; }
   .anchor { position: relative; }
   .confirm { display: flex; gap: var(--space-1); }

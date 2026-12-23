@@ -35,7 +35,7 @@ From `master` at 5ad51d7. Q-1 to Q-3 were all answered "A" on 8 December 2026
 | 1 | Built: PR 700, merged 8 December 2026. AC-7's run, step 4, the binary symbol check and AC-5's CI job were deferred to [#702](https://github.com/AndresHG/hyperme/issues/702) (0.3.1) |
 | 1b | Built in [#753](https://github.com/AndresHG/hyperme/issues/753): `run --input-delay-ms N` behind the harness's own `input-delay` feature, AC-10 by `replay::an_input_delay_cuts_the_lead` (in the replay suite); the live run on his samples waits for his yes (P5) |
 | 2 | Not started: no `budgets.rs` on `master`. In 0.3.1: [#754](https://github.com/AndresHG/hyperme/issues/754) |
-| 2b | Not started. #645's fix merged (PR 720), so it waits on slice 2 only |
+| 2b | Half built in [#1224](https://github.com/AndresHG/hyperme/issues/1224): the kind on the trace (`mic_start.input`). Left: key-down per kind in the report ([#860](https://github.com/AndresHG/hyperme/issues/860)) |
 | 3 | Built in [#755](https://github.com/AndresHG/hyperme/issues/755): `scripts/rig-ledger.sh`, its test, the CI step `spec tags`, `see` and the JSON report in `app/ui-tests/`. CI does not yet upload its reports for the ledger to read ([#764](https://github.com/AndresHG/hyperme/issues/764)); until it does, the ledger reads local runs |
 | 4 | Not started: no `pages-look` job on `master` |
 | 5 | Done in its pull request for [#756](https://github.com/AndresHG/hyperme/issues/756) (0.3.1), waiting for the verifier and merge: `rig/probe/`, the workflow `rig-probe.yml`, the answers in `docs/results/2026-12-09-rig-probe.md` and `design.md` section 8.1. The driver's plugins stay on the unmerged branch `rig/756-wdio-plugins` |

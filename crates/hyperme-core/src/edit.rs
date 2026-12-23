@@ -41,10 +41,19 @@ pub fn length(selection: &str, edit: &config::Edit) -> Length {
 /// The edit's deadline for a selection of `words` words (R-24): the base, plus the per-100-words
 /// share, at most the cap.
 pub fn deadline(words: usize, edit: &config::Edit) -> Duration {
-    let grown = edit
-        .deadline_ms
-        .saturating_add((words as u64).saturating_mul(edit.deadline_ms_per_100_words) / 100);
-    Duration::from_millis(grown.min(edit.deadline_max_ms))
+    grown(
+        words,
+        edit.deadline_ms,
+        edit.deadline_ms_per_100_words,
+        edit.deadline_max_ms,
+    )
+}
+
+/// A deadline that grows with the text: `base_ms`, plus `per_100_ms` for each 100 words, at most
+/// `max_ms`. A dictation's cleanup shares it (#1233 AC-8).
+pub(crate) fn grown(words: usize, base_ms: u64, per_100_ms: u64, max_ms: u64) -> Duration {
+    let grown = base_ms.saturating_add((words as u64).saturating_mul(per_100_ms) / 100);
+    Duration::from_millis(grown.min(max_ms))
 }
 
 /// What the model's answer comes to.

@@ -18,6 +18,10 @@ bubble-label-96-light.png
 bubble-label-96-dark.png
 bubble-hands-free-96-light.png
 bubble-hands-free-96-dark.png
+bubble-countdown-96-light.png
+bubble-countdown-96-dark.png
+bubble-countdown-hands-free-96-light.png
+bubble-countdown-hands-free-96-dark.png
 bubble-hover-96-light.png
 bubble-hover-96-dark.png
 hyper-rest-72-light.png

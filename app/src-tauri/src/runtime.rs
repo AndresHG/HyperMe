@@ -756,10 +756,12 @@ async fn press_keys(events: mpsc::Sender<Event>, presses: Vec<(Duration, Duratio
     let started = tokio::time::Instant::now();
     for (at, hold) in presses {
         tokio::time::sleep_until(started + at).await;
+        let pressed = std::time::Instant::now();
         if mark {
             hyperme_platform::perf_marks::mark("press");
         }
         let _ = events.send(Event::KeyDown).await;
+        let _ = events.send(Event::PressedAt(pressed)).await;
         tokio::time::sleep(hold).await;
         let _ = events.send(Event::KeyUp).await;
     }
@@ -1222,6 +1224,7 @@ async fn show_statuses(app: AppHandle, mut statuses: mpsc::UnboundedReceiver<Sta
         }
         match status {
             Status::Transcribing if released.is_none() => released = Some(Instant::now()),
+            Status::Ending { left_s, .. } => bubble_countdown(&app, left_s as u8),
             Status::Done { .. } => {
                 if let Some(at) = released.take() {
                     let ms = at.elapsed().as_millis() as u64;
@@ -1425,6 +1428,19 @@ fn bubble_level(app: &AppHandle, gate: &mut crate::native_bubble::LevelGate, lev
     let _ = app.run_on_main_thread(move || {
         crate::native_bubble::mac::with_native(|b| {
             hyperme_platform::native_bubble::Bubble::set_level(b, level);
+        });
+    });
+}
+
+/// The last seconds of a dictation, in Hyper's own pill (#1233). On the main thread in order with
+/// the activities, so a dictation that has ended has already taken the countdown away.
+fn bubble_countdown(app: &AppHandle, left_s: u8) {
+    if !crate::native_bubble::mac::active() {
+        return;
+    }
+    let _ = app.run_on_main_thread(move || {
+        crate::native_bubble::mac::with_native(|b| {
+            hyperme_platform::native_bubble::Bubble::set_countdown(b, left_s);
         });
     });
 }
@@ -4888,6 +4904,9 @@ mod tests {
             (Event::CommandKeyDown, true)
         );
         assert_eq!(command_key_event(Event::KeyUp), (Event::KeyUp, false));
+        // #1224 AC-10: the command key's press time reaches the engine as the dictation key's.
+        let pressed = Event::PressedAt(std::time::Instant::now());
+        assert_eq!(command_key_event(pressed.clone()), (pressed, false));
     }
 
     /// T-11 AC-3 (#836 item 3, spec 577 R-15c, W2): as a command's card is armed, the result of
