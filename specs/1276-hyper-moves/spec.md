@@ -253,6 +253,10 @@ Slice 1 first adds `GET /rig/hyper`: moves asked for, played and dropped, the st
 the bubble's words, frame, side and keys, and the time left. The first of slices 2 and 4 adds `POST /rig/full-screen/on` and `/off` for the end
 to end tests, and `live::full_screen_is_seen`, where the fixture really enters and leaves full screen.
 
+**Owed before slice 1 is done.** The awake signal's rules and its relay to the scheduler have unit tests; where the app uses them does not yet:
+the read at launch, `DisplaysOn` after a late build and on a screen change, awake sent to a bubble built late, and the reset by a dictation, a click, a
+right-click or a drag. `GET /rig/hyper` checks those that the rig can cause; a real lock, sleep and display change are a live check.
+
 - AC-1 (R-1, R-3, R-4): from every move and state, dictating leaves only the pill's layers in the same turn; a move asked for while dictating, dragged, hidden or locked is dropped; at-rest moves alone stop when rest is not allowed.
   [check: HyperMovesTests::testDictationEndsEverything, HyperMovesTests::testNothingPlaysWhenItMayNot]
 - AC-2 (R-1): the dictation key in the middle of a bell, asleep, and with a bubble showing records and pastes as usual. [check: live::dictation_during_a_move]
