@@ -161,7 +161,9 @@ Settings) and does not rewrite it.
   it with **the same adapter and `decide` the app uses**, and writes a record only when every row passes:
   the version, the program's resolved path, size and date, and a **fingerprint of HyperMe's own side** (the
   table of `decide`, the flags, the settings, the environment, as templates without real folder paths), so a changed policy voids it with nobody
-  having to remember. **[23 Dec]** Built stricter: it is a hash of the source files that hold them, so any change there voids the record. The record goes to the data folder the check is given; the installed app and a test
+  having to remember. **[23 Dec]** Built stricter: it is a hash of the source files that hold them, so any change there voids the record: the
+  policy and adapter, the presets, the runner and the check itself. The old record is removed before a check starts. A proxy of the check's own
+  refuses everything but the stand-in, and says who was asked for. The record goes to the data folder the check is given; the installed app and a test
   copy have different ones. No login, no spend, under a minute. Before each run HyperMe compares the
   installed program with the record. Anything different, or no record, and the start card says "Claude Code
   2.1.360 is not checked yet" and Enter is refused. No build has a way round it. In the trial the
@@ -270,7 +272,7 @@ Settings) and does not rewrite it.
   tool**. Its call becomes an ask (R-21 to R-31), unless `decide` refuses it: a name of R-16, an
   argument holding a secret-file path or a path outside the project's folders (symbolic links
   resolved first, so a link inside a folder that points outside it or at a secret file counts as
-  outside or secret; `decide` is given the resolved paths and touches no disk itself), or a call while the ask cap (R-29) is reached.
+  outside or secret; `decide` is given the resolved paths and touches no disk itself; **[23 Dec]** in a file tool a path holding `://` is a path like any other), or a call while the ask cap (R-29) is reached.
 - **R-18.** HyperMe never sends Claude Code a permission update (`updatedPermissions` or a
   suggestion it could save to its own settings): an allow is for one call only.
 
@@ -280,7 +282,8 @@ Settings) and does not rewrite it.
   or outputs. Each web search query and fetched address shows as it happens. Each refusal shows as
   it happens, those Claude Code made itself included (an error result for a call `decide` never saw).
 - **R-20.** Esc on the running line stops the run: a stop to its process group, a kill after 2 s,
-  open asks answered as refused, the queue dropped, "Stopped. Nothing was saved."
+  open asks answered as refused, the queue dropped, "Stopped. Nothing was saved." **[23 Dec]** Neither Esc nor the hard limit (R-30) waits for
+  a call that is being decided, and Esc during the last call still ends as stopped.
 
 ### Asks: the question card (owner, 6 December 2026)
 
@@ -634,6 +637,9 @@ the newest was 2.1.355. Where this differs from the 6 December list above, this 
 - **Mods** [plugins/mods] are new: plugins whose code runs inside Claude Code and may answer for a tool
   call. `--restricted` did not load a user's plugin (P-6), `disableAllHooks` stops their hooks, R-12a
   refuses any that is not built in.
+- **macOS permissions [23 Dec].** A program HyperMe starts may count as HyperMe for the Mac's privacy permissions, so the
+  agent and the user's MCP servers may run with its Accessibility and Microphone grants. Argued in review, not tested:
+  slice 8 checks it before the owner's step.
 - **`--bare`** "will become the default for `-p` in a future release" [headless] still stands, and reads only
   an API key.
 - **Sign-in on this Mac:** `claude auth status --json` says `loggedIn: false`. The desktop app's login is

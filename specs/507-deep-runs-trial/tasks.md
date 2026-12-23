@@ -93,6 +93,12 @@ the real Claude Code on this Mac, in place of Anthropic. Fixtures are invented.
   `mcp_program.rs`. Each row has a fault of the fake agent that breaks it, and a test that goes through them all.
   Two rows came from slice 2's reviews: a PDF or a picture closes the user's servers and does not end the run, and so
   does a PDF without its ending, unless it is read as plain words or not at all.
+  Its own review added: every shape of the secret names, a stored yes to every tool, a server's note named in a mail, new
+  settings files, and that the task is kept nowhere.
+- **Left to later slices by slice 4's review:** slice 6 proves that the result line alone tells "not signed in" and "plan
+  limit" apart (AC-49), or passes on a failure kind from standard error, which the runner now drops whole. Slice 8 checks
+  whether the agent gets HyperMe's own macOS permissions, and looks in `/tmp` for files the real program leaves. The task's
+  text may tell the agent to open PDFs and pictures last, since they close the web and the connectors.
   The agent is started with tokio's `process`, which brings one small crate
   (`signal-hook-registry`, MIT OR Apache-2.0). Unix only: Windows needs job objects in place of groups.
 - **From slice 1's review, two rows more in the contract check:** Grep prints line numbers when `-n` is left out
