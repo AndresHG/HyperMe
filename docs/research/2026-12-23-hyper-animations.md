@@ -83,14 +83,15 @@ When alerts fire, how far ahead and how they are set is another item, sent to th
 
 He asked for three more things: moves for HyperMe's other features and for the roadmap; a bubble that
 fits its words; and something that shows how long a card stays, as a small filling circle does in
-Wispr Flow (his description, not checked in the app). Drawn on the same page, waiting for his picks.
+Wispr Flow (his description, not checked in the app). Drawn on the same page. **He chose, by button:** the thin line for the time left; coffee, magnifying
+glass, sign and book now; for 0.4, only the headphones.
 
 Drawn, because each says something the user cannot see now:
 
 | Moment | Move | Comes with |
 | --- | --- | --- |
 | The morning card | has a coffee | now |
-| An answer needs the web | looks with a magnifying glass | now |
+| An answer needs the web | looks with a magnifying glass | now, for a user who added a search connector |
 | An action waits for an OK | holds up a sign | now |
 | It learns a word or a fact | writes it in its book | words now, facts in 0.6 |
 | A meeting is transcribed | headphones on, a steady red light | 0.4 |
@@ -107,7 +108,6 @@ part, then "…". The app sizes a card's window in Rust before the page draws th
 spec has to say who measures the words, and test long, short, unbroken and Spanish ones.
 
 **The time left.** An unanswered card leaves after 60 s and an answer after 30 s, and nothing on screen
-says so. Three ways drawn: a circle in the bubble's corner (recommended: it sits with what is about to
-go), a thin line, and a ring around Hyper. The ring reads as "Hyper is busy", so it is better kept for
-work whose length is known. Moving the circle once a second is enough at that size, and it stops while
+says so. Three ways drawn: a circle in the bubble's corner (recommended then), a thin line (chosen), and a ring around Hyper. The ring reads as "Hyper is busy", so it is better kept for
+work whose length is known. Moving it once a second is enough at that size, and it stops while
 the pointer is on the bubble.

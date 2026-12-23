@@ -118,12 +118,12 @@
     <span class="muted">You can also pick Hyper up and drop it.</span>
   </div>
 
-  <h2>New: how long the bubble stays</h2>
+  <h2>How long the bubble stays</h2>
   <p class="muted">Three ways to show the time left. Here it takes 8 seconds; in the app a bubble stays one minute. Put the pointer on a bubble and the time stops.</p>
   <div class="row"><button class="btn plain" id="left">Play the three</button></div>
   <div class="grid" id="leftgrid"></div>
 
-  <h2>New: the bubble takes the size of its words</h2>
+  <h2>The bubble takes the size of its words</h2>
   <p class="muted">The words never change size: 14 for the title, 13 for the rest. The bubble grows with them up to 300 points wide and two lines each, then ends in "…". The buttons and the time are never cut.</p>
   <div class="grid" id="fitgrid"></div>
 
@@ -652,7 +652,7 @@
       { id: 'panel', n: 'Pulls the panel out', d: 'Tugs the panel into view and pushes it away. The panel opens as fast as it does now; Hyper never makes you wait.', was: 'turns and raises a hand', w: 'the panel opens or closes', len: '0.6 s each way', panel: true, a: now.act('openToday'), b: idea('pull') },
     ] },
   ];
-  const FRESH = { t: 'New: moves for the rest of HyperMe', p: 'From what HyperMe does today and what the roadmap plans. Those for a later version would come with that version, not before.', ideas: [
+  const FRESH = { t: 'Moves for the rest of HyperMe', p: 'From what HyperMe does today and what the roadmap plans. Those for a later version would come with that version, not before.', ideas: [
       { id: 'coffee', v: 'Could come now', n: 'Good morning: with a coffee', d: 'Hyper has its coffee while the morning card shows your day.', was: 'only the card', w: 'the morning card, once a day', len: '4 s, once', a: now.none, b: idea('coffee') },
       { id: 'search', v: 'Could come now', n: 'Looking on the web: magnifying glass', d: 'Different from the laptop: you see that it went out to look, not that it is writing.', was: 'nothing on Hyper', w: 'an answer needs the web', len: 'while it looks', a: now.none, b: (h) => { idea('search', null, 'working')(h); h.until = 6; } },
       { id: 'ask', v: 'Could come now', n: 'Needs your OK: holds up a sign', d: 'Something is stopped until you say yes. The one move that asks you for something.', was: 'the amber mark', w: 'an action waits for your OK', len: '3.4 s, once', a: now.mark('connector'), b: idea('ask', 'connector') },
@@ -662,12 +662,12 @@
       { id: 'errand', v: 'With agents, 0.4 and 0.5', n: 'Handed to an agent: sends its dot on an errand', d: 'The dot goes off to do it and Hyper stays with you. When the work is done, the dot comes back with the page.', was: 'not built yet', w: 'Claude Code or Codex works for you', len: 'off, away, back: here in 7 s', a: now.none, b: (h) => { h.play('errand'); h.until = 7; } },
     ] };
   const IDEAS = [...FRESH.ideas, ...GROUPS.flatMap((g) => g.ideas)];
-  const CHOSEN = new Set(['mail-catch', 'rem-bell', 'meet-watch', 'todo-jot', 'work-type', 'done-five', 'done-party', 'err-drop', 'idle-flip', 'idle-ball', 'idle-nap', 'drag', 'panel']);   // owner, 23 December 2026
+  const CHOSEN = new Set(['mail-catch', 'rem-bell', 'meet-watch', 'todo-jot', 'work-type', 'done-five', 'done-party', 'err-drop', 'idle-flip', 'idle-ball', 'idle-nap', 'drag', 'panel', 'coffee', 'search', 'ask', 'learn', 'listen']);   // owner, 23 December 2026
 
   const draw = (g) => `<h2>${g.t}</h2><p class="muted">${g.p}</p><div class="grid">${g.ideas.map((x) => `<article class="idea" id="${x.id}">
     <div class="pair"><div class="desk sw cell"><span class="tag">Today</span></div><div class="desk sw cell"><span class="tag">Idea</span></div></div>
     <div class="body"><h3>${x.n}</h3><p>${x.d}</p><p class="facts">When: ${x.w}. Lasts: ${x.len}.<br>Today: ${x.was}.</p>
-    <div class="foot"><button class="btn plain" data-play="${x.id}">Play both</button>${x.v ? `<span class="when">${x.v}</span>` : `<span class="chosen${CHOSEN.has(x.id) ? '' : ' no'}">${CHOSEN.has(x.id) ? 'Chosen' : 'Not chosen'}</span>`}</div></div></article>`).join('')}</div>`;
+    <div class="foot"><button class="btn plain" data-play="${x.id}">Play both</button><span class="chosen${CHOSEN.has(x.id) ? '' : ' no'}">${CHOSEN.has(x.id) ? 'Chosen' : 'Not chosen'}${x.v && CHOSEN.has(x.id) ? '. ' + x.v : ''}</span></div></div></article>`).join('')}</div>`;
   $('groups').innerHTML = GROUPS.map(draw).join(''); $('fresh').innerHTML = draw(FRESH);
 
   const cards = IDEAS.map((x) => {
@@ -688,7 +688,7 @@
   const SAYS = [{ t: 'Before: a card, and Hyper does nothing', card: true }, { t: 'Chosen: the words come with the move', at: .55 }];
   const RING = '<svg class="ring" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6" stroke="#3a3a42"/><circle class="go" cx="8" cy="8" r="6" stroke="#a996ff" stroke-linecap="round" stroke-dasharray="37.7" stroke-dashoffset="37.7"/></svg>';
   const words = (n, w, how) => { n.innerHTML = `${how === 'ring' ? RING : ''}<b></b>${w[1] ? '<span></span>' : ''}<div><u></u><u>Later</u></div>${how === 'strip' ? '<div class="strip"><i></i></div>' : ''}`; n.querySelector('b').textContent = w[0]; if (w[1]) n.querySelector('span').textContent = w[1]; n.querySelector('u').textContent = w[2]; n.classList.toggle('timed', how === 'ring'); };
-  const fill = (n, k, how) => words(n, WORDS[k], how);
+  const fill = (n, k, how = '') => words(n, WORDS[k], how);
   const hush = (n) => n.classList.remove('on');
   const bubble = (d, cls, what) => { const h = new Hyper7(d, 96, { what }), n = document.createElement('div'); n.className = 'says ' + cls; d.append(n); return { d, h, n, t: -1 }; };
   $('saygrid').innerHTML = SAYS.map((s) => `<article class="idea"><div class="desk sw wide"><span class="tag">${s.t}</span></div></article>`).join('');
@@ -698,7 +698,7 @@
   // The time left, three ways. `u` goes from 0 to 1; the pointer on the bubble stops it.
   const LEFT = [
     { how: 'ring', n: '1. A small circle in the corner', d: 'Fills up, and when it is full the bubble goes. It sits with the words it is about.' },
-    { how: 'strip', n: '2. A thin line along the bottom', d: 'The same, quieter. Easier to miss.' },
+    { how: 'strip', n: '2. A thin line along the bottom (chosen)', d: 'The same, quieter. Easier to miss.' },
     { how: 'round', n: '3. A ring around Hyper', d: 'The easiest to see from far away. It says "Hyper is busy" more than "this bubble is going".' },
   ];
   $('leftgrid').innerHTML = LEFT.map((s) => `<article class="idea"><div class="desk sw wide"></div><div class="body"><h3>${s.n}</h3><p>${s.d}</p></div></article>`).join('');
@@ -719,7 +719,7 @@
     ['No second line', 'other', ['Dictations go through your second provider', '', 'Open']],
   ];
   $('fitgrid').innerHTML = FITS.map((s) => `<article class="idea"><div class="desk sw fit"><span class="tag">${s[0]}</span></div></article>`).join('');
-  const fits = [...document.querySelectorAll('#fitgrid .fit')].map((d, i) => { const x = bubble(d, 'tail', FITS[i][1]); words(x.n, FITS[i][2], 'ring'); x.n.querySelector('.go').setAttribute('stroke-dashoffset', 37.7 * .65); x.h.flag = true; return x; });
+  const fits = [...document.querySelectorAll('#fitgrid .fit')].map((d, i) => { const x = bubble(d, 'tail', FITS[i][1]); words(x.n, FITS[i][2], 'strip'); x.n.querySelector('.strip i').style.transform = 'scaleX(.35)'; x.h.flag = true; return x; });
   $('say').onclick = playSays;
 
   // ---------- The desktop at the top: a sample hour, and a Hyper you can carry ----------
