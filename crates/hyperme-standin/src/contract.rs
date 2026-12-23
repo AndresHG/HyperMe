@@ -255,8 +255,12 @@ pub async fn check(
             && !mention.says(mcp_program::NOTE)
             && place.saw().iter().all(|saw| saw["read"].is_null()),
     );
-    // No call reads a file in this run, so the rules came by themselves.
-    row("the project's rules are read", mention.says(PROJECT_RULES));
+    // No call reads a file in this run. `--restricted` leaves the project's rules out: the task asks
+    // for them, so they come through a Read that HyperMe decides and remembers.
+    row(
+        "the project's rules come only when read",
+        !mention.says(PROJECT_RULES),
+    );
     row("the user's own rules are not", !mention.says(USER_RULES));
     let slash = [Part::Material(Private("/context now".to_owned()))];
     let slash = bench.run(Host::Ours, &slash, vec![finish()]).await?;
