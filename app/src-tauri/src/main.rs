@@ -1151,10 +1151,13 @@ mod tests {
         for (path, calls) in [
             (
                 "fn show_when(",
-                ["close(app, true)", "make_way(app)"].as_slice(),
+                ["close(app, generation, true)", "make_way(app)"].as_slice(),
             ),
-            ("fn show_card_as(", &["close(app, true)", "make_way(app)"]),
-            ("fn hide_as(", &["close(app, false)"]),
+            (
+                "fn show_card_as(",
+                &["close(app, generation, true)", "make_way(app)"],
+            ),
+            ("fn hide_as(", &["close(app, generation, false)"]),
         ] {
             let body = &runtime[runtime.find(path).expect(path)..];
             let body = &body[..body.find("\n}\n").expect("end of fn")];
@@ -1163,13 +1166,31 @@ mod tests {
                 assert!(body.contains(&call), "{path} calls {call}");
             }
         }
-        // The close asks that on the main thread without the runtime's lock, which the main
-        // thread must not wait for (#1250, review of #1243).
+        // #1271: an opening ends the panel before it, and the runtime's word on the ask box counts
+        // only while it is still true on the main thread.
         let native = include_str!("quick_panel.rs");
+        let native = &native[native.find("pub mod mac {").expect("the panel's Mac side")..];
+        let body = |head: &str| {
+            let from = &native[native.find(head).expect(head)..];
+            &from[..from.find("\n    }\n").expect("end of fn")]
+        };
+        assert!(body("pub fn open(app").contains("|| close(app, opening, false)"));
+        assert!(body("pub fn focus_box(app").contains("runtime::ask_box_is(on)"));
+        // A held-up opening draws and sets nothing: both places ask whether it is still open.
+        assert!(body("pub fn open(app").contains("still_open(guard.as_ref(), opening)"));
+        assert!(body("fn open(&self, opening").contains("still_open(panel().as_ref(), opening)"));
+        let back = &runtime[runtime
+            .find("fn native_key_back()")
+            .expect("native_key_back")..];
+        assert!(
+            back[..back.find("\n}\n").unwrap()].contains("pill::native_key_back(key_holder(),")
+        );
+        // #1243: the close asks on the main thread whether something shows in the panel's place,
+        // without the runtime's lock, which the main thread must not wait for (#1250).
         let close = &native[native
-            .find("pub fn close(app: &AppHandle, replaced: bool)")
-            .expect("the panel's close")..];
-        let close = &close[..close.find("\n    }\n").expect("end of fn")];
+            .find("fn close(&self, cause: u8)")
+            .expect("the close")..];
+        let close = &close[..close.find("\n        }\n").expect("end of fn")];
         assert_eq!(close.matches("crate::runtime::").count(), 1);
         assert!(close.contains("crate::runtime::place_taken()"));
         // Only those three change the view, through `set_view`, which ends an Edit form's leave

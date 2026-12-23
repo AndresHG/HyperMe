@@ -28,6 +28,10 @@ Not here: what a card or a page does, which belongs to the theme of its feature.
   frame (2 to 7 pt). Slice 1 builds the child-window path; whether the hide-and-show fallback is
   needed waits for the owner's run B. Linking SwiftUI costs under 0.1 MB at rest, so 7.3 allows
   it, with AppKit still the default.
+  Who owns whether the panel is open: `PANEL` in `quick_panel.rs`, by the view's generation; a
+  close touches only an older opening, and its commands are queued with that state held, so the
+  window follows in order ([#1271](https://github.com/AndresHG/hyperme/issues/1271)). A new way to
+  open or close goes through `open_in` and `close_in`.
 - Hyper, the companion, replaced the logo pill (spec 391, D-9;
   [research](../research/2026-12-03-companion-avatar.md)).
 - The mail Draft opens in the panel beside Hyper, not as a card (owner, 6 December 2026: "Spec

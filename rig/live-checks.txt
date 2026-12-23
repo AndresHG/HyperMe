@@ -93,6 +93,11 @@ live::panel_esc_gives_the_keyboard_back
 # Spec 1049 5.5 (slice 5): a real click in the fixture's field closes the panel and puts the caret
 # there.
 live::panel_click_outside
+# #1271 (spec 1049 R-14b): a real Esc and a real click on Hyper at about the same moment, eight
+# times: each time the window, Rust and Hyper agree on whether the panel is open, and at least twice
+# it opened again; then ⌥Space, a click on Hyper, and a real letter reaches the fixture. The race
+# itself lasts milliseconds: the unit tests of #1271 force it, this shows the app holds together.
+live::panel_closes_and_opens_again
 # Issue 561, spec 1049 AC-9 (slice 5): with the panel opened over the fixture by a real click (not
 # key), a dictation's words are pasted into the fixture's field, not only copied.
 live::panel_dictation_pastes
