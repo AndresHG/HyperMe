@@ -29,7 +29,7 @@ fn decided(seen: &Seen, name: &str, input: &Value) -> Decision {
         &[],
     )
     .expect("the policy");
-    let real = super::super::policy::paths(name, input)
+    let real = super::super::policy::paths(&policy, name, input)
         .into_iter()
         .map(|path| (path.clone(), PathBuf::from("/work/sample").join(path)))
         .collect();
@@ -364,10 +364,7 @@ fn a_contact_of_the_mail_does_not_reach_the_web() {
     }
     let mut seen = Seen::default();
     seen.material("Release 2.3 on 01/12/2026, room 12, 3 people, at 2026-12-01 10:30");
-    assert_eq!(
-        search(&seen, "release 2.3 01/12/2026 room 12"),
-        Decision::Allow
-    );
+    assert_eq!(search(&seen, "news 2.3 of 01/12/2026"), Decision::Allow);
 }
 
 /// AC-59: only a public site over https, whatever form this Mac's address takes.
@@ -757,10 +754,49 @@ fn a_fetching_tools_address_is_found_in_any_field() {
     }
     for input in [
         json!({"url": "example.com"}),
-        json!({"url": "example.com/wiki/File:X?t=10:30"}),
         json!({"url": "", "q": "local time and localhost errors"}),
     ] {
         assert_eq!(decided(&input), Decision::Allow, "{input}");
+    }
+    // With no `https://` it could be a path: asked, not refused.
+    let input = json!({"url": "example.com/wiki/File:X?t=10:30"});
+    assert!(matches!(decided(&input), Decision::Ask(_)));
+}
+
+/// AC-68, R-14a: words stand in an address with a mark between them; they are the same words.
+#[test]
+fn copied_words_joined_by_a_mark_do_not_leave() {
+    let mut seen = Seen::default();
+    seen.material("The quarterly revenue figures are below plan, so keep this quiet.");
+    for mark in [
+        "-", "_", "/", ".", ",", "--", "%2D", "+", "~", "|", "\u{2013}",
+    ] {
+        let words = ["quarterly", "revenue", "figures", "are", "below"].join(mark);
+        for (name, input) in [
+            (
+                "WebFetch",
+                json!({"url": format!("https://example.com/{words}")}),
+            ),
+            ("WebSearch", json!({"query": words})),
+        ] {
+            let call = ToolCall {
+                name,
+                input: &input,
+                real: &Default::default(),
+            };
+            let policy = RunPolicy::new(
+                vec![PathBuf::from("/work/sample")],
+                Default::default(),
+                Vec::new(),
+                &[],
+            )
+            .unwrap();
+            let decision = decide(&call, &policy, &seen, 0);
+            assert!(
+                matches!(decision, Decision::Refuse(_)),
+                "{name} {input}: {decision:?}"
+            );
+        }
     }
 }
 

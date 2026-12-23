@@ -369,6 +369,25 @@ impl RunPolicy {
         Ok(())
     }
 
+    /// Whether a listed tool may take these arguments unasked: each text is words, or one public
+    /// web address. Not the spellings of a path are looked for, which have no end, but what
+    /// cannot be one: no slash, no wildcard, no mark that a program expands, decodes or drops.
+    /// Words may still name a file or a link of the project, so [`paths`] looks those up.
+    fn plain(&self, input: &Value) -> bool {
+        joined(input).is_some()
+            && web::strings(input).iter().all(|text| {
+                (web::public_https(text) && !text.contains('\\'))
+                    || (only_words(text)
+                        && !text.split_whitespace().any(|word| self.names_secret(word)))
+            })
+    }
+
+    /// Whether a word is a secret file's name, with the marks of a sentence around it or not.
+    fn names_secret(&self, word: &str) -> bool {
+        word.split(|c: char| !(c.is_alphanumeric() || "._-".contains(c)))
+            .any(|name| self.secret(&parts_of(name)))
+    }
+
     /// Whether the parts of a pattern are another way to write a secret file.
     fn means_secret(&self, parts: &[String]) -> bool {
         let means = |secret: &str, part: &str| {
@@ -533,6 +552,10 @@ fn answer(call: &ToolCall<'_>, policy: &RunPolicy, seen: &Seen) -> Result<Decisi
             if input.get("-n").is_some_and(|numbers| numbers != true) {
                 return Err(Refusal::Unreadable);
             }
+            let word = |kind: &str| kind.chars().all(|c| c.is_ascii_alphanumeric());
+            if !text("type")?.is_none_or(word) {
+                return Err(Refusal::Unreadable);
+            }
             let base = path_text("path")?.unwrap_or_default();
             search(base, text("glob")?.unwrap_or_default())?;
         }
@@ -556,7 +579,7 @@ fn answer(call: &ToolCall<'_>, policy: &RunPolicy, seen: &Seen) -> Result<Decisi
         "AskUserQuestion" => return Ok(Decision::Ask(Ask::Question)),
         _ => return Err(Refusal::NotOffered),
     }
-    for path in paths(call.name, call.input) {
+    for path in paths(policy, call.name, call.input) {
         policy.path(call, &path)?;
     }
     Ok(Decision::Allow)
@@ -575,19 +598,14 @@ fn answer_mcp(
     // A preset's read asks its own service; any other tool may open files on this Mac.
     if !matches!(kind, Kind::PresetRead) {
         for text in web::texts(call.input) {
-            // `x:\/etc` is an address to one tool and a path to another.
-            let addresses = |text: &str| text.matches("://").count();
-            if climbs(&text)
-                || has_variable(&text)
-                || addresses(&text) < addresses(&text.replace('\\', "/"))
-            {
+            if climbs(&text) || has_variable(&text) {
                 return Err(Refusal::OutsideFolders);
             }
             if candidates(&text).any(|c| names_a_file(c, &text) && policy.secret_as_written(c)) {
                 return Err(Refusal::SecretFile);
             }
         }
-        for path in paths(call.name, call.input) {
+        for path in paths(policy, call.name, call.input) {
             policy.path(call, &path)?;
         }
     }
@@ -618,6 +636,12 @@ fn answer_mcp(
             return Err(Refusal::Carries(carried));
         }
     }
+    // Last, so it takes nothing back: what the text names cannot be told for sure, and the user is
+    // asked as for a tool nobody listed.
+    if matches!(kind, Kind::Listed) && !policy.plain(call.input) {
+        let carries = seen.carried(&outgoing, Own::Nothing);
+        return Ok(Decision::Ask(Ask::UnknownTool { carries }));
+    }
     Ok(Decision::Allow)
 }
 
@@ -635,6 +659,90 @@ pub(super) fn own_server(name: &str) -> Option<&str> {
         .map(|(server, _)| server)
 }
 
+/// Whether a text is words and the marks of a sentence, each read one way only.
+fn only_words(text: &str) -> bool {
+    let mut before = ' ';
+    let mut rest = text.chars().peekable();
+    while let Some(c) = rest.next() {
+        let after = rest.peek().copied().unwrap_or(' ');
+        let fits = match c {
+            // `node.js` and `1.5`, or the end of a sentence; not `.env` nor `..`.
+            '.' => before.is_alphanumeric() && after != '.',
+            '?' => before.is_alphanumeric() && after.is_whitespace() && text.contains(' '),
+            '$' => after.is_ascii_digit(),
+            '%' => !after.is_alphanumeric(),
+            ' ' | '\n' | '\t' => true,
+            c if c.is_ascii() => c.is_ascii_alphanumeric() || ",;:'\"!()-_+#&".contains(c),
+            // A letter that is another one to a program that cleans text (`\u{ff45}`) is none.
+            c => {
+                "¿¡€£–—“”‘’".contains(c)
+                    || (c.is_alphanumeric() && std::iter::once(c).nfkc().eq(std::iter::once(c)))
+            }
+        };
+        if !fits {
+            return false;
+        }
+        before = c;
+    }
+    true
+}
+
+/// How many texts of a call are tried together as one path.
+const JOINED: usize = 16;
+
+/// The paths that two or three texts of a call make together (`{"dir": ".git", "name": "config"}`), in
+/// any order since a field's name tells nothing, and that a list makes as a whole. None when there
+/// are too many to try.
+fn joined(input: &Value) -> Option<Vec<String>> {
+    fn walk(value: &Value, out: &mut Vec<String>) {
+        match value {
+            Value::String(text) => out.push(text.clone()),
+            Value::Array(items) => {
+                let texts: Vec<&str> = items.iter().filter_map(Value::as_str).collect();
+                if texts.len() > 1 {
+                    out.push(texts.join("/"));
+                }
+                items.iter().for_each(|item| walk(item, out));
+            }
+            Value::Object(fields) => fields.values().for_each(|item| walk(item, out)),
+            _ => {}
+        }
+    }
+    let mut parts = Vec::new();
+    walk(input, &mut parts);
+    let mut parts: Vec<String> = parts
+        .iter()
+        .flat_map(|part| web::texts(&Value::from(part.as_str())))
+        .map(|part| match part.trim().trim_end_matches('/') {
+            "" if part.contains('/') => "/".to_owned(),
+            part => part.to_owned(),
+        })
+        // No name of a file or folder is as long as a text.
+        .filter(|part| !part.is_empty() && part.len() <= LONGEST_PATH && !part.contains('\n'))
+        .collect();
+    parts.sort();
+    parts.dedup();
+    if parts.len() > JOINED {
+        return None;
+    }
+    let mut paths = parts.clone();
+    for (i, a) in parts.iter().enumerate() {
+        for (j, b) in parts.iter().enumerate() {
+            // What starts at the root is a path by itself.
+            if i == j || b.starts_with('/') {
+                continue;
+            }
+            paths.push(format!("{a}/{b}"));
+            for (k, c) in parts.iter().enumerate() {
+                if k != i && k != j && !c.starts_with('/') {
+                    paths.push(format!("{a}/{b}/{c}"));
+                }
+            }
+        }
+    }
+    Some(paths)
+}
+
 /// Whether every program reads a path the same way. What some take for an address, a variable, an
 /// escape or a code of another character is no path that can be looked up, so it is refused.
 fn one_meaning(path: &str) -> bool {
@@ -650,7 +758,7 @@ fn one_meaning(path: &str) -> bool {
 
 /// The paths a call names, as written: the caller finds the real place of each for
 /// [`ToolCall::real`]. For a pattern, the folder it starts from.
-pub fn paths(name: &str, input: &Value) -> Vec<String> {
+pub fn paths(policy: &RunPolicy, name: &str, input: &Value) -> Vec<String> {
     let text = |key: &str| input.get(key).and_then(Value::as_str).unwrap_or_default();
     let mut paths = Vec::new();
     let mut from = |base: &str, pattern: &str| {
@@ -681,13 +789,29 @@ pub fn paths(name: &str, input: &Value) -> Vec<String> {
                 let alone = !whole.contains(char::is_whitespace);
                 if !alone && !whole.contains("://") {
                     paths.extend(names_in(whole).into_iter().map(str::to_owned));
+                    // Between quotes or after a colon, more than one word may be one name.
+                    let stretches = whole.split(|c| "\"'`:()“”‘’".contains(c));
+                    let stretches = stretches.map(str::trim).filter(|name| !name.is_empty());
+                    paths.extend(stretches.map(str::to_owned));
                 }
                 paths.extend(
                     candidates(&text)
-                        .filter(|c| alone || c.contains('/') || c.starts_with('~') || *c == "..")
+                        .filter(|c| {
+                            alone || c.contains(['/', '.']) || c.starts_with('~') || *c == ".."
+                        })
                         .map(str::to_owned),
                 );
             }
+            paths.extend(joined(input).unwrap_or_default());
+            // A server may have been started in any of the project's folders.
+            let others = policy.folders.iter().skip(1);
+            let below: Vec<String> = others
+                .flat_map(|folder| {
+                    let relative = paths.iter().filter(|path| !path.starts_with(['/', '~']));
+                    relative.map(move |path| format!("{}/{path}", folder.display()))
+                })
+                .collect();
+            paths.extend(below);
         }
         _ => {}
     }
@@ -712,7 +836,11 @@ fn pattern_folder(pattern: &str) -> String {
 /// between spaces and commas, since Grep's `glob` may hold several. None for one HyperMe does
 /// not read as the agent's search does.
 fn pieces(pattern: &str) -> Option<Vec<String>> {
-    if pattern.contains('\\') || pattern.len() > 1_000 {
+    // `@(..)` is `..` to some that match names. A folder may be called `(group)`.
+    let other_kind = ["@(", "+(", "?(", "*(", "!("]
+        .iter()
+        .any(|mark| pattern.contains(mark));
+    if pattern.contains('\\') || pattern.len() > 1_000 || other_kind {
         return None;
     }
     let mut left = vec![pattern.to_owned()];
@@ -814,15 +942,17 @@ fn climbs(text: &str) -> bool {
     })
 }
 
-/// Whether a text holds `$HOME/x`, a place nobody can look up here. `$5/month` is a price.
+/// Whether a text is `$HOME` or holds `$HOME/x`, a place nobody can look up here. `$5/month` is a
+/// price.
 fn has_variable(text: &str) -> bool {
+    let alone = text.trim();
     text.match_indices('$').any(|(at, _)| {
         let name = &text[at + 1..];
         name.starts_with(|c: char| c.is_alphabetic() || "_{".contains(c))
             && name
                 .split(char::is_whitespace)
                 .next()
-                .is_some_and(|word| word.contains('/'))
+                .is_some_and(|word| word.contains('/') || word.len() + 1 == alone.len())
     })
 }
 

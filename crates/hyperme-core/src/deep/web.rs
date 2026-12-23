@@ -277,7 +277,7 @@ impl Seen {
             // Its words may go, wherever else they stand; what goes on past them may not.
             for text in &self.material {
                 let text: Vec<char> = decoded(text).0.chars().flat_map(plain).collect();
-                let text: Vec<char> = text.into_iter().filter(|c| !spacing(*c)).collect();
+                let text: Vec<char> = text.into_iter().filter(|c| compared(*c)).collect();
                 for words in (LEAST..=MOST).flat_map(|length| text.windows(length)) {
                     runs.remove(words);
                 }
@@ -381,7 +381,7 @@ pub(super) fn public_https(address: &str) -> bool {
 
 /// Every string and number of a call's arguments, then the names of its fields: a text split
 /// over two arguments stays in one piece.
-fn strings(value: &Value) -> Vec<String> {
+pub(super) fn strings(value: &Value) -> Vec<String> {
     fn walk(value: &Value, out: &mut Vec<String>, names: &mut Vec<String>) {
         match value {
             Value::String(text) => out.push(text.clone()),
@@ -489,6 +489,8 @@ pub(super) struct Outgoing {
     /// All of them joined, so text split over two arguments is still found: without case or
     /// spacing.
     plain: Vec<char>,
+    /// Only the letters and digits of `plain`: words stand in an address with any mark between.
+    letters: Vec<char>,
 }
 
 impl Outgoing {
@@ -502,13 +504,18 @@ impl Outgoing {
             }
             texts.push(text);
         }
-        let plain = texts
+        let plain: Vec<char> = texts
             .iter()
             .flat_map(|text| text.chars())
             .flat_map(plain)
             .filter(|c| !spacing(*c))
             .collect();
-        Ok(Outgoing { texts, plain })
+        let letters = plain.iter().copied().filter(|c| compared(*c)).collect();
+        Ok(Outgoing {
+            texts,
+            plain,
+            letters,
+        })
     }
 
     /// The web addresses in them, with or without `https://`.
@@ -579,7 +586,7 @@ impl Outgoing {
     /// Every run of [`LEAST`] to [`MOST`] characters, to look up.
     fn runs(&self) -> HashSet<&[char]> {
         (LEAST..=MOST)
-            .flat_map(|length| self.plain.windows(length))
+            .flat_map(|length| self.letters.windows(length))
             .collect()
     }
 }
@@ -747,6 +754,12 @@ fn spacing(c: char) -> bool {
     c.is_whitespace() || c == '+'
 }
 
+/// Whether a character of a copy is compared: letters and digits, since any mark may stand between
+/// words (`the-first-words`).
+fn compared(c: char) -> bool {
+    c.is_alphanumeric()
+}
+
 /// A character as it is compared: without case or accent, full-width and other forms made
 /// plain, and nothing for one that no one sees, which could hide a copy.
 fn plain(c: char) -> impl Iterator<Item = char> {
@@ -793,13 +806,13 @@ fn shares_run(runs: &HashSet<&[char]>, text: &str) -> bool {
     let text = decoded(text).0;
     // The characters compared, and where each character of the text starts among them. Kept
     // for a stretch of the text at a time, so a long text costs little memory.
-    let mut compared: Vec<char> = Vec::new();
+    let mut run: Vec<char> = Vec::new();
     let mut starts: Vec<usize> = Vec::new();
     let mut space_before = false;
-    let hit = |compared: &[char], starts: &[usize]| {
+    let hit = |letters: &[char], starts: &[usize]| {
         (0..starts.len().saturating_sub(COPIED - 1)).any(|at| {
-            let end = starts.get(at + COPIED).copied().unwrap_or(compared.len());
-            let run = &compared[starts[at]..end.min(starts[at] + MOST)];
+            let end = starts.get(at + COPIED).copied().unwrap_or(letters.len());
+            let run = &letters[starts[at]..end.min(starts[at] + MOST)];
             run.len() >= LEAST && runs.contains(run)
         })
     };
@@ -813,20 +826,20 @@ fn shares_run(runs: &HashSet<&[char]>, text: &str) -> bool {
             continue;
         }
         space_before = space;
-        starts.push(compared.len());
-        compared.extend(letters.filter(|c| !spacing(*c)));
+        starts.push(run.len());
+        run.extend(letters.filter(|c| compared(*c)));
         if starts.len() == 1 << 16 {
-            if hit(&compared, &starts) {
+            if hit(&run, &starts) {
                 return true;
             }
             let keep = starts.len() - COPIED;
             let from = starts[keep];
-            compared.drain(..from);
+            run.drain(..from);
             starts.drain(..keep);
             starts.iter_mut().for_each(|start| *start -= from);
         }
     }
-    hit(&compared, &starts)
+    hit(&run, &starts)
 }
 
 /// The email addresses in a text that [`plain`] made, as [`Outgoing`] would hold them: up to the

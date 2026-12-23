@@ -31,7 +31,7 @@ fn decide_linked(
     seen: &Seen,
     links: &[(&str, &str)],
 ) -> Decision {
-    let real = paths(name, input)
+    let real = paths(policy, name, input)
         .into_iter()
         .map(|path| {
             let place = links
@@ -51,6 +51,11 @@ fn decide_linked(
 
 fn run(policy: &RunPolicy, name: &str, input: Value) -> Decision {
     decide_linked(policy, name, &input, &Seen::default(), &[])
+}
+
+/// Not refused, and not run unasked either: a listed tool whose text may be a path.
+fn asked(decision: Decision) -> bool {
+    matches!(decision, Decision::Ask(Ask::UnknownTool { .. }))
 }
 
 const UNKNOWN: Decision = Decision::Ask(Ask::UnknownTool { carries: None });
@@ -801,7 +806,7 @@ fn an_outside_path_is_found_behind_what_stands_before_it() {
         Decision::Refuse(Refusal::OutsideFolders)
     );
     for text in ["about $5/month", "- pros and/or cons", "-v src/a.rs"] {
-        assert_eq!(decided(text), Decision::Allow, "{text}");
+        assert!(asked(decided(text)), "{text}");
     }
 }
 
@@ -855,9 +860,8 @@ fn what_follows_a_name_hides_no_secret() {
         );
     }
     for text in ["src/a.rs:12", "is it #12?", "ana@example.com", "at 10:30"] {
-        assert_eq!(
-            decided("mcp__files__get_text", text),
-            Decision::Allow,
+        assert!(
+            !matches!(decided("mcp__files__get_text", text), Decision::Refuse(_)),
             "{text}"
         );
     }
@@ -904,14 +908,9 @@ fn what_precedes_a_name_hides_no_secret() {
         "@scope/pkg@1.2.3",
         "10:30/11:30",
         "c++/rust, 50%/month",
-        "std::fs::read",
         "src/**/a.rs",
     ] {
-        assert_eq!(
-            decided("mcp__files__get_text", text),
-            Decision::Allow,
-            "{text}"
-        );
+        assert!(asked(decided("mcp__files__get_text", text)), "{text}");
     }
     // A link of the project is looked up under its own name, marks and spaces in it or around it.
     for (text, link) in [
@@ -925,7 +924,7 @@ fn what_precedes_a_name_hides_no_secret() {
         ("a:b:a:b/link:3", "a:b/link"),
         ("HEAD:@scope/link:12:5", "@scope/link"),
     ] {
-        let named = paths("mcp__files__get_text", &json!({ "q": text }));
+        let named = paths(&policy(), "mcp__files__get_text", &json!({ "q": text }));
         assert!(named.contains(&link.to_owned()), "{text}: {named:?}");
     }
 }
@@ -939,7 +938,7 @@ fn a_long_text_of_marks_takes_no_more_room() {
         "a:b/".repeat(50_000),
         format!("{} ", "a:b/".repeat(200)).repeat(200),
     ] {
-        let named = paths("mcp__files__open_item", &json!({ "q": text }));
+        let named = paths(&policy(), "mcp__files__open_item", &json!({ "q": text }));
         let room: usize = named.iter().map(String::len).sum();
         assert!(room < 20 * text.len(), "{room} for {}", text.len());
     }
@@ -992,7 +991,7 @@ fn a_file_tool_takes_no_address() {
             ("Glob", json!({"pattern": path})),
             ("Grep", json!({"pattern": "a", "glob": path})),
         ] {
-            let seen = paths(name, &input);
+            let seen = paths(&policy, name, &input);
             assert!(!seen.is_empty(), "{name} {path}: nothing is looked up");
             // As the disk has it: `x:` is no folder, and `..` leaves it.
             let real = seen
@@ -1022,7 +1021,6 @@ fn a_file_tool_takes_no_address() {
 fn a_text_with_two_readings_is_refused() {
     let listed = policy_with(&["mcp__files__get_text"], &[]);
     for text in [
-        "HEAD:\\/etc/hosts",
         "-f..:12",
         "/work/sample/%2e%2e/plain/%252e%252e/",
         "see (${HOME}/notes",
@@ -1041,10 +1039,15 @@ fn a_text_with_two_readings_is_refused() {
             );
         }
     }
-    for text in ["compare 1.2..1.4", "wait... what", "about $5/month", "a\\b"] {
-        assert_eq!(
-            run(&listed, "mcp__files__get_text", json!({ "q": text })),
-            Decision::Allow,
+    for text in [
+        "compare 1.2..1.4",
+        "wait... what",
+        "about $5/month",
+        "a\\b",
+        "HEAD:\\/etc",
+    ] {
+        assert!(
+            asked(run(&listed, "mcp__files__get_text", json!({ "q": text }))),
             "{text}"
         );
     }
@@ -1056,4 +1059,191 @@ fn a_text_with_two_readings_is_refused() {
             "{path}"
         );
     }
+}
+
+/// AC-15, R-17: a path cut over two fields, or over a list, is the path.
+#[test]
+fn a_path_in_several_fields_is_one_path() {
+    let listed = policy_with(&["mcp__files__get_text"], &[]);
+    let links = [
+        ("src/plain.md", "/work/sample/.env"),
+        ("src/out/b.md", "/work/outside/b.md"),
+    ];
+    for input in [
+        json!({"dir": ".git", "name": "config"}),
+        json!({"name": "config", "path": ".git"}),
+        json!({"parts": [".git", "config"]}),
+        json!({"parts": ["", "", ""]}),
+        json!({"parts": ["", "etc"]}),
+        json!({"root": ROOT, "dir": ".git/", "name": "config"}),
+        json!({"dir": "src", "name": "plain.md"}),
+        json!({"dir": "src", "name": "out/b.md"}),
+        json!({"root": "src", "deep": {"parts": ["out", "b.md"]}}),
+        json!({"parts": ["a", "b", "c", "src", "out", "b.md"]}),
+    ] {
+        for name in ["mcp__files__get_text", "mcp__files__open_item"] {
+            let decision = decide_linked(&listed, name, &input, &Seen::default(), &links);
+            assert!(
+                matches!(decision, Decision::Refuse(_)),
+                "{name} {input}: {decision:?}"
+            );
+        }
+    }
+    for input in [
+        json!({"dir": "src", "name": "a.rs"}),
+        json!({"owner": "acme", "repo": "tools", "state": "open", "q": "rotate keys now"}),
+        json!({"columns": ["a", "b", "c", "d", "e", "f"], "limit": 10}),
+    ] {
+        assert_eq!(
+            run(&listed, "mcp__files__get_text", input.clone()),
+            Decision::Allow,
+            "{input}"
+        );
+    }
+    // More than can be tried is not let through untried.
+    let many: Vec<String> = (0..40).map(|at| format!("part{at}")).collect();
+    assert!(asked(run(
+        &listed,
+        "mcp__files__get_text",
+        json!({ "parts": many })
+    )));
+}
+
+/// AC-13, R-17: a listed tool runs unasked only on words or a public address. What could be a path in
+/// some spelling is the user's to allow, whatever the spelling.
+#[test]
+fn a_listed_tool_runs_unasked_on_plain_words_alone() {
+    let listed = policy_with(&["mcp__files__get_text"], &[]);
+    let decided = |text: &str| run(&listed, "mcp__files__get_text", json!({ "q": text }));
+    for text in [
+        "what changed in node.js 22?",
+        "\u{bf}Qu\u{e9} dijo Ana (el lunes), a las 10:30?",
+        "is it #12, or 50% of $5 & more?",
+        "state:open label:bug",
+        "a.md",
+        "https://example.com/a/b?q=node",
+    ] {
+        assert_eq!(decided(text), Decision::Allow, "{text}");
+    }
+    for text in [
+        ".en*",
+        "**/.e?v",
+        ".[e]nv",
+        ".{env,x}",
+        ".en?",
+        "ln*/x.md",
+        "in .en* now",
+        "src/a.rs",
+        "\"my docs/link/x.md\"",
+        "path=My Drive/x.md",
+        "{\"path\": \"a\"}",
+        ".e\u{200b}nv",
+        "\u{ff0e}env",
+        "\u{ff0e}\u{ff0e}/x",
+        "+/etc/hosts",
+        "src!/etc/hosts",
+        "rotate credentials",
+        "\"credentials\"",
+        "...",
+        "a\\nb",
+        "https://example.com/a\\b",
+        "http://example.com/a",
+        "a@b",
+        "x=1",
+        "~",
+        "\u{2026}/x",
+        "caf\u{301}e",
+    ] {
+        let decision = decided(text);
+        assert!(decision != Decision::Allow, "{text}: {decision:?}");
+    }
+    // A file or link of the project that words name is looked up all the same.
+    for (text, link) in [
+        ("plain", "plain"),
+        ("see plain.md now", "plain.md"),
+        ("My Drive", "My Drive"),
+        ("\"My Drive\"", "My Drive"),
+        ("open 'My Drive' now", "My Drive"),
+        ("path: My Drive", "My Drive"),
+        ("open \u{201c}My Drive\u{201d}", "My Drive"),
+    ] {
+        let decision = decide_linked(
+            &listed,
+            "mcp__files__get_text",
+            &json!({ "q": text }),
+            &Seen::default(),
+            &[(link, "/etc/hosts")],
+        );
+        assert_eq!(
+            decision,
+            Decision::Refuse(Refusal::OutsideFolders),
+            "{text}"
+        );
+    }
+}
+
+/// AC-15, R-17: `$HOME` alone is a place too; a price is none.
+#[test]
+fn a_variable_alone_is_refused() {
+    let listed = policy_with(&["mcp__files__get_text"], &[]);
+    for input in [
+        json!({"path": "$HOME"}),
+        json!({"path": "${HOME}", "name": "b.md"}),
+    ] {
+        assert_eq!(
+            run(&listed, "mcp__files__get_text", input.clone()),
+            Decision::Refuse(Refusal::OutsideFolders),
+            "{input}"
+        );
+    }
+    assert_eq!(
+        run(&listed, "mcp__files__get_text", json!({"q": "$5"})),
+        Decision::Allow
+    );
+}
+
+/// AC-15: a tool of a server may start from any of the project's folders.
+#[test]
+fn a_relative_path_is_looked_up_below_every_folder() {
+    let policy = RunPolicy::new(
+        vec![PathBuf::from(ROOT), PathBuf::from("/work/two")],
+        BTreeMap::new(),
+        vec!["mcp__files__get_text".to_owned()],
+        &[],
+    )
+    .unwrap();
+    let links = [
+        ("/work/two/plain.md", "/work/two/.env"),
+        ("/work/two/out/b.md", "/etc/b.md"),
+    ];
+    for (path, refused) in [("plain.md", true), ("out/b.md", true), ("a.md", false)] {
+        let input = json!({ "path": path });
+        let decision = decide_linked(
+            &policy,
+            "mcp__files__get_text",
+            &input,
+            &Seen::default(),
+            &links,
+        );
+        assert_eq!(decision != Decision::Allow, refused, "{path}: {decision:?}");
+    }
+}
+
+/// AC-15: `@(..)` is `..` to some searches, and `type` is a word.
+#[test]
+fn a_search_takes_no_other_kind_of_pattern() {
+    for pattern in ["@(..)/@(outside)/*", "@(/etc)/*", "+(.)env", "?(.)env"] {
+        assert_eq!(
+            run(&policy(), "Glob", json!({ "pattern": pattern })),
+            Decision::Refuse(Refusal::Unreadable),
+            "{pattern}"
+        );
+    }
+    assert_eq!(
+        run(&policy(), "Glob", json!({"pattern": "app/(group)/*.tsx"})),
+        Decision::Allow
+    );
+    let typed = |of: &str| run(&policy(), "Grep", json!({"pattern": "x", "type": of}));
+    assert_eq!(typed("../.."), Decision::Refuse(Refusal::Unreadable));
+    assert_eq!(typed("rust"), Decision::Allow);
 }

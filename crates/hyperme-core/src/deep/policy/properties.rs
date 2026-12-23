@@ -38,6 +38,8 @@ const LINKS: &[(&str, &str)] = &[
     ("/work/sample/in", "/work/sample/src"),
     ("/work/sample/plain", "/work/sample/.env"),
     ("/work/sample/src/top", "/work"),
+    ("/work/sample/my docs/away", "/work/outside"),
+    ("/work/sample/My Drive", "/work/outside"),
 ];
 
 const STARTS: &[&str] = &[
@@ -115,6 +117,14 @@ const PARTS: &[&str] = &[
     "new",
     "\u{200b}",
     "a:b",
+    "away",
+    "My Drive",
+    ".\u{200b}.",
+    ".e\u{200b}nv",
+    "\u{ff0e}\u{ff0e}",
+    "\u{ff0e}env",
+    ".en?",
+    ".[e]nv",
     "x#y",
 ];
 const JOINS: &[&str] = &["/", "/", "/", "/", "/", "//", "/./", "\\", "%2f"];
@@ -264,7 +274,8 @@ fn fits(wild: &str, name: &str) -> bool {
 }
 
 /// Each place of the oracle's disk that a pattern reaches from `base`. Links are followed where
-/// the pattern spells them, not where a wildcard meets one, as ripgrep does.
+/// the pattern starts by spelling them, not where the search meets one after a wildcard: ripgrep does
+/// not, and the contract check has a row for it (`*/link-dir/*`).
 fn reaches(base: &str, pattern: &str) -> Vec<String> {
     let mut disk: Vec<String> = Vec::new();
     for file in FILES {
@@ -280,7 +291,9 @@ fn reaches(base: &str, pattern: &str) -> Vec<String> {
     } else {
         base.to_owned()
     }];
+    let mut met = false;
     for part in pattern.split('/').filter(|part| !part.is_empty()) {
+        met |= wild(part);
         at = at
             .iter()
             .flat_map(|from| {
@@ -296,7 +309,13 @@ fn reaches(base: &str, pattern: &str) -> Vec<String> {
                         .filter(|(_, name)| !name.contains('/') && fits(part, name))
                         .map(|(place, _)| place.clone())
                         .collect(),
-                    part => vec![lands(from, part)],
+                    part => {
+                        let link = format!("{below}{part}");
+                        if met && LINKS.iter().any(|(name, _)| *name == link) {
+                            return Vec::new();
+                        }
+                        vec![lands(from, part)]
+                    }
                 }
             })
             .collect();
@@ -318,7 +337,7 @@ static POLICY: LazyLock<RunPolicy> = LazyLock::new(|| {
 
 fn allowed(name: &str, input: &Value) -> bool {
     // What the runner promises for each: its place on the disk, `~` taken as the home folder.
-    let real = paths(name, input)
+    let real = paths(&POLICY, name, input)
         .into_iter()
         .map(|path| {
             let whole = match path.strip_prefix('~') {
@@ -396,7 +415,8 @@ proptest! {
         path in odd_path(),
         before in select(&["", "", "see ", "path:", "@", "HEAD:", "-f", "(", "\"", "x=", "\u{200b}"][..]),
         after in select(&["", "", ".", ":12", "#L3", ")", "?raw=1", " now", "\u{200b}"][..]),
-        shape in 0..3,
+        shape in 0..6,
+        cut in any::<Index>(),
     ) {
         // A bare word of a sentence is a word: "rotate credentials" (R-17).
         let sentence = before.contains(' ') || after.contains(' ');
@@ -412,6 +432,21 @@ proptest! {
             let input = match shape {
                 0 => json!({"q": text}),
                 1 => json!({"deep": [{"list": ["a", text]}]}),
+                // Cut at a slash: a folder and a name, in any two fields or in a list.
+                2..=4 if path.contains('/') => {
+                    let cuts: Vec<usize> = path.match_indices('/').map(|(at, _)| at).collect();
+                    let (folder, name) = path.split_at(*cut.get(&cuts));
+                    // Nothing after the cut is no second part.
+                    prop_assume!(name.len() > 1);
+                    // Nor is `file:` a folder.
+                    prop_assume!(!folder.to_lowercase().ends_with("file:"));
+                    let folder = if folder.is_empty() { "/" } else { folder };
+                    match shape {
+                        2 => json!({"dir": folder, "name": &name[1..]}),
+                        3 => json!({"base": &name[1..], "in": {"root": folder}, "limit": 3}),
+                        _ => json!({"parts": [folder, &name[1..]]}),
+                    }
+                }
                 _ => json!({"a": "b", text: 1}),
             };
             prop_assert!(!allowed(LISTED, &input), "{} as {:?}", input, meaning);
@@ -423,7 +458,7 @@ proptest! {
     fn no_disguise_takes_private_words_out(
         words in prop::collection::vec("[a-zA-Z\u{e1}\u{f1}\u{fc}0-9]{2,9}", 9..14),
         from in any::<Index>(),
-        masks in prop::collection::vec(0..9u8, 26),
+        masks in prop::collection::vec(0..11u8, 26),
         cut in 0..26usize,
         given in any::<bool>(),
         read in any::<bool>(),
@@ -449,7 +484,7 @@ proptest! {
             ("WebFetch", json!({"url": format!("https://example.com/?q={whole}")})),
             (LISTED, json!({"a": piece(0..cut), "b": piece(cut..26)})),
         ] {
-            let real = paths(name, &input)
+            let real = paths(&POLICY, name, &input)
                 .into_iter()
                 .map(|path| (path, PathBuf::from(ROOT)))
                 .collect();
@@ -476,6 +511,8 @@ fn disguise(c: char, mask: u8) -> String {
         5 => c.to_string().nfd().collect(),
         6 if c == ' ' => "+".into(),
         7 if c == ' ' => "  ".into(),
+        9 if c == ' ' => "-".into(),
+        10 if c == ' ' => "_".into(),
         8 => c
             .to_string()
             .bytes()
