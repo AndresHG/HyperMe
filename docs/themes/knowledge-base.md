@@ -27,8 +27,8 @@ Not here: recording and transcribing meetings (0.4), mail and its drafts
   23 December 2026, by button: "Elijo Sonnet ya"; the option read "Sonnet queda elegido para ti y
   seguimos con el diseño. La prueba con tus reuniones se haría después"). The numbers are in
   [models.md](../research/2026-12-22-knowledge-base/models.md), sections 9, 10 and 12.
-  - **Not decided**: the default for other people, and the model that answers questions or prepares
-    meetings.
+  - **Not decided**: the default for other people, and the model that answers questions, prepares
+    meetings or rewrites page summaries.
   - **Rejected for him**: GPT-6 Luna (22 times cheaper; finds fewer facts and does not prove the 97%
     floor), Haiku 5.5 and Qwen 4 35B (under a floor), Gemini 3.8 Flash (passed one run only, not
     taken further), Mistral 5 Flash (not proven), DeepSeek V4.1 Flash (no usable result). Opus 5.6
@@ -48,10 +48,10 @@ Not here: recording and transcribing meetings (0.4), mail and its drafts
 
 ## Open questions
 
-- K-1 to K-9: projects, tickets, and what a deep task may be given
-  ([proposal](../research/2026-12-22-knowledge-base.md), section 6.11).
+- K-1 to K-9 (projects, tickets, what a deep task may be given) and Q-A, Q-C, Q-D (asking, private
+  facts, forgetting): [the draft spec](../../specs/12-knowledge-base/spec.md), section 11.
 - Is Sonnet good enough on real meetings? 94% true (90 to 98) on four, under the floor. The test
-  is planned in [models.md](../research/2026-12-22-knowledge-base/models.md), section 13.
+  is planned, and waits for meetings to use, in [models.md](../research/2026-12-22-knowledge-base/models.md), section 13.
 - The default model for other people, and the models for answering and preparing.
 - Speed and memory: the Rust measurement has not run.
 - Deep runs that extract facts ([#508](https://github.com/AndresHG/hyperme/issues/508)).

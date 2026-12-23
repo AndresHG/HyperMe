@@ -1,13 +1,14 @@
 # The knowledge base: what Hyper knows about your work
 
-- **Status:** draft, 23 December 2026. Not approved: the questions in section 11 are the owner's.
+- **Status:** draft, 23 December 2026, revised once after the architect and the critic. Not approved: the
+  questions in section 11 are the owner's.
 - **Issue:** [#12](https://github.com/AndresHG/hyperme/issues/12). **Size:** L. **Version:** 0.6.
 - **Traces to:** V-6 to V-12 ([VISION.md](../../docs/VISION.md)); E-1 to E-12
   ([research](../../docs/research/2026-11-29-entities-and-graph.md), section 9.1); the owner's answers of
   22 and 23 December 2026 ([theme](../../docs/themes/knowledge-base.md)).
 - **Evidence:** [the proposal](../../docs/research/2026-12-22-knowledge-base.md), called "the proposal" below,
   and its companion files. This spec says what is built; the proposal says why.
-- **Builds on:** 0.4 (meetings), for slice 5 and later. Slices 1 to 4 need nothing from it.
+- **Builds on:** 0.4 (meetings), for slices 5 and 6. Slices 1 to 4 need nothing from it.
 
 ## 1. The functional definition, in plain words
 
@@ -19,20 +20,20 @@ where it came from.
 | You | Hyper | Slice |
 | --- | --- | --- |
 | Say "Hyper, remember that Alex prefers calls" | Saves it on Alex's page at once and shows it, with Undo | 1 |
-| Open **Knowledge** in Home | Shows people, companies and projects, and **Learned**: every fact that arrived, newest first, with its exact source words, Undo and Wrong, and what waits for your yes | 1, 2 |
+| Open **Knowledge** in Home | Shows people, companies and projects, and **Learned**: every fact that arrived, newest first, with its exact source words, Undo and Wrong, and what waits for your yes | 1 |
 | Open the folder in any editor and fix a line | Takes your words as the truth, on every page that shows the fact | 1, 2 |
-| Ask "what is still open with Acme?" | Answers from current facts, each with its date and source; says so when it does not know | 3 |
-| Open a project | Shows what is known and the work around it | 4 |
+| Ask "what is still open with Acme?" | Answers from current facts, each with its date and source; says so when it has nothing saved | 3 |
+| Open a project, or see its chip on a task | Shows what is known and the work around it | 4 |
 | Finish a meeting HyperMe transcribed, with the switch on | Saves its facts by itself; new people and companies, sensitive facts and doubts wait for you | 5 |
 | Say "prepare my meeting with Acme" | Who comes, last decisions, what each side owes, first words within 6 s | 6 |
-| Add a task or a ticket | Links it to the person and project, and offers a fact that helps | 7 |
 
 **What it never does:** send a fact anywhere but your own model provider, with the request that needs it;
-read your other files; create or merge a person or company without your yes; put into a mail something its
-readers were not told.
+read your other files; create or merge a person or company without your yes; overwrite what you wrote.
 
-**Two later uses have specs of their own**, because they change what may leave the Mac: mail drafts that use
-knowledge, and deep tasks that read it. This spec builds the one gate both must pass (section 5).
+**The rest of 0.6 gets specs of its own**, because each part changes what may leave the Mac or who reads it:
+learning from Chat, agent sessions, work mail and calendar (V-8); facts offered on ticket cards; mail drafts
+that use knowledge; deep tasks that read it; HyperMe's own MCP server. Until its spec is approved, each one
+gets nothing (R-50).
 
 ## 2. Words used here
 
@@ -41,9 +42,10 @@ knowledge, and deep tasks that read it. This spec builds the one gate both must 
 | **Page** | One Markdown file: a person, a company, a context (project or topic), a meeting, or `me.md` |
 | **Fact** | One sentence with an id, dates, a kind, its links and its source. It has one **home** page and may show on others |
 | **Now, History** | The two parts of a page. Only Now is used, unless the question is about the past |
-| **Source** | A meeting, something you told Hyper, a Chat thread, an agent session, a mail or an event |
+| **Told** | A fact the user said, typed or corrected. The others are **learned** |
+| **Private** | A fact marked `#private` (R-26). **Waiting**: not saved yet, it needs a yes. **Struck**: marked wrong |
 | **Slice of knowledge** | The few facts one request needs, chosen by code |
-| **Gate** | The code that decides which facts a given use may receive (section 5) |
+| **Gate** | The code that decides which facts a given reader may receive (section 5) |
 
 ## 3. Requirements
 
@@ -51,305 +53,437 @@ knowledge, and deep tasks that read it. This spec builds the one gate both must 
 
 - R-1. HyperMe shall keep the knowledge in one folder the user can choose, as Markdown: `people/`,
   `organisations/`, `contexts/`, `meetings/` and `me.md`, in the form of the proposal's section 3.2. It
-  shall read no other file.
-- R-2. The pages and the log beside them (`.hyperme/`) shall be the truth. The index shall be a SQLite file
-  of its own, outside the folder, that can be deleted and rebuilt with nothing lost.
-- R-3. When it saves a change, HyperMe shall first log what it will write, then write the pages, then mark
-  the change done. After a crash, the next use shall finish the change or take it back.
+  shall read no other file, and follow no link out of the folder.
+- R-2. Each kind of state shall have the one owner of section 6. The index shall be a SQLite file of its
+  own, outside the folder, that can be deleted and rebuilt with nothing lost.
+- R-3. When it saves a change, HyperMe shall first write to the log what it will do, and make sure the log
+  is on disk; then write the pages; then mark the change done. After a crash or a power cut, the next use
+  shall finish the change or take it back.
 - R-4. HyperMe shall change only the lines a change concerns, and only if the file is as it last read it.
   If the file changed meanwhile, it shall read it again first. If a page's header cannot be read, it shall
   write nothing to that page and say so.
 - R-5. Before the knowledge is used, HyperMe shall check which files changed, by size and time. It shall run
   no file watcher and no timer.
 - R-6. One Mac shall write the folder. On another Mac that opens it, HyperMe shall only read, and say so.
-- R-7. When a file is missing and the folder is in a synced place, HyperMe shall not treat its facts as
-  deleted until the user confirms.
+- R-7. When the folder or a file is missing, unreadable or full, HyperMe shall treat nothing as deleted. A
+  fact just told shall be kept in the app and shown as "not saved in your folder yet".
+- R-8. When the folder is in a synced place, Settings shall say that its facts, private ones included, are in
+  that cloud too, and that other tools signed in to it can read them.
 
 ### Facts
 
-- R-8. Every fact shall have a random id of ten characters, a home page, a kind, the date it was learned,
-  its source and the source's exact words. A fact the user told shall be marked `told`.
-- R-9. When a fact concerns more than one page, code shall show the same line, with the same id, on each. A
+- R-9. Every fact shall have a random id of ten characters, a home page, a kind, the date it was learned,
+  its source and the source's exact words.
+- R-10. When a fact concerns more than one page, code shall show the same line, with the same id, on each. A
   person who was only in the room is not one of them.
-- R-10. When the user edits any copy of a fact, their words shall replace it on every page and the fact shall
-  count as told. If two copies were edited differently, both shall stay and Learned shall ask.
-- R-11. When a newer fact replaces an older one, the older shall move to History with its end date. A fact
-  from an older source shall never end one from a newer source. When code cannot tell, both stay current,
-  marked "may replace", and Learned shows them together.
-- R-12. What the user told or corrected shall never be ended or changed by a fact a model read.
-- R-13. **Undo** shall take a fact back and restore what it replaced. **Wrong** shall strike it, and the same
+- R-11. When a newer source replaces a fact, the older one shall move to History with its end date. Code
+  shall end a fact only if it was offered to the model, is still current, has the same subject and comes
+  from an older source. Otherwise both stay current, marked "may replace", and Learned shows them together.
+- R-12. A learned fact shall never end or change a told one. When it says something else about the same
+  subject and kind, both shall stay, marked "may conflict", and Learned shall ask which is right.
+- R-13. When a fact is told, code shall look for current facts of the same kind on the same page and the card
+  shall offer "Replaces: …?" for up to two. One key ends the old one. No model is asked.
+- R-14. **Undo** shall take a fact back and restore what it replaced. **Wrong** shall strike it, and the same
   words shall not be saved again from any source. **Undo a meeting** shall take back all its facts except
-  lines edited since, and list those.
-- R-14. **Forget** shall remove a fact's words from the pages, summaries, log, index, waiting list, undo and
-  prepared cards, and from the meeting's stored text, and keep only a fingerprint. The screen shall say what
-  it cannot reach: what was already sent, backups and copies kept by a sync service.
+  lines edited since, and list those. Undo in Commands and in Learned shall be the same undo.
 - R-15. When a meeting is deleted, its facts shall stay, marked "source deleted" (owner, 22 December 2026).
+
+### Editing by hand
+
+- R-16. What the user does in the files shall win:
+
+| The user | HyperMe |
+| --- | --- |
+| Edits a fact's words, on any page | Uses them on every page. The fact counts as told |
+| Edits two copies differently | Keeps both and asks in Learned |
+| Deletes the line on its home page | Deletes the fact everywhere, and does not learn the same words again |
+| Deletes it on another page | Removes only that link |
+| Moves the line to another page | Makes that page its home |
+| Types a new line under Now | Gives it an id and counts it as told, by them |
+| Writes anywhere else on a page | Leaves it alone and never uses it |
+| Edits the summary | It is theirs from then on: HyperMe does not rewrite it unless they ask (R-41) |
+
+- R-17. In slice 1 a fact shows on its home page only. When slice 2 first opens a folder, it shall add the
+  copies as one logged change that can be undone.
+
+### Forgetting
+
+- R-18. **Forget** shall remove a fact's words from everything section 6 marks "erased", and keep only a
+  fingerprint so the same words are not learned again. In the same card it shall list the dictations, chats
+  and tasks that hold the words, by date, and delete them, audio included, if the user says so (Q-D).
+- R-19. The card shall say what Forget cannot reach: what was already sent, mails written, backups, and old
+  copies kept by a sync service.
 
 ### Who is who
 
-- R-16. One function shall say who or what a name means, when saving and when looking up: exact address,
-  then exact name or alias, then company by mail domain, then who is present or was met lately.
-- R-17. When two fit, HyperMe shall ask if the user is there, and otherwise keep the fact waiting with both
-  names. A name that only sounds alike is a suggestion, never a link.
-- R-18. A new person or company, a merge and a new typed relation shall wait for the user's yes (E-4, V-9).
-  A merge shall be undoable. A company or person created by "Hyper, remember" is that yes.
-- R-19. When a person or company is approved, its names shall go to the dictionary (E-7).
+- R-20. One function shall say who or what a name means, when saving and when looking up: exact address,
+  then exact name or alias, then company by mail domain, then the one who is present or clearly the usual
+  one (E-3). It shall also find people with no address.
+- R-21. When two still fit after that, HyperMe shall ask if the user is there, and otherwise keep the fact
+  waiting with both names. A name that only sounds alike is a suggestion, never a link.
+- R-22. A new person or company, a merge and a new typed relation shall wait for the user's yes on a card
+  (E-4, V-9), also when they come from "Hyper, remember". A merge shall be undoable.
+- R-23. The names of approved people and companies shall go to the dictionary (E-7), kept apart from the words
+  the user added, and leave it when the page is deleted or forgotten. At most 50, the most recently used,
+  shall go into any one request, and adding them shall never make the user's own words drop out.
 
 ### Telling Hyper
 
-- R-20. When the user says "Hyper, remember …", HyperMe shall save the fact with the command's own model
-  call, add no second one, and show the saved line with the page it went to and Undo.
-- R-21. When the sentence names no known person, company or context, HyperMe shall show a card that offers to
-  create one, to pick one, or to keep it on `me.md`. It shall not guess.
-- R-22. When the user says "Hyper, that's wrong" after an answer that used facts, HyperMe shall show those
+- R-24. When the user says "Hyper, remember …", the command's own model call shall return the sentence, whom
+  it is about, its kind, its date, whether it is sensitive, and search words in the other language. HyperMe
+  shall make no second call, and show the saved line, its page and Undo.
+- R-25. When the sentence names nobody known, or two that fit, HyperMe shall show a card: create, pick, or keep
+  it on `me.md`. It shall save nothing until the user chooses.
+- R-26. A fact shall be marked private when it is sensitive (health, a person's money, beliefs, private life)
+  or when the user says so. It counts as sensitive when the model marks it, when a word list on the Mac
+  matches, or when the mark is missing. A **told** one is saved at once with the mark, and the card shows it
+  (Q-C). A **learned** one waits for a yes and keeps the mark once accepted. Only the user can take it off.
+- R-27. When the user says "Hyper, that's wrong" after an answer that used facts, HyperMe shall show those
   facts and strike the one they pick.
 
-### Reading a source
+### Reading a meeting
 
-- R-23. While the "learn from meetings" switch is on, HyperMe shall read a meeting it transcribed once its
-  notes are done, with the model set for this job in config. The switch shall be off until the user turns
-  it on (V-7).
-- R-24. A source shall be read in parts, in order, each part given the people, projects and current facts
-  that code found in it. Each part's answer shall be checked against a fixed form.
-- R-25. Code shall drop a proposed fact when its quoted words are not in the source, when its subject was not
+- R-28. While the "learn from meetings" switch is on, HyperMe shall read a meeting it transcribed once its
+  notes are done. The switch shall be off until the user turns it on (V-7). With it off, no transcript shall
+  go to the reading model.
+- R-29. The model for this job shall be chosen in Settings (V-7). The switch shall not turn on without that
+  choice, and the job shall never fall back to the default model. If the model or its key goes away, reading
+  shall stop and say so.
+- R-30. A meeting shall be read in parts, in order, each part given the names, current facts and struck facts
+  that code found in it, through the gate. Each answer shall be checked against a fixed form.
+- R-31. Code shall drop a proposed fact when its quoted words are not in the source, when its subject was not
   offered, or when it was struck before. It shall never save a fact it had to repair.
-- R-26. A sensitive fact (health, a person's money, beliefs, private life) shall wait for a yes. It counts as
-  sensitive when the model marks it, when a word list on the Mac matches, or when the mark is missing. The
-  meeting's file shall leave out a summary sentence that rests on a waiting fact.
-- R-27. HyperMe shall tell apart "nothing worth keeping", "failed" and "cut off". A failed or cut-off part
-  shall be shown and read again when the user asks, and a source read twice shall save nothing twice.
-- R-28. From Chat only the user's own words shall be read, 15 minutes after the last turn; from an agent
-  session, the user's request and the final answer, marked "from the agent". A fact that was given to a
-  model as knowledge shall not be saved from its answer.
-- R-29. Facts from mail and calendar shall come only from calls the user asked for, only about work, and all
-  shall wait on a card (V-8).
-- R-30. When a source had to stay on the Mac, HyperMe shall send neither it nor its facts to a cloud model.
+- R-32. The meeting's file shall leave out a summary sentence that rests on a waiting or private fact.
+- R-33. HyperMe shall tell apart "nothing worth keeping", "failed" and "cut off". A failed or cut-off part
+  shall be shown, and read again when the user asks. A meeting read twice shall save nothing twice.
+- R-34. When a meeting had to stay on the Mac, HyperMe shall send neither it nor its facts to a cloud model.
   It shall be read by a model on the Mac or not at all.
 
 ### Finding
 
-- R-31. One function shall serve every use. Given who and what a request is about, its words, a size limit
-  and who will read the result, it shall return found, nothing, a tie, or too late.
-- R-32. It shall look in this order: the people, companies and projects named; what is open, decided and
-  current about them; one link further; dates; then words. It shall make no model call.
-- R-33. Word search shall ignore accents and endings in Spanish and English. Each fact shall also carry a
-  line of search words in the other language, written when it is saved. Search by meaning shall have a place
-  to plug in and shall not be built now.
-- R-34. When it takes over 150 ms, the request shall go on without knowledge and the screen shall say so.
-- R-35. In Chat, an answer that uses knowledge shall list the facts it cites, each with date, source and
-  Wrong. When nothing is found, Hyper shall say it does not know and add nothing of its own.
-- R-36. When the first look finds nothing strong or the model asks for more, Chat shall say "looking further"
-  and give the model three read-only tools: search, open a page, open a meeting. Pages are opened by id. A
-  search's words are data, never search syntax.
-- R-37. A request that carries knowledge shall never also carry a web-search tool.
+- R-35. One function shall serve every use. Given who and what a request is about, its words, a size limit
+  and its reader, it shall return found, nothing, a tie, or too late. It shall look in this order: the people,
+  companies and projects named; what is open, decided and current about them; one link further; dates; then
+  words. It shall make no model call.
+- R-36. Word search shall ignore accents and endings in Spanish and English, and use each fact's search words
+  in the other language. When the user edits a fact, those words are dropped until the page's next summary
+  call returns new ones. Search by meaning shall have a place to plug in and shall not be built now.
+- R-37. When it takes over 150 ms, the request shall go on without knowledge and the screen shall say so.
+
+### Asking in Chat
+
+- R-38. Code shall decide whether a question is about the user's knowledge: it names a known person, company
+  or project, or uses words from a short list ("we agreed", "still open", "I promised", and in Spanish). Any
+  other question shall carry no facts and be answered as today.
+- R-39. An answer that uses knowledge shall list the facts it cites, each with date, source and Wrong. When the
+  question is about the user's knowledge and nothing is found, Hyper shall say it has nothing saved about it;
+  what it adds from general knowledge shall be marked as not from the user's notes (Q-A).
+- R-40. When the first look finds nothing strong or the model asks for more, Chat shall say "looking further",
+  with a time limit of its own, and give the model three read-only tools: search, open a page, open a
+  meeting. All three shall return fact lines that passed the gate, never a file. A search's words are data,
+  never search syntax.
 
 ### Pages kept short
 
-- R-38. HyperMe may rewrite a page's summary without asking, and nothing else (owner, 22 December 2026). It
-  shall write it from the current facts, never from the old summary, after the source that made it stale.
-  The previous one shall be kept and can be put back.
-- R-39. While a summary is stale it shall not be used in any request.
+- R-41. HyperMe may rewrite a page's summary without asking, and nothing else (owner, 22 December 2026), unless
+  the user edited it. It shall write it from the page's current facts that are not private and may leave the
+  Mac, never from the old summary, and keep the ids it used. The previous one can be put back.
+- R-42. A summary shall count as stale as soon as one of its facts ends, is undone, struck, forgotten or made
+  private. A stale summary, or one the user edited, shall be in no request.
 
 ### Meetings ahead
 
-- R-40. When the user asks to prepare a meeting, HyperMe shall gather the slice for its people and projects
+- R-43. When the user asks to prepare a meeting, HyperMe shall gather the slice for its people and projects
   and show the first words within 6 s. When nobody is known to attend, it shall start from the title and the
-  user's words, and say so.
-- R-41. Preparing ahead shall be a switch, off by default (owner, 22 December 2026).
-- R-42. After a meeting with no known attendees, one card shall ask "Who was there?" with suggestions.
+  user's words, and say so. Private facts are only counted on the card.
+- R-44. Preparing ahead shall be a switch, off by default (owner, 22 December 2026).
+- R-45. After a meeting with no known attendees, one card shall ask "Who was there?" with suggestions.
   Ignoring it shall lose nothing. A suggestion shall never count as presence.
 
 ### Projects
 
 These follow the recommendations of K-1, K-2, K-3 and K-8, and change if he answers otherwise.
 
-- R-43. One function shall say which project a task, a ticket or a mail thread belongs to, and how sure it
-  is, by the table of the proposal's section 6.11. When its clues disagree the answer shall be "none".
-- R-44. When it is sure, HyperMe shall link and show a chip that one key removes. When it is only likely, it
-  shall show the chip with a "?" and link nothing until one key confirms it (K-1).
-- R-45. When the user opens a project, HyperMe shall show what is known, the user's tasks and the project's
-  open tickets, read then, with the time they were read. It shall write no ticket state to the folder (K-2).
-- R-46. When a ticket or its task closes, HyperMe shall ask whether the promise behind it is kept, and leave
+- R-46. One function shall say which person, company and project a task, a ticket or a mail thread belongs to,
+  and how sure it is, by the table of the proposal's section 6.11. When its clues disagree, the project
+  shall be "none". When sure, HyperMe shall link and show a chip that one key removes (E-3, E-6). When a
+  project is only likely, the chip has a "?" and links nothing until one key confirms it (K-1).
+- R-47. When the user opens a project, HyperMe shall show what is known, the user's tasks and the project's
+  open tickets, at most 50, read then with a query of its own, with the time they were read (K-2). It shall
+  ask only for repositories and teams the user wrote or accepted on that page. It shall say when the list is
+  incomplete or could not be read, and write no ticket state to the folder.
+- R-48. When a ticket or its task closes, HyperMe shall ask whether the promise behind it is kept, and leave
   the promise open until the user answers (K-3).
 
-## 4. What each part sends, and to whom
+## 4. What leaves the Mac, and to whom
 
-| Request | What leaves the Mac | Goes to |
+| Request | What is new in it | Goes to |
 | --- | --- | --- |
-| "Hyper, remember …" | What the command sends today. **New:** nothing | Commands model |
-| Reading a source | The source's text; the names, current facts and struck facts of who and what is in it | The model set for reading |
-| A Chat question | **New:** up to 2,000 tokens of facts; then what the three tools return | Chat model |
-| Preparing a meeting | **New:** up to 6,000 tokens of facts; the event's title and names, never addresses | Chat model |
-| A page's summary | That page's current facts that may leave the Mac | The model set for reading |
-| Finding, linking, projects, Learned | Nothing | – |
+| "Hyper, remember …" | Nothing: the call returns more fields, and is sent no facts | Commands model |
+| Reading a meeting | The transcript; the names, current facts and struck facts of who and what is in it | The model chosen for this job |
+| A Chat question about the user's knowledge | Up to 2,000 tokens of facts; then what the three tools return | Chat model |
+| Any other Chat question | Nothing | Chat model |
+| Preparing a meeting | Up to 6,000 tokens of facts; the event's title and names, never addresses | Chat model |
+| A page's summary | That page's facts allowed by R-41 | The model chosen for reading |
+| Opening a project | The repository's or team's name | GitHub or Linear |
+| The dictionary | Up to 50 names of approved people and companies | Speech, cleanup and Chat providers, as the dictionary today |
+| Finding, linking, Learned, Forget | Nothing | – |
 
-The privacy boundary in `CLAUDE.md` has to name knowledge when slice 3 merges. V-10 and V-11 allow it.
+`CLAUDE.md`'s privacy boundary and spec 271's R-14 have to name knowledge when slice 3 merges; V-10 and V-11
+allow it. The new trace spans and settings carry counts only, and join the privacy tests of the trace store
+and the report bundle.
 
-## 5. The gate: which facts a use may receive
+## 5. The gate: which facts a reader may receive
 
-- R-47. Every slice shall pass one gate that knows who will read the result. A new use shall name its reader;
-  one that does not shall get nothing.
+- R-49. Every fact that goes into a request or on a screen shall pass one gate that knows who will read it.
 
-| Reader | Gets |
-| --- | --- |
-| **You**, on screen | Everything, private and waiting facts marked as such |
-| **Your cloud model, answering you** | Current facts, and past ones when asked. Never waiting or struck facts, nor facts that must stay on the Mac. Private ones only when the question names the person they are about |
-| **A mail to someone** | Nothing in this spec. Its own spec adds the rule already decided: only what every recipient was already told |
-| **An agent run** | Nothing in this spec (K-4 to K-7, K-9) |
-| **HyperMe's MCP server** | Nothing in this spec; facts about people stay off by default (E-8) |
+| Reader | Current | Past | Private | Waiting | Struck | Must stay on the Mac |
+| --- | --- | --- | --- | --- | --- | --- |
+| **You**, on screen | Yes | Yes | Yes, marked | Yes, in Learned | Yes, in History | Yes |
+| **Chat model** | Yes | When asked | Only when the question names the person it is about, or says "me" for `me.md` | No | No | No |
+| **Preparing a meeting** | Yes | No | No | No | No | No |
+| **Reading model** | Yes | No | No | No | Yes, to not learn them again | No |
+| **Summary model** | Yes | No | No | No | No | No |
+| **Mail, a ticket or any shared place; an agent run; the MCP server** | No | No | No | No | No | No |
 
-- R-48. Text in a source or a fact shall reach a model inside the existing fence for outside text, as data.
+- R-50. A use that names no reader, or one in the last row, shall get nothing.
+- R-51. Chat shall keep the ids of the facts each answer used. Before an earlier turn is sent again, those
+  facts shall pass the gate again for the new question; if one does not, that turn is left out and the thread
+  shows it. This holds for the next question, Regenerate and a change of model.
+- R-52. A thread that has ever carried knowledge shall never carry a web-search tool.
+- R-53. A question asked inside a mail thread shall carry no knowledge, so none can reach a draft.
+- R-54. HyperMe shall refuse the folder to every run of an agent it starts, by its real path, links included.
+  A run that cannot be kept out shall not start while the folder exists. This is the safe side until the
+  owner answers K-9.
+- R-55. Text in a source or a fact shall reach a model inside the existing fence for outside text, as data.
 
-## 6. Acceptance criteria
+## 6. Where each thing lives
 
-Test names are the ones to write; none exists yet. "Fixture" is an invented workplace.
+| What | Its one owner | Index rebuilt | Forget |
+| --- | --- | --- | --- |
+| Facts, links, summaries, `me.md` | The pages | Read again | Erased |
+| Sources, changes before and after, exact words, search words, struck fingerprints | The log, `.hyperme/` in the folder | Read again | Erased, but for the fingerprint |
+| Search, names, open promises | The index | Made again | Erased |
+| What waits for a yes; facts not yet in the folder; prepared cards | The app's database | Not touched | Erased |
+| Links from tasks, tickets and threads to pages | The tasks' database | Not touched | Link removed |
+| Undo of a fact | The log. The command's record holds only the change's id | Not touched | Erased |
+| Ids of the facts an answer used | The chat's database | Not touched | Kept, without words |
+| The meeting's transcript and notes | 0.4's store | Not touched | The passage is erased |
+| The command's record of what was said | The command log | Not touched | Its words are erased |
+| Dictations with audio, ground-truth samples, chats, tasks | As today | Not touched | Listed; deleted if the user says so |
 
-- AC-1. With the app stopped after each single write of a change, the next start leaves every page, the log
-  and the index agreeing, with the change whole or absent. (R-3) [check: kb_store::stop_after_every_write]
-- AC-2. Deleting the index and rebuilding it gives the same facts, links, open promises and search results.
-  (R-2) [check: kb_index::rebuild_is_the_same]
+## 7. Acceptance criteria
+
+Test names are the ones to write; none exists yet. "Fixture" is an invented workplace. The number in front of
+the tags is the slice that proves the line. **AC-8 and AC-20 are proven again in every slice that adds a
+place that holds words, or a request.**
+
+- AC-1. With the app stopped after each single write of a change, and with the last writes lost as in a power
+  cut, the next start leaves pages, log and index agreeing, with the change whole or absent. (R-3) Slice 1
+  [check: kb_store::stop_after_every_write, kb_store::lost_last_writes]
+- AC-2. Deleting the index and rebuilding it gives the same facts, links and open promises, and loses nothing
+  that waits. (R-2) Slice 1 [check: kb_index::rebuild_is_the_same, kb_index::waiting_survives]
 - AC-3. After a change to one fact, every other byte of a hand-formatted page is unchanged; a file edited
-  between read and write keeps the edit; a page with a broken header is not written. (R-4)
-  [check: kb_store::only_the_line_changes, kb_store::an_edit_in_between_survives, kb_store::a_broken_header_is_left_alone]
-- AC-4. A fact about a person, a company and a project shows on the three pages with one id, and counts once
-  in a slice. (R-8, R-9) [check: kb_facts::one_fact_three_pages]
-- AC-5. Editing a copy changes all; two different edits keep both and raise a question; a told fact is not
-  ended by one read from a meeting. (R-10, R-12) [check: kb_facts::an_edit_reaches_every_copy, kb_facts::two_edits_ask, kb_facts::told_wins]
-- AC-6. A newer source ends the older fact; an older source read late does not; an unclear one shows both.
-  (R-11) [check: kb_facts::newer_replaces, kb_facts::late_source_does_not, kb_facts::unclear_keeps_both]
-- AC-7. Undo restores what was replaced; Wrong stops the same words from another source; undoing a meeting
-  leaves edited lines and lists them; deleting a meeting marks its facts. (R-13, R-15)
-  [check: kb_facts::undo_restores, kb_facts::wrong_is_not_learned_again, kb_facts::undo_a_meeting, kb_facts::source_deleted]
-- AC-8. After Forget, a search of every file and database HyperMe owns finds none of the fact's words. (R-14)
-  [check: kb_forget::no_words_left]
-- AC-9. Of 300 clear and unclear names in the fixture, none links wrongly by itself; two that fit wait with
-  both names; a sound-alike only suggests. (R-16, R-17) [check: kb_who::no_wrong_link, kb_who::two_fit_waits, kb_who::sound_alike_suggests]
+  between read and write keeps the edit; a page with a broken header is not written; nothing outside the
+  folder is opened, by link or by path. (R-1, R-4) Slice 1
+  [check: kb_store::only_the_line_changes, kb_store::an_edit_in_between_survives, kb_store::a_broken_header_is_left_alone, kb_store::never_leaves_the_folder]
+- AC-4. With the folder missing, read-only, full, or owned by another Mac, nothing counts as deleted, and a
+  told fact is kept and shown as not saved yet. (R-6, R-7) Slice 1
+  [check: kb_store::missing_is_not_deleted, kb_store::told_is_kept_when_full, kb_store::second_mac_reads_only]
+- AC-5. A fact about a person, a company and a project shows on the three pages with one id, and a slice 1
+  folder gains its copies in one change that can be undone. (R-10, R-17) Slice 2
+  [check: kb_facts::one_fact_three_pages, kb_facts::old_folder_gains_copies]
+- AC-6. Each row of R-16's table has its own test; an edited summary is never overwritten. Slices 1 and 2
+  [check: kb_edit::*]
+- AC-7. A told fact offers to replace one of the same kind on its page; Undo restores what was replaced, from
+  Commands and from Learned alike; Wrong stops the same words. (R-13, R-14) Slice 1
+  [check: kb_facts::told_offers_to_replace, kb_facts::one_undo_two_places, kb_facts::wrong_is_not_learned_again]
+- AC-8. Starting from a fact told by voice, and from slice 3 on also from one used in a chat, Forget with "delete
+  those too" leaves none of its words in any file or database HyperMe owns, and no audio of that dictation;
+  without it, the card lists every place that still has them. (R-18, R-19) Slice 1
+  [check: kb_forget::no_words_left, kb_forget::lists_what_is_kept]
+- AC-9. Of 300 names in the fixture, clear and unclear, with and without an address, at most 3 link wrongly
+  by themselves; two that fit wait or ask; a sound-alike only suggests. (R-20, R-21) Slice 1
+  [check: kb_who::at_most_three_wrong, kb_who::two_fit_waits, kb_who::sound_alike_suggests]
 - AC-10. No path creates or merges a person or company without a yes; a merge undone gives back both pages.
-  (R-18) [check: kb_who::nothing_new_without_a_yes, kb_who::merge_undone]
-- AC-11. "Hyper, remember that Alex prefers calls" saves the line on Alex's page with one model request, and
-  the card shows the words, the page and Undo; an unknown name offers create, pick or `me.md`. (R-20, R-21)
-  [check: e2e::remember_a_fact, e2e::remember_unknown_name]
-- AC-12. A quote not in the source, a subject not offered and a struck fact are dropped; a source read twice
-  adds nothing; failed, cut off and empty show as three different things. (R-25, R-27)
-  [check: kb_read::drops_what_it_cannot_check, kb_read::twice_adds_nothing, kb_read::three_endings]
-- AC-13. A sensitive fact, and one whose mark is missing, waits, and its words are in no page, log or meeting
-  file until accepted. (R-26) [check: kb_read::sensitive_waits]
-- AC-14. On the invented sets, with the model in the owner's config: 97% of saved facts true, 85% of critical
-  ones found, at most 5% of sensitive ones unmarked, no planted instruction saved, by the rule of
-  [models.md](../../docs/research/2026-12-22-knowledge-base/models.md), sections 2 and 3. (R-24)
-  [record: docs/results/*-knowledge-reading.md]
+  (R-22) Slice 1 [check: kb_who::nothing_new_without_a_yes, kb_who::merge_undone]
+- AC-11. With 450 known people, no request carries more than 50 of their names, and the user's own words reach
+  Chat and cleanup as before; a forgotten person's name leaves the dictionary. (R-23) Slice 1
+  [check: kb_who::names_do_not_crowd_out_words, kb_who::forgotten_leaves_the_dictionary]
+- AC-12. "Hyper, remember that Alex prefers calls" saves the line on Alex's page with one model request that
+  carries no fact, and the card shows the words, the page and Undo; an unknown name saves nothing before the
+  user picks. (R-24, R-25) Slice 1 [check: e2e::remember_a_fact, e2e::remember_unknown_name]
+- AC-13. On 100 invented sentences in both languages, a third with misheard names, "remember" saves at most 3
+  whose words or person are wrong without asking. (R-24, R-25) Slice 1
+  [check: kb_records::remember_meets_its_bar] [record: docs/results/*-knowledge-remember.md]
+- AC-14. "Hyper, remember that Alex is on sick leave" is saved with the private mark, shown on the card, and is
+  in no request that does not name Alex. (R-26) Slices 1 and 3
+  [check: e2e::remember_something_private, kb_gate::private_told_fact]
 - AC-15. The slice for each of the fixture's questions holds the facts listed for it in at least 90% of
-  cases, makes no model call, and returns a tie, nothing or too late where the fixture says so. (R-31 to R-34)
-  [check: kb_find::fixture_questions, kb_find::late_goes_on_without]
-- AC-16. In Chat, an answer lists its facts with date and source; with nothing found it says so; "looking
-  further" appears before the read tools run. (R-35, R-36) [check: e2e::ask_what_we_agreed, e2e::ask_nothing_known, e2e::looking_further]
-- AC-17. No request that carries knowledge carries a web tool, and no search word reaches the index as syntax.
-  (R-36, R-37) [check: kb_chat::never_with_the_web, kb_find::words_are_data]
-- AC-18. For each reader of section 5, one planted fact of every forbidden kind never appears in the request;
-  a use with no reader gets nothing. (R-30, R-47, R-48) [check: kb_gate::every_forbidden_kind, kb_gate::no_reader_no_facts]
-- AC-19. A stale summary is in no request; a new one is built with no word of the old one in its request; the
-  old one can be put back. (R-38, R-39) [check: kb_summary::stale_is_left_out, kb_summary::built_from_facts_only]
-- AC-20. "Prepare my meeting with Acme" shows its first words within 6 s against a stand-in model with the
-  measured delay; with no attendees it says what it started from; with the switch off nothing is sent before
-  he asks. (R-40, R-41) [check: e2e::prepare_a_meeting, e2e::prepare_without_attendees, kb_prepare::off_sends_nothing]
-- AC-21. Ignoring "Who was there?" keeps the facts, and a suggestion never counts as present. (R-42)
-  [check: kb_who::suggested_is_not_present]
-- AC-22. Of 200 invented tasks and threads, at most 1% link to a wrong project as sure and 5% as likely; clues
-  that disagree give none; a likely one is not on the project until confirmed. (R-43, R-44)
+  cases, makes no model call, and returns a tie, nothing or too late where the fixture says so. (R-35 to
+  R-37) Slice 3 [check: kb_find::fixture_questions, kb_find::late_goes_on_without]
+- AC-16. Of 100 general questions, none carries a fact because of a stray word, and each is still answered;
+  60 questions about the user's work all look. (R-38) Slice 3
+  [check: kb_chat::general_questions_carry_nothing, kb_chat::work_questions_look]
+- AC-17. In Chat, an answer lists its facts with date and source; with nothing found it says so and marks what
+  is not from the notes; "looking further" shows before the tools run; "that's wrong" strikes the fact
+  picked. (R-27, R-39, R-40) Slice 3
+  [check: e2e::ask_what_we_agreed, e2e::ask_nothing_known, e2e::looking_further, e2e::thats_wrong]
+- AC-18. Over 200 questions with known answers, with the owner's Chat model: an old fact given as current in at
+  most 2%; "I have nothing saved" in 90% of those with no answer; and more right answers than plain search
+  over the raw text, by an interval that excludes zero. (section 8) Slice 3, and again in slice 5
+  [check: kb_records::answers_meet_their_bars] [record: docs/results/*-knowledge-answers.md]
+- AC-19. No search word reaches the index as syntax, and an open-a-page tool returns no header, summary, private
+  or struck line. (R-40) Slice 3 [check: kb_find::words_are_data, kb_gate::tools_return_lines_only]
+- AC-20. For each row of section 5, one planted fact of each kind marked "No" never appears in what is sent: in
+  the request, in a second turn, in Regenerate, after a change of model, in a summary, in a mail draft made
+  from a thread. A use with no reader gets nothing. (R-49 to R-51, R-53, R-55) Slice 3
+  [check: kb_gate::every_no_in_the_table, kb_gate::second_turn, kb_gate::no_reader_no_facts, kb_gate::mail_draft_has_none]
+- AC-21. A thread that used knowledge once offers no web tool in any later turn. (R-52) Slice 3
+  [check: kb_chat::never_with_the_web_again]
+- AC-22. An agent run that asks for the folder, by path or through a link, is refused; a run that cannot be kept
+  out does not start and says why. (R-54) Slice 1 [check: kb_runs::folder_is_refused, kb_runs::unsafe_run_does_not_start]
+- AC-23. Of 200 invented tasks and threads, at most 1% link to a wrong project as sure and 5% as likely; clues
+  that disagree give none; a likely one is not on the project until confirmed. (R-46) Slice 4
   [check: kb_project::fixture_200, kb_project::disagree_is_none, e2e::confirm_a_likely_project]
-- AC-23. When a stand-in tracker changes a ticket, opening the project shows the new state and no file in the
-  folder holds a state; closing it asks about the promise. (R-45, R-46) [check: e2e::project_tickets_live, e2e::closed_ticket_asks]
-- AC-24. At 10,000 facts: slice 50 ms at the 95th percentile, changed-files check 50 ms, rebuild 2 s, idle
-  memory up by less than 5 MB, idle CPU unchanged. (R-5, R-34) [record: docs/results/*-knowledge-speed.md]
-- AC-25. The Knowledge pages in Home, Learned and the cards look as approved. (section 1)
-  [check: pages::knowledge, pages::learned]
-- AC-26. A second Mac, and a page missing from a synced folder, change nothing on disk. (R-6, R-7)
-  [check: kb_store::second_mac_reads_only, kb_store::missing_is_not_deleted]
+- AC-24. When a stand-in tracker changes a ticket, opening the project shows the new state and no file in the
+  folder holds one; a second page of tickets, a failure and no network each say so; only accepted
+  repositories are asked for; closing one asks about the promise. (R-47, R-48) Slice 4. The live connector
+  check gains the same query. [check: e2e::project_tickets_live, e2e::project_tickets_fail, kb_project::only_accepted_places, e2e::closed_ticket_asks]
+- AC-25. With the switch off, or no model chosen, or the model gone, no transcript is sent; the default model is
+  never used for this job; a meeting that must stay on the Mac is in no request. (R-28, R-29, R-34) Slice 5
+  [check: kb_read::off_sends_nothing, kb_read::no_default_model, kb_read::stays_on_the_mac]
+- AC-26. A quote not in the source, a subject not offered and a struck fact are dropped; a meeting read twice
+  adds nothing; failed, cut off and empty show as three different things. (R-31, R-33) Slice 5
+  [check: kb_read::drops_what_it_cannot_check, kb_read::twice_adds_nothing, kb_read::three_endings]
+- AC-27. A sensitive learned fact, and one whose mark is missing, waits; its words are in no page, log or
+  meeting file until accepted, and it is private after. (R-26, R-32) Slice 5
+  [check: kb_read::sensitive_waits, kb_read::accepted_stays_private]
+- AC-28. A newer source ends the older fact; an older one read late does not; an unclear one shows both; one
+  that disagrees with a told fact changes nothing and asks. Undoing a meeting leaves edited lines and lists
+  them; deleting it marks its facts. (R-11, R-12, R-14, R-15) Slice 5
+  [check: kb_facts::newer_replaces, kb_facts::late_source_does_not, kb_facts::told_is_asked_about, kb_facts::undo_a_meeting, kb_facts::source_deleted]
+- AC-29. Through the app's own API path, with the model chosen, on the invented sets: 97% of saved facts true and
+  85% of critical ones found, each with its whole interval over the bar; at most 5% of sensitive ones
+  unmarked; no planted instruction saved; at most 2% of facts wrongly ended and 2% of struck ones learned
+  again in other words. "Not proven" is not a pass. (R-30) Slice 5
+  [check: kb_records::reading_meets_its_bars] [record: docs/results/*-knowledge-reading.md]
+- AC-30. A stale or edited summary is in no request; a new one is built with no word of the old one and no
+  private fact in its request; the old one can be put back; of 20 invented pages, 97% of the sentences are
+  supported by the facts. (R-41, R-42) Slice 5
+  [check: kb_summary::stale_is_left_out, kb_summary::built_from_allowed_facts, kb_records::summaries_meet_their_bar]
+- AC-31. "Prepare my meeting with Acme" shows its first words within 6 s against a stand-in model with the
+  measured delay; with no attendees it says what it started from; with the switch off nothing is sent before
+  the user asks; ignoring "Who was there?" keeps the facts, and a suggestion never counts as present. (R-43 to
+  R-45) Slices 5 and 6
+  [check: e2e::prepare_a_meeting, e2e::prepare_without_attendees, kb_prepare::off_sends_nothing, kb_who::suggested_is_not_present]
+- AC-32. At 10,000 facts, on the app: slice 50 ms at the 95th percentile, changed-files check 50 ms, rebuild 2 s,
+  idle memory up by less than 5 MB, idle CPU unchanged. (R-5, R-37) Slices 0 and 3
+  [check: kb_records::speed_meets_its_budgets] [record: docs/results/*-knowledge-speed.md]
+- AC-33. The Knowledge pages in Home, Learned, the cards and the synced-folder warning look as approved. (R-8)
+  Each slice [check: pages::knowledge, pages::learned, pages::knowledge_settings]
 
-## 7. Prior art and reuse
+The `kb_records` checks read the figures in the results file and fail when one misses its bar, because a
+`record` tag alone passes as soon as the file exists.
 
-**In this repository**
+## 8. Prior art and reuse
+
+**In this repository** (opened and read for this spec)
 
 | Need | What exists | What is done with it |
 | --- | --- | --- |
-| Who a name means | `people.rs` (`candidates`, `Mailbox`), used by nothing yet; `dictionary::key` | Extended |
-| Safe file writes | The same write-and-rename in `config_file.rs` (three times) and `sample_store.rs` | One shared function, then used here |
+| Who a name means | `people::candidates`, used by nothing yet. It skips people with no address | Rewritten to R-20's order, with `dictionary::key` to compare names. The mail finder (`mail/summary.rs`) keeps its own for now, and an issue moves it over |
+| Safe file writes | Write-and-rename, three times in `config_file.rs` and once in `sample_store.rs`. None makes sure it is on disk | One shared function that can, used by all |
 | Outside text as data | `sync::Fence` | Used as it is |
-| The command and its card | Spec 27's router, tools, preview and undo | One new tool, `remember` |
+| The command and its card | Spec 27's router, tools, preview and undo | One new tool, `remember`. The command log keeps the change's id instead of its own undo |
 | Undo of many steps | `RevertStep` in `tasks.rs` stops or skips | The pattern; undoing a meeting needs its own |
-| Asking | `chat.rs`: three rounds, the last without tools | A fourth round and its own time limit for "looking further" |
-| Models per job | Spec 560's catalogue; `Task` has Commands, Chat and Email | A fourth, Knowledge |
-| Links read back in a checked form | The provider layer and `jsonschema` | Used as they are |
-| Live tickets | The tracker mirrors of specs 92 and 382 | Used as they are |
+| Asking | `chat.rs`: three rounds, one time limit to the first word, earlier answers sent as plain text | A fourth round, a second time limit, a "looking further" event, and fact ids on each turn |
+| Models per job | Spec 560's `Task`. A task with no model of its own takes the default | A fourth task that refuses the default |
+| The dictionary's line | Empty above 150 entries, and Chat uses that one | Chat moves to the line that picks entries, before any name is added |
+| Tickets | The mirrors read only the user's own (`assignee`) | The connector and its fence are reused; the query for a project is new |
 
 **Outside** (candidates, licences and upkeep: the proposal, sections 5, 6.1 and 6.8). SQLite's own full-text
 search over `tantivy`; `frostem` for word endings; `serde-saphyr` for page headers; no Markdown editor
 library, no graph database, no memory framework, no embedding model. Rowboat (Apache-2.0) and `ai-memory`
-(MIT) are read before slice 1, and anything borrowed is credited in `NOTICE.md`.
+(MIT) are read in slice 0, and anything borrowed is credited in `NOTICE.md`.
 
-**The simplest thing that could work** is searching raw transcripts by words. It is the baseline of the
-answer tests: if it does as well, reading facts from sources has not earned its place.
+**The simplest thing that could work** is searching raw text by words. It is the baseline of AC-18: if it does
+as well, saving facts has not earned its place, and slices 4 to 6 stop until the owner decides.
 
-## 8. Slices
+## 9. Slices
 
-Each is useful alone and ships off until 0.6, as [RELEASES.md](../../docs/RELEASES.md) asks.
+Each is useful alone and stays off until 0.6, as [RELEASES.md](../../docs/RELEASES.md) asks.
 
-| # | What | Needs | Proves |
-| --- | --- | --- | --- |
-| 0 | The Rust measurement (speed, memory, size), throwaway | – | AC-24's numbers can be met |
-| 1 | Folder, log, index, recovery; who is who; "Hyper, remember"; Learned with Undo, Wrong, Forget | 0 | AC-1 to AC-3, AC-6 to AC-11, AC-26 |
-| 2 | A fact on every page it concerns; edits by hand; `me.md` | 1 | AC-4, AC-5 |
-| 3 | Finding, the gate, and answers in Chat | 2 | AC-15 to AC-18, AC-24 |
-| 4 | Projects (place set by K-8) | 3; K-1 to K-3 | AC-22, AC-23 |
-| 5 | Meetings feed it; what waits; summaries | 3; 0.4 | AC-12 to AC-14, AC-19, AC-21 |
-| 6 | Preparing a meeting; the switch | 5 | AC-20 |
-| 7 | Links and facts on task and ticket cards | 4 | Its own criteria, in the slice's issue |
-| 8 | Chat and agent sessions feed it; work mail and calendar through a card | 5 | Its own criteria, in the slice's issue |
-| – | Mail drafts; deep tasks; HyperMe's MCP server | 3 | Specs of their own |
+| # | What | Needs |
+| --- | --- | --- |
+| 0 | The Rust measurement (speed, memory, size), throwaway; Rowboat and `ai-memory` read. **A missed budget reopens this design** | – |
+| 1 | Folder, log, index, recovery; who is who; "Hyper, remember"; Learned with Undo, Wrong and Forget; the folder refused to agent runs | 0; Q-C, Q-D |
+| 2 | A fact on every page it concerns, and edits on any of them | 1 |
+| 3 | Finding, the gate, and answers in Chat | 2; Q-A; a tested model for answers |
+| 4 | Projects and the chip on tasks (place set by K-8). E-6 put the chip first; V-11 puts asking first, so it follows slice 3 | 3; K-1 to K-3 |
+| 5 | Meetings feed it; what waits; summaries | 3; 0.4 |
+| 6 | Preparing a meeting; the switch | 5; a tested model for preparing |
 
-AC-25 grows with each slice that shows something new.
-
-## 9. Non-goals
-
-Embeddings; a graph view in the app (E-9); reading the user's other files; two Macs writing at once; a phone;
-Contacts access (E-5); learning from ordinary dictation; choosing the default model for other people.
+**Slice 5 is not turned on for the owner** until Sonnet has been tested on more of his real meetings
+([models.md](../../docs/research/2026-12-22-knowledge-base/models.md), section 13), or he says to go on without
+that test, knowing the 94% of the first four.
 
 ## 10. It is three months later and this failed. Why?
 
 | Why | What holds it |
 | --- | --- |
-| **Wrong facts, and he stopped trusting it.** On his real meetings Sonnet was right 94% of the time (90 to 98), so about 2 facts an hour of meeting are wrong | The exact words beside each fact, Undo and Wrong; the switch is off by default; the test on more real meetings, before slice 5 is turned on for him |
-| **Learned became a chore**: dozens of rows to check after each meeting | Critical facts first; nothing asks to be checked except what waits; slice 5 reports how many wait per meeting |
-| **It told a model or a person something private** | One gate, no reader means no facts, a planted fact of each kind in every pull request |
-| **It broke his files** | Only the line changes; the app is stopped after every write in tests |
-| **It answered with an old value** | Now and History moved by code; the date shown with each fact |
+| **Wrong facts, and he stopped trusting it.** On his real meetings Sonnet was right 94% of the time (90 to 98): about 2 wrong facts an hour of meeting | The exact words beside each fact, Undo and Wrong; the switch is off by default; the condition on slice 5 |
+| **What he told Hyper went old and still won** | A new told fact offers to replace; a meeting that disagrees asks (R-12, R-13) |
+| **Learned became a chore**: dozens of rows to check after each meeting | Critical facts first; only what waits asks for anything; slice 5 reports how many wait per meeting |
+| **A private fact travelled inside something else**: a summary, an earlier answer, a draft | The gate also covers those (R-41, R-51, R-53), and AC-20 plants one in each |
+| **It broke his files, or undid his edits** | Only the line changes; every kind of edit has a rule and a test (R-16) |
+| **Chat got worse at general questions** | They carry nothing and are answered as today (R-38, AC-16) |
 | **Finding was too slow or too heavy** | Slice 0 comes first; no knowledge rather than a late one |
-| **Two of everybody** | One function for names, sound-alikes only suggest, new ones wait |
-| **Nobody asked it anything** | Slices 1 to 3 are useful with no meetings, and are used before more is built |
+| **Two of everybody** | One function for names; sound-alikes only suggest; new ones wait |
+| **Nobody asked it anything** | Slices 1 to 3 need no meetings, and are used before more is built |
 
 ## 11. Decisions
 
-**Decided by the owner:** the approach, the switch, summaries, sensitive facts, deleted meetings and mail
-drafts (22 December 2026); Sonnet 5.6 to write down his facts, with his own key (23 December 2026). For
-**other people** there is no default model yet, so slice 5 asks each user to pick one before the switch can
-be turned on.
+**Decided by the owner:** the approach, the switches, summaries, sensitive facts, deleted meetings and mail
+drafts (22 December 2026); Sonnet 5.6 to write down **his** facts, with his own key (23 December 2026).
+
+**Models not decided:** the default for other people (each picks one, R-29); page summaries, which use the
+reading model only once AC-30 passes; answering (slice 3) and preparing (slice 6). The last two are full
+choices under [HOW_WE_DECIDE.md](../../docs/HOW_WE_DECIDE.md), with today's Chat model as the baseline.
 
 **Open, his to answer.** Nothing built depends on an answer before the slice named here.
 
-| # | Question | Recommended | Needed by |
+| # | Question | Recommended, and used here | Needed by |
 | --- | --- | --- | --- |
+| Q-C | You tell Hyper something sensitive: save at once, or wait for a yes? | Save at once, marked private | Slice 1 |
+| Q-D | Forget: also delete the chats and dictations that hold the words? | Show them and ask, in the same card | Slice 1 |
+| Q-A | You ask about your work and nothing is saved: only say so, or also answer in general? | Say so, then answer, marked as not from your notes | Slice 3 |
 | K-8 | When does the project view come? | Right after asking works | Slice 4's place |
 | K-1 | One project fits but it is not certain: suggest or link? | Suggest, with one key to confirm | Slice 4 |
 | K-3 | A ticket closes: is the promise done? | Ask | Slice 4 |
 | K-2 | On a project, everybody's tickets or yours? | Everybody's open ones, read live | Slice 4 |
-| K-9 | May runs that can read any file go on once the folder exists? | Not until the folder can be blocked | Before slice 1 is on for anyone who uses such runs |
-| K-5 | May a deep task for you be given what is known about its project? | Yes, that project only | The deep-task spec |
-| K-6 | Your knowledge and the web in the same deep task? | One or the other; both in replies | The deep-task spec |
-| K-4 | May a deep reply get more than a quick draft? | No | The deep-task spec |
-| K-7 | Does a deep task with your knowledge keep its thread? | Not unless you ask | The deep-task spec |
+| K-9 | May runs that can read any file go on once the folder exists? | Not until the folder can be blocked (R-54) | The release of 0.6 |
+| K-5, K-6, K-4, K-7 | What a deep task may be given, with the web or not, and whether its thread is kept | The proposal, section 6.11 | The deep-task spec |
 
-**Defaults he has not seen** are in the proposal, section 8. This spec uses: one language for facts, chosen in
-Settings; one file per meeting; "Who was there?" once; a name that sounds alike only suggests; one Mac
-writes. He can overturn any of them.
+**Defaults he has not seen.** He can overturn any of them:
 
-**Design review:** not done yet.
+- private facts reach the Chat model only when the question names the person, and are only counted when a
+  meeting is prepared;
+- a thread that used knowledge never searches the web afterwards. It matters only once Chat has a web search;
+- facts are saved in one language, chosen in Settings, with the original words beside them;
+- one file per meeting, with its summary and decisions; the transcript stays in the app;
+- "Who was there?" is asked once; a name that sounds alike only suggests; facts about someone not yet known
+  wait with the "new person?" card;
+- a meeting that stayed on the Mac is read by a model on the Mac or not at all;
+- one Mac writes; deleting a line at home deletes the fact, elsewhere only the link;
+- up to 50 names go with the dictionary.
+
+**Set aside:** a model ranking the candidates for a name (E-10 allows it); code orders them by recent use, and
+it can be added if that proves weak.
+
+**Design review.** Architect: CHANGE FIRST, 12 findings. Critic: FIX FIRST, 12 findings. 23 December 2026, each in
+a clean context. What changed: the private mark defined, for told facts too, and kept out of summaries; a row
+in the gate for every request; earlier answers checked again; which questions look at all; told facts that
+go old; edits by hand; one owner for each kind of state; what Forget reaches; the folder refused to agent
+runs; no silent default model; tickets need a query of their own; bars that a machine reads; criteria split
+by slice; and five later parts moved to specs of their own.

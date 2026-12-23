@@ -363,7 +363,7 @@ After reading the one-page comparison he answered by button: "Elijo Sonnet ya". 
 | | |
 | --- | --- |
 | **Decided** | Claude Sonnet 5.6 writes down the facts from meetings and mail, **for him**, with his own API key. It is a setting of his copy; model names stay in config |
-| **Not decided** | The default for other people, who may have no plan credit. The model that answers questions or prepares meetings: not measured |
+| **Not decided** | The default for other people, who may have no plan credit. The model that answers questions, prepares meetings or rewrites page summaries: not measured |
 | **Confidence when he chose** | Medium that Sonnet is better than Luna for this job; low that it is good enough for his own meetings |
 
 | Rejected for him | Why |
@@ -373,7 +373,7 @@ After reading the one-page comparison he answered by button: "Elijo Sonnet ya". 
 | Gemini 3.8 Flash | Passed every floor in its one run, with the fewest facts found. Never run three times, so not compared as a finalist |
 | Mistral 5 Flash, DeepSeek V4.1 Flash | Not proven, with parts of meetings lost; no usable result |
 
-**What reopens it:** Sonnet clearly worse through the API than in the sessions that measured it (the margin of section 3: more than 5 points on true or critical facts), or under the 97% floor for true facts on his real meetings (section 13).
+**What reopens it:** Sonnet clearly worse through the API than in the sessions that measured it (the margin of section 3: more than 5 points on true or critical facts; no test is prepared, about USD 3.10, so for now it is watched in use), or under the 97% floor for true facts on his real meetings (section 13).
 
 ## 13. Sonnet on more of his own meetings: the plan and the rule (written before the run)
 
@@ -400,15 +400,15 @@ recordings he names, outside his day job, or from meetings still to be recorded.
 
 1. The list: his own recordings of the projects he agrees to, with a transcript, 15 minutes or longer, not the four already used, not another person's notes. His day job stays out, titles included. The list lives in the private folder.
 2. He goes through it and strikes whatever he wants. What he does not approve is not fetched.
-3. Code draws 20 at random from what is left, spread over short, middle and long meetings in the proportion of the list, with a seed written down. No swapping afterwards. With fewer than 20 approved, all are used.
+3. Code draws 20 at random from what is left, spread over short, middle and long meetings in the proportion of the list, with a seed written down. No swapping afterwards. With 16 to 19 approved, all are used. With fewer than 16 the test does not run.
 4. The word filter for private matters cuts flagged lines with what surrounds them, as in the pilot. The cuts stay out, and are counted.
 
-**What runs.** The same instructions, parts and code as before, unchanged; Sonnet 5.6 at medium reasoning in Claude sessions on his account; one run a meeting; at most three sessions at a time. No paid call. Sessions stand in for the API here: section 9 found no difference beyond chance, and that is a limit of this test.
+**What runs.** The same instructions, parts and code as before, unchanged; Sonnet 5.6 at medium reasoning in Claude sessions on his account; one run a meeting; at most three sessions at a time. No paid call. Sessions stand in for the API here, and that is a limit of this test: only Haiku ran both ways, and its true and critical facts differed within chance, but its key facts did not (section 9).
 
 **Who judges.** Opus 5.6 alone (owner, 22 December), with the rules frozen that day, in clean sessions that did not extract. With a single model there are no names to hide, so two checks on the judge are added:
 
-- **Spoiled facts.** Code copies 40 facts, changes a date, an amount or a person in each, and mixes them in. The judge is told only that some facts may be wrong. If it misses more than 4, its figure is too kind and the result is "not proven" at best. They never count in Sonnet's score.
-- **His own look.** 30 facts, about 15 minutes: 15 at random and 15 of those marked wrong, without seeing the verdicts. If he differs on 3 or more of the random 15, the judge's figure is not used. Where he says a fact marked wrong is right, both figures are shown.
+- **Spoiled facts.** 40 facts are copied and spoiled, ten of each: a date or amount changed, a person changed, an idea or rejected option written as decided, an outdated value given as current. Code makes the first two kinds; a separate session that does not judge makes the other two. They are mixed in. The judge is told only that some facts may be wrong. If it misses more than 4, its figure is too kind and the result is "not proven" at best. They never count in Sonnet's score.
+- **His own look.** 30 facts, about 15 minutes: 15 at random and 15 of those marked wrong, without seeing the verdicts. If he differs on 3 or more of the random 15, the judge's figure is not used and the result is **no result**: Sonnet stays, and he is told that the test failed. Where he says a fact marked wrong is right, his word counts for that fact, and **the corrected figure is the one the rule uses**; the other 15 or so marked wrong that he did not see stay as judged, and the first figure is shown beside it.
 
 **The rule**, on the new meetings alone; the first four are shown beside them and never mixed in, because they are why the test exists.
 
