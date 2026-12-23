@@ -653,13 +653,15 @@ panel_key_holds_paste_verdict() {
 # The window a click at <x> <y> lands on, from a window list (`rig-windows list`: number, pid,
 # owner, layer, on screen, x, y, w, h, title, front to back): the first window on screen that
 # holds the point, as "<owner> (<pid>) layer <layer> '<title>'". The Dock's own full-screen window
-# (layer 20, over every app) and the pointer's take no click and are passed over. Prints "none" when no window holds
+# (layer 20, over every app) takes a click only on its tiles, and the pointer's takes none: both
+# are passed over. A list cannot tell a window that lets clicks through: HyperMe's empty pill
+# (layer 25, 120x32) is named for a click that reaches the panel under it. Prints "none" when no window holds
 # it, and "unknown" when the point is not two numbers (Hyper's centre can be a half point). A click on the wallpaper lands on the Dock's or Finder's desktop windows (red live nights of
 # 21 December 2026: something clicked the wallpaper and macOS revealed the desktop).
 window_at() {
   case "$2:$3" in *[!0-9.:-]* | :* | *:) echo unknown; return ;; esac
   [ -r "$1" ] || { echo none; return; }
-  awk -F'\t' -v x="$2" -v y="$3" '$5 == 1 && !($3 == "Dock" && $4 == 20) && $10 != "Cursor" && x >= $6 && x < $6 + $8 && y >= $7 && y < $7 + $9 {
+  awk -F'\t' -v x="$2" -v y="$3" '$5 == 1 && !($3 == "Dock" && $4 == 20) && !($3 == "Window Server" && $10 == "Cursor") && x >= $6 && x < $6 + $8 && y >= $7 && y < $7 + $9 {
     printf "%s (%s) layer %s '"'"'%s'"'"'\n", $3, $2, $4, $10; found = 1; exit
   } END { if (!found) print "none" }' "$1" 2> /dev/null || echo none
 }

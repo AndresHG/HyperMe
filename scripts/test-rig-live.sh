@@ -1649,7 +1649,7 @@ expect 1 "#1191: no window list is not Home" flick_on_home "$scratch/none.tsv" 7
 # The real flick_record, with the page, the driver and the gesture as stand-ins: the order of what
 # it did, and what it said.
 # shellcheck disable=SC1091,SC2034,SC2329 # the sourced flick_record reads and calls them
-flick_order() { # <what page_has answers> <window list>
+flick_order() { # <what page_has answers> <window list> [points]
   sed -n '/^flick_record()/,/^}/p' "$here/scripts/rig-live.sh" > flick-record.sh
   ( . ./flick-record.sh
     pid=77 gesture=gesture_stub; rm -f order.txt
@@ -1663,7 +1663,7 @@ flick_order() { # <what page_has answers> <window list>
     js() { echo page >> order.txt; echo '"{}"'; }
     gesture_stub() { echo flick >> order.txt; echo "$*" > flick-args.txt; echo "posted 1"; }
     say() { echo "$*" >> order.txt; }
-    flick_record recorder .grid 60 flick-out.json )
+    flick_record recorder .grid "${3:-60}" flick-out.json )
   cat order.txt
 }
 flick_dismisses() { [ "$(flick_order 0 "$scratch/flick.tsv" | grep -E '^(dismiss|gone|flick)$' | tr '\n' ' ')" = "dismiss gone flick " ]; }
@@ -1698,7 +1698,7 @@ expect 0 "#1191: rig-live.sh flicks the calendar the way there is room" calendar
 # #1244, live run 51259004857: the window list had no order (every kept list of three runs), and
 # window_at read it as front to back: "Home over the fixture" was read off chance. The list is
 # front to back now (scripts/rig-windows.swift), which puts the Dock's own full-screen window and
-# the pointer's, which take no click, over every app's.
+# the pointer's over every app's, though a click there reaches the app's.
 printf '%s\n' \
   "$(printf '3\t160\tWindow Server\t2147483630\t1\t496\t340\t28\t40\tCursor')" \
   "$(printf '6\t325\tDock\t20\t1\t0\t0\t1024\t768\tDock')" \
@@ -1714,7 +1714,7 @@ printf '%s\n' \
   "$(printf '205\t77\thyperme\t19\t1\t102\t600\t96\t96\t')" > "$scratch/unordered.tsv"
 expect 1 "#1244: a higher layer after a lower one is not front to back" windows_in_order "$scratch/unordered.tsv"
 expect 1 "#1244: no window list is not in order" windows_in_order "$scratch/none.tsv"
-flick_distance() { flick_order 1 "$scratch/flick.tsv" > /dev/null; [ "$(cat flick-args.txt)" = "scroll 614 420 60 0.125" ]; }
+flick_distance() { flick_order 1 "$scratch/flick.tsv" -60 > /dev/null; [ "$(cat flick-args.txt)" = "scroll 614 420 -60 0.125" ]; }
 expect 0 "#1191: the flick posts the distance it was given" flick_distance
 
 echo "# $total failed"
