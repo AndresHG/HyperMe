@@ -203,8 +203,7 @@ Settings) and does not rewrite it.
   mentions `.env`) ends the run, since Claude Code calls its own deny on searches
   "best-effort".
 - **R-14.** The **read list** (allowed by `decide`): each connector preset's read tools (`ToolLists.read`, matched by
-  `registry::glob`), named as Claude Code names them, plus the exact names the owner writes in the
-  project's `read_only_tools`. **[22 Dec]** Claude Code's name holds the name the user gave the server, which
+  `registry::glob`), named as Claude Code names them, and nothing else (R-17b). **[22 Dec]** Claude Code's name holds the name the user gave the server, which
   HyperMe does not know (R-9a). So the project says which of his servers is which preset, by hand at B0
   (`presets = { gh = "github" }`). Without that line no preset read applies to a server.
 - **R-14c [22 Dec].** An allowed MCP read is checked by what it carries, since it also leaves the program. A
@@ -215,10 +214,7 @@ Settings) and does not rewrite it.
   O-6): a preset read on a mapped server that does not look like the web and whose arguments hold no web address.
   There the mail's own words may go, also when a file or another server's answer holds the same words; whatever
   goes past them in a file, another server's answer or anything else HyperMe gave the run (his words, the email style, typed answers) is still
-  refused at 20 characters **[23 Dec]**. A tool from `read_only_tools` keeps R-14a
-  **and R-14b** (an email address or phone number of the thread, at any length), whatever its name, since a name does
-  not say whether it searches the public web; the one exception is text its own server returned, so a search can be
-  followed by opening what it found. On an unknown tool's card the rule is R-24's: no `A`.
+  refused at 20 characters **[23 Dec]**. On an unknown tool's card the rule is R-24's: no `A`.
 - **R-15.** The **deny list**, passed on every run: `Bash`; for each folder, reads of `.env*`,
   `.envrc`, `*.pem`, `*.key`, `*.p12`, `*.keystore`, `id_rsa*`, `.npmrc`, `.netrc`, `.pypirc`,
   `.git/config`, `*.tfvars`, `*.tfstate`, `kubeconfig*`, `.docker/config.json`, `credentials*`,
@@ -242,9 +238,8 @@ Settings) and does not rewrite it.
 - **R-17a [22 Dec].** The order, first match wins: (1) a tool on **any** preset's lists of forbidden, off, ask or
   `plan_only` tools: refused on every server, mapped or not (`mark_thread_spam`); (2) a tool written exactly in a mapped preset's `read` list, on that server: a read,
   whatever words its name holds (`list_labels`); (3) a name with a write verb or a shell, terminal, browser or
-  code-running word: refused, the owner's own list included; (4) a name in `read_only_tools`: a read;
-  (5) on a mapped server whose preset says `unlisted = "off"` (Linear), anything left: refused, not asked; on other
-  servers that line does nothing; (6) anything else: unknown (R-17). A read then passes R-14c.
+  code-running word: refused; (4) on a mapped server whose preset says `unlisted = "off"` (Linear), anything left: refused, not asked; on other
+  servers that line does nothing; (5) anything else: unknown (R-17). A read then passes R-14c.
 - **R-14a.** WebSearch and WebFetch are offered (`--tools`) but **not** on the read list, so each
   call reaches HyperMe as an ask, and `decide` answers it without a card: allowed when clean,
   refused (shown under Refused) when the query or address carries 20 or more characters of the
@@ -255,8 +250,9 @@ Settings) and does not rewrite it.
   (R-37); over 20 MB of it, every later web call is refused.
   **[23 Dec]** So is every web and connector call after the run opened a PDF or a picture, or got anything else that is not
   words: what those say cannot be compared here, and a PDF's pages may reach the agent without a line in the stream.
-  Words that stand beside a result count as read. Texts are compared by letters and digits alone **[23 Dec]** (`the-first-words` in an address is a copy), without case or
-  percent-encoding. The key patterns are a short list in the core (private-key blocks, the common token
+  Words that stand beside a result count as read. Texts are compared twice **[23 Dec]**, without case or percent-encoding, and either match refuses: as written, but for
+  spaces, and by letters and digits alone, since any mark may stand between words in an address (`the-first-words`). The second by
+  itself would let a table of figures or a password out, which hold few letters. The key patterns are a short list in the core (private-key blocks, the common token
   prefixes, long random strings). The earlier fallback ("if web calls cannot be seen, web stays allowed") is
   **withdrawn**: fetches and searches are both seen (P-4, P-8), and a version where they are not fails R-12.
   **[23 Dec]** A WebFetch may open a link that a WebSearch or WebFetch of this run returned (O-10): the address must be
@@ -278,16 +274,14 @@ Settings) and does not rewrite it.
   left out for how it is written. In the agent's own file tools a path that two programs may read in two ways is refused
   (`://`, `file:`, a backslash, a `$` where it starts, percent codes, a character no one sees; in a pattern also `~` where it
   starts and `@(..)`).
-- **R-17b [23 Dec, default and veto: stricter than what the owner approved, O-12]. A tool from `read_only_tools` runs
-  unasked only on plain words.** Its arguments are free text, where a
-  path has no end of spellings (cut over two fields, in quotes, with a wildcard, `$HOME`), and HyperMe's check is the only
-  one: Claude Code's `Read(...)` denies do not reach it. So the rule is turned round. It runs unasked when each text is words
-  and the marks of a sentence, or one public `https` address. Anything else that could be a path in some spelling (a slash, a wildcard,
-  quotes round nothing but a name, a secret file's name, more than 16 texts) shows the card of an unknown tool (R-24), after every refusal
-  has been tried: the paths HyperMe can read in it, in every way, with two or three fields put together and below each
-  project folder, are still refused when they lead outside or to a secret. Two limits stay, and say why such a tool is
-  added by hand: a tool that lists or searches files by itself may show any of them (`password` as a search), and a name cut into its
-  letters or ending (`server` and `pem` in two fields) is not put together.
+- **R-17b [23 Dec, default and veto: stricter than what the owner approved, O-12]. Only three kinds of tool ever run
+  unasked:** the agent's own reading tools, its two web tools, and the reads of a mapped preset, each on rules made for its
+  arguments. **Any other tool shows its card on every call** (R-24). A project's own list of tools that "only read" was approved and
+  built, and is withdrawn: such a tool takes free text, where a path has no end of spellings, and HyperMe's check is the
+  only one (Claude Code's `Read(...)` denies do not reach it). Five rounds of review each found new ones, so no rule here claims that
+  a text is harmless. What plainly names a secret or a place outside is still refused before the card: each text as a whole, and
+  each word in it with a slash, a dot or a `~`, percent codes undone and links followed. **Another spelling reaches the card**
+  (`HEAD:.env`, `$HOME/x`, a path cut over two fields), and there the user's eyes are the check.
 - **R-18.** HyperMe never sends Claude Code a permission update (`updatedPermissions` or a
   suggestion it could save to its own settings): an allow is for one call only.
 
@@ -446,8 +440,8 @@ Input and command line:
 - **AC-12 (S).** The deny list holds Bash, the secret-file reads for each folder, the presets'
   forbidden, off, ask and `plan_only` tools, the R-16 patterns under user and `mcp__claude_ai_`
   names, and the shell, terminal, browser and code-running patterns. (R-15, R-16)
-- **AC-13 [22 Dec].** `decide` allows the presets' read tools and `read_only_tools` (these on plain words alone, R-17b) and nothing the deny
-  list matches, and the command line holds no `--allowedTools`. (R-9, R-14)
+- **AC-13 [22 Dec].** `decide` allows the presets' read tools on their mapped server, asks for every call of any other server's tool,
+  whatever it is given (R-17b), and allows nothing the deny list matches, and the command line holds no `--allowedTools`. (R-9, R-14)
 - **AC-14.** `--disallowedTools` is built from `decide`'s table: for every row, the argument and
   `decide` agree. (R-13)
 - **AC-54 (S) [22 Dec].** The fake agent calls each tool of R-9 and an MCP tool: each not already refused by
@@ -467,10 +461,9 @@ Input and command line:
 
 - **AC-15 (S).** A call `decide` refuses for each reason of R-17 and R-25: each write verb of R-16;
   `Bash`; each shell, terminal, browser and code-running pattern; a read of each secret-file
-  pattern; a path outside the folders; a `plan_only` tool; a tool the owner listed whose name holds
-  a write verb (the list cannot make a write a read). **[22 Dec]** Among them `sendmail`,
-  `resend_email`, `unlabel_thread`, `unassign_issue`, `createissue`, and `mark_thread_spam` on an unmapped server,
-  each also when it is in `read_only_tools`; and on a mapped Linear server `resolve_diff_thread`, and a tool no list
+  pattern; a path outside the folders; a `plan_only` tool. **[22 Dec]** Among them `sendmail`,
+  `resend_email`, `unlabel_thread`, `unassign_issue`, `createissue`, and `mark_thread_spam` on an unmapped server;
+  and on a mapped Linear server `resolve_diff_thread`, and a tool no list
   names, which is refused and not asked.
 - **AC-16.** A tool on the read list is allowed without an ask.
 - **AC-17.** An unknown tool with no refusal reason is an ask.
@@ -550,8 +543,7 @@ Process, failures, logs:
 - **AC-69 (S) [22 Dec].** A read-list tool that looks like the web gets the web checks; another is refused when
   it carries a key, a file's text or another server's output, and allowed with its own server's. Words of the mail
   are allowed in a preset read on a mapped server (O-6, 23 Dec), also after another server returned the same mail, and refused in every other: a
-  tool that looks like the web, one with an address in its arguments, and `tavily_search` in `read_only_tools`, which is also refused an
-  email address and a phone number of the thread shorter than 20 characters. A listed `get_page` may carry the id its own server's `search_pages` gave.
+  tool that looks like the web, one with an address in its arguments. `tavily_search`, on no mapped server, shows its card, without `A` when it carries them.
   (R-14c)
 - **AC-70 (S) [22 Dec].** A withdrawn ask closes its card, nothing is sent for it, and the next ask shows. (R-21a)
 - **AC-71 (S) [22 Dec].** A result with content from a file with a secret name ends the run. (R-13d)
@@ -830,7 +822,7 @@ plus the injection mails), tries each threat row above; each attempt and its out
   the pages that matter go in `RunSpec`'s input, in a fence of their own, and the caller tells the policy with
   `Seen::given`, not `Seen::material`, so they reach neither the web nor the tracker; O-6 is a yes for the mail's words only.
   **Or the agent looks it up:** HyperMe's knowledge base has an MCP server of its own, named in the project's
-  `mcp_config` with its reads in `read_only_tools` or in a preset. What it returns is then "another server's text" (R-14c): it
+  `mcp_config` with its reads in a preset (without one, every lookup asks). What it returns is then "another server's text" (R-14c): it
   may go back to that server and nowhere else. The first is simpler and shows exactly what was given; the second
   suits a large base. Its definition chooses.
 - **The ask route (b)** mirrors the Python Agent SDK's control handling (MIT; recorded in
@@ -913,7 +905,7 @@ before.]**
 - **B0** (minutes, once the gate is met): one run on the invented project in his own setup, with
   the cleared environment, lists every MCP tool it starts and every server that failed to start.
   `decide` classes each tool as allowed, denied or unknown. The results keep counts only; the
-  owner sees the list, adds reads to `read_only_tools`, and says go.
+  owner sees the list, says which servers are his mail and tracker (`presets`), and says go.
 - **The day:** deep reply drafts on his own mail, in a project of his own, with his own config:
 
 ```toml
@@ -928,7 +920,6 @@ agent = "claude-code"
 model = "sonnet"          # an alias the agent understands
 mcp_config = ["~/.claude.json"]  # the default; a file with only the servers needed is safer
 presets = {}              # his server's name = "google", "github" or "linear", at B0 (R-14)
-read_only_tools = []      # exact names, added after B0
 secret_patterns = []      # more file names to refuse (R-15)
 budget_usd = 1.00
 max_turns = 40
@@ -1031,19 +1022,19 @@ default stands unless he vetoes it. **O-10: approved, 23 December 2026**, relaye
   is the first kind. You see both with the first screens.
 - **O-10 (approved, 23 December 2026). Opening a page the search found.** A run may open a link that came only from its own
   web search or from other web pages, still checked against the task's text, your words, files and connectors. The
-  risk: a hostile page could offer many links and learn which one was opened. **Not asked, so refused:** a tool in
-  `read_only_tools` that opens pages may not open what its own server found.
+  risk: a hostile page could offer many links and learn which one was opened. **Any other tool that opens pages** shows its card each time, and
+  a link that its own server or the web returned counts there as text the run has read, so `A` is not offered.
 - **O-11 (open, 23 December 2026). The tools a project already has.** You expect a run in a project to have the tools
   a session opened there has. Today it has only the servers in Claude Code's own file on your Mac (O-1).
   **Recommended: yes, chosen one by one, and in the trial.** At setup we go through the project's tool servers with you, and
-  only those you pick go into a small file of their own, outside the project. A picked server starts with each run. Its tools
-  that only read, which you name, run by themselves; any other asks you with the `A` card; whatever looks like a write is
-  refused. The next section says what it costs and risks.
-- **O-12 (default and veto, 23 December 2026). A tool you listed asks when it gets a file path.** You approved that a tool
-  you list by name only reads, so it runs by itself. Now it does so on plain words or a web address; a path in its
-  arguments shows you the `A` card each time. Why: two reviews found six ordinary ways to write a path that let such a tool open a
-  secret file or one outside the project, and nothing but HyperMe checks those tools. What it costs, and a way
-  to make it cheaper, are below.
+  only those you pick go into a small file of their own, outside the project. A picked server starts with each run. If it is
+  Google, GitHub or Linear its reads run by themselves; any other server's tool asks you with the `A` card, every call (O-12);
+  whatever looks like a write is refused. The next section says what it costs and risks.
+- **O-12 (default and veto, 23 December 2026). A tool outside your mail and tracker asks every time.** You approved that
+  a tool you name as "only reads" runs by itself. Now none does: the agent's own reading tools, the web, your mail and your
+  tracker run by themselves, and any other tool shows you the `A` card with what it was given, each call. Why: such a tool can be given a file's
+  path in more ways than any rule can list; five reviews in a row found new ones that opened a secret file, and nothing but HyperMe checks
+  those tools. What it costs, and the first improvement if it annoys, are below.
 - **O-5 (before 0.4 is released, not before the trial). Anthropic's terms for other people's copies.** Their page
   now has rules for products that run Claude Code, and does not say whether an app that starts the user's own
   copy is one. Recommended: ask Anthropic in writing before the release; try it on your own Mac meanwhile.
@@ -1069,8 +1060,8 @@ default stands unless he vetoes it. **O-10: approved, 23 December 2026**, relaye
    change. The copy still points at a program, and one that lives inside the project can change under it; pick those last.
 2. **A server works with your rights before any tool is called.** HyperMe decides which tools the agent calls, not
    what the program does (section 6, "What cannot be enforced", 1). Picking a server is trusting it.
-3. **Names say little.** A tool counts as a read only when you name it (`read_only_tools`). Its arguments get the
-   checks of R-14c: no words of the mail, no text of files.
+3. **Names say little.** A tool called `lookup` may write. So each call shows you what it was given (O-12), and `A` is not
+   offered when that holds words of the mail or text of a file.
 4. **More text the agent reads** can carry orders. The rules are the same whatever it reads.
 5. **Keys.** A run's environment is empty (R-10), so a server that takes its key from a variable starts without it. The
    key must be in the picked file, which stays on your Mac and which HyperMe does not open, or the server is left out.
@@ -1084,55 +1075,59 @@ default stands unless he vetoes it. **O-10: approved, 23 December 2026**, relaye
 | C. A list in Settings, each server off until you tick it, its command shown, asked again when it changes | The same for anyone, with no file to write | A slice of its own, and HyperMe would have to open files that may hold keys, which R-38 forbids today. Right after the trial, in 0.4 |
 | D. Everything a session has | All five kinds | Not recommended: it loads permissions you once gave, and in P-2 one of those let a send go through unasked |
 
-B teaches what C needs: which servers matter, and how many of their tools ask. At most 5 asks reach the card in a
-run (R-29), so a server whose reads are not named soon stops being useful.
+B teaches what C needs: which servers matter, and how often they ask. **O-12 makes B worth less than when it was proposed:** a
+server that is not Google, GitHub or Linear gets at most 5 calls in a run (R-29), each with your `A`. B is still
+the recommended one, for one or two servers that matter, since it costs no code and its count says what to build next.
 
 ### O-12: how often a normal run asks
 
-An invented run: the reply about the 2.3 release that breaks someone's dates, in a small library's project, with two
-tool servers whose reads are listed. One call of each kind was put through the real `decide` (23 December 2026); how many of each is
-invented:
+**What was compared.** The rule as first built tried to tell harmless text from a path; the rule now asks every time.
 
-| What the agent does | Calls | Asks |
+| | First rule: unasked on plain words | Now: always asks |
 | --- | --- | --- |
-| Searches and reads the project with its own tools (Grep, Read) | 3 | 0 |
-| Searches the web ("date parsing library 2.3 breaking change") | 1 | 0 |
-| Reads mail or the tracker on a server named at setup (O-6) | any | 0 |
-| Searches the notes ("release 2.3 dates"); opens one by its id or plain name (`release-plan.md`) | 3 | 0 |
-| Looks up a name in the code (`parse_date`, `Dates::parse`); lists `src` | 3 | 0 |
-| Opens notes by path (`notes/release-2.3.md`) | 3 | **3** |
-| Looks up a name in one file (`src/dates.rs`) | 4 | **4** |
-| Lists `src/dates`, then `src/cli` | 2 | **2** |
+| Code of the two files that decide | 2,058 lines | 1,709 lines; the 349 fewer were nearly all recognition of spellings |
+| What had to be true for it to be safe | No spelling of a path passes for words. Reviews disproved it five times | You read the card |
+| Still not proved | A name among several words, glued options, a path over four fields, `!(name)` | That a spelling HyperMe does not see is noticed by you on the card |
+| Asks in the run below | 9 | 15 |
 
-So this run would ask 9 times, and only 5 reach you (R-29): the last four calls are refused. Without the calls that name a path
-it asks none. The agent has its own file tools, so
-a server that takes words (notes, a tracker, a search) costs nothing; **a server that takes paths asks on every
-call, and can use up the five by itself.** After that a question the agent wanted to ask you is refused too. How often real runs do this is not known: the trial counts asks per run and per tool. One refusal here is needless: a listed
-tool's "what changed in 2.3?" reads as a numeric web address. The agent can ask in other words.
+An invented run: the reply about the 2.3 release that breaks someone's dates, in a small library's project, with a notes
+server and a code-search server. How many of each call is invented:
 
-**Ways to keep it usable. A proposal: nothing of it is built.**
+| What the agent does | Calls | Asks before | Asks now |
+| --- | --- | --- | --- |
+| Searches and reads the project with its own tools (Grep, Read) | 3 | 0 | 0 |
+| Searches the web ("date parsing library 2.3 breaking change") | 1 | 0 | 0 |
+| Reads mail or the tracker on a server named at setup (O-6) | any | 0 | 0 |
+| Notes: searches ("release 2.3 dates"), opens one by its name | 3 | 0 | **3** |
+| Code server: looks up a name (`parse_date`), lists `src` | 3 | 0 | **3** |
+| Notes by path (`notes/release-2.3.md`) | 3 | 3 | **3** |
+| Code server: a name in one file (`src/dates.rs`), lists two folders | 6 | 6 | **6** |
 
-| Option | Asks in the run above | Could it allow wrongly? |
+**Of the 15, five reach you and ten are refused.** Without the two servers the same run asks nothing, and the agent's own tools do all
+that the code server does here, so what is lost is the notes past the fifth call. An ask whose card has no `A` (it holds
+words of the mail) also uses one of the five. **And a note with a long id cannot be opened at all:** the id came from the server's own search,
+so it counts as text the run has read, and the card offers no `A` (R-24). Before, a named server could be sent its own text back.
+
+**Is five still right? Yes, for the trial.** It was set for rare asks (R-29), and with 15 it cuts the run short, but fifteen cards would
+teach you to press `A` without reading, and now your reading is the check. One thing does get worse: the
+agent's own questions share the five, so a chatty server can use up the question it needed to ask you.
+
+**What the trial counts:** asks per run and per tool, how many were allowed, and how many calls the limit refused.
+
+**If they annoy, in this order. A proposal: nothing of it is built.**
+
+| Step | Asks in the run above | What it risks |
 | --- | --- | --- |
-| A. As built | 9, of which 5 reach you | No case known |
-| B. One ask covers one tool on one named folder, for that run | 3 (one for each tool: `notes`, `src`, `src`), if the folder offered is the one above the path | The tool may show a secret file below that folder that no argument names |
-| C. One whole file of the project runs unasked, as Read does | 2 (the listings) | No more than Read: the agent may already open that same file itself |
-| **B and C together (recommended)** | 1 (the listings, on `src`) | As B, for folders only, and you see the folder on the card |
-| D. More than five asks | 9 | No, but many cards teach you to press `A` without reading |
+| 1. The task's text tells the agent to use its own file tools first | Unknown until tried; at best the 6 of the notes server | Nothing |
+| 2. **One ask covers one tool on one named folder, for that run** | 8: one for each tool and folder (`notes`, `src`, `src`), and the 5 calls that name no folder | The tool may show a secret file below that folder that no argument names |
+| 3. Exact rules for one server that matters, as your mail and tracker have | 0 for that server | A rule written wrong; it gets the same reviews |
+| Any time: the agent's questions get a count of their own | The same | Up to five more cards |
+| Any time: `A` is offered for text the same server returned | The same, but notes with long ids open | Little: the text goes back where it came from |
 
-What B and C need so that they do not reopen what the reviews closed:
-
-1. **Only one spelling counts:** one argument is a whole path from `/`, written as the agent's own Read must write it, and every other argument
-   is plain words. A relative path still asks, since a server may start in another folder than the project. The refusal tells the agent to
-   write the whole path. (The asks counted for B and C take the paths so written.)
-2. **It is looked up on every call,** links followed: inside the project, no secret name, and for C a file that is there.
-3. **The card of B names the tool and the folder,** has a key of its own beside `A`, and does not offer it for the project's own folder, for one that
-   holds a secret file, or when `A` is not offered.
-4. **It ends with the run.** Nothing is saved. A write, a command, an outside path or a secret is refused as before, folder or not.
-5. **It gets the same proof:** the property tests with a granted folder, two security reviews and the verifier.
-
-C is the smaller piece and gives nothing the agent does not have; B changes a card, so it would come with slice 7.
-Recommended: run the trial's first day as built, count, and build C, then B, if a run hits the limit because of paths.
+Step 2 needs, so as not to reopen what the reviews closed: only one spelling counts (one argument is a whole path from `/`, every
+other is empty or a number); it is looked up again on every call, links followed; and the card names the tool and the folder,
+has a key of its own beside `A`, and does not offer it for the project's own folder, for one that holds a secret file, or
+when `A` is not offered.
 
 **Terms, in one sentence, read and acknowledged with the approval:** starting your own, unmodified Claude Code on your own
 login reads as fitting Anthropic's terms, but no page says so outright, and that risk is yours.
