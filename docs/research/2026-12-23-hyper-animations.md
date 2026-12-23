@@ -27,8 +27,9 @@ read from the code at `94e4474`. The app was not run.
   needs an answer becomes a to-do, so it shows the tick.
 - **To-do mark: built.** It means "new since you last looked at Today", not "you have to-dos". It
   goes when Today is shown. Whether it shows on the owner's Mac was not checked.
-- **The hover label can never say "N waiting".** It is built and tested, but its only caller passes 0
-  (`app/src-tauri/src/bubble.rs:346`).
+- **The hover label does not say "N waiting" yet.** The words are built and tested, but the only
+  caller passes 0 (`app/src-tauri/src/bubble.rs:346`): the count was left for the waiting sources
+  (slice 5). An unfinished piece, to go in this redesign's spec with the to-do mark.
 
 ## What others do
 
