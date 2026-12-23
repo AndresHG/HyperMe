@@ -35,6 +35,10 @@ Not here: what a card or a page does, which belongs to the theme of its feature.
   yes on 8 December 2026 ([#652](https://github.com/AndresHG/hyperme/issues/652)).
 - Svelte 5, TypeScript and Vite for the pages (approved 28 November 2026,
   [spec 257](../../specs/257-ui-framework/spec.md)).
+- Hyper's moves, a speech bubble in place of the alert card, and a thin line for the time a card has left
+  (owner, 23 December 2026, by button; [spec 1276](../../specs/1276-hyper-moves/spec.md), approved,
+  [round seven](../ux/hyper-round-7.html)). Not chosen: following the pointer, a circle in the corner; a
+  ring around Hyper is kept as an idea for work whose length is known.
 - The logo is the speed pill (owner, 26 November 2026, `docs/brand/`).
 
 ## Rules
@@ -71,7 +75,7 @@ rules came out of specs 391 and 577 and the look reviews, and are not in it yet
   choice of 4 December 2026 ("Breathe and blink", spec 391, D-13 and R-46). Nothing else moves
   while it waits, and nothing runs while it is hidden. With Reduce motion it holds a still pose
   and changes are by opacity only. The amber mark's moment plays once per arrival, never for
-  something the user parked.
+  something the user parked. Spec 1276 changes "nothing else moves" once it is built.
 - **A sheet in Home holds the keyboard** (`lib/ui/Sheet.svelte`, [#662](https://github.com/AndresHG/hyperme/issues/662)):
   Tab and Shift+Tab go round the controls of the sheet on top only, buttons included, and focus
   that falls to the page goes back to the control in it that last had it. A page still gives
