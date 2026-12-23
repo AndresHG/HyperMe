@@ -950,7 +950,7 @@ pub mod mac {
             if seq <= *written {
                 return;
             }
-            match bubble_place::write_atomically(&path, &text) {
+            match hyperme_core::safe_write::replace(&path, text.as_bytes()) {
                 Ok(()) => *written = seq,
                 Err(error) => tracing::warn!("could not save the bubble's place: {error}"),
             }

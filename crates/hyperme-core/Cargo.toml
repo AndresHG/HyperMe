@@ -47,6 +47,10 @@ url = "2.5"
 # character (Cf), the tag block included (#416). Already in the tree through jsonschema and rmcp;
 # Apache-2.0.
 unicode-general-category = "1.1.0"
+# A new file with a random name, made so that nothing already there is opened, for replacing a
+# file whole (safe_write.rs, spec 12 R-3). Already in the tree through native-tls; MIT OR
+# Apache-2.0.
+tempfile = "3.27"
 
 [features]
 specta = ["dep:specta"]

@@ -31,6 +31,7 @@ pub mod microphones;
 pub mod people;
 pub mod registry;
 pub mod report;
+pub mod safe_write;
 pub mod samples;
 pub mod schedule;
 pub mod scheduler;

@@ -166,14 +166,6 @@ pub fn clear_of_menu_bar(frames: &[Rect], areas: &[Rect], hides: bool) -> Vec<Re
     out
 }
 
-/// Writes `text` to `path` atomically: a temporary file beside it, renamed over it, so a crash
-/// or a second writer never leaves half a file.
-pub fn write_atomically(path: &std::path::Path, text: &str) -> std::io::Result<()> {
-    let tmp = path.with_extension("json.tmp");
-    std::fs::write(&tmp, text)?;
-    std::fs::rename(&tmp, path)
-}
-
 /// Which side of the screen the Dock is on (`com.apple.dock` `orientation`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DockSide {
@@ -512,19 +504,6 @@ mod tests {
             clear_of_menu_bar(&[whole], &[small()], true)[0].y,
             MENU_BAR_BAND
         );
-    }
-
-    /// Review of PR 456: the file is replaced whole, through a temporary file that does not stay.
-    #[test]
-    fn the_places_file_is_written_atomically() {
-        let dir = std::env::temp_dir().join(format!("hyperme-bubble-place-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join(FILE);
-        write_atomically(&path, "{\"a\":1}").unwrap();
-        write_atomically(&path, "{}").unwrap();
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), "{}");
-        assert!(!path.with_extension("json.tmp").exists());
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// Reviews of PR 456: with magnification on, the band is as tall as the magnified icons.
