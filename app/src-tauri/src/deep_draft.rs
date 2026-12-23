@@ -123,6 +123,31 @@ pub fn gives_back(step: Command) -> Result<Next, Box<Command>> {
     }
 }
 
+/// The Draft to park when the card of `step` is replaced: the one on that card, with what was typed
+/// in it, or the quick draft of a deep one.
+pub fn parks(step: Command, on_card: Option<CommandView>) -> Result<Next, Box<Command>> {
+    match on_card {
+        Some(view) => Ok((step, view)),
+        None => gives_back(step),
+    }
+}
+
+/// A dictation runs as the card of `step` comes, which then never offers it: what to park, or the
+/// step to end, and the card to show afterwards as information. A start card has nothing to tell.
+pub fn interrupted(step: Command, view: CommandView) -> (Result<Next, Box<Command>>, Option<Next>) {
+    let offers = matches!(
+        &step,
+        Command::Mail {
+            step: mail_draft::Step::Deep(Step::Start(..)),
+            ..
+        }
+    );
+    let left = gives_back(step);
+    let said = left.as_ref().err().and_then(|step| step.said());
+    let told = (!offers).then(|| crate::voice_commands::passive(view, said));
+    (left, told)
+}
+
 /// What the start card told the user. When it is no longer so at Enter, the card shows again.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Told {

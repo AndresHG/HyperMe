@@ -1322,6 +1322,34 @@ mod tests {
         assert!(body(runtime, "pub fn card_draft_typed(").contains("draft.typed = true"));
     }
 
+    /// Spec 507 AC-62, AC-63 (R-45), its wiring: every path that takes a deep draft's card away
+    /// goes through what gives the quick draft back.
+    #[test]
+    fn ac62_507_every_path_gives_the_quick_draft_back() {
+        let runtime = include_str!("runtime.rs");
+        let arm = body(runtime, "fn arm_command_card(");
+        let busy = arm.find("deep_draft::interrupted(step, view)").unwrap();
+        assert!(arm[busy..].contains("Ok((step, quick)) => park(app, &mut shared, step, quick"));
+        assert!(arm.contains("replaced.and_then(|step| leaves(app, &mut shared, step, parked"));
+        assert!(
+            body(runtime, "fn take_step(").ends_with("leaves(app, shared, step, parked, quietly)")
+        );
+        let closed = body(runtime, "fn dismiss_card_when(");
+        assert!(closed.contains("None => return true"));
+        assert!(closed.contains("deep_draft::gives_back(step)"));
+        assert!(closed.contains("quick.stopped(said)"));
+        let run = body(runtime, "pub fn quick_draft_back(");
+        assert!(run.contains("if wanted {\n        parked_back("));
+        // The mail is read only while drafts are on (AC-64), and the user's own words reach what
+        // decides whether "no reply" is an answer (R-44).
+        let deep = include_str!("deep_draft/app.rs");
+        let read = body(deep, "async fn prepare(");
+        assert!(read.contains("go_on = || mail_draft::may_draft_now(app, &target.account)"));
+        assert!(read.contains("WhileAllowed::new(&caller, &go_on)"));
+        let words = deep.find("let words = target.chat.as_ref().map(");
+        assert!(words.is_some() && deep.contains("drive(spec, words, &project"));
+    }
+
     /// Spec 577 AC-7 (R-8, R-8a): the command step is taken to replace its card only through
     /// `take_step`, which parks a Draft on its way back or on screen. Any other raw take is a
     /// named site: the done card's timer (serial-checked) and a second Draft asked for (the open
@@ -1389,7 +1417,7 @@ mod tests {
         let runtime = include_str!("runtime.rs");
         let dismiss = body(runtime, "fn dismiss_card_when(");
         assert!(dismiss.contains("writing_shown(shared)"));
-        assert!(dismiss.contains("draft_writes.cancel()"));
+        assert!(dismiss.contains("draft_writes.close()"));
         assert!(dismiss.contains("parked_draft.take()"));
     }
 

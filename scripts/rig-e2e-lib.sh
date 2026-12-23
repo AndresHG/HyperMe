@@ -161,7 +161,9 @@ tests="$tests deep_draft_stop_saves_nothing deep_draft_no_object_offers_retry"
 # Slice 6: its other endings.
 tests="$tests deep_draft_stop_gives_the_quick_draft_back deep_draft_esc_key_stops"
 tests="$tests deep_draft_says_why_it_failed deep_draft_no_reply_needed deep_draft_no_words_offers_retry"
-tests="$tests deep_draft_survives_a_dictation drafts_off_ends_a_deep_draft"
+tests="$tests deep_draft_survives_a_dictation deep_draft_failure_during_a_dictation"
+tests="$tests deep_draft_reply_during_a_dictation deep_draft_esc_after_a_dictation_leaves_the_run"
+tests="$tests drafts_off_ends_a_deep_draft drafts_off_before_the_start_card deep_draft_closed_before_the_start_card"
 tests="$tests deep_draft_picks_the_second_project deep_draft_another_draft_shows_the_run"
 # The last of its start: each ends HyperMe and starts it again.
 tests="$tests deep_draft_leftover_ends_at_launch deep_draft_quit_ends_the_run"
@@ -5614,6 +5616,142 @@ deep_draft_survives_a_dictation() {
   report deep_draft_survives_a_dictation "$why"
 }
 
+# deep_hold: a dictation whose key is held 10 s (/rig/press/<ms>), long enough for a run of 5 s to
+# end during it. Prints why not.
+deep_hold() {
+  [ "$(rig_post /rig/press/10000 | jq -r '.sent // empty' 2> /dev/null)" = press ] || echo "the rig pressed no key"
+}
+# deep_dictating: the pill records now.
+deep_dictating() { [ "$(pill_view_now | jq -r '.ok.kind // empty' 2> /dev/null)" = recording ]; }
+# deep_ended_during: the run ends, and a second later the user still dictates. Prints why not.
+deep_ended_during() {
+  if ! until_n 9 deep_quiet; then echo "the run did not end while the key was held"; return; fi
+  sleep 1
+  deep_dictating || echo "no dictation any more a second after the run ended: $(pill_text)"
+}
+
+# AC-62, AC-63: the run fails while the user dictates: the dictation is whole, then a card says why,
+# and closing it brings the quick draft back.
+deep_draft_failure_during_a_dictation() {
+  local why mark was
+  mark=$(record_count)
+  was=$(newest_done)
+  why=$(deep_run '[{"wait_ms":5000,"error":"rate_limit"}]')
+  if [ -z "$why" ] && ! until_n 5 pill_button "Stop"; then why="no Stop while it runs: $(pill_text)"; fi
+  if [ -z "$why" ]; then
+    why=$(deep_hold)
+    why="${why:-$(deep_ended_during)}"
+    if page_has pill "Your plan's limit is reached"; then why="${why:-the card came over the dictation}"; fi
+    until_n 60 newer_done "${was:-0}" || why="${why:-the dictation it came during is not whole}"
+  fi
+  if [ -z "$why" ] && ! until_n 20 page_has pill "Your plan's limit is reached"; then why="no word of why after the dictation: $(pill_text)"; fi
+  if [ -z "$why" ]; then
+    clear_pill
+    until_n 5 deep_back || why="the quick draft is not back: $(pill_text)"
+  fi
+  [ -n "$why" ] || why=$(deep_unsaved "$mark")
+  deep_clear
+  report deep_draft_failure_during_a_dictation "$why"
+}
+
+# AC-40, AC-63: the reply lands while the user dictates: the dictation is whole, and the deep draft
+# shows after it.
+deep_draft_reply_during_a_dictation() {
+  local why mark was
+  mark=$(record_count)
+  was=$(newest_done)
+  why=$(deep_run "[$(printf '%s' "$deep_reply" | jq -c '.wait_ms = 5000')]")
+  if [ -z "$why" ] && ! until_n 5 pill_button "Stop"; then why="no Stop while it runs: $(pill_text)"; fi
+  if [ -z "$why" ]; then
+    why=$(deep_hold)
+    why="${why:-$(deep_ended_during)}"
+    if deep_landed; then why="${why:-the draft came over the dictation}"; fi
+    until_n 60 newer_done "${was:-0}" || why="${why:-the dictation it came during is not whole}"
+  fi
+  if [ -z "$why" ] && ! until_n 20 deep_landed; then why="no deep draft after the dictation: $(pill_text)"; fi
+  [ -n "$why" ] || why=$(deep_unsaved "$mark")
+  deep_clear
+  report deep_draft_reply_during_a_dictation "$why"
+}
+
+# R-45: the running card that came back after a dictation holds no keys: a real Esc, meant for the
+# app he is in, does not stop the run.
+deep_draft_esc_after_a_dictation_leaves_the_run() {
+  local why mark was
+  mark=$(record_count)
+  why=$(deep_running)
+  if [ -z "$why" ]; then
+    was=$(newest_done)
+    if ! press || ! until_n 60 newer_done "${was:-0}" || ! until_n 20 pill_button "Stop"; then
+      why="the running card did not come back after a dictation: $(pill_text)"
+    elif ! real_gesture key escape hid; then
+      why="the gesture helper pressed no Esc"
+    else
+      sleep 2
+      if deep_quiet || ! pill_button "Stop"; then why="Esc stopped the run: $(pill_text)"; fi
+    fi
+    press_pill "Stop"
+  fi
+  [ -n "$why" ] || why=$(deep_unsaved "$mark")
+  deep_clear
+  report deep_draft_esc_after_a_dictation_leaves_the_run "$why"
+}
+
+# deep_looking: Deep draft pressed on a quick draft, while Claude Code takes 5 s to say who is signed
+# in. Prints why not.
+deep_looking() {
+  local why
+  echo 5000 > "$(deep_agent)/sign_in_ms"
+  why=$(open_draft thread-t1 rig)
+  if [ -z "$why" ] && ! until_n 20 deep_back; then why="no Draft with Deep draft on the pill: $(pill_text)"; fi
+  if [ -z "$why" ]; then
+    press_pill "Deep draft"
+    sleep 1
+    ! page_has pill "Runs in your Claude Code" || why="the start card did not wait for Claude Code"
+  fi
+  echo "$why"
+}
+# deep_looked: the look is over and brought no start card.
+deep_looked() {
+  sleep 7
+  if page_has pill "Runs in your Claude Code"; then echo "the start card came all the same: $(pill_text)"; fi
+}
+
+# AC-64: the account goes off while Claude Code is looked at: no start card, and no draft is left.
+drafts_off_before_the_start_card() {
+  local why before
+  before=$(deep_runs)
+  why=$(deep_looking)
+  if [ -z "$why" ]; then
+    invoke off connectors_set_enabled "{\"account\":\"$account\",\"enabled\":false}"
+    answer off > /dev/null
+    why=$(deep_looked)
+    if draft_shown || pill_button "$save_label"; then why="${why:-a Draft is left after the account went off: $(pill_text)}"; fi
+    invoke on connectors_set_enabled "{\"account\":\"$account\",\"enabled\":true}"
+    answer on > /dev/null
+  fi
+  if [ -z "$why" ] && [ "$(deep_runs)" != "$before" ]; then why="the agent ran"; fi
+  rm -f "$(deep_agent)/sign_in_ms"
+  deep_clear
+  report drafts_off_before_the_start_card "$why"
+}
+
+# R-45: the card is closed while Claude Code is looked at: no start card, and the quick draft is back.
+deep_draft_closed_before_the_start_card() {
+  local why before
+  before=$(deep_runs)
+  why=$(deep_looking)
+  if [ -z "$why" ]; then
+    clear_pill
+    why=$(deep_looked)
+    deep_back || why="${why:-the quick draft is not back: $(pill_text)}"
+  fi
+  if [ -z "$why" ] && [ "$(deep_runs)" != "$before" ]; then why="the agent ran"; fi
+  rm -f "$(deep_agent)/sign_in_ms"
+  deep_clear
+  report deep_draft_closed_before_the_start_card "$why"
+}
+
 # AC-64: the account goes off during a run: the agent ends, and no draft, quick or deep, is left.
 drafts_off_ends_a_deep_draft() {
   local why mark
@@ -5770,7 +5908,7 @@ start_of() {
     account_off_while_writing_ends_the_draft | save_asks_gmail_and_saves_once) echo slow ;;
     drafts_off_for_one_account_keeps_the_other | drafts_off_before_approval_saves_nothing) echo two ;;
     a_sign_in_without_compose_reads_drafts_as_off) echo grant ;;
-    deep_draft_* | drafts_off_ends_a_deep_draft) echo deep ;;
+    deep_draft_* | drafts_off_ends_a_deep_draft | drafts_off_before_the_start_card) echo deep ;;
     a_limit_is_cleaned_by_the_fallback) echo limit ;;
     a_limit_without_fallback_says_so) echo limitraw ;;
     a_long_dictation_is_pasted_in_paragraphs) echo paragraphs ;;

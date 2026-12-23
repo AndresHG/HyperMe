@@ -117,12 +117,13 @@ async fn ran(
     turns: &[Vec<Value>],
     end: &str,
 ) -> (Result<deep::Answer, Not>, Vec<String>, String) {
-    ran_with(name, "When does the export open?", turns, end).await
+    ran_with(name, "When does the export open?", None, turns, end).await
 }
 
 async fn ran_with(
     name: &str,
     mail: &str,
+    words: Option<&str>,
     turns: &[Vec<Value>],
     end: &str,
 ) -> (Result<deep::Answer, Not>, Vec<String>, String) {
@@ -136,7 +137,7 @@ async fn ran_with(
     let weak = say.downgrade();
     let went = drive(
         spec,
-        true,
+        words,
         &project(),
         &folder.0,
         (&watch, &|| {}),
@@ -208,7 +209,12 @@ fn body(went: Result<deep::Answer, Not>) -> String {
 async fn a_run_says_why_there_is_no_draft() {
     let none = json!({"body": "", "sources": [], "open_questions": [],
         "no_reply": "A receipt."});
-    let (went, ..) = ran("none", &[vec![done(&none)]], "").await;
+    let none = [vec![done(&none)]];
+    // A user who asked for a reply in their own words gets no such answer.
+    let mail = "Your receipt.";
+    let (went, ..) = ran_with("asked", mail, Some("say thanks"), &none, "").await;
+    assert!(matches!(went, Err(Not::View(_))), "{went:?}");
+    let (went, ..) = ran("none", &none, "").await;
     let Ok(deep::Answer::NoReply(why)) = went else {
         panic!("{went:?}")
     };
@@ -254,7 +260,7 @@ async fn an_update_during_the_wait_starts_nothing() {
     let weak = say.downgrade();
     let drawn: Drawn<'_> = (&watch, &|| {});
     let project = project();
-    let went = drive(spec, true, &project, &folder.0, drawn, weak, &mut heard).await;
+    let went = drive(spec, None, &project, &folder.0, drawn, weak, &mut heard).await;
     assert!(matches!(went, Err(Not::Changed(_))), "{went:?}");
     assert!(!folder.0.join("pid").exists());
 }
@@ -293,7 +299,7 @@ async fn a_run_let_go_of_is_stopped() {
     };
     let run = drive(
         spec,
-        true,
+        None,
         &project,
         &folder.0,
         (&watch, &|| {}),
@@ -353,7 +359,7 @@ async fn a_quit_ends_the_run() {
     };
     let run = drive(
         spec,
-        true,
+        None,
         &project,
         &folder.0,
         (&watch, &|| {}),
@@ -557,12 +563,19 @@ pub async fn marked_runs(marker: &str) {
         &json!({"body": marker, "sources": [{"what": marker, "why": marker}],
         "open_questions": [marker]}),
     );
-    let (went, lines, told) = ran_with("marked", marker, &turns(reply), "").await;
+    let (went, lines, told) = ran_with("marked", marker, None, &turns(reply), "").await;
     assert_eq!(body(went), marker);
     assert!(lines.iter().any(|line| line.contains(marker)), "{lines:?}");
     assert!(told.contains(marker));
     let broken = json!({"type": "result", "subtype": marker, "is_error": true, "result": marker});
-    let (went, ..) = ran_with("broken", marker, &turns(broken), "echo oops >&2; exit 1").await;
+    let (went, ..) = ran_with(
+        "broken",
+        marker,
+        None,
+        &turns(broken),
+        "echo oops >&2; exit 1",
+    )
+    .await;
     assert!(went.is_err());
 }
 

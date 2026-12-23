@@ -502,6 +502,17 @@ fn panels_key_state(state: &str) -> Option<u8> {
 /// dictation fails with its audio kept, and Retry, after the fault is cleared, succeeds.
 static SPEECH_FAULT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+/// How long the press that `line` asks for holds the key; at most a minute. `None` for any other
+/// request.
+fn press_hold(line: &str) -> Option<Duration> {
+    let asked = line.strip_prefix("POST /rig/press")?.split(' ').next()?;
+    if asked.is_empty() {
+        return Some(PRESS_HOLD);
+    }
+    let ms: u64 = asked.strip_prefix('/')?.parse().ok()?;
+    (ms <= 60_000).then(|| Duration::from_millis(ms))
+}
+
 /// Spec 1049, slice 1: how end to end tests drive the native quick panel without a pointer, on
 /// the cleanup stand-in's port. `None` for any other request.
 ///
@@ -544,8 +555,9 @@ fn panel_request(request: &str, app: Option<&tauri::AppHandle>) -> Option<(&'sta
     let line = request.lines().next().unwrap_or("");
     // Spec 1037 AC-10: a press of the dictation key when the test asks, as a scenario's timed
     // presses are sent (`runtime::rig_press`): 202 once sent, 503 before the app listens.
-    if line.starts_with("POST /rig/press ") {
-        let sent = app.is_some_and(|app| crate::runtime::rig_press(app, PRESS_HOLD));
+    // `/rig/press/<ms>` holds it that long, so something can come during the dictation (spec 507).
+    if let Some(hold) = press_hold(line) {
+        let sent = app.is_some_and(|app| crate::runtime::rig_press(app, hold));
         return Some(if sent {
             ("202 Accepted", json!({"sent": "press"}).to_string())
         } else {
@@ -2730,6 +2742,22 @@ reasoning = ["off"]
         assert_eq!(limit(&old), 120);
         let raised = hyperme_core::config::raise_max_length(&old).unwrap();
         assert_eq!(limit(&raised), 300);
+    }
+
+    /// Spec 507 AC-63: a press can be held long enough for a result to come during it.
+    #[test]
+    fn a_press_is_held_as_long_as_asked() {
+        let hold = |path: &str| press_hold(&format!("POST {path} HTTP/1.1"));
+        assert_eq!(hold("/rig/press"), Some(PRESS_HOLD));
+        assert_eq!(hold("/rig/press/9000"), Some(Duration::from_secs(9)));
+        for other in [
+            "/rig/press/",
+            "/rig/press/x",
+            "/rig/press/60001",
+            "/rig/presses",
+        ] {
+            assert_eq!(hold(other), None, "{other}");
+        }
     }
 
     /// #1086: `POST /rig/keychain-fault/<account>` makes that account's key unreadable from the

@@ -317,8 +317,18 @@ impl DraftWrites {
 
     /// A deep draft has its result, which is about to show: too late to stop it, and a stop now
     /// would lose both drafts.
-    pub fn landing(&self) -> bool {
+    fn landing(&self) -> bool {
         self.writing.is_some() && self.deep && self.quick.is_none()
+    }
+
+    /// Its card is closed, or Stop: what comes back of it, as [`DraftWrites::cancel`] and the quick
+    /// draft of a deep one. None when it is too late, and nothing changes.
+    pub fn close(&mut self) -> Option<(bool, Option<DeepQuick>)> {
+        if self.landing() {
+            return None;
+        }
+        let quick = self.quick();
+        Some((self.cancel(), quick))
     }
 
     /// No write is in flight.
@@ -2138,7 +2148,7 @@ mod tests {
         assert!(writes.runs(id, say, view("two"), quick()).is_ok());
         assert!(writes.ended(id).is_some() && writes.ended(id).is_none());
         // Until its card is there, a Stop would lose both drafts: there is nothing left to stop.
-        assert!(writes.landing());
+        assert!(writes.close().is_none());
         assert!(writes.delivered(id) && !writes.landing());
         // AC-73: while Claude Code is looked at, another Draft does not start either.
         let id = writes.begin("google:personal").expect("starts");
@@ -2155,7 +2165,10 @@ mod tests {
         assert!(writes.ended(id).is_none() && writes.ended(next).is_some());
         assert!(writes.delivered(next));
         writes.begin("google:personal").expect("starts");
-        assert!(!writes.landing());
+        assert!(writes.close().is_some_and(|(_, quick)| quick.is_none()));
+        let id = writes.begin("google:personal").expect("closed");
+        assert!(writes.looks(id, quick()).is_ok());
+        assert!(writes.close().is_some_and(|(_, quick)| quick.is_some()));
     }
 
     /// The quick draft a deep one is asked from, on its card, and its command.
@@ -2197,6 +2210,53 @@ mod tests {
             gives_back(back.0).is_err(),
             "a quick draft closed is dropped"
         );
+    }
+
+    /// Spec 507 AC-62, AC-63 (R-45): a deep draft that ends without a reply during a dictation, or
+    /// whose card another one replaces, leaves the quick draft to park, with its reason. The card
+    /// shows afterwards as information, but not one that only offered to start.
+    #[test]
+    fn ac63_507_a_dictation_or_another_card_keeps_the_quick_draft() {
+        use crate::deep_draft::{Step as Deep, Told, interrupted, parks};
+        use crate::voice_commands::Step as Command;
+        let step = |deep: &dyn Fn(crate::deep_draft::Quick) -> Deep| {
+            let (quick, said) = quick("google:personal");
+            Command::Mail {
+                step: Step::Deep(deep(quick)),
+                said: Some(said),
+            }
+        };
+        let told = Told {
+            projects: vec![],
+            chosen: 0,
+            sign_in: hyperme_core::deep::claude::SignIn::Unknown,
+        };
+        let is_quick = |step: &Command| {
+            let Command::Mail { step, said } = step else {
+                return false;
+            };
+            matches!(step, Step::Card(card) if card.body == "Hi Alex") && said.is_some()
+        };
+        let starts = |quick| Deep::Start(quick, Box::new(told.clone()));
+        let ends: [(&dyn Fn(_) -> Deep, _); 3] =
+            [(&Deep::Failed, true), (&Deep::Says, true), (&starts, false)];
+        for (deep, tells) in ends {
+            let retry = || CommandView {
+                main: Some("Retry".to_owned()),
+                ..notice("No deep draft", vec!["Why".to_owned()], None)
+            };
+            let (left, after) = interrupted(step(deep), retry());
+            assert!(left.is_ok_and(|(step, _)| is_quick(&step)));
+            assert_eq!(after.is_some(), tells);
+            assert!(after.is_none_or(|(_, view)| view.main.is_none() && view.lines == ["Why"]));
+            assert!(parks(step(deep), None).is_ok_and(|(step, _)| is_quick(&step)));
+        }
+        // A Draft's own card parks as it is on the panel; any other step ends.
+        let typed = notice("Typed", vec![], None);
+        let own = quick("google:personal");
+        let (own, _) = own.0.back(own.1);
+        assert!(parks(own, Some(typed)).is_ok_and(|(_, view)| view.title == "Typed"));
+        assert!(parks(Command::Notice(None), None).is_err());
     }
 
     /// Spec 507 AC-64 (R-46): the same while Claude Code is looked at for the start card: the quick

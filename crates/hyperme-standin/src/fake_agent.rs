@@ -8,7 +8,8 @@
 //! the model's place: a list of turns, each `{"wait_ms": 0, "calls": [{"name", "input"}]}`. One with
 //! `error` ends the run as the API's refusal of that kind does, and one with `ends` with that
 //! subtype. The file `started` beside it then gets two JSON strings on a line for each run: its
-//! folder and the task.
+//! folder and the task. A file `sign_in_ms` beside it says how long the question of who is signed in
+//! takes.
 
 use std::collections::{BTreeMap, VecDeque};
 use std::io::{BufRead, BufReader, Read, Write};
@@ -30,6 +31,9 @@ pub fn run() {
         return;
     }
     if args[1..] == ["auth", "status", "--json"] {
+        let wait = Path::new(&args[0]).with_file_name("sign_in_ms");
+        let wait = std::fs::read_to_string(wait).unwrap_or_default();
+        std::thread::sleep(Duration::from_millis(wait.trim().parse().unwrap_or(0)));
         println!("{}", json!({"loggedIn": true, "authMethod": "claude.ai"}));
         return;
     }

@@ -303,11 +303,10 @@ async fn run(app: &AppHandle, id: u64, quick: Quick, was: Told, said: Said) -> N
     };
     let went = match went {
         Ok((spec, connector, read)) => {
-            // With words of their own the user asked for a reply.
-            let may_be_none = target.chat.is_none();
+            let words = target.chat.as_ref().map(|chat| chat.words.as_str());
             let data = runtime::data_dir(app);
             let drawn: Drawn<'_> = (&running.watch, &|| running.draw());
-            drive(spec, may_be_none, &project, &data, drawn, weak, &mut heard)
+            drive(spec, words, &project, &data, drawn, weak, &mut heard)
                 .await
                 .map(|result| (result, connector, read))
         }
@@ -450,11 +449,11 @@ async fn prepare(
 /// What the running card shows, and what draws it again.
 type Drawn<'a> = (&'a Mutex<Watch>, &'a (dyn Fn() + Sync));
 
-/// The run itself, once the one before is gone. `may_be_none`: that the mail needs no reply is an
-/// answer (R-44). `data` is HyperMe's data folder.
+/// The run itself, once the one before is gone. That the mail needs no reply is an answer (R-44),
+/// but not to a user who asked for one in `words` of their own. `data` is HyperMe's data folder.
 async fn drive(
     spec: RunSpec,
-    may_be_none: bool,
+    words: Option<&str>,
     project: &DeepProject,
     data: &Path,
     (watch, draw): Drawn<'_>,
@@ -494,7 +493,7 @@ async fn drive(
         Action::Stopped => last = Some(Err(Not::Stopped)),
         Action::Done(result) => {
             last = Some(
-                deep::answer(&result.0, may_be_none)
+                deep::answer(&result.0, words.is_none())
                     .ok_or_else(|| Not::View(Box::new(failure_view(Failure::NoResult, project)))),
             );
         }
