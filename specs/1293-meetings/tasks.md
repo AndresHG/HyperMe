@@ -16,7 +16,7 @@ touched. The coordinator gives the turn on his Mac, and he is told beforehand wh
 | 0.7 | T-7: the other side through the laptop's speakers, at three volumes | How often a line comes twice, and what the echo looks like | Slice 5, and the line on the page until then | His Mac in a quiet room |
 | 0.8 | T-11, new: the same clips from raw and from AAC at 32 kbps, in both languages | Words wrong, both ways | The file format (spec 6.4) | His Mac, unattended |
 | 0.9 | T-6: allow system sound, build again with a new version, open again | Does macOS ask again after each update? | What the card says after an update | His turn, 5 minutes |
-| 0.10 | T-12, new: sound level in plain code against Apple's speech detector, on invented speech, silence, keyboard and music | Which one hears speech, and what each costs | R-12, R-19 (spec 6.2) | His Mac, unattended |
+| 0.10 | T-12, new: sound level in plain code against Apple's speech detector, on 40 clips each of invented speech, silence with keyboard, and music | Which one hears speech, and what each costs | R-12, R-19 (spec 6.2) | His Mac, unattended |
 | 0.11 | One page of results, and the changes to the spec it asks for | – | Whether slice 1 can start | The critic, in a clean context |
 
 T-9, the paid test of who writes the notes, is not here: it is the study of spec section 7 and waits for the owner's yes.

@@ -71,7 +71,8 @@ learn from a meeting (that is 0.6, with a switch that starts off).
 - R-11. One sensor, `CallSense`, shall say which apps use the microphone and which play sound, with the times they started and stopped. It shall listen to macOS's own notices, keep nothing, and run
   no timer while no meeting is open. While one is, it shall also read the state again every 2 seconds, so that a notice that never comes does not leave a recording on. It works from macOS 14.2 and does not depend on the meetings' switch, since 1291 needs it alone. Spec 1291 (R-60) and this spec shall both read it, each with its own rule on top. A meeting being recorded, in a room too, counts as
   a call for 1291: to-dos wait.
-- R-12. A meeting is **bound** to the app that uses the microphone at the yes, on the call list or not. If there is none, it is bound to the first listed app that then uses it and plays sound for 5 seconds. A room meeting is never bound. A meeting shall close:
+- R-12. A meeting is **bound** to one app at the yes: the one the card named; else the only listed app that uses the microphone and plays sound; else the only app of any kind that uses it. With two that fit, or none, it is bound to none. An unbound meeting, or one bound to an app that is not on the list, is bound to the first listed app that then takes the microphone and plays sound for 5 seconds, but only
+  before its first "Keep going". A room meeting is never bound. A meeting shall close:
 
 | When | What happens |
 | --- | --- |
@@ -80,22 +81,22 @@ learn from a meeting (that is 0.6, with a switch that starts off).
 | In a call, the other side has been silent for 15 minutes, although the user speaks, and each 15 minutes after that | The same card |
 | HyperMe cannot tell whether a call is on: a meeting started by hand that is not in a room and is bound to no app, or a sensor that cannot read | The same card, "Still in the meeting?", every 10 minutes |
 | Any meeting, after 2 hours, and each hour after that | The same card, "Still in the meeting?" |
-| Another call begins: another listed app uses the microphone and plays sound for 5 seconds; in a room meeting, any listed app does | At once. What was recorded since that app took the microphone is deleted. The new call asks for itself |
+| Another call begins: another listed app, which took the microphone after the yes, also plays sound for 5 seconds, and the rule above does not bind the meeting to it | At once. What was recorded since both were true is deleted, those 5 seconds, and nothing before. The new call asks for itself |
 | The user presses Stop, or Stop and delete | At once, with no card |
 | The Mac sleeps or is locked, the user logs out or another user's session comes to the front, HyperMe quits | At once. On return HyperMe says so and offers to start again, with a new yes |
 
-- R-13. **The hold.** Before a 30-second card shows, recording shall go on in separate files, named as held before their first byte. When the end was seen by the 2-second check of R-11, those last 2 seconds go with them. The next launch deletes held files and never repairs them. Live reading stops when the hold starts. Only "Keep going" joins it to the meeting. Every other end, a crash, Stop, sleep, a lock, quitting and another call among them, deletes it, sound and text, and no part of it is
+- R-13. **The hold.** It starts when the release is seen, or when another row of R-12 brings its card. From then on, recording shall go on in separate files, named as held before their first byte. After a release, the card shows if the app is not back in 2 seconds. When the end was seen by the 2-second check of R-11, those last 2 seconds go with them: the `Session` keeps the place in both files and cuts them there in one operation, as it does for another call in R-12. The next launch deletes held files and never repairs them. Live reading stops when the hold starts. Only "Keep going", or the return within 2 seconds of R-14, joins it to the meeting. Every other end, a crash, Stop, sleep, a lock, quitting and another call among them, deletes it, sound and text, and no part of it is
   read, cleaned or sent.
 - R-14. It is **the same call** with no question only when the bound app takes the microphone back within 2 seconds (a headset change). If it comes back later in the 30 seconds, the card stays and the hold goes on: only a click continues. One exception: where slice 0 (T-4, T-5) finds a signal that tells an unmute from a new
   call in an app, that app's mute does not count as its end. Without such a signal, the app always asks.
-- R-15. After "Keep going" with the bound app gone, the card shall come back every 10 minutes. HyperMe shall never record for more than 10 minutes past the bound app's end without a new "Keep going". In a room only the silence and long-meeting rows apply.
+- R-15. After "Keep going" with the bound app gone, the card shall come back every 10 minutes, and at once, with a new hold, when the bound app takes the microphone again: that may be another call, and only a click goes on and binds the meeting to it again. HyperMe shall never record for more than 10 minutes past the bound app's end without a new "Keep going". Of the rows that ask, a room has only the 10 minutes of silence and the 2 hours.
 - R-52. A card shown while a meeting is recorded (this one, and the language question) shall take clicks only, and no key. So no ↵ meant for a chat keeps a recording going, and Esc does nothing to the meeting.
-- R-16. If HyperMe crashes, every stream ends with it. If it hangs, capture shall close its own streams: the meeting's loop renews a deadline of 5 seconds, and the capture side, on its own thread, closes everything when it passes. A helper process (section 6.1), if there is one, keeps the same deadline.
+- R-16. If HyperMe crashes, every stream ends with it. If it hangs, capture shall close its own streams: the meeting's loop renews a deadline of 5 seconds, and the capture side, on its own thread, closes everything when it passes. A helper process (section 6.1), if there is one, keeps the same deadline, and closes at once when its connection to the app drops.
 - R-17. An update shall not restart HyperMe while a meeting is open. The Mac and its screen shall not go to sleep by themselves while one is, so it does not lock by itself either.
 
 ### The language
 
-- R-18. The card shall show one language, Spanish or English: the one of the last meeting, else the Mac's. One key changes it.
+- R-18. The card shall show one language, Spanish or English: the one of the last meeting with those people (from slice 3 on, which knows the guests), else of the last meeting, else the Mac's. One key changes it.
 - R-19. After 30 seconds of speech, HyperMe shall read that piece in both languages on the Mac. When the other one fits better by the bar of section 6.3, a card shall
   ask "This sounds like English. Change?". It shall change only on a yes, and then read again from the start. It asks once in a meeting. An unanswered question stays on the meeting's page, where **Change
   language** is always there while the sound is kept; it redoes the text and the notes, and keeps the to-dos already accepted.
@@ -139,7 +140,7 @@ learn from a meeting (that is 0.6, with a switch that starts off).
 ### Open items, to-dos and tickets
 
 - R-36. The user's own open items shall wait in a group apart on the to-do list, "From your meetings", in Home and in the quick panel. They shall not count as to-dos, alert, or show on the morning card until accepted.
-- R-37. **Accept** makes an ordinary to-do, with a link to its meeting (Q-4). **Edit** opens it first. **Remove** takes it away, with ⌘Z. Reading the meeting or making its notes again shall not bring back what was removed, nor add twice what was accepted. Two items are the same when they are of the same kind, their quoted turns overlap in time on the same side, and their quotes share at least half their words. In doubt the new one shows as proposed: a repeated line is better than a lost one.
+- R-37. **Accept** makes an ordinary to-do, with a link to its meeting (Q-4). **Edit** opens it first. **Remove** takes it away, with ⌘Z. Reading the meeting or making its notes again shall not bring back what was removed, nor add twice what was accepted. Two items are the same when they are of the same kind, their quoted turns overlap in time on the same side, and their quotes share at least half their words. Otherwise it is a new item and shows as proposed: a repeated line is better than a lost one.
 - R-38. Other people's items and unknown ones shall stay on the meeting's page. One click makes any of them mine.
 - R-39. Any open item shall open the ticket preview that exists today. Nothing is created before ↵.
 
@@ -201,11 +202,11 @@ transaction. Sound in `meetings/<id>/`, outside the knowledge folder.
 - **A correction** of a turn, or a new reading, marks the steps after it as made from older words. Accepted and removed items are not touched (R-37). A new reading does not carry corrections over: Change language says so when there are any.
 - **The copy of the event** is refreshed until the meeting closes, since answers change up to the start, and never after.
 - **Who is on a project, and which page a name leads to,** belongs to the knowledge base and lives in its own tables, pointing at these ids. 0.4 writes no Markdown file and no folder in the memory.
-- **Forget.** One function, `erase(turns)`, blanks the raw, cleaned and corrected words of those turns, whole, of the turns of every other reading that overlap them in time on the same side, and removes the items that quote them. The blank rows stay with their times, so a later reading blanks the same
+- **Forget.** One function, `erase(turns)`, blanks the raw, cleaned and corrected words of those turns, whole, of the turns of every other reading that overlap them in time on the same side, and removes the items that quote them. The blank rows stay with their times and a mark that says *erased*, not *empty*, so a later reading blanks the same
   stretch. Running it twice does no harm. It answers with the accepted to-dos that came from those turns, and does not delete them. It cannot see the same words in a title or in a turn nobody named: 0.6's card looks for those.
 - **The sound, on Forget,** is a choice of its own and no part of `erase`: it cannot be cut there, so the card shows it, says that it goes whole or that the words are still in it, and the user decides. 0.4 builds the function and its test, and 0.6 the card.
 - **A meeting that stays on the Mac** (cleanup Off or On this Mac) stays so for 0.6 too, also after a press of Make notes.
-- **Deleting.** No text is deleted by age. Deleting a meeting takes its rows and writes `meeting_gone` in one transaction, and then the sound; if that is cut short, the next launch ends it. A step still running writes nothing back afterwards. Others can hear that one event.
+- **Deleting.** No text is deleted by age. Deleting a meeting takes its rows and writes `meeting_gone` in one transaction, and then the sound; if that is cut short, the next launch ends it. A step still running writes nothing back afterwards: the meeting has a revision number that a deletion, a correction and `erase` raise, and a step saves only if it is still the one it started with; otherwise it waits to run again. Others can hear that one event.
 - **The memory's page of a deleted meeting** exists from 0.6 on. The owner's answer (24 December, by button) is that the whole page stays, with its summary and decisions, and that the delete card says so and that the page can be deleted apart. 0.4 leaves room for that line and says nothing.
 
 ## 6. Design
@@ -232,8 +233,8 @@ if T-3 shows that an unanswered or refused prompt harms the microphone of the sa
 During the call, two recognizers give the live text with Apple's fast option. It is for the screen and is not stored. After the call, both files are read again with the default option, and that is the text that stays: on the harder of T-1's two Spanish voices the fast option
 raised words wrong from 8% to 14%. An hour takes about 31 to 38 s in Spanish, by proportion from 24 minutes. Until slice 4 there is no live reading at all, except the 30 seconds of R-19.
 
-**Who hears that someone speaks** (R-12's silence, R-19's 30 seconds, R-42). Nothing here does today. Two candidates, both on the Mac: the level of the sound, in plain code, and Apple's own speech detector. Slice 0 (T-12) tries both on clips with speech, silence, keyboard and music. The plain one stays if it is right in 19 of 20; music counted as speech only delays a
-card, silence counted as speech must not happen. Its cost goes in the hour's budget.
+**Who hears that someone speaks** (R-12's silence, R-19's 30 seconds, R-42). Nothing here does today. Two candidates, both on the Mac: the level of the sound, in plain code, and Apple's own speech detector. Slice 0 (T-12) tries both on 40 clips each of speech, silence with keyboard, and music. Two marks, each to be passed alone: speech is heard in 39 of 40, and silence and music are taken for speech in at most 2 of 40 each. Music matters: with a tab that keeps the microphone and another that plays a song, a detector that
+hears speech in it would let the recording go on until the 2-hour row. If neither passes on music, the 15-minute row asks by time alone, and that goes to the owner. Its cost goes in the hour's budget.
 
 If the system refuses a second recognizer, on another Mac, the live window shows the other side only. The reading after the call does one side at a time.
 
@@ -324,26 +325,26 @@ Test names are the ones to write; none exists yet. All voices and meetings are i
 
 - AC-2 (R-1, R-4): for every order of up to six events (card, yes, no, hang-up, second call in the same app and in another, keep going, restart, crash), capture is asked for only after an unused yes; and only one place in the code can make that value. [check: meeting::tests::no_capture_without_a_yes, e2e::meeting_needs_a_yes]
 - AC-3 (R-2): sound played before the yes, and with the card closed or left alone, is in no file and no row, and the outside witness sees no stream open. [check: live::nothing_recorded_before_yes]
-- AC-4 (R-3, R-52): an ↵ typed in another app as the card rises, within 30 s after a dictation, or on return to the Mac goes to that app and starts nothing; with "Call ended" or the language question up, ↵ and Esc go to that app and change nothing. [check: live::meeting_card_takes_no_stray_return]
+- AC-4 (R-3, R-52): an ↵ typed in another app as the card rises, within 30 s after a dictation, or on return to the Mac goes to that app and starts nothing; with "Call ended" up, ↵ and Esc go to that app and change nothing. [check: live::meeting_card_takes_no_stray_return]
 - AC-5 (R-7, R-8): the sign and the red icon show from the opening of the streams to their end, with Hyper hidden and in full screen too; when neither can be drawn the recording stops; a click opens the window and focus stays; Esc does not stop.
   [check: live::recording_sign_is_always_there, e2e::no_sign_no_recording]
 - AC-6 (R-12, R-13): the small call app hangs up: the card comes, and with no answer the outside witness sees no stream 32 s later; the words said after the hang-up are in no file, no row and no request, also when HyperMe is killed, stopped, locked or quit at second 20 of the 30. [check: live::stops_after_hang_up, e2e::words_after_hang_up_are_gone, e2e::killed_inside_the_hold]
-- AC-7 (R-12 to R-15): each row of R-12's table closes as written; "Keep going" joins the held part and the card returns after 10 minutes, and in a room each hour. By name: a second call in the same browser while a tab plays music, during the hold and after "Keep going", is not recorded without a click; a lobby or tab that keeps the microphone brings the card by silence; an app off the list hangs up;
+- AC-7 (R-12 to R-15): each row of R-12's table closes as written; "Keep going" joins the held part and the card returns after 10 minutes, and in a room each hour. By name: a noise filter that holds the microphone all day is not the app a Zoom meeting is bound to; a tab that had the microphone before the yes does not close the meeting by playing a video, and nothing before a real second call is deleted; a second call in the same browser while a tab plays music, during the hold and after "Keep going", is not recorded without a click; a lobby or tab that keeps the microphone brings the card by silence; an app off the list hangs up;
   a meeting started before joining is bound on joining and goes on; a voice note during a call or in a room does not close it. [check: meeting::tests::closing_table, e2e::meeting_closes_by_itself, e2e::second_call_in_the_same_browser]
 - AC-8 (R-12, R-17): sleep, a lock, log out, another user's session and quit close it at once and nothing starts again by itself; an update waits; the Mac is kept awake only while a meeting is open. [check: meeting::tests::sleep_closes, e2e::update_waits_for_a_meeting, live::sleep_ends_a_meeting]
 - AC-9 (R-16, 6.5): killed in the middle, no stream is left after 2 s; with its main loop blocked on purpose, none after 7 s; at the next launch the meeting is there but for its last 5 s at most, closed, and its steps run. [check: live::killed_while_recording, e2e::meeting_survives_a_crash]
-- AC-10 (R-10, R-11): the sensor names the app that takes and lets go of the microphone, on the list or not, leaves HyperMe out, opens no stream, and has no timer while no meeting is open; with its notices cut off, an end is still seen in 2 s; one sensor serves alerts and meetings. [check: live::call_is_noticed, call_sense::tests::*]
+- AC-10 (R-10, R-11): the sensor names the app that takes and lets go of the microphone, on the list or not, leaves HyperMe out, opens no stream, and has no timer while no meeting is open; it starts when somebody asks for it, and at rest adds at most 2 MB and no processor time; with its notices cut off, an end is still seen in 2 s; one sensor serves alerts and meetings. [check: live::call_is_noticed, live::call_sense_at_rest, call_sense::tests::*]
 - AC-11 (R-5, R-6, R-20): the card shows the language and the reminder; Copy message gives each language's text; in a room only the microphone is opened. [check: e2e::meeting_card_and_message, e2e::room_meeting]
-- AC-12 (R-18, R-19): with English spoken and Spanish chosen the question comes once after 30 s of speech, nothing changes without a yes, and a yes reads again from the start; Change language later redoes the text. [check: e2e::meeting_language_question]
+- AC-12 (R-18, R-19): with English spoken and Spanish chosen the question comes once after 30 s of speech, takes clicks only, and nothing changes without a yes, and a yes reads again from the start; Change language later redoes the text. [check: e2e::meeting_language_question]
 - AC-13 (6.3): on at least 60 new clips the chosen bar warns in 9 of 10 wrong choices and falsely in at most 1 of 30 right ones. [record: docs/results/<date>-meetings-language-bar.md]
 - AC-14 (R-22, R-23): a dictation in the middle of a meeting is pasted, the call's sound is not muted, and its words are neither in the *me* file nor in the text, while the other side goes on. [check: live::dictation_inside_a_meeting, e2e::dictated_words_stay_out]
 - AC-15 (R-24, section 8): key-down, and key release to cleaned text, with and without a meeting open or being read, are within their budgets; idle and after-meeting memory and processor time are within theirs, and 20 minutes of recording within its. [check: live::meeting_budgets]
-- AC-16 (R-9, R-25, R-26, R-30): the reading is written down as a step, and run again alone when it fails; with no language model the call is recorded and read later; a side that is refused or drops is said within 10 s and on the page; a nearly full disk stops it and keeps what there is.
-  [check: e2e::meeting_steps_and_failures]
+- AC-16 (R-25, R-26): from invented tracks, the reading is written down as a step and run again alone when it fails; with no language model the tracks wait and are read when it arrives. [check: e2e::meeting_is_read_after]
+- AC-36 (R-9, R-30): a side that is refused or drops is said on the sign within 10 s, and the gap is written down; a nearly full disk stops the meeting and keeps what there is. [check: e2e::meeting_side_lost, e2e::meeting_disk_full]
 - AC-17 (R-21, R-40 to R-43, section 5): after 30 simulated days the sound is gone and the rest is not; each file is small once the steps end and still opens; the size limit takes the oldest meeting's sound and no dictation; an empty meeting is offered for deletion; Stop and delete closes the streams before it asks, and it and Delete leave only the `meeting_gone` row, in the database file too. [check: e2e::meeting_kept_and_deleted, meeting_store::tests::nothing_left]
-- AC-18 (section 5): turns keep their ids after a second reading, a correction wins, a deletion cut short ends at the next launch and a late step writes nothing back, and `erase`, run twice, blanks a stretch in every reading, one made afterwards too, and in the database's journal. [check: meeting_store::tests::readings_and_fixes, meeting_store::tests::erase_reaches_every_reading]
-- AC-19 (R-48, R-49, R-50): Meetings lists, searches and opens them, one that is still being read too; the page matches its approved images, light and dark, empty and failed; under macOS 26 there is one line in Settings and nothing else. [check: e2e::meetings_section, pages::meetings]
-- AC-20 (section 4, R-45): with a meeting made, no page speaks of learning, no request leaves the app carrying sound, and its words are in no trace, log, crash file or report bundle. [check: e2e::meeting_sound_never_leaves, e2e::meeting_words_not_in_traces]
+- AC-18 (section 5): turns keep their ids after a second reading, a correction wins, a deletion cut short ends at the next launch and a late step writes nothing back, and `erase`, run twice or in the middle of a step, blanks a stretch in every reading, one made afterwards too, and in the database's journal. [check: meeting_store::tests::readings_and_fixes, meeting_store::tests::erase_reaches_every_reading]
+- AC-19 (R-30, R-45, R-49, R-50): the page says when a side was missing, and nothing speaks of learning; Meetings lists, searches and opens them, one that is still being read too; the page matches its approved images, light and dark, empty and failed; under macOS 26 there is one line in Settings and nothing else. [check: e2e::meetings_section, pages::meetings]
+- AC-20 (section 4): with a meeting read, no request leaves the app carrying sound, and its words are in no trace, log, crash file or report bundle. [check: e2e::meeting_sound_never_leaves, e2e::meeting_words_not_in_traces]
 - AC-35 (R-1, 6.1): with the real streams, a tone in the call app and another in the microphone are each in their own file only, HyperMe's own sounds in neither. [check: live::each_side_in_its_own_file]
 
 **Slice 2**
@@ -353,14 +354,14 @@ Test names are the ones to write; none exists yet. All voices and meetings are i
 - AC-34 (R-51): a corrected turn shows and is quoted as corrected; the notes stay as they were until Make the notes again, which reads the corrected words. [check: e2e::correct_a_turn]
 - AC-23 (R-33): with a stand-in that returns real, altered and invented quotes, only the real ones show, after one more try; a changed number or negation shows the raw words. [check: meeting_notes::tests::quotes, e2e::invented_quote_is_dropped]
 - AC-24 (R-34, R-35): an unknown owner is shown as unknown, never as a guest of the event; words in the call that give orders to the model change nothing and call no tool. [check: e2e::meeting_owner_unknown, e2e::orders_inside_a_meeting]
-- AC-25 (R-36 to R-38): my items wait apart and neither count, alert nor show on the morning card; Accept, Edit, Remove and ⌘Z do what they say; notes made again bring back none removed and double none accepted; another's item becomes mine with one click. [check: e2e::meeting_todos_wait_apart]
+- AC-25 (R-36 to R-38): my items wait apart and neither count, alert nor show on the morning card; Accept, Edit, Remove and ⌘Z do what they say; notes made again bring back no removed item and double no accepted one that is the same by R-37, with new words around the same quote too, and one with another quote from the same turn does show; another's item becomes mine with one click. [check: e2e::meeting_todos_wait_apart]
 - AC-26 (R-39): an item opens the ticket preview, and the stand-in tracker gets nothing before ↵. [check: e2e::ticket_from_a_meeting]
 - AC-27 (section 7): the study is run by its plan after the owner's yes, and he chose the default from its table. [record: docs/results/<date>-meeting-notes-model.md] [needs a person: P5]
 
 **Slice 3**
 
 - AC-28 (R-46, R-47): 5 s of a call app with microphone and sound bring one card; a voice note does not; Esc, 20 s and "not for this app" do as written; it takes the place of the same event's alert and waits for any other card, 2 minutes at most. [check: live::transcribe_card_by_itself, e2e::transcribe_card_and_alerts]
-- AC-29 (R-48): one event that fits is copied with its guests and stays after the calendar forgets it; two that fit are offered and none is taken; the user can change it; an event with a meeting opens it. [check: e2e::meeting_takes_its_event]
+- AC-29 (R-18, R-48): the card proposes the language of the last meeting with the same guests; one event that fits is copied with its guests and stays after the calendar forgets it; two that fit are offered and none is taken; the user can change it; an event with a meeting opens it. [check: e2e::meeting_takes_its_event]
 
 **Slice 4**
 
@@ -400,7 +401,7 @@ Each stays behind a switch that is off until 0.4 is complete. **No slice that re
 | 0 | **Measure.** T-2 to T-8 and T-10 to T-12, throwaway tool, numbers in `docs/results/`. Decides app or helper, the call rules of R-14, the file format and the hour's budget. Plan in [tasks.md](tasks.md) | AC-1 | His turn at the Mac for prompts and headsets |
 | 1a | **Knowing a call is on:** `CallSense`, the small call app, the witness. Serves 1291 too, and lands with no switch | AC-10 | 0.1 and 0.4 of slice 0 |
 | 1b | **Keeping and reading:** the store, the files taken out of history, Apple's reader, all on invented tracks. Nothing opens a stream yet | AC-16, AC-18, AC-20 | 0 |
-| 1c | **Recording:** the yes, the streams, the hold, every way to stop, the sign, dictation beside it. The switch only opens in tests | AC-2 to AC-9, AC-14, AC-15, AC-35 | 1a, 1b |
+| 1c | **Recording:** the yes, the streams, the hold, every way to stop, who hears speech (6.2), the sign, dictation beside it. The switch only opens in tests | AC-2 to AC-9, AC-14, AC-15, AC-35, AC-36 | 1a, 1b |
 | 1d | **By hand, whole:** the page, the language, the message, delete. The first one anybody can use | AC-11 to AC-13, AC-17, AC-19 | 1c |
 | 2 | **Notes, to-dos and tickets** | AC-21 to AC-27, AC-31, AC-32, AC-34 | 1d; the study for the default |
 | 3 | **"Transcribe?" by itself**, the event and who was invited | AC-28, AC-29 | 1d; 1291's alerts for R-47 |
@@ -459,6 +460,7 @@ Slices 1b, 1c and 3 touch sound that dictation uses, or keys: two critics each. 
 | Deleted words stayed in the database file; "removed never returns" had no key | R-42, R-37 |
 | "The one place that makes requests" does not exist, and a ticket could leave the private copy | Section 11 |
 | Slice 1 was too big and needed later slices; reuse was described as easier than it is | Sections 12 and 14 |
+| Second round: a second call after "Keep going", which app wins at the yes, when the hold starts, what another call may delete, music taken for speech, `erase` in the middle of a step, criteria in the wrong slice | R-12 to R-15, 6.2, section 5, section 12 |
 | Nobody was said to hear speech; the headphones of spec 1276 were forgotten | 6.2, slice 4 |
 | A to-do's link to its meeting differs from a decision of 27 November | Q-4 |
 
