@@ -22,7 +22,6 @@ pub fn replace_if(path: &Path, bytes: &[u8], still: &dyn Fn() -> bool) -> Result
     let mut temp = temporary(folder, &name)?;
     temp.write_all(bytes)?;
     if let Ok(old) = std::fs::metadata(path) {
-        temp.as_file().set_permissions(old.permissions())?;
         // Best effort: some belong to the system and cannot be set, and some disks have none.
         #[cfg(unix)]
         for name in xattr::list(path).into_iter().flatten() {
@@ -30,6 +29,8 @@ pub fn replace_if(path: &Path, bytes: &[u8], still: &dyn Fn() -> bool) -> Result
                 let _ = xattr::set(temp.path(), &name, &value);
             }
         }
+        // Last: a file that may not be written takes no attributes either.
+        temp.as_file().set_permissions(old.permissions())?;
     }
     temp.as_file().sync_all()?;
     if !still() {
@@ -182,6 +183,8 @@ mod tests {
         let path = dir.join(format!("{}.md", "ñ".repeat(120)));
         std::fs::write(&path, "one").unwrap();
         let tagged = xattr::set(&path, "user.hyperme.tag", b"red").is_ok();
+        let read_only = std::os::unix::fs::PermissionsExt::from_mode(0o444);
+        std::fs::set_permissions(&path, read_only).unwrap();
         replace(&path, b"two").unwrap();
         assert_eq!(std::fs::read(&path).unwrap(), b"two");
         let tag = xattr::get(&path, "user.hyperme.tag").ok().flatten();

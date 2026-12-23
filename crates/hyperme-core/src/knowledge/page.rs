@@ -38,6 +38,9 @@ pub struct Header {
     pub aliases: OneOrMany,
     #[serde(default)]
     pub email: OneOrMany,
+    /// A company's mail domains, by which a new address is known to be of it (R-20).
+    #[serde(default)]
+    pub domain: OneOrMany,
 }
 
 /// `email: a@b.example` and `email: [a@b.example]` say the same.
@@ -225,8 +228,9 @@ fn lines(text: &str) -> Vec<Line<'_>> {
         match heading {
             Some((1, _)) => part = None,
             Some((2, title)) => (part, copies) = (Section::named(title), false),
-            Some((_, title)) => copies = title.eq_ignore_ascii_case("From other pages"),
-            None => {}
+            Some((3, title)) => copies = title.eq_ignore_ascii_case("From other pages"),
+            // A smaller heading belongs to the one it is under.
+            Some(_) | None => {}
         }
         all.push(Line {
             start: at,
@@ -458,7 +462,7 @@ mod tests {
         let head = "\u{feff}---\nid: a\ntype: Person\n---\n";
         for now in ["## now", "  ## Now ##", "##\tNOW", "## Now\n### Work"] {
             let text = format!(
-                "{head}{now}\n{OLD}\n### From other pages\n- a copy ^f5t2w8k1nb\n### Mine\n{ADDED}\n"
+                "{head}{now}\n{OLD}\n### From other pages\n#### 2026\n- a copy ^f5t2w8k1nb\n### Mine\n{ADDED}\n"
             );
             let ids: Vec<_> = facts(&text).into_iter().map(|(id, _)| id).collect();
             assert_eq!(ids, ["f8d1x0m4rt", "f0q7r4c9ze"], "{now}");

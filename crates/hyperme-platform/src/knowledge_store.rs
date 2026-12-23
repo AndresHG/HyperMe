@@ -36,6 +36,8 @@ pub enum StoreError {
     Missing(String),
     /// The line or the new page's name is not as the caller last read it: read again (R-4).
     ChangedMeanwhile(String),
+    /// Another page has this new page's id: it needs one of its own.
+    IdTaken(String),
     /// The page's own text would hide the new line, as a block of code never closed does.
     Hidden(String),
     /// The log or `writer` cannot be read, or is not a plain file.
@@ -57,6 +59,7 @@ impl std::fmt::Display for StoreError {
             Self::BrokenHeader(path) => write!(f, "the header of {path} cannot be read"),
             Self::Missing(path) => write!(f, "{path} is not in the knowledge folder"),
             Self::ChangedMeanwhile(path) => write!(f, "{path} changed meanwhile"),
+            Self::IdTaken(path) => write!(f, "the id of {path} is another page's"),
             Self::Hidden(path) => write!(f, "a line added to {path} would be hidden there"),
             Self::BrokenLog => write!(f, "the knowledge log cannot be read"),
             Self::EarlierOpen => write!(f, "an earlier change to the knowledge is not finished"),
@@ -317,7 +320,15 @@ impl<D: Disk> KnowledgeStore<D> {
             if change.new_pages[..n].iter().any(same) {
                 return Err(StoreError::ChangedMeanwhile(new.path.clone()));
             }
-            page::header(&new.text).map_err(|_| StoreError::BrokenHeader(new.path.clone()))?;
+            let id = |new: &NewPage| page::header(&new.text).map(|h| h.id);
+            let own = id(new).map_err(|_| StoreError::BrokenHeader(new.path.clone()))?;
+            // Two pages with one id would be taken for one, and the second never written.
+            let twice = change.new_pages[..n]
+                .iter()
+                .any(|other| id(other).as_ref() == Ok(&own));
+            if twice || self.by_id(&own)?.is_some() {
+                return Err(StoreError::IdTaken(new.path.clone()));
+            }
             if self.checked(&new.path)?.exists() {
                 return Err(StoreError::ChangedMeanwhile(new.path.clone()));
             }

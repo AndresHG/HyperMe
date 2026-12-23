@@ -486,6 +486,25 @@ fn a_new_page_is_made_once() {
     assert_eq!(store.recover().unwrap().unwrap().left, [new]);
     assert_eq!(store.read(new).unwrap(), theirs);
 
+    // Its name or its id is taken: refused before anything is written, not left out.
+    let mut taken = change("c2");
+    taken.edits.clear();
+    taken.new_pages[0].text = page("fresh", "context", "- mine");
+    assert!(matches!(
+        store.commit(&taken),
+        Err(StoreError::ChangedMeanwhile(_))
+    ));
+    taken.new_pages[0].path = "contexts/Other.md".into();
+    taken.new_pages[0].text = page("alex", "context", "- mine");
+    assert!(matches!(store.commit(&taken), Err(StoreError::IdTaken(_))));
+    taken.new_pages[0].text = page("fresh", "context", "- mine");
+    taken.new_pages.push(NewPage {
+        path: "contexts/Third.md".into(),
+        ..taken.new_pages[0].clone()
+    });
+    assert!(matches!(store.commit(&taken), Err(StoreError::IdTaken(_))));
+    assert!(!root.join("contexts/Other.md").exists());
+
     let mut twice = change("c2");
     twice.new_pages[0].path = "contexts/New.md".into();
     twice.new_pages.push(NewPage {
@@ -566,4 +585,42 @@ fn a_read_only_folder_refuses_the_change() {
     mode(0o755);
     assert!(matches!(ended, Err(StoreError::Disk(_))), "{ended:?}");
     assert_eq!(texts(&root), before);
+}
+
+/// AC-4: a disk that is full after the log has the change does not give the change up: it says so,
+/// and once there is room the change is finished.
+#[test]
+fn a_full_disk_is_finished_later() {
+    struct Full(usize);
+    impl Disk for Full {
+        fn append(&mut self, path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+            OnDisk.append(path, bytes)
+        }
+        fn replace(
+            &mut self,
+            path: &Path,
+            bytes: &[u8],
+            still: &dyn Fn() -> bool,
+        ) -> std::io::Result<bool> {
+            if self.0 == 0 {
+                return Err(std::io::ErrorKind::StorageFull.into());
+            }
+            self.0 -= 1;
+            OnDisk.replace(path, bytes, still)
+        }
+    }
+    let root = folder("full");
+    // Room for the writer's name and the new page, not for the rest.
+    let ended = KnowledgeStore::with_disk(&root, "this-mac", Full(2)).commit(&change("c1"));
+    assert!(matches!(ended, Err(StoreError::Unfinished(_))), "{ended:?}");
+    // The user's own files are not the store's to clean up.
+    let own = root.join(".notes.txt.a1B2c3D4e5.tmp");
+    std::fs::write(&own, "theirs").unwrap();
+    let done = KnowledgeStore::new(&root, "this-mac")
+        .recover()
+        .unwrap()
+        .unwrap();
+    assert!(done.left.is_empty());
+    assert_eq!(done.written.len(), 3);
+    assert!(own.exists());
 }
