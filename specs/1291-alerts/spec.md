@@ -429,7 +429,7 @@ It is three months later and this failed. Why?
 
 D-5 to D-10 come from one question that named the six recommendations; he answered "Sí a las seis". Where a row holds more than the question said, it says where that was shown to him.
 
-**Taken here, his to overrule** (in the spec he approved, but not named in the question he answered): declined events do not alert (R-52); Remind me later replaces Tomorrow (R-26); one list below the line for put off and planned for later (R-30); no sound (R-10); a meeting's *join* takes the place of a Draft that is parked or was left untouched for 2 minutes, and the Draft comes back after it (R-6), which amends spec 577, R-8f. With the Draft's Edit form open, the meeting waits with only the mark.
+**Taken here, his to overrule** (in the spec he approved, but not named in the question he answered): declined events do not alert (R-52); Remind me later replaces Tomorrow (R-26); one list below the line for put off and planned for later (R-30); no sound (R-10); a meeting's *join* takes the place of a Draft that is parked or was left untouched for 2 minutes, and the Draft comes back after it (R-6), which amends spec 577, R-8f. With the Draft's Edit form open, the meeting waits with only the mark. "Thursday" at 9:00 alerts also when the morning card came earlier (D-10).
 
 | D | Decision | Who |
 | --- | --- | --- |
