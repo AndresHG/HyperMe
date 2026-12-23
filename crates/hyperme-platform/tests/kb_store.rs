@@ -670,3 +670,41 @@ fn undone_by_its_id() {
     let again = undo(&store.change("c1").unwrap().unwrap(), "c3", "");
     assert_eq!(store.commit(&again).unwrap().written, [""; 0]);
 }
+
+/// AC-7, R-14: undoing one strike leaves another with the same words, undoing it twice too, and a
+/// damaged line in the middle of the log is said, not passed over.
+#[test]
+fn each_strike_is_its_own() {
+    let root = folder("strikes");
+    let words = fingerprint("prefers a call");
+    let strike = |id: &str| Change {
+        id: id.into(),
+        struck: vec![words.clone()],
+        ..Change::default()
+    };
+    let mut store = KnowledgeStore::new(&root, "this-mac");
+    let mut run = |change: Change| {
+        store.commit(&change).unwrap();
+        store.struck().unwrap().contains(&words)
+    };
+    assert!(run(strike("c1")));
+    assert!(run(strike("c2")));
+    assert!(run(undo(&strike("c1"), "c3", "")), "the other strike stays");
+    let back = undo(&strike("c2"), "c4", "");
+    assert!(!run(back.clone()));
+    assert!(run(strike("c5")));
+    assert!(run(undo(&strike("c1"), "c6", "")), "undone twice");
+    assert!(!run(undo(&strike("c5"), "c7", "")));
+    assert!(run(undo(&back, "c8", "")), "an undo undone strikes again");
+
+    let log = root.join(".hyperme/log.jsonl");
+    let whole = std::fs::read_to_string(&log).unwrap();
+    std::fs::write(&log, whole.replacen("\"c2\"", "\"c2", 1)).unwrap();
+    assert!(matches!(store.struck(), Err(StoreError::BrokenLog)));
+    assert!(matches!(store.change("c1"), Err(StoreError::BrokenLog)));
+    std::fs::write(&log, whole + "{\"change\":{\"id").unwrap();
+    assert!(
+        store.struck().is_ok(),
+        "a last line cut short is what a crash leaves"
+    );
+}

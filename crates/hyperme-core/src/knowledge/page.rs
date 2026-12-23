@@ -289,7 +289,15 @@ pub fn apply(text: &str, edit: &LineEdit) -> Result<Applied, BrokenHeader> {
         .filter(|l| fact_id(l.text) == Some(&edit.fact) || typed.is_some_and(|from| is(l, from)))
         .peekable();
     let done = match &edit.to {
-        Some(to) => there.clone().any(|l| is(l, to)),
+        // With a copy of the old line still there, the edit is that copy's.
+        Some(to) => {
+            let copy = |from: &Placed| typed.is_none() && from.section == to.section && from != to;
+            there.clone().any(|l| is(l, to))
+                && !edit
+                    .from
+                    .as_ref()
+                    .is_some_and(|from| copy(from) && there.clone().any(|l| is(l, from)))
+        }
         None => there.peek().is_none(),
     };
     if done {

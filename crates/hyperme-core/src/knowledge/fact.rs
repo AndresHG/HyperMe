@@ -7,7 +7,7 @@ use sha2::{Digest, Sha256};
 use super::change::{Change, PageEdit};
 use super::page::{self, LineEdit, Placed, Section};
 use super::private;
-use crate::commands::day::folded_words;
+use super::who::words;
 
 /// What a fact is, written on its line as `#preference`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -101,12 +101,14 @@ impl Fact {
             }
         }
         fact.words = rest.to_owned();
-        (!fact.words.is_empty()).then_some(fact)
+        // `- - -`, an empty check box and an id with its words deleted say nothing.
+        let says = |w: &str| !w.starts_with('^') && w.contains(char::is_alphanumeric);
+        fact.words.split_whitespace().any(says).then_some(fact)
     }
 
     /// The line, without the id when there is none yet.
     pub fn line(&self) -> String {
-        let mut line = format!("- {}", one_line(&self.words));
+        let mut line = format!("- {}", self.words);
         line += self.kind.map_or("", FactKind::tag);
         if let Some(dates) = &self.dates {
             line += &format!(" ({dates})");
@@ -154,14 +156,22 @@ fn one_line(words: &str) -> String {
     words.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+/// `2026`, `2026-11` or `2026-11-12`: a desk's phone number in brackets is none.
+fn is_date(text: &str) -> bool {
+    let parts: Vec<_> = text.split('-').collect();
+    let digits = parts.iter().all(|p| p.bytes().all(|b| b.is_ascii_digit()));
+    let long = [4, 2, 2];
+    let form = parts.len() <= 3 && parts.iter().zip(long).all(|(p, n)| p.len() == n);
+    digits && form && (text.starts_with("19") || text.starts_with("20"))
+}
+
 /// `words (2026-11-12)` in two.
 fn dates(text: &str) -> Option<(&str, &str)> {
     let (words, dates) = text.strip_suffix(')')?.rsplit_once(" (")?;
-    let year = dates.len() >= 4 && dates.bytes().take(4).all(|b| b.is_ascii_digit());
-    let plain = dates
-        .chars()
-        .all(|c| c.is_ascii_digit() || matches!(c, '-' | '→' | ' '));
-    let ours = (plain && (year || dates.starts_with('→'))) || dates.starts_with("wrong, ");
+    let mut ends = dates.split('→').map(str::trim);
+    let known = ends.clone().count() <= 2 && ends.clone().any(|d| !d.is_empty());
+    let ours = known && ends.all(|d| d.is_empty() || is_date(d));
+    let ours = ours || dates.starts_with("wrong, ");
     ours.then_some((words, dates))
 }
 
@@ -171,10 +181,12 @@ fn source(text: &str) -> Option<(&str, &str)> {
     dates(words.trim_end()).map(|_| (words, source))
 }
 
-/// The same words are the same fact whatever their case, accents and marks. Kept in place of the
-/// words, so that Forget can leave it (R-14, R-18).
-pub fn fingerprint(words: &str) -> String {
-    let hash = Sha256::digest(folded_words(words).join(" "));
+/// The same words are the same fact whatever their case, accents and marks, but C is not C++. Kept
+/// in place of the words, so that Forget can leave it (R-14, R-18).
+pub fn fingerprint(text: &str) -> String {
+    let text = text.strip_prefix("[x] ").unwrap_or(text);
+    let text = text.replace('+', " plus ").replace('#', " sharp ");
+    let hash = Sha256::digest(words(&text).join(" "));
     hash.iter().map(|b| format!("{b:02x}")).collect()
 }
 
@@ -197,6 +209,16 @@ impl Page<'_> {
                 to,
             },
         }
+    }
+
+    /// The line of a fact under Now, as the user may have written it. When it says something else
+    /// by now, the edit is of a line that is not there, and the store refuses it (R-4).
+    fn line_of(&self, fact: &Fact) -> Option<Placed> {
+        let is = |placed: &Placed| {
+            placed.section == Section::Now && Fact::read(&placed.line).as_ref() == Some(fact)
+        };
+        let mut lines = page::facts(self.text).into_iter().map(|(_, placed)| placed);
+        lines.find(is).or_else(|| fact.placed(Section::Now))
     }
 
     /// What this page says now, in its order.
@@ -227,11 +249,11 @@ pub fn tell(
     let mut fact = fact.clone();
     fact.words = one_line(&fact.words);
     fact.told = true;
-    fact.private |= private::is_sensitive(&fact.words);
+    fact.private |= private::is_private(&fact.words);
     let mut edits: Vec<_> = replaces
         .map(|old| {
             let ended = old.ended(today).placed(Section::History);
-            page.edit(&old.id, old.placed(Section::Now), ended)
+            page.edit(&old.id, page.line_of(old), ended)
         })
         .into_iter()
         .collect();
@@ -246,7 +268,7 @@ pub fn strike(fact: &Fact, page: Page<'_>, today: &str, id: &str, at: &str) -> C
     Change {
         id: id.into(),
         at: at.into(),
-        edits: vec![page.edit(&fact.id, fact.placed(Section::Now), struck)],
+        edits: vec![page.edit(&fact.id, page.line_of(fact), struck)],
         struck: vec![fingerprint(&fact.words)],
         ..Change::default()
     }
@@ -266,48 +288,57 @@ pub fn undo(change: &Change, id: &str, at: &str) -> Change {
         at: at.into(),
         new_pages: Vec::new(),
         edits: change.edits.iter().rev().map(back).collect(),
-        struck: change.unstruck.clone(),
-        unstruck: change.struck.clone(),
+        struck: Vec::new(),
+        undoes: Some(change.id.clone()),
     }
 }
 
 /// What the user did to a page's lines by hand since `before`, its facts as HyperMe last knew them
 /// (R-16): new lines and edited ones count as told, with the private mark the word list gives or
 /// the line had. `new_id` makes the ids. Lines that are gone are for the caller, which knows
-/// whether another page has them now.
+/// whether another page has them now. A change made of these has no Undo: it follows the user's hand.
 pub fn by_hand(
     before: &[(String, Placed)],
     page: Page<'_>,
     mut new_id: impl FnMut() -> String,
 ) -> Vec<PageEdit> {
+    let lines = page::lines_of_facts(page.text);
     let mut edits = Vec::new();
-    for (id, placed) in page::lines_of_facts(page.text) {
-        let Some(mut fact) = Fact::read(&placed.line) else {
+    for (id, placed) in &lines {
+        let known = |id: &str| before.iter().find(|(b, _)| b == id).map(|(_, old)| old);
+        // The end of a line is where people type: what follows the id is still that fact.
+        let inside = || {
+            let (id, _) = before
+                .iter()
+                .find(|(id, _)| placed.line.contains(&format!(" ^{id} ")))?;
+            let elsewhere = lines.iter().any(|(other, _)| other.as_ref() == Some(id));
+            (!elsewhere).then(|| (id.clone(), placed.line.replacen(&format!(" ^{id}"), "", 1)))
+        };
+        let (id, line) = match id {
+            Some(id) => (Some(id.clone()), placed.line.clone()),
+            None => inside().map_or((None, placed.line.clone()), |(id, line)| (Some(id), line)),
+        };
+        let Some(mut fact) = Fact::read(&line) else {
             continue;
         };
-        let known = id
-            .as_ref()
-            .and_then(|id| before.iter().find(|(b, _)| b == id));
-        match (&id, known) {
+        match (id.as_deref(), id.as_deref().and_then(known)) {
             // Only what is typed under Now is a new fact.
             (None, _) if placed.section == Section::Now => fact.id = new_id(),
-            (Some(_), Some((_, old))) => {
-                let Some(old) = Fact::read(&old.line) else {
-                    continue;
-                };
-                // Taken off by hand, the mark comes back: only Learned takes it off.
-                fact.private |= old.private;
-                if fact == old {
+            (Some(id), Some(old)) => {
+                if placed.line == old.line {
                     continue;
                 }
+                fact.id = id.to_owned();
+                // Taken off by hand, the mark comes back: only Learned takes it off.
+                fact.private |= Fact::read(&old.line).is_some_and(|old| old.private);
             }
             _ => continue,
         }
         fact.told = true;
-        fact.private |= private::is_sensitive(&fact.words);
+        fact.private |= private::is_private(&fact.words);
         let to = fact.placed(placed.section);
-        if to.as_ref() != Some(&placed) {
-            edits.push(page.edit(&fact.id, Some(placed), to));
+        if to.as_ref() != Some(placed) {
+            edits.push(page.edit(&fact.id, Some(placed.clone()), to));
         }
     }
     edits

@@ -2,10 +2,10 @@
 //! health, a person's money, beliefs and private life, in Spanish and in English. It only adds the
 //! mark: a mark too many hides a fact from drafts, one too few may show it to someone.
 
-use crate::commands::day::folded_words;
+use super::who::words;
 
 /// Beginnings of words, as they are compared: lower case and without accents.
-const BEGINS: [&str; 61] = [
+const BEGINS: [&str; 60] = [
     // Health
     "enferm",
     "embaraz",
@@ -21,17 +21,16 @@ const BEGINS: [&str; 61] = [
     "psychiat",
     "therap",
     "terapia",
-    "hospital",
     "cirug",
     "surger",
-    "diagnos",
+    "hospitaliz",
+    "diagnosticad",
     "medicac",
     "medicat",
     "alerg",
     "allerg",
     "diabet",
     "discapaci",
-    "disab",
     "burnout",
     "quimio",
     "chemo",
@@ -47,15 +46,16 @@ const BEGINS: [&str; 61] = [
     "autis",
     "tdah",
     "adhd",
+    "migran",
+    "ictus",
     // A person's money
     "sueldo",
     "salari",
-    "nomina",
     "salary",
     "payslip",
     "hipotec",
     "mortgage",
-    "embarg",
+    "embargad",
     "deudas",
     // Beliefs
     "religi",
@@ -63,7 +63,6 @@ const BEGINS: [&str; 61] = [
     "cathol",
     "musulm",
     "muslim",
-    "judi",
     "jewish",
     "sindica",
     // Private life
@@ -74,47 +73,116 @@ const BEGINS: [&str; 61] = [
 ];
 
 /// Words and expressions that mean it only whole.
-const WHOLE: [&str; 33] = [
+const WHOLE: [&str; 77] = [
+    // Health
     "baja medica",
     "esta de baja",
     "sigue de baja",
     "estara de baja",
     "estuvo de baja",
     "de baja hasta",
+    "sick leave",
+    "off sick",
+    "medical leave",
+    "is sick",
+    "is ill",
+    "esta malo",
+    "esta mala",
+    "is disabled",
+    "disability",
+    "diagnosed with",
+    "en el hospital",
+    "in hospital",
+    "in the hospital",
     "le operan",
     "le operaron",
-    "se opera",
-    "sick leave",
-    "medical leave",
+    "la operan",
+    "la operaron",
+    "lo operan",
+    "lo operaron",
+    "se opera de",
+    "stroke",
+    "heart attack",
+    "back problems",
+    "problemas de espalda",
+    "sida",
+    "hiv",
+    "vih",
+    // A person's money
+    "nomina",
+    "nominas",
+    "embargo",
+    "problemas de dinero",
+    "money problems",
+    "in debt",
+    // Beliefs
+    "judio",
+    "judia",
+    "judios",
+    "opus dei",
+    "votes for",
+    "votes labour",
+    "votes conservative",
+    "vota a",
+    "trade union",
+    // Private life
     "maternity leave",
     "paternity leave",
     "parental leave",
     "baja maternal",
     "baja paternal",
-    "is sick",
-    "is ill",
-    "esta malo",
-    "esta mala",
+    "permiso de maternidad",
+    "permiso de paternidad",
+    "trying for a baby",
     "gay",
     "lesbian",
     "lesbiana",
     "bisexual",
     "trans",
-    "sida",
-    "hiv",
-    "vih",
-    "votes for",
-    "vota a",
-    "trade union",
     "broke up",
-    "his ex",
+    "se ha separado",
+    "se han separado",
+    "separation",
+    "ex husband",
+    "ex wife",
+    "ex marido",
+    "ex mujer",
+    "exmarido",
+    "exmujer",
+    "perdido a su madre",
+    "perdido a su padre",
+    "lost her mother",
+    "lost his mother",
+    "lost her father",
+    "lost his father",
 ];
+/// What contains one of them and means something else.
+const NOT: [&str; 1] = ["sin embargo"];
+/// "Cobra 60.000" is a salary; "cobra a los clientes" is not.
+const EARNS: [&str; 3] = ["cobra", "earns", "earning"];
+
+/// Whether a line is private with no model asked: a word below, or the user's own `#private`
+/// wherever they put it.
+pub fn is_private(text: &str) -> bool {
+    let own = |w: &str| {
+        let w = w.trim_matches(|c: char| !c.is_alphanumeric() && c != '#');
+        w.eq_ignore_ascii_case("#private")
+    };
+    text.split_whitespace().any(own) || is_sensitive(text)
+}
 
 pub fn is_sensitive(text: &str) -> bool {
-    let words = folded_words(text);
-    let spaced = format!(" {} ", words.join(" "));
+    let words = words(text);
+    let mut spaced = format!(" {} ", words.join(" "));
+    for not in NOT {
+        spaced = spaced.replace(&format!(" {not} "), " ");
+    }
+    let number = |w: &String| w.starts_with(|c: char| c.is_ascii_digit());
     words
         .iter()
         .any(|w| BEGINS.iter().any(|b| w.starts_with(b)))
         || WHOLE.iter().any(|w| spaced.contains(&format!(" {w} ")))
+        || words
+            .windows(2)
+            .any(|w| EARNS.contains(&w[0].as_str()) && number(&w[1]))
 }

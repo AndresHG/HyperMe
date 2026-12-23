@@ -320,13 +320,20 @@ impl<D: Disk> KnowledgeStore<D> {
 
     /// Fingerprints of the facts the user struck, which are not learned again (R-14).
     pub fn struck(&self) -> Result<HashSet<String>, StoreError> {
-        let mut struck = HashSet::new();
+        let mut all = Vec::new();
         self.each_change(|change| {
-            struck.extend(change.struck);
-            for back in change.unstruck {
-                struck.remove(&back);
+            if change.undoes.is_some() || !change.struck.is_empty() {
+                all.push((change.id, change.undoes, change.struck));
             }
         })?;
+        // The last first: an undo that was itself undone takes nothing back.
+        let (mut struck, mut undone) = (HashSet::new(), HashSet::new());
+        for (id, undoes, words) in all.into_iter().rev() {
+            if !undone.contains(&id) {
+                undone.extend(undoes);
+                struck.extend(words);
+            }
+        }
         Ok(struck)
     }
 
@@ -336,14 +343,23 @@ impl<D: Disk> KnowledgeStore<D> {
             return Ok(());
         };
         let file = std::fs::File::open(path).map_err(StoreError::Disk)?;
+        let mut cut = false;
         for line in BufReader::new(file).split(b'\n') {
             let line = line.map_err(StoreError::Disk)?;
-            // A line that is not whole is what a crash left; the next recovery cuts it off.
+            if line.trim_ascii().is_empty() {
+                continue;
+            }
+            // Only the last line may be cut short: that is what a crash leaves.
+            if cut {
+                return Err(StoreError::BrokenLog);
+            }
             let Ok(mut entry) = serde_json::from_slice::<Value>(&line) else {
+                cut = true;
                 continue;
             };
-            if let Ok(change) = serde_json::from_value(entry["change"].take()) {
-                each(change);
+            if entry.get("change").is_some() {
+                let change = serde_json::from_value(entry["change"].take());
+                each(change.map_err(|_| StoreError::BrokenLog)?);
             }
         }
         Ok(())

@@ -17,9 +17,9 @@ pub struct Change {
     /// Fingerprints of facts the user said are wrong: the same words are not learned again (R-14).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub struck: Vec<String>,
-    /// Those an undo takes off again.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub unstruck: Vec<String>,
+    /// The change this one takes back, with what that one struck.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub undoes: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

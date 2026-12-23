@@ -67,7 +67,27 @@ fn a_line_is_read_whole() {
     assert_eq!(read.kind, Some(FactKind::Preference));
     assert!(read.told && !read.private);
     assert_eq!(Fact::read(ROLE).unwrap().words, "works at [[Acme]]");
-    for none in ["- ", "* a star", "words", "-  ^f2m5c8j6us"] {
+    let weekly = "- owes the report #commitment (2026-12-22) [[Acme weekly]] ^f0q7r4c9ze";
+    let read = Fact::read(weekly).unwrap();
+    assert_eq!(read.source.as_deref(), Some("Acme weekly"));
+    assert_eq!(
+        (read.kind, read.words.as_str()),
+        (Some(FactKind::Commitment), "owes the report")
+    );
+    // A number in brackets is not a date, or striking it would lose it.
+    assert_eq!(
+        Fact::read("- desk phone (4512) ^f2m5c8j6us").unwrap().words,
+        "desk phone (4512)"
+    );
+    for none in [
+        "- ",
+        "* a star",
+        "words",
+        "-  ^f2m5c8j6us",
+        "- ^f2m5c8j6us",
+        "- - -",
+        "- [ ]",
+    ] {
         assert_eq!(Fact::read(none), None, "{none}");
     }
 }
@@ -143,7 +163,7 @@ fn wrong_is_not_learned_again() {
     assert_eq!(change.struck, [fingerprint("Prefers a  call, to EMAIL.")]);
     assert_ne!(change.struck, [fingerprint("prefers a call")]);
     let back = undo(&change, "c2", "");
-    assert_eq!((back.struck.len(), &back.unstruck), (0, &change.struck));
+    assert_eq!((back.struck.len(), back.undoes.as_deref()), (0, Some("c1")));
 }
 
 /// AC-6, R-16: a line typed under Now gets an id and counts as told, an edited one counts as told,
@@ -215,6 +235,14 @@ fn ordinary_work_is_not_private() {
     for line in [
         "prefers a call to email",
         "lleva el proyecto Atalaya",
+        "sin embargo, prefiere el correo",
+        "lleva el proceso judicial de Acme",
+        "nominated for the design award",
+        "disabled the old page",
+        "revisa el diagnóstico del servidor",
+        "sells to hospitals",
+        "Acme se opera desde Madrid",
+        "his ex-colleague runs Globex",
         "da de baja el servidor antiguo",
         "owes us the usage report",
         "trabaja en Transportes Vega",
@@ -226,7 +254,177 @@ fn ordinary_work_is_not_private() {
         "is pregnant",
         "le han subido el sueldo",
         "se ha divorciado",
+        "tiene migrañas",
+        "la operan de la rodilla",
+        "cobra 60.000 al año",
+        "earns 85k",
+        "se ha separado",
+        "permiso de maternidad desde mayo",
+        "had a stroke",
+        "her ex-husband",
+        "embargo de su casa",
+        "de baja me\u{301}dica",
+        "had a heart attack",
+        "ha perdido a su madre",
+        "es judía",
     ] {
         assert!(is_sensitive(line), "{line}");
     }
+}
+
+fn placed(line: &str) -> (String, Placed) {
+    let id = line.rsplit('^').next().unwrap().to_owned();
+    let line = line.to_owned();
+    (
+        id,
+        Placed {
+            section: Section::Now,
+            line,
+        },
+    )
+}
+
+/// Edits by hand until nothing is left to do, as at each opening of the folder.
+fn settled(before: &[(String, Placed)], text: &str) -> String {
+    let mut n = 0;
+    let mut new_id = || {
+        n += 1;
+        format!("fnew00000{n}")
+    };
+    let done = after(text, &by_hand(before, page(text), &mut new_id));
+    assert_eq!(
+        by_hand(&facts(&done), page(&done), &mut new_id),
+        [],
+        "again: {done}"
+    );
+    done
+}
+
+/// AC-6, R-26: the private mark taken off alone comes back, and the user's own counts wherever
+/// they put it and however they write it.
+#[test]
+fn the_private_mark_is_the_users_to_put_anywhere() {
+    let marked = placed("- is away · told #private ^fnew000001");
+    let off = text().replace(CALLS, "- is away · told ^fnew000001");
+    assert!(settled(&[marked], &off).contains("- is away · told #private ^fnew000001\n"));
+    for own in [
+        "leaves soon #private #hr",
+        "#private leaves soon",
+        "leaves #Private.",
+        "leaves (#private)",
+    ] {
+        let typed = text().replace(CALLS, &format!("- {own}"));
+        let done = settled(&[], &typed);
+        assert!(
+            done.contains(&format!("- {own} · told #private ^fnew000001\n")),
+            "{done}"
+        );
+        let (fact, _) = tell(&new(own, FactKind::Status), None, page(&text()), TODAY);
+        assert!(fact.private, "{own}");
+    }
+    assert!(!is_sensitive("moves to #privateer"));
+}
+
+/// AC-7, R-4: a line the user wrote in their own way can be struck and replaced like any other.
+#[test]
+fn a_line_in_the_users_own_form_can_be_struck() {
+    for own in [
+        "- prefers tea (2026-11-12) #preference ^f8d1x0m4rt",
+        "- prefers  tea   #preference ^f8d1x0m4rt",
+    ] {
+        let text = text().replace(CALLS, own);
+        let fact = page(&text).current().pop().unwrap();
+        let done = after(&text, &strike(&fact, page(&text), TODAY, "c1", "").edits);
+        assert!(
+            !done.contains(own)
+                && done.contains("tea~~ #preference (wrong, 2026-12-23) ^f8d1x0m4rt")
+        );
+        let (_, edits) = tell(
+            &new("prefers milk", FactKind::Preference),
+            Some(&fact),
+            page(&text),
+            TODAY,
+        );
+        assert!(after(&text, &edits).contains("tea #preference ("), "{own}");
+    }
+}
+
+/// AC-6, R-16: what is typed after a line's id is part of the same fact.
+#[test]
+fn typed_after_the_id() {
+    let before = [placed(CALLS)];
+    let typed = text().replace(CALLS, &format!("{CALLS} #private"));
+    let want = "- prefers a call to email #preference (2026-11-12) · told #private ^f8d1x0m4rt\n";
+    assert!(settled(&before, &typed).contains(want));
+    let typed = text().replace(CALLS, &format!("{CALLS} on Mondays"));
+    let done = settled(&before, &typed);
+    assert!(
+        done.contains("on Mondays · told ^f8d1x0m4rt\n") && !done.contains("fnew"),
+        "{done}"
+    );
+    // The words are gone: nothing is made of an id alone.
+    let cleared = text().replace(CALLS, "- ^f8d1x0m4rt");
+    assert_eq!(settled(&before, &cleared), cleared);
+}
+
+/// AC-6: a line copied by hand with its id settles, and is not written again at each opening.
+#[test]
+fn a_copied_line_settles() {
+    let before = [placed(CALLS)];
+    let edited = CALLS.replace("a call", "a letter").replace(" · told", "");
+    for copies in [format!("{edited}\n{edited}"), format!("{CALLS}\n{edited}")] {
+        let done = settled(&before, &text().replace(CALLS, &copies));
+        assert_eq!(done.matches(" · told ^f8d1x0m4rt").count(), 2, "{done}");
+    }
+}
+
+/// AC-7: the edges of telling, ending and undoing.
+#[test]
+fn told_whole_and_ended_once() {
+    let text = text();
+    let mut fact = new("prefers\n  email ", FactKind::Preference);
+    fact.private = true;
+    let (told, edits) = tell(&fact, None, page(&text), TODAY);
+    assert_eq!((told.words.as_str(), told.private), ("prefers email", true));
+    assert!(
+        after(&text, &edits).contains("- prefers email #preference (2026-12-23) · told #private ^")
+    );
+    for (dates, want) in [
+        ("2024-03 →", "(2024-03 → 2026-12-23)"),
+        ("", "(→ 2026-12-23)"),
+    ] {
+        let old = if dates.is_empty() {
+            "- a role #role ^f3k9p2x7qa".into()
+        } else {
+            format!("- a role #role ({dates}) ^f3k9p2x7qa")
+        };
+        let text = text.replace(ROLE, &old);
+        let old = page(&text).current().remove(0);
+        let (_, edits) = tell(&new("b", FactKind::Role), Some(&old), page(&text), TODAY);
+        assert!(after(&text, &edits).contains(&format!("- a role #role {want} ^f3k9p2x7qa")));
+    }
+    assert_eq!(
+        may_replace(
+            &Fact {
+                kind: None,
+                ..fact.clone()
+            },
+            page(&text)
+        ),
+        []
+    );
+    let itself = Fact::read(CALLS).unwrap();
+    assert_eq!(may_replace(&itself, page(&text)), []);
+    for (a, b) in [
+        ("uses C", "uses C++"),
+        ("uses C", "uses C#"),
+        ("option 1", "option 2"),
+    ] {
+        assert_ne!(fingerprint(a), fingerprint(b));
+    }
+    assert_eq!(
+        fingerprint("[x] sends the [[Acme]] report"),
+        fingerprint("Sends the Acme report")
+    );
+    assert_eq!(fingerprint("la no\u{301}mina"), fingerprint("la nómina"));
 }
