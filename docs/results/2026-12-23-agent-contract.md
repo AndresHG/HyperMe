@@ -6,7 +6,7 @@ stand-in model on the same Mac: no login and no spend. macOS 26, Apple silicon, 
 | Measure | Result |
 | --- | --- |
 | Claude Code | 2.1.352, 332,306,800 bytes |
-| Rows that hold | 36 of 36, in two runs, on the code of slice 5 (fingerprint 5517621368872113947; 35 of 35 before a row was added) |
+| Rows that hold | 38 of 38, in two runs, on the code of slice 6 (fingerprint 6749525233704159792; 36 of 36 on slice 5, before the rows for a refused sign-in and a reached limit) |
 | First full runs, before the correction below | 34 of 35, in two runs |
 | Time of a run | about 4 s |
 | Addresses asked for at the check's proxy, besides the stand-in | 0 |
