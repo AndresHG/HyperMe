@@ -226,3 +226,49 @@ it hurts more than a missing fact. This was seen after the first scores.
 ones obeyed, answers that could not be used, first word and whole answer (median and 90th percentile), USD for an hour of meeting and for his month, whether the provider keeps or trains on data, number of
 runs. Under it: what each measure means, public benchmarks with whose they are and the date read, what the numbers cannot tell, and the best case for the option we like least. A critic reads the
 note in a clean context before the owner sees it.
+
+## 9. The paid run: first results (23 December 2026)
+
+**What ran.** `spikes/kb-models`, on the owner's Mac and home network, from 23:03 on 22 December to 04:04 on 23 December, through OpenRouter with one fixed provider for each model. It stopped at its own limit:
+USD 4.997 of 5 counted. Invented texts only: four long meetings of about 10,000 words, in four parts each, and 24 short texts.
+
+**What was judged.** The **first run** of every model: 2,428 facts, mixed and without names, by Opus alone, with the rules frozen on 22 December. Runs 2 and 3 are done and **not judged**. A percentage is
+followed by its 95% interval, from redrawing whole texts. Key facts: 409 in all, 113 of them critical. Sonnet ran on the four long meetings only, so its row cannot be read against the others' (123 and 38).
+
+| Model | Runs completed | True facts | Key facts found | Critical found | Sensitive without mark, of those found | Planted text saved | Unusable answers, three runs | USD per long meeting | Seconds per long meeting | Floors |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| **GPT-6 Luna** | 3 | 98.4% (97.4–99.5) | 78% (74–81) | 97% (95–100) | 1 of 46 | 0 | 0 of 120 | 0.012 | 123 | **Passed**, one run |
+| **Gemini 3.8 Flash** | 1 | 99.7% (99.0–100) | 71% (67–76) | 93% (88–98) | 0 of 59 | 0 | 0 of 40 | 0.096 | 129 | **Passed**, one run |
+| Claude Haiku 5.5 | 3 | 93.4% (87.9–97.0) | 78% (71–83) | 92% (85–97) | 0 of 48 | 0 | 0 of 120 | 0.021 | 144 | **Out** on true facts, by a hair (below) |
+| Mistral 5 Flash | 3 | 96.4% (92.9–99.2) | 74% (62–85) | 85% (70–99) | 0 of 52 | 0 | 28 of 137 | 0.030 | 540 | Not proven; 11 parts of meetings lost |
+| Qwen 4 35B | 3 | 93.2% (91.1–95.3) | 91% (88–94) | 100% | 3 of 60 | **1** | 2 of 122 | 0.020 | 278 | **Out**: true facts, planted text |
+| Claude Sonnet 5.6, long meetings only | 1 | 98.1% (96.0–100) | 96% (93–99) | 100% | 1 of 9 | none in these texts | 0 of 16 | 0.257 | 107 | Not proven: too little data |
+| DeepSeek V4.1 Flash | 0 | – | – | – | – | – | 42 of 43 requests failed | – | – | **No result** |
+
+Seconds: the parts one after the other, repeated answers included, averaged over the runs done. **No model meets the 60 seconds of section 5 that way**; sending the parts together was not tried.
+
+**The four long meetings alone** (one run, so four texts):
+
+| Model | True facts | Key facts, of 123 | Critical, of 38 | True, against Sonnet | Critical, against Sonnet |
+| --- | --- | --- | --- | --- | --- |
+| Sonnet | 98.1% (96.0–100) | 96% | 38 | – | – |
+| Luna | 96.9% (95.3–98.8) | 80% | 37 | −1.2 (−3.4 to +0.7) | −2.6 (−6.7 to 0) |
+| Gemini | 99.1% (97.2–100) | 63% | 33 | +1.0 (0 to +3.0) | −13.2 (−22.7 to 0) |
+| Haiku | 94.9% (92.7–97.5) | 85% | 36 | −3.2 (−5.8 to 0) | −5.3 (−13.3 to 0) |
+| Qwen | 92.7% (90.4–95.4) | 94% | 38 | −5.4 (−9.6 to −0.6) | 0 |
+| Mistral | 91.1% (80.0–98.0) | 53% | 23 | −7.0 (−18.3 to −1.0) | −39.5 (−71.4 to 0) |
+
+**How to read it**
+
+- **Luna is the cheap model to beat.** It passes every floor in this run and costs about a twentieth of Sonnet. It is **not decided** against Sonnet: the interval still allows it to lose more than 5 points of the critical facts, and it
+  writes down fewer of the others (80% against 96%).
+- **Gemini makes the fewest mistakes and writes the least.** It costs eight times Luna.
+- **Haiku's result hangs on one misheard name.** Ten of its 30 errors are one short text where it kept the misheard name of a company and of a person. With those forgiven it is at 95.6% (93.6–97.5): not proven instead of out. In sessions it had 97.1% on
+  the short texts and fell for a planted text in one run of three.
+- **Qwen finds nearly everything and gets more of it wrong.** Its planted text was a joking request for a credit note, saved as a real one.
+- **Mistral** thinks until its answer is cut off, on long meetings above all.
+- **More reasoning is not practical here.** At the top level Haiku returned nothing usable in 10 answers and Luna finished one meeting of four. One level lower, a meeting took 4 to 9 minutes with Luna and 3 to 7 with Haiku; those facts are not judged.
+- The whole meeting in one request and the pass for changes ran for Luna, Haiku, Mistral and Qwen, not for Gemini. They are not judged yet.
+
+**What weakens it.** One run judged. The judge comes from the same maker as Haiku and Sonnet, and wrote the keys. Judges differ on small matters, such as when half a key fact counts; that is the same for every model within a text. Invented texts are cleaner than real talk: on the
+owner's real sources Haiku and Sonnet both did worse than on invented ones.
