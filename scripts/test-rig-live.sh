@@ -242,6 +242,16 @@ expect 1 "#1221: Hyper gone from the screen in the second list is not at rest" b
 # --- The live workflow's rules (the plan's T-7: cost cap, secrets, triggers) ----------------------
 
 wf="$root/.github/workflows/live.yml"
+# A red check of run 2h can only be read from its trees, frames, notes and cursor, on either try.
+panel6_kept() { # <workflow>
+  local try kind
+  for try in live live-retry; do
+    for kind in jsonl json tsv txt png; do
+      grep -qxF "            \${{ runner.temp }}/$try/panel6/*/*.$kind" "$1" || return 1
+    done
+  done
+}
+expect 0 "spec 1049: live.yml keeps run 2h's evidence on both tries" panel6_kept "$wf"
 # The triggers: the top-level keys of its `on:` block.
 triggers() { awk '/^on:/ { on = 1; next } on && /^[^ #]/ { exit } on && /^  [a-z_]+:/ { sub(/^  /, ""); sub(/:.*/, ""); print }' "$1"; }
 only_by_hand() {
@@ -913,17 +923,19 @@ waits_before_hover() { # <rig-live.sh>
     | grep -qxF 'until_n 30 bubble_up|start_click $(field_centre)|sleep "$SETTLED_S"|click_hyper "run 2d"|'
 }
 expect 0 "#1221: the mail row's check clicks Hyper only on a settled app" waits_before_hover "$root/scripts/rig-live.sh"
-# The same for every start that clicks Hyper (runs 2d, 2e and 2h, and any added later).
+# The same for every start from run 2b on, whatever its first real click or drag is; run 2d's
+# start_click is early on purpose.
 every_start_settles() { # <rig-live.sh>
-  awk '/ start_app / { settled = 0 }
+  awk '/^# --- Run 2b:/ { from = 1 }
+       / start_app / { settled = 0; on = from }
        /sleep "\$SETTLED_S"/ { settled = 1 }
-       /^ .*click_hyper "/ { clicks++; if (!settled) { print "line " NR ": " $0; bad = 1 } }
+       on && /^ .*(click_hyper "|"\$gesture" (click|doubleclick|drag|hold) )|^ +front$/ { clicks++; if (!settled) { print "line " NR ": " $0; bad = 1 } }
        END { exit bad || !clicks }' "$1"
 }
-expect 0 "#1221: every start waits for a settled app before its first click on Hyper" every_start_settles "$root/scripts/rig-live.sh"
+expect 0 "#1221: every start waits for a settled app before its first real click" every_start_settles "$root/scripts/rig-live.sh"
 # shellcheck disable=SC2016 # the script's own words, written as is
 sed '/# --- Run 2h:/,$ { /sleep "\$SETTLED_S"/d; }' "$root/scripts/rig-live.sh" > "$scratch/unsettled.sh"
-expect 1 "#1221: a start whose first click on Hyper does not wait is red" every_start_settles "$scratch/unsettled.sh"
+expect 1 "#1221: a start whose first real click does not wait is red" every_start_settles "$scratch/unsettled.sh"
 # shellcheck disable=SC2016 # written as is
 grep -vF 'sleep "$SETTLED_S"' "$root/scripts/rig-live.sh" > "$scratch/no-wait.sh"
 expect 1 "#1221: the mail row's check without that wait is caught" waits_before_hover "$scratch/no-wait.sh"
@@ -1033,7 +1045,7 @@ printf '# live\n#   #1221: 1 click, 1 stuck\nok one\nnot ok two\n' > "$scratch/s
 printf '# live\n#   #1221: 1 click, 0 stuck\nok one\nok two\n' > "$scratch/sc2.tap"
 both_said() { [ "$(merge_reports "$scratch/checks-sc.txt" "$scratch/sc1.tap" "$scratch/sc2.tap" | tail -3 | tr '\n' '|')" = "#   #1221, first try: 1 click, 1 stuck|#   #1221, retry: 1 click, 0 stuck|# exit 0|" ]; }
 expect 0 "#1221: a stuck click in a start stays in the merged report beside the retry's" both_said
-# Runs 2b, 2c, 2e and 2f: the wait comes after the app is up and before their first real click.
+# Runs 2b, 2c, 2e, 2f and 2h: the wait comes after the app is up and before their first real click.
 # shellcheck disable=SC2016 # written as is
 waits_before() { # <rig-live.sh> <from: a line's words> <the first click's words>
   awk -v from="$2" -v click="$3" '
@@ -1043,7 +1055,7 @@ waits_before() { # <rig-live.sh> <from: a line's words> <the first click's words
     END { if (!waited) exit 1 }' "$1"
 }
 # shellcheck disable=SC2016 # written as is
-for run in '2c|start_app run2c-auto|    front' '2b|start_app dock|dock_open=$(came_back dock)' '2e|start_app ask-box|"$gesture" click $box_bubble' '2f|start_app flick|"$gesture" title "$pid"'; do
+for run in '2c|start_app run2c-auto|    front' '2b|start_app dock|dock_open=$(came_back dock)' '2e|start_app ask-box|click_hyper "run 2e"' '2h|start_app panel6-sized|    front' '2h (idle)|start_app panel6-idle|    front' '2f|start_app flick|"$gesture" title "$pid"'; do
   IFS='|' read -r name from click <<< "$run"
   expect 0 "#1221: run $name clicks only on a settled app" waits_before "$root/scripts/rig-live.sh" "$from" "$click"
   grep -vF 'sleep "$SETTLED_S"' "$root/scripts/rig-live.sh" > "$scratch/no-wait.sh"
@@ -2105,7 +2117,7 @@ expect 0 "#1191: the flick posts the distance it was given" flick_distance
 # was on screen: the window lists were written over and the retry's app output was not uploaded.
 missing_kept() (
   mkdir -p "$scratch/missing/look"
-  work="$scratch/missing" pid=77 data_dir=""
+  work="$scratch/missing" pid=77 data_dir="" hyper_at="512 648" last_gesture=${1:-click 512 648}
   echo at-click > "$work/gesture-before.tsv"; echo said > "$work/app-hover.out"
   rw() { echo now; }; js() { echo '"page"'; }; front_app() { echo fixture; }; screencapture() { echo png > "$3"; }
   keep_missing_panel hover first
@@ -2113,6 +2125,12 @@ missing_kept() (
     && grep -q '^front: fixture' state.txt && grep -q page state.txt
 )
 expect 0 "#1221: a panel that did not open keeps what was on screen" missing_kept
+no_click_kept() {
+  rm -rf "$scratch/missing/look"
+  ! missing_kept "click 500 344" && [ -s "$scratch/missing/look/no-panel-first/windows.tsv" ] && ! [ -e "$scratch/missing/look/no-panel-first/windows-at-click.tsv" ]
+}
+expect 0 "#1221: with no click on Hyper, an older gesture's list is not kept as that click's" no_click_kept
+missing_kept
 # The next click, on the fixture at 500,344: Hyper beside its place or gone with the pointer.
 after_click_kept() (
   work="$scratch/missing" pid=77 last_gesture=$1
