@@ -269,3 +269,41 @@ fn run(
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use core_graphics::event_source::{CGEventSource, CGEventSourceStateID};
+
+    use super::*;
+
+    #[allow(unsafe_code)]
+    unsafe extern "C" {
+        fn CGEventSetTimestamp(event: *mut core_graphics::sys::CGEvent, stamp: u64);
+    }
+
+    /// #1224 AC-10: a key event stamped 43 ms ago was pressed 43 ms ago; one without a stamp has
+    /// no press time. The event is made here and never posted.
+    #[test]
+    fn a_press_time_is_the_events_own_stamp() {
+        let source = CGEventSource::new(CGEventSourceStateID::Private).unwrap();
+        let event = CGEvent::new_keyboard_event(source, 0, true).unwrap();
+        let stamp = |ns| {
+            // SAFETY: the event is alive for the call, which only writes its stamp.
+            #[allow(unsafe_code)]
+            unsafe {
+                CGEventSetTimestamp(event.as_ptr(), ns)
+            }
+        };
+        let age = Duration::from_millis(43);
+        let before = Instant::now();
+        stamp(crate::perf_marks::uptime_ns() - 43_000_000);
+        let at = press_time(&event).unwrap();
+        // However long the calls take: no later than 43 ms before now, no earlier than 43 ms
+        // before the stamp (a millisecond for the two clocks' rounding).
+        assert!(at <= Instant::now() - age);
+        assert!(at + age + Duration::from_millis(1) >= before);
+
+        stamp(0);
+        assert_eq!(press_time(&event), None);
+    }
+}
