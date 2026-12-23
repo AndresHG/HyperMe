@@ -41,6 +41,11 @@ live::calendar_flick_settles
 # Spec 1037 R-9 (the owner's Q-8): a real press of the command key opens the Commands host, on
 # a host of its own, before its command is sent; a real press of the dictation key does not.
 live::command_key_warms_the_commands_host
+# #1224 AC-10: the two key presses of run 2c each traced how long they waited for the engine, from the
+# time stamp on the key event. The gesture helper writes that stamp, so this proves that HyperMe
+# carries and reads it, not that macOS stamps a keyboard's key: the first real dictations show that
+# (docs/results/2026-12-22-mic-first-sample.md).
+live::a_real_key_press_is_timed
 # AC-8b-1: 30 dictations over 30 minutes; memory growth over 5 MB from the 5th to the 30th, or
 # any crash file, is red; fewer than 30 traced or a reading not taken is not measured.
 live::soak

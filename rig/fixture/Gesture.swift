@@ -403,6 +403,9 @@ case "hold":
         return event
     }
     let press = modifier(true)
+    // An event made in code carries no time (0); a keyboard's carries when it was pressed, in
+    // nanoseconds on the uptime clock, and HyperMe times the press from it (#1224 AC-10).
+    press.timestamp = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
     if args[1] == "fn" {
         press.flags = .maskSecondaryFn
         press.post(tap: at)

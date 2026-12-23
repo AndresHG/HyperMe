@@ -458,6 +458,19 @@ warm_verdict() { # <port> <model> <after_fn> <after_command>
   return 1
 }
 
+# #1224 AC-10: a real press of each key (the dictation key, the command key) traced its wait for
+# the engine. <waits> is one word a dictation: whole microseconds, or `none`. Exactly two, each
+# under 5 s: a stamp on another clock would read as days, or as none.
+press_wait_verdict() { # <waits>
+  local w n=0
+  for w in $1; do
+    n=$((n + 1))
+    is_count "$w" || { echo "a real key press has no press time: '$1'"; return 1; }
+    [ "$w" -le 5000000 ] || { echo "a real key press waited $w us: not the stamp's clock"; return 1; }
+  done
+  [ "$n" -eq 2 ] || { echo "$n dictations traced of the two real presses"; return 1; }
+}
+
 # #1061: Home opened from a saved place off the display lies wholly on it, moved the least: its
 # saved <kept> `y width height` unchanged. <frame> is the gesture helper's `frame` line: Home's
 # window then the main display, `x y width height` each.

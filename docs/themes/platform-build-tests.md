@@ -62,7 +62,8 @@ of a public release ([RELEASING.md](../RELEASING.md)); this file links to both.
   "A": a nightly cloud check every night once built; a nightly job on his Mac reading the timing
   log, with both tables published; a red report opens a public issue with speeds and percentages only (his
   words in [section 12](../../specs/671-test-rig/spec.md)). Slices 0 and 1 are merged; 1b,
-  2, 3 and 5 are in 0.3.1 (above); 2b, 4 and 6 to 8 are not started and not in 0.3.1.
+  2, 3 and 5 are in 0.3.1 (above); 2b, 4 and 6 to 8 were not in 0.3.1; of them, 2b's field is built (#1224) and its report per kind is
+  left (#860).
 - Spec 671's CI guards ([#702](https://github.com/AndresHG/hyperme/issues/702)): both Rust
   jobs time the replay suite after the build (`scripts/replay-suite.sh`, under 10 s, AC-5); the
   macOS job builds the app with the release's features and checks its symbols
@@ -909,8 +910,8 @@ merges ([CLEANUP.md](../CLEANUP.md)).
 - Whether a command's card must still appear within 1.0 s at the median and 1.5 s for the
   slowest one in ten (spec 27 AC-15), now that the owner put accuracy before speed for commands
   on 5 December: decision card [#862](https://github.com/AndresHG/hyperme/issues/862), default
-  the 1.0 s / 1.5 s line, red until met. Key-down per kind of input waits on spec 671 slice 2b
-  (AC-18), which puts the kind on the trace ([#860](https://github.com/AndresHG/hyperme/issues/860)).
+  the 1.0 s / 1.5 s line, red until met. Key-down per kind of input: the trace has the kind
+  since #1224 (`mic_start.input`, spec 671 AC-18); the report per kind is left ([#860](https://github.com/AndresHG/hyperme/issues/860)).
 - `scripts/test-hands-on.sh` is not yet run by CI: `ci.yml` has one writer in the test-system
   version (T-2), asked to add `shellcheck scripts/hands-on.sh scripts/test-hands-on.sh` and
   `sh scripts/test-hands-on.sh` beside the ledger's step. What only the real Mac shows (the

@@ -17,7 +17,7 @@
 # A test may join before the code it tests, failing: it then goes on rig/awaiting-checks.txt with
 # the slice that will make it pass, and must report `not ok` once until that slice takes it off
 # (e2e_verdict, below).
-tests="a_dictation_reaches_history a_dictation_traces_the_output_mute a_dock_click_keeps_the_correction home_opens_once a_setting_reaches_the_config a_typed_question_reaches_chat"
+tests="a_dictation_reaches_history a_dictation_traces_the_output_mute a_dictation_traces_the_microphone_kind a_dictation_traces_the_press_wait a_dock_click_keeps_the_correction home_opens_once a_setting_reaches_the_config a_typed_question_reaches_chat"
 # #1029: Today's rows read the stand-in's mail as "Sender · Subject" and carry their source tags.
 tests="$tests todays_rows_show_sender_subject_and_source"
 # Rule 976 (#1150, #1151): History's correction box fits its text (#1050), and the "⋯" menus stay
@@ -339,6 +339,40 @@ a_dictation_traces_the_output_mute() {
     ok "a_dictation_traces_the_output_mute"
   else
     not_ok "a_dictation_traces_the_output_mute" "the output spans: $(sql "SELECT group_concat(name || ' ' || fields, ' | ') FROM span WHERE name LIKE 'output_%'")"
+  fi
+}
+
+# Spec 671 AC-18 and #1224 AC-7: the scripted press's trace holds how the microphone is connected,
+# one of five words (`unknown` too would mean the launch did not learn it), with the age of its
+# first sample, and no other field: never the microphone's name or id. Every such span is so.
+microphone_traced() {
+  [ "$(sql "SELECT count(*) > 0 AND count(*) = sum(
+              coalesce(json_extract(fields, '\$.input'), '') IN ('built_in', 'bluetooth', 'usb', 'virtual', 'other')
+              AND coalesce(json_extract(fields, '\$.first_sample_ago_us'), 0) > 0
+              AND (SELECT count(*) FROM json_each(fields)) = 2)
+            FROM span WHERE name = 'mic_start'")" = 1 ]
+}
+a_dictation_traces_the_microphone_kind() {
+  if until_n 30 microphone_traced; then
+    ok "a_dictation_traces_the_microphone_kind"
+  else
+    not_ok "a_dictation_traces_the_microphone_kind" "the mic_start spans: $(sql "SELECT group_concat(fields, ' | ') FROM span WHERE name = 'mic_start'")"
+  fi
+}
+
+# #1224 AC-10: every scripted press's trace says how long the press waited for the engine: a whole
+# number of microseconds, under 5 s.
+press_traced() {
+  [ "$(sql "SELECT count(*) > 0 AND count(*) = sum(
+              coalesce(json_type(fields, '\$.press_wait_us'), '') = 'integer'
+              AND coalesce(json_extract(fields, '\$.press_wait_us'), -1) BETWEEN 0 AND 5000000)
+            FROM span WHERE name = 'dictation'")" = 1 ]
+}
+a_dictation_traces_the_press_wait() {
+  if until_n 30 press_traced; then
+    ok "a_dictation_traces_the_press_wait"
+  else
+    not_ok "a_dictation_traces_the_press_wait" "the waits: $(sql "SELECT group_concat(coalesce(json_extract(fields, '\$.press_wait_us'), 'none'), ' | ') FROM span WHERE name = 'dictation'")"
   fi
 }
 
