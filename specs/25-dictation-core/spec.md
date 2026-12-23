@@ -39,8 +39,13 @@ EARS form. "The app" is HyperMe running on macOS.
   cancel the dictation, paste nothing, and close the speech session.
 - R-6. If the user presses Esc while recording or processing, the app shall cancel the dictation
   and paste nothing.
-- R-7. If a dictation reaches the maximum length (default 120 s), the app shall stop recording
-  and process what it has, as if the hotkey had been released.
+- R-7. If a dictation reaches the maximum length (default 300 s), the app shall stop recording
+  and process what it has, as if the hotkey had been released. In the last 10 seconds the pill
+  shall count down, with one soft sound as the count starts; a maximum under 30 s has no
+  countdown. Amended on 22 December 2026 (issue 1233; the owner: "5 minutos y aviso antes"): it
+  was 120 s with no warning, and dictations were cut without the user knowing why. The limit
+  HyperMe itself wrote into an older `config.toml` is raised once, at start; any other value
+  stays.
 - R-8. The hotkey shall be configurable. The default is hold Fn (Globe) (owner, 26 November
   2026); Right Option and chords are offered.
 
@@ -59,7 +64,10 @@ EARS form. "The app" is HyperMe running on macOS.
   cleanup prompt, the name of the frontmost app, and reasoning turned off or set to its lowest
   level.
 - R-12. If the cleaned text is not complete within the cleanup deadline (configurable, default 1500 ms after
-  the final transcript), the app shall use the raw transcript instead.
+  the final transcript), the app shall use the raw transcript instead. The deadline grows by 250 ms
+  for each whole 100 words of the transcript, by 1750 ms at most, so with the default the longest
+  wait is 3.25 s whatever the maximum length; under 100 words it does not change (the owner,
+  22 December 2026: "Esperar un poco más"; issues 1233 and 1234).
 - R-13. If the transcript has fewer words than the short-dictation threshold (default 4), the app
   shall skip cleanup and use the transcript with only its first letter capitalised and a final
   full stop added when it has none.
@@ -129,7 +137,11 @@ EARS form. "The app" is HyperMe running on macOS.
   original app is no longer frontmost. With history off, that audio is deleted after a successful
   retry, when the user discards it, or after 24 hours.
 - R-32. The app shall play a soft sound when recording starts and when it stops, on by default,
-  with a switch in Settings (owner, 26 November 2026).
+  with a switch in Settings (owner, 26 November 2026). The countdown's sound (R-7) follows the
+  same switch, and shall not reach the speech provider or the kept audio: it is one pure tone, and
+  the app takes that frequency out of what it records while it plays. While the output is muted for
+  the dictation, it is given back for the sound, half a second in all, only when nothing else is playing on it;
+  otherwise the countdown is silent (issue 1233).
 
 ## Acceptance criteria
 
@@ -149,7 +161,8 @@ test servers; *(live)* ones are measured by hand on the owner's Mac and recorded
   is held. (R-3)
 - AC-4 *(fake)*: A hold shorter than the minimum hold time, and Esc at any point before paste,
   both end in `Idle` with nothing pasted and the speech session closed. (R-5, R-6)
-- AC-5 *(fake)*: At the maximum length, recording stops and the dictation is processed. (R-7)
+- AC-5 *(fake)*: At the maximum length, recording stops and the dictation is processed; its last
+  10 seconds are counted down, as issue 1233's own criteria say. (R-7)
 - AC-6 *(fake)*: On release, the app sends the provider's finalize message and pastes only after
   the final transcript. (R-9)
 - AC-7 *(fake)*: No single language is sent to the speech provider (`multi`, with the hints

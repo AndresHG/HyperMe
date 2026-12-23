@@ -20,6 +20,7 @@ use std::time::Duration;
 use tokio::sync::{mpsc, watch};
 use tokio::time::{Instant, sleep_until, timeout};
 
+use crate::audio::{CAPTURE_RATE, Notch, WARNING_HEARD, WARNING_HZ, WARNING_LISTEN};
 use crate::commands::handler::{Command, Commands, Ran};
 use crate::commands::questions::{self, Asked, Question, Questions};
 use crate::commands::route::{Route, route};
@@ -45,9 +46,9 @@ pub struct Settings {
     pub double_tap: Duration,
     /// R-13: transcripts with fewer words skip cleanup.
     pub short_words: usize,
-    /// R-12: after this, the raw transcript is used.
+    /// R-12: after this, the raw transcript is used. A long one gets more ([`cleanup_deadline`]).
     pub cleanup_deadline: Duration,
-    /// R-32: the start and stop sounds.
+    /// R-32: the start and stop sounds, and the warning before the maximum length.
     pub sounds: bool,
     /// Spec 93, R-1: the user's dictionary, applied to every final transcript. The app loads it
     /// from the `dictation.dictionary` file; empty by default.
@@ -77,6 +78,28 @@ impl Settings {
     }
 }
 
+/// The seconds counted down before the maximum length (R-7, #1233).
+const COUNTDOWN_S: u64 = 10;
+/// A shorter limit has no countdown: it would run through most of the dictation.
+const SHORTEST_COUNTED: Duration = Duration::from_secs(30);
+
+/// R-12, #1233 AC-8 (owner, 22 December 2026): what a long dictation's cleanup may take past the
+/// configured deadline: this much for each whole 100 words, and never more than the most, whatever
+/// the maximum length. With the default 1500 ms the longest wait is 3250 ms.
+const CLEANUP_MS_PER_100_WORDS: u64 = 250;
+const CLEANUP_MOST_EXTRA_MS: u64 = 1_750;
+
+/// The cleanup deadline of a transcript of `words` words.
+fn cleanup_deadline(words: usize, base: Duration) -> Duration {
+    let whole_hundreds = words - words % 100;
+    base + crate::edit::grown(
+        whole_hundreds,
+        0,
+        CLEANUP_MS_PER_100_WORDS,
+        CLEANUP_MOST_EXTRA_MS,
+    )
+}
+
 /// How the key is holding a recording (#167).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Hold {
@@ -98,6 +121,10 @@ pub enum Event {
     /// The optional command key went down (spec 27, R-1, R-26): a dictation like `KeyDown`'s,
     /// routed as a command without the name. Its key-up is a plain `KeyUp`.
     CommandKeyDown,
+    /// When the key of the key-down just sent was pressed, by the system's own stamp on it
+    /// (#1224 AC-10). Sent after that key-down, so the microphone never waits for it; it only
+    /// labels the trace. A start with no key (the ask box's microphone) sends none.
+    PressedAt(std::time::Instant),
     /// Esc, or the pill's ✕: cancel (R-6).
     Esc,
     /// The pill's stop button: stop a locked dictation and process it (#167 AC-4). Ignored
@@ -120,6 +147,12 @@ pub enum Status {
     /// Hands-free: recording goes on without the key held, until a key-down, the pill's stop
     /// button or the maximum length (#167).
     Locked,
+    /// Recording goes on, and stops by itself in `left_s` seconds (R-7, #1233): sent once a
+    /// second, from 10 to 1.
+    Ending {
+        left_s: u64,
+        hands_free: bool,
+    },
     Transcribing,
     Cleaning,
     Pasting,
@@ -510,7 +543,9 @@ where
                 }
                 Event::Retry(None) => self.retry(&mut events).await,
                 Event::Retry(Some(id)) => self.retry_by_id(id, &mut events).await,
-                Event::KeyUp | Event::Esc | Event::Stop | Event::Audio(_) => continue,
+                Event::KeyUp | Event::PressedAt(_) | Event::Esc | Event::Stop | Event::Audio(_) => {
+                    continue;
+                }
             };
             let _ = self.status.send(Status::Idle);
             if flow == Flow::Closed {
@@ -645,6 +680,14 @@ where
         // Audio captured before the session opens, sent when it does.
         let mut buffer: Vec<i16> = Vec::new();
         let mut max_length = pin!(sleep_until(start + settings.max_length));
+        // The next second the countdown shows; 0 once it is over, or when there is none.
+        let mut left_s = if settings.max_length < SHORTEST_COUNTED {
+            0
+        } else {
+            COUNTDOWN_S
+        };
+        // The warning's tone is taken out of the audio up to this sample (#1233 AC-5).
+        let mut warning: Option<(Notch, u64)> = None;
         let mut first_audio = false;
         // Spec 235, R-1: the audio's length, counted here so it is known without a history.
         let mut samples: u64 = 0;
@@ -662,11 +705,15 @@ where
                         discard(history);
                         return Flow::Closed;
                     }
-                    Some(Event::Audio(pcm)) => {
+                    Some(Event::Audio(mut pcm)) => {
                         if !first_audio {
                             first_audio = true;
                             // #1224: asked now, so its clock and the trace's meet here.
-                            trace.first_audio(mic.first_sample_ago());
+                            trace.first_audio(mic.input_kind(), mic.first_sample_ago());
+                        }
+                        warning.take_if(|(_, until)| samples >= *until);
+                        if let Some((notch, _)) = &mut warning {
+                            notch.run(&mut pcm);
                         }
                         samples += pcm.len() as u64;
                         if let Some(id) = id {
@@ -702,6 +749,12 @@ where
                         Hold::Locked => break,
                         Hold::Held => {}
                     },
+                    // #1224 AC-10: a press after `start` (a hands-free lock's) is no wait.
+                    Some(Event::PressedAt(at)) => {
+                        if let Some(wait) = start.into_std().checked_duration_since(at) {
+                            trace.press_wait(wait);
+                        }
+                    }
                     // AC-4, AC-7.
                     Some(Event::Stop) if hold == Hold::Locked => break,
                     // R-6.
@@ -743,6 +796,28 @@ where
                     }
                 }
                 () = &mut warm, if warming => warming = false,
+                () = sleep_until(start + settings.max_length - Duration::from_secs(left_s)),
+                    if left_s > 0 =>
+                {
+                    emit(Status::Ending {
+                        left_s,
+                        hands_free: hold == Hold::Locked,
+                    });
+                    if left_s == COUNTDOWN_S
+                        && settings.sounds
+                        && mic.hear_sound(WARNING_HEARD)
+                    {
+                        // Filtering starts before the sound does, and ends by the audio's own
+                        // length and not by the clock: on a slow connection the frames that
+                        // hold the tone wait in the queue and come late.
+                        let notch = Notch::new(f64::from(WARNING_HZ), CAPTURE_RATE);
+                        let until = start.elapsed() + WARNING_LISTEN;
+                        let until = until.as_millis() as u64 * u64::from(CAPTURE_RATE) / 1000;
+                        warning = Some((notch, until));
+                        sounds.play(Sound::Ending);
+                    }
+                    left_s -= 1;
+                }
                 // R-7: as if the key had been released (AC-5).
                 () = &mut max_length => break,
             }
@@ -1539,7 +1614,7 @@ async fn clean<C: CleanupProvider>(
             cleaned.push_str(piece);
         };
         let clean = pin!(timeout(
-            settings.cleanup_deadline,
+            cleanup_deadline(words, settings.cleanup_deadline),
             cleanup.clean(raw, app, &mut on_text),
         ));
         wait(clean, events, warm, warming, emit).await
@@ -1616,7 +1691,13 @@ async fn wait<T>(
                 None => return Waited::Closed,
                 Some(Event::Esc) => return Waited::Cancelled,
                 Some(Event::KeyDown | Event::CommandKeyDown) => emit(Status::StillWorking),
-                Some(Event::KeyUp | Event::Stop | Event::Audio(_) | Event::Retry(_)) => {}
+                Some(
+                    Event::KeyUp
+                    | Event::PressedAt(_)
+                    | Event::Stop
+                    | Event::Audio(_)
+                    | Event::Retry(_),
+                ) => {}
             },
         }
     }

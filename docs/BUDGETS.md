@@ -134,8 +134,8 @@ since that day) and the other card days as too few, which changes no colour.
 **The two populations of key-down** (#860). The days split into those with a median near 70 ms
 and few slow starts, and those with a median of 137 to 264 ms and 40% to 72% over 150 ms. They
 probably follow the microphone in use (the built-in one, or a Bluetooth headset), but the traces
-do not record it, so no rule is made per microphone. Slice 2b (the kind of input on the trace,
-AC-18) adds that field; the report can then give key-down per kind of input and show whether the
+of those days do not record it, so no rule is made per microphone. Newer traces do (`input` on
+`mic_start`, spec 671 AC-18, #1224); the report can then give key-down per kind of input and show whether the
 slow starts are all one kind, and the rules can be split if the owner wants a line per kind.
 #645's fix shipped in 0.3.0 on 9 December, and 9 December is green; one day is not enough to say
 more. The nightly shows the next days.

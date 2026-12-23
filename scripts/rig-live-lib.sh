@@ -702,6 +702,19 @@ warm_verdict() { # <port> <model> <after_fn> <after_command>
   return 1
 }
 
+# #1224 AC-10: a real press of each key (the dictation key, the command key) traced its wait for
+# the engine. <waits> is one word a dictation: whole microseconds, or `none`. Exactly two, each
+# under 5 s: a stamp on another clock would read as days, or as none.
+press_wait_verdict() { # <waits>
+  local w n=0
+  for w in $1; do
+    n=$((n + 1))
+    is_count "$w" || { echo "a real key press has no press time: '$1'"; return 1; }
+    [ "$w" -le 5000000 ] || { echo "a real key press waited $w us: not the stamp's clock"; return 1; }
+  done
+  [ "$n" -eq 2 ] || { echo "$n dictations traced of the two real presses"; return 1; }
+}
+
 # #1061: Home opened from a saved place off the display lies wholly on it, moved the least: its
 # saved <kept> `y width height` unchanged. <frame> is the gesture helper's `frame` line: Home's
 # window then the main display, `x y width height` each.
@@ -896,15 +909,83 @@ panel_key_holds_paste_verdict() {
 
 # The window a click at <x> <y> lands on, from a window list (`rig-windows list`: number, pid,
 # owner, layer, on screen, x, y, w, h, title, front to back): the first window on screen that
-# holds the point, as "<owner> (<pid>) layer <layer> '<title>'". Prints "none" when no window holds
+# holds the point, as "<owner> (<pid>) layer <layer> '<title>'". The Dock's own full-screen window
+# (layer 20, over every app) takes a click only on its tiles, and the pointer's takes none: both
+# are passed over. A list cannot tell a window that lets clicks through: HyperMe's empty pill
+# (layer 25, 120x32) is named for a click that reaches the panel under it. Prints "none" when no window holds
 # it, and "unknown" when the point is not two numbers (Hyper's centre can be a half point). A click on the wallpaper lands on the Dock's or Finder's desktop windows (red live nights of
 # 21 December 2026: something clicked the wallpaper and macOS revealed the desktop).
 window_at() {
   case "$2:$3" in *[!0-9.:-]* | :* | *:) echo unknown; return ;; esac
   [ -r "$1" ] || { echo none; return; }
-  awk -F'\t' -v x="$2" -v y="$3" '$5 == 1 && x >= $6 && x < $6 + $8 && y >= $7 && y < $7 + $9 {
+  awk -F'\t' -v x="$2" -v y="$3" '$5 == 1 && !($3 == "Dock" && $4 == 20) && !($3 == "Window Server" && $10 == "Cursor") && x >= $6 && x < $6 + $8 && y >= $7 && y < $7 + $9 {
     printf "%s (%s) layer %s '"'"'%s'"'"'\n", $3, $2, $4, $10; found = 1; exit
   } END { if (!found) print "none" }' "$1" 2> /dev/null || echo none
+}
+
+# keep_missing_panel <app start> <name>: after a click on Hyper that opened no panel (#1221), what
+# was on screen, in look/, which the workflow keeps on both tries: the window lists at the click
+# and now, the screen, the app in front, the pill's page, and what that start of the app printed
+# and logged. Evidence only: it judges nothing.
+keep_missing_panel() {
+  local to="$work/look/no-panel-$2"
+  mkdir -p "$to"
+  cp "$work/gesture-before.tsv" "$to/windows-at-click.tsv" 2> /dev/null
+  rw list > "$to/windows.tsv" 2> /dev/null
+  screencapture -x -o "$to/screen.png" 2> /dev/null
+  {
+    echo "front: $(front_app)"
+    rw pointer 2> /dev/null
+    echo "pill's page: $(js pill "return document.body.outerHTML.slice(0, 4000)" 2> /dev/null)"
+  } > "$to/state.txt"
+  cp "$work/app-$1.out" "$to/app.txt" 2> /dev/null
+  cat "$work/$1/logs/"*.log > "$to/logs.txt" 2> /dev/null
+  return 0
+}
+
+# keep_after_click <name>: after a click on Hyper opened no panel and the next click, on the fixture,
+# was made (#1221): did Hyper go with the pointer, as a press ended late would take it? Beside that
+# panel's evidence, the window list as that click ended (the pointer is in it, as the Window Server's
+# window "Cursor") and one now, about 3.5 s later, Hyper's centre in each, the pointer, its button and
+# the app in front. `front` may make no click: the last list is then the one of the click on Hyper, so
+# it is not kept, and the last gesture is named.
+# Nothing for a panel that opened. Evidence only: it judges nothing.
+keep_after_click() {
+  local to="$work/look/no-panel-$1" list
+  [ -d "$to" ] || return 0
+  if [ "${last_gesture:-}" = "click $(field_centre)" ]; then
+    cp "$work/gesture-after.tsv" "$to/windows-click-ended.tsv" 2> /dev/null
+  fi
+  rw list > "$to/windows-after-click.tsv" 2> /dev/null
+  {
+    echo "last gesture: ${last_gesture:-unknown}"
+    rw pointer 2> /dev/null
+    echo "front: $(front_app)"
+    for list in windows-at-click windows windows-click-ended windows-after-click; do
+      [ -s "$to/$list.tsv" ] || { echo "Hyper in $list: no list"; continue; }
+      echo "Hyper in $list: $(bubble_centre "$to/$list.tsv" "$pid" 2> /dev/null || echo none)"
+    done
+  } > "$to/after-click.txt"
+  return 0
+}
+
+# windows_in_order <window list>: its windows on screen are front to back, as far as their layers
+# tell: none after one of a lower layer (#1244). False with no list.
+windows_in_order() {
+  [ -r "$1" ] && awk -F'\t' '$5 == 1 { if (seen && $4 > last) bad = 1; seen = 1; last = $4 } END { exit bad || !seen }' "$1"
+}
+
+# flick_on_home <window list> <pid> <x> <y>: that app's Home (its layer 0 window) is the window at
+# the point; false too with no list.
+flick_on_home() {
+  case "$(window_at "$1" "$3" "$4")" in *" ($2) layer 0 "*) return 0 ;; esac
+  return 1
+}
+
+# calendar_flick_points <start> <hours>: run 2f's calendar flick, later (60) when the window has
+# three hours of the day after it, else earlier (-60): from 17:00 it ends at 24:00 (#1191).
+calendar_flick_points() {
+  if [ $((${1:-0} + ${2:-10} + 3)) -le 24 ]; then echo 60; else echo -60; fi
 }
 
 # Whether macOS's "Click wallpaper to reveal desktop" window (WindowManager's one-time education
@@ -923,6 +1004,18 @@ fixture_frame() {
   awk -F'\t' '$10 == "Rig live fixture" { printf "%s,%s %sx%s\n", $6, $7, $8, $9; found = 1; exit } END { if (!found) print "none" }' "$1" 2> /dev/null || echo none
 }
 
+# home_settled <list> <later list> <pid> <front pid> <x> <y>: Home has finished coming to the front:
+# the app is the front app, and in both lists its normal window (layer 0) is the one a click at the
+# fixture's field, <x> <y>, lands on. Until then a raise of the fixture does not hold: Home comes up
+# over it (#1244, the red first try of the night of 22 December 2026).
+home_settled() {
+  local list
+  [ -n "$3" ] && [ "$4" = "$3" ] || return 1
+  for list in "$1" "$2"; do
+    case "$(window_at "$list" "$5" "$6")" in *" ($3) layer 0 "*) ;; *) return 1 ;; esac
+  done
+}
+
 # report_check <check> <verdict> [arguments...]: runs the verdict and reports the check from it.
 # scripts/rig-live.sh reports every check through here, never with a bare `ok` (the verifier of PR
 # 959: a verdict's wiring to its line had no offline test), and scripts/test-rig-live.sh holds both.
@@ -930,10 +1023,99 @@ report_check() {
   local name=$1 why status=0
   shift
   why=$("$@") || status=$?
+  # #1221: a click that left the button down is named with every check of that start of the app
+  # that is not green: a run clicks first and reports its checks after.
+  if [ "$status" -ne 0 ] && [ -s "${stuck_clicks:-}" ]; then why="#1221, $(tr '\n' ';' < "$stuck_clicks") $why"; fi
   report_measured "$name" "$status" "$why"
   # scripts/rig-live.sh notes the screen after each check (where the desktop prompt and the
   # fixture are); the offline tests define no such hook.
   if declare -F live_after_check > /dev/null; then live_after_check "$name"; fi
+}
+
+# #1221: the left button, `up` or `down`, as the window server has it; empty when it cannot be read.
+button_state() { rw pointer 2> /dev/null | sed -n 's/^.* left //p'; }
+button_not_down() { [ "$(button_state)" != down ]; }
+# name_stuck_click <file> <gesture>: a line in <file> when the button is still down 2 s after it.
+# The gesture is not sent again. The report says that, and a release that came late, whatever the
+# checks say (not on stdout: some callers keep the gesture's output).
+name_stuck_click() {
+  local said
+  button_not_down && return 0
+  if until_n 2 button_not_down; then
+    said="the left button was still down after a gesture, and up within 2 s: $2"
+  else
+    said="the left button was still down 2 s after: $2"
+    echo "$said" >> "$1"
+  fi
+  echo "#   #1221: $said" >> "$tap"
+}
+# start_click_word <file>: how the click at a start ended, after name_stuck_click wrote <file>:
+# `up`; `late`, let go by itself in the 3 s after those 2; `lost`, still down then; or `unread`.
+start_click_word() {
+  local state
+  if [ ! -s "$1" ]; then
+    state=$(button_state)
+    echo "${state:-unread}"
+  elif until_n 3 button_not_down; then
+    echo late
+  else
+    echo lost
+  fi
+}
+# start_click <x> <y> <stuck file> <word file>: one click on the fixture there, how it ended into
+# <word file>, then the button let go, so the checks after it start clean. No word when nothing was
+# clicked. A button that cannot be let go stays in <stuck file>.
+start_click() {
+  if ! until_n 3 fixture_under "$1" "$2"; then
+    say "#   #1221: no click in the app's start: the fixture is not under $1 $2"
+    return
+  fi
+  say "#   #1221: the click in the app's start comes $(($(now_ms) - ${app_started_ms:-0})) ms after it"
+  "$gesture" click "$1" "$2" || return
+  start_click_word "$3" > "$4"
+  for _ in 1 2 3; do
+    button_not_down && break
+    "$gesture_bin" click "$1" "$2"
+  done
+  if button_not_down; then : > "$3"; else say "#   #1221: the button is still down after three more clicks"; fi
+}
+# start_click_verdict <file with start_click_word's word>: how one click on the fixture's field
+# about 2 s after a start ended (#1221). In 1 start of 7 to 1 of 40, by the run, the button stays down, so one click
+# that ended well does not say the fault is gone, and the words say so.
+start_click_verdict() {
+  case "$(cat "$1" 2> /dev/null)" in
+    up) echo "#1221: 1 click in the app's start, 0 stuck (1 in 7 to 1 in 40 sticks, by the run, so this does not say it is gone)" ;;
+    late) echo "#1221: 1 click in the app's start, 1 stuck: the button stayed down over 2 s, then went up by itself"; return 1 ;;
+    lost) echo "#1221: 1 click in the app's start, 1 stuck: the button was still down after 5 s"; return 1 ;;
+    *) echo "#1221: not measured: no click in the app's start, or the button could not be read"; return 3 ;;
+  esac
+}
+
+# #1233 AC-3: <readings>, one line a capture of Hyper's window while a dictation nears its limit:
+# milliseconds, the window's width and height, the words read in it. Hyper counts down: at least
+# four different seconds of the last ten are read, each later one smaller, in a window of one size.
+# The recogniser may miss a capture, so not every second is asked for. No second stays for 3 s, and
+# the last two captures have none: the countdown does not outlive the dictation. No capture at all
+# is not measured.
+bubble_countdown_verdict() { # <readings>
+  [ -s "$1" ] || { echo "Hyper's window was never captured"; return 3; }
+  awk -F'\t' '
+    { size[$2 "x" $3] = 1 }
+    match($4, /0:(10|0[1-9])/) {
+      left = substr($4, RSTART + 2, 2) + 0
+      if (seen && left > last) { print "the countdown went up, from " last " to " left; bad = 1 }
+      if (!seen || left != last) { seen++; since = $1 }
+      if ($1 - since > 3000 && !stuck++) { print "0:" left " stayed for more than 3 s"; bad = 1 }
+      last = left
+      at = NR
+    }
+    END {
+      for (s in size) sizes++
+      if (sizes != 1) { print "Hyper\047s window changed size"; bad = 1 }
+      if (seen && NR - at < 2) { print "the countdown is still there at the last capture"; bad = 1 }
+      if (seen < 4) { print "only " seen + 0 " of the last ten seconds read in Hyper\047s pill"; bad = 1 }
+      exit bad
+    }' "$1"
 }
 
 # The tone plays into the virtual input: <input> and <output> devices, and whether the tone is
@@ -1399,6 +1581,9 @@ merge_reports() { # <checks> <first> <retry> [no soak: true|false]
       esac
     fi
   done
+  # #1221: how the click in a start ended, on each try: a retry never takes a stuck one away.
+  sed -n 's/^#   #1221: /#   #1221, first try: /p' "$2" 2> /dev/null
+  sed -n 's/^#   #1221: /#   #1221, retry: /p' "$3" 2> /dev/null
   echo "# exit $bad"
 }
 
@@ -1421,4 +1606,160 @@ night_word() { # <checks> <final report> <unreliable> <quarantined>
   else
     echo green
   fi
+}
+
+# #1191: a real trackpad flick in History (`gesture scroll`), recorded by the page once a frame
+# while it ran. Each recording is JSON: {"posted": the helper's last line, "wheel": wheel events
+# the page saw, "frames": [[ms, scrollTop, viewport height, list top, list bottom, [[key, top,
+# height], ...]], ...]}, every position in points from the scroller's top, the entries being the
+# rows and day headings in view. <down> a flick towards the end over rows not yet drawn; <up> the
+# same flick back over the rows it measured; <cold> the same flick up from deep in the list, over
+# rows never drawn, whose heights the list only estimated; <seen> the keys of the rows drawn before
+# the cold flick while the list loaded (a JSON list). With the warm flicks' rows, those are the
+# rows drawn before the cold flick reached them: the cold stretch is the flick's travel until the
+# first of them comes into view, and it must be at least FLICK_MIN_COLD of the flick's measured
+# travel, or the flick was not cold and is not measured (a long momentum that ends over warm rows
+# is still measured). In every frame the rows neither overlap
+# nor leave a gap in the viewport; between frames the first row in view never moves against the
+# flick (FLICK_SLACK_PT); <cold> covers at least FLICK_MIN_SHARE of <up>'s distance, so measuring
+# rows on the way does not cut the momentum short. A flick that moved under FLICK_MIN_PT, or a
+# recording with too few frames, is not measured.
+FLICK_SLACK_PT=0.5
+FLICK_MIN_PT=200
+FLICK_MIN_SHARE=0.9
+FLICK_MIN_COLD=0.5
+flick_stats() { # <recording> <direction 1|-1>
+  jq -c --argjson dir "$2" --argjson slack "$FLICK_SLACK_PT" '
+    def tops: map({key: .[0], value: .[1]}) | from_entries;
+    .frames as $f
+    | [range(1; $f | length) as $i
+        | ($f[$i - 1][5] | tops) as $a | ($f[$i][5] | tops) as $b
+        | ([$f[$i - 1][5][] | select(.[1] >= 0) | .[0] | select($b[.] != null)] | first) as $k
+        | if $k == null then {lost: $i} else {i: $i, moved: ($a[$k] - $b[$k])} end] as $pairs
+    | [$f | to_entries[] | .key as $i | .value as $fr
+        | ($fr[5] | sort_by(.[1])) as $e
+        | ([$fr[3], 0] | max) as $lo | ([$fr[4], $fr[2]] | min) as $hi
+        | [range(1; $e | length) as $j | select($e[$j][1] < $e[$j - 1][1] + $e[$j - 1][2] - $slack) | "\($e[$j - 1][0]) and \($e[$j][0])"] as $over
+        | [range(1; $e | length) as $j | select($e[$j][1] > $e[$j - 1][1] + $e[$j - 1][2] + $slack) | "\($e[$j - 1][0]) and \($e[$j][0])"] as $gaps
+        | (if ($e | length) == 0 then $hi > $lo
+           else ($e[0][1] > $lo + $slack) or ($e[-1][1] + $e[-1][2] < $hi - $slack) end) as $edge
+        | select(($over | length) > 0 or ($gaps | length) > 0 or $edge)
+        | {frame: $i, over: $over, gaps: $gaps, edge: $edge}] as $bad
+    | {frames: ($f | length), wheel: .wheel, posted: .posted,
+       moved: ([$pairs[] | .moved // 0] | add // 0),
+       lost: ([$pairs[] | select(.lost)] | length),
+       against: ([$pairs[] | select(.moved != null and .moved * $dir < -$slack)] | first),
+       bad: ($bad | first), badcount: ($bad | length)}' "$1" 2> /dev/null
+}
+flick_verdict() { # <down> <up> <cold> <seen>
+  local name file dir stats red=0 moved=() i=0 cold
+  jq -e 'type == "array"' "${4:-}" > /dev/null 2>&1 || { echo "not measured: no list of the rows drawn before at '${4:-}'"; return 3; }
+  [ -r "$1" ] && [ -r "$2" ] && [ -r "$3" ] && cold=$(jq -rn --slurpfile seen "$4" --slurpfile down "$1" --slurpfile up "$2" --slurpfile cold "$3" --argjson least "$FLICK_MIN_COLD" '
+    ([$seen[0][], ($down[0], $up[0] | .frames[][5][][0])] | map({key: ., value: true}) | from_entries) as $warm
+    | ($cold[0].frames) as $f
+    | ([$f[0][5][][0]] | map({key: ., value: true}) | from_entries) as $first
+    | ([$f | to_entries[] | select(any(.value[5][][0]; startswith("r") and ($first[.] | not) and $warm[.])) | .key] | first) as $hit
+    | (($f[-1][1] - $f[0][1]) | fabs) as $travel
+    | ((if $hit == null then $f[-1][1] else $f[$hit][1] end) - $f[0][1] | fabs) as $coldpt
+    | if $travel == 0 then "not measured: the cold flick did not move the list"
+      elif $coldpt < $least * $travel then "not measured: the cold flick reached rows drawn before after \($coldpt) of its \($travel) pt: it was not cold"
+      else "cold for \($coldpt) of its \($travel) pt" end' 2> /dev/null)
+  if [ -n "${cold:-}" ]; then
+    echo "$cold"
+    case $cold in "not measured"*) return 3 ;; esac
+  elif [ -r "$1" ] && [ -r "$2" ] && [ -r "$3" ]; then
+    echo "how cold the cold flick was could not be worked out"
+    return 1
+  fi
+  for name in down up cold; do
+    file=$1
+    shift
+    dir=-1
+    [ "$name" = down ] && dir=1
+    [ -r "$file" ] || { echo "not measured: no $name recording at '$file'"; return 3; }
+    stats=$(flick_stats "$file" "$dir") || stats=""
+    [ -n "$stats" ] || { echo "not measured: the $name recording could not be read"; return 3; }
+    jq -r --arg n "$name" '"\($n): \(.frames) frames, \(.moved | . * 10 | round / 10) pt moved, \(.wheel) wheel events seen by the page; \(.posted)"' <<< "$stats"
+    if [ "$(jq '.frames' <<< "$stats")" -lt 5 ]; then
+      echo "not measured: the $name recording has under 5 frames"
+      return 3
+    fi
+    moved[i]=$(jq '.moved' <<< "$stats")
+    if awk -v m="${moved[i]}" -v d="$dir" -v min="$FLICK_MIN_PT" 'BEGIN { exit !(m * d < min) }'; then
+      if awk -v m="${moved[i]}" -v d="$dir" -v min="$FLICK_MIN_PT" 'BEGIN { exit !(m * d <= -min) }'; then
+        echo "$name: the list scrolled the other way (${moved[i]} pt)"
+        red=1
+      else
+        echo "not measured: the $name flick moved the list ${moved[i]} pt, under $FLICK_MIN_PT: it did not land"
+        return 3
+      fi
+    fi
+    if [ "$(jq '.against != null' <<< "$stats")" = true ]; then
+      jq -r --arg n "$name" '"\($n): the row in view moved \(.against.moved) pt against the flick at frame \(.against.i)"' <<< "$stats"
+      red=1
+    fi
+    if [ "$(jq '.bad != null' <<< "$stats")" = true ]; then
+      jq -r --arg n "$name" '"\($n): \(.badcount) frames with rows overlapping or a blank, first at frame \(.bad.frame): overlap \(.bad.over | join("; ")); gap \(.bad.gaps | join("; ")); edge uncovered \(.bad.edge)"' <<< "$stats"
+      red=1
+    fi
+    i=$((i + 1))
+  done
+  if awk -v up="${moved[1]}" -v cold="${moved[2]}" -v share="$FLICK_MIN_SHARE" 'BEGIN { exit !(-cold < share * -up) }'; then
+    echo "the flick over rows never drawn covered ${moved[2]} pt, under $FLICK_MIN_SHARE of the ${moved[1]} pt over measured rows: measuring them cut the momentum short"
+    red=1
+  fi
+  return "$red"
+}
+
+# #1191 (spec 232 R-3c): a real trackpad flick over the calendar's hour grid, recorded once a frame
+# as JSON {"posted": the helper's last line, "frames": [[ms, data-start, window top in hours], ...]},
+# the window's top read from the first hour label's place. The window moves by the point (some
+# frame between whole hours), never by a jump over FLICK_HOUR_JUMP of an hour between frames, and
+# ends on a whole hour, the one `data-start` names. A flick that moved it under a tenth of an
+# hour, or too few frames, is not measured.
+FLICK_HOUR_JUMP=0.5
+calendar_flick_verdict() { # <recording>
+  [ -r "$1" ] || { echo "not measured: no recording at '$1'"; return 3; }
+  local why status
+  why=$(jq -r --argjson jump "$FLICK_HOUR_JUMP" '
+    .frames as $f
+    | ($f | length) as $n
+    | if $n < 5 then "not measured: under 5 frames"
+      else
+        ([$f[] | .[2] - $f[0][2] | fabs] | max) as $far
+        | ([$f[] | .[2] | . - floor | select(. > 0.05 and . < 0.95)] | length) as $between
+        | ([range(1; $n) as $i | {i: $i, d: ($f[$i][2] - $f[$i - 1][2] | fabs)} | select(.d > $jump)] | first) as $hop
+        | $f[-1] as $last
+        | "\($n) frames, the window moved up to \($far * 100 | round / 100) h, \($between) frames between whole hours, ended at \($last[2]) with start \($last[1]); \(.posted)",
+          (if $far < 0.1 then "not measured: the flick moved the window under a tenth of an hour"
+           elif $between == 0 then "the window moved only in whole hours"
+           elif $hop != null then "the window jumped \($hop.d * 100 | round / 100) h between frames at frame \($hop.i)"
+           elif (($last[2] - ($last[2] | round)) | fabs) > 0.02 then "the window did not settle on a whole hour"
+           elif ($last[2] | round) != $last[1] then "the window settled at \($last[2]) but its start says \($last[1])"
+           else empty end)
+      end' "$1" 2> /dev/null) || { echo "not measured: the recording could not be read"; return 3; }
+  echo "$why"
+  status=0
+  if grep -q '^not measured' <<< "$why"; then status=3
+  elif [ "$(wc -l <<< "$why")" -gt 1 ]; then status=1; fi
+  return "$status"
+}
+
+# #1191, run 2f: the SQL that seeds a history store with 1,000 dictations of 30 to 120 words, the
+# newest at <now ms> and each 17 minutes older, as crates/hyperme-platform/src/history.rs makes
+# the table (the app adds the rest). Piped into sqlite3 by scripts/rig-live.sh.
+history_seed_sql() { # <now ms>
+  echo "CREATE TABLE dictations (id INTEGER PRIMARY KEY, started_ms INTEGER NOT NULL, finished_ms INTEGER, app TEXT, language TEXT, text TEXT, state TEXT NOT NULL CHECK (state IN ('recording', 'done', 'failed')), message TEXT, audio_bytes INTEGER NOT NULL DEFAULT 0);"
+  echo "BEGIN;"
+  # The quote comes in as a variable: macOS awk reads a hex escape greedily (its "x27en" is "~n").
+  awk -v q="'" -v now="$1" 'BEGIN {
+    split("send the weekly update to the team before lunch and mention the release moved to thursday", w, " ")
+    for (i = 0; i < 1000; i++) {
+      n = 30 + (i * 37) % 90; text = ""
+      for (k = 0; k < n; k++) text = text (k ? " " : "") w[(i + k) % 16 + 1]
+      at = now - i * 17 * 60000
+      printf "INSERT INTO dictations VALUES (%d, %d, %d, %s, %s, %s, %s, NULL, 0);\n", 1000 - i, at, at + 4000, q "Notes" q, q "en" q, q text "." q, q "done" q
+    }
+  }'
+  echo "COMMIT;"
 }

@@ -858,6 +858,8 @@ mod tests {
         first_frame: Option<Duration>,
         /// What the microphone said, as the first frame came, of its first sample's age (#1224).
         first_sample_ago: Option<Duration>,
+        /// The kind it gave the trace at that same moment (#1224 AC-7).
+        input_kind: Option<&'static str>,
     }
 
     impl Rig {
@@ -906,12 +908,14 @@ mod tests {
             let mut pcm = Vec::new();
             let mut first_frame = None;
             let mut first_sample_ago = None;
+            let mut input_kind = None;
             let key_up = Duration::from_millis(u64::from(self.air.key_up_ms));
             while self.backend.since_key_down() < key_up {
                 self.backend.advance(MS);
                 while let Ok(Event::Audio(frame)) = self.events.try_recv() {
                     if first_frame.is_none() {
                         first_frame = Some(self.backend.since_key_down());
+                        input_kind = self.mic.input_kind();
                         first_sample_ago = self.mic.first_sample_ago();
                     }
                     pcm.extend(frame);
@@ -925,6 +929,7 @@ mod tests {
                 pcm,
                 first_frame,
                 first_sample_ago,
+                input_kind,
             }
         }
 
@@ -1106,6 +1111,63 @@ mod tests {
         rig.mic.stop();
         rig.backend.advance(MS);
         assert_eq!(rig.backend.learns(), 1, "asked twice about one input");
+    }
+
+    /// #1224 AC-7 and AC-8: at the first frame the microphone gives the trace one of five words
+    /// for its kind, from the cache: giving it opens nothing, reads no device list and asks the
+    /// system for no kind. An input first seen at key-down gives none, and its word at the next
+    /// dictation.
+    #[test]
+    fn the_trace_gets_the_kind_with_no_new_query() {
+        let asked = |rig: &Rig| {
+            let backend = &rig.backend;
+            (backend.opens(), backend.lists(), backend.learns())
+        };
+        for (kind, word) in [
+            (InputKind::BuiltIn, "built_in"),
+            (InputKind::Display, "usb"),
+            (InputKind::Usb, "usb"),
+            (InputKind::Bluetooth, "bluetooth"),
+            (InputKind::Virtual, "virtual"),
+            (InputKind::Other, "other"),
+        ] {
+            let device = Device {
+                kind,
+                ..Device::built_in()
+            };
+            let mut rig = Rig::prepared(Scenario::new(Clip::name_first(), vec![device]));
+            assert_eq!(rig.dictate().input_kind, Some(word), "{kind:?}");
+            let before = asked(&rig);
+            assert_eq!(rig.mic.input_kind(), Some(word));
+            assert_eq!(asked(&rig), before, "{kind:?}: the kind asked the system");
+        }
+
+        let mut rig = Rig::new(Scenario::new(Clip::name_first(), vec![Device::built_in()]));
+        assert_eq!(rig.dictate().input_kind, None);
+        assert_eq!(rig.backend.learns(), 0, "the dictation asked the system");
+        rig.backend.advance(MS);
+        assert_eq!(rig.dictate().input_kind, Some("built_in"));
+    }
+
+    /// #1224 AC-7: the kind is the recording microphone's, not the system default's: with a
+    /// headset as the default and the Mac's own microphone in its place, it is the Mac's.
+    #[test]
+    fn the_trace_gets_the_kind_of_the_microphone_that_records() {
+        let mut rig = Rig::prepared(macbook_with_headset());
+        let (dictation, devices) = recorded_from(&mut rig);
+        assert_eq!(devices, [0], "the Mac's own microphone records");
+        assert_eq!(dictation.input_kind, Some("built_in"));
+    }
+
+    /// #1224 AC-8: a start or stop holding the lock as the first frame comes means no kind,
+    /// never a wait. A wait would hang this test.
+    #[test]
+    fn the_kind_never_waits_for_the_lock() {
+        let rig = Rig::prepared(Scenario::new(Clip::name_first(), vec![Device::built_in()]));
+        let held = rig.mic.core.lock();
+        assert_eq!(rig.mic.input_kind(), None);
+        drop(held);
+        assert_eq!(rig.mic.input_kind(), Some("built_in"));
     }
 
     /// AC-3: with no prepared stream, `start` opens exactly one stream and pays for it: the lost
