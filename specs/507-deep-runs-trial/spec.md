@@ -396,7 +396,9 @@ Settings) and does not rewrite it.
 - **R-33.** An invalid or missing object shows "The agent did not return a draft" with Retry and
   creates nothing.
 - **R-44 [22 Dec].** The agent may answer that the mail needs no reply, as a quick draft may (#654); the
-  panel then shows today's no-reply state with the agent's reason. Nothing is created.
+  panel then shows today's no-reply state with the agent's reason. Nothing is created. **[23 Dec, slice 6]** The reason is marked as
+  the agent's ("Claude Code says: …"), since a mail may have written it, and what left for the web or was refused is listed under it, as on a
+  draft. A body that would not do is a missing draft (R-33), never "no reply needed".
 - **R-45 [22 Dec].** A run is the app's one Draft while it lives: another Draft asked for meanwhile
   brings the running line back instead. A dictation or a command's card parks the running line as it
   parks a Draft; the run goes on. The quick draft the run started from is kept: a run that is stopped,
@@ -408,6 +410,8 @@ Settings) and does not rewrite it.
   **[23 Dec, slice 6]** A card of a deep draft that leaves by itself, or that another card replaces, leaves the quick draft parked, never
   lost; after a failure or "no reply needed" the draft then carries the reason in a line, since the card may have gone unread. Cards that
   rise on their own wait while the run's line is on screen, as they do for a parked Draft. With drafts turned off (R-46) nothing comes back.
+  While HyperMe looks at Claude Code for the start card, or again after Retry, the quick draft counts as the one open Draft too. The line
+  with the reason is read whole: it wraps, and the key hints go below it (amends spec 577, answer 9, "one line").
 - **R-46 [22 Dec].** Turning email drafts off, or removing the account, during a run stops it as Esc does
   (as #639 for a quick draft).
 - **R-34.** Enter on the Draft card saves the Gmail draft through spec 381's existing path, and
