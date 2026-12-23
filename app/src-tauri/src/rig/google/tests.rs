@@ -94,6 +94,8 @@ fn scenario(dir: &Path, google: Google) -> Scenario {
         github: None,
         tasks: Vec::new(),
         day_start: None,
+        max_length_s: None,
+        old_max_length: false,
     }
 }
 

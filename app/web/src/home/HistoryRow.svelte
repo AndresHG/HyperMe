@@ -90,7 +90,7 @@
   class:working={row.working}
   data-id={item.id}
   tabindex="-1"
-  style:top="{top}px"
+  style:transform="translateY({top}px)"
   onmousedown={(e) => {
     if (!(e.target as Element).closest('.bar, .tools')) onselect();
   }}
@@ -174,7 +174,7 @@
 
 <style>
   /* A row of its day's card (docs/DESIGN.md: card radius, separators, the 4-point grid). */
-  .row { position: absolute; left: 0; right: 0; display: grid; grid-template-columns: 56px minmax(0, 1fr) 112px; column-gap: var(--space-3); align-items: start; padding: var(--space-3) var(--space-4); background: var(--color-card-bg); border: var(--border-width) solid var(--color-separator); border-top-width: 0; cursor: default; outline: none; }
+  .row { position: absolute; top: 0; left: 0; right: 0; display: grid; grid-template-columns: 56px minmax(0, 1fr) 112px; column-gap: var(--space-3); align-items: start; padding: var(--space-3) var(--space-4); background: var(--color-card-bg); border: var(--border-width) solid var(--color-separator); border-top-width: 0; cursor: default; outline: none; }
   .row.first { border-top-width: var(--border-width); border-top-left-radius: var(--radius-card); border-top-right-radius: var(--radius-card); }
   .row.last { border-bottom-left-radius: var(--radius-card); border-bottom-right-radius: var(--radius-card); }
   .row:hover { background: var(--color-hover); }

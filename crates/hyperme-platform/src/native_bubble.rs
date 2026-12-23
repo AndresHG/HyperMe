@@ -118,6 +118,9 @@ pub trait Bubble {
     /// The voice level while listening, 0 to 1 (the pill's own number, never audio), at most 30
     /// times a second.
     fn set_level(&self, level: f32);
+    /// The seconds left before the dictation stops by itself (#1233), shown in place of the bars
+    /// while it records; the next activity takes them away.
+    fn set_countdown(&self, left_s: u8);
 }
 
 /// Today's bead, drawn by the pill's page: Linux, Windows and a Mac where the native bubble could
@@ -137,6 +140,7 @@ impl Bubble for WebBead {
     fn set_sheet_open(&self, _open: bool, _side: Option<PanelSide>) {}
     fn set_activity(&self, _activity: Activity) {}
     fn set_level(&self, _level: f32) {}
+    fn set_countdown(&self, _left_s: u8) {}
 }
 
 /// What a click on the web bead opens.
@@ -193,6 +197,7 @@ pub mod macos {
         fn hm_bubble_set_sheet_open(open: bool, side: u8);
         fn hm_bubble_set_activity(activity: u8);
         fn hm_bubble_set_level(level: f32);
+        fn hm_bubble_set_countdown(left_s: u8);
         fn hm_bubble_set_drag_probe(probe: Option<DragProbe>);
         fn hm_bubble_focus() -> u8;
     }
@@ -356,6 +361,10 @@ pub mod macos {
         fn set_level(&self, level: f32) {
             // SAFETY: main thread.
             unsafe { hm_bubble_set_level(level) }
+        }
+        fn set_countdown(&self, left_s: u8) {
+            // SAFETY: main thread.
+            unsafe { hm_bubble_set_countdown(left_s) }
         }
     }
 }

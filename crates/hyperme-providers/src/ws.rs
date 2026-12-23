@@ -16,6 +16,22 @@ use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async};
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 
+/// How long to wait for the final transcript after the end of speech, on top of the audio the
+/// provider still has to work through.
+const FINAL_TIMEOUT: Duration = Duration::from_secs(30);
+/// How much faster than real time a provider works through queued audio, at least. AssemblyAI
+/// says 1.25; the others give no figure, so they get the same (#1233).
+const THROUGHPUT: f64 = 1.25;
+
+/// How long to wait for the final transcript of `samples` samples at `rate`, in a session open
+/// for `open_for`: 30 s, plus the time the provider needs for the audio sent faster than real
+/// time. A live dictation, sent as it was spoken, waits the plain 30 s; a Retry of 300 s of saved
+/// audio, sent at once, up to 270 s.
+pub(crate) fn final_wait(samples: u64, rate: u32, open_for: Duration) -> Duration {
+    let sent = Duration::from_secs_f64(samples as f64 / f64::from(rate));
+    FINAL_TIMEOUT + sent.saturating_sub(open_for).div_f64(THROUGHPUT)
+}
+
 type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
 pub(crate) type Sink = SplitSink<Socket, Message>;
 pub(crate) type Stream = SplitStream<Socket>;
@@ -146,5 +162,21 @@ impl Drop for Closer {
                 let _ = timeout(Duration::from_secs(2), sink.send(Message::Close(None))).await;
             });
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Issue 1043 AC-4, #1233: the final wait grows with audio sent faster than real time, not
+    /// with audio sent as it was spoken, so a stuck live dictation still fails at 30 s and a
+    /// Retry is not cut off.
+    #[test]
+    fn the_final_wait_grows_with_the_backlog_only() {
+        let s = Duration::from_secs;
+        let wait = |sent: u64, open_for| final_wait(sent * 24_000, 24_000, open_for);
+        assert_eq!(wait(300, s(301)), s(30), "a live dictation");
+        assert_eq!(wait(300, Duration::ZERO), s(30 + 240), "a Retry");
     }
 }

@@ -240,8 +240,10 @@ fn js_space(c: char) -> bool {
     )
 }
 
-/// The links in `text`, as byte ranges: `ChatTurn.svelte`'s `/https?:\/\/[^\s<>"')\]]+/g`, so
-/// the native panel links what Home's Chat links (spec 271 R-18: plain text with its links).
+/// The links in `text`, as byte ranges: `ChatTurn.svelte`'s `/https?:\/\/[^\s<>"')\]]+/g`
+/// with no `.`, `,`, `:`, `;`, `?` or `!` at its end (#1161), so the native panel links what
+/// Home's Chat links (spec 271 R-18: plain text with its links). Both tests read
+/// `chat-links.json`.
 pub fn links(text: &str) -> Vec<std::ops::Range<usize>> {
     let mut found = Vec::new();
     let mut at = 0;
@@ -258,7 +260,12 @@ pub fn links(text: &str) -> Vec<std::ops::Range<usize>> {
                 .map(char::len_utf8)
                 .sum();
             if body > 0 {
-                found.push(at..at + scheme + body);
+                let link = rest[scheme..scheme + body]
+                    .trim_end_matches(['.', ',', ':', ';', '?', '!'])
+                    .len();
+                if link > 0 {
+                    found.push(at..at + scheme + link);
+                }
                 at += scheme + body;
                 continue;
             }
@@ -657,36 +664,32 @@ mod tests {
         c
     }
 
-    /// Spec 1049 AC-7 (5.7), spec 271 R-18: the links of an answer are the ones Home's Chat links
-    /// (`ChatTurn.svelte`'s `/https?:\/\/[^\s<>"')\]]+/g`): a scheme and at least one character,
-    /// cut at a space, `<`, `>`, `"`, `'`, `)` or `]`, found anywhere in a word, case as typed.
+    /// Spec 1049 AC-7 (5.7), spec 271 R-18, #1161: the links of an answer are the ones Home's Chat
+    /// links, case by case from the table both sides read (`chat-links.json`, which
+    /// `ChatTurn.svelte`'s page test reads too): a scheme and at least one character, cut at
+    /// JavaScript's `\s`, `<`, `>`, `"`, `'`, `)` or `]`, found anywhere in a word, case as typed,
+    /// with no `.`, `,`, `:`, `;`, `?` or `!` at its end.
     #[test]
     fn links_are_the_web_pages() {
-        let found = |text: &str| -> Vec<String> {
-            links(text)
+        #[derive(serde::Deserialize)]
+        struct Case {
+            text: String,
+            links: Vec<String>,
+        }
+        #[derive(serde::Deserialize)]
+        struct Table {
+            cases: Vec<Case>,
+        }
+        let table: Table =
+            serde_json::from_str(include_str!("../../web/src/lib/pieces/chat-links.json")).unwrap();
+        assert!(table.cases.len() > 10);
+        for case in table.cases {
+            let found: Vec<&str> = links(&case.text)
                 .into_iter()
-                .map(|r| text[r].to_owned())
-                .collect()
-        };
-        assert_eq!(
-            found("See (https://example.com/a?b=1) and [http://x.y/z] now."),
-            ["https://example.com/a?b=1", "http://x.y/z"]
-        );
-        assert_eq!(found("a https:// b http:// c"), Vec::<String>::new());
-        assert_eq!(found("xhttps://a.b\"c"), ["https://a.b"]);
-        assert_eq!(
-            found("<https://a.b>'s HTTPS://c.d"),
-            ["https://a.b"],
-            "no case folding, as the web page's"
-        );
-        // JavaScript's `\s` ends a link at a no-break space and a BOM, not at U+0085.
-        assert_eq!(found("https://a.b\u{a0}c"), ["https://a.b"]);
-        assert_eq!(found("https://a.b\u{feff}c"), ["https://a.b"]);
-        assert_eq!(found("https://a.b\u{85}c"), ["https://a.b\u{85}c"]);
-        assert_eq!(
-            found("https://a.b\nhttps://c.d"),
-            ["https://a.b", "https://c.d"]
-        );
+                .map(|r| &case.text[r])
+                .collect();
+            assert_eq!(found, case.links, "{:?}", case.text);
+        }
     }
 
     /// Spec 1049 interface.md ("Chat"): a link's range is in UTF-16 units, as AppKit hit-tests
@@ -787,7 +790,7 @@ mod tests {
         assert_eq!(
             c.intent("turn:1/link:1", "open"),
             Act::Open {
-                href: "http://c.d.".into(),
+                href: "http://c.d".into(),
                 thread: Some(9)
             }
         );
