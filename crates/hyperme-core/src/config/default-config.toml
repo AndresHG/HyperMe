@@ -260,6 +260,24 @@ verbs = ["make", "rewrite", "shorten", "translate", "fix", "correct", "rephrase"
 # From key release to the answer's first word, in ms. After it, the card says what failed.
 deadline_ms = 6000
 
+# Deep tasks, a trial: "Deep draft" on a reply's card hands that one mail to your own Claude Code, which
+# reads a project of yours and never writes. HyperMe runs only a Claude Code it has checked.
+[deep_runs]
+enabled = false
+# claude_path = "/opt/homebrew/bin/claude"   # only when it is not found by itself
+#
+# Up to four projects, each in a [[deep_runs.projects]] of its own:
+# name = "Sample"
+# folders = ["~/work/sample"]
+# model = "sonnet"
+# mcp_config = ["~/.claude.json"]
+# presets = { mail = "google" }              # which of your servers is a connector HyperMe knows
+# secret_patterns = ["private/*.txt"]        # more files it may not read
+# budget_usd = 1.0
+# max_turns = 40
+# time_limit_min = 10
+# keep_thread = true
+
 # The model every task uses: commands, Chat and questions, email. Speech and cleanup have their
 # own sections. A provider from the catalogue, one of its models, and how much it thinks:
 # "off", "minimal", "low", "medium", "high", "xhigh" or "max", where the model takes it

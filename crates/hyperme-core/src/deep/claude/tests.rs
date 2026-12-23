@@ -285,8 +285,16 @@ fn a_recorded_run_goes_through() {
     let tool = |name: &str| Step::Tool(name.to_owned());
     let own = |name: &str| Step::Refused {
         tool: name.to_owned(),
+        input: Private(Value::Null),
         why: None,
     };
+    // AC-45: each refusal comes with what was asked, those of the agent program's own included.
+    for step in &mut steps {
+        if let Step::Refused { input, .. } = step {
+            assert!(input.0.is_object());
+            input.0 = Value::Null;
+        }
+    }
     assert_eq!(
         steps,
         [
@@ -294,6 +302,7 @@ fn a_recorded_run_goes_through() {
             own("Read"),
             Step::Refused {
                 tool: "Read".to_owned(),
+                input: Private(Value::Null),
                 why: Some(Refusal::OutsideFolders)
             },
             tool("Grep"),
@@ -748,6 +757,7 @@ fn the_sixth_ask_reaches_no_card() {
         effects[1],
         Effect::Step(Step::Refused {
             tool: "mcp__fake__lookup".to_owned(),
+            input: Private(json!({"q": 5})),
             why: Some(Refusal::TooManyAsks)
         })
     );

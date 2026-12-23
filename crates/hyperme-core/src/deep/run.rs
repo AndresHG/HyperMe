@@ -142,9 +142,11 @@ pub enum Step {
     Tool(String),
     Search(Private<String>),
     Fetch(Private<String>),
-    /// A refused call. `why` is None when the agent program refused it itself.
+    /// A refused call. `why` is None when the agent program refused it itself, and `input` is
+    /// null when the call could not be read.
     Refused {
         tool: String,
+        input: Private<Value>,
         why: Option<Refusal>,
     },
 }

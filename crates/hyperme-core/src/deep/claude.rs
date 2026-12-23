@@ -43,8 +43,9 @@ pub struct Claude {
     seen: Seen,
     /// Every call `decide` answered, by its id.
     calls: BTreeMap<String, Call>,
-    /// The name of every call the agent announced, by its id, those `decide` never saw included.
-    announced: BTreeMap<String, String>,
+    /// The name and input of every call the agent announced, by its id, those `decide` never saw
+    /// included.
+    announced: BTreeMap<String, (String, Value)>,
     /// Every request the agent made: a name used twice is refused.
     requests: BTreeSet<String>,
     /// The asks without an answer: the request's id to the call's.
@@ -233,6 +234,7 @@ impl Claude {
             })),
             Effect::Step(Step::Refused {
                 tool: String::new(),
+                input: Private(Value::Null),
                 why: Some(Refusal::Unreadable),
             }),
         ]
@@ -295,6 +297,7 @@ impl Claude {
                 why.words(),
                 Step::Refused {
                     tool: as_a_name(name),
+                    input: Private(input.clone()),
                     why: Some(why),
                 },
             ),
@@ -342,6 +345,7 @@ impl Claude {
                 send(&refused(id, Refusal::Unreadable.words())),
                 Effect::Step(Step::Refused {
                     tool: as_a_name(request["tool_name"].as_str().unwrap_or_default()),
+                    input: Private(request["input"].clone()),
                     why: Some(Refusal::Unreadable),
                 }),
             ];
@@ -374,7 +378,7 @@ impl Claude {
                 if let (Some(id), Some(name)) = (block["id"].as_str(), block["name"].as_str()) {
                     self.announced
                         .entry(id.to_owned())
-                        .or_insert(name.to_owned());
+                        .or_insert_with(|| (name.to_owned(), block["input"].clone()));
                 }
             } else if kind.contains("tool") {
                 return self.fail(Failure::NeverAllowed);
@@ -430,7 +434,8 @@ impl Claude {
             let announced = self.announced.get(id);
             // Used up: a second result would be another run of it.
             let ran = self.calls.get_mut(id).is_some_and(|call| {
-                std::mem::take(&mut call.allowed) && announced.is_none_or(|name| *name == call.name)
+                std::mem::take(&mut call.allowed)
+                    && announced.is_none_or(|(name, _)| *name == call.name)
             });
             if !failed && !ran {
                 effects.extend(self.fail(Failure::NeverAllowed));
@@ -452,10 +457,14 @@ impl Claude {
                         return effects;
                     }
                 }
-                None => effects.push(Effect::Step(Step::Refused {
-                    tool: as_a_name(self.announced.get(id).map_or("", String::as_str)),
-                    why: None,
-                })),
+                None => {
+                    let (name, input) = self.announced.get(id).cloned().unwrap_or_default();
+                    effects.push(Effect::Step(Step::Refused {
+                        tool: as_a_name(&name),
+                        input: Private(input),
+                        why: None,
+                    }));
+                }
             }
         }
         effects

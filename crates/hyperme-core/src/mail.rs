@@ -11,6 +11,7 @@
 //! (R-28, P-5). When that one provider fails, the request fails with a clear error and nothing
 //! else is tried. Nothing here reads a mail: the thread comes from [`crate::sync::read_thread`].
 
+pub mod deep;
 pub mod draft;
 pub mod summary;
 

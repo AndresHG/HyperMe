@@ -91,23 +91,13 @@ pub fn request(ask: &DraftAsk<'_>) -> Vec<Message> {
          signature.\n\
          Answer what the last message asks, or, when {who} wrote the last message, a short \
          follow-up to it.\n\
-         Never promise or state a date, time, amount, place, decision or fact that the thread \
-         does not hold. Where {who} must decide one, write a blank in square brackets instead, \
-         such as [date], [time] or [amount].\n\
-         Never decide for {who}: when the last message offers options, asks yes or no (to come, \
-         attend or confirm) or asks something only the user knows (whether something arrived, \
-         allergies, who comes, a date they can give), do not choose or answer; write a blank \
-         such as [Thursday or Friday], [yes or no] or [date]. Write the reply as if {who} had \
-         answered, the blank standing for the answer: never say {who} is unsure or will confirm \
-         later, and never ask the sender to choose instead.\n\
-         Add no proposal, deadline, meeting, question or request that the thread does not ask \
-         for. When the last message asks nothing but a person would still answer it (thanks, \
-         news from someone {who} knows), write only a short acknowledgement.\n\
+         {rules}\
          {no_reply}Never comment on the email itself in the reply: never say what kind of mail it is or \
          whether it needs an answer. The body holds only the words {who} sends.\n\
          {language}\n\
          Keep it short: a few sentences. Style: {style}.\n\
          {note}",
+        rules = never_for_the_user(who, "thread"),
         today = ask.today,
         language = language_line(language(ask.parts.messages, ask.parts.words)),
         style = ask.about.email_style,
@@ -118,6 +108,24 @@ pub fn request(ask: &DraftAsk<'_>) -> Vec<Message> {
     user.extend(wrapped.words);
     user.push("Write the reply.".to_owned());
     vec![Message::System(system), Message::User(user.join("\n\n"))]
+}
+
+/// What a draft never decides for `who`, a quick one or a deep one; `known` holds its facts.
+pub(super) fn never_for_the_user(who: &str, known: &str) -> String {
+    format!(
+        "Never promise or state a date, time, amount, place, decision or fact that the {known} \
+         does not hold. Where {who} must decide one, write a blank in square brackets instead, \
+         such as [date], [time] or [amount].\n\
+         Never decide for {who}: when the last message offers options, asks yes or no (to come, \
+         attend or confirm) or asks something only the user knows (whether something arrived, \
+         allergies, who comes, a date they can give), do not choose or answer; write a blank \
+         such as [Thursday or Friday], [yes or no] or [date]. Write the reply as if {who} had \
+         answered, the blank standing for the answer: never say {who} is unsure or will confirm \
+         later, and never ask the sender to choose instead.\n\
+         Add no proposal, deadline, meeting, question or request that the thread does not ask \
+         for. When the last message asks nothing but a person would still answer it (thanks, \
+         news from someone {who} knows), write only a short acknowledgement.\n"
+    )
 }
 
 /// The model's answer as the card shows it: trimmed plain text, not empty and at most

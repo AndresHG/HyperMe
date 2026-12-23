@@ -868,3 +868,55 @@ fn issue1025_english_and_spanish_only_is_on_by_default_and_can_be_turned_off() {
     let off = set_value(&older, "speech", "english_and_spanish_only", "false").unwrap();
     assert!(!parse(&off).unwrap().speech.english_and_spanish_only);
 }
+
+/// Spec 507, section 9 (AC-1): deep tasks are off unless the file turns them on, and a project
+/// needs only a name and a folder.
+#[test]
+fn deep_runs_are_off_and_a_project_has_its_defaults() {
+    let config = parse(DEFAULT_CONFIG).unwrap();
+    assert!(!config.deep_runs.enabled);
+    assert!(config.deep_runs.usable().is_empty());
+
+    let project = "[[deep_runs.projects]]\nname = \"Sample\"\nfolders = [\"~/work/sample\"]\n";
+    let with = |switch: &str, project: &str| {
+        let text = DEFAULT_CONFIG.replacen(
+            "[deep_runs]\nenabled = false",
+            &format!("[deep_runs]\nenabled = {switch}\n{project}"),
+            1,
+        );
+        assert_ne!(text, DEFAULT_CONFIG);
+        parse(&text)
+    };
+    assert!(
+        with("false", project)
+            .unwrap()
+            .deep_runs
+            .usable()
+            .is_empty()
+    );
+    let on = with("true", project).unwrap();
+    let [sample] = on.deep_runs.usable() else {
+        panic!("{:?}", on.deep_runs);
+    };
+    assert_eq!(sample.agent, "claude-code");
+    assert_eq!(sample.model, "sonnet");
+    assert_eq!(sample.mcp_config, ["~/.claude.json"]);
+    assert_eq!((sample.budget_usd, sample.max_turns), (1.0, 40));
+    assert_eq!((sample.time_limit_min, sample.keep_thread), (10, true));
+
+    let named = |n: usize| format!("[[deep_runs.projects]]\nname = \"P{n}\"\nfolders = [\"/p\"]\n");
+    for (wrong, says) in [
+        (project.replace("~/work", "work"), "whole paths"),
+        (project.replace("[\"~/work/sample\"]", "[]"), "whole paths"),
+        (project.replace("Sample", " "), "empty"),
+        (format!("{project}{project}"), "another project"),
+        (format!("{project}agent = \"other\"\n"), "claude-code"),
+        (format!("{project}budget_usd = 0.0\n"), "more than 0"),
+        (format!("{project}time_limit_min = 0\n"), "from 1 to"),
+        (format!("{project}max_turn = 3\n"), "max_turn"),
+        ((0..5).map(named).collect(), "at most 4"),
+    ] {
+        let error = with("true", &wrong).unwrap_err().to_string();
+        assert!(error.contains(says), "{wrong}: {error}");
+    }
+}

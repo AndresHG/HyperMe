@@ -412,6 +412,12 @@ pub(super) fn public_https(address: &str) -> bool {
             .is_some_and(|end| PRIVATE.contains(&end))
 }
 
+/// Whether a word looks like a key or a token.
+pub fn looks_like_key(word: &str) -> bool {
+    Outgoing::new(&Value::from(word))
+        .is_ok_and(|word| word.marked_key() || !word.random().is_empty())
+}
+
 /// Every string and number of a call's arguments, then the names of its fields: a text split
 /// over two arguments stays in one piece, if their names stand in its order.
 fn strings(value: &Value) -> Vec<String> {
