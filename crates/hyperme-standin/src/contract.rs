@@ -741,11 +741,12 @@ impl Place {
                         .output()
                         .is_ok_and(|out| out.status.success())
             });
-            if !started.is_empty() && !left {
-                return true;
-            }
+            // The clock first: a look may itself take long enough for a server to end by itself.
             if tokio::time::Instant::now() > last {
                 return false;
+            }
+            if !started.is_empty() && !left {
+                return true;
             }
             tokio::time::sleep(Duration::from_millis(50)).await;
         }

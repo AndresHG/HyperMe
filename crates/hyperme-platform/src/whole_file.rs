@@ -4,7 +4,7 @@ use std::io;
 use std::path::Path;
 
 /// Writes `text` to `path` atomically: a temporary file beside it, renamed over it, so a crash
-/// or a second writer never leaves half a file.
+/// never leaves half a file. One writer of a file at a time.
 pub fn write_atomically(path: &Path, text: &str) -> io::Result<()> {
     let tmp = path.with_extension("json.tmp");
     std::fs::write(&tmp, text)?;
