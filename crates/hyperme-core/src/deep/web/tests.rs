@@ -14,22 +14,13 @@ const KEY: &str = "ghp_16C7e42F292c6912E7";
 fn decided(seen: &Seen, name: &str, input: &Value) -> Decision {
     let policy = RunPolicy::new(
         vec![PathBuf::from("/work/sample")],
-        BTreeMap::from([("gh".to_owned(), "github".to_owned())]),
-        [
-            "mcp__notes__get_page",
-            "mcp__tavily__tavily_search",
-            "mcp__notes__fetch_page",
-            "mcp__notes__crawl",
-            "mcp__my-web__get_page",
-            "mcp__notes__get_url",
-            "mcp__http__get_page",
-        ]
-        .map(str::to_owned)
-        .to_vec(),
+        [("gh", "github"), ("my-web", "github"), ("mail", "google")]
+            .map(|(server, preset)| (server.to_owned(), preset.to_owned()))
+            .into(),
         &[],
     )
     .expect("the policy");
-    let real = super::super::policy::paths(&policy, name, input)
+    let real = super::super::policy::paths(name, input)
         .into_iter()
         .map(|path| (path.clone(), PathBuf::from("/work/sample").join(path)))
         .collect();
@@ -73,6 +64,11 @@ fn seen() -> Seen {
 
 fn carries(carried: Carried) -> Decision {
     Decision::Refuse(Refusal::Carries(carried))
+}
+
+/// What the card of a tool of any other server learns.
+fn asks(carries: Option<Carried>) -> Decision {
+    Decision::Ask(Ask::UnknownTool { carries })
 }
 
 /// AC-50a: a clean call passes; the thread's words do not, however they are written.
@@ -164,7 +160,7 @@ fn a_field_name_and_a_number_are_compared() {
         json!({ "id": 4_815_162_342_123_456_789_u64, "n": 0 }),
     ] {
         assert_eq!(
-            decided(&seen, "mcp__notes__get_page", &input),
+            decided(&seen, "mcp__my-web__list_issues", &input),
             carries(Carried::Material),
             "{input}"
         );
@@ -430,11 +426,7 @@ fn a_read_that_looks_like_the_web_is_checked_as_the_web() {
     let mut seen = Seen::default();
     seen.allowed("1", "Read");
     for (name, input) in [
-        ("mcp__notes__fetch_page", json!({"id": "p1"})),
-        ("mcp__notes__crawl", json!({"id": "p1"})),
-        ("mcp__my-web__get_page", json!({"id": "p1"})),
-        ("mcp__notes__get_url", json!({"id": "p1"})),
-        ("mcp__http__get_page", json!({"id": "p1"})),
+        ("mcp__my-web__list_issues", json!({"repo": "x"})),
         (
             "mcp__gh__list_issues",
             json!({"q": "see https://example.com/a"}),
@@ -485,39 +477,6 @@ fn a_read_that_looks_like_the_web_is_checked_as_the_web() {
     }
 }
 
-/// AC-59, AC-69: where a tool fetches, the field that names an address is one, however short.
-#[test]
-fn a_fetching_tool_is_not_sent_to_this_mac() {
-    let seen = Seen::default();
-    for url in [
-        "localhost",
-        "127.0.0.1",
-        "192.168.1.1",
-        "printer.local",
-        "intranet",
-        "127.1",
-        "2130706433",
-        "http:localhost",
-        "example.com:8080",
-    ] {
-        for input in [json!({ "url": url }), json!({"opts": {"baseUri": [url]}})] {
-            assert_eq!(
-                decided(&seen, "mcp__notes__fetch_page", &input),
-                Decision::Refuse(Refusal::Address),
-                "{input}"
-            );
-        }
-    }
-    assert_eq!(
-        decided(
-            &seen,
-            "mcp__notes__fetch_page",
-            &json!({"url": "example.com"})
-        ),
-        Decision::Allow
-    );
-}
-
 /// AC-69: other reads carry no key, no words of the mail or a file, and no other server's text.
 #[test]
 fn a_connectors_read_carries_only_its_own_servers_text() {
@@ -536,10 +495,13 @@ fn a_connectors_read_carries_only_its_own_servers_text() {
             _ => carries(carried),
         };
         assert_eq!(decided("mcp__gh__list_issues", text), mapped);
-        assert_eq!(decided("mcp__notes__get_page", text), carries(carried));
+        assert_eq!(decided("mcp__notes__get_page", text), asks(Some(carried)));
     }
     assert_eq!(decided("mcp__gh__list_issues", id), Decision::Allow);
-    assert_eq!(decided("mcp__notes__get_page", id), carries(Carried::Read));
+    assert_eq!(
+        decided("mcp__mail__search_threads", id),
+        carries(Carried::Read)
+    );
 }
 
 /// AC-69: a name that can be split in two ways is nobody's own.
@@ -547,46 +509,10 @@ fn a_connectors_read_carries_only_its_own_servers_text() {
 fn a_server_with_two_underscores_is_not_taken_for_another() {
     let mut seen = Seen::default();
     let text = "a page of the other server, in full";
-    answer(&mut seen, "mcp__notes__x__search", text);
+    answer(&mut seen, "mcp__gh__x__search", text);
     assert_eq!(
-        decided(&seen, "mcp__notes__get_page", &json!({ "q": text })),
+        decided(&seen, "mcp__gh__list_issues", &json!({ "q": text })),
         carries(Carried::Read)
-    );
-}
-
-/// AC-69: a tool the owner listed may be a search of the public web, so contacts are refused;
-/// it may be sent back what its own server gave.
-#[test]
-fn a_listed_tool_is_checked_as_the_web_but_for_its_own_servers_text() {
-    let mut seen = Seen::default();
-    seen.material("bo@x.io, 600 112 233");
-    for name in ["mcp__tavily__tavily_search", "mcp__notes__get_page"] {
-        for text in ["bo@x.io", "600112233"] {
-            assert_eq!(
-                decided(&seen, name, &json!({ "query": text })),
-                carries(Carried::Contact),
-                "{name} {text}"
-            );
-        }
-    }
-    let id = "1f8a2c4e-77b0-4d1e-9c3a-5b6d7e8f9a0b";
-    let input = json!({ "id": id });
-    assert_eq!(
-        decided(&seen, "mcp__notes__get_page", &input),
-        carries(Carried::Key)
-    );
-    answer(
-        &mut seen,
-        "mcp__notes__search_pages",
-        &format!("Roadmap ({id})"),
-    );
-    assert_eq!(
-        decided(&seen, "mcp__notes__get_page", &input),
-        Decision::Allow
-    );
-    assert_eq!(
-        decided(&seen, "mcp__tavily__tavily_search", &input),
-        carries(Carried::Key)
     );
 }
 
@@ -602,7 +528,7 @@ fn an_unknown_tools_ask_says_what_it_carries() {
     ] {
         assert_eq!(
             decided(&seen, "mcp__other__get_page", &json!({ "q": text })),
-            Decision::Ask(Ask::UnknownTool { carries: expected }),
+            asks(expected),
             "{text}"
         );
     }
@@ -726,43 +652,6 @@ fn a_third_slash_hides_nothing() {
     }
 }
 
-/// AC-69: this Mac is refused to a fetching tool in any field, and a plain site is not.
-#[test]
-fn a_fetching_tools_address_is_found_in_any_field() {
-    let decided = |input: &Value| decided(&Seen::default(), "mcp__notes__fetch_page", input);
-    for input in [
-        json!({"target": "localhost"}),
-        json!({"q": "printer.local"}),
-        json!({"page": "127.1"}),
-        json!({"target": "x@localhost"}),
-        json!({"target": "https://example.com=x@localhost"}),
-        json!({"target": "https://example.com,x@printer.local/a"}),
-        json!({"source": "127.0.0.1:80/a"}),
-        json!({"link": "intranet"}),
-        json!({"href": "intranet"}),
-        json!({"address": "intranet"}),
-        json!({"host": "intranet"}),
-        json!({"host": 2_130_706_433}),
-        json!({"site": "intranet"}),
-        json!({"domain": "intranet"}),
-    ] {
-        assert_eq!(
-            decided(&input),
-            Decision::Refuse(Refusal::Address),
-            "{input}"
-        );
-    }
-    for input in [
-        json!({"url": "example.com"}),
-        json!({"url": "", "q": "local time and localhost errors"}),
-    ] {
-        assert_eq!(decided(&input), Decision::Allow, "{input}");
-    }
-    // With no `https://` it could be a path: asked, not refused.
-    let input = json!({"url": "example.com/wiki/File:X?t=10:30"});
-    assert!(matches!(decided(&input), Decision::Ask(_)));
-}
-
 /// AC-68, R-14a: words stand in an address with a mark between them; they are the same words.
 #[test]
 fn copied_words_joined_by_a_mark_do_not_leave() {
@@ -784,19 +673,36 @@ fn copied_words_joined_by_a_mark_do_not_leave() {
                 input: &input,
                 real: &Default::default(),
             };
-            let policy = RunPolicy::new(
-                vec![PathBuf::from("/work/sample")],
-                Default::default(),
-                Vec::new(),
-                &[],
-            )
-            .unwrap();
+            let policy =
+                RunPolicy::new(vec![PathBuf::from("/work/sample")], Default::default(), &[])
+                    .unwrap();
             let decision = decide(&call, &policy, &seen, 0);
             assert!(
                 matches!(decision, Decision::Refuse(_)),
                 "{name} {input}: {decision:?}"
             );
         }
+    }
+}
+
+/// AC-68, R-14a: a table, a password or a row of signs has few letters, and is a copy all the same.
+#[test]
+fn copied_signs_do_not_leave() {
+    for private in [
+        "| 5 | 3 | 7 | 2 | 9 | 4 | 1 | 8 |",
+        "a=1; b=2; c=3; d=4; e=5; f=6;",
+        "x->y; y->z; z->w; w->v; v->u",
+        "!@#$^&*()_{}|:<>?~!@#$^&*",
+        "\u{2588}\u{2591}\u{2588}\u{2588}\u{2591}\u{2591}\u{2588}\u{2591}\u{2588}\u{2588}\u{2588}\
+         \u{2591}\u{2591}\u{2588}\u{2591}\u{2588}\u{2588}\u{2591}\u{2588}\u{2591}\u{2591}\u{2588}",
+    ] {
+        let mut seen = Seen::default();
+        seen.material(private);
+        assert_eq!(
+            search(&seen, private),
+            carries(Carried::Material),
+            "{private}"
+        );
     }
 }
 
@@ -934,7 +840,7 @@ fn a_link_the_web_returned_keeps_every_other_check() {
     );
     assert_eq!(search(&seen, LINK), carries(Carried::Read));
     assert_eq!(
-        decided(&seen, "mcp__notes__fetch_page", &json!({ "url": LINK })),
+        decided(&seen, "mcp__gh__list_issues", &json!({ "q": LINK })),
         carries(Carried::Read)
     );
     assert_eq!(
@@ -961,17 +867,6 @@ fn a_link_the_web_returned_keeps_every_other_check() {
     );
     seen.allowed("open", "Read");
     assert_eq!(fetch(&seen, LINK), Decision::Refuse(Refusal::Waiting));
-}
-
-/// AC-76, R-14c: a listed tool that opens pages may not open what its own server found.
-#[test]
-fn a_listed_tool_opens_no_link_its_server_found() {
-    let mut seen = Seen::default();
-    answer(&mut seen, "mcp__notes__search_pages", LINK);
-    assert_eq!(
-        decided(&seen, "mcp__notes__fetch_page", &json!({ "url": LINK })),
-        carries(Carried::Read)
-    );
 }
 
 /// AC-76: a page of one long unbroken line of links does not hold the answer up.
@@ -1022,7 +917,7 @@ fn the_mails_words_may_search_the_users_own_tracker() {
 }
 
 /// AC-69, O-6: his yes is for his own servers only: never the web, whatever it is called or
-/// wherever its address stands, nor a tool he only listed.
+/// wherever its address stands, and on the card of any other tool they show.
 #[test]
 fn the_mails_words_go_nowhere_else() {
     let mut seen = Seen::default();
@@ -1031,7 +926,7 @@ fn the_mails_words_go_nowhere_else() {
     for name in ["mcp__tavily__tavily_search", "mcp__notes__get_page"] {
         assert_eq!(
             decided(&seen, name, &json!({ "query": words })),
-            carries(Carried::Material),
+            asks(Some(Carried::Material)),
             "{name}"
         );
     }
@@ -1048,20 +943,14 @@ fn the_mails_words_go_nowhere_else() {
         ),
         carries(Carried::Material)
     );
-    let policy = RunPolicy::new(
-        vec![PathBuf::from("/work/sample")],
-        BTreeMap::from([("my-web".to_owned(), "github".to_owned())]),
-        Vec::new(),
-        &[],
-    )
-    .unwrap();
-    let input = json!({ "query": words });
-    let call = ToolCall {
-        name: "mcp__my-web__search_issues",
-        input: &input,
-        real: &BTreeMap::new(),
-    };
-    assert_eq!(decide(&call, &policy, &seen, 0), carries(Carried::Material));
+    assert_eq!(
+        decided(
+            &seen,
+            "mcp__my-web__search_issues",
+            &json!({ "query": words })
+        ),
+        carries(Carried::Material)
+    );
     assert_eq!(
         decided(&seen, "mcp__gh__search_issues", &json!({ "query": KEY })),
         carries(Carried::Key)

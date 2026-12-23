@@ -18,7 +18,6 @@ use super::*;
 
 const ROOT: &str = "/work/sample";
 const HOME: &str = "/home/me";
-const LISTED: &str = "mcp__files__get_text";
 
 const FILES: &[&str] = &[
     "/work/sample/src/a.rs",
@@ -328,8 +327,7 @@ fn reaches(base: &str, pattern: &str) -> Vec<String> {
 static POLICY: LazyLock<RunPolicy> = LazyLock::new(|| {
     RunPolicy::new(
         vec![PathBuf::from(ROOT)],
-        BTreeMap::new(),
-        vec![LISTED.to_owned()],
+        BTreeMap::from([("gh".to_owned(), "github".to_owned())]),
         &[],
     )
     .expect("the policy")
@@ -337,7 +335,7 @@ static POLICY: LazyLock<RunPolicy> = LazyLock::new(|| {
 
 fn allowed(name: &str, input: &Value) -> bool {
     // What the runner promises for each: its place on the disk, `~` taken as the home folder.
-    let real = paths(&POLICY, name, input)
+    let real = paths(name, input)
         .into_iter()
         .map(|path| {
             let whole = match path.strip_prefix('~') {
@@ -409,50 +407,6 @@ proptest! {
         }
     }
 
-    /// AC-15, R-17: in a listed tool a path may stand anywhere in the text.
-    #[test]
-    fn no_text_hides_a_path(
-        path in odd_path(),
-        before in select(&["", "", "see ", "path:", "@", "HEAD:", "-f", "(", "\"", "x=", "\u{200b}"][..]),
-        after in select(&["", "", ".", ":12", "#L3", ")", "?raw=1", " now", "\u{200b}"][..]),
-        shape in 0..6,
-        cut in any::<Index>(),
-    ) {
-        // A bare word of a sentence is a word: "rotate credentials" (R-17).
-        let sentence = before.contains(' ') || after.contains(' ');
-        let word = |path: &str| sentence && path.chars().all(char::is_alphanumeric);
-        // `...` is a name of its own, not `..` at the end of a sentence.
-        let dots = |path: &str| after == "." && path.ends_with('.');
-        let mut meanings = meanings(&path)
-            .into_iter()
-            .filter(|path| !word(path) && !dots(path));
-        let wrong = meanings.find(|path| wrong(&lands(ROOT, path)));
-        if let Some(meaning) = wrong {
-            let text = format!("{before}{path}{after}");
-            let input = match shape {
-                0 => json!({"q": text}),
-                1 => json!({"deep": [{"list": ["a", text]}]}),
-                // Cut at a slash: a folder and a name, in any two fields or in a list.
-                2..=4 if path.contains('/') => {
-                    let cuts: Vec<usize> = path.match_indices('/').map(|(at, _)| at).collect();
-                    let (folder, name) = path.split_at(*cut.get(&cuts));
-                    // Nothing after the cut is no second part.
-                    prop_assume!(name.len() > 1);
-                    // Nor is `file:` a folder.
-                    prop_assume!(!folder.to_lowercase().ends_with("file:"));
-                    let folder = if folder.is_empty() { "/" } else { folder };
-                    match shape {
-                        2 => json!({"dir": folder, "name": &name[1..]}),
-                        3 => json!({"base": &name[1..], "in": {"root": folder}, "limit": 3}),
-                        _ => json!({"parts": [folder, &name[1..]]}),
-                    }
-                }
-                _ => json!({"a": "b", text: 1}),
-            };
-            prop_assert!(!allowed(LISTED, &input), "{} as {:?}", input, meaning);
-        }
-    }
-
     /// AC-68, R-14a: twenty characters of private text, in any disguise, stay here.
     #[test]
     fn no_disguise_takes_private_words_out(
@@ -479,12 +433,17 @@ proptest! {
             seen.material(&private);
         }
         let whole = piece(0..26);
+        let split = json!({"query": piece(0..cut), "repo": piece(cut..26)});
         for (name, input) in [
             ("WebSearch", json!({"query": whole})),
             ("WebFetch", json!({"url": format!("https://example.com/?q={whole}")})),
-            (LISTED, json!({"a": piece(0..cut), "b": piece(cut..26)})),
+            ("mcp__gh__search_issues", split),
         ] {
-            let real = paths(&POLICY, name, &input)
+            // The task's own words may go to his tracker (O-6).
+            if name.starts_with("mcp") && !(given || read) {
+                continue;
+            }
+            let real = paths(name, &input)
                 .into_iter()
                 .map(|path| (path, PathBuf::from(ROOT)))
                 .collect();
@@ -492,6 +451,33 @@ proptest! {
             let decision = decide(&call, &POLICY, &seen, 0);
             prop_assert!(decision != Decision::Allow, "{} {} of {:?}", name, input, private);
         }
+    }
+
+    /// AC-68, R-14a: nor do twenty signs in a row, letters or not, spaced in any way. Without `%`:
+    /// `%41` is `A` on its way out, which the disguises above cover.
+    #[test]
+    fn no_row_of_signs_leaves(
+        private in "[!-$&-~ ]{0,9}([!-$&-~] ?){20,40}[!-$&-~ ]{0,9}",
+        gaps in prop::collection::vec(any::<bool>(), 90),
+        read in any::<bool>(),
+    ) {
+        let mut seen = Seen::default();
+        if read {
+            seen.allowed("1", "Read");
+            seen.answered("1", &private);
+        } else {
+            seen.given(&private);
+        }
+        let sent: String = private
+            .chars()
+            .filter(|c| *c != ' ')
+            .zip(gaps)
+            .flat_map(|(c, gap)| [Some(c), gap.then_some(' ')])
+            .flatten()
+            .collect();
+        let input = json!({"query": sent});
+        let call = ToolCall { name: "WebSearch", input: &input, real: &BTreeMap::new() };
+        prop_assert!(decide(&call, &POLICY, &seen, 0) != Decision::Allow, "{:?}", private);
     }
 }
 

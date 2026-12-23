@@ -99,8 +99,8 @@ pub enum Decision {
 pub enum Ask {
     /// The agent's own question.
     Question,
-    /// A tool nobody listed. When its arguments carry something private, the card shows it and
-    /// offers no way to allow it (R-24).
+    /// A tool of a server that is no preset's read: only the user can tell. When its arguments
+    /// carry something private, the card shows it and offers no way to allow it (R-24).
     UnknownTool { carries: Option<Carried> },
 }
 
@@ -169,18 +169,16 @@ pub struct RunPolicy {
     presets: Registry,
     /// The user's MCP server name to the preset it is (R-14).
     servers: BTreeMap<String, String>,
-    read_only_tools: Vec<String>,
     /// [`SECRET_FILES`] and the project's own, as written.
     secret_files: Vec<String>,
 }
 
 impl RunPolicy {
     /// `folders` are real paths, links resolved. `servers` says which of the user's MCP servers
-    /// is which preset; `read_only_tools` are exact names as Claude Code gives them.
+    /// is which preset.
     pub fn new(
         folders: Vec<PathBuf>,
         servers: BTreeMap<String, String>,
-        read_only_tools: Vec<String>,
         secret_patterns: &[String],
     ) -> Result<RunPolicy, PolicyError> {
         if folders.is_empty() {
@@ -246,7 +244,6 @@ impl RunPolicy {
             folders,
             presets,
             servers,
-            read_only_tools,
             secret_files: SECRET_FILES
                 .iter()
                 .copied()
@@ -369,25 +366,6 @@ impl RunPolicy {
         Ok(())
     }
 
-    /// Whether a listed tool may take these arguments unasked: each text is words, or one public
-    /// web address. Not the spellings of a path are looked for, which have no end, but what
-    /// cannot be one: no slash, no wildcard, no mark that a program expands, decodes or drops.
-    /// Words may still name a file or a link of the project, so [`paths`] looks those up.
-    fn plain(&self, input: &Value) -> bool {
-        joined(input).is_some()
-            && web::strings(input).iter().all(|text| {
-                (web::public_https(text) && !text.contains('\\'))
-                    || (only_words(text)
-                        && !text.split_whitespace().any(|word| self.names_secret(word)))
-            })
-    }
-
-    /// Whether a word is a secret file's name, with the marks of a sentence around it or not.
-    fn names_secret(&self, word: &str) -> bool {
-        word.split(|c: char| !(c.is_alphanumeric() || "._-".contains(c)))
-            .any(|name| self.secret(&parts_of(name)))
-    }
-
     /// Whether the parts of a pattern are another way to write a secret file.
     fn means_secret(&self, parts: &[String]) -> bool {
         let means = |secret: &str, part: &str| {
@@ -438,8 +416,6 @@ fn never_alone(preset: &Connector) -> impl Iterator<Item = &str> {
 enum Kind {
     /// On the read list of the preset its server is.
     PresetRead,
-    /// Written by the owner in `read_only_tools`.
-    Listed,
     Unknown,
 }
 
@@ -466,9 +442,6 @@ fn kind(policy: &RunPolicy, full: &str, server: &str, tool: &str) -> Result<Kind
     }
     if WRITE_WORDS.iter().any(|word| folded.contains(word)) || send_like(tool) {
         return Err(Refusal::Write);
-    }
-    if policy.read_only_tools.iter().any(|name| name == full) {
-        return Ok(Kind::Listed);
     }
     if preset.is_some_and(|preset| preset.unlisted == ToolAccess::Off) {
         return Err(Refusal::Unlisted);
@@ -579,7 +552,7 @@ fn answer(call: &ToolCall<'_>, policy: &RunPolicy, seen: &Seen) -> Result<Decisi
         "AskUserQuestion" => return Ok(Decision::Ask(Ask::Question)),
         _ => return Err(Refusal::NotOffered),
     }
-    for path in paths(policy, call.name, call.input) {
+    for path in paths(call.name, call.input) {
         policy.path(call, &path)?;
     }
     Ok(Decision::Allow)
@@ -595,39 +568,24 @@ fn answer_mcp(
 ) -> Result<Decision, Refusal> {
     let kind = kind(policy, call.name, server, tool)?;
     let outgoing = Outgoing::new(call.input)?;
-    // A preset's read asks its own service; any other tool may open files on this Mac.
-    if !matches!(kind, Kind::PresetRead) {
-        for text in web::texts(call.input) {
-            if climbs(&text) || has_variable(&text) {
-                return Err(Refusal::OutsideFolders);
-            }
-            if candidates(&text).any(|c| names_a_file(c, &text) && policy.secret_as_written(c)) {
-                return Err(Refusal::SecretFile);
-            }
-        }
-        for path in paths(policy, call.name, call.input) {
+    if matches!(kind, Kind::Unknown) {
+        // It may open files on this Mac, and only the user can say yes. Nothing here proves a text
+        // harmless: what plainly names a secret or a place outside is refused before the card.
+        for path in named(call.input) {
             policy.path(call, &path)?;
         }
-    }
-    if matches!(kind, Kind::Unknown) {
         if seen.full() {
             return Err(Refusal::TooMuchRead);
         }
         let carries = seen.carried(&outgoing, Own::Nothing);
         return Ok(Decision::Ask(Ask::UnknownTool { carries }));
     }
-    let mut addresses = outgoing.addresses();
-    let web = web::looks_like_web(call.name);
-    if web {
-        addresses.extend(web::address_fields(call.input));
-    }
-    if web || !addresses.is_empty() {
+    let addresses = outgoing.addresses();
+    if web::looks_like_web(call.name) || !addresses.is_empty() {
         if !addresses.iter().all(|address| web::public_https(address)) {
             return Err(Refusal::Address);
         }
         web::check(&outgoing, seen, Own::Nothing)?;
-    } else if matches!(kind, Kind::Listed) {
-        web::check(&outgoing, seen, Own::server(own_server(call.name)))?;
     } else {
         if seen.full() {
             return Err(Refusal::TooMuchRead);
@@ -635,12 +593,6 @@ fn answer_mcp(
         if let Some(carried) = seen.carried(&outgoing, Own::mapped(own_server(call.name))) {
             return Err(Refusal::Carries(carried));
         }
-    }
-    // Last, so it takes nothing back: what the text names cannot be told for sure, and the user is
-    // asked as for a tool nobody listed.
-    if matches!(kind, Kind::Listed) && !policy.plain(call.input) {
-        let carries = seen.carried(&outgoing, Own::Nothing);
-        return Ok(Decision::Ask(Ask::UnknownTool { carries }));
     }
     Ok(Decision::Allow)
 }
@@ -659,90 +611,6 @@ pub(super) fn own_server(name: &str) -> Option<&str> {
         .map(|(server, _)| server)
 }
 
-/// Whether a text is words and the marks of a sentence, each read one way only.
-fn only_words(text: &str) -> bool {
-    let mut before = ' ';
-    let mut rest = text.chars().peekable();
-    while let Some(c) = rest.next() {
-        let after = rest.peek().copied().unwrap_or(' ');
-        let fits = match c {
-            // `node.js` and `1.5`, or the end of a sentence; not `.env` nor `..`.
-            '.' => before.is_alphanumeric() && after != '.',
-            '?' => before.is_alphanumeric() && after.is_whitespace() && text.contains(' '),
-            '$' => after.is_ascii_digit(),
-            '%' => !after.is_alphanumeric(),
-            ' ' | '\n' | '\t' => true,
-            c if c.is_ascii() => c.is_ascii_alphanumeric() || ",;:'\"!()-_+#&".contains(c),
-            // A letter that is another one to a program that cleans text (`\u{ff45}`) is none.
-            c => {
-                "¿¡€£–—“”‘’".contains(c)
-                    || (c.is_alphanumeric() && std::iter::once(c).nfkc().eq(std::iter::once(c)))
-            }
-        };
-        if !fits {
-            return false;
-        }
-        before = c;
-    }
-    true
-}
-
-/// How many texts of a call are tried together as one path.
-const JOINED: usize = 16;
-
-/// The paths that two or three texts of a call make together (`{"dir": ".git", "name": "config"}`), in
-/// any order since a field's name tells nothing, and that a list makes as a whole. None when there
-/// are too many to try.
-fn joined(input: &Value) -> Option<Vec<String>> {
-    fn walk(value: &Value, out: &mut Vec<String>) {
-        match value {
-            Value::String(text) => out.push(text.clone()),
-            Value::Array(items) => {
-                let texts: Vec<&str> = items.iter().filter_map(Value::as_str).collect();
-                if texts.len() > 1 {
-                    out.push(texts.join("/"));
-                }
-                items.iter().for_each(|item| walk(item, out));
-            }
-            Value::Object(fields) => fields.values().for_each(|item| walk(item, out)),
-            _ => {}
-        }
-    }
-    let mut parts = Vec::new();
-    walk(input, &mut parts);
-    let mut parts: Vec<String> = parts
-        .iter()
-        .flat_map(|part| web::texts(&Value::from(part.as_str())))
-        .map(|part| match part.trim().trim_end_matches('/') {
-            "" if part.contains('/') => "/".to_owned(),
-            part => part.to_owned(),
-        })
-        // No name of a file or folder is as long as a text.
-        .filter(|part| !part.is_empty() && part.len() <= LONGEST_PATH && !part.contains('\n'))
-        .collect();
-    parts.sort();
-    parts.dedup();
-    if parts.len() > JOINED {
-        return None;
-    }
-    let mut paths = parts.clone();
-    for (i, a) in parts.iter().enumerate() {
-        for (j, b) in parts.iter().enumerate() {
-            // What starts at the root is a path by itself.
-            if i == j || b.starts_with('/') {
-                continue;
-            }
-            paths.push(format!("{a}/{b}"));
-            for (k, c) in parts.iter().enumerate() {
-                if k != i && k != j && !c.starts_with('/') {
-                    paths.push(format!("{a}/{b}/{c}"));
-                }
-            }
-        }
-    }
-    Some(paths)
-}
-
 /// Whether every program reads a path the same way. What some take for an address, a variable, an
 /// escape or a code of another character is no path that can be looked up, so it is refused.
 fn one_meaning(path: &str) -> bool {
@@ -758,7 +626,7 @@ fn one_meaning(path: &str) -> bool {
 
 /// The paths a call names, as written: the caller finds the real place of each for
 /// [`ToolCall::real`]. For a pattern, the folder it starts from.
-pub fn paths(policy: &RunPolicy, name: &str, input: &Value) -> Vec<String> {
+pub fn paths(name: &str, input: &Value) -> Vec<String> {
     let text = |key: &str| input.get(key).and_then(Value::as_str).unwrap_or_default();
     let mut paths = Vec::new();
     let mut from = |base: &str, pattern: &str| {
@@ -781,38 +649,7 @@ pub fn paths(policy: &RunPolicy, name: &str, input: &Value) -> Vec<String> {
         "Grep" => {
             from(text("path"), text("glob"));
         }
-        _ if mcp_name(name).is_some() => {
-            for text in web::texts(input) {
-                // The whole of it may be the name of a link, a line number after it or not.
-                let whole = text.trim();
-                paths.push(whole.to_owned());
-                let alone = !whole.contains(char::is_whitespace);
-                if !alone && !whole.contains("://") {
-                    paths.extend(names_in(whole).into_iter().map(str::to_owned));
-                    // Between quotes or after a colon, more than one word may be one name.
-                    let stretches = whole.split(|c| "\"'`:()“”‘’".contains(c));
-                    let stretches = stretches.map(str::trim).filter(|name| !name.is_empty());
-                    paths.extend(stretches.map(str::to_owned));
-                }
-                paths.extend(
-                    candidates(&text)
-                        .filter(|c| {
-                            alone || c.contains(['/', '.']) || c.starts_with('~') || *c == ".."
-                        })
-                        .map(str::to_owned),
-                );
-            }
-            paths.extend(joined(input).unwrap_or_default());
-            // A server may have been started in any of the project's folders.
-            let others = policy.folders.iter().skip(1);
-            let below: Vec<String> = others
-                .flat_map(|folder| {
-                    let relative = paths.iter().filter(|path| !path.starts_with(['/', '~']));
-                    relative.map(move |path| format!("{}/{path}", folder.display()))
-                })
-                .collect();
-            paths.extend(below);
-        }
+        _ if mcp_name(name).is_some() => paths = named(input),
         _ => {}
     }
     paths.sort();
@@ -932,140 +769,25 @@ fn both_match(a: &str, b: &str) -> bool {
     a.iter().chain(&b).filter(|c| **c == '*').count() > 5 || meet(&a, &b)
 }
 
-/// Whether a text holds a `..` that may be a whole part of a path, whatever stands around it.
-/// `a..b` and `...` are none.
-fn climbs(text: &str) -> bool {
-    text.match_indices("..").any(|(at, dots)| {
-        let after = text[at + dots.len()..].chars().next();
-        !text[..at].ends_with('.')
-            && !after.is_some_and(|c| c.is_alphanumeric() || "._".contains(c))
-    })
-}
-
-/// Whether a text is `$HOME` or holds `$HOME/x`, a place nobody can look up here. `$5/month` is a
-/// price.
-fn has_variable(text: &str) -> bool {
-    let alone = text.trim();
-    text.match_indices('$').any(|(at, _)| {
-        let name = &text[at + 1..];
-        name.starts_with(|c: char| c.is_alphabetic() || "_{".contains(c))
-            && name
-                .split(char::is_whitespace)
-                .next()
-                .is_some_and(|word| word.contains('/') || word.len() + 1 == alone.len())
-    })
-}
-
-/// The pieces of an argument that could be a path: the whole of it, each word, and what follows
-/// a prefix (`path:/etc`, `@/etc`). A web address is none; a `file:` one is its path.
-fn candidates(text: &str) -> impl Iterator<Item = &str> {
-    std::iter::once(text.trim())
-        .chain(text.split(|c: char| c.is_whitespace() || "\"'`,;=()<>[]{}|&".contains(c)))
-        .map(|piece| match piece.split_at_checked("file:".len()) {
-            Some((scheme, path)) if scheme.eq_ignore_ascii_case("file:") => {
-                let path = path.strip_prefix("//").unwrap_or(path);
-                path.strip_prefix("localhost").unwrap_or(path)
-            }
-            _ => piece,
-        })
-        // `vscode://file/etc/hosts`, `x:///etc/hosts`: a file on this Mac, to another program.
-        .map(|piece| match piece.split_once("://") {
-            Some((_, rest)) => ["file/", "localhost/", "/"]
-                .iter()
-                .find(|host| {
-                    rest.get(..host.len())
-                        .is_some_and(|start| start.eq_ignore_ascii_case(host))
-                })
-                .map_or(piece, |host| &rest[host.len() - 1..]),
-            None => piece,
-        })
-        // A mark no one sees, which the tool may drop.
-        .map(|piece| piece.trim_matches('\u{feff}'))
-        .flat_map(|piece| {
-            // An address is a path too, to a tool that joins it to a folder (`x://../.env`), but
-            // whole.
-            let address = piece.contains("://");
-            let after = [":/", "@/", ":~", "@~"]
-                .iter()
-                .filter(|_| !address)
-                .filter_map(|mark| piece.find(mark))
-                .min()
-                .map(|at| &piece[at + 1..])
-                // `-f/etc/hosts`
-                .or(piece
-                    .strip_prefix('-')
-                    .filter(|_| !piece.contains(char::is_whitespace))
-                    .and_then(|_| Some(&piece[piece.find('/')?..])));
-            std::iter::once(piece).chain(after)
-        })
-        .flat_map(|piece| {
-            // `//example.com/a` in `https://example.com/a` starts at no disk's root.
-            let address = piece.contains("://");
-            let names = names_in(piece).into_iter();
-            std::iter::once(piece).chain(names.filter(move |n| !address || !n.starts_with('/')))
-        })
-        .map(|piece| {
-            let end = piece.trim_end_matches([':', '.', '!', '?']);
-            // The dots of `..` are the path, not the end of a sentence.
-            if end.is_empty() || end.ends_with('/') {
-                piece
-            } else {
-                end
-            }
-        })
-        .filter(|piece| !piece.is_empty())
-}
-
-/// The longest path macOS takes, in bytes.
-const LONGEST_PATH: usize = 1024;
-
-/// The names in a piece where a tool may see a file: `server.pem:12`, `HEAD:.env`, `notes.md#L3`,
-/// and `a:b/notes.md:12:5` in a folder with a mark in its own name. That is each stretch between
-/// two marks, and those from one of the first three marks to one of the last three, so a long
-/// text of marks takes little more room than its length.
-fn names_in(piece: &str) -> Vec<&str> {
-    let mark = |c: &char| {
-        ":#?@!+*%\\\u{201c}\u{201d}\u{2018}\u{2019}".contains(*c)
-            || c.is_control()
-            || get_general_category(*c) == GeneralCategory::Format
-    };
-    let marks: Vec<(usize, char)> = piece.char_indices().filter(|(_, c)| mark(c)).collect();
-    let starts = || std::iter::once(0).chain(marks.iter().map(|(at, c)| at + c.len_utf8()));
-    let ends = || std::iter::once(piece.len()).chain(marks.iter().rev().map(|(at, _)| *at));
-    let mut names: Vec<(usize, usize)> = starts()
-        .zip(marks.iter().map(|(at, _)| *at).chain([piece.len()]))
-        .collect();
-    if piece.len() <= LONGEST_PATH {
-        names.extend(
-            starts()
-                .take(4)
-                .flat_map(|start| ends().take(4).map(move |end| (start, end))),
-        );
+/// What a server's tool plainly names: each text as a whole, and each word of it that looks like a
+/// path or a file's name. There are other spellings; the card shows them to the user.
+fn named(input: &Value) -> Vec<String> {
+    let mut named = Vec::new();
+    for text in web::texts(input) {
+        let words = text
+            .split(|c: char| c.is_whitespace() || "\"'`,;=()<>[]{}|".contains(c))
+            .filter(|word| word.contains(['/', '.', '~']))
+            .map(|word| match word.trim_end_matches([':', '.', '!', '?']) {
+                // The dots of `..` are the path, not the end of a sentence.
+                end if end.is_empty() || end.ends_with('/') => word,
+                end => end,
+            });
+        named.extend(words.map(str::to_owned));
+        named.push(text.trim().to_owned());
     }
-    let mut names: Vec<&str> = names
-        .into_iter()
-        .filter(|(start, end)| {
-            // `c++/rust` names nothing at the disk's root; `x#/etc/hosts` may.
-            let named = !piece[..*start].ends_with(['!', '+', '*', '%', '\\'])
-                || !piece[*start..].starts_with('/');
-            start < end && named
-        })
-        .map(|(start, end)| &piece[start..end])
-        .collect();
-    // `-f.env`, `-f.env:12`
-    let options: Vec<&str> = std::iter::once(&piece)
-        .chain(&names)
-        .filter_map(|name| name.strip_prefix('-')?.get(1..))
-        .filter(|rest| !rest.is_empty() && !rest.contains(char::is_whitespace))
-        .collect();
-    names.extend(options);
-    names
-}
-
-/// Whether a piece reads as a file's name and not as a plain word of a sentence: "credentials"
-/// alone in the argument does, inside "rotate credentials" it does not.
-fn names_a_file(piece: &str, whole: &str) -> bool {
-    piece == whole.trim() || piece.contains(['.', '_', '/', '-', '~'])
+    named.sort();
+    named.dedup();
+    named
 }
 
 /// Whether the result of an allowed call shows a file with a secret's name (R-13d): Read's own

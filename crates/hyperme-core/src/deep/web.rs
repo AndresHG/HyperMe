@@ -134,27 +134,21 @@ enum Source {
 #[derive(Clone, Copy)]
 pub(super) enum Own<'a> {
     Nothing,
-    /// What this server answered itself, such as the id of a page it found.
-    Server(&'a str),
-    /// The same for the user's own mailbox or tracker, which may be searched with the words of
-    /// the material too (O-6).
+    /// What this server answered itself, such as the id of a page it found, and the words of the
+    /// material (O-6): the user's own mailbox or tracker.
     Mapped(&'a str),
     /// A link the web returned, whole ([`Seen::web_link`]).
     WebLink,
 }
 
 impl<'a> Own<'a> {
-    pub(super) fn server(name: Option<&'a str>) -> Self {
-        name.map_or(Self::Nothing, Self::Server)
-    }
-
     pub(super) fn mapped(name: Option<&'a str>) -> Self {
         name.map_or(Self::Nothing, Self::Mapped)
     }
 
     fn holds(self, from: &Source) -> bool {
         match (self, from) {
-            (Self::Server(own) | Self::Mapped(own), Source::Server(server)) => own == server,
+            (Self::Mapped(own), Source::Server(server)) => own == server,
             (Self::WebLink, Source::Web) => true,
             _ => false,
         }
@@ -272,7 +266,19 @@ impl Seen {
         {
             return Some(Carried::Key);
         }
-        let mut runs = outgoing.runs();
+        // Twice: as written, since a table or a password has few letters, and by letters and digits
+        // alone, since any mark may stand between words in an address (`the-first-words`).
+        let written: fn(char) -> bool = |c| !spacing(c);
+        [written, char::is_alphanumeric]
+            .into_iter()
+            .find_map(|compared| self.copied(outgoing, own, compared))
+    }
+
+    /// Where a copy in `outgoing` comes from, when only the characters `compared` count.
+    fn copied(&self, outgoing: &Outgoing, own: Own, compared: fn(char) -> bool) -> Option<Carried> {
+        let sent = outgoing.plain.iter().copied();
+        let sent: Vec<char> = sent.filter(|c| compared(*c)).collect();
+        let mut runs = runs(&sent);
         if matches!(own, Own::Mapped(_)) {
             // Its words may go, wherever else they stand; what goes on past them may not.
             for text in &self.material {
@@ -283,7 +289,7 @@ impl Seen {
                 }
             }
         }
-        let copied = |text: &String| shares_run(&runs, text);
+        let copied = |text: &String| shares_run(&runs, text, compared);
         if self.material.iter().any(copied) {
             return Some(Carried::Material);
         }
@@ -320,8 +326,7 @@ pub(super) fn check_link(address: &str, seen: &Seen) -> Result<(), Refusal> {
     check(&Outgoing::new(&Value::from(address))?, seen, own)
 }
 
-/// The checks of a call that reaches the web (R-14a, R-14b), or of a tool the owner listed, which
-/// may be sent back its own server's text (R-14c).
+/// The checks of a call that reaches the web (R-14a, R-14b).
 pub(super) fn check(outgoing: &Outgoing, seen: &Seen, own: Own) -> Result<(), Refusal> {
     if seen.full() {
         return Err(Refusal::TooMuchRead);
@@ -381,7 +386,7 @@ pub(super) fn public_https(address: &str) -> bool {
 
 /// Every string and number of a call's arguments, then the names of its fields: a text split
 /// over two arguments stays in one piece.
-pub(super) fn strings(value: &Value) -> Vec<String> {
+fn strings(value: &Value) -> Vec<String> {
     fn walk(value: &Value, out: &mut Vec<String>, names: &mut Vec<String>) {
         match value {
             Value::String(text) => out.push(text.clone()),
@@ -402,8 +407,7 @@ pub(super) fn strings(value: &Value) -> Vec<String> {
     out
 }
 
-/// The same, each also percent-decoded, and with `/` for `\`, when that changes it: a tool may do
-/// either.
+/// The same, each also percent-decoded when that changes it, since a tool may do so.
 pub(super) fn texts(value: &Value) -> Vec<String> {
     let mut texts = strings(value);
     let more: Vec<String> = texts
@@ -413,73 +417,7 @@ pub(super) fn texts(value: &Value) -> Vec<String> {
         .map(|(decoded, _)| decoded)
         .collect();
     texts.extend(more);
-    let slashes = texts.iter().filter(|text| text.contains('\\'));
-    let slashes: Vec<String> = slashes.map(|text| text.replace('\\', "/")).collect();
-    texts.extend(slashes);
     texts
-}
-
-/// The values that are an address for a tool that reaches the web: each in a field named so
-/// (`url`, `host`), where `intranet` alone is one, and in any field one that leads to this Mac.
-pub(super) fn address_fields(input: &Value) -> Vec<String> {
-    fn walk(value: &Value, named: bool, out: &mut Vec<String>) {
-        match value {
-            Value::Object(fields) => {
-                for (name, item) in fields {
-                    let name = fold(name);
-                    let names = [
-                        "url", "uri", "link", "href", "address", "host", "site", "domain",
-                    ];
-                    walk(item, named || names.iter().any(|n| name.contains(n)), out);
-                }
-            }
-            Value::Array(items) => items.iter().for_each(|item| walk(item, named, out)),
-            Value::String(text) if !text.is_empty() && (named || whole_address(text)) => {
-                let web = text
-                    .get(..4)
-                    .is_some_and(|s| s.eq_ignore_ascii_case("http"));
-                out.push(if text.contains("://") || (web && text.contains(':')) {
-                    text.clone()
-                } else {
-                    format!("https://{text}")
-                });
-            }
-            Value::Number(number) if named => out.push(format!("https://{number}")),
-            _ => {}
-        }
-    }
-    let mut out = Vec::new();
-    walk(input, false, &mut out);
-    out
-}
-
-/// Whether a text is an address by itself, whatever its field is called.
-fn whole_address(text: &str) -> bool {
-    !text.contains(char::is_whitespace)
-        && (text
-            .get(..4)
-            .is_some_and(|s| s.eq_ignore_ascii_case("http"))
-            && text.contains("://")
-            || leads_here(text))
-}
-
-/// Whether a text is one address on this Mac or a private network, with no `http`.
-fn leads_here(text: &str) -> bool {
-    let text = text.trim();
-    let site = text.split(['/', '\\', '?', '#']).next().unwrap_or_default();
-    let name = site
-        .rsplit('@')
-        .next()
-        .unwrap_or_default()
-        .split(':')
-        .next()
-        .unwrap_or_default()
-        .trim_end_matches('.');
-    let end = fold(name.rsplit('.').next().unwrap_or_default());
-    !text.contains(char::is_whitespace)
-        && (name.eq_ignore_ascii_case("localhost")
-            || (name.contains('.') && (PRIVATE.contains(&end.as_str()) || in_numbers(name, true)))
-            || in_numbers(site, false))
 }
 
 /// The arguments of a call that leaves the program, ready to compare.
@@ -489,8 +427,6 @@ pub(super) struct Outgoing {
     /// All of them joined, so text split over two arguments is still found: without case or
     /// spacing.
     plain: Vec<char>,
-    /// Only the letters and digits of `plain`: words stand in an address with any mark between.
-    letters: Vec<char>,
 }
 
 impl Outgoing {
@@ -510,12 +446,7 @@ impl Outgoing {
             .flat_map(plain)
             .filter(|c| !spacing(*c))
             .collect();
-        let letters = plain.iter().copied().filter(|c| compared(*c)).collect();
-        Ok(Outgoing {
-            texts,
-            plain,
-            letters,
-        })
+        Ok(Outgoing { texts, plain })
     }
 
     /// The web addresses in them, with or without `https://`.
@@ -582,13 +513,13 @@ impl Outgoing {
             .filter(|piece| is_random(piece))
             .collect()
     }
+}
 
-    /// Every run of [`LEAST`] to [`MOST`] characters, to look up.
-    fn runs(&self) -> HashSet<&[char]> {
-        (LEAST..=MOST)
-            .flat_map(|length| self.letters.windows(length))
-            .collect()
-    }
+/// Every run of [`LEAST`] to [`MOST`] characters, to look up.
+fn runs(sent: &[char]) -> HashSet<&[char]> {
+    (LEAST..=MOST)
+        .flat_map(|length| sent.windows(length))
+        .collect()
 }
 
 /// Letters of a key or token.
@@ -754,12 +685,6 @@ fn spacing(c: char) -> bool {
     c.is_whitespace() || c == '+'
 }
 
-/// Whether a character of a copy is compared: letters and digits, since any mark may stand between
-/// words (`the-first-words`).
-fn compared(c: char) -> bool {
-    c.is_alphanumeric()
-}
-
 /// A character as it is compared: without case or accent, full-width and other forms made
 /// plain, and nothing for one that no one sees, which could hide a copy.
 fn plain(c: char) -> impl Iterator<Item = char> {
@@ -799,7 +724,7 @@ fn ascii_digit(c: char) -> char {
 
 /// Whether [`COPIED`] characters in a row of `text` are in `runs`. A stretch of spaces counts
 /// as one character, and is not compared.
-fn shares_run(runs: &HashSet<&[char]>, text: &str) -> bool {
+fn shares_run(runs: &HashSet<&[char]>, text: &str, compared: fn(char) -> bool) -> bool {
     if runs.is_empty() {
         return false;
     }
