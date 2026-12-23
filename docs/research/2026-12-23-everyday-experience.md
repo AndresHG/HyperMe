@@ -8,7 +8,7 @@
 > **Alerts were decided elsewhere.** This note was written before
 > [spec 1291](../../specs/1291-alerts/spec.md) was approved (23 December 2026, not built yet). That
 > spec, not this note, holds for the alert at the hour, "Remind me later", the pause, and to-dos that
-> wait during a call. Sections 2.3, 5 and 7.5 and question 4 describe the state before it.
+> wait during a call. Sections 2.3, 5, 6 (row 5) and 7.5 and question 4 describe the state before it.
 
 Research, 23 December 2026, on master `d8988a1` (0.3.3 released, 0.3.4 on its way). It looks at the product as its user lives it and ends with a ranked shortlist for the
 owner. Not covered, because other threads have them: the phone app, meetings, deep runs, the
