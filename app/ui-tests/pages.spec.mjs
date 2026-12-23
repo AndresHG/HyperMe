@@ -754,7 +754,10 @@ async function historyScroller(page) {
     Object.defineProperty(main, 'scrollTop', { get() { return d.get.call(this); }, set(v) { window.__writes.push(v); d.set.call(this, v); } });
     const frame = () => new Promise((r) => requestAnimationFrame(() => setTimeout(r)));
     const top = () => main.getBoundingClientRect().top;
-    window.__scrollTo = async (y) => { d.set.call(main, y); await frame(); await frame(); };
+    // Under load WebKit can tell the page of a scroll a few frames late: a jump waits, up to 30
+    // frames, for the rows there to be drawn.
+    const drawn = () => [...document.querySelectorAll('#list .row')].some((r) => { const b = r.getBoundingClientRect(); return b.bottom > top() && b.top < main.getBoundingClientRect().bottom; });
+    window.__scrollTo = async (y) => { d.set.call(main, y); await frame(); await frame(); for (let i = 0; i < 30 && !drawn(); i++) await frame(); };
     window.__scrollUp = async (by, until) => {
       const seen = [];
       while (d.get.call(main) > until) {
@@ -824,6 +827,93 @@ test('history-jump-to-the-top-shows-the-first-row', async ({ page }) => {
   });
   expect(top).toEqual({ scrollTop: 0, first: 0, holes: 0 });
   expect(later).toEqual(top);
+});
+
+// An arrow key with height still waiting to go into the scroll: the row it selects is whole in
+// view, 8 px under the top, not off by that height.
+test('history-arrow-key-in-a-scroll-shows-the-row', async ({ page }) => {
+  await historyScroller(page);
+  await page.evaluate(() => window.__scrollTo(60000));
+  const { written, at, later } = await page.evaluate(async () => {
+    await window.__scrollUp(120, 52000);
+    const main = document.querySelector('main').getBoundingClientRect();
+    const row = [...document.querySelectorAll('#list .row')].find((r) => r.getBoundingClientRect().top >= main.top);
+    row.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+    window.__writes.length = 0;
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp' }));
+    await new Promise((r) => requestAnimationFrame(() => setTimeout(r)));
+    const at = () => Math.round((document.querySelector('.row.sel')?.getBoundingClientRect().top ?? NaN) - main.top);
+    const now = at();
+    const written = window.__writes.length;
+    await new Promise((r) => setTimeout(r, 500));
+    return { written, at: now, later: at() };
+  });
+  // One write puts the waiting height into the scroll, one shows the row: height was waiting.
+  expect(written).toBe(2);
+  expect(at).toBe(8);
+  expect(later).toBe(8);
+});
+
+// A new dictation comes on top with height still waiting to go into the scroll: the rows in view
+// move by the new row's own height only, then and once the scroll stops, and rows fill the view.
+test('history-new-dictation-in-a-scroll', async ({ page }) => {
+  await historyScroller(page);
+  await page.evaluate(() => window.__scrollTo(60000));
+  const { waiting, added, filled, settled } = await page.evaluate(async () => {
+    const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+    const frames = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r))));
+    const all = window.__mockOverrides.home_page({ before: null });
+    window.__mockOverrides.home_page = () => [{ ...all[0], id: 2001, text: 'A new one.' }, all[0]];
+
+    await window.__scrollUp(120, 52000);
+    window.__writes.length = 0;
+    const row = [...document.querySelectorAll('#list .row')].find((r) => r.getBoundingClientRect().top > 100);
+    const y = () => row.getBoundingClientRect().top;
+    const list = document.getElementById('list');
+    const tall = list.offsetHeight;
+    const was = y();
+    window.__mockEmit('home://changed', null);
+    await frames();
+    const waiting = window.__writes.length === 0;
+    const added = { moved: y() - was, grew: list.offsetHeight - tall };
+    const filled = [...document.querySelectorAll('#list .row')].at(-1).getBoundingClientRect().bottom >= document.querySelector('main').getBoundingClientRect().bottom;
+    await wait(500);
+    const settled = { moved: y() - was, writes: window.__writes.length };
+    return { waiting, added, filled, settled };
+  });
+  expect(waiting, 'height was still waiting when the dictation came').toBe(true);
+  expect(added).toEqual({ moved: 62, grew: 62 });
+  expect(filled).toBe(true);
+  expect(settled).toEqual({ moved: 62, writes: 1 });
+});
+
+// At the end of the list, rows that measured shorter than their estimate: the scroll is corrected
+// from where it was before the list got shorter, not from where that left it.
+test('history-end-of-the-list-keeps-place', async ({ page }) => {
+  await historyScroller(page);
+  await page.setViewportSize({ width: 1500, height: 600 });
+  // The rows in view in each frame, from the jump until the scroll has stopped.
+  const frames = await page.evaluate(async () => {
+    const main = document.querySelector('main');
+    const view = main.getBoundingClientRect();
+    await new Promise((r) => setTimeout(r, 300));
+    window.__writes.length = 0;
+    main.scrollBy(0, main.scrollHeight);
+    const frames = [];
+    for (const end = performance.now() + 700; performance.now() < end; ) {
+      await new Promise((r) => requestAnimationFrame(() => setTimeout(r)));
+      const rows = [...document.querySelectorAll('#list .row')].map((r) => [r.dataset.id, r.getBoundingClientRect()]);
+      frames.push({ at: main.scrollTop, to: window.__writes[0], ys: Object.fromEntries(rows.filter(([, b]) => b.bottom > view.top && b.top < view.bottom).map(([id, b]) => [id, b.top])) });
+    }
+    return frames;
+  });
+  const i = frames.findIndex((f) => f.to !== undefined);
+  expect(i).toBeGreaterThan(0);
+  const [before, after] = [frames[i - 1], frames[i]];
+  expect(after.to - before.at, 'the rows above measured shorter').toBeLessThan(-20);
+  const kept = Object.keys(before.ys).filter((id) => id in after.ys);
+  expect(kept.length).toBeGreaterThan(3);
+  expect(kept.filter((id) => Math.abs(after.ys[id] - before.ys[id]) > 1)).toEqual([]);
 });
 
 // Review of PR 1198 (#1191 AC-2): the day labels are cached, but not past midnight. History open
