@@ -6,7 +6,8 @@
 //! last change can be unfinished. Its edits say what each line was and what it becomes, so
 //! finishing it is applying them again.
 
-use std::io::{Read as _, Seek as _, SeekFrom, Write as _};
+use std::collections::HashSet;
+use std::io::{BufRead, BufReader, Read as _, Seek as _, SeekFrom, Write as _};
 use std::path::{Component, Path, PathBuf};
 
 use hyperme_core::knowledge::change::{Change, NewPage, PageEdit};
@@ -304,6 +305,48 @@ impl<D: Disk> KnowledgeStore<D> {
         serde_json::from_value(last["change"].take())
             .map(Some)
             .map_err(|_| StoreError::BrokenLog)
+    }
+
+    /// A change by its id, for the one undo that Commands and Learned share (R-14).
+    pub fn change(&self, id: &str) -> Result<Option<Change>, StoreError> {
+        let mut found = None;
+        self.each_change(|change| {
+            if change.id == id {
+                found = Some(change);
+            }
+        })?;
+        Ok(found)
+    }
+
+    /// Fingerprints of the facts the user struck, which are not learned again (R-14).
+    pub fn struck(&self) -> Result<HashSet<String>, StoreError> {
+        let mut struck = HashSet::new();
+        self.each_change(|change| {
+            struck.extend(change.struck);
+            for back in change.unstruck {
+                struck.remove(&back);
+            }
+        })?;
+        Ok(struck)
+    }
+
+    /// Every change in the log, oldest first, one line in memory at a time.
+    fn each_change(&self, mut each: impl FnMut(Change)) -> Result<(), StoreError> {
+        let Some(path) = self.own_file(LOG)? else {
+            return Ok(());
+        };
+        let file = std::fs::File::open(path).map_err(StoreError::Disk)?;
+        for line in BufReader::new(file).split(b'\n') {
+            let line = line.map_err(StoreError::Disk)?;
+            // A line that is not whole is what a crash left; the next recovery cuts it off.
+            let Ok(mut entry) = serde_json::from_slice::<Value>(&line) else {
+                continue;
+            };
+            if let Ok(change) = serde_json::from_value(entry["change"].take()) {
+                each(change);
+            }
+        }
+        Ok(())
     }
 
     /// Makes one change (R-3, R-4). Nothing is written unless every page can take it.

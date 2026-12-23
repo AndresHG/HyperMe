@@ -261,15 +261,32 @@ pub fn facts(text: &str) -> Vec<(String, Placed)> {
         .collect()
 }
 
+/// Every line of a list in the two parts, with its id if it has one: a line without is one the user
+/// typed (R-16).
+pub fn lines_of_facts(text: &str) -> Vec<(Option<String>, Placed)> {
+    let line = |l: &Line<'_>| {
+        let line = bare(l.text).to_owned();
+        let section = l.section.filter(|_| line.starts_with("- "))?;
+        Some((fact_id(l.text).map(str::to_owned), Placed { section, line }))
+    };
+    lines(text).iter().filter_map(line).collect()
+}
+
 /// Applies one edit to a page's text. The header must be readable (R-4).
 pub fn apply(text: &str, edit: &LineEdit) -> Result<Applied, BrokenHeader> {
     header(text)?;
     let all = lines(text);
     let is =
         |l: &Line<'_>, p: &Placed| l.section == Some(p.section) && bare(l.text) == bare(&p.line);
+    // A line the user typed has no id until this edit gives it one: it is known by its words.
+    let typed = edit
+        .from
+        .as_ref()
+        .filter(|from| fact_id(&from.line).is_none());
     let mut there = all
         .iter()
-        .filter(|l| l.section.is_some() && fact_id(l.text) == Some(&edit.fact))
+        .filter(|l| l.section.is_some())
+        .filter(|l| fact_id(l.text) == Some(&edit.fact) || typed.is_some_and(|from| is(l, from)))
         .peekable();
     let done = match &edit.to {
         Some(to) => there.clone().any(|l| is(l, to)),

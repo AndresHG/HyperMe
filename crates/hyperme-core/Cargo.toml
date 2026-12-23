@@ -55,6 +55,9 @@ tempfile = "3.27"
 # 12). Reading only: HyperMe never writes a header back through it. No unsafe parser in C, limits on
 # hostile input; `serde_yaml` is no longer kept. MIT OR Apache-2.0.
 serde-saphyr = { version = "3.1", default-features = false, features = ["deserialize"] }
+# The fingerprint of a fact the user struck, kept in place of its words (knowledge/fact.rs, spec
+# 12 R-14). Already in the tree through the providers' sign-in; MIT OR Apache-2.0.
+sha2 = "0.11.0"
 
 # Keeps a file's Finder tags when it is replaced whole (safe_write.rs): the standard library has no
 # extended attributes. Small, widely used (tar); MIT OR Apache-2.0.

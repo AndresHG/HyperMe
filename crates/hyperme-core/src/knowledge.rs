@@ -2,5 +2,7 @@
 //! network; `hyperme-platform`'s `knowledge_store` keeps them on disk.
 
 pub mod change;
+pub mod fact;
 pub mod page;
+pub mod private;
 pub mod who;

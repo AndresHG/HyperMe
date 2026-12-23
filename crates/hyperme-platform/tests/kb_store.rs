@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use hyperme_core::knowledge::change::{Change, NewPage, PageEdit};
+use hyperme_core::knowledge::fact::{Fact, Page, fingerprint, strike, undo};
 use hyperme_core::knowledge::page::{LineEdit, Placed, Section};
 use hyperme_platform::knowledge_store::{Disk, KnowledgeStore, OnDisk, StoreError};
 
@@ -78,6 +79,7 @@ fn change(id: &str) -> Change {
                 now("- starts in March ^f5t2w8k1nb"),
             ),
         ],
+        ..Change::default()
     }
 }
 
@@ -623,4 +625,48 @@ fn a_full_disk_is_finished_later() {
     assert!(done.left.is_empty());
     assert_eq!(done.written.len(), 3);
     assert!(own.exists());
+}
+
+/// AC-7, R-14: a change is undone by its id alone, once however often it is asked; one edited since
+/// is refused; what was struck is known from the log, until that is undone.
+#[test]
+fn undone_by_its_id() {
+    let root = folder("undo");
+    let mut store = KnowledgeStore::new(&root, "this-mac");
+    let text = store.read(ALEX).unwrap();
+    let page = Page {
+        id: "alex",
+        path: ALEX,
+        text: &text,
+    };
+    let fact = Fact::read(OLD).unwrap();
+    store
+        .commit(&strike(&fact, page, "2026-12-23", "c1", ""))
+        .unwrap();
+    assert!(
+        store
+            .struck()
+            .unwrap()
+            .contains(&fingerprint("prefers a call"))
+    );
+    assert_eq!(store.change("c9").unwrap(), None);
+
+    let back = undo(&store.change("c1").unwrap().unwrap(), "c2", "");
+    let struck = store.read(ALEX).unwrap();
+    std::fs::write(root.join(ALEX), struck.replace("a call", "a letter")).unwrap();
+    assert!(matches!(
+        store.commit(&back),
+        Err(StoreError::ChangedMeanwhile(_))
+    ));
+    std::fs::write(root.join(ALEX), struck).unwrap();
+    assert_eq!(store.commit(&back).unwrap().written, [ALEX]);
+    assert!(
+        store
+            .read(ALEX)
+            .unwrap()
+            .contains(&format!("## Now\n{OLD}\n"))
+    );
+    assert!(store.struck().unwrap().is_empty());
+    let again = undo(&store.change("c1").unwrap().unwrap(), "c3", "");
+    assert_eq!(store.commit(&again).unwrap().written, [""; 0]);
 }

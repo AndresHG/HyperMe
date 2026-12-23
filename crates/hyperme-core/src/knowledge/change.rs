@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use super::page::LineEdit;
 
 /// One change, whole or absent after a crash. The caller gives the id and the time.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Change {
     pub id: String,
     /// RFC 3339.
@@ -14,6 +14,12 @@ pub struct Change {
     pub new_pages: Vec<NewPage>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub edits: Vec<PageEdit>,
+    /// Fingerprints of facts the user said are wrong: the same words are not learned again (R-14).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub struck: Vec<String>,
+    /// Those an undo takes off again.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unstruck: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
