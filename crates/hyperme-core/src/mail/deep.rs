@@ -7,7 +7,7 @@ use time::Date;
 use crate::deep::Private;
 use crate::deep::result::ResultSchema;
 use crate::deep::run::Part;
-use crate::deep::web::{looks_like_key, unseen};
+use crate::deep::web::{few_marks, looks_like_key, unseen};
 use crate::mail::draft::{self, EMAIL_STYLE, ReadForReply};
 use crate::mail::{MailParts, one_line, wrap};
 use crate::sync::{Fence, ThreadMessage};
@@ -140,11 +140,11 @@ pub fn reply(result: &Value) -> Option<DeepReply> {
 fn visible(text: &str) -> String {
     let emoji = |c| matches!(c, '\u{FE0E}' | '\u{FE0F}');
     let seen: String = text.chars().filter(|c| emoji(*c) || !unseen(*c)).collect();
-    crate::sync::shown(&seen)
+    crate::sync::shown(&few_marks(&seen))
 }
 
 /// The same for the reply, whose spaces could say something too: none at the end of a line, one
-/// between words, and before the first one at most eight, two for each tab.
+/// between words, and before the first one at most eight, two for each tab. One empty line at a time.
 fn visible_body(text: &str) -> String {
     let line = |line: &str| {
         let indent = line.chars().map_while(|c| match c {
@@ -159,11 +159,10 @@ fn visible_body(text: &str) -> String {
         }
         format!("{:indent$}{}", "", words.join(" "))
     };
-    visible(text)
-        .lines()
-        .map(line)
-        .collect::<Vec<_>>()
-        .join("\n")
+    let mut lines: Vec<String> = visible(text).lines().map(line).collect();
+    // Text below many empty lines is out of sight on the card.
+    lines.dedup_by(|next, last| next.is_empty() && last.is_empty());
+    lines.join("\n")
 }
 
 /// Text the mail may have shaped, as one plain line of the card: nothing hidden or reordered in
@@ -340,6 +339,7 @@ mod tests {
             "\u{2800}\u{fe0f}",
             "\u{f860}\u{f861}\u{fffc}",
             "\u{e00}\u{a48d}",
+            "\u{335}\u{336}\u{20dd}",
             " \t \u{2003}\u{a0}",
         ] {
             let hidden = hidden.repeat(100);
@@ -349,6 +349,12 @@ mod tests {
             let body = super::reply(&given).unwrap().body;
             assert_eq!(body, "Hi\nBye now", "{hidden:?}");
         }
+        // Nor below blank lines, where the card ends as if the reply did.
+        let given = json!({
+            "body": format!("Hi\n\nBye{}more", "\n \n".repeat(200)), "sources": [], "open_questions": [],
+        });
+        let body = super::reply(&given).unwrap().body;
+        assert_eq!(body, "Hi\n\nBye\n\nmore");
     }
 
     /// The contract check on 2.1.352: a run does not read the project's rules by itself.
