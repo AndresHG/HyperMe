@@ -4525,6 +4525,7 @@ mod draft_card_tests {
         let (second, _) = slot.arm("second");
         assert!(second_of(Some(&card), &mut slot, None, second).is_none());
         assert!(second_of(None, &mut slot, None, second).is_none());
+        assert!(second_of(Some(&card), &mut slot, None, first).is_none());
         assert_eq!(slot.current(), Some(second), "it keeps its step");
     }
 

@@ -659,6 +659,30 @@ fn a_leftover_is_ended_only_if_it_is_the_same_process() {
     assert!(!note.exists());
 }
 
+/// AC-50f: a leftover that will not end when asked is ended all the same.
+#[test]
+fn a_stubborn_leftover_is_ended() {
+    use std::os::unix::process::CommandExt;
+    let folder = Folder::new();
+    let note = folder.0.join("run.json");
+    let mut child = std::process::Command::new("/bin/sh")
+        .args(["-c", "trap '' TERM; echo on; while :; do sleep 1; done"])
+        .stdout(Stdio::piped())
+        .process_group(0)
+        .spawn()
+        .unwrap();
+    // The trap is set by then.
+    let mut on = [0; 3];
+    std::io::Read::read_exact(child.stdout.as_mut().unwrap(), &mut on).unwrap();
+    let leader = Leftover::of(child.id() as libc::pid_t).unwrap();
+    leader.write(&note).unwrap();
+    let waits = std::thread::spawn(move || child.wait().unwrap());
+    assert!(end_leftover(&note));
+    let ended = waits.join().unwrap();
+    let signal = std::os::unix::process::ExitStatusExt::signal(&ended);
+    assert_eq!(signal, Some(libc::SIGKILL));
+}
+
 /// AC-50f: a tool server that outlives the run it belonged to is ended, though the leader is gone;
 /// another process with a number that was written down is not.
 #[tokio::test]

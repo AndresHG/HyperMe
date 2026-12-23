@@ -2148,6 +2148,14 @@ mod tests {
         assert!(writes.ended(id).is_some());
         writes.cancel();
         assert!(!writes.landing() && writes.looks(id, quick()).is_err());
+        // The end of a run that was stopped takes nothing from the one after it, and a quick
+        // draft's write can always be closed.
+        let next = writes.begin("google:personal").expect("starts");
+        assert!(writes.looks(next, quick()).is_ok());
+        assert!(writes.ended(id).is_none() && writes.ended(next).is_some());
+        assert!(writes.delivered(next));
+        writes.begin("google:personal").expect("starts");
+        assert!(!writes.landing());
     }
 
     /// The quick draft a deep one is asked from, on its card, and its command.
