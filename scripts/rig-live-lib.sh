@@ -1274,21 +1274,36 @@ night_word() { # <checks> <final report> <unreliable> <quarantined>
 # travel, or the flick was not cold and is not measured (a long momentum that ends over warm rows
 # is still measured). In every frame the rows neither overlap
 # nor leave a gap in the viewport; between frames the first row in view never moves against the
-# flick (FLICK_SLACK_PT); <cold> covers at least FLICK_MIN_SHARE of <up>'s distance, so measuring
+# flick (FLICK_SLACK_PT), nor jumps with it (FLICK_JUMP_PT, below); <cold> covers at least FLICK_MIN_SHARE of <up>'s distance, so measuring
 # rows on the way does not cut the momentum short. A flick that moved under FLICK_MIN_PT, or a
 # recording with too few frames, is not measured.
+#
+# A jump with the flick (#1273): the list corrects its rows and its scroll position in one step, so
+# a correction kept leaves the rows moving as the flick does and only the scroll position is off the
+# flick's step; one whose scroll was lost leaves the scroll position on the flick's step and the
+# rows off it. So in a pair of frames where the row's move and the scroll's differ by over
+# FLICK_JUMP_PT, the row's must be the nearer of the two to a step of the flick: one of the three
+# pairs before or after where both agree, twice that (a frame dropped; the least likely) or none (a
+# frame with no scroll). A correction as large as the step itself cannot be told: red. It holds near the top too, where the list corrects while the scroll runs, and for the
+# list before #1273, which corrected in any frame.
 FLICK_SLACK_PT=0.5
+FLICK_JUMP_PT=1.5
 FLICK_MIN_PT=200
 FLICK_MIN_SHARE=0.9
 FLICK_MIN_COLD=0.5
 flick_stats() { # <recording> <direction 1|-1>
-  jq -c --argjson dir "$2" --argjson slack "$FLICK_SLACK_PT" '
+  jq -c --argjson dir "$2" --argjson slack "$FLICK_SLACK_PT" --argjson jump "$FLICK_JUMP_PT" '
     def tops: map({key: .[0], value: .[1]}) | from_entries;
     .frames as $f
     | [range(1; $f | length) as $i
         | ($f[$i - 1][5] | tops) as $a | ($f[$i][5] | tops) as $b
         | ([$f[$i - 1][5][] | select(.[1] >= 0) | .[0] | select($b[.] != null)] | first) as $k
-        | if $k == null then {lost: $i} else {i: $i, moved: ($a[$k] - $b[$k])} end] as $pairs
+        | if $k == null then {lost: $i} else {i: $i, moved: ($a[$k] - $b[$k]), scrolled: ($f[$i][1] - $f[$i - 1][1])} end] as $pairs
+    | [$pairs[] | select(.moved != null and (.moved | fabs) > $slack and (.moved - .scrolled | fabs) > $jump)
+        | . as $p
+        | ([$pairs[] | select(.moved != null and (.i - $p.i | fabs) <= 3 and (.moved - .scrolled | fabs) <= $jump) | [.moved, 0], [2 * .moved, $jump]] + [[0, 0]]) as $steps
+        | def off($pt): [$steps[] | (.[0] - $pt | fabs) + .[1]] | min; .
+        | select(off($p.moved) >= off($p.scrolled))] as $jumps
     | [$f | to_entries[] | .key as $i | .value as $fr
         | ($fr[5] | sort_by(.[1])) as $e
         | ([$fr[3], 0] | max) as $lo | ([$fr[4], $fr[2]] | min) as $hi
@@ -1302,6 +1317,7 @@ flick_stats() { # <recording> <direction 1|-1>
        moved: ([$pairs[] | .moved // 0] | add // 0),
        lost: ([$pairs[] | select(.lost)] | length),
        against: ([$pairs[] | select(.moved != null and .moved * $dir < -$slack)] | first),
+       jumped: ($jumps | first),
        bad: ($bad | first), badcount: ($bad | length)}' "$1" 2> /dev/null
 }
 flick_verdict() { # <down> <up> <cold> <seen>
@@ -1349,6 +1365,10 @@ flick_verdict() { # <down> <up> <cold> <seen>
     fi
     if [ "$(jq '.against != null' <<< "$stats")" = true ]; then
       jq -r --arg n "$name" '"\($n): the row in view moved \(.against.moved) pt against the flick at frame \(.against.i)"' <<< "$stats"
+      red=1
+    fi
+    if [ "$(jq '.jumped != null' <<< "$stats")" = true ]; then
+      jq -r --arg n "$name" '"\($n): the row in view moved \(.jumped.moved) pt where the list scrolled \(.jumped.scrolled) at frame \(.jumped.i): a correction of the scroll was lost"' <<< "$stats"
       red=1
     fi
     if [ "$(jq '.bad != null' <<< "$stats")" = true ]; then
