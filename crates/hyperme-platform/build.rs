@@ -35,6 +35,7 @@ mod mac {
         "hm_bubble_set_sheet_open",
         "hm_bubble_set_activity",
         "hm_bubble_set_level",
+        "hm_bubble_set_countdown",
         "hm_bubble_set_drag_probe",
         "hm_bubble_focus",
         // Spec 1049: the native quick panel (QuickPanelCInterface.swift, interface.md).

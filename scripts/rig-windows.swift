@@ -3,7 +3,8 @@
 //
 //   swift scripts/rig-windows.swift list
 //       One line per window, tab-separated: number, owner pid, owner name, layer, on screen (1 or
-//       0), x, y, width, height (points), name. A window's name is visible only to a process
+//       0), x, y, width, height (points), name; the windows on screen first, front to back, then
+//       the others. A window's name is visible only to a process
 //       allowed to record the screen: on a hosted runner the job's shell is (the image grants
 //       bash), so the names of the app's windows are read.
 //   swift scripts/rig-windows.swift colours FILE.png [SKIP_TOP]
@@ -14,6 +15,9 @@
 //       One line for scripts/rig-live-lib.sh's look_verdict (spec 671 AC-31): `diff N TOTAL`, the
 //       pixels whose red, green, blue or alpha differ by more than 24 of 255, of all; `size WxH
 //       WxH` when the two differ in size; `no-capture` or `no-approved` when one cannot be read.
+//   swift scripts/rig-windows.swift words FILE.png…
+//       The words macOS's own text recogniser reads in each image, one line an image (#1233: the countdown in
+//       Hyper's pill). The image is read four times larger: the digits are 13 points tall.
 //   rig-windows frames PID SECONDS OUT.tsv
 //       Spec 1049, slice 1: the frame sampler of live::panel_follows_drag (AC-6). For SECONDS, at
 //       60 a second (the runner display's rate), Hyper's window (the app's square window of 64 to
@@ -32,13 +36,18 @@ import AppKit
 import CoreGraphics
 import Foundation
 import ImageIO
+import Vision
 
 func list() {
-    let options: CGWindowListOption = [.optionAll]
-    guard let windows = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] else {
+    // Only the on-screen list comes front to back; `.optionAll` has no order, and read as one it said
+    // Home was over a window that was over Home (#1244). So: the on-screen windows, then the rest.
+    guard let shown = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]],
+          let all = CGWindowListCopyWindowInfo([.optionAll], kCGNullWindowID) as? [[String: Any]] else {
         FileHandle.standardError.write("the window server gave no list\n".data(using: .utf8)!)
         exit(1)
     }
+    let numbers = Set(shown.compactMap { $0[kCGWindowNumber as String] as? Int })
+    let windows = shown + all.filter { !numbers.contains($0[kCGWindowNumber as String] as? Int ?? -1) }
     for window in windows {
         let number = window[kCGWindowNumber as String] as? Int ?? -1
         let pid = window[kCGWindowOwnerPID as String] as? Int ?? -1
@@ -108,6 +117,32 @@ func colours(_ path: String, skipTop: Int) {
         i += 4
     }
     print(seen.count)
+}
+
+func words(_ path: String) {
+    guard let source = CGImageSourceCreateWithURL(URL(fileURLWithPath: path) as CFURL, nil),
+          let image = CGImageSourceCreateImageAtIndex(source, 0, nil),
+          let context = CGContext(data: nil, width: image.width * 4, height: image.height * 4,
+                                  bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else {
+        FileHandle.standardError.write("cannot read \(path)\n".data(using: .utf8)!)
+        exit(1)
+    }
+    let all = CGRect(x: 0, y: 0, width: context.width, height: context.height)
+    context.setFillColor(CGColor(gray: 0, alpha: 1))
+    context.fill(all)
+    context.interpolationQuality = .high
+    context.draw(image, in: all)
+    let request = VNRecognizeTextRequest()
+    request.recognitionLevel = .accurate
+    request.usesLanguageCorrection = false
+    do {
+        try VNImageRequestHandler(cgImage: context.makeImage()!).perform([request])
+    } catch {
+        FileHandle.standardError.write("\(error)\n".data(using: .utf8)!)
+        exit(1)
+    }
+    print((request.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(separator: " "))
 }
 
 /// The bounds of these windows, top-left points, in one call to the window server.
@@ -218,8 +253,9 @@ case "frames" where arguments.count == 5:
     frames(pid: pid, seconds: seconds, out: arguments[4])
 case "colours" where arguments.count == 3: colours(arguments[2], skipTop: 0)
 case "colours" where arguments.count == 4: colours(arguments[2], skipTop: Int(arguments[3]) ?? 0)
+case "words" where arguments.count >= 3: arguments.dropFirst(2).forEach(words)
 case "compare" where arguments.count == 4: compare(arguments[2], arguments[3])
 default:
-    FileHandle.standardError.write("usage: rig-windows.swift list | colours FILE.png [SKIP_TOP] | compare CAPTURE.png APPROVED.png | frames PID SECONDS OUT.tsv\n".data(using: .utf8)!)
+    FileHandle.standardError.write("usage: rig-windows.swift list | words FILE.png… | colours FILE.png [SKIP_TOP] | compare CAPTURE.png APPROVED.png | frames PID SECONDS OUT.tsv\n".data(using: .utf8)!)
     exit(2)
 }

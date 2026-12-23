@@ -85,6 +85,8 @@ mkdir -p "$work/look" "$work/run3"
 swiftc -O "$root/scripts/rig-windows.swift" -o "$work/rig-windows" 2> "$work/rig-windows-build.txt" \
   || say "#   scripts/rig-windows.swift did not compile; the window list and captures are not taken"
 rw() { "$work/rig-windows" "$@"; }
+rw list > "$work/order.tsv" 2> /dev/null
+windows_in_order "$work/order.tsv" || say "#   the window list is not front to back: what is over what cannot be told (#1244)"
 # Every real click, double-click and drag goes through `logged_gesture`: before and after it, the
 # window under the point, the app in front, and whether macOS's "Click wallpaper to reveal desktop"
 # window is up (clicks.tsv). After each check, the same for the screen (after-checks.tsv). On the
@@ -285,13 +287,16 @@ fixture_under() {
   case "$(window_at "$work/front-windows.tsv" "$1" "$2")" in *"'Rig live fixture'") return 0 ;; esac
   return 1
 }
+# The middle of the fixture's text field, "x y", from its ready line.
+field_centre() {
+  sed -n 's/^ready .* field=\([0-9-]*\),\([0-9-]*\),\([0-9]*\),\([0-9]*\).*/\1 \2 \3 \4/p' "$flog" | head -1 \
+    | awk '{ print $1 + int($3 / 2), $2 + int($4 / 2) }'
+}
 # front: a real click in the fixture's text field, so it is in front and key whatever the app's
 # start did, then the caret at the end of its text.
 front() {
-  local field
-  field=$(sed -n 's/^ready .* field=\([0-9-]*\),\([0-9-]*\),\([0-9]*\),\([0-9]*\).*/\1 \2 \3 \4/p' "$flog" | head -1)
-  # shellcheck disable=SC2086 # four numbers
-  set -- $field
+  # shellcheck disable=SC2046 # two numbers
+  set -- $(field_centre)
   # Its window over any other (Home fitted onto the runner's display covers the field, #1061), so
   # the click lands on the field; the click itself brings the fixture to the front.
   # The fixture reads its control file every 100 ms; the click's pointer move waits 300 ms before
@@ -300,10 +305,10 @@ front() {
   # Only on the fixture's own window: a click on the wallpaper reveals the desktop, which pushes
   # every window off screen and turns each later check red (the live night of 21 December 2026:
   # on the retry the fixture's window was not on screen under its field, run 50796626271).
-  if until_n 3 fixture_under $(($1 + $3 / 2)) $(($2 + $4 / 2)); then
-    "$gesture" click $(($1 + $3 / 2)) $(($2 + $4 / 2))
+  if until_n 3 fixture_under "$1" "$2"; then
+    "$gesture" click "$1" "$2"
   else
-    say "#   front: no click; under the fixture's field at $(($1 + $3 / 2)) $(($2 + $4 / 2)) is $(window_at "$work/front-windows.tsv" $(($1 + $3 / 2)) $(($2 + $4 / 2))), not the fixture's window"
+    say "#   front: no click; under the fixture's field at $1 $2 is $(window_at "$work/front-windows.tsv" "$1" "$2"), not the fixture's window"
   fi
   sleep 1
   fx "focus text"
@@ -653,6 +658,49 @@ fi
 report_check focus_stays focus_verdict "$flog" "$expect" "$fixture_pid_logged"
 report_check native_look look_verdict "$look_results"
 
+# --- Run 2d: a dictation at its limit (#1233) -----------------------------------------------------
+
+# One press held past a limit of 30 s: Hyper's own window captured for 65 s, from before the press
+# to after the end, then the words in each capture read by macOS's recogniser. Read afterwards, in
+# one process: the recogniser is slow to start, and would leave seconds out.
+countdown="$work/countdown"
+mkdir -p "$countdown"
+: > "$countdown/readings.tsv"
+front
+if start_app countdown "data_dir = \"$countdown/data\"
+logs_dir = \"$countdown/logs\"
+max_length_s = 30
+[speech]
+transcript = \"remind me to water the plants on friday\"
+delay_ms = 120
+[cleanup]
+text = \"$cleaned\"
+[[keys]]
+at_ms = 20000
+hold_ms = 40000"; then
+  ends=$(($(now_ms) + 65000))
+  i=1000
+  shots=()
+  while [ "$(now_ms)" -lt "$ends" ]; do
+    i=$((i + 1))
+    rw list > "$countdown/windows.tsv" 2> /dev/null
+    if n=$(bubble_window "$countdown/windows.tsv" "$pid") \
+      && screencapture -x -o -l "$n" "$countdown/$i.png" 2> /dev/null; then
+      size=$(awk -F'\t' -v n="$n" '$1 == n { print $8 "\t" $9 }' "$countdown/windows.tsv")
+      printf '%s\t%s\n' "$(now_ms)" "$size" >> "$countdown/captures.tsv"
+      shots+=("$countdown/$i.png")
+    fi
+    sleep 0.25
+  done
+  if [ "${#shots[@]}" -gt 0 ] && rw words "${shots[@]}" > "$countdown/words.txt" 2> /dev/null; then
+    paste "$countdown/captures.tsv" "$countdown/words.txt" > "$countdown/readings.tsv"
+  fi
+else
+  say "#   run 2d: the rig build's driver did not answer in 60 s"
+fi
+stop
+report_check bubble_countdown bubble_countdown_verdict "$countdown/readings.tsv"
+
 # --- Run 2b: a Dock click (#1028) ------------------------------------------------------------------
 
 # Run 1's history, so History has dictations to correct. The walkthrough off: the runner grants no
@@ -673,6 +721,18 @@ home_shown() { [ "$(js home "return document.visibilityState")" = '"visible"' ];
 home_hidden() { [ "$(js home "return document.visibilityState")" = '"hidden"' ]; }
 # The front app's pid in a state line the fixture wrote.
 front_of() { grep "^state $1 " "$flog" | tail -1 | sed -n 's/.* front=\([0-9]*\).*/\1/p'; }
+# home_up: Home has come to the front and stays there, looked at twice 0.5 s apart (home_settled).
+# shellcheck disable=SC2329 # called through until_n
+home_up() {
+  local tag="up-$RANDOM"
+  rw list > "$work/home-windows.tsv" 2> /dev/null
+  sleep 0.5
+  rw list > "$work/home-windows-later.tsv" 2> /dev/null
+  fx "state $tag"
+  sleep 0.5
+  # shellcheck disable=SC2046 # two numbers
+  home_settled "$work/home-windows.tsv" "$work/home-windows-later.tsv" "$pid" "$(front_of "$tag")" $(field_centre)
+}
 # come_back <dock|switch|click>: the fixture in front (its own log says so), then the way back a
 # person takes: a real click on the app's Dock tile, a real ⌘Tab, or a real click on Home's title
 # strip; then the app in front. Otherwise the reason.
@@ -725,6 +785,8 @@ delay_ms = 120
 [cleanup]
 text = \"$cleaned\""; then
   if dock_why=$(open_correction); then
+    # The fixture is raised once, so only after Home has come up (#1244).
+    until_n 10 home_up || say "#   run 2b: Home not in front over the fixture's field at rest in about 30 s"
     home_frame=$("$gesture" frame "$pid" 2>&1)
     dock_open=$(came_back dock)
     # The owner's question of 17 December: ⌘Tab and a click on Home keep it too.
@@ -781,6 +843,154 @@ data_dir=""
 report_check dock_click_keeps_home dock_verdict "$dock_open" "$dock_minimised" "$dock_closed" "$dock_switched" "$dock_clicked"
 report_check home_on_screen home_on_screen_verdict "$home_frame" "40 720 480"
 
+# --- Run 2f: real trackpad flicks in History and on the calendar (#1191) -----------------------
+
+# A start of its own with 1,000 dictations of many lengths seeded in its history (30 to 120 words,
+# so a page of 50 is several thousand points tall), so the list is long and the flick up from deep
+# in it crosses rows never drawn; Home opens on History
+# (HYPERME_OPEN_HOME) at a place on the display, brought forward with a real click on its title.
+# The page records itself once a frame while `gesture scroll` posts a flick (the finger's phases,
+# then the momentum's): down over rows not yet drawn, back up over the rows it measured, and up
+# from deep in the list over rows never drawn (flick_verdict). Then the calendar's grid gets a
+# flick of its own (calendar_flick_verdict). Recordings and the helper's events in flick/.
+flick="$work/flick"
+data_dir="$flick/data"
+mkdir -p "$data_dir/history"
+printf '{"x":60,"y":40,"width":900,"height":680}' > "$data_dir/home-window.json"
+flick_down="$flick/down.json"
+flick_up="$flick/up.json"
+flick_cold="$flick/cold.json"
+flick_cal="$flick/calendar.json"
+flick_seen="$flick/seen.json"
+history_seed_sql "$(($(date +%s) * 1000))" > "$flick/seed.sql"
+flick_ready=""
+sqlite3 "$data_dir/history/history.sqlite3" < "$flick/seed.sql" 2> "$flick/seed.txt" || flick_ready="the history could not be seeded: $(head -1 "$flick/seed.txt")"
+# flick_point <selector>: the global point at the middle of that element of Home's page: Home's
+# window frame from the gesture helper, its title strip the frame's height less the page's.
+flick_point() {
+  local fx fy fh rest at
+  read -r fx fy _ fh rest <<< "$("$gesture" frame "$pid" 2> /dev/null)"
+  at=$(js home "const b = document.querySelector('$1')?.getBoundingClientRect(); return b ? [b.left + b.width / 2, b.top + b.height / 2, innerHeight].join(' ') : ''" | jq -r .)
+  [ -n "$at" ] && [[ "${fh:-}" =~ ^[0-9]+$ ]] || return 1
+  # shellcheck disable=SC2086 # three numbers
+  set -- $at
+  awk -v fx="$fx" -v fy="$fy" -v fh="$fh" -v x="$1" -v y="$2" -v ih="$3" 'BEGIN { printf "%d %d\n", fx + x, fy + (fh - ih) + y }'
+}
+# The page's own record of a flick, once a frame (a readout for this check only): History's rows
+# and day headings in view, or the calendar window's top in hours.
+history_recorder="const main = document.querySelector('main'); const r = window.__flick = {frames: [], wheel: 0, on: true};
+  r.count = () => r.wheel++; main.addEventListener('wheel', r.count, {passive: true});
+  const tick = () => { if (!r.on) return; const m = main.getBoundingClientRect(); const l = document.getElementById('list').getBoundingClientRect(); const els = [];
+    for (const e of document.querySelectorAll('#list .row, #list .day')) { const b = e.getBoundingClientRect(); const top = b.top - m.top;
+      if (top + b.height > 0 && top < m.height) els.push([e.dataset.id ? 'r' + e.dataset.id : 'd' + e.textContent, Math.round(top * 10) / 10, Math.round(b.height * 10) / 10]); }
+    r.frames.push([Math.round(performance.now()), Math.round(main.scrollTop), Math.round(m.height), Math.round(l.top - m.top), Math.round(l.bottom - m.top), els]); requestAnimationFrame(tick); };
+  requestAnimationFrame(tick); return true"
+calendar_recorder="const g = document.querySelector('.grid'); const r = window.__flick = {frames: [], wheel: 0, on: true}; r.count = () => r.wheel++; g.addEventListener('wheel', r.count, {passive: true});
+  const tick = () => { if (!r.on) return; const P = g.clientHeight / Number(g.dataset.hours); const h = g.querySelector('.hour');
+    const top = h ? parseInt(h.textContent, 10) - parseFloat(h.style.top) / P : Number(g.dataset.start);
+    r.frames.push([Math.round(performance.now()), Number(g.dataset.start), Math.round(top * 1000) / 1000]); requestAnimationFrame(tick); };
+  requestAnimationFrame(tick); return true"
+# flick_record <recorder> <selector> <dy> <out>: the recorder on, a flick at the middle of that
+# element, 2 s for the momentum and the settle, the recorder off; the recording in <out>. The
+# morning card (it rises on a start from 06:00) can lie over Home's middle and take the flick, so
+# it is dismissed first; any other window there is named, its list kept (run 51259004857).
+flick_record() {
+  local at posted
+  if page_has pill "Good morning"; then
+    clear_pill
+    until_n 5 card_gone || say "#   run 2f: the morning card is still shown 5 s after it was dismissed"
+  fi
+  at=$(flick_point "$2") || { echo "no point for $2"; return 1; }
+  rw list > "$4.windows.tsv" 2> /dev/null
+  # shellcheck disable=SC2086 # the point's "x y"
+  flick_on_home "$4.windows.tsv" "$pid" $at \
+    || say "#   run 2f: under the flick on $2 at $at is $(window_at "$4.windows.tsv" $at), not Home"
+  js home "$1" > /dev/null
+  # shellcheck disable=SC2086 # the point's "x y"
+  "$gesture" scroll $at "$3" 0.125 > "$4.events" 2>&1 || { echo "gesture scroll: $(tail -1 "$4.events")"; return 1; }
+  sleep 2
+  posted=$(tail -1 "$4.events")
+  js home "const r = window.__flick; r.on = false; (document.querySelector('main')).removeEventListener('wheel', r.count); document.querySelector('.grid')?.removeEventListener('wheel', r.count);
+    return JSON.stringify({posted: $(jq -n --arg p "$posted" '$p'), wheel: r.wheel, frames: r.frames})" | jq -r . > "$4"
+}
+flick_scroll_to() { js home "const m = document.querySelector('main'); m.scrollTop = $1; return m.scrollTop" > /dev/null; sleep 1; }
+# History's list is showing: Home on History with its rows drawn (run 2f dictates nothing, so
+# on_history's wait for the cleaned text never holds here).
+# shellcheck disable=SC2329 # called through until_n
+history_shown() { [ "$(js home "return location.hash.startsWith('#history') && !!document.querySelector('#list .row')")" = true ]; }
+# Pages of 50 come as the end comes near. Each try first notes the rows drawn where the last one
+# stopped (they are measured now) and that stop, then goes to the end again.
+# A variable, not in the call: inside a quoted "$(...)" macOS's bash 3.2 expands {ids: [], stops: []}
+# into two broken scripts (live run 51235965717).
+history_long_js="const m = document.querySelector('main'); const w = window.__flickSeen = window.__flickSeen || {ids: [], stops: []};
+  for (const r of document.querySelectorAll('#list .row')) w.ids.push('r' + r.dataset.id);
+  w.stops.push(m.scrollTop); m.scrollTop = m.scrollHeight; return m.scrollHeight > 46000"
+# shellcheck disable=SC2329 # called through until_n
+history_long() { [ "$(js home "$history_long_js")" = true ]; }
+# The cold flick's start <travel>: just above a loading stop deep in the list, so neither that
+# stop's rows nor the one before's are drawn while a flick of <travel> points runs (the overscan
+# is 600 pt each way), or empty when no stop is deep enough.
+cold_start() {
+  js home "const m = document.querySelector('main'); const vh = m.clientHeight; const s = [...new Set(window.__flickSeen.stops)].sort((a, b) => a - b);
+    for (let k = s.length - 1; k > 0; k--) { const at = s[k] - vh - 1300; if (at > 20000 && at - $1 > s[k - 1] + vh + 600) return at; } return ''" | jq -r .
+}
+# shellcheck disable=SC2329 # called through until_n
+grid_shown() { [ "$(js home "return !!document.querySelector('.grid .hour')")" = true ]; }
+calendar_why=""
+if [ -n "$flick_ready" ]; then
+  say "#   run 2f: $flick_ready"
+elif HYPERME_OPEN_HOME=history HYPERME_NO_WALKTHROUGH=1 start_app flick "data_dir = \"$data_dir\"
+logs_dir = \"$flick/logs\"
+[speech]
+transcript = \"remind me to water the plants on friday\"
+delay_ms = 120
+[cleanup]
+text = \"$cleaned\"
+[google]
+seed = \"$root/rig/google/panel.toml\"
+[[google.accounts]]
+label = \"rig\"
+features = [\"gmail\", \"calendar\"]"; then
+  if ! until_n 20 home_is_open || ! until_n 15 history_shown; then
+    say "#   run 2f: Home did not open on History"
+  else
+    "$gesture" title "$pid" > "$flick/title.txt" 2>&1 || say "#   run 2f: Home's title strip not clicked: $(tail -1 "$flick/title.txt")"
+    sleep 1
+    # Pages of 50 come as the end comes near: the list long enough for a flick from deep in it.
+    until_n 30 history_long || say "#   run 2f: the list did not reach 46,000 pt"
+    flick_scroll_to 2000
+    flick_record "$history_recorder" main 1500 "$flick_down" || say "#   run 2f: the flick down was not recorded"
+    flick_record "$history_recorder" main -1500 "$flick_up" || say "#   run 2f: the flick back up was not recorded"
+    # The rows drawn so far, for the verdict to say how cold the cold flick was.
+    { js home "return JSON.stringify(window.__flickSeen.ids)" | jq -r .; } > "$flick_seen" 2> /dev/null
+    # As far as the flick up went, and half as far again (the cold one may glide further).
+    travel=$(jq '.frames | (.[0][1] - .[-1][1]) | fabs * 1.5 | round' "$flick_up" 2> /dev/null || echo 3300)
+    cold=$(cold_start "${travel:-3300}")
+    if [ -z "$cold" ] || [ "$cold" = null ]; then
+      say "#   run 2f: no loading stop deep enough for a cold flick: $(js home 'return JSON.stringify(window.__flickSeen.stops)')"
+    else
+      flick_scroll_to "$cold"
+      flick_record "$history_recorder" main -1500 "$flick_cold" || say "#   run 2f: the flick up from deep in the list was not recorded"
+    fi
+    js home "location.hash = 'calendar'; return true" > /dev/null
+    if until_n 15 grid_shown; then
+      calendar_window=$(js home "const g = document.querySelector('.grid'); return g.dataset.start + ' ' + g.dataset.hours" | jq -r .)
+      # shellcheck disable=SC2086 # the window's first hour and its hours
+      flick_record "$calendar_recorder" .grid "$(calendar_flick_points $calendar_window)" "$flick_cal" || calendar_why="not recorded"
+    else
+      calendar_why="no hour grid on Calendar in 15 s"
+    fi
+  fi
+  stop
+else
+  stop
+  say "#   run 2f: the rig build's driver did not answer in 60 s"
+fi
+[ -n "$calendar_why" ] && say "#   run 2f: calendar: $calendar_why"
+data_dir=""
+report_check history_flick_keeps_place flick_verdict "$flick_down" "$flick_up" "$flick_cold" "$flick_seen"
+report_check calendar_flick_settles calendar_flick_verdict "$flick_cal"
+
 # --- Run 2d: a hovered mail row and the panel's keys (spec 1049 slice 3, AC-8, R-10, 5.4, 5.6) -
 
 # A start of its own with the panel's Google seed (rig/google/panel.toml: thread-t1 waits for a
@@ -813,7 +1023,10 @@ features = [\"gmail\", \"calendar\"]"; then
     hover_bubble=$(bubble_centre "$work/windows.tsv" "$pid")
     # shellcheck disable=SC2086 # the bubble's "x y"
     "$gesture" click $hover_bubble
-    until_n 10 panel_read || say "#   run 2d: no window titled $PANEL_TITLE 10 s after a click on Hyper"
+    until_n 10 panel_read || {
+      say "#   run 2d: no window titled $PANEL_TITLE 10 s after a click on Hyper"
+      keep_missing_panel hover first
+    }
     cp "$work/panel/tree.jsonl" "$hover/opened.jsonl" 2> /dev/null
     mail=$(panel_row "$work/panel/tree.jsonl" mail)
     if [ -n "$mail" ] && at=$(panel_point "$work/panel/tree.jsonl" "row:$mail"); then
@@ -911,6 +1124,7 @@ features = [\"gmail\", \"calendar\"]"; then
       fi
     else
       say "#   run 2d: no window titled $PANEL_TITLE 10 s after a click on Hyper, for the panel's keys"
+      keep_missing_panel hover keys
     fi
   fi
   stop
@@ -1185,6 +1399,7 @@ data_dir="$work/run2c/data"
 warm_port=""
 after_fn=""
 after_command=""
+press_waits=""
 hits_now() { rig_get /rig/hits; }
 hits_count() { hits_now | jq -er 'length' 2> /dev/null; }
 # shellcheck disable=SC2329 # called through until_n
@@ -1194,6 +1409,8 @@ hits_with() {
   hits_now | jq -ec --argjson n "$1" --arg p "$2" --arg h "$3" \
     '.[$n:] | select(any(.[]; .hit == $h and ($p == "" or (.port | tostring) == $p)))' > /dev/null 2>&1
 }
+# shellcheck disable=SC2329 # called through until_n
+two_presses_traced() { [ "$(sql "SELECT count(*) FROM span WHERE name = 'dictation'" 2> /dev/null)" -ge 2 ] 2> /dev/null; }
 hits_from() { hits_now | jq -c --argjson n "$1" '.[$n:]' 2> /dev/null; }
 if HYPERME_NO_WALKTHROUGH=1 start_app run2c "$warm_scenario"; then
   stop
@@ -1228,6 +1445,10 @@ if HYPERME_NO_WALKTHROUGH=1 start_app run2c "$warm_scenario"; then
     # Evidence: every hit of the run, and how the dictation and the command ended.
     hits_now > "$work/run2c/hits.json" 2>&1 || true
     sql "SELECT outcome, count(*) FROM trace GROUP BY outcome" > "$work/run2c/outcomes.txt" 2>&1 || true
+    # #1224 AC-10: each press's wait in microseconds, `none` for a trace without one. A trace is
+    # stored when its dictation ends.
+    until_n 30 two_presses_traced || say "#   run 2c: fewer than two dictations traced 30 s after the presses"
+    press_waits=$(sql "SELECT group_concat(coalesce(json_extract(fields, '\$.press_wait_us'), 'none'), ' ') FROM span WHERE name = 'dictation'" 2> /dev/null) || press_waits=""
   else
     say "#   run 2c: the rig build's driver did not answer in 60 s after the restart"
   fi
@@ -1237,6 +1458,7 @@ else
   say "#   run 2c: the rig build's driver did not answer in 60 s"
 fi
 report_check command_key_warms_the_commands_host warm_verdict "${warm_port:-0}" "$scored_model" "$after_fn" "$after_command"
+report_check a_real_key_press_is_timed press_wait_verdict "$press_waits"
 data_dir=""
 
 # --- Run 3: the soak (AC-8b-1), then idle (design 9) and the budget report (design 4.1) ----------

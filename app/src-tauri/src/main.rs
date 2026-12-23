@@ -272,11 +272,13 @@ fn main() {
             // One shared config.toml for every command (read once, reloaded when it changes).
             // Spec 560 (R-32, R-33): an older file's models move to [models] first, once.
             #[cfg(target_os = "macos")]
-            let migrated = {
+            let (migrated, limit_raised) = {
                 let config = runtime::data_dir(app.handle()).join("config.toml");
                 let migrated = hyperme_core::config_file::migrate_models_at(&config);
+                // #1233 AC-7: the 120 s limit HyperMe wrote becomes 300 s, once.
+                let limit_raised = hyperme_core::config_file::raise_max_length_at(&config);
                 tauri::Manager::manage(app, hyperme_core::config_file::ConfigFile::new(config));
-                migrated
+                (migrated, limit_raised)
             };
             // #480: Text Input Sources may only be asked on the main thread, which `setup` runs
             // on; card keys then read the remembered answer from any thread.
@@ -322,7 +324,12 @@ fn main() {
             runtime::start(app.handle(), menu);
             // After start, which installs the log.
             #[cfg(target_os = "macos")]
-            migrated.log();
+            {
+                migrated.log();
+                if limit_raised {
+                    tracing::info!("config.toml: dictation.max_length_s raised from 120 to 300");
+                }
+            }
             #[cfg(target_os = "macos")]
             if native_bubble::mac::waiting() {
                 tracing::info!("no screen to place Hyper on yet: waiting for one (#602)");
@@ -884,6 +891,212 @@ mod tests {
                 let condition = &condition[..condition.find('{').unwrap_or(condition.len())];
                 assert!(!condition.contains("lock("), "a lock in `{condition}`");
             }
+        }
+    }
+
+    /// Whether `code` calls `name` (a function of the same file, or a method written `.name`), not
+    /// a longer name or another module's.
+    fn calls(code: &str, name: &str) -> bool {
+        code.match_indices(&format!("{name}(")).any(|(at, _)| {
+            let before = &code[..at];
+            name.starts_with('.')
+                || !(before.ends_with("fn ")
+                    || before.ends_with(|c: char| ".:_".contains(c) || c.is_alphanumeric()))
+        })
+    }
+
+    /// `code` without what it only hands over to run later: a spawned task, one posted to the
+    /// main thread, the sheet keys' sink.
+    fn runs_now(code: &str) -> String {
+        let mut left = code.to_owned();
+        for later in ["spawn(", "run_on_main_thread(", "ordered("] {
+            while let Some(at) = left.find(later) {
+                let mut depth = 0;
+                let end = left[at..].char_indices().find_map(|(i, c)| {
+                    depth += i32::from(c == '(') - i32::from(c == ')');
+                    (c == ')' && depth == 0).then_some(at + i + 1)
+                });
+                left.replace_range(at..end.unwrap_or(left.len()), "later");
+            }
+        }
+        left
+    }
+
+    /// `source` without its comment lines.
+    fn without_comments(source: &str) -> String {
+        let lines = source.lines().filter(|l| !l.trim_start().starts_with("//"));
+        lines.map(|l| format!("{l}\n")).collect()
+    }
+
+    /// The code that runs while a guard from `lock(` is held: to the end of the guard's block, or
+    /// its `drop` there, when a `let` keeps it; otherwise to the end of the statement, a `match`
+    /// or `if let` with its block, a plain `if` without (its condition's guard goes first). What
+    /// follows a `drop` in an inner block, to that block's end, is left out. Not seen: a closure
+    /// another function runs under its own guard (`show_when`'s `may`).
+    fn under_the_lock(code: &str) -> Vec<String> {
+        let mut spans = Vec::new();
+        for (at, _) in code.match_indices("lock(") {
+            let line = &code[code[..at].rfind('\n').map_or(0, |n| n + 1)..at];
+            if line.ends_with("fn ")
+                || line.ends_with(|c: char| c == '.' || c == '_' || c.is_alphanumeric())
+            {
+                continue;
+            }
+            let call = &code[at..at + code[at..].find(')').unwrap() + 1];
+            let rest = &code[at + call.len()..];
+            let start = line.trim();
+            // `let shared = lock(app);`, or a reference into it, which keeps it as long.
+            let kept = start.starts_with("let ")
+                && (rest.starts_with(';')
+                    || ["= &", "= &mut", "= &mut *"]
+                        .iter()
+                        .any(|r| start.ends_with(r)));
+            let name = start.trim_start_matches("let ").trim_start_matches("mut ");
+            let dropped = format!("drop({})", name.split(' ').next().unwrap());
+            let plain_if =
+                start.trim_start_matches("} else ").starts_with("if") && !start.contains("let ");
+            let arm = start.ends_with("=>");
+            let (mut blocks, mut parens) = (0, 0);
+            let mut gone_in = None;
+            let mut held = String::new();
+            for (i, c) in rest.char_indices() {
+                let top = blocks == 0 && parens == 0;
+                match c {
+                    '{' if top && plain_if => {}
+                    '{' => blocks += 1,
+                    '}' => blocks -= 1,
+                    '(' | '[' => parens += 1,
+                    // A `)` that closes a call around the lock does not end the statement.
+                    ')' | ']' => parens = (parens - 1).max(0),
+                    _ => {}
+                }
+                let drops = kept && gone_in.is_none() && rest[i..].starts_with(&dropped);
+                let over = if kept {
+                    drops && blocks == 0
+                } else {
+                    (top && plain_if && c == '{')
+                        || (blocks == 0 && parens == 0 && (";}".contains(c) || (arm && c == ',')))
+                };
+                if over || blocks < 0 {
+                    break;
+                }
+                if drops {
+                    gone_in = Some(blocks);
+                }
+                gone_in = gone_in.filter(|inner| blocks >= *inner);
+                if gone_in.is_none() {
+                    held.push(c);
+                }
+            }
+            // What stands before the lock on its line runs under it too: `f(lock(app).on)`.
+            spans.push(format!("{line}{call}{}", runs_now(&held)));
+        }
+        spans
+    }
+
+    /// Tauri's calls that wait for the main thread: menu setters, window and screen getters. Each
+    /// posts to it and waits for the answer, with no timeout. Not `emit_to`, `set_size` or
+    /// `set_position`, which only post.
+    const WAITS_FOR_MAIN: [&str; 15] = [
+        ".set_text",
+        ".set_enabled",
+        ".set_checked",
+        ".is_visible",
+        ".is_focused",
+        ".scale_factor",
+        ".outer_position",
+        ".outer_size",
+        ".inner_position",
+        ".inner_size",
+        ".current_monitor",
+        ".primary_monitor",
+        ".available_monitors",
+        ".monitor_from_point",
+        ".cursor_position",
+    ];
+
+    /// The spans of `source` under the lock that make one of those calls, or call one of its own
+    /// functions that does, at any depth.
+    fn waits_under_the_lock(source: &str) -> Vec<String> {
+        let code = without_comments(source);
+        let functions: Vec<(&str, String)> = code
+            .match_indices("fn ")
+            .filter_map(|(at, _)| {
+                let from = &code[at + 3..];
+                let name = &from[..from.find(['(', '<'])?];
+                let line = &code[code[..at].rfind('\n').map_or(0, |n| n + 1)..at];
+                let indent = &line[..line.len() - line.trim_start().len()];
+                let body = &from[..from.find(&format!("\n{indent}}}\n"))?];
+                Some((name, runs_now(body)))
+            })
+            .collect();
+        let mut waits: Vec<&str> = WAITS_FOR_MAIN.to_vec();
+        loop {
+            let found: Vec<&str> = functions
+                .iter()
+                .filter(|(name, body)| {
+                    !waits.contains(name) && waits.iter().any(|w| calls(body, w))
+                })
+                .map(|(name, _)| *name)
+                .collect();
+            if found.is_empty() {
+                break;
+            }
+            waits.extend(found);
+        }
+        under_the_lock(&code)
+            .into_iter()
+            .filter(|held| waits.iter().any(|w| calls(held, w)))
+            .collect()
+    }
+
+    /// #1250: no code waits for the main thread while it holds the runtime's lock. The main
+    /// thread takes that lock too (`pill_view`, `pill_clicked`), so each would wait for the
+    /// other until the app is force-quit.
+    #[test]
+    fn nothing_waits_for_the_main_thread_under_the_runtimes_lock() {
+        let runtime = include_str!("runtime.rs");
+        let runtime = &runtime[..runtime.find("#[cfg(test)]\nmod tests").expect("the tests")];
+        assert!(under_the_lock(runtime).len() > 100, "the locks are found");
+        let waits = waits_under_the_lock(runtime);
+        assert!(waits.is_empty(), "{waits:#?}");
+    }
+
+    /// The check above sees each shape a guard is held in, and not a call made after it is gone.
+    #[test]
+    fn the_lock_check_sees_every_shape_of_a_held_guard() {
+        let place = "fn place(app: &A) {\n    area(app);\n}\n\
+                     fn area(app: &A) {\n    app.primary_monitor();\n}\n";
+        for held in [
+            "let _ = lock(app).status.set_text(line);",
+            "let _ = lock(app).status.clone().set_text(line);",
+            "let shared = lock(&app);\nif on { shared.retry.set_enabled(on); }",
+            "let shared = lock(&app);\nif on { drop(shared); return; }\nitem.set_text(line);",
+            "let menu = &lock(app).menu;\nmenu.status.set_text(line);",
+            "let shared = &mut *lock(app);\nshared.status.set_text(line);",
+            "if let Some(item) = lock(app).item.as_ref() { item.set_text(line); }",
+            "match kind(&lock(app)) { Some(_) => item.set_text(line), None => {} }",
+            "let shared = lock(app);\nplace(app);",
+            "let retry = &mut lock(app).retry;\nretry.set_enabled(on);",
+            "spawn(async move { lock(app).retry.set_enabled(on); });",
+            "let _ = item.set_enabled(lock(app).on);",
+            "place(&lock(app));",
+        ] {
+            let code = format!("{place}fn f() {{\n{held}\n}}\n");
+            assert_eq!(waits_under_the_lock(&code).len(), 1, "{held}");
+        }
+        for free in [
+            "let item = lock(app).status.clone();\nitem.set_text(line);",
+            "let item = {\nlet shared = lock(app);\nshared.item.clone()\n};\nitem.set_text(line);",
+            "let shared = lock(app);\nlet item = shared.item.clone();\ndrop(shared);\nitem.set_text(line);",
+            "if lock(app).busy { place(app); }",
+            "let held = std::mem::take(&mut lock(app).held);\nplace(app);",
+            "let shared = lock(app);\nreplace(app);\nwindow.set_size(size);",
+            "let shared = lock(app);\nif gone {\ndrop(shared);\nplace(app);\nreturn;\n}\nshared.view = view;",
+            "if let Some(card) = lock(app).notice.take() { spawn(async move { place(app); }); }",
+        ] {
+            let code = format!("{place}fn f() {{\n{free}\n}}\n");
+            assert_eq!(waits_under_the_lock(&code), Vec::<String>::new(), "{free}");
         }
     }
 

@@ -7,7 +7,9 @@
   // the window are counted in the rows above and below the hours (R-3d).
   //
   // Nothing scrolls, and nothing here may become a layer of its own: WebKit kept the whole 24-hour
-  // grid drawn while it scrolled, most of the page's memory (#478, D-10). Week's day heads and
+  // grid drawn while it scrolled, most of the page's memory (#478, D-10). A trackpad scroll still
+  // moves the hours by the point while the gesture and its momentum last, and settles on a whole
+  // hour when it ends (#1191): only the window's position moves, never a scroller. Week's day heads and
   // strip (`head`) sit above the hours. The day columns and edge notes are keyed by position, so
   // a step to the next range reuses them and redraws only what changed (#499).
   import type { Snippet } from 'svelte';
@@ -58,37 +60,104 @@
     if (room > 0) hours = hoursThatFit(room);
   });
 
-  const startMinute = $derived(start * 60);
-  const endMinute = $derived((start + hours) * 60);
   const hour = $derived(room > 0 ? room / hours : 48);
+  // Points a scroll under way has moved the window past `start`, under an hour either way; 0 at
+  // rest (#1191). `top` is the window's first hour as drawn, a fraction during a gesture.
+  let drag = $state(0);
+  const top = $derived(start + drag / hour);
+  const startMinute = $derived(top * 60);
+  const endMinute = $derived((top + hours) * 60);
   const px = (minute: number) => ((minute - startMinute) * hour) / 60;
   const label = (h: number) => `${String(h).padStart(2, '0')}:00`;
   // The hour lines and labels between the window's edges; the edge rows draw its top and bottom.
-  const inner = $derived(Array.from({ length: hours - 1 }, (_, i) => start + i + 1));
+  const inner = $derived(Array.from({ length: hours }, (_, i) => Math.floor(top) + i + 1).filter((h) => h > top && h < top + hours));
 
-  const shownOf = (day: DayView) => day.timed.filter((item) => sideOf(item, start, hours) === 'in');
+  const shownOf = (day: DayView) => day.timed.filter((item) => sideOf(item, top, hours) === 'in');
   const edges = $derived(
     days.map((day) => {
-      const earlier = day.timed.filter((item) => sideOf(item, start, hours) === 'earlier');
-      const later = day.timed.filter((item) => sideOf(item, start, hours) === 'later');
+      const earlier = day.timed.filter((item) => sideOf(item, top, hours) === 'earlier');
+      const later = day.timed.filter((item) => sideOf(item, top, hours) === 'later');
       // The nearest hidden item on each side: the last before the window, the first after it.
       return { day: day.day, earlier, later, before: earlier.at(-1), after: later[0] };
     }),
   );
 
-  // A scroll of one hour's height moves the window an hour (R-3c).
-  let wheel = 0;
+  // A scroll of one hour's height moves the window an hour (R-3c). The window follows the scroll
+  // by the point, its momentum too (WebKit sends it as more wheel events), and a pause of
+  // SETTLE_MS ends the gesture: the window then glides to the nearer whole hour (#1191).
+  const SETTLE_MS = 150;
+  let settleTimer: ReturnType<typeof setTimeout> | undefined;
+  let glide = 0;
+
+  /** Moves the drawn window by `points`, shifting `start` each whole hour, kept inside the day. */
+  function moveBy(points: number) {
+    drag += points;
+    while (drag >= hour && start + hours < 24) {
+      drag -= hour;
+      shift(1);
+    }
+    while (drag <= -hour && start > 0) {
+      drag += hour;
+      shift(-1);
+    }
+    // Never before 00:00 or past 24:00.
+    drag = Math.min(Math.max(drag, start > 0 ? -hour : 0), start + hours < 24 ? hour : 0);
+  }
+
+  /** The `--easing` token's cubic Bézier as a function of time (0 to 1). */
+  function easing(css: string): (t: number) => number {
+    const [x1, y1, x2, y2] = (css.match(/-?[\d.]+/g) ?? ['0.2', '0', '0', '1']).map(Number) as [number, number, number, number];
+    const at = (a: number, b: number, u: number) => 3 * a * u * (1 - u) ** 2 + 3 * b * u * u * (1 - u) + u ** 3;
+    return (t) => {
+      // The curve's parameter for time t, by bisection (x grows with u).
+      let lo = 0;
+      let hi = 1;
+      for (let i = 0; i < 20; i++) {
+        const mid = (lo + hi) / 2;
+        if (at(x1, x2, mid) < t) lo = mid;
+        else hi = mid;
+      }
+      return at(y1, y2, (lo + hi) / 2);
+    };
+  }
+
+  function settle() {
+    if (!drag) return;
+    const target = Math.abs(drag) >= hour / 2 ? Math.sign(drag) * hour : 0;
+    const from = drag;
+    // The motion tokens: `--duration` is 0 under Reduce motion (tokens.css).
+    const style = getComputedStyle(document.documentElement);
+    const ms = parseFloat(style.getPropertyValue('--duration')) || 0;
+    const ease = easing(style.getPropertyValue('--easing'));
+    const began = performance.now();
+    const step = (now: number) => {
+      const t = ms > 0 ? Math.min((now - began) / ms, 1) : 1;
+      drag = from + (target - from) * ease(t);
+      if (t < 1) {
+        glide = requestAnimationFrame(step);
+        return;
+      }
+      glide = 0;
+      drag = 0;
+      if (target) shift(Math.sign(target));
+    };
+    glide = requestAnimationFrame(step);
+  }
+
   function onwheel(e: WheelEvent) {
     // Pixels, lines (16 pt each) or pages (the grid's height).
     const delta = e.deltaMode === 2 ? e.deltaY * room : e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY;
-    if (Math.sign(delta) !== Math.sign(wheel)) wheel = 0;
-    wheel += delta;
-    while (Math.abs(wheel) >= hour) {
-      const n = Math.sign(wheel);
-      wheel -= n * hour;
-      shift(n);
-    }
+    cancelAnimationFrame(glide);
+    glide = 0;
+    moveBy(delta);
+    clearTimeout(settleTimer);
+    settleTimer = setTimeout(settle, SETTLE_MS);
   }
+
+  $effect(() => () => {
+    clearTimeout(settleTimer);
+    cancelAnimationFrame(glide);
+  });
 </script>
 
 <div class="frame">
