@@ -1,0 +1,33 @@
+//! What one change does to the pages, as the log keeps it before any page is written (spec 12, R-3).
+
+use serde::{Deserialize, Serialize};
+
+use super::page::LineEdit;
+
+/// One change, whole or absent after a crash. The caller gives the id and the time.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Change {
+    pub id: String,
+    /// RFC 3339.
+    pub at: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub new_pages: Vec<NewPage>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub edits: Vec<PageEdit>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NewPage {
+    /// Inside the folder: `people/Alex Example.md`.
+    pub path: String,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PageEdit {
+    /// The page's id in its header; the path is only where it was last seen (R-7).
+    pub page: String,
+    pub path: String,
+    #[serde(flatten)]
+    pub edit: LineEdit,
+}

@@ -31,19 +31,14 @@ pub struct Header {
 }
 
 /// `email: a@b.example` and `email: [a@b.example]` say the same.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(untagged)]
 pub enum OneOrMany {
     Many(Vec<String>),
     One(String),
     /// `aliases:` with nothing after it.
+    #[default]
     None,
-}
-
-impl Default for OneOrMany {
-    fn default() -> Self {
-        Self::None
-    }
 }
 
 impl OneOrMany {
