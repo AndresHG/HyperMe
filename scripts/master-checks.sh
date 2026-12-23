@@ -16,9 +16,9 @@
 #     master finishes (AC-2). For a push run on master of this repository it reads that run and
 #     the newest finished push run on master of every workflow, so a report run that GitHub
 #     dropped from its queue costs nothing (review of PR 981). Each of those runs that failed,
-#     timed out or did not start, or was cancelled while still the newest run of its workflow (in
-#     a later attempt, or in the first with anything but Mac jobs no runner took, which
-#     scripts/ci-rerun-cancelled.sh re-runs), is a line; the lines the one issue titled "Master
+#     timed out or did not start, or was cancelled while still the newest run of its workflow, is a
+#     line; a first attempt that only lost Mac runners (GitHub ends it `failure`) is not, since
+#     scripts/ci-rerun-cancelled.sh re-runs it. The lines the one issue titled "Master
 #     checks are red" (label harness) does not hold yet open it or are added to it. A cancel a
 #     newer run replaced is no line. With no line, the issue is closed once every workflow's
 #     newest finished push run on master is green. Every other branch, event or repository
@@ -127,7 +127,7 @@ line_of() {
 }
 
 # red_line <run json>: the issue's line for a finished push run on master, or nothing when it is
-# green, was replaced by a newer run of its workflow, or is a cancel ci-rerun-cancelled.sh re-runs.
+# green, was replaced by a newer run of its workflow, or only lost Mac runners and is re-run.
 red_line() {
   f=$(printf '%s' "$1" | jq -r '[(.id | tostring), (.conclusion // "none"), (.run_attempt | tostring),
       (.path | sub("^\\.github/workflows/"; ""))] | join("\n")') || broken "a run is not what was expected"
