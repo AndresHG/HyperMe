@@ -1118,6 +1118,7 @@ verdict_for() {
     paste_lands) echo paste_verdict ;;
     secure_field_is_silent) echo secure_verdict ;;
     native_look) echo look_verdict ;;
+    bubble_countdown) echo bubble_countdown_verdict ;;
     soak) echo soak_verdict ;;
     idle) echo idle_verdict ;;
     budgets) echo budgets_verdict ;;
@@ -1166,6 +1167,28 @@ printf 'report_check paste_lands traced_verdict x\n' > "$scratch/other.sh"
 expect 1 "AC-29: a check reported through another check's verdict is refused" wiring "$scratch/other.sh" "$scratch/one.txt"
 printf 'report_check other paste_verdict\n' > "$scratch/none.sh"
 expect 1 "AC-29: a listed check with no report_check is refused" wiring "$scratch/none.sh" "$scratch/one.txt"
+
+# --- #1233 AC-3: the countdown in Hyper's pill --------------------------------------------------
+# count_is <window width or -> <reading…>: a second a reading; `-` as a reading is none.
+count_is() {
+  local t=0 width=$1 r
+  shift
+  : > "$scratch/count.tsv"
+  for r in "$@"; do
+    t=$((t + 1000))
+    [ "$r" = - ] && r=""
+    [ "$r" = wide ] && { width=99; r=""; }
+    printf '%s\t%s\t96\t%s\n' "$t" "$width" "$r" >> "$scratch/count.tsv"
+  done
+  bubble_countdown_verdict "$scratch/count.tsv"
+}
+expect 0 "#1233: four falling seconds in one window, then none, are green" count_is 96 - 0:10 0:10 0:07 0:03 "X 0:01" - -
+expect 1 "#1233: three seconds read are red" count_is 96 0:10 0:07 0:03 - -
+expect 1 "#1233: a countdown that goes up is red" count_is 96 0:10 0:07 0:08 0:03 0:01 - -
+expect 1 "#1233: a window that changes size is red" count_is 96 0:10 0:07 0:05 0:03 wide - -
+expect 1 "#1233: a countdown there to the end is red" count_is 96 0:10 0:07 0:03 0:01
+expect 1 "#1233: a second that stays, then goes, is red" count_is 96 0:10 0:07 0:03 0:01 0:01 0:01 0:01 0:01 - -
+status_is 3 "#1233: no capture at all is not measured" count_is 96
 
 # --- R-10: a quarantined check still runs and is reported, and does not turn the run red -------
 printf 'live::one\nlive::two\n' > "$scratch/checks-q.txt"

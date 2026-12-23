@@ -125,6 +125,9 @@ tests="$tests panel_dictation_actions"
 # Spec 1049 AC-7 (5.7, R-9; slice 4's mutants): Dictations follows a dictation that ends while it
 # shows, and an opening on Dictations reads first; the same start, after the test above.
 tests="$tests panel_dictations_follow_new_ones"
+# Issue 1261: "Retry last dictation" in the menu-bar menu, last in the same start, since it ends on
+# a dictation of its own.
+tests="$tests a_failed_dictation_offers_retry_in_the_menu"
 # Spec 1049 slice 5 (AC-7's Chat part, AC-10, AC-10a, #1107), in a start of its own (`chat`): a
 # thread asked through the box, the clicks on it, Retry after a failed read of it, a typed question
 # streaming, a typed command's card, a dictation into the box, ⌘↑ on each tab, and, last, ↵ in the
@@ -144,6 +147,11 @@ tests="$tests panel_holds_cards"
 # start of its own (`hidden`, "Show while idle" off). Slice 2 (both halves) makes it pass; it is
 # on no awaiting list.
 tests="$tests panel_shortcut_hyper_hidden"
+# #1233 AC-7: in the same start, whose first config has the length limit as 0.3.2 wrote it.
+tests="$tests an_old_length_limit_is_raised"
+# #1233 AC-2, AC-3: the pill counts the last ten seconds of a dictation at its limit, in a start of
+# its own (`countdown`): one held, then one hands-free.
+tests="$tests a_dictation_at_its_limit_counts_down a_hands_free_dictation_counts_down"
 tests="$tests the_google_stand_in_saw_nothing_forbidden restart_quits_a_test_copy"
 # The scenario's Google account (rig/google.rs) and the day answer's line when mail is not
 # updating (pill.rs, MAIL_OFF).
@@ -451,6 +459,97 @@ a_long_dictation_is_pasted_in_paragraphs() {
     why="the newest done dictation (app '$(sql "SELECT app FROM dictations ORDER BY id DESC LIMIT 1")') says '$(newest_done_text)', not the block in two paragraphs"
   fi
   report a_long_dictation_is_pasted_in_paragraphs "$why"
+}
+
+# --- Issue 1233: the maximum length and its countdown -------------------------------------------
+
+# AC-7: the start's first config had 120 s as 0.3.2 wrote it; the app raised it as it started.
+an_old_length_limit_is_raised() {
+  local got
+  got=$(grep '^max_length_s' "${data_dir:-$work/data}/config.toml" 2> /dev/null)
+  if [ "$got" = "max_length_s = 300" ]; then
+    report an_old_length_limit_is_raised ""
+  else
+    report an_old_length_limit_is_raised "config.toml says '$got'"
+  fi
+}
+
+# pill_watch: the pill's page keeps each look it draws: its kind, its label, the width of its
+# window, and whether the voice bars show beside a label.
+pill_watch() {
+  js pill "if (!window.__looks) {
+      window.__looks = [];
+      const pill = document.getElementById('pill');
+      const look = () => {
+        const kind = pill.className.replace(/svelte-\\S+|pill/g, '').trim();
+        const label = pill.querySelector('.label').textContent;
+        const bars = getComputedStyle(pill.querySelector('canvas')).display !== 'none';
+        const next = JSON.stringify({kind, label, width: window.innerWidth, bars});
+        if (window.__looks.at(-1) !== next) window.__looks.push(next);
+      };
+      new MutationObserver(look).observe(pill, {subtree: true, childList: true, characterData: true, attributes: true});
+    }
+    return true" > /dev/null
+}
+pill_looks() { js pill "return (window.__looks || []).map(l => JSON.parse(l))"; }
+counted_to() { pill_looks | jq -e --arg l "$1" 'any(.[]; .label == $l)' > /dev/null 2>&1; }
+# countdown_verdict <looks> <recording or locked>: 0:10 to 0:01 once each and in order, in that
+# kind of pill (locked is hands-free, with its ✕ and ✓), without its bars, at the width the pill recorded at, and gone from the pill after them.
+countdown_verdict() {
+  echo "$1" | jq -e --arg kind "$2" '
+    [.[] | select(.label | test("^0:[0-9]{2}$"))] as $count
+    | ([.[] | select(.kind == $kind and .label == "" and .bars)] | last) as $before
+    | [$count[].label] == ["0:10","0:09","0:08","0:07","0:06","0:05","0:04","0:03","0:02","0:01"]
+      and (last | .label | test("^0:[0-9]{2}$") | not)
+      and all($count[]; .kind == $kind and (.bars | not) and .width == $before.width)
+  ' > /dev/null 2>&1
+}
+# insert_times: one line per dictation, `<outcome> <ms the insert step took>`. A dictation is
+# `copied` when a panel of HyperMe's is key or the main thread did not say within 250 ms
+# (runtime.rs, PANEL_KEY_WAIT): 250 or more is the second, a few ms the first.
+insert_times() {
+  sql "SELECT t.outcome || ' ' || (s.duration_us / 1000) FROM trace t
+       JOIN span s ON s.trace_id = t.id AND s.name = 'insert' ORDER BY t.id"
+}
+inserts_kept() { [ "$(insert_times | grep -c .)" -ge "$1" ]; }
+# counts_down <test> <kind> <shot> <dictations done after it>
+counts_down() {
+  local why="" looks done_after=$4
+  pill_watch
+  if ! until_n 90 counted_to "0:05"; then
+    why="the pill never said 0:05"
+  else
+    shot pill "$3"
+  fi
+  if [ -z "$why" ] && ! until_n 30 counted_to "0:01"; then why="the pill never said 0:01"; fi
+  # shellcheck disable=SC2329 # called through until_n
+  limit_done() { [ "$(sql "SELECT count(*) FROM dictations WHERE state = 'done'")" = "$done_after" ]; }
+  if [ -z "$why" ] && ! until_n 30 limit_done; then
+    why="not $done_after done: $(sql "SELECT group_concat(state) FROM dictations")"
+  fi
+  # shellcheck disable=SC2329 # called through until_n
+  count_gone() { pill_looks | jq -e 'last | .label | test("^0:[0-9]{2}$") | not' > /dev/null 2>&1; }
+  if [ -z "$why" ] && ! until_n 10 count_gone; then why="the seconds stay on the pill after the dictation"; fi
+  looks=$(pill_looks)
+  if [ -z "$why" ] && ! countdown_verdict "$looks" "$2"; then why="the countdown is not as asked"; fi
+  until_n 10 inserts_kept "$done_after" || true
+  say "#   inserts, outcome and ms: $(insert_times | command paste -sd ',' -)"
+  mkdir -p "$work/panel"
+  cp "$work/perf.log" "$work/panel/$1-perf.log" 2> /dev/null
+  # The next test sees only its own dictation.
+  js pill "window.__looks = []; return true" > /dev/null
+  report "$1" "${why:+$why; what the pill showed: $looks}"
+}
+# AC-2, AC-3: the press is held past the limit; the pill counts down, and the words are written.
+# The morning card rises at start, and a dictation leaves a card on the panel (issue 561), so the
+# pill would never show: it is dismissed first, as a user would. The press comes 20 s after start.
+a_dictation_at_its_limit_counts_down() {
+  if until_n 10 page_has pill "Good morning"; then clear_pill; fi
+  counts_down a_dictation_at_its_limit_counts_down recording countdown 1
+}
+# The same hands-free, 30 s after the first ended: the pill keeps its hands-free look.
+a_hands_free_dictation_counts_down() {
+  counts_down a_hands_free_dictation_counts_down locked countdown-hands-free 2
 }
 
 # Issue 1021, AC-5: the scripted press dictates "Kyper, add buy oat milk to my list" through the
@@ -3163,6 +3262,103 @@ panel_dictations_follow_new_ones() {
   report "$t" "$why"
 }
 
+# --- Issue 1261: Retry in the menu-bar menu ---------------------------------------------------------
+#
+# The app's own menu (main.rs, `tray`): its top line is the status, and "Retry last dictation" is
+# offered only after a failure that can be retried (runtime.rs). Tauri attaches the menu to
+# its icon only while a click has it open, so it is opened with a real click before each reading.
+TRAY_RETRY="Retry last dictation"
+# tray_read: the menu-bar icon, with its menu when open, into <work>/panel/tray.jsonl.
+tray_read() { [ -n "${RIG_READER:-}" ] && [ -n "$pid" ] && "$RIG_READER" tray "$pid" > "$work/panel/tray.jsonl" 2>&1; }
+# tray_choose <title>: that item of the open menu pressed, as a click on it.
+tray_choose() { [ -n "${RIG_READER:-}" ] && "$RIG_READER" tray "$pid" --choose "$1" > "$work/panel/chose.json" 2>&1; }
+# tray_opened: the menu is on screen. Once opened, a closed one is still listed with its items, at
+# a size of 0 (macOS 26, run 51188668284), so items alone do not say it is open.
+tray_opened() { tray_read && tray_has_menu; }
+tray_closed() { tray_read && ! tray_has_menu; }
+tray_has_menu() { jq -se 'any(.[]; .role == "AXMenu" and (.frame[2] // 0) > 0)' "$work/panel/tray.jsonl" > /dev/null 2>&1; }
+# tray_point <lines>: the middle of the icon, `x y`; fails when none was read.
+tray_point() {
+  jq -se -r '[.[] | select(.role == "AXMenuBarItem" and (.frame | length) == 4)][0].frame
+    | "\(.[0] + .[2] / 2 | floor) \(.[1] + .[3] / 2 | floor)"' "$1" 2> /dev/null
+}
+# tray_verdict <lines> <Retry enabled> <the top line's start>: says each fault.
+tray_verdict() {
+  local retry top bad=0
+  retry=$(jq -s -r --arg t "$TRAY_RETRY" '[.[] | select(.role == "AXMenuItem" and .title == $t) | .enabled | tostring] | join(",")' "$1" 2> /dev/null)
+  top=$(jq -s -r '[.[] | select(.role == "AXMenuItem")][0].title // ""' "$1" 2> /dev/null)
+  if [ "$retry" != "$2" ]; then echo "'$TRAY_RETRY' enabled reads '$retry', not $2"; bad=1; fi
+  case "$top" in "$3"*) ;; *) echo "the menu's top line is '$top', not '$3'"; bad=1 ;; esac
+  return "$bad"
+}
+# AC-1: after a dictation whose speech failed, its audio kept. AC-2: after its retry.
+tray_failed_verdict() { tray_verdict "$1" true "Speech:"; }
+tray_done_verdict() { tray_verdict "$1" false "Ready"; }
+# tray_open <name>: a real click on the icon opens its menu, kept as <name>-tray.jsonl. Prints why
+# and fails when it did not open.
+tray_open() {
+  local at
+  mkdir -p "$work/panel"
+  if ! until_n 5 tray_read || ! at=$(tray_point "$work/panel/tray.jsonl"); then
+    echo "no menu-bar icon with a frame to click: $(head -c 300 "$work/panel/tray.jsonl" 2> /dev/null)"
+    return 1
+  fi
+  if ! real_gesture click "${at% *}" "${at#* }"; then
+    echo "no real click on the menu-bar icon (RIG_GESTURE: ${RIG_GESTURE:-not set})"
+    return 1
+  fi
+  until_n 5 tray_opened
+  cp "$work/panel/tray.jsonl" "$work/panel/$1-tray.jsonl" 2> /dev/null
+  if ! tray_opened; then
+    # The icon is drawn by the system, not by the app: the picture shows what the click was on.
+    screencapture -x "$work/panel/$1-screen.png" 2> /dev/null
+    echo "a click at $at opened no menu ($1-screen.png): $(head -c 300 "$work/panel/tray.jsonl")"
+    return 1
+  fi
+}
+# newest_failed: the id of the newest failed dictation; 0 when none.
+newest_failed() { sql "SELECT coalesce(max(id), 0) FROM dictations WHERE state = 'failed'"; }
+newer_failed() { [ "$(newest_failed)" -gt "$1" ] 2> /dev/null; }
+dictation_state() { sql "SELECT state FROM dictations WHERE id = $1"; }
+dictation_done() { [ "$(dictation_state "$1")" = "done" ]; }
+# Speech fails once the words are said, with the audio kept: the menu offers Retry and its top line
+# says why. Speech back, Retry chosen from the menu runs that dictation again; then the menu greys
+# Retry out and says Ready.
+a_failed_dictation_offers_retry_in_the_menu() {
+  local t=a_failed_dictation_offers_retry_in_the_menu why="" was failed
+  clear_pill
+  was=$(newest_failed)
+  if ! speech_fault on; then
+    why="the rig took no speech fault"
+  elif ! press || ! until_n 60 newer_failed "${was:-0}"; then
+    why="the press under the speech fault left no failed dictation"
+  else
+    failed=$(newest_failed)
+    until_n 20 pill_settled
+    if ! speech_fault off; then
+      why="the rig's speech fault did not clear"
+    elif why=$(tray_open "$t-failed") && why=$(tray_failed_verdict "$work/panel/tray.jsonl"); then
+      if ! tray_choose "$TRAY_RETRY"; then
+        why="'$TRAY_RETRY' could not be chosen: $(cat "$work/panel/chose.json" 2> /dev/null)"
+      elif ! until_n 60 dictation_done "$failed"; then
+        why="after '$TRAY_RETRY' dictation $failed is '$(dictation_state "$failed")', not done"
+      else
+        until_n 20 pill_settled
+        if why=$(tray_open "$t-retried"); then why=$(tray_done_verdict "$work/panel/tray.jsonl"); fi
+      fi
+    fi
+  fi
+  speech_fault off > /dev/null
+  # An open menu holds the app's main thread: Escape closes it, as a hand does.
+  if tray_opened; then
+    real_gesture key escape hid
+    if ! until_n 5 tray_closed; then why="${why:+$why; }the menu did not close on Escape"; fi
+  fi
+  real_gesture move 5 5
+  clear_pill
+  report "$t" "$why"
+}
+
 # The line Dictations says with none (5.7, panel_dictations::EMPTY).
 PANEL_NO_DICTATIONS="No dictations yet"
 # panel_dictations_empty_verdict <tree> <dictations in the store>: AC-7 (5.7): with an empty
@@ -5110,7 +5306,7 @@ start_of() {
     panel_join_refused_says_why) echo panel-http ;;
     web_sheet_keeps_its_tab_and_waiting) echo websheet ;;
     panel_todo_empty | panel_dictations_empty | panel_chat_empty) echo empty ;;
-    panel_dictation_actions | panel_dictations_follow_new_ones) echo dictations ;;
+    panel_dictation_actions | panel_dictations_follow_new_ones | a_failed_dictation_offers_retry_in_the_menu) echo dictations ;;
     panel_chat_shows_the_thread | panel_chat_click_copies | panel_ask_reaches_chat) echo chat ;;
     panel_ask_command_card | panel_dictation_into_box | panel_pop_out) echo chat ;;
     # Spec 1049 AC-10a, Q-8: ⌘↑ on a selected row, after panel_pop_out.
@@ -5118,7 +5314,8 @@ start_of() {
     panel_chat_retry_reads_again | panel_box_waits_for_a_dictation) echo chat ;;
     panel_box_takes_a_dictation | panel_idle_close) echo idle ;;
     panel_holds_cards) echo cards ;;
-    panel_shortcut_hyper_hidden) echo hidden ;;
+    panel_shortcut_hyper_hidden | an_old_length_limit_is_raised) echo hidden ;;
+    a_dictation_at_its_limit_counts_down | a_hands_free_dictation_counts_down) echo countdown ;;
     a_near_form_of_the_name_routes) echo name ;;
     a_dictation_through_assemblyai_reaches_history) echo assemblyai ;;
     chat_answers_in_the_language_of_the_question) echo lang ;;

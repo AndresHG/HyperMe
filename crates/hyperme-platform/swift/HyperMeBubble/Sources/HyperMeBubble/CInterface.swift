@@ -76,6 +76,12 @@ public func hmBubbleSetLevel(_ level: Float) {
     MainActor.assumeIsolated { sharedController?.apply(.level(level)) }
 }
 
+/// The seconds left before the dictation stops by itself (#1233), in place of the bars; 0 is none.
+@_cdecl("hm_bubble_set_countdown")
+public func hmBubbleSetCountdown(_ left: UInt8) {
+    MainActor.assumeIsolated { sharedController?.apply(.countdown(left)) }
+}
+
 /// 0 idle, 1 listening, 2 working, 3 done, 4 error, 5 hands-free; anything else is ignored.
 @_cdecl("hm_bubble_set_activity")
 public func hmBubbleSetActivity(_ activity: UInt8) {

@@ -399,6 +399,9 @@ impl hyperme_core::microphones::OutputMute for Headset {
     fn unmute(&mut self) -> bool {
         true
     }
+    fn playing(&self) -> bool {
+        false
+    }
     fn info(&self) -> hyperme_core::microphones::OutputInfo {
         hyperme_core::microphones::OutputInfo {
             kind: Some("bluetooth"),

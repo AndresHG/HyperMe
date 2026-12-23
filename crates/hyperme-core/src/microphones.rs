@@ -255,6 +255,8 @@ pub trait OutputMute: Send + 'static {
     /// Gives back what the last successful `mute` took. False when a switch could not be set
     /// back.
     fn unmute(&mut self) -> bool;
+    /// Whether anything plays on the output the last `mute` took.
+    fn playing(&self) -> bool;
     /// The output the last `mute` looked at as it is now, or the default output before any.
     fn info(&self) -> OutputInfo {
         OutputInfo::default()
@@ -419,6 +421,35 @@ impl<M: Microphone, O: OutputMute> Microphone for Muting<M, O> {
     fn stop(&mut self) {
         self.mic.stop();
         self.release();
+    }
+
+    /// #1233 AC-6: gives the output back for the sound's length and mutes it again, unless
+    /// something is playing on it: that would be heard, and recorded.
+    fn hear_sound(&mut self, length: Duration) -> bool {
+        let generation = {
+            let mut state = Self::lock(&self.state);
+            if !state.muted {
+                return true;
+            }
+            if state.output.playing() {
+                return false;
+            }
+            state.muted = false;
+            state.output.unmute();
+            state.generation
+        };
+        let state = Arc::clone(&self.state);
+        (self.timer)(
+            length,
+            Box::new(move || {
+                let mut state = Self::lock(&state);
+                // Not once the dictation has ended.
+                if state.generation == generation && !state.muted {
+                    state.muted = state.output.mute();
+                }
+            }),
+        );
+        true
     }
 }
 
@@ -730,6 +761,7 @@ mod tests {
         muted: Arc<AtomicBool>,
         /// The unmute cannot set the switch back, as with an output unplugged meanwhile.
         stuck: bool,
+        playing: bool,
     }
 
     impl OutputMute for FakeOutput {
@@ -742,6 +774,9 @@ mod tests {
             }
             self.muted.store(false, Ordering::SeqCst);
             true
+        }
+        fn playing(&self) -> bool {
+            self.playing
         }
         /// A Bluetooth headset at 48 kHz while muted and at 24 kHz after: what the call mode
         /// would look like (#1075).
@@ -968,6 +1003,44 @@ mod tests {
         for job in jobs.lock().unwrap().drain(..) {
             job();
         }
+    }
+
+    /// #1233 AC-6: the output is given back for a sound and muted again after it; not when
+    /// something is playing on it, and never once the dictation has ended.
+    #[test]
+    fn a_sound_is_heard_only_when_nothing_else_plays() {
+        type Job = Box<dyn FnOnce() + Send>;
+        // (something plays, the dictation ends before the sound does)
+        for (playing, ends) in [(false, false), (false, true), (true, false)] {
+            let output = FakeOutput {
+                playing,
+                ..FakeOutput::default()
+            };
+            let muted = output.muted.clone();
+            let jobs: Arc<Mutex<Vec<Job>>> = Arc::default();
+            let queue = Arc::clone(&jobs);
+            let mut mic = Muting::new(
+                FakeMic::default(),
+                output,
+                MuteSettings::new(true),
+                Duration::ZERO,
+            )
+            .with_timer(Arc::new(move |_, job| queue.lock().unwrap().push(job)));
+            mic.start().unwrap();
+            assert_eq!(mic.hear_sound(Duration::from_millis(1500)), !playing);
+            assert_eq!(muted.load(Ordering::SeqCst), playing);
+            if ends {
+                mic.stop();
+            }
+            for job in jobs.lock().unwrap().drain(..) {
+                job();
+            }
+            assert_eq!(muted.load(Ordering::SeqCst), !ends);
+            mic.stop();
+            assert!(!muted.load(Ordering::SeqCst));
+        }
+        // A microphone that mutes nothing lets every sound be heard.
+        assert!(FakeMic::default().hear_sound(Duration::from_millis(1500)));
     }
 
     /// Quitting mid-dictation gives the sound back.
