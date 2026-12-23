@@ -1,7 +1,11 @@
 # What would make HyperMe part of every day
 
-Research, 23 December 2026, on master `d8988a1` (0.3.3 released, 0.3.4 on its way). It decides
-nothing. It looks at the product as its user lives it and ends with a ranked shortlist for the
+> **Status, 24 December 2026: research only.** Nothing here is decided, and none of it is in any
+> version. The owner has shelved the subject and will come back to it another day. One answer he did
+> give: for now, "send it" does not press Return. The order, the proposals and the versions named
+> below are this note's own.
+
+Research, 23 December 2026, on master `d8988a1` (0.3.3 released, 0.3.4 on its way). It looks at the product as its user lives it and ends with a ranked shortlist for the
 owner. Not covered, because other threads have them: the phone app, meetings, deep runs, the
 knowledge base, and Hyper's animations (spec 1276).
 
@@ -56,7 +60,7 @@ owner's data was not opened; the counts in 2.4 were already published in this re
 | Moment | What happens | Steps |
 | --- | --- | --- |
 | Morning | A card on weekdays, from 06:00 at first presence or at 09:30. Its times are not in Settings [C] | 0 |
-| Dictating | Hold, speak, release. Median 563 ms from release to text (30 days, `docs/results/`) | 1 |
+| Dictating | Hold, speak, release. Median 562 ms from release to text (about 22 days, `docs/results/2026-12-21-perf-fluidity.md`) | 1 |
 | A wrong word | Fixing it in the field is watched for up to 60 s and learned at the second time. By hand: History, the row's menu, Fix a word [C] | 5 to 6 by hand |
 | "That should be a to-do" | No action on a dictation makes one. Say it again as a command, or copy and type it [C] | 4 or more |
 | "It was for Hyper" | A command whose name was not heard is pasted as text. The other way exists ("Paste as text" on a card); this way does not [C] | Delete, and say it again |
@@ -119,7 +123,7 @@ summary, so weaker. "Own claim" means the company says it about itself.
   page does not say whether it keeps recording. [P]
   ([docs](https://docs.wisprflow.ai/articles/2503460374-retry-failed-transcriptions)) Its iPhone
   notetaker does transcribe offline recordings on reconnecting (19 November 2026). [P]
-  ([what's new](https://wisprflow.ai/whats-new)) 
+  ([what's new](https://wisprflow.ai/whats-new))
 - Handy, the most used open-source app in our list: among recent ideas the most voted is a shortcut
   to paste the last transcript (12 votes); an older one asks for separate keys for tap and hold (8).
   VoiceInk has two requests for a double tap (6 and 5). Small counts, and people who file issues are
@@ -231,7 +235,7 @@ Speed, memory and privacy are "none" unless said. None sends anything new out of
 | 0 | **Baseline: only the roadmap** | Everyone, from 0.4 | – | – | – | – | – | As planned | – | 0.4 on | New users find and keep using commands without help |
 | 1 | Tap to talk, chosen at set-up | Few people, every time: sore hands, long dictations | 2×3 | 3 | 1 | S | **14** | None; must not delay key-down | Amends the owner's U-3 (double tap) | 0.3.x | Those who try it go back to holding |
 | 2 | Teach commands by using one | Every new person, once | 3×2 | 3 | 1 | S | **14** | None | – | 0.3.x | People who did the step use commands no more than others after a week |
-| – | "Send it" presses Return | Chat and AI prompts, daily | 3×2 | 3 | 1 | S | 14, gated | None | Owner's rule on sending | Ask | People turn it off after a wrong send |
+| – | "Send it" presses Return | Chat and AI prompts, daily | 3×2 | 3 | 1 | S | 14, gated | None | Owner's rule on sending | Declined for now (owner, 24 December 2026) | People turn it off after a wrong send |
 | 3 | Start a dictation with the mouse, from Hyper | Few people, every time | 2×3 | 3 | 1 | M | **11** | None at rest | Keeping the app's focus; amends spec 391, R-3 | 0.4 | Focus cannot be kept reliably |
 | 4 | Turn a dictation into an action | Daily, assumed | 3×2 | 2 | 2 | M | **11** | None at rest; a command's usual model call | Typed commands (exist) | 0.3.x or 0.4 | Nobody uses the menu item in two weeks |
 | 5 | Quiet in a call | People with meetings, daily | 3×2 | 3 | 1 | M | **11** | A cheap check, to be measured | 0.4 call detection | 0.4 | Something held was missed and mattered |
@@ -450,7 +454,8 @@ the owner saying that one of these does not matter to him.
 
 1. Do the missing pieces of section 5 go first, in the next 0.3.x?
 2. May "send it", at the end of a dictation, press Return in the app in front? It would be off by
-   default and never in mail. It bends "nothing leaves without Enter".
+   default and never in mail. It bends "nothing leaves without Enter". **Answered: not for now**
+   (owner, 24 December 2026).
 3. May "tap to start, tap to stop" replace the double tap for those who choose it (it amends U-3)?
 4. In a call, may Hyper hold everything except the next meeting?
 5. Is making HyperMe good for people whose hands hurt a goal, or a welcome side effect?
