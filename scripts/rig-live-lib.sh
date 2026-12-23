@@ -666,6 +666,25 @@ window_at() {
   } END { if (!found) print "none" }' "$1" 2> /dev/null || echo none
 }
 
+# keep_missing_panel <app start> <name>: after a click on Hyper that opened no panel (#1221), what
+# was on screen, in look/, which the workflow keeps on both tries: the window lists at the click
+# and now, the screen, the app in front, the pill's page, and what that start of the app printed
+# and logged. Evidence only: it judges nothing.
+keep_missing_panel() {
+  local to="$work/look/no-panel-$2"
+  mkdir -p "$to"
+  cp "$work/gesture-before.tsv" "$to/windows-at-click.tsv" 2> /dev/null
+  rw list > "$to/windows.tsv" 2> /dev/null
+  screencapture -x -o "$to/screen.png" 2> /dev/null
+  {
+    echo "front: $(front_app)"
+    echo "pill's page: $(js pill "return document.body.outerHTML.slice(0, 4000)" 2> /dev/null)"
+  } > "$to/state.txt"
+  cp "$work/app-$1.out" "$to/app.txt" 2> /dev/null
+  cat "$work/$1/logs/"*.log > "$to/logs.txt" 2> /dev/null
+  return 0
+}
+
 # windows_in_order <window list>: its windows on screen are front to back, as far as their layers
 # tell: none after one of a lower layer (#1244). False with no list.
 windows_in_order() {

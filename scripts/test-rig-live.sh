@@ -1698,7 +1698,7 @@ expect 0 "#1191: rig-live.sh flicks the calendar the way there is room" calendar
 # #1244, live run 51259004857: the window list had no order (every kept list of three runs), and
 # window_at read it as front to back: "Home over the fixture" was read off chance. The list is
 # front to back now (scripts/rig-windows.swift), which puts the Dock's own full-screen window and
-# the pointer's over every app's, though a click there reaches the app's.
+# the pointer's over every app's, though a click there reaches the app's (but on the Dock's tiles).
 printf '%s\n' \
   "$(printf '3\t160\tWindow Server\t2147483630\t1\t496\t340\t28\t40\tCursor')" \
   "$(printf '6\t325\tDock\t20\t1\t0\t0\t1024\t768\tDock')" \
@@ -1716,6 +1716,19 @@ expect 1 "#1244: a higher layer after a lower one is not front to back" windows_
 expect 1 "#1244: no window list is not in order" windows_in_order "$scratch/none.tsv"
 flick_distance() { flick_order 1 "$scratch/flick.tsv" -60 > /dev/null; [ "$(cat flick-args.txt)" = "scroll 614 420 -60 0.125" ]; }
 expect 0 "#1191: the flick posts the distance it was given" flick_distance
+
+# #1221: a click on Hyper opened nothing on both tries of two live runs, and nothing kept said what
+# was on screen: the window lists were written over and the retry's app output was not uploaded.
+missing_kept() (
+  mkdir -p "$scratch/missing/look"
+  work="$scratch/missing" pid=77 data_dir=""
+  echo at-click > "$work/gesture-before.tsv"; echo said > "$work/app-hover.out"
+  rw() { echo now; }; js() { echo '"page"'; }; front_app() { echo fixture; }; screencapture() { echo png > "$3"; }
+  keep_missing_panel hover first
+  cd "$work/look/no-panel-first" && [ "$(cat windows-at-click.tsv windows.tsv app.txt screen.png | tr '\n' ' ')" = "at-click now said png " ] \
+    && grep -q '^front: fixture' state.txt && grep -q page state.txt
+)
+expect 0 "#1221: a panel that did not open keeps what was on screen" missing_kept
 
 echo "# $total failed"
 [ "$total" -eq 0 ]
