@@ -3752,11 +3752,15 @@ fn key_holder() -> pill::KeyHolder {
 static KEY_CLAIMS: pill::KeyClaims = pill::KeyClaims::new();
 
 /// Changes the holder; called only with the lock held, so read and store do not race. A holder is
-/// a claim, counted once it is stored (issue 1266): [`settle_on_main`] sees one or the other.
+/// a claim, counted on both sides of the store (issue 1266, [`pill::KeyClaims::claim`]).
 fn update_key_holder(change: impl FnOnce(pill::KeyHolder) -> pill::KeyHolder) {
     let holder = change(key_holder());
+    let claims = holder != pill::KeyHolder::Nobody;
+    if claims {
+        KEY_CLAIMS.claim();
+    }
     KEY_HOLDER.store(holder as u8, Ordering::SeqCst);
-    if holder != pill::KeyHolder::Nobody {
+    if claims {
         KEY_CLAIMS.claim();
     }
 }
@@ -4099,6 +4103,20 @@ pub(crate) fn box_may_take_key(key_already: bool) -> bool {
     pill::box_may_take_key(key_holder(), PASTING.load(Ordering::SeqCst), key_already)
 }
 
+/// The native box was refused the keyboard ([`box_may_take_key`]): it takes it once the paste is
+/// over, if it still holds it, so ⌥Space right after a dictation still puts the cursor in it. A
+/// claim let go meanwhile gets nothing.
+pub(crate) fn box_takes_key_later(app: AppHandle) {
+    tauri::async_runtime::spawn(async move {
+        while PASTING.load(Ordering::SeqCst) {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        if key_holder() == pill::KeyHolder::AskBox {
+            crate::quick_panel::mac::focus_box(&app, true);
+        }
+    });
+}
+
 /// Counts the pastes, so the guard of an older one never ends a newer one's.
 static PASTES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
@@ -4170,7 +4188,8 @@ async fn panels_key_now(app: AppHandle) -> PanelsKey {
     .await
 }
 
-/// Main thread only (AppKit): which panels are key.
+/// Main thread only (AppKit): which panels are key; the native one also while it waits for the drop
+/// of a drag to become key.
 fn panels_key_on_main(app: &AppHandle) -> PanelsKey {
     use tauri_nspanel::NSWindow;
     let pill = app
@@ -4972,6 +4991,10 @@ mod tests {
         assert!(panels_key_when(false, never()).await.any());
         assert_eq!(start.elapsed(), PANEL_KEY_WAIT);
         let says = |pill, native| async move { Some(PanelsKey { pill, native }) };
+        assert!(
+            panels_key_when(false, async { None }).await.any(),
+            "not asked"
+        );
         assert!(!panels_key_when(false, says(false, false)).await.any());
         assert!(panels_key_when(false, says(false, true)).await.any());
     }

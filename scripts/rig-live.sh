@@ -1382,6 +1382,7 @@ title = \"Water the plants\""; then
       until_n 5 newest_traced || say "#   run 2e: the dictation's trace was not written 5 s after it was done"
       outcome_of_newest > "$d/outcome.txt" 2>&1 || true
       rig_get /rig/key-state > "$d/key-state.json" 2>&1 || true
+      rig_post /rig/hold-main/0 > /dev/null
     fi
     close_panel
 

@@ -1092,8 +1092,9 @@ impl KeyClaims {
         }
     }
 
-    /// A field claimed the keyboard: called once the holder is stored, before anything is queued
-    /// to make a panel key.
+    /// A field claims the keyboard: called before and after the holder is stored, and before
+    /// anything is queued to make a panel key. Before, so a paste never sees the holder's leave
+    /// uncounted; after, so a settle that ran between the two is undone.
     pub fn claim(&self) {
         self.claims.fetch_add(1, Ordering::SeqCst);
     }
@@ -2735,6 +2736,7 @@ mod tests {
     /// Issue 1266 AC-1, AC-2: the claims are settled at start and once the main thread saw nobody
     /// hold the keyboard and no panel key; never while a field holds it, a panel is key, or a
     /// claim came after the count was read.
+    #[cfg(target_os = "macos")]
     #[test]
     fn key_claims_settle_only_when_no_panel_can_be_key() {
         use KeyHolder::{AskBox, EditForm, Nobody};
@@ -2758,6 +2760,7 @@ mod tests {
 
     /// Issue 1266 AC-4: the native box takes the keyboard only while it still holds it and no
     /// paste is on its way, unless its panel is key already.
+    #[cfg(target_os = "macos")]
     #[test]
     fn the_box_takes_the_keyboard_only_while_it_holds_it_and_nothing_pastes() {
         assert!(box_may_take_key(KeyHolder::AskBox, false, false));

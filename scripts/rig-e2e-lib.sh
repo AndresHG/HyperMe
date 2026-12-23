@@ -1736,6 +1736,8 @@ key_state_is() {
   key_state | jq -e --argjson s "$1" --argjson n "$2" \
     '.settled == $s and .native == $n and .pill == false' > /dev/null 2>&1
 }
+held_main() { key_state | jq -e '.held_main == true' > /dev/null 2>&1; }
+not_busy() { rig_get /rig/marks | jq -e '.busy == false' > /dev/null 2>&1; }
 # AC-1: with Hyper hidden and no field of HyperMe's used yet, the main thread is held for 2 s from
 # the moment the paste begins. The first dictation ends as pasted all the same. Before the fix the
 # paste asked the main thread, had no answer in 250 ms, and only copied.
@@ -1749,10 +1751,15 @@ the_first_dictation_pastes_while_the_app_is_busy() {
     why="no dictation left a trace of its insert 30 s after the press"
   else
     why=$(insert_verdict 1) || true
-    if ! key_state | jq -e '.held_main == true' > /dev/null 2>&1; then
+    # The trace is there before the hold ends, and the answer needs the main thread: asked until it
+    # comes.
+    if ! until_n 10 held_main; then
       why="${why:+$why; }the main thread was not held across the paste, so this proves nothing: $(key_state)"
     fi
+    # The next test's ⌥Space does nothing until the dictation is over.
+    if ! until_n 15 not_busy; then why="${why:+$why; }the dictation is not over: $(marks_now)"; fi
   fi
+  rig_post /rig/hold-main/0 > /dev/null
   say "#   inserts, outcome and ms: $(insert_times | command paste -sd ',' -)"
   report "$t" "$why"
 }
@@ -1761,6 +1768,10 @@ the_first_dictation_pastes_while_the_app_is_busy() {
 # cursor in it: each time no panel is key and the claims settle.
 the_keyboard_claims_follow_the_panel() {
   local t=the_keyboard_claims_follow_the_panel why=""
+  if [ -z "${RIG_READER:-}" ]; then
+    not_ok "$t" "no accessibility reader (RIG_READER is not set)"
+    return
+  fi
   rig_post /rig/shortcut > /dev/null
   if ! until_n 10 key_state_is false true; then
     why="with the cursor in the box: $(key_state)"

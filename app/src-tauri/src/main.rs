@@ -1191,13 +1191,14 @@ mod tests {
         assert!(guard < key && key < responder);
         assert!(!edit.contains("page.set_focus()"));
         assert!(!runtime.contains("resign_key_window"));
-        // Issue 1266: every holder is counted as a claim after it is stored, in the one place that
-        // stores one, and the native box asks before it takes the keyboard.
+        // Issue 1266: every holder is counted as a claim before and after it is stored, in the one
+        // place that stores one, and the native box asks before it takes the keyboard.
         assert_eq!(runtime.matches("KEY_HOLDER.store(").count(), 1);
         let update = &runtime[runtime.find("fn update_key_holder(").expect("holder")..];
         let update = &update[..update.find("\n}\n").unwrap()];
         let store = update.find("KEY_HOLDER.store(").expect("stored");
-        assert!(store < update.find("KEY_CLAIMS.claim()").expect("counted"));
+        assert!(update[..store].contains("KEY_CLAIMS.claim()"));
+        assert!(update[store..].contains("KEY_CLAIMS.claim()"));
         let panel = include_str!("quick_panel.rs");
         assert_eq!(panel.matches("p.focus_box(on)").count(), 1);
         assert!(panel.contains("if on && !crate::runtime::box_may_take_key(p.is_key())"));
