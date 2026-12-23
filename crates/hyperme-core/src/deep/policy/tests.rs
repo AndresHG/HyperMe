@@ -888,6 +888,58 @@ fn odd_names_of_the_project_are_read() {
     }
 }
 
+/// AC-15: a set or a `?` among the first letters hides the start of a secret's name no better.
+#[test]
+fn a_set_does_not_hide_the_start_of_a_secrets_name() {
+    let grep = |glob: &str| run(&policy(), "Grep", json!({"pattern": "x", "glob": glob}));
+    for glob in [
+        ".en*",
+        "[.]en*",
+        ".[e]n*",
+        ".[e]*",
+        "?en*",
+        ".?n*",
+        "[s]ecr*",
+        "[c]red*",
+        "k[u]be*",
+        "**/[s]ecret*",
+    ] {
+        assert_eq!(grep(glob), Decision::Refuse(Refusal::SecretFile), "{glob}");
+    }
+    for glob in [
+        "[0-9]*.md",
+        "*.?s",
+        "?*.rs",
+        "[a-c]*",
+        "main.r?",
+        "[A-Z]pp*.tsx",
+    ] {
+        assert_eq!(grep(glob), Decision::Allow, "{glob}");
+    }
+}
+
+/// AC-15, R-13c: a count is a number, not words that a search program could take for an option.
+#[test]
+fn a_count_is_a_number() {
+    for value in [json!("--pre=x"), json!("/etc"), json!(["1"]), json!("")] {
+        for (name, mut input, field) in [
+            ("Grep", json!({"pattern": "x"}), "head_limit"),
+            ("Grep", json!({"pattern": "x"}), "-A"),
+            ("Read", json!({"file_path": "a.md"}), "offset"),
+        ] {
+            input[field] = value.clone();
+            assert_eq!(
+                run(&policy(), name, input.clone()),
+                Decision::Refuse(Refusal::Unreadable),
+                "{name} {input}"
+            );
+        }
+    }
+    let input =
+        json!({"pattern": "x", "-A": 3, "head_limit": "20", "-i": true, "multiline": false});
+    assert_eq!(run(&policy(), "Grep", input), Decision::Allow);
+}
+
 /// AC-50d: found by the properties: in a list of patterns, a link with a space in its name.
 #[test]
 fn a_link_with_a_space_in_a_list_is_looked_up() {

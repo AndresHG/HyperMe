@@ -706,6 +706,79 @@ fn copied_signs_do_not_leave() {
     }
 }
 
+/// AC-68, R-14a: a table with other marks is the same table.
+#[test]
+fn copied_figures_with_other_marks_do_not_leave() {
+    for (private, sent) in [
+        (
+            "| 41 | 37 | 52 | 48 | 39 | 44 | 61 | 58 | 40 | 33 |",
+            "41 37 52 48 39 44 61 58 40 33",
+        ),
+        (
+            "| 5 | 3 | 7 | 2 | 9 | 4 | 1 | 8 | 6 | 3 | 5 | 7 |",
+            "5-3-7-2-9-4-1-8-6-3-5-7",
+        ),
+        (
+            "a=1; b=2; c=3; d=4; e=5; f=6; g=7;",
+            "a 1 b 2 c 3 d 4 e 5 f 6 g 7",
+        ),
+    ] {
+        // Also where a long text is looked through in parts.
+        for before in [0, (1 << 16) - 30, (1 << 16) - 8] {
+            let mut seen = Seen::default();
+            answer(
+                &mut seen,
+                "Read",
+                &format!("{}{private}", "-".repeat(before)),
+            );
+            assert_eq!(
+                search(&seen, sent),
+                carries(Carried::Read),
+                "{sent} {before}"
+            );
+        }
+    }
+}
+
+/// AC-50c, AC-68: a file read a few lines at a time is one text, other tools' answers between them
+/// or not.
+#[test]
+fn a_file_read_in_parts_does_not_leave() {
+    let lines = [
+        "1\tname: Ana Prat",
+        "2\tsalary: 84000",
+        "3\tbonus: 12000",
+        "4\tstart: March",
+    ];
+    let mut seen = Seen::default();
+    for line in lines {
+        answer(&mut seen, "Read", line);
+        answer(&mut seen, "Glob", "a.md");
+    }
+    let sent = "name: Ana Prat salary: 84000 bonus: 12000 start: March";
+    assert_eq!(search(&seen, sent), carries(Carried::Read));
+    assert_eq!(
+        decided(&seen, "mcp__gh__search_issues", &json!({ "query": sent })),
+        carries(Carried::Read)
+    );
+    assert_eq!(
+        decided(&seen, "mcp__notes__get_page", &json!({ "q": sent })),
+        asks(Some(Carried::Read))
+    );
+    assert_eq!(search(&seen, "salary in march"), Decision::Allow);
+}
+
+/// AC-59: `ana+oss@` is Ana's mailbox without its tag too.
+#[test]
+fn an_address_without_its_tag_does_not_leave() {
+    let mut seen = Seen::default();
+    seen.material("From: ana.prat+oss@example.org");
+    assert_eq!(
+        search(&seen, "ana.prat@example.org"),
+        carries(Carried::Contact)
+    );
+}
+
 const LINK: &str = "https://docs.example.com/guides/release-signing";
 
 /// AC-76: a link the web itself returned opens, however it stands in the text.

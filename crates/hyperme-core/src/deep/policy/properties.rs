@@ -484,6 +484,20 @@ proptest! {
         let call = ToolCall { name: "WebSearch", input: &input, real: &BTreeMap::new() };
         prop_assert!(decide(&call, &POLICY, &seen, 0) != Decision::Allow, "{:?}", private);
     }
+
+    /// AC-68, R-14a: nor does a table of short cells with other marks between them.
+    #[test]
+    fn no_table_leaves_with_other_marks(
+        cells in prop::collection::vec("[a-z0-9]{1,3}", 12..24),
+        mark in select(&[" | ", "; ", " -> ", "\t|\t", " \u{2502} ", "----"][..]),
+        sent in select(&["", " ", ", ", "-", "/", "\n", " = "][..]),
+    ) {
+        let mut seen = Seen::default();
+        seen.material(&cells.join(mark));
+        let input = json!({"query": cells.join(sent)});
+        let call = ToolCall { name: "WebSearch", input: &input, real: &BTreeMap::new() };
+        prop_assert!(decide(&call, &POLICY, &seen, 0) != Decision::Allow, "{:?}", cells);
+    }
 }
 
 /// One character in a way that a reader, or a site, takes for the same.

@@ -376,6 +376,7 @@ impl RunPolicy {
                 || (start.len() > 1
                     && start.len() < part.len()
                     && literal_start(secret).starts_with(start))
+                || opens(part, literal_start(secret))
         };
         self.secret_files.iter().any(|secret| {
             let secret = parts_of(secret);
@@ -474,6 +475,24 @@ fn answer(call: &ToolCall<'_>, policy: &RunPolicy, seen: &Seen) -> Result<Decisi
         Some(Value::String(text)) => Ok(Some(text.as_str())),
         Some(_) => Err(Refusal::Unreadable),
     };
+    // Everything but the fields named is a count or a switch.
+    let counts = |texts: &[&str]| {
+        let plain = |value: &Value| match value {
+            Value::Bool(_) | Value::Number(_) => true,
+            Value::String(text) => {
+                !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit())
+            }
+            _ => false,
+        };
+        let mut others = input
+            .iter()
+            .filter(|(key, _)| !texts.contains(&key.as_str()));
+        if others.all(|(_, value)| plain(value)) {
+            Ok(())
+        } else {
+            Err(Refusal::Unreadable)
+        }
+    };
     let path_text = |key: &str| {
         text(key).and_then(|path| match path {
             Some(path) if !one_meaning(path) => Err(Refusal::Unreadable),
@@ -494,6 +513,7 @@ fn answer(call: &ToolCall<'_>, policy: &RunPolicy, seen: &Seen) -> Result<Decisi
     match call.name {
         "Read" => {
             only(&["file_path", "offset", "limit", "pages", "allow_large"])?;
+            counts(&["file_path", "pages"])?;
             path_text("file_path")?
                 .filter(|path| !path.is_empty())
                 .ok_or(Refusal::Unreadable)?;
@@ -521,6 +541,7 @@ fn answer(call: &ToolCall<'_>, policy: &RunPolicy, seen: &Seen) -> Result<Decisi
                 "offset",
                 "multiline",
             ])?;
+            counts(&["pattern", "path", "glob", "type", "output_mode"])?;
             // Without line numbers a file's name cannot be told from its text (R-13d).
             if input.get("-n").is_some_and(|numbers| numbers != true) {
                 return Err(Refusal::Unreadable);
@@ -835,6 +856,27 @@ fn grep_files(line: &str) -> impl Iterator<Item = &str> {
 fn literal_start(pattern: &str) -> &str {
     let end = pattern.find(['*', '?', '[']).unwrap_or(pattern.len());
     &pattern[..end]
+}
+
+/// Whether a pattern's part up to its first star may open a name that starts so: `[.]e*`, `?en*`.
+/// One that writes fewer than two of its letters opens any name.
+fn opens(part: &str, name: &str) -> bool {
+    let mut left = part.split('*').next().unwrap_or_default();
+    let (mut name, mut written) = (name.chars(), 0);
+    while let Some(c) = left.chars().next() {
+        let (one, rest) = match left.strip_prefix('[').and_then(|set| set.split_once(']')) {
+            Some((set, rest)) if set.chars().count() == 1 => (set.chars().next(), rest),
+            Some((_, rest)) => (None, rest),
+            None => ((c != '?').then_some(c), &left[c.len_utf8()..]),
+        };
+        let real = name.next();
+        if real.is_none() || one.is_some_and(|one| real != Some(one)) {
+            return false;
+        }
+        written += u32::from(one.is_some());
+        left = rest;
+    }
+    written > 1
 }
 
 fn parts_of(text: &str) -> Vec<String> {

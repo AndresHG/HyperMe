@@ -117,6 +117,8 @@ pub struct Seen {
     /// What the web returned, as it came and without the escapes of JSON: where its links are.
     web: Vec<String>,
     bytes: usize,
+    /// The end of what each tool answered so far: a file read a few lines at a time is one text.
+    ends: BTreeMap<String, String>,
     /// Each allowed call without a result: its id and its tool.
     waiting: BTreeMap<String, String>,
 }
@@ -206,6 +208,12 @@ impl Seen {
             self.web.push(text.to_owned());
         }
         for text in readings(text) {
+            self.read.push((from.clone(), text));
+        }
+        let end = self.ends.entry(tool).or_default();
+        let seam = format!("{end}\n{}", first(text));
+        *end = last(&format!("{end}\n{}", last(text))).to_owned();
+        for text in readings(&seam) {
             self.read.push((from.clone(), text));
         }
     }
@@ -316,6 +324,21 @@ impl Seen {
     }
 }
 
+/// How much of two answers is put together where they meet, in characters.
+const SEAM: usize = 1024;
+
+/// The first [`SEAM`] characters of a text.
+fn first(text: &str) -> &str {
+    let end = text.char_indices().nth(SEAM);
+    end.map_or(text, |(at, _)| &text[..at])
+}
+
+/// The last ones.
+fn last(text: &str) -> &str {
+    let start = text.char_indices().rev().nth(SEAM - 1);
+    start.map_or(text, |(at, _)| &text[at..])
+}
+
 /// The checks of a fetch: a link the web itself returned may be opened (R-14a).
 pub(super) fn check_link(address: &str, seen: &Seen) -> Result<(), Refusal> {
     let own = if seen.web_link(address) {
@@ -385,7 +408,7 @@ pub(super) fn public_https(address: &str) -> bool {
 }
 
 /// Every string and number of a call's arguments, then the names of its fields: a text split
-/// over two arguments stays in one piece.
+/// over two arguments stays in one piece, if their names stand in its order.
 fn strings(value: &Value) -> Vec<String> {
     fn walk(value: &Value, out: &mut Vec<String>, names: &mut Vec<String>) {
         match value {
@@ -424,7 +447,7 @@ pub(super) fn texts(value: &Value) -> Vec<String> {
 pub(super) struct Outgoing {
     /// Each string, percent-decoded.
     texts: Vec<String>,
-    /// All of them joined, so text split over two arguments is still found: without case or
+    /// All of them joined, so text split over two arguments in this order is still found: without case or
     /// spacing.
     plain: Vec<char>,
 }
@@ -736,7 +759,10 @@ fn shares_run(runs: &HashSet<&[char]>, text: &str, compared: fn(char) -> bool) -
     let mut space_before = false;
     let hit = |letters: &[char], starts: &[usize]| {
         (0..starts.len().saturating_sub(COPIED - 1)).any(|at| {
-            let end = starts.get(at + COPIED).copied().unwrap_or(letters.len());
+            // Further on where few of them are compared, as in a table of figures.
+            let enough = starts.partition_point(|start| *start < starts[at] + LEAST);
+            let end = enough.max(at + COPIED);
+            let end = starts.get(end).copied().unwrap_or(letters.len());
             let run = &letters[starts[at]..end.min(starts[at] + MOST)];
             run.len() >= LEAST && runs.contains(run)
         })
@@ -757,7 +783,10 @@ fn shares_run(runs: &HashSet<&[char]>, text: &str, compared: fn(char) -> bool) -
             if hit(&run, &starts) {
                 return true;
             }
-            let keep = starts.len() - COPIED;
+            // What a run that starts here may still need.
+            let last = run.len().saturating_sub(MOST);
+            let keep = starts.partition_point(|start| *start < last);
+            let keep = keep.min(starts.len() - COPIED);
             let from = starts[keep];
             run.drain(..from);
             starts.drain(..keep);
@@ -782,12 +811,17 @@ fn emails(text: &str) -> Vec<String> {
             let (site, end) = (host.next()?, host.next()?);
             let dot = text[at + 1 + site.len()..].starts_with('.');
             (dot && !name.is_empty() && !site.is_empty() && !end.is_empty()).then(|| {
-                format!("{name}@{site}.{end}")
-                    .chars()
-                    .filter(|c| !spacing(*c))
-                    .collect()
+                // `ana+oss@` reaches Ana without its tag too.
+                let short = name.split('+').next().unwrap_or_default();
+                [name, short].map(|name| {
+                    format!("{name}@{site}.{end}")
+                        .chars()
+                        .filter(|c| !spacing(*c))
+                        .collect()
+                })
             })
         })
+        .flatten()
         .collect()
 }
 
