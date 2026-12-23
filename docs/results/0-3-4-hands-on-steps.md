@@ -31,9 +31,9 @@ that, only the owner's own exception for each failed step, in the candidate's re
 gate.
 
 On 23 December, before the candidate, run 51296234749, on PR 1272's branch at 346e0f6 (with PR 1198,
-without PR 1263), ended green: the checks of N-7 to N-9 were ok on its first try, and the Dock's
-(#1244), red or mixed in the runs before, on both. It is not the candidate, so no step has passed.
-Two checks can still turn a try red:
+without PR 1263), ended green on its two tries together, without the soak. The checks of N-7 to N-9
+were ok on its first try, and the Dock's (#1244), red or mixed in the four runs before, on both. It
+is not the candidate, so no step has passed. Two faults each turned a try of it red, and can again:
 
 - `live::panel_mail_row_hover`, with `live::panel_menu_keys` not measured behind it: in this check's
   own start of the app, the panel does not open on a click on Hyper. It comes and goes: red on both
@@ -87,7 +87,7 @@ Shipped with no step here, and why:
 | # | Item (source) | Precondition | Action | Expected | Who | Where the text is |
 | --- | --- | --- | --- | --- | --- | --- |
 | N-7 | #1233 AC-3 (PR 1248) | Hyper on screen, a short maximum length | "Hold the key past the limit." | Hyper's own pill counts the last seconds and keeps its size | MACHINE: live check, from captures of its window [run: live::bubble_countdown] | `Hyper.swift` |
-| N-8 | [#1191](https://github.com/AndresHG/hyperme/issues/1191) (PR 1198) | 1,000 dictations in History | "Flick down, then up, fast." | No row overlaps or goes blank, and the list keeps its place | MACHINE: live check, real scroll events [run: live::history_flick_keeps_place] | `app/web/src/home/HistoryList.svelte` |
+| N-8 | [#1191](https://github.com/AndresHG/hyperme/issues/1191) (PR 1198) | 1,000 dictations in History | "Flick down, then up, fast." | No row overlaps or goes blank, and the list keeps its place (known: a small jump that comes back, #1273) | MACHINE: live check, real scroll events [run: live::history_flick_keeps_place] | `app/web/src/home/HistoryList.svelte` |
 | N-9 | As N-8 | The Calendar page | "Flick over the hours." | The hours follow the scroll and settle on a whole hour | MACHINE: live check, real scroll events [run: live::calendar_flick_settles] | `app/web/src/home/CalendarGrid.svelte` |
 
 ## The owner's sitting
