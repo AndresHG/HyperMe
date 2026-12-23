@@ -23,8 +23,8 @@ and how this repository's own agents work ([platform-build-tests.md](platform-bu
   the owner on 6 December 2026 ("Approve the spec";
   [spec 507](../../specs/507-deep-runs-trial/spec.md)).
   Checked again against master and Claude Code on 22 December 2026 and cut into nine slices
-  ([tasks](../../specs/507-deep-runs-trial/tasks.md)); he approved that refresh the same day, nothing is
-  built, and the trial day waits for his word.
+  ([tasks](../../specs/507-deep-runs-trial/tasks.md)); he approved that refresh the same day. Slices 1 to 4 are
+  written with fakes only and slice 5 is under way, all unmerged until 0.3.4 is out (23 December); the trial day waits for his word.
 - Paid accounts (owner, 27 November 2026): no sign-in replaces the speech key; "Continue with
   ChatGPT" is the only plan sign-in; a Claude Code or Codex task runs on their own command line
   on the user's login, never an embedded interface

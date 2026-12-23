@@ -12,16 +12,14 @@ decided is unchanged; the lines tagged **[22 Dec]** are new or changed. **He app
 still veto. The slices are in
 [tasks.md](tasks.md); the trial day waits for his word.
 
-**Where it stands (23 December 2026, paused until the weekly reset of 25 December).** Written: slices 1 (the
+**Where it stands (23 December 2026; the pause is over).** Written: slices 1 (the
 policy), 2 (the Claude Code adapter) and 4 (the runner and the contract check), each on a local branch on top of the
 one before (`feat/507-deep-run-policy`, `-adapter`, `-runner`), with no pull request until 0.3.4 is out. Slice 3 is a draft, PR #1258, also after 0.3.4.
 Two security reviews and the verifier went through 1, 2 and 4, with fakes only. **Not done:** AC-58 and the real half of AC-67, which need one
 run of the contract check on the installed Claude Code, on the coordinator's word (no login, a stand-in model); and the full mutation
-run, on the pull request. **Next is slice 5:** a deep draft in the app with every ask refused, after
-slice 3 has merged. **Before B0, to decide:** whether R-15 also names `prod.env`, `.git-credentials`, `id_ecdsa`, `*.pfx`, `secret.*` and
-their like, which a run may read today; and in slice 8, count the harmless searches refused because of one long word beside a row of marks.
-**Small things left in the code, none lets a secret out:** a test that starts a run with an unreadable servers' file (half of AC-57; the verifier
-ran it by hand); patterns such as `routes/$*.tsx`, and a switch written as text (`"-i": "true"`), are refused for nothing; the property test meets a link inside a pattern only
+run, on the pull request. **Under way: slice 5,** a deep draft in the app with every ask refused, on a
+local branch on top of slice 3's (`feat/507-deep-draft`). In slice 8, count the harmless searches refused because of one long word beside a row of marks.
+**Small things left in the code, none lets a secret out:** patterns such as `routes/$*.tsx`, and a switch written as text (`"-i": "true"`), are refused for nothing; the property test meets a link inside a pattern only
 with many more cases than its usual 4,000 (a unit test covers it); contract rows for a pattern that is only a link's name.
 **A limit of section 6 to remember:** the copy check compares 20 characters at a time, so shorter pieces read with different tools can be put together.
 
@@ -132,7 +130,7 @@ Settings) and does not rewrite it.
 
 ### What goes to the agent
 
-- **R-7.** The task (fixed text in config, `deep_draft_v1`), the thread's last three messages, the
+- **R-7.** The task (fixed text; **[23 Dec]** in HyperMe's code, not in the config, so no file on disk can change it), the thread's last three messages, the
   user's words, the email style and the account's display name go to the agent **only through its
   standard input**, each in spec 381's random fence (R-25). Never on the command line, never in a
   file.
@@ -229,11 +227,24 @@ Settings) and does not rewrite it.
   There the mail's own words may go, also when a file or another server's answer holds the same words; whatever
   goes past them in a file, another server's answer or anything else HyperMe gave the run (his words, the email style, typed answers) is still
   refused at 20 characters **[23 Dec]**. On an unknown tool's card the rule is R-24's: no `A`.
-- **R-15.** The **deny list**, passed on every run: `Bash`; for each folder, reads of `.env*`,
-  `.envrc`, `*.pem`, `*.key`, `*.p12`, `*.keystore`, `id_rsa*`, `.npmrc`, `.netrc`, `.pypirc`,
-  `.git/config`, `*.tfvars`, `*.tfstate`, `kubeconfig*`, `.docker/config.json`, `credentials*`,
-  `secrets*`, `*.kdbx`, `id_ed25519*`, `.mcp.json` **[22 Dec: these two are new; "the secret scan's patterns" is out, since those
-  match contents, not names]**, and the project's own `secret_patterns`; names are compared without case, as
+- **R-15.** The **deny list**, passed on every run: `Bash`; for each folder, reads of the secret files, by name **[23 Dec: longer]**:
+  - environments: `.env*`, `*.env`, `*.env.local`, `*.env.production`, `.envrc`, `.dev.vars*`;
+  - keys and key stores: `*.pem`, `*.key`, `*.p8`, `*.p12`, `*.pfx`, `*.pkcs12`, `*.ppk`, `*.jks`, `*.keystore`, `*.keychain`, `*.keychain-db`,
+    `*.kdb`, `*.kdbx`, `*.psafe3`, `*.ovpn`; `id_rsa*`, `id_dsa*`, `id_ecdsa*`, `id_ed25519*` and anything ending in `_rsa` and the like;
+  - logins kept by tools: `.git` whole (its `config`, `config.worktree` and modules may each hold a password), `.git-credentials`, `.npmrc`,
+    `.yarnrc.yml`, `.netrc`, `_netrc`, `.pypirc`, `.pgpass`, `.my.cnf`, `.htpasswd`, `.s3cfg`, `.dockercfg`, `.docker/config.json`, `.kube/config`,
+    `kubeconfig*`, `.config/gh/hosts.yml`, `.databrickscfg`, `.boto`, `rclone.conf`, `.mcp.json`, `.ftpconfig`, `sftp-config.json`, `.vscode/sftp.json`, `filezilla.xml`, `wp-config.php`, `.*_history`;
+  - infrastructure: `*.tfvars*`, `*.tfstate*`, `.terraformrc`, `.vault-token`, `.vault_pass*`;
+  - said by the name: `credentials*`, `.credentials*`, `*-credentials`, `*_credentials`, `*credentials.json`, `*credentials.yaml`, `*credentials.yml`, `*firebase-adminsdk*.json`, `secrets*`, `secret.txt`, `secret.toml`, `*secret*.json`, `*secret*.yaml`, `*secret*.yml`,
+    `service-account*.json`, `service_account*.json`, `token.json`, `auth.json`, `password*.txt`.
+
+  Most of the new ones come from [shhgit](https://github.com/eth0izzle/shhgit)'s list (MIT, 107 names), which carries on gitrob's (MIT, archived in 2022);
+  gitleaks (MIT) looks at contents and names few files. **Left open on purpose,** since ordinary files have
+  those names and an agent needs them: `settings.py`, `database.yml`, `.gitconfig`, shell start files, `*.log`, `*.sqlite`, `*.asc` (AsciiDoc too), `*.sql`. A project that keeps a password
+  in one names it in `secret_patterns`. **This longer list is stricter than what he approved, so it is a default he can veto.** What it costs: a search
+  whose pattern could match a secret's name is refused (`auth*`, `token*`, `service*`, `password*`, anything under `.git`), and so are a few
+  ordinary files (`auth.json` in a folder of translations, `token.json` of a design system). The agent is told why and can narrow the search. A search
+  in a tool HyperMe does not map is also refused for text such as `process.env`, for nothing. "The secret scan's patterns" is out, since those match contents, not names. Also the project's own `secret_patterns`; names are compared without case, as
   the Mac's disk does; the presets' forbidden tools, tools set to off or ask,
   and `plan_only` tools (#390: `create_draft`, `create_event`, `issue_write`, `save_issue`); the
   write-verb patterns (R-16) under user and `mcp__claude_ai_` names; and shell, terminal, browser
@@ -1100,7 +1111,7 @@ the recommended one, for one or two servers that matter, since it costs no code 
 
 | | First rule: unasked on plain words | Now: always asks |
 | --- | --- | --- |
-| Code of the two files that decide | 2,058 lines | 1,800 lines; the 258 fewer were nearly all recognition of spellings |
+| Code of the two files that decide | 2,058 lines | 1,800 lines (1,871 with the longer list of 23 December); the 258 fewer were nearly all recognition of spellings |
 | What had to be true for it to be safe | No spelling of a path passes for words. Reviews disproved it five times | You read the card |
 | Still not proved | A name among several words, glued options, a path over four fields, `!(name)` | That a spelling HyperMe does not see is noticed by you on the card |
 | Asks in the run below | 9 | 15 |
