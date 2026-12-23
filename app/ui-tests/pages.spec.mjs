@@ -741,6 +741,91 @@ test('history-scroll-up-keeps-place', async ({ page }) => {
   }
 });
 
+// #1273: a scroll position the page writes while a scroll runs competes with that scroll, and one
+// of the two is lost. Each write the list makes is counted; the test scrolls through the browser's
+// own setter. `scrollUp` scrolls once a frame, as a flick does, and says after each frame how far
+// the first row that was in view moved beyond the scroll itself, and how the top of the list looks.
+async function historyScroller(page) {
+  await openLongHistory(page);
+  await page.evaluate(() => {
+    const main = document.querySelector('main');
+    const d = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollTop');
+    window.__writes = [];
+    Object.defineProperty(main, 'scrollTop', { get() { return d.get.call(this); }, set(v) { window.__writes.push(v); d.set.call(this, v); } });
+    const frame = () => new Promise((r) => requestAnimationFrame(() => setTimeout(r)));
+    const top = () => main.getBoundingClientRect().top;
+    window.__scrollTo = async (y) => { d.set.call(main, y); await frame(); await frame(); };
+    window.__scrollUp = async (by, until) => {
+      const seen = [];
+      while (d.get.call(main) > until) {
+        const row = [...document.querySelectorAll('#list .row')].find((r) => r.getBoundingClientRect().bottom > top());
+        const was = row.getBoundingClientRect().top;
+        const from = d.get.call(main);
+        d.set.call(main, from - by);
+        const asked = from - d.get.call(main);
+        await frame();
+        seen.push({ at: from, off: row.isConnected ? row.getBoundingClientRect().top - was - asked : 0 });
+      }
+      return seen;
+    };
+    // The list's first heading against its own place, and the rows in view with no hole over them.
+    window.__topOfList = () => {
+      const list = document.getElementById('list').getBoundingClientRect();
+      const all = [...document.querySelectorAll('#list .day, #list .row')].map((e) => e.getBoundingClientRect()).sort((a, b) => a.top - b.top);
+      return { scrollTop: d.get.call(main), first: Math.round((all[0].top - list.top) * 10) / 10, holes: all.slice(1).filter((r, i) => Math.abs(r.top - all[i].bottom) > 1).length };
+    };
+  });
+}
+
+test('history-scroll-up-writes-no-scroll', async ({ page }) => {
+  await historyScroller(page);
+  await page.evaluate(() => window.__scrollTo(60000));
+  const { seen, during, after, moved } = await page.evaluate(async () => {
+    window.__writes.length = 0;
+    const seen = await window.__scrollUp(120, 52000);
+    const during = window.__writes.length;
+    const row = [...document.querySelectorAll('#list .row')].find((r) => r.getBoundingClientRect().top > 100);
+    const was = row.getBoundingClientRect().top;
+    await new Promise((r) => setTimeout(r, 500));
+    return { seen, during, after: window.__writes.length - during, moved: row.getBoundingClientRect().top - was };
+  });
+  expect(during, 'scroll positions written while the scroll ran').toBe(0);
+  expect(seen.filter((s) => Math.abs(s.off) > 1)).toEqual([]);
+  // Once it stops, what the rows above gained goes into the scroll, and nothing in view moves.
+  expect(after).toBe(1);
+  expect(Math.abs(moved)).toBeLessThanOrEqual(1);
+});
+
+test('history-scroll-up-reaches-the-top', async ({ page }) => {
+  await historyScroller(page);
+  await page.evaluate(() => window.__scrollTo(9000));
+  const { seen, top, later } = await page.evaluate(async () => {
+    const seen = await window.__scrollUp(120, 0);
+    const top = window.__topOfList();
+    await new Promise((r) => setTimeout(r, 500));
+    return { seen, top, later: window.__topOfList() };
+  });
+  expect(seen.filter((s) => Math.abs(s.off) > 1)).toEqual([]);
+  // The whole list is there: the first heading at the list's own top, no hole under it.
+  expect(top).toEqual({ scrollTop: 0, first: 0, holes: 0 });
+  expect(later).toEqual(top);
+});
+
+// The Home key or the scroll bar goes to the top in one step, with rows above measured on the way.
+test('history-jump-to-the-top-shows-the-first-row', async ({ page }) => {
+  await historyScroller(page);
+  await page.evaluate(() => window.__scrollTo(60000));
+  const { top, later } = await page.evaluate(async () => {
+    await window.__scrollUp(120, 56000);
+    await window.__scrollTo(0);
+    const top = window.__topOfList();
+    await new Promise((r) => setTimeout(r, 500));
+    return { top, later: window.__topOfList() };
+  });
+  expect(top).toEqual({ scrollTop: 0, first: 0, holes: 0 });
+  expect(later).toEqual(top);
+});
+
 // Review of PR 1198 (#1191 AC-2): the day labels are cached, but not past midnight. History open
 // at 23:58 shows "Today"; at 00:03 a scroll shows the same dictations under "Yesterday".
 test('history-day-labels-after-midnight', async ({ page }) => {
