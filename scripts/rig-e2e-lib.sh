@@ -1096,7 +1096,7 @@ open_correction() {
   until_n 15 on_history
   js home "const b = document.querySelector('button[aria-label=\"Correct for ground truth\"]'); if (b) b.click(); return !!b" > /dev/null
   if ! until_n 10 correcting; then
-    echo "no correction opened: $(js home "return [...document.querySelectorAll('#history button[aria-label]')].map(b => b.getAttribute('aria-label')).slice(0, 12).join(', ')")"
+    echo "no correction opened: $(js home "return [...document.querySelectorAll('#page-history button[aria-label]')].map(b => b.getAttribute('aria-label')).slice(0, 12).join(', ')")"
     return 1
   fi
   js home "const t = document.querySelector('$correction_box'); t.value = '$edit_mark';

@@ -31,6 +31,13 @@ live::bubble_countdown
 live::dock_click_keeps_home
 # #1061: Home saved at a place mostly off the runner's display opens wholly on it.
 live::home_on_screen
+# #1191: real trackpad flicks (finger, then momentum) in History with 1,000 seeded dictations:
+# rows never overlap or leave a blank, the row in view never moves against the flick, and a flick
+# up over rows never drawn covers at least 90% of the same flick over measured rows.
+live::history_flick_keeps_place
+# #1191 (spec 232 R-3c): a real trackpad flick over the calendar's hour grid moves the window by
+# the point, never by an hour's jump, and settles on a whole hour.
+live::calendar_flick_settles
 # Spec 1037 R-9 (the owner's Q-8): a real press of the command key opens the Commands host, on
 # a host of its own, before its command is sent; a real press of the dictation key does not.
 live::command_key_warms_the_commands_host

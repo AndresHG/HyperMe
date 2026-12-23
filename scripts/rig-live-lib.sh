@@ -679,6 +679,18 @@ fixture_frame() {
   awk -F'\t' '$10 == "Rig live fixture" { printf "%s,%s %sx%s\n", $6, $7, $8, $9; found = 1; exit } END { if (!found) print "none" }' "$1" 2> /dev/null || echo none
 }
 
+# home_settled <list> <later list> <pid> <front pid> <x> <y>: Home has finished coming to the front:
+# the app is the front app, and in both lists its normal window (layer 0) is the one a click at the
+# fixture's field, <x> <y>, lands on. Until then a raise of the fixture does not hold: Home comes up
+# over it (#1244, the red first try of the night of 22 December 2026).
+home_settled() {
+  local list
+  [ -n "$3" ] && [ "$4" = "$3" ] || return 1
+  for list in "$1" "$2"; do
+    case "$(window_at "$list" "$5" "$6")" in *" ($3) layer 0 "*) ;; *) return 1 ;; esac
+  done
+}
+
 # report_check <check> <verdict> [arguments...]: runs the verdict and reports the check from it.
 # scripts/rig-live.sh reports every check through here, never with a bare `ok` (the verifier of PR
 # 959: a verdict's wiring to its line had no offline test), and scripts/test-rig-live.sh holds both.
@@ -1193,4 +1205,160 @@ night_word() { # <checks> <final report> <unreliable> <quarantined>
   else
     echo green
   fi
+}
+
+# #1191: a real trackpad flick in History (`gesture scroll`), recorded by the page once a frame
+# while it ran. Each recording is JSON: {"posted": the helper's last line, "wheel": wheel events
+# the page saw, "frames": [[ms, scrollTop, viewport height, list top, list bottom, [[key, top,
+# height], ...]], ...]}, every position in points from the scroller's top, the entries being the
+# rows and day headings in view. <down> a flick towards the end over rows not yet drawn; <up> the
+# same flick back over the rows it measured; <cold> the same flick up from deep in the list, over
+# rows never drawn, whose heights the list only estimated; <seen> the keys of the rows drawn before
+# the cold flick while the list loaded (a JSON list). With the warm flicks' rows, those are the
+# rows drawn before the cold flick reached them: the cold stretch is the flick's travel until the
+# first of them comes into view, and it must be at least FLICK_MIN_COLD of the flick's measured
+# travel, or the flick was not cold and is not measured (a long momentum that ends over warm rows
+# is still measured). In every frame the rows neither overlap
+# nor leave a gap in the viewport; between frames the first row in view never moves against the
+# flick (FLICK_SLACK_PT); <cold> covers at least FLICK_MIN_SHARE of <up>'s distance, so measuring
+# rows on the way does not cut the momentum short. A flick that moved under FLICK_MIN_PT, or a
+# recording with too few frames, is not measured.
+FLICK_SLACK_PT=0.5
+FLICK_MIN_PT=200
+FLICK_MIN_SHARE=0.9
+FLICK_MIN_COLD=0.5
+flick_stats() { # <recording> <direction 1|-1>
+  jq -c --argjson dir "$2" --argjson slack "$FLICK_SLACK_PT" '
+    def tops: map({key: .[0], value: .[1]}) | from_entries;
+    .frames as $f
+    | [range(1; $f | length) as $i
+        | ($f[$i - 1][5] | tops) as $a | ($f[$i][5] | tops) as $b
+        | ([$f[$i - 1][5][] | select(.[1] >= 0) | .[0] | select($b[.] != null)] | first) as $k
+        | if $k == null then {lost: $i} else {i: $i, moved: ($a[$k] - $b[$k])} end] as $pairs
+    | [$f | to_entries[] | .key as $i | .value as $fr
+        | ($fr[5] | sort_by(.[1])) as $e
+        | ([$fr[3], 0] | max) as $lo | ([$fr[4], $fr[2]] | min) as $hi
+        | [range(1; $e | length) as $j | select($e[$j][1] < $e[$j - 1][1] + $e[$j - 1][2] - $slack) | "\($e[$j - 1][0]) and \($e[$j][0])"] as $over
+        | [range(1; $e | length) as $j | select($e[$j][1] > $e[$j - 1][1] + $e[$j - 1][2] + $slack) | "\($e[$j - 1][0]) and \($e[$j][0])"] as $gaps
+        | (if ($e | length) == 0 then $hi > $lo
+           else ($e[0][1] > $lo + $slack) or ($e[-1][1] + $e[-1][2] < $hi - $slack) end) as $edge
+        | select(($over | length) > 0 or ($gaps | length) > 0 or $edge)
+        | {frame: $i, over: $over, gaps: $gaps, edge: $edge}] as $bad
+    | {frames: ($f | length), wheel: .wheel, posted: .posted,
+       moved: ([$pairs[] | .moved // 0] | add // 0),
+       lost: ([$pairs[] | select(.lost)] | length),
+       against: ([$pairs[] | select(.moved != null and .moved * $dir < -$slack)] | first),
+       bad: ($bad | first), badcount: ($bad | length)}' "$1" 2> /dev/null
+}
+flick_verdict() { # <down> <up> <cold> <seen>
+  local name file dir stats red=0 moved=() i=0 cold
+  jq -e 'type == "array"' "${4:-}" > /dev/null 2>&1 || { echo "not measured: no list of the rows drawn before at '${4:-}'"; return 3; }
+  [ -r "$1" ] && [ -r "$2" ] && [ -r "$3" ] && cold=$(jq -rn --slurpfile seen "$4" --slurpfile down "$1" --slurpfile up "$2" --slurpfile cold "$3" --argjson least "$FLICK_MIN_COLD" '
+    ([$seen[0][], ($down[0], $up[0] | .frames[][5][][0])] | map({key: ., value: true}) | from_entries) as $warm
+    | ($cold[0].frames) as $f
+    | ([$f[0][5][][0]] | map({key: ., value: true}) | from_entries) as $first
+    | ([$f | to_entries[] | select(any(.value[5][][0]; startswith("r") and ($first[.] | not) and $warm[.])) | .key] | first) as $hit
+    | (($f[-1][1] - $f[0][1]) | fabs) as $travel
+    | ((if $hit == null then $f[-1][1] else $f[$hit][1] end) - $f[0][1] | fabs) as $coldpt
+    | if $travel == 0 then "not measured: the cold flick did not move the list"
+      elif $coldpt < $least * $travel then "not measured: the cold flick reached rows drawn before after \($coldpt) of its \($travel) pt: it was not cold"
+      else "cold for \($coldpt) of its \($travel) pt" end' 2> /dev/null)
+  if [ -n "${cold:-}" ]; then
+    echo "$cold"
+    case $cold in "not measured"*) return 3 ;; esac
+  elif [ -r "$1" ] && [ -r "$2" ] && [ -r "$3" ]; then
+    echo "how cold the cold flick was could not be worked out"
+    return 1
+  fi
+  for name in down up cold; do
+    file=$1
+    shift
+    dir=-1
+    [ "$name" = down ] && dir=1
+    [ -r "$file" ] || { echo "not measured: no $name recording at '$file'"; return 3; }
+    stats=$(flick_stats "$file" "$dir") || stats=""
+    [ -n "$stats" ] || { echo "not measured: the $name recording could not be read"; return 3; }
+    jq -r --arg n "$name" '"\($n): \(.frames) frames, \(.moved | . * 10 | round / 10) pt moved, \(.wheel) wheel events seen by the page; \(.posted)"' <<< "$stats"
+    if [ "$(jq '.frames' <<< "$stats")" -lt 5 ]; then
+      echo "not measured: the $name recording has under 5 frames"
+      return 3
+    fi
+    moved[i]=$(jq '.moved' <<< "$stats")
+    if awk -v m="${moved[i]}" -v d="$dir" -v min="$FLICK_MIN_PT" 'BEGIN { exit !(m * d < min) }'; then
+      if awk -v m="${moved[i]}" -v d="$dir" -v min="$FLICK_MIN_PT" 'BEGIN { exit !(m * d <= -min) }'; then
+        echo "$name: the list scrolled the other way (${moved[i]} pt)"
+        red=1
+      else
+        echo "not measured: the $name flick moved the list ${moved[i]} pt, under $FLICK_MIN_PT: it did not land"
+        return 3
+      fi
+    fi
+    if [ "$(jq '.against != null' <<< "$stats")" = true ]; then
+      jq -r --arg n "$name" '"\($n): the row in view moved \(.against.moved) pt against the flick at frame \(.against.i)"' <<< "$stats"
+      red=1
+    fi
+    if [ "$(jq '.bad != null' <<< "$stats")" = true ]; then
+      jq -r --arg n "$name" '"\($n): \(.badcount) frames with rows overlapping or a blank, first at frame \(.bad.frame): overlap \(.bad.over | join("; ")); gap \(.bad.gaps | join("; ")); edge uncovered \(.bad.edge)"' <<< "$stats"
+      red=1
+    fi
+    i=$((i + 1))
+  done
+  if awk -v up="${moved[1]}" -v cold="${moved[2]}" -v share="$FLICK_MIN_SHARE" 'BEGIN { exit !(-cold < share * -up) }'; then
+    echo "the flick over rows never drawn covered ${moved[2]} pt, under $FLICK_MIN_SHARE of the ${moved[1]} pt over measured rows: measuring them cut the momentum short"
+    red=1
+  fi
+  return "$red"
+}
+
+# #1191 (spec 232 R-3c): a real trackpad flick over the calendar's hour grid, recorded once a frame
+# as JSON {"posted": the helper's last line, "frames": [[ms, data-start, window top in hours], ...]},
+# the window's top read from the first hour label's place. The window moves by the point (some
+# frame between whole hours), never by a jump over FLICK_HOUR_JUMP of an hour between frames, and
+# ends on a whole hour, the one `data-start` names. A flick that moved it under a tenth of an
+# hour, or too few frames, is not measured.
+FLICK_HOUR_JUMP=0.5
+calendar_flick_verdict() { # <recording>
+  [ -r "$1" ] || { echo "not measured: no recording at '$1'"; return 3; }
+  local why status
+  why=$(jq -r --argjson jump "$FLICK_HOUR_JUMP" '
+    .frames as $f
+    | ($f | length) as $n
+    | if $n < 5 then "not measured: under 5 frames"
+      else
+        ([$f[] | .[2] - $f[0][2] | fabs] | max) as $far
+        | ([$f[] | .[2] | . - floor | select(. > 0.05 and . < 0.95)] | length) as $between
+        | ([range(1; $n) as $i | {i: $i, d: ($f[$i][2] - $f[$i - 1][2] | fabs)} | select(.d > $jump)] | first) as $hop
+        | $f[-1] as $last
+        | "\($n) frames, the window moved up to \($far * 100 | round / 100) h, \($between) frames between whole hours, ended at \($last[2]) with start \($last[1]); \(.posted)",
+          (if $far < 0.1 then "not measured: the flick moved the window under a tenth of an hour"
+           elif $between == 0 then "the window moved only in whole hours"
+           elif $hop != null then "the window jumped \($hop.d * 100 | round / 100) h between frames at frame \($hop.i)"
+           elif (($last[2] - ($last[2] | round)) | fabs) > 0.02 then "the window did not settle on a whole hour"
+           elif ($last[2] | round) != $last[1] then "the window settled at \($last[2]) but its start says \($last[1])"
+           else empty end)
+      end' "$1" 2> /dev/null) || { echo "not measured: the recording could not be read"; return 3; }
+  echo "$why"
+  status=0
+  if grep -q '^not measured' <<< "$why"; then status=3
+  elif [ "$(wc -l <<< "$why")" -gt 1 ]; then status=1; fi
+  return "$status"
+}
+
+# #1191, run 2f: the SQL that seeds a history store with 1,000 dictations of 30 to 120 words, the
+# newest at <now ms> and each 17 minutes older, as crates/hyperme-platform/src/history.rs makes
+# the table (the app adds the rest). Piped into sqlite3 by scripts/rig-live.sh.
+history_seed_sql() { # <now ms>
+  echo "CREATE TABLE dictations (id INTEGER PRIMARY KEY, started_ms INTEGER NOT NULL, finished_ms INTEGER, app TEXT, language TEXT, text TEXT, state TEXT NOT NULL CHECK (state IN ('recording', 'done', 'failed')), message TEXT, audio_bytes INTEGER NOT NULL DEFAULT 0);"
+  echo "BEGIN;"
+  # The quote comes in as a variable: macOS awk reads a hex escape greedily (its "x27en" is "~n").
+  awk -v q="'" -v now="$1" 'BEGIN {
+    split("send the weekly update to the team before lunch and mention the release moved to thursday", w, " ")
+    for (i = 0; i < 1000; i++) {
+      n = 30 + (i * 37) % 90; text = ""
+      for (k = 0; k < n; k++) text = text (k ? " " : "") w[(i + k) % 16 + 1]
+      at = now - i * 17 * 60000
+      printf "INSERT INTO dictations VALUES (%d, %d, %d, %s, %s, %s, %s, NULL, 0);\n", 1000 - i, at, at + 4000, q "Notes" q, q "en" q, q text "." q, q "done" q
+    }
+  }'
+  echo "COMMIT;"
 }
