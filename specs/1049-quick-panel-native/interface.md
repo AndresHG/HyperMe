@@ -36,7 +36,7 @@ All on the main thread (`MainActor.assumeIsolated`), like `hm_bubble_*`. Every n
 | `hm_panel_open` | `model: *const u8`, `len: usize`, `x, y, w, h: f64`, `side: u8`, `parented: bool` | Builds the panel on the first open, shows it at the frame with the model drawn in its first frame, as a child of Hyper's panel when `parented` (R-14c: not when Hyper is hidden). Emits `placed`. |
 | `hm_panel_update` | `model: *const u8`, `len: usize` | Draws a new model in the next frame. |
 | `hm_panel_place` | `x, y, w, h: f64`, `side: u8`, `hop: bool` | Moves it. Dropped when it arrives during a drag (AC-6a). Emits `placed`. |
-| `hm_panel_close` | `cause: u8` | Closes it: removed as a child, its monitors, key and pointer gone at once, then hidden (ordered out, kept built). `cause` 0: nothing takes its place, so it fades out over 140 ms first (spec 5.1), taking no press meanwhile (one on it is lost), and an open in that time takes over from the fade. `cause` 1: something shows in its place (R-14b, a Draft, R-11), so it is hidden at once; sent again during a fade, it ends it. Nothing runs while hidden (R-5). |
+| `hm_panel_close` | `cause: u8` | Closes it: removed as a child, its screen observer, key and pointer gone at once, then hidden (ordered out, kept built). `cause` 0: nothing takes its place, so it fades out over 140 ms first (spec 5.1), taking no press meanwhile (one on it is lost), and an open in that time takes over from the fade. `cause` 1: something shows in its place (R-14b, a Draft, R-11), so it is hidden at once; sent again during a fade, it ends it. Nothing runs while hidden (R-5). |
 | `hm_panel_focus_box` | `on: bool` | `canBecomeKey` follows it; on: the panel becomes key and the ask field takes the cursor; off: the field lets go and the panel resigns key. |
 | `hm_panel_is_key` | none; returns `bool` | Whether the panel is the key window now (false while closed or fading out). A query, answered at once, never queued behind a drag. A dictation's start asks it: the box holds the keyboard only while its panel is key (`sheet_panel::field_stale`, #1107; E2E run 50668125428). |
 
@@ -124,8 +124,8 @@ Still `"v": 1`; nothing of this has shipped.
 - `drag_ended` keeps the side, through the glide after the drop too (Q-3: nothing is chosen again
   until the panel closes), and restarts the idle clock from the drop. One exception: let go inside
   the 400 ms hold (a flick) with less than `SHEET_MIN` on its side, the panel makes the hop the
-  drag had already forced once the glide is over, when the other side passes the hop's rule (spec
-  5.2, #1239).
+  drag had already forced once the glide is over, when the other side has room for the remembered
+  size or at least `SHEET_MIN`, and is 24 pt better (spec 5.2).
 - The remembered size lives in the data folder's `quick-panel.json`,
   `{"quick_panel_size":{"w":W,"h":H}}` (window state, like Hyper's `bubble-place.json`, not in
   `config.toml`). A rig run seeds it there before the app starts.

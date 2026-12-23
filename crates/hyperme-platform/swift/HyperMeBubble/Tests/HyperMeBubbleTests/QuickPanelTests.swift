@@ -3050,7 +3050,7 @@ extension QuickPanelTests {
     }
 
     /// R-5, 5.1: while it fades out the panel is closed for everything but the eye: not Hyper's
-    /// child, no monitor, no key, no pointer, and no place, focus or outside click is taken.
+    /// child, not watching the screens, no key, no pointer, and no place or focus is taken.
     func testWhileItFadesOutThePanelIsClosed() throws {
         let bubble = makeBubble()
         let (c, panel) = try showingPanel(bubble: bubble)
@@ -3065,10 +3065,8 @@ extension QuickPanelTests {
         XCTAssertNil(panel.parent)
         let middle = NSPoint(x: frame.width / 2, y: frame.height / 2)
         XCTAssertNil(panel.panelView.hitTest(middle))
-        XCTAssertFalse(c.watchingOutside)
         XCTAssertFalse(c.watchingScreens)
         XCTAssertFalse(panel.canBecomeKey)
-        c.clickedOutside()
         c.apply(.place(frame: frame.offsetBy(dx: 50, dy: 0), side: 3, hop: true))
         c.apply(.focusBox(true))
         XCTAssertFalse(panel.canBecomeKey)
@@ -3122,7 +3120,6 @@ extension QuickPanelTests {
         XCTAssertEqual(showMotion(panel)?.duration, 0.18)
         clock.advance(1)
         XCTAssertTrue(panel.isVisible)
-        XCTAssertTrue(c.watchingOutside)
         XCTAssertEqual(running(c), [])
         XCTAssertEqual(clock.pending, 0)
         c.apply(.close(cause: 0))
