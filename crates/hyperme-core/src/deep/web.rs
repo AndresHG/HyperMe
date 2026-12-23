@@ -408,40 +408,30 @@ pub fn unseen(c: char) -> bool {
             ))
 }
 
-/// The text with each accent joined to its letter, and without marks that draw over each other or
-/// strike a letter out, in which text can be written too. A mark that joins no letter stays only on
-/// a letter of a script that is written with such marks (Hebrew, Arabic, Hindi, Thai), three on one
-/// at most, none twice.
-pub fn few_marks(text: &str) -> String {
-    let mut kept = String::with_capacity(text.len());
-    let mut own_script = false;
-    let mut marks = Vec::new();
-    for c in text.nfc() {
-        let emoji = matches!(c, '\u{FE00}'..='\u{FE0F}');
-        let kind = get_general_category(c);
-        let over = matches!(
-            kind,
-            GeneralCategory::NonspacingMark | GeneralCategory::EnclosingMark
-        );
-        if over && !emoji {
-            let any_script = matches!(c, '\u{300}'..='\u{36F}' | '\u{1AB0}'..='\u{1AFF}'
-                | '\u{1DC0}'..='\u{1DFF}' | '\u{20D0}'..='\u{20FF}' | '\u{FE20}'..='\u{FE2F}');
-            if any_script || !own_script || marks.len() == 3 || marks.contains(&c) {
-                continue;
-            }
-            marks.push(c);
-        } else if !emoji {
-            own_script = c >= '\u{590}';
-            marks.clear();
-        }
-        kept.push(c);
-    }
-    kept
+/// Whether text holds what the user may not see on a card, each accent joined to its letter first.
+/// By what is known to show, not by what is known to hide: a review found over fifty characters
+/// that pile up on one place and are no marks to Unicode.
+fn hides(text: &str) -> bool {
+    text.nfc().any(|c| unseen(c) || !shows_by_itself(c))
 }
 
-/// Whether text holds what the user would not see on a card.
-fn hides(text: &str) -> bool {
-    text.contains(unseen) || few_marks(text) != text.nfc().collect::<String>()
+/// Whether a character always takes a place of its own: the letters of Latin, Greek, Cyrillic,
+/// Chinese, Japanese and Korean, figures, signs and emoji, and no mark that goes on another.
+/// The other scripts are written with such marks, and are left out.
+fn shows_by_itself(c: char) -> bool {
+    let known = matches!(c,
+        '\0'..='\u{24F}' | '\u{370}'..='\u{52F}' | '\u{1E00}'..='\u{1FFF}'
+        | '\u{2010}'..='\u{205E}' | '\u{2070}'..='\u{20CF}' | '\u{2100}'..='\u{27BF}'
+        | '\u{2900}'..='\u{2BFF}' | '\u{3001}'..='\u{30FF}' | '\u{3400}'..='\u{9FFF}'
+        | '\u{AC00}'..='\u{D7A3}' | '\u{FF01}'..='\u{FF60}' | '\u{FFFD}' | '\u{1F000}'..='\u{1FAFF}'
+        | '\u{20000}'..='\u{323AF}');
+    let mark = matches!(
+        get_general_category(c),
+        GeneralCategory::NonspacingMark
+            | GeneralCategory::EnclosingMark
+            | GeneralCategory::SpacingMark
+    );
+    c.is_whitespace() || (known && !mark)
 }
 
 /// Whether a tool's full name says it reaches the web (R-14c).
