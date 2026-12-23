@@ -845,6 +845,8 @@ fn a_changed_link_does_not_open() {
         "\u{301}",
         "\\u0026t=1",
         "/",
+        "...",
+        "..",
     ] {
         let mut seen = Seen::default();
         answer(&mut seen, "WebFetch", &format!("{LINK}{tail}"));
@@ -859,6 +861,7 @@ fn a_changed_link_does_not_open() {
         assert_eq!(fetch(&seen, LINK), carries(Carried::Read), "{head}");
     }
     for url in [
+        "https://example.com/wiki/Release_(signing".to_owned(),
         format!("{LINK}?q=ledger"),
         format!("{LINK}/ledger"),
         format!("{LINK}#ledger"),

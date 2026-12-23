@@ -224,9 +224,16 @@ impl Seen {
     /// Whether the web returned `address` as a link, with nothing added or cut (O-10), but for a
     /// `#part`, which never reaches the site.
     ///
-    /// A bracket, a comma or a bar ends a link even where the link goes on past it, as Markdown
-    /// and lists have them; what is cut there is the web's own text.
+    /// A closing bracket ends a link even where the link goes on past it, and an opening one or a
+    /// comma starts one, as Markdown and lists have them; what is cut there is the web's own text.
     fn web_link(&self, address: &str) -> bool {
+        let count = |mark: char| address.matches(mark).count();
+        if [('(', ')'), ('[', ']'), ('{', '}')]
+            .iter()
+            .any(|(open, close)| count(*open) > count(*close))
+        {
+            return false;
+        }
         let goes_on = |c: char| c.is_alphanumeric() || "-_~/?@$&+=%".contains(c);
         let part = |c: char| {
             goes_on(c)
@@ -246,10 +253,10 @@ impl Seen {
         self.web.iter().any(|text| {
             text.match_indices(address).any(|(at, _)| {
                 // Past the marks that may end a sentence, or go on inside a link.
-                let after =
-                    text[at + address.len()..].trim_start_matches(|c| ".,:;!?*".contains(c));
+                let rest = &text[at + address.len()..];
+                let after = rest.trim_start_matches(|c| ".,:;!?*".contains(c));
                 let after = after.strip_prefix('\'').unwrap_or(after);
-                !inside(&text[..at]) && !after.starts_with(part)
+                !inside(&text[..at]) && !rest.starts_with("..") && !after.starts_with(part)
             })
         })
     }

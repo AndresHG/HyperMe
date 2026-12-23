@@ -825,6 +825,13 @@ fn candidates(text: &str) -> impl Iterator<Item = &str> {
                     .and_then(|_| Some(&piece[piece.find('/')?..])));
             std::iter::once(piece).chain(after)
         })
+        // `server.pem:12`, `notes.md#L3`: the name before what a tool may take after it.
+        .flat_map(|piece| {
+            let names = piece
+                .match_indices([':', '#', '?', '@'])
+                .map(|(at, _)| &piece[..at]);
+            std::iter::once(piece).chain(names)
+        })
         .map(|piece| {
             let end = piece.trim_end_matches([':', '.', '!', '?']);
             // The dots of `..` are the path, not the end of a sentence.

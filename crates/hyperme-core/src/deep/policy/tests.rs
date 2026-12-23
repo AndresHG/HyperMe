@@ -826,3 +826,36 @@ fn a_path_in_another_programs_address_is_found() {
         assert!(matches!(decided(text), Decision::Ask(_)), "{text}");
     }
 }
+
+/// AC-15, R-17: a line number, or anything else a tool may take after a file's name, hides
+/// neither a secret file nor a path outside.
+#[test]
+fn what_follows_a_name_hides_no_secret() {
+    let listed = policy_with(&["mcp__files__get_text"], &[]);
+    let decided = |name: &str, text: &str| run(&listed, name, json!({ "q": text }));
+    for tail in [":12", ":12:5", ":12-20", "::main", "#L12", "?raw=1", "@v2"] {
+        for file in ["a/server.pem", "/work/sample/a/server.pem", "see .npmrc"] {
+            let text = format!("{file}{tail}");
+            for name in ["mcp__files__get_text", "mcp__files__open_item"] {
+                assert_eq!(
+                    decided(name, &text),
+                    Decision::Refuse(Refusal::SecretFile),
+                    "{name} {text}"
+                );
+            }
+        }
+        let text = format!("/etc/hosts{tail}");
+        assert_eq!(
+            decided("mcp__files__get_text", &text),
+            Decision::Refuse(Refusal::OutsideFolders),
+            "{text}"
+        );
+    }
+    for text in ["src/a.rs:12", "is it #12?", "ana@example.com", "at 10:30"] {
+        assert_eq!(
+            decided("mcp__files__get_text", text),
+            Decision::Allow,
+            "{text}"
+        );
+    }
+}
