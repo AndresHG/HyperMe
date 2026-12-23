@@ -6,6 +6,8 @@ use hyperme_core::config::{Config, ResolvedTask, Role};
 use hyperme_core::dictation::Status;
 use hyperme_core::microphones::{Moved, Silent};
 use serde::Serialize;
+#[cfg(target_os = "macos")]
+use std::sync::atomic::{AtomicU64, Ordering};
 
 /// The look of one state, sent to the pill's page (`app/web/src/pill`) as an event.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
@@ -1057,6 +1059,62 @@ impl KeyHolder {
     /// cursor through the sheet's own updates and loses it only when the sheet ends (spec 391).
     pub fn after_view_change(self) -> Self {
         self.released(Self::EditForm)
+    }
+}
+
+/// Whether the native panel's ask box may take the keyboard now (issue 1266 AC-4): the box still
+/// holds it, and no paste is on its way to the app in front (issue 561). A panel that is key
+/// already takes nothing: a dictation into the box counts as a paste too, and a click in the box
+/// right after it keeps the cursor.
+#[cfg(target_os = "macos")]
+pub fn box_may_take_key(holder: KeyHolder, pasting: bool, key_already: bool) -> bool {
+    holder == KeyHolder::AskBox && (key_already || !pasting)
+}
+
+/// Whether a paste must ask the main thread if a panel of HyperMe's is key (issue 1266). A panel
+/// becomes key only after a field of its own claimed the keyboard ([`KeyHolder`]), so the claims
+/// are counted, and the main thread settles the count when it sees nobody holding the keyboard and
+/// no panel key. Settled, a paste goes at once and waits for nobody; a settle that never came only
+/// means asking.
+#[cfg(target_os = "macos")]
+#[derive(Debug)]
+pub struct KeyClaims {
+    claims: AtomicU64,
+    settled: AtomicU64,
+}
+
+#[cfg(target_os = "macos")]
+impl KeyClaims {
+    pub const fn new() -> Self {
+        KeyClaims {
+            claims: AtomicU64::new(0),
+            settled: AtomicU64::new(0),
+        }
+    }
+
+    /// A field claimed the keyboard: called once the holder is stored, before anything is queued
+    /// to make a panel key.
+    pub fn claim(&self) {
+        self.claims.fetch_add(1, Ordering::SeqCst);
+    }
+
+    /// The claims so far, for [`KeyClaims::settle`]: read before the holder and the panels, so a
+    /// claim made meanwhile is never settled.
+    pub fn count(&self) -> u64 {
+        self.claims.load(Ordering::SeqCst)
+    }
+
+    /// On the main thread: the first `count` claims are over, if nobody holds the keyboard and no
+    /// panel is key.
+    pub fn settle(&self, count: u64, holder: KeyHolder, any_key: bool) {
+        if holder == KeyHolder::Nobody && !any_key {
+            self.settled.store(count, Ordering::SeqCst);
+        }
+    }
+
+    /// No panel can be key: every claim is over.
+    pub fn settled(&self) -> bool {
+        self.claims.load(Ordering::SeqCst) == self.settled.load(Ordering::SeqCst)
     }
 }
 
@@ -2672,6 +2730,41 @@ mod tests {
                 ignores_mouse: None
             }
         );
+    }
+
+    /// Issue 1266 AC-1, AC-2: the claims are settled at start and once the main thread saw nobody
+    /// hold the keyboard and no panel key; never while a field holds it, a panel is key, or a
+    /// claim came after the count was read.
+    #[test]
+    fn key_claims_settle_only_when_no_panel_can_be_key() {
+        use KeyHolder::{AskBox, EditForm, Nobody};
+        let claims = KeyClaims::new();
+        assert!(claims.settled(), "no field was ever used");
+        claims.claim();
+        assert!(!claims.settled());
+        for (holder, key) in [(AskBox, false), (EditForm, false), (Nobody, true)] {
+            claims.settle(claims.count(), holder, key);
+            assert!(!claims.settled(), "{holder:?}, a panel key: {key}");
+        }
+        let before = claims.count();
+        claims.claim();
+        claims.settle(before, Nobody, false);
+        assert!(!claims.settled(), "a claim after the count was read");
+        claims.settle(claims.count(), Nobody, false);
+        assert!(claims.settled());
+        claims.claim();
+        assert!(!claims.settled(), "claimed again");
+    }
+
+    /// Issue 1266 AC-4: the native box takes the keyboard only while it still holds it and no
+    /// paste is on its way, unless its panel is key already.
+    #[test]
+    fn the_box_takes_the_keyboard_only_while_it_holds_it_and_nothing_pastes() {
+        assert!(box_may_take_key(KeyHolder::AskBox, false, false));
+        assert!(!box_may_take_key(KeyHolder::AskBox, true, false));
+        assert!(box_may_take_key(KeyHolder::AskBox, true, true));
+        assert!(!box_may_take_key(KeyHolder::Nobody, false, true));
+        assert!(!box_may_take_key(KeyHolder::EditForm, false, false));
     }
 
     /// Issue 606 (spec 391, R-24, R-26): Esc in the ask box gives the keyboard back while the

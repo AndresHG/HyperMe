@@ -146,7 +146,12 @@ tests="$tests panel_holds_cards"
 # Spec 1049 AC-10b: ⌥Space with Hyper hidden opens the panel with the cursor in its box, in a
 # start of its own (`hidden`, "Show while idle" off). Slice 2 (both halves) makes it pass; it is
 # on no awaiting list.
+# #1266 AC-1: first in that start, before any field of HyperMe's is used, the first dictation with
+# the main thread held across its paste.
+tests="$tests the_first_dictation_pastes_while_the_app_is_busy"
 tests="$tests panel_shortcut_hyper_hidden"
+# #1266 AC-3: in the same start, a paste's shortcut is never open while a panel is key.
+tests="$tests the_keyboard_claims_follow_the_panel"
 # #1233 AC-7: in the same start, whose first config has the length limit as 0.3.2 wrote it.
 tests="$tests an_old_length_limit_is_raised"
 # #1233 AC-2, AC-3: the pill counts the last ten seconds of a dictation at its limit, in a start of
@@ -505,13 +510,24 @@ countdown_verdict() {
   ' > /dev/null 2>&1
 }
 # insert_times: one line per dictation, `<outcome> <ms the insert step took>`. A dictation is
-# `copied` when a panel of HyperMe's is key or the main thread did not say within 250 ms
-# (runtime.rs, PANEL_KEY_WAIT): 250 or more is the second, a few ms the first.
+# `copied` when a panel of HyperMe's is key or, once one of its fields was used, the main thread did
+# not say within 250 ms (runtime.rs, PANEL_KEY_WAIT): 250 or more is the second, a few ms the first.
 insert_times() {
   sql "SELECT t.outcome || ' ' || (s.duration_us / 1000) FROM trace t
        JOIN span s ON s.trace_id = t.id AND s.name = 'insert' ORDER BY t.id"
 }
 inserts_kept() { [ "$(insert_times | grep -c .)" -ge "$1" ]; }
+# insert_verdict <n>: #1266 AC-5: the start's nth dictation was pasted, by its trace; a missing
+# trace fails too.
+insert_verdict() {
+  local got
+  got=$(insert_times | sed -n "$1p")
+  case "$got" in
+    "pasted "*) ;;
+    "") echo "dictation $1 left no trace of its insert"; return 1 ;;
+    *) echo "dictation $1 ended '$got' (outcome and ms), not pasted"; return 1 ;;
+  esac
+}
 # counts_down <test> <kind> <shot> <dictations done after it>
 counts_down() {
   local why="" looks done_after=$4
@@ -534,6 +550,7 @@ counts_down() {
   if [ -z "$why" ] && ! countdown_verdict "$looks" "$2"; then why="the countdown is not as asked"; fi
   until_n 10 inserts_kept "$done_after" || true
   say "#   inserts, outcome and ms: $(insert_times | command paste -sd ',' -)"
+  if [ -z "$why" ]; then why=$(insert_verdict "$done_after") || true; fi
   mkdir -p "$work/panel"
   cp "$work/perf.log" "$work/panel/$1-perf.log" 2> /dev/null
   # The next test sees only its own dictation.
@@ -1704,6 +1721,65 @@ panel_shortcut_hyper_hidden() {
   rig_post /rig/shortcut > /dev/null
   if ! until_n 5 panel_gone; then
     why="${why:+$why; }the panel is still on screen 5 s after a second press"
+  fi
+  report "$t" "$why"
+}
+
+# --- Issue 1266: a paste that never waits for a busy app -----------------------------------------
+#
+# key_state: `GET /rig/key-state`: `settled`, whether a paste goes without asking the main thread;
+# `pill` and `native`, AppKit's own answer for each panel; `held_main`, whether the main thread was
+# held across a paste (`POST /rig/hold-main/<ms>`).
+key_state() { rig_get /rig/key-state; }
+# key_state_is <settled> <native>: both, and the pill's panel not key.
+key_state_is() {
+  key_state | jq -e --argjson s "$1" --argjson n "$2" \
+    '.settled == $s and .native == $n and .pill == false' > /dev/null 2>&1
+}
+# AC-1: with Hyper hidden and no field of HyperMe's used yet, the main thread is held for 2 s from
+# the moment the paste begins. The first dictation ends as pasted all the same. Before the fix the
+# paste asked the main thread, had no answer in 250 ms, and only copied.
+the_first_dictation_pastes_while_the_app_is_busy() {
+  local t=the_first_dictation_pastes_while_the_app_is_busy why=""
+  if [ "$(rig_post /rig/hold-main/2000 | jq -r '.hold_main_ms // empty' 2> /dev/null)" != 2000 ]; then
+    why="the rig did not take the hold of the main thread"
+  elif [ "$(rig_post /rig/press | jq -r '.sent // empty' 2> /dev/null)" != press ]; then
+    why="the rig sent no press"
+  elif ! until_n 30 inserts_kept 1; then
+    why="no dictation left a trace of its insert 30 s after the press"
+  else
+    why=$(insert_verdict 1) || true
+    if ! key_state | jq -e '.held_main == true' > /dev/null 2>&1; then
+      why="${why:+$why; }the main thread was not held across the paste, so this proves nothing: $(key_state)"
+    fi
+  fi
+  say "#   inserts, outcome and ms: $(insert_times | command paste -sd ',' -)"
+  report "$t" "$why"
+}
+# AC-3: ⌥Space gives the panel's box the cursor: AppKit says the native panel is key and the claims
+# are not settled. Esc in the box, then a press that opens it again and one that closes it with the
+# cursor in it: each time no panel is key and the claims settle.
+the_keyboard_claims_follow_the_panel() {
+  local t=the_keyboard_claims_follow_the_panel why=""
+  rig_post /rig/shortcut > /dev/null
+  if ! until_n 10 key_state_is false true; then
+    why="with the cursor in the box: $(key_state)"
+  else
+    rig_post /rig/panel/12 > /dev/null
+    if ! until_n 5 key_state_is true false; then why="after Esc in the box: $(key_state)"; fi
+  fi
+  if ! panel_gone; then rig_post /rig/shortcut > /dev/null; fi
+  if ! until_n 5 panel_gone; then
+    # The press gave the box the cursor again instead of closing the panel: one more closes it.
+    rig_post /rig/shortcut > /dev/null
+    until_n 5 panel_gone || why="${why:+$why; }the panel is still on screen"
+  fi
+  if [ -z "$why" ]; then
+    rig_post /rig/shortcut > /dev/null
+    if ! until_n 10 key_state_is false true; then why="opened again: $(key_state)"; fi
+    rig_post /rig/shortcut > /dev/null
+    if ! until_n 5 panel_gone; then why="${why:+$why; }the panel is still on screen after a second press"; fi
+    if ! until_n 5 key_state_is true false; then why="${why:+$why; }after it closed with the cursor in its box: $(key_state)"; fi
   fi
   report "$t" "$why"
 }
@@ -5315,6 +5391,7 @@ start_of() {
     panel_box_takes_a_dictation | panel_idle_close) echo idle ;;
     panel_holds_cards) echo cards ;;
     panel_shortcut_hyper_hidden | an_old_length_limit_is_raised) echo hidden ;;
+    the_first_dictation_pastes_while_the_app_is_busy | the_keyboard_claims_follow_the_panel) echo hidden ;;
     a_dictation_at_its_limit_counts_down | a_hands_free_dictation_counts_down) echo countdown ;;
     a_near_form_of_the_name_routes) echo name ;;
     a_dictation_through_assemblyai_reaches_history) echo assemblyai ;;

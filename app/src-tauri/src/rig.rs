@@ -497,6 +497,29 @@ fn panels_key_state(state: &str) -> Option<u8> {
     }
 }
 
+/// #1266: how long the next paste holds the app's main thread, in ms (`POST /rig/hold-main/<ms>`),
+/// taken by the paste that does ([`hold_main_now`]); 0 for not at all.
+static HOLD_MAIN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Whether the main thread was held across a paste since the last `POST /rig/hold-main`.
+static HELD_MAIN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The longest hold a test may ask for.
+const HOLD_MAIN_MAX_MS: u64 = 5_000;
+
+/// A paste is starting (`runtime::pasting`): the main thread sleeps as long as the test asked, once,
+/// so nothing queued on it is answered meanwhile.
+pub fn hold_main_now() {
+    let ms = HOLD_MAIN.swap(0, std::sync::atomic::Ordering::SeqCst);
+    let Some(app) = APP.get().filter(|_| ms > 0) else {
+        return;
+    };
+    let _ = app.run_on_main_thread(move || {
+        HELD_MAIN.store(true, std::sync::atomic::Ordering::SeqCst);
+        std::thread::sleep(Duration::from_millis(ms));
+    });
+}
+
 /// Spec 1049 AC-7: while on, the speech stand-in answers a forced end of utterance with
 /// Speechmatics' `Error` instead of the transcript (`POST /rig/speech-fault/on`, `/off`), so a
 /// dictation fails with its audio kept, and Retry, after the fault is cleared, succeeds.
@@ -508,6 +531,11 @@ static SPEECH_FAULT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBo
 /// - `POST /rig/google/reply/<thread>`: a new reply on that seeded thread (spec 1049 AC-8).
 /// - `POST /rig/panels-key/<native|pill|off>`: the rig says that panel is key in place of
 ///   AppKit, or AppKit answers again ([`PANELS_KEY`], issue 561). 202, `{"panels_key": …}`.
+/// - `POST /rig/hold-main/<ms>` (#1266): the next paste holds the app's main thread that long, once
+///   ([`hold_main_now`]). 202, `{"hold_main_ms": <ms>}`; 400 for no whole number up to 5000.
+/// - `GET /rig/key-state` (#1266): `settled`, whether a paste goes without asking the main thread;
+///   `pill` and `native`, whether AppKit says that panel is key, in the same turn; `held_main`,
+///   whether a paste held the main thread since it was last asked to. 200; 503 with no answer.
 /// - `POST /rig/chat-read-fault/<on|off>`: the quick panel's reads of Chat fail, or read
 ///   again ([`CHAT_READ_FAULT`], spec 1049 AC-7). 202, `{"chat_read_fails": …}`.
 /// - `POST /rig/speech-fault/<on|off>`: the speech stand-in fails its sessions, or answers
@@ -587,6 +615,42 @@ fn panel_request(request: &str, app: Option<&tauri::AppHandle>) -> Option<(&'sta
     {
         PANELS_KEY.store(n, std::sync::atomic::Ordering::SeqCst);
         return Some(("202 Accepted", json!({"panels_key": state}).to_string()));
+    }
+    // #1266: the next paste holds the main thread ([`hold_main_now`]).
+    if let Some(ms) = line
+        .strip_prefix("POST /rig/hold-main/")
+        .and_then(|rest| rest.split(' ').next())
+    {
+        return Some(match ms.parse::<u64>() {
+            Ok(ms) if ms <= HOLD_MAIN_MAX_MS => {
+                HELD_MAIN.store(false, std::sync::atomic::Ordering::SeqCst);
+                HOLD_MAIN.store(ms, std::sync::atomic::Ordering::SeqCst);
+                ("202 Accepted", json!({"hold_main_ms": ms}).to_string())
+            }
+            _ => (
+                "400 Bad Request",
+                json!({"why": "not a whole number of ms up to 5000"}).to_string(),
+            ),
+        });
+    }
+    // #1266: what a paste would go by, beside AppKit's own answer.
+    if line.starts_with("GET /rig/key-state ") {
+        return Some(match app.and_then(crate::runtime::rig_key_state) {
+            Some((settled, pill, native)) => (
+                "200 OK",
+                json!({
+                    "settled": settled,
+                    "pill": pill,
+                    "native": native,
+                    "held_main": HELD_MAIN.load(std::sync::atomic::Ordering::SeqCst),
+                })
+                .to_string(),
+            ),
+            None => (
+                "503 Service Unavailable",
+                json!({"why": "the main thread did not answer"}).to_string(),
+            ),
+        });
     }
     // Spec 1049 AC-7 (slice 5): Chat's reads fail from now on, or read again
     // ([`CHAT_READ_FAULT`]).
@@ -2826,6 +2890,25 @@ reasoning = ["off"]
         assert_eq!(body, r#"{"todo_read_fails":false}"#);
         assert!(!todo_read_fails());
         assert!(panel_request(&post("/rig/todo-read-fault/maybe"), None).is_none());
+    }
+
+    /// #1266: `POST /rig/hold-main/<ms>` takes a whole number of ms up to 5000 and nothing else, and
+    /// with no app there is no key state to tell.
+    #[test]
+    fn the_rig_takes_a_hold_of_the_main_thread() {
+        let post = |path: &str| format!("POST {path} HTTP/1.1\r\ncontent-length: 0\r\n\r\n");
+        let (status, body) = panel_request(&post("/rig/hold-main/2000"), None).unwrap();
+        assert_eq!(
+            (status, body.as_str()),
+            ("202 Accepted", r#"{"hold_main_ms":2000}"#)
+        );
+        for bad in ["5001", "-1", "soon"] {
+            let (status, _) = panel_request(&post(&format!("/rig/hold-main/{bad}")), None).unwrap();
+            assert_eq!(status, "400 Bad Request", "{bad}");
+        }
+        panel_request(&post("/rig/hold-main/0"), None).unwrap();
+        let (status, _) = panel_request("GET /rig/key-state HTTP/1.1\r\n\r\n", None).unwrap();
+        assert_eq!(status, "503 Service Unavailable");
     }
 
     /// Issue 561 (spec 1049 AC-10): `POST /rig/panels-key/native` and `/pill` make the rig say

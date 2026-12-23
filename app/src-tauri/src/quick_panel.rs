@@ -1588,7 +1588,20 @@ pub mod mac {
             self.run(move |p| p.close(cause));
         }
         fn focus_box(&self, on: bool) {
-            self.run(move |p| p.focus_box(on));
+            let app = self.0.clone();
+            self.run(move |p| {
+                // Issue 1266 AC-4: the box may have let go since, or a paste into the app in front
+                // may be on its way (issue 561). Then it lets go instead of holding the keyboard on
+                // paper, as the draft's Edit form does; a click asks again. Off the main thread,
+                // since letting go takes locks this call may be under.
+                if on && !crate::runtime::box_may_take_key(p.is_key()) {
+                    tauri::async_runtime::spawn(async move {
+                        crate::runtime::ask_release(&app, false);
+                    });
+                    return;
+                }
+                p.focus_box(on);
+            });
         }
     }
 
