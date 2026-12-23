@@ -835,7 +835,7 @@ pub fn card_view(
     }
 }
 
-/// Deep draft on a quick Draft's card, only while the config has a project for it (spec 507 R-1).
+/// Deep task on a quick Draft's card, only while the config has a project for it (spec 507 R-1).
 fn offered(
     mut view: CommandView,
     card: &DraftCard,
@@ -2334,7 +2334,7 @@ mod tests {
         for (deep, tells) in ends {
             let retry = || CommandView {
                 main: Some("Retry".to_owned()),
-                ..notice("No deep draft", vec!["Why".to_owned()], None)
+                ..notice("No draft from the deep task", vec!["Why".to_owned()], None)
             };
             let (left, after) = interrupted(step(deep), retry());
             assert!(left.is_ok_and(|(step, _)| is_quick(&step)));
@@ -2378,7 +2378,7 @@ mod tests {
         let mut writes = DraftWrites::default();
         let id = writes.begin("google:personal").expect("starts");
         let (say, mut heard) = tokio::sync::mpsc::channel(1);
-        let view = notice("Deep draft", vec![], None);
+        let view = notice("Deep task", vec![], None);
         let quick = Box::new(quick("google:personal"));
         assert!(writes.runs(id, say, view, quick).is_ok());
         let mut off = |account: &str| {
@@ -2404,7 +2404,7 @@ mod tests {
         assert!(heard.blocking_recv().is_none(), "nobody keeps the run");
     }
 
-    /// Spec 507 AC-1, R-32: Deep draft shows on a quick Draft only while the config has a project,
+    /// Spec 507 AC-1, R-32: Deep task shows on a quick Draft only while the config has a project,
     /// never on a deep draft's own card, whose title says where it came from.
     #[test]
     fn ac1_507_deep_draft_is_offered_only_when_it_is_on() {
@@ -2425,7 +2425,7 @@ mod tests {
         for (config, shown) in [
             (&off, None),
             (&with("false"), None),
-            (&with("true"), Some("Deep draft")),
+            (&with("true"), Some("Deep task")),
         ] {
             let view = offered(view.clone(), &card, config);
             assert_eq!(view.second.as_deref(), shown);
@@ -2439,7 +2439,7 @@ mod tests {
             crate::deep_draft::Watch::new("Sample").notes(&reply),
         ));
         let view = offered(card_view(&card, google, &account()), &card, &with("true"));
-        assert_eq!(view.title, "Deep draft · Sample");
+        assert_eq!(view.title, "Deep task · Sample");
         assert_eq!(view.second, None);
     }
 

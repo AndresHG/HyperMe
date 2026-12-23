@@ -515,7 +515,7 @@ async fn scenario(history: &Mutex<SqliteHistory>, gmail: &GmailWrite) {
         assert_eq!(shown.draft.as_ref().unwrap().notes.len(), 4);
         tracing::warn!("deep draft: running {running:?}, result {shown:?}");
         let mut said = crate::mail_draft::said(&target);
-        said.steps.push("Deep draft".to_owned());
+        said.steps.push("Deep task".to_owned());
         log(End::Dropped, &said);
         // And whole runs of the agent, of which nothing at all may be on the disk.
         crate::deep_draft::marked_runs(BODY).await;
