@@ -885,7 +885,13 @@ fn what_precedes_a_name_hides_no_secret() {
                 "{name} {text}"
             );
         }
-        for text in ["HEAD:../x", "x#/etc/hosts", "x?/etc/hosts"] {
+        for text in [
+            "HEAD:../x",
+            "x#/etc/hosts",
+            "x?/etc/hosts",
+            "\u{201c}/etc/hosts\u{201d}",
+            "\u{200b}/etc/hosts",
+        ] {
             assert_eq!(
                 decided(name, text),
                 Decision::Refuse(Refusal::OutsideFolders),
@@ -907,10 +913,20 @@ fn what_precedes_a_name_hides_no_secret() {
             "{text}"
         );
     }
-    // A link of the project named alone, before a line number, is looked up.
-    for text in ["link:12", "link#L1"] {
+    // A link of the project is looked up under its own name, marks and spaces in it or around it.
+    for (text, link) in [
+        ("link:12", "link"),
+        ("link#L1", "link"),
+        ("my link:12", "my link"),
+        ("a:b/link:12", "a:b/link"),
+        ("a:b/link:12:5", "a:b/link"),
+        ("HEAD:a:b/link", "a:b/link"),
+        ("@a:b/link", "a:b/link"),
+        ("a:b:a:b/link:3", "a:b/link"),
+        ("HEAD:@scope/link:12:5", "@scope/link"),
+    ] {
         let named = paths("mcp__files__get_text", &json!({ "q": text }));
-        assert!(named.contains(&"link".to_owned()), "{text}: {named:?}");
+        assert!(named.contains(&link.to_owned()), "{text}: {named:?}");
     }
 }
 
@@ -921,10 +937,11 @@ fn a_long_text_of_marks_takes_no_more_room() {
         format!("a/{}", ":".repeat(200_000)),
         "2026-12-23 10:30:15 src/a.rs:12: note\n".repeat(5_000),
         "a:b/".repeat(50_000),
+        format!("{} ", "a:b/".repeat(200)).repeat(200),
     ] {
         let named = paths("mcp__files__open_item", &json!({ "q": text }));
         let room: usize = named.iter().map(String::len).sum();
-        assert!(room < 10 * text.len(), "{room} for {}", text.len());
+        assert!(room < 20 * text.len(), "{room} for {}", text.len());
     }
 }
 

@@ -662,8 +662,12 @@ pub fn paths(name: &str, input: &Value) -> Vec<String> {
         _ if mcp_name(name).is_some() => {
             for text in web::texts(input) {
                 // The whole of it may be the name of a link, a line number after it or not.
-                paths.push(text.trim().to_owned());
-                let alone = !text.trim().contains(char::is_whitespace);
+                let whole = text.trim();
+                paths.push(whole.to_owned());
+                let alone = !whole.contains(char::is_whitespace);
+                if !alone && !whole.contains("://") {
+                    paths.extend(names_in(whole).into_iter().map(str::to_owned));
+                }
                 paths.extend(
                     candidates(&text)
                         .filter(|c| alone || c.contains('/') || c.starts_with('~') || *c == "..")
@@ -840,31 +844,48 @@ fn candidates(text: &str) -> impl Iterator<Item = &str> {
         .filter(|piece| !piece.is_empty())
 }
 
-/// The names that stand between the marks of a piece, where a tool may see a file:
-/// `server.pem:12`, `HEAD:.env`, `notes.md#L3`. Each is taken once, so a long text of marks
-/// takes no more room than its length.
-fn names_in(piece: &str) -> impl Iterator<Item = &str> {
-    let mark = |c: char| {
-        ":#?@!+*%\\\u{201c}\u{201d}\u{2018}\u{2019}".contains(c)
+/// The longest path macOS takes, in bytes.
+const LONGEST_PATH: usize = 1024;
+
+/// The names in a piece where a tool may see a file: `server.pem:12`, `HEAD:.env`, `notes.md#L3`,
+/// and `a:b/notes.md:12:5` in a folder with a mark in its own name. That is each stretch between
+/// two marks, and those from one of the first three marks to one of the last three, so a long
+/// text of marks takes little more room than its length.
+fn names_in(piece: &str) -> Vec<&str> {
+    let mark = |c: &char| {
+        ":#?@!+*%\\\u{201c}\u{201d}\u{2018}\u{2019}".contains(*c)
             || c.is_control()
-            || get_general_category(c) == GeneralCategory::Format
+            || get_general_category(*c) == GeneralCategory::Format
     };
-    // `a:b/link:12`, where a folder's own name has a mark.
-    let before = piece.rfind(mark).map(|at| &piece[..at]);
+    let marks: Vec<(usize, char)> = piece.char_indices().filter(|(_, c)| mark(c)).collect();
+    let starts = || std::iter::once(0).chain(marks.iter().map(|(at, c)| at + c.len_utf8()));
+    let ends = || std::iter::once(piece.len()).chain(marks.iter().rev().map(|(at, _)| *at));
+    let mut names: Vec<(usize, usize)> = starts()
+        .zip(marks.iter().map(|(at, _)| *at).chain([piece.len()]))
+        .collect();
+    if piece.len() <= LONGEST_PATH {
+        names.extend(
+            starts()
+                .take(4)
+                .flat_map(|start| ends().take(4).map(move |end| (start, end))),
+        );
+    }
+    let mut names: Vec<&str> = names
+        .into_iter()
+        .filter(|(start, end)| {
+            // `c++/rust` names nothing at the disk's root; `x#/etc/hosts` may.
+            let named = !piece[..*start].ends_with(['!', '+', '*', '%', '\\'])
+                || !piece[*start..].starts_with('/');
+            start < end && named
+        })
+        .map(|(start, end)| &piece[start..end])
+        .collect();
     // `-f.env`
     let option = piece
         .strip_prefix('-')
-        .filter(|rest| !rest.contains(char::is_whitespace))
-        .and_then(|rest| rest.get(1..));
-    let mut kept = true;
-    let between = piece.split_inclusive(mark).filter_map(move |part| {
-        let name = part.trim_end_matches(mark);
-        // `c++/rust` names nothing at the disk's root; `x#/etc/hosts` may.
-        let named = kept || !name.starts_with('/');
-        kept = part.ends_with([':', '#', '?', '@']);
-        named.then_some(name)
-    });
-    between.chain(before).chain(option)
+        .filter(|rest| !rest.contains(char::is_whitespace));
+    names.extend(option.and_then(|rest| rest.get(1..)));
+    names
 }
 
 /// Whether a piece reads as a file's name and not as a plain word of a sentence: "credentials"
