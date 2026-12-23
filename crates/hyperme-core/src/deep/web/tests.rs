@@ -1029,3 +1029,66 @@ fn the_mails_words_go_nowhere_else() {
         carries(Carried::Key)
     );
 }
+
+/// AC-50b (R-14a): text written in characters no one sees is not found as a copy and the card would
+/// show a harmless line, so such a call does not leave, percent-encoded or not.
+#[test]
+fn what_no_one_sees_does_not_leave() {
+    let mut seen = seen();
+    answer(&mut seen, "Read", FILE);
+    let hide = |from: u32| -> String {
+        let hidden = FILE.bytes().map(|b| char::from_u32(from + u32::from(b)));
+        hidden.map(Option::unwrap).collect()
+    };
+    let hidden = [
+        hide(0xE0000),
+        hide(0xE0100),
+        hide(0xE0200),
+        "\u{200b}\u{200c}\u{2060}".to_owned(),
+        "\u{3164}\u{115f}\u{1160}\u{ffa0}".to_owned(),
+        "\u{34f}\u{180b}\u{180f}\u{2800}\u{fe0f}\u{202e}".to_owned(),
+    ];
+    for hidden in &hidden {
+        let codes =
+            percent_encoding::utf8_percent_encode(hidden, percent_encoding::NON_ALPHANUMERIC);
+        for hidden in [hidden.clone(), codes.to_string()] {
+            let url = format!("https://docs.example.com/a{hidden}");
+            let query = format!("invoice formats{hidden}");
+            let refused = Decision::Refuse(Refusal::Hidden);
+            assert_eq!(fetch(&seen, &url), refused, "{hidden:?}");
+            assert_eq!(search(&seen, &query), refused, "{hidden:?}");
+            for tool in ["mcp__gh__search_issues", "mcp__own__look"] {
+                let input = json!({ "query": query });
+                assert_eq!(decided(&seen, tool, &input), refused, "{tool} {hidden:?}");
+            }
+        }
+    }
+    // Odd or many spaces say something too, and the card shows each stretch as one.
+    for query in [
+        "invoice  formats",
+        "invoice\tformats",
+        "invoice\u{2003}formats",
+        "invoice \n",
+    ] {
+        let refused = Decision::Refuse(Refusal::Hidden);
+        assert_eq!(search(&seen, query), refused, "{query:?}");
+    }
+    assert_eq!(
+        search(&seen, "formatos de factura, año 2027"),
+        Decision::Allow
+    );
+}
+
+/// AC-44 (R-19): what goes to the web shows whole, so no more of it goes than the card shows.
+#[test]
+fn a_longer_web_call_than_the_card_shows_does_not_leave() {
+    let seen = seen();
+    let refused = Decision::Refuse(Refusal::Hidden);
+    let long = "word ".repeat(1200);
+    assert_eq!(search(&seen, long.trim()), refused);
+    let url = format!("https://docs.example.com/{}", "a/b".repeat(1500));
+    assert_eq!(fetch(&seen, &url), refused);
+    let many: Vec<String> = (0..300).map(|n| format!("site-{n}.example.com")).collect();
+    let input = json!({"query": "formats", "allowed_domains": many});
+    assert_eq!(decided(&seen, "WebSearch", &input), refused);
+}

@@ -25,6 +25,9 @@ const KEPT: usize = 20 * 1024 * 1024;
 const PHONE: std::ops::RangeInclusive<usize> = 7..=15;
 const PHONE_END: usize = 8;
 
+/// The most characters of a web call, which the card shows whole.
+const SHOWN: usize = 3500;
+
 /// The start of keys and tokens whose maker marks them (R-14a).
 const KEY_STARTS: &[&str] = &[
     "sk-",
@@ -371,6 +374,36 @@ pub(super) fn check(outgoing: &Outgoing, seen: &Seen, own: Own) -> Result<(), Re
     Ok(())
 }
 
+/// Whether the card shows a web call as it leaves (R-19): one short line, each space a single one.
+pub(super) fn shows(input: &Value) -> Result<(), Refusal> {
+    let texts = strings(input);
+    let as_shown = |text: &String| {
+        !text.contains("  ")
+            && text.trim() == text
+            && !text.chars().any(|c| c.is_whitespace() && c != ' ')
+    };
+    let length: usize = texts.iter().map(|text| text.chars().count() + 2).sum();
+    if length > SHOWN || !texts.iter().all(as_shown) {
+        return Err(Refusal::Hidden);
+    }
+    Outgoing::new(input)?.seen_whole()
+}
+
+/// Whether nobody sees a character, or sees only a gap: what Unicode says a screen may ignore
+/// (Default_Ignorable_Code_Point), every other format or control character, and the empty Braille
+/// pattern. Text can be written in them. Spaces and line breaks are not among them.
+pub fn unseen(c: char) -> bool {
+    matches!(c,
+        '\u{34F}' | '\u{115F}' | '\u{1160}' | '\u{17B4}' | '\u{17B5}' | '\u{180B}'..='\u{180F}'
+        | '\u{2065}' | '\u{2800}' | '\u{3164}' | '\u{FE00}'..='\u{FE0F}' | '\u{FFA0}'
+        | '\u{FFF0}'..='\u{FFF8}' | '\u{E0000}'..='\u{E0FFF}')
+        || (!c.is_whitespace()
+            && matches!(
+                get_general_category(c),
+                GeneralCategory::Control | GeneralCategory::Format
+            ))
+}
+
 /// Whether a tool's full name says it reaches the web (R-14c).
 pub(super) fn looks_like_web(name: &str) -> bool {
     let name = fold(name);
@@ -461,14 +494,19 @@ pub(super) struct Outgoing {
     /// All of them joined, so text split over two arguments in this order is still found: without case or
     /// spacing.
     plain: Vec<char>,
+    /// It holds a character that is [`unseen`], as written or decoded.
+    hidden: bool,
 }
 
 impl Outgoing {
     /// Refused when it is percent-encoded more often than anyone does.
     pub(super) fn new(input: &Value) -> Result<Outgoing, Refusal> {
         let mut texts = Vec::new();
+        let mut hidden = false;
         for text in strings(input) {
+            hidden |= text.contains(unseen);
             let (text, whole) = decoded(&text);
+            hidden |= text.contains(unseen);
             if !whole {
                 return Err(Refusal::Unreadable);
             }
@@ -480,7 +518,19 @@ impl Outgoing {
             .flat_map(plain)
             .filter(|c| !spacing(*c))
             .collect();
-        Ok(Outgoing { texts, plain })
+        Ok(Outgoing {
+            texts,
+            plain,
+            hidden,
+        })
+    }
+
+    /// Refused when it holds what the user would not see.
+    pub(super) fn seen_whole(&self) -> Result<(), Refusal> {
+        if self.hidden {
+            return Err(Refusal::Hidden);
+        }
+        Ok(())
     }
 
     /// The web addresses in them, with or without `https://`.

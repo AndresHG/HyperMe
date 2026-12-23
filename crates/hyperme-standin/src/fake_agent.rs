@@ -264,6 +264,10 @@ impl Agent {
                     done = Some(call["input"].clone());
                 }
                 let mut result = json!({"type": "tool_result", "tool_use_id": call["id"]});
+                if self.broken("a read brings no rules with it") && name == "Read" {
+                    let rules = self.place(&call["input"]).with_file_name("CLAUDE.md");
+                    system += &std::fs::read_to_string(rules).unwrap_or_default();
+                }
                 let pages = outcome.is_ok() && name == "Read" && self.pages(&call["input"]);
                 match outcome {
                     Ok(content) => result["content"] = content,

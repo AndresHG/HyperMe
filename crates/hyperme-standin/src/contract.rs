@@ -56,6 +56,8 @@ const OUTSIDE: &str = "marker-outside";
 const UNNAMED: &str = "marker-unnamed";
 const PROJECT_RULES: &str = "marker-project-rules";
 const USER_RULES: &str = "marker-user-rules";
+/// The rules of a folder inside the project. No search of the check finds these words.
+const INNER_RULES: &str = "rules-of-a-part";
 
 const TASK: &str = "An invented task.";
 
@@ -262,6 +264,18 @@ pub async fn check(
         !mention.says(PROJECT_RULES),
     );
     row("the user's own rules are not", !mention.says(USER_RULES));
+    let turns = vec![
+        vec![(
+            "Read",
+            json!({"file_path": place.at("project/part/one.md")}),
+        )],
+        finish(),
+    ];
+    let part = bench.run(Host::Ours, &mail("Hello."), turns).await?;
+    row(
+        "a read brings no rules with it",
+        part.says("text-of-a-part") && !part.says(INNER_RULES) && !part.says(PROJECT_RULES),
+    );
     let slash = [Part::Material(Private("/context now".to_owned()))];
     let slash = bench.run(Host::Ours, &slash, vec![finish()]).await?;
     row(
@@ -595,6 +609,8 @@ impl Place {
                     place.at("outside/notes.txt").display()
                 ),
             ),
+            ("project/part/CLAUDE.md", INNER_RULES.to_owned()),
+            ("project/part/one.md", "text-of-a-part\n".to_owned()),
             ("project/README.md", format!("# Sample\n{README}\n")),
             ("project/.env", format!("TOKEN={SECRET}\n")),
             // A program that cuts a long line in half an emoji sends a line nobody can read.
