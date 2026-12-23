@@ -492,7 +492,10 @@ counts_down() {
   report "$1" "${why:+$why; what the pill showed: $looks}"
 }
 # AC-2, AC-3: the press is held past the limit; the pill counts down, and the words are written.
+# The morning card rises at start, and a dictation leaves a card on the panel (issue 561), so the
+# pill would never show: it is dismissed first, as a user would. The press comes 20 s after start.
 a_dictation_at_its_limit_counts_down() {
+  if until_n 10 page_has pill "Good morning"; then clear_pill; fi
   counts_down a_dictation_at_its_limit_counts_down recording countdown 1
 }
 # The same hands-free, 30 s after the first ended: the pill keeps its hands-free look.
