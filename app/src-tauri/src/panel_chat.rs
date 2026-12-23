@@ -124,6 +124,9 @@ pub struct AskBox {
     /// failed question's words back), never Swift's edits: a model with a new `rev` is drawn,
     /// one with the same `rev` may be late (#1163).
     pub rev: u32,
+    /// The number of Swift's last edit taken into `text` (`Edited::n`): the ones after it are
+    /// Swift's to put on what Rust changed (#1176).
+    pub seen: u32,
 }
 
 /// The length of `s` in UTF-16 code units, as AppKit counts a caret and a range.
@@ -145,7 +148,18 @@ fn byte_at(text: &str, at: u32) -> usize {
 }
 
 impl AskBox {
-    /// Swift's field changed (`ask_edited`): its text and caret, the caret clamped to the text.
+    /// Swift's edit number `n`, made on the text of `rev` (`ask_edited`). One made before Swift
+    /// saw what Rust changed since is left out: its text would undo that change (the sent
+    /// question back in the box, dictated words gone). Swift puts what was typed on the new text
+    /// and sends it again (#1176).
+    pub fn typed(&mut self, text: String, caret: u32, rev: u32, n: u32) {
+        if rev == self.rev {
+            self.edited(text, caret);
+            self.seen = n;
+        }
+    }
+
+    /// The box holds this text and caret, the caret clamped to the text.
     pub fn edited(&mut self, text: String, caret: u32) {
         self.caret = caret.min(utf16_len(&text));
         self.text = text;
@@ -974,6 +988,24 @@ mod tests {
         assert_eq!((c.ask.text.as_str(), c.ask.rev), ("Lunch?", 3));
         c.ask_failed("Again?", None, "No connection".into());
         assert_eq!((c.ask.text.as_str(), c.ask.rev), ("Lunch?", 3));
+    }
+
+    /// #1176, 5.5: an edit made on text Rust has changed since is left out, so the sent question
+    /// does not come back with the letter typed after ↵, and dictated words are not lost to a
+    /// letter on its way; the same letter on the new text is taken.
+    #[test]
+    fn an_edit_on_text_rust_changed_since_is_left_out() {
+        let state = |b: &AskBox| (b.text.clone(), b.caret, b.rev, b.seen);
+        let mut b = AskBox::default();
+        b.typed("hello".into(), 5, 0, 5);
+        b.clear();
+        b.typed("hellox".into(), 6, 0, 6);
+        assert_eq!(state(&b), (String::new(), 0, 1, 5));
+        b.typed("x".into(), 1, 1, 7);
+        assert_eq!(state(&b), ("x".into(), 1, 1, 7));
+        b.insert("two words");
+        b.typed("xy".into(), 2, 1, 8);
+        assert_eq!(state(&b), ("x two words".into(), 11, 2, 7));
     }
 
     /// Spec 1049 5.5: dictated words go in at the caret (a UTF-16 offset), with a space between

@@ -52,8 +52,8 @@ JSON with its length (no bytes for an event with nothing to say), decoded by `qu
 | --- | --- | --- | --- |
 | 1 | `intent` | `{"row_id":"<row id>","action":"<action>"}` | no (slice 3: see "Intents") |
 | 2 | `tab` | `{"n":0}` 0 To do, 1 Chat, 2 Dictations | yes, on a tab click |
-| 3 | `ask_edited` | `{"caret":0,"text":"…"}` (caret: a UTF-16 offset, at most the text's length) | slice 5: on every edit and caret move, never for text Rust put in the box |
-| 4 | `ask_submit` | `{"repeat":false,"text":"…"}` (`repeat`: NSEvent `isARepeat`) | slice 5: on every ↵ in the box; ⇧↵ is a new line in Swift and never sent. Rust owns the ↵ phases (`quick_panel::ask_enter`) and empties the box itself after a send. Only a send takes `text`: a ↵ that waits or ends a dictation changes neither Rust's text nor its caret |
+| 3 | `ask_edited` | `{"caret":0,"n":1,"rev":0,"text":"…"}` (caret: a UTF-16 offset, at most the text's length; `n` counts Swift's edits; `rev`: the `ask.rev` it was typed on) | slice 5: on every edit and caret move, never for text Rust put in the box |
+| 4 | `ask_submit` | `{"repeat":false,"rev":0,"text":"…"}` (`repeat`: NSEvent `isARepeat`; `rev`: the `ask.rev` it was pressed on) | slice 5: on every ↵ in the box; ⇧↵ is a new line in Swift and never sent. Rust owns the ↵ phases (`quick_panel::ask_enter`) and empties the box itself after a send. Only a send takes `text`: a ↵ that waits or ends a dictation changes neither Rust's text nor its caret |
 | 5 | `ask_focus` | no bytes (length 0) | yes, a click in the ask field (a request: Rust answers with `hm_panel_focus_box`) |
 | 6 | `ask_release` | no bytes (length 0) | yes, when the field loses the cursor any other way than Esc (⌘Tab): a release that is not Esc, so the typing guard stays |
 | 7 | `pointer_over` | `{"over":true}` | yes, on entering and leaving the panel |
@@ -179,7 +179,7 @@ model without one ever crosses, and Swift requires every key. Slice 3 (To do) ad
   "retry": false,
   "info": null,
   "chat": null,
-  "ask": {"placeholder": "Ask Hyper", "text": "", "caret": 0, "phase": "idle", "line": "", "rev": 0}
+  "ask": {"placeholder": "Ask Hyper", "text": "", "caret": 0, "phase": "idle", "line": "", "rev": 0, "seen": 0}
 }
 ```
 
@@ -275,9 +275,10 @@ dictation into the box is written); `quick_panel::tests::golden_model_chat*`.
   - `note` and `retry` on Chat: "Couldn't read your chats." with Retry, or a failed question's
     reason with Retry (the box gets its words back when it is empty); a failed copy or link has no
     Retry. `info`: "Copied".
-- `ask`: `{"placeholder", "text", "caret", "phase", "line", "rev"}`. `caret` is a UTF-16 offset.
+- `ask`: `{"placeholder", "text", "caret", "phase", "line", "rev", "seen"}`. `caret` is a UTF-16 offset.
   `rev` counts the changes Rust makes to `text` on its own (dictated words, the box emptied, a
-  failed question's words back), never Swift's edits (#1163).
+  failed question's words back), never Swift's edits (#1163). `seen` is the `n` of Swift's last
+  edit in `text` (#1176).
   `phase` is `idle`, `listening`, `writing` or `working` (`sheet_panel::BoxPhase` of a dictation
   into the box); `line` is the web sheet's line under the box (`sheet_panel::sheet_line`, spec 391
   R-26, Q-1 "Keep it open"), in the secondary label colour as the web sheet draws it: "",
@@ -285,12 +286,13 @@ dictation into the box is written); `quick_panel::tests::golden_model_chat*`.
   edit's message). A dictation's failure is not in `line`: it is the red `note` (no Retry) on every
   tab, under a tab's own note, until the next dictation's status or the next opening.
   Rust puts dictated words at `caret` (a space on each side where needed) and sends the new text
-  and caret; it empties the box after a send and when the panel closes. Swift keeps the texts it has
-  sent in `ask_edited` and not yet seen come back. A model with a new `rev` is drawn. With the same
-  `rev`, a model whose `text` is one of them, or Rust's text as last drawn while any are unseen (a
-  frame of a streaming answer from before Rust read an edit), is late and is not drawn, so a
-  model drawn while an edit is on its way never undoes typing. Any other `text` is drawn with the
-  caret at `caret`. On `focus_box(true)` the
+  and caret; it empties the box after a send and when the panel closes. A model with the
+  `rev` Swift already has changes nothing in the box: its `text` is what Swift sent, or was before
+  Rust read what was typed since. A new `rev` is a change of Rust's own and is drawn, with each edit
+  after `seen` put on it where it was typed and the whole sent back as an edit on the new `rev`. Rust
+  leaves out an edit made on an older `rev`, and a ↵ on one sends nothing (its words were not on
+  screen). So a letter typed just after ↵ stays alone in the box, and dictated words and a letter on
+  its way both stay (#1176). An opening's first model is drawn as it is. On `focus_box(true)` the
   box takes the cursor at `caret` and reports nothing for that change.
 
 Intents on Chat (kind 1):

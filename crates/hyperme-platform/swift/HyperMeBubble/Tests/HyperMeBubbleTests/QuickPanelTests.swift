@@ -17,6 +17,9 @@ import XCTest
 final class QuickPanelTests: XCTestCase {
     private let offscreen = -20_000.0
     private var events: [(kind: UInt8, json: String)] = []
+    /// What the box alone reported, and its window, which never shows (`boxOffScreen`).
+    private var reports: [(text: String, rev: Int)] = []
+    private var offScreen: NSWindow?
     /// The panel's calls to take the keyboard; giving it back is Rust's `pass_key_on`.
     private var keyCalls = 0
     /// Where the grip's tests put the pointer (slice 6).
@@ -178,6 +181,7 @@ final class QuickPanelTests: XCTestCase {
             XCTAssertEqual(model.ask.phase, ask["phase"] as? String)
             XCTAssertEqual(model.ask.line, ask["line"] as? String)
             XCTAssertEqual(model.ask.rev, ask["rev"] as? Int)
+            XCTAssertEqual(model.ask.seen, ask["seen"] as? Int)
             // Slice 5: Chat's thread on tab 1, null elsewhere.
             XCTAssertEqual(model.chat == nil, raw["chat"] is NSNull, file.lastPathComponent)
             XCTAssertEqual(model.chat != nil, model.tab == 1, file.lastPathComponent)
@@ -2209,24 +2213,144 @@ extension QuickPanelTests {
         c.apply(.close(cause: 0))
     }
 
-    /// Review of PR 1160: a late model that still carries the text sent before ↵ does not undo
-    /// what was typed just after ↵; Rust's own clear, never sent by the box, is drawn.
-    func testALateModelAfterReturnKeepsWhatWasTypedSince() throws {
-        let ask: (String, Int, Int) -> [UInt8] = { text, caret, rev in
-            self.todo { ($0["ask"] as! NSMutableDictionary).addEntries(from: ["text": text, "caret": caret, "rev": rev]) }
-        }
-        let (c, field, editor) = try boxWithCursor()
-        editor.insertText("hello", replacementRange: NSRange(location: NSNotFound, length: 0))
+    /// #1176, 5.5: a letter typed after ↵ before Rust's emptied box arrives stays, alone: the sent
+    /// question does not come back with it, and Rust, which left out the edit made on the old
+    /// text, is told the letter again on the new one. So on through a second ↵, and while a late
+    /// model with the text from before ↵ (review of PR 1160) or a frame repeating the empty box
+    /// (#1163) arrives.
+    func testALetterTypedAfterReturnStaysAlone() throws {
+        let (field, editor) = try boxOffScreen()
+        let newline = #selector(NSResponder.insertNewline(_:))
         field.currentEvent = { self.returnKey() }
-        XCTAssertTrue(field.control(field, textView: editor, doCommandBy: #selector(NSResponder.insertNewline(_:))))
-        editor.insertText("x", replacementRange: NSRange(location: NSNotFound, length: 0))
-        c.apply(.update(ask("hello", 5, 0)))
-        XCTAssertEqual(editor.string, "hellox", "the late model does not drop the x")
-        c.apply(.update(ask("", 0, 1)))
-        XCTAssertEqual(editor.string, "", "Rust's clear is drawn")
-        c.apply(.update(ask("x", 1, 1)))
+        type(editor, "hello")
+        let hello = field.sent
+        XCTAssertTrue(field.control(field, textView: editor, doCommandBy: newline))
+        type(editor, "x")
+        field.apply(try ask("hello", 5, 0, seen: hello))
+        XCTAssertEqual(editor.string, "hellox", "a late model does not drop the x")
+        reports = []
+        field.apply(try ask("", 0, 1, seen: hello))
         XCTAssertEqual(editor.string, "x")
-        c.apply(.close(cause: 0))
+        XCTAssertEqual(editor.selectedRange(), NSRange(location: 1, length: 0))
+        XCTAssertEqual(reports.last?.text, "x")
+        XCTAssertEqual(reports.last?.rev, 1)
+        field.apply(try ask("", 0, 1, seen: hello))
+        XCTAssertEqual(editor.string, "x", "a frame from before Rust read the x")
+        // Rust emptied the box again before it read the x sent again.
+        type(editor, "y")
+        field.apply(try ask("", 0, 2, seen: hello))
+        XCTAssertEqual(editor.string, "xy")
+    }
+
+    /// #1176: dictated words that land while a letter is on its way keep both, at the caret; a
+    /// failed question's words back too.
+    func testDictatedWordsAndALetterOnItsWayBothStay() throws {
+        let (field, editor) = try boxOffScreen()
+        type(editor, "Note: end")
+        editor.setSelectedRange(NSRange(location: 5, length: 0))
+        let seen = field.sent
+        type(editor, "!")
+        field.apply(try ask("Note: two words end", 15, 1, seen: seen))
+        XCTAssertEqual(editor.string, "Note:! two words end")
+        XCTAssertEqual(editor.selectedRange(), NSRange(location: 6, length: 0), "typing goes on after the !")
+        XCTAssertEqual(reports.last?.text, "Note:! two words end")
+    }
+
+    /// #1176: a new opening's box is Rust's as it is: a letter typed as the panel closed, which
+    /// Rust never took, is not in it.
+    func testANewOpeningDoesNotBringALostLetterBack() throws {
+        let (c, field, editor) = try boxWithCursor()
+        type(editor, "hello")
+        let hello = field.sent
+        type(editor, "x")
+        c.apply(.close(cause: 1))
+        c.apply(.open(model: box("", 0, 1, seen: hello), frame: frame, side: 1, parented: false))
+        XCTAssertEqual(c.panel?.panelView.askField.shownText, "")
+        c.apply(.close(cause: 1))
+    }
+
+    /// #1176, 5.5: letters, ↵ and dictated words in any order, with each side reading the other's
+    /// messages late: once all are read both hold the same text, and each letter and word is, once,
+    /// either in it or in a question that was sent. The Rust side is `AskBox`'s rules
+    /// (`panel_chat.rs`: `typed`, `insert` at the caret, `clear`; a ↵ on an old `rev` sends nothing).
+    func testNoWordIsLostOrDoubledWhateverArrivesLate() throws {
+        var seed: UInt64 = 1176
+        func random(_ n: Int) -> Int {
+            seed = seed &* 6364136223846793005 &+ 1442695040888963407
+            return Int(seed >> 33) % n
+        }
+        let marks = Array("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789").map(String.init)
+        for round in 0..<100 {
+            let (field, editor) = try boxOffScreen()
+            var rust = (text: "", caret: 0, rev: 0, seen: 0)
+            var toRust: [() -> Void] = [], toSwift: [PanelAsk] = []
+            var questions: [String] = [], used: [String] = []
+            func draw() throws { toSwift.append(try ask(rust.text, rust.caret, rust.rev, seen: rust.seen)) }
+            field.onEdited = { text, caret, rev, n in
+                toRust.append { if rev == rust.rev { rust = (text, caret, rev, n) } }
+            }
+            field.currentEvent = { nil }
+            field.onSubmit = { text, _, rev in
+                toRust.append {
+                    guard rev == rust.rev, !text.isEmpty else { return }
+                    questions.append(text)
+                    rust = ("", 0, rev + 1, rust.seen)
+                    try? draw()
+                }
+            }
+            func step(_ what: Int) throws {
+                switch what {
+                case 0, 1, 2:
+                    editor.setSelectedRange(NSRange(location: random((editor.string as NSString).length + 1), length: 0))
+                    used.append(marks[used.count])
+                    type(editor, used.last!)
+                case 3:
+                    _ = field.control(field, textView: editor, doCommandBy: #selector(NSResponder.insertNewline(_:)))
+                case 4:
+                    used.append(marks[used.count])
+                    let text = NSMutableString(string: rust.text)
+                    text.insert(" \(used.last!) ", at: rust.caret)
+                    rust = (text as String, rust.caret + 3, rust.rev + 1, rust.seen)
+                    try draw()
+                case 5: try draw()
+                case 6, 7: if !toRust.isEmpty { toRust.removeFirst()() }
+                default: if !toSwift.isEmpty { field.apply(toSwift.removeFirst()) }
+                }
+            }
+            for _ in 0..<40 { try step(random(10)) }
+            while !toRust.isEmpty || !toSwift.isEmpty { try step(toRust.isEmpty ? 8 : 6) }
+            XCTAssertEqual(editor.string, rust.text, "round \(round)")
+            let all = (questions + [rust.text]).joined()
+            for mark in used {
+                XCTAssertEqual(all.components(separatedBy: mark).count, 2, "round \(round): '\(mark)' in \(all)")
+            }
+        }
+    }
+
+    /// #1176: what was typed goes on what Rust made of the same text.
+    func testWhatWasTypedGoesOnRustsText() {
+        // base, typed, its caret, Rust's, its caret, the result, its caret.
+        let cases: [(String, String, Int, String, Int, String, Int)] = [
+            ("hello", "hellox", 6, "", 0, "x", 1), // ↵, then a letter
+            ("hello", "helloo", 6, "", 0, "o", 1), // the same letter as the last
+            ("hello", "xhello", 1, "", 0, "x", 1), // typed at the start
+            ("hello", "hell", 4, "", 0, "", 0), // a deletion inside the sent question
+            ("hello", "x", 1, "", 0, "x", 1), // all of it typed over
+            ("hello", "hello", 5, "", 0, "", 0), // nothing typed
+            ("hel", "hell", 4, "hel words", 9, "hell words", 4), // dictated at the letter's place
+            ("", "x", 1, "words", 5, "x words", 1),
+            ("a b", "a bc", 4, "a words b", 7, "a words bc", 10), // after the words
+            ("a b", "xa b", 1, "a words b", 7, "xa words b", 1), // before them
+            ("hello", "hellox", 6, "words", 5, "x words", 1), // sent, then dictated, then read
+            ("😀", "😀😁", 4, "", 0, "😁", 2), // the two share their first unit
+        ]
+        for (base, typed, caret, rust, rustCaret, text, at) in cases {
+            var carry = AskCarry(base: base, rust: rust, caret: rustCaret)
+            carry.edit(typed, caret: caret)
+            let got = carry.result
+            XCTAssertEqual(got.text, text, "\(base) / \(typed) / \(rust)")
+            XCTAssertEqual(got.caret, at, "\(base) / \(typed) / \(rust)")
+        }
     }
 
     /// #1163, 5.5: after ↵ the answer's frames carry Rust's cleared box again. A letter typed
@@ -2235,13 +2359,8 @@ extension QuickPanelTests {
     /// clear after ↵, dictated words) is always drawn, even when it equals Rust's text before, and a
     /// ↵ that waits does not let a frame draw over a letter.
     func testAFrameRepeatingTheClearedBoxKeepsALetterTypedAfterReturn() throws {
-        let ask: (String, Int, Int) -> [UInt8] = { text, caret, rev in
-            self.todo { ($0["ask"] as! NSMutableDictionary).addEntries(from: ["text": text, "caret": caret, "rev": rev]) }
-        }
-        let type: (NSTextView, String) -> Void = { editor, text in
-            editor.insertText(text, replacementRange: NSRange(location: NSNotFound, length: 0))
-        }
         let (c, field, editor) = try boxWithCursor()
+        let ask: (String, Int, Int) -> [UInt8] = { self.box($0, $1, $2, seen: field.sent) }
         let newline = #selector(NSResponder.insertNewline(_:))
         field.currentEvent = { self.returnKey() }
         type(editor, "hello")
@@ -2286,6 +2405,38 @@ extension QuickPanelTests {
             context: nil, characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: repeated, keyCode: 36)
     }
 
+    /// The box alone with the cursor, in a window that never shows; its edits go to `reports`.
+    private func boxOffScreen() throws -> (QuickPanelAskField, NSTextView) {
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 40), styleMask: .titled, backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        let field = QuickPanelAskField(frame: NSRect(x: 0, y: 0, width: 300, height: 30))
+        field.delegate = field
+        field.mayTakeCursor = { true }
+        field.onEdited = { [weak self] text, _, rev, _ in self?.reports.append((text, rev)) }
+        window.contentView?.addSubview(field)
+        reports = []
+        field.apply(try ask("", 0, 0, seen: 0))
+        field.takeCursor(in: window, caret: 0)
+        offScreen = window
+        return (field, try XCTUnwrap(field.currentEditor() as? NSTextView))
+    }
+
+    private func ask(_ text: String, _ caret: Int, _ rev: Int, seen: Int) throws -> PanelAsk {
+        try PanelModel.decode(box(text, caret, rev, seen: seen)).ask
+    }
+
+    /// A model whose box holds this, Swift's edit number `seen` the last in it.
+    private func box(_ text: String, _ caret: Int, _ rev: Int, seen: Int) -> [UInt8] {
+        todo {
+            ($0["ask"] as! NSMutableDictionary)
+                .addEntries(from: ["text": text, "caret": caret, "rev": rev, "seen": seen])
+        }
+    }
+
+    private func type(_ editor: NSTextView, _ text: String) {
+        editor.insertText(text, replacementRange: NSRange(location: NSNotFound, length: 0))
+    }
+
     /// The panel open with the cursor in the box, as after Rust's `focus_box(true)`.
     private func boxWithCursor(_ model: [UInt8]? = nil) throws -> (QuickPanelController, QuickPanelAskField, NSTextView) {
         let (c, _) = try todoPanel(model)
@@ -2312,7 +2463,7 @@ extension QuickPanelTests {
         editor.setSelectedRange(NSRange(location: 1, length: 0))
         XCTAssertEqual(edited.count, 1)
         XCTAssertEqual(events.map(\.kind), [3])
-        XCTAssertEqual(events[0].json, "{\"caret\":1,\"text\":\"a😀\"}")
+        XCTAssertEqual(events[0].json, "{\"caret\":1,\"n\":2,\"rev\":0,\"text\":\"a😀\"}")
         c.apply(.close(cause: 0))
     }
 
@@ -2336,7 +2487,7 @@ extension QuickPanelTests {
         field.currentEvent = { self.returnKey(repeated: true) }
         XCTAssertTrue(field.control(field, textView: editor, doCommandBy: newline))
         XCTAssertEqual(events.map(\.kind), [4, 4])
-        XCTAssertEqual(events.map(\.json), ["{\"repeat\":false,\"text\":\"hi\\n\\n\"}", "{\"repeat\":true,\"text\":\"hi\\n\\n\"}"])
+        XCTAssertEqual(events.map(\.json), ["{\"repeat\":false,\"rev\":0,\"text\":\"hi\\n\\n\"}", "{\"repeat\":true,\"rev\":0,\"text\":\"hi\\n\\n\"}"])
         XCTAssertEqual(editor.string, "hi\n\n", "Rust clears the box, not Swift")
         c.apply(.close(cause: 0))
         // Without the cursor ↵ is not the box's.
@@ -2354,10 +2505,8 @@ extension QuickPanelTests {
     /// drawn over what was typed since; without the cursor the text is simply drawn; when the box
     /// takes the cursor the caret is Rust's.
     func testRustsTextReachesTheBoxWithoutTakingTheCursor() throws {
-        let ask: (String, Int, Int) -> [UInt8] = { text, caret, rev in
-            self.todo { ($0["ask"] as! NSMutableDictionary).addEntries(from: ["text": text, "caret": caret, "rev": rev]) }
-        }
         let (c, field, editor) = try boxWithCursor()
+        let ask: (String, Int, Int) -> [UInt8] = { self.box($0, $1, $2, seen: field.sent) }
         editor.insertText("a", replacementRange: NSRange(location: NSNotFound, length: 0))
         editor.insertText("b", replacementRange: NSRange(location: NSNotFound, length: 0))
         events = []

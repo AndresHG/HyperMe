@@ -17,7 +17,8 @@
 //   gesture type <text> hid|session
 //                              that text typed one character at a time, each a key press and
 //                              release carrying the character, as a keyboard's keys do (spec 1049
-//                              AC-10: the ask box's text typed as a hand types it, run 50668125428)
+//                              AC-10: the ask box's text typed as a hand types it, run 50668125428);
+//                              a line break is ↵, the character after it posted at once (#1176)
 //   gesture dock <pid>         one left click on that app's tile in the Dock (#1028), found
 //                              through the Dock's accessibility; prints the point clicked
 //   gesture minimise <pid>     one left click on the minimise button of that app's one window
@@ -327,6 +328,14 @@ case "type":
     guard args.count == 3, !args[1].isEmpty, ["hid", "session"].contains(args[2]) else { usage() }
     let at: CGEventTapLocation = args[2] == "hid" ? .cghidEventTap : .cgSessionEventTap
     for character in args[1] {
+        if character == "\n" {
+            for down in [true, false] {
+                let event = CGEvent(keyboardEventSource: source, virtualKey: 36, keyDown: down)
+                event?.flags = []
+                event?.post(tap: at)
+            }
+            continue
+        }
         let units = Array(String(character).utf16)
         for down in [true, false] {
             guard let event = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: down) else {

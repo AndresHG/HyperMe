@@ -133,6 +133,8 @@ tests="$tests panel_chat_shows_the_thread panel_chat_click_copies panel_chat_ret
 tests="$tests panel_ask_reaches_chat panel_ask_command_card panel_dictation_into_box panel_pop_out"
 # Spec 1049 AC-10a, Q-8: ⌘↑ with a task, then a dictation selected opens that row (`chat`).
 tests="$tests panel_pop_out_opens_the_row"
+# #1176: a letter typed right after ↵ (`chat`).
+tests="$tests panel_letter_after_return"
 tests="$tests panel_box_waits_for_a_dictation"
 # The box's claim and the idle close, in a start of their own (`idle`) whose quiet time is
 # PANEL_IDLE_S, not two minutes (HYPERME_RIG_SHEET_IDLE_MS, rig builds only).
@@ -3702,6 +3704,37 @@ panel_ask_command_card() {
   report "$t" "$why"
 }
 
+# panel_letter_verdict <text> <letter> <asked before> <asked after>: #1176: the box holds only the
+# <letter> typed right after ↵, and the question went once. Says each fault.
+panel_letter_verdict() {
+  local bad=0
+  if [ "$1" != "$2" ]; then echo "after ↵ and '$2' at once the box says '${1}'"; bad=1; fi
+  if [ -z "$3" ] || [ "$4" != "$(($3 + 1))" ]; then echo "the question was asked ${3:-?} times before ↵ and ${4:-?} after"; bad=1; fi
+  return "$bad"
+}
+# #1176 (`chat`): a question typed with real keys, then ↵ and a letter posted together, so the
+# letter reaches the box before Rust has emptied it: it stays there alone, without the question,
+# also once the answer has streamed, and the question is asked once.
+panel_letter_after_return() {
+  local t=panel_letter_after_return why at before
+  if why=$(panel_open); then
+    before=$(asked_count "$CHAT_STREAM_Q")
+    if ! at=$(panel_point "$work/panel/tree.jsonl" ask) || ! real_gesture click "${at% *}" "${at#* }" || ! until_n 5 box_focused; then
+      why="a real click on the ask box did not give it the cursor"
+    elif ! real_gesture type "$CHAT_STREAM_Q"$'\nx' hid; then
+      why="no real keys typed into the box (RIG_GESTURE: ${RIG_GESTURE:-not set})"
+    else
+      until_n 5 chat_shown
+      sleep 2
+      panel_read
+      panel_keep "$t"
+      why=$(panel_letter_verdict "$(box_text)" x "$before" "$(asked_count "$CHAT_STREAM_Q")")
+    fi
+  fi
+  panel_close
+  report "$t" "$why"
+}
+
 # panel_box_dictation_verdict <text> <before> <after> <words> <turns before> <turns after>: AC-10:
 # a dictation with the box's caret between <before> and <after> put <words> there, and the ↵ sent
 # while "Writing…" showed asked nothing (no new turn in Chat's store). Says each fault.
@@ -5141,7 +5174,7 @@ start_of() {
     panel_chat_shows_the_thread | panel_chat_click_copies | panel_ask_reaches_chat) echo chat ;;
     panel_ask_command_card | panel_dictation_into_box | panel_pop_out) echo chat ;;
     # Spec 1049 AC-10a, Q-8: ⌘↑ on a selected row, after panel_pop_out.
-    panel_pop_out_opens_the_row) echo chat ;;
+    panel_pop_out_opens_the_row | panel_letter_after_return) echo chat ;;
     panel_chat_retry_reads_again | panel_box_waits_for_a_dictation) echo chat ;;
     panel_box_takes_a_dictation | panel_idle_close) echo idle ;;
     panel_opens_at_the_remembered_size) echo size ;;

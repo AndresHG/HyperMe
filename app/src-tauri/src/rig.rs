@@ -798,7 +798,7 @@ fn panel_request(request: &str, app: Option<&tauri::AppHandle>) -> Option<(&'sta
             "400 Bad Request",
             json!({"error": "the kind is not a byte"}).to_string(),
         ),
-        Ok(kind) => match crate::quick_panel::decode(kind, body.as_bytes()) {
+        Ok(kind) => match crate::quick_panel::decode(kind, on_the_box_now(kind, body).as_bytes()) {
             Err(why) => (
                 "400 Bad Request",
                 json!({"error": why.to_string()}).to_string(),
@@ -819,6 +819,24 @@ fn panel_request(request: &str, app: Option<&tauri::AppHandle>) -> Option<(&'sta
             },
         },
     })
+}
+
+/// An event of the ask box (an edit, ↵) with what Swift adds to it, the text it was made on, when
+/// the test did not say: the box as it is now.
+fn on_the_box_now(kind: u8, body: &str) -> String {
+    let edit = kind == crate::quick_panel::kind::ASK_EDITED;
+    if !edit && kind != crate::quick_panel::kind::ASK_SUBMIT {
+        return body.to_owned();
+    }
+    let Ok(serde_json::Value::Object(mut fields)) = serde_json::from_str(body) else {
+        return body.to_owned();
+    };
+    let (rev, seen) = crate::quick_panel::mac::ask_at();
+    fields.entry("rev").or_insert(rev.into());
+    if edit {
+        fields.entry("n").or_insert(seen.into());
+    }
+    serde_json::Value::Object(fields).to_string()
 }
 
 /// The keys of `POST /rig/key/<names>`, in order: `up`, `down`, `return`, `cmd-return`,
@@ -2903,6 +2921,14 @@ reasoning = ["off"]
         );
         let (status, _) = panel_request(&post("/rig/panel/12", ""), None).unwrap();
         assert_eq!(status, "409 Conflict");
+        // #1176: a test's edit and ↵ need not say which text of the box they are made on.
+        for (path, body) in [
+            ("/rig/panel/3", r#"{"text":"hi","caret":2}"#),
+            ("/rig/panel/4", r#"{"text":"hi","repeat":false}"#),
+        ] {
+            let (status, _) = panel_request(&post(path, body), None).unwrap();
+            assert_eq!(status, "409 Conflict", "{path} {body}");
+        }
         for (path, body) in [
             ("/rig/panel/2", r#"{"n":7}"#),
             ("/rig/panel/99", "{}"),

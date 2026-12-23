@@ -704,6 +704,12 @@ verdict_is 1 "AC-10: the words at the end, not at the caret, are red" box "Note:
 verdict_is 1 "AC-10: the words replacing the box's text are red" box "The meeting moved to Friday." "Note: " " end" "The meeting moved to Friday." 3 3
 verdict_is 1 "AC-10: ↵ during Writing… that asked Chat is red" box "Note: The meeting moved to Friday. end" "Note: " " end" "The meeting moved to Friday." 3 4
 verdict_is 1 "AC-10: an unread store proves nothing" box "Note: The meeting moved to Friday. end" "Note: " " end" "The meeting moved to Friday." "" ""
+letter() { setup s5 > /dev/null && panel_letter_verdict "$@"; }
+verdict_is 0 "#1176: the letter after ↵ alone in the box, the question asked once" letter x x 1 2
+verdict_is 1 "#1176: the sent question back in the box is red" letter "how many daysx" x 1 2
+verdict_is 1 "#1176: the letter lost is red" letter "" x 1 2
+verdict_is 1 "#1176: a question asked twice is red" letter x x 1 3
+verdict_is 1 "#1176: an unread count proves nothing" letter x x "" ""
 cancel() { setup s5 > /dev/null && panel_box_cancel_verdict "$@"; }
 verdict_is 0 "AC-10: Esc while listening keeps the box's text and does no dictation" cancel "Keep this" "Keep this" "" 7 7
 verdict_is 1 "AC-10: words landed after Esc while listening are red" cancel "Keep this The meeting moved to Friday." "Keep this" "" 7 7

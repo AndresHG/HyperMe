@@ -284,7 +284,8 @@ command only when `ask_take_cursor`'s checks pass (the panel is the view, `panel
 allows it, issue 561); the panel's `canBecomeKey` is false until then. So Swift never takes the
 keyboard by itself, and `KeyHolder` and `FieldInserter::field_has_keyboard` (`ask_box.rs`) count
 the native box as they count the web one. The text field holds the box's text, and Swift reports
-every edit to Rust (`ask_edited`), so Rust's copy never drifts from the screen; Rust inserts
+every edit to Rust (`ask_edited`), so Rust's copy never drifts from the screen, an edit and a
+change of Rust's that cross on the way both kept (#1176); Rust inserts
 dictated words at the caret (`ask_text`), the text stays across an Esc that lets the keyboard go,
 and Rust clears it when the panel closes. The ↵ phases of spec 391 R-23 (↵ waits while "Writing…" or a
 question runs, a held ↵ counts once, ↵ while listening ends the dictation) are Rust rules
@@ -789,7 +790,9 @@ and while the panel shrinks the offset is the one geometry gives for that frame.
   and shows the task card beside Hyper; a scripted dictation while the box has the cursor puts its
   words in the box at the caret, with "Listening…" then "Writing…" under it, and ↵ during "Writing…"
   sends nothing; Esc while listening cancels it and nothing lands; a link in an answer opens
-  through `chat_open_link` (the rig records the URL). [check:
+  through `chat_open_link` (the rig records the URL); a letter typed right after ↵ stays alone in
+  the box, and no letter or dictated word is lost when they cross (#1176). [check:
+  e2e::panel_letter_after_return, QuickPanelTests::testNoWordIsLostOrDoubledWhateverArrivesLate,
   e2e::panel_ask_reaches_chat, e2e::panel_ask_command_card, e2e::panel_dictation_into_box,
   e2e::panel_box_waits_for_a_dictation, quick_panel::tests::ask_enter_phases,
   quick_panel::tests::a_stream_is_drawn_at_most_once_a_frame, live::panel_key_holds_the_paste]

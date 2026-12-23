@@ -72,6 +72,10 @@ pub struct Tab {
 pub struct Edited {
     pub text: String,
     pub caret: u32,
+    /// The [`Ask::rev`] of the text it was typed on.
+    pub rev: u32,
+    /// Its number: Swift's edits count up ([`Ask::seen`]).
+    pub n: u32,
 }
 
 /// ↵ in the ask box: its text, and whether the ↵ is a key repeat (a held ↵, NSEvent's
@@ -81,6 +85,8 @@ pub struct Edited {
 pub struct Submit {
     pub text: String,
     pub repeat: bool,
+    /// The [`Ask::rev`] of the text it was pressed on.
+    pub rev: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -382,6 +388,9 @@ pub struct Ask {
     /// Moves with each change Rust makes to `text` on its own ([`panel_chat::AskBox::rev`]):
     /// Swift draws a model with a new one and may take one with the same one for late.
     pub rev: u32,
+    /// Swift's last edit in `text` ([`panel_chat::AskBox::seen`]): with a new `rev`, Swift puts
+    /// what was typed after it on `text` (#1176).
+    pub seen: u32,
 }
 
 /// The model's version.
@@ -475,6 +484,7 @@ pub fn model(
             phase: chat.ask.phase.name().to_owned(),
             line: chat.ask.line.clone(),
             rev: chat.ask.rev,
+            seen: chat.ask.seen,
         },
     }
 }
@@ -1137,9 +1147,12 @@ impl Panel {
     ) -> Then {
         // Only a send takes Swift's words: ↵ that waits leaves the box's text and caret, so
         // dictated words land at the caret, and a late ↵ never brings a sent question back.
+        // A ↵ pressed on text Rust has changed since sends nothing: those words were not on
+        // screen yet, and the send would empty the box of them (#1176).
         let a = &chat.ask;
         match ask_enter(a.phase, submit.repeat, a.dictating, a.sending, &submit.text) {
             Enter::Wait => Then::Touch,
+            Enter::Send if submit.rev != a.rev => Then::Touch,
             Enter::EndDictation => Then::EndDictation,
             Enter::Send => {
                 let text = submit.text.trim().to_owned();
@@ -1237,7 +1250,8 @@ impl Panel {
                 Then::Nothing
             }
             PanelEvent::AskEdited(edited) => {
-                chat.ask.edited(edited.text.clone(), edited.caret);
+                chat.ask
+                    .typed(edited.text.clone(), edited.caret, edited.rev, edited.n);
                 Then::Touch
             }
             PanelEvent::AskSubmit(submit) => {
@@ -3258,6 +3272,14 @@ pub mod mac {
         }
     }
 
+    /// The ask box's `rev` and last edit taken, which an event the rig injects carries as Swift's
+    /// would (`rig.rs`).
+    #[cfg(feature = "rig")]
+    pub fn ask_at() -> (u32, u32) {
+        let t = todo();
+        (t.chat.ask.rev, t.chat.ask.seen)
+    }
+
     /// One decoded event from Swift or the rig (AC-2): handled by [`Panel::on_event`], then what
     /// the runtime does with it. Returns whether an open panel took it.
     pub fn deliver(app: &AppHandle, event: PanelEvent) -> bool {
@@ -3594,18 +3616,21 @@ mod tests {
             (kind::TAB, r#"{"n":2}"#, PanelEvent::Tab(Tab { n: 2 })),
             (
                 kind::ASK_EDITED,
-                r#"{"text":"¿qué hay hoy?","caret":13}"#,
+                r#"{"text":"¿qué hay hoy?","caret":13,"rev":2,"n":7}"#,
                 PanelEvent::AskEdited(Edited {
                     text: "¿qué hay hoy?".into(),
                     caret: 13,
+                    rev: 2,
+                    n: 7,
                 }),
             ),
             (
                 kind::ASK_SUBMIT,
-                r#"{"text":"what is on","repeat":false}"#,
+                r#"{"text":"what is on","repeat":false,"rev":2}"#,
                 PanelEvent::AskSubmit(Submit {
                     text: "what is on".into(),
                     repeat: false,
+                    rev: 2,
                 }),
             ),
             (kind::ASK_FOCUS, "", PanelEvent::AskFocus),
@@ -3688,7 +3713,10 @@ mod tests {
                 r#"{"text":"hi","repeat":false,"shift":true}"#,
             ),
             (kind::ASK_EDITED, r#"{"text":"hi"}"#),
-            (kind::ASK_EDITED, r#"{"text":"hi","caret":-1}"#),
+            (
+                kind::ASK_EDITED,
+                r#"{"text":"hi","caret":-1,"rev":0,"n":1}"#,
+            ),
             // Slice 6: `done` is always sent.
             (kind::RESIZED, r#"{"w":420,"h":520}"#),
         ] {
@@ -3703,7 +3731,7 @@ mod tests {
             (kind::INTENT, r#"{"row_id":"","action":"tick"}"#),
             (kind::TAB, r#"{"n":3}"#),
             // A caret past the text (UTF-16: "😀" is two units).
-            (kind::ASK_EDITED, r#"{"text":"😀","caret":3}"#),
+            (kind::ASK_EDITED, r#"{"text":"😀","caret":3,"rev":0,"n":1}"#),
             (
                 kind::PLACED,
                 r#"{"frame":{"x":0,"y":0,"w":420,"h":520},"hyper":{"x":0,"y":0,"w":0,"h":96},"side":"above"}"#,
@@ -4001,6 +4029,7 @@ mod tests {
                 phase: "idle".into(),
                 line: String::new(),
                 rev: 0,
+                seen: 0,
             },
         };
         holds_golden(&model, "v1-todo.json");
@@ -6380,10 +6409,10 @@ mod tests {
         let mut todo = Todo::default();
         let mut d = Dictations::default();
         let mut chat = a_thread();
-        let submit = |text: &str, repeat: bool| {
+        let submit = |text: &str, repeat: bool, rev: u32| {
             decode(
                 kind::ASK_SUBMIT,
-                format!(r#"{{"text":"{text}","repeat":{repeat}}}"#).as_bytes(),
+                format!(r#"{{"text":"{text}","repeat":{repeat},"rev":{rev}}}"#).as_bytes(),
             )
             .unwrap()
         };
@@ -6391,7 +6420,7 @@ mod tests {
             panel.on_event(e, FLIP, || true, (&mut todo, &mut d, chat, 0), &fake)
         };
         assert_eq!(
-            on(&mut panel, &submit(" What now? ", false), &mut chat),
+            on(&mut panel, &submit(" What now? ", false, 0), &mut chat),
             Then::Ask {
                 text: "What now?".into(),
                 thread: None
@@ -6408,13 +6437,13 @@ mod tests {
         assert_eq!(shown.ask.text, "");
         assert_eq!(*fake.calls.borrow(), ["update tab 1"]);
         assert_eq!(
-            on(&mut panel, &submit("Again", false), &mut chat),
+            on(&mut panel, &submit("Again", false, chat.ask.rev), &mut chat),
             Then::Touch,
             "while it is on its way"
         );
         chat.carded();
         assert_eq!(
-            on(&mut panel, &submit("Then?", false), &mut chat),
+            on(&mut panel, &submit("Then?", false, chat.ask.rev), &mut chat),
             Then::Ask {
                 text: "Then?".into(),
                 thread: Some(9)
@@ -6524,7 +6553,7 @@ mod tests {
         };
         let edited = decode(
             kind::ASK_EDITED,
-            r#"{"text":"¿Y mañana?","caret":2}"#.as_bytes(),
+            r#"{"text":"¿Y mañana?","caret":2,"rev":0,"n":1}"#.as_bytes(),
         )
         .unwrap();
         assert_eq!(on(&edited, &mut chat), Then::Touch);
@@ -6554,7 +6583,7 @@ mod tests {
     #[test]
     fn a_switch_to_chat_reads_it_first() {
         let tab = |n| decode(kind::TAB, format!(r#"{{"n":{n}}}"#).as_bytes()).unwrap();
-        let submit = decode(kind::ASK_SUBMIT, br#"{"text":"hi","repeat":false}"#).unwrap();
+        let submit = decode(kind::ASK_SUBMIT, br#"{"text":"hi","repeat":false,"rev":0}"#).unwrap();
         assert!(reads_chat_first(Some(&tab(1)), None, 0));
         assert!(!reads_chat_first(Some(&tab(2)), None, 0));
         assert!(reads_chat_first(None, Some(PanelKey::Tab(1)), 2));
@@ -6676,34 +6705,40 @@ mod tests {
         };
         let edited = decode(
             kind::ASK_EDITED,
-            r#"{"text":"Note:  end","caret":6}"#.as_bytes(),
+            r#"{"text":"Note:  end","caret":6,"rev":0,"n":1}"#.as_bytes(),
         );
         on(&mut panel, &edited.unwrap(), &mut chat);
         chat.ask.phase = panel_chat::Phase::Writing;
-        let submit = |text: &str| {
+        let submit = |text: &str, rev: u32| {
             decode(
                 kind::ASK_SUBMIT,
-                format!(r#"{{"text":"{text}","repeat":false}}"#).as_bytes(),
+                format!(r#"{{"text":"{text}","repeat":false,"rev":{rev}}}"#).as_bytes(),
             )
             .unwrap()
         };
         assert_eq!(
-            on(&mut panel, &submit("Note:  end"), &mut chat),
+            on(&mut panel, &submit("Note:  end", 0), &mut chat),
             Then::Touch
         );
         assert_eq!((chat.ask.text.as_str(), chat.ask.caret), ("Note:  end", 6));
         chat.ask.insert("The meeting moved to Friday.");
         assert_eq!(chat.ask.text, "Note: The meeting moved to Friday. end");
         chat.ask.phase = panel_chat::Phase::Idle;
+        // #1176: pressed before the dictated words were on screen, ↵ sends nothing and keeps them.
         assert_eq!(
-            on(&mut panel, &submit("Lunch?"), &mut chat),
+            on(&mut panel, &submit("Note:  end", 0), &mut chat),
+            Then::Touch
+        );
+        assert_eq!(chat.ask.text, "Note: The meeting moved to Friday. end");
+        assert_eq!(
+            on(&mut panel, &submit("Lunch?", 1), &mut chat),
             Then::Ask {
                 text: "Lunch?".into(),
                 thread: None
             }
         );
         assert!(chat.ask.sending && chat.ask.text.is_empty());
-        assert_eq!(on(&mut panel, &submit("Lunch?"), &mut chat), Then::Touch);
+        assert_eq!(on(&mut panel, &submit("Lunch?", 2), &mut chat), Then::Touch);
         assert_eq!((chat.ask.text.as_str(), chat.ask.caret), ("", 0));
     }
 

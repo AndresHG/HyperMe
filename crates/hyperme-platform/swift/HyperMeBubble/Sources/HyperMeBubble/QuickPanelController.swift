@@ -34,11 +34,15 @@ private struct AskEditedEvent: Encodable {
     let text: String
     /// A UTF-16 offset in `text`.
     let caret: Int
+    /// The `rev` of the text it was typed on, and its number.
+    let rev, n: Int
 }
 private struct AskSubmitEvent: Encodable {
     let text: String
     let isRepeat: Bool
-    private enum CodingKeys: String, CodingKey { case text, isRepeat = "repeat" }
+    /// The `rev` of the text it was pressed on.
+    let rev: Int
+    private enum CodingKeys: String, CodingKey { case text, isRepeat = "repeat", rev }
 }
 private struct ResizedEvent: Encodable {
     let w, h: Double
@@ -242,6 +246,8 @@ final class QuickPanelController {
         // A new opening starts at rest (5.4): nothing grown or hovered from the last one, also when
         // it was still fading out (review of PR 1149).
         if appears { panel.panelView.rowList.reopened() }
+        // Rust emptied the box when the panel closed, so nothing typed before that comes back.
+        panel.panelView.askField.forget()
         // The content is in the first frame (R-32): drawn before the panel is ordered in.
         panel.panelView.draw(model)
         panel.setFrame(frame, display: true)
@@ -283,11 +289,11 @@ final class QuickPanelController {
         panel.panelView.askField.mayTakeCursor = { [weak panel] in panel?.allowsKey ?? false }
         panel.panelView.askField.onRequest = { [weak self] in self?.emit(.askFocus) }
         panel.panelView.askField.onEscape = { [weak self] in self?.emit(.askEscape) }
-        panel.panelView.askField.onEdited = { [weak self] text, caret in
-            self?.emit(.askEdited, AskEditedEvent(text: text, caret: caret))
+        panel.panelView.askField.onEdited = { [weak self] text, caret, rev, n in
+            self?.emit(.askEdited, AskEditedEvent(text: text, caret: caret, rev: rev, n: n))
         }
-        panel.panelView.askField.onSubmit = { [weak self] text, isRepeat in
-            self?.emit(.askSubmit, AskSubmitEvent(text: text, isRepeat: isRepeat))
+        panel.panelView.askField.onSubmit = { [weak self] text, isRepeat, rev in
+            self?.emit(.askSubmit, AskSubmitEvent(text: text, isRepeat: isRepeat, rev: rev))
         }
         panel.panelView.grip.onResize = { [weak self] size, done in
             self?.resetting = false
