@@ -1,6 +1,8 @@
 //! HyperMe's platform code: the real implementations of `hyperme_core::traits`. Code that only
 //! works on one OS sits in a `cfg(target_os)` module.
 
+#[cfg(unix)]
+pub mod agent;
 #[cfg(target_os = "macos")]
 mod ax;
 #[cfg(target_os = "macos")]
