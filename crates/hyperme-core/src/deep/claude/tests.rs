@@ -45,8 +45,9 @@ fn spec() -> RunSpec {
         ],
         policy: RunPolicy::new(
             vec![PathBuf::from("/work/sample"), PathBuf::from("/work/docs")],
-            [("gh".to_owned(), "github".to_owned())].into(),
-            vec!["mcp__fake__list_items".to_owned()],
+            ["gh", "fake"]
+                .map(|server| (server.to_owned(), "github".to_owned()))
+                .into(),
             &[],
         )
         .unwrap(),
@@ -198,7 +199,7 @@ fn every_call_gets_an_explicit_answer() {
     for (at, (name, input, answer)) in [
         ("Read", json!({"file_path": "a.md"}), "allow"),
         ("Grep", json!({"pattern": "export"}), "allow"),
-        ("mcp__fake__list_items", json!({"q": "1"}), "allow"),
+        ("mcp__fake__list_issues", json!({"q": "1"}), "allow"),
         ("StructuredOutput", json!({"body": "x"}), "allow"),
         ("AskUserQuestion", question(), "ask"),
         ("mcp__fake__lookup", json!({"q": "1"}), "ask"),
@@ -297,7 +298,7 @@ fn a_recorded_run_goes_through() {
             },
             tool("Grep"),
             Step::Fetch(Private("https://docs.python.org/3/".to_owned())),
-            tool("mcp__fake__list_items"),
+            tool("mcp__fake__list_issues"),
             own("mcp__fake__send_mail"),
             tool("AskUserQuestion"),
             tool("StructuredOutput"),
@@ -1259,7 +1260,7 @@ fn a_call_in_another_mode_or_of_another_source_is_blocked() {
             "error",
         ),
     ] {
-        let mut line = hook("r", "c", "mcp__fake__list_items", &json!({}));
+        let mut line = hook("r", "c", "mcp__fake__list_issues", &json!({}));
         line["request"]["input"][key] = value;
         assert_eq!(answered(&feed(&mut running(), &line)), answer, "{line}");
     }
