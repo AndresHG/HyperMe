@@ -12,15 +12,15 @@ use hyperme_core::microphones::{OutputInfo, OutputMute};
 use objc2_core_audio::{
     AudioObjectGetPropertyData, AudioObjectHasProperty, AudioObjectID,
     AudioObjectIsPropertySettable, AudioObjectPropertyAddress, AudioObjectSetPropertyData,
-    kAudioDevicePropertyMute, kAudioDevicePropertyNominalSampleRate,
-    kAudioDevicePropertyTransportType, kAudioDeviceTransportTypeAggregate,
-    kAudioDeviceTransportTypeAirPlay, kAudioDeviceTransportTypeBluetooth,
-    kAudioDeviceTransportTypeBluetoothLE, kAudioDeviceTransportTypeBuiltIn,
-    kAudioDeviceTransportTypeDisplayPort, kAudioDeviceTransportTypeHDMI,
-    kAudioDeviceTransportTypeThunderbolt, kAudioDeviceTransportTypeUSB,
-    kAudioDeviceTransportTypeVirtual, kAudioHardwarePropertyDefaultOutputDevice,
-    kAudioObjectPropertyElementMain, kAudioObjectPropertyScopeGlobal,
-    kAudioObjectPropertyScopeOutput, kAudioObjectSystemObject,
+    kAudioDevicePropertyDeviceIsRunningSomewhere, kAudioDevicePropertyMute,
+    kAudioDevicePropertyNominalSampleRate, kAudioDevicePropertyTransportType,
+    kAudioDeviceTransportTypeAggregate, kAudioDeviceTransportTypeAirPlay,
+    kAudioDeviceTransportTypeBluetooth, kAudioDeviceTransportTypeBluetoothLE,
+    kAudioDeviceTransportTypeBuiltIn, kAudioDeviceTransportTypeDisplayPort,
+    kAudioDeviceTransportTypeHDMI, kAudioDeviceTransportTypeThunderbolt,
+    kAudioDeviceTransportTypeUSB, kAudioDeviceTransportTypeVirtual,
+    kAudioHardwarePropertyDefaultOutputDevice, kAudioObjectPropertyElementMain,
+    kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyScopeOutput, kAudioObjectSystemObject,
 };
 
 /// Devices without a mute on the main element may have one on each channel. Channels past two
@@ -225,6 +225,15 @@ impl OutputMute for SystemOutputMute {
         failed == 0
     }
 
+    /// Any app that keeps the output running counts as playing, a paused video's player for a
+    /// while too, and so does HyperMe's own microphone on a device that is both (some USB
+    /// headsets): then the sound is not played, which is the safe side (#1233 AC-6).
+    fn playing(&self) -> bool {
+        self.taken.as_ref().is_some_and(|(device, _)| {
+            global::<u32>(*device, kAudioDevicePropertyDeviceIsRunningSomewhere) != Some(0)
+        })
+    }
+
     fn info(&self) -> OutputInfo {
         self.looked_at
             .or_else(default_output)
@@ -245,5 +254,15 @@ mod tests {
         assert_eq!(kind_name(kAudioDeviceTransportTypeBuiltIn), "built_in");
         assert_eq!(kind_name(kAudioDeviceTransportTypeVirtual), "virtual");
         assert_eq!(kind_name(0), "other");
+    }
+
+    /// #1233 AC-6: with nothing muted there is nothing to give back for the sound, and an output
+    /// that cannot be read (a headset unplugged meanwhile) counts as playing, so it stays muted.
+    #[test]
+    fn an_output_that_cannot_be_read_counts_as_playing() {
+        let mut output = SystemOutputMute::default();
+        assert!(!output.playing());
+        output.taken = Some((AudioObjectID::MAX, vec![]));
+        assert!(output.playing());
     }
 }

@@ -59,6 +59,12 @@ pub fn change_for(status: &Status) -> Change {
         Status::Recording => show("recording", "", None),
         // #167 AC-6: hands-free, with ✕ (cancel) at the left and a stop button at the right.
         Status::Locked => show("locked", "", None),
+        // #1233 AC-3: the last seconds stand in the bars' place, in the same pill.
+        Status::Ending { left_s, hands_free } => show(
+            if *hands_free { "locked" } else { "recording" },
+            &format!("0:{left_s:02}"),
+            None,
+        ),
         Status::Transcribing | Status::Cleaning | Status::Pasting => show("working", "", None),
         Status::Done {
             raw: false,
@@ -149,15 +155,15 @@ pub fn rest_for(show_while_idle: bool, native_bubble: bool) -> Change {
 
 /// The pill for a status with Hyper on screen or not (spec 391, R-48 as proposed on
 /// 5 December 2026): Hyper draws the recording, hands-free with its ✕ and ✓ (owner, the same day),
-/// and the plain working state itself (R-51), so the pill shows none of them and the owner never
-/// sees two dictation pills; every state with words still shows beside it. Without it (Linux,
+/// its countdown (#1233) and the plain working state itself (R-51), so the pill shows none of them
+/// and the owner never sees two dictation pills; every state with words still shows beside it. Without it (Linux,
 /// Windows, or Hyper hidden), [`change_for`].
 pub fn change_with(status: &Status, hyper_shown: bool) -> Change {
     match change_for(status) {
         Change::Show(view)
             if hyper_shown
-                && view.label.is_empty()
-                && matches!(view.kind, "recording" | "locked" | "working") =>
+                && (matches!(view.kind, "recording" | "locked")
+                    || (view.kind == "working" && view.label.is_empty())) =>
         {
             Change::Clear
         }
@@ -221,6 +227,14 @@ pub(crate) fn every_status() -> Vec<Status> {
         Status::Idle,
         Status::Recording,
         Status::Locked,
+        Status::Ending {
+            left_s: 10,
+            hands_free: false,
+        },
+        Status::Ending {
+            left_s: 9,
+            hands_free: true,
+        },
         Status::Transcribing,
         Status::Cleaning,
         Status::Pasting,
@@ -269,6 +283,7 @@ pub(crate) fn every_status() -> Vec<Status> {
             Status::Idle
             | Status::Recording
             | Status::Locked
+            | Status::Ending { .. }
             | Status::Transcribing
             | Status::Cleaning
             | Status::Pasting
@@ -2284,6 +2299,22 @@ mod tests {
             ("locked", "", None)
         );
         assert_eq!(width_for(&locked), LOCKED_WIDTH);
+        // #1233 AC-3: the countdown keeps the pill it counts in, its kind and its width.
+        for (hands_free, before) in [(false, Status::Recording), (true, Status::Locked)] {
+            let before = view(before);
+            for (left_s, label) in [(10, "0:10"), (1, "0:01")] {
+                let counting = view(Status::Ending { left_s, hands_free });
+                assert_eq!(
+                    (
+                        counting.kind,
+                        counting.label.as_str(),
+                        counting.hide_after_ms
+                    ),
+                    (before.kind, label, None)
+                );
+                assert_eq!(width_for(&counting), width_for(&before));
+            }
+        }
         assert_eq!(view(Status::Transcribing).kind, "working");
         assert_eq!(view(Status::Cleaning).kind, "working");
         let done = view(Status::Done {
@@ -2414,11 +2445,12 @@ mod tests {
                 change_for(&status),
                 "{status:?}"
             );
-            let expected = if drawn_by_hyper.contains(&status) {
-                Change::Clear
-            } else {
-                change_for(&status)
-            };
+            let expected =
+                if drawn_by_hyper.contains(&status) || matches!(status, Status::Ending { .. }) {
+                    Change::Clear
+                } else {
+                    change_for(&status)
+                };
             assert_eq!(change_with(&status, true), expected, "{status:?}");
         }
     }
@@ -2481,7 +2513,7 @@ mod tests {
         ];
         for status in every_status() {
             let message = dictation_message(&status);
-            if silent.contains(&status) {
+            if silent.contains(&status) || matches!(status, Status::Ending { .. }) {
                 assert_eq!(message, None, "{status:?}");
                 continue;
             }

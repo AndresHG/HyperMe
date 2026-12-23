@@ -22,7 +22,7 @@ use hyperme_core::config;
 use hyperme_core::traits::{Error, ErrorKind, LiveSession, SpeechProvider, Transcript};
 use serde_json::{Value, json};
 use tokio::task::JoinHandle;
-use tokio::time::timeout;
+use tokio::time::{Instant, timeout};
 use tokio_tungstenite::tungstenite::Message;
 
 use crate::speechmatics::{MAX_CHUNK_SAMPLES, SAMPLE_RATE};
@@ -34,8 +34,6 @@ const FAILED: &str = "conversation.item.input_audio_transcription.failed";
 
 /// How long to wait for `session.updated`.
 const CONFIGURED_TIMEOUT: Duration = Duration::from_secs(20);
-/// How long to wait for the transcript after the commit.
-const FINAL_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// OpenAI streaming speech: opens one transcription session per dictation.
 pub struct OpenAiRealtime {
@@ -133,6 +131,8 @@ impl SpeechProvider for OpenAiRealtime {
             provider: self.provider.clone(),
             sink,
             reader: Some(reader),
+            samples: 0,
+            opened: Instant::now(),
         })
     }
 }
@@ -143,6 +143,9 @@ pub struct OpenAiSession {
     sink: Sink,
     /// Ends with the final transcript. `None` once its result has been taken.
     reader: Option<JoinHandle<Result<Transcript, Error>>>,
+    /// Samples sent, for [`ws::final_wait`].
+    samples: u64,
+    opened: Instant,
 }
 
 impl fmt::Debug for OpenAiSession {
@@ -161,10 +164,11 @@ impl OpenAiSession {
     }
 
     async fn reader_result(&mut self) -> Result<Transcript, Error> {
+        let wait = ws::final_wait(self.samples, SAMPLE_RATE, self.opened.elapsed());
         let Some(mut reader) = self.reader.take() else {
             return Err(self.ended());
         };
-        match timeout(FINAL_TIMEOUT, &mut reader).await {
+        match timeout(wait, &mut reader).await {
             Ok(Ok(result)) => result,
             Ok(Err(_)) => Err(provider_error(
                 &self.provider,
@@ -176,7 +180,7 @@ impl OpenAiSession {
                 Err(provider_error(
                     &self.provider,
                     ErrorKind::Network,
-                    format!("no final transcript within {} s", FINAL_TIMEOUT.as_secs()),
+                    format!("no final transcript within {} s", wait.as_secs()),
                 ))
             }
         }
@@ -209,6 +213,7 @@ impl LiveSession for OpenAiSession {
                 .send(Message::text(event.to_string()))
                 .await
                 .map_err(|e| dropped(&self.provider, e))?;
+            self.samples += chunk.len() as u64;
         }
         Ok(())
     }
