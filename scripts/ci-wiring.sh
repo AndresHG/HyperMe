@@ -10,7 +10,9 @@
 #   - a draft would start a Mac job, or marking it ready would not (issue 1240): a workflow with a
 #     Mac job on pull requests must list opened, synchronize, reopened and ready_for_review, and
 #     each Mac job must be skipped for a draft, by its own `if` or by needing a job that is.
-#     converted_to_draft is refused: the run it starts would cancel the one under way;
+#     converted_to_draft is refused: the run it starts would cancel the one under way.
+#     Only `pull_request` is read for this: a Mac job started by a push to a topic branch or by
+#     another event is not flagged;
 #   - a scripts/test-*.sh is run by no workflow (its script would be tested by nobody).
 #
 #   sh scripts/ci-wiring.sh [--root <dir>]
