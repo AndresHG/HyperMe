@@ -255,7 +255,8 @@ Settings) and does not rewrite it.
   prefixes, long random strings). The earlier fallback ("if web calls cannot be seen, web stays allowed") is
   **withdrawn**: fetches and searches are both seen (P-4, P-8), and a version where they are not fails R-12.
   **[23 Dec]** A WebFetch may open a link that a WebSearch or WebFetch of this run returned (O-10): the address must be
-  that link whole, with nothing added or cut but a `#part`, which never reaches the site, and what those two tools returned is then not counted as read text.
+  that link whole, with nothing added or cut but a `#part`, which never reaches the site (a closing bracket ends a link and an
+  opening one or a comma starts one, as in Markdown, even where the web's text goes on), and what those two tools returned is then not counted as read text.
   Everything else stays: the thread, the user's words, files, every MCP result, the keys and R-14b. A search still may not
   carry a page's text, and a fetching tool of an MCP server gets none of this.
 - **R-14b [22 Dec].** A web call is also refused when it holds an email address or a phone number of the
