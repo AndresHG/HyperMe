@@ -260,7 +260,7 @@ verbs = ["make", "rewrite", "shorten", "translate", "fix", "correct", "rephrase"
 # From key release to the answer's first word, in ms. After it, the card says what failed.
 deadline_ms = 6000
 
-# Deep tasks, a trial: "Deep draft" on a reply's card hands that one mail to your own Claude Code, which
+# Deep tasks, a trial: "Deep task" on a reply's card hands that one mail to your own Claude Code, which
 # reads a project of yours and never writes. HyperMe runs only a Claude Code it has checked.
 [deep_runs]
 enabled = false

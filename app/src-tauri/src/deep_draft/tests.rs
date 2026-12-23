@@ -43,7 +43,7 @@ fn watched() -> Watch {
 #[test]
 fn the_start_card_says_what_a_run_is() {
     let view = start_view(&project(), &Ready::Yes(SignIn::Plan));
-    assert_eq!(view.title, "Deep draft · Sample");
+    assert_eq!(view.title, "Deep task · Sample");
     assert_eq!(
         view.lines,
         [
@@ -139,7 +139,7 @@ fn the_result_keeps_its_lists_with_marks() {
         questions: Vec::new(),
     };
     let notes = watched().notes(&reply);
-    assert_eq!(notes.title(), "Deep draft · Sample");
+    assert_eq!(notes.title(), "Deep task · Sample");
     let views = notes.views(&[], &[]);
     let titles: Vec<&str> = views.iter().map(|list| list.title.as_str()).collect();
     assert_eq!(

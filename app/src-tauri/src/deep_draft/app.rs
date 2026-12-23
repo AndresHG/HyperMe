@@ -64,12 +64,12 @@ pub fn quit(data: &Path) {
     }
 }
 
-/// ⌘↵ or Deep draft on a quick Draft's card: the start card, unless the card was closed or
+/// ⌘↵ or Deep task on a quick Draft's card: the start card, unless the card was closed or
 /// another came while Claude Code was looked at.
 pub fn pressed(app: &AppHandle, card: DraftCard, mut said: Said) {
     let app = app.clone();
     let seen = runtime::shown_now(&app);
-    said.steps.push("Deep draft".to_owned());
+    said.steps.push("Deep task".to_owned());
     tauri::async_runtime::spawn(async move {
         let next = start_card(&app, card.target, said).await;
         if runtime::card_still_shown(&app, seen) {
@@ -149,7 +149,7 @@ fn off(app: &AppHandle, said: Said, why: &str) -> Next {
     voice_commands::ended(app, End::Failed, &said, None);
     (
         Command::Notice(None),
-        failed_view("No deep draft", why, false),
+        failed_view("No draft from the deep task", why, false),
     )
 }
 
@@ -291,7 +291,7 @@ async fn run(app: &AppHandle, id: u64, target: Target, was: Told, said: Said) ->
         Err(Not::View(view)) => (deep(Step::Failed(target), said), *view),
         Err(Not::Before(why)) => (
             deep(Step::Failed(target), said),
-            failed_view("No deep draft", &why, true),
+            failed_view("No draft from the deep task", &why, true),
         ),
     }
 }

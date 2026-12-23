@@ -3129,7 +3129,7 @@ pub fn card_command_second(app: AppHandle, serial: u64) {
     let Some(step) = lock(&app).command.take_for(serial) else {
         return;
     };
-    // Deep draft on a quick Draft's card (spec 507 R-4): the card stays until the next is ready.
+    // Deep task on a quick Draft's card (spec 507 R-4): the card stays until the next is ready.
     let step = match step {
         crate::voice_commands::Step::Mail {
             step: crate::mail_draft::Step::Card(card),

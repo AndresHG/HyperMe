@@ -22,10 +22,10 @@ pub use app::tests::marked_runs;
 pub use app::{launch, main, pressed, quit};
 
 /// The second button of a quick Draft's card.
-pub const BUTTON: &str = "Deep draft";
+pub const BUTTON: &str = "Deep task";
 
 /// The line when one is asked for while one runs (R-6).
-pub const ALREADY_RUNNING: &str = "A deep draft is already running";
+pub const ALREADY_RUNNING: &str = "A deep task is already running";
 
 /// The most lines the running card shows, newest first.
 const SHOWN_LINES: usize = 50;
@@ -108,7 +108,7 @@ pub fn start_view(project: &DeepProject, ready: &Ready) -> CommandView {
 }
 
 fn title(project: &str) -> String {
-    format!("Deep draft · {}", shown(project))
+    format!("Deep task · {}", shown(project))
 }
 
 /// What the running card has shown so far (R-19), and what of it the result keeps (R-32).
@@ -280,47 +280,47 @@ pub fn failure_view(failure: Failure, project: &DeepProject) -> CommandView {
             "Nothing was saved.".to_owned(),
         ),
         Failure::Start { given: false } => (
-            "No deep draft",
+            "No draft from the deep task",
             "Claude Code started in a way HyperMe does not know. Nothing was sent to it.".into(),
         ),
         Failure::Start { given: true } => (
-            "No deep draft",
+            "No draft from the deep task",
             "Claude Code started in a way HyperMe does not know. HyperMe stopped it. It had \
              already been given the mail."
                 .to_owned(),
         ),
         Failure::NeverAllowed => (
-            "HyperMe stopped the deep draft",
+            "HyperMe stopped the deep task",
             "Claude Code made a call HyperMe had not allowed. Nothing was saved.".to_owned(),
         ),
         Failure::SecretShown => (
-            "HyperMe stopped the deep draft",
+            "HyperMe stopped the deep task",
             "A search showed a file that may hold secrets. Nothing was saved.".to_owned(),
         ),
         Failure::Garbled => (
-            "HyperMe stopped the deep draft",
+            "HyperMe stopped the deep task",
             "Claude Code wrote something HyperMe can't read. Nothing was saved.".to_owned(),
         ),
         Failure::Turns => (
-            "No deep draft",
+            "No draft from the deep task",
             format!(
                 "Stopped after {} steps. Nothing was saved.",
                 project.max_turns
             ),
         ),
         Failure::Budget => (
-            "No deep draft",
+            "No draft from the deep task",
             format!(
                 "Stopped at the ${:.2} limit. Nothing was saved.",
                 project.budget_usd
             ),
         ),
         Failure::Time => (
-            "No deep draft",
+            "No draft from the deep task",
             format!("Stopped after {minutes} minutes. Nothing was saved."),
         ),
         Failure::Agent => (
-            "No deep draft",
+            "No draft from the deep task",
             "Claude Code ended before it had a draft. Nothing was saved.".to_owned(),
         ),
     };

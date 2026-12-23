@@ -5287,16 +5287,16 @@ deep_reply=$(jq -cn --arg b "$deep_words" '{calls: [{name: "StructuredOutput", i
   sources: [{what: "README.md", why: "the day"}], open_questions: ["Which version of the slides?"]}}]}')
 # The same after 8 s, so the running card can be read. A turn with no call ends the run.
 deep_late=$(printf '%s' "$deep_reply" | jq -c '.wait_ms = 8000')
-# deep_card <words>: Draft on T-1, then Deep draft on its card, until the panel shows <words>.
+# deep_card <words>: Draft on T-1, then Deep task on its card, until the panel shows <words>.
 # Prints why it failed.
 deep_card() {
   local why
   why=$(open_draft thread-t1 rig)
   if [ -z "$why" ] && ! until_n 20 draft_shown; then why="no Draft preview on the pill: $(pill_text)"; fi
-  if [ -z "$why" ] && ! until_n 10 pill_button "Deep draft"; then why="no Deep draft on the Draft's card: $(pill_text)"; fi
+  if [ -z "$why" ] && ! until_n 10 pill_button "Deep task"; then why="no Deep task on the Draft's card: $(pill_text)"; fi
   if [ -z "$why" ]; then
-    press_pill "Deep draft"
-    until_n 20 page_has pill "$1" || why="no \"$1\" after Deep draft: $(pill_text)"
+    press_pill "Deep task"
+    until_n 20 page_has pill "$1" || why="no \"$1\" after Deep task: $(pill_text)"
   fi
   echo "$why"
 }
@@ -5324,7 +5324,7 @@ deep_draft_off_shows_nothing() {
   local why
   why=$(open_draft thread-t1 rig)
   if [ -z "$why" ] && ! until_n 20 draft_shown; then why="no Draft preview on the pill: $(pill_text)"; fi
-  if [ -z "$why" ] && pill_button "Deep draft"; then why="Deep draft shows with the switch off"; fi
+  if [ -z "$why" ] && pill_button "Deep task"; then why="Deep task shows with the switch off"; fi
   if [ -z "$why" ] && [ "$(deep_runs)" != 0 ]; then why="the agent ran"; fi
   clear_pill
   report deep_draft_off_shows_nothing "$why"
@@ -5373,7 +5373,7 @@ deep_draft_lands_and_saves_once() {
   is_number "$before" || why="the rig's draft count was not read: $(rig_get /rig/drafts)"
   [ -n "$why" ] || why=$(deep_run "[{\"calls\":[{\"name\":\"Read\",\"input\":{\"file_path\":\"$work/deep/project/README.md\"}}]},$deep_reply]")
   if [ -z "$why" ] && ! until_n 30 deep_landed; then why="no Draft with the agent's words: $(pill_text)"; fi
-  if [ -z "$why" ] && ! page_has pill "Deep draft · Sample"; then why="the card does not say it is a deep draft: $(pill_text)"; fi
+  if [ -z "$why" ] && ! page_has pill "Deep task · Sample"; then why="the card does not say it is a deep draft: $(pill_text)"; fi
   if [ -z "$why" ]; then
     press_pill "More"
     until_n 10 page_has pill "Which version of the slides?" || why="no open question under More: $(pill_text)"
@@ -5410,7 +5410,7 @@ deep_draft_second_run_refused() {
   if [ -z "$why" ] && ! until_n 5 pill_button "Stop"; then why="no Stop while it runs: $(pill_text)"; fi
   if [ -z "$why" ]; then
     why=$(open_draft thread-t2 rig)
-    until_n 10 page_has pill "A deep draft is already running" || why="no word that one runs: $(pill_text)"
+    until_n 10 page_has pill "A deep task is already running" || why="no word that one runs: $(pill_text)"
     pill_button "Stop" || why="the running card did not come back: $(pill_text)"
   fi
   press_pill "Stop"
