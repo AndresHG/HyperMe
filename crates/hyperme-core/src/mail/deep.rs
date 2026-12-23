@@ -3,11 +3,14 @@
 
 use serde_json::{Value, json};
 use time::Date;
+use unicode_general_category::{GeneralCategory, get_general_category};
+use unicode_normalization::UnicodeNormalization;
+use unicode_normalization::char::canonical_combining_class;
 
 use crate::deep::Private;
 use crate::deep::result::ResultSchema;
 use crate::deep::run::Part;
-use crate::deep::web::{few_marks, looks_like_key, unseen};
+use crate::deep::web::{looks_like_key, unseen};
 use crate::mail::draft::{self, EMAIL_STYLE, ReadForReply};
 use crate::mail::{MailParts, one_line, wrap};
 use crate::sync::{Fence, ThreadMessage};
@@ -141,6 +144,51 @@ fn visible(text: &str) -> String {
     let emoji = |c| matches!(c, '\u{FE0E}' | '\u{FE0F}');
     let seen: String = text.chars().filter(|c| emoji(*c) || !unseen(*c)).collect();
     crate::sync::shown(&few_marks(&seen))
+}
+
+/// The text with each accent joined to its letter, and without characters piled on one place, in
+/// which text can be written too. A mail may be in any script, so marks stay: one accent on a
+/// letter, or four marks on one of a script written with them, no two of the same place.
+fn few_marks(text: &str) -> String {
+    let mut kept = String::with_capacity(text.len());
+    let mut own_script = false;
+    let mut marks = Vec::new();
+    for c in text.nfc() {
+        // Old forms and rare signs that a font draws over the one before.
+        if matches!(c, '\u{2DD}' | '\u{674}' | '\u{6E5}' | '\u{6E6}' | '\u{1843}'
+            | '\u{FC5E}'..='\u{FC63}' | '\u{FE70}'..='\u{FE7F}')
+        {
+            continue;
+        }
+        let emoji = matches!(c, '\u{FE0E}' | '\u{FE0F}');
+        let mark = match get_general_category(c) {
+            // Around or through a letter.
+            GeneralCategory::EnclosingMark => continue,
+            _ if matches!(c, '\u{334}'..='\u{338}') => continue,
+            GeneralCategory::NonspacingMark | GeneralCategory::SpacingMark => !emoji,
+            _ => false,
+        };
+        if mark {
+            let accent = matches!(c, '\u{300}'..='\u{36F}' | '\u{1AB0}'..='\u{1AFF}'
+                | '\u{1DC0}'..='\u{1DFF}' | '\u{20D0}'..='\u{20FF}' | '\u{FE20}'..='\u{FE2F}');
+            let most = match (accent, own_script) {
+                (true, _) => 1,
+                (false, true) => 4,
+                (false, false) => 0,
+            };
+            let place = canonical_combining_class(c);
+            let same = |&(other, there): &(char, u8)| other == c || (place != 0 && there == place);
+            if marks.len() >= most || marks.iter().any(same) {
+                continue;
+            }
+            marks.push((c, place));
+        } else if !emoji {
+            own_script = c >= '\u{590}' && c.is_alphabetic();
+            marks.clear();
+        }
+        kept.push(c);
+    }
+    kept
 }
 
 /// The same for the reply, whose spaces could say something too: none at the end of a line, one
@@ -340,6 +388,11 @@ mod tests {
             "\u{f860}\u{f861}\u{fffc}",
             "\u{e00}\u{a48d}",
             "\u{335}\u{336}\u{20dd}",
+            "\u{1d165}\u{1d166}",
+            "\u{16ff0}\u{16ff1}",
+            "\u{11f34}\u{11f35}",
+            "\u{113b8}\u{113b9}",
+            "\u{6e5}\u{6e6}\u{fc5e}\u{fc5f}\u{fe76}\u{fe78}",
             " \t \u{2003}\u{a0}",
         ] {
             let hidden = hidden.repeat(100);
@@ -348,6 +401,19 @@ mod tests {
             });
             let body = super::reply(&given).unwrap().body;
             assert_eq!(body, "Hi\nBye now", "{hidden:?}");
+        }
+        // Words in any script stay as they are.
+        for words in [
+            "ma\u{f1}ana, x\u{304}, \u{1ecd}\u{301}",
+            "\u{939}\u{93f}\u{928}\u{94d}\u{926}\u{940}",
+            "\u{5e9}\u{5b8}\u{5c1}\u{5dc}\u{5d5}\u{5b9}\u{5dd}",
+            "\u{645}\u{64f}\u{62d}\u{64e}\u{645}\u{651}\u{64e}\u{62f}",
+            "\u{e17}\u{e35}\u{e48}",
+            "\u{1019}\u{103c}\u{102d}\u{102f}\u{1037}",
+        ] {
+            let given = json!({"body": words, "sources": [], "open_questions": []});
+            let body = super::reply(&given).unwrap().body;
+            assert_eq!(body.nfd().to_string(), words.nfd().to_string());
         }
         // Nor below blank lines, where the card ends as if the reply did.
         let given = json!({
