@@ -30,10 +30,11 @@ red or not measured ([the theme file](../themes/platform-build-tests.md), "The l
 that, only the owner's own exception for each failed step, in the candidate's record, gets past the
 gate.
 
-On 23 December, before the candidate, run 51296234749, on PR 1272's branch at 346e0f6 (with PR 1198,
-without PR 1263; both are on `master` now), ended green on its two tries together, without the soak. The checks of N-7 to N-9
-were ok on its first try, and the Dock's (#1244), red or mixed in the four runs before, on both. It
-is not the candidate, so no step has passed. Two faults each turned a try of it red, and can again:
+On 23 December, before the candidate, run 51296234749, on PR 1272's branch at 346e0f6 (with PR
+1198, without PR 1263; both are on `master` now), ended green on its two tries together, without
+the soak. The checks of N-7 to N-9 were ok on its first try, and the Dock's (#1244), red or mixed
+in the four runs before, on both. It is not the candidate, so no step has passed. Two faults each
+turned a try of it red, and can again:
 
 - `live::panel_mail_row_hover`, with `live::panel_menu_keys` not measured behind it: in this check's
   own start of the app, the panel does not open on a click on Hyper. It comes and goes: red on both
