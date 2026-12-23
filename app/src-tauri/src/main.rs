@@ -1166,6 +1166,12 @@ mod tests {
                 assert!(body.contains(&call), "{path} calls {call}");
             }
         }
+        // The sheet shown again is not what takes its place: it takes over from its own fade (5.1).
+        let show = &runtime[runtime.find("fn show_when(").expect("show_when")..];
+        let way = show.find("make_way(app)").expect("make_way");
+        assert!(show[..way].trim_end().ends_with(
+            "} else if view.kind != crate::sheet_panel::KIND {\n        crate::quick_panel::mac::"
+        ));
         // #1271: an opening ends the panel before it, and the runtime's word on the ask box counts
         // only while it is still true on the main thread.
         let native = include_str!("quick_panel.rs");
@@ -1193,6 +1199,8 @@ mod tests {
         let close = &close[..close.find("\n        }\n").expect("end of fn")];
         assert_eq!(close.matches("crate::runtime::").count(), 1);
         assert!(close.contains("crate::runtime::place_taken()"));
+        // A close that fades says so for the card that may come next, in close_in's one step.
+        assert!(native.contains("FADING.store(hides == Some(CLOSE_FADES)"));
         // Only those three change the view, through `set_view`, which ends an Edit form's leave
         // at every change (security review of PR 470).
         assert_eq!(runtime.matches(" = set_view(").count(), 3);

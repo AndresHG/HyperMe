@@ -31,7 +31,8 @@ Not here: what a card or a page does, which belongs to the theme of its feature.
   Who owns whether the panel is open: `PANEL` in `quick_panel.rs`, by the view's generation; a
   close touches only an older opening, and its commands are queued with that state held, so the
   window follows in order ([#1271](https://github.com/AndresHG/hyperme/issues/1271)). A new way to
-  open or close goes through `open_in` and `close_in`.
+  open or close goes through `open_in` and `close_in`, and what ends a fade early through
+  `make_way_in`, under the same lock.
 - Hyper, the companion, replaced the logo pill (spec 391, D-9;
   [research](../research/2026-12-03-companion-avatar.md)).
 - The mail Draft opens in the panel beside Hyper, not as a card (owner, 6 December 2026: "Spec
