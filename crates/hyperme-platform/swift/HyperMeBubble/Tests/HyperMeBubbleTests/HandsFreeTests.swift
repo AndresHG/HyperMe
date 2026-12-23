@@ -254,6 +254,68 @@ final class HandsFreeTests: XCTestCase {
         controller.apply(.show(false))
     }
 
+    /// #1233 AC-3: the last seconds stand in the bars' place, held and hands-free (the ✕ and ✓
+    /// stay), the bubble's window keeps its frame, and the next dictation starts with its bars.
+    func testTheCountdownStandsInTheBarsPlace() throws {
+        let controller = makeController(activity: .listening)
+        let hyper = controller.view.hyper
+        let shown = { hyper.barLayers.filter { $0.opacity > 0 }.count }
+        let frame = controller.panel.frame
+        controller.apply(.countdown(10))
+        controller.apply(.level(0.8))
+        let ten = hyper.countdownText.path
+        XCTAssertNotNil(ten)
+        XCTAssertEqual(hyper.countdownText.opacity, 1)
+        XCTAssertEqual(shown(), 0, "the voice does not bring the bars back")
+        controller.apply(.activity(.handsFree))
+        controller.apply(.countdown(9))
+        XCTAssertNotEqual(hyper.countdownText.path, ten, "the next second is drawn")
+        XCTAssertEqual(shown(), 0)
+        let digits = try XCTUnwrap(hyper.countdownText.path).boundingBoxOfPath
+        XCTAssertTrue(hyper.countdownText.bounds.contains(digits), "\(digits)")
+        XCTAssertGreaterThanOrEqual(hyper.countdownText.frame.minX, hyper.cancelButton.frame.maxX)
+        XCTAssertLessThanOrEqual(hyper.countdownText.frame.maxX, hyper.finishButton.frame.minX)
+        XCTAssertEqual(hyper.finishButton.opacity, 1)
+        XCTAssertEqual(controller.panel.frame, frame)
+        let place = hyper.countdownText.frame
+        controller.apply(.activity(.working))
+        XCTAssertEqual(hyper.countdownText.opacity, 0)
+        XCTAssertEqual(shown(), 0, "no bars flash as the digits go")
+        XCTAssertEqual(hyper.countdownText.frame, place, "the digits fade where they stood")
+        controller.apply(.countdown(8))
+        XCTAssertEqual(controller.state.countdown, 0, "late: the dictation has ended")
+        controller.apply(.activity(.listening))
+        controller.apply(.level(0.4))
+        XCTAssertEqual(hyper.countdownText.opacity, 0)
+        XCTAssertEqual(shown(), 11)
+        controller.apply(.show(false))
+    }
+
+    /// #1233 AC-3: Hyper hidden since a hands-free count and shown again on the same second of a
+    /// held one: the digits stand where a held count puts them, not where the last one left them.
+    func testTheCountdownIsPlacedWhenShownAgainOnTheSameSecond() {
+        let held = makeController(activity: .listening)
+        held.apply(.countdown(5))
+        let place = held.view.hyper.countdownText.frame
+        held.apply(.show(false))
+        // Hidden during the hands-free count, or once it has ended.
+        for ended in [false, true] {
+            let controller = makeController(activity: .listening)
+            let hyper = controller.view.hyper
+            controller.apply(.activity(.handsFree))
+            controller.apply(.countdown(5))
+            XCTAssertNotEqual(hyper.countdownText.frame, place)
+            if ended { controller.apply(.activity(.working)) }
+            controller.apply(.show(false))
+            controller.apply(.activity(.listening))
+            controller.apply(.countdown(5))
+            controller.apply(.show(true))
+            XCTAssertEqual(hyper.countdownText.opacity, 1)
+            XCTAssertEqual(hyper.countdownText.frame, place, "ended before it hid: \(ended)")
+            controller.apply(.show(false))
+        }
+    }
+
     /// Held (Recording), the same points are plain clicks: there are no buttons.
     func testHeldListeningHasNoButtons() {
         let controller = makeController(activity: .listening)

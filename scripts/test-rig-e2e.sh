@@ -100,6 +100,63 @@ else
   fail "a_dictation_reaches_history needs both the store and the History page (store only: $(half in_history_db); page only: $(half on_history))"
 fi
 
+# #1224 AC-7: the microphone's kind passes as one of its five words, beside the first sample's age
+# and nothing else; a name in its place, a field too many, `unknown`, no kind, no span, or a good
+# span beside a bad one is red.
+if command -v sqlite3 > /dev/null; then
+  good='{"first_sample_ago_us":21000,"input":"virtual"}'
+  named='{"first_sample_ago_us":21000,"input":"Desk microphone"}'
+  kinds=$(
+    for spans in "('mic_start', '$good')" \
+      "('mic_start', '$named')" \
+      "('mic_start', '{\"first_sample_ago_us\":21000,\"input\":\"usb\",\"name\":\"Desk microphone\"}')" \
+      "('mic_start', '{\"first_sample_ago_us\":21000,\"input\":\"unknown\"}')" \
+      "('mic_start', '{\"first_sample_ago_us\":21000}')" \
+      "('capture', '{}')" \
+      "('mic_start', '$good'), ('mic_start', '$named')"; do
+      (
+        setup mic-kind > /dev/null
+        rm -f "$work/data/history/history.sqlite3"
+        sqlite3 "$work/data/history/history.sqlite3" "CREATE TABLE span (name TEXT, fields TEXT);
+          INSERT INTO span VALUES $spans;"
+        if microphone_traced; then printf y; else printf n; fi
+      )
+    done
+  )
+  if [ "$kinds" = ynnnnnn ]; then
+    pass "the microphone's kind is one of five words, never a name"
+  else
+    fail "the microphone's kind is one of five words, never a name (got $kinds, expected ynnnnnn)"
+  fi
+fi
+
+# #1224 AC-10: a wait of 0 or more passes; none, a word, one over 5 s, no dictation, or a good one
+# beside a dictation with none is red.
+if command -v sqlite3 > /dev/null; then
+  waits=$(
+    for spans in "('dictation', '{\"press_wait_us\":0}')" \
+      "('dictation', '{\"press_wait_us\":1700}')" \
+      "('dictation', '{}')" \
+      "('dictation', '{\"press_wait_us\":\"1700\"}')" \
+      "('dictation', '{\"press_wait_us\":5000001}')" \
+      "('capture', '{\"press_wait_us\":1700}')" \
+      "('dictation', '{\"press_wait_us\":1700}'), ('dictation', '{}')"; do
+      (
+        setup press-wait > /dev/null
+        rm -f "$work/data/history/history.sqlite3"
+        sqlite3 "$work/data/history/history.sqlite3" "CREATE TABLE span (name TEXT, fields TEXT);
+          INSERT INTO span VALUES $spans;"
+        if press_traced; then printf y; else printf n; fi
+      )
+    done
+  )
+  if [ "$waits" = yynnnnn ]; then
+    pass "every dictation says how long its press waited"
+  else
+    fail "every dictation says how long its press waited (got $waits, expected yynnnnn)"
+  fi
+fi
+
 if command -v sqlite3 > /dev/null; then
   verdicts=$(
     setup store > /dev/null
@@ -559,6 +616,88 @@ verdict_is 1 "AC-7: To do's empty line on Dictations is red" on_tree "$empty_lin
 verdict_is 1 "AC-7: a dictation row with the empty line is red" on_tree "$no_dictations"'{"id":"row:dictation:1"}\n' panel_dictations_empty_verdict 0
 verdict_is 1 "AC-7: a start whose history is not empty proves nothing" on_tree "$no_dictations" panel_dictations_empty_verdict 2
 verdict_is 1 "AC-7: no answer from the store proves nothing" on_tree "$no_dictations" panel_dictations_empty_verdict ""
+# Issue 1261: Retry in the menu-bar menu (a_failed_dictation_offers_retry_in_the_menu).
+tray_menu() { # <status line> <Retry enabled> [the menu's frame: closed when its size is 0]
+  printf '%s' '{"depth":0,"role":"AXMenuBarItem","frame":[900,0,24,24]}\n{"depth":1,"role":"AXMenu","frame":'"${3:-[755,31,250,272]}"'}\n{"depth":2,"role":"AXMenuItem","title":"'"$1"'","enabled":false}\n{"depth":2,"role":"AXMenuItem","title":"Copy last dictation","enabled":true}\n{"depth":2,"role":"AXMenuItem","title":"Retry last dictation","enabled":'"$2"'}\n'
+}
+verdict_is 0 "#1261 AC-1: after a failure Retry is enabled and the top line says why" on_tree "$(tray_menu 'Speech: the rig failed it' true)" tray_failed_verdict
+verdict_is 1 "#1261 AC-3: after a failure Retry greyed out is red" on_tree "$(tray_menu 'Speech: the rig failed it' false)" tray_failed_verdict
+verdict_is 1 "#1261 AC-1: after a failure a top line saying Ready is red" on_tree "$(tray_menu Ready true)" tray_failed_verdict
+verdict_is 0 "#1261 AC-2: after the retry Retry is greyed out and the top line says Ready" on_tree "$(tray_menu Ready false)" tray_done_verdict
+verdict_is 1 "#1261 AC-3: after the retry Retry still enabled is red" on_tree "$(tray_menu Ready true)" tray_done_verdict
+verdict_is 1 "#1261 AC-2: after the retry the failure still on the top line is red" on_tree "$(tray_menu 'Speech: the rig failed it' false)" tray_done_verdict
+verdict_is 1 "#1261: a menu without Retry is red" on_tree '{"depth":1,"role":"AXMenu"}\n{"depth":2,"role":"AXMenuItem","title":"Ready","enabled":false}\n' tray_done_verdict
+verdict_is 1 "#1261: Retry with no state read is red, not greyed out" on_tree '{"depth":2,"role":"AXMenuItem","title":"Ready","enabled":false}\n{"depth":2,"role":"AXMenuItem","title":"Retry last dictation"}\n' tray_done_verdict
+verdict_is 1 "#1261: a closed menu is red" on_tree '{"depth":0,"role":"AXMenuBarItem","frame":[900,0,24,24]}\n' tray_done_verdict
+if [ "$(on_tree "$(tray_menu Ready true)" tray_point)" = "912 12" ]; then
+  pass "#1261: the click goes to the middle of the menu-bar icon"
+else
+  fail "#1261: the click goes to the middle of the menu-bar icon"
+fi
+verdict_is 1 "#1261: no icon read gives no point to click" on_tree '{"error":"the app has no menu-bar icon"}\n' tray_point
+# Run 51188668284: once opened, a closed menu keeps its items for a reader, with a size of 0.
+tray_seen() { # <lines> <function>
+  (
+    setup s3 > /dev/null
+    mkdir -p "$work/panel"
+    printf '%b' "$1" > "$work/panel/tray.jsonl"
+    tray_read() { true; }
+    "$2"
+  )
+}
+verdict_is 0 "#1261: a menu with a size on screen is open" tray_seen "$(tray_menu Ready false)" tray_opened
+verdict_is 1 "#1261: a menu of size 0 is not open, its items still listed" tray_seen "$(tray_menu Ready false '[0,768,0,0]')" tray_opened
+verdict_is 0 "#1261: a menu of size 0 is closed" tray_seen "$(tray_menu Ready false '[0,768,0,0]')" tray_closed
+verdict_is 1 "#1261: a menu with a size on screen is not closed" tray_seen "$(tray_menu Ready false)" tray_closed
+# The whole test, with stand-ins for the app: green as the app is, red with set_retry's two values
+# flipped (AC-3), and red when Retry is chosen and nothing is retried.
+retry_run() { # <enabled after a failure> <enabled after the retry> <state after Retry>
+  (
+    offered=$1 after=$2 next=$3
+    setup "tray-$1-$2-$3" > /dev/null
+    RIG_READER=stand-in
+    pid=1
+    # The app: a dictation's state, the menu's lines (new only once the pill settled), the menu
+    # open only after a click on the icon, and speech that fails while the fault is on.
+    echo none > "$work/state"
+    tray_menu Ready false > "$work/shown"
+    speech_fault() { echo "$1" > "$work/fault"; }
+    heard() { if [ "$(cat "$work/fault")" = on ]; then echo failed; else echo "$next"; fi > "$work/state"; }
+    press() { heard; }
+    newest_failed() { if [ "$(cat "$work/state")" = failed ]; then echo 7; else echo 0; fi; }
+    dictation_state() { cat "$work/state"; }
+    pill_settled() {
+      if [ "$(cat "$work/state")" = failed ]; then tray_menu "Speech: no" "$offered"; else tray_menu Ready "$after"; fi > "$work/shown"
+    }
+    clear_pill() { :; }
+    real_gesture() {
+      case "$*" in "click 912 12") touch "$work/open" "$work/opened" ;; "key escape hid") rm -f "$work/open" ;; esac
+    }
+    tray_read() {
+      if [ -e "$work/open" ]; then
+        printf '%b' "$(cat "$work/shown")"
+      elif [ -e "$work/opened" ]; then
+        printf '%b' "$(sed 's/\[755,31,250,272\]/[0,768,0,0]/' "$work/shown")"
+      else
+        echo '{"depth":0,"role":"AXMenuBarItem","frame":[900,0,24,24]}'
+      fi > "$work/panel/tray.jsonl"
+    }
+    tray_choose() { [ -e "$work/open" ] && rm "$work/open" && heard; }
+    a_failed_dictation_offers_retry_in_the_menu > /dev/null 2>&1
+    grep -E '^(not )?ok ' "$tap"
+    if [ -e "$work/open" ]; then echo "the menu was left open"; fi
+  )
+}
+retry_is() { # <want: ok|not ok> <name> <retry_run args...>
+  local got
+  got=$(retry_run "$3" "$4" "$5")
+  if [ "$got" = "$1 a_failed_dictation_offers_retry_in_the_menu" ]; then pass "$2"; else fail "$2 (said: $got)"; fi
+}
+retry_is ok "#1261: enabled after the failure, greyed out after the retry: green" true false "done"
+retry_is "not ok" "#1261 AC-3: the two values flipped are red" false true "done"
+retry_is "not ok" "#1261 AC-3: only the value after the retry flipped is red" true true "done"
+retry_is "not ok" "#1261 AC-3: only the value after the failure flipped is red" false false "done"
+retry_is "not ok" "#1261 AC-2: Retry chosen and the dictation still failed is red" true false failed
 # AC-7 (5.7, R-9): Dictations follows a new dictation (panel_dictations_follow_new_ones).
 dict_tab='{"depth":1,"id":"tab:dictations","role":"AXRadioButton","title":"Dictations","value":1}\n'
 todo_tab='{"depth":1,"id":"tab:todo","role":"AXRadioButton","title":"To do","value":1}\n'
@@ -1393,4 +1532,40 @@ size_expect "the default size after a restart (today's app) is red" 1 420 520 42
 size_expect "a size 2 pt off the remembered one is red" 1 420 520 382 458
 size_expect "a first opening at another size than 420 by 520 is red" 1 380 460 380 460
 size_expect "no window read after the restart is red" 1 420 520 none
+# #1233 AC-3: the countdown is ok only complete, in order, without bars and at one width.
+count_looks() { # <jq change to the ten looks> <what follows them>
+  jq -nc "[{kind:\"recording\",label:\"\",width:120,bars:true}]
+    + ([range(10; 0; -1) | {kind:\"recording\",label:(\"0:\" + (if . < 10 then \"0\" else \"\" end) + tostring),width:120,bars:false}] | $1)
+    + $2"
+}
+counted=""
+after='[{kind:"working",label:"",width:120,bars:true}]'
+for change in . '.[:9]' 'reverse' '.[3].width = 140' '.[3].bars = true' '.[3].kind = "locked"'; do
+  if (setup countdown > /dev/null; countdown_verdict "$(count_looks "$change" "$after")" recording); then counted="${counted}y"; else counted="${counted}n"; fi
+done
+if (setup countdown > /dev/null; countdown_verdict "$(count_looks . '[]')" recording); then counted="${counted}y"; else counted="${counted}n"; fi
+if (setup countdown > /dev/null; countdown_verdict "$(count_looks . "$after")" locked); then counted="${counted}y"; else counted="${counted}n"; fi
+# The hands-free pill's own ten seconds, all of the locked kind, are taken.
+locked=$(count_looks . "$after" | jq -c 'map(if .kind == "recording" then .kind = "locked" else . end)')
+if (setup countdown > /dev/null; countdown_verdict "$locked" locked); then counted="${counted}y"; else counted="${counted}n"; fi
+if [ "$counted" = ynnnnnnny ]; then
+  pass "the countdown check needs each second in order, no bars, one width, its own kind and an end"
+else
+  fail "the countdown check needs each second in order, no bars and one width and an end ($counted, not ynnnnnnny)"
+fi
+# What the countdown tests keep of each dictation: how it ended and how long the insert took.
+inserts=$(
+  setup inserts > /dev/null
+  sqlite3 "$work/data/history/history.sqlite3" "
+    CREATE TABLE trace (id INTEGER, outcome TEXT);
+    CREATE TABLE span (trace_id INTEGER, name TEXT, duration_us INTEGER);
+    INSERT INTO trace VALUES (1, 'pasted'), (2, 'copied');
+    INSERT INTO span VALUES (1, 'insert', 4200), (2, 'speech', 9000), (2, 'insert', 251000);"
+  insert_times | command paste -sd ',' -
+)
+if [ "$inserts" = "pasted 4,copied 251" ]; then
+  pass "#1233: each dictation's outcome and insert time are read from its trace"
+else
+  fail "#1233: each dictation's outcome and insert time are read from its trace (read: $inserts)"
+fi
 exit "$total_failures"
