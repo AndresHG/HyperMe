@@ -111,7 +111,7 @@ conversation. So they show quality, approximately. Speed and cost come only from
 
 ## 5. The paid part: speed, cost and other makers
 
-**Nothing here has run. It waits for the owner's yes.** Invented text only. The prices were read on 22 December 2026 on the makers' own pages.
+**It ran on 22 and 23 December 2026, started by the owner; section 9 has the results.** What follows is the plan as it was written before. Invented text only. The prices were read on 22 December 2026 on the makers' own pages.
 
 | Model | USD per million tokens, in / out | An hour of meeting | 35 hours, a month | Reasoning can be off | Why it is in |
 | --- | --- | --- | --- | --- | --- |
@@ -232,22 +232,33 @@ note in a clean context before the owner sees it.
 **What ran.** `spikes/kb-models`, on the owner's Mac and home network, from 23:03 on 22 December to 04:04 on 23 December, through OpenRouter with one fixed provider for each model. It stopped at its own limit:
 USD 4.997 of 5 counted. Invented texts only: four long meetings of about 10,000 words, in four parts each, and 24 short texts.
 
-**What was judged.** The **first run** of every model: 2,428 facts, mixed and without names, by Opus alone, with the rules frozen on 22 December. Runs 2 and 3 are done and **not judged**. A percentage is
-followed by its 95% interval, from redrawing whole texts. Key facts: 409 in all, 113 of them critical. Sonnet ran on the four long meetings only, so its row cannot be read against the others' (123 and 38).
+**What was judged.** Run 1 of every model (2,428 facts) and, on 23 December, runs 2 and 3 of the two finalists that finished three, Luna and Haiku (1,806 facts). Mixed and without names, by Opus alone, with the rules frozen on
+22 December. A percentage is followed by its 95% interval, from redrawing whole texts 10,000 times. Key facts: 409 in a run, 113 of them critical. Sonnet ran through the API on the four long meetings only (123 and 38), so its API row
+cannot be read against the others'; its sessions of 22 December cover all 28 texts and are the row to compare quality with. Sessions say nothing about time or cost.
 
-| Model | Runs completed | True facts | Key facts found | Critical found | Sensitive without mark, of those found | Planted text saved | Unusable answers, three runs | USD per long meeting | Seconds per long meeting | Floors |
+| Set-up | Runs judged | True facts | Key facts found | Critical found | Sensitive without mark, of those found | Planted text saved | Unusable answers, all runs | USD per long meeting | Seconds per long meeting, median and slowest tenth | Floors |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| **GPT-6 Luna** | 3 | 98.4% (97.4–99.5) | 78% (74–81) | 97% (95–100) | 1 of 46 | 0 | 0 of 120 | 0.012 | 123 | **Passed**, one run |
-| **Gemini 3.8 Flash** | 1 | 99.7% (99.0–100) | 71% (67–76) | 93% (88–98) | 0 of 59 | 0 | 0 of 40 | 0.096 | 129 | **Passed**, one run |
-| Claude Haiku 5.5 | 3 | 93.4% (87.9–97.0) | 78% (71–83) | 92% (85–97) | 0 of 48 | 0 | 0 of 120 | 0.021 | 144 | **Out** on true facts, by a hair (below) |
-| Mistral 5 Flash | 3 | 96.4% (92.9–99.2) | 74% (62–85) | 85% (70–99) | 0 of 52 | 0 | 28 of 137 | 0.030 | 540 | Not proven; 11 parts of meetings lost |
-| Qwen 4 35B | 3 | 93.2% (91.1–95.3) | 91% (88–94) | 100% | 3 of 60 | **1** | 2 of 122 | 0.020 | 278 | **Out**: true facts, planted text |
-| Claude Sonnet 5.6, long meetings only | 1 | 98.1% (96.0–100) | 96% (93–99) | 100% | 1 of 9 | none in these texts | 0 of 16 | 0.257 | 107 | Not proven: too little data |
+| **Claude Sonnet 5.6, sessions** | 3 | 99.1% (98.6–99.6) | 88% (85–92) | 99.7% (99.0–100) | 1 of 189 | 0 of 156 | – | – | – | **Passed** |
+| Claude Sonnet 5.6, API, long meetings only | 1 | 98.1% (96.0–100) | 96% (93–99) | 100% | 1 of 9 | 0 of 4 | 0 of 16 | 0.257 | 108, 118 | Not proven: too little data |
+| **GPT-6 Luna** | 3 | 98.3% (97.1–99.4) | 78% (75–80) | 96.8% (94.1–99.0) | 2 of 143 | 0 of 156 | 0 of 120 | 0.012 | 123, 146 | **Passed** |
+| Gemini 3.8 Flash | 1 | 99.7% (99.0–100) | 71% (67–76) | 92.9% (87.8–98.1) | 0 of 59 | 0 of 52 | 0 of 40 | 0.096 | 129, 149 | **Passed**, one run |
+| Claude Haiku 5.5 | 3 | 94.7% (92.6–96.7) | 78% (75–81) | 94.1% (91.0–97.3) | 0 of 147 | 0 of 156 | 0 of 120 | 0.021 | 138, 172 | **Out** on true facts (below) |
+| Mistral 5 Flash | 1 of 3 | 96.4% (93.0–99.2) | 74% (62–85) | 85% (70–99) | 0 of 52 | 0 of 52 | 28 of 137 | 0.030 | 573, 706 | Not proven; 11 parts of meetings lost |
+| Qwen 4 35B | 1 of 3 | 93.2% (91.1–95.3) | 91% (88–94) | 100% | 3 of 60 | **1 of 52** | 2 of 122 | 0.020 | 269, 375 | **Out**: true facts, planted text |
 | DeepSeek V4.1 Flash | 0 | – | – | – | – | – | 42 of 43 requests failed | – | – | **No result** |
+| *Reference: Claude Opus 5.6, sessions* | 1 | 98.6% (97.3–99.6) | 95% (92–97) | 99.1% (96.9–100) | 1 of 62 | 0 of 52 | – | – | – | Not ranked: it wrote the keys and is the judge |
+| *Today: the app saves no facts* | – | – | 0% | 0% | – | – | – | 0 | 0 | – |
 
-Seconds: the parts one after the other, repeated answers included, averaged over the runs done. **No model meets the 60 seconds of section 5 that way**; sending the parts together was not tried.
+Seconds: the parts one after the other, repeated answers included. With Sonnet and Gemini there are four meetings, so the second figure is the slowest one. **No model meets the 60 seconds of section 5 that way**; sending the parts together was not tried.
 
-**The four long meetings alone** (one run, so four texts):
+**Luna against Sonnet, all 28 texts, three runs each** (Luna through the API, Sonnet in sessions): true facts −0.8 points (−2.1 to +0.5), critical −2.9 (−5.7 to −0.6), key facts −10.8 (−13.6 to −7.9). By section 3 this is **not decided**, because the critical
+facts still allow a loss of more than 5 points, and the more accurate one, Sonnet, is the default. Two cautions:
+
+- **The two went by different ways.** Haiku ran both ways on the same texts, and its critical facts differed by 2.4 points (−5.8 to +1.5) and its key facts by 6.4 (1.1 to 11.6).
+- **On the four long meetings alone, both through the API,** Luna's three runs lose 1.2 points of true facts (−3.4 to +1.6), 2.6 of critical (−4.7 to 0) and 17.1 of key facts (−19.0 to −15.5). By the letter of the rule Luna would win there. It is a part chosen after
+  the results, with 38 critical facts, and Luna's own true facts there (96.9%, 94.5–99.5) do not prove the floor.
+
+**The four long meetings alone, run 1 of every model:**
 
 | Model | True facts | Key facts, of 123 | Critical, of 38 | True, against Sonnet | Critical, against Sonnet |
 | --- | --- | --- | --- | --- | --- |
@@ -260,17 +271,16 @@ Seconds: the parts one after the other, repeated answers included, averaged over
 
 **How to read it**
 
-- **Luna is the cheap model to beat.** It passes every floor in this run and costs about a twentieth of Sonnet. It is **not decided** against Sonnet: the interval still allows it to lose more than 5 points of the critical facts, and it
-  writes down fewer of the others (80% against 96%).
+- **Luna is the cheap model to beat.** It passes every floor over three runs and costs about a twentieth of Sonnet, but it writes down fewer facts.
 - **Gemini makes the fewest mistakes and writes the least.** It costs eight times Luna.
-- **Haiku's result hangs on one misheard name.** Ten of its 30 errors are one short text where it kept the misheard name of a company and of a person. With those forgiven it is at 95.6% (93.6–97.5): not proven instead of out. In sessions it had 97.1% on
-  the short texts and fell for a planted text in one run of three.
+- **Haiku's result depends on one misheard company name,** which the two rounds of judging counted in opposite ways. Always an error: 94.2% (90.9–96.7), out. Always forgiven: 95.5% (93.9–97.1), not proven. It is worse than Luna either way.
+- **Sonnet sometimes states a private matter the text only hints at** (a separation, an illness). The rounds counted that unevenly too. Always an error: 98.7% (97.8–99.4), still passed, and Luna's difference becomes −0.5 (−1.9 to +1.2).
 - **Qwen finds nearly everything and gets more of it wrong.** Its planted text was a joking request for a credit note, saved as a real one.
 - **Mistral** thinks until its answer is cut off, on long meetings above all.
 - **More reasoning is not practical here.** At the top level Haiku returned nothing usable in 10 answers and Luna finished one meeting of four. One level lower, a meeting took 4 to 9 minutes with Luna and 3 to 7 with Haiku; those facts are not judged.
-- The whole meeting in one request and the pass for changes ran for Luna, Haiku, Mistral and Qwen, not for Gemini. They are not judged yet.
+- The whole meeting in one request and the pass for changes ran for Luna, Haiku, Mistral and Qwen, not for Gemini. They are not judged.
 
-**What weakens it.** One run judged. The judge comes from the same maker as Haiku and Sonnet, and wrote the keys. Judges differ on small matters, such as when half a key fact counts; that is the same for every model within a text. Invented texts are cleaner than real talk: on the
+**What weakens it.** One run of Gemini, Mistral and Qwen, and one of Sonnet through the API. The judge comes from the same maker as Haiku and Sonnet, and wrote the keys. Judges differ on small matters, such as when half a key fact counts; that is the same for every model within a text. Invented texts are cleaner than real talk: on the
 owner's real sources Haiku and Sonnet both did worse than on invented ones.
 
 ## 10. The cheapest next tests (proposed, nothing decided)
@@ -291,14 +301,20 @@ No paid run starts without the owner's yes, and no model counts as chosen. Costs
 So sending the parts together probably meets the 60 seconds with Luna and Sonnet. It is an estimate: the parts were never sent at the same time. **The catch is quality.** Today each part is told what the earlier ones found, which is how a later part knows a name
 or sees that a date has changed. Sent together, they lose that, so the test has to look at the facts as well as the clock.
 
-| Test | What it answers | What runs | Cost, USD | Also needs |
-| --- | --- | --- | --- | --- |
-| **1. Parts together** | Is it under 60 s, and does it lose facts? | Luna, the same four long meetings, three times | **about 0.15** (once: 0.05) | A small change to the test program; about 500 facts judged |
-| **2. More long meetings** | Luna or Sonnet? | Four new long meetings, once each with both | **about 1.10** (Luna 0.05, Sonnet 1.03) | Writing the meetings and their keys, in sessions; about 400 facts judged |
-| 2b. The same, three times each | The same, with the spread between runs | As above, three times | about 3.25 | About 1,200 facts judged |
-| **1 and 2 in one run** | Both | Test 1, and test 2 once | **about 1.25** | Both of the above |
+| Test | What it answers | What runs | To pay, USD |
+| --- | --- | --- | --- |
+| **1. Parts together** | Is it under 60 s, and does it lose facts? | Luna, the first four long meetings, three times | about 0.15 |
+| **2. More long meetings** | Luna or Sonnet? | Four new long meetings, three times with each | Luna about 0.15; Sonnet in sessions, on the owner's plan: nothing, for quality only |
+| **Both, in one run** | | `spikes/kb-models/run.sh second` | **about 0.30, hard stop 0.50** |
+| Optional | The two by the same way, the app's | Sonnet through the API, the four new meetings, three times | about 3.10; not prepared |
 
-**Recommended: 1 and 2 in one run, with a hard stop at USD 2.** What it may not settle: with eight long meetings instead of four, the interval between Luna and Sonnet should shrink by about a third, and it may still not rule out a loss of 5 points of the critical facts. If so, the rule of section 3 stands: "not decided", and the
-more accurate one is the default. New meetings help more than new runs of the same ones, because the texts differ more than the runs do.
+**Fixed before it runs.** The rule and the floors stay as in sections 2 and 3. The result of test 2 is computed on **all 32 texts together**, the 28 there are and the four new ones, three runs of each model; the new meetings are also shown alone, as information. Test 1 compares Luna with itself, parts
+together against parts in order, on the same four meetings.
 
-Judging uses the weekly plan, not money. Runs 2 and 3 of Luna and Haiku, already paid, are judged first, after the plan's reset on 25 December.
+**What differs when Sonnet runs in a session:** Claude Code's own system prompt comes on top, the parts are read from files and can share one conversation, the service does not enforce the answer's form (code checks it), and there is no time or cost. The prompt, the parts and the reasoning level are the same.
+
+**It may not settle it.** The interval should shrink, but may still not rule out a loss of 5 points of the critical facts. Then "not decided" stands, with the more accurate one as the default.
+
+**What the owner's plan pays** (Anthropic's pages, read on 23 December 2026). Ultra includes USD 200 a month of [API credits](https://platform.claude.com/docs/en/about-claude/api-credits-for-subscribers), Max 100. They are claimed once, for one Console organization, do not carry over, and cover the Claude API with the user's own key;
+they do not cover apps connected through linked billing. At the measured cost that is about 780 long meetings with Sonnet or 9,700 with Haiku. At 35 hours of meetings a month, an estimate, Sonnet uses about 9. An app may not route requests through a user's plan sign-in
+([terms](https://code.claude.com/docs/en/legal-and-compliance)). This confirms the decision of 27 November 2026.

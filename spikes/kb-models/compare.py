@@ -443,7 +443,7 @@ def main(argv):
                 key = getpass.getpass("No OpenRouter key came from HyperMe's entry. OpenRouter key (it is not shown or kept): ").strip()
             if not key.startswith("sk-or-") or not key.isascii() or not key.isprintable():
                 raise pilot.Stop("that is not an OpenRouter key: nothing was sent")
-            print("Running. You can leave it alone; Ctrl-C stops it, and starting it again goes on from there. It can take some hours.\nWithin a few minutes each of the seven models should say: it answers.", flush=True)
+            print("Running. You can leave it alone; Ctrl-C stops it, and starting it again goes on from there. It can take some hours.\nWithin a few minutes each model should say: it answers.", flush=True)
             end = run(key)
             report()
             how = set(end.values())
