@@ -7022,6 +7022,15 @@ test('pill-deep-ask', async ({ page }) => {
   await page.keyboard.press('Enter');
   expect(await presses()).toEqual([{ id: 50, kind: 'other' }, { id: 50, kind: 'refuse' }]);
   await panel.getByLabel('Your answer').fill('');
+  // A pick redraws the card and leaves the keyboard where it is; a dictation's keys press no button.
+  await panel.locator('.option').first().focus();
+  await emit(asks(5, { held: true, question: { ...several, options: plans.options } }));
+  await expect(panel.locator('.option[aria-pressed="true"]')).toHaveCount(0);
+  await expect(panel.locator('.option').first()).toBeFocused();
+  await page.evaluate(() => { window.__mockInvokes.length = 0; window.__mockEmit('ask-phase', 'listening'); });
+  await page.keyboard.press('Enter');
+  await page.evaluate(() => window.__mockEmit('ask-phase', 'idle'));
+  expect(await presses()).toEqual([]);
   await settled(page);
   expect(await layoutProblems(page)).toEqual([]);
   await expect(page).toHaveScreenshot('pill-deep-ask-several.png');
@@ -7083,8 +7092,9 @@ test('pill-deep-ask', async ({ page }) => {
   // Their end counts as read only once it has been in view.
   await page.evaluate(() => { window.__mockInvokes.length = 0; });
   await emit(asks(8, { held: true, call: { ...call, seen: false, arguments: long } }, [shaped, unknown]));
-  await expect(panel.locator('.hint')).toHaveText('Scroll to the end to allow · ↵ or esc Refuse');
+  await expect(panel.locator('.hint')).toHaveText('Scroll to the end, then A allows once · ↵ or esc Refuse');
   await settled(page);
+  await expect(page).toHaveScreenshot('pill-deep-ask-unread.png');
   expect(await presses()).toEqual([]);
   await panel.locator('.ask').hover();
   await page.mouse.wheel(0, 9000);

@@ -29,7 +29,7 @@
     if (!ask) return '';
     const no = ask.call ? 'Refuse' : noAnswer;
     // What the user does next to allow a call, before and after the click that gives the card the keyboard.
-    const [then, now] = !ask.call?.may_allow ? ['', ''] : ask.call.cut ? [', then ⌘K shows all', '⌘K Show all'] : ask.call.seen ? [', then A allows once', 'Press A to allow once'] : [', then read to the end', 'Scroll to the end to allow'];
+    const [then, now] = !ask.call?.may_allow ? ['', ''] : ask.call.cut ? [', then ⌘K shows all', '⌘K Show all'] : ask.call.seen ? [', then A allows once', 'Press A to allow once'] : [', then scroll to the end', 'Scroll to the end, then A allows once'];
     if (!ask.held) return [`Click to answer${then}`, keys === 'held' && `esc ${no}`].filter(Boolean).join(' · ');
     if (ask.call) return [now, '↵ or esc Refuse'].filter(Boolean).join(' · ');
     const options = ask.question?.options.length;

@@ -22,14 +22,18 @@
 
   // Another question begins with an empty field, and at its top.
   let textFor = '';
+  let focused = false;
   $effect(() => {
     const now = `${ask.id} ${question?.at ?? 0}`;
     if (textFor !== now) {
       textFor = now;
       text = '';
       box?.scrollTo(0, 0);
+      focused = false;
     }
-    if (ask.held) focus();
+    // Once, so a redraw never takes the keyboard back from an option or a button.
+    if (ask.held && !focused) focus();
+    focused = ask.held;
   });
   // A question's field, or a tool's card itself, so the arrow keys scroll it.
   const focus = () => (field ?? box)?.focus({ preventScroll: true });
@@ -46,6 +50,8 @@
   });
 
   function key(e: KeyboardEvent) {
+    // The dictation's own key presses no button either.
+    if (ask.held && dictating && (e.key === 'Enter' || e.key === ' ') && e.target instanceof HTMLButtonElement) e.preventDefault();
     if (!ask.held || dictating || e.isComposing) return;
     const plain = !e.metaKey && !e.ctrlKey && !e.altKey;
     const take = (what: AskPress) => {
