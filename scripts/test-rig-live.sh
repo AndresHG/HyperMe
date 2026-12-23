@@ -1156,6 +1156,15 @@ expect 0 "#1191: no list of the rows drawn before is not measured" flick_no_seen
 # Live run 51235965717: the page's error was kept as that list, and its strings are no rows.
 flick_seen_error() { flick_case 30 "" '{"error": "javascript error", "message": "undefined is not an object"}' > flick.out; [ $? -eq 3 ] && grep -q "no list of the rows drawn before" flick.out; }
 expect 0 "#1191: an error in place of the rows drawn before is not measured" flick_seen_error
+# Three readable recordings, but the cold one's scroll position is no number: how cold the flick
+# was cannot be worked out. Red, never green without it (review of ebee3e8).
+flick_cold_fails() {
+  flick_case 30 > /dev/null
+  jq '.frames[0][1] = "x"' cold.json > broken.json
+  flick_verdict down.json up.json broken.json seen.json > flick.out
+  [ $? -eq 1 ] && grep -q "how cold the cold flick was could not be worked out" flick.out
+}
+expect 0 "#1191: a cold flick whose coldness cannot be worked out is red" flick_cold_fails
 # macOS's bash 3.2 expands braces with a comma inside a quoted "$(...)", so that run's page got two
 # broken scripts for one and the list never grew. The real line, its page a stand-in; and, as the
 # bash of CI's Linux does not do that, no such braces in the source either.

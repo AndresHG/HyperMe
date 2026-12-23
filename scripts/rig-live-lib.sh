@@ -1239,6 +1239,9 @@ flick_verdict() { # <down> <up> <cold> <seen>
   if [ -n "${cold:-}" ]; then
     echo "$cold"
     case $cold in "not measured"*) return 3 ;; esac
+  elif [ -r "$1" ] && [ -r "$2" ] && [ -r "$3" ]; then
+    echo "how cold the cold flick was could not be worked out"
+    return 1
   fi
   for name in down up cold; do
     file=$1
