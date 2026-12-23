@@ -829,6 +829,7 @@ fn a_run_ends_with_an_object_that_fits_or_with_a_reason() {
 }
 
 /// AC-10, AC-13: the fixed flags, none that allows a call ahead of time, and nothing of the task.
+/// AC-57: the servers' file is named and never opened here: this one does not exist.
 #[test]
 fn the_command_line_is_fixed() {
     let (command, first) = Claude::new(spec()).unwrap().open();

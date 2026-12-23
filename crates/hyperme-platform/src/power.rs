@@ -118,6 +118,54 @@ pub fn lid() -> Lid {
     Lid::None
 }
 
+/// Keeps the Mac from going to sleep by itself while it lives (spec 507, R-36). The screen may
+/// still turn off. On other systems it does nothing yet.
+#[derive(Debug)]
+pub struct KeepAwake {
+    #[cfg(target_os = "macos")]
+    assertion: Option<objc2_io_kit::IOPMAssertionID>,
+}
+
+impl KeepAwake {
+    /// `reason` is what the system shows for it. A Mac that says no only may sleep.
+    #[cfg(target_os = "macos")]
+    #[allow(unsafe_code)]
+    pub fn hold(reason: &'static str) -> KeepAwake {
+        use objc2_core_foundation::CFString;
+        use objc2_io_kit::{IOPMAssertionCreateWithName, kIOPMAssertionLevelOn, kIOReturnSuccess};
+
+        let kind = CFString::from_static_str("PreventUserIdleSystemSleep");
+        let reason = CFString::from_static_str(reason);
+        let mut id = 0;
+        // SAFETY: both strings outlive the call, and `id` is a number it may write.
+        let answer = unsafe {
+            IOPMAssertionCreateWithName(
+                Some(&kind),
+                kIOPMAssertionLevelOn,
+                Some(&reason),
+                &raw mut id,
+            )
+        };
+        KeepAwake {
+            assertion: (answer == kIOReturnSuccess).then_some(id),
+        }
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    pub fn hold(_reason: &'static str) -> KeepAwake {
+        KeepAwake {}
+    }
+}
+
+#[cfg(target_os = "macos")]
+impl Drop for KeepAwake {
+    fn drop(&mut self) {
+        if let Some(id) = self.assertion.take() {
+            objc2_io_kit::IOPMAssertionRelease(id);
+        }
+    }
+}
+
 /// The Mac's power: Low Power Mode from `NSProcessInfo`, the battery from IOKit.
 #[cfg(target_os = "macos")]
 #[derive(Debug, Clone, Copy, Default)]
