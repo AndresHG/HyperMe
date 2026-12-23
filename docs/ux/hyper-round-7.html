@@ -54,14 +54,20 @@
   .mini i { display: block; height: 6px; border-radius: 3px; background: #3a3a40; margin: 9px 9px 0; }
   textarea { width: 100%; font: 14px/1.5 ui-monospace, Menlo, monospace; border: 1px solid var(--line); border-radius: 10px; background: var(--card); color: var(--ink); padding: 10px 12px; }
   .note { background: var(--soft); border-radius: 12px; padding: 12px 16px; margin-top: 14px; font-size: 15px; } .note p { max-width: 90ch; }
-  .says { position: absolute; z-index: 4; width: 224px; padding: 11px 13px; border-radius: 14px; background: #111113; color: #fff; font-size: 13px; line-height: 1.35; box-shadow: 0 0 0 .5px rgba(255,255,255,.16), 0 8px 24px rgba(0,0,0,.4); opacity: 0; visibility: hidden; transform: scale(.9); transform-origin: 100% 60%; transition: opacity .14s, transform .18s cubic-bezier(.3,1.4,.5,1), visibility 0s .14s; }
+  /* The bubble: the words keep one size, the bubble takes the size of its words, up to a limit. */
+  .says { position: absolute; z-index: 4; width: max-content; max-width: min(300px, calc(100% - 128px)); min-width: 150px; padding: 11px 13px 12px; border-radius: 14px; background: #111113; color: #fff; font-size: 13px; line-height: 1.38; box-shadow: 0 0 0 .5px rgba(255,255,255,.16), 0 8px 24px rgba(0,0,0,.4); opacity: 0; visibility: hidden; transform: scale(.9); transform-origin: 100% 60%; transition: opacity .14s, transform .18s cubic-bezier(.3,1.4,.5,1), visibility 0s .14s; }
   .says.on { opacity: 1; visibility: visible; transform: none; transition-delay: 0s; }
   .reduce .says { transform: none; transition: opacity .2s; }
-  .says b { display: block; font-size: 14px; } .says span { color: #a1a1aa; }
-  .says u { display: inline-block; text-decoration: none; background: #6a48f5; border-radius: 6px; padding: 3px 11px; margin: 8px 6px 0 0; font-weight: 600; } .says u + u { background: #26262b; font-weight: 400; }
-  .says.tail::after { content: ""; position: absolute; right: -7px; top: 56%; width: 14px; height: 14px; background: #111113; transform: rotate(45deg); border-radius: 2px; box-shadow: .5px -.5px 0 .5px rgba(255,255,255,.16); }
-  .says.card { width: 250px; padding: 16px; border-radius: 12px; }
-  .wide { height: 230px; } .wide .tag { position: absolute; left: 14px; top: 10px; font-size: 13px; opacity: .85; }
+  .says b, .says span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; text-wrap: pretty; }
+  .says b { font-size: 14px; } .says.timed b { padding-right: 24px; } .says span { color: #b4b4bd; }
+  .says div { display: flex; gap: 6px; margin-top: 9px; } .says u { white-space: nowrap; text-decoration: none; background: #6a48f5; border-radius: 6px; padding: 3px 11px; font-weight: 600; } .says u + u { background: #26262b; font-weight: 400; }
+  .says.tail::after { content: ""; position: absolute; right: -7px; bottom: 26px; width: 14px; height: 14px; background: #111113; transform: rotate(45deg); border-radius: 2px; box-shadow: .5px -.5px 0 .5px rgba(255,255,255,.16); }
+  .says .ring { position: absolute; right: 11px; top: 12px; width: 16px; height: 16px; transform: rotate(-90deg); } .ring circle { fill: none; stroke-width: 2.4; }
+  .says .strip { position: absolute; left: 13px; right: 13px; bottom: 5px; height: 2.5px; margin: 0; border-radius: 2px; background: #33333a; overflow: hidden; } .says .strip i { width: 100%; background: #a996ff; transform-origin: 0 50%; }
+  .fit { height: 236px; } .fit .says { opacity: 1; visibility: visible; transform: none; right: 116px; bottom: 34px; } .fit .tag, .wide .tag { position: absolute; left: 14px; top: 10px; font-size: 13px; opacity: .85; }
+  .says.card { width: 250px; max-width: none; padding: 16px; border-radius: 12px; }
+  .wide { height: 230px; }
+  .when { font-size: 13px; font-weight: 600; align-self: center; color: var(--ink-2); }
   .chosen { font-size: 13px; font-weight: 600; color: var(--violet-ink); align-self: center; } .chosen.no { color: var(--ink-2); font-weight: 400; }
   @media (max-width: 700px) { .bar { position: static; } #hero .doc { width: 90%; height: 150px; } }
 </style>
@@ -112,9 +118,20 @@
     <span class="muted">You can also pick Hyper up and drop it.</span>
   </div>
 
-  <h2>New: Hyper says it in words</h2>
-  <p class="muted">When an alert fires, one speech bubble takes the place of today's card. The question is when the words come.</p>
-  <div class="row"><button class="btn plain" id="say">Play the three</button><span class="seg" data-opt="alert"><button data-v="meeting">Meeting</button><button data-v="task">Reminder</button></span></div>
+  <h2>New: how long the bubble stays</h2>
+  <p class="muted">Three ways to show the time left. Here it takes 8 seconds; in the app a bubble stays one minute. Put the pointer on a bubble and the time stops.</p>
+  <div class="row"><button class="btn plain" id="left">Play the three</button></div>
+  <div class="grid" id="leftgrid"></div>
+
+  <h2>New: the bubble takes the size of its words</h2>
+  <p class="muted">The words never change size: 14 for the title, 13 for the rest. The bubble grows with them up to 300 points wide and two lines each, then ends in "…". The buttons and the time are never cut.</p>
+  <div class="grid" id="fitgrid"></div>
+
+  <div id="fresh"></div>
+
+  <h2>Chosen: Hyper says it in words</h2>
+  <p class="muted">When an alert fires, one speech bubble takes the place of today's card, and the words come with the move.</p>
+  <div class="row"><button class="btn plain" id="say">Play both</button><span class="seg" data-opt="alert"><button data-v="meeting">Meeting</button><button data-v="task">Reminder</button></span></div>
   <div class="grid" id="saygrid"></div>
 
   <div id="groups"></div>
@@ -466,6 +483,14 @@
     lines: (g) => { const e = el('g', {}, g); el('path', { d: 'M-13-7Q-16 0-13 7M13-7Q16 0 13 7', fill: 'none', stroke: '#f0a040', 'stroke-width': 1.8, 'stroke-linecap': 'round' }, e); return e; },
     zed: (g) => el('path', { d: 'M-3-3.4H3L-3 3.4H3', fill: 'none', stroke: '#9c86ff', 'stroke-width': 1.9, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }, g),
     confetti: (g) => Array.from({ length: 22 }, (_, i) => { const n = el('rect', { x: -2, y: -1.2, width: 4, height: 2.4, rx: .6, fill: ['#8f74ff', '#ffe27a', '#22c55e', '#ff8d28', '#c9bbff'][i % 5] }, g); n.a = -Math.PI * (.08 + .84 * (i / 21)); n.v = 40 + (i * 37 % 26); return n; }),
+    mug: (g) => { const e = el('g', {}, g); el('path', { d: 'M9-4Q16-4 15 1.5Q14 6 8 5', fill: 'none', stroke: '#c9bbff', 'stroke-width': 2.4 }, e); el('path', { d: 'M-9-8H9V4Q9 10 3 10H-3Q-9 10-9 4Z', fill: '#fff', stroke: '#7c5cff', 'stroke-width': 1.3 }, e); el('ellipse', { cy: -7.4, rx: 7.6, ry: 1.7, fill: '#7a4a05' }, e);
+      e.steam = [-3.5, 3].map((x) => el('path', { d: `M${x}-12q3-3 0-6t0-6`, fill: 'none', stroke: '#c9bbff', 'stroke-width': 1.7, 'stroke-linecap': 'round' }, e)); return e; },
+    glass: (g) => { const e = el('g', {}, g); el('path', { d: 'M8 8L17 17', stroke: '#5b3fe0', 'stroke-width': 5, 'stroke-linecap': 'round' }, e); el('circle', { r: 11, fill: '#fff', 'fill-opacity': .28, stroke: '#5b3fe0', 'stroke-width': 3 }, e); el('path', { d: 'M-6-3A7 7 0 0 1-1-7', fill: 'none', stroke: '#fff', 'stroke-width': 2, 'stroke-linecap': 'round' }, e); return e; },
+    sign: (g) => { const e = el('g', {}, g); el('path', { d: 'M0 9V24', stroke: '#b86204', 'stroke-width': 2.6, 'stroke-linecap': 'round' }, e); el('circle', { r: 11, fill: '#ffe27a', stroke: '#b86204', 'stroke-width': 1.5 }, e); el('path', { d: 'M-3.6-2.6Q-3.4-6.4 0-6.4Q3.8-6.4 3.8-3Q3.8-.8 1.4 .4Q0 1.2 0 3', fill: 'none', stroke: '#7a4a05', 'stroke-width': 2.3, 'stroke-linecap': 'round' }, e); el('circle', { cy: 6.6, r: 1.5, fill: '#7a4a05' }, e); return e; },
+    book: (g) => { const e = el('g', {}, g); e.l = el('path', { d: 'M0-9Q-8-13-17-10V8Q-8 5 0 9Z', fill: '#fff', stroke: '#5b3fe0', 'stroke-width': 1.7, 'stroke-linejoin': 'round' }, e); e.r = el('path', { d: 'M0-9Q8-13 17-10V8Q8 5 0 9Z', fill: '#fff', stroke: '#5b3fe0', 'stroke-width': 1.7, 'stroke-linejoin': 'round' }, e); e.w = el('path', { d: 'M4-5Q8-7 13-6M4-.5Q8-2.5 13-1.5', fill: 'none', stroke: '#8f74ff', 'stroke-width': 1.7, 'stroke-linecap': 'round', 'stroke-dasharray': 20 }, e); return e; },
+    phones: (g) => { const e = el('g', {}, g); el('path', { d: 'M32 62Q29 26 60 26Q91 26 88 62', fill: 'none', stroke: '#26262b', 'stroke-width': 5, 'stroke-linecap': 'round' }, e); el('path', { d: 'M34 52Q35 29 60 28.5', fill: 'none', stroke: '#a1a1aa', 'stroke-width': 1.3, 'stroke-linecap': 'round' }, e);
+      [26, 82].forEach((x) => el('rect', { x, y: 51, width: 12, height: 23, rx: 6, fill: '#26262b', stroke: '#a1a1aa', 'stroke-width': 1 }, e)); e.led = el('circle', { cx: 88, cy: 62.5, r: 2.7, fill: '#ff3b30' }, e); return e; },
+    page: (g) => { const e = el('g', {}, g); el('rect', { x: -11, y: -14, width: 22, height: 28, rx: 2.5, fill: '#fff', stroke: '#7c5cff', 'stroke-width': 1.4 }, e); el('path', { d: 'M-6.5-8H3M-6.5-3H6.5M-6.5 2H6.5M-6.5 7H1', stroke: '#8f74ff', 'stroke-width': 1.7, 'stroke-linecap': 'round' }, e); return e; },
     ring: (g) => { const e = el('g', {}, g); el('circle', { r: 9.6, fill: 'none', stroke: '#d97706', 'stroke-opacity': .25, 'stroke-width': 2.6 }, e); e.arc = el('circle', { r: 9.6, fill: 'none', stroke: '#d97706', 'stroke-width': 2.6, 'stroke-linecap': 'round', 'stroke-dasharray': 60.3, transform: 'rotate(-90)' }, e); return e; },
   };
   const HAPPY = { happy: 1, mSmile: 1 }, WOW = { browUp: 1, mSmile: 0, mO: 1, wide: 1.12 }, ASLEEP = { eyeS: .09, mSmile: 0, mFlat: 1, pitch: -.35, dim: .7 };
@@ -538,6 +563,25 @@
     dangle: { dur: 3.9, key: 1, init: () => {}, f: (t, c) => { // the card's own demo of a drag: picked up, swung, dropped
       const k = between(t, .1, 2.5, .3), sw = Math.sin(t * 5.2) * 13 * k; c.pivot = 26; c.rot += sw; c.x += Math.sin(t * 5.2 - .8) * 10 * k; c.sy *= 1 + .05 * k; c.hl = mixP(HL, P2(17, 50), k); c.hr = mixP(HR, P2(103, 50), k); Object.assign(c.pose, t < 2.5 ? WOW : HAPPY); if (t >= 2.45) { c.pivot = 102; c.sy *= 1 - .16 * arc(t, 2.5, 2.8) + .06 * arc(t, 2.8, 3.1); c.sx *= 1 + .1 * arc(t, 2.5, 2.8); } } },
     follow: { dur: 5, key: 1, init: (h) => { h.e = el('path', { d: 'M0 0V11L2.8 8.6L4.8 13L7 12L5 7.8H8.6Z', fill: '#111', stroke: '#fff', 'stroke-width': .9 }, h.air); }, f: (t, c, h) => { const a = t * 1.5 + 2.4, p = P2(56 + Math.cos(a) * 50, 50 + Math.sin(a) * 42); at(h.e, p.x, p.y, 0, 1, between(t, 0, 5)); lookTo(c, p.x - 60, p.y - 58); } },
+    coffee: { dur: 4, key: 1.1, init: (h) => { h.e = PROP.mug(h.hold); }, f: (t, c, h) => {
+      const k = between(t, .1, 3.7, .4), sip = between(t, 1.5, 2.7, .35), p = P2(lerp(82, 71, sip), lerp(84, 74, sip)); c.front = true; at(h.e, p.x, p.y, -16 * sip, lerp(.4, 1, k), k); c.hr = mixP(HR, P2(p.x + 10, p.y + 3), k); c.hl = mixP(HL, P2(p.x - 10, p.y + 4), k * sip);
+      h.e.steam.forEach((n, i) => { n.setAttribute('opacity', (k * (.45 + .4 * Math.sin(t * 3 + i * 2)) * (1 - sip)).toFixed(2)); n.setAttribute('transform', `translate(0 ${(-1.5 * Math.sin(t * 2 + i)).toFixed(2)})`); });
+      Object.assign(c.pose, sip > .5 ? { eyeS: .12, mSmile: 0, mFlat: 1, pitch: .2 } : HAPPY); c.y -= arc(t, 2.8, 3.15) * 4; } },
+    search: { loop: true, dur: 6, key: .8, init: (h) => { h.e = PROP.glass(h.hold); }, f: (t, c, h) => {
+      const x = 60 + Math.sin(t * 1.5) * 26, y = 80 + Math.sin(t * 3) * 5; c.front = true; at(h.e, x, y, 0, 1); c.hr = P2(x + 17, y + 17); c.rot += (x - 60) * .09; Object.assign(c.pose, { orbit: 0, tilt: 0, lx: (x - 60) / 26 * 2.8, ly: 2.5, turn: (x - 60) / 26 * .4, pitch: -.35, browUp: .5, mSmile: 0, mFlat: 1 }); } },
+    ask: { dur: 3.4, key: 1.2, init: (h) => { h.e = PROP.sign(h.hold); }, f: (t, c, h) => {
+      const k = between(t, 0, 3, .35), w = between(t, .5, 2.2, .2), p = mixP(HR, P2(99, 62), k); c.front = true; c.hr = p; at(h.e, p.x + Math.sin(t * 7) * 1.5 * w, p.y - 25, Math.sin(t * 7) * 7 * w, lerp(.3, 1, k), k); c.hl = mixP(HL, P2(24, 72), k); c.y -= arc(t, .35, .7) * 5; c.rot -= 4 * k; Object.assign(c.pose, { browUp: 1, mSmile: 1, turn: .15, wide: 1.06 }); if (t > 2.9) h.flag = true; } },
+    learn: { dur: 3.6, key: 1.9, init: (h) => { h.e = PROP.book(h.hold); }, f: (t, c, h) => {
+      const k = between(t, 0, 3.3, .35), open = Math.max(.06, between(t, .35, 2.7, .3)), u = ease(t, .8, 1.35); c.front = true; at(h.e, 60, 88, 0, 1, k); h.e.l.setAttribute('transform', `scale(${open.toFixed(2)} 1)`); h.e.r.setAttribute('transform', `scale(${open.toFixed(2)} 1)`);
+      h.e.w.setAttribute('transform', `scale(${open.toFixed(2)} 1)`); h.e.w.setAttribute('stroke-dashoffset', (20 * (1 - seg(t, 1.1, 1.9))).toFixed(1)); c.hl = mixP(HL, P2(60 - 19 * open, 92), k); c.hr = mixP(HR, P2(60 + 19 * open - 5 * between(t, 1.05, 1.95, .1) + Math.sin(t * 20) * 3 * between(t, 1.05, 1.95, .1), 92 - 4 * u * between(t, 1.05, 1.95, .1)), k);
+      Object.assign(c.pose, t < 2.3 ? { ly: 2.8, pitch: -.4, mSmile: 0, mFlat: 1, browUp: .3 } : HAPPY); c.dotS = 1 + .35 * arc(t, 2.4, 2.9); } },
+    listen: { loop: true, dur: 8, key: 2, init: (h) => { h.e = PROP.phones(h.hold); }, f: (t, c, h) => {
+      const k = ease(t, 0, .7), on = 1 - ease(t, .9, 1.3); at(h.e, 0, -26 * (1 - k), 0, 1, k); h.e.led.setAttribute('opacity', '1'); c.hl = mixP(HL, P2(25, 62), k * on); c.hr = mixP(HR, P2(95, 62), k * on); c.front = on > 0; if (t < 1.3) Object.assign(c.pose, HAPPY); else Object.assign(c.pose, { mSmile: 1, pitch: Math.sin(t * .9) * .06 }); } },
+    notes: { dur: 3.4, key: 1.4, init: (h) => { h.e = PROP.page(h.hold); }, f: (t, c, h) => {
+      const k = between(t, .05, 2.6, .4), u = ease(t, .1, .7); c.front = true; c.hl = mixP(HL, P2(46, 90), k); c.hr = mixP(HR, P2(74, 90), k); if (t < 2.25) at(h.e, 60, lerp(104, 84, u), Math.sin(t * 6) * 2.5 * between(t, .8, 2), .7 + .4 * u, u); else toMark(h, h.e, P2(60, 84), t, 2.25, 2.7); Object.assign(c.pose, HAPPY, { pitch: .15 }); c.y -= arc(t, .7, 1.05) * 5; } },
+    errand: { loop: true, dur: 7, key: 2.4, init: (h) => { h.e = PROP.page(h.air); }, f: (t, c, h) => {
+      const T = t % 7, a = ease(T, .3, 1.1), back = ease(T, 4.6, 5.4), d = T < 4.6 ? mixP(DOT, P2(136, 40), a) : mixP(P2(136, 40), DOT, back); d.y -= (arc(T, .3, 1.1) + arc(T, 4.6, 5.4)) * 9; c.dot = P2(d.x - 60, d.y - 13); at(h.e, d.x - 2, d.y + 15, 6, .62, T > 4.5 ? 1 - ease(T, 6, 6.5) : 0);
+      c.hr = mixP(HR, P2(106, 52 + Math.sin(T * 13) * 5), between(T, .5, 1.7, .2)); const away = between(T, .3, 5.2, .4); Object.assign(c.pose, { orbit: 0, tilt: 0, mSmile: 1, turn: .4 * away, lx: 2.6 * away, ly: -1 * away }, T > 5.2 && T < 6.6 ? HAPPY : {}); c.y -= arc(T, 5.3, 5.65) * 6; } },
     pull: { dur: 3.6, key: 1, init: () => {}, f: (t, c, h) => { h.panel = t < 2.5 ? out(seg(t, .02, .2)) : 1 - seg(t, 2.5, 2.64); const k = between(t, 0, .55, .14), q = between(t, 2.4, 2.95, .14);
       c.rot += 7 * k - 6 * q; c.x += 3 * k; c.hl = mixP(HL, P2(lerp(8, 20, ease(t, 0, .4)), 62), Math.max(between(t, 0, 2.6, .15), q)); Object.assign(c.pose, { turn: -.55, lx: -2 }, t > .3 && t < 1.2 ? HAPPY : {}); } },
     openToday: { dur: 3.6, key: 1, init: () => {}, f: (t, c, h) => { h.panel = t < 2.5 ? out(seg(t, .02, .2)) : 1 - seg(t, 2.5, 2.64); const k = between(t, 0, 2.85, .35); c.hl = P2(19, 80 - 18 * k + Math.sin(t * 12) * 4 * Math.max(0, 1 - t / .77)); Object.assign(c.pose, { turn: -.55 * k, lx: -2 * k }); } },
@@ -608,13 +652,23 @@
       { id: 'panel', n: 'Pulls the panel out', d: 'Tugs the panel into view and pushes it away. The panel opens as fast as it does now; Hyper never makes you wait.', was: 'turns and raises a hand', w: 'the panel opens or closes', len: '0.6 s each way', panel: true, a: now.act('openToday'), b: idea('pull') },
     ] },
   ];
-  const IDEAS = GROUPS.flatMap((g) => g.ideas);
+  const FRESH = { t: 'New: moves for the rest of HyperMe', p: 'From what HyperMe does today and what the roadmap plans. Those for a later version would come with that version, not before.', ideas: [
+      { id: 'coffee', v: 'Could come now', n: 'Good morning: with a coffee', d: 'Hyper has its coffee while the morning card shows your day.', was: 'only the card', w: 'the morning card, once a day', len: '4 s, once', a: now.none, b: idea('coffee') },
+      { id: 'search', v: 'Could come now', n: 'Looking on the web: magnifying glass', d: 'Different from the laptop: you see that it went out to look, not that it is writing.', was: 'nothing on Hyper', w: 'an answer needs the web', len: 'while it looks', a: now.none, b: (h) => { idea('search', null, 'working')(h); h.until = 6; } },
+      { id: 'ask', v: 'Could come now', n: 'Needs your OK: holds up a sign', d: 'Something is stopped until you say yes. The one move that asks you for something.', was: 'the amber mark', w: 'an action waits for your OK', len: '3.4 s, once', a: now.mark('connector'), b: idea('ask', 'connector') },
+      { id: 'learn', v: 'Words now, facts with 0.6', n: 'Learns something: writes it in its book', d: 'A new word for the dictionary today. Later, "Hyper, remember that…".', was: 'nothing on Hyper', w: 'it learns a word or a fact from you', len: '3.6 s, once', a: now.none, b: idea('learn') },
+      { id: 'listen', v: 'With meetings, 0.4', n: 'In a meeting: headphones on', d: 'Puts them on and then stays nearly still. The red light stays on, so you always know it is transcribing.', was: 'not built yet', w: 'a meeting is being transcribed', len: 'the whole meeting', a: now.none, b: (h) => { h.play('listen'); h.until = 8; } },
+      { id: 'notes', v: 'With meetings, 0.4', n: 'Notes ready: shows you the page', d: 'The meeting ended and its notes are ready to read.', was: 'not built yet', w: 'the notes of a meeting are ready', len: '3.4 s, once', a: now.none, b: idea('notes', 'other') },
+      { id: 'errand', v: 'With agents, 0.4 and 0.5', n: 'Handed to an agent: sends its dot on an errand', d: 'The dot goes off to do it and Hyper stays with you. When the work is done, the dot comes back with the page.', was: 'not built yet', w: 'Claude Code or Codex works for you', len: 'off, away, back: here in 7 s', a: now.none, b: (h) => { h.play('errand'); h.until = 7; } },
+    ] };
+  const IDEAS = [...FRESH.ideas, ...GROUPS.flatMap((g) => g.ideas)];
   const CHOSEN = new Set(['mail-catch', 'rem-bell', 'meet-watch', 'todo-jot', 'work-type', 'done-five', 'done-party', 'err-drop', 'idle-flip', 'idle-ball', 'idle-nap', 'drag', 'panel']);   // owner, 23 December 2026
 
-  $('groups').innerHTML = GROUPS.map((g) => `<h2>${g.t}</h2><p class="muted">${g.p}</p><div class="grid">${g.ideas.map((x) => `<article class="idea" id="${x.id}">
+  const draw = (g) => `<h2>${g.t}</h2><p class="muted">${g.p}</p><div class="grid">${g.ideas.map((x) => `<article class="idea" id="${x.id}">
     <div class="pair"><div class="desk sw cell"><span class="tag">Today</span></div><div class="desk sw cell"><span class="tag">Idea</span></div></div>
     <div class="body"><h3>${x.n}</h3><p>${x.d}</p><p class="facts">When: ${x.w}. Lasts: ${x.len}.<br>Today: ${x.was}.</p>
-    <div class="foot"><button class="btn plain" data-play="${x.id}">Play both</button><span class="chosen${CHOSEN.has(x.id) ? '' : ' no'}">${CHOSEN.has(x.id) ? 'Chosen' : 'Not chosen'}</span></div></div></article>`).join('')}</div>`).join('');
+    <div class="foot"><button class="btn plain" data-play="${x.id}">Play both</button>${x.v ? `<span class="when">${x.v}</span>` : `<span class="chosen${CHOSEN.has(x.id) ? '' : ' no'}">${CHOSEN.has(x.id) ? 'Chosen' : 'Not chosen'}</span>`}</div></div></article>`).join('')}</div>`;
+  $('groups').innerHTML = GROUPS.map(draw).join(''); $('fresh').innerHTML = draw(FRESH);
 
   const cards = IDEAS.map((x) => {
     const cells = [...document.getElementById(x.id).querySelectorAll('.cell')];
@@ -626,27 +680,52 @@
   let hero = null;
   function layout() { const S = +opts.size; cards.forEach((c) => c.hs.forEach((h, i) => { const W = c.cells[i].clientWidth, s = Math.min(S, W - 4); h.div.style.setProperty('--s', s + 'px'); const x = c.x.panel ? Math.max(W * .3, W - s - 2) : (W - s) / 2, y = 200 - s - (S > 100 ? 2 : 30); h.place(x, y);
       if (h.mini) { const w = Math.max(40, x + s * .06 - 8); Object.assign(h.mini.style, { left: '8px', top: '58px', width: w + 'px', height: '96px' }); } }));
-    says.forEach((x) => { const X = x.d.clientWidth - 96 - 10, Y = 230 - 96 - 22; x.h.place(X, Y); const w = x.s.card ? 250 : 224; x.n.style.left = Math.max(6, X - w - (x.s.card ? 8 : 12)) + 'px'; x.n.style.top = (x.s.card ? 76 : 94) + 'px'; });
+    [...says, ...lefts, ...fits].forEach((x) => { const X = x.d.clientWidth - 96 - 10, Y = x.d.clientHeight - 96 - 14; x.h.place(X, Y); x.n.style.right = '118px'; x.n.style.bottom = '38px'; });
     const d = $('hero'); if (hero && !hero.moved) hero.place(d.clientWidth - 96 - 60, d.clientHeight - 96 - 40); }
 
   // ---------- The alert in words: one bubble in place of today's card ----------
   const WORDS = { meeting: ['You have a meeting in 15 min', 'Weekly planning, 10:00–10:30', 'Join', 'watch'], task: ['Due in 30 min', 'Send the notes to the team', 'Open Today', 'bell'] };
-  const SAYS = [
-    { t: 'Today: a card, and Hyper does nothing', card: true },
-    { t: 'A: the words come when the move ends', at: 3.1, n: 'After the move', d: 'Hyper calls you first, then tells you. You read it about 3 seconds after the alert fires.' },
-    { t: 'B: the words come with the move', at: .55, n: 'With the move', d: 'Hyper rings or checks its watch while the words appear beside it. You read it at once.' },
-  ];
-  const fill = (n, k) => { const w = WORDS[k]; n.innerHTML = `<b>${w[0]}</b><span>${w[1]}</span><div><u>${w[2]}</u><u>Dismiss</u></div>`; };
+  const SAYS = [{ t: 'Before: a card, and Hyper does nothing', card: true }, { t: 'Chosen: the words come with the move', at: .55 }];
+  const RING = '<svg class="ring" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6" stroke="#3a3a42"/><circle class="go" cx="8" cy="8" r="6" stroke="#a996ff" stroke-linecap="round" stroke-dasharray="37.7" stroke-dashoffset="37.7"/></svg>';
+  const words = (n, w, how) => { n.innerHTML = `${how === 'ring' ? RING : ''}<b></b>${w[1] ? '<span></span>' : ''}<div><u></u><u>Later</u></div>${how === 'strip' ? '<div class="strip"><i></i></div>' : ''}`; n.querySelector('b').textContent = w[0]; if (w[1]) n.querySelector('span').textContent = w[1]; n.querySelector('u').textContent = w[2]; n.classList.toggle('timed', how === 'ring'); };
+  const fill = (n, k, how) => words(n, WORDS[k], how);
   const hush = (n) => n.classList.remove('on');
-  $('saygrid').innerHTML = SAYS.map((s) => `<article class="idea"><div class="desk sw wide"><span class="tag">${s.t}</span></div>${s.n ? `<div class="body"><h3>${s.n}</h3><p>${s.d}</p></div>` : '<div class="body"><h3>As it is now</h3><p>The words sit in a card beside Hyper. It leaves after a minute and the amber mark stays.</p></div>'}</article>`).join('');
-  const says = [...document.querySelectorAll('#saygrid .wide')].map((d, i) => { const h = new Hyper7(d, 96, { what: 'meeting' }), n = document.createElement('div'); n.className = 'says ' + (SAYS[i].card ? 'card' : 'tail'); d.append(n); return { d, h, n, s: SAYS[i], t: -1 }; });
+  const bubble = (d, cls, what) => { const h = new Hyper7(d, 96, { what }), n = document.createElement('div'); n.className = 'says ' + cls; d.append(n); return { d, h, n, t: -1 }; };
+  $('saygrid').innerHTML = SAYS.map((s) => `<article class="idea"><div class="desk sw wide"><span class="tag">${s.t}</span></div></article>`).join('');
+  const says = [...document.querySelectorAll('#saygrid .wide')].map((d, i) => ({ ...bubble(d, SAYS[i].card ? 'card' : 'tail', 'meeting'), s: SAYS[i] }));
   function playSays() { says.forEach((x) => { x.h.clear(); hush(x.n); fill(x.n, opts.alert); x.h.o.what = opts.alert; x.t = 0; if (!x.s.card) x.h.play(WORDS[opts.alert][3]); }); }
+
+  // The time left, three ways. `u` goes from 0 to 1; the pointer on the bubble stops it.
+  const LEFT = [
+    { how: 'ring', n: '1. A small circle in the corner', d: 'Fills up, and when it is full the bubble goes. It sits with the words it is about.' },
+    { how: 'strip', n: '2. A thin line along the bottom', d: 'The same, quieter. Easier to miss.' },
+    { how: 'round', n: '3. A ring around Hyper', d: 'The easiest to see from far away. It says "Hyper is busy" more than "this bubble is going".' },
+  ];
+  $('leftgrid').innerHTML = LEFT.map((s) => `<article class="idea"><div class="desk sw wide"></div><div class="body"><h3>${s.n}</h3><p>${s.d}</p></div></article>`).join('');
+  const lefts = [...document.querySelectorAll('#leftgrid .wide')].map((d, i) => { const x = { ...bubble(d, 'tail', 'meeting'), s: LEFT[i] }; x.n.onmouseenter = () => { x.hold = true; }; x.n.onmouseleave = () => { x.hold = false; }; return x; });
+  const LEFT_S = 8;
+  function showLeft(x, u) { const g = x.n.querySelector('.go'), i = x.n.querySelector('.strip i'); if (g) g.setAttribute('stroke-dashoffset', (37.7 * (1 - u)).toFixed(2)); if (i) i.style.transform = `scaleX(${u.toFixed(3)})`;
+    if (x.s.how === 'round') { if (!x.r) { x.r = el('g', {}, x.h.div.firstChild); el('circle', { cx: 60, cy: 60, r: 57, fill: 'none', stroke: '#8f74ff', 'stroke-opacity': .22, 'stroke-width': 3.4 }, x.r); x.go = el('circle', { cx: 60, cy: 60, r: 57, fill: 'none', stroke: '#8f74ff', 'stroke-width': 3.4, 'stroke-linecap': 'round', 'stroke-dasharray': 358.2, transform: 'rotate(-90 60 60)' }, x.r); } x.go.setAttribute('stroke-dashoffset', (358.2 * (1 - u)).toFixed(1)); x.r.setAttribute('opacity', u > 0 && u < 1 ? 1 : 0); } }
+  function playLeft() { lefts.forEach((x) => { x.h.clear(); hush(x.n); fill(x.n, 'meeting', x.s.how); x.t = 0; showLeft(x, 0); x.h.play('watch'); }); }
+  $('left').onclick = playLeft;
+
+  // The same bubble with the words that could go wrong.
+  const FITS = [
+    ['Very short', 'task', ['Due in 10 min', 'Call Ana', 'Open Today']],
+    ['Usual', 'meeting', ['Weekly planning in 15 min', '10:00–10:30', 'Join']],
+    ['A long to-do', 'task', ['Due in 30 min', 'Send the notes of the planning meeting to the whole team and ask who can present on Thursday morning', 'Open Today']],
+    ['A long meeting name', 'meeting', ['In 15 min', 'Quarterly review of the roadmap with product, design and support, part two · 10:00–11:30', 'Join']],
+    ['One word that never ends', 'task', ['Due in 5 min', 'https://example.com/a/very/long/address/without/any/space/that/could/break/the/bubble/in/two', 'Open Today']],
+    ['No second line', 'other', ['Dictations go through your second provider', '', 'Open']],
+  ];
+  $('fitgrid').innerHTML = FITS.map((s) => `<article class="idea"><div class="desk sw fit"><span class="tag">${s[0]}</span></div></article>`).join('');
+  const fits = [...document.querySelectorAll('#fitgrid .fit')].map((d, i) => { const x = bubble(d, 'tail', FITS[i][1]); words(x.n, FITS[i][2], 'ring'); x.n.querySelector('.go').setAttribute('stroke-dashoffset', 37.7 * .65); x.h.flag = true; return x; });
   $('say').onclick = playSays;
 
   // ---------- The desktop at the top: a sample hour, and a Hyper you can carry ----------
   hero = new Hyper7($('hero'), 96, { what: 'mail' });
   const heroSays = document.createElement('div'); heroSays.className = 'says tail'; $('hero').append(heroSays);
-  const heroTell = (k) => { fill(heroSays, k); heroSays.style.left = (hero.x - 224 - 12) + 'px'; heroSays.style.top = (hero.y - 14) + 'px'; heroSays.classList.toggle('tail', isNew()); heroSays.classList.add('on'); };
+  const heroTell = (k) => { fill(heroSays, k); const H = $('hero'); heroSays.style.right = (H.clientWidth - hero.x + 12) + 'px'; heroSays.style.bottom = (H.clientHeight - hero.y - 72) + 'px'; heroSays.classList.toggle('tail', isNew()); heroSays.classList.add('on'); };
   const isNew = () => opts.who === 'new', cap = (s) => { $('cap').textContent = s; }, typed = (s) => { $('typed').textContent = s; };
   const HOUR = [
     [0, () => { hero.clear(); hush(heroSays); typed(''); cap('9:00. Waiting.'); }],
@@ -690,6 +769,7 @@
   // Each card plays once by itself when it first comes on screen, then only when asked.
   const seen = new IntersectionObserver((es) => es.forEach((e) => { if (e.isIntersecting) { seen.unobserve(e.target); setTimeout(byId[e.target.id].play, 500); } }), { threshold: .8 });
   cards.forEach((c) => seen.observe(document.getElementById(c.x.id)));
+  new IntersectionObserver((es, o) => { if (es[0].isIntersecting) { o.disconnect(); playLeft(); } }, { threshold: .4 }).observe($('leftgrid'));
   new IntersectionObserver((es, o) => { if (es[0].isIntersecting) { o.disconnect(); playSays(); } }, { threshold: .5 }).observe($('saygrid'));
   sync(); cap('Press play, or pick Hyper up.');
 
@@ -701,10 +781,11 @@
     if (hero.held) { const s = hero.held; const target = clamp(-(drag ? drag.v : 0) * 2.6, -26, 26); drag.v *= Math.exp(-dt * 9); drag.rv += (target - s.rot) * 90 * dt; drag.rv *= Math.exp(-dt * 5); s.rot += drag.rv * dt; }
     cards.forEach((c) => c.hs.forEach((h) => { if (h.until > 0) { h.until -= dt; if (h.until <= 0) { h.stop(); h.set('idle'); } } if (h.then && h.actT > h.then[0]) { const n = h.then[1]; h.then = null; h.play(n); } }));
     says.forEach((x) => { if (x.t >= 0) { x.t += dt; if (x.t >= (x.s.card ? .1 : x.s.at)) { x.n.classList.add('on'); x.t = -1; } } });
+    lefts.forEach((x) => { if (x.t < 0) return; if (x.t < .55 || !x.hold) x.t += dt; if (x.t >= .55) x.n.classList.add('on'); const u = clamp((x.t - .55) / LEFT_S); showLeft(x, u); if (u >= 1) { hush(x.n); x.h.flag = true; x.t = -1; } });
     all.forEach((h) => { if (h.vis) h.tick(dt); });
   }
   function frame(t) { step(clamp((t - last) / 1000)); last = t; requestAnimationFrame(frame); }
-  window.hyper7 = { step, byId, hero, ACTS, opts, sync };   // for checking a moment by hand
+  window.hyper7 = { lefts, fits, step, byId, hero, ACTS, opts, sync };   // for checking a moment by hand
   requestAnimationFrame(frame);
 })();
 </script>

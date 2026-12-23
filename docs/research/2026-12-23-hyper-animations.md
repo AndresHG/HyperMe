@@ -72,9 +72,42 @@ On the page `docs/ux/hyper-round-7.html`, by button:
 - At rest: somersault, plays with its dot, falls asleep and wakes.
 - With you: swings while dragged, pulls the panel out. **Not chosen:** following the pointer.
 - An alert's words come in one speech bubble from Hyper, with the button, in place of today's card.
-  Open: whether the words come with the move or after it.
+  The words come with the move, not after it.
 
 His two conditions: it must fit the native Hyper, the native quick panel and the rest of HyperMe, and
 stay light in memory and CPU, checked as each move is added.
 
 When alerts fire, how far ahead and how they are set is another item, sent to the coordinator.
+
+## The second look: the rest of HyperMe (23 December 2026)
+
+He asked for three more things: moves for HyperMe's other features and for the roadmap; a bubble that
+fits its words; and something that shows how long a card stays, as a small filling circle does in
+Wispr Flow (his description, not checked in the app). Drawn on the same page, waiting for his picks.
+
+Drawn, because each says something the user cannot see now:
+
+| Moment | Move | Comes with |
+| --- | --- | --- |
+| The morning card | has a coffee | now |
+| An answer needs the web | looks with a magnifying glass | now |
+| An action waits for an OK | holds up a sign | now |
+| It learns a word or a fact | writes it in its book | words now, facts in 0.6 |
+| A meeting is transcribed | headphones on, a steady red light | 0.4 |
+| Meeting notes ready | shows the page | 0.4 |
+| An agent works for the user | its dot goes on an errand and comes back | 0.4 and 0.5 |
+
+Left out: pasting and editing text (too often, and today's hop is enough), changing a setting, an
+update (rare, and it has its own notice), a lost connection (the dropped dot covers failures), spoken
+answers and Linux or Windows (no design yet).
+
+**The bubble.** The text keeps one size; the bubble grows up to 300 pt wide and two lines for each
+part, then "…". The app sizes a card's window in Rust before the page draws the words
+(`card_size`, `app/src-tauri/src/pill.rs`), so an estimate that is wrong cuts text or leaves a gap: the
+spec has to say who measures the words, and test long, short, unbroken and Spanish ones.
+
+**The time left.** An unanswered card leaves after 60 s and an answer after 30 s, and nothing on screen
+says so. Three ways drawn: a circle in the bubble's corner (recommended: it sits with what is about to
+go), a thin line, and a ring around Hyper. The ring reads as "Hyper is busy", so it is better kept for
+work whose length is known. Moving the circle once a second is enough at that size, and it stops while
+the pointer is on the bubble.
