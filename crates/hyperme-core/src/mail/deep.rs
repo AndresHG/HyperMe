@@ -144,10 +144,15 @@ fn visible(text: &str) -> String {
 }
 
 /// The same for the reply, whose spaces could say something too: none at the end of a line, one
-/// between words, and before the first one at most eight.
+/// between words, and before the first one at most eight, two for each tab.
 fn visible_body(text: &str) -> String {
     let line = |line: &str| {
-        let indent = line.chars().take_while(|c| *c == ' ').count().min(8);
+        let indent = line.chars().map_while(|c| match c {
+            ' ' => Some(1),
+            '\t' => Some(2),
+            _ => None,
+        });
+        let indent = indent.sum::<usize>().min(8);
         let words: Vec<&str> = line.split_whitespace().collect();
         if words.is_empty() {
             return String::new();
@@ -319,7 +324,7 @@ mod tests {
         };
         let secret = hide("quillfeather");
         let given = json!({
-            "body": format!("Hi\u{200b} Sam,\n  yes\u{202e}\u{e0100} \u{2764}\u{fe0f}.{secret}"),
+            "body": format!("Hi\u{200b} Sam,\n\tyes\u{202e}\u{e0100} \u{2764}\u{fe0f}.{secret}"),
             "sources": [{"what": format!("a.md{secret}"), "why": "a\u{fe01}b"}],
             "open_questions": [format!("Is it Friday?{secret}")],
         });
@@ -333,6 +338,8 @@ mod tests {
             "\u{3164}\u{115f}\u{1160}\u{ffa0}",
             "\u{34f}\u{180b}\u{180f}\u{17b4}",
             "\u{2800}\u{fe0f}",
+            "\u{f860}\u{f861}\u{fffc}",
+            "\u{e00}\u{a48d}",
             " \t \u{2003}\u{a0}",
         ] {
             let hidden = hidden.repeat(100);
