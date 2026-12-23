@@ -310,8 +310,9 @@ Written into that spec on 24 December 2026 (its D-12). Where a point names one o
 1. The bubble of a to-do has Later opening the choices (R-24), and its key line reads "↵ Open · ⌘K Later · esc Close". Spec 1276 labels Esc "Later" but it only closes.
 2. The choices are a state of the same bubble window, not a new one.
 3. The time line of R-30 shows the time of the moment that has most left. It starts at the first input when nobody was there (R-13), stops while the choices are open and during a dictation, and then goes on with what was left, where its R-32 starts it again in full, and goes back when a moment joins.
-4. Its R-21 and AC-15 have a newer alert replace the older, which stays as its mark. Here both are in one alert (R-6): the newest still plays its own move, the meeting is named first, and neither is lost. Between these alerts and other cards, R-21 stays.
-5. An alert holds no keys until someone is there (R-13), and none after a dictation, and its serial and its keys change when what ↵ does changes (R-9).
+4. Its R-21 and AC-15 have a newer alert replace the older, which stays as its mark. Here both are in one alert (R-6): the newest still plays its own move, the meeting is named first, and neither is lost. That alert takes another card's place only as R-6 says; another card may replace it, and its open moments come back (R-9). Between two other cards R-21 stays.
+5. An alert holds no keys until someone is there, none when the first input after that is a key, and none during a dictation or within 30 seconds after one (R-13). Its serial and its keys change when what ↵ does changes (R-9).
+6. Its R-22 has an alert wait "as today" while the panel or a Draft holds the place. For these alerts R-6 says when they wait.
 
 Until its bubble ships, all of this is on today's card.
 
@@ -426,6 +427,8 @@ It is three months later and this failed. Why?
 
 ## 11. Decisions
 
+D-5 to D-10 come from one question that named the six recommendations; he answered "Sí a las seis". Where a row holds more than the question said, it says where that was shown to him.
+
 **Taken here, his to overrule** (in the spec he approved, but not named in the question he answered): declined events do not alert (R-52); Remind me later replaces Tomorrow (R-26); one list below the line for put off and planned for later (R-30); no sound (R-10); a meeting's *join* takes the place of a Draft that is parked or was left untouched for 2 minutes, and the Draft comes back after it (R-6), which amends spec 577, R-8f. With the Draft's Edit form open, the meeting waits with only the mark.
 
 | D | Decision | Who |
@@ -437,9 +440,9 @@ It is three months later and this failed. Why?
 | D-5 | A to-do with a time speaks 10 minutes before, and at its time if nobody pressed anything on the first (was Q-1). Not taken: only at its time; always both | Owner, 23 December 2026, by button |
 | D-6 | On the alert, Later opens the times and Esc closes it for good (Q-2). Not taken: Esc puts it off 30 minutes | Owner, 23 December 2026, by button |
 | D-7 | Meetings speak when Google Calendar's reminders say, and 2 minutes before with Join (Q-3). Not taken: only Google's; as today | Owner, 23 December 2026, by button |
-| D-8 | What was missed while away comes as one alert on return; in the morning, the morning card with it first (Q-4). Not taken: only the mark | Owner, 23 December 2026, by button |
-| D-9 | During a call to-dos wait until it ends and meetings do not (Q-5). Not taken: everything shows | Owner, 23 December 2026, by button |
-| D-10 | "Thursday" with no hour alerts at 9:00, also when the morning card came earlier; for someone who arrives after 9:00, that card is the alert (Q-6). Not taken: only that day's morning card | Owner, 23 December 2026, by button |
+| D-8 | What was missed while away comes as one alert on return; in the morning, the morning card with it first (Q-4). Not taken: only the mark | Owner, 23 December 2026, by button. The clause about the morning card was not in the button's question: it was on his page and in the coordinator's message to him |
+| D-9 | During a call to-dos wait until it ends, one hour at most (R-60), and meetings do not (Q-5). Not taken: everything shows | Owner, 23 December 2026, by button. The hour was not in the button's question: it was on his page |
+| D-10 | "Thursday" with no hour alerts at 9:00, also when the morning card came earlier; for someone who arrives after 9:00, that card is the alert (Q-6). Not taken: only that day's morning card | Owner, 23 December 2026, by button. The clauses about the morning card were not in the button's question: the one about arriving later was on his page, and both were in the coordinator's message to him |
 
 ## 12. Design review
 
@@ -459,6 +462,7 @@ Later passes, each by a fresh critic:
 | Fourth | FIX FIRST, 4 findings | an alert never covers what the user asked for (R-6); 60 seconds per moment, added up, and an alert that is up stays during a dictation (R-9); the morning card waits for someone too (R-12); Q-4 and Q-6 say what the mornings are like |
 | Fifth | FIX FIRST, 4 findings | no keys after a dictation (R-13); a day or due time given by the user ends the put-off (R-23); where ⌘Z lives after Later (R-23); a card left up holds an alert for 2 minutes at most (R-6) |
 | Sixth | FIX FIRST, sentences only: the model holds | a later due time keeps the reminder (R-23); a meeting's *join* passes a Draft left alone (R-6); clicks only for 30 seconds after a dictation (R-13). The same critic read these answers and said MERGE at `380bfff` |
+| After approval, on the pull request | FIX FIRST, text only | how one alert and other cards replace each other, and when it waits, now the same here and in spec 1276; what the owner was asked and what he was only shown (section 11); the plan of slice 1 |
 
 The rule numbers in the first table are those of the version it read; R-6 to R-16 have changed since.
 

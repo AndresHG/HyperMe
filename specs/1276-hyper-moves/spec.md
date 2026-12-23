@@ -115,14 +115,16 @@ every 20 to 60 s while awake, and what clears the amber mark.
 - R-21. The bubble and its move are one: a newer alert replaces both, and the older one stays as its mark, as today. The
   bubble shall appear 0.5 s after its move starts, or at once if no move plays. It scales and fades in on the
   tokens' durations; with Reduce motion it only fades, in 0.2 s.
-- R-21a. From spec 1291 slice 2 on, R-21's replacing holds only between an alert of to-dos and meetings and any other card. Those to-dos and
-  meetings share one alert (spec 1291, R-6): a newer moment joins it in place and plays its own move, the meeting is named first, and neither is lost.
+- R-21a. From spec 1291 slice 2 on, to-dos and meetings share one alert (its R-6): a newer moment joins it in place and plays its own move, the meeting is named
+  first, and the alert leaves when none is left. It takes another card's place only as spec 1291 R-6 says. Another card may replace it, and its open
+  moments come back after that card (its R-9). Between two other cards R-21 stays.
 - R-22. When an alert rises while the user dictates or drags Hyper, it shall wait and rise when that is over, with its move and its minutes worked out
-  again, if it still applies (owner; today it only leaves its mark). While the panel or a Draft holds the place, it waits as today.
+  again, if it still applies (owner; today it only leaves its mark). While the panel or a Draft holds the place, it waits as today;
+  an alert of to-dos and meetings, from spec 1291 slice 2 on, as its R-6 says.
 - R-23. The bubble shall keep what the card does: the buttons, ↵ and Esc and when it may hold them, updates in
   place, being withdrawn, never taking focus. Its hint line, above the buttons with its height always kept, says "↵ Join · esc
   Close", "↵ Open · ⌘K Later · esc Close" for a to-do (without "⌘K Later" until R-20a's Later is built), "Click to confirm" or "Keys need Accessibility · click".
-- R-23a. From spec 1291 slice 2 on, an alert shall hold no keys until someone is there, and shall take clicks only when it is up during a dictation or rises within 30 s after one ended (its R-13).
+- R-23a. From spec 1291 slice 2 on, an alert shall hold no keys until someone is there, and shall take clicks only when it is up during a dictation or rises within 30 s after one ended, or when the first input after nobody was there is a key (its R-13).
   When what ↵ would do changes, the alert shall take a new serial and hold its keys anew (its R-9); only a joining moment that brings a move of its own plays one (R-21a).
 - R-24. The title shall be the time and the detail the name: "In 15 min · 10:00–10:30" and "Weekly planning"; "Due in 10 min ·
   16:00" and "Call Ana". The red "!", which every alert shows today, stays only
@@ -342,7 +344,7 @@ It is three months later and this failed. Why?
 | D-9 | Defaults: the party needs three done; 4 rare moves a day; 10 minutes to sleep; the bubble goes along when Hyper is dragged; the time first in an alert's title; what plays with the panel open; the order of importance, and that a move missed is not replayed; no switch to turn moves off; typing starts after 3 s; the red "!" only on faults; no rare moves in full screen, Low Power Mode or a transcribed meeting; sharing a window is not detected | Owner, 23 December 2026, with the spec; the main ones were named in the question, the rest are here |
 | D-11 | In full screen, alerts move and speak; mail and new to-dos only leave their mark | Owner, 23 December 2026, by button |
 | D-10 | The speech bubble is a small native window | Owner, 23 December 2026, with the spec; slice 0 can overturn it |
-| D-12 | Changes for spec 1291: R-20a, R-21a, R-23a and R-33a, the hint line of R-23 (Esc closes, it never meant later), AC-15 and AC-21 | Owner, 23 December 2026, by approving spec 1291, whose section 7 asks for them; what Later and Esc do was in the question, the rest was not named in it |
+| D-12 | Changes for spec 1291: R-20 (Later only for to-dos), R-20a, R-21a, R-22, R-23a and R-33a, the hint line of R-23 (Esc closes, it never meant later), a move once per serial (section 5), AC-15 and AC-21 | Owner, 23 December 2026, by approving spec 1291, whose section 7 asks for them; what Later and Esc do was in the question, the rest was not named in it |
 
 ## 12. Design review
 

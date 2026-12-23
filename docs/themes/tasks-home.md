@@ -78,8 +78,10 @@ the Commands page's content ([commands-router.md](commands-router.md)), and the 
   - "for Thursday", with no hour, alerts at 9:00.
 
   Put-off to-dos sit below the active ones with a small separation and no sections. An alert is
-  always Hyper's own, never a macOS notification, and makes no sound. How it looks and moves is
-  [spec 1276](../../specs/1276-hyper-moves/spec.md).
+  always Hyper's own, never a macOS notification. How it looks and moves is
+  [spec 1276](../../specs/1276-hyper-moves/spec.md). Taken in the spec and not named in the
+  question he answered, so his to overrule: no sound, declined events stay silent, "Remind me
+  later" replaces Tomorrow, and a meeting about to start passes a Draft left alone (section 11).
 
 ## Rules
 
