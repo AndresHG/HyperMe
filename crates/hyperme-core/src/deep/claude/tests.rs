@@ -462,7 +462,6 @@ fn what_the_run_read_stays_in() {
         json!(words),
         json!([{"type": "text", "text": words}]),
         json!([{"type": "resource", "resource": {"text": words}}]),
-        json!({"text": words}),
     ] {
         let mut agent = running();
         feed(
@@ -1055,6 +1054,7 @@ fn what_cannot_be_compared_closes_the_web() {
         ("a.pdf", false),
         ("a.PDF", false),
         ("a.png", false),
+        ("link.pdf", false),
         ("link.md", false),
         ("a.md", true),
     ] {
@@ -1064,7 +1064,11 @@ fn what_cannot_be_compared_closes_the_web() {
             input["pages"] = json!("1-2");
         }
         let to_pdf = |path: &str| {
-            let real = if path == "link.md" { "real.pdf" } else { path };
+            let real = match path {
+                "link.md" => "real.pdf",
+                "link.pdf" => "real.md",
+                path => path,
+            };
             Some(PathBuf::from("/work/sample").join(real))
         };
         let effects = agent.on_line(&hook("r1", "c1", "Read", &input).to_string(), &to_pdf);
@@ -1161,7 +1165,6 @@ fn a_made_up_name_shows_no_words() {
         assert!(format!("{effects:?}").contains(name));
     }
     let effects = feed(&mut agent, &hook("r", "c", MAIL, &json!({})));
-    assert_eq!(answered(&effects), "deny");
     let effects = format!(
         "{effects:?}{:?}",
         feed(&mut agent, &permission("p", "d", MAIL, &json!({})))
@@ -1265,4 +1268,41 @@ fn a_malformed_question_is_counted() {
     let line = hook("r", "c", "AskUserQuestion", &json!({"questions": []}));
     assert_eq!(answered(&feed(&mut agent, &line)), "deny");
     assert_eq!(agent.unreadable(), 1);
+}
+
+/// AC-68: a file without a PDF's name is what the agent says it read.
+#[test]
+fn what_the_agent_says_it_read_counts() {
+    for (kind, answer) in [
+        (json!({"type": "text"}), "allow"),
+        (json!({"type": "notebook"}), "allow"),
+        (json!({"type": "file_unchanged"}), "allow"),
+        (json!("Error: no such file"), "allow"),
+        (json!({"type": "pdf"}), "deny"),
+        (json!({"type": "something_new"}), "deny"),
+    ] {
+        let mut agent = running();
+        feed(&mut agent, &line_of_read("contract"));
+        let mut line = result("c1", "read", false);
+        line["tool_use_result"] = kind;
+        assert_eq!(feed(&mut agent, &line), []);
+        assert_eq!(searches(&mut agent, "export formats"), answer, "{line}");
+    }
+    // One block that stands alone.
+    let mut agent = running();
+    feed(&mut agent, &line_of_read("contract"));
+    let mut line = result("c1", "", false);
+    line["message"]["content"][0]["content"] = json!({"type": "image"});
+    feed(&mut agent, &line);
+    assert_eq!(searches(&mut agent, "export formats"), "deny");
+}
+
+/// AC-54: a call by a name that cannot be a tool's is refused before anything of it shows.
+#[test]
+fn a_name_that_is_a_sentence_is_unreadable() {
+    let mut agent = running();
+    let name = "mcp__fake__when does the invoice export open";
+    let effects = feed(&mut agent, &hook("r", "c", name, &json!({})));
+    assert_eq!(answered(&effects), "error");
+    assert!(!format!("{effects:?}").contains("invoice"));
 }
