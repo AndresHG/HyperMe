@@ -20,9 +20,11 @@
   import HistoryRow from './HistoryRow.svelte';
 
   const DAY_H = 40;
-  /** A row's height before it is drawn: padding, the app line, and its text at about 80
-   *  characters a line. */
-  const estimate = (item: Item) => 62 + 19 * Math.max(0, Math.ceil((item.text || item.message || '').length / 80) - 1);
+  /** The characters on a line of a row's text in a list this wide: 226 points go to the row's
+   *  other columns, about 16 to the word that did not fit, and a character takes about 6.1. */
+  const lineLength = (width: number) => (width - 242) / 6.1;
+  /** A row's height before it is drawn: padding, the app line, and its text's lines. */
+  const estimate = (item: Item) => 42 + 19 * Math.max(1, Math.ceil((item.text || item.message || '').length / perLine));
   const OVERSCAN = 600;
   /** A scroll has stopped once this long passes without a scroll event. */
   const SETTLE_MS = 150;
@@ -58,7 +60,8 @@
   const rows = new SvelteMap<number, HistoryRow>();
   let el = $state<HTMLDivElement>();
   // Where the viewport is, read at most once a frame on scroll and resize.
-  let view = $state({ top: 0, height: 0, offset: 0 });
+  let view = $state({ top: 0, height: 0, offset: 0, width: 0 });
+  const perLine = $derived(lineLength(view.width));
   // The height gained above the view and not yet in the scroll: every entry is drawn at its top
   // less this. Below zero when the rows measured shorter.
   let shift = $state(0);
@@ -140,8 +143,15 @@
   export function measure() {
     const day = startOfDay(Date.now());
     if (day !== today) today = day;
-    const next = { top: scroller.scrollTop, height: scroller.clientHeight, offset: el?.offsetTop ?? 0 };
-    if (next.top !== view.top || next.height !== view.height || next.offset !== view.offset) view = next;
+    const next = { top: scroller.scrollTop, height: scroller.clientHeight, offset: el?.offsetTop ?? 0, width: el?.clientWidth ?? 0 };
+    if (next.width !== view.width) {
+      // Every row not drawn yet has another estimate: the first row in view keeps its place.
+      const at = view.top - view.offset;
+      const first = visible.find((v) => 'item' in v.entry && v.top + height(v.entry) > at);
+      view = next;
+      if (first && 'item' in first.entry) shift = tops[cards.index.get(first.entry.item.id)!]! - first.top;
+      if (!settle) fold();
+    } else if (next.top !== view.top || next.height !== view.height || next.offset !== view.offset) view = next;
     if (nearTop()) fold();
   }
 
@@ -154,13 +164,18 @@
     });
   }
 
-  // Set while a scroll runs: the timer that ends it.
+  // Set while a scroll runs: the timer that ends it. The end waits for one more frame, which first
+  // tells of any scroll made while the page was too busy to hear it.
   let settle = 0;
+  let ending = 0;
   function scrolled() {
     clearTimeout(settle);
+    cancelAnimationFrame(ending);
     settle = window.setTimeout(() => {
-      settle = 0;
-      fold();
+      ending = requestAnimationFrame(() => {
+        settle = 0;
+        fold();
+      });
     }, SETTLE_MS);
     measureSoon();
   }
@@ -218,6 +233,7 @@
       cancelAnimationFrame(frame);
       frame = 0;
       clearTimeout(settle);
+      cancelAnimationFrame(ending);
       settle = 0;
       scroller.removeEventListener('scroll', scrolled);
       window.removeEventListener('resize', measureSoon);
