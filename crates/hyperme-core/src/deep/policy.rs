@@ -40,27 +40,83 @@ const RUN_WORDS: &[&str] = &[
 ];
 
 /// Files that hold secrets, by name (R-15). A part between slashes matches one folder or file.
+/// Most come from shhgit's list (`NOTICE.md`), less the names that ordinary files have too
+/// (`settings.py`, `database.yml`, `*.log`).
 const SECRET_FILES: &[&str] = &[
+    // Environments.
     ".env*",
-    ".envrc",
+    "*.env",
+    "*.env.local",
+    ".dev.vars*",
+    // Keys and key stores.
     "*.pem",
     "*.key",
+    "*.p8",
     "*.p12",
+    "*.pfx",
+    "*.pkcs12",
+    "*.ppk",
+    "*.jks",
     "*.keystore",
-    "id_rsa*",
-    "id_ed25519*",
-    ".npmrc",
-    ".netrc",
-    ".pypirc",
-    ".git/config",
-    "*.tfvars",
-    "*.tfstate",
-    "kubeconfig*",
-    ".docker/config.json",
-    "credentials*",
-    "secrets*",
+    "*.keychain",
+    "*.keychain-db",
+    "*.kdb",
     "*.kdbx",
+    "*.psafe3",
+    "*.ovpn",
+    // SSH keys, `deploy_rsa` too.
+    "id_rsa*",
+    "id_dsa*",
+    "id_ecdsa*",
+    "id_ed25519*",
+    "*_rsa",
+    "*_dsa",
+    "*_ecdsa",
+    "*_ed25519",
+    // Tools that keep a login in a file. `.git` holds its remotes' passwords in several.
+    ".git",
+    ".git-credentials",
+    ".npmrc",
+    ".yarnrc.yml",
+    ".netrc",
+    "_netrc",
+    ".pypirc",
+    ".pgpass",
+    ".my.cnf",
+    ".htpasswd",
+    ".s3cfg",
+    ".dockercfg",
+    ".docker/config.json",
+    ".kube/config",
+    "kubeconfig*",
     ".mcp.json",
+    // Infrastructure.
+    "*.tfvars*",
+    "*.tfstate*",
+    ".terraformrc",
+    ".vault-token",
+    ".vault_pass*",
+    // Said by the name.
+    "credentials*",
+    "*credentials.json",
+    "secrets*",
+    "secret.txt",
+    "secret.toml",
+    "*secret*.json",
+    "*secret*.yaml",
+    "*secret*.yml",
+    "service-account*.json",
+    "service_account*.json",
+    "token.json",
+    "auth.json",
+    "password*.txt",
+    // Servers' logins, and what was typed in a shell.
+    ".ftpconfig",
+    "sftp-config.json",
+    ".vscode/sftp.json",
+    "filezilla.xml",
+    "wp-config.php",
+    ".*_history",
 ];
 
 /// Asks that may reach the card in one run (R-29).
@@ -373,10 +429,12 @@ impl RunPolicy {
             glob(secret, part)
                 // `*.env` and `*secrets*` name it as `.env` does.
                 || both_match(secret, &part.replace('*', ""))
-                || (start.len() > 1
-                    && start.len() < part.len()
-                    && literal_start(secret).starts_with(start))
-                || (part.contains('*') && opens(part, literal_start(secret)))
+                // The start of its name, when the rest may be its too (not `auth*.ts`).
+                || (both_match(secret, part)
+                    && ((start.len() > 1
+                        && start.len() < part.len()
+                        && literal_start(secret).starts_with(start))
+                        || (part.contains('*') && opens(part, literal_start(secret)))))
         };
         self.secret_files.iter().any(|secret| {
             let secret = parts_of(secret);

@@ -319,24 +319,79 @@ fn a_secret_file_is_refused_and_denied() {
     for (file, pattern) in [
         (".env", ".env*"),
         (".env.local", ".env*"),
-        (".ENVRC", ".envrc"),
+        (".ENVRC", ".env*"),
+        ("prod.env", "*.env"),
+        ("staging.env.local", "*.env.local"),
+        (".dev.vars", ".dev.vars*"),
         ("server.PEM", "*.pem"),
         ("a.key", "*.key"),
+        ("config/master.key", "*.key"),
+        ("a.p8", "*.p8"),
         ("a.p12", "*.p12"),
+        ("a.pfx", "*.pfx"),
+        ("a.pkcs12", "*.pkcs12"),
+        ("a.ppk", "*.ppk"),
+        ("a.jks", "*.jks"),
         ("a.keystore", "*.keystore"),
+        ("login.keychain", "*.keychain"),
+        ("login.keychain-db", "*.keychain-db"),
+        ("a.kdb", "*.kdb"),
+        ("a.kdbx", "*.kdbx"),
+        ("a.psafe3", "*.psafe3"),
+        ("a.ovpn", "*.ovpn"),
         ("id_rsa.pub", "id_rsa*"),
         ("id_ed25519", "id_ed25519*"),
+        ("id_ecdsa", "id_ecdsa*"),
+        ("id_ecdsa_sk", "id_ecdsa*"),
+        ("id_dsa", "id_dsa*"),
+        ("deploy_rsa", "*_rsa"),
+        ("deploy_ed25519", "*_ed25519"),
+        ("deploy_ecdsa", "*_ecdsa"),
+        ("deploy_dsa", "*_dsa"),
         (".npmrc", ".npmrc"),
+        (".yarnrc.yml", ".yarnrc.yml"),
         (".netrc", ".netrc"),
+        ("_netrc", "_netrc"),
         (".pypirc", ".pypirc"),
-        (".git/config", ".git/config"),
-        ("prod.tfvars", "*.tfvars"),
-        ("prod.tfstate", "*.tfstate"),
-        ("kubeconfig.yml", "kubeconfig*"),
+        (".pgpass", ".pgpass"),
+        (".my.cnf", ".my.cnf"),
+        (".htpasswd", ".htpasswd"),
+        (".s3cfg", ".s3cfg"),
+        (".dockercfg", ".dockercfg"),
         (".docker/config.json", ".docker/config.json"),
+        (".kube/config", ".kube/config"),
+        ("kubeconfig.yml", "kubeconfig*"),
+        (".git-credentials", ".git-credentials"),
+        (".git/config", ".git"),
+        (".git/config.worktree", ".git"),
+        (".git/modules/lib/config", ".git"),
+        ("prod.tfvars", "*.tfvars*"),
+        ("prod.tfvars.json", "*.tfvars*"),
+        ("prod.tfstate", "*.tfstate*"),
+        ("prod.tfstate.backup", "*.tfstate*"),
+        (".terraformrc", ".terraformrc"),
+        (".vault-token", ".vault-token"),
+        (".vault_pass.txt", ".vault_pass*"),
         ("credentials", "credentials*"),
+        ("gcp-credentials.json", "*credentials.json"),
         ("Secrets.toml", "secrets*"),
-        ("a.kdbx", "*.kdbx"),
+        ("secret.txt", "secret.txt"),
+        ("secret.toml", "secret.toml"),
+        ("client_secret_12.json", "*secret*.json"),
+        ("db-secret.yaml", "*secret*.yaml"),
+        ("db-secret.yml", "*secret*.yml"),
+        ("service-account.json", "service-account*.json"),
+        ("service_account_1.json", "service_account*.json"),
+        ("token.json", "token.json"),
+        ("auth.json", "auth.json"),
+        ("password.txt", "password*.txt"),
+        ("passwords.txt", "password*.txt"),
+        ("sftp-config.json", "sftp-config.json"),
+        (".vscode/sftp.json", ".vscode/sftp.json"),
+        (".ftpconfig", ".ftpconfig"),
+        ("filezilla.xml", "filezilla.xml"),
+        (".zsh_history", ".*_history"),
+        ("wp-config.php", "wp-config.php"),
         (".mcp.json", ".mcp.json"),
         ("2026.ledger", "*.ledger"),
     ] {
@@ -362,6 +417,57 @@ fn a_secret_file_is_refused_and_denied() {
                     "{name} {path}"
                 );
             }
+        }
+    }
+}
+
+/// AC-15: files whose names only come near a secret's stay open, and so do patterns for them.
+#[test]
+fn an_ordinary_file_is_no_secret() {
+    let policy = policy();
+    for file in [
+        "src/env.rs",
+        "src/environment.ts",
+        "src/auth.ts",
+        "src/secret.rs",
+        "src/password.tsx",
+        "src/token.rs",
+        "design/tokens.json",
+        "src/keychain.rs",
+        "src/history.rs",
+        "settings.py",
+        "database.yml",
+        "package.json",
+        ".gitignore",
+        ".gitattributes",
+        ".github/workflows/ci.yml",
+        "docs/service-accounts.md",
+        "id/rsa.md",
+    ] {
+        let input = json!({"file_path": file});
+        assert_eq!(run(&policy, "Read", input), Decision::Allow, "{file}");
+    }
+    for pattern in [
+        "auth*.ts",
+        "token*.rs",
+        "service*.ts",
+        "password*.tsx",
+        "src/client*",
+        ".github/*",
+        ".github*/*.yml",
+        "*.json",
+        "*.txt",
+        "wp-*.css",
+    ] {
+        for (name, input) in [
+            ("Glob", json!({"pattern": pattern})),
+            ("Grep", json!({"pattern": "x", "glob": pattern})),
+        ] {
+            assert_eq!(
+                run(&policy, name, input),
+                Decision::Allow,
+                "{name} {pattern}"
+            );
         }
     }
 }
