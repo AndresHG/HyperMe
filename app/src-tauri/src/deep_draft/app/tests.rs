@@ -464,7 +464,8 @@ fn the_card_goes_where_the_mail_says() {
 }
 
 /// AC-50 (R-37): whole runs with `marker` in the mail, a tool's arguments and its output, a
-/// question and the reply; one ends well and one breaks off. They run with the caller's log.
+/// question and the reply; one ends well and one breaks off. The caller's log sees the app's own
+/// part; `what_reads_the_agent_logs_nothing` holds the rest.
 pub async fn marked_runs(marker: &str) {
     let file = json!({"file_path": format!("{marker}.md")});
     let question = json!({"questions": [{"question": format!("Is it {marker}?"), "header": "Plan",

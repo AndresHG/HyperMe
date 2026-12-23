@@ -286,6 +286,33 @@ fn no_replay_in_a_workspace_build() {
     }
 }
 
+/// Spec 507 AC-50 (R-37): the privacy test's log does not reach the threads that read the agent,
+/// so what they run writes no line at all.
+#[test]
+fn what_reads_the_agent_logs_nothing() {
+    let core = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../crates/hyperme-core/src/deep");
+    let mut names: Vec<String> = std::fs::read_dir(core)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.is_file())
+        .map(|path| {
+            let name = path.file_name().unwrap().to_string_lossy().into_owned();
+            format!("crates/hyperme-core/src/deep/{name}")
+        })
+        .collect();
+    assert!(names.len() > 3, "{names:?}");
+    names.extend(
+        ["agent.rs", "agent/group.rs", "whole_file.rs"]
+            .map(|name| format!("crates/hyperme-platform/src/{name}")),
+    );
+    for name in names {
+        let text = read(&name);
+        for call in ["tracing", "log::", "println!", "print!(", "dbg!"] {
+            assert!(!text.contains(call), "{call} in {name}");
+        }
+    }
+}
+
 /// Spec 507 AC-9 (R-12): a deep task's program runs in one place of the app, after the record of
 /// the contract check was read, and nothing in the app writes that record or steps round it.
 #[test]
@@ -317,6 +344,10 @@ fn a_deep_task_has_no_way_round_the_record() {
     assert_eq!(run.matches("Ready::Yes(sign_in), Some(").count(), 1);
     assert_eq!(run.matches("Some((program, version))").count(), 1);
     assert_eq!(run.matches("Checked::version_of(").count(), 2);
+    // And it is compared once more after the mail is read, just before it starts.
+    let (_, after) = run.split_once("draft::read_for_reply(").unwrap();
+    let (before_start, _) = after.split_once("RunSpec {").unwrap();
+    assert!(before_start.contains("still(&record, &claude)?;"));
     // A quit drops nothing, so it ends the run itself.
     let main = read("app/src-tauri/src/main.rs");
     let exit = main.split_once("RunEvent::Exit =>").unwrap().1;
