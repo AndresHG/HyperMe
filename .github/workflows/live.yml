@@ -218,6 +218,7 @@ jobs:
             ${{ runner.temp }}/live/ask-box/logs
             ${{ runner.temp }}/live/ask-box/*/*.jsonl
             ${{ runner.temp }}/live/ask-box/*/*.txt
+            ${{ runner.temp }}/live/ask-box/*/*.state
             ${{ runner.temp }}/live-retry/ask-box/logs
             # #1256's ways of opening the panel, and AC-13's marks.
             ${{ runner.temp }}/live/draft-follows
@@ -228,6 +229,19 @@ jobs:
             ${{ runner.temp }}/live-retry/*.marks
             ${{ runner.temp }}/live-retry/ask-box/*/*.jsonl
             ${{ runner.temp }}/live-retry/ask-box/*/*.txt
+            ${{ runner.temp }}/live-retry/ask-box/*/*.state
+            # Run 2h (spec 1049 slice 6): the panel's trees, the frames, Rust's notes and the cursor over
+            # the grip, on the retry too.
+            ${{ runner.temp }}/live/panel6/*/*.jsonl
+            ${{ runner.temp }}/live/panel6/*/*.json
+            ${{ runner.temp }}/live/panel6/*/*.tsv
+            ${{ runner.temp }}/live/panel6/*/*.txt
+            ${{ runner.temp }}/live/panel6/*/*.png
+            ${{ runner.temp }}/live-retry/panel6/*/*.jsonl
+            ${{ runner.temp }}/live-retry/panel6/*/*.json
+            ${{ runner.temp }}/live-retry/panel6/*/*.tsv
+            ${{ runner.temp }}/live-retry/panel6/*/*.txt
+            ${{ runner.temp }}/live-retry/panel6/*/*.png
             # Run 2f's flicks (#1191): the recordings and the rows seen (*.json), the gesture
             # helper's events (*.json.events), the seed's and the title click's errors (*.txt)
             # and the app's logs, on the retry too.

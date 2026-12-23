@@ -1682,7 +1682,8 @@ title = \"Water the plants\"" && until_n 30 bubble_up; then
     front
     for ((n = 1; n <= OPEN_MS_OPENS; n++)); do
       click_hyper "run 2g"
-      until_n 10 sheet_open || say "#   run 2g: $side, open $n: no panel 10 s after the click"
+      # One open missed leaves the side not measured, so the rest would only use the job's time.
+      until_n 10 sheet_open || { say "#   run 2g: $side, open $n: no panel 10 s after the click; no more opens"; break; }
       sleep 0.5
       "$gesture" key escape hid
       until_n 10 sheet_closed || say "#   run 2g: $side, open $n: the panel still open 10 s after Escape"
