@@ -591,11 +591,23 @@ without the soak; a check red then ok is "unreliable" (the run stays green and t
 the tracking issue), red twice is a red night. `live-report.yml`, the only part that may write
 (issues), opens, adds to or closes "Nightly rig is red" for scheduled runs of `master`; R-3 and the
 morning report read `live.yml` from `scripts/nightly-jobs.txt`, red until its first night. A
-quarantined live check is a line `live live <check> …` in `.config/quarantine.txt`. Cost cap 0
+quarantined live check is a line `live live <check> …` in `.config/quarantine.txt`. It
+can turn the job green, not the report the version gate reads: while that check is red or not
+measured, the report ends with an exit other than 0 and every step tagged `live` fails. When it is
+the only red one there is no second try either, and a step on the quarantined check itself is "not
+run" even when it passes (tried on 23 December 2026). Cost cap 0
 USD still. See [design.md 9.2](../../specs/671-test-rig/design.md), with the fixed waits.
+In the first seconds of a start the left button can stay down after a posted click (#1221, cause
+not known): run 2d clicks the fixture once at that moment and the report says how it ended, and
+runs 2b to 2f wait 20 s before their first click of a check. A check that is not green after
+a click that left the button down says `#1221`; the click is not sent again.
 A hand start without the soak (`--no-soak`) ends its report `# exit 0` when every check it ran
 is ok: soak, idle and budgets stay `# SKIP` (not run, never passed) and do not turn the exit line
 red, so the version gate's R-1 can read its live steps (issue 1156).
+- **What is on top comes from the on-screen window list only** (#1244): macOS gives that one front
+  to back; `.optionAll` has no order. `rig-windows list` prints the on-screen windows first, and
+  `window_at` passes over the Dock's full-screen window and the pointer's. A gesture check must hold
+  at any hour: on workdays the morning card rises from 06:00, and Calendar's window ends at 24:00 from 17:00.
 
 **Checks added red** (spec 1049 slice 1, approved by the coordinator on 18 December 2026): a live
 or end to end check may join before the code it checks, failing. It then also goes on

@@ -85,6 +85,8 @@ mkdir -p "$work/look" "$work/run3"
 swiftc -O "$root/scripts/rig-windows.swift" -o "$work/rig-windows" 2> "$work/rig-windows-build.txt" \
   || say "#   scripts/rig-windows.swift did not compile; the window list and captures are not taken"
 rw() { "$work/rig-windows" "$@"; }
+rw list > "$work/order.tsv" 2> /dev/null
+windows_in_order "$work/order.tsv" || say "#   the window list is not front to back: what is over what cannot be told (#1244)"
 # Every real click, double-click and drag goes through `logged_gesture`: before and after it, the
 # window under the point, the app in front, and whether macOS's "Click wallpaper to reveal desktop"
 # window is up (clicks.tsv). After each check, the same for the screen (after-checks.tsv). On the
@@ -93,6 +95,10 @@ rw() { "$work/rig-windows" "$@"; }
 gesture_bin=$gesture
 clicks="$work/clicks.tsv"
 after_checks="$work/after-checks.tsv"
+# #1221: the clicks since the app's last start that left the button down (name_stuck_click); each
+# check of that start that is not green says so by that number.
+stuck_clicks="$work/stuck-clicks.txt"
+: > "$stuck_clicks"
 printf 'ms\tafter check\tgesture\tfront app\twindow at the start\twindow at the end\tprompt before\tprompt after\n' > "$clicks"
 printf 'ms\tcheck\tfront app\tprompt\tfixture frame\n' > "$after_checks"
 last_check=start
@@ -114,6 +120,7 @@ logged_gesture() {
   front=$(front_app)
   # title, dock and minimise find their own point and print it, as the callers read it.
   out=$("$gesture_bin" "$@") || status=$?
+  name_stuck_click "$stuck_clicks" "$*"
   [ -n "$out" ] && printf '%s\n' "$out"
   case "$1" in
     title | dock | minimise) read -r x y <<< "$(printf '%s\n' "$out" | tail -1)" ;;
@@ -266,6 +273,9 @@ trap 'stop; [ -n "$fixture_pid" ] && kill "$fixture_pid" 2> /dev/null; [ -n "$to
 # start_app <name> <scenario text>: starts the rig build with its scenario and the driver's
 # session; fails when the driver did not answer in 60 s.
 start_app() {
+  : > "$stuck_clicks"
+  # shellcheck disable=SC2034 # read by start_click
+  app_started_ms=$(now_ms)
   echo "$2" > "$work/$1.toml"
   # HYPERME_DEV_KEYS=1: a test copy holds the card and sheet keys (Escape) only with it (#845);
   # this script runs only on a hosted runner, where no other HyperMe listens (review 2 of PR 959).
@@ -340,6 +350,12 @@ report_check virtual_input input_verdict "$input" "$output" "$playing"
 
 # --- Run 1: dictations, the secure field, the bubble and the quick sheet ----------------------
 
+# #1221: in the first seconds of a start the left button can stay down after a click, whatever it
+# lands on, 0.3.3 included: 6 of 40 clicks 1.4 to 4.3 s after a start in run 51338850577. None of
+# the 106 clicks made 20 s or more after a start stuck (16, 10 and 80 of them in runs 51331247087,
+# 51338850577 and 51398984539); not proof, since early clicks stuck only 2 times in 80 in the last.
+# A check about something else waits this long after its start before its first real click.
+SETTLED_S=20
 keys=""
 for i in $(seq 0 $((MIN_DICTATIONS - 1))); do
   keys="$keys
@@ -783,6 +799,7 @@ delay_ms = 120
 [cleanup]
 text = \"$cleaned\""; then
   if dock_why=$(open_correction); then
+    sleep "$SETTLED_S" # #1221
     # The fixture is raised once, so only after Home has come up (#1244).
     until_n 10 home_up || say "#   run 2b: Home not in front over the fixture's field at rest in about 30 s"
     home_frame=$("$gesture" frame "$pid" 2>&1)
@@ -889,10 +906,20 @@ calendar_recorder="const g = document.querySelector('.grid'); const r = window._
     r.frames.push([Math.round(performance.now()), Number(g.dataset.start), Math.round(top * 1000) / 1000]); requestAnimationFrame(tick); };
   requestAnimationFrame(tick); return true"
 # flick_record <recorder> <selector> <dy> <out>: the recorder on, a flick at the middle of that
-# element, 2 s for the momentum and the settle, the recorder off; the recording in <out>.
+# element, 2 s for the momentum and the settle, the recorder off; the recording in <out>. The
+# morning card (it rises on a start from 06:00) can lie over Home's middle and take the flick, so
+# it is dismissed first; any other window there is named, its list kept (run 51259004857).
 flick_record() {
   local at posted
+  if page_has pill "Good morning"; then
+    clear_pill
+    until_n 5 card_gone || say "#   run 2f: the morning card is still shown 5 s after it was dismissed"
+  fi
   at=$(flick_point "$2") || { echo "no point for $2"; return 1; }
+  rw list > "$4.windows.tsv" 2> /dev/null
+  # shellcheck disable=SC2086 # the point's "x y"
+  flick_on_home "$4.windows.tsv" "$pid" $at \
+    || say "#   run 2f: under the flick on $2 at $at is $(window_at "$4.windows.tsv" $at), not Home"
   js home "$1" > /dev/null
   # shellcheck disable=SC2086 # the point's "x y"
   "$gesture" scroll $at "$3" 0.125 > "$4.events" 2>&1 || { echo "gesture scroll: $(tail -1 "$4.events")"; return 1; }
@@ -942,6 +969,7 @@ features = [\"gmail\", \"calendar\"]"; then
   if ! until_n 20 home_is_open || ! until_n 15 history_shown; then
     say "#   run 2f: Home did not open on History"
   else
+    sleep "$SETTLED_S" # #1221
     "$gesture" title "$pid" > "$flick/title.txt" 2>&1 || say "#   run 2f: Home's title strip not clicked: $(tail -1 "$flick/title.txt")"
     sleep 1
     # Pages of 50 come as the end comes near: the list long enough for a flick from deep in it.
@@ -962,7 +990,9 @@ features = [\"gmail\", \"calendar\"]"; then
     fi
     js home "location.hash = 'calendar'; return true" > /dev/null
     if until_n 15 grid_shown; then
-      flick_record "$calendar_recorder" .grid 60 "$flick_cal" || calendar_why="not recorded"
+      calendar_window=$(js home "const g = document.querySelector('.grid'); return g.dataset.start + ' ' + g.dataset.hours" | jq -r .)
+      # shellcheck disable=SC2086 # the window's first hour and its hours
+      flick_record "$calendar_recorder" .grid "$(calendar_flick_points $calendar_window)" "$flick_cal" || calendar_why="not recorded"
     else
       calendar_why="no hour grid on Calendar in 15 s"
     fi
@@ -1006,10 +1036,20 @@ features = [\"gmail\", \"calendar\"]"; then
   elif ! until_n 30 bubble_up; then
     say "#   run 2d: no bubble window of the app on screen in 30 s"
   else
+    # #1221: the wait below must not hide the fault, so one click on the fixture's field looks for
+    # it at that moment, in every run, and the report says how it ended.
+    # shellcheck disable=SC2046 # the field's "x y"
+    start_click $(field_centre) "$stuck_clicks" "$work/start-click.txt"
+    # The mail row's check is about the mail row, so it clicks a settled app.
+    sleep "$SETTLED_S"
+    until_n 10 bubble_up || say "#   run 2d: no bubble window of the app on screen 10 s after the wait"
     hover_bubble=$(bubble_centre "$work/windows.tsv" "$pid")
     # shellcheck disable=SC2086 # the bubble's "x y"
     "$gesture" click $hover_bubble
-    until_n 10 panel_read || say "#   run 2d: no window titled $PANEL_TITLE 10 s after a click on Hyper"
+    until_n 10 panel_read || {
+      say "#   run 2d: no window titled $PANEL_TITLE 10 s after a click on Hyper"
+      keep_missing_panel hover first
+    }
     cp "$work/panel/tree.jsonl" "$hover/opened.jsonl" 2> /dev/null
     mail=$(panel_row "$work/panel/tree.jsonl" mail)
     if [ -n "$mail" ] && at=$(panel_point "$work/panel/tree.jsonl" "row:$mail"); then
@@ -1046,6 +1086,7 @@ features = [\"gmail\", \"calendar\"]"; then
       sleep 0.5
     }
     front
+    keep_after_click first
     from=$(wc -l < "$flog")
     # shellcheck disable=SC2086 # the bubble's "x y"
     "$gesture" click $hover_bubble
@@ -1107,6 +1148,7 @@ features = [\"gmail\", \"calendar\"]"; then
       fi
     else
       say "#   run 2d: no window titled $PANEL_TITLE 10 s after a click on Hyper, for the panel's keys"
+      keep_missing_panel hover keys
     fi
   fi
   stop
@@ -1115,6 +1157,7 @@ elif [ -n "${RIG_READER:-}" ]; then
   say "#   run 2d: the rig build's driver did not answer in 60 s"
 fi
 data_dir=""
+say "#   $(start_click_verdict "$work/start-click.txt")"
 report_check panel_mail_row_hover hover_verdict "$hover"
 report_check panel_menu_keys menu_keys_verdict "${menu_keys:-$work/menu-keys}"
 
@@ -1153,6 +1196,8 @@ text = \"$cleaned\"
 title = \"Water the plants\""; then
   mkdir -p "$ask_box"/{focus,release,box,escape,outside,paste,key} "$work/panel"
   if until_n 30 bubble_up; then
+    sleep "$SETTLED_S" # #1221
+    until_n 10 bubble_up || say "#   run 2e: no bubble window of the app on screen 10 s after the wait"
     box_bubble=$(bubble_centre "$work/windows.tsv" "$pid")
     # open_panel <folder>: a real click on Hyper, the panel read into <folder>/opened.jsonl.
     open_panel() {
@@ -1405,7 +1450,7 @@ if HYPERME_NO_WALKTHROUGH=1 start_app run2c "$warm_scenario"; then
     mkdir -p "$work/run2c"
     invoke key key_set "{\"role\":\"commands\",\"key\":\"rig-test-key\",\"provider\":\"$scored\"}"
     answer key > "$work/run2c/key.json"
-    sleep 3
+    sleep "$SETTLED_S" # #1221
     front
     # The dictation key: a dictation, whose cleanup request says the press landed. A count not
     # read leaves the window empty, so the verdict is red, never widened (review).
