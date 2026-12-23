@@ -16,9 +16,9 @@ still veto. The slices are in
 policy), 2 (the Claude Code adapter) and 4 (the runner and the contract check), each on a local branch on top of the
 one before (`feat/507-deep-run-policy`, `-adapter`, `-runner`), with no pull request until 0.3.4 is out. Slice 3 is a draft, PR #1258, also after 0.3.4.
 Two security reviews and the verifier went through 1, 2 and 4, with fakes only. **The contract check has now run on the real Claude Code,
-2.1.352, on the owner's yes: all 36 rows hold, twice** (AC-58, AC-67; section 8, "The contract check on the real program"). **Not done:** the full mutation
-run, on the pull request. **Under way: slice 5,** a deep draft in the app with every ask refused, on a
-local branch on top of slice 3's (`feat/507-deep-draft`). In slice 8, count the harmless searches refused because of one long word beside a row of marks.
+2.1.352, on the owner's yes: all 38 rows hold, twice, on slice 6's code** (AC-58, AC-67; section 8, "The contract check on the real program"). **Not done:** the full mutation
+run, on the pull request. **Written too: slices 5** (a deep draft in the app, every ask refused) **and 6** (its other endings), on
+local branches on top of slice 3's (`feat/507-deep-draft`, `feat/507-deep-endings`), reviewed; their end-to-end checks have never run on a hosted Mac. In slice 8, count the harmless searches refused because of one long word beside a row of marks.
 **Small things left in the code, none lets a secret out:** patterns such as `routes/$*.tsx`, and a switch written as text (`"-i": "true"`), are refused for nothing; the property test meets a link inside a pattern only
 with many more cases than its usual 4,000 (a unit test covers it); contract rows for a pattern that is only a link's name.
 **A limit of section 6 to remember:** the copy check compares 20 characters at a time, so shorter pieces read with different tools can be put together.
@@ -919,7 +919,8 @@ stand-in model: no login, no spend. The first full runs held 34 of 35 rows. The 
 said the project's `CLAUDE.md` is read by itself. With `--restricted` it is not; without that flag it is, and P-2 says why the
 flag stays. We don't know why P-1 saw otherwise. The row and the fake now say what the real program does, the task asks for the
 file, and two more runs held 35 of 35. A row was added after a review (a read brings no rules with it), and the check ran again on
-the code of slice 5: 36 of 36, twice. Any later change to a file of the fingerprint asks for one more run.
+the code of slice 5: 36 of 36, twice. Slice 6 added a refused sign-in and a reached limit, whose names the real program gives
+as the fake does: 38 of 38, twice. Any later change to a file of the fingerprint asks for one more run.
 
 | Asked | Seen on 2.1.352 |
 | --- | --- |
