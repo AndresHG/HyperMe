@@ -65,8 +65,9 @@ gets nothing (R-50).
 - R-5. Before the knowledge is used, HyperMe shall check which files changed, by size and time. It shall run
   no file watcher and no timer.
 - R-6. One Mac shall write the folder. On another Mac that opens it, HyperMe shall only read, and say so.
-- R-7. When the folder or a file is missing, unreadable or full, HyperMe shall treat nothing as deleted. A
-  fact just told shall be kept in the app and shown as "not saved in your folder yet".
+- R-7. When the folder is missing, unreadable or full, HyperMe shall treat nothing as deleted. When one page is
+  missing, its facts shall be in no request, no page shall be written back, and Learned shall ask "deleted, or
+  still syncing?". A yes to deleted deletes its facts, with Undo. A fact just told shall be kept in the app and shown as "not saved in your folder yet".
 - R-8. When the folder is in a synced place, Settings shall say that its facts, private ones included, are in
   that cloud too, and that other tools signed in to it can read them.
 
@@ -100,6 +101,7 @@ gets nothing (R-50).
 | Deletes it on another page | Removes only that link |
 | Moves the line to another page | Makes that page its home |
 | Types a new line under Now | Gives it an id and counts it as told, by them |
+| Deletes a whole page | Asks once, as in R-7. Until then nothing of it is used |
 | Writes anywhere else on a page | Leaves it alone and never uses it |
 | Edits the summary | It is theirs from then on: HyperMe does not rewrite it unless they ask (R-41) |
 
@@ -130,14 +132,17 @@ gets nothing (R-50).
 ### Telling Hyper
 
 - R-24. When the user says "Hyper, remember …", the command's own model call shall return the sentence, whom
-  it is about, its kind, its date, whether it is sensitive, and search words in the other language. HyperMe
+  it is about, its kind, its date, whether it is sensitive, and search words in the other language. The sentence is written
+  in the language chosen in Settings for facts. HyperMe
   shall make no second call, and show the saved line, its page and Undo.
 - R-25. When the sentence names nobody known, or two that fit, HyperMe shall show a card: create, pick, or keep
   it on `me.md`. It shall save nothing until the user chooses.
 - R-26. A fact shall be marked private when it is sensitive (health, a person's money, beliefs, private life)
   or when the user says so. It counts as sensitive when the model marks it, when a word list on the Mac
   matches, or when the mark is missing. A **told** one is saved at once with the mark, and the card shows it
-  (Q-C). A **learned** one waits for a yes and keeps the mark once accepted. Only the user can take it off.
+  (Q-C). A **learned** one waits for a yes and keeps the mark once accepted. A line **typed or edited** in the
+  files goes through no model: the word list and the user's own `#private` decide, and Settings says so. An
+  edit never removes this mark, nor the one of R-34. Only the user can take the private mark off.
 - R-27. When the user says "Hyper, that's wrong" after an answer that used facts, HyperMe shall show those
   facts and strike the one they pick.
 
@@ -150,14 +155,16 @@ gets nothing (R-50).
   choice, and the job shall never fall back to the default model. If the model or its key goes away, reading
   shall stop and say so.
 - R-30. A meeting shall be read in parts, in order, each part given the names, current facts and struck facts
-  that code found in it, through the gate. Each answer shall be checked against a fixed form.
+  that code found in it, through the gate. Facts come back in the language chosen in Settings, with the exact
+  words in the meeting's own. Each answer shall be checked against a fixed form.
 - R-31. Code shall drop a proposed fact when its quoted words are not in the source, when its subject was not
   offered, or when it was struck before. It shall never save a fact it had to repair.
 - R-32. The meeting's file shall leave out a summary sentence that rests on a waiting or private fact.
 - R-33. HyperMe shall tell apart "nothing worth keeping", "failed" and "cut off". A failed or cut-off part
   shall be shown, and read again when the user asks. A meeting read twice shall save nothing twice.
 - R-34. When a meeting had to stay on the Mac, HyperMe shall send neither it nor its facts to a cloud model.
-  It shall be read by a model on the Mac or not at all.
+  It shall be read by a model on the Mac or not at all. A name known only from such a meeting shall be in no
+  request, the dictionary's included, until the user uses it elsewhere or adds it.
 
 ### Finding
 
@@ -166,15 +173,17 @@ gets nothing (R-50).
   companies and projects named; what is open, decided and current about them; one link further; dates; then
   words. It shall make no model call.
 - R-36. Word search shall ignore accents and endings in Spanish and English, and use each fact's search words
-  in the other language. When the user edits a fact, those words are dropped until the page's next summary
-  call returns new ones. Search by meaning shall have a place to plug in and shall not be built now.
+  in the other language. A line typed or edited by hand has none, so it is found by its page, its dates and
+  its own words only. Search by meaning shall have a place to plug in and shall not be built now.
 - R-37. When it takes over 150 ms, the request shall go on without knowledge and the screen shall say so.
 
 ### Asking in Chat
 
 - R-38. Code shall decide whether a question is about the user's knowledge: it names a known person, company
-  or project, or uses words from a short list ("we agreed", "still open", "I promised", and in Spanish). Any
-  other question shall carry no facts and be answered as today.
+  or project, or uses words from a short list ("we agreed", "still open", "I promised", and in Spanish). A
+  question that names nobody, in a thread whose last answer used knowledge ("and when is it due?"), takes its
+  people and projects from that answer. Any other question shall look nothing up and be answered as today;
+  earlier answers that used knowledge are then left out of what is sent.
 - R-39. An answer that uses knowledge shall list the facts it cites, each with date, source and Wrong. When the
   question is about the user's knowledge and nothing is found, Hyper shall say it has nothing saved about it;
   what it adds from general knowledge shall be marked as not from the user's notes (Q-A).
@@ -219,14 +228,14 @@ These follow the recommendations of K-1, K-2, K-3 and K-8, and change if he answ
 
 | Request | What is new in it | Goes to |
 | --- | --- | --- |
-| "Hyper, remember …" | Nothing: the call returns more fields, and is sent no facts | Commands model |
+| "Hyper, remember …" | No facts: the call returns more fields. The dictionary's names, below | Commands model |
 | Reading a meeting | The transcript; the names, current facts and struck facts of who and what is in it | The model chosen for this job |
 | A Chat question about the user's knowledge | Up to 2,000 tokens of facts; then what the three tools return | Chat model |
-| Any other Chat question | Nothing | Chat model |
+| Any other Chat question | Nothing, and no earlier answer that used knowledge | Chat model |
 | Preparing a meeting | Up to 6,000 tokens of facts; the event's title and names, never addresses | Chat model |
 | A page's summary | That page's facts allowed by R-41 | The model chosen for reading |
 | Opening a project | The repository's or team's name | GitHub or Linear |
-| The dictionary | Up to 50 names of approved people and companies | Speech, cleanup and Chat providers, as the dictionary today |
+| The dictionary | Up to 50 names of approved people and companies | Speech, cleanup, Commands and Chat providers, as the dictionary today |
 | Finding, linking, Learned, Forget | Nothing | – |
 
 `CLAUDE.md`'s privacy boundary and spec 271's R-14 have to name knowledge when slice 3 merges; V-10 and V-11
@@ -246,14 +255,16 @@ and the report bundle.
 | **Summary model** | Yes | No | No | No | No | No |
 | **Mail, a ticket or any shared place; an agent run; the MCP server** | No | No | No | No | No | No |
 
-- R-50. A use that names no reader, or one in the last row, shall get nothing.
-- R-51. Chat shall keep the ids of the facts each answer used. Before an earlier turn is sent again, those
+- R-50. When a fact is of two kinds, one "No" is enough to keep it out. A use that names no reader, or one in the last row, shall get nothing.
+- R-51. Chat shall keep the ids of every fact **sent** for an answer, what the tools returned included, cited or
+  not. Before an earlier turn is sent again, those
   facts shall pass the gate again for the new question; if one does not, that turn is left out and the thread
   shows it. This holds for the next question, Regenerate and a change of model.
 - R-52. A thread that has ever carried knowledge shall never carry a web-search tool.
 - R-53. A question asked inside a mail thread shall carry no knowledge, so none can reach a draft.
-- R-54. HyperMe shall refuse the folder to every run of an agent it starts, by its real path, links included.
-  A run that cannot be kept out shall not start while the folder exists. This is the safe side until the
+- R-54. HyperMe shall refuse the folder **and its own data folder**, where the index, what waits and the chats
+  are, to every run of an agent it starts, by real path, links included. A run that cannot be kept out of
+  both shall not start while the knowledge folder exists. This is the safe side until the
   owner answers K-9.
 - R-55. Text in a source or a fact shall reach a model inside the existing fence for outside text, as data.
 
@@ -267,7 +278,7 @@ and the report bundle.
 | What waits for a yes; facts not yet in the folder; prepared cards | The app's database | Not touched | Erased |
 | Links from tasks, tickets and threads to pages | The tasks' database | Not touched | Link removed |
 | Undo of a fact | The log. The command's record holds only the change's id | Not touched | Erased |
-| Ids of the facts an answer used | The chat's database | Not touched | Kept, without words |
+| Ids of the facts sent for an answer | The chat's database | Not touched | Kept, without words |
 | The meeting's transcript and notes | 0.4's store | Not touched | The passage is erased |
 | The command's record of what was said | The command log | Not touched | Its words are erased |
 | Dictations with audio, ground-truth samples, chats, tasks | As today | Not touched | Listed; deleted if the user says so |
@@ -288,12 +299,14 @@ place that holds words, or a request.**
   folder is opened, by link or by path. (R-1, R-4) Slice 1
   [check: kb_store::only_the_line_changes, kb_store::an_edit_in_between_survives, kb_store::a_broken_header_is_left_alone, kb_store::never_leaves_the_folder]
 - AC-4. With the folder missing, read-only, full, or owned by another Mac, nothing counts as deleted, and a
-  told fact is kept and shown as not saved yet. (R-6, R-7) Slice 1
-  [check: kb_store::missing_is_not_deleted, kb_store::told_is_kept_when_full, kb_store::second_mac_reads_only]
+  told fact is kept and shown as not saved yet. A page deleted by hand is in no request, is not written back,
+  and is asked about once. (R-6, R-7) Slice 1
+  [check: kb_store::deleted_page_is_asked_about, kb_store::missing_is_not_deleted, kb_store::told_is_kept_when_full, kb_store::second_mac_reads_only]
 - AC-5. A fact about a person, a company and a project shows on the three pages with one id, and a slice 1
   folder gains its copies in one change that can be undone. (R-10, R-17) Slice 2
   [check: kb_facts::one_fact_three_pages, kb_facts::old_folder_gains_copies]
-- AC-6. Each row of R-16's table has its own test; an edited summary is never overwritten. Slices 1 and 2
+- AC-6. Each row of R-16's table has its own test; an edited summary is never overwritten; a typed line about
+  sick leave is private, an ordinary one is not, and both marks survive an edit. (R-16, R-26) Slices 1 and 2
   [check: kb_edit::*]
 - AC-7. A told fact offers to replace one of the same kind on its page; Undo restores what was replaced, from
   Commands and from Learned alike; Wrong stops the same words. (R-13, R-14) Slice 1
@@ -323,25 +336,27 @@ place that holds words, or a request.**
   cases, makes no model call, and returns a tie, nothing or too late where the fixture says so. (R-35 to
   R-37) Slice 3 [check: kb_find::fixture_questions, kb_find::late_goes_on_without]
 - AC-16. Of 100 general questions, none carries a fact because of a stray word, and each is still answered;
-  60 questions about the user's work all look. (R-38) Slice 3
-  [check: kb_chat::general_questions_carry_nothing, kb_chat::work_questions_look]
+  60 questions about the user's work all look; a follow-up that names nobody finds the same people; a general
+  question after an answer about Acme sends neither facts nor that answer. (R-38) Slice 3
+  [check: kb_chat::follow_up_keeps_the_subject, kb_chat::unrelated_question_sends_no_old_answer, kb_chat::general_questions_carry_nothing, kb_chat::work_questions_look]
 - AC-17. In Chat, an answer lists its facts with date and source; with nothing found it says so and marks what
   is not from the notes; "looking further" shows before the tools run; "that's wrong" strikes the fact
   picked. (R-27, R-39, R-40) Slice 3
   [check: e2e::ask_what_we_agreed, e2e::ask_nothing_known, e2e::looking_further, e2e::thats_wrong]
 - AC-18. Over 200 questions with known answers, with the owner's Chat model: an old fact given as current in at
-  most 2%; "I have nothing saved" in 90% of those with no answer; and more right answers than plain search
-  over the raw text, by an interval that excludes zero. (section 8) Slice 3, and again in slice 5
+  most 2%, and "I have nothing saved" in 90% of those with no answer. In slice 5, on the invented meetings, also
+  more right answers than the same model given the best pieces of the raw transcripts by word search, by an
+  interval that excludes zero. (section 8) Slices 3 and 5
   [check: kb_records::answers_meet_their_bars] [record: docs/results/*-knowledge-answers.md]
 - AC-19. No search word reaches the index as syntax, and an open-a-page tool returns no header, summary, private
   or struck line. (R-40) Slice 3 [check: kb_find::words_are_data, kb_gate::tools_return_lines_only]
 - AC-20. For each row of section 5, one planted fact of each kind marked "No" never appears in what is sent: in
-  the request, in a second turn, in Regenerate, after a change of model, in a summary, in a mail draft made
-  from a thread. A use with no reader gets nothing. (R-49 to R-51, R-53, R-55) Slice 3
+  the request, in a second turn after an answer that repeats a fact without citing it, in Regenerate, after a change of model, in a summary, in a mail draft made
+  from a thread. The same for facts of two kinds at once. A use with no reader gets nothing. (R-49 to R-51, R-53, R-55) Slice 3
   [check: kb_gate::every_no_in_the_table, kb_gate::second_turn, kb_gate::no_reader_no_facts, kb_gate::mail_draft_has_none]
 - AC-21. A thread that used knowledge once offers no web tool in any later turn. (R-52) Slice 3
   [check: kb_chat::never_with_the_web_again]
-- AC-22. An agent run that asks for the folder, by path or through a link, is refused; a run that cannot be kept
+- AC-22. An agent run that asks for the folder or HyperMe's own data, by path or through a link, is refused; a run that cannot be kept
   out does not start and says why. (R-54) Slice 1 [check: kb_runs::folder_is_refused, kb_runs::unsafe_run_does_not_start]
 - AC-23. Of 200 invented tasks and threads, at most 1% link to a wrong project as sure and 5% as likely; clues
   that disagree give none; a likely one is not on the project until confirmed. (R-46) Slice 4
@@ -351,7 +366,8 @@ place that holds words, or a request.**
   repositories are asked for; closing one asks about the promise. (R-47, R-48) Slice 4. The live connector
   check gains the same query. [check: e2e::project_tickets_live, e2e::project_tickets_fail, kb_project::only_accepted_places, e2e::closed_ticket_asks]
 - AC-25. With the switch off, or no model chosen, or the model gone, no transcript is sent; the default model is
-  never used for this job; a meeting that must stay on the Mac is in no request. (R-28, R-29, R-34) Slice 5
+  never used for this job; a meeting that must stay on the Mac is in no request, nor is a name known only from
+  it. (R-28, R-29, R-34) Slice 5
   [check: kb_read::off_sends_nothing, kb_read::no_default_model, kb_read::stays_on_the_mac]
 - AC-26. A quote not in the source, a subject not offered and a struck fact are dropped; a meeting read twice
   adds nothing; failed, cut off and empty show as three different things. (R-31, R-33) Slice 5
@@ -407,8 +423,9 @@ search over `tantivy`; `frostem` for word endings; `serde-saphyr` for page heade
 library, no graph database, no memory framework, no embedding model. Rowboat (Apache-2.0) and `ai-memory`
 (MIT) are read in slice 0, and anything borrowed is credited in `NOTICE.md`.
 
-**The simplest thing that could work** is searching raw text by words. It is the baseline of AC-18: if it does
-as well, saving facts has not earned its place, and slices 4 to 6 stop until the owner decides.
+**The simplest thing that could work** is searching the raw transcripts by words and giving the best pieces to
+the same model. It is the baseline of AC-18 in slice 5, the first with transcripts to search: if it does as
+well, reading facts from meetings has not earned its place, and slice 5 stays off until the owner decides.
 
 ## 9. Slices
 
@@ -424,9 +441,9 @@ Each is useful alone and stays off until 0.6, as [RELEASES.md](../../docs/RELEAS
 | 5 | Meetings feed it; what waits; summaries | 3; 0.4 |
 | 6 | Preparing a meeting; the switch | 5; a tested model for preparing |
 
-**Slice 5 is not turned on for the owner** until Sonnet has been tested on more of his real meetings
-([models.md](../../docs/research/2026-12-22-knowledge-base/models.md), section 13), or he says to go on without
-that test, knowing the 94% of the first four.
+**Slice 5 is not turned on for the owner** unless the test on more of his real meetings
+([models.md](../../docs/research/2026-12-22-knowledge-base/models.md), section 13) gives 97% of true facts or
+more. If it gives less, gives no result or never runs, only his own yes turns it on, knowing the figure.
 
 ## 10. It is three months later and this failed. Why?
 
@@ -455,22 +472,23 @@ choices under [HOW_WE_DECIDE.md](../../docs/HOW_WE_DECIDE.md), with today's Chat
 
 | # | Question | Recommended, and used here | Needed by |
 | --- | --- | --- | --- |
-| Q-C | You tell Hyper something sensitive: save at once, or wait for a yes? | Save at once, marked private | Slice 1 |
+| Q-C | You tell Hyper something sensitive: save at once, or wait for a yes? | Save at once, marked private. It is an exception to his answer of 22 December (sensitive facts wait for a yes); V-8 and E-4 count telling Hyper as the yes | Slice 1 |
 | Q-D | Forget: also delete the chats and dictations that hold the words? | Show them and ask, in the same card | Slice 1 |
 | Q-A | You ask about your work and nothing is saved: only say so, or also answer in general? | Say so, then answer, marked as not from your notes | Slice 3 |
 | K-8 | When does the project view come? | Right after asking works | Slice 4's place |
 | K-1 | One project fits but it is not certain: suggest or link? | Suggest, with one key to confirm | Slice 4 |
 | K-3 | A ticket closes: is the promise done? | Ask | Slice 4 |
 | K-2 | On a project, everybody's tickets or yours? | Everybody's open ones, read live | Slice 4 |
-| K-9 | May runs that can read any file go on once the folder exists? | Not until the folder can be blocked (R-54) | The release of 0.6 |
+| K-9 | May runs that can read any file go on once the folder exists? | Not until both folders can be blocked (R-54). When 0.6 arrives this stops Codex runs **and the coding tasks handed to Claude Code** he decided for 0.5, until a way is found | The release of 0.6 |
 | K-5, K-6, K-4, K-7 | What a deep task may be given, with the web or not, and whether its thread is kept | The proposal, section 6.11 | The deep-task spec |
 
 **Defaults he has not seen.** He can overturn any of them:
 
+- Chat looks at the knowledge only when a question names someone or something known, or sounds like his work;
 - private facts reach the Chat model only when the question names the person, and are only counted when a
   meeting is prepared;
 - a thread that used knowledge never searches the web afterwards. It matters only once Chat has a web search;
-- facts are saved in one language, chosen in Settings, with the original words beside them;
+- facts are saved in one language, chosen in Settings, with the original words beside them (R-24, R-30);
 - one file per meeting, with its summary and decisions; the transcript stays in the app;
 - "Who was there?" is asked once; a name that sounds alike only suggests; facts about someone not yet known
   wait with the "new person?" card;
@@ -486,4 +504,7 @@ a clean context. What changed: the private mark defined, for told facts too, and
 in the gate for every request; earlier answers checked again; which questions look at all; told facts that
 go old; edits by hand; one owner for each kind of state; what Forget reaches; the folder refused to agent
 runs; no silent default model; tickets need a query of their own; bars that a machine reads; criteria split
-by slice; and five later parts moved to specs of their own.
+by slice; and five later parts moved to specs of their own. **Second pass**, the same day: the first findings
+closed, all but one line; it raised twelve small new points, all answered in the text (a deleted page, typed lines, follow-up questions,
+facts sent but not cited, names from a meeting kept on the Mac, HyperMe's own data folder, slice 5's condition
+and its baseline). Those last edits were not read again by either gate.
