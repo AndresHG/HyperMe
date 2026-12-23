@@ -719,12 +719,16 @@ fn pieces(pattern: &str) -> Option<Vec<String>> {
         }) {
             return None;
         }
+        // A list is cut at spaces, at commas or at both, and a name may hold either.
+        let (space, comma) = (char::is_whitespace, |c| c == ',');
         pieces.extend(
             pattern
-                .split(|c: char| c.is_whitespace() || c == ',')
+                .split(|c| space(c) || comma(c))
+                .chain(pattern.split(space))
+                .chain(pattern.split(comma).map(str::trim))
                 .chain([pattern.as_str()])
                 .map(|piece| piece.trim_start_matches('!').to_owned())
-                .filter(|piece| piece.contains(|c: char| !c.is_whitespace() && c != ',')),
+                .filter(|piece| piece.contains(|c: char| !space(c) && !comma(c))),
         );
     }
     pieces.sort();

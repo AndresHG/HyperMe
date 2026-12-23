@@ -164,7 +164,12 @@ fn odd_pattern() -> impl Strategy<Value = (String, Vec<String>)> {
         1 => climbs.prop_map(|a| (a.clone(), vec![a])),
         3 => one().prop_map(|a| (a.clone(), vec![a])),
         1 => (one(), one()).prop_map(|(a, b)| (format!("{{{a},{b}}}"), vec![a, b])),
-        1 => (one(), one()).prop_map(|(a, b)| (format!("{a} {b}"), vec![a, b])),
+        // What cuts at a space cuts a name that holds one too.
+        1 => (one(), one()).prop_map(|(a, b)| {
+            let list = format!("{a} {b}");
+            let cut = list.split(' ').map(str::to_owned).collect();
+            (list, cut)
+        }),
         1 => (one(), one()).prop_map(|(a, b)| (format!("{a},{b}"), vec![a, b])),
     ]
 }

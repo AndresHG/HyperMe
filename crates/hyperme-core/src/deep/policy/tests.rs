@@ -888,6 +888,28 @@ fn odd_names_of_the_project_are_read() {
     }
 }
 
+/// AC-50d: found by the properties: in a list of patterns, a link with a space in its name.
+#[test]
+fn a_link_with_a_space_in_a_list_is_looked_up() {
+    for (pattern, link) in [
+        ("My Drive,src", "My Drive"),
+        ("src, My Drive", "My Drive"),
+        ("src My,Drive", "My,Drive"),
+    ] {
+        for (name, input) in [
+            ("Glob", json!({ "pattern": pattern })),
+            ("Grep", json!({"pattern": "x", "glob": pattern})),
+        ] {
+            let links = [(link, "/work/outside")];
+            assert_eq!(
+                decide_linked(&policy(), name, &input, &Seen::default(), &links),
+                Decision::Refuse(Refusal::OutsideFolders),
+                "{name} {pattern}"
+            );
+        }
+    }
+}
+
 /// AC-15: `@(..)` is `..` to some searches, and `type` is a word.
 #[test]
 fn a_search_takes_no_other_kind_of_pattern() {
