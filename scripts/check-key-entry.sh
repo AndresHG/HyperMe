@@ -10,8 +10,11 @@
 #
 #   1. A `security` password command with the name of one of HyperMe's entries on its line or the
 #      six after it fails, always.
-#   2. A name can hide behind a variable, so every other line with such a command is counted in
-#      .config/security-tool.txt; a file that is not there, or whose count differs, fails.
+#   2. A name can hide behind a variable, so every line with such a command is counted in
+#      .config/security-tool.txt: a file that is not there, or whose count differs, fails. So does
+#      a listed file that gives a "service" variable the name of one of the entries.
+#
+# In a listed file it cannot see a name under any other variable, or one put together from pieces.
 #
 # Exits 1 with one line per problem. scripts/test-check-key-entry.sh tests it.
 set -eu
@@ -22,7 +25,9 @@ list="$root/.config/security-tool.txt"
 commands='(find|add|delete|set)-(generic|internet)-password|dump-keychain|security export|security -i|Keychain::new\('
 # The services HyperMe, HyperMe Dev and ai.hyperme.connector, and the account all of them use. The
 # test copy's connector entry has that account too, and is not one of them.
-entries="HyperMe keys|[\"']HyperMe( Dev)?[\"']|-s *HyperMe|[\"']ai[.]hyperme[.]connector[\"']|-s *ai[.]hyperme[.]connector( |\$)"
+service='(HyperMe( Dev)?|ai[.]hyperme[.]connector)([^.A-Za-z0-9_-]|$)'
+entries="HyperMe.? keys|[\"']$service|-[sl] *$service"
+names="[Ss](ervice|ERVICE)[^=]*= *[\"']?$service"
 # Its hosted-runner guard is beside the command, and the keys it writes are invented.
 hosted=.github/workflows/idle-compare.yml
 fail=0
@@ -49,6 +54,10 @@ while IFS= read -r file; do
       }' "$root/$file")
     for n in $hits; do
       problem "$file:$n reaches one of HyperMe's Keychain entries through the security tool: ask for the key without showing it, or use KeychainStore"
+    done
+    hits=$(NAMES="$names" awk '$0 ~ ENVIRON["NAMES"] { print NR }' "$root/$file")
+    for n in $hits; do
+      problem "$file:$n names one of HyperMe's Keychain entries in a file that uses the security tool"
     done
   fi
   count=$(grep -cE "$commands" "$root/$file")

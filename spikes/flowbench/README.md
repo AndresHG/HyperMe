@@ -349,7 +349,7 @@ target/release/flowbench --commands --runs 1 \
   --fields openai:gpt-6.1-terra:none \
   --fields anthropic-messages:claude-haiku-5-5:off \
   --fields anthropic-messages:claude-haiku-5-5:low \
-  --fields anthropic-messages:claude-sonnet-5-5:between-tools
+  --fields anthropic-messages:claude-sonnet-5-5:between-tools )
 ```
 
 A row whose key you leave empty (just press Enter) is not run: the console and the report say

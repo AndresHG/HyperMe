@@ -48,6 +48,10 @@ for command in \
   "security find-generic-password -s 'HyperMe Dev' -w" \
   'security find-generic-password -a "HyperMe keys" -w' \
   'security find-generic-password -s ai.hyperme.connector -a google-client -w' \
+  'k=$(security find-generic-password -w -s ai.hyperme.connector)' \
+  'Run `security find-generic-password -s ai.hyperme.connector`.' \
+  'security find-generic-password -a HyperMe\ keys -w' \
+  'security find-generic-password -l HyperMe -w' \
   'security add-generic-password -U -A -s HyperMe -a x -w y' \
   'security set-generic-password-partition-list -S apple-tool: -s HyperMe'; do
   fresh
@@ -83,6 +87,12 @@ fresh
 echo 'let store = Keychain::new(SERVICE, "security");' >"$root/new.rs"
 expect fail "the examples' wrapper of the tool" "new.rs has 1 lines"
 
+for name in 'const SERVICE: &str = "ai.hyperme.connector";' "SERVICE='HyperMe Dev'" 'service=HyperMe'; do
+  fresh
+  add "$name$(printf '\n\n\n\n\n\n\n\n\n.')security find-generic-password -s SERVICE -w"
+  expect fail "a listed file that gives a name to one of the entries: $name" "new.txt:1 names"
+done
+
 fresh
 echo 'security dump-keychain -d' >"$root/new.sh"
 expect fail "the whole keychain" "new.sh has 1 lines"
@@ -99,5 +109,19 @@ fresh
 echo 'security add-generic-password -s HyperMe -a "HyperMe keys" -w invented' >"$root/.github/workflows/idle-compare.yml"
 echo '.github/workflows/idle-compare.yml 1 invented keys' >>"$root/.config/security-tool.txt"
 expect pass "the invented keys of the hosted idle comparison"
+
+# The recipes that ask for a key are whole commands: an unfinished one never asks, and the shell
+# shows the key that is pasted into it.
+awk -v out="$work/recipe" '
+  /^```bash$/ { n++; inside = 1; next }
+  /^```$/ { inside = 0 }
+  inside { print > (out n ".sh") }' "$here/../spikes/flowbench/README.md"
+asked=0
+for recipe in "$work"/recipe*.sh; do
+  grep -q 'read -rs' "$recipe" || continue
+  asked=$((asked + 1))
+  if bash -n "$recipe"; then echo "ok - flowbench recipe $asked is a whole command"; else failed=1; fi
+done
+[ "$asked" = 2 ] || { echo "not ok - $asked flowbench recipes ask for a key, not 2"; failed=1; }
 
 exit "$failed"
