@@ -6,7 +6,7 @@
   ([research](../../docs/research/2026-12-23-meetings-0-4.md), section 2.1); V-4 and V-7 ([VISION](../../docs/VISION.md)).
 - **Evidence:** the same research page, called "the research" below, and [test T-1](../../docs/results/2026-12-23-two-recognizers.md).
 - **Neighbours:** the knowledge base (spec 12, [draft](https://github.com/AndresHG/hyperme/pull/1228)) reads what this stores;
-  alerts ([spec 1291](https://github.com/AndresHG/hyperme/pull/1292)) shares the piece that knows a call is on.
+  alerts ([spec 1291](../1291-alerts/spec.md)) shares the piece that knows a call is on.
 
 ## 1. In plain words
 

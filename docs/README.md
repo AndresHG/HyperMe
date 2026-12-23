@@ -136,6 +136,7 @@ Numbers from measurements are in `docs/results/`.
 - `specs/1049-quick-panel-native/spec.md`: The quick panel in native Swift, moving with Hyper
 - `specs/1192-pill-motion/spec.md`: The pill moves in and out, in one step, from Hyper's side (issue 1192)
 - `specs/1276-hyper-moves/spec.md`: Hyper's moves and its speech bubble (issue 1276)
+- `specs/1291-alerts/spec.md`: Alerts and "Remind me later" (issue 1291)
 - `specs/1293-meetings/spec.md`: Meetings: transcribe a call on the Mac, with notes, decisions and to-dos (issue 1293)
 - `specs/567-choices/spec.md`: Choices: pick one of a fixed set, with a confidence score, first for routing voice commands
 - `specs/577-draft-in-sheet/spec.md`: Mail Draft in the quick-sheet panel beside Hyper
