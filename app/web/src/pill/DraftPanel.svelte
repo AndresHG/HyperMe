@@ -328,12 +328,11 @@
   .field:focus { border-color: var(--color-accent); box-shadow: 0 0 0 var(--focus-ring-width) var(--color-focus-ring); }
   .error { flex: none; height: var(--leading-line); line-height: var(--leading-line); color: var(--color-red-text); font-size: var(--text-subheadline); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   /* Answer 4: the words at the top, never centred, in their tone. */
-  .state { padding: var(--space-2) var(--space-4); color: var(--color-label); }
+  .state { padding: var(--space-2) var(--space-4); overflow-y: auto; color: var(--color-label); }
   .state-line { line-height: var(--leading-line); overflow-wrap: anywhere; }
   .state.quiet, .state.quiet .state-line { color: var(--color-label-secondary); }
   .state.failed .state-line { color: var(--color-red-text); display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
   /* Spec 507 R-19: the run's lines, the time and the last step first. */
-  .state.run { overflow-y: auto; }
   .state.run .state-line { padding-left: var(--space-4); text-indent: calc(-1 * var(--space-4)); }
   .state.quiet.run .state-line:first-child { color: var(--color-label); }
   /* Spec 507 R-4a: one 28 pt row for each project, on the edge of the words above. */
@@ -345,7 +344,7 @@
   .digit { flex: none; font-variant-numeric: tabular-nums; color: var(--color-label-secondary); }
   .name { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .check { flex: none; width: var(--space-4); text-align: center; color: var(--color-accent-text); }
-  /* Answer 9: one left-aligned line, the hint at its right; no height when it has nothing. */
+  /* Answer 9: the note at the left, the hint at its right; no height when it has nothing. */
   footer { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); min-height: var(--leading-line); padding: var(--space-1) var(--space-4); font-size: var(--text-subheadline); line-height: var(--leading-line); color: var(--color-label-secondary); }
   footer.silent { min-height: 0; height: 0; padding-block: 0; overflow: hidden; }
   /* Spec 507 R-45: a line that says why there is no deep draft is read whole. When the hint does not

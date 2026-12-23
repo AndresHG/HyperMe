@@ -6899,6 +6899,13 @@ test('pill-deep-draft', async ({ page }) => {
   expect(await layoutProblems(page)).toEqual([]);
   await expect(page).toHaveScreenshot('pill-deep-draft-no-reply.png');
   await expect(panel.locator('.bar button')).toHaveText(['Close']);
+  // R-44: every line of what left can be reached.
+  const left = Array.from({ length: 30 }, (_, i) => `Searched · receipt formats ${i}`);
+  await emit({ ...start, serial: 14, step: 'notice', main: null, title: 'Reply to Alex', lines: ['This mail needs no reply', ...left] });
+  await panel.locator('.state').hover();
+  await page.mouse.wheel(0, 5000);
+  await expect(panel.locator('.state-line').last()).toBeInViewport({ ratio: 1 });
+  expect(await layoutProblems(page)).toEqual([]);
 
   // AC-65 (R-4a): several projects, the first chosen; a click only chooses.
   const several = { ...start, serial: 14, title: 'Deep draft · Sample', options: ['Sample', 'Handbook', 'A project whose name is far too long for one row of this panel'], chosen: 1 };
