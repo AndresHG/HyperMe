@@ -241,17 +241,18 @@ impl Claude {
     /// One call, before it runs (R-13a).
     fn decided(&mut self, id: &str, request: &Value, resolve: Resolve<'_>) -> Vec<Effect> {
         let hook = &request["input"];
+        let known = hook["tool_use_id"].as_str();
+        if let Some(call) = known.and_then(|call_id| self.calls.get_mut(call_id)) {
+            call.revoke();
+            return self.unread(id);
+        }
         let (Some(call_id), Some(name), Some(input)) = (
             hook["tool_use_id"].as_str().filter(|id| !id.is_empty()),
-            hook["tool_name"].as_str(),
+            hook["tool_name"].as_str().filter(|name| is_a_name(name)),
             hook.get("tool_input").filter(|input| input.is_object()),
         ) else {
             return self.unread(id);
         };
-        if let Some(call) = self.calls.get_mut(call_id) {
-            call.revoke();
-            return self.unread(id);
-        }
         // As the start was checked (R-12a), at each call.
         let as_started = |value: &Value, right: &str| value.is_null() || value == right;
         if request["callback_id"] != HOOK
@@ -409,11 +410,20 @@ impl Claude {
                 }
                 continue;
             }
-            let content = block["content"].as_array();
-            if !content.into_iter().flatten().all(comparable) {
+            let id = block["tool_use_id"].as_str().unwrap_or_default();
+            let words = match &block["content"] {
+                Value::Array(blocks) => blocks.iter().all(comparable),
+                Value::Object(_) => false,
+                _ => true,
+            };
+            // What it says a Read gave, whatever the file's name.
+            let given = message["tool_use_result"]["type"].as_str();
+            let read = self.calls.get(id).is_some_and(|call| call.name == "Read");
+            let as_words =
+                given.is_none_or(|kind| ["text", "notebook", "file_unchanged"].contains(&kind));
+            if !words || (read && !as_words) {
                 self.seen.unreadable();
             }
-            let id = block["tool_use_id"].as_str().unwrap_or_default();
             let text = text_of(&block["content"]);
             self.seen.answered(id, &text);
             let failed = block["is_error"] == true;
@@ -740,18 +750,19 @@ fn names_no_text(real: &BTreeMap<String, PathBuf>) -> bool {
         .any(|(path, real)| one(Path::new(path)) || one(real))
 }
 
-/// A tool's name to show. The agent may call a tool that does not exist by any words, those of the
-/// task too: what cannot be a name is not shown.
+/// Whether this can be a tool's name. The agent may call a tool that does not exist by any words,
+/// those of the task too.
+fn is_a_name(name: &str) -> bool {
+    name.chars()
+        .all(|c| c.is_ascii_alphanumeric() || "_-".contains(c))
+}
+
+/// A tool's name to show: none for what cannot be one.
 fn as_a_name(name: &str) -> String {
-    let named = name.len() <= 128
-        && name
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || "_-".contains(c));
-    if named {
-        name.to_owned()
-    } else {
-        String::new()
-    }
+    Some(name)
+        .filter(|name| is_a_name(name))
+        .unwrap_or_default()
+        .to_owned()
 }
 
 /// The text of a result's blocks. A block that is not text counts as written.
