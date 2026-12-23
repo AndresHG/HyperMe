@@ -601,8 +601,9 @@ USD still. See [design.md 9.2](../../specs/671-test-rig/design.md), with the fix
 ended by the time it handles it, and in the first seconds of HyperMe's start it handled a release up
 to 661 ms late (run 51431033257), so the left button stayed down. Which part of the start makes it
 late is not known, and no real mouse was tested. The gesture helper now stays until the button reads
-as posted (2 s at most, then status 3). Keys, moves and scrolls are not waited for: post none in the
-first 20 s of a start. Run 2d clicks the fixture once at that moment and the report says how it
+as posted (2 s at most, then status 3). Keys, moves and scrolls are not waited for: in
+the first 20 s of a start, wait before posting one or check that it arrived; not every check does
+yet. Run 2d clicks the fixture once at that moment and the report says how it
 ended and how late, and runs 2b to 2f still wait 20 s before their first click of a check. A check
 that is not green after a click that left the button down says `#1221`; the click is not sent again.
 A hand start without the soak (`--no-soak`) ends its report `# exit 0` when every check it ran
