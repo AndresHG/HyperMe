@@ -60,7 +60,7 @@ JSON with its length (no bytes for an event with nothing to say), decoded by `qu
 | 8 | `resized` | `{"w":0,"h":0}` | no (slice 6) |
 | 9 | `grip_reset` | no bytes (length 0) | no (slice 6) |
 | 10 | `placed` | `{"frame":{"x":0,"y":0,"w":0,"h":0},"side":"up_left"}` (side by name: `up_left`, `above`, `up_right`, `down_left`, `below`, `down_right`) | yes, after every placement Swift applied |
-| 11 | `dismissed` | no bytes (length 0) | yes, a click in another app while the panel shows |
+| 11 | unused | was `dismissed` | no longer sent (issue 1213): a click in another app is Hyper's own event, `hm_bubble`'s kind 8 |
 | 12 | `ask_escape` | no bytes (length 0) | slice 5: Esc in the field (never also `ask_release`). While the box's dictation listens Rust cancels it first, as the web sheet's Esc does (`QuickSheet.svelte`'s `askKeys`); either way the keyboard then goes back with the text kept and the panel keys are held again, so a second Esc (through the key holder) closes the panel (5.4) |
 
 ## The geometry function
@@ -215,7 +215,8 @@ dictation into the box is written); `quick_panel::tests::golden_model_chat*`.
     "thinking" | "streaming" | "done" | "failed", "links": [{"start": 0, "len": 0}], "plain":
     false}`, oldest first. A failed turn's `answer` is its message ("The answer failed" when it
     has none). `links` are the UTF-16 ranges in `answer` of `ChatTurn.svelte`'s rule
-    (`/https?:\/\/[^\s<>"')\]]+/g`, `panel_chat::links`), only on a `done` turn that is not
+    (`/https?:\/\/[^\s<>"')\]]+/g` with no `.`, `,`, `:`, `;`, `?` or `!` at its end, #1161;
+    `panel_chat::links`; both tests read `chat-links.json`), only on a `done` turn that is not
     `plain`; `plain` is a mail thread's turn (spec 381 R-27). The hrefs stay in Rust.
   - The turns are the newest thread's (`chat_threads(None, 1)`, `chat_turns`), read before a
     switch to Chat draws. A question asked from the box shows at once as `turn:pending`,

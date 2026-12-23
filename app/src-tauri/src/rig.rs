@@ -95,6 +95,12 @@ pub struct Scenario {
     /// put the day's turn a few minutes after the app starts and see the panel's date turn.
     #[serde(default)]
     pub day_start: Option<String>,
+    /// #1233 AC-3: the first config's maximum length, so a test need not dictate for five minutes.
+    #[serde(default)]
+    pub max_length_s: Option<u64>,
+    /// #1233 AC-7: the first config has the length limit as HyperMe wrote it up to 0.3.2.
+    #[serde(default)]
+    pub old_max_length: bool,
 }
 
 /// Spec 1049 AC-7: a task a scenario puts in the task store at its first start (`[[tasks]]`),
@@ -978,6 +984,7 @@ fn prepare(scenario: &Scenario) -> Result<(), String> {
         }
         text = hyper_hidden(&text, scenario.hide_hyper)?;
         text = day_started(&text, scenario.day_start.as_deref())?;
+        text = length_limited(&text, scenario)?;
         // The first start only: a restart keeps the store as the run left it.
         seed_tasks(&scenario.data_dir, &text, &scenario.tasks)?;
         std::fs::write(&config, text)
@@ -1004,6 +1011,19 @@ fn day_started(text: &str, day_start: Option<&str>) -> Result<String, String> {
         return Ok(text.to_owned());
     };
     hyperme_core::config::set_value(text, "tasks", "day_start", &format!("\"{at}\""))
+        .map_err(|e| e.to_string())
+}
+
+/// #1233: the first config with the scenario's maximum length, or with the lines of 0.3.2.
+fn length_limited(text: &str, scenario: &Scenario) -> Result<String, String> {
+    if scenario.old_max_length {
+        return hyperme_core::config::with_old_max_length(text)
+            .ok_or_else(|| "the config has no maximum length to write as 0.3.2 did".to_owned());
+    }
+    let Some(seconds) = scenario.max_length_s else {
+        return Ok(text.to_owned());
+    };
+    hyperme_core::config::set_value(text, "dictation", "max_length_s", &seconds.to_string())
         .map_err(|e| e.to_string())
 }
 
@@ -1786,6 +1806,8 @@ mod tests {
             github: None,
             tasks: Vec::new(),
             day_start: None,
+            max_length_s: None,
+            old_max_length: false,
         }
     }
 
@@ -2684,6 +2706,32 @@ reasoning = ["off"]
         assert!(scenario.hide_hyper);
     }
 
+    /// #1233: a scenario sets the first config's maximum length, or writes it as 0.3.2 did, which
+    /// the app's start then raises.
+    #[test]
+    fn a_scenario_sets_the_length_limit() {
+        let text = config_text(4401, 4402).unwrap();
+        let limit = |t: &str| {
+            hyperme_core::config::Config::parse(t, Path::new("config.toml"))
+                .unwrap()
+                .dictation
+                .max_length_s
+        };
+        let mut s: Scenario = toml::from_str(
+            "data_dir = \"/a\"\nlogs_dir = \"/b\"\n\
+             [speech]\ntranscript = \"x\"\n[cleanup]\ntext = \"y\"\n",
+        )
+        .unwrap();
+        assert_eq!(limit(&length_limited(&text, &s).unwrap()), 300);
+        s.max_length_s = Some(30);
+        assert_eq!(limit(&length_limited(&text, &s).unwrap()), 30);
+        s.old_max_length = true;
+        let old = length_limited(&text, &s).unwrap();
+        assert_eq!(limit(&old), 120);
+        let raised = hyperme_core::config::raise_max_length(&old).unwrap();
+        assert_eq!(limit(&raised), 300);
+    }
+
     /// #1086: `POST /rig/keychain-fault/<account>` makes that account's key unreadable from the
     /// in-memory keychain, and the others still read; a request naming no account is not the
     /// fault's.
@@ -2837,7 +2885,7 @@ reasoning = ["off"]
             body,
             serde_json::json!({"event": {"event": "tab", "n": 1}, "delivered": false, "why": "no panel"})
         );
-        let (status, _) = panel_request(&post("/rig/panel/11", ""), None).unwrap();
+        let (status, _) = panel_request(&post("/rig/panel/12", ""), None).unwrap();
         assert_eq!(status, "409 Conflict");
         for (path, body) in [
             ("/rig/panel/2", r#"{"n":7}"#),

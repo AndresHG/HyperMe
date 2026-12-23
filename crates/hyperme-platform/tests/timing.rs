@@ -25,6 +25,7 @@ fn names() -> Names {
 fn line(total: u64, fallback: bool) -> TimingLine {
     TimingLine {
         first_audio_ms: Some(31),
+        first_sample_ms: Some(10),
         release_ms: 4200,
         stt_ms: total / 2,
         first_ms: (!fallback).then_some(total - 50),
@@ -53,8 +54,10 @@ fn writes_a_header_then_one_line_per_dictation() {
     assert!(HEADER.contains("\tstt_ms\tfirst_ms\ttotal_ms\t"));
     assert_eq!(
         lines[1],
-        "1700000000000\t31\t4200\t215\t380\t430\t432\tes\t12\t0\tspeechmatics\tmelia-1\tgroq\topenai/gpt-oss-20b\t-\t-\t-"
+        "1700000000000\t31\t4200\t215\t380\t430\t432\tes\t12\t0\tspeechmatics\tmelia-1\tgroq\topenai/gpt-oss-20b\t-\t-\t-\t10"
     );
+    // #1224 AC-3: the first sample is the last column, so older files keep their columns.
+    assert!(HEADER.ends_with("\tselection_read_ms\tfirst_sample_ms"));
     assert_eq!(
         lines[2].split('\t').nth(4),
         Some("-"),
@@ -167,7 +170,7 @@ fn an_edit_line_has_the_read_path_words_and_read_time() {
     });
     log.record(&edit);
     let text = std::fs::read_to_string(&path).unwrap();
-    assert!(HEADER.ends_with("\tedit_read\tselection_words\tselection_read_ms"));
+    assert!(HEADER.contains("\tedit_read\tselection_words\tselection_read_ms\t"));
     let cols: Vec<&str> = text.lines().nth(1).unwrap().split('\t').collect();
-    assert_eq!(&cols[14..], ["copy", "42", "61"]);
+    assert_eq!(&cols[14..17], ["copy", "42", "61"]);
 }

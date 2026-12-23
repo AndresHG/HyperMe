@@ -87,7 +87,7 @@ Card against Today after the 18:04 sync: at 18:13, after the 17:34 sync (the 18:
   20 a run in turns, instead of giving up silently. Mail archived or deleted in Gmail then
   drops out within one sync, even on a busy inbox. The inbox pull asks for 50 threads a page.
 - **0.3.1** is the leftovers list, built under the one-coordinator structure with a frozen list,
-  before the owner's feedback list. His feedback comes after, only when he says so. The list,
+  before the owner's feedback list. His feedback came after, on his word of 17 December 2026. The list,
   with each item's criteria and checks, is [the 0.3.1 plan](../plans/2026-12-09-v0-3-1.md).
 - 9 December 2026. Each of these is the owner's own answer, 9 December 2026, given in the first HyperMe Coordinator session, quoted:
   - **"Aprobar la lista (Recomendado)"**: the 0.3.1 list is frozen. From this theme: #745, #749,
@@ -120,6 +120,12 @@ Card against Today after the 18:04 sync: at 18:13, after the 17:34 sync (the 18:
   or his dictated text. From `~/Library/Logs/HyperMe/warnings.log` it may read only the
   calendar lines and the `mail recheck` line, both of which carry counts and codes only. A
   diagnosis is done from the code. Any count from his data needs his yes each time.
+- **The calendar's hour grid never scrolls, yet a scroll is smooth**
+  ([#1191](https://github.com/AndresHG/hyperme/issues/1191), spec 232 R-3c, D-10): a trackpad
+  scroll moves the drawn window by the point (`drag` in `CalendarGrid.svelte`), shifting `start`
+  each whole hour, and a 150 ms pause ends the gesture, which glides to the nearer whole hour.
+  Only the window's position moves: no scroller, no transform, no layer (#478, `calendar-grid-layers`).
+  A real trackpad flick checks it nightly (`live::calendar_flick_settles`).
 - **Mail examples are always invented.** A real mail topic, sender or sentence, and dictated
   text, never appear in an issue, a pull request, a test, a fixture or a log. The harness's
   threads are invented and sit on `example.test` (`crates/hyperme-quality/sets/mail`).

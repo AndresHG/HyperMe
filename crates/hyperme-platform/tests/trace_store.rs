@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicI64, Ordering};
 use hyperme_core::config::Retention;
 use hyperme_core::trace::{DictationTrace, Outcome, TraceSink, subscriber};
 use hyperme_core::traits::History;
-use hyperme_platform::history::{HistorySettings, SqliteHistory};
+use hyperme_platform::history::{ChatSettings, HistorySettings, SqliteHistory};
 use hyperme_platform::trace_store::{Labels, TraceSettings, TraceStore};
 
 const DAY_MS: i64 = 24 * 60 * 60 * 1000;
@@ -56,6 +56,10 @@ fn history(dir: &Path, enabled: bool) -> SqliteHistory {
             retention: Retention::Days(30),
             size_limit_bytes: 1024 * 1024 * 1024,
         },
+        ChatSettings {
+            keep: true,
+            retention: Retention::Unlimited,
+        },
         || 100 * DAY_MS,
     )
     .unwrap()
@@ -69,7 +73,7 @@ fn dictation(store: &Arc<TraceStore>, history_id: Option<i64>, outcome: Outcome)
         if let Some(id) = history_id {
             trace.history_id(id);
         }
-        trace.first_audio();
+        trace.first_audio(None, None);
         trace.released();
         trace.transcript(Some("en"));
         trace.dictionary(1);
@@ -223,7 +227,7 @@ fn failed(store: &Arc<TraceStore>, kind: &'static str) {
     let sink: Arc<dyn TraceSink> = store.clone();
     tracing::dispatcher::with_default(&subscriber(vec![sink]), || {
         let mut trace = DictationTrace::dictation();
-        trace.first_audio();
+        trace.first_audio(None, None);
         trace.released();
         trace.fail(kind);
     });
@@ -249,7 +253,7 @@ fn diagnostics_reads_the_traces_of_a_window() {
         let sink: Arc<dyn TraceSink> = store.clone();
         tracing::dispatcher::with_default(&subscriber(vec![sink]), || {
             let mut trace = DictationTrace::dictation();
-            trace.first_audio();
+            trace.first_audio(None, None);
             trace.released();
             trace.transcript(Some("es"));
             trace.speech_via("backup", "backup-model");
@@ -395,6 +399,9 @@ impl hyperme_core::microphones::OutputMute for Headset {
     fn unmute(&mut self) -> bool {
         true
     }
+    fn playing(&self) -> bool {
+        false
+    }
     fn info(&self) -> hyperme_core::microphones::OutputInfo {
         hyperme_core::microphones::OutputInfo {
             kind: Some("bluetooth"),
@@ -435,7 +442,7 @@ fn issue1075_the_output_mute_and_restore_are_kept_as_marks() {
         let mut trace = DictationTrace::dictation();
         trace.history_id(id);
         trace.in_scope(|| mic.start()).unwrap();
-        trace.first_audio();
+        trace.first_audio(None, None);
         trace.released();
         mic.stop();
         trace.transcript(Some("en"));

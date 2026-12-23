@@ -13,7 +13,7 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use hyperme_core::config::Retention;
-use hyperme_platform::history::{HistorySettings, SqliteHistory};
+use hyperme_platform::history::{ChatSettings, HistorySettings, SqliteHistory};
 
 /// R-17's budget.
 const BUDGET_MS: u128 = 20;
@@ -41,7 +41,15 @@ fn main() {
         retention: Retention::Unlimited,
         size_limit_bytes: u64::MAX,
     };
-    let mut store = SqliteHistory::open(&copy, settings).expect("the copy opens");
+    let mut store = SqliteHistory::open(
+        &copy,
+        settings,
+        ChatSettings {
+            keep: true,
+            retention: Retention::Unlimited,
+        },
+    )
+    .expect("the copy opens");
     #[cfg(target_os = "macos")]
     store.set_usage_zone(Box::new(hyperme_platform::presence::MacClock));
     let filled = store.fill_usage().unwrap_or(false);
