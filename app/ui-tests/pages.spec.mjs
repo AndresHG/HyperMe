@@ -2430,6 +2430,39 @@ test('home-dictation-key', async ({ page }) => {
   await expect(sidebar).toHaveText('Hold ⌃⌥Space to dictate. Say "Hyper, …" for a command.');
 });
 
+// Spec 271 R-18, #1161: an answer's links are the ones in the table the native panel's test reads
+// too (`chat-links.json`): no sentence's `.`, `,`, `:`, `;`, `?` or `!` at a link's end, and a click
+// opens the link without it.
+test('home-chat-links', async ({ page }) => {
+  const fs = await import('node:fs');
+  const table = JSON.parse(fs.readFileSync(new URL('../web/src/lib/pieces/chat-links.json', import.meta.url), 'utf8'));
+  await page.addInitScript((cases) => {
+    const now = Date.UTC(2026, 10, 27, 9, 30);
+    window.__mockOverrides = {
+      home_sections: [
+        { id: 'home', title: 'Home', page: 'home.html', shortcut: '⌘1' },
+        { id: 'chat', title: 'Chat', page: 'home.html', shortcut: '⌘2' },
+      ],
+      chat_info: { keep_chats: true, provider: 'groq', model: 'openai/gpt-oss-20b' },
+      chat_threads: [{ id: 1, started_ms: now, updated_ms: now, question: 'Links', turns: cases.length }],
+      chat_turns: () => cases.map((c, i) => ({ id: i + 1, asked_ms: now, question: `Case ${i + 1}`, answer: c.text, state: 'answered', message: null, model: 'fake', has_audio: false })),
+    };
+  }, table.cases);
+  await open(page, 'home.html#chat');
+  const answers = page.locator('#chat .answer');
+  await expect(answers).toHaveCount(table.cases.length);
+  for (const [i, c] of table.cases.entries()) {
+    const links = answers.nth(i).locator('a');
+    expect(await links.allTextContents(), JSON.stringify(c.text)).toEqual(c.links);
+    expect(await links.evaluateAll((all) => all.map((a) => a.getAttribute('href'))), JSON.stringify(c.text)).toEqual(c.links);
+    // The words around the links stay as they were, the sentence's full stop with them.
+    expect(await answers.nth(i).evaluate((p) => p.textContent)).toBe(c.text);
+  }
+  const agenda = table.cases.findIndex((c) => c.text.endsWith('/agenda.'));
+  await answers.nth(agenda).locator('a').click();
+  expect(await page.evaluate(() => window.__mockInvokes.filter((c) => c.cmd === 'chat_open_link').map((c) => c.args.url))).toEqual(['https://example.com/agenda']);
+});
+
 // Spec 271, slice 5 (AC-5, AC-6, AC-9 render half, AC-10 page line): Chat in Home, second with
 // the preview. Threads by day, newest first; search ignores case and accents; an answer is
 // plain text, never HTML; a full thread asks for a new question; Keep chats off says so.

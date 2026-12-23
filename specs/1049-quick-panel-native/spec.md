@@ -521,9 +521,13 @@ Commands from Rust to Swift (`hm_panel_*`, each on the main thread like `hm_bubb
 Events from Swift to Rust (one callback, kind byte plus UTF-8 JSON for those that need it):
 
 - `intent{row_id, action}`, `tab{n}`, `ask_edited{text}`, `ask_submit{text}`, `ask_focus` (a request: Rust answers
-  with `focus_box`), `ask_release`, `pointer_over{bool}`, `resized{w, h}`, `grip_reset`,
-  `placed{frame, side}` after every placement Swift applied (a hop included), and `dismissed`
-  (a click outside).
+  with `focus_box`), `ask_release`, `pointer_over{bool}`, `resized{w, h, done}`, `grip_reset`,
+  and `placed{frame, side, hyper}` after every placement Swift applied (a hop included) and at the drop of a
+  drag of Hyper. A click in another
+  app has no event of the panel's: Hyper's own monitor, on while the panel is open, reports it, and
+  the module installs no second one (issue 1213: two global monitors with different event masks hear
+  nothing once both were removed and added again after a click on a window of the app's own, as seen
+  on macOS 26).
 
 `placed` keeps Rust's view of the panel true: the idle timer's pointer check
 (`sheet_panel::inside`), `hm_bubble_set_sheet_open(open, side)` so Hyper turns to a new side
@@ -675,9 +679,9 @@ What slice 1 built, and what slices 2 and 3 build to. The reader is `rig/probe/R
 before the end to end step, that the job's shell is trusted for accessibility and that the reader
 reads a known window right (`rig/probe/test-reader.sh`). Injection is two rig calls on the cleanup
 stand-in's port: `POST /rig/bubble-click` sends Hyper's click through the bubble's own handler,
-and `POST /rig/panel/<kind>` takes one event of 7.2 as its kind byte (1 to 11, in 7.2's order:
+and `POST /rig/panel/<kind>` takes one event of 7.2 as its kind byte (interface.md's table:
 `intent`, `tab`, `ask_edited`, `ask_submit`, `ask_focus`, `ask_release`, `pointer_over`, `resized`,
-`grip_reset`, `placed`, `dismissed`) and its JSON, decoded by `quick_panel.rs`; until slice 2 it
+`grip_reset`, `placed`, `ask_escape`) and its JSON, decoded by `quick_panel.rs`; until slice 2 it
 answers that no panel took it. The sampler is `rig-windows frames`; it reads both windows in one
 call to the window server, because AppKit's frame of Hyper lags the window server's by up to 12 pt
 during a drag (slice 0). So the panel's window is titled "Quick panel"; each tab has the
@@ -866,8 +870,8 @@ checks are green.
 | 3 | **To do.** Event line and Join, waiting items with Review, task rows with icons, tick and ⌘Z, the GitHub offer's rules, selection, the grown mail row (#1048), Reply and Draft, panel keys | AC-7, AC-8, part of AC-11 |
 | 4 | **Dictations**, with item 20 | AC-7, part of AC-11 |
 | 5 | **Chat and the ask box**: the Chat tab (thread, New, "Older chats in HyperMe"), focus, Esc in the box told apart from ⌘Tab (a second Esc closes the panel), dictation into the box, ↵ phases, streaming, command cards, links, the opening tab | AC-7 (Chat, `e2e::panel_opens_on_the_right_tab`), AC-9, AC-10, AC-10a |
-| 6 | **Resize, hop and shrink, screens**. Right after it, each in its own pull request: the hop of a panel made very tall or very wide ([#1239](https://github.com/AndresHG/hyperme/issues/1239)), and the open, close, tab segment and tab content motions ([#1243](https://github.com/AndresHG/hyperme/issues/1243)) | AC-5, AC-6 and AC-11 in full |
-| 7 | **The switch**: the web sheet and `HYPERME_NATIVE_PANEL` removed (R-17, R-17a), budgets recorded, the look approved, the theme file and DESIGN.md updated (hover growth as the owner's exception, #683) | AC-12 to AC-17 |
+| 6 | **Resize, hop and shrink, screens**. Right after it, each in its own pull request: the hop of a panel made very tall or very wide ([#1239](https://github.com/AndresHG/hyperme/issues/1239)), and the open, close, tab segment and tab content motions with the Chat tab's approved image while it is listening ([#1243](https://github.com/AndresHG/hyperme/issues/1243)) | AC-5, AC-6 and AC-11 in full |
+| 7 | **The switch**, not before the Chat tab's listening image is approved and merged (#1243): the web sheet and `HYPERME_NATIVE_PANEL` removed (R-17, R-17a), budgets recorded, the look approved, the theme file and DESIGN.md updated (hover growth as the owner's exception, #683) | AC-12 to AC-17 |
 
 Slice 2's Mac mutants runs left mutants alive in code only the running app reaches (issue 1107).
 Each row there names the slice, 3 to 6, whose check catches it; each slice closes its rows in its

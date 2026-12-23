@@ -49,8 +49,6 @@ pub enum PanelEvent {
     GripReset,
     /// After every placement Swift applied, a hop included.
     Placed(Placed),
-    /// A click outside the panel.
-    Dismissed,
     /// Esc in the ask box (5.4).
     AskEscape,
 }
@@ -191,7 +189,7 @@ pub mod kind {
     pub const RESIZED: u8 = 8;
     pub const GRIP_RESET: u8 = 9;
     pub const PLACED: u8 = 10;
-    pub const DISMISSED: u8 = 11;
+    // 11 was `dismissed` (issue 1213): a click in another app comes through Hyper's own monitor.
     pub const ASK_ESCAPE: u8 = 12;
 }
 
@@ -258,7 +256,6 @@ pub fn decode(kind: u8, bytes: &[u8]) -> Result<PanelEvent, Refused> {
             }
             Ok(PanelEvent::Placed(placed))
         }
-        kind::DISMISSED => none(bytes, PanelEvent::Dismissed),
         kind::ASK_ESCAPE => none(bytes, PanelEvent::AskEscape),
         other => Err(Refused::Kind(other)),
     }
@@ -828,8 +825,6 @@ pub enum Then {
     Release,
     /// The panel lies on this side now: Hyper turns to it (spec 391 R-54).
     Turn(PanelSide),
-    /// A click in another app: the panel closes as the sheet does on one.
-    Dismissed,
     /// The grip moved or was reset (5.3): a touch, and the panel is placed at the size
     /// ([`Panel::resize`]), remembered when the grip is let go.
     Resize(Grip),
@@ -1215,7 +1210,6 @@ impl Panel {
                 }
                 None => Then::Nothing,
             },
-            PanelEvent::Dismissed => Then::Dismissed,
             PanelEvent::Resized(r) => Then::Resize(Grip::Drag {
                 size: Size {
                     width: r.w,
@@ -3082,7 +3076,6 @@ pub mod mac {
             Then::Release => crate::runtime::ask_release(app, false),
             // Spec 391 R-54: Hyper turns to the side Swift placed it on.
             Then::Turn(_) => crate::native_bubble::mac::sync_sheet(app),
-            Then::Dismissed => crate::runtime::close_sheet(app, Close::Outside),
             Then::Resize(grip) => {
                 crate::runtime::touch_sheet(app);
                 resize(app, grip);
@@ -3517,7 +3510,7 @@ mod tests {
     /// an end to end test's injected event and Swift's are the same bytes.
     #[test]
     fn every_event_of_7_2_decodes() {
-        let cases: [(u8, &str, PanelEvent); 13] = [
+        let cases: [(u8, &str, PanelEvent); 12] = [
             (
                 kind::INTENT,
                 r#"{"row_id":"task:7","action":"tick"}"#,
@@ -3593,7 +3586,6 @@ mod tests {
                     }),
                 }),
             ),
-            (kind::DISMISSED, "", PanelEvent::Dismissed),
             (kind::ASK_ESCAPE, "", PanelEvent::AskEscape),
         ];
         for (k, json, want) in cases {
@@ -3633,7 +3625,7 @@ mod tests {
                 "kind {k} {json}"
             );
         }
-        assert_eq!(decode(kind::DISMISSED, b"{}"), Err(Refused::Unexpected));
+        assert_eq!(decode(11, b""), Err(Refused::Kind(11)));
         assert_eq!(decode(kind::ASK_ESCAPE, b"{}"), Err(Refused::Unexpected));
         for (k, json) in [
             (kind::INTENT, r#"{"row_id":"","action":"tick"}"#),
@@ -3691,8 +3683,8 @@ mod tests {
             serde_json::json!({"event": "tab", "n": 0})
         );
         assert_eq!(
-            serde_json::to_value(PanelEvent::Dismissed).unwrap(),
-            serde_json::json!({"event": "dismissed"})
+            serde_json::to_value(PanelEvent::AskRelease).unwrap(),
+            serde_json::json!({"event": "ask_release"})
         );
     }
 
@@ -4507,7 +4499,7 @@ mod tests {
     }
 
     /// Spec 1049 AC-2: an event from the panel reaches its handler: a tab click draws the model
-    /// on that tab; a click outside closes it; `placed` keeps Rust's frame and side and turns
+    /// on that tab; `placed` keeps Rust's frame and side and turns
     /// Hyper; the box's release gives the keyboard back. Nothing reaches a closed panel.
     #[test]
     fn an_event_reaches_the_handler() {
@@ -4575,22 +4567,6 @@ mod tests {
                 &fake
             ),
             Then::Release
-        );
-        let outside = decode(kind::DISMISSED, b"").unwrap();
-        assert_eq!(
-            panel.on_event(
-                &outside,
-                FLIP,
-                || true,
-                (
-                    &mut Todo::default(),
-                    &mut Dictations::default(),
-                    &mut Chat::default(),
-                    0
-                ),
-                &fake
-            ),
-            Then::Dismissed
         );
         panel.open = false;
         assert_eq!(
@@ -6157,7 +6133,7 @@ mod tests {
         assert_eq!(
             on(&mut panel, &intent("turn:31/link:0", "open"), &mut chat),
             Then::Chat(ChatAct::Open {
-                href: "https://example.com/agenda.".into(),
+                href: "https://example.com/agenda".into(),
                 thread: Some(9)
             })
         );

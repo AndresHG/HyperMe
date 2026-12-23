@@ -167,7 +167,15 @@ pub const SCHEMA: &[(&str, &[(&str, Kind)])] = &[
             ("selection_read_ms", Kind::U64),
         ],
     ),
-    (MIC_START, &[("no_audio", Kind::Bool)]),
+    (
+        MIC_START,
+        &[
+            ("no_audio", Kind::Bool),
+            // #1224: how long before this span closed (the first frame) the first sample was
+            // captured, as the microphone told it at that instant.
+            ("first_sample_ago_us", Kind::U64),
+        ],
+    ),
     (CAPTURE, &[]),
     (
         SPEECH,
@@ -568,12 +576,19 @@ impl TimingLine {
         let release = trace.span(CAPTURE)?.end_us();
         let after = |at: u64| ms(at.saturating_sub(release));
         let insert = trace.span(INSERT)?;
-        let first_audio = trace
+        let mic = trace
             .span(MIC_START)
-            .filter(|s| s.bool("no_audio") != Some(true))
-            .map(|s| ms(s.end_us()));
+            .filter(|s| s.bool("no_audio") != Some(true));
+        let first_audio = mic.map(|s| ms(s.end_us()));
+        // #1224: the span's end less the age the microphone gave at that end.
+        let first_sample = mic.and_then(|s| {
+            let ago = s.u64("first_sample_ago_us")?;
+            // A sample after the frame would be a clock fault: no number rather than a 0.
+            s.end_us().checked_sub(ago).map(ms)
+        });
         Some(TimingLine {
             first_audio_ms: first_audio,
+            first_sample_ms: first_sample,
             release_ms: ms(release),
             stt_ms: after(trace.span(SPEECH)?.end_us()),
             first_ms: trace
@@ -686,9 +701,12 @@ impl DictationTrace {
         let key = new_key();
         root.record("trace_key", key);
         DictationTrace {
-            mic_start: Some(
-                tracing::info_span!(parent: &root, "mic_start", no_audio = tracing::field::Empty),
-            ),
+            mic_start: Some(tracing::info_span!(
+                parent: &root,
+                "mic_start",
+                no_audio = tracing::field::Empty,
+                first_sample_ago_us = tracing::field::Empty
+            )),
             capture: Some(tracing::info_span!(parent: &root, "capture")),
             speech: None,
             cleanup: None,
@@ -751,8 +769,12 @@ impl DictationTrace {
         tracing::info_span!(parent: &self.root, "command", tool = tracing::field::Empty)
     }
 
-    /// The first captured sample.
-    pub fn first_audio(&mut self) {
+    /// The first captured frame, with the microphone's age of its first sample at this instant
+    /// (#1224), when it knows it.
+    pub fn first_audio(&mut self, first_sample_ago: Option<std::time::Duration>) {
+        if let (Some(mic), Some(ago)) = (&self.mic_start, first_sample_ago) {
+            mic.record("first_sample_ago_us", ago.as_micros() as u64);
+        }
         self.mic_start = None;
     }
 

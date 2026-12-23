@@ -125,28 +125,23 @@ final class QuickPanelTests: XCTestCase {
         c.apply(.focusBox(true))
         c.apply(.close(cause: 0))
         XCTAssertNil(c.panel)
-        XCTAssertFalse(c.watchingOutside)
         XCTAssertTrue(events.isEmpty)
         open(c)
         XCTAssertNotNil(c.panel)
     }
 
     /// AC-1 (R-5): closed, the panel is ordered out but kept built, is no longer Hyper's child,
-    /// and runs nothing: no outside-click monitor, no key; opened again it is the same panel.
+    /// and runs nothing: no key; opened again it is the same panel.
     func testNothingRunsWhileHidden() throws {
         let bubble = makeBubble()
         let c = makeController(bubble: bubble)
         open(c, parented: true)
         let panel = try XCTUnwrap(c.panel)
-        XCTAssertTrue(c.watchingOutside)
         c.apply(.close(cause: 2))
         XCTAssertFalse(panel.isVisible)
         XCTAssertNil(panel.parent)
         XCTAssertTrue(bubble.panel.childWindows?.isEmpty ?? true)
-        XCTAssertFalse(c.watchingOutside)
         XCTAssertFalse(panel.canBecomeKey)
-        c.clickedOutside()
-        XCTAssertFalse(events.contains { $0.kind == 11 }, "no dismissed while hidden")
         open(c, parented: true)
         XCTAssertTrue(c.panel === panel)
         c.apply(.close(cause: 0))
@@ -513,9 +508,9 @@ final class QuickPanelTests: XCTestCase {
         c.apply(.close(cause: 0))
     }
 
-    /// `pointer_over` on entering and leaving; `dismissed` (no bytes) on a click in another app,
+    /// `pointer_over` on entering and leaving,
     /// only while the panel shows.
-    func testPointerAndDismissed() throws {
+    func testPointerOver() throws {
         let c = makeController()
         open(c)
         let view = try XCTUnwrap(c.panel?.panelView)
@@ -524,12 +519,28 @@ final class QuickPanelTests: XCTestCase {
         let event = NSEvent()
         view.mouseEntered(with: event)
         view.mouseExited(with: event)
-        c.clickedOutside()
-        XCTAssertEqual(events.map(\.kind), [7, 7, 11])
+        XCTAssertEqual(events.map(\.kind), [7, 7])
         XCTAssertEqual(object(events[0].json)?["over"] as? Bool, true)
         XCTAssertEqual(object(events[1].json)?["over"] as? Bool, false)
-        XCTAssertEqual(events[2].json, "")
         c.apply(.close(cause: 0))
+    }
+
+    /// Issue 1213 (AC-10a): one global monitor in the whole module, Hyper's (`Bubble.swift`), closes
+    /// the panel on a click in another app. Two with different event masks hear nothing once both
+    /// were removed and added again after a click on a window of ours (macOS 26), and each opening
+    /// adds them again.
+    func testOnlyOneGlobalMonitor() throws {
+        let sources = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Sources/HyperMeBubble")
+        let files = try FileManager.default.contentsOfDirectory(
+            at: sources, includingPropertiesForKeys: nil)
+        let found = try files.filter { $0.pathExtension == "swift" }.flatMap { file in
+            try String(contentsOf: file, encoding: .utf8)
+                .components(separatedBy: "addGlobalMonitorForEvents(").dropFirst()
+                .map { _ in file.lastPathComponent }
+        }
+        XCTAssertEqual(found, ["Bubble.swift"])
     }
 
     /// `hm_panel_create` only once, and never with a null pointer; it builds nothing (R-5).
@@ -1746,7 +1757,7 @@ extension QuickPanelTests {
         XCTAssertEqual(thread.turns[1].answer, "Couldn't reach the model")
         let answer = try XCTUnwrap(thread.turns[0].answer) as NSString
         XCTAssertEqual(thread.turns[0].links.map { answer.substring(with: NSRange(location: $0.start, length: $0.len)) },
-                       ["https://example.com/agenda."])
+                       ["https://example.com/agenda"])
         XCTAssertEqual(thread.turns[1].links, [])
         XCTAssertTrue(thread.thread)
         XCTAssertFalse(thread.fresh)
@@ -1773,8 +1784,8 @@ extension QuickPanelTests {
             ("\"state\": \"streaming\"", "\"state\": \"asking\""), ("\"plain\": false", "\"mail\": false"),
             ("\"answer\": \"On Friday", "\"reply\": \"On Friday"), ("\"answer\": \"On Friday you have\",", ""),
             ("\"links\": []", "\"links\": null"),
-            ("\"start\": 66", "\"from\": 66"), ("\"len\": 27", "\"length\": 27"),
-            ("\"len\": 27", "\"len\": 27, \"href\": \"x\""), ("\"id\": \"turn:31\"", "\"id\": 31"),
+            ("\"start\": 66", "\"from\": 66"), ("\"len\": 26", "\"length\": 26"),
+            ("\"len\": 26", "\"len\": 26, \"href\": \"x\""), ("\"id\": \"turn:31\"", "\"id\": 31"),
             ("\"caret\": 0", "\"cursor\": 0"), ("\"caret\": 0,", ""), ("\"phase\": \"writing\"", "\"phase\": \"busy\""),
             ("\"line\": \"Writing…\"", "\"status\": \"Writing…\""), ("\"line\": \"Writing…\"", "\"line\": null"),
         ] {
@@ -1818,7 +1829,7 @@ extension QuickPanelTests {
         XCTAssertEqual(first.answer.accessibilityLabel(), first.answer.text)
         XCTAssertEqual(first.answer.textColor, Tokens.Color.pillLabel)
         XCTAssertEqual(first.answer.links.map(\.n), [0])
-        XCTAssertEqual(first.answer.links.map(\.range), [NSRange(location: 66, length: 27)])
+        XCTAssertEqual(first.answer.links.map(\.range), [NSRange(location: 66, length: 26)])
         // A long answer wraps at the panel's width: more than one line, inside the list.
         XCTAssertGreaterThan(first.answer.frame.height, first.question.frame.height * 1.5)
         XCTAssertLessThanOrEqual(first.answer.frame.width, chatView.frame.width)
