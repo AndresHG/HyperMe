@@ -91,7 +91,7 @@ Drawn, because each says something the user cannot see now:
 | Moment | Move | Comes with |
 | --- | --- | --- |
 | The morning card | has a coffee | now |
-| An answer needs the web | looks with a magnifying glass | now, for a user who added a search connector |
+| An answer needs the web | looks with a magnifying glass | with Chat's search: no answer can search yet |
 | An action waits for an OK | holds up a sign | now |
 | It learns a word or a fact | writes it in its book | words now, facts in 0.6 |
 | A meeting is transcribed | headphones on, a steady red light | 0.4 |
@@ -111,3 +111,7 @@ spec has to say who measures the words, and test long, short, unbroken and Spani
 says so. Three ways drawn: a circle in the bubble's corner (recommended then), a thin line (chosen), and a ring around Hyper. The ring reads as "Hyper is busy", so it is better kept for
 work whose length is known. Moving it once a second is enough at that size, and it stops while
 the pointer is on the bubble.
+
+**After the reviews** he also chose, by button: an alert that comes during a dictation rises after it; the
+sign only when something is stopped and he was not looking; the dot drops for anything he asked for that
+fails, dictations included. The bubble was redrawn on the design tokens, with the time first in its title.

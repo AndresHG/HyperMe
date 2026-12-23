@@ -55,15 +55,17 @@
   textarea { width: 100%; font: 14px/1.5 ui-monospace, Menlo, monospace; border: 1px solid var(--line); border-radius: 10px; background: var(--card); color: var(--ink); padding: 10px 12px; }
   .note { background: var(--soft); border-radius: 12px; padding: 12px 16px; margin-top: 14px; font-size: 15px; } .note p { max-width: 90ch; }
   /* The bubble: the words keep one size, the bubble takes the size of its words, up to a limit. */
-  .says { position: absolute; z-index: 4; width: max-content; max-width: min(300px, calc(100% - 128px)); min-width: 150px; padding: 11px 13px 12px; border-radius: 14px; background: #111113; color: #fff; font-size: 13px; line-height: 1.38; box-shadow: 0 0 0 .5px rgba(255,255,255,.16), 0 8px 24px rgba(0,0,0,.4); opacity: 0; visibility: hidden; transform: scale(.9); transform-origin: 100% 60%; transition: opacity .14s, transform .18s cubic-bezier(.3,1.4,.5,1), visibility 0s .14s; }
+  /* the app's tokens: pill-bg, pill-label-secondary, pill-border-strong, pill-hover, pill-pressed, pill-accent-text, accent-strong; title3, body, footnote; space 2 and 3; radius sheet */
+  .says { position: absolute; z-index: 4; box-sizing: border-box; width: max-content; max-width: min(300px, calc(100% - 128px)); min-width: 184px; padding: 12px; border-radius: 12px; background: #111113; color: #fff; font-size: 13px; line-height: 16px; border: 1px solid #3a3a40; filter: drop-shadow(0 4px 10px rgba(0,0,0,.35)); opacity: 0; visibility: hidden; transform: scale(.96); transform-origin: 100% 60%; transition: opacity .12s, transform .18s cubic-bezier(.2,0,0,1), visibility 0s .12s; }
   .says.on { opacity: 1; visibility: visible; transform: none; transition-delay: 0s; }
   .reduce .says { transform: none; transition: opacity .2s; }
   .says b, .says span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; text-wrap: pretty; }
-  .says b { font-size: 14px; } .says.timed b { padding-right: 24px; } .says span { color: #b4b4bd; }
-  .says div { display: flex; gap: 6px; margin-top: 9px; } .says u { white-space: nowrap; text-decoration: none; background: #6a48f5; border-radius: 6px; padding: 3px 11px; font-weight: 600; } .says u + u { background: #26262b; font-weight: 400; }
-  .says.tail::after { content: ""; position: absolute; right: -7px; bottom: 26px; width: 14px; height: 14px; background: #111113; transform: rotate(45deg); border-radius: 2px; box-shadow: .5px -.5px 0 .5px rgba(255,255,255,.16); }
-  .says .ring { position: absolute; right: 11px; top: 12px; width: 16px; height: 16px; transform: rotate(-90deg); } .ring circle { fill: none; stroke-width: 2.4; }
-  .says .strip { position: absolute; left: 13px; right: 13px; bottom: 5px; height: 2.5px; margin: 0; border-radius: 2px; background: #33333a; overflow: hidden; } .says .strip i { width: 100%; background: #a996ff; transform-origin: 0 50%; }
+  .says b { font-size: 15px; line-height: 20px; font-weight: 600; } .says.timed b { padding-right: 24px; } .says span { color: #a1a1aa; } .says em { font-style: normal; color: #ff453a; margin-right: 6px; }
+  .says small { display: block; margin-top: 8px; font-size: 10px; line-height: 13px; color: #a1a1aa; }
+  .says .acts { display: flex; gap: 8px; margin-top: 8px; } .says u { white-space: nowrap; text-decoration: none; background: #6a48f5; border-radius: 6px; padding: 4px 12px; font-size: 12px; line-height: 16px; font-weight: 500; } .says u + u { background: #1b1b1f; } .says u:hover { background: #5a3ae0; } .says u + u:hover { background: #26262b; }
+  .says .tip { display: none; position: absolute; right: -9px; bottom: 26px; width: 9px; height: 16px; overflow: visible; } .says.tail .tip { display: block; } .tip path { fill: #111113; stroke: #3a3a40; stroke-width: 1; stroke-linejoin: round; }
+  .says .ring { position: absolute; right: 11px; top: 14px; width: 16px; height: 16px; transform: rotate(-90deg); } .ring circle { fill: none; stroke-width: 2.4; }
+  .says.lined { padding-bottom: 18px; } .says .strip { position: absolute; left: 12px; right: 12px; bottom: 8px; height: 2px; border-radius: 1px; background: #33333a; overflow: hidden; } .says .strip i { display: block; height: 100%; width: 100%; background: #a08cff; transform-origin: 0 50%; }
   .fit { height: 236px; } .fit .says { opacity: 1; visibility: visible; transform: none; right: 116px; bottom: 34px; } .fit .tag, .wide .tag { position: absolute; left: 14px; top: 10px; font-size: 13px; opacity: .85; }
   .says.card { width: 250px; max-width: none; padding: 16px; border-radius: 12px; }
   .wide { height: 230px; }
@@ -124,7 +126,7 @@
   <div class="grid" id="leftgrid"></div>
 
   <h2>The bubble takes the size of its words</h2>
-  <p class="muted">The words never change size: 14 for the title, 13 for the rest. The bubble grows with them up to 300 points wide and two lines each, then ends in "…". The buttons and the time are never cut.</p>
+  <p class="muted">The words never change size: 15 for the title, 13 for the rest. The bubble grows with them up to 300 points wide and two lines each, then ends in "…". The time goes first, so it is never cut; rest the pointer on cut words to read them whole.</p>
   <div class="grid" id="fitgrid"></div>
 
   <div id="fresh"></div>
@@ -488,7 +490,7 @@
     glass: (g) => { const e = el('g', {}, g); el('path', { d: 'M8 8L17 17', stroke: '#5b3fe0', 'stroke-width': 5, 'stroke-linecap': 'round' }, e); el('circle', { r: 11, fill: '#fff', 'fill-opacity': .28, stroke: '#5b3fe0', 'stroke-width': 3 }, e); el('path', { d: 'M-6-3A7 7 0 0 1-1-7', fill: 'none', stroke: '#fff', 'stroke-width': 2, 'stroke-linecap': 'round' }, e); return e; },
     sign: (g) => { const e = el('g', {}, g); el('path', { d: 'M0 9V24', stroke: '#b86204', 'stroke-width': 2.6, 'stroke-linecap': 'round' }, e); el('circle', { r: 11, fill: '#ffe27a', stroke: '#b86204', 'stroke-width': 1.5 }, e); el('path', { d: 'M-3.6-2.6Q-3.4-6.4 0-6.4Q3.8-6.4 3.8-3Q3.8-.8 1.4 .4Q0 1.2 0 3', fill: 'none', stroke: '#7a4a05', 'stroke-width': 2.3, 'stroke-linecap': 'round' }, e); el('circle', { cy: 6.6, r: 1.5, fill: '#7a4a05' }, e); return e; },
     book: (g) => { const e = el('g', {}, g); e.l = el('path', { d: 'M0-9Q-8-13-17-10V8Q-8 5 0 9Z', fill: '#fff', stroke: '#5b3fe0', 'stroke-width': 1.7, 'stroke-linejoin': 'round' }, e); e.r = el('path', { d: 'M0-9Q8-13 17-10V8Q8 5 0 9Z', fill: '#fff', stroke: '#5b3fe0', 'stroke-width': 1.7, 'stroke-linejoin': 'round' }, e); e.w = el('path', { d: 'M4-5Q8-7 13-6M4-.5Q8-2.5 13-1.5', fill: 'none', stroke: '#8f74ff', 'stroke-width': 1.7, 'stroke-linecap': 'round', 'stroke-dasharray': 20 }, e); return e; },
-    phones: (g) => { const e = el('g', {}, g); el('path', { d: 'M32 62Q29 26 60 26Q91 26 88 62', fill: 'none', stroke: '#26262b', 'stroke-width': 5, 'stroke-linecap': 'round' }, e); el('path', { d: 'M34 52Q35 29 60 28.5', fill: 'none', stroke: '#a1a1aa', 'stroke-width': 1.3, 'stroke-linecap': 'round' }, e);
+    phones: (g) => { const e = el('g', {}, g); el('path', { d: 'M32 62Q29 26 60 26Q91 26 88 62', fill: 'none', stroke: '#26262b', 'stroke-width': 5, 'stroke-linecap': 'round' }, e); el('path', { d: 'M34 52Q35 29 60 28.5', fill: 'none', stroke: 'none' }, e); el('path', { d: 'M29.6 60Q26.6 23.6 60 23.6Q93.4 23.6 90.4 60', fill: 'none', stroke: '#c9c9d2', 'stroke-width': 1.5, 'stroke-linecap': 'round' }, e);
       [26, 82].forEach((x) => el('rect', { x, y: 51, width: 12, height: 23, rx: 6, fill: '#26262b', stroke: '#a1a1aa', 'stroke-width': 1 }, e)); e.led = el('circle', { cx: 88, cy: 62.5, r: 2.7, fill: '#ff3b30' }, e); return e; },
     page: (g) => { const e = el('g', {}, g); el('rect', { x: -11, y: -14, width: 22, height: 28, rx: 2.5, fill: '#fff', stroke: '#7c5cff', 'stroke-width': 1.4 }, e); el('path', { d: 'M-6.5-8H3M-6.5-3H6.5M-6.5 2H6.5M-6.5 7H1', stroke: '#8f74ff', 'stroke-width': 1.7, 'stroke-linecap': 'round' }, e); return e; },
     ring: (g) => { const e = el('g', {}, g); el('circle', { r: 9.6, fill: 'none', stroke: '#d97706', 'stroke-opacity': .25, 'stroke-width': 2.6 }, e); e.arc = el('circle', { r: 9.6, fill: 'none', stroke: '#d97706', 'stroke-width': 2.6, 'stroke-linecap': 'round', 'stroke-dasharray': 60.3, transform: 'rotate(-90)' }, e); return e; },
@@ -504,7 +506,7 @@
     mailCatch: { dur: 3.3, key: 1.7, init: (h) => { h.e = PROP.envelope(h.air); }, f: (t, c, h) => {
       const hand = P2(99, 58), u = seg(t, 0, 1.15);
       c.hr = mixP(HR, hand, between(t, .45, 2.9, .4)); c.front = true;
-      if (t < 1.15) { at(h.e, 104 + Math.sin(u * 7) * 9 * (1 - u * .8) - u * 3, lerp(8, 47, u), Math.sin(u * 7 + 1) * 22 * (1 - u), 1, seg(t, 0, .2)); Object.assign(c.pose, WOW, { lx: 2.6, ly: lerp(-2.8, 0, u), turn: .5, pitch: .3 - u * .3 }); }
+      if (t < 1.15) { at(h.e, 98 + Math.sin(u * 7) * 8 * (1 - u * .85) + u * 1, lerp(13, 47, u), Math.sin(u * 7 + 1) * 22 * (1 - u), 1, seg(t, 0, .2)); Object.assign(c.pose, WOW, { lx: 2.6, ly: lerp(-2.8, 0, u), turn: .5, pitch: .3 - u * .3 }); }
       else { c.y -= arc(t, 1.15, 1.6) * 6; c.sy *= 1 - .07 * arc(t, 1.1, 1.3); Object.assign(c.pose, HAPPY, { turn: .3 }); if (t < 2.35) at(h.e, 99, 47 - arc(t, 1.15, 1.6) * 6, Math.sin(t * 9) * 5 * between(t, 1.5, 2.3), 1, 1); }
       if (t >= 2.35) toMark(h, h.e, P2(99, 47), t, 2.35, 2.75); } },
     mailPlane: { dur: 3.1, key: 2, init: (h) => { h.e = PROP.plane(h.air); }, f: (t, c, h) => {
@@ -544,8 +546,8 @@
     flip: { dur: 1.9, key: 1.3, rare: true, init: () => {}, f: (t, c, h) => { flip(t, c, 0); if (t > .9) { Object.assign(c.pose, HAPPY); const k = between(t, .95, 1.8, .2); c.hl = mixP(HL, P2(14, 48), k); c.hr = mixP(HR, P2(106, 48), k); } } },
     five: { dur: 1.7, key: .6, init: () => {}, f: (t, c, h) => { const k = between(t, 0, 1.5, .28); c.front = true; c.hr = mixP(HR, P2(97, 64), k); c.hrS = 1 + .75 * k - .3 * arc(t, .55, .75); c.rot -= 5 * k; c.y -= arc(t, .5, .85) * 4; Object.assign(c.pose, HAPPY);
       if (t > .55 && !h.fived) { h.fived = true; if (!h.still) h.spark = 1; } } },
-    party: { dur: 3, key: .75, init: (h) => { h.b = PROP.confetti(h.air); }, f: (t, c, h) => {
-      const T = t - .3; h.b.forEach((n) => at(n, 60 + Math.cos(n.a) * n.v * out(seg(T, 0, .9)) * .95, 60 + Math.sin(n.a) * n.v * out(seg(T, 0, .7)) + 34 * Math.pow(Math.max(0, T - .25), 2), T * 260 + n.v * 9, 1, T < 0 ? 0 : 1 - seg(T, 1.3, 2.1)));
+    party: { dur: 3, key: 1.6, init: (h) => { h.b = PROP.confetti(h.air); }, f: (t, c, h) => {
+      const T = t - .3; h.b.forEach((n) => at(n, 60 + Math.cos(n.a) * n.v * out(seg(T, 0, .9)) * .95, 60 + Math.sin(n.a) * n.v * out(seg(T, 0, .7)) + 34 * Math.pow(Math.max(0, T - .25), 2), T * 260 + n.v * 9, 1, T < 0 ? 0 : (1 - seg(T, 1.3, 2.1)) * clamp((114 - (60 + Math.sin(n.a) * n.v * out(seg(T, 0, .7)) + 34 * Math.pow(Math.max(0, T - .25), 2))) / 16)));
       flip(t, c, .1); if (t > 1.1) { Object.assign(c.pose, HAPPY); const k = between(t, 1.1, 2.8, .25); c.hl = mixP(HL, P2(14, 46), k); c.hr = mixP(HR, P2(106, 46), k); c.y -= (arc(t, 1.4, 1.75) + arc(t, 1.8, 2.15)) * 6; } } },
     dropDot: { dur: 3.6, key: 1.1, init: () => {}, f: (t, c, h) => {
       const g = P2(98, 98); let d; if (t < .5) d = P2(lerp(60, 88, seg(t, 0, .5)), 13 + 85 * Math.pow(seg(t, 0, .5), 2)); else if (t < .95) d = P2(lerp(88, 98, seg(t, .5, .95)), 98 - arc(t, .5, .95) * 22);
@@ -553,14 +555,14 @@
       c.dot = P2(clamp(d.x, 6, 112) - 60, d.y - 13); c.front = true; c.hr = t < 1.8 ? mixP(HR, P2(99, 92), ease(t, 1.35, 1.75)) : t < 2.5 ? P2(clamp(d.x, 6, 112), d.y + 7) : mixP(P2(60, 18), HR, ease(t, 2.6, 3.1)); c.rot += 9 * between(t, 1.1, 1.95, .35);
       Object.assign(c.pose, t < .95 ? Object.assign({}, WOW, { lx: 2.4, ly: seg(t, 0, .5) * 4 - 2 }) : t < 2.5 ? { worry: 1, mSmile: 0, mFlat: 1, lx: 2.4, ly: 2.4 * (1 - ease(t, 1.8, 2.3)) } : { worry: .5, dim: 0 }); c.pose.dim = 0; } },
     nap: { loop: true, dur: 8, key: 3, init: (h) => { h.b = [0, 1, 2].map(() => PROP.zed(h.air)); }, f: (t, c, h) => {
-      const k = ease(t, 0, 1), b = Math.sin(t * 1.35); c.sy *= 1 - .045 * k + .018 * b * k; c.sx *= 1 + .02 * k; c.rot += 5 * k; c.dot = P2(7 * k, 9 * k); c.dotS = 1 - .15 * k; Object.assign(c.pose, ASLEEP); c.hl = mixP(HL, P2(30, 93), k); c.hr = mixP(HR, P2(90, 93), k); c.front = true;
-      h.b.forEach((n, i) => { const u = ((t / 3.9 + i / 3) % 1); at(n, 88 + u * 16 + Math.sin(u * 7) * 3, 42 - u * 32, 10, .7 + u * .6, k * Math.sin(u * Math.PI)); }); } },
+      if (h.still) { Object.assign(c.pose, ASLEEP); return; } const k = ease(t, 0, 1), b = Math.sin(t * 1.35); c.sy *= 1 - .045 * k + .018 * b * k; c.sx *= 1 + .02 * k; c.rot += 5 * k; c.dot = P2(7 * k, 9 * k); c.dotS = 1 - .15 * k; Object.assign(c.pose, ASLEEP); c.hl = mixP(HL, P2(30, 93), k); c.hr = mixP(HR, P2(90, 93), k); c.front = true;
+      h.b.forEach((n, i) => { const u = ((t / 3.9 + i / 3) % 1); at(n, 88 + u * 16 + Math.sin(u * 7) * 3, 42 - u * 32, 10, .7 + u * .6, k * Math.sin(u * Math.PI) * (1 - ease(t, 6, 7.5))); }); } },
     wake: { dur: 2.3, key: .8, init: () => {}, f: (t, c) => { const k = between(t, .1, 1.6, .4); c.sy *= 1 + .07 * k; c.sx *= 1 - .03 * k; c.hl = mixP(HL, P2(15, 40), k); c.hr = mixP(HR, P2(105, 40), k); Object.assign(c.pose, t < 1.4 ? { eyeS: .09, mSmile: 0, mO: 1 } : HAPPY); c.rot += Math.sin(t * 30) * 3 * between(t, 1.55, 2, .1); } },
-    ball: { dur: 3.6, key: 1.4, init: () => {}, f: (t, c) => {
+    ball: { dur: 3.6, key: 1.4, rare: true, init: () => {}, f: (t, c) => {
       const L1 = P2(18, 66), R1 = P2(102, 66), hop = (a, b, x, y, h) => { const u = seg(t, a, b), p = mixP(x, y, u); p.y -= Math.sin(u * Math.PI) * h; return p; };
       const d = t < .6 ? hop(0, .6, DOT, R1, 6) : t < 1.4 ? hop(.6, 1.4, R1, L1, 50) : t < 2.2 ? hop(1.4, 2.2, L1, R1, 50) : t < 2.9 ? hop(2.2, 2.9, R1, DOT, 14) : P2(60, 13 - Math.abs(Math.sin((t - 2.9) * 9)) * 4 * (1 - seg(t, 2.9, 3.5)));
       c.dot = P2(d.x - 60, d.y - 13); c.hl = P2(18, 77 - arc(t, 1.3, 1.55) * 6); c.hr = P2(102, 77 - (arc(t, .5, .75) + arc(t, 2.1, 2.35)) * 6); Object.assign(c.pose, { lx: (d.x - 60) / 42 * 2.8, ly: (d.y - 45) / 32 * 2.8, turn: (d.x - 60) / 42 * .4 }); } },
-    dangle: { dur: 3.9, key: 1, init: () => {}, f: (t, c) => { // the card's own demo of a drag: picked up, swung, dropped
+    dangle: { dur: 3.9, key: 1, rare: true, init: () => {}, f: (t, c) => { // the card's own demo of a drag: picked up, swung, dropped
       const k = between(t, .1, 2.5, .3), sw = Math.sin(t * 5.2) * 13 * k; c.pivot = 26; c.rot += sw; c.x += Math.sin(t * 5.2 - .8) * 10 * k; c.sy *= 1 + .05 * k; c.hl = mixP(HL, P2(17, 50), k); c.hr = mixP(HR, P2(103, 50), k); Object.assign(c.pose, t < 2.5 ? WOW : HAPPY); if (t >= 2.45) { c.pivot = 102; c.sy *= 1 - .16 * arc(t, 2.5, 2.8) + .06 * arc(t, 2.8, 3.1); c.sx *= 1 + .1 * arc(t, 2.5, 2.8); } } },
     follow: { dur: 5, key: 1, init: (h) => { h.e = el('path', { d: 'M0 0V11L2.8 8.6L4.8 13L7 12L5 7.8H8.6Z', fill: '#111', stroke: '#fff', 'stroke-width': .9 }, h.air); }, f: (t, c, h) => { const a = t * 1.5 + 2.4, p = P2(56 + Math.cos(a) * 50, 50 + Math.sin(a) * 42); at(h.e, p.x, p.y, 0, 1, between(t, 0, 5)); lookTo(c, p.x - 60, p.y - 58); } },
     coffee: { dur: 4, key: 1.1, init: (h) => { h.e = PROP.mug(h.hold); }, f: (t, c, h) => {
@@ -590,7 +592,7 @@
 
   class Hyper7 extends Hyper {
     build() {
-      super.build(); const r = this.r, s = this.div.firstChild; this.flag = false; this.o.markOn = () => this.flag; this.o.noAuto = true;
+      super.build(); const r = this.r, s = this.div.firstChild; this.flag = false; this.o.markOn = () => this.flag && !this.quiet; this.o.noAuto = true;
       r.act = el('g', {}); s.insertBefore(r.act, r.pose); r.act.appendChild(r.pose);
       this.hold = el('g', {}, r.pose); this.air = el('g', {}, s); this.actPose = null; this.panel = 0;
     }
@@ -603,10 +605,11 @@
       let c = null; const r = this.r;
       if (this.act) { this.actT += dt; if (!this.act.loop && this.actT > this.act.dur) { if (this.still) { const q = this.blank(); this.act.f(this.act.dur, q, this); } this.stop(); } }
       if (this.act) { c = this.blank(); this.act.f(this.still ? this.act.key : this.actT, c, this); this.actPose = c.pose; }
-      else if (this.held) { c = this.blank(); const s = this.held; c.pivot = 26; c.rot = s.rot; c.hl = mixP(HL, P2(17, 50), 1); c.hr = mixP(HR, P2(103, 50), 1); Object.assign(c.pose, WOW); this.actPose = c.pose; if (this.still) { c.rot = 0; } }
+      else if (this.held) { c = this.blank(); const s = this.held; c.pivot = 26; c.rot = s.rot; c.hl = mixP(HL, P2(17, 50), 1); c.hr = mixP(HR, P2(103, 50), 1); Object.assign(c.pose, WOW); this.actPose = c.pose; if (this.still) { c = null; this.actPose = null; } }
       else if (this.near) { c = this.blank(); lookTo(c, this.near.x, this.near.y); this.actPose = c.pose; } else this.actPose = null;
       super.tick(dt); c = c || this.blank();
       const wantFront = !!c.front; if (wantFront !== this.front) { this.front = wantFront; if (wantFront) r.pose.appendChild(r.hands); else r.pose.insertBefore(r.hands, r.body); }
+      if (!this.still && Math.abs(((c.rot + 180) % 360 + 360) % 360 - 180) < 30) { const rise = Math.max(0, -c.y + (c.sy - 1) * 89 - 1); if (rise) { const d = c.dot || P2(0, 0); if (d.y > -8 && d.y < 6) c.dot = P2(d.x, d.y + rise); } }   // the dot never leaves the window
       const py = c.pivot; r.act.setAttribute('transform', `translate(${c.x.toFixed(2)} ${c.y.toFixed(2)}) rotate(${c.rot.toFixed(2)} 60 ${py}) translate(60 ${py === 65 ? 65 : 102}) scale(${c.sx.toFixed(3)} ${c.sy.toFixed(3)}) translate(-60 ${py === 65 ? -65 : -102})`);
       if (c.hl) rr(r.hl, { cx: c.hl.x, cy: c.hl.y }); if (c.hr) rr(r.hr, { cx: c.hr.x, cy: c.hr.y, r: 7 * c.hrS });
       if (c.dot || c.dotS !== 1) { const d = c.dot || P2(0, 0); r.dotg.setAttribute('transform', `translate(${d.x.toFixed(2)} ${d.y.toFixed(2)}) translate(60 13) scale(${c.dotS.toFixed(2)}) translate(-60 -13)`); r.dotg.style.opacity = 1; }
@@ -654,7 +657,7 @@
   ];
   const FRESH = { t: 'Moves for the rest of HyperMe', p: 'From what HyperMe does today and what the roadmap plans. Those for a later version would come with that version, not before.', ideas: [
       { id: 'coffee', v: 'Could come now', n: 'Good morning: with a coffee', d: 'Hyper has its coffee while the morning card shows your day.', was: 'only the card', w: 'the morning card, once a day', len: '4 s, once', a: now.none, b: idea('coffee') },
-      { id: 'search', v: 'Could come now', n: 'Looking on the web: magnifying glass', d: 'Different from the laptop: you see that it went out to look, not that it is writing.', was: 'nothing on Hyper', w: 'an answer needs the web', len: 'while it looks', a: now.none, b: (h) => { idea('search', null, 'working')(h); h.until = 6; } },
+      { id: 'search', v: 'When its answers can search', n: 'Looking on the web: magnifying glass', d: 'Different from the laptop: you see that it went out to look, not that it is writing.', was: 'nothing on Hyper', w: 'an answer needs the web', len: 'while it looks', a: now.none, b: (h) => { idea('search', null, 'working')(h); h.until = 6; } },
       { id: 'ask', v: 'Could come now', n: 'Needs your OK: holds up a sign', d: 'Something is stopped until you say yes. The one move that asks you for something.', was: 'the amber mark', w: 'an action waits for your OK', len: '3.4 s, once', a: now.mark('connector'), b: idea('ask', 'connector') },
       { id: 'learn', v: 'Words now, facts with 0.6', n: 'Learns something: writes it in its book', d: 'A new word for the dictionary today. Later, "Hyper, remember that…".', was: 'nothing on Hyper', w: 'it learns a word or a fact from you', len: '3.6 s, once', a: now.none, b: idea('learn') },
       { id: 'listen', v: 'With meetings, 0.4', n: 'In a meeting: headphones on', d: 'Puts them on and then stays nearly still. The red light stays on, so you always know it is transcribing.', was: 'not built yet', w: 'a meeting is being transcribed', len: 'the whole meeting', a: now.none, b: (h) => { h.play('listen'); h.until = 8; } },
@@ -684,16 +687,18 @@
     const d = $('hero'); if (hero && !hero.moved) hero.place(d.clientWidth - 96 - 60, d.clientHeight - 96 - 40); }
 
   // ---------- The alert in words: one bubble in place of today's card ----------
-  const WORDS = { meeting: ['You have a meeting in 15 min', 'Weekly planning, 10:00–10:30', 'Join', 'watch'], task: ['Due in 30 min', 'Send the notes to the team', 'Open Today', 'bell'] };
+  const WORDS = { meeting: ['In 15 min · 10:00–10:30', 'Weekly planning', 'Join', 'watch'], task: ['Due in 30 min · 16:00', 'Send the notes to the team', 'Open Today', 'bell'] };
   const SAYS = [{ t: 'Before: a card, and Hyper does nothing', card: true }, { t: 'Chosen: the words come with the move', at: .55 }];
   const RING = '<svg class="ring" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6" stroke="#3a3a42"/><circle class="go" cx="8" cy="8" r="6" stroke="#a996ff" stroke-linecap="round" stroke-dasharray="37.7" stroke-dashoffset="37.7"/></svg>';
-  const words = (n, w, how) => { n.innerHTML = `${how === 'ring' ? RING : ''}<b></b>${w[1] ? '<span></span>' : ''}<div><u></u><u>Later</u></div>${how === 'strip' ? '<div class="strip"><i></i></div>' : ''}`; n.querySelector('b').textContent = w[0]; if (w[1]) n.querySelector('span').textContent = w[1]; n.querySelector('u').textContent = w[2]; n.classList.toggle('timed', how === 'ring'); };
-  const fill = (n, k, how = '') => words(n, WORDS[k], how);
-  const hush = (n) => n.classList.remove('on');
+  const TAIL = '<svg class="tip" viewBox="0 0 9 16"><path d="M0 0L7.4 7.2Q8.4 8 7.4 8.8L0 16" /></svg>', nb = (t) => t.replace(/(\d) min/g, '$1\u00a0min');
+  const words = (n, w, how) => { n.innerHTML = `${how === 'ring' ? RING : ''}<b></b>${w[1] ? '<span></span>' : ''}<small></small><div class="acts"><u></u><u>Later</u></div>${how === 'strip' ? '<div class="strip"><i style="transform:scaleX(.12)"></i></div>' : ''}${TAIL}`;
+    n.querySelector('b').textContent = nb(w[0]); if (w[3] === '!') n.querySelector('b').insertAdjacentHTML('afterbegin', '<em>!</em>'); if (w[1]) { const p = n.querySelector('span'); p.textContent = w[1]; p.title = w[1]; } n.querySelector('small').textContent = `\u21b5 ${w[2]} \u00b7 esc Later`; n.querySelector('u').textContent = w[2]; n.classList.toggle('timed', how === 'ring'); n.classList.toggle('lined', how === 'strip'); };
+  const fill = (n, k, how = 'strip') => words(n, WORDS[k], how);
+  const hush = (n) => n.classList.remove('on'); const quiet = () => { [...says, ...lefts, ...fits].forEach((x) => { x.h.quiet = !x.s?.card && (x.n.classList.contains('on') || x.d.classList.contains('fit')); }); hero.quiet = heroSays.classList.contains('on'); };
   const bubble = (d, cls, what) => { const h = new Hyper7(d, 96, { what }), n = document.createElement('div'); n.className = 'says ' + cls; d.append(n); return { d, h, n, t: -1 }; };
   $('saygrid').innerHTML = SAYS.map((s) => `<article class="idea"><div class="desk sw wide"><span class="tag">${s.t}</span></div></article>`).join('');
   const says = [...document.querySelectorAll('#saygrid .wide')].map((d, i) => ({ ...bubble(d, SAYS[i].card ? 'card' : 'tail', 'meeting'), s: SAYS[i] }));
-  function playSays() { says.forEach((x) => { x.h.clear(); hush(x.n); fill(x.n, opts.alert); x.h.o.what = opts.alert; x.t = 0; if (!x.s.card) x.h.play(WORDS[opts.alert][3]); }); }
+  function playSays() { says.forEach((x) => { x.h.clear(); hush(x.n); fill(x.n, opts.alert, x.s.card ? '' : 'strip'); x.h.o.what = opts.alert; x.t = 0; if (!x.s.card) x.h.play(WORDS[opts.alert][3]); }); }
 
   // The time left, three ways. `u` goes from 0 to 1; the pointer on the bubble stops it.
   const LEFT = [
@@ -711,12 +716,12 @@
 
   // The same bubble with the words that could go wrong.
   const FITS = [
-    ['Very short', 'task', ['Due in 10 min', 'Call Ana', 'Open Today']],
-    ['Usual', 'meeting', ['Weekly planning in 15 min', '10:00–10:30', 'Join']],
-    ['A long to-do', 'task', ['Due in 30 min', 'Send the notes of the planning meeting to the whole team and ask who can present on Thursday morning', 'Open Today']],
-    ['A long meeting name', 'meeting', ['In 15 min', 'Quarterly review of the roadmap with product, design and support, part two · 10:00–11:30', 'Join']],
-    ['One word that never ends', 'task', ['Due in 5 min', 'https://example.com/a/very/long/address/without/any/space/that/could/break/the/bubble/in/two', 'Open Today']],
-    ['No second line', 'other', ['Dictations go through your second provider', '', 'Open']],
+    ['Very short', 'task', ['Due in 10 min · 16:00', 'Call Ana', 'Open Today']],
+    ['Usual', 'meeting', ['In 15 min · 10:00–10:30', 'Weekly planning', 'Join']],
+    ['A long to-do', 'task', ['Due in 30 min · 16:00', 'Send the notes of the planning meeting to the whole team and ask who can present on Thursday morning', 'Open Today']],
+    ['A long meeting name', 'meeting', ['In 15 min · 10:00–11:30', 'Quarterly review of the roadmap with product, design and support, part two, with next steps', 'Join']],
+    ['One word that never ends', 'task', ['Due in 5 min · 16:00', 'https://example.com/a/very/long/address/without/any/space/that/could/break/the/bubble/in/two', 'Open Today']],
+    ['Something to fix', 'other', ['HyperMe can’t type for you', 'It needs Accessibility in System Settings.', 'Fix', '!']],
   ];
   $('fitgrid').innerHTML = FITS.map((s) => `<article class="idea"><div class="desk sw fit"><span class="tag">${s[0]}</span></div></article>`).join('');
   const fits = [...document.querySelectorAll('#fitgrid .fit')].map((d, i) => { const x = bubble(d, 'tail', FITS[i][1]); words(x.n, FITS[i][2], 'strip'); x.n.querySelector('.strip i').style.transform = 'scaleX(.35)'; x.h.flag = true; return x; });
@@ -782,7 +787,7 @@
     cards.forEach((c) => c.hs.forEach((h) => { if (h.until > 0) { h.until -= dt; if (h.until <= 0) { h.stop(); h.set('idle'); } } if (h.then && h.actT > h.then[0]) { const n = h.then[1]; h.then = null; h.play(n); } }));
     says.forEach((x) => { if (x.t >= 0) { x.t += dt; if (x.t >= (x.s.card ? .1 : x.s.at)) { x.n.classList.add('on'); x.t = -1; } } });
     lefts.forEach((x) => { if (x.t < 0) return; if (x.t < .55 || !x.hold) x.t += dt; if (x.t >= .55) x.n.classList.add('on'); const u = clamp((x.t - .55) / LEFT_S); showLeft(x, u); if (u >= 1) { hush(x.n); x.h.flag = true; x.t = -1; } });
-    all.forEach((h) => { if (h.vis) h.tick(dt); });
+    quiet(); all.forEach((h) => { if (h.vis) h.tick(dt); });
   }
   function frame(t) { step(clamp((t - last) / 1000)); last = t; requestAnimationFrame(frame); }
   window.hyper7 = { lefts, fits, step, byId, hero, ACTS, opts, sync };   // for checking a moment by hand

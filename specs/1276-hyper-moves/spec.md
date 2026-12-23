@@ -1,17 +1,18 @@
 # Hyper's moves and its speech bubble (issue 1276)
 
-**Status:** draft. Not approved; no production code before the owner approves it.
+**Status:** draft, second version, after the architect, critic and design passes (section 12). Not
+approved; no production code before the owner approves it.
 
-Size L: it adds a native window, changes the interface between Rust and Swift, and moves next to the
-live dictation path. The moves are drawn in [round seven](../../docs/ux/hyper-round-7.html); the
-inventory, the field and his picks are in [the research
+Size L: a new native window, a wider interface between Rust and Swift, and work next to the live
+dictation path. The moves are drawn in [round seven](../../docs/ux/hyper-round-7.html); the inventory,
+the field and the owner's picks are in [the research
 note](../../docs/research/2026-12-23-hyper-animations.md).
 
 ## 1. Problem
 
 Hyper is alive but says little. New mail and a new to-do look the same; a meeting about to start does
-nothing on Hyper; an answer that takes ten seconds shows nothing on it. An alert opens a 360 pt card
-that ignores Hyper, cuts long words at one line, and goes after a minute with no sign that it will.
+nothing on Hyper; a typed question that takes ten seconds shows nothing on it. An alert opens a 360 pt
+card that ignores Hyper, cuts long words at one line, and goes after a minute with no sign that it will.
 
 The owner asked on 23 December 2026 for an entertaining experience that sets HyperMe apart, on two
 conditions: it fits the native Hyper, the native quick panel and the rest of HyperMe, and it stays light,
@@ -22,256 +23,263 @@ later.
 
 ## 2. Words used here
 
-- **Move**: one finite animation of Hyper (a bell, a somersault). It ends and leaves nothing running.
-- **Loop**: a move that lasts as long as a state (typing, searching, asleep, headphones).
-- **Prop**: what a move adds to Hyper (letter, bell, laptop).
+- **Move**: one finite animation (a bell, a somersault). It ends and leaves nothing running.
+- **State**: a look that lasts as long as something is true (typing, searching, asleep, headphones).
+- **Prop**: what a move or state adds to Hyper (letter, bell, laptop).
 - **Speech bubble**: the small window beside Hyper with an alert's words.
 - **Time line**: the thin line that shows how long a card or bubble stays.
+- **Dictating**: from the key going down until the text is pasted, refused or failed. A spoken question or
+  command stops being dictation when its words are understood; what follows is work.
 
 ## 3. What happens, and when
 
-| When | Hyper | Rank | Lasts |
-| --- | --- | --- | --- |
-| A dictation records or is being cleaned | as today; ends any move | 1 | as today |
-| A meeting is about to start (today's nudge) | checks its watch, with the speech bubble | 2 | 3.4 s |
-| A task is due soon (today's nudge) | rings a bell, with the speech bubble | 2 | 3.2 s |
-| An action waits for the user's OK | holds up a sign | 3 | 3.4 s |
-| Something fails | drops its dot and puts it back | 3 | 3.6 s |
-| Work over 3 s | types on its laptop | 4 | while it works |
-| The answer is searching the web | looks with a magnifying glass | 4 | while it searches |
-| Mail that needs an answer arrives | catches the letter, which becomes an envelope mark | 5 | 3.3 s |
-| A to-do is added | writes it on a note, which becomes the tick mark | 5 | 3.2 s |
-| It learns a word | writes it in its book | 5 | 3.6 s |
-| The morning card opens | has a coffee | 5 | 4 s |
-| The user ticks a to-do | high five | 5 | 1.7 s |
-| The last to-do of the day is ticked | party, once a day | 5 | 3 s |
-| The panel opens or closes | pulls it out, pushes it away | 5 | 0.6 s |
-| Nothing for 10 minutes | falls asleep; wakes stretching | 6 | until something happens |
-| At rest, a few times a day | somersault, or plays with its dot | 6 | 1.9 s, 3.6 s |
-| The user drags it | swings, and lands with a squash | the drag | while dragged, then 0.8 s |
-| A meeting is transcribed (0.4) | headphones on, a steady red light | 4 | the meeting |
+**Moves.** A lower rank number wins.
 
-Unchanged: the hop after each dictation, the wave on hover, the breath and the blink, the small
-movements every 20 to 60 s, the amber mark and what clears it.
+| Move | The exact event | Rank | Lasts | Criterion |
+| --- | --- | --- | --- | --- |
+| Checks its watch | a meeting's alert rises (`nudges.rs`) | 1 | 3.4 s | AC-15 |
+| Rings a bell | a to-do's alert rises | 1 | 3.2 s | AC-15 |
+| Holds up a sign | a connection asks for permission or a fix while the user was not looking; never for a command's card that waits for Enter (owner) | 2 | 3.4 s | AC-10 |
+| Drops its dot | something the user asked for fails: a dictation, an answer, a draft, a command; never a sync or other background work (owner) | 2 | 3.6 s | AC-10 |
+| Party | the user's tick leaves no open to-do for today, at least three done today; once a day | 3 | 3 s | AC-11 |
+| Catches the letter | a sync brings mail that needs an answer | 4 | 3.3 s | AC-8 |
+| Writes a note | a to-do is added, by the user or a sync | 4 | 3.2 s | AC-8 |
+| Writes in its book | a word enters the dictionary by learning, not a suggestion that still waits | 4 | 3.6 s | AC-11 |
+| Has a coffee | the morning card rises by itself, once a day | 4 | 4 s | AC-11 |
+| High five | the user ticks a to-do, once per to-do and day | 4 | 1.7 s | AC-11 |
+| Pulls the panel | the panel opens or closes | 4 | 0.6 s | AC-14 |
+| Stretches | the pointer wakes it | 4 | 2.3 s | AC-12 |
+| Somersault, plays with its dot | at rest, a few times a day | 5 | 1.9 s, 3.6 s | AC-12 |
+
+**States**, the first that is true: dictating (as today); being dragged; searching the web; typing; in a
+meeting (0.4); asleep; awake at rest. A move plays over any state but the first two, and then the state that is still
+true comes back.
+
+Unchanged: the hop after each dictation, the wave on hover, the breath, the blink, the small movements
+every 20 to 60 s while awake, and what clears the amber mark.
 
 ## 4. Requirements
 
 ### Rules for every move
 
-- R-1. When a dictation starts, Hyper shall end any move or loop at once, props included, and show
-  the recording pill; the recorder shall never wait on a move.
-- R-2. While a move plays, a request of the same or a lower rank shall be dropped, never queued; one of a
-  higher rank shall end the move and play. The mark of a dropped arrival still shows.
-- R-3. While a dictation records or is cleaned, no move shall play, nor be kept for later.
-- R-4. While Hyper is hidden, no move, loop or timer of a move shall run.
-- R-5. Where Reduce motion is on, a move shall be one still pose with its prop that appears and leaves by
-  opacity; at-rest moves, the swing and the stretch shall not play, and asleep is closed eyes only.
+- R-1. When a dictation starts, Hyper shall end any move or state at once, props included, and show the
+  recording pill; the recorder shall never wait on Hyper.
+- R-2. While a move plays, a request of the same or a higher number shall be dropped, never queued; one of a
+  lower number shall end the move and play. A dropped arrival still shows its mark.
+- R-3. While dictating or while Hyper is dragged, no move shall play or be kept for later, except the move of an alert
+  that waits (R-22).
+- R-4. While Hyper is hidden, the screen is locked or the display is off, no move, state or timer of either shall
+  run, and nothing missed shall be replayed.
+- R-5. Where Reduce motion is on, a move shall be its approved still pose, coming and going by opacity in 0.2 s;
+  the party's is upright. At-rest moves, the swing, the stretch and sleep shall not happen.
 - R-6. When a move ends or is ended, its props, layers, animations and timers shall be removed.
-- R-7. Every move shall be drawn inside Hyper's 96 pt window.
-- R-8. While the panel is open, only alerts' marks, the high five, the party (without the somersault), the
-  dropped dot and rank 4 loops shall play, and Hyper shall go back to presenting the panel after them.
-- R-9. When several things of one kind arrive in one sync, Hyper shall play one move for them all.
+- R-7. Every move shall be drawn inside Hyper's 96 pt window; no prop is cut, and a glow by at most 1 pt.
+- R-8. While the panel is open, only the high five, the party without its somersault, the dropped dot, the sign,
+  the pull and the work states shall play, and then Hyper shall present the panel again.
+- R-9. When one sync brings several things, Hyper shall play one move: the letter if there is mail that
+  needs an answer, otherwise the note. What was already there when HyperMe started plays nothing.
 
 ### What each one waits for
 
-- R-10. When a sync brings mail that needs an answer, the mark shall be an envelope, a new kind between
-  meeting and task in urgency. HyperMe reads mail on a schedule, so the letter comes with the sync and not
-  the moment the mail is sent.
-- R-11. When work the user asked for (a draft, an answer, a summary, a command) has run for 3 s, Hyper shall type
-  until it ends, fails or shows its first words. Cleaning a dictation keeps today's look however long.
-- R-12. While an answer runs a tool of the user's search connector, Hyper shall look with the magnifying
-  glass, at once and without the 3 s. A user with no search connector never sees it.
-- R-13. When the user ticks a to-do in the panel, in Home or by voice, Hyper shall give a high five; a to-do closed
-  by a sync gets none.
-- R-14. When a tick leaves no open to-do for today, and at least three were done today, Hyper shall play the
-  party instead, at most once a day, also across a restart.
-- R-15. At rest, a somersault or the game with the dot shall play at most 4 times a day, at least 90 minutes
-  apart, and never within 10 s of a key press anywhere.
-- R-16. When 10 minutes pass with no dictation, alert, arrival, work, pointer on Hyper or open panel, Hyper
-  shall fall asleep; its mark stays. Any of them shall wake it. It stretches only when woken by
-  the pointer; for anything else it opens its eyes and does that thing.
-- R-17. While dragged, the body shall swing from the pointer; the window shall follow the pointer exactly as
-  today, and the panel with it.
-- R-18. When the panel opens or closes, it shall take the time it takes today; the pull is drawn beside it.
+- R-10. The amber mark shall have an envelope for mail that needs an answer, after meeting and before
+  task. The letter or the note replaces the mark's own moment and plays on each sync that brings something new.
+  HyperMe reads mail on a schedule: the letter comes with the sync, not when the mail is sent.
+- R-11. When work the user asked for (an answer, a draft, a summary, a command, typed or spoken) has run
+  for 3 s, Hyper shall type until its first words show, it ends, it fails or the user closes it. Until those 3 s,
+  a spoken question keeps today's circling dot. Cleaning a dictation always keeps today's look.
+- R-12. While an answer runs a web search tool, Hyper shall look with the magnifying glass, at once.
+  No answer can search today (`chats.rs`, `AppTools`): this ships with the change that lets Chat use a search connector.
+- R-13. The day of the party, the coffee and the high five shall be the to-do list's day, and what already played shall
+  survive a restart. The party counts as played only if it was shown.
+- R-14. At rest, a somersault or the game shall play at most 4 times a day, at least 90 minutes apart, at a random
+  time, never within 10 s of the user's last key or click, over an app in full screen, in a meeting being transcribed, or in
+  Low Power Mode.
+- R-15. When 10 minutes pass with no use of HyperMe, Hyper shall fall asleep: eyes closed, a slow breath, the Zs for the first
+  8 s only, no small movements; its mark stays. The pointer, a dictation, an alert, an arrival or
+  work shall wake it; only the pointer makes it stretch.
+- R-16. While dragged, the body shall swing with the pointer and land with a squash; the window shall
+  follow the pointer exactly as today.
+- R-17. The panel shall open and close in the time it takes today; the pull is drawn beside it and never delays it.
+- R-18. The hover label shall say how many things wait ("2 waiting"), left unfinished by spec 391 R-3.
 
 ### The speech bubble
 
-- R-20. When an alert rises, its words shall come in one speech bubble beside Hyper, with its main
-  button and Later, in place of today's alert card. Where the native Hyper is not shown (hidden, Linux,
-  Windows), today's card stays.
-- R-21. When the alert has a move, the bubble shall appear 0.5 s after the move starts; with Reduce motion, with
-  Hyper hidden or for an alert without a move, at once.
-- R-22. The bubble shall keep everything an alert card does: the buttons, ↵ and Esc and when it may hold them, held
-  while the panel is open or a dictation records, the mark if it is missed, never taking focus.
-- R-23. The text shall keep one size (14 pt title, 13 pt detail). The bubble shall be as wide as its words,
-  from 150 to 300 pt, with up to two lines for each part and "…" after. The time shall never be cut: it comes first in
-  the title when the name is long. Its full words shall be its accessibility label.
-- R-24. The bubble shall stay inside the usable area, on the side the pill opens, with its tail towards Hyper, and
-  move with Hyper when dragged.
-- R-25. An edited text that could not be pasted keeps today's card: it is a text to read, not an alert.
+- R-20. Every alert card with no text to copy shall be a speech bubble beside Hyper, dark on any desktop, with its main
+  button and Later. Where the native Hyper is not shown (hidden, Linux, Windows), today's card stays.
+- R-21. The bubble and its move are one: a newer alert replaces both, and the older one stays as its mark, as today. The
+  bubble shall appear 0.5 s after its move starts, or at once if no move plays. It scales and fades in on the
+  tokens' durations; with Reduce motion it only fades, in 0.2 s.
+- R-22. When an alert rises while the user dictates, it shall wait and rise when the dictation is over, with its move and its minutes worked out
+  again, if it still applies (owner; today it only leaves its mark). While the panel or a Draft holds the place, it waits as today.
+- R-23. The bubble shall keep what the card does: the buttons, ↵ and Esc and when it may hold them, updates in
+  place, being withdrawn, never taking focus. Its hint line, above the buttons with its height always kept, says "↵ Join · esc
+  Later", "Click to confirm" or "Keys need Accessibility · click".
+- R-24. The title shall be the time and the detail the name: "In 15 min · 10:00–10:30" and "Weekly planning"; "Due in 10 min ·
+  16:00" and "Call Ana". An alert about a fault keeps its red "!" before the title.
+- R-25. The text shall keep one size. The bubble shall be as wide as its words, from 184 to 300 pt, up to two
+  lines for each part and then "…"; cut words are whole in its tooltip and its accessibility label.
+- R-26. The bubble shall open inside the usable area, on the side the pill opens. While Hyper is dragged it goes along at a fixed
+  distance, and at the drop it is placed again. If Hyper is hidden or its screen goes away, today's card takes over with
+  the time that was left.
+- R-27. The mark shall appear when the bubble leaves unanswered, not beside it. The hover label shall not
+  show while the bubble does.
+- R-28. When a meeting ends or a to-do is closed, its bubble shall leave; the minutes shall be right while it shows.
 
 ### The time line
 
-- R-30. While a card or bubble will leave by itself, it shall show a thin line along its bottom that fills
-  and is full when it leaves: 60 s for an alert, a command or the morning card, 30 s for an answer.
-- R-31. While the pointer is on it, or a dictation runs, the line shall stop and the card stay. After a
-  dictation the time starts again, as today; after the pointer leaves, it goes on.
-- R-32. A card that does not leave by itself shall show no line. With Reduce motion the line moves in ten
-  steps.
+- R-30. While a card or bubble will leave by itself, a thin line along its bottom shall fill and be full when
+  it leaves: 60 s, or 30 s for an answer. An answer's time starts when the answer is complete.
+- R-31. While the pointer is on it, the line and the time shall stop, and go on after. The pointer counts only once it has moved
+  over the card, not when the card appears under it. Whatever the pointer does, ↵ and Esc are let go when they are today.
+- R-32. While a dictation runs, the line and the time shall stop, and start again in full when it is over.
+- R-33. An update shall not send the line back. A card that does not leave by itself shows no line.
+- R-34. The line shall move in steps of 1 s, by transform, on the web cards and in the bubble.
 
 ### The cost
 
-- R-40. Awake at rest, after the last slice, the app shall use at most 1 MB and 0.02 points of CPU more than
-  the build before the first slice, measured in turns on one machine.
-- R-41. Asleep, the app and the window server shall not use more CPU than awake.
-- R-42. Ten seconds after any move the app's memory shall be within 1 MB of before it, and after 200 moves
-  still within 1 MB.
-- R-43. Key-down to recording shall be no worse than before, also when the key is pressed in the middle of a
-  move and while asleep.
-- R-44. Starting a move shall hold the main thread for at most 8 ms at the 95th percentile.
-- R-45. The time line shall not raise the app's CPU by more than 0.1 point while a card shows.
+- R-40. Slice 0 shall measure one build against itself on a quiet hosted Mac: the app, its helpers and the window server, awake
+  and asleep. The limits are that spread plus 0.02 points of CPU and 1 MB, written here before slice 1.
+- R-41. Every slice shall be within those limits of slice 0's build, so small rises cannot add up unseen.
+- R-42. If the window server's noise hides the cost, these shall hold as well: asleep runs fewer repeating animations than awake; none are left after a move;
+  one one-shot timer at most; no display link and no polling.
+- R-43. Key-down to recording shall be within 5 ms of slice 0's build at rest, in the middle of a move, asleep, and
+  while the first bubble is being made.
+- R-44. Starting a move, ending one, and showing the first bubble shall each hold the main thread for at most 8 ms at the
+  95th percentile.
+- R-45. After 200 moves the app's memory shall be within 2 MB of before, 30 s later.
 
 ## 5. Design
 
-**Who decides.** Rust decides what happened and asks for a move; Swift draws it (spec 391, R-47). Swift
-also applies the ranks and times the at-rest moves, because only it knows what is on screen, as it
-already times the small movements.
+**Who decides.** Rust decides what happened and asks; Swift draws, applies the ranks and times rest and sleep, because only it
+knows what is on screen, as it already times the small movements. The rules are one pure struct, `HyperMoves`, that takes the
+time as input and is tested without a window. Rust keeps the day's counts. This amends spec 391 R-47.
 
-**Interface.** Two new commands and one new value:
+**Interface.** The dictation keeps its own command, `hm_bubble_set_activity`, untouched.
 
-| Command | Meaning |
-| --- | --- |
-| `hm_bubble_play(move)` | play this move, a numbered byte; unknown ones are ignored |
-| `hm_bubble_say(json)` and `hm_bubble_hush(serial)` | show or take away the speech bubble: serial, title, detail, buttons, side, delay, time left |
-| `hm_bubble_set_activity` | new values: typing, searching; later, in a meeting |
+| Command | Meaning | While dragged |
+| --- | --- | --- |
+| `hm_bubble_play(move)` | play this move, a numbered byte | dropped |
+| `hm_bubble_set_work(kind)` | none, typing, searching; later, in a meeting. A field of its own, so a dictation neither erases it nor is replaced by it | applies |
+| `hm_bubble_rest(allowed)` | whether at-rest moves may play (lock, full screen, Low Power Mode) | applies |
+| `hm_bubble_say(json)` | show or update the bubble: serial, title, detail, fault, button, keys state, side, usable area, time left, running or stopped | waits for the drop |
+| `hm_bubble_hush(serial)` | take it away | applies |
 
-Events back, through the existing callback: the bubble's main button, Later, and pointer on or off, each with its serial.
+Events back, through today's callback, each with the serial (an old serial is ignored): main button, Later,
+pointer on or off; and "played" for the party.
 
-**Moves.** A new file `HyperMoves.swift` holds one table: a row per move with its length, rank, still
-pose, prop and keyframes, built as `HyperEffect` builds its own. One player starts, ends and cleans
-up. Props are layers made when a move starts and released when it ends. No image files.
+**Moves.** `HyperMoves.swift` holds one table: length, rank, still pose, prop and keyframes, built as `HyperEffect`
+builds its own. Clean-up walks the table, not a list written by hand. Props are layers made at the start and released at the end; no
+image files. The error's hold (`ERROR_HOLD`, 1.5 s) stays for the pill; the dropped dot plays after it.
 
-**At rest.** The one-shot timer of `scheduleGesture` also picks the rare moves and starts the sleep: no
-second timer and no polling. Asleep replaces the breath, blink, dot, scarf and hand loops by two: a slower
-breath and the Zs. If R-41 fails, the Zs stop after 30 s.
+**Rest and sleep.** One one-shot timer set for the sooner of the next small movement, the next rare move and the sleep. When a rare move is
+due, Rust is asked for the seconds since the last input (`presence.rs`, once, no polling).
 
-**Swing.** `sampleDrag` already reads the window's place while dragged; it feeds a damped swing on Hyper's
-layer. Nothing is added when not dragging.
+**Swing.** It follows the pointer, not the window's frame, which AppKit reports late during a drag, and only while dragging. Nothing in it waits on Rust.
 
-**Speech bubble.** A native panel in the same Swift package, made for the first alert, a child window of
-Hyper's. Swift measures the words and sizes itself. Rust keeps the card's life (`shared.card`, serial, keys,
-linger, held) and only changes who draws, as spec 1049 R-14b does for the panel. The web page draws nothing meanwhile.
+**Speech bubble.** A small non-activating panel, made for the first alert, a child window of Hyper's, sharing the panel setup and
+text measuring of `LabelPanel`. Rust sends the side and the usable area; Swift measures the words and clamps. Rust keeps the card's
+slot, serial, keys, time and mark; the web page is told not to draw that card, as for the native panel.
 
-**Time left.** The linger loop in `runtime.rs` becomes one small type, `TimeLeft` in `hyperme-core`: total, left,
-paused. It tells the surface "left, running or stopped"; the surface only draws. The web cards move a
-`transform` on the line in 1 s steps; the bubble uses one Core Animation.
+- Look: tokens only. Title `title3`, detail `body` in `pillLabelSecondary`, hint `footnote`; padding 12, 8 between buttons; radius
+  `sheet`; `pillBg` with 1 pt `pillBorderStrong`; native shadow. Buttons are the native panel's, `controlHeight` high, main first.
+- Tail: one path with the body, 16 wide and 8 deep, its tip 4 from Hyper's window, at the middle of Hyper's body; when the bubble is
+  above or below, at Hyper's centre and at least 20 from a corner. The bubble grows away from Hyper's feet.
+- Time line: 2 pt, `pillAccentText` on `pillPressed`, 8 below the buttons and 8 above the edge, inset to the text.
+- `docs/DESIGN.md` gains two exceptions: a transparent window for the bubble, and a line slower than the motion tokens.
 
-**Longer work.** A guard, `LongWork`, is held by the work's own future: after 3 s it asks for typing, and
-when dropped, for any reason, it stops. With two at once, the last one dropped stops it.
+**Time left.** `TimeLeft` in `hyperme-core`, one per card slot, replaces the sleep in `runtime.rs` and the drafts' key window. It is driven by events (dictating, pointer, updated,
+complete, closed) and tells the surface only when something changes: time left, running or stopped.
+
+**Work.** A counted guard, like `Pending` in `chats.rs`, with `done()` for the first words or a cancel, and `Drop` for every other end. It owns its 3 s
+timer. It is taken by typed and spoken questions, Home's Chat, summaries, draft writes and commands.
 
 ## 6. Prior art and reuse
 
-- **Reused:** `HyperEffect`'s sampled keyframes, `HyperMode`, the mark and its moment, `scheduleGesture`,
-  `sampleDrag`, `ActivityFollower`, `OwnCard` and the held rules, `AlertView`, the card-keys tap, `Tokens.swift`,
-  the native panel's child-window and JSON pattern, `idle-compare.sh`, `hyper-spike.sh`.
-- **Libraries** (research note): Rive was turned down for its runtime; lottie-ios (Apache-2.0) stays as the way
-  out if slice 0 shows a move cannot be drawn well by hand. Baseline: Core Animation, already in use, with no new dependency.
+- **Reused:** `HyperEffect`'s sampled keyframes, `HyperMode`, the mark, `scheduleGesture`, `LabelPanel`, the native panel's button and JSON pattern, `OwnCard` and
+  its held rules, `AlertView`, the card-keys tap, `Tokens.swift`, `presence.rs`, `idle-compare.sh`, `hyper-spike.sh`, `keydown-turns.sh`.
+- **Libraries** (research note): the baseline is Core Animation, in use, with no new dependency. Rive was turned down for its
+  runtime; lottie-ios (Apache-2.0) is the way out only if slice 0 shows a move cannot be drawn well by hand.
 - **Where to draw the speech bubble:**
 
 | Option | For | Against |
 | --- | --- | --- |
-| **Native panel (chosen)** | exact size from the real words; moves with Hyper as a child window; does not touch the pill's stage | a new small window to keep; memory to measure |
-| Restyled web card | less new code | Rust guesses lines at 46 characters each (`wrapped_lines`); its window and motion are being rebuilt by spec 1192 |
-| Keep today's card | nothing to build | not what he chose |
+| **A small native window (chosen)** | exact size from the real words; moves with Hyper | one more window; its memory is measured in slice 0 |
+| Today's web card, restyled | less new code | Rust guesses lines at 46 characters each; spec 1192 is changing its frame and motion |
+| The native quick panel, extended | native already | behind a switch, can take the keyboard, has a panel's life |
+| Keep today's card | nothing to build | not what the owner chose |
 
 ## 7. Not in this spec
 
-- When alerts fire, how far ahead and how they are set, and snoozing: the coordinator has them as their own
-  item. The bubble shows whatever minutes the alert gives.
-- Moves the owner did not choose: following the pointer, showing the meeting's notes, the dot's errand,
-  and round seven's others.
-- A ring around Hyper. He likes the idea for later: it fits work whose length is known, and nothing has that today.
-- Sounds, an off switch for the moves (Reduce motion and hiding Hyper exist), Linux and Windows.
-- The headphones are designed here and built with meetings, in 0.4.
+- When alerts fire, how far ahead, how they are set, and snoozing: the coordinator has them as their own item. The bubble shows whatever minutes the alert gives.
+- Moves the owner did not choose, among them following the pointer, showing a meeting's notes and the dot's errand.
+- A ring around Hyper: he likes the idea for later, for work whose length is known; nothing has that today.
+- Sounds. A switch to turn the moves off: Reduce motion and hiding Hyper exist. Linux and Windows.
+- The magnifying glass and the headphones are designed here and built with Chat's search and with meetings (0.4).
 
 ## 8. Acceptance criteria
 
-Rig first: slice 1 adds `GET /rig/hyper`, the moves asked for, the bubble's words, frame and side, and the time left.
+Slice 1 first adds `GET /rig/hyper`: moves asked for, played and dropped, the state, the bubble's words, frame, side and keys, and the time left.
 
-- AC-1 (R-1, R-3): entering dictation from every move and loop leaves only the recording pill's layers, in the
-  same turn; a move asked for while dictating is dropped. [check: HyperMoveTests::testDictationEndsEveryMove,
-  HyperMoveTests::testNothingPlaysWhileDictating]
-- AC-2 (R-1, R-43): live: the dictation key pressed in the middle of a bell and while asleep records and pastes
-  as usual. [check: live::dictation_during_a_move]
-- AC-3 (R-2): each pair of ranks gives the result of R-2, and nothing plays afterwards from a dropped request.
-  [check: HyperMoveTests::testRanks]
-- AC-4 (R-4, R-6): after every move, and when hidden in the middle of one, layers, animations and timers are the
-  same as before it. [check: HyperMoveTests::testEveryMoveLeavesNothing,
-  HyperMoveTests::testHiddenRunsNothing]
-- AC-5 (R-5): with Reduce motion every move is one pose with only opacity animated, and at-rest moves do
-  not play. [check: HyperMoveTests::testReduceMotion]
-- AC-6 (R-7, look): each move at its start, key moment and end matches its approved image, on light and dark, and
-  no prop is cut by the window. [check: HyperMoveRenderTests::*]
-- AC-7 (R-8): with the panel open, only the moves of R-8 play and the presenting pose comes back.
-  [check: HyperMoveTests::testPanelOpen]
-- AC-8 (R-9, R-10): two mails in one sync give one letter and the envelope mark; a tracker's issue gives the note.
+- AC-1 (R-1, R-3, R-4): from every move and state, dictating leaves only the pill's layers in the same turn; a move asked for while dictating, dragged, hidden or locked is dropped.
+  [check: HyperMovesTests::testDictationEndsEverything, HyperMovesTests::testNothingPlaysWhenItMayNot]
+- AC-2 (R-1): the dictation key in the middle of a bell, asleep, and with a bubble showing records and pastes as usual. [check: live::dictation_during_a_move]
+- AC-3 (R-2): every pair of ranks gives R-2's result; work, then a bell, then typing again; work, dictation, typing again; typing, searching, typing.
+  [check: HyperMovesTests::testRanks, HyperMovesTests::testStatesComeBack]
+- AC-4 (R-6, R-42): after every move, and when one is cut in the middle, layers, animations and timers are the same as before; asleep has fewer repeating animations than awake.
+  [check: HyperMovesTests::testEveryMoveLeavesNothing, HyperMovesTests::testAsleepRunsLess]
+- AC-5 (R-5): with Reduce motion every move is its still pose with only opacity animated, and rest moves, stretch and sleep do not happen. [check: HyperMovesTests::testReduceMotion]
+- AC-6 (R-7): each move's start, key moment, end and still pose match approved images, on light and dark, with nothing drawn past the window. [check: HyperMoveRenderTests::*]
+- AC-7 (R-8): with the panel open only R-8's moves play and the presenting pose returns. [check: HyperMovesTests::testPanelOpen]
+- AC-8 (R-9, R-10): two mails in one sync give one letter and the envelope mark; a second sync gives a second letter; a tracker's issue gives the note; nothing at launch.
   [check: e2e::hyper_catches_the_letter]
-- AC-9 (R-11): an answer held for 5 s by the stand-in starts typing after 3 s and stops at its first words; one that
-  fails or is closed stops too; a slow cleanup never types. [check: e2e::hyper_types_on_long_work,
-  long_work::tests::*]
-- AC-10 (R-12): an answer that calls the stand-in search connector shows the search, then stops.
-  [check: e2e::hyper_searches]
-- AC-11 (R-13, R-14): ticks from the panel, Home and voice each ask for a high five; the last of three asks for the party
-  once, not again the same day after a restart; a sync's close asks for nothing.
-  [check: e2e::hyper_high_five_and_party, moves::tests::party_once_a_day]
-- AC-12 (R-15, R-16): with a moved clock, a day gives at most 4 rare moves, 90 minutes apart, none within 10 s of a key;
-  asleep at 10 minutes; each cause wakes it, and only the pointer stretches.
-  [check: HyperMoveTests::testRareMoves, HyperMoveTests::testSleepAndWake]
-- AC-13 (R-17): live: a 10 s drag moves the window as before the swing, within the same limits.
-  [check: live::hyper_drag_swings]
-- AC-14 (R-18): the panel's opening and closing times equal spec 1049's with the pull on.
-  [check: QuickPanelTests::testPullKeepsTheTimes]
-- AC-15 (R-20 to R-22): a task's nudge rings the bell and shows the bubble 0.5 s later; ↵ opens Today, Esc leaves, and
-  unanswered it leaves the mark; held behind the panel, it rises after. [check: e2e::nudge_speaks_in_a_bubble]
-- AC-16 (R-22): live: with the fixture in front, the bubble shows and is clicked, and the fixture keeps focus and
-  gets no key meant for the bubble. [check: live::speech_bubble_keeps_focus]
-- AC-17 (R-23): very short, usual, long title, long detail, no detail, one unbroken word, Spanish accents,
-  emoji and right-to-left words: size within limits, no text outside, no line cut in half, the time whole, buttons
-  whole, full words in the label. [check: SpeechBubbleTests::testWordsFit, SpeechBubbleRenderTests::*]
-- AC-18 (R-24): from every edge and corner of two screens the bubble is inside the usable area, its tail points at Hyper, and
-  it follows a drag. [check: SpeechBubbleTests::testPlacement]
-- AC-19 (R-20, R-25): with Hyper hidden, and for an edited text, today's card shows.
-  [check: e2e::alert_card_without_hyper]
-- AC-20 (R-30 to R-32): the time left runs, stops and starts again as R-31 says; each web card's line matches it, and a
-  draft shows none. [check: time_left::tests::*, pages::time_line]
-- AC-21 (R-40, R-41, R-45): the last build against the one before slice 1, on a hosted Mac: awake, asleep, and a card
-  on screen; app, helpers and window server. [record: docs/results/<date>-hyper-moves-cost.md]
-- AC-22 (R-40, R-43, the owner's Mac): the same comparison for memory, idle CPU and key-down, unattended, in the coordinator's slot.
-  [needs his Mac: M] [record: docs/results/<date>-hyper-moves-mac.md]
-- AC-23 (R-42, R-44): 200 moves in a row: memory within 1 MB of the start, main-thread time per start within
-  8 ms at the 95th percentile. [check: live::two_hundred_moves]
-- AC-24 (taste): the owner watches every move in recordings a machine made, in one batch. [needs a person: P3]
+- AC-9 (R-11): a typed and a spoken question held for 5 s start typing after 3 s and stop at the first words; a failed one and a draft closed by the user stop too; a slow cleanup never types.
+  [check: e2e::hyper_types_on_long_work, work_guard::tests::*]
+- AC-10 (section 3): a connection that needs an OK gives the sign and a command's card does not; a failed answer and a failed dictation drop the dot and a failed sync does not. [check: e2e::hyper_sign_and_dropped_dot]
+- AC-11 (R-13, section 3): ticks from the panel, Home and voice give a high five; tick, untick and tick give one; the last of three gives the party once, not again after a restart; a sync's close gives nothing; a learned word gives the book, a suggestion does not; the morning card gives the coffee once.
+  [check: e2e::hyper_celebrates, e2e::hyper_book_and_coffee, played_today::tests::*]
+- AC-12 (R-14, R-15): over simulated days: at most 4 rare moves, 90 minutes apart, at different hours, none within 10 s of input or when rest is not allowed; asleep at 10 minutes, the Zs stop, each cause wakes it, only the pointer stretches.
+  [check: HyperMovesTests::testRareMoves, HyperMovesTests::testSleepAndWake]
+- AC-13 (R-16): a 10 s drag moves the window as before; the body leans while dragged and is level and clean 0.8 s after the drop. [check: live::hyper_drag_swings]
+- AC-14 (R-17): the panel's opening and closing take the same time, and the pull starts, ends and returns to the presenting pose. [check: QuickPanelTests::testPullKeepsTheTimes]
+- AC-15 (R-20 to R-24, R-27, R-28): a to-do's alert rings the bell and shows the bubble 0.5 s later; ↵ opens Today, Esc leaves, unanswered it leaves its mark; two alerts 1 s apart, in both orders, show the newer with its own move; a closed to-do takes its bubble away; one updated in place keeps its serial; an old serial does nothing.
+  [check: e2e::nudge_speaks_in_a_bubble, e2e::two_alerts_one_bubble]
+- AC-16 (R-22): an alert during a dictation rises after it with the right minutes; one that no longer applies does not. [check: e2e::alert_waits_for_dictation]
+- AC-17 (R-23): with the fixture in front, the bubble shows and is clicked, and the fixture keeps focus and gets no key meant for the bubble. [check: live::speech_bubble_keeps_focus]
+- AC-18 (R-24, R-25): very short, usual, long name, one unbroken word, Spanish accents, emoji, right to left, a fault, every hint and every real alert text of the app: size within limits, nothing outside or cut in half, the time and buttons whole, full words in the label and tooltip.
+  [check: SpeechBubbleTests::testWordsFit, SpeechBubbleRenderTests::*]
+- AC-19 (R-26): from every edge and corner of two screens the bubble opens inside the usable area with its tail on Hyper; dragged to an edge and dropped, it is inside again. [check: SpeechBubbleTests::testPlacement]
+- AC-20 (R-20, R-26): with Hyper hidden, before or during, today's card shows with the time that was left; an edited text keeps its card. [check: e2e::alert_card_without_hyper]
+- AC-21 (R-30 to R-34): the time runs, stops and starts again as written, an update or a streaming answer never sends it back, a resting pointer does not hold it, the keys go on time; each web card's line matches and a draft has none.
+  [check: time_left::tests::*, pages::time_line, e2e::time_line_on_a_bubble]
+- AC-22 (R-40, R-41): on every slice's pull request, the build against slice 0's within the limits, awake, asleep and with a bubble; over a limit is red. [job: Hyper's cost against the baseline]
+- AC-23 (R-43): the key-down comparison at rest, mid-move, asleep and at the first bubble, for slices 1, 2 and 7, in the coordinator's slot. [needs his Mac: M] [record: docs/results/<date>-hyper-moves-keydown.md]
+- AC-24 (R-44, R-45): 200 moves in a row within the time and memory limits. [check: live::two_hundred_moves]
+- AC-25 (R-18): with two things waiting the label says "2 waiting". [check: e2e::hover_label_counts]
+- AC-26 (R-12, later): an answer that calls the stand-in search shows the magnifying glass, then typing or its words. [check: e2e::hyper_searches]
+- AC-27 (taste): the owner watches every move in recordings a machine made, in one batch. [needs a person: P3]
 
 ## 9. Slices
 
-In order; each is a pull request with its own cost comparison against the build before it. A slice that breaks a limit
-of R-40 to R-45 does not merge until it is fixed or its move is cut. The coordinator places them in a version.
+Each is a pull request with its own cost job. One that breaks a limit does not merge until it is fixed or its move is cut. The coordinator places them in versions.
 
-| Slice | What | Criteria |
-| --- | --- | --- |
-| 0 | **Measure and try, no product code.** Baseline of idle, window server and key-down. In the spike build: the letter, the sleep, the swing, and an empty native bubble that measures its words. Decides lottie or not, the Zs, and the native bubble's memory | baselines of AC-21, AC-22 |
-| 1 | The player, ranks, cleaning up, Reduce motion, `GET /rig/hyper`; first move: the dropped dot | AC-1 to AC-7 as moves come |
-| 2 | The speech bubble with the bell and the watch | AC-15 to AC-19 |
-| 3 | The time line on every card that leaves by itself | AC-20 |
-| 4 | Mail and to-do: letter, note, envelope mark, and the count in the hover label ("2 waiting", left unfinished by spec 391 R-3) | AC-8 |
-| 5 | Work: laptop, magnifying glass, the sign for an OK | AC-9, AC-10 |
-| 6 | High five, party, the book, the coffee | AC-11 |
-| 7 | At rest: somersault, the game, sleep | AC-12 |
-| 8 | The swing, after the panel's drag is finished (spec 1049 slice 6) | AC-13 |
-| 9 | Pulling the panel, after the native panel is on for everyone (spec 1049 slice 7) | AC-14 |
-| 10 | The whole measured: 200 moves, his Mac, his look | AC-21 to AC-24 |
+| Slice | What | Criteria | Waits for |
+| --- | --- | --- | --- |
+| 0 | **Measure and try, no product code.** The spread of R-40, the window server included; the cost job; in the spike build, the letter, the sleep, the swing and an empty bubble. Finds out whether full screen can be told cheaply; if not, the owner is told | sets R-40 | nothing |
+| 1 | The rules, the player, clean-up, Reduce motion, `GET /rig/hyper`; the dropped dot and the sign | AC-1 to AC-7, AC-10, AC-22 to AC-24 | 0 |
+| 2 | The speech bubble with the bell and the watch, and alerts that wait for a dictation | AC-15 to AC-20 | 1, and spec 1192 slice 3 |
+| 3 | `TimeLeft` and the line, on the bubble and every card that leaves by itself; images of each card first | AC-21 | 2 |
+| 4 | The letter, the note, the envelope and the hover label's count | AC-8, AC-25 | 1 |
+| 5 | The laptop | AC-9 | 1 |
+| 6 | High five, party, book, coffee | AC-11 | 1 |
+| 7 | Somersault, the game, sleep | AC-12 | 1 |
+| 8 | The swing | AC-13 | spec 1049 slice 6 |
+| 9 | The pull | AC-14 | spec 1049 slice 7 |
+| 10 | The owner's look, in one batch | AC-27 | 9 |
+| Later | The magnifying glass with Chat's search; the headphones with meetings | AC-26; the meetings' spec | those |
 
-Slices 8 and 9 touch files of spec 1049, and slice 3 the pill's page of spec 1192: each waits for that work to merge.
+AC-1 to AC-7 are tests over the whole table of moves, so each later slice adds its rows to them.
+
+**What it changes elsewhere, in the same pull requests:** spec 1192's images of alert cards (slice 2); spec 1049 R-6 and Q-11, where a card closes when Hyper is dragged: the bubble goes along (slice 2).
 
 ## 10. Pre-mortem
 
@@ -279,24 +287,39 @@ It is three months later and this failed. Why?
 
 | Why | What holds it |
 | --- | --- |
-| It was funny for a week, then in the way | ranks, once per arrival, at most 4 rare moves a day; frequent things keep the small hop; AC-24 |
-| It moved while he was presenting or in a call | the moves stay in 96 pt; in a meeting (0.4) only alerts play. Screen sharing without a transcribed meeting is not detected: known gap |
-| Battery: the app looked idle and the window server was not | R-41 and AC-21 measure the window server too |
-| A move left a layer behind each time | R-6, R-42, AC-4, AC-23 |
-| Dictation felt slower | R-1, R-43, AC-2; the recorder never waits on Hyper |
-| Bubbles came out odd: cut, empty, off screen | Swift measures the real words; AC-17, AC-18 |
-| The laptop kept typing after the work died | the guard stops it when dropped, whatever the reason; AC-9 |
-| It clashed with the panel or the pill being rebuilt | the order of slices 3, 8 and 9 |
-| An alert was missed because the bubble is smaller than the card | the move draws the eye, the mark stays, the time line shows it is leaving |
+| Funny for a week, then in the way | ranks, one move per sync, at most 4 rare moves a day; the frequent hop stays small; AC-27 |
+| It moved while he was presenting | no rare moves in full screen or a transcribed meeting. Alerts and arrivals still move, inside 96 pt. A shared screen that is not full screen is not detected: known gap |
+| The app looked idle and the window server was not | R-40 to R-42 measure it, and count animations where it cannot be measured |
+| A move left a layer behind each time | R-6, AC-4, AC-24 |
+| Dictation felt slower | R-1, R-43, AC-2, AC-23 |
+| Bubbles came out odd: cut, empty, off screen | the real words are measured; AC-18, AC-19 |
+| Hyper kept typing after the work was closed | the guard's `done()` and `Drop`; AC-9 |
+| It clashed with the pill or panel being rebuilt | the "Waits for" column |
+| An alert was missed because the bubble is smaller | the move draws the eye, the mark stays, and one that comes during a dictation now waits |
 
 ## 11. Decisions
 
 | ID | Decision | Who |
 | --- | --- | --- |
-| D-1 | The moves of section 3, at round seven's level of movement | Owner, 23 December 2026, by button and in words |
+| D-1 | The moves of section 3, at round seven's level of movement | Owner, 23 December 2026 |
 | D-2 | An alert's words in one speech bubble in place of the card, with the move | Owner, 23 December 2026 |
 | D-3 | The time left as a thin line, over a circle and a ring around Hyper | Owner, 23 December 2026, by button |
-| D-4 | New moves now: coffee, magnifying glass, sign, book; for 0.4, only the headphones | Owner, 23 December 2026, by button |
-| D-5 | It changes earlier decisions: "nothing else moves while it waits" (spec 391 D-13, R-46), the error's shake, Hyper still while dragged, and "never a pointer or tail" between Hyper and a card (spec 391 R-10, U-8), for the speech bubble only | Follows from D-1; stated for his approval |
-| D-6 | The speech bubble is a native window | This spec, for his approval; slice 0 can overturn it |
-| D-7 | Defaults of this spec: party needs three done; 4 rare moves a day; 10 minutes to sleep; the pointer stops the time | This spec, for his approval |
+| D-4 | Coffee, magnifying glass, sign and book; for 0.4, only the headphones | Owner, 23 December 2026, by button |
+| D-5 | An alert that comes during a dictation rises after it, if it still applies | Owner, 23 December 2026, by button |
+| D-6 | The sign only when something is stopped and he was not looking at it | Owner, 23 December 2026, by button |
+| D-7 | The dot drops when something he asked for fails, dictations included | Owner, 23 December 2026, by button |
+| D-8 | Changes to earlier decisions: "nothing else moves while it waits" (391 D-13, R-46), the shake on error, Hyper still while dragged, "never a pointer or tail" (391 R-10, U-8) for the bubble only, the mark's kinds and moment (391 R-12, D-16), and 391 R-47 as in section 5 | For his approval |
+| D-9 | Defaults: the party needs three done; 4 rare moves a day; 10 minutes to sleep; the bubble goes along when Hyper is dragged; the time first in an alert's title; what plays with the panel open; the order of importance, and that a move missed is not replayed; no switch to turn moves off | For his approval |
+| D-10 | The speech bubble is a small native window | For his approval; slice 0 can overturn it |
+
+## 12. Design review
+
+23 December 2026, on the first version, each in a clean context by a general agent that followed the project's gate file. All must-fix findings are answered above.
+
+| Pass | Answer | What changed |
+| --- | --- | --- |
+| Architect | CHANGE FIRST | Work has its own command, so it cannot replace the recording pill. Time left driven by events. What happens during a drag, per command. The bubble's serial, keys and updates. States come back after a move. Limits from a measured spread. The bubble waits for spec 1192 slice 3 |
+| Critic | FIX FIRST | The cost check is a job that can go red. Key-down measured mid-move, asleep and at the first bubble. The magnifying glass waits for Chat's search. An exact event and a criterion for every move. Locked screen, full screen, Low Power Mode. AC-13 and AC-14 prove the move itself |
+| Design | DIFFERS | The bubble on the tokens, one outline with its tail, the hint line, the time first, the tooltip. Letter, confetti and dot inside the window. Still poses corrected. The page was redrawn |
+
+Not taken: moving the swing and the pull to a second spec (critic, optional). They stay as the last slices, so nothing waits for them.
