@@ -1117,6 +1117,36 @@ mod tests {
         }
     }
 
+    /// #1213, #1256: one global mouse monitor in the whole app, Hyper's (`Bubble.swift`). Two go
+    /// deaf once both were removed and added again after a click on a window of ours (macOS 26);
+    /// `testOnlyOneGlobalMonitor` counts them in Swift, this in Rust, where there is none.
+    #[test]
+    fn rust_adds_no_global_mouse_monitor() {
+        fn rust_files(dir: &std::path::Path, found: &mut Vec<std::path::PathBuf>) {
+            for entry in std::fs::read_dir(dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    if !path.ends_with("target") {
+                        rust_files(&path, found);
+                    }
+                } else if path.extension().is_some_and(|e| e == "rs") {
+                    found.push(path);
+                }
+            }
+        }
+        let here = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let mut files = Vec::new();
+        rust_files(&here.join("src"), &mut files);
+        rust_files(&here.join("../../crates"), &mut files);
+        assert!(files.iter().any(|f| f.ends_with("bubble.rs")));
+        let call = concat!("addGlobalMonitor", "ForEvents");
+        let adds: Vec<_> = files
+            .iter()
+            .filter(|f| std::fs::read_to_string(f).unwrap().contains(call))
+            .collect();
+        assert!(adds.is_empty(), "{adds:?}");
+    }
+
     /// R-2, R-23 (review of PR 405, code 2): the pill's panel can never become key and never
     /// activates the app, and the bubble only clears its Resizable bit
     /// (`hyperme_platform::bubble::Panel::make_non_resizable`, tested there). The panel is an

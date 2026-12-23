@@ -1004,6 +1004,14 @@ good_folder() {
       echo yes > "$d/gone"
       s5_state 1 1 0,0 5 > "$d/after.state"
       ;;
+    ways)
+      for n in shortcut drag hidden draft returned; do
+        mkdir -p "$d/$n"
+        cp "$d/opened.jsonl" "$d/$n/opened.jsonl"
+        echo yes | tee "$d/$n/gone" > "$d/$n/back"
+        s5_state 1 1 0,0 5 > "$d/$n/after.state"
+      done
+      ;;
     again)
       for n in 1 3 5 7; do echo "$n window=yes rust=true hyper=true"; done > "$d/rounds.txt"
       for n in 2 4 6 8; do echo "$n window=no rust=false hyper=false"; done >> "$d/rounds.txt"
@@ -1071,6 +1079,11 @@ s5_case 1 "5.5: the panel still open after the click is red" outside panel_click
 s5_case 1 "5.5: the fixture not key after the click is red" outside panel_click_outside_verdict "s5_state 1 0 0,0 5 > after.state"
 s5_case 1 "5.5: the caret not where the click was is red" outside panel_click_outside_verdict "s5_state 1 1 5,0 5 > after.state"
 
+s5_case 0 "#1256: a click outside closes the panel after each way of opening it" ways panel_outside_ways_verdict
+s5_case 3 "#1256: a way that was not run is not measured" ways panel_outside_ways_verdict 'rm hidden/opened.jsonl'
+s5_case 1 "#1256: the panel left open after one way is red" ways panel_outside_ways_verdict 'rm drag/gone'
+s5_case 1 "#1256: a way that is red is red though another was not run" ways panel_outside_ways_verdict 'rm shortcut/gone hidden/opened.jsonl'
+s5_case 1 "#1256: a Draft that did not come back is red" ways panel_outside_ways_verdict 'rm returned/back'
 s5_case 0 "#1271: after Esc and a click on Hyper the window, Rust and Hyper agree, each round" again panel_again_verdict
 s5_case 3 "#1271: no panel opened is not measured" again panel_again_verdict 'rm opened.jsonl'
 s5_case 3 "#1271: a panel that opened again in only one round is not measured" again panel_again_verdict 'sed -i.bak "2,8s/window=yes rust=true hyper=true/window=no rust=false hyper=false/" rounds.txt'
@@ -1166,6 +1179,7 @@ verdict_for() {
     panel_ask_box_cursor) echo panel_ask_box_cursor_verdict ;;
     panel_esc_gives_the_keyboard_back) echo panel_esc_back_verdict ;;
     panel_click_outside) echo panel_click_outside_verdict ;;
+    panel_click_outside_every_way) echo panel_outside_ways_verdict ;;
     panel_closes_and_opens_again) echo panel_again_verdict ;;
     panel_dictation_pastes) echo panel_dictation_pastes_verdict ;;
     panel_key_holds_the_paste) echo panel_key_holds_paste_verdict ;;

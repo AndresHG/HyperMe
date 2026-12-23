@@ -991,6 +991,30 @@ report_check panel_menu_keys menu_keys_verdict "${menu_keys:-$work/menu-keys}"
 #             between a field letting go and the key passing back), a dictation is only copied:
 #             the fixture's field stays empty (issue 561)
 ask_box="$work/ask-box"
+outside_ways="$work/outside-ways"
+# fixture_state <folder> <name>: the fixture's state line, kept as <folder>/<name>.state.
+fixture_state() {
+  local tag="$2-$RANDOM"
+  fx "state $tag"
+  sleep 1
+  grep "^state $tag " "$flog" | tail -1 > "$1/$2.state"
+}
+# click_outside <folder>: a real click at the start of the fixture's field with the panel open;
+# whether the panel went (gone) and the fixture's state (after.state). No click, and the folder's
+# opened.jsonl taken away (not measured), when another window lies over that point.
+click_outside() {
+  local field x y h
+  field=$(sed -n 's/^ready .* field=\([0-9-]*\),\([0-9-]*\),\([0-9]*\),\([0-9]*\).*/\1 \2 \3 \4/p' "$flog" | head -1)
+  read -r x y _ h <<< "$field"
+  if ! until_n 3 fixture_under $((x + 4)) $((y + h / 2)); then
+    say "#   $1: another window lies over the fixture's field; no click"
+    rm -f "$1/opened.jsonl"
+    return
+  fi
+  "$gesture" click $((x + 4)) $((y + h / 2))
+  until_n 5 panel_gone && echo yes > "$1/gone"
+  fixture_state "$1" after
+}
 data_dir="$work/ask-box/data"
 if [ -n "${RIG_READER:-}" ] && HYPERME_NO_WALKTHROUGH=1 start_app ask-box "data_dir = \"$data_dir\"
 logs_dir = \"$work/ask-box/logs\"
@@ -1001,7 +1025,7 @@ delay_ms = 120
 text = \"$cleaned\"
 [[tasks]]
 title = \"Water the plants\""; then
-  mkdir -p "$ask_box"/{focus,release,box,escape,outside,again,paste,key} "$work/panel"
+  mkdir -p "$ask_box"/{focus,release,box,escape,outside,again,paste,key} "$outside_ways"/{shortcut,drag} "$work/panel"
   if until_n 30 bubble_up; then
     hyper_at=$(bubble_centre "$work/windows.tsv" "$pid")
     # open_panel <folder>: a real click on Hyper, the panel read into <folder>/opened.jsonl.
@@ -1018,13 +1042,6 @@ title = \"Water the plants\""; then
     }
     # keep <folder> <name>: the panel's tree now, kept as <folder>/<name>.jsonl.
     keep() { panel_read && cp "$work/panel/tree.jsonl" "$1/$2.jsonl"; }
-    # fixture_state <folder> <name>: the fixture's state line, kept as <folder>/<name>.state.
-    fixture_state() {
-      local tag="$2-$RANDOM"
-      fx "state $tag"
-      sleep 1
-      grep "^state $tag " "$flog" | tail -1 > "$1/$2.state"
-    }
     since() { tail -n +$(($1 + 1)) "$flog" | grep '^keydown ' || true; }
 
     # AC-9: focus stays in the fixture.
@@ -1133,11 +1150,37 @@ title = \"Water the plants\""; then
     d="$ask_box/outside"
     front
     if open_panel "$d"; then
-      field=$(sed -n 's/^ready .* field=\([0-9-]*\),\([0-9-]*\),\([0-9]*\),\([0-9]*\).*/\1 \2 \3 \4/p' "$flog" | head -1)
-      read -r field_x field_y _ field_h <<< "$field"
-      "$gesture" click $((field_x + 4)) $((field_y + field_h / 2))
-      until_n 5 panel_gone && echo yes > "$d/gone"
-      fixture_state "$d" after
+      click_outside "$d"
+    fi
+    close_panel
+
+    # #1256: the same after ⌥Space, which opens the panel with the cursor in the box, and after a
+    # real drag of Hyper with the panel open (dragged back after).
+    d="$outside_ways/shortcut"
+    front
+    "$gesture" key option_space hid
+    if until_n 10 panel_read; then
+      cp "$work/panel/tree.jsonl" "$d/opened.jsonl"
+      click_outside "$d"
+    fi
+    close_panel
+    d="$outside_ways/drag"
+    front
+    if open_panel "$d"; then
+      home_at=$hyper_at
+      # shellcheck disable=SC2086 # Hyper's "x y"
+      "$gesture" drag $hyper_at $((${hyper_at%% *} + 60)) "${hyper_at#* }" 1 > "$d/drag.txt" 2>&1 || true
+      if until_n 10 hyper_rests; then hyper_at=$rest; fi
+      if [ "$hyper_at" != "$home_at" ] && panel_read; then
+        click_outside "$d"
+        close_panel
+        # shellcheck disable=SC2086 # two points, "x y" each
+        "$gesture" drag $hyper_at $home_at 1 > "$d/back.txt" 2>&1 || true
+        if until_n 10 hyper_rests; then hyper_at=$rest; fi
+      else
+        rm -f "$d/opened.jsonl"
+        say "#   run 2e: Hyper did not move with the panel open (at $hyper_at)"
+      fi
     fi
     close_panel
 
@@ -1228,12 +1271,86 @@ elif [ -n "${RIG_READER:-}" ]; then
   stop
   say "#   run 2e: the rig build's driver did not answer in 60 s"
 fi
+# #1256, two starts of their own. `hidden`: Hyper hidden while idle, the panel opened with ⌥Space.
+# `draft`: a Draft on thread-t1 shows; a real click on Hyper parks it and opens the panel, and a
+# click outside closes the panel and brings the Draft back; then the same once more, now that a
+# parked Draft has returned (`returned`).
+data_dir="$outside_ways/hidden-start/data"
+if [ -n "${RIG_READER:-}" ] && HYPERME_NO_WALKTHROUGH=1 start_app outside-hidden "hide_hyper = true
+data_dir = \"$data_dir\"
+logs_dir = \"$outside_ways/hidden-start/logs\"
+[speech]
+transcript = \"remind me to water the plants on friday\"
+delay_ms = 120
+[cleanup]
+text = \"$cleaned\""; then
+  d="$outside_ways/hidden"
+  mkdir -p "$d" "$work/panel"
+  sleep 3
+  front
+  if bubble_up; then
+    say "#   run 2e: Hyper is on screen in the start that hides it"
+  else
+    "$gesture" key option_space hid
+    if until_n 10 panel_read; then
+      cp "$work/panel/tree.jsonl" "$d/opened.jsonl"
+      click_outside "$d"
+    fi
+  fi
+  stop
+elif [ -n "${RIG_READER:-}" ]; then
+  stop
+  say "#   run 2e: the rig build's driver did not answer in 60 s (hidden)"
+fi
+data_dir="$outside_ways/draft-start/data"
+if [ -n "${RIG_READER:-}" ] && HYPERME_NO_WALKTHROUGH=1 start_app outside-draft "data_dir = \"$data_dir\"
+logs_dir = \"$outside_ways/draft-start/logs\"
+[speech]
+transcript = \"remind me to water the plants on friday\"
+delay_ms = 120
+[cleanup]
+text = \"$cleaned\"
+[google]
+seed = \"$root/rig/google/panel.toml\"
+[[google.accounts]]
+label = \"rig\"
+features = [\"gmail\", \"gmail.drafts\", \"calendar\"]"; then
+  mkdir -p "$outside_ways"/{draft,returned} "$work/panel"
+  # shellcheck disable=SC2034 # read by draft_shown (scripts/rig-e2e-lib.sh)
+  draft_words=$cleaned
+  why=$(open_draft thread-t1 rig)
+  if [ -n "$why" ] || ! until_n 20 draft_shown; then
+    say "#   run 2e: no Draft on screen for thread-t1: ${why:-$(pill_text)}"
+  elif ! until_n 30 bubble_up; then
+    say "#   run 2e: no bubble window of the app on screen in 30 s (draft)"
+  else
+    hyper_at=$(bubble_centre "$work/windows.tsv" "$pid")
+    for way in draft returned; do
+      d="$outside_ways/$way"
+      front
+      if ! until_n 10 draft_shown; then
+        say "#   run 2e: no Draft on screen before the click on Hyper ($way)"
+        break
+      fi
+      if click_hyper "run 2e" && until_n 10 panel_read && until_n 5 parked_is true; then
+        cp "$work/panel/tree.jsonl" "$d/opened.jsonl"
+        click_outside "$d"
+        until_n 10 draft_shown && until_n 5 parked_is false && echo yes > "$d/back"
+      fi
+    done
+  fi
+  stop
+elif [ -n "${RIG_READER:-}" ]; then
+  stop
+  say "#   run 2e: the rig build's driver did not answer in 60 s (draft)"
+fi
 data_dir=""
 report_check panel_focus_stays panel_focus_stays_verdict "$ask_box/focus"
 report_check panel_keys_release panel_keys_release_verdict "$ask_box/release"
 report_check panel_ask_box_cursor panel_ask_box_cursor_verdict "$ask_box/box"
 report_check panel_esc_gives_the_keyboard_back panel_esc_back_verdict "$ask_box/escape"
 report_check panel_click_outside panel_click_outside_verdict "$ask_box/outside"
+report_check panel_click_outside_every_way panel_outside_ways_verdict "$outside_ways"
 report_check panel_closes_and_opens_again panel_again_verdict "$ask_box/again"
 report_check panel_dictation_pastes panel_dictation_pastes_verdict "$ask_box/paste" "$cleaned"
 report_check panel_key_holds_the_paste panel_key_holds_paste_verdict "$ask_box/key" "$ask_box/paste"

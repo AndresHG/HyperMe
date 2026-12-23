@@ -93,6 +93,9 @@ live::panel_esc_gives_the_keyboard_back
 # Spec 1049 5.5 (slice 5): a real click in the fixture's field closes the panel and puts the caret
 # there.
 live::panel_click_outside
+# #1256: the same after ⌥Space, after a drag of Hyper with the panel open, with Hyper hidden while
+# idle, over a Draft, and over that Draft again once it came back.
+live::panel_click_outside_every_way
 # #1271 (spec 1049 R-14b): a real Esc and a real click on Hyper at about the same moment, eight
 # times: each time the window, Rust and Hyper agree on whether the panel is open, and at least twice
 # it opened again; then ⌥Space, a click on Hyper, and a real letter reaches the fixture. The race

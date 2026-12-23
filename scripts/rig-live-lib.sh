@@ -931,6 +931,30 @@ panel_click_outside_verdict() {
   return "$bad"
 }
 
+# panel_outside_ways_verdict <folder>: #1256: what panel_click_outside_verdict asks, after each other
+# way of opening the panel, a folder each: ⌥Space (shortcut), Hyper dragged with the panel open
+# (drag), ⌥Space with Hyper hidden (hidden), over a Draft (draft), and over that Draft again once
+# it came back (returned). The Draft is back, no longer parked, each time. Says each fault with its
+# way; not measured when none is red and a way was not run.
+panel_outside_ways_verdict() {
+  local way said got bad=0 unread=0
+  for way in shortcut drag hidden draft returned; do
+    got=0
+    said=$(panel_click_outside_verdict "$1/$way") || got=$?
+    if [ -n "$said" ]; then echo "$way: ${said//$'\n'/; }"; fi
+    case "$got" in
+      0)
+        case "$way" in draft | returned)
+          if [ "$(cat "$1/$way/back" 2> /dev/null)" != yes ]; then echo "$way: the Draft did not come back when the panel closed"; bad=1; fi ;;
+        esac ;;
+      3) unread=1 ;;
+      *) bad=1 ;;
+    esac
+  done
+  [ "$bad" = 0 ] || return 1
+  [ "$unread" = 0 ] || return 3
+}
+
 # panel_again_verdict <folder>: #1271: rounds.txt has one line a round, `<round> window=<yes|no>
 # rust=<true|false> hyper=<true|false>`, read once a real Esc and a real click on Hyper at about the
 # same moment, in either order, are over: whether the panel's window is on screen, whether Rust

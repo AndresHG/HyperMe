@@ -803,7 +803,7 @@ and while the panel shrinks the offset is the one geometry gives for that frame.
   ⌘↑ opens Home on the tab's place, and with a task, a mail thread or a dictation selected on that
   row's place, as its Open in HyperMe or its double-click does, and with a waiting item selected
   on that item's own place, as its Review does (Q-8: yes; 4.3's table). [check:
-  e2e::panel_idle_close, live::panel_click_outside, live::panel_closes_and_opens_again,
+  e2e::panel_idle_close, live::panel_click_outside, live::panel_click_outside_every_way, live::panel_closes_and_opens_again,
   quick_panel::tests::a_late_close_leaves_a_newer_opening_alone, e2e::panel_holds_cards,
   e2e::panel_parked_draft_returns, e2e::panel_pop_out, e2e::panel_pop_out_opens_the_row,
   e2e::panel_pop_out_opens_waiting_and_mail, quick_panel::tests::pop_out_opens_the_selected_row,
