@@ -638,6 +638,15 @@ fn answer(call: &ToolCall<'_>, policy: &RunPolicy, seen: &Seen) -> Result<Decisi
         "WebSearch" => {
             only(&["query", "allowed_domains", "blocked_domains"])?;
             text("query")?.ok_or(Refusal::Unreadable)?;
+            // They leave too, and the card shows only words in a list.
+            let words = |sites: &Value| {
+                let sites = sites.as_array();
+                sites.is_some_and(|sites| sites.iter().all(Value::is_string))
+            };
+            let sites = ["allowed_domains", "blocked_domains"].map(|key| input.get(key));
+            if !sites.into_iter().flatten().all(words) {
+                return Err(Refusal::Hidden);
+            }
             web::check(&Outgoing::new(call.input)?, seen, Own::Nothing)?;
             web::shows(call.input)?;
             return Ok(Decision::Allow);

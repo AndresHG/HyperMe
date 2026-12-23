@@ -385,17 +385,21 @@ pub(super) fn shows(input: &Value) -> Result<(), Refusal> {
 }
 
 /// Whether nobody sees a character, or sees only a gap: what Unicode says a screen may ignore
-/// (Default_Ignorable_Code_Point), every other format or control character, and the empty Braille
-/// pattern. Text can be written in them. Spaces and line breaks are not among them.
+/// (Default_Ignorable_Code_Point), the empty Braille pattern, the mark of an object, and by kind every
+/// format, control, private or unassigned one, which fonts draw as nothing or not. Text can be
+/// written in them. Spaces and line breaks are not among them.
 pub fn unseen(c: char) -> bool {
     matches!(c,
         '\u{34F}' | '\u{115F}' | '\u{1160}' | '\u{17B4}' | '\u{17B5}' | '\u{180B}'..='\u{180F}'
-        | '\u{2065}' | '\u{2800}' | '\u{3164}' | '\u{FE00}'..='\u{FE0F}' | '\u{FFA0}'
-        | '\u{FFF0}'..='\u{FFF8}' | '\u{E0000}'..='\u{E0FFF}')
+        | '\u{2800}' | '\u{3164}' | '\u{FE00}'..='\u{FE0F}' | '\u{FFA0}' | '\u{FFFC}'
+        | '\u{E0000}'..='\u{E0FFF}')
         || (!c.is_whitespace()
             && matches!(
                 get_general_category(c),
-                GeneralCategory::Control | GeneralCategory::Format
+                GeneralCategory::Control
+                    | GeneralCategory::Format
+                    | GeneralCategory::PrivateUse
+                    | GeneralCategory::Unassigned
             ))
 }
 
