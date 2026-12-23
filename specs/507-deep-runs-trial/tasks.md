@@ -37,6 +37,32 @@ the real Claude Code on this Mac, in place of Anthropic. Fixtures are invented.
 - **O-11 is open** (a project's own tool servers). The strict version is built meanwhile; the recommended answer adds a
   row to slice 4's contract check and an attack to slice 8, and no code.
 
+## Hosted checks, when 0.3.4 is cut
+
+Nothing here has run yet: each starts a hosted Mac. In this order, a red one fixed before the next slice merges.
+
+1. **Pull request #1258 (slice 3)** out of draft: a full CI run, then merge. Then slices 1, 2 and 4, each on the one before.
+2. **Slice 5, `e2e.yml`** (the start `deep` of `scripts/rig-e2e.sh`). Read **AC-43 first**: no local test proves it.
+
+| Order | Check | Proves |
+| --- | --- | --- |
+| 1 | `deep_draft_lands_and_saves_once` | **AC-43**, AC-40: nothing saved before Save, one draft after |
+| 2 | `deep_draft_esc_on_start_runs_nothing` | AC-3: no other test proves it |
+| 3 | `deep_draft_stop_saves_nothing`, `deep_draft_quit_ends_the_run` | AC-46 in the app, Restart included |
+| 4 | `deep_draft_unchecked_version_refuses` | AC-9, with no record |
+| 5 | `deep_draft_refuses_a_send` | AC-45: the card is drawn again as refusals come |
+| 6 | `deep_draft_web_line_shows` | AC-44: the same for a search |
+| 7 | `deep_draft_off_shows_nothing` | AC-1 on screen |
+| 8 | `deep_draft_second_run_refused` | AC-4, by a quick Draft |
+| 9 | `deep_draft_no_object_offers_retry` | AC-41: nothing saved |
+
+3. **`ci.yml`**, the step "Contract check of deep runs" (AC-58, with the stand-in agent), and the Swift and Linux jobs.
+4. **`pages-look.yml`**: the `pill-deep-draft` images, approved with `approve-images.yml`, and `pill-draft-panel` unchanged.
+5. **`mutants.yml`**, if wanted: whether a test holds each line of the policy.
+
+The checks press Save, Close and Stop with the mouse. Enter, Esc and ⌘↵ go through the key tap the quick Draft uses, which the live checks
+cover. For the owner, on his day: idle memory and CPU with the switch on and off (AC-51a).
+
 ## Each slice
 
 ### 1. The policy
@@ -149,6 +175,13 @@ the real Claude Code on this Mac, in place of Anthropic. Fixtures are invented.
 - **Files:** those of slice 5, plus `lifecycle.rs` (R-43) and `crates/hyperme-platform/src/card_keys/` only if a
   fourth pick needs it.
 - **First failing test:** `e2e::deep_draft_stop_gives_the_quick_draft_back` (AC-62).
+- **Before its code [23 Dec]:** the spec gives a run that ends with nothing a card that says why (R-20, R-33, R-36, R-44) and gives the
+  quick draft back (R-45), and does not say how both show. **Recommended:** after a stop, the quick draft comes back at once with the line
+  "Deep draft stopped. Nothing was saved."; after a failure or "no reply needed", the card that says why shows first, and closing it brings the
+  quick draft back.
+- **What it can't prove here:** the real program's words at a plan's limit come only with a plan sign-in. "Not signed in" is caught before the
+  start. A limit HyperMe does not recognise says that Claude Code ended before it had a draft. Slice 8, with the owner signed in, reads the real one.
+  This slice changes the adapter, so the contract check runs once more at its end.
 - **Machine check of the app,** end to end: that one; `deep_draft_says_why_it_failed` (AC-49: not signed in, plan
   limit, budget); `deep_draft_no_reply_needed` (AC-61); `deep_draft_survives_a_dictation` (AC-63);
   `drafts_off_ends_a_deep_draft` (AC-64); `deep_draft_picks_the_second_project` (AC-65);

@@ -240,7 +240,7 @@ Settings) and does not rewrite it.
   look-alike letters is not found, though a web call shows it. In a reply an indent, an emoji selector, or the marks of a script written with them can
   still carry a few bits each. Rare Latin (phonetic letters, joined `fi`) is refused in a search too.
 - **R-15.** The **deny list**, passed on every run: `Bash`; for each folder, reads of the secret files, by name **[23 Dec: longer]**:
-  - environments: `.env*`, `*.env`, `*.env.local`, `*.env.production`, `.envrc`, `.dev.vars*`;
+  - environments: `.env*`, `*.env`, `*.env.local`, `*.env.*.local`, `*.env.production`, `*.env.prod`, `*.env.staging`, `*.env.stage`, `*.env.development`, `*.env.dev`, `*.env.test`, `*.env.qa`, `.envrc`, `.dev.vars*`;
   - keys and key stores: `*.pem`, `*.key`, `*.p8`, `*.p12`, `*.pfx`, `*.pkcs12`, `*.ppk`, `*.jks`, `*.keystore`, `*.keychain`, `*.keychain-db`,
     `*.kdb`, `*.kdbx`, `*.psafe3`, `*.ovpn`; `id_rsa*`, `id_dsa*`, `id_ecdsa*`, `id_ed25519*` and anything ending in `_rsa` and the like;
   - logins kept by tools: `.git` whole (its `config`, `config.worktree` and modules may each hold a password), `.git-credentials`, `.npmrc`,
@@ -449,7 +449,9 @@ Settings) and does not rewrite it.
   another in its own place, so its path says nothing. If only the MCP servers are left, they are not touched: a server
   over standard input is meant to end when its input closes. The contract check proves it for a fake one; we cannot
   promise it for every server of the user's. **[23 Dec]** Quitting HyperMe ends the run as well: the real program was still
-  running 20 s after its input and output were closed, so it does not end by itself.
+  running 20 s after its input and output were closed, so it does not end by itself. **Known gap:** a run stopped less than
+  2 s before HyperMe quits, whose tool server ignores the first stop, can leave that server behind: the group's leader is gone, so the
+  next launch does not touch it.
 
 ## 4. Acceptance criteria
 
