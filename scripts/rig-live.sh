@@ -85,6 +85,8 @@ mkdir -p "$work/look" "$work/run3"
 swiftc -O "$root/scripts/rig-windows.swift" -o "$work/rig-windows" 2> "$work/rig-windows-build.txt" \
   || say "#   scripts/rig-windows.swift did not compile; the window list and captures are not taken"
 rw() { "$work/rig-windows" "$@"; }
+rw list > "$work/order.tsv" 2> /dev/null
+windows_in_order "$work/order.tsv" || say "#   the window list is not front to back: what is over what cannot be told (#1244)"
 # Every real click, double-click and drag goes through `logged_gesture`: before and after it, the
 # window under the point, the app in front, and whether macOS's "Click wallpaper to reveal desktop"
 # window is up (clicks.tsv). After each check, the same for the screen (after-checks.tsv). On the

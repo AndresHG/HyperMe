@@ -1661,7 +1661,7 @@ flick_order() { # <what page_has answers> <window list>
     flick_point() { echo "614 420"; }
     rw() { cat "$list"; }; list=$2
     js() { echo page >> order.txt; echo '"{}"'; }
-    gesture_stub() { echo flick >> order.txt; echo "posted 1"; }
+    gesture_stub() { echo flick >> order.txt; echo "$*" > flick-args.txt; echo "posted 1"; }
     say() { echo "$*" >> order.txt; }
     flick_record recorder .grid 60 flick-out.json )
   cat order.txt
@@ -1694,6 +1694,28 @@ expect 0 "#1191: with no start read the flick goes later" flick_way "" 60
 # shellcheck disable=SC2016 # the script's own text
 calendar_way_used() { grep -qF 'flick_record "$calendar_recorder" .grid "$(calendar_flick_points $calendar_window)" "$flick_cal"' "$here/scripts/rig-live.sh"; }
 expect 0 "#1191: rig-live.sh flicks the calendar the way there is room" calendar_way_used
+
+# #1244, live run 51259004857: the window list had no order (every kept list of three runs), and
+# window_at read it as front to back: "Home over the fixture" was read off chance. The list is
+# front to back now (scripts/rig-windows.swift), which puts the Dock's own full-screen window and
+# the pointer's, which take no click, over every app's.
+printf '%s\n' \
+  "$(printf '3\t160\tWindow Server\t2147483630\t1\t496\t340\t28\t40\tCursor')" \
+  "$(printf '6\t325\tDock\t20\t1\t0\t0\t1024\t768\tDock')" \
+  "$(printf '30\t9\tfixture\t0\t1\t200\t236\t600\t232\tRig live fixture')" \
+  "$(printf '75\t77\thyperme\t0\t1\t304\t40\t720\t480\tHyperMe')" > "$scratch/ordered.tsv"
+through_the_dock() { [ "$(window_at "$scratch/ordered.tsv" 500 344)" = "fixture (9) layer 0 'Rig live fixture'" ]; }
+expect 0 "#1244: a click passes the pointer's window and the Dock's full-screen one" through_the_dock
+expect 0 "#1244: a front to back list is in order" windows_in_order "$scratch/ordered.tsv"
+# The red retry's own lines: Hyper (19) and the pill (25) after two windows at 0.
+printf '%s\n' \
+  "$(printf '206\t77\thyperme\t0\t1\t304\t40\t720\t480\tHyperMe')" \
+  "$(printf '162\t9\tfixture\t0\t1\t200\t236\t600\t232\tRig live fixture')" \
+  "$(printf '205\t77\thyperme\t19\t1\t102\t600\t96\t96\t')" > "$scratch/unordered.tsv"
+expect 1 "#1244: a higher layer after a lower one is not front to back" windows_in_order "$scratch/unordered.tsv"
+expect 1 "#1244: no window list is not in order" windows_in_order "$scratch/none.tsv"
+flick_distance() { flick_order 1 "$scratch/flick.tsv" > /dev/null; [ "$(cat flick-args.txt)" = "scroll 614 420 60 0.125" ]; }
+expect 0 "#1191: the flick posts the distance it was given" flick_distance
 
 echo "# $total failed"
 [ "$total" -eq 0 ]
