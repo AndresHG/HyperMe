@@ -1,0 +1,60 @@
+# Hyper's animations: what there is, what others do (23 December 2026)
+
+Input for the redesign of Hyper's movement. The ideas are in motion in
+[`docs/ux/hyper-round-7.html`](../ux/hyper-round-7.html); nothing here is decided. The inventory was
+read from the code at `94e4474`. The app was not run.
+
+## What there is today
+
+"Noticed" is my judgement from the size and length of the move, not a test.
+
+| Moment | What Hyper does | How long | Noticed? |
+| --- | --- | --- | --- |
+| Waiting | Breath, blink, floating dot and hands, swaying scarf | loops of 3.6 s and 5.2 s | As life, not as a move |
+| Waiting, now and then | One of: shake, lean left, lean right, hop of 6 units | 0.65 to 1.4 s, every 20 to 60 s | Barely |
+| Pointer over it | Waves the left hand | 1.1 s | Yes |
+| Dictating | Becomes the pill: red dot, 11 bars, countdown for the last 10 s | 0.35 s to change | Yes |
+| Working | Looks up; the dot circles its head | one turn in 1.85 s, while it lasts | Yes |
+| Done | Happy eyes, a hop, a yellow spark | hop 0.53 s, spark 1.43 s | Yes |
+| Error | Worried face, a shake, the dot dims | shake 0.45 s | Yes |
+| Panel opens | Turns to it and lifts a hand | 0.77 s, then holds | Yes |
+| Something waits | Amber disc pops in and pulses three times, then stays | 9.6 s | The arrival, yes; the still disc is about 13 pt |
+| Being dragged | Nothing | | |
+| Reminder, meeting about to start | A card. Nothing on Hyper unless the card is missed, then the mark | | |
+| To-do ticked, day cleared, long quiet | Nothing | | |
+
+- **Mail symbol: never built.** The mark has four kinds: task, meeting, connector, other. Mail that
+  needs an answer becomes a to-do, so it shows the tick.
+- **To-do mark: built.** It means "new since you last looked at Today", not "you have to-dos". It
+  goes when Today is shown. Whether it shows on the owner's Mac was not checked.
+- **The hover label can never say "N waiting".** It is built and tested, but its only caller passes 0
+  (`app/src-tauri/src/bubble.rs:346`).
+
+## What others do
+
+| Product | What its character does | Source |
+| --- | --- | --- |
+| notch-claude | Hammers while building; waves when it needs you; stomps and raises a flag when done; slumps on error; sleeps when out of tokens | its README, read |
+| Buddy | Glances around while working; hops with a sound when it needs you, then a badge stays; smiles when done | purplelink.llc, read |
+| Claude Pet | Moods that include thinking, needs you, done and napping | third-party listing, read |
+| Codex Pets, Claude Code buddy, Petdex | Choosable pets; some face the pointer | search summaries only, pages not opened |
+
+In this small set, none was seen showing mail, a reminder or a meeting arriving. That is a gap in what
+I looked at, not proof that nobody does it.
+
+## What keeps it from tiring
+
+- Bartram, Ware and Calvert, "Moticons" (experiments of 12 and 14 students): a moving icon was missed
+  under 2% of the time near and far; a colour change far from the eye was missed 25% of the time.
+- The same paper: things that travel across the screen were rated the most distracting, growing ones
+  next. Slow, small, anchored moves were noticed well and rated among the least distracting.
+- Apple's Human Interface Guidelines, Motion: no motion on frequent actions, short feedback, always
+  optional, never the only sign.
+
+So: moves stay inside Hyper's own 96 pt window, the more often a thing happens the smaller its move,
+and each arrival plays once.
+
+## Not found
+
+How often a rare move should play before it tires, and the idle cost of any of these products. The
+first needs the owner's own days with it; ours will be measured in the native app.
