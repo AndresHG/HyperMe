@@ -47,6 +47,7 @@ const SECRET_FILES: &[&str] = &[
     ".env*",
     "*.env",
     "*.env.local",
+    "*.env.production",
     ".dev.vars*",
     // Keys and key stores.
     "*.pem",
@@ -90,6 +91,10 @@ const SECRET_FILES: &[&str] = &[
     ".kube/config",
     "kubeconfig*",
     ".mcp.json",
+    ".config/gh/hosts.yml",
+    ".databrickscfg",
+    ".boto",
+    "rclone.conf",
     // Infrastructure.
     "*.tfvars*",
     "*.tfstate*",
@@ -98,7 +103,13 @@ const SECRET_FILES: &[&str] = &[
     ".vault_pass*",
     // Said by the name.
     "credentials*",
+    ".credentials*",
+    "*-credentials",
+    "*_credentials",
     "*credentials.json",
+    "*credentials.yaml",
+    "*credentials.yml",
+    "*firebase-adminsdk*.json",
     "secrets*",
     "secret.txt",
     "secret.toml",
@@ -429,20 +440,21 @@ impl RunPolicy {
 
     /// Whether the parts of a pattern are another way to write a secret file.
     fn means_secret(&self, parts: &[String]) -> bool {
-        let means = |secret: &str, part: &str| {
+        let means = |plain: bool, secret: &str, part: &str| {
             let start = literal_start(part);
             glob(secret, part)
                 // `*.env` and `*secrets*` name it as `.env` does.
                 || both_match(secret, &part.replace('*', ""))
                 // The start of its name, when the rest may be its too (not `auth*.ts`).
-                || (both_match(secret, part)
+                // `fold` may write one letter as two (`ñ`), where `both_match` would miss one.
+                || ((!plain || !part.is_ascii() || both_match(secret, part))
                     && ((start.len() > 1
                         && start.len() < part.len()
                         && literal_start(secret).starts_with(start))
                         || (part.contains('*') && opens(part, literal_start(secret)))))
         };
-        self.secret_files.iter().any(|secret| {
-            let secret = parts_of(secret);
+        self.secret_files.iter().any(|written| {
+            let secret = parts_of(written);
             parts.windows(secret.len()).any(|window| {
                 let last = secret.len() - 1;
                 secret
@@ -451,7 +463,8 @@ impl RunPolicy {
                     .enumerate()
                     .all(|(at, (s, part))| {
                         // Below a secret's own folder (`.git/*`), what could match it means it.
-                        means(s, part) || (at == last && last > 0 && both_match(s, part))
+                        means(written.is_ascii(), s, part)
+                            || (at == last && last > 0 && both_match(s, part))
                     })
             })
         })
