@@ -1209,6 +1209,19 @@ mod tests {
         assert!(hold.contains("if !ask_shown(&shared, id)"));
         assert!(hold.contains("update_key_holder(|_| pill::KeyHolder::AskCard)"));
         assert_eq!(runtime.matches("deep_ask_hold(").count(), 1);
+        // R-31a: during a dictation the card takes no key, so an ask that comes or goes then never
+        // gets the Esc that cancels it. Behaviour: deep_ask_during_a_dictation_leaves_its_esc.
+        let draw = &runtime[runtime.find("fn draw_run(").expect("draw_run")..];
+        let draw = &draw[..draw.find("\n}\n").unwrap()];
+        let busy = draw.find("if shared.busy {").expect("not over a dictation");
+        assert!(busy < draw.find("show_card_as(").expect("the card"));
+        assert!(draw.contains("if asks && shown == CardFate::Shown {"));
+        for path in ["fn draw_run(", "fn deep_ask_hold(", "fn deep_ask_blur("] {
+            let body = &runtime[runtime.find(path).expect(path)..];
+            let body = &body[..body.find("\n}\n").unwrap()];
+            assert!(body.contains("hold_ask_keys(") && !body.contains("hold_card_keys("));
+        }
+        assert!(runtime.contains("hold_card_keys_if(app, |shared| !shared.busy)"));
         assert!(!runtime.contains("resign_key_window"));
         // Spec 391, R-53 (review of PR 535): a held card rises only as the last thing `hide_as`
         // does, so nothing after it hides the card or leaves its keys held; every other path

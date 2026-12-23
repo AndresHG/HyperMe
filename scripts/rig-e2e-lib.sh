@@ -171,6 +171,7 @@ tests="$tests deep_ask_question_reaches_the_agent deep_ask_three_questions_toget
 tests="$tests deep_ask_typed_answer deep_ask_unknown_tool_enter_refuses deep_ask_a_allows_once"
 tests="$tests deep_ask_cut_arguments_need_more deep_ask_with_mail_words_offers_no_a deep_ask_sixth_is_refused"
 tests="$tests deep_ask_withdrawn_closes deep_ask_comes_back_after_another_card deep_ask_esc_key_answers_only_the_ask"
+tests="$tests deep_ask_during_a_dictation_leaves_its_esc deep_ask_over_while_answered_by_voice_copies_the_words"
 # The last of its start: each ends HyperMe and starts it again.
 tests="$tests deep_draft_leftover_ends_at_launch deep_draft_quit_ends_the_run"
 tests="$tests the_google_stand_in_saw_nothing_forbidden restart_quits_a_test_copy"
@@ -5741,7 +5742,7 @@ deep_draft_esc_after_another_card_leaves_the_run() {
 }
 
 # AC-63: a dictation is running when Claude Code has been looked at. The card that offered Deep draft
-# has lost its step by then, so it must not stay: a card says that nothing ran, and closing it brings
+# has lost its step by then, so it must not stay: a card says that it did not start, and closing it brings
 # back a quick draft whose Save saves.
 deep_draft_dictation_before_the_start_card() {
   local why before was
@@ -5753,7 +5754,7 @@ deep_draft_dictation_before_the_start_card() {
     if [ -z "$why" ] && ! until_fast 20 dictating; then why="no dictation 2 s after the press"; fi
     until_n 60 newer_done "${was:-0}" || why="${why:-the dictation it came during is not whole}"
   fi
-  if [ -z "$why" ] && ! until_n 20 page_has pill "nothing ran"; then why="no word that nothing ran: $(pill_text)"; fi
+  if [ -z "$why" ] && ! until_n 20 page_has pill "didn't start"; then why="no word that it did not start: $(pill_text)"; fi
   if [ -z "$why" ]; then
     clear_pill
     if ! until_n 5 deep_back; then
@@ -6036,7 +6037,7 @@ deep_ask_a_allows_once() {
   report deep_ask_a_allows_once "$why"
 }
 
-# AC-28: A does nothing until ⌘K has shown the arguments whole.
+# AC-28: A does nothing until ⌘K has shown the arguments whole and their end has been in view.
 deep_ask_cut_arguments_need_more() {
   local why mark
   mark=$(record_count)
@@ -6050,7 +6051,11 @@ deep_ask_cut_arguments_need_more() {
     ask_key k true
     until_n 5 page_has pill "the hidden end" || why="${why:-⌘K did not show the rest: $(pill_text)}"
     ask_key a
-    until_n 10 deep_told_has 1 '["mcp__own__look",true,' || why="${why:-A did not allow it after ⌘K: $(deep_told 1)}"
+    if [ -n "$(deep_told 1)" ]; then why="${why:-A answered before the end was in view: $(deep_told 1)}"; fi
+    js pill "const a = document.querySelector('#draft-panel .ask'); if (a) a.scrollTop = a.scrollHeight; return !!a" > /dev/null
+    until_n 5 page_has pill "Press A to allow once" || why="${why:-the end in view does not offer A: $(pill_text)}"
+    ask_key a
+    until_n 10 deep_told_has 1 '["mcp__own__look",true,' || why="${why:-A did not allow it once read to the end: $(deep_told 1)}"
   fi
   why=$(ask_ends "$why" "$mark")
   deep_clear
@@ -6065,7 +6070,7 @@ deep_ask_with_mail_words_offers_no_a() {
   why="${why:-$(ask_up "This sends words from the mail")}"
   if [ -z "$why" ]; then
     why=$(ask_click)
-    if page_has pill "A Allow once"; then why="${why:-the card offers A}"; fi
+    if page_has pill "Press A to allow once" || page_has pill "A allows once"; then why="${why:-the card offers A}"; fi
     ask_key a
     if [ -n "$(deep_told 1)" ]; then why="${why:-A answered: $(deep_told 1)}"; fi
     press_pill "Refuse"
@@ -6166,6 +6171,65 @@ deep_ask_esc_key_answers_only_the_ask() {
   why=$(ask_ends "$why" "$mark")
   deep_clear
   report deep_ask_esc_key_answers_only_the_ask "$why"
+}
+
+# R-20, R-31a: the agent asks while the user dictates into another app. The Esc is the dictation's: it
+# cancels that and nothing else, and the ask shows once it is over.
+deep_ask_during_a_dictation_leaves_its_esc() {
+  local why mark was
+  mark=$(record_count)
+  was=$(newest_done)
+  rm -f "$(deep_agent)/told"
+  why=$(deep_run_begins "$(jq -cn --argjson calls "$(looks '{"query":"slide sizes"}')" --argjson reply "$deep_reply" '[{wait_ms: 4000, calls: $calls}, $reply]')")
+  if [ -z "$why" ]; then
+    why=$(deep_hold)
+    if [ -z "$why" ] && ! until_fast 30 dictating; then why="no dictation 3 s after the press"; fi
+    # Past the four seconds, and some of the card's own, so the ask is there and not on the screen.
+    sleep 6
+    if [ -z "$why" ] && ! dictating; then why="not measured: the dictation ended before the Esc"; fi
+    if ! ask_gone; then why="${why:-the ask came over the dictation}"; fi
+    if [ -z "$why" ] && ! real_gesture key escape hid; then why="the gesture helper pressed no Esc"; fi
+    if [ -z "$why" ] && ! until_n 6 not_dictating; then why="Esc did not cancel the dictation"; fi
+    if deep_quiet; then why="${why:-Esc stopped the run}"; fi
+    if [ -n "$(deep_told 1)" ]; then why="${why:-Esc answered the ask: $(deep_told 1)}"; fi
+  fi
+  why="${why:-$(ask_up "slide sizes")}"
+  if [ -z "$why" ]; then
+    if newer_done "${was:-0}"; then why="the cancelled dictation was written"; fi
+    sleep 1
+    press_pill "Refuse"
+    until_n 10 deep_told_has 1 '["mcp__own__look",false,' || why="${why:-Refuse did not answer it: $(deep_told 1)}"
+  fi
+  why=$(ask_ends "$why" "$mark")
+  deep_clear
+  report deep_ask_during_a_dictation_leaves_its_esc "$why"
+}
+
+# AC-34, AC-70: the user answers a question by voice, and Claude Code takes it back while they speak: the
+# words are on the clipboard, not lost in a field that is gone.
+deep_ask_over_while_answered_by_voice_copies_the_words() {
+  local why mark was kept
+  mark=$(record_count)
+  was=$(newest_done)
+  kept=$(clip)
+  why=$(deep_asks "$(questions "$(question "Which day suits you?" false Monday Friday)" | jq -c '.[0].withdraw_ms = 9000')")
+  why="${why:-$(ask_up "Which day suits you?")}"
+  if [ -z "$why" ]; then
+    why=$(ask_click)
+    why="${why:-$(deep_hold)}"
+    if [ -z "$why" ] && ! until_fast 30 dictating; then why="no dictation 3 s after the press"; fi
+    if [ -z "$why" ] && ! until_n 12 deep_told_has 1 AskUserQuestion; then why="the question was not taken back: $(deep_told 1)"; fi
+    if [ -z "$why" ] && ! dictating; then why="not measured: the dictation ended before the question"; fi
+    if ! until_n 60 newer_done "${was:-0}"; then
+      why="${why:-the dictation is not whole}"
+    elif ! until_n 5 clip_is "$(newest_done_text)"; then
+      why="${why:-the clipboard holds other words: $(clip)}"
+    fi
+  fi
+  printf '%s' "$kept" | pbcopy
+  why=$(ask_ends "$why" "$mark")
+  deep_clear
+  report deep_ask_over_while_answered_by_voice_copies_the_words "$why"
 }
 
 # AC-65: with three projects the start card lists them, the first chosen; the second one chosen,

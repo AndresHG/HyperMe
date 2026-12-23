@@ -757,6 +757,8 @@ mod tests {
         assert_eq!(latch(Some("card"), AskCard, false), AskCard);
         assert_eq!(words_go(AskCard, AskCard, true, true), Words::Form);
         assert_eq!(words_go(AskCard, App, false, false), Words::Clipboard);
+        // The question was answered or taken back while they were spoken; its card still shows.
+        assert_eq!(words_go(AskCard, AskCard, false, true), Words::Clipboard);
         assert_eq!(words_go(App, App, false, false), Words::Paste);
         assert_eq!(words_go(App, AskBox, true, true), Words::Clipboard);
         assert_eq!(words_go(App, EditForm, true, true), Words::Clipboard);

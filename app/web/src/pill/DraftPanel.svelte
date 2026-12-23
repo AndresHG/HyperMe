@@ -23,13 +23,17 @@
   // Its agent asks something (R-23, R-24): the question card in the middle, with its own keys.
   const ask = $derived(card.ask ?? null);
   let answer = $state('');
+  // Without one, none of the questions of this ask gets an answer.
+  const noAnswer = $derived((ask?.question?.of ?? 1) > 1 ? 'Answer none' : 'No answer');
   const askHint = $derived.by(() => {
     if (!ask) return '';
-    const no = ask.call ? 'Refuse' : 'No answer';
-    if (!ask.held) return ['Click to answer', keys === 'held' && `esc ${no}`].filter(Boolean).join(' · ');
-    if (ask.call) return [ask.call.may_allow && (ask.call.cut ? '⌘K Show all' : 'A Allow once'), '↵ or esc Refuse'].filter(Boolean).join(' · ');
+    const no = ask.call ? 'Refuse' : noAnswer;
+    // What the user does next to allow a call, before and after the click that gives the card the keyboard.
+    const [then, now] = !ask.call?.may_allow ? ['', ''] : ask.call.cut ? [', then ⌘K shows all', '⌘K Show all'] : ask.call.seen ? [', then A allows once', 'Press A to allow once'] : [', then read to the end', 'Scroll to the end to allow'];
+    if (!ask.held) return [`Click to answer${then}`, keys === 'held' && `esc ${no}`].filter(Boolean).join(' · ');
+    if (ask.call) return [now, '↵ or esc Refuse'].filter(Boolean).join(' · ');
     const options = ask.question?.options.length;
-    return [options && `1–${options} ${ask.question?.several ? 'Choose' : 'Answer'}`, '↵ Send', 'esc No answer'].filter(Boolean).join(' · ');
+    return [options && `1–${options} ${ask.question?.several ? 'Choose' : 'Answer'}`, '↵ Send', `esc ${no}`].filter(Boolean).join(' · ');
   });
 
   // Spec 381 R-17, R-18 (owner, 4 December 2026): the Edit form. The panel takes focus only
@@ -176,10 +180,10 @@
   }}
 />
 
-<div id="draft-panel" class="sheet-frame scheme-dark" role="dialog" aria-label="Draft">
+<div id="draft-panel" class="sheet-frame scheme-dark" role="dialog" aria-label={ask ? card.title : 'Draft'}>
   <!-- Answer 1: the title where the sheet has its date, the account under it; no close button. -->
   <header>
-    <h1 class="title" class:quiet={working && !ask}>{card.title}</h1>
+    <h1 class="title" class:quiet={working && !ask} title={card.title}>{card.title}</h1>
     {#if draft}<div class="account">{draft.account}</div>{/if}
   </header>
   {#if ask}
@@ -271,10 +275,10 @@
       <!-- Spec 507 R-24: no button allows a call, only `A`. Stop is the run's. -->
       {#if ask.call}
         <Button variant="primary" onclick={() => commands.deepAskPress(ask.id, { kind: 'refuse' })}>Refuse</Button>
-        {#if ask.call.cut}<Button onclick={() => commands.deepAskPress(ask.id, { kind: 'more' })}>Show all</Button>{/if}
+        {#if ask.call.cut}<Button onclick={() => commands.deepAskPress(ask.id, { kind: 'more' })}>{ask.call.may_allow ? 'Show all' : 'Show more'}</Button>{/if}
       {:else}
         <Button variant="primary" disabled={!answer.trim() && !ask.question?.options.some((option) => option.picked)} onclick={() => commands.deepAskPress(ask.id, { kind: 'send', text: answer })}>Send</Button>
-        <Button onclick={() => commands.deepAskPress(ask.id, { kind: 'refuse' })}>No answer</Button>
+        <Button onclick={() => commands.deepAskPress(ask.id, { kind: 'refuse' })}>{noAnswer}</Button>
       {/if}
       <span class="end"><Button onclick={() => commands.cardDraftClose(card.serial)}>Stop</Button></span>
     {:else if editing}

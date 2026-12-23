@@ -35,8 +35,8 @@ pub const ALREADY_RUNNING: &str = "A deep draft is already running";
 pub const STOPPED: &str = "Deep draft stopped. Nothing was saved.";
 
 /// Said after a dictation that came before the start card (AC-63).
-const INTERRUPTED: &str = "You dictated before it could start, and nothing ran. Close this for \
-    your draft and press Deep draft again.";
+const INTERRUPTED: &str = "The deep draft didn't start, because you dictated first. Press Close to \
+    go back to your draft, then Deep draft to try again.";
 
 /// The most lines the running card shows, newest first.
 const SHOWN_LINES: usize = 50;

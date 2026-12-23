@@ -8,8 +8,9 @@
   const parts = $derived(pieces(line.text, [...line.marked].sort((a, b) => line.text.indexOf(a) - line.text.indexOf(b))));
 </script>
 
-{#each parts as part, i (i)}{#if part.found}<span class="marked">{part.text}</span>{:else}{part.text}{/if}{/each}{#if line.words.length}{` · ${line.words.join(', ')}`}{/if}
+{#each parts as part, i (i)}{#if part.found}<span class="marked">{part.text}</span>{:else}{part.text}{/if}{/each}{#if line.words.length}<span class="why">{` · ${line.words.join(', ')}`}</span>{/if}
 
 <style>
   .marked { color: var(--color-orange-text); }
+  .why { color: var(--color-label-secondary); font-size: var(--text-subheadline); }
 </style>

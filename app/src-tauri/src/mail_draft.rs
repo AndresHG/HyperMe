@@ -407,6 +407,12 @@ impl DraftWrites {
         self.asking(id).map(|asking| asking.view(held))
     }
 
+    /// The ask `id` is a question that still waits for an answer.
+    pub fn ask_takes_words(&self, id: u64) -> bool {
+        let asking = self.run.as_ref().and_then(|run| run.asking.as_ref());
+        asking.is_some_and(|asking| asking.id == id && asking.takes_words())
+    }
+
     /// The user pressed something on the ask `id`. Whether its card changed: an answer goes to the
     /// agent, once, and the card goes when the run says so.
     pub fn ask_press(&mut self, id: u64, press: AskPress, held: bool, now: Instant) -> bool {
@@ -2323,7 +2329,7 @@ mod tests {
             (&Deep::Failed, "Why"),
             (&Deep::Says, "Why"),
             // Never nothing: the card on the panel then stays, with buttons that do nothing.
-            (&starts, "nothing ran"),
+            (&starts, "didn't start"),
         ];
         for (deep, tells) in ends {
             let retry = || CommandView {

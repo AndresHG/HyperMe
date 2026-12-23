@@ -855,6 +855,8 @@ export type AskCall_Deserialize = {
 	arguments: DraftNote[],
 	/**  More of them waits behind ⌘K, and `A` with it. */
 	cut: boolean,
+	/**  Their end has been in view: until then `A` does nothing. */
+	seen: boolean,
 	/**  Why the user can't allow it. */
 	warning?: string | null,
 	may_allow: boolean,
@@ -867,6 +869,8 @@ export type AskCall_Serialize = {
 	arguments: DraftNote[],
 	/**  More of them waits behind ⌘K, and `A` with it. */
 	cut: boolean,
+	/**  Their end has been in view: until then `A` does nothing. */
+	seen: boolean,
 	/**  Why the user can't allow it. */
 	warning: string | null,
 	may_allow: boolean,
@@ -897,6 +901,8 @@ export type AskPress =
 { kind: "refuse" } | 
 /**  ⌘K, or its button. */
 { kind: "more" } | 
+/**  Not the user's: the end of a call's arguments has been in view. */
+{ kind: "seen" } | 
 /**  An option clicked, from 1. */
 { kind: "pick"; n: number } | 
 /**  Their own words, or none for what is picked: Enter in the field, or the button. */

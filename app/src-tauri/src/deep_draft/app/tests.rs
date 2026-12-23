@@ -160,12 +160,23 @@ async fn ran_with(
         let card = writes.run_view().unwrap().ask.expect("the ask's card").id;
         let mut now = Instant::now();
         writes.ask_shows(card, now);
+        writes.ask_press(card, AskPress::Seen, true, now);
         for press in presses.lock().unwrap().next().expect("one more ask") {
             now += Duration::from_secs(1);
             writes.ask_press(card, press, true, now);
         }
     };
-    let asked = || writes.lock().unwrap().asked(id);
+    let asked = || {
+        let mut writes = writes.lock().unwrap();
+        let card = writes
+            .run_view()
+            .and_then(|view| view.ask)
+            .map(|ask| ask.id);
+        let over = writes.asked(id);
+        // AC-70: what is still being said for it has no field to go to.
+        assert!(card.is_none_or(|card| !writes.ask_takes_words(card)));
+        over
+    };
     let card = RunCard {
         watch: &watch,
         draw: &|| {},

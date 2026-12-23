@@ -314,6 +314,7 @@ mod tests {
             "dictionary_is_common",
             "home_attention",
             "home_blocks",
+            // Sets one field under a mutex; synchronous so its reports land in order (#634).
             "home_draft_changed",
             "home_refresh",
             "home_sections",

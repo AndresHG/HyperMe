@@ -2144,6 +2144,12 @@ const BUSY_POLL: Duration = Duration::from_millis(250);
 /// tap cannot be made; the page shows which (card keys, owner, 29 November 2026). The keys are
 /// the card's on screen when the tap is made, read under that lock (#581), never a copy's.
 fn hold_card_keys(app: &AppHandle) {
+    hold_card_keys_if(app, |_| true);
+}
+
+/// [`hold_card_keys`] when `may` holds, checked under the lock that takes them. Whether the page
+/// was told of the card's keys.
+fn hold_card_keys_if(app: &AppHandle, may: impl FnOnce(&Shared) -> bool) -> bool {
     use hyperme_platform::card_keys::{
         self,
         macos::{input_is_ascii, secure_input_on},
@@ -2168,6 +2174,9 @@ fn hold_card_keys(app: &AppHandle) {
     };
     let state = {
         let mut shared = lock(app);
+        if !may(&shared) {
+            return false;
+        }
         // Spec 577 R-10, R-12a: a draft panel state's 60 s starts when it first holds keys.
         let now = unix_ms();
         let started = match shared.card.card() {
@@ -2237,6 +2246,7 @@ fn hold_card_keys(app: &AppHandle) {
     if let Some(state) = state {
         let _ = events::CardKeys(keys_state_name(state).to_owned()).emit_to(app, PILL);
     }
+    state.is_some()
 }
 
 /// Now, in Unix ms: a draft panel state's key window is read against it (spec 577 R-10, R-12a),
@@ -2718,6 +2728,10 @@ pub fn deep_run_moved(app: &AppHandle, id: u64, view: pill::CommandView) {
 fn draw_run(app: &AppHandle) {
     let (view, asks) = {
         let shared = lock(app);
+        // Nothing comes over a dictation, and its Esc stays its own: the run's next second draws this.
+        if shared.busy {
+            return;
+        }
         let Some(mut view) = shared.draft_writes.run_view() else {
             return;
         };
@@ -2739,9 +2753,20 @@ fn draw_run(app: &AppHandle) {
         let asks = view.ask.is_some() || on.ask.is_some();
         (view, asks)
     };
-    show_card(app, pill::Card::Command(view), true);
-    if asks {
-        hold_card_keys(app);
+    let card = pill::Card::Command(view);
+    let shown = show_card_as(app, card, true, false, None, |_| true, |_| {});
+    // Refused, another card is on the panel, whose keys are not this one's to take.
+    if asks && shown == CardFate::Shown {
+        hold_ask_keys(app);
+    }
+}
+
+/// The keys of the question card, or of the running card after it, unless the user dictates: a
+/// dictation's Esc is its own (spec 507 R-31a). The page is told when it holds none, so that its
+/// hint promises no Esc.
+fn hold_ask_keys(app: &AppHandle) {
+    if !hold_card_keys_if(app, |shared| !shared.busy) {
+        let _ = events::CardKeys("click".to_owned()).emit_to(app, PILL);
     }
 }
 
@@ -2821,7 +2846,7 @@ pub fn deep_ask_hold(app: AppHandle, id: u64) {
     }
     draw_ask(&app, id);
     // The page hears Esc from now on.
-    hold_card_keys(&app);
+    hold_ask_keys(&app);
     take_keyboard(&app, pill::KeyHolder::AskCard);
 }
 
@@ -2837,7 +2862,7 @@ pub fn deep_ask_blur(app: AppHandle, id: u64) {
         update_key_holder(|holder| holder.released(pill::KeyHolder::AskCard));
     }
     if draw_ask(&app, id) {
-        hold_card_keys(&app);
+        hold_ask_keys(&app);
     }
 }
 
@@ -3484,6 +3509,11 @@ fn take_keyboard(app: &AppHandle, holder: pill::KeyHolder) {
         // instead of holding the keyboard on paper (review of PR 568); a click asks again.
         if PASTING.load(Ordering::SeqCst) {
             update_key_holder(|now| now.released(holder));
+            // A question card says so: it was drawn with the keyboard.
+            let ask = pill::ask_on(lock(&handle).card.card()).map(|ask| ask.id);
+            if let Some(id) = ask {
+                draw_ask(&handle, id);
+            }
             return;
         }
         if let Ok(panel) = handle.get_webview_panel(PILL) {
@@ -4562,10 +4592,12 @@ pub fn to_field(app: &AppHandle, text: &str, panel_key: bool) -> crate::sheet_pa
                 key_holder() == pill::KeyHolder::EditForm
                     && pill::focus_after(shared.view.as_ref(), shared.card.card())
             }
-            // Only a question has a field: a tool's card leaves the words on the clipboard.
+            // Only a question that still waits has a field: a tool's card, or one that was answered or
+            // taken back meanwhile and only stays on screen, leaves the words on the clipboard.
             Target::AskCard => {
                 key_holder() == pill::KeyHolder::AskCard
-                    && pill::ask_on(shared.card.card()).is_some_and(|ask| ask.question.is_some())
+                    && pill::ask_on(shared.card.card())
+                        .is_some_and(|ask| shared.draft_writes.ask_takes_words(ask.id))
             }
             Target::App => false,
         };

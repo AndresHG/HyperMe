@@ -1108,6 +1108,8 @@ pub struct AskCall {
     pub arguments: Vec<DraftNote>,
     /// More of them waits behind ⌘K, and `A` with it.
     pub cut: bool,
+    /// Their end has been in view: until then `A` does nothing.
+    pub seen: bool,
     /// Why the user can't allow it.
     pub warning: Option<String>,
     pub may_allow: bool,

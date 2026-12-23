@@ -7008,12 +7008,20 @@ test('pill-deep-ask', async ({ page }) => {
   await emit(asks(5, { held: true, question: several }));
   await expect(panel.locator('h2')).toHaveText('2 of 3 · Which files may it name?');
   await expect(panel.getByLabel('Your answer')).toHaveValue('');
-  await expect(panel.locator('.hint')).toHaveText('1–3 Choose · ↵ Send · esc No answer');
+  await expect(panel.locator('.hint')).toHaveText('1–3 Choose · ↵ Send · esc Answer none');
   await expect(panel.locator('.option[aria-pressed="true"]')).toHaveCount(2);
   await panel.locator('.option').nth(1).click();
   await panel.getByRole('button', { name: 'Send' }).click();
-  await panel.getByRole('button', { name: 'No answer' }).click();
+  await panel.getByRole('button', { name: 'Answer none' }).click();
   expect(await presses()).toEqual([{ id: 50, kind: 'pick', n: 2 }, { id: 50, kind: 'send', text: '' }, { id: 50, kind: 'refuse' }]);
+  // What is typed goes in place of the picks; Enter on a button is that button's, never an answer sent.
+  await page.evaluate(() => { window.__mockInvokes.length = 0; });
+  await panel.getByLabel('Your answer').fill('All but one');
+  await expect(panel.locator('.option[aria-pressed="true"]')).toHaveCount(0);
+  await panel.getByRole('button', { name: 'Answer none' }).focus();
+  await page.keyboard.press('Enter');
+  expect(await presses()).toEqual([{ id: 50, kind: 'other' }, { id: 50, kind: 'refuse' }]);
+  await panel.getByLabel('Your answer').fill('');
   await settled(page);
   expect(await layoutProblems(page)).toEqual([]);
   await expect(page).toHaveScreenshot('pill-deep-ask-several.png');
@@ -7031,14 +7039,23 @@ test('pill-deep-ask', async ({ page }) => {
   // AC-25 to AC-27: a tool nobody listed. No button allows it.
   await page.evaluate(() => { window.__mockInvokes.length = 0; });
   const call = {
-    server: 'own', tool: 'look', cut: false, warning: null, may_allow: true,
+    server: 'own', tool: 'look', cut: false, seen: true, warning: null, may_allow: true,
     arguments: [line('"query": "invoice export"'), line('"folder": "/Users/sam/notes"', ['/Users/sam/notes'], ['a path'])],
   };
+  // Before a click the card already says how it is allowed.
+  await emit(asks(7, { call }, [shaped, unknown]));
+  await page.evaluate(() => window.__mockEmit('card-keys', 'held'));
+  await expect(panel.locator('.hint')).toHaveText('Click to answer, then A allows once · esc Refuse');
+  await expect(panel.locator('h2')).toHaveText('Let the agent use this tool once?');
+  await expect(panel.getByText(unknown)).toBeVisible();
+  await settled(page);
+  expect(await layoutProblems(page)).toEqual([]);
+  await expect(page).toHaveScreenshot('pill-deep-ask-tool-unclicked.png');
   await emit(asks(7, { held: true, call }, [shaped, unknown]));
-  await expect(panel.locator('.quiet')).toHaveText([shaped, unknown]);
+  await expect(panel.locator('.quiet')).toHaveText([shaped, 'What it sends']);
   await expect(panel.locator('.row')).toHaveText(['Serverown', 'Toollook']);
   await expect(panel.locator('.argument')).toHaveText(['"query": "invoice export"', '"folder": "/Users/sam/notes" · a path']);
-  await expect(panel.locator('.hint')).toHaveText('A Allow once · ↵ or esc Refuse');
+  await expect(panel.locator('.hint')).toHaveText('Press A to allow once · ↵ or esc Refuse');
   await expect(panel.locator('.bar button')).toHaveText(['Refuse', 'Stop']);
   await page.keyboard.press('a');
   await page.keyboard.press('Meta+a');
@@ -7063,15 +7080,36 @@ test('pill-deep-ask', async ({ page }) => {
   await settled(page);
   expect(await layoutProblems(page)).toEqual([]);
   await expect(page).toHaveScreenshot('pill-deep-ask-cut.png');
-  await emit(asks(8, { held: true, call: { ...call, arguments: long } }, [shaped, unknown]));
+  // Their end counts as read only once it has been in view.
+  await page.evaluate(() => { window.__mockInvokes.length = 0; });
+  await emit(asks(8, { held: true, call: { ...call, seen: false, arguments: long } }, [shaped, unknown]));
+  await expect(panel.locator('.hint')).toHaveText('Scroll to the end to allow · ↵ or esc Refuse');
+  await settled(page);
+  expect(await presses()).toEqual([]);
   await panel.locator('.ask').hover();
   await page.mouse.wheel(0, 9000);
   await expect(panel.locator('.argument').last()).toBeInViewport({ ratio: 1 });
+  await expect.poll(presses).toEqual([{ id: 80, kind: 'seen' }]);
   expect(await panel.evaluate((el) => el.scrollHeight - el.clientHeight)).toBe(0);
   expect(await layoutProblems(page)).toEqual([]);
+  // Few enough to show uncut (8 lines, 400 characters), yet the last runs past the end of the card.
+  await page.evaluate(() => { window.__mockInvokes.length = 0; });
+  const wide = Array.from({ length: 8 }, (_, i) => line(`"${i}": "${'W'.repeat(43)}"`));
+  await emit(asks(11, { held: true, call: { ...call, seen: false, arguments: wide } }, [shaped, unknown]));
+  await expect(panel.locator('.argument')).toHaveCount(8);
+  await expect(panel.locator('.quiet').first()).toBeInViewport({ ratio: 1 });
+  await expect(panel.locator('.argument').last()).not.toBeInViewport({ ratio: 1 });
+  await settled(page);
+  expect(await presses()).toEqual([]);
+  await page.keyboard.press('End');
+  await expect.poll(async () => (await presses()).filter((p) => p.kind === 'seen')).toEqual([{ id: 110, kind: 'seen' }]);
+  // And ones that fit are read as they show.
+  await page.evaluate(() => { window.__mockInvokes.length = 0; });
+  await emit(asks(12, { call: { ...call, seen: false } }, [shaped, unknown]));
+  await expect.poll(presses).toEqual([{ id: 120, kind: 'seen' }]);
 
   // AC-29: words of the mail, and no A.
-  await emit(asks(9, { held: true, call: { ...call, may_allow: false, warning: "This sends words from the mail. You can't allow it" } }, [shaped, unknown]));
+  await emit(asks(9, { held: true, call: { ...call, may_allow: false, warning: "This sends words from the mail, so you can't allow it. Refuse it and the agent goes on without it" } }, [shaped, unknown]));
   await expect(panel.locator('.hint')).toHaveText('↵ or esc Refuse');
   await settled(page);
   expect(await layoutProblems(page)).toEqual([]);

@@ -16,6 +16,13 @@ fn asking(what: Asked, shown_at: Instant) -> Asking {
     asking
 }
 
+/// One whose arguments fit, so their end is in view as it shows.
+fn read(what: Asked, shown_at: Instant) -> Asking {
+    let mut asking = asking(what, shown_at);
+    assert_eq!(asking.press(AskPress::Seen, false, shown_at), Pressed::Draw);
+    asking
+}
+
 fn tool(input: Value, carries: Option<Carried>) -> Asked {
     Asked::Tool {
         name: "mcp__own__look".to_owned(),
@@ -71,7 +78,7 @@ fn only_a_allows_a_call() {
         (AskPress::Pick { n: 1 }, None),
         (send("a"), None),
     ] {
-        let mut asking = asking(tool(json!({"q": 1}), None), start);
+        let mut asking = read(tool(json!({"q": 1}), None), start);
         let done = asking.press(press, true, now);
         assert_eq!(done, reply.map_or(Pressed::Nothing, Pressed::Reply));
     }
@@ -100,7 +107,7 @@ fn one_answer_and_no_more() {
 fn a_key_meant_for_something_else_answers_nothing() {
     let start = Instant::now();
     let at = |ms| start + Duration::from_millis(ms);
-    let new = |shown_at| asking(tool(json!({}), None), shown_at);
+    let new = |shown_at| read(tool(json!({}), None), shown_at);
     let keys = [
         AskPress::Allow,
         AskPress::Enter,
@@ -175,12 +182,37 @@ fn cut_arguments_show_whole_before_a() {
         asking.press(AskPress::Allow, true, at(600)),
         Pressed::Nothing
     );
-    assert_eq!(asking.press(AskPress::More, true, at(2000)), Pressed::Draw);
-    assert!(!call(&asking).cut && shows(&asking).ends_with(r#""last": "end""#));
     assert_eq!(
-        asking.press(AskPress::Allow, true, at(2400)),
+        asking.press(AskPress::Seen, true, at(1500)),
         Pressed::Nothing
     );
+    assert_eq!(asking.press(AskPress::More, true, at(2000)), Pressed::Draw);
+    assert!(!call(&asking).cut && shows(&asking).ends_with(r#""last": "end""#));
+    // On the card, but nobody has scrolled down to the end of it yet.
+    assert_eq!(
+        asking.press(AskPress::Allow, true, at(2600)),
+        Pressed::Nothing
+    );
+    assert_eq!(asking.press(AskPress::Seen, true, at(2700)), Pressed::Draw);
+    assert_eq!(
+        asking.press(AskPress::Allow, true, at(2800)),
+        Pressed::Nothing
+    );
+    assert_eq!(
+        asking.press(AskPress::Allow, true, at(3300)),
+        Pressed::Reply(Reply::Allow)
+    );
+    // Few enough to show uncut, they may still run past the end of the card.
+    let wide = (0..8).map(|n| (format!("k{n}"), json!("W".repeat(40))));
+    let wide = Value::Object(wide.collect());
+    let mut asking = self::asking(tool(wide, None), start);
+    assert!(!call(&asking).cut && !call(&asking).seen);
+    assert_eq!(
+        asking.press(AskPress::Allow, true, at(2000)),
+        Pressed::Nothing
+    );
+    assert_eq!(asking.press(AskPress::Seen, true, at(2100)), Pressed::Draw);
+    assert!(call(&asking).seen);
     assert_eq!(
         asking.press(AskPress::Allow, true, at(3000)),
         Pressed::Reply(Reply::Allow)
@@ -202,6 +234,7 @@ fn a_call_that_carries_something_private_has_no_a() {
         assert!(!shows.may_allow);
         assert!(shows.warning.unwrap().starts_with(why));
         asking.press(AskPress::More, true, start + LATER);
+        asking.press(AskPress::Seen, true, start + LATER);
         let done = asking.press(AskPress::Allow, true, start + 2 * LATER);
         assert_eq!(done, Pressed::Nothing);
     };
@@ -212,7 +245,7 @@ fn a_call_that_carries_something_private_has_no_a() {
         (Carried::Key, "This sends what looks like a key"),
         (Carried::Read, "This sends text the agent has read"),
     ] {
-        refused(asking(tool(json!({"q": 1}), Some(carries)), start), why);
+        refused(read(tool(json!({"q": 1}), Some(carries)), start), why);
     }
     let long = json!({"a": "x".repeat(MOST_CHARS), "b": "hidden at the end"});
     refused(asking(tool(long, None), start), "This is too long to show");
@@ -357,4 +390,19 @@ fn questions_are_answered_together() {
         asking.press(AskPress::Esc, false, at(2000)),
         Pressed::Reply(Reply::Refuse)
     );
+}
+
+/// AC-34 (R-27a): words spoken for a question go to it only while it waits: not once it is answered,
+/// nor to a tool's card, which has no field.
+#[test]
+fn spoken_words_need_a_question_that_waits() {
+    let start = Instant::now();
+    let mut asking = asking(
+        questions(vec![question("Which day?", &["A"], false)]),
+        start,
+    );
+    assert!(asking.takes_words());
+    asking.press(AskPress::Pick { n: 1 }, false, start + LATER);
+    assert!(!asking.takes_words());
+    assert!(!self::asking(tool(json!({}), None), start).takes_words());
 }

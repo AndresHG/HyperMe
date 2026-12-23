@@ -29,6 +29,9 @@ const ASKED_BY: &str = "Asked by the agent; the mail it read may have shaped thi
 /// Said on a tool HyperMe does not know (R-24).
 const UNKNOWN: &str = "HyperMe can't tell whether this tool only reads";
 
+/// The end of each line that says why the card has no `A`.
+const REFUSE_IT: &str = "so you can't allow it. Refuse it and the agent goes on without it";
+
 /// What the user does on the card. The page tells every key it gets while the card has the
 /// keyboard, so that one typed fast is never an answer.
 #[derive(Clone, PartialEq, Eq, serde::Deserialize, specta::Type)]
@@ -47,6 +50,8 @@ pub enum AskPress {
     Refuse,
     /// ⌘K, or its button.
     More,
+    /// Not the user's: the end of a call's arguments has been in view.
+    Seen,
     /// An option clicked, from 1.
     Pick {
         n: u8,
@@ -88,8 +93,10 @@ pub struct Asking {
     lines: Vec<DraftNote>,
     /// The arguments are longer than what it shows at all.
     too_long: bool,
-    /// All of the arguments show.
+    /// All of the arguments are on the card.
     whole: bool,
+    /// And their end has been in view: the card scrolls, so being on it is not enough.
+    seen: bool,
     /// Answers to the questions before this one.
     answers: Vec<Answer>,
     /// The options picked so far of a question that takes several.
@@ -124,6 +131,7 @@ impl Asking {
             lines: lines.into_iter().map(|line| quick.marked(line)).collect(),
             too_long,
             whole: false,
+            seen: false,
             answers: Vec::new(),
             picked: Vec::new(),
             shown_at: None,
@@ -154,6 +162,11 @@ impl Asking {
         }
     }
 
+    /// A question still waits, so words spoken for it have a field to go to.
+    pub fn takes_words(&self) -> bool {
+        self.reply.is_none() && self.question().is_some()
+    }
+
     fn is_tool(&self) -> bool {
         matches!(self.ask.what, Asked::Tool { .. })
     }
@@ -182,6 +195,13 @@ impl Asking {
         if press.is_key() {
             self.key_at = Some(now);
         }
+        if press == AskPress::Seen {
+            if self.seen || self.cut() || !self.is_tool() {
+                return Pressed::Nothing;
+            }
+            self.seen = true;
+            return Pressed::Draw;
+        }
         if self.reply.is_some() || self.shown_at.is_none() || lately(self.shown_at) {
             return Pressed::Nothing;
         }
@@ -190,7 +210,7 @@ impl Asking {
             AskPress::Esc | AskPress::Refuse => Pressed::Reply(Reply::Refuse),
             AskPress::Enter if held && self.is_tool() => Pressed::Reply(Reply::Refuse),
             AskPress::Enter if held => self.send(""),
-            AskPress::Allow if held && quiet && self.may_allow() && !self.cut() => {
+            AskPress::Allow if held && quiet && self.may_allow() && !self.cut() && self.seen => {
                 Pressed::Reply(Reply::Allow)
             }
             AskPress::Digit { n } if held && quiet => self.pick(n),
@@ -291,10 +311,11 @@ impl Asking {
                     tool,
                     arguments: self.arguments(),
                     cut: self.cut(),
+                    seen: self.seen,
                     warning: match (carries, self.too_long) {
                         (Some(carries), _) => Some(warning(*carries)),
                         (None, true) => {
-                            Some("This is too long to show. You can't allow it".to_owned())
+                            Some(format!("This is too long to show whole, {REFUSE_IT}"))
                         }
                         (None, false) => None,
                     },
@@ -385,7 +406,7 @@ fn warning(carries: Carried) -> String {
         Carried::Key => "This sends what looks like a key",
         Carried::Read => "This sends text the agent has read",
     };
-    format!("{what}. You can't allow it")
+    format!("{what}, {REFUSE_IT}")
 }
 
 #[cfg(test)]
