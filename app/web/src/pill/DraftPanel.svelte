@@ -300,7 +300,7 @@
   .more-actions { display: flex; gap: var(--space-2); padding: 0 var(--space-4) var(--space-2); }
   /* Spec 507 R-32: the lists take at most ten lines, then scroll by themselves. The reply, which is
      what is saved, keeps four lines whatever they hold. */
-  .draft-text { min-height: calc(4 * var(--leading-line)); }
+  .draft-text { min-height: calc(4 * var(--leading-line) + 2 * var(--space-2)); }
   .notes { flex: 0 1 auto; min-height: calc(2 * var(--leading-line)); max-height: calc(10 * var(--leading-line)); overflow-y: auto; padding: 0 var(--space-4) var(--space-2); font-size: var(--text-subheadline); line-height: var(--leading-line); color: var(--color-label-secondary); overflow-wrap: anywhere; user-select: text; }
   .notes h2 { margin: 0; font: var(--weight-semibold) var(--text-subheadline) var(--font-system); line-height: var(--leading-line); color: var(--color-label); }
   .notes .marked { color: var(--color-orange-text); }

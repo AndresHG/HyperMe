@@ -6870,7 +6870,7 @@ test('pill-deep-draft', async ({ page }) => {
   const marks = ['a', 'b', 'c', 'd'].map((p) => ({ text: `https://pay.example.test/${p}`, words: 'from the mail' }));
   await emit(draftPanel({ serial: 9, title: 'Deep draft · Sample' }, { notes: full, more: true, text: long, blanks: [], marks }));
   await page.evaluate(() => window.__mockEmit('card-keys', 'held'));
-  expect(await panel.locator('.draft-text').evaluate((el) => el.clientHeight)).toBeGreaterThanOrEqual(80);
+  expect(await panel.locator('.draft-text').evaluate((el) => el.clientHeight)).toBeGreaterThanOrEqual(96);
   expect(await panel.locator('.notes').evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true);
   expect(await panel.evaluate((el) => el.scrollHeight - el.clientHeight)).toBe(0);
   await settled(page);
