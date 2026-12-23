@@ -973,3 +973,46 @@ fn no_mark_hides_a_secret_name() {
         }
     }
 }
+
+/// AC-50d: `://` makes no web address of a file's path: `x://../.env` is `.env` to the agent.
+#[test]
+fn a_file_tool_takes_no_address() {
+    let policy = policy();
+    for path in [
+        "x://../.env",
+        "x://../../outside/b.md",
+        "/work/sample/x://../../outside/b.md",
+        "/etc/x://../hosts",
+        "file:///etc/hosts",
+    ] {
+        for (name, input) in [
+            ("Read", json!({"file_path": path})),
+            ("Glob", json!({"pattern": "*", "path": path})),
+            ("Grep", json!({"pattern": "a", "path": path})),
+            ("Glob", json!({"pattern": path})),
+            ("Grep", json!({"pattern": "a", "glob": path})),
+        ] {
+            let seen = paths(name, &input);
+            assert!(!seen.is_empty(), "{name} {path}: nothing is looked up");
+            // As the disk has it: `x:` is no folder, and `..` leaves it.
+            let real = seen
+                .into_iter()
+                .map(|seen| (seen, PathBuf::from("/work/outside")))
+                .collect();
+            let call = ToolCall {
+                name,
+                input: &input,
+                real: &real,
+            };
+            let decision = decide(&call, &policy, &Seen::default(), 0);
+            assert!(
+                matches!(decision, Decision::Refuse(_)),
+                "{name} {path}: {decision:?}"
+            );
+        }
+    }
+    assert_eq!(
+        run(&policy, "Read", json!({"file_path": ""})),
+        Decision::Refuse(Refusal::Unreadable)
+    );
+}

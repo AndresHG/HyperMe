@@ -504,7 +504,9 @@ fn answer(call: &ToolCall<'_>, policy: &RunPolicy, seen: &Seen) -> Result<Decisi
     match call.name {
         "Read" => {
             only(&["file_path", "offset", "limit", "pages", "allow_large"])?;
-            path_text("file_path")?.ok_or(Refusal::Unreadable)?;
+            path_text("file_path")?
+                .filter(|path| !path.is_empty())
+                .ok_or(Refusal::Unreadable)?;
         }
         "Glob" => {
             only(&["pattern", "path"])?;
@@ -674,11 +676,12 @@ pub fn paths(name: &str, input: &Value) -> Vec<String> {
                         .map(str::to_owned),
                 );
             }
+            // A web address is checked as one. The agent's own file tools take none.
+            paths.retain(|path| !path.contains("://"));
         }
         _ => {}
     }
-    // A web address is checked as one.
-    paths.retain(|path| !path.is_empty() && !path.contains("://"));
+    paths.retain(|path| !path.is_empty());
     paths.sort();
     paths.dedup();
     paths
