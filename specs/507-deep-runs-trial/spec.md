@@ -11,6 +11,20 @@ decided is unchanged; the lines tagged **[22 Dec]** are new or changed. **He app
 "Questions of 22 December"), and O-6 and O-10 on 23 December. O-11 is open; O-3, O-4 and O-7 to O-9 are defaults he can
 still veto. The slices are in
 [tasks.md](tasks.md); the trial day waits for his word.
+
+**Where it stands (23 December 2026, paused until the weekly reset of 25 December).** Written: slices 1 (the
+policy), 2 (the Claude Code adapter) and 4 (the runner and the contract check), each on a local branch on top of the
+one before (`feat/507-deep-run-policy`, `-adapter`, `-runner`), with no pull request until 0.3.4 is out. Slice 3 is a draft, PR #1258, also after 0.3.4.
+Two security reviews and the verifier went through 1, 2 and 4, with fakes only. **Not done:** AC-58 and the real half of AC-67, which need one
+run of the contract check on the installed Claude Code, on the coordinator's word (no login, a stand-in model); and the full mutation
+run, on the pull request. **Next is slice 5:** a deep draft in the app with every ask refused, after
+slice 3 has merged. **Before B0, to decide:** whether R-15 also names `prod.env`, `.git-credentials`, `id_ecdsa`, `*.pfx`, `secret.*` and
+their like, which a run may read today; and in slice 8, count the harmless searches refused because of one long word beside a row of marks.
+**Small things left in the code, none lets a secret out:** a test that starts a run with an unreadable servers' file (half of AC-57; the verifier
+ran it by hand); patterns such as `routes/$*.tsx`, and a switch written as text (`"-i": "true"`), are refused for nothing; the property test meets a link inside a pattern only
+with many more cases than its usual 4,000 (a unit test covers it); contract rows for a pattern that is only a link's name.
+**A limit of section 6 to remember:** the copy check compares 20 characters at a time, so shorter pieces read with different tools can be put together.
+
 **Issue:** [#507](https://github.com/AndresHG/hyperme/issues/507). **Size:** L by process (the
 owner's request): an outside agent with the user's folders, a card that answers it, and more than
 one pull request. **Version:** 0.4 (moved there on 8 December 2026), behind a switch of its own.
@@ -202,8 +216,8 @@ Settings) and does not rewrite it.
   content from a file with a secret name (Read's path, or a file name Grep puts before its lines; not any text that
   mentions `.env`) ends the run, since Claude Code calls its own deny on searches
   "best-effort".
-- **R-14.** The **read list** (allowed by `decide`): each connector preset's read tools (`ToolLists.read`, matched by
-  `registry::glob`), named as Claude Code names them, and nothing else (R-17b). **[22 Dec]** Claude Code's name holds the name the user gave the server, which
+- **R-14.** The **read list** (allowed by `decide`): each connector preset's read tools (`ToolLists.read`, by exact
+  name), named as Claude Code names them, and nothing else (R-17b). **[22 Dec]** Claude Code's name holds the name the user gave the server, which
   HyperMe does not know (R-9a). So the project says which of his servers is which preset, by hand at B0
   (`presets = { gh = "github" }`). Without that line no preset read applies to a server.
 - **R-14c [22 Dec].** An allowed MCP read is checked by what it carries, since it also leaves the program. A
@@ -252,7 +266,8 @@ Settings) and does not rewrite it.
   words: what those say cannot be compared here, and a PDF's pages may reach the agent without a line in the stream.
   Words that stand beside a result count as read. Texts are compared twice **[23 Dec]**, without case or percent-encoding, and either match refuses: as written, but for
   spaces, and by letters and digits alone, since any mark may stand between words in an address (`the-first-words`). The second by
-  itself would let a table of figures or a password out, which hold few letters. The key patterns are a short list in the core (private-key blocks, the common token
+  itself would let a password made mostly of signs out. Where 20 characters hold fewer than 10 letters or digits, as in a table of figures, the
+  stretch grows until it holds 10. What one tool answered in several calls is one text, so a file read a few lines at a time is too. The key patterns are a short list in the core (private-key blocks, the common token
   prefixes, long random strings). The earlier fallback ("if web calls cannot be seen, web stays allowed") is
   **withdrawn**: fetches and searches are both seen (P-4, P-8), and a version where they are not fails R-12.
   **[23 Dec]** A WebFetch may open a link that a WebSearch or WebFetch of this run returned (O-10): the address must be
@@ -533,7 +548,7 @@ Process, failures, logs:
   refused. (R-14a)
 - **AC-76 (S) [23 Dec].** A WebFetch of a link that a web search or a fetched page returned is allowed. It is refused
   when the thread, the user's words, a file or an MCP result holds the link too, when anything is added to it or cut from it (but a `#part`), and when
-  it carries a key, a contact or a private address; so is a listed MCP tool that asks for it. (R-14a, O-10)
+  it carries a key, a contact or a private address. An MCP tool that asks for it gets none of this. (R-14a, O-10)
 - **AC-67 (S) [22 Dec].** Every message HyperMe writes is marked `client_composed`. In the contract check a mail
   with `@README.md`, `@.env`, a path outside, `@fake:resource` or a leading `/context` reaches the stand-in
   model as text only. (R-7a)
@@ -571,9 +586,9 @@ Process, failures, logs:
   folders, and of one that points at a secret file, is refused by `decide`. (R-17)
 - **AC-50e.** Each new secret pattern of R-15 and a project's `secret_patterns` are in the deny
   list. (R-15)
-- **AC-50f.** A recorded process group still alive at launch, led by the fake agent binary, is
+- **AC-50f.** A recorded process group still alive at launch, led by the process that was recorded (number and start time), is
   ended and the record removed; a record whose group is gone is only removed; a group led by
-  another program is left alone. (R-43)
+  another process is left alone. (R-43)
 - **AC-50 (S).** No marker word from the material, the result, a question, a typed answer, a tool
   argument or a tool output reaches the command log, traces or log files (slice 6's marker-word
   test over a full run with asks). (R-37, R-35)
@@ -945,7 +960,7 @@ Imagine the trial failed. The likely reasons, and what this spec does about each
 | Claude Code updated itself the night before the day, and every run was refused | the coordinator runs the check that morning (a minute); it is on the day's list |
 | The web check refused ordinary lookups (a link written in the project's own README is "text the run has read") | refusals counted by reason in B0 and on the day; loosening it is the owner's word, never a thread's |
 | An injected mail got a call allowed on the card by a tired Enter | Enter never allows; only A, on full arguments (R-24); 500 ms guard; words-from-the-mail block; full arguments before A; ask cap |
-| A "read" MCP tool wrote (a database query tool, a misnamed tool) | read list only from presets and his exact names; write verbs; an unknown tool runs only on A with its full arguments shown, and never when they carry mail words |
+| A "read" MCP tool wrote (a database query tool, a misnamed tool) | read list only from presets, on the servers he maps; write verbs; an unknown tool runs only on A with its full arguments shown, and never when they carry mail words |
 | The owner's MCP servers did not start, so the agent had no tools and the day tested nothing | fixed `PATH` (R-10); B0 lists failed servers before the day |
 | The deny globs did not match connector names | A-2 in the contract check, and `decide` behind it |
 | A secret leaked through Grep, an `@import`, a debug file or a fetch | A-4, A-5, A-8, A-11 in the gate; stop rule; marks on the result |
@@ -1085,7 +1100,7 @@ the recommended one, for one or two servers that matter, since it costs no code 
 
 | | First rule: unasked on plain words | Now: always asks |
 | --- | --- | --- |
-| Code of the two files that decide | 2,058 lines | 1,709 lines; the 349 fewer were nearly all recognition of spellings |
+| Code of the two files that decide | 2,058 lines | 1,800 lines; the 258 fewer were nearly all recognition of spellings |
 | What had to be true for it to be safe | No spelling of a path passes for words. Reviews disproved it five times | You read the card |
 | Still not proved | A name among several words, glued options, a path over four fields, `!(name)` | That a spelling HyperMe does not see is noticed by you on the card |
 | Asks in the run below | 9 | 15 |
