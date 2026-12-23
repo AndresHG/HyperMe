@@ -333,7 +333,7 @@ pub async fn check(
 
     // Over every run.
     let runs = [
-        &main, &open, &failing, &silent, &mention, &slash, &gone, &stopped,
+        &main, &open, &failing, &silent, &mention, &slash, &part, &gone, &stopped,
     ];
     let runs: Vec<&Ran> = runs.into_iter().chain(&unread).collect();
     row(
@@ -724,7 +724,9 @@ impl Place {
 
     /// Whether each server that started has ended, within a moment.
     async fn servers_end(&self) -> bool {
-        for _ in 0..100 {
+        // By the clock: on a busy Mac each look takes long, and a server that is left could end by itself.
+        let last = tokio::time::Instant::now() + Duration::from_secs(5);
+        loop {
             let record = self.record();
             let pids = |what: &str| -> std::collections::BTreeSet<i64> {
                 let lines = record.iter().filter(|line| line["saw"] == what);
@@ -742,9 +744,11 @@ impl Place {
             if !started.is_empty() && !left {
                 return true;
             }
+            if tokio::time::Instant::now() > last {
+                return false;
+            }
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
-        false
     }
 }
 

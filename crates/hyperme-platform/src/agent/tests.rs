@@ -523,35 +523,57 @@ async fn a_run_that_cannot_start_says_so() {
     assert!(matches!(played.result, Err(NotStarted::Program(_))));
 }
 
-/// AC-48: the Mac is kept awake while a run lives, and not after it, however it ended.
+/// AC-48: the Mac is kept awake while a run lives, and not after it is done, stopped or failed.
 #[cfg(target_os = "macos")]
 #[tokio::test]
 async fn the_mac_is_kept_awake_only_during_a_run() {
-    fn held(note: &str) -> bool {
+    // The other tests of this process drive runs too, so this one has a process of its own.
+    const ALONE: &str = "HYPERME_TEST_ALONE";
+    if std::env::var_os(ALONE).is_none() {
+        let name = std::thread::current().name().unwrap().to_owned();
+        let alone = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", &name])
+            .env(ALONE, "1")
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&alone.stdout);
+        assert!(alone.status.success(), "{said}");
+        assert!(said.contains("1 passed"), "{said}");
+        return;
+    }
+    fn held() -> bool {
         let out = std::process::Command::new("pmset")
             .args(["-g", "assertions"])
             .output()
             .unwrap();
         let mine = format!("pid {}(", std::process::id());
-        let out = String::from_utf8_lossy(&out.stdout).into_owned();
-        out.lines()
-            .any(|line| line.contains(&mine) && line.contains(note))
+        String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .any(|line| line.contains(&mine) && line.contains("HyperMe deep task"))
     }
-    // Other tests of this process drive runs too, so this one looks at a hold of its own.
-    let hold = KeepAwake::hold("HyperMe test 507");
-    assert!(held("HyperMe test 507"));
-    drop(hold);
-    assert!(!held("HyperMe test 507"));
     let folder = Folder::new();
-    let during = Mutex::new(false);
-    play(&folder, LONG, "echo hi; sleep 1; echo done", |action| {
-        if matches!(action, Action::Step(_)) {
-            *during.lock().unwrap() = held("HyperMe deep task");
-        }
-        None
-    })
-    .await;
-    assert!(*during.lock().unwrap());
+    for (script, stop, end) in [
+        (
+            "echo hi; echo done",
+            false,
+            Action::Done(Private(json!("done"))),
+        ),
+        ("echo hi; sleep 60", true, Action::Stopped),
+        ("echo hi; echo", false, Action::Failed(Failure::Garbled)),
+    ] {
+        let during = Mutex::new(false);
+        let played = play(&folder, LONG, script, |action| {
+            let step = matches!(action, Action::Step(_));
+            if step {
+                *during.lock().unwrap() = held();
+            }
+            (step && stop).then_some(Say::Stop)
+        })
+        .await;
+        assert_eq!(played.told.last(), Some(&end));
+        assert!(*during.lock().unwrap(), "{script}");
+        assert!(!held(), "{script}");
+    }
 }
 
 /// AC-50f: what a crash left is ended at the next launch only if it is still that process.
