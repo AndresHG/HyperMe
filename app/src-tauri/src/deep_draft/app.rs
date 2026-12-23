@@ -222,6 +222,22 @@ fn still(record: &Path, (program, version): &(PathBuf, String)) -> Result<(), No
     }
 }
 
+/// The program that passed the check, with what `gather` brings: looked at before it, and once more
+/// after, since the read of the mail may wait.
+async fn as_checked<T>(
+    record: &Path,
+    account: &Account,
+    given: Option<&str>,
+    project: &DeepProject,
+    told: &Told,
+    gather: impl Future<Output = Result<T, Not>>,
+) -> Result<((PathBuf, String), T), Not> {
+    let claude = as_told(record, account, given, project, told).await?;
+    let gathered = gather.await?;
+    still(record, &claude)?;
+    Ok((claude, gathered))
+}
+
 /// Why a run gave no reply.
 #[derive(Debug)]
 enum Not {
@@ -342,40 +358,41 @@ async fn prepare(
     let before = Not::Before;
     let account = account(app).ok_or_else(|| before("There is no home folder".to_owned()))?;
     let record = checked(app);
-    let claude = as_told(&record, &account, given, project, told).await?;
-    let mut folders = Vec::new();
-    for folder in &project.folders {
-        let real = std::fs::canonicalize(whole(folder, &account.home));
-        folders.push(real.map_err(|_| before(format!("{folder} is not there")))?);
-    }
-    let policy = RunPolicy::new(folders, project.presets.clone(), &project.secret_patterns)
-        .map_err(|error| before(error.to_string()))?;
-    let schema = deep::schema().ok_or_else(|| before("HyperMe can't check a draft".to_owned()))?;
+    let gather = async {
+        let mut folders = Vec::new();
+        for folder in &project.folders {
+            let real = std::fs::canonicalize(whole(folder, &account.home));
+            folders.push(real.map_err(|_| before(format!("{folder} is not there")))?);
+        }
+        let policy = RunPolicy::new(folders, project.presets.clone(), &project.secret_patterns)
+            .map_err(|error| before(error.to_string()))?;
+        let schema =
+            deep::schema().ok_or_else(|| before("HyperMe can't check a draft".to_owned()))?;
 
-    let place = mail_draft::place(app, &target.account).map_err(before)?;
-    let connector = place.connector().map_err(before)?;
-    let cards = hyperme_core::approval::OpenCards::default();
-    let (caller, pull) =
-        mail_draft::mail_caller(app, &place, &target.account, &cards, false).map_err(before)?;
-    let tool = pull.body_tool.clone().unwrap_or_default();
-    if let Err(refusal) = draft::checks(connector, &place.entry, &tool) {
-        return Err(before(refusal.words(label_of(&target.account))));
-    }
-    let (cached, fallback, today) = mail_draft::cached(app, target);
-    let go_on = || mail_draft::may_draft_now(app, &target.account);
-    let caller = WhileAllowed::new(&caller, &go_on);
-    let read = hyperme_core::approval::within(
-        mail_draft::DEADLINE,
-        &cards,
-        draft::read_for_reply(&caller, pull, &target.thread, &fallback, &cached),
-    )
-    .await
-    .ok_or_else(|| before("The mail was not read in time".to_owned()))?
-    .map_err(|error| before(error.words(label_of(&target.account))))?;
-
-    // Once more, since the read may have waited.
-    still(&record, &claude)?;
-    let (program, version) = claude;
+        let place = mail_draft::place(app, &target.account).map_err(before)?;
+        let connector = place.connector().map_err(before)?;
+        let cards = hyperme_core::approval::OpenCards::default();
+        let (caller, pull) =
+            mail_draft::mail_caller(app, &place, &target.account, &cards, false).map_err(before)?;
+        let tool = pull.body_tool.clone().unwrap_or_default();
+        if let Err(refusal) = draft::checks(connector, &place.entry, &tool) {
+            return Err(before(refusal.words(label_of(&target.account))));
+        }
+        let (cached, fallback, today) = mail_draft::cached(app, target);
+        let go_on = || mail_draft::may_draft_now(app, &target.account);
+        let caller = WhileAllowed::new(&caller, &go_on);
+        let read = hyperme_core::approval::within(
+            mail_draft::DEADLINE,
+            &cards,
+            draft::read_for_reply(&caller, pull, &target.thread, &fallback, &cached),
+        )
+        .await
+        .ok_or_else(|| before("The mail was not read in time".to_owned()))?
+        .map_err(|error| before(error.words(label_of(&target.account))))?;
+        Ok((policy, schema, place.entry.connector.clone(), read, today))
+    };
+    let ((program, version), (policy, schema, connector, read, today)) =
+        as_checked(&record, &account, given, project, told, gather).await?;
     let words = target.chat.as_ref().map(|chat| chat.words.as_str());
     let input = deep::parts(&read, words, today);
     let spec = RunSpec {
@@ -395,7 +412,7 @@ async fn prepare(
         input,
         policy,
     };
-    Ok((spec, place.entry.connector.clone(), read))
+    Ok((spec, connector, read))
 }
 
 /// What the running card shows, and what draws it again.

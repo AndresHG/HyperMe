@@ -344,10 +344,9 @@ fn a_deep_task_has_no_way_round_the_record() {
     assert_eq!(run.matches("Ready::Yes(sign_in), Some(").count(), 1);
     assert_eq!(run.matches("Some((program, version))").count(), 1);
     assert_eq!(run.matches("Checked::version_of(").count(), 2);
-    // And it is compared once more after the mail is read, just before it starts.
-    let (_, after) = run.split_once("draft::read_for_reply(").unwrap();
-    let (before_start, _) = after.split_once("RunSpec {").unwrap();
-    assert!(before_start.contains("still(&record, &claude)?;"));
+    // `look` is asked for the start card and by `as_checked`, which looks again after the read.
+    assert_eq!(run.matches("look(").count(), 3);
+    assert_eq!(run.matches("as_checked(").count(), 1);
     // A quit drops nothing, so it ends the run itself.
     let main = read("app/src-tauri/src/main.rs");
     let exit = main.split_once("RunEvent::Exit =>").unwrap().1;

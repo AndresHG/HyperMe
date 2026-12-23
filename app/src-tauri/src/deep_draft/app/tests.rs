@@ -384,26 +384,31 @@ async fn a_change_after_the_start_card_starts_nothing() {
         project: project(),
         sign_in,
     };
-    let again = async |project: &DeepProject, told: &Told| {
+    let start = async |project: &DeepProject, told: &Told, read: &dyn Fn()| {
         let given = claude.program.to_str();
-        as_told(&claude.record, &claude.account, given, project, told).await
+        let read = async {
+            read();
+            Ok(())
+        };
+        as_checked(&claude.record, &claude.account, given, project, told, read).await
     };
-    let found = again(&project(), &told(SignIn::Plan)).await.unwrap();
-    assert!(still(&claude.record, &found).is_ok());
+    let never = || panic!("the mail was read");
+    let changed = |went| assert!(matches!(went, Err(Not::Changed(_))), "{went:?}");
+    let (found, ()) = start(&project(), &told(SignIn::Plan), &|| {})
+        .await
+        .unwrap();
+    assert_eq!(found.1, "2.1.352");
     // Another way to pay, or another project, than the card told.
-    let went = again(&project(), &told(SignIn::Key)).await;
-    assert!(matches!(went, Err(Not::Changed(_))), "{went:?}");
+    changed(start(&project(), &told(SignIn::Key), &never).await);
     let other = DeepProject {
         folders: vec!["/other".to_owned()],
         ..project()
     };
-    let went = again(&other, &told(SignIn::Plan)).await;
-    assert!(matches!(went, Err(Not::Changed(_))), "{went:?}");
-    claude.update("2.1.353");
-    let went = again(&project(), &told(SignIn::Plan)).await;
-    assert!(matches!(went, Err(Not::Changed(_))), "{went:?}");
-    let went = still(&claude.record, &found);
-    assert!(matches!(went, Err(Not::Changed(_))), "{went:?}");
+    changed(start(&other, &told(SignIn::Plan), &never).await);
+    // Updated while the mail is read, then before it.
+    let update = || claude.update("2.1.353");
+    changed(start(&project(), &told(SignIn::Plan), &update).await);
+    changed(start(&project(), &told(SignIn::Plan), &never).await);
 }
 
 /// AC-1: with the switch off there is no project to run in, though the config has one.
