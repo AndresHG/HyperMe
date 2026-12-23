@@ -1311,3 +1311,20 @@ fn a_name_that_is_a_sentence_is_unreadable() {
     assert_eq!(answered(&effects), "error");
     assert!(!format!("{effects:?}").contains("invoice"));
 }
+
+/// AC-44 (R-19): a search shows with the sites it names, which leave with it.
+#[test]
+fn a_search_shows_its_sites() {
+    let input = json!({
+        "query": "formats", "allowed_domains": ["a.example.com", "b.example.com"],
+        "blocked_domains": ["c.example.com"],
+    });
+    let shown = "formats · only on a.example.com, b.example.com · not on c.example.com";
+    assert_eq!(
+        step_of("WebSearch", &input),
+        Step::Search(Private(shown.to_owned()))
+    );
+    let plain = json!({"query": "formats", "allowed_domains": []});
+    let shown = Step::Search(Private("formats".to_owned()));
+    assert_eq!(step_of("WebSearch", &plain), shown);
+}
