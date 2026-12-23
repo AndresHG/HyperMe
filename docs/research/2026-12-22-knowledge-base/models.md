@@ -308,10 +308,10 @@ or sees that a date has changed. Sent together, they lose that, so the test has 
 | **Both, in one run** | | `spikes/kb-models/run.sh second` | **about 0.30, hard stop 0.50** |
 | Optional | The two by the same way, the app's | Sonnet through the API, the four new meetings, three times | about 3.10; not prepared |
 
-**Fixed before it runs.** The rule and the floors stay as in sections 2 and 3. The result of test 2 is computed on **all 32 texts together**, the 28 there are and the four new ones, three runs of each model; the new meetings are also shown alone, as information. Test 1 compares Luna with itself, parts
+**Fixed before it runs.** The rule and the floors stay as in sections 2 and 3. The result of test 2 is computed on **all 32 texts together**, the 28 there are and the four new ones, three runs of each model; the new meetings are also shown alone, as information. The choice to pool was made after seeing the 28 results, which stand at −5.7 points of critical facts. If the new meetings behave like the first four, the pooled bad end is about −5.1, so whether the test decides is close to a coin toss (a rough simulation). Test 1 compares Luna with itself, parts
 together against parts in order, on the same four meetings.
 
-**What differs when Sonnet runs in a session:** Claude Code's own system prompt comes on top, the parts are read from files and can share one conversation, the service does not enforce the answer's form (code checks it), and there is no time or cost. The prompt, the parts and the reasoning level are the same.
+**What differs when Sonnet runs in a session:** Claude Code's own system prompt comes on top, the parts are read from files and can share one conversation, the service does not enforce the answer's form (code checks it), and there is no time or cost. The prompt and the parts are the same. The reasoning level of the sessions of 22 December is not known; for this test they are asked for medium, the level used through the API.
 
 **It may not settle it.** The interval should shrink, but may still not rule out a loss of 5 points of the critical facts. Then "not decided" stands, with the more accurate one as the default.
 
