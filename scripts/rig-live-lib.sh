@@ -611,12 +611,12 @@ panel_esc_back_verdict() {
 ask_keys_verdict() {
   local d=$1 bad=0 was now want f
   [ -e "$d/asked" ] || { echo "not measured: no question card on the pill: $(cat "$d/why.txt" 2> /dev/null)"; return 3; }
-  for f in clicked-1 clicked-2; do
+  for f in clicked-1 clicked-2 clicked-3; do
     if [ "$(cat "$d/$f" 2> /dev/null)" != yes ]; then echo "a real click did not give the card the keyboard ($f)"; bad=1; fi
   done
   was=$(state_of "$d/start.state" text)
   # <moment>:<letters in the fixture by then>
-  for want in unclicked:2 answered:2 next:3 after:4; do
+  for want in unclicked:2 answered:2 next:3 left:4 after:5; do
     f=${want%:*}
     now=$(state_of "$d/$f.state" text)
     if ! [ "${was:-x}" -ge 0 ] 2> /dev/null || [ "${now:-}" != $((was + ${want#*:})) ]; then
@@ -631,6 +631,7 @@ ask_keys_verdict() {
     bad=1
   fi
   if [ "$(grep -c . "$d/told-next.txt" 2> /dev/null)" != 1 ]; then echo "a key answered the next card without a click: $(cat "$d/told-next.txt" 2> /dev/null)"; bad=1; fi
+  if [ "$(grep -c . "$d/told-left.txt" 2> /dev/null)" != 1 ]; then echo "a key answered after a click back into the fixture: $(cat "$d/told-left.txt" 2> /dev/null)"; bad=1; fi
   if ! grep -qF '["mcp__own__look",true,' "$d/told-after.txt" 2> /dev/null; then echo "A did not allow the call: $(cat "$d/told-after.txt" 2> /dev/null)"; bad=1; fi
   return "$bad"
 }

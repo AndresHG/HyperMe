@@ -172,6 +172,7 @@ tests="$tests deep_ask_typed_answer deep_ask_unknown_tool_enter_refuses deep_ask
 tests="$tests deep_ask_cut_arguments_need_more deep_ask_with_mail_words_offers_no_a deep_ask_sixth_is_refused"
 tests="$tests deep_ask_withdrawn_closes deep_ask_comes_back_after_another_card deep_ask_esc_key_answers_only_the_ask"
 tests="$tests deep_ask_during_a_dictation_leaves_its_esc deep_ask_over_while_answered_by_voice_copies_the_words"
+tests="$tests deep_ask_answered_by_voice deep_ask_lets_go_of_the_keyboard"
 # The last of its start: each ends HyperMe and starts it again.
 tests="$tests deep_draft_leftover_ends_at_launch deep_draft_quit_ends_the_run"
 tests="$tests the_google_stand_in_saw_nothing_forbidden restart_quits_a_test_copy"
@@ -6230,6 +6231,59 @@ deep_ask_over_while_answered_by_voice_copies_the_words() {
   why=$(ask_ends "$why" "$mark")
   deep_clear
   report deep_ask_over_while_answered_by_voice_copies_the_words "$why"
+}
+
+# AC-24, R-31a: after a click a dictation writes in the question's field and answers nothing; Enter sends
+# it. ask_field_has <words>: the field holds them.
+ask_field_has() {
+  js pill "const f = document.querySelector('#draft-panel input'); return !!f && f.value.includes($(jq -n --arg t "$1" '$t'))" | jq -e '. == true' > /dev/null 2>&1
+}
+deep_ask_answered_by_voice() {
+  local why mark was said
+  mark=$(record_count)
+  was=$(newest_done)
+  why=$(deep_asks "$(questions "$(question "Which day suits you?" false Monday Friday)")")
+  why="${why:-$(ask_up "Which day suits you?")}"
+  if [ -z "$why" ]; then
+    why=$(ask_click)
+    if ! press || ! until_n 60 newer_done "${was:-0}"; then why="${why:-the press left no new done dictation}"; fi
+    said=$(newest_done_text)
+    if [ -z "$said" ]; then why="${why:-the dictation has no words}"; fi
+    until_n 10 ask_field_has "$said" || why="${why:-the words are not in the field}"
+    until_n 20 not_dictating || why="${why:-the dictation does not end}"
+    if [ -n "$(deep_told 1)" ]; then why="${why:-the dictation sent its own answer: $(deep_told 1)}"; fi
+    sleep 1
+    ask_key Enter
+    until_n 10 deep_told_has 1 "$said" || why="${why:-the agent was not told the words: $(deep_told 1)}"
+  fi
+  why=$(ask_ends "$why" "$mark")
+  deep_clear
+  report deep_ask_answered_by_voice "$why"
+}
+
+# AC-34, R-27a: the user goes back to another app. The card says to click again, and a dictation after
+# that is not for its field.
+deep_ask_lets_go_of_the_keyboard() {
+  local why mark was
+  mark=$(record_count)
+  was=$(newest_done)
+  why=$(deep_asks "$(questions "$(question "Which day suits you?" false Monday Friday)")")
+  why="${why:-$(ask_up "Which day suits you?")}"
+  if [ -z "$why" ]; then
+    why=$(ask_click)
+    js pill "window.dispatchEvent(new Event('blur')); return true" > /dev/null
+    until_n 5 page_has pill "Click to answer" || why="${why:-the card kept the keyboard: $(pill_text)}"
+    if ! press || ! until_n 60 newer_done "${was:-0}"; then why="${why:-the press left no new done dictation}"; fi
+    until_n 20 not_dictating || why="${why:-the dictation does not end}"
+    sleep 1
+    if ask_field_has "$(newest_done_text)"; then why="${why:-a dictation for another app went into the field}"; fi
+    if [ -n "$(deep_told 1)" ]; then why="${why:-it was answered: $(deep_told 1)}"; fi
+    press_pill "No answer"
+    until_n 10 deep_told_has 1 AskUserQuestion || why="${why:-No answer did not answer it: $(deep_told 1)}"
+  fi
+  why=$(ask_ends "$why" "$mark")
+  deep_clear
+  report deep_ask_lets_go_of_the_keyboard "$why"
 }
 
 # AC-65: with three projects the start card lists them, the first chosen; the second one chosen,

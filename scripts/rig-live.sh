@@ -1272,6 +1272,12 @@ features = [\"gmail\", \"gmail.drafts\", \"calendar\"]"; then
       sleep 1
       ask_at next
       ask_real_click clicked-2
+      # A click back into the fixture: the card lets go, and the letter is the fixture's.
+      front
+      "$gesture" type a hid
+      sleep 1
+      ask_at left
+      ask_real_click clicked-3
       sleep 1
       "$gesture" key a hid
       until_n 10 deep_told_has 2 "true"

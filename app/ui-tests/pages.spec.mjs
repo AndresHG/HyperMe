@@ -7070,6 +7070,13 @@ test('pill-deep-ask', async ({ page }) => {
   await page.keyboard.press('Meta+a');
   await page.keyboard.press('Enter');
   expect(await presses()).toEqual([{ id: 70, kind: 'allow' }, { id: 70, kind: 'other' }, { id: 70, kind: 'other' }, { id: 70, kind: 'enter' }]);
+  // The button refuses, and an `a` held down is not a new press.
+  await page.evaluate(() => { window.__mockInvokes.length = 0; });
+  await panel.getByRole('button', { name: 'Refuse' }).click();
+  await page.keyboard.down('a');
+  await page.keyboard.down('a');
+  await page.keyboard.up('a');
+  expect(await presses()).toEqual([{ id: 70, kind: 'refuse' }, { id: 70, kind: 'allow' }, { id: 70, kind: 'other' }]);
   await page.evaluate(() => getSelection().removeAllRanges());
   await settled(page);
   expect(await layoutProblems(page)).toEqual([]);
