@@ -44,11 +44,11 @@ Shipped with no step here, and why:
   (`nothing_waits_for_the_main_thread_under_the_runtimes_lock`), and
   `an_older_status_never_replaces_a_newer_one_on_the_menu` the order of the menu's text. What the
   change could break, Retry in the menu, is N-12.
-- #1161, links in Chat (PR 1227, not merged yet): the page test `home-chat-links`. The E2E test
+- #1161, links in Chat (PR 1227): the page test `home-chat-links`. The E2E test
   that covers it clicks the link in the hidden panel, not in Home.
 - #1224, the timing of a dictation's first sample (PR 1230) and its follow-up
-  (no pull request yet): local traces only; nothing on screen changes. The
-  follow-up brings two E2E tests of its own.
+  (PR 1263, not merged yet): local traces only; nothing on screen changes. The follow-up brings two
+  E2E tests and a live check of its own.
 
 ## Dictation and Today (stand-ins)
 
