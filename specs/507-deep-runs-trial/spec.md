@@ -161,7 +161,7 @@ Settings) and does not rewrite it.
   it with **the same adapter and `decide` the app uses**, and writes a record only when every row passes:
   the version, the program's resolved path, size and date, and a **fingerprint of HyperMe's own side** (the
   table of `decide`, the flags, the settings, the environment, as templates without real folder paths), so a changed policy voids it with nobody
-  having to remember. The record goes to the data folder the check is given; the installed app and a test
+  having to remember. **[23 Dec]** Built stricter: it is a hash of the source files that hold them, so any change there voids the record. The record goes to the data folder the check is given; the installed app and a test
   copy have different ones. No login, no spend, under a minute. Before each run HyperMe compares the
   installed program with the record. Anything different, or no record, and the start card says "Claude Code
   2.1.360 is not checked yet" and Enter is refused. No build has a way round it. In the trial the
@@ -250,7 +250,10 @@ Settings) and does not rewrite it.
   read. **[22 Dec]** The same goes for everything else HyperMe gave it: the user's words, the email style, the
   display name and answers typed on a card. "Read" means every tool result in the stream, errors included. A
   web call is refused while an earlier allowed call has no result yet. It is kept in memory for the run only
-  (R-37); over 20 MB of it, every later web call is refused. Texts are compared without case, spacing or
+  (R-37); over 20 MB of it, every later web call is refused.
+  **[23 Dec]** So is every web and connector call after the run opened a PDF or a picture, or got anything else that is not
+  words: what those say cannot be compared here, and a PDF's pages may reach the agent without a line in the stream.
+  Words that stand beside a result count as read. Texts are compared without case, spacing or
   percent-encoding. The key patterns are a short list in the core (private-key blocks, the common token
   prefixes, long random strings). The earlier fallback ("if web calls cannot be seen, web stays allowed") is
   **withdrawn**: fetches and searches are both seen (P-4, P-8), and a version where they are not fails R-12.
@@ -523,7 +526,8 @@ Process, failures, logs:
   with `@README.md`, `@.env`, a path outside, `@fake:resource` or a leading `/context` reaches the stand-in
   model as text only. (R-7a)
 - **AC-68 (S) [22 Dec].** A web call holding 20 characters of the user's words, the style, a typed answer or a
-  failed tool's output is refused; so is one while an earlier call has no result, and one past the 20 MB. (R-14a)
+  failed tool's output is refused; so is one while an earlier call has no result, one past the 20 MB, and **[23 Dec]** one after a PDF or a picture was
+  opened. (R-14a)
 - **AC-69 (S) [22 Dec].** A read-list tool that looks like the web gets the web checks; another is refused when
   it carries a key, a file's text or another server's output, and allowed with its own server's. Words of the mail
   are allowed in a preset read on a mapped server (O-6, 23 Dec), also after another server returned the same mail, and refused in every other: a
