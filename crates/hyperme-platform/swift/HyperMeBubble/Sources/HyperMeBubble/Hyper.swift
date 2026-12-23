@@ -1404,17 +1404,41 @@ struct HyperActivity: Equatable, Sendable {
     }
 }
 
-/// With `HYPERME_PERF_LOG` naming a file Rust has begun, hands what was just drawn to the render
-/// server and writes `name` there with the time, on the clock of `perf_marks.rs`; otherwise nothing.
+/// Appends `name` with the time to the file `HYPERME_PERF_LOG` names, once Rust has begun it, on the
+/// clock of `perf_marks.rs`; otherwise nothing. Appended as Rust does, so neither overwrites the other.
+func perfMark(_ name: String) {
+    guard let path = ProcessInfo.processInfo.environment["HYPERME_PERF_LOG"] else { return }
+    let file = Darwin.open(path, O_WRONLY | O_APPEND)
+    guard file >= 0 else { return }
+    let line = Array("\(name)\t\(clock_gettime_nsec_np(CLOCK_UPTIME_RAW))\n".utf8)
+    _ = Darwin.write(file, line, line.count)
+    Darwin.close(file)
+}
+
+/// `perfMark(name)` two refreshes of `view`'s display after what was just drawn is handed to the
+/// render server: where the web pages take theirs (two `requestAnimationFrame`s after the content),
+/// so a native panel's time compares with a page's (spec 1049 AC-13). Nothing without
+/// `HYPERME_PERF_LOG`, or before macOS 14, which has no such link.
 @MainActor
-func markFrame(_ name: String) {
-    guard let path = ProcessInfo.processInfo.environment["HYPERME_PERF_LOG"],
-        let file = FileHandle(forWritingAtPath: path)
-    else { return }
-    CATransaction.flush()
-    file.seekToEndOfFile()
-    file.write(Data("\(name)\t\(clock_gettime_nsec_np(CLOCK_UPTIME_RAW))\n".utf8))
-    try? file.close()
+final class DrawnMark: NSObject {
+    private let name: String
+    private var ticks = 0
+
+    private init(_ name: String) { self.name = name }
+
+    static func write(_ name: String, in view: NSView) {
+        guard ProcessInfo.processInfo.environment["HYPERME_PERF_LOG"] != nil, #available(macOS 14.0, *) else { return }
+        CATransaction.flush()
+        view.displayLink(target: DrawnMark(name), selector: #selector(tick(_:))).add(to: .main, forMode: .common)
+    }
+
+    @available(macOS 14.0, *)
+    @objc private func tick(_ link: CADisplayLink) {
+        ticks += 1
+        guard ticks == 2 else { return }
+        link.invalidate()
+        perfMark(name)
+    }
 }
 
 #if HYPER_SPIKE
@@ -1512,7 +1536,11 @@ final class HyperSpike {
         activityToken = ProcessInfo.processInfo.beginActivity(
             options: [.userInitiated, .idleSystemSleepDisabled], reason: "Hyper spike phases")
         view.hyper.onGesture = { [weak self] kind in self?.mark("gesture-\(kind)") }
-        view.onListening = { markFrame("hyper listening") }
+        // The listening frame is handed to the render server here.
+        view.onListening = {
+            CATransaction.flush()
+            perfMark("hyper listening")
+        }
         let plan: [(at: Double, name: String, mode: HyperMode, fakeLevel: Bool)]
         if Self.gatePlan {
             plan = [(160, "alive", .alive, false), (260, "listening", .listening, true), (360, "gestures", .alive, false)]

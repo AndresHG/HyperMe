@@ -462,6 +462,8 @@ pub enum PanelNote {
     },
     /// Hyper let go after a drag with the panel open.
     DragEnded,
+    /// Hyper was sent to another place with the panel open, which follows once the glide is over.
+    HyperMoved,
     /// The panel closed, for any cause.
     Closed,
 }
@@ -3008,6 +3010,7 @@ reasoning = ["off"]
             hop: true,
         });
         note_panel(PanelNote::DragEnded);
+        note_panel(PanelNote::HyperMoved);
         note_panel(PanelNote::Closed);
         let (status, body) = panel_request("GET /rig/panel-log HTTP/1.1\r\n\r\n", None).unwrap();
         assert_eq!(status, "200 OK");
@@ -3015,7 +3018,14 @@ reasoning = ["off"]
         let whats: Vec<&str> = notes.iter().map(|n| n["what"].as_str().unwrap()).collect();
         assert_eq!(
             whats,
-            ["placed", "hyper_side", "place", "drag_ended", "closed"],
+            [
+                "placed",
+                "hyper_side",
+                "place",
+                "drag_ended",
+                "hyper_moved",
+                "closed"
+            ],
             "no scenario: the first close is not kept"
         );
         assert_eq!(notes[0]["side"], "up_right");

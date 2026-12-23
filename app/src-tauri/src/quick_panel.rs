@@ -904,12 +904,13 @@ const CHOSEN_PT: f64 = 12.0;
 
 /// One side of the size a drag of the grip leaves remembered (R-41): how long it is `now`. A side
 /// that was shown shorter than its `saved` length for lack of room when the grip was taken
-/// (`from`) keeps that length, unless the drag shortened it further: the room was not the user's
-/// choice (#1235).
-fn chosen(saved: f64, from: f64, now: f64) -> f64 {
+/// (`from`) keeps that length, unless the drag shortened it further, by `CHOSEN_PT` or down to the
+/// `least` a panel may be: the room was not the user's choice (#1235).
+fn chosen(saved: f64, from: f64, now: f64, least: f64) -> f64 {
     let lacked_room = from < saved - 0.5;
-    if lacked_room && now > from - CHOSEN_PT {
-        saved
+    let shortened = now <= from - CHOSEN_PT || (now <= least && now < from);
+    if lacked_room && !shortened {
+        saved.max(now)
     } else {
         now
     }
@@ -918,12 +919,13 @@ fn chosen(saved: f64, from: f64, now: f64) -> f64 {
 /// Where a Draft that takes the panel's place opens (R-11): the panel's frame, unless Hyper is by
 /// now at another cell than the one `panel` was placed against. A drop or Reset position moves
 /// Hyper at once and the panel only when the glide is over; the Draft then opens beside Hyper,
-/// as any card does (`None`, #1251). `hyper` is `None` while it is hidden.
+/// as any card does (`None`, #1251). While Hyper is dragged the panel is the one that is right:
+/// Hyper's place is kept at the drop. `hyper` is `None` while it is hidden.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub fn draft_frame(panel: &Panel, hyper: Option<Rect>) -> Option<Rect> {
     let moved =
         hyper.is_some_and(|h| (h.x - panel.cell.x).abs() > 0.5 || (h.y - panel.cell.y).abs() > 0.5);
-    (!panel.parented || !moved).then_some(panel.frame)
+    (!panel.parented || panel.dragging || !moved).then_some(panel.frame)
 }
 
 fn guard(slot: &std::sync::Mutex<Option<Panel>>) -> std::sync::MutexGuard<'_, Option<Panel>> {
@@ -1376,10 +1378,11 @@ impl Panel {
         self.grip = matches!(grip, Grip::Drag { done: false, .. }).then_some((cell, from));
         let frame = geometry::panel_resize(cell, from, self.side, wanted, areas)?;
         self.frame = frame;
+        let least = geometry::SHEET_MIN;
         let save = match grip {
             Grip::Drag { done: true, .. } => Some(Size {
-                width: chosen(self.saved.width, from.width, frame.width),
-                height: chosen(self.saved.height, from.height, frame.height),
+                width: chosen(self.saved.width, from.width, frame.width, least.width),
+                height: chosen(self.saved.height, from.height, frame.height, least.height),
             }),
             Grip::Drag { .. } => None,
             Grip::Reset => Some(geometry::SHEET_DEFAULT),
@@ -2194,6 +2197,8 @@ pub mod mac {
         let Some(opening) = panel().filter(|p| p.open).map(|p| p.opening) else {
             return;
         };
+        #[cfg(feature = "rig")]
+        crate::rig::note_panel(crate::rig::PanelNote::HyperMoved);
         let app = app.clone();
         tauri::async_runtime::spawn(async move {
             if glide_ms > 0 {
@@ -4967,6 +4972,9 @@ mod tests {
             let r = panel.resize(grip, &[short]).unwrap();
             assert_eq!((r.save, panel.saved), (Some(want), want), "{dw} {dh}");
         }
+        // Shown just over the least a panel may be, so there is no room for 12 pt less.
+        assert_eq!(chosen(700.0, 406.0, 400.0, 400.0), 400.0);
+        assert_eq!(chosen(700.0, 400.0, 400.0, 400.0), 700.0);
     }
 
     /// #1251 (R-11): a Draft opens at the panel's frame while Hyper is where the panel was placed
@@ -4979,6 +4987,9 @@ mod tests {
         assert_eq!(draft_frame(&panel, Some(here)), Some(panel.frame));
         assert_eq!(draft_frame(&panel, Some(moved)), None);
         assert_eq!(draft_frame(&panel, None), Some(panel.frame));
+        panel.dragging = true;
+        assert_eq!(draft_frame(&panel, Some(moved)), Some(panel.frame));
+        panel.dragging = false;
         panel.parented = false;
         assert_eq!(draft_frame(&panel, Some(moved)), Some(panel.frame));
     }

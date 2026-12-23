@@ -1083,6 +1083,7 @@ s5_case 0 "#1256: a click outside closes the panel after each way of opening it"
 s5_case 3 "#1256: a way that was not run is not measured" ways panel_outside_ways_verdict 'rm hidden/opened.jsonl'
 s5_case 1 "#1256: the panel left open after one way is red" ways panel_outside_ways_verdict 'rm drag/gone'
 s5_case 1 "#1256: a drag that closes the panel is red" ways panel_outside_ways_verdict 'touch drag/dragged-shut'
+s5_case 3 "#1256: a caret at the start of an empty field is not measured" ways panel_outside_ways_verdict 's5_state 1 1 0,0 0 > hidden/after.state'
 s5_case 1 "#1256: a way that is red is red though another was not run" ways panel_outside_ways_verdict 'rm shortcut/gone hidden/opened.jsonl'
 s5_case 1 "#1256: a Draft that did not come back is red" ways panel_outside_ways_verdict 'rm returned/back'
 s5_case 0 "#1271: after Esc and a click on Hyper the window, Rust and Hyper agree, each round" again panel_again_verdict
@@ -1159,6 +1160,7 @@ verdict_for() {
     secure_field_is_silent) echo secure_verdict ;;
     native_look) echo look_verdict ;;
     panel_look) echo look_verdict ;;
+    panel_draft_follows_hyper) echo draft_follows_verdict ;;
     panel_open_ms) echo panel_open_verdict ;;
     soak) echo soak_verdict ;;
     idle) echo idle_verdict ;;
@@ -1250,6 +1252,20 @@ none_flaky() { [ -z "$(unreliable_checks "$scratch/green.tap" "$scratch/green.ta
 expect 0 "R-10: a first run all ok leaves nothing unreliable" none_flaky
 
 # --- AC-31: the native look ----------------------------------------------------------------------
+# #1251: one round that counts, the Draft over Hyper's new place.
+follows() { # <Draft's x> <the notes, comma separated> [<panel's old x>]
+  rm -rf "$scratch/follows" && mkdir "$scratch/follows"
+  printf '{"role":"AXWindow","frame":[%s,100,420,520]}\n' "${3:-12}" > "$scratch/follows/1-panel.jsonl"
+  echo "$2" | jq -Rc 'split(",") | map({what: .})' > "$scratch/follows/1-log.json"
+  echo "512 700" > "$scratch/follows/1-hyper.txt"
+  printf '7\t42\tHyperMe\t3\t1\t%s\t100\t420\t520\t\n' "$1" > "$scratch/follows/1-windows.tsv"
+  pid=42 draft_follows_verdict "$scratch/follows"
+}
+status_is 0 "#1251: a Draft beside Hyper's new place is green" follows 302 hyper_moved,closed
+status_is 1 "#1251: a Draft at the panel's old place is red" follows 12 hyper_moved,closed
+status_is 3 "#1251: Draft picked before Hyper moved is not measured" follows 302 closed
+status_is 3 "#1251: Draft picked once the panel had followed is not measured" follows 302 hyper_moved,place,closed
+status_is 3 "#1251: an old place that reaches Hyper's new one is not measured" follows 302 hyper_moved,closed 200
 # AC-13: 20 opens a side, the first apart.
 opens() { # <file> <first> <each of the rest> [<how many>]
   local n
@@ -1270,12 +1286,26 @@ rm "$scratch/native.tsv"
 open_case 3 "AC-13: no times are not measured"
 printf 'click\t1000000\ndrawn panel\t21500000\ndrawn panel\t30000000\nclick\t40000000\nclick\t50000000\ndrawn panel\t60000000\n' > "$scratch/marks.tsv"
 marks_named() { # the names run 2g reads are the ones the app writes
-  grep -qF 'markFrame("drawn panel")' "$here/crates/hyperme-platform/swift/HyperMeBubble/Sources/HyperMeBubble/QuickPanelController.swift" &&
+  grep -qF 'DrawnMark.write("drawn panel"' "$here/crates/hyperme-platform/swift/HyperMeBubble/Sources/HyperMeBubble/QuickPanelController.swift" &&
     grep -qF 'mark("click")' "$here/app/src-tauri/src/native_bubble.rs" &&
     grep -qF 'mark="drawn panel"' "$here/scripts/rig-live.sh" && grep -qF 'mark="drawn sheet"' "$here/scripts/rig-live.sh"
 }
 expect 0 "AC-13: the marks run 2g reads are the ones the app writes" marks_named
 if [ "$(open_times "$scratch/marks.tsv" "drawn panel" | paste -sd ' ' -)" = "20.5 10.0" ]; then pass "AC-13: each click to the first frame after it"; else fail "AC-13: each click to the first frame after it"; fi
+cat > "$scratch/look.jsonl" <<'EOF'
+{"role":"AXWindow","frame":[500,100,420,520]}
+{"id":"date","frame":[512,110,180,20]}
+{"id":"open-home","frame":[800,108,108,24]}
+{"id":"row:event:e1","frame":[508,180,404,64]}
+{"id":"join:event:e1","frame":[850,198,50,28]}
+{"id":"row:mail:m1","frame":[508,260,404,64]}
+EOF
+ignored_is() { [ "$(panel_look_ignored "$scratch/look.jsonl")" = "$1" ]; }
+expect 0 "AC-12: the date, the event's words and the mail's age are left out" ignored_is "420 12,10,288,20 8,80,342,64 316,160,96,32"
+sed -i.bak '/"date"/d' "$scratch/look.jsonl"
+expect 1 "AC-12: a tree without the date says nothing" panel_look_ignored "$scratch/look.jsonl"
+printf 'panel diff 400 100000\n' > "$scratch/look.txt"
+status_is 1 "AC-12: the panel has a tighter limit" look_verdict "$scratch/look.txt" panel 3
 # look_verdict <results>: one line a window, `<name> <result>` as rig-live.sh writes it from
 # `rig-windows.swift compare`: `diff <differing> <total>`, `size <capture> <approved>`,
 # `no-capture` or `no-approved`.

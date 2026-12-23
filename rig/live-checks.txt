@@ -101,6 +101,8 @@ live::panel_click_outside_every_way
 # it opened again; then ⌥Space, a click on Hyper, and a real letter reaches the fixture. The race
 # itself lasts milliseconds: the unit tests of #1271 force it, this shows the app holds together.
 live::panel_closes_and_opens_again
+# #1251: a Draft picked while Hyper glides home, before the panel followed, opens beside Hyper.
+live::panel_draft_follows_hyper
 # Spec 1049 AC-12: the open panel and a grown mail row match their approved images in rig/look/.
 live::panel_look
 # Spec 1049 AC-13, R-18: 20 real clicks on Hyper with the web panel, then with the native one: the

@@ -142,6 +142,8 @@ tests="$tests panel_box_takes_a_dictation panel_idle_close"
 # Spec 1049 slice 6 (R-15, R-40): the panel opens at the size the grip left, after the app starts
 # again on the same data folder, in a start of its own (`size`). Added red; slice 6 makes it pass.
 tests="$tests panel_opens_at_the_remembered_size"
+# #1235 (R-41), in the same start: lack of room does not change the size remembered.
+tests="$tests panel_keeps_the_size_short_of_room"
 # Spec 1049 AC-10a (slice 5): a nudge that comes while the panel is open is held, in a start of its
 # own (`cards`) with a task due a few minutes after it starts.
 tests="$tests panel_holds_cards"
@@ -4218,6 +4220,39 @@ panel_opens_at_the_remembered_size() {
   report "$t" "$why"
 }
 
+# #1235 (R-41): panel_room_verdict <tree> <file> <w> <h>: the panel, remembered <h> high, opened
+# shorter for lack of room (<tree>); after the grip changed only its width to <w>, quick-panel.json
+# (<file>) holds <w> by <h>. Says the fault.
+panel_room_verdict() {
+  local shown saved
+  if ! shown=$(panel_window_frame "$1"); then echo "no window frame in the panel's tree"; return 1; fi
+  if ! awk -v f="$shown" -v h="$4" 'BEGIN { split(f, a, " "); exit !(a[4] < h - 1) }'; then
+    echo "the panel opened ${shown##* } high, so it was not short of room"
+    return 1
+  fi
+  saved=$(jq -r '.quick_panel_size | "\(.w | round) \(.h | round)"' "$2" 2> /dev/null)
+  if [ "$saved" != "$3 $4" ]; then echo "the size remembered is ${saved:-unread} (w h), not $3 $4"; return 1; fi
+}
+# (`size`, after the one above): a height no screen has is remembered; the panel opens as high as
+# there is room for; the grip's own event then changes only the width.
+panel_keeps_the_size_short_of_room() {
+  local t=panel_keeps_the_size_short_of_room why shown file="$work/size/data/quick-panel.json"
+  panel_close
+  echo '{"quick_panel_size":{"w":420.0,"h":5000.0}}' > "$file"
+  if why=$(panel_open); then
+    panel_keep "$t"
+    shown=$(panel_window_frame "$work/panel/$t.jsonl")
+    if ! panel_event 8 "{\"w\":$PANEL_SIZE_W,\"h\":${shown##* },\"done\":true}"; then
+      why="the grip's resized event (done) reached no panel"
+    else
+      sleep 1
+      why=$(panel_room_verdict "$work/panel/$t.jsonl" "$file" "$PANEL_SIZE_W" 5000)
+    fi
+  fi
+  panel_close
+  report "$t" "$why"
+}
+
 # panel_holds_verdict <open> <lit> <card while open> <card after> <its words>: AC-10a (R-53): a
 # card that rose on its own while the panel was open (the task's nudge) did not show, rang Hyper
 # (the mark lit), and rose with its words once the panel closed. Says each fault.
@@ -5187,7 +5222,7 @@ start_of() {
     panel_pop_out_opens_the_row | panel_letter_after_return) echo chat ;;
     panel_chat_retry_reads_again | panel_box_waits_for_a_dictation) echo chat ;;
     panel_box_takes_a_dictation | panel_idle_close) echo idle ;;
-    panel_opens_at_the_remembered_size) echo size ;;
+    panel_opens_at_the_remembered_size | panel_keeps_the_size_short_of_room) echo size ;;
     panel_holds_cards) echo cards ;;
     panel_shortcut_hyper_hidden) echo hidden ;;
     a_near_form_of_the_name_routes) echo name ;;

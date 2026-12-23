@@ -1395,6 +1395,20 @@ size_expect() { # <case> <size_case args...>
   if size_case "$@"; then pass "R-40: $name"; else fail "R-40: $name"; fi
 }
 size_expect "the remembered size after a restart is green" 0 420 520 380 460
+room_case() { # <want status> <shown h> <saved w> <saved h>
+  local got=0
+  (
+    setup size > /dev/null
+    size_tree "$work/opened.jsonl" 420 "$2"
+    echo "{\"quick_panel_size\":{\"w\":$3,\"h\":$4}}" > "$work/size.json"
+    panel_room_verdict "$work/opened.jsonl" "$work/size.json" 380 5000
+  ) > /dev/null 2>&1 || got=$?
+  [ "$got" = "$1" ]
+}
+room_expect() { local name=$1; shift; if room_case "$@"; then pass "#1235: $name"; else fail "#1235: $name"; fi; }
+room_expect "the height kept when only the width changed is green" 0 545 380.0 5000.0
+room_expect "the height shown for lack of room remembered is red" 1 545 380 545
+room_expect "a panel that was not short of room is red" 1 5000 380 5000
 size_expect "the default size after a restart (today's app) is red" 1 420 520 420 520
 size_expect "a size 2 pt off the remembered one is red" 1 420 520 382 458
 size_expect "a first opening at another size than 420 by 520 is red" 1 380 460 380 460

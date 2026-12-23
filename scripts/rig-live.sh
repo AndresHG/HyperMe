@@ -206,7 +206,7 @@ card_gone() { [ "$(js pill "const c = document.getElementById('card'); return !c
 # shellcheck disable=SC2329
 notice_shown() { page_has pill "not available in password fields"; }
 
-# look_capture <name> <window number>: the window's image, without its shadow, compared with its
+# look_capture <name> <window number> [<window width> <x,y,w,h>...]: the window's image, without its shadow, compared with its
 # approved one, rig/look/<name>.png (AC-31). A window not found or not captured is `no-capture`.
 # A capture of one or two colours is taken again, every half second for 3 s, since the page's text
 # can be there before the window is drawn (trial 8's pill); still that flat, it is `flat`.
@@ -229,7 +229,7 @@ look_capture() {
   elif ! is_count "$colours" || [ "$colours" -le 2 ]; then
     echo "$1 flat$seen" >> "$look_results"
   else
-    echo "$1 $(rw compare "$png" "$root/rig/look/$1.png" 2> /dev/null)" >> "$look_results"
+    echo "$1 $(rw compare "$png" "$root/rig/look/$1.png" "${@:3}" 2> /dev/null)" >> "$look_results"
   fi
 }
 # windows_now <name>: the window list at that capture, kept with the evidence.
@@ -845,6 +845,18 @@ report_check home_on_screen home_on_screen_verdict "$home_frame" "40 720 480"
 hover="$work/hover"
 panel_look="$work/look/panel-results.txt"
 : > "$panel_look"
+# look_panel <name> <tree>: the panel's capture, without what changes with the day; none when the tree
+# does not say where that is.
+look_panel() {
+  local ignored
+  windows_now "$1"
+  if ! ignored=$(panel_look_ignored "$2"); then
+    say "#   $1: the date, the event or the mail is not in the panel's tree"
+    return 0
+  fi
+  # shellcheck disable=SC2086 # the width, then one word a rectangle
+  look_results=$panel_look look_capture "$1" "$(native_panel_window "$work/look/windows-$1.tsv")" $ignored
+}
 data_dir="$work/hover/data"
 if [ -n "${RIG_READER:-}" ] && HYPERME_NO_WALKTHROUGH=1 start_app hover "data_dir = \"$data_dir\"
 logs_dir = \"$work/hover/logs\"
@@ -871,16 +883,14 @@ features = [\"gmail\", \"calendar\"]"; then
     cp "$work/panel/tree.jsonl" "$hover/opened.jsonl" 2> /dev/null
     # AC-12: the open panel once its motion is over, then the grown mail row.
     sleep 0.5
-    windows_now panel
-    look_results=$panel_look look_capture panel "$(native_panel_window "$work/look/windows-panel.tsv")"
+    look_panel panel "$hover/opened.jsonl"
     mail=$(panel_row "$work/panel/tree.jsonl" mail)
     if [ -n "$mail" ] && at=$(panel_point "$work/panel/tree.jsonl" "row:$mail"); then
       # shellcheck disable=SC2086 # the row's "x y"
       "$gesture" move $at
       sleep 0.7
       panel_read && cp "$work/panel/tree.jsonl" "$hover/over.jsonl"
-      windows_now panel-row
-      look_results=$panel_look look_capture panel-row "$(native_panel_window "$work/look/windows-panel-row.tsv")"
+      look_panel panel-row "$hover/over.jsonl"
       "$gesture" move 5 "${at#* }"
       sleep 0.7
       panel_read && cp "$work/panel/tree.jsonl" "$hover/away.jsonl"
@@ -974,7 +984,7 @@ elif [ -n "${RIG_READER:-}" ]; then
 fi
 data_dir=""
 report_check panel_mail_row_hover hover_verdict "$hover"
-report_check panel_look look_verdict "$panel_look" "panel panel-row"
+report_check panel_look look_verdict "$panel_look" "panel panel-row" "$PANEL_LOOK_PERMILLE"
 report_check panel_menu_keys menu_keys_verdict "${menu_keys:-$work/menu-keys}"
 
 # --- Run 2e: the panel and the keyboard, and the ask box (spec 1049 slice 5, AC-9, AC-10, #1107) -
@@ -1005,6 +1015,8 @@ report_check panel_menu_keys menu_keys_verdict "${menu_keys:-$work/menu-keys}"
 #             the fixture's field stays empty (issue 561)
 ask_box="$work/ask-box"
 outside_ways="$work/outside-ways"
+draft_follows="$work/draft-follows"
+mkdir -p "$draft_follows"
 # fixture_state <folder> <name>: the fixture's state line, kept as <folder>/<name>.state.
 fixture_state() {
   local tag="$2-$RANDOM"
@@ -1185,7 +1197,7 @@ title = \"Water the plants\""; then
       "$gesture" drag $hyper_at $((${hyper_at%% *} + 60)) "${hyper_at#* }" 1 > "$d/drag.txt" 2>&1 || true
       if until_n 10 hyper_rests; then hyper_at=$rest; fi
       if [ $((${hyper_at%% *} - ${home_at%% *})) -ge 30 ]; then
-        if panel_read; then
+        if until_n 3 panel_read; then
           click_outside "$d"
         elif ! native_panel_shown; then
           echo yes > "$d/dragged-shut"
@@ -1362,6 +1374,27 @@ features = [\"gmail\", \"gmail.drafts\", \"calendar\"]"; then
         until_n 10 draft_shown && until_n 5 parked_is false && echo yes > "$d/back"
       fi
     done
+    # #1251: Draft picked while Hyper glides home and the panel has not followed yet.
+    d="$draft_follows"
+    for ((n = 1; n <= DRAFT_ROUNDS; n++)); do
+      clear_pill
+      front
+      # shellcheck disable=SC2086 # Hyper's "x y"
+      "$gesture" drag $hyper_at $((${hyper_at%% *} - 300)) "${hyper_at#* }" 1 > "$d/$n-drag.txt" 2>&1 || true
+      if until_n 10 hyper_rests; then hyper_at=$rest; fi
+      if click_hyper "run 2e" && until_n 10 panel_read && mail=$(panel_row "$work/panel/tree.jsonl" mail); then
+        cp "$work/panel/tree.jsonl" "$d/$n-panel.jsonl"
+        from=$(panel_log_count)
+        invoke reset bubble_reset_position '{}'
+        panel_intent "$mail" draft || say "#   run 2e: Draft reached no panel (round $n)"
+        until_n 20 draft_shown || say "#   run 2e: no Draft on screen (round $n)"
+        if until_n 10 hyper_rests; then hyper_at=$rest; echo "$rest" > "$d/$n-hyper.txt"; fi
+        rw list > "$d/$n-windows.tsv" 2> /dev/null
+        panel_log_since "$from" > "$d/$n-log.json"
+      else
+        say "#   run 2e: no panel with a mail row to pick Draft on (round $n)"
+      fi
+    done
   fi
   stop
 elif [ -n "${RIG_READER:-}" ]; then
@@ -1376,6 +1409,7 @@ report_check panel_ask_box_cursor panel_ask_box_cursor_verdict "$ask_box/box"
 report_check panel_esc_gives_the_keyboard_back panel_esc_back_verdict "$ask_box/escape"
 report_check panel_click_outside panel_click_outside_verdict "$ask_box/outside"
 report_check panel_click_outside_every_way panel_outside_ways_verdict "$outside_ways"
+report_check panel_draft_follows_hyper draft_follows_verdict "$draft_follows"
 report_check panel_closes_and_opens_again panel_again_verdict "$ask_box/again"
 report_check panel_dictation_pastes panel_dictation_pastes_verdict "$ask_box/paste" "$cleaned"
 report_check panel_key_holds_the_paste panel_key_holds_paste_verdict "$ask_box/key" "$ask_box/paste"

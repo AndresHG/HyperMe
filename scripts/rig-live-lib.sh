@@ -945,6 +945,10 @@ panel_outside_ways_verdict() {
     if [ -n "$said" ]; then echo "$way: ${said//$'\n'/; }"; fi
     case "$got" in
       0)
+        # With an empty field the caret is at its start whether or not the click landed.
+        case "$way" in hidden | draft | returned)
+          if ! [ "$(state_of "$1/$way/after.state" text)" -ge 1 ] 2> /dev/null; then echo "$way: not measured: the fixture's field was empty"; unread=1; fi ;;
+        esac
         case "$way" in draft | returned)
           if [ "$(cat "$1/$way/back" 2> /dev/null)" != yes ]; then echo "$way: the Draft did not come back when the panel closed"; bad=1; fi ;;
         esac ;;
@@ -954,6 +958,33 @@ panel_outside_ways_verdict() {
   done
   [ "$bad" = 0 ] || return 1
   [ "$unread" = 0 ] || return 3
+}
+
+# draft_follows_verdict <folder>: #1251: Hyper, dragged DRAFT_FAR_PT to the left with the panel open
+# there, is sent home by Reset position and Draft is picked at once. Each round <n> has <n>-panel.jsonl
+# (the panel before), <n>-log.json (Rust's notes since), <n>-hyper.txt (Hyper's centre at rest, "x y")
+# and <n>-windows.tsv (once the Draft shows). A round counts when the panel closed after Hyper was
+# sent and before it was placed again, and the old frame does not reach Hyper's new place. In each of
+# those a window of the app of at least 360 by 300, not the panel, lies over Hyper's centre across.
+# Not measured when no round counts. Says each fault.
+DRAFT_ROUNDS=3
+draft_follows_verdict() {
+  local d=$1 n x counted=0 bad=0
+  for ((n = 1; n <= DRAFT_ROUNDS; n++)); do
+    x=$(cut -d ' ' -f 1 "$d/$n-hyper.txt" 2> /dev/null)
+    is_count "$x" || continue
+    jq -e '[.[].what] | (index("hyper_moved")) as $m | (index("closed")) as $c | (index("place")) as $p
+      | $m != null and $c != null and $m < $c and ($p == null or $p > $c)' "$d/$n-log.json" > /dev/null 2>&1 || continue
+    panel_window_frame "$d/$n-panel.jsonl" | awk -v x="$x" '{ exit !(x < $1 || x > $1 + $3) }' || continue
+    counted=$((counted + 1))
+    if ! awk -F'\t' -v pid="$pid" -v x="$x" '$2 == pid && $5 == 1 && $10 != "Quick panel" && $8 >= 360 && $9 >= 300 && x >= $6 && x <= $6 + $8 { found = 1 } END { exit !found }' "$d/$n-windows.tsv" 2> /dev/null; then
+      echo "round $n: no Draft beside Hyper's new place (centre $x across)"
+      bad=1
+    fi
+  done
+  [ "$bad" = 0 ] || return 1
+  [ "$counted" -gt 0 ] || { echo "not measured: in no round was Draft picked between Hyper's move and the panel's"; return 3; }
+  echo "$counted of $DRAFT_ROUNDS rounds counted"
 }
 
 # panel_again_verdict <folder>: #1271: rounds.txt has one line a round, `<round> window=<yes|no>
@@ -1369,16 +1400,34 @@ panel_open_verdict() {
   return "$bad"
 }
 
+# PANEL_LOOK_PERMILLE: the panel's own limit, about a row's icon, since what changes with the day is
+# left out. panel_look_ignored <tree>: what that is (AC-12), from the reader's lines, as the window
+# tool's compare takes it: the window's width, then `x,y,w,h` from its top left for the header's date
+# (up to the Open button, so a longer date is covered), the event's time and words (up to Join) and
+# the right end of the mail row's first line, its age. Fails when one of them is not in the tree.
+# shellcheck disable=SC2034 # read by rig-live.sh
+PANEL_LOOK_PERMILLE=3
+panel_look_ignored() {
+  jq -ers '
+    def by(f): [.[] | select((.frame | type) == "array" and f)][0].frame;
+    by(.role == "AXWindow") as $w | by(.id == "date") as $d | by(.id == "open-home") as $o
+    | by((.id // "") | startswith("row:event:")) as $e | by((.id // "") | startswith("join:event:")) as $j
+    | by((.id // "") | startswith("row:mail:")) as $m
+    | if ([$w, $d, $o, $e, $j, $m] | any(. == null)) then empty else
+      [[$d[0], $d[1], $o[0] - $d[0], $d[3]], [$e[0], $e[1], $j[0] - $e[0], $e[3]], [$m[0] + $m[2] - 96, $m[1], 96, ([$m[3], 32] | min)]]
+      | map("\(.[0] - $w[0]),\(.[1] - $w[1]),\(.[2]),\(.[3])") | "\($w[2]) \(join(" "))" end' "$1" 2> /dev/null
+}
+
 # AC-31: the native look. <results> holds one line a window of LOOK_WINDOWS, `<name> <result>`, as
 # rig-live.sh writes it from `swift scripts/rig-windows.swift compare <capture> <approved>`:
 # `diff <differing pixels> <pixels>`, `size <capture WxH> <approved WxH>`, `no-capture` or
-# `no-approved`. Other windows are named as <windows>. A window over LOOK_MAX_PERMILLE thousandths of changed pixels, or of another size,
+# `no-approved`. Other windows and another limit are given as <windows> and <permille>. A window over LOOK_MAX_PERMILLE thousandths of changed pixels, or of another size,
 # is red; a window with no capture, no approved image, or no readable result is not measured
 # (status 3), never green. Says each window's result on stdout.
 LOOK_WINDOWS="bubble pill card"
 LOOK_MAX_PERMILLE=10
 look_verdict() {
-  local status=0 w line differing pixels
+  local status=0 w line differing pixels most=${3:-$LOOK_MAX_PERMILLE}
   for w in ${2:-$LOOK_WINDOWS}; do
     line=$(awk -v w="$w" '$1 == w { $1 = ""; sub(/^ /, ""); print; exit }' "$1" 2> /dev/null)
     case "$line" in
@@ -1387,8 +1436,8 @@ look_verdict() {
         if ! is_count "$differing" || ! is_count "$pixels" || [ "$pixels" -eq 0 ]; then
           echo "$w: not measured: the comparison said '$line'"
           [ "$status" -eq 1 ] || status=3
-        elif [ $((differing * 1000)) -gt $((pixels * LOOK_MAX_PERMILLE)) ]; then
-          echo "$w: $differing of $pixels pixels changed, over $LOOK_MAX_PERMILLE in 1000"
+        elif [ $((differing * 1000)) -gt $((pixels * most)) ]; then
+          echo "$w: $differing of $pixels pixels changed, over $most in 1000"
           status=1
         else
           echo "$w: $differing of $pixels pixels changed"

@@ -220,6 +220,8 @@ jobs:
             ${{ runner.temp }}/live/ask-box/*/*.txt
             ${{ runner.temp }}/live-retry/ask-box/logs
             # #1256's ways of opening the panel, and AC-13's marks.
+            ${{ runner.temp }}/live/draft-follows
+            ${{ runner.temp }}/live-retry/draft-follows
             ${{ runner.temp }}/live/outside-ways
             ${{ runner.temp }}/live-retry/outside-ways
             ${{ runner.temp }}/live/*.marks

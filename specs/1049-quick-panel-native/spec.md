@@ -247,7 +247,7 @@ Hyper, and it moves to the new far corner after a hop. The far edge and the side
 also resize, if the slice 0 spike shows the resize cursor works while another app is in front.
 The edge follows the pointer at the display's frame rate, with no animation. The minimum is
 360 by 400 pt. One size is remembered; a side shown shorter than it for lack of room keeps its
-remembered length, unless the drag shortens it by 12 pt or more (#1235). A double-click on the grip
+remembered length, unless the drag shortens it by 12 pt or more, or to the minimum (#1235). A double-click on the grip
 returns to 420 by 520 with a 180 ms spring. Resizing never activates the app.
 
 ### 5.4 Focus and keys
@@ -829,12 +829,18 @@ and while the panel shrinks the offset is the one geometry gives for that frame.
   QuickPanelTests::testTabMotions, QuickPanelTests::testOpenAndCloseTakeOverFromEachOther,
   QuickPanelTests::testNoAnimationAtRest,
   live::panel_fades_out]
+- AC-11a (R-11, 5.3; #1251, #1235): a Draft picked while Hyper glides home, before the panel has
+  followed, opens beside Hyper; a height remembered but not shown for lack of room stays remembered
+  when the grip changes only the width. [check: live::panel_draft_follows_hyper,
+  e2e::panel_keeps_the_size_short_of_room, quick_panel::tests::a_draft_opens_beside_hyper_when_the_panel_lags_behind,
+  quick_panel::tests::a_side_short_of_room_keeps_its_remembered_length]
 - AC-12 (look): live: captures of the open panel and a grown row match their approved images in
-  `rig/look/`, and the design pass judged them against the web Draft panel's frame. [check:
+  `rig/look/`, and the design pass judged them against the web Draft panel's frame. The words that
+  change with the day are left out: the date, the event's time and words, the mail's age. [check:
   live::panel_look]
 - AC-13 (R-18): live: 20 clicks on Hyper with the web panel (slice 0) and with the native panel, on
-  the same runner, click to the first frame with content by the perf marks; first opens timed
-  apart. [check: live::panel_open_ms] [record: docs/results/<date>-quick-panel-native.md]
+  the same runner, click to the first frame with content by the perf marks, both taken two
+  display refreshes after the content is drawn; first opens timed apart. [check: live::panel_open_ms] [record: docs/results/<date>-quick-panel-native.md]
 - AC-14 (R-18 to R-21, the owner's display): in the coordinator's M slot on the owner's Mac,
   unattended, a test copy from `target/` (`CLAUDE.md`'s test-copy rule: its own data folder, no
   window but Hyper and the panel, stopped by its pid): idle memory and CPU with Hyper alone, with
