@@ -1,7 +1,7 @@
 # Hyper's moves and its speech bubble (issue 1276)
 
-**Status:** draft, second version, after the architect, critic and design passes (section 12). Not
-approved; no production code before the owner approves it.
+**Status:** approved by the owner on 23 December 2026, by button, after the architect, critic and design
+passes (section 12). Slice 0 comes first and only measures.
 
 Size L: a new native window, a wider interface between Rust and Swift, and work next to the live
 dictation path. The moves are drawn in [round seven](../../docs/ux/hyper-round-7.html); the inventory,
@@ -94,6 +94,8 @@ every 20 to 60 s while awake, and what clears the amber mark.
 - R-14. At rest, a somersault or the game shall play at most 4 times a day, at least 90 minutes apart, at a random
   time, never within 10 s of the user's last key or click, over an app in full screen, in a meeting being transcribed, or in
   Low Power Mode.
+- R-14a. While an app is in full screen, an alert shall come with its move and its bubble, and an arrival (mail, to-do, learned
+  word) shall leave only its mark (owner).
 - R-15. When 10 minutes pass with no use of HyperMe (a dictation, a click or key in the panel, a card or Home, the pointer on Hyper, an alert, an arrival, work), Hyper shall fall asleep: eyes closed, a slow breath, the Zs for the first
   8 s only, no small movements; its mark stays. The pointer, a dictation, an alert, an arrival or
   work shall wake it; only the pointer makes it stretch.
@@ -163,6 +165,7 @@ time as input and is tested without a window. Rust keeps the day's counts. This 
 | `hm_bubble_set_work(kind)` | none, typing, searching; later, in a meeting. A field of its own, so a dictation neither erases it nor is replaced by it | applies |
 | `hm_bubble_set_awake(on)` | off while the screen is locked, the display is off or the Mac sleeps (`PresenceEvent`): ends and blocks everything | applies |
 | `hm_bubble_rest(allowed)` | whether at-rest moves may play (full screen, Low Power Mode, a meeting) | applies |
+| (Rust) | in full screen Rust does not ask for an arrival's move (R-14a) | |
 | `hm_bubble_used()` | HyperMe was used somewhere Swift does not see: the sleep starts counting again. At most one a minute | applies |
 | `hm_bubble_say(json)` | show or update the bubble, with its move: serial, move, title, detail, fault, button, keys state, side, usable area, time left, running or stopped | waits for the drop |
 | `hm_bubble_hush(serial)` | take it away | applies |
@@ -233,7 +236,7 @@ Slice 1 first adds `GET /rig/hyper`: moves asked for, played and dropped, the st
 - AC-5 (R-5): with Reduce motion every move is its still pose with only opacity animated, and rest moves, stretch and sleep do not happen. [check: HyperMovesTests::testReduceMotion]
 - AC-6 (R-7): each move's start, key moment, end and still pose match approved images, on light and dark, with nothing drawn past the window. [check: HyperMoveRenderTests::*]
 - AC-7 (R-8): with the panel open only R-8's moves play and the presenting pose returns. [check: HyperMovesTests::testPanelOpen]
-- AC-8 (R-9, R-10): two mails in one sync give one letter and the envelope mark; a second sync gives a second letter; a tracker's issue gives the note; nothing at launch.
+- AC-8 (R-9, R-10): two mails in one sync give one letter and the envelope mark; a second sync gives a second letter; a tracker's issue gives the note; nothing at launch; in full screen (R-14a) the mark comes with no move, and an alert still has its own.
   [check: e2e::hyper_catches_the_letter]
 - AC-9 (R-11): a typed and a spoken question held for 5 s start typing after 3 s and stop at the first words; a failed one and a draft closed by the user stop too; a slow cleanup never types.
   [check: e2e::hyper_types_on_long_work, work_guard::tests::*]
@@ -267,7 +270,7 @@ Each is a pull request with its own cost job. One that breaks a limit does not m
 
 | Slice | What | Criteria | Waits for |
 | --- | --- | --- | --- |
-| 0 | **Measure and try, no product code.** The spread of R-40, the window server included; the cost job; in the spike build, the letter, the sleep, the swing and an empty bubble. Finds out whether full screen can be told cheaply; if not, the owner is told | sets R-40 | nothing |
+| 0 | **Measure and try, no product code.** The spread of R-40, the window server included; the cost job; in the spike build, the letter, the sleep, the swing and an empty bubble. Finds out whether full screen can be told cheaply (R-14, R-14a); if not, back to the owner | sets R-40 | nothing |
 | 1 | The rules, the player, clean-up, Reduce motion, `GET /rig/hyper`; the dropped dot and the sign | AC-1 to AC-7, AC-10, AC-22; AC-2 and AC-23 at rest and mid-move; AC-24's moves | 0 |
 | 2 | The speech bubble with the bell and the watch, and alerts that wait for a dictation | AC-15 to AC-20; AC-2, AC-23 and AC-24 with the first bubble | 1, and spec 1192 slice 3 |
 | 3 | `TimeLeft` and the line, on the bubble and every card that leaves by itself; images of each card first | AC-21 | 2 |
@@ -291,7 +294,7 @@ It is three months later and this failed. Why?
 | Why | What holds it |
 | --- | --- |
 | Funny for a week, then in the way | ranks, one move per sync, at most 4 rare moves a day; the frequent hop stays small; AC-27 |
-| It moved while he was presenting | no rare moves in full screen or a transcribed meeting. Alerts and arrivals still move, inside 96 pt. A shared screen that is not full screen is not detected: known gap |
+| It moved while he was presenting | in full screen only alerts move (R-14a), inside 96 pt. A shared screen that is not full screen is not detected: known gap |
 | The app looked idle and the window server was not | R-40 to R-42 measure it, and count animations where it cannot be measured |
 | A move left a layer behind each time | R-6, AC-4, AC-24 |
 | Dictation felt slower | R-1, R-43, AC-2, AC-23 |
@@ -311,9 +314,10 @@ It is three months later and this failed. Why?
 | D-5 | An alert that comes during a dictation rises after it, if it still applies | Owner, 23 December 2026, by button |
 | D-6 | The sign only when something is stopped and he was not looking at it | Owner, 23 December 2026, by button |
 | D-7 | The dot drops when something he asked for fails, dictations included | Owner, 23 December 2026, by button |
-| D-8 | Changes to earlier decisions: "nothing else moves while it waits" (391 D-13, R-46), the shake on error, Hyper still while dragged, "never a pointer or tail" (391 R-10, U-8) for the bubble only, the mark's kinds and moment (391 R-12, D-16), and 391 R-47 as in section 5 | For his approval |
-| D-9 | Defaults: the party needs three done; 4 rare moves a day; 10 minutes to sleep; the bubble goes along when Hyper is dragged; the time first in an alert's title; what plays with the panel open; the order of importance, and that a move missed is not replayed; no switch to turn moves off; typing starts after 3 s; the red "!" only on faults; no rare moves in full screen, Low Power Mode or a transcribed meeting; **alerts and arrivals do move while he presents**, and sharing a window is not detected | For his approval |
-| D-10 | The speech bubble is a small native window | For his approval; slice 0 can overturn it |
+| D-8 | Changes to earlier decisions: "nothing else moves while it waits" (391 D-13, R-46), the shake on error, Hyper still while dragged, "never a pointer or tail" (391 R-10, U-8) for the bubble only, the mark's kinds and moment (391 R-12, D-16), and 391 R-47 as in section 5 | Owner, 23 December 2026, with the spec |
+| D-9 | Defaults: the party needs three done; 4 rare moves a day; 10 minutes to sleep; the bubble goes along when Hyper is dragged; the time first in an alert's title; what plays with the panel open; the order of importance, and that a move missed is not replayed; no switch to turn moves off; typing starts after 3 s; the red "!" only on faults; no rare moves in full screen, Low Power Mode or a transcribed meeting; sharing a window is not detected | Owner, 23 December 2026, with the spec; the main ones were named in the question, the rest are here |
+| D-11 | In full screen, alerts move and speak; mail and new to-dos only leave their mark | Owner, 23 December 2026, by button |
+| D-10 | The speech bubble is a small native window | Owner, 23 December 2026, with the spec; slice 0 can overturn it |
 
 ## 12. Design review
 
