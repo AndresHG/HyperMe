@@ -48,6 +48,10 @@ const SECRET_FILES: &[&str] = &[
     "*.env",
     "*.env.local",
     "*.env.production",
+    "*.env.staging",
+    "*.env.development",
+    "*.env.test",
+    "*.env.*.local",
     ".dev.vars*",
     // Keys and key stores.
     "*.pem",
