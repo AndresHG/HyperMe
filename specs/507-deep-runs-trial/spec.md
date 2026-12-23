@@ -255,7 +255,7 @@ Settings) and does not rewrite it.
   (R-37); over 20 MB of it, every later web call is refused.
   **[23 Dec]** So is every web and connector call after the run opened a PDF or a picture, or got anything else that is not
   words: what those say cannot be compared here, and a PDF's pages may reach the agent without a line in the stream.
-  Words that stand beside a result count as read. Texts are compared without case, spacing or
+  Words that stand beside a result count as read. Texts are compared by letters and digits alone **[23 Dec]** (`the-first-words` in an address is a copy), without case or
   percent-encoding. The key patterns are a short list in the core (private-key blocks, the common token
   prefixes, long random strings). The earlier fallback ("if web calls cannot be seen, web stays allowed") is
   **withdrawn**: fetches and searches are both seen (P-4, P-8), and a version where they are not fails R-12.
@@ -272,7 +272,21 @@ Settings) and does not rewrite it.
   tool**. Its call becomes an ask (R-21 to R-31), unless `decide` refuses it: a name of R-16, an
   argument holding a secret-file path or a path outside the project's folders (symbolic links
   resolved first, so a link inside a folder that points outside it or at a secret file counts as
-  outside or secret; `decide` is given the resolved paths and touches no disk itself; **[23 Dec]** in a file tool a path holding `://` is a path like any other), or a call while the ask cap (R-29) is reached.
+  outside or secret; `decide` is given the resolved paths and touches no disk itself; **[23 Dec]** see below), or a call while the ask cap (R-29) is reached.
+  **[23 Dec] One decision, on the real place.** Reviews found four times a spelling that no rule looked at, so it was
+  allowed. Now every path of a call goes to the same comparison with the project's folders and the secret names, and none is
+  left out for how it is written. In the agent's own file tools a path that two programs may read in two ways is refused
+  (`://`, `file:`, a backslash, a `$` where it starts, percent codes, a character no one sees; in a pattern also `~` where it
+  starts and `@(..)`).
+- **R-17b [23 Dec]. A tool from `read_only_tools` runs unasked only on plain words.** Its arguments are free text, where a
+  path has no end of spellings (cut over two fields, in quotes, with a wildcard, `$HOME`), and HyperMe's check is the only
+  one: Claude Code's `Read(...)` denies do not reach it. So the rule is turned round. It runs unasked when each text is words
+  and the marks of a sentence, or one public `https` address. Anything else that could be a path in some spelling (a slash, a wildcard,
+  quotes round nothing but a name, a secret file's name, more than 16 texts) shows the card of an unknown tool (R-24), after every refusal
+  has been tried: the paths HyperMe can read in it, in every way, with two or three fields put together and below each
+  project folder, are still refused when they lead outside or to a secret. Two limits stay, and say why such a tool is
+  added by hand: a tool that lists or searches files by itself may show any of them (`password` as a search), and a name cut into its
+  letters or ending (`server` and `pem` in two fields) is not put together.
 - **R-18.** HyperMe never sends Claude Code a permission update (`updatedPermissions` or a
   suggestion it could save to its own settings): an allow is for one call only.
 
@@ -431,7 +445,7 @@ Input and command line:
 - **AC-12 (S).** The deny list holds Bash, the secret-file reads for each folder, the presets'
   forbidden, off, ask and `plan_only` tools, the R-16 patterns under user and `mcp__claude_ai_`
   names, and the shell, terminal, browser and code-running patterns. (R-15, R-16)
-- **AC-13 [22 Dec].** `decide` allows the presets' read tools and `read_only_tools` and nothing the deny
+- **AC-13 [22 Dec].** `decide` allows the presets' read tools and `read_only_tools` (these on plain words alone, R-17b) and nothing the deny
   list matches, and the command line holds no `--allowedTools`. (R-9, R-14)
 - **AC-14.** `--disallowedTools` is built from `decide`'s table: for every row, the argument and
   `decide` agree. (R-13)

@@ -49,6 +49,14 @@ the real Claude Code on this Mac, in place of Anthropic. Fixtures are invented.
 - **Machine check of the app:** none, nothing on screen: unit tests, as rule 976 allows for pure logic. Slice
   5's end-to-end tests cover it from the screen.
 - **Shares with 1049 or 1192:** nothing.
+- **Property tests [23 Dec],** since hand-picked cases missed a spelling four times. `proptest` (MIT or Apache-2.0, tests only;
+  the repository had no such crate; chosen over `quickcheck` because it cuts a failing text down to its shortest form and makes
+  text of given pieces). In the core: odd starts, parts, marks, links, case, Unicode forms and patterns, against an oracle that shares no
+  code with the policy: a small disk of its own and every way a program may read the text. An allow for anything that lands outside or on a secret
+  fails. The same for 26 characters of private text in any disguise (case, codes, full width, hidden marks, split over two fields): never
+  allowed to the web or to a listed tool. In slice 4, the runner's own lookup against the real disk: what an allowed path names is
+  opened, and each file says what it is. The same 4,000 cases each time, so a pull request never fails by chance;
+  `PROPTEST_CASES` and `PROPTEST_RNG_SEED` try others.
 
 ### 2. The Claude Code adapter
 
@@ -95,6 +103,11 @@ the real Claude Code on this Mac, in place of Anthropic. Fixtures are invented.
   does a PDF without its ending, unless it is read as plain words or not at all.
   Its own review added: every shape of the secret names, a stored yes to every tool, a server's note named in a mail, new
   settings files, and that the task is kept nowhere.
+- **Two more [23 Dec]:** no refused address is contacted all the same; and a search with a wildcard before a link's name
+  (`*/link-dir/*`), which the policy lets through, follows no link. If the real program follows one, such patterns are refused.
+- **For slice 5, from its review:** quitting HyperMe exits the process directly, since dropping a tokio runtime waits for its
+  blocking tasks. **For slice 7:** the card of R-24 also shows for a tool he listed himself (R-17b), so its words must not say
+  that HyperMe does not know the tool.
 - **Left to later slices by slice 4's review:** slice 6 proves that the result line alone tells "not signed in" and "plan
   limit" apart (AC-49), or passes on a failure kind from standard error, which the runner now drops whole. Slice 8 checks
   whether the agent gets HyperMe's own macOS permissions, and looks in `/tmp` for files the real program leaves. The task's
