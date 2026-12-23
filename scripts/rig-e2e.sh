@@ -179,6 +179,11 @@ scenario() {
     echo "logs_dir = \"$dir/logs\""
     if [ "$1" = hidden ]; then printf 'hide_hyper = true\nold_max_length = true\n'; fi
     if [ "$1" = countdown ]; then printf 'hide_hyper = true\nmax_length_s = 30\n'; fi
+    # Experiment #1266: `exp-c…` counts down (30 s), `exp-p…` has no countdown (29 s).
+    case "$1" in
+      exp-c*) printf 'hide_hyper = true\nmax_length_s = 30\n' ;;
+      exp-p*) printf 'hide_hyper = true\nmax_length_s = 29\n' ;;
+    esac
     # Spec 1049 AC-7 (`dayturn`): the day starts on a whole minute 3 to 4 minutes from now, local,
     # so the panel's header can be seen to turn; panel_date_turns reads the time from turn.at.
     # `tabturn`'s starts 2 to 3 minutes from now: its panel is closed across the turn, so it needs
@@ -232,6 +237,7 @@ scenario() {
     fi
     # #1233: held past the limit of 30 s, so the limit ends the dictation and not the release;
     # then hands-free (two taps), which only the limit ends.
+    case "$1" in exp-*) printf '[[keys]]\nat_ms = 20000\nhold_ms = 40000\n' ;; esac
     if [ "$1" = countdown ]; then
       printf '[[keys]]\nat_ms = 20000\nhold_ms = 40000\n'
       printf '[[keys]]\nat_ms = 80000\nhold_ms = 80\n[[keys]]\nat_ms = 80250\nhold_ms = 80\n'
@@ -377,14 +383,24 @@ fi
 # AC-32 (spec 975): every packet of the run, from before the app starts.
 capture_start
 
-for t in $tests; do
-  want=$(start_of "$t")
-  if [ -n "$want" ] && [ "$want" != "$started" ] && ! start_app "$want"; then
-    not_ok "$t" "not run: the driver's server did not answer in 60 s (start $want)"
-    started=""
-    continue
-  fi
-  "$t"
+# Experiment #1266: four starts of each arm, one dictation each. `s` takes the page's picture 25 s
+# into the recording, as the countdown test does; the other arms take none.
+recording_now() { [ "$(js pill "return document.getElementById('pill').classList.contains('recording')")" = true ]; }
+for i in 1 2 3 4; do
+  arms="c p cs ps"
+  if [ $((i % 2)) = 0 ]; then arms="ps cs p c"; fi
+  for arm in $arms; do
+    if ! start_app "exp-$arm-$i"; then say "# exp $arm $i: did not start"; started=""; continue; fi
+    from=$(perf_lines)
+    if until_n 10 page_has pill "Good morning"; then clear_pill; fi
+    until_n 40 recording_now || say "# exp $arm $i: no recording seen"
+    if [ "${arm%s}" != "$arm" ]; then sleep 25; shot pill "exp-$arm-$i"; fi
+    until_n 60 inserts_kept 1 || true
+    sleep 1
+    tail -n +"$((from + 1))" "$work/perf.log" > "$work/panel-$arm-$i.tsv"
+    say "# exp $arm $i: $(insert_times | command paste -sd ',' -); $(cut -f1 "$work/panel-$arm-$i.tsv" | grep 'asked key' | command paste -sd ';' -)"
+    mkdir -p "$work/panel" && mv "$work/panel-$arm-$i.tsv" "$work/panel/exp-$arm-$i.tsv"
+  done
 done
-
-finish
+capture_stop
+stop
