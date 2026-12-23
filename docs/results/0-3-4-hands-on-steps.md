@@ -19,11 +19,12 @@ answer as the real ones do. The live steps use real clicks, keys and scrolling. 
 steps use his own copy, microphone and keys.
 
 **The live steps and the hidden panel.** The live job runs the native quick panel, which 0.3.4
-ships switched off. While any check of it is red and not waived in `rig/awaiting-checks.txt`, the
-report ends with an exit other than 0, and the ledger then fails every step tagged `live` in it, N-7
-to N-9 included, even when its own check is ok. Two have been red: `live::panel_click_outside`
-(#1213), fixed by PR 1257, and `live::dock_click_keeps_home`, which failed on both tries
-of two runs on 23 December, in its own setup by its report (#1244); its fix, PR 1252, is not merged.
+ships switched off. While any check of that job is red or not measured, and not waived in
+`rig/awaiting-checks.txt`, the report ends with an exit other than 0, and the ledger then fails every
+step tagged `live` in it, N-7 to N-9 included, even when its own check is ok. On 23 December, before
+their fixes met on `master`, three stood in the way: `live::panel_click_outside` (#1213, fixed by PR
+1257), `live::dock_click_keeps_home`, in its own setup by its report (#1244), and N-8's own check, not
+measured on both tries. PR 1198 carries the fixes of the last two.
 
 Hidden in 0.3.4, and so not here: the native quick panel (spec 1049, slices 0 to 5 and their fixes
 #1142, #1163, #1212 and #1213), which runs only when the app starts with `HYPERME_NATIVE_PANEL=1`.
@@ -79,5 +80,5 @@ his own speech and cleanup keys.
 
 | # | Item (source) | Precondition | Action | Expected | Who | Where the text is |
 | --- | --- | --- | --- | --- | --- | --- |
-| N-10 | #1233 AC-4 to AC-6 (PR 1248) | Settings → General: "Start and stop sounds" and "Mute audio while dictating" on, and "Show advanced", which is off after every start. Settings → Advanced: "Maximum length (s)" set to 40, then "Restart HyperMe" pressed at the prompt "Saved. Restart HyperMe to use the new settings." (without the restart the old limit stays). The speakers, not a headset. Every music or video app and tab closed: a paused one can count as playing | "Talk for 40 seconds without stopping, with nothing playing. Do it again with music playing. Listen to both in History. Then turn Show advanced on again, set Maximum length (s) back to 300 and press Restart HyperMe." | At 30 seconds the countdown starts at 0:10, and at the end the dictation stops by itself. With nothing playing, one extra soft sound comes with 0:10, and History's audio has your voice without it. With music, it goes quiet while you talk, stays quiet at 0:10 with no extra sound, and comes back when the dictation ends; History's audio has no music after its first quarter second. In both, no word near second 30 is missing or cut. The usual start and stop sounds play both times | A real speaker into a real microphone, and whether the sound is soft enough [person: P1] | `crates/hyperme-platform/src/sounds.rs` |
+| N-10 | #1233 AC-4 to AC-6 (PR 1248) | Settings → General: "Start and stop sounds" and "Mute audio while dictating" on, and "Show advanced", which is off each time Settings opens. Then, without closing Settings, Advanced: type 40 in "Maximum length (s)", press Return, and press "Restart HyperMe" at the prompt "Saved. Restart HyperMe to use the new settings." (without the restart the old limit stays; if the prompt is gone, quit HyperMe and open it again). The speakers, not a headset. Every music or video app and tab closed: a paused one can count as playing | "Talk for 40 seconds without stopping, with nothing playing. Do it again with music playing. Listen to both in History. Then turn Show advanced on again, set Maximum length (s) back to 300, press Return and press Restart HyperMe. Put back either sound switch you had off." | At 30 seconds the countdown starts at 0:10, and at the end the dictation stops by itself. With nothing playing, one extra soft sound comes with 0:10, and History's audio has your voice without it. With music, it goes quiet while you talk, stays quiet at 0:10 with no extra sound, and comes back when the dictation ends; History's audio has no music after its first quarter second. In both, no word near second 30 is missing or cut. The usual start and stop sounds play both times | A real speaker into a real microphone, and whether the sound is soft enough [person: P1] | `crates/hyperme-platform/src/sounds.rs` |
 | N-11 | #1191 and [#1190](https://github.com/AndresHG/hyperme/issues/1190) (PR 1198, not merged yet; PR 1195) | Home open, with a long History | "Flick through History and over the Calendar, then turn a switch in Settings off and on." | It feels smooth and nothing jumps | Taste; N-8 and N-9 have already proved that nothing jumps [person: P3] | `app/web/src/home/` |
