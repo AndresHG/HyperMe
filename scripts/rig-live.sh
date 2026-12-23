@@ -95,8 +95,8 @@ windows_in_order "$work/order.tsv" || say "#   the window list is not front to b
 gesture_bin=$gesture
 clicks="$work/clicks.tsv"
 after_checks="$work/after-checks.tsv"
-# #1221: the clicks since the last check that left the button down (name_stuck_click); the check
-# that reads them says so by that number.
+# #1221: the clicks since the app's last start that left the button down (name_stuck_click); each
+# check of that start that is not green says so by that number.
 stuck_clicks="$work/stuck-clicks.txt"
 : > "$stuck_clicks"
 printf 'ms\tafter check\tgesture\tfront app\twindow at the start\twindow at the end\tprompt before\tprompt after\n' > "$clicks"
@@ -273,6 +273,9 @@ trap 'stop; [ -n "$fixture_pid" ] && kill "$fixture_pid" 2> /dev/null; [ -n "$to
 # start_app <name> <scenario text>: starts the rig build with its scenario and the driver's
 # session; fails when the driver did not answer in 60 s.
 start_app() {
+  : > "$stuck_clicks"
+  # shellcheck disable=SC2034 # read by start_click
+  app_started_ms=$(now_ms)
   echo "$2" > "$work/$1.toml"
   # HYPERME_DEV_KEYS=1: a test copy holds the card and sheet keys (Escape) only with it (#845);
   # this script runs only on a hosted runner, where no other HyperMe listens (review 2 of PR 959).
@@ -1033,18 +1036,8 @@ features = [\"gmail\", \"calendar\"]"; then
   else
     # #1221: the wait below must not hide the fault, so one click on the fixture's field looks for
     # it at that moment, in every run, and the report says how it ended.
-    start_at=$(field_centre)
-    # shellcheck disable=SC2086 # the field's "x y"
-    if fixture_under $start_at; then
-      "$gesture" click $start_at
-      start_click_word "$stuck_clicks" > "$work/start-click.txt"
-      # Reported on its own; the button is let go, so the checks after it start clean.
-      : > "$stuck_clicks"
-      for _ in 1 2 3; do
-        button_not_down && break
-        "$gesture_bin" click $start_at
-      done
-    fi
+    # shellcheck disable=SC2046 # the field's "x y"
+    start_click $(field_centre) "$stuck_clicks" "$work/start-click.txt"
     # The mail row's check is about the mail row, so it clicks a settled app.
     sleep "$SETTLED_S"
     hover_bubble=$(bubble_centre "$work/windows.tsv" "$pid")
