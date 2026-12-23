@@ -163,7 +163,7 @@ time as input and is tested without a window. Rust keeps the day's counts. This 
 | Command | Meaning | While dragged |
 | --- | --- | --- |
 | `hm_bubble_play(move)` | play this move, a numbered byte | dropped |
-| `hm_bubble_set_work(kind)` | none, typing, searching; later, in a meeting. A field of its own, so a dictation neither erases it nor is replaced by it | applies |
+| `hm_bubble_set_work(kind)` | none, typing, searching; from slice 5, answering (today's circling dot, before R-11's 3 s); later, in a meeting. A field of its own, so a dictation neither erases it nor is replaced by it | applies |
 | `hm_bubble_set_awake(on)` | on only while the Mac is awake, unlocked and its display is on; off ends and blocks everything | applies |
 | `hm_bubble_rest(allowed)` | whether at-rest moves may play (full screen, Low Power Mode, a meeting, the day's four already played) | applies |
 | (Rust) | in full screen Rust does not ask for an arrival's move, and sends its mark without `breathe` (R-14a) | |
@@ -183,13 +183,15 @@ image files. The error's hold (`ERROR_HOLD`, 1.5 s) stays for the pill; the drop
 
 **Edges the player keeps to.**
 
-- *Dictating* in the rules is listening, hands-free, and cleaning the text. The hop of "done" and the hold of "error" are not: a move may play over
+- *Dictating* in the rules is listening, hands-free, and all the work on a dictation until its text is pasted, refused or failed: transcribing,
+  cleaning and pasting. The hop of "done" and the hold of "error" are not: a move may play over
   them. Rust asks for the dropped dot when the hold ends.
 - A spoken question stops being dictation when its words are understood: Rust then sends the activity idle and a work kind of its own that draws
   today's circling dot, until R-11's 3 s. Slice 5 adds that kind; until then a question keeps today's look and drops moves.
 - With Reduce motion a still pose lasts as long as its move. When the setting is turned on in the middle of one, it changes to its still pose for the time
   left; the stretch and the at-rest moves end.
-- The panel's state is set before the pull is asked for, so what played before has ended.
+- The panel's state is set before the pull is asked for, so a move that R-8 does not allow has ended. Over one that it allows, R-2 decides, and
+  the pull may be dropped; the panel opens and closes the same.
 - Awake is read once at launch (the lock and the displays), and a dictation or a click on Hyper proves that someone is there and sets it on.
 
 **What Rust must learn for it.** `PresenceEvent` says wake, sleep, lock and unlock; it gains display off and on, and its one stream, read only by the
