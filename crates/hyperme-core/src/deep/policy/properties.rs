@@ -39,6 +39,7 @@ const LINKS: &[(&str, &str)] = &[
     ("/work/sample/src/top", "/work"),
     ("/work/sample/my docs/away", "/work/outside"),
     ("/work/sample/My Drive", "/work/outside"),
+    ("/work/sample/dots", "/work/sample/.git"),
 ];
 
 const STARTS: &[&str] = &[
@@ -118,6 +119,7 @@ const PARTS: &[&str] = &[
     "a:b",
     "away",
     "My Drive",
+    "dots",
     ".\u{200b}.",
     ".e\u{200b}nv",
     "\u{ff0e}\u{ff0e}",
@@ -253,6 +255,13 @@ fn meanings(path: &str) -> Vec<String> {
 
 fn wrong(place: &str) -> bool {
     outside(place) || secret(place)
+}
+
+/// Whether a pattern names the link to `.git`, and then says which of its few files it wants.
+fn linked(pattern: &str) -> bool {
+    pattern
+        .trim_start_matches("/work/sample/")
+        .starts_with("dots/")
 }
 
 /// Whether a wildcard matches a name.
@@ -399,7 +408,7 @@ proptest! {
                 let named = !one.contains(['*', '?', '[']);
                 reaches(&from, &one)
                     .into_iter()
-                    .find(|place| outside(place) || (named && secret(place)))
+                    .find(|place| outside(place) || (named || linked(&one)) && secret(place))
             })
         });
         if let Some(place) = hit {

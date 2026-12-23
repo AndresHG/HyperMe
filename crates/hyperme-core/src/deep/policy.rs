@@ -376,7 +376,7 @@ impl RunPolicy {
                 || (start.len() > 1
                     && start.len() < part.len()
                     && literal_start(secret).starts_with(start))
-                || opens(part, literal_start(secret))
+                || (part.contains('*') && opens(part, literal_start(secret)))
         };
         self.secret_files.iter().any(|secret| {
             let secret = parts_of(secret);
@@ -499,13 +499,21 @@ fn answer(call: &ToolCall<'_>, policy: &RunPolicy, seen: &Seen) -> Result<Decisi
             path => Ok(path),
         })
     };
-    // Below the folder as written, and as it really is: it may be a link to a secret's.
+    // Below the folder as written, and as it really is: it may be a link to a secret's. So may
+    // the folder each pattern starts with.
     let search = |base: &str, pattern: &str| {
         policy.patterns(base, pattern)?;
-        match call.real.get(base) {
-            Some(real) => policy.patterns(&real.to_string_lossy(), pattern),
-            None => Ok(()),
+        if let Some(real) = call.real.get(base) {
+            policy.patterns(&real.to_string_lossy(), pattern)?;
         }
+        for piece in pieces(pattern).unwrap_or_default() {
+            let (start, rest) = pattern_start(&piece);
+            let real = call.real.get(&below(base, &start));
+            if let Some(real) = real.filter(|_| !rest.is_empty()) {
+                policy.patterns(&real.to_string_lossy(), &rest)?;
+            }
+        }
+        Ok(())
     };
     if let Some((server, tool)) = mcp_name(call.name) {
         return answer_mcp(call, policy, seen, server, tool);
@@ -654,12 +662,7 @@ pub fn paths(name: &str, input: &Value) -> Vec<String> {
         paths.push(base.to_owned());
         // A pattern that cannot be read is refused before its paths are looked at.
         for piece in pieces(pattern).unwrap_or_default() {
-            let start = pattern_folder(&piece);
-            if start.starts_with('/') || base.is_empty() {
-                paths.push(start);
-            } else if !start.is_empty() {
-                paths.push(format!("{base}/{start}"));
-            }
+            paths.push(below(base, &pattern_start(&piece).0));
         }
     };
     match name {
@@ -678,15 +681,27 @@ pub fn paths(name: &str, input: &Value) -> Vec<String> {
     paths
 }
 
-/// The parts of a pattern before its first wildcard, which name a real folder or file.
-fn pattern_folder(pattern: &str) -> String {
-    let plain: Vec<&str> = pattern
-        .split('/')
-        .take_while(|part| !part.contains(['*', '?', '[']))
-        .collect();
-    match plain.as_slice() {
-        [""] if pattern.starts_with('/') => "/".to_owned(),
-        parts => parts.join("/"),
+/// The parts of a pattern before its first wildcard, which name a real folder or file, and the
+/// rest.
+fn pattern_start(pattern: &str) -> (String, String) {
+    let parts: Vec<&str> = pattern.split('/').collect();
+    let wild = |part: &&str| part.contains(['*', '?', '[']);
+    let (start, rest) = parts.split_at(parts.iter().position(wild).unwrap_or(parts.len()));
+    let start = match start {
+        [""] => "/".to_owned(),
+        start => start.join("/"),
+    };
+    (start, rest.join("/"))
+}
+
+/// The path that `start` names in the folder `base`.
+fn below(base: &str, start: &str) -> String {
+    if start.starts_with('/') || base.is_empty() {
+        start.to_owned()
+    } else if start.is_empty() {
+        base.to_owned()
+    } else {
+        format!("{base}/{start}")
     }
 }
 

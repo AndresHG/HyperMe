@@ -740,10 +740,18 @@ fn a_search_reaches_no_secret_by_leaving_the_pattern_open() {
             "{glob:?}"
         );
     }
-    let links = [("gitlink", "/work/sample/.git")];
+    let links = [
+        ("gitlink", "/work/sample/.git"),
+        ("/work/sample/gitlink", "/work/sample/.git"),
+    ];
     for input in [
         json!({"pattern": "x", "path": "gitlink"}),
         json!({"pattern": "x", "path": "gitlink", "glob": "config"}),
+        json!({"pattern": "x", "glob": "gitlink/*"}),
+        json!({"pattern": "x", "glob": "gitlink/conf*"}),
+        json!({"pattern": "x", "glob": "src/*.rs gitlink/**"}),
+        json!({"pattern": "x", "glob": "{src,gitlink}/*"}),
+        json!({"pattern": "x", "glob": "/work/sample/gitlink/c*"}),
     ] {
         assert_eq!(
             decide_linked(&policy(), "Grep", &input, &Seen::default(), &links),
@@ -913,6 +921,9 @@ fn a_set_does_not_hide_the_start_of_a_secrets_name() {
         "[a-c]*",
         "main.r?",
         "[A-Z]pp*.tsx",
+        "src/id/*.ts",
+        "kube/*.yaml",
+        "id",
     ] {
         assert_eq!(grep(glob), Decision::Allow, "{glob}");
     }
