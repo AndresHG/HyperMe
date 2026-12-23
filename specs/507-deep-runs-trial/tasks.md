@@ -57,6 +57,9 @@ the real Claude Code on this Mac, in place of Anthropic. Fixtures are invented.
 - **First failing test:** `deep::claude::tests::an_undecidable_call_answers_with_an_error` (AC-54): the reply to
   a hook request that cannot be read is a protocol error, never an empty success. Second:
   `a_message_is_always_client_composed` (AC-67).
+- **Where the lines are:** `result.rs` checks an object against the schema it is given. The draft's schema and
+  `draft::checked` (AC-42) come with slice 5, since `deep` knows nothing of mail. `run.rs` counts the time limits
+  itself (R-30). It holds AC-35 to AC-38 without a window; the cards' keys are slice 6's.
 - **Machine check of the app:** none yet, as slice 1.
 - **Shares:** nothing.
 
