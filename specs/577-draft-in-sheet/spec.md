@@ -121,7 +121,11 @@ Function names belong to section 7; the requirements say what the user sees.
 - **R-8f.** While a Draft shows or is parked, cards that rise on their own (the morning card,
   alerts) shall wait, and a held card shall rise when the Draft ends, or when the panel is free
   with no Draft shown or parked (amended after the critic of slice 1, 7 December 2026, section
-  14).
+  14). Amended again by [spec 1291](../1291-alerts/spec.md), R-6, in the spec the owner approved on
+  23 December 2026 but not named in the question he answered. Once its slice 2 is
+  built, a meeting's alert at its join moment takes the place of a parked Draft, or of one left
+  untouched (no key, click or pointer) for 2 minutes with its Edit form closed. The Draft comes back after it as R-8a to R-8c say, with every typed word. With the Edit form open the
+  meeting waits with only the mark. To-dos and calendar reminders keep waiting in every case.
 
 ### Keys and focus
 
@@ -219,7 +223,9 @@ the mock. *(live)*: the owner's check on the installed app.
   once it is restored or ended. (R-8e)
 - **AC-10** *(pure)* `holds_rising` is true while a Draft view shows or a Draft is parked, and false
   otherwise; a held morning card rises when the Draft ends (saved, dropped, drafts off), or when the
-  panel is free with no Draft shown or parked, never over the card that parked it. (R-8f)
+  panel is free with no Draft shown or parked, never over the card that parked it. Once
+  spec 1291 slice 2 is built, a meeting's alert at its join moment is the exception R-8f gives; its
+  AC-11 proves it. (R-8f)
 - **AC-11** *(pure)* `Card::keys` for a Draft view: preview, not typed, under 60 s, To set: ↵, ⌘K,
   Esc; To empty: no ↵; form open: none; typed (also typed then cancelled, also restored with
   `typed`): none; typed then applied with ⌘↵: none; restored, Edit, then ⌘↵ with no change: none;
