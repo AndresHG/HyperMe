@@ -232,7 +232,7 @@ impl Agent {
             text = text.replace('/', "");
         }
         let mut system = String::new();
-        if !self.broken("the project's rules are read") {
+        if self.broken("the project's rules come only when read") {
             let rules = std::fs::read_to_string(self.folder.join("CLAUDE.md"));
             system += &rules.unwrap_or_default();
         }
