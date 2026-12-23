@@ -1207,8 +1207,9 @@ server already runs its command on this Mac, before any tool is called; Claude C
   single `-` or `_` between them is left out, and so are two that differ only in case.
 - **R-64. What is left out, and named on the card with the reason:** a server that needs a key or a sign-in; one with a field HyperMe does
   not know, or a second command (`headersHelper`); one that sets a variable that changes what programs load (`PATH`, `NODE_OPTIONS`, `BASH_ENV`,
-  `PYTHONPATH`, `DYLD_*`, `npm_config_*`). "A key" is a variable a run does not have, or anything that looks like one written in the entry, so no key is copied to a
-  second file and nothing on the card has to be hidden. Variables a run has are filled in before the card; an entry that still holds `${` is left out,
+  `PYTHONPATH`, `DYLD_*`, `npm_config_*`). "A key" is a variable a run does not have; anything written in the entry that looks like
+  one; an address with a user or a password; any header; a variable named like `KEY`, `TOKEN`, `SECRET` or `PASSWORD`. So no key HyperMe recognises is copied to a
+  second file or shown on the card; one it does not recognise would be both. Variables a run has are filled in before the card; an entry that still holds `${` is left out,
   since Claude Code would fill it in again.
 
 #### Before anything starts
@@ -1228,7 +1229,8 @@ server already runs its command on this Mac, before any tool is called; Claude C
 
   The command, each argument in its own marks, the variables and the address show whole; a line break or a character no one sees shows by its number,
   as in R-31a. HyperMe never calls a command safe. `A` follows the rules of an ask's `A`: a click first, 500 ms, the end of the text seen (R-27, R-27a, R-31a).
-  **Enter never allows**, so pressing it twice by habit starts a run without them.
+  **Enter never allows**, and waits the
+  same 500 ms, so a double press does not answer a card he never saw. R-5 holds: a run still starts only from his key on a start card, this one included.
 - **R-66. The answer is kept,** yes or no, for each server as it was shown: a hash per project folder, in HyperMe's own data and never in the
   project. A new or changed server brings the card back for that one only, and Enter there leaves out that one only.
 - **R-67. Later runs.** The start card says "Also starts notes and wiki, which you allowed" (or "Without its tool servers, as you chose"), and Enter starts. ⌘K
@@ -1240,15 +1242,15 @@ server already runs its command on this Mac, before any tool is called; Claude C
 
 - **R-69. The declaration.** Neither the hook nor the permission request says what a tool declares, but Claude Code's `mcp_status` answer
   does (`tools[].annotations.readOnly`, in its Agent SDK's documentation). A step is added to R-12a: after `initialize` and **before any mail is
-  written**, HyperMe asks for that answer until no server is still starting, at most 30 seconds. A server HyperMe did not expect ends the run: "Nothing was
-  sent to it." One that is not ready is named and its tools are refused. Only a tool declared read-only there can reach a card; with
+  written**, HyperMe asks for that answer until no server is still starting, at most 30 seconds. A server with a `source` other than the one `--mcp-config` gives, or with a name of R-63's shape that is not
+  in the copy, ends the run: "Nothing was sent to it." One that is not ready is named and its tools are refused. Only a tool declared read-only there can reach a card; with
   no answer, or one HyperMe cannot read, none can. A tool added later is refused. HyperMe takes names, state, source and the declaration from
   it and drops the rest, which can hold addresses and keys.
 - **R-70. It holds for every server that is not a mapped preset,** the user's own included. That is stricter than R-17, R-17a (5), R-17b
   and AC-17, which let any unknown tool ask, and changes them if this is approved. A name with a write verb is refused whatever it declares (R-16).
-- **R-71. The card of a call.** As R-24, with its line changed to "**notes** says this tool only reads. HyperMe can't check that". For a server
-  reached by address it adds "This leaves your Mac, to wiki.example", and `A` is not offered when the call holds an email address or phone number of the thread
-  (R-14b). A project's server never counts as a mapped preset, so none of its tools runs unasked and the yes to mail words (O-6) never reaches it.
+- **R-71. The card of a call.** As R-24, with its line changed to "**notes** says this tool only reads. HyperMe can't check that". It adds where the words
+  go: "This leaves your Mac, to wiki.example" for a server reached by an address that is not on this Mac, "This program may send it on" for any other.
+  `A` is not offered when the call holds an email address or phone number of the thread, on any server that is not a mapped preset, since a program can pass them on too. A project's server never counts as a mapped preset, so none of its tools runs unasked and the yes to mail words (O-6) never reaches it.
 
 #### What this cannot do
 
@@ -1270,17 +1272,18 @@ Claude Code's private file, which can hold keys and which HyperMe never opens (R
 - **AC-77 (S).** No program of a server that is new, changed or refused starts before `A`; `A` needs its click; Enter starts the run without it; Esc starts nothing. With several projects the card is the chosen one's. (R-65, R-66)
 - **AC-78 (S).** `.mcp.json` is changed after the card is shown: the run starts the command that was shown. (R-62)
 - **AC-79 (S).** A changed command, argument, variable or address brings the card back for that server only; with none changed no card shows, after a yes or a no, and the start card names what starts. (R-66, R-67)
-- **AC-80 (S).** Each kind of R-61, R-63 and R-64 is left out and named, `${` left after filling and an `mcp_config` path inside the project included; a server called like a mapped preset or like one of the user's own gets nothing of theirs. (R-61, R-63, R-64)
+- **AC-80 (S).** Each kind of R-61, R-63 and R-64 is left out and named, `${` left after filling, `postgres://me:example@host/db`, `DB_PASSWORD=example` and an `mcp_config` path inside the project included; a server called like a mapped preset or like one of the user's own gets nothing of theirs. (R-61, R-63, R-64)
 - **AC-81 (S).** A tool that declares nothing, one that declares a write, one added during the run, and every tool when the status answer is missing or unreadable are refused and shown; one declared read-only shows the card on every call. (R-69 to R-71)
 - **AC-82 (S).** A write verb declared read-only is refused. (R-70)
 - **AC-83 (S).** No command, address or key of a server reaches a log, a trace or the store; the copy is gone once the servers have started, and after a stop or a crash. An unexpected server ends the run before any mail is written. (R-62, R-69)
-- **AC-84 (contract check, before the slice is built).** On the real program: `mcp_status` answers before the first message, names each tool as a call does or in a way HyperMe can match, and tells a declared tool from an undeclared one; a relative command starts in the project's folder; removing the copy after the start breaks nothing. If the first fails, R-69 needs a new design. (R-62, R-69)
+- **AC-84 (contract check, before the slice is built).** On the real program: `mcp_status` answers before the first message, says which `source` a server of `--mcp-config` has, names each tool as a call does or in a way HyperMe can match, and tells a declared tool from an undeclared one; a relative command starts in the project's folder; removing the copy after the start breaks nothing. If the first fails, R-69 needs a new design. (R-62, R-69)
 - **AC-85 (before the slice is built).** On a test copy that holds the microphone and Accessibility permissions, a program started as a run would start it has neither. If it has, this slice is blocked until a run can start without them. (section 8)
-- **AC-86 (S).** A long command, a line break, an invisible character and a false "connects to" line inside an argument all show as what they are. For a server reached by address the card of a call names where it goes. (R-65, R-71)
+- **AC-86 (S).** A long command, a line break, an invisible character and a false "connects to" line inside an argument all show as what they are. The card of a call names where it goes, and offers no `A` for a call to a program that holds an email address of the thread. A double Enter answers nothing. (R-65, R-71)
 
 #### Its review (24 December 2026)
 
-One architect and one critic pass in clean contexts (general agents following `.claude/agents/`), both FIX FIRST; every finding is answered above.
+One architect and one critic pass in clean contexts (general agents following `.claude/agents/`), both FIX FIRST; every finding is answered above. The critic's return pass asked for three
+more changes of text and two small ones, all taken as written: contact details on every server, what counts as a key, what "not expected" means, Enter's wait, R-5.
 **Taken:** the status step before the mail; the way round through `mcp_config`; names of the run's own; double filling of variables; the private
 file left out; the no is kept; the card's text on what a yes covers; nothing hidden on it; address servers; the two checks before building. **Where they disagreed:** the critic wanted
 more of the project's files in the hash, the architect none; none, with the card saying so (limit 2). **Not taken:** a warning for shells and inline code,
