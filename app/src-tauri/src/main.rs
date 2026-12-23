@@ -1163,8 +1163,8 @@ mod tests {
                 assert!(body.contains(&call), "{path} calls {call}");
             }
         }
-        // The close asks that on the main thread without the runtime's lock, which other threads
-        // hold while they wait for the main thread (review of #1243).
+        // The close asks that on the main thread without the runtime's lock, which the main
+        // thread must not wait for (#1250, review of #1243).
         let native = include_str!("quick_panel.rs");
         let close = &native[native
             .find("pub fn close(app: &AppHandle, replaced: bool)")

@@ -508,8 +508,7 @@ final class QuickPanelTests: XCTestCase {
         c.apply(.close(cause: 0))
     }
 
-    /// `pointer_over` on entering and leaving,
-    /// only while the panel shows.
+    /// `pointer_over` on entering and leaving, only while the panel shows.
     func testPointerOver() throws {
         let c = makeController()
         open(c)
@@ -3120,6 +3119,7 @@ extension QuickPanelTests {
         XCTAssertEqual(showMotion(panel)?.duration, 0.18)
         clock.advance(1)
         XCTAssertTrue(panel.isVisible)
+        XCTAssertTrue(c.watchingScreens, "turned on again")
         XCTAssertEqual(running(c), [])
         XCTAssertEqual(clock.pending, 0)
         c.apply(.close(cause: 0))

@@ -1902,9 +1902,9 @@ pub mod mac {
             return;
         }
         // Before the close is queued: a card shown from here on ends the fade (`make_way`), and one
-        // shown before is found when the close runs. Without the runtime's lock: other threads hold
-        // it while they wait for the main thread (a menu item's text), so a wait for it here would
-        // never end (review of #1243).
+        // shown before is found when the close runs. Without the runtime's lock: the main thread
+        // must not wait for it, or a thread that held it while waiting for the main thread would
+        // never let go (#1250, review of #1243).
         FADING.store(!replaced, Ordering::SeqCst);
         let main = Main(app.clone());
         main.focus_box(false);
