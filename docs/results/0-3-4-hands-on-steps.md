@@ -31,7 +31,7 @@ that, only the owner's own exception for each failed step, in the candidate's re
 gate.
 
 On 23 December, before the candidate, run 51296234749, on PR 1272's branch at 346e0f6 (with PR 1198,
-without PR 1263), ended green on its two tries together, without the soak. The checks of N-7 to N-9
+without PR 1263; both are on `master` now), ended green on its two tries together, without the soak. The checks of N-7 to N-9
 were ok on its first try, and the Dock's (#1244), red or mixed in the four runs before, on both. It
 is not the candidate, so no step has passed. Two faults each turned a try of it red, and can again:
 
