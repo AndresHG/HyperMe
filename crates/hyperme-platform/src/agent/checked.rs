@@ -14,6 +14,7 @@ pub const OURS: u64 = fingerprint(&[
     include_bytes!("../agent.rs"),
     include_bytes!("checked.rs"),
     include_bytes!("group.rs"),
+    include_bytes!("../whole_file.rs"),
     include_bytes!("../../../hyperme-standin/src/contract.rs"),
     include_bytes!("../../../hyperme-standin/src/mcp_program.rs"),
     include_bytes!("../../../hyperme-standin/src/model.rs"),
