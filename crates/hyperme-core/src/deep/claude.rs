@@ -4,6 +4,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
+use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 
@@ -248,6 +249,7 @@ impl Claude {
             .into_iter()
             .filter_map(|path| resolve(&path).map(|real| (path, real)))
             .collect();
+        let pages = name == "Read" && (input.get("pages").is_some() || names_no_text(&real));
         let call = ToolCall {
             name,
             input,
@@ -260,6 +262,10 @@ impl Claude {
         let (answer, reason, step) = match decision {
             Decision::Allow => {
                 self.seen.allowed(call_id, name);
+                if pages {
+                    // Its pages may reach the agent without a line that HyperMe sees.
+                    self.seen.unreadable();
+                }
                 ("allow", "", step_of(name, input))
             }
             Decision::Ask(_) => {
@@ -270,7 +276,7 @@ impl Claude {
                 "deny",
                 why.words(),
                 Step::Refused {
-                    tool: name.to_owned(),
+                    tool: as_a_name(name),
                     why: Some(why),
                 },
             ),
@@ -307,6 +313,11 @@ impl Claude {
                 && request["input"] == call.input
                 && !call.requested;
             call.requested = true;
+            if !same {
+                // It may run as something else: a result of it ends the run.
+                call.allowed = false;
+                call.decision = Decision::Refuse(Refusal::Unreadable);
+            }
             same.then_some((call_id, call))
         });
         let Some((call_id, call)) = known else {
@@ -314,7 +325,7 @@ impl Claude {
             return vec![
                 send(&refused(id, Refusal::Unreadable.words())),
                 Effect::Step(Step::Refused {
-                    tool: request["tool_name"].as_str().unwrap_or_default().to_owned(),
+                    tool: as_a_name(request["tool_name"].as_str().unwrap_or_default()),
                     why: Some(Refusal::Unreadable),
                 }),
             ];
@@ -356,12 +367,24 @@ impl Claude {
         Vec::new()
     }
 
-    /// The results of calls: what the agent reads from here on.
+    /// The results of calls, and whatever else the agent reads from here on.
     fn answered(&mut self, message: &Value) -> Vec<Effect> {
         let mut effects = Vec::new();
+        if let Some(text) = message["message"]["content"].as_str() {
+            self.seen.answered("", text);
+        }
         for block in blocks(message) {
             if block["type"] != "tool_result" {
+                self.seen
+                    .answered("", &text_of(&Value::from(vec![block.clone()])));
+                if !comparable(block) {
+                    self.seen.unreadable();
+                }
                 continue;
+            }
+            let content = block["content"].as_array();
+            if !content.into_iter().flatten().all(comparable) {
+                self.seen.unreadable();
             }
             let id = block["tool_use_id"].as_str().unwrap_or_default();
             let text = text_of(&block["content"]);
@@ -383,7 +406,7 @@ impl Claude {
                     }
                 }
                 None => effects.push(Effect::Step(Step::Refused {
-                    tool: self.announced.get(id).cloned().unwrap_or_default(),
+                    tool: as_a_name(self.announced.get(id).map_or("", String::as_str)),
                     why: None,
                 })),
             }
@@ -511,9 +534,8 @@ impl AgentAdapter for Claude {
                         .zip(texts)
                         .map(|(question, text)| (question.text, Value::String(text)))
                         .collect();
-                    let mut input = call.input.clone();
-                    input["answers"] = Value::Object(answers);
-                    input
+                    // Not what else the agent wrote there, such as notes in the user's name.
+                    json!({"questions": call.input["questions"], "answers": answers})
                 })
             }
             _ => None,
@@ -658,6 +680,41 @@ fn blocks(message: &Value) -> impl Iterator<Item = &Value> {
         .as_array()
         .into_iter()
         .flatten()
+}
+
+/// Whether a block holds words alone, and not a page or a picture.
+fn comparable(block: &Value) -> bool {
+    let resource = &block["resource"];
+    match block["type"].as_str() {
+        Some("text") => block["text"].is_string(),
+        Some("resource") => resource["text"].is_string() && resource["blob"].is_null(),
+        _ => false,
+    }
+}
+
+/// Whether a path, as written or as it really is, is a PDF's or a picture's.
+fn names_no_text(real: &BTreeMap<String, PathBuf>) -> bool {
+    let kinds = ["pdf", "png", "jpg", "jpeg", "gif", "webp"];
+    let one = |path: &Path| {
+        let end = path.extension().unwrap_or_default();
+        kinds.iter().any(|kind| end.eq_ignore_ascii_case(kind))
+    };
+    real.iter()
+        .any(|(path, real)| one(Path::new(path)) || one(real))
+}
+
+/// A tool's name to show. The agent may call a tool that does not exist by any words, those of the
+/// task too: what cannot be a name is not shown.
+fn as_a_name(name: &str) -> String {
+    let named = name.len() <= 128
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "_-".contains(c));
+    if named {
+        name.to_owned()
+    } else {
+        String::new()
+    }
 }
 
 /// The text of a result's blocks. A block that is not text counts as written.

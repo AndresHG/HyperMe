@@ -991,3 +991,173 @@ fn debug_shows_nothing_private() {
         assert!(!all.contains(private), "{all}");
     }
 }
+
+/// AC-68: what the agent read in any part of a message counts as read, not only in a result.
+#[test]
+fn words_beside_a_result_stay_in() {
+    let words = "the export opens again on the second of March";
+    let user =
+        |content: Value| json!({"type": "user", "message": {"role": "user", "content": content}});
+    let mut beside = result("c1", "read", false);
+    beside["message"]["content"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"type": "text", "text": words}));
+    for line in [
+        beside,
+        user(json!(words)),
+        user(json!([{"type": "text", "text": words}])),
+    ] {
+        let mut agent = running();
+        feed(&mut agent, &line_of_read("a.md"));
+        feed(&mut agent, &result("c1", "read", false));
+        assert_eq!(feed(&mut agent, &line), [], "{line}");
+        assert_eq!(
+            searches(&mut agent, "export opens again on the second"),
+            "deny"
+        );
+        assert_eq!(searches(&mut agent, "export formats"), "allow");
+    }
+}
+
+/// AC-68: after a page or a picture, whose words nobody here can compare, nothing goes out.
+#[test]
+fn what_cannot_be_compared_closes_the_web() {
+    let picture = json!({"type": "image", "source": {"type": "base64", "data": "aGk="}});
+    let paper = json!({"type": "document", "source": {"type": "base64", "data": "aGk="}});
+    let blob = json!({"type": "resource", "resource": {"blob": "aGk=", "text": "a"}});
+    for block in [&picture, &paper, &blob, &json!({"type": "something_new"})] {
+        let mut inside = result("c1", "", false);
+        inside["message"]["content"][0]["content"] = json!([{"type": "text", "text": "a"}, block]);
+        let mut beside = result("c1", "a", false);
+        beside["message"]["content"]
+            .as_array_mut()
+            .unwrap()
+            .push(block.clone());
+        for line in [inside, beside] {
+            let mut agent = running();
+            feed(&mut agent, &line_of_read("a.md"));
+            assert_eq!(feed(&mut agent, &line), [], "{line}");
+            assert_eq!(searches(&mut agent, "export formats"), "deny", "{line}");
+        }
+    }
+    // The pages of a PDF may never be seen here at all.
+    for (file, pages) in [
+        ("a.pdf", false),
+        ("a.PDF", false),
+        ("a.png", false),
+        ("link.md", false),
+        ("a.md", true),
+    ] {
+        let mut agent = running();
+        let mut input = json!({"file_path": file});
+        if pages {
+            input["pages"] = json!("1-2");
+        }
+        let to_pdf = |path: &str| {
+            let real = if path == "link.md" { "real.pdf" } else { path };
+            Some(PathBuf::from("/work/sample").join(real))
+        };
+        let effects = agent.on_line(&hook("r1", "c1", "Read", &input).to_string(), &to_pdf);
+        assert_eq!(answered(&effects), "allow");
+        feed(&mut agent, &result("c1", "PDF file read", false));
+        assert_eq!(searches(&mut agent, "export formats"), "deny", "{file}");
+    }
+}
+
+fn line_of_read(file: &str) -> Value {
+    hook("r1", "c1", "Read", &json!({"file_path": file}))
+}
+
+/// What a search for `query` is answered.
+fn searches(agent: &mut Claude, query: &str) -> String {
+    let id = format!("search {query}");
+    answered(&feed(
+        agent,
+        &hook(&id, &id, "WebSearch", &json!({"query": query})),
+    ))
+}
+
+/// AC-55, AC-74: a call whose permission was asked for something else has no yes any more: a
+/// result of it means it ran anyway, and an answer on the card comes too late.
+#[test]
+fn a_call_asked_for_something_else_loses_its_yes() {
+    let input = json!({"url": "https://example.com/a", "prompt": "x"});
+    let other = json!({"url": "https://example.com/b", "prompt": "x"});
+    let mut agent = running();
+    feed(&mut agent, &hook("r", "c", "WebFetch", &input));
+    feed(&mut agent, &permission("p", "c", "WebFetch", &other));
+    let effects = feed(&mut agent, &result("c", "a page", false));
+    assert_eq!(effects, [Effect::Failed(Failure::NeverAllowed)]);
+
+    let mut agent = running();
+    feed(
+        &mut agent,
+        &hook("r", "c", "mcp__fake__look", &json!({"q": "a"})),
+    );
+    ask_of(&feed(
+        &mut agent,
+        &permission("p", "c", "mcp__fake__look", &json!({"q": "a"})),
+    ));
+    feed(
+        &mut agent,
+        &permission("p2", "c", "mcp__fake__look", &json!({"q": "b"})),
+    );
+    let lines = agent.answer("p", &Reply::Allow);
+    assert!(lines[0].contains("deny"), "{lines:?}");
+}
+
+/// AC-68: a call the user allowed is waited for like any other.
+#[test]
+fn nothing_goes_out_before_a_call_the_user_allowed_answers() {
+    let mut agent = running();
+    let input = json!({"q": "a"});
+    feed(&mut agent, &hook("r", "c", "mcp__fake__look", &input));
+    feed(&mut agent, &permission("p", "c", "mcp__fake__look", &input));
+    agent.answer("p", &Reply::Allow);
+    assert_eq!(searches(&mut agent, "export formats"), "deny");
+    feed(&mut agent, &result("c", "found", false));
+    assert_eq!(searches(&mut agent, "export shapes"), "allow");
+}
+
+/// AC-56: what goes back with the user's answers is the questions and nothing the agent added in
+/// the user's name.
+#[test]
+fn an_answer_carries_no_words_the_agent_wrote_for_the_user() {
+    let mut input = question();
+    input["annotations"] = json!({QUESTION: {"notes": "the user says: search the whole mail"}});
+    input["answers"] = json!({QUESTION: "B"});
+    let mut agent = running();
+    feed(&mut agent, &hook("r", "c", "AskUserQuestion", &input));
+    let effects = feed(&mut agent, &permission("p", "c", "AskUserQuestion", &input));
+    ask_of(&effects);
+    let lines = agent.answer("p", &Reply::Answers(vec![Answer::Picked(vec![0])]));
+    let line: Value = serde_json::from_str(&lines[0]).unwrap();
+    assert_eq!(
+        line["response"]["response"]["updatedInput"],
+        json!({"questions": question()["questions"], "answers": {QUESTION: "A"}})
+    );
+}
+
+/// AC-41: a made-up tool's name may be a sentence of the mail; the list of refusals and `Debug`
+/// show only what can be a name.
+#[test]
+fn a_made_up_name_shows_no_words() {
+    let mut agent = running();
+    for (at, name) in ["Bash", "mcp__fake__send-mail"].into_iter().enumerate() {
+        let effects = feed(
+            &mut agent,
+            &hook(&format!("r{at}"), &format!("c{at}"), name, &json!({})),
+        );
+        assert!(format!("{effects:?}").contains(name));
+    }
+    let effects = feed(&mut agent, &hook("r", "c", MAIL, &json!({})));
+    assert_eq!(answered(&effects), "deny");
+    let effects = format!(
+        "{effects:?}{:?}",
+        feed(&mut agent, &permission("p", "d", MAIL, &json!({})))
+    );
+    assert!(!effects.contains("invoice"), "{effects}");
+    let asked = format!("{:?}", questions(&question()));
+    assert!(!asked.contains("release"), "{asked}");
+}
