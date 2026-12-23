@@ -91,6 +91,8 @@ the real Claude Code on this Mac, in place of Anthropic. Fixtures are invented.
 - **As built (23 December):** the check is behind `hyperme-standin`'s feature `contract`, so that crate's other users do
   not build all of `hyperme-platform`; CI turns it on in a step of its own. The fake MCP server is
   `mcp_program.rs`. Each row has a fault of the fake agent that breaks it, and a test that goes through them all.
+  Two rows came from slice 2's reviews: a PDF or a picture closes the user's servers and does not end the run, and so
+  does a PDF without its ending, unless it is read as plain words or not at all.
   The agent is started with tokio's `process`, which brings one small crate
   (`signal-hook-registry`, MIT OR Apache-2.0). Unix only: Windows needs job objects in place of groups.
 - **From slice 1's review, two rows more in the contract check:** Grep prints line numbers when `-n` is left out
