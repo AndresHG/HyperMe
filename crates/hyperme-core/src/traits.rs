@@ -138,6 +138,13 @@ pub trait Microphone {
     fn start(&mut self) -> Result<(), Error>;
     fn stop(&mut self);
 
+    /// Lets one of HyperMe's own sounds, `length` long, be heard while recording. False when it
+    /// must not play: the output is muted for the dictation and something else is playing on it
+    /// (#1233 AC-6). A microphone that mutes nothing has nothing to do.
+    fn hear_sound(&mut self, _length: std::time::Duration) -> bool {
+        true
+    }
+
     /// How long ago the first sample since the last start was captured (spec 25 AC-2: the first
     /// callback's arrival less its buffer length), read on the microphone's own clock (#1224).
     /// Asked once, when the first frame reaches the dictation, so the caller's clock and the
@@ -344,11 +351,13 @@ pub trait FieldWatcher: Send + Sync {
     fn stop(&self);
 }
 
-/// The start and stop sounds (R-32).
+/// The start and stop sounds (R-32), and the warning before the maximum length (R-7).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Sound {
     Start,
     Stop,
+    /// Ten seconds are left (#1233): one tone, [`crate::audio::WARNING_HZ`].
+    Ending,
 }
 
 /// Plays a sound without blocking.

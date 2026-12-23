@@ -1451,4 +1451,40 @@ for stored in laid block; do
     fail "the paragraphs test says $want for the $stored text (it printed: $(echo "$out" | tr '\n' ' '))"
   fi
 done
+# #1233 AC-3: the countdown is ok only complete, in order, without bars and at one width.
+count_looks() { # <jq change to the ten looks> <what follows them>
+  jq -nc "[{kind:\"recording\",label:\"\",width:120,bars:true}]
+    + ([range(10; 0; -1) | {kind:\"recording\",label:(\"0:\" + (if . < 10 then \"0\" else \"\" end) + tostring),width:120,bars:false}] | $1)
+    + $2"
+}
+counted=""
+after='[{kind:"working",label:"",width:120,bars:true}]'
+for change in . '.[:9]' 'reverse' '.[3].width = 140' '.[3].bars = true' '.[3].kind = "locked"'; do
+  if (setup countdown > /dev/null; countdown_verdict "$(count_looks "$change" "$after")" recording); then counted="${counted}y"; else counted="${counted}n"; fi
+done
+if (setup countdown > /dev/null; countdown_verdict "$(count_looks . '[]')" recording); then counted="${counted}y"; else counted="${counted}n"; fi
+if (setup countdown > /dev/null; countdown_verdict "$(count_looks . "$after")" locked); then counted="${counted}y"; else counted="${counted}n"; fi
+# The hands-free pill's own ten seconds, all of the locked kind, are taken.
+locked=$(count_looks . "$after" | jq -c 'map(if .kind == "recording" then .kind = "locked" else . end)')
+if (setup countdown > /dev/null; countdown_verdict "$locked" locked); then counted="${counted}y"; else counted="${counted}n"; fi
+if [ "$counted" = ynnnnnnny ]; then
+  pass "the countdown check needs each second in order, no bars, one width, its own kind and an end"
+else
+  fail "the countdown check needs each second in order, no bars and one width and an end ($counted, not ynnnnnnny)"
+fi
+# What the countdown tests keep of each dictation: how it ended and how long the insert took.
+inserts=$(
+  setup inserts > /dev/null
+  sqlite3 "$work/data/history/history.sqlite3" "
+    CREATE TABLE trace (id INTEGER, outcome TEXT);
+    CREATE TABLE span (trace_id INTEGER, name TEXT, duration_us INTEGER);
+    INSERT INTO trace VALUES (1, 'pasted'), (2, 'copied');
+    INSERT INTO span VALUES (1, 'insert', 4200), (2, 'speech', 9000), (2, 'insert', 251000);"
+  insert_times | command paste -sd ',' -
+)
+if [ "$inserts" = "pasted 4,copied 251" ]; then
+  pass "#1233: each dictation's outcome and insert time are read from its trace"
+else
+  fail "#1233: each dictation's outcome and insert time are read from its trace (read: $inserts)"
+fi
 exit "$total_failures"

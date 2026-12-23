@@ -1222,6 +1222,7 @@ async fn show_statuses(app: AppHandle, mut statuses: mpsc::UnboundedReceiver<Sta
         }
         match status {
             Status::Transcribing if released.is_none() => released = Some(Instant::now()),
+            Status::Ending { left_s, .. } => bubble_countdown(&app, left_s as u8),
             Status::Done { .. } => {
                 if let Some(at) = released.take() {
                     let ms = at.elapsed().as_millis() as u64;
@@ -1425,6 +1426,19 @@ fn bubble_level(app: &AppHandle, gate: &mut crate::native_bubble::LevelGate, lev
     let _ = app.run_on_main_thread(move || {
         crate::native_bubble::mac::with_native(|b| {
             hyperme_platform::native_bubble::Bubble::set_level(b, level);
+        });
+    });
+}
+
+/// The last seconds of a dictation, in Hyper's own pill (#1233). On the main thread in order with
+/// the activities, so a dictation that has ended has already taken the countdown away.
+fn bubble_countdown(app: &AppHandle, left_s: u8) {
+    if !crate::native_bubble::mac::active() {
+        return;
+    }
+    let _ = app.run_on_main_thread(move || {
+        crate::native_bubble::mac::with_native(|b| {
+            hyperme_platform::native_bubble::Bubble::set_countdown(b, left_s);
         });
     });
 }
