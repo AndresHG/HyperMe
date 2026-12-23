@@ -168,7 +168,8 @@ ok() { say "ok $1"; }
 # not_ok <test> [why]: the why goes on a comment line of its own, so the test keeps its name.
 not_ok() {
   say "not ok $1"
-  if [ -n "${2:-}" ]; then say "#   $(echo "$2" | tr '\n' ' ')"; fi
+  # No space at the end: awaited, not_reported and tracking_body match a whole line (issue 1285).
+  if [ -n "${2:-}" ]; then say "#   $(printf '%s' "$2" | tr '\n' ' ')"; fi
   failures=$((failures + 1))
 }
 
