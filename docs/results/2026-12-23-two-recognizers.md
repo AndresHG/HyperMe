@@ -5,8 +5,8 @@ live? Apple says it "normally limits simultaneous analyses to a conservative num
 
 **Result, for Spanish, English and both together, on this Mac.** Yes. Two and three recognizers ran at the same time, live, with no error, the same
 accuracy as one alone and the same delay. We did not find the limit: 24 at once also ran, for 40 s, same language, one program. The first grey words come about 0.6 s after
-they are said, but only with Apple's "fast results" option; without it they come in blocks, up to 11 s late. **Final text is slow**: a middle value of
-6 s when people take turns, and up to a minute when someone talks without a pause.
+they are said, but only with Apple's "fast results" option; without it they come in blocks, up to 11 s late in Spanish and 4 s in English. **Final text is slow in Spanish**: a middle value of
+6 s when people take turns, and up to a minute when someone talks without a pause. In English it is about 3 s, and 6 to 7 s at the 95th percentile.
 
 The night runs were Spanish only. The owner allowed Apple's English model in the morning, and the English half is in
 ["English, and both languages"](#english-and-both-languages-the-morning-run). There, reading 30 seconds of sound in both languages told Spanish from English
