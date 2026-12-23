@@ -1034,7 +1034,10 @@ window_at() {
 keep_missing_panel() {
   local to="$work/look/no-panel-$2"
   mkdir -p "$to"
-  cp "$work/gesture-before.tsv" "$to/windows-at-click.tsv" 2> /dev/null
+  # click_hyper makes no click when Hyper is not at rest: the last list is then an older gesture's.
+  if [ "${last_gesture:-}" = "click ${hyper_at:-}" ]; then
+    cp "$work/gesture-before.tsv" "$to/windows-at-click.tsv" 2> /dev/null
+  fi
   rw list > "$to/windows.tsv" 2> /dev/null
   screencapture -x -o "$to/screen.png" 2> /dev/null
   {
