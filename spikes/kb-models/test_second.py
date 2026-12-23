@@ -67,12 +67,7 @@ class Second(unittest.TestCase):
         self.assertEqual(o.getvalue().count("| 4 |"), 6); self.assertIn("USD 0.29 in all", o.getvalue())
 
     def test_run_sh_second_starts_this_program_and_nothing_else_is_taken(self):
-        with mock.patch.object(compare, "HERE", REAL):
-            real = subprocess.run
-            for word, ran in ("second", "second.py run"), ("other", None):
-                with mock.patch.object(subprocess, "run", lambda a, **k: real([*a, word], **k)):
-                    d, r = test_compare.Tests.shell(self, '{"openrouter": "sk-or-MINE"}')
-                self.assertEqual((d / "args").read_text().splitlines()[-1] if ran else (d / "args").exists(), ran or False); self.assertEqual((d / "asked").exists(), bool(ran))
+        self.assertEqual(test_compare.Tests.shell(self, "second"), ["second.py ready", "second.py run"]); self.assertEqual(test_compare.Tests.shell(self, "other"), [])
 
 
 if __name__ == "__main__":

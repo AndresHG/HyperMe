@@ -4,7 +4,7 @@
 
   compare.py check    what it would send and cost, worked out on this Mac; sends nothing
   compare.py ready    the same texts, providers and prices as when this was written? asks OpenRouter's public list, without a key
-  compare.py run      (through run.sh) takes the key, then runs alone; start it again to go on where it stopped
+  compare.py run      (through run.sh) asks for the key, then runs alone; start it again to go on where it stopped
   compare.py report   prints the numbers
 
 It uses the pilot's own prompt, form and code for saving facts. It can read nothing but the invented texts:
@@ -438,9 +438,9 @@ def main(argv):
             report()
         else:
             texts()
-            key = "" if sys.stdin.isatty() else sys.stdin.readline(500).strip()  # from run.sh's pipe
-            if not key.startswith("sk-or-"):
-                key = getpass.getpass("No OpenRouter key came from HyperMe's entry. OpenRouter key (it is not shown or kept): ").strip()
+            if not sys.stdin.isatty():  # without a terminal getpass would show the key
+                raise pilot.Stop("start it in a terminal: it asks for the key there")
+            key = getpass.getpass("Paste the OpenRouter key and press Enter (it is not shown, and kept in memory only): ").strip()
             if not key.startswith("sk-or-") or not key.isascii() or not key.isprintable():
                 raise pilot.Stop("that is not an OpenRouter key: nothing was sent")
             print("Running. You can leave it alone; Ctrl-C stops it, and starting it again goes on from there. It can take some hours.\nWithin a few minutes each model should say: it answers.", flush=True)

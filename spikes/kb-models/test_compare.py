@@ -6,7 +6,7 @@ from pathlib import Path
 from unittest import mock
 import compare
 pilot = compare.pilot
-KEY = "sk-or-test-SECRET"
+KEY, REAL = "sk-or-test-SECRET", compare.HERE
 
 
 class Server:
@@ -228,32 +228,23 @@ class Tests(unittest.TestCase):
             if p.is_file(): self.assertNotIn(KEY, p.read_text(), p.name)
         self.assertNotIn(KEY, " ".join(self.said))
 
-    def shell(self, entry, code=0, ready=0, **env):
+    def shell(self, *words, ready=0):
         """Runs run.sh with stand-ins for every program it calls. Nothing real is asked for a key."""
-        t = tempfile.TemporaryDirectory(); self.addCleanup(t.cleanup); d = Path(t.name); (d / "entry").write_text(entry)
-        for name, body in (("security", f'echo "$@" >> {d}/asked; cat {d}/entry; exit {code}'), ("caffeinate", f"env > {d}/env-caffeinate"),
-                           ("python3", f'echo "$@" >> {d}/args; env > {d}/env-$2; [ "$2" = ready ] && exit {ready}; cat > {d}/stdin')):
+        t = tempfile.TemporaryDirectory(); self.addCleanup(t.cleanup); d = Path(t.name)
+        for name, body in (("security", f"touch {d}/asked"), ("caffeinate", "true"), ("python3", f'echo "$@" >> {d}/args; [ "$2" = ready ] && exit {ready}; exit 0')):
             (d / name).write_text("#!/bin/bash\n" + body + "\n"); (d / name).chmod(0o755)
-        r = subprocess.run(["/bin/bash", str(compare.HERE / "run.sh")], capture_output=True, text=True, cwd=t.name, env={"PATH": f"{d}:{os.environ['PATH']}", "HOME": t.name, **env})
-        return d, r
+        subprocess.run(["/bin/bash", str(REAL / "run.sh"), *words], capture_output=True, cwd=t.name, env={"PATH": f"{d}:{os.environ['PATH']}", "HOME": t.name})
+        self.assertFalse((d / "asked").exists(), "the keychain is never read")
+        return (d / "args").read_text().splitlines() if (d / "args").exists() else []
 
-    def test_only_the_openrouter_key_reaches_the_program_and_the_entry_is_only_read(self):
-        entry = '{"groq": "gsk-OTHER", "openrouter": "sk-or-MINE", "anthropic": "sk-ant-OTHER"}'
-        for e, code, want in ((entry, 0, "sk-or-MINE\n"), ('{"groq": "gsk-OTHER"}', 0, ""), ('{"openrouter": {"a": "gsk-OTHER"}}', 0, ""), ("", 128, ""), ("not json gsk-OTHER", 0, "")):
-            for env in ({}, {"key": "x", "SHELLOPTS": "allexport:xtrace", "CDPATH": "/tmp"}):
-                with self.subTest(e, env=env):
-                    d, r = self.shell(e, code, **env)
-                    self.assertEqual((d / "asked").read_text(), "find-generic-password -s HyperMe -a HyperMe keys -w\n")
-                    self.assertEqual((d / "stdin").read_text(), want)
-                    seen = r.stdout + r.stderr + "".join(p.read_text() for p in d.glob("env-*")) + (d / "args").read_text()
-                    self.assertNotIn("OTHER", seen); self.assertNotIn("MINE", seen)
-        d, _ = self.shell(entry, ready=1); self.assertFalse((d / "asked").exists(), "a failed check comes before the key")
+    def test_run_sh_checks_first_and_never_reads_the_keychain(self):
+        self.assertEqual(self.shell(), ["compare.py ready", "compare.py run"]); self.assertEqual(self.shell(ready=1), ["compare.py ready"])
+        self.assertNotIn("find-generic-password", "".join((REAL / f).read_text() for f in ("run.sh", "compare.py", "second.py")))
 
-    def test_the_key_from_the_pipe_is_used_and_the_prompt_is_the_fallback(self):
-        from io import StringIO
-        for piped, typed, used in (("sk-or-a\n", 0, "sk-or-a"), ("", 1, "sk-or-b"), ("gsk-x\n", 1, "sk-or-b")):
-            with self.subTest(piped), mock.patch.object(sys, "stdin", StringIO(piped)), mock.patch.object(compare.getpass, "getpass", return_value="sk-or-b") as ask, mock.patch.object(compare, "report"), mock.patch.object(compare, "run", return_value={"m": "done"}) as run, mock.patch("builtins.print"):
-                self.assertEqual(compare.main(["run"]), 0); self.assertEqual(ask.call_count, typed); run.assert_called_once_with(used)
+    def test_the_key_is_asked_for_and_only_in_a_terminal(self):
+        for tty, typed, sent in ((True, "sk-or-b\n", True), (True, "gsk-x", False), (False, "sk-or-b", False)):
+            with self.subTest(tty=tty, typed=typed), mock.patch.object(sys, "stdin", mock.Mock(isatty=lambda: tty)), mock.patch.object(compare.getpass, "getpass", return_value=typed) as ask, mock.patch.object(compare, "report"), mock.patch.object(compare, "run", return_value={"m": "done"}) as run, mock.patch("builtins.print"):
+                self.assertEqual(compare.main(["run"]), 0 if sent else 1); self.assertEqual(ask.call_count, int(tty)); self.assertEqual([c.args for c in run.call_args_list], [("sk-or-b",)] if sent else [])
 
     def test_the_report_and_the_check_run(self):
         from contextlib import redirect_stdout; from io import StringIO
