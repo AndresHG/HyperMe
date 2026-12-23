@@ -22,6 +22,9 @@ live::secure_field_is_silent
 # AC-31: window captures of the bubble, the pill and the answer card match their approved images
 # in rig/look/.
 live::native_look
+# #1233 AC-3: a dictation held to its limit counts its last seconds down in Hyper's own pill, read
+# from captures of its window, which keeps its size.
+live::bubble_countdown
 # #1028: a real click on the app's Dock tile, a real ⌘Tab and a real click on Home keep Home's open
 # correction; a Dock click brings a minimised Home
 # back, and the app opened again with Home closed shows Home at its home page.

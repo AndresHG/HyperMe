@@ -46,6 +46,9 @@ jobs:
           sh scripts/rig-ledger.sh --ci-folder lint
           sh scripts/rig-ledger.sh --record-shell scripts/test-rig-ledger.sh --runner lint
           sh scripts/rig-ledger.sh --check-tags
+      # Here for the same reason: these files change in documentation-only pull requests.
+      - name: themes, gates and how-we-work files
+        run: sh scripts/check-structure.sh
 
       # The reports this job made, for the test rig's ledger (`scripts/rig-ledger.sh --from-ci`,
       # issue 764). Also on a red run: the ledger reads a failure as failed, never as missing.
@@ -119,9 +122,12 @@ jobs:
       - name: Replay suite, release symbols and key-down scripts (spec 671, AC-5 to AC-7)
         run: |
           shellcheck scripts/replay-suite.sh scripts/release-symbols.sh scripts/test-release-symbols.sh \
-            scripts/keydown-turns.sh scripts/test-keydown-turns.sh
+            scripts/keydown-turns.sh scripts/test-keydown-turns.sh \
+            scripts/mic-first-sample.sh scripts/test-mic-first-sample.sh
           sh scripts/rig-ledger.sh --record-shell scripts/test-release-symbols.sh --runner scripts-linux
           sh scripts/rig-ledger.sh --record-shell scripts/test-keydown-turns.sh --runner scripts-linux
+          # Issue 1224 AC-6: the idle-gap run's report and refusals, on made-up inputs.
+          sh scripts/rig-ledger.sh --record-shell scripts/test-mic-first-sample.sh --runner scripts-linux
 
       # The reports this job made, for the test rig's ledger (`scripts/rig-ledger.sh --from-ci`,
       # issue 764). Also on a red run: the ledger reads a failure as failed, never as missing.

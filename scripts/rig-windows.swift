@@ -14,6 +14,9 @@
 //       One line for scripts/rig-live-lib.sh's look_verdict (spec 671 AC-31): `diff N TOTAL`, the
 //       pixels whose red, green, blue or alpha differ by more than 24 of 255, of all; `size WxH
 //       WxH` when the two differ in size; `no-capture` or `no-approved` when one cannot be read.
+//   swift scripts/rig-windows.swift words FILE.png…
+//       The words macOS's own text recogniser reads in each image, one line an image (#1233: the countdown in
+//       Hyper's pill). The image is read four times larger: the digits are 13 points tall.
 //   rig-windows frames PID SECONDS OUT.tsv
 //       Spec 1049, slice 1: the frame sampler of live::panel_follows_drag (AC-6). For SECONDS, at
 //       60 a second (the runner display's rate), Hyper's window (the app's square window of 64 to
@@ -32,6 +35,7 @@ import AppKit
 import CoreGraphics
 import Foundation
 import ImageIO
+import Vision
 
 func list() {
     let options: CGWindowListOption = [.optionAll]
@@ -108,6 +112,32 @@ func colours(_ path: String, skipTop: Int) {
         i += 4
     }
     print(seen.count)
+}
+
+func words(_ path: String) {
+    guard let source = CGImageSourceCreateWithURL(URL(fileURLWithPath: path) as CFURL, nil),
+          let image = CGImageSourceCreateImageAtIndex(source, 0, nil),
+          let context = CGContext(data: nil, width: image.width * 4, height: image.height * 4,
+                                  bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else {
+        FileHandle.standardError.write("cannot read \(path)\n".data(using: .utf8)!)
+        exit(1)
+    }
+    let all = CGRect(x: 0, y: 0, width: context.width, height: context.height)
+    context.setFillColor(CGColor(gray: 0, alpha: 1))
+    context.fill(all)
+    context.interpolationQuality = .high
+    context.draw(image, in: all)
+    let request = VNRecognizeTextRequest()
+    request.recognitionLevel = .accurate
+    request.usesLanguageCorrection = false
+    do {
+        try VNImageRequestHandler(cgImage: context.makeImage()!).perform([request])
+    } catch {
+        FileHandle.standardError.write("\(error)\n".data(using: .utf8)!)
+        exit(1)
+    }
+    print((request.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(separator: " "))
 }
 
 /// The bounds of these windows, top-left points, in one call to the window server.
@@ -218,8 +248,9 @@ case "frames" where arguments.count == 5:
     frames(pid: pid, seconds: seconds, out: arguments[4])
 case "colours" where arguments.count == 3: colours(arguments[2], skipTop: 0)
 case "colours" where arguments.count == 4: colours(arguments[2], skipTop: Int(arguments[3]) ?? 0)
+case "words" where arguments.count >= 3: arguments.dropFirst(2).forEach(words)
 case "compare" where arguments.count == 4: compare(arguments[2], arguments[3])
 default:
-    FileHandle.standardError.write("usage: rig-windows.swift list | colours FILE.png [SKIP_TOP] | compare CAPTURE.png APPROVED.png | frames PID SECONDS OUT.tsv\n".data(using: .utf8)!)
+    FileHandle.standardError.write("usage: rig-windows.swift list | words FILE.png… | colours FILE.png [SKIP_TOP] | compare CAPTURE.png APPROVED.png | frames PID SECONDS OUT.tsv\n".data(using: .utf8)!)
     exit(2)
 }

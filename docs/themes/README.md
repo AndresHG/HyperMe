@@ -46,7 +46,7 @@ Every theme file has these six sections, with these headings, in this order
 
 The owner's feedback list is kept in the coordinator's private notes (the memory note named
 `owner-feedback-notepad`), outside this repository on purpose: it holds his own words, and the
-repository is public. Nothing on it is built until he says "trigger the feedback". A theme file
+repository is public. He started it on 17 December 2026; the coordinator hands its items out in order. A theme file
 may name an item on it, never copy it. A thread that needs an item asks the coordinator.
 
 The gates that read these files are defined in [`.claude/agents/`](../../.claude/agents):

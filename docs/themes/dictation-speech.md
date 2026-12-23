@@ -16,6 +16,16 @@ how Hyper shows that it is listening ([hyper-panel-look.md](hyper-panel-look.md)
 - When a microphone HyperMe chose in place of a Bluetooth headset gives only digital silence,
   the dictation moves to the next microphone and the user is told (the owner, 10 December 2026,
   by button: "Saltar y avisarme"; [#832](https://github.com/AndresHG/hyperme/issues/832)).
+- A dictation may last 5 minutes, and its last 10 seconds are counted down in the pill with one
+  soft sound (the owner, 22 December 2026, by button: "5 minutos y aviso antes";
+  [#1233](https://github.com/AndresHG/hyperme/issues/1233)). It was 2 minutes with no warning. The
+  sound is one pure tone that the engine takes out of the audio it sends and keeps
+  (`core::audio::Notch`); with the output muted it plays only when nothing else does. A USB
+  headset that is one device for microphone and output always reads as in use, so its countdown is
+  silent while muting is on.
+- A long dictation waits a little longer for its cleaned text instead of being pasted raw (the
+  owner, 22 December 2026, by button: "Esperar un poco más";
+  [#1234](https://github.com/AndresHG/hyperme/issues/1234)): spec 25, R-12.
 - Cloud speech and language models first; no local models for dictation in version 1 (owner,
   24 November 2026, [CLAUDE.md](../../CLAUDE.md)).
 - Spanish and English, one language per dictation, detected automatically; mixed sentences are
@@ -187,6 +197,12 @@ how Hyper shows that it is listening ([hyper-panel-look.md](hyper-panel-look.md)
   "keeps failing" notice, which no longer counts limited cleanups. Chat, mail and voice edits on
   the limited model fail at once with the limit's words, as they have no fallback of their own
   (spec 381 R-28) or use cleanup's.
+- No code waits for the main thread while it holds the runtime's lock (`runtime::lock`), because
+  the main thread takes that lock too: Tauri's menu setters and window getters post to it and
+  wait with no timeout. Take a handle out under the lock, let the lock go, then call. The menu's
+  status line goes through `runtime::set_status`, which never leaves an older text over a newer
+  one. A source check in `main.rs` holds this
+  ([#1250](https://github.com/AndresHG/hyperme/issues/1250)).
 
 ## Open questions
 
@@ -203,10 +219,10 @@ how Hyper shows that it is listening ([hyper-panel-look.md](hyper-panel-look.md)
     headset went in its case and reconnected, a dictation with its first word.
   - That speech sometimes mishears the name "Hyper", so a command is pasted as text, is known.
     No issue: it is tracked in the
-    [owner's feedback list](README.md#the-owners-feedback-list), and waits for his feedback round.
+    [owner's feedback list](README.md#the-owners-feedback-list).
   - The owner's feedback of 9 December 2026: words from his personal dictionary and proper nouns
-    ("Linear", "Hyper") still come out wrong. Tracked in the same feedback list; not to be built
-    until he triggers it.
+    ("Linear", "Hyper") still come out wrong. Tracked in the same feedback list, started
+    on 17 December 2026.
   **Unverified:** the lid read has never run with the lid really closed, and whether a closed
   lid's microphone still lists is unknown; the silence check (#723) leaves such a microphone
   within the dictation either way. Also unverified: that a Studio Display's microphone reports
@@ -224,7 +240,13 @@ how Hyper shows that it is listening ([hyper-panel-look.md](hyper-panel-look.md)
   **Unverified:** the real state after a signer change and a real grant; they wait for the
   owner's sitting at the end of 0.3.1. Also unverified: whether a probe tap sees keys after a
   grant made while HyperMe runs, or only after a reopen (the card says to reopen).
-- Key-down to recording is over budget ([#441](https://github.com/AndresHG/hyperme/issues/441)); the slowest tenth of dictations misses
+- Key-down to recording is over budget ([#441](https://github.com/AndresHG/hyperme/issues/441)). Until #1224 the log measured the first 20 ms
+  frame, about 21 ms after the first captured sample that spec 25 AC-2 names. The owner chose on
+  22 December 2026 to log the first sample and set the target from real use; the coordinator set
+  the count that day at 100 dictations, about two weeks, from the next release on
+  ([research](../research/2026-12-22-mic-start.md)). Twenty taps on an idle microphone that day: first
+  sample 57 ms at the median and 110 ms at the 90th, 54.5 and 76 ms without the four taps under load
+  ([results](../results/2026-12-22-mic-first-sample.md)). The slowest tenth of dictations misses
   800 ms ([#631](https://github.com/AndresHG/hyperme/issues/631)).
 - Cleaning text in pieces while the user speaks ([#220](https://github.com/AndresHG/hyperme/issues/220),
   [research](../research/2026-12-01-streaming-cleanup.md)).
@@ -264,6 +286,10 @@ how Hyper shows that it is listening ([hyper-panel-look.md](hyper-panel-look.md)
   running out mid-session is not tested yet, with the release-to-text time above
   ([#1053](https://github.com/AndresHG/hyperme/issues/1053)). The live check on the owner's key
   waits on him ([#1051](https://github.com/AndresHG/hyperme/issues/1051)).
+- The cleanup deadline of a long dictation (250 ms more per 100 words, 3.25 s at most;
+  [#1233](https://github.com/AndresHG/hyperme/issues/1233)) rests on a line drawn from 527
+  dictations of at most about 330 words (309 ms + 1.6 ms a word). Not proven for longer ones:
+  check the trace numbers of real long dictations before calling it right.
 - Sound very quiet for a few seconds after a dictation, with a Bluetooth headset
   ([#1075](https://github.com/AndresHG/hyperme/issues/1075)): not reproduced on 0.3.2 on
   20 December 2026, with the headset's conversation feature already off and HyperMe's mute on or
@@ -281,7 +307,7 @@ how Hyper shows that it is listening ([hyper-panel-look.md](hyper-panel-look.md)
 
 | Measure | Target | Measured by |
 | --- | --- | --- |
-| Key-down to recording | under 50 ms | the trace store; `scripts/gate-391.sh` |
+| Key-down to recording | under 50 ms (to be restated from real use of `first_sample_ms`, owner, 22 December 2026; 100 dictations) | the trace store's `first_sample_ago_us` and `timing.tsv`'s `first_sample_ms` (#1224); `scripts/gate-391.sh`; the idle-gap run `scripts/mic-first-sample.sh` |
 | Key release to cleaned text | under 800 ms | the trace store; `crates/hyperme-quality` |
 
 Idle memory and CPU are in [platform-build-tests.md](platform-build-tests.md).

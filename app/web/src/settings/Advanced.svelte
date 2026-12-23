@@ -86,7 +86,7 @@
     </div>
   {/if}
   <div class="row" data-words="cleanup deadline raw">
-    <div class="what">Cleanup deadline (ms)<small>After it, the raw transcript is pasted.</small></div>
+    <div class="what">Cleanup deadline (ms)<small>After it, the raw transcript is pasted. Long dictations get up to 1750 ms more.</small></div>
     <Setting section="cleanup" key="deadline_ms" field="deadline_ms" type="number" min={100} max={10000} />
   </div>
   <div class="row" data-words="minimum hold tap">

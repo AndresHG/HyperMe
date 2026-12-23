@@ -22,7 +22,8 @@ goes to the critic if you can, and always before a look is shown to the owner.
   area the change belongs to.
 - Screenshots made by a machine: the page tests' images (`app/ui-tests`), or images the
   verifier took from a test copy. Light and dark, and with reduced motion or reduced
-  transparency where the change touches them.
+  transparency where the change touches them. At the default size and the smallest one.
+- The reference the owner or the issue named, if there is one.
 - The diff, to read the styles behind what you see.
 
 If there is no screenshot of the changed state, say so and stop: a look is not judged from the
@@ -40,6 +41,12 @@ code alone. Ask the caller for the image, or name the missing page test.
 6. **Words.** Plain, short, the same word for the same thing as the pages around it. The
    assistant is "Hyper"; the app is "HyperMe".
 7. **Consistency.** Does the same element look or sit differently on a neighbouring page?
+8. **Sizes and real content.** The smallest window or panel the user can make, long names and
+   subjects, a full list and an empty one, Spanish as well as English: nothing overlaps, is cut
+   without a way to read it, or moves under the pointer on hover.
+9. **The reference.** If the owner named a product or an image to follow, or the issue does, set
+   the screenshot beside it and say what differs. If a new page or component names none, say so
+   under `Not covered by a rule`.
 
 ## What you answer
 

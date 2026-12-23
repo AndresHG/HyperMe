@@ -17,7 +17,7 @@ use hyperme_core::traits::{
     History, Inserter, LiveSession, Microphone, Sound, Sounds, SpeechProvider, TimingLine,
     TimingLog, Transcript,
 };
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 use tokio::sync::{mpsc, watch};
 use tokio::time::{Instant, sleep};
 use tracing::instrument::WithSubscriber;
@@ -28,6 +28,8 @@ use tracing_subscriber::layer::SubscriberExt;
 pub struct Log {
     start: Instant,
     entries: Arc<Mutex<Vec<(Duration, String)>>>,
+    /// The microphone's output is muted and something plays on it (#1233 AC-6).
+    pub output_busy: Arc<AtomicBool>,
 }
 
 impl Log {
@@ -35,6 +37,7 @@ impl Log {
         Log {
             start: Instant::now(),
             entries: Arc::default(),
+            output_busy: Arc::default(),
         }
     }
 
@@ -100,6 +103,18 @@ impl Microphone for FakeMic {
 
     fn stop(&mut self) {
         self.log.push("mic stop");
+    }
+
+    fn hear_sound(&mut self, length: Duration) -> bool {
+        self.log
+            .push(format!("output back {} ms", length.as_millis()));
+        !self.log.output_busy.load(Ordering::SeqCst)
+    }
+
+    /// #1224: its first sample was captured 21 ms before the first frame, as with two
+    /// 512-frame buffers at 48 kHz.
+    fn first_sample_ago(&self) -> Option<Duration> {
+        Some(Duration::from_millis(21))
     }
 }
 
