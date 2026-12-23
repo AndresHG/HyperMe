@@ -1,0 +1,200 @@
+//! New pages and merges (spec 12, AC-10, the parts that need no index).
+
+use hyperme_core::knowledge::change::Change;
+use hyperme_core::knowledge::fact::{Fact, FactKind, Page, tell, undo};
+use hyperme_core::knowledge::merge::{merge, new_page};
+use hyperme_core::knowledge::page::{Applied, Kind, apply, apply_part, facts, header};
+
+const ALEX: &str = "---\nid: alex\ntype: person\naliases: [Lexi]\nemail:\n  - alex@acme.example\ncolour: blue\n---\n# Alex Example\n\n*mine*\n\n## Now\n- plays chess ^faaaaaaaaa\n\n## History\n- worked at [[Globex]] ^fbbbbbbbbb\n";
+const A: &str = "---\nid: a\ntype: person\naliases: Lexi\nemail: ALEX@acme.example\n---\n# A. Example\n\nMet in Lisbon.\n\n## Now\n- prefers calls · told ^fccccccccc\n- typed in a hurry\n### Work\n- [ ] sends it ^fddddddddd\n\n## History\n- was away ^feeeeeeeee\n\n## Notes\n- likes tea\n";
+
+fn page<'a>(id: &'a str, path: &'a str, text: &'a str) -> Page<'a> {
+    Page { id, path, text }
+}
+
+/// The page a merge keeps, after the change.
+#[track_caller]
+fn after(text: &str, change: &Change) -> String {
+    let changed = |done| match done {
+        Ok(Applied::Changed(new)) => new,
+        other => panic!("{other:?}"),
+    };
+    let text = change
+        .edits
+        .iter()
+        .fold(text.to_owned(), |t, e| changed(apply(&t, &e.edit)));
+    let text = change
+        .parts
+        .iter()
+        .fold(text, |t, e| changed(apply_part(&t, &e.edit)));
+    for part in &change.parts {
+        assert_eq!(apply_part(&text, &part.edit), Ok(Applied::Already));
+    }
+    text
+}
+
+/// AC-10: a merge keeps every fact, name, address and word of the user's, and undone it gives both
+/// pages back to the byte.
+#[test]
+fn merge_undone() {
+    for windows in [false, true] {
+        let form = |t: &str| {
+            if windows {
+                t.replace('\n', "\r\n")
+            } else {
+                t.to_owned()
+            }
+        };
+        let (alex, a) = (form(ALEX), form(A));
+        let change = merge(
+            page("alex", "people/Alex Example.md", &alex),
+            page("a", "people/A. Example.md", &a),
+            "c1",
+            "",
+        )
+        .unwrap();
+        let one = after(&alex, &change);
+        let head = header(&one).unwrap();
+        assert_eq!(head.id, "alex");
+        assert_eq!(head.aliases.as_slice(), ["Lexi", "A. Example"]);
+        assert_eq!(head.email.as_slice(), ["alex@acme.example"]);
+        let (mut all, had) = (facts(&one), [facts(&alex), facts(&a)].concat());
+        all.sort_by(|x, y| x.0.cmp(&y.0));
+        assert_eq!(
+            all,
+            had.into_iter()
+                .collect::<std::collections::BTreeMap<_, _>>()
+                .into_iter()
+                .collect::<Vec<_>>()
+        );
+        let own = "\n## From A. Example\n\nMet in Lisbon.\n\n- typed in a hurry\n### Work\n\n\n## Notes\n- likes tea\n";
+        assert!(one.ends_with(&form(own)), "{one:?}");
+        assert!(one.contains("colour: blue") && change.gone_pages[0].text == a);
+
+        let back = undo(&change, "c2", "");
+        assert_eq!(after(&one, &back), alex);
+        assert_eq!(
+            (&back.new_pages, back.gone_pages.len()),
+            (&change.gone_pages, 0)
+        );
+        // An undo undone is the merge again.
+        let again = undo(&back, "c3", "");
+        assert_eq!(after(&alex, &again), one);
+        assert_eq!(
+            (&again.gone_pages, again.new_pages.len()),
+            (&change.gone_pages, 0)
+        );
+    }
+}
+
+/// AC-10: what is not two people or two companies is not merged, nor a page with itself, nor two
+/// that say one fact differently.
+#[test]
+fn not_merged() {
+    let alex = page("alex", "people/Alex Example.md", ALEX);
+    let other = |text: &str| merge(alex, page("a", "people/A.md", text), "c1", "").is_some();
+    assert!(other(A));
+    assert!(!other(&A.replace("id: a\n", "id: alex\n")));
+    assert!(!other(&A.replace("type: person", "type: organisation")));
+    assert!(!other(&A.replace("type: person", "type: [")));
+    assert!(!other(&A.replace("fccccccccc", "faaaaaaaaa")));
+    let project = |id: &str| format!("---\nid: {id}\ntype: context\n---\n# P\n");
+    let (p, q) = (project("p"), project("q"));
+    assert_eq!(
+        merge(
+            page("p", "contexts/P.md", &p),
+            page("q", "contexts/Q.md", &q),
+            "c1",
+            ""
+        ),
+        None
+    );
+}
+
+/// AC-10: names and texts that would break the page: quotes, no header key yet, a block of code
+/// never closed, no line ending at the end.
+#[test]
+fn merge_of_awkward_pages() {
+    let bare = "---\nid: alex\ntype: person\n---\n# Alex";
+    let a = "---\nid: a\ntype: person\naliases: ['A: \"the\" one', 'no']\n---\nx\n~~~~\ncode ^fccccccccc\n";
+    let change = merge(
+        page("alex", "people/Alex.md", bare),
+        page("a", "people/A.md", a),
+        "c1",
+        "",
+    )
+    .unwrap();
+    let one = after(bare, &change);
+    assert_eq!(
+        header(&one).unwrap().aliases.as_slice(),
+        ["A", "A: \"the\" one", "no"]
+    );
+    assert_eq!(after(&one, &undo(&change, "c2", "")), bare);
+    let fact = Fact {
+        id: "f0q7r4c9ze".into(),
+        words: "plays chess".into(),
+        ..Fact::default()
+    };
+    let (_, edits) = tell(
+        &fact,
+        None,
+        page("alex", "people/Alex.md", &one),
+        "2026-12-24",
+    );
+    assert!(
+        matches!(apply(&one, &edits[0].edit), Ok(Applied::Changed(_))),
+        "{one}"
+    );
+}
+
+/// AC-10: a new page is what the user said yes to and no more, in a file any Mac can hold; telling
+/// and undoing make none and take none away.
+#[test]
+fn nothing_new_without_a_yes() {
+    let new = new_page(
+        "p1",
+        Kind::Person,
+        " Ana  N\u{fa}\u{f1}ez ",
+        Some("ana@acme.example"),
+    )
+    .unwrap();
+    assert_eq!(new.path, "people/Ana N\u{fa}\u{f1}ez.md");
+    assert_eq!(
+        new.text,
+        "---\nid: p1\ntype: person\nemail: [\"ana@acme.example\"]\n---\n# Ana N\u{fa}\u{f1}ez\n"
+    );
+    let odd = new_page("p2", Kind::Organisation, "../A/B: C", None).unwrap();
+    assert_eq!(odd.path, "organisations/-A-B- C.md");
+    assert_eq!(header(&odd.text).unwrap().aliases.as_slice(), ["../A/B: C"]);
+    let long = new_page("p3", Kind::Context, &"\u{f1}".repeat(300), None).unwrap();
+    assert!(long.path.len() < 230);
+    for (kind, name) in [
+        (Kind::Person, " .. "),
+        (Kind::Meeting, "Weekly"),
+        (Kind::Me, "me"),
+    ] {
+        assert_eq!(new_page("p4", kind, name, None), None);
+    }
+
+    let fact = Fact {
+        id: "f0q7r4c9ze".into(),
+        words: "met [[Somebody New]]".into(),
+        kind: Some(FactKind::Event),
+        ..Fact::default()
+    };
+    let (_, edits) = tell(
+        &fact,
+        None,
+        page("alex", "people/Alex.md", ALEX),
+        "2026-12-24",
+    );
+    assert!(edits.iter().all(|e| e.page == "alex"));
+    let told = Change {
+        id: "c1".into(),
+        new_pages: vec![new],
+        edits,
+        ..Change::default()
+    };
+    let back = undo(&told, "c2", "");
+    assert!(back.new_pages.is_empty() && back.gone_pages.is_empty());
+}

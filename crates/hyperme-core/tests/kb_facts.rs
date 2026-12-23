@@ -3,7 +3,7 @@
 
 use hyperme_core::knowledge::change::{Change, PageEdit};
 use hyperme_core::knowledge::fact::{
-    Fact, FactKind, Page, by_hand, fingerprint, may_replace, strike, tell, undo,
+    Before, ByHand, Fact, FactKind, Now, Page, fingerprint, may_replace, strike, tell, undo,
 };
 use hyperme_core::knowledge::page::{Applied, Placed, Section, apply, facts};
 use hyperme_core::knowledge::private::is_sensitive;
@@ -35,6 +35,19 @@ fn after(text: &str, edits: &[PageEdit]) -> String {
             other => panic!("{other:?}: {e:?}"),
         }
     })
+}
+
+/// By hand on the one page.
+fn by_hand(
+    before: &[(String, Placed)],
+    page: Page<'_>,
+    new_id: impl FnMut() -> String,
+) -> Vec<PageEdit> {
+    let before = Before {
+        facts: before,
+        now: Now::Read,
+    };
+    hyperme_core::knowledge::fact::by_hand(&[before], &[page], new_id).edits
 }
 
 fn new(words: &str, kind: FactKind) -> Fact {
@@ -193,8 +206,8 @@ fn typed_and_edited_lines() {
     assert_eq!(by_hand(&facts(&done), page(&done), || unreachable!()), []);
 }
 
-/// AC-6, AC-14, R-26: the word list marks what is told or typed about sick leave and not an
-/// ordinary line; an edit never takes the mark off.
+/// AC-6, AC-14, R-26: the word list marks what is told about sick leave, and only suggests it for a
+/// typed line (K-11); an edit never takes the mark off.
 #[test]
 fn private_marks_stay() {
     let text = text();
@@ -211,8 +224,15 @@ fn private_marks_stay() {
     let ids = ["fnew000001", "fnew000002"];
     let mut ids = ids.iter().map(|i| (*i).to_owned());
     let done = after(&typed, &by_hand(&[], page(&typed), || ids.next().unwrap()));
-    assert!(done.contains("- está de baja médica · told #private ^fnew000001\n"));
+    assert!(done.contains("- está de baja médica · told ^fnew000001\n"));
     assert!(done.contains("- prefers tea · told ^fnew000002\n"));
+    assert!(is_sensitive("está de baja médica") && !is_sensitive("prefers tea"));
+    let edited = text.replace("a call to email", "to work from home, on sick leave");
+    let done = after(
+        &edited,
+        &by_hand(&facts(&text), page(&edited), || unreachable!()),
+    );
+    assert!(done.contains("on sick leave #preference (2026-11-12) · told ^f8d1x0m4rt\n"));
 
     let marked = (
         "fnew000001".to_owned(),
@@ -427,4 +447,146 @@ fn told_whole_and_ended_once() {
         fingerprint("Sends the Acme report")
     );
     assert_eq!(fingerprint("la no\u{301}mina"), fingerprint("la nómina"));
+}
+
+const ALEX: &str = "people/Alex Example.md";
+const ACME: &str = "organisations/Acme.md";
+
+fn acme(line: &str) -> String {
+    format!(
+        "---\nid: acme\ntype: organisation\n---\n# Acme\n\n## Now\n- buys in March ^fbbbbbbbbb\n{line}\n"
+    )
+}
+
+/// By hand on Alex's page and Acme's, each as it was and as it is now; `None` when it is unsure.
+fn both(was: [&str; 2], now: [Option<&str>; 2]) -> (ByHand, [String; 2]) {
+    let known = was.map(facts);
+    let all: Vec<_> = [("alex", ALEX), ("acme", ACME)]
+        .into_iter()
+        .zip(now)
+        .filter_map(|((id, path), text)| text.map(|text| Page { id, path, text }))
+        .collect();
+    let before: Vec<_> = known
+        .iter()
+        .zip(now)
+        .map(|(facts, now)| Before {
+            facts,
+            now: now.map_or(Now::Unsure, |_| Now::Read),
+        })
+        .collect();
+    let done = hyperme_core::knowledge::fact::by_hand(&before, &all, || "fnew000001".into());
+    let on = |page: &str, text: Option<&str>| {
+        let edits: Vec<_> = done
+            .edits
+            .iter()
+            .filter(|e| e.page == page)
+            .cloned()
+            .collect();
+        after(text.unwrap_or_default(), &edits)
+    };
+    let texts = [on("alex", now[0]), on("acme", now[1])];
+    (done, texts)
+}
+
+/// AC-6, R-16: a line deleted on its page is not learned again, unless the same words are still
+/// said; while a page is missing nothing counts as deleted (R-7).
+#[test]
+fn deleted_line() {
+    let (text, acme) = (text(), acme("- mine"));
+    let without = text.replace(&format!("{CALLS}\n"), "");
+    let (done, _) = both([&text, &acme], [Some(&without), Some(&acme)]);
+    assert_eq!(done.struck, [fingerprint("prefers a call to email")]);
+    assert!(done.held.is_empty() && done.differ.is_empty());
+
+    // Its words rubbed out, or moved among the user's own notes.
+    let cleared = text.replace(CALLS, "- ^f8d1x0m4rt");
+    let noted = without.clone() + "\n## Notes\n" + CALLS + "\n";
+    for gone in [&cleared, &noted] {
+        let (done, _) = both([&text, &acme], [Some(gone), Some(&acme)]);
+        assert_eq!(done.struck.len(), 1, "{gone}");
+        assert!(done.edits.iter().all(|e| e.page != "alex"));
+    }
+
+    let (done, _) = both([&text, &acme], [Some(&without), None]);
+    assert_eq!(
+        (done.struck.len(), done.held),
+        (0, vec!["f8d1x0m4rt".to_owned()])
+    );
+
+    let twice = text.replace(
+        CALLS,
+        &format!("{CALLS}\n- prefers a call to email ^fccccccccc"),
+    );
+    let (done, _) = both([&twice, &acme], [Some(&text), Some(&acme)]);
+    assert_eq!(
+        done,
+        ByHand {
+            edits: done.edits.clone(),
+            ..ByHand::default()
+        }
+    );
+}
+
+/// AC-6, R-16: a line moved to another page is at home there with its id, edited on the way or not.
+#[test]
+fn moved_line() {
+    let (text, was) = (text(), acme("- [x] signed · told ^fddddddddd"));
+    let without = text.replace(&format!("{CALLS}\n"), "");
+    let there = was.clone() + CALLS + "\n";
+    let (done, _) = both([&text, &was], [Some(&without), Some(&there)]);
+    assert_eq!(done, ByHand::default());
+
+    let edited = there
+        .replace("a call to email", "letters")
+        .replace(" · told ^f8", " ^f8");
+    let (done, [_, page]) = both([&text, &was], [Some(&without), Some(&edited)]);
+    assert!(page.contains("- prefers letters #preference (2026-11-12) · told ^f8d1x0m4rt\n"));
+    assert!(done.struck.is_empty() && done.differ.is_empty());
+}
+
+/// AC-6, R-16: two copies that say different things both stay and are asked about; two that say the
+/// same are one fact, on a page that changed or not.
+#[test]
+fn copies_that_differ() {
+    let (text, was) = (text(), acme("- mine ^fddddddddd"));
+    let copied = was.clone() + CALLS + "\n";
+    let (done, _) = both([&text, &was], [Some(&text), Some(&copied)]);
+    assert_eq!(done, ByHand::default());
+    let edited = copied.replace("a call to email", "letters");
+    let (done, [alex, acme]) = both([&text, &was], [Some(&text), Some(&edited)]);
+    assert_eq!(done.differ, ["f8d1x0m4rt"]);
+    assert_eq!(
+        (alex.as_str(), acme.as_str()),
+        (text.as_str(), edited.as_str())
+    );
+    assert!(done.struck.is_empty());
+
+    let alex = Before {
+        facts: &facts(&text),
+        now: Now::Same,
+    };
+    let page = Page {
+        id: "acme",
+        path: ACME,
+        text: &edited,
+    };
+    let known = facts(&was);
+    let there = Before {
+        facts: &known,
+        now: Now::Read,
+    };
+    let done = hyperme_core::knowledge::fact::by_hand(&[alex, there], &[page], || unreachable!());
+    assert_eq!(done.differ, ["f8d1x0m4rt"]);
+}
+
+/// AC-6: a line whose id was rubbed out keeps it, and its private mark.
+#[test]
+fn id_rubbed_out() {
+    let marked = "- is away · told #private ^f8d1x0m4rt";
+    let was = text().replace(CALLS, marked);
+    let now = was.replace(marked, "- is away");
+    let acme = acme("- mine ^fddddddddd");
+    let (done, [page, _]) = both([&was, &acme], [Some(&now), Some(&acme)]);
+    assert_eq!(page, was);
+    assert!(done.struck.is_empty());
 }

@@ -1,6 +1,6 @@
 //! The words that make a fact private on their own, on the Mac and with no model (spec 12, R-26):
-//! health, a person's money, beliefs and private life, in Spanish and in English. It only adds the
-//! mark: a mark too many hides a fact from drafts, one too few may show it to someone.
+//! health, a person's money, beliefs and private life, in Spanish and in English. A mark too many hides a
+//! fact from drafts, one too few may show it to someone.
 
 use super::who::words;
 
@@ -161,16 +161,17 @@ const NOT: [&str; 1] = ["sin embargo"];
 /// "Cobra 60.000" is a salary; "cobra a los clientes" is not.
 const EARNS: [&str; 3] = ["cobra", "earns", "earning"];
 
-/// Whether a line is private with no model asked: a word below, or the user's own `#private`
-/// wherever they put it.
-pub fn is_private(text: &str) -> bool {
-    let own = |w: &str| {
+/// Whether the user wrote `#private` in a line, wherever they put it.
+pub fn is_marked(text: &str) -> bool {
+    text.split_whitespace().any(|w| {
         let w = w.trim_matches(|c: char| !c.is_alphanumeric() && c != '#');
         w.eq_ignore_ascii_case("#private")
-    };
-    text.split_whitespace().any(own) || is_sensitive(text)
+    })
 }
 
+/// Whether a word of the list is in the text. It sets the mark on what is told, behind the model;
+/// for a line typed by hand it only suggests it, in Learned (owner, 24 December 2026, K-11). It
+/// finds few of the private things people write, so nothing may promise that it protects them.
 pub fn is_sensitive(text: &str) -> bool {
     let words = words(text);
     let mut spaced = format!(" {} ", words.join(" "));

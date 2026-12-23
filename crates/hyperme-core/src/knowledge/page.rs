@@ -109,6 +109,24 @@ pub struct LineEdit {
     pub to: Option<Placed>,
 }
 
+/// A part of a page that is not a fact, as a merge changes it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Part {
+    /// A key of the header with all its lines.
+    Key(String),
+    /// Text of its own after everything else.
+    End,
+}
+
+/// As [`LineEdit`], for a [`Part`]: its exact text, line endings included.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PartEdit {
+    pub part: Part,
+    pub from: Option<String>,
+    pub to: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Applied {
     /// The page's new text.
@@ -204,6 +222,11 @@ fn heading(line: &str) -> Option<(usize, &str)> {
 }
 
 fn lines(text: &str) -> Vec<Line<'_>> {
+    scan(text).0
+}
+
+/// The page's lines after its header, and the mark of a block of code that is never closed.
+fn scan(text: &str) -> (Vec<Line<'_>>, Option<&str>) {
     let mut at = split_header(text).map_or(0, |(_, rest)| rest);
     // The part, and whether the lines here are copies from other pages, which are not facts of it.
     let (mut part, mut copies, mut open) = (None, false, None::<&str>);
@@ -240,7 +263,7 @@ fn lines(text: &str) -> Vec<Line<'_>> {
         });
         at += line.len();
     }
-    all
+    (all, open)
 }
 
 /// Every fact on the page, in order, with its id.
@@ -311,15 +334,7 @@ pub fn apply(text: &str, edit: &LineEdit) -> Result<Applied, BrokenHeader> {
         None if there.peek().is_some() => return Ok(Applied::Theirs),
         None => None,
     };
-    let ending = if text
-        .split_inclusive('\n')
-        .next()
-        .is_some_and(|l| l.ends_with("\r\n"))
-    {
-        "\r\n"
-    } else {
-        "\n"
-    };
+    let ending = ending(text);
     let new = match (old, &edit.to) {
         // In its place, with the line ending it had.
         (Some(old), Some(to)) if old.section == Some(to.section) => {
@@ -346,6 +361,89 @@ pub fn apply(text: &str, edit: &LineEdit) -> Result<Applied, BrokenHeader> {
         return Ok(Applied::Hidden);
     }
     Ok(Applied::Changed(new))
+}
+
+/// The line ending the page uses.
+pub(super) fn ending(text: &str) -> &'static str {
+    let first = text.split_inclusive('\n').next();
+    if first.is_some_and(|l| l.ends_with("\r\n")) {
+        "\r\n"
+    } else {
+        "\n"
+    }
+}
+
+/// A key of the header as it is written: its line, and the ones below that belong to it.
+pub fn key<'a>(text: &'a str, name: &str) -> Option<&'a str> {
+    let (inside, _) = split_header(text)?;
+    let mut at = 0;
+    let mut found = None;
+    for line in inside.split_inclusive('\n') {
+        let end = at + line.len();
+        let own = line.strip_prefix(name).is_some_and(|l| l.starts_with(':'));
+        match found {
+            None if own => found = Some((at, end)),
+            Some((start, _)) if line.starts_with([' ', '\t', '-']) => found = Some((start, end)),
+            Some(_) => break,
+            None => {}
+        }
+        at = end;
+    }
+    found.map(|(start, end)| &inside[start..end])
+}
+
+/// Applies one edit to a part of a page; what it gives means the same as for [`apply`].
+pub fn apply_part(text: &str, edit: &PartEdit) -> Result<Applied, BrokenHeader> {
+    header(text)?;
+    let (_, rest) = split_header(text).ok_or(BrokenHeader)?;
+    let now = match (&edit.part, &edit.from, &edit.to) {
+        (Part::Key(name), ..) => key(text, name),
+        (Part::End, from, to) => {
+            let there = |t: &&String| text[rest..].contains(t.as_str());
+            let found = to.as_ref().filter(there);
+            found.or(from.as_ref().filter(there)).map(String::as_str)
+        }
+    };
+    if now == edit.to.as_deref() {
+        return Ok(Applied::Already);
+    }
+    if now != edit.from.as_deref() {
+        return Ok(Applied::Theirs);
+    }
+    let at = match (now, &edit.part) {
+        // The last one, where the edit put it.
+        (Some(now), Part::End) => text.rfind(now),
+        (Some(now), Part::Key(_)) => Some(now.as_ptr() as usize - text.as_ptr() as usize),
+        (None, Part::End) => Some(text.len()),
+        (None, Part::Key(_)) => text[..rest].trim_end().rfind("---"),
+    };
+    let new = edit.to.as_deref().unwrap_or_default();
+    let new = splice(text, at.unwrap_or(rest), now.map_or(0, str::len), new);
+    let hidden = matches!(edit.part, Part::End) && now.is_none() && scan(text).1.is_some();
+    if hidden || header(&new).is_err() {
+        return Ok(Applied::Hidden);
+    }
+    Ok(Applied::Changed(new))
+}
+
+/// What is on a page besides its header, its title, its facts and the headings of its two parts: the
+/// user's own text. Empty when there is none.
+pub fn own_text(text: &str) -> String {
+    let (all, open) = scan(text);
+    let mut title = true;
+    let ours = |l: &&Line<'_>| {
+        let fact = l.section.is_some() && fact_id(l.text).is_some();
+        let named = heading(l.text).filter(|_| l.heading);
+        let part = named.is_some_and(|(level, t)| level == 2 && Section::named(t).is_some());
+        let first = named.is_some_and(|(level, _)| level == 1) && std::mem::take(&mut title);
+        !(fact || part || first)
+    };
+    let own: String = all.iter().filter(ours).map(|l| l.text).collect();
+    let own = own.trim_matches(['\r', '\n']).trim_end();
+    match open {
+        Some(mark) => format!("{own}{}{mark}", ending(text)),
+        None => own.to_owned(),
+    }
 }
 
 fn splice(text: &str, at: usize, len: usize, new: &str) -> String {

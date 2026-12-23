@@ -3,6 +3,7 @@
 
 pub mod change;
 pub mod fact;
+pub mod merge;
 pub mod page;
 pub mod private;
 pub mod who;

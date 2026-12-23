@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 
 use hyperme_core::knowledge::change::{Change, NewPage, PageEdit};
 use hyperme_core::knowledge::fact::{Fact, Page, fingerprint, strike, undo};
+use hyperme_core::knowledge::merge::merge;
 use hyperme_core::knowledge::page::{LineEdit, Placed, Section};
 use hyperme_platform::knowledge_store::{Disk, KnowledgeStore, OnDisk, StoreError};
 
@@ -126,6 +127,16 @@ impl Disk for Stops {
         // A replace is all or nothing; a full `part` is the crash right after it.
         if self.part == Some(10) {
             OnDisk.replace(path, bytes, still)?;
+        }
+        Err(std::io::Error::other("stopped"))
+    }
+
+    fn remove(&mut self, path: &Path, still: &dyn Fn() -> bool) -> std::io::Result<bool> {
+        if !self.stop() {
+            return OnDisk.remove(path, still);
+        }
+        if self.part == Some(10) {
+            OnDisk.remove(path, still)?;
         }
         Err(std::io::Error::other("stopped"))
     }
@@ -382,6 +393,9 @@ fn a_save_during_the_write_survives() {
                 still()
             })
         }
+        fn remove(&mut self, path: &Path, still: &dyn Fn() -> bool) -> std::io::Result<bool> {
+            OnDisk.remove(path, still)
+        }
     }
     let root = folder("during");
     let theirs = page("alex", "person", OLD).replace("*mine*", "*saved just now*");
@@ -610,6 +624,9 @@ fn a_full_disk_is_finished_later() {
             self.0 -= 1;
             OnDisk.replace(path, bytes, still)
         }
+        fn remove(&mut self, path: &Path, still: &dyn Fn() -> bool) -> std::io::Result<bool> {
+            OnDisk.remove(path, still)
+        }
     }
     let root = folder("full");
     // Room for the writer's name and the new page, not for the rest.
@@ -707,4 +724,98 @@ fn each_strike_is_its_own() {
         store.struck().is_ok(),
         "a last line cut short is what a crash leaves"
     );
+}
+
+const TWIN: &str = "people/A. Example.md";
+
+/// A folder with the same person on two pages, and the change that makes them one.
+fn twins(name: &str) -> (PathBuf, Change) {
+    let root = folder(name);
+    let twin = page("a", "person", "- plays chess ^f5t2w8k1nb") + "\n## Notes\nmet in Lisbon\n";
+    std::fs::write(root.join(TWIN), &twin).unwrap();
+    let alex = std::fs::read_to_string(root.join(ALEX)).unwrap();
+    let on = |id, path| Page { id, path, text: "" };
+    let change = merge(
+        Page {
+            text: &alex,
+            ..on("alex", ALEX)
+        },
+        Page {
+            text: &twin,
+            ..on("a", TWIN)
+        },
+        "c1",
+        "",
+    );
+    (root, change.unwrap())
+}
+
+/// AC-1, AC-10: a merge, and its undo, stopped at each write are whole or absent after the next
+/// start, and undone it leaves every page as it was.
+#[test]
+fn a_merge_is_whole_or_absent() {
+    for undoing in [false, true] {
+        for part in [None, Some(10)] {
+            let mut stops = 0;
+            loop {
+                let (root, mut change) = twins("merge-stop");
+                let two = texts(&root);
+                let mut store = KnowledgeStore::new(&root, "this-mac");
+                if undoing {
+                    store.commit(&change).unwrap();
+                    change = undo(&change, "c2", "");
+                }
+                let before = texts(&root);
+                let disk = Stops { left: stops, part };
+                let ended = KnowledgeStore::with_disk(&root, "this-mac", disk).commit(&change);
+                store.recover().unwrap();
+                let after = texts(&root);
+                match after.len() {
+                    3 => assert_eq!(after, two),
+                    2 => assert!(
+                        after[ALEX].contains("plays chess") && after[ALEX].contains("Lisbon")
+                    ),
+                    n => panic!("{n} pages"),
+                }
+                assert!(after != before || !matches!(ended, Err(StoreError::Unfinished(_))));
+                if ended.is_ok() {
+                    assert_ne!(after, before);
+                    break;
+                }
+                stops += 1;
+            }
+            assert!(stops > 4, "each of its writes was stopped at: {stops}");
+        }
+    }
+}
+
+/// AC-10, R-4: a page the user edited is not taken away: refused before the change, and kept when
+/// it was edited, or the other page was, between a crash and the recovery.
+#[test]
+fn a_page_edited_since_is_not_taken_away() {
+    let (root, change) = twins("merge-edited");
+    let mut store = KnowledgeStore::new(&root, "this-mac");
+    let edited = store.read(TWIN).unwrap() + "mine\n";
+    std::fs::write(root.join(TWIN), &edited).unwrap();
+    let refused = store.commit(&change);
+    assert!(matches!(refused, Err(StoreError::ChangedMeanwhile(p)) if p == TWIN));
+
+    for (n, theirs) in [TWIN, ALEX].into_iter().enumerate() {
+        let (root, change) = twins(&format!("merge-edited-{n}"));
+        let disk = Stops {
+            left: 2,
+            part: None,
+        };
+        let ended = KnowledgeStore::with_disk(&root, "this-mac", disk).commit(&change);
+        assert!(matches!(ended, Err(StoreError::Unfinished(_))), "{ended:?}");
+        let mut store = KnowledgeStore::new(&root, "this-mac");
+        let twin = store.read(TWIN).unwrap();
+        let text = store.read(theirs).unwrap();
+        let text = text.replace("type: person\n", "type: person\naliases: [Mine]\n");
+        std::fs::write(root.join(theirs), &text).unwrap();
+        let done = store.recover().unwrap().unwrap();
+        assert!(done.left.contains(&TWIN.to_owned()), "{done:?}");
+        let kept = store.read(TWIN).unwrap();
+        assert_eq!(kept, if theirs == TWIN { text } else { twin });
+    }
 }

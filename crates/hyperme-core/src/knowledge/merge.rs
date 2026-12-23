@@ -1,0 +1,151 @@
+//! A new page, and two pages made one (spec 12, R-22). Nothing else in the knowledge base makes or
+//! takes away a page, and both are for the moment after the user's yes on a card.
+
+use super::change::{Change, NewPage, PageEdit, PagePart};
+use super::fact::Page;
+use super::page::{self, Header, Kind, LineEdit, Part, PartEdit};
+use super::who::words;
+
+/// One of the lists in a page's header.
+type Of = fn(&Header) -> &[String];
+
+/// The page the user said yes to, with nothing on it but who or what it is. `None` when no file can
+/// have that name.
+pub fn new_page(id: &str, kind: Kind, name: &str, email: Option<&str>) -> Option<NewPage> {
+    let folder = match kind {
+        Kind::Person => "people",
+        Kind::Organisation => "organisations",
+        Kind::Context => "contexts",
+        Kind::Meeting | Kind::Me => return None,
+    };
+    let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
+    let safe = |c: char| match c {
+        '/' | '\\' | ':' => '-',
+        c => c,
+    };
+    let file: String = name.chars().filter(|c| !c.is_control()).map(safe).collect();
+    let mut file = file.trim_start_matches('.').trim().to_owned();
+    // A name on a Mac's disk has at most 255 bytes, its ending and a temporary name's included.
+    while file.len() > 200 {
+        file.pop();
+    }
+    let file = file.trim_end();
+    if !file.contains(char::is_alphanumeric) {
+        return None;
+    }
+    let kind = serde_json::to_value(kind).ok()?;
+    let mut head = format!("id: {id}\ntype: {}\n", kind.as_str()?);
+    if file != name {
+        head += &list("aliases", std::slice::from_ref(&name), "\n");
+    }
+    if let Some(email) = email {
+        head += &list("email", &[email.to_owned()], "\n");
+    }
+    Some(NewPage {
+        path: format!("{folder}/{file}.md"),
+        text: format!("---\n{head}---\n# {name}\n"),
+    })
+}
+
+/// `gone` becomes part of `keep`: its facts with their ids, its names, addresses and domains, and
+/// the user's own text under a heading that says where it was. Links to it keep working, since its
+/// name is now another name of `keep`. A key of the user's own in its header is not carried over;
+/// undoing the merge brings the page back whole. `None` when they are not two people or two
+/// companies, a header cannot be read, or both hold one fact in different words (R-16).
+pub fn merge(keep: Page<'_>, gone: Page<'_>, id: &str, at: &str) -> Option<Change> {
+    let (to, from) = (page::header(keep.text).ok()?, page::header(gone.text).ok()?);
+    let alike = to.kind == from.kind && to.id != from.id;
+    if !alike || !matches!(to.kind, Kind::Person | Kind::Organisation) {
+        return None;
+    }
+    let mut change = Change {
+        id: id.into(),
+        at: at.into(),
+        gone_pages: vec![NewPage {
+            path: gone.path.into(),
+            text: gone.text.into(),
+        }],
+        ..Change::default()
+    };
+    let there = page::facts(keep.text);
+    for (fact, placed) in page::facts(gone.text) {
+        match there.iter().find(|(id, _)| *id == fact) {
+            Some((_, same)) if *same == placed => {}
+            Some(_) => return None,
+            None => change.edits.push(PageEdit {
+                page: keep.id.into(),
+                path: keep.path.into(),
+                edit: LineEdit {
+                    fact,
+                    from: None,
+                    to: Some(placed),
+                },
+            }),
+        }
+    }
+    let ending = page::ending(keep.text);
+    let name = |path: &str| {
+        let file = path.rsplit('/').next().unwrap_or(path);
+        file.strip_suffix(".md").unwrap_or(file).to_owned()
+    };
+    let mut part = |part, from: Option<&str>, to: String| {
+        change.parts.push(PagePart {
+            page: keep.id.into(),
+            path: keep.path.into(),
+            edit: PartEdit {
+                part,
+                from: from.map(str::to_owned),
+                to: Some(to),
+            },
+        });
+    };
+    let keys: [(&str, Of); 3] = [
+        ("aliases", |h| h.aliases.as_slice()),
+        ("email", |h| h.email.as_slice()),
+        ("domain", |h| h.domain.as_slice()),
+    ];
+    for (key, of) in keys {
+        let mut all = of(&to).to_vec();
+        let had = all.len();
+        let mut new = of(&from).to_vec();
+        if key == "aliases" {
+            new.insert(0, name(gone.path));
+        }
+        for new in new {
+            let same = |old: &String| match key {
+                "aliases" => words(old) == words(&new),
+                _ => old.trim().eq_ignore_ascii_case(new.trim()),
+            };
+            let own = key == "aliases" && same(&name(keep.path));
+            if !own && !all.iter().any(same) {
+                all.push(new);
+            }
+        }
+        if all.len() > had {
+            let was = page::key(keep.text, key);
+            part(Part::Key(key.into()), was, list(key, &all, ending));
+        }
+    }
+    let own = page::own_text(gone.text);
+    if !own.is_empty() {
+        let gap = if keep.text.ends_with('\n') {
+            ""
+        } else {
+            ending
+        };
+        let from = name(gone.path);
+        let text = format!("{gap}{ending}## From {from}{ending}{ending}{own}{ending}");
+        part(Part::End, None, text);
+    }
+    Some(change)
+}
+
+/// `aliases: ["Alex", "Lexi"]`: quoted as JSON, which YAML reads too, so that no name is read
+/// as something else.
+fn list(key: &str, all: &[String], ending: &str) -> String {
+    let all: Vec<_> = all
+        .iter()
+        .map(|w| serde_json::Value::from(w.as_str()).to_string())
+        .collect();
+    format!("{key}: [{}]{ending}", all.join(", "))
+}

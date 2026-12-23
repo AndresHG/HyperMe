@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::page::LineEdit;
+use super::page::{LineEdit, PartEdit};
 
 /// One change, whole or absent after a crash. The caller gives the id and the time.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -14,6 +14,12 @@ pub struct Change {
     pub new_pages: Vec<NewPage>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub edits: Vec<PageEdit>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub parts: Vec<PagePart>,
+    /// Pages taken away, as they were: only a merge does it, and its undo makes them again (R-22).
+    /// One goes last, and only when all the rest of the change is on its pages.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub gone_pages: Vec<NewPage>,
     /// Fingerprints of facts the user said are wrong: the same words are not learned again (R-14).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub struck: Vec<String>,
@@ -27,6 +33,15 @@ pub struct NewPage {
     /// Inside the folder: `people/Alex Example.md`.
     pub path: String,
     pub text: String,
+}
+
+/// A [`PartEdit`] and its page, named as in [`PageEdit`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PagePart {
+    pub page: String,
+    pub path: String,
+    #[serde(flatten)]
+    pub edit: PartEdit,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

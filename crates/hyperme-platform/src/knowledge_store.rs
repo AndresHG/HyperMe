@@ -10,8 +10,8 @@ use std::collections::HashSet;
 use std::io::{BufRead, BufReader, Read as _, Seek as _, SeekFrom, Write as _};
 use std::path::{Component, Path, PathBuf};
 
-use hyperme_core::knowledge::change::{Change, NewPage, PageEdit};
-use hyperme_core::knowledge::page::{self, Applied};
+use hyperme_core::knowledge::change::{Change, NewPage, PageEdit, PagePart};
+use hyperme_core::knowledge::page::{self, Applied, BrokenHeader};
 use hyperme_core::safe_write;
 use serde_json::{Value, json};
 
@@ -85,7 +85,7 @@ fn is_the_pages_own(error: &std::io::Error) -> bool {
     )
 }
 
-/// The two ways the store writes. A test puts one in between that stops after any write.
+/// The ways the store writes. A test puts one in between that stops after any write.
 pub trait Disk {
     /// Adds `bytes` at the end and syncs them. On an error the file is as it was.
     fn append(&mut self, path: &Path, bytes: &[u8]) -> std::io::Result<()>;
@@ -96,6 +96,8 @@ pub trait Disk {
         bytes: &[u8],
         still: &dyn Fn() -> bool,
     ) -> std::io::Result<bool>;
+    /// Deletes the file if `still` holds just before; false when it did not.
+    fn remove(&mut self, path: &Path, still: &dyn Fn() -> bool) -> std::io::Result<bool>;
 }
 
 #[derive(Debug, Default)]
@@ -126,6 +128,15 @@ impl Disk for OnDisk {
         still: &dyn Fn() -> bool,
     ) -> std::io::Result<bool> {
         safe_write::replace_if(path, bytes, still)
+    }
+
+    fn remove(&mut self, path: &Path, still: &dyn Fn() -> bool) -> std::io::Result<bool> {
+        if !still() {
+            return Ok(false);
+        }
+        std::fs::remove_file(path)?;
+        path.parent().map_or(Ok(()), safe_write::sync_folder)?;
+        Ok(true)
     }
 }
 
@@ -392,29 +403,36 @@ impl<D: Disk> KnowledgeStore<D> {
                 return Err(StoreError::ChangedMeanwhile(new.path.clone()));
             }
         }
+        // A page is taken away only as the user saw it.
+        for gone in &change.gone_pages {
+            let id = page::header(&gone.text).map(|h| h.id);
+            let id = id.map_err(|_| StoreError::BrokenHeader(gone.path.clone()))?;
+            if self.by_id(&id)?.is_none_or(|(_, text)| text != gone.text) {
+                return Err(StoreError::ChangedMeanwhile(gone.path.clone()));
+            }
+        }
         // Each page as all its edits leave it, so two edits of one page are checked in order.
         let mut texts: Vec<(&str, String)> = Vec::new();
-        for edit in &change.edits {
-            let new = change.new_pages.iter().find(|n| n.path == edit.path);
-            let at = match texts.iter().position(|(page, _)| *page == edit.page) {
+        for edit in edits(change) {
+            let new = change.new_pages.iter().find(|n| n.path == edit.path());
+            let at = match texts.iter().position(|(page, _)| *page == edit.page()) {
                 Some(at) => at,
                 None => {
                     let text = match new {
                         Some(new) => new.text.clone(),
                         None => self.find(edit)?.1,
                     };
-                    texts.push((&edit.page, text));
+                    texts.push((edit.page(), text));
                     texts.len() - 1
                 }
             };
-            match page::apply(&texts[at].1, &edit.edit) {
+            let path = || edit.path().to_owned();
+            match edit.apply(&texts[at].1) {
                 Ok(Applied::Changed(text)) => texts[at].1 = text,
                 Ok(Applied::Already) => {}
-                Ok(Applied::Theirs) => {
-                    return Err(StoreError::ChangedMeanwhile(edit.path.clone()));
-                }
-                Ok(Applied::Hidden) => return Err(StoreError::Hidden(edit.path.clone())),
-                Err(_) => return Err(StoreError::BrokenHeader(edit.path.clone())),
+                Ok(Applied::Theirs) => return Err(StoreError::ChangedMeanwhile(path())),
+                Ok(Applied::Hidden) => return Err(StoreError::Hidden(path())),
+                Err(_) => return Err(StoreError::BrokenHeader(path())),
             }
         }
         if self.own_file(WRITER)?.is_none() {
@@ -436,9 +454,19 @@ impl<D: Disk> KnowledgeStore<D> {
             let wrote = self.write_new(new).map_err(open)?;
             done.note(&new.path, wrote);
         }
-        for edit in &change.edits {
-            let wrote = self.write_line(edit).map_err(open)?;
-            done.note(&edit.path, wrote);
+        for edit in edits(change) {
+            let wrote = self.write_edit(edit).map_err(open)?;
+            done.note(edit.path(), wrote);
+        }
+        // Last: what could not be written elsewhere is still on the page.
+        let whole = done.left.is_empty();
+        for gone in &change.gone_pages {
+            let wrote = if whole {
+                self.take_away(gone).map_err(open)?
+            } else {
+                Wrote::Left
+            };
+            done.note(&gone.path, wrote);
         }
         self.log(&json!({ "done": change.id, "left": done.left }))
             .map_err(|e| open(StoreError::Disk(e)))?;
@@ -467,7 +495,30 @@ impl<D: Disk> KnowledgeStore<D> {
         }
     }
 
-    fn write_line(&mut self, edit: &PageEdit) -> Result<Wrote, StoreError> {
+    fn take_away(&mut self, gone: &NewPage) -> Result<Wrote, StoreError> {
+        let id = page::header(&gone.text)
+            .map_err(|_| StoreError::BrokenLog)?
+            .id;
+        let Some((path, text)) = self.by_id(&id)? else {
+            return Ok(Wrote::Already);
+        };
+        let Ok(file) = self.checked(&path) else {
+            return Ok(Wrote::Left);
+        };
+        // Edited since: theirs stays.
+        let same = || std::fs::read(&file).is_ok_and(|now| now == gone.text.as_bytes());
+        if text != gone.text {
+            return Ok(Wrote::Left);
+        }
+        match self.disk.remove(&file, &same) {
+            Ok(true) => Ok(Wrote::Now),
+            Ok(false) => Ok(Wrote::Left),
+            Err(e) if is_the_pages_own(&e) => Ok(Wrote::Left),
+            Err(e) => Err(StoreError::Disk(e)),
+        }
+    }
+
+    fn write_edit(&mut self, edit: Edit<'_>) -> Result<Wrote, StoreError> {
         loop {
             let (path, text) = match self.find(edit) {
                 Ok(found) => found,
@@ -477,7 +528,7 @@ impl<D: Disk> KnowledgeStore<D> {
                 Err(StoreError::Disk(e)) if is_the_pages_own(&e) => return Ok(Wrote::Left),
                 Err(e) => return Err(e),
             };
-            let new = match page::apply(&text, &edit.edit) {
+            let new = match edit.apply(&text) {
                 Ok(Applied::Changed(new)) => new,
                 Ok(Applied::Already) => return Ok(Wrote::Already),
                 Ok(Applied::Theirs | Applied::Hidden) | Err(_) => return Ok(Wrote::Left),
@@ -498,11 +549,13 @@ impl<D: Disk> KnowledgeStore<D> {
 
     /// The page an edit is for, where it is now, with its text: by its path, and when that is not
     /// it any more, by the id in its header (R-7).
-    fn find(&self, edit: &PageEdit) -> Result<(String, String), StoreError> {
+    fn find(&self, edit: Edit<'_>) -> Result<(String, String), StoreError> {
         let mut broken = false;
-        match self.read(&edit.path) {
+        match self.read(edit.path()) {
             Ok(text) => match page::header(&text) {
-                Ok(header) if header.id == edit.page => return Ok((edit.path.clone(), text)),
+                Ok(header) if header.id == edit.page() => {
+                    return Ok((edit.path().to_owned(), text));
+                }
                 Ok(_) => {}
                 Err(_) => broken = true,
             },
@@ -511,13 +564,13 @@ impl<D: Disk> KnowledgeStore<D> {
             Err(StoreError::BrokenHeader(_)) => broken = true,
             Err(e) => return Err(e),
         }
-        if let Some(found) = self.by_id(&edit.page)? {
+        if let Some(found) = self.by_id(edit.page())? {
             return Ok(found);
         }
         Err(if broken {
-            StoreError::BrokenHeader(edit.path.clone())
+            StoreError::BrokenHeader(edit.path().to_owned())
         } else {
-            StoreError::Missing(edit.path.clone())
+            StoreError::Missing(edit.path().to_owned())
         })
     }
 
@@ -608,6 +661,42 @@ impl<D: Disk> KnowledgeStore<D> {
             return serde_json::from_slice(line)
                 .map(Some)
                 .map_err(|_| StoreError::BrokenLog);
+        }
+    }
+}
+
+/// An edit of a fact's line, or of another part of a page.
+#[derive(Clone, Copy)]
+enum Edit<'a> {
+    Line(&'a PageEdit),
+    Part(&'a PagePart),
+}
+
+/// All the edits of a change, in the order they are made.
+fn edits(change: &Change) -> impl Iterator<Item = Edit<'_>> {
+    let lines = change.edits.iter().map(Edit::Line);
+    lines.chain(change.parts.iter().map(Edit::Part))
+}
+
+impl<'a> Edit<'a> {
+    fn page(self) -> &'a str {
+        match self {
+            Self::Line(edit) => &edit.page,
+            Self::Part(edit) => &edit.page,
+        }
+    }
+
+    fn path(self) -> &'a str {
+        match self {
+            Self::Line(edit) => &edit.path,
+            Self::Part(edit) => &edit.path,
+        }
+    }
+
+    fn apply(self, text: &str) -> Result<Applied, BrokenHeader> {
+        match self {
+            Self::Line(edit) => page::apply(text, &edit.edit),
+            Self::Part(edit) => page::apply_part(text, &edit.edit),
         }
     }
 }
