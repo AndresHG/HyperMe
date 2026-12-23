@@ -3,7 +3,8 @@
 //
 //   swift scripts/rig-windows.swift list
 //       One line per window, tab-separated: number, owner pid, owner name, layer, on screen (1 or
-//       0), x, y, width, height (points), name. A window's name is visible only to a process
+//       0), x, y, width, height (points), name; the windows on screen first, front to back, then
+//       the others. A window's name is visible only to a process
 //       allowed to record the screen: on a hosted runner the job's shell is (the image grants
 //       bash), so the names of the app's windows are read.
 //   swift scripts/rig-windows.swift colours FILE.png [SKIP_TOP]
@@ -38,11 +39,15 @@ import ImageIO
 import Vision
 
 func list() {
-    let options: CGWindowListOption = [.optionAll]
-    guard let windows = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] else {
+    // Only the on-screen list comes front to back; `.optionAll` has no order, and read as one it said
+    // Home was over a window that was over Home (#1244). So: the on-screen windows, then the rest.
+    guard let shown = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]],
+          let all = CGWindowListCopyWindowInfo([.optionAll], kCGNullWindowID) as? [[String: Any]] else {
         FileHandle.standardError.write("the window server gave no list\n".data(using: .utf8)!)
         exit(1)
     }
+    let numbers = Set(shown.compactMap { $0[kCGWindowNumber as String] as? Int })
+    let windows = shown + all.filter { !numbers.contains($0[kCGWindowNumber as String] as? Int ?? -1) }
     for window in windows {
         let number = window[kCGWindowNumber as String] as? Int ?? -1
         let pid = window[kCGWindowOwnerPID as String] as? Int ?? -1

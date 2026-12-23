@@ -665,15 +665,56 @@ panel_key_holds_paste_verdict() {
 
 # The window a click at <x> <y> lands on, from a window list (`rig-windows list`: number, pid,
 # owner, layer, on screen, x, y, w, h, title, front to back): the first window on screen that
-# holds the point, as "<owner> (<pid>) layer <layer> '<title>'". Prints "none" when no window holds
+# holds the point, as "<owner> (<pid>) layer <layer> '<title>'". The Dock's own full-screen window
+# (layer 20, over every app) takes a click only on its tiles, and the pointer's takes none: both
+# are passed over. A list cannot tell a window that lets clicks through: HyperMe's empty pill
+# (layer 25, 120x32) is named for a click that reaches the panel under it. Prints "none" when no window holds
 # it, and "unknown" when the point is not two numbers (Hyper's centre can be a half point). A click on the wallpaper lands on the Dock's or Finder's desktop windows (red live nights of
 # 21 December 2026: something clicked the wallpaper and macOS revealed the desktop).
 window_at() {
   case "$2:$3" in *[!0-9.:-]* | :* | *:) echo unknown; return ;; esac
   [ -r "$1" ] || { echo none; return; }
-  awk -F'\t' -v x="$2" -v y="$3" '$5 == 1 && x >= $6 && x < $6 + $8 && y >= $7 && y < $7 + $9 {
+  awk -F'\t' -v x="$2" -v y="$3" '$5 == 1 && !($3 == "Dock" && $4 == 20) && !($3 == "Window Server" && $10 == "Cursor") && x >= $6 && x < $6 + $8 && y >= $7 && y < $7 + $9 {
     printf "%s (%s) layer %s '"'"'%s'"'"'\n", $3, $2, $4, $10; found = 1; exit
   } END { if (!found) print "none" }' "$1" 2> /dev/null || echo none
+}
+
+# keep_missing_panel <app start> <name>: after a click on Hyper that opened no panel (#1221), what
+# was on screen, in look/, which the workflow keeps on both tries: the window lists at the click
+# and now, the screen, the app in front, the pill's page, and what that start of the app printed
+# and logged. Evidence only: it judges nothing.
+keep_missing_panel() {
+  local to="$work/look/no-panel-$2"
+  mkdir -p "$to"
+  cp "$work/gesture-before.tsv" "$to/windows-at-click.tsv" 2> /dev/null
+  rw list > "$to/windows.tsv" 2> /dev/null
+  screencapture -x -o "$to/screen.png" 2> /dev/null
+  {
+    echo "front: $(front_app)"
+    echo "pill's page: $(js pill "return document.body.outerHTML.slice(0, 4000)" 2> /dev/null)"
+  } > "$to/state.txt"
+  cp "$work/app-$1.out" "$to/app.txt" 2> /dev/null
+  cat "$work/$1/logs/"*.log > "$to/logs.txt" 2> /dev/null
+  return 0
+}
+
+# windows_in_order <window list>: its windows on screen are front to back, as far as their layers
+# tell: none after one of a lower layer (#1244). False with no list.
+windows_in_order() {
+  [ -r "$1" ] && awk -F'\t' '$5 == 1 { if (seen && $4 > last) bad = 1; seen = 1; last = $4 } END { exit bad || !seen }' "$1"
+}
+
+# flick_on_home <window list> <pid> <x> <y>: that app's Home (its layer 0 window) is the window at
+# the point; false too with no list.
+flick_on_home() {
+  case "$(window_at "$1" "$3" "$4")" in *" ($2) layer 0 "*) return 0 ;; esac
+  return 1
+}
+
+# calendar_flick_points <start> <hours>: run 2f's calendar flick, later (60) when the window has
+# three hours of the day after it, else earlier (-60): from 17:00 it ends at 24:00 (#1191).
+calendar_flick_points() {
+  if [ $((${1:-0} + ${2:-10} + 3)) -le 24 ]; then echo 60; else echo -60; fi
 }
 
 # Whether macOS's "Click wallpaper to reveal desktop" window (WindowManager's one-time education

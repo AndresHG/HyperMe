@@ -596,6 +596,10 @@ USD still. See [design.md 9.2](../../specs/671-test-rig/design.md), with the fix
 A hand start without the soak (`--no-soak`) ends its report `# exit 0` when every check it ran
 is ok: soak, idle and budgets stay `# SKIP` (not run, never passed) and do not turn the exit line
 red, so the version gate's R-1 can read its live steps (issue 1156).
+- **What is on top comes from the on-screen window list only** (#1244): macOS gives that one front
+  to back; `.optionAll` has no order. `rig-windows list` prints the on-screen windows first, and
+  `window_at` passes over the Dock's full-screen window and the pointer's. A gesture check must hold
+  at any hour: on workdays the morning card rises from 06:00, and Calendar's window ends at 24:00 from 17:00.
 
 **Checks added red** (spec 1049 slice 1, approved by the coordinator on 18 December 2026): a live
 or end to end check may join before the code it checks, failing. It then also goes on

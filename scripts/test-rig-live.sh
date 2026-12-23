@@ -1642,5 +1642,99 @@ expect 0 "#1244: rig-live.sh waits for Home after opening the correction and bef
 frame_of() { [ "$(fixture_frame "$scratch/list.tsv")" = "92,100 600x232" ] && [ "$(fixture_frame "$scratch/none.tsv")" = none ]; }
 expect 0 "21 Dec: the fixture's frame, or none with no list" frame_of
 
+# Live run 51259004857: both tries posted the calendar flick and the page saw no wheel event. The
+# morning card can lie over Home's middle: run 2f dismisses it before each flick, and names any
+# window that is not Home under the flick's point.
+printf '%s\n' \
+  "$(printf '40\t77\thyperme\t25\t1\t332\t394\t360\t198\tTauri App')" \
+  "$(printf '41\t77\thyperme\t0\t1\t150\t40\t720\t480\tHyperMe')" > "$scratch/flick.tsv"
+expect 0 "#1191: Home under the flick's point" flick_on_home "$scratch/flick.tsv" 77 614 300
+expect 1 "#1191: the app's own card over Home is not Home" flick_on_home "$scratch/flick.tsv" 77 614 420
+expect 1 "#1191: another app's window is not Home" flick_on_home "$scratch/flick.tsv" 78 614 300
+expect 1 "#1191: no window list is not Home" flick_on_home "$scratch/none.tsv" 77 614 300
+# The real flick_record, with the page, the driver and the gesture as stand-ins: the order of what
+# it did, and what it said.
+# shellcheck disable=SC1091,SC2034,SC2329 # the sourced flick_record reads and calls them
+flick_order() { # <what page_has answers> <window list> [points]
+  sed -n '/^flick_record()/,/^}/p' "$here/scripts/rig-live.sh" > flick-record.sh
+  ( . ./flick-record.sh
+    pid=77 gesture=gesture_stub; rm -f order.txt
+    card=$1; page_has() { return "$card"; }
+    clear_pill() { echo dismiss >> order.txt; }
+    sleep() { :; }
+    until_n() { shift; "$@"; }
+    card_gone() { echo gone >> order.txt; }
+    flick_point() { echo "614 420"; }
+    rw() { cat "$list"; }; list=$2
+    js() { echo page >> order.txt; echo '"{}"'; }
+    gesture_stub() { echo flick >> order.txt; echo "$*" > flick-args.txt; echo "posted 1"; }
+    say() { echo "$*" >> order.txt; }
+    flick_record recorder .grid "${3:-60}" flick-out.json )
+  cat order.txt
+}
+flick_dismisses() { [ "$(flick_order 0 "$scratch/flick.tsv" | grep -E '^(dismiss|gone|flick)$' | tr '\n' ' ')" = "dismiss gone flick " ]; }
+expect 0 "#1191: the morning card is dismissed before the flick" flick_dismisses
+flick_leaves() { ! flick_order 1 "$scratch/flick.tsv" | grep -q '^dismiss$'; }
+expect 0 "#1191: with no morning card nothing is dismissed" flick_leaves
+flick_names() { flick_order 1 "$scratch/flick.tsv" | grep -qF "under the flick on .grid at 614 420 is hyperme (77) layer 25 'Tauri App', not Home"; }
+expect 0 "#1191: a window over the flick's point is named" flick_names
+
+# From 17:00 the calendar's window ends at 24:00, where a flick down moves nothing; before 04:00
+# it starts at 00:00, where a flick up moves nothing. The flick goes where three hours are left.
+flick_way() { [ "$(calendar_flick_points "$1" 10)" = "$2" ]; }
+every_hour_has_room() {
+  local hour start
+  for hour in $(seq 0 23); do
+    start=$((hour - 3)); [ "$start" -lt 0 ] && start=0; [ "$start" -gt 14 ] && start=14
+    if [ "$(calendar_flick_points "$start" 10)" -gt 0 ]; then
+      [ $((24 - 10 - start)) -ge 3 ] || return 1
+    else
+      [ "$start" -ge 3 ] || return 1
+    fi
+  done
+}
+expect 0 "#1191: a window at the day's start is flicked later" flick_way 0 60
+expect 0 "#1191: a window at the day's end is flicked earlier" flick_way 14 -60
+expect 0 "#1191: at any hour the flick has three hours to move" every_hour_has_room
+expect 0 "#1191: with no start read the flick goes later" flick_way "" 60
+# shellcheck disable=SC2016 # the script's own text
+calendar_way_used() { grep -qF 'flick_record "$calendar_recorder" .grid "$(calendar_flick_points $calendar_window)" "$flick_cal"' "$here/scripts/rig-live.sh"; }
+expect 0 "#1191: rig-live.sh flicks the calendar the way there is room" calendar_way_used
+
+# #1244, live run 51259004857: the window list had no order (every kept list of three runs), and
+# window_at read it as front to back: "Home over the fixture" was read off chance. The list is
+# front to back now (scripts/rig-windows.swift), which puts the Dock's own full-screen window and
+# the pointer's over every app's, though a click there reaches the app's (but on the Dock's tiles).
+printf '%s\n' \
+  "$(printf '3\t160\tWindow Server\t2147483630\t1\t496\t340\t28\t40\tCursor')" \
+  "$(printf '6\t325\tDock\t20\t1\t0\t0\t1024\t768\tDock')" \
+  "$(printf '30\t9\tfixture\t0\t1\t200\t236\t600\t232\tRig live fixture')" \
+  "$(printf '75\t77\thyperme\t0\t1\t304\t40\t720\t480\tHyperMe')" > "$scratch/ordered.tsv"
+through_the_dock() { [ "$(window_at "$scratch/ordered.tsv" 500 344)" = "fixture (9) layer 0 'Rig live fixture'" ]; }
+expect 0 "#1244: a click passes the pointer's window and the Dock's full-screen one" through_the_dock
+expect 0 "#1244: a front to back list is in order" windows_in_order "$scratch/ordered.tsv"
+# The red retry's own lines: Hyper (19) and the pill (25) after two windows at 0.
+printf '%s\n' \
+  "$(printf '206\t77\thyperme\t0\t1\t304\t40\t720\t480\tHyperMe')" \
+  "$(printf '162\t9\tfixture\t0\t1\t200\t236\t600\t232\tRig live fixture')" \
+  "$(printf '205\t77\thyperme\t19\t1\t102\t600\t96\t96\t')" > "$scratch/unordered.tsv"
+expect 1 "#1244: a higher layer after a lower one is not front to back" windows_in_order "$scratch/unordered.tsv"
+expect 1 "#1244: no window list is not in order" windows_in_order "$scratch/none.tsv"
+flick_distance() { flick_order 1 "$scratch/flick.tsv" -60 > /dev/null; [ "$(cat flick-args.txt)" = "scroll 614 420 -60 0.125" ]; }
+expect 0 "#1191: the flick posts the distance it was given" flick_distance
+
+# #1221: a click on Hyper opened nothing on both tries of two live runs, and nothing kept said what
+# was on screen: the window lists were written over and the retry's app output was not uploaded.
+missing_kept() (
+  mkdir -p "$scratch/missing/look"
+  work="$scratch/missing" pid=77 data_dir=""
+  echo at-click > "$work/gesture-before.tsv"; echo said > "$work/app-hover.out"
+  rw() { echo now; }; js() { echo '"page"'; }; front_app() { echo fixture; }; screencapture() { echo png > "$3"; }
+  keep_missing_panel hover first
+  cd "$work/look/no-panel-first" && [ "$(cat windows-at-click.tsv windows.tsv app.txt screen.png | tr '\n' ' ')" = "at-click now said png " ] \
+    && grep -q '^front: fixture' state.txt && grep -q page state.txt
+)
+expect 0 "#1221: a panel that did not open keeps what was on screen" missing_kept
+
 echo "# $total failed"
 [ "$total" -eq 0 ]
