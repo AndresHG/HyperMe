@@ -582,7 +582,7 @@ impl Agent {
             if self.broken("its servers end with it") {
                 // One more, in a group of its own, whose input stays open for a while.
                 let mut more = Command::new("/bin/sh")
-                    .args(["-c", "sleep 8 | \"$0\" \"$@\"", program])
+                    .args(["-c", "sleep 60 | \"$0\" \"$@\"", program])
                     .args(&args)
                     .process_group(0)
                     .stdin(Stdio::null())
