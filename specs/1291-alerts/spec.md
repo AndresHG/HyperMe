@@ -442,7 +442,7 @@ D-5 to D-10 come from one question that named the six recommendations; he answer
 | D-7 | Meetings speak when Google Calendar's reminders say, and 2 minutes before with Join (Q-3). Not taken: only Google's; as today | Owner, 23 December 2026, by button |
 | D-8 | What was missed while away comes as one alert on return; in the morning, the morning card with it first (Q-4). Not taken: only the mark | Owner, 23 December 2026, by button. The clause about the morning card was not in the button's question: it was on his page and in the coordinator's message to him |
 | D-9 | During a call to-dos wait until it ends, one hour at most (R-60), and meetings do not (Q-5). Not taken: everything shows | Owner, 23 December 2026, by button. The hour was not in the button's question: it was on his page |
-| D-10 | "Thursday" with no hour alerts at 9:00, also when the morning card came earlier; for someone who arrives after 9:00, that card is the alert (Q-6). Not taken: only that day's morning card | Owner, 23 December 2026, by button. The clauses about the morning card were not in the button's question: the one about arriving later was on his page, and both were in the coordinator's message to him |
+| D-10 | "Thursday" with no hour alerts at 9:00; for someone who arrives after 9:00, that day's morning card is the alert (Q-6). Not taken: only that day's morning card | Owner, 23 December 2026, by button. The clause about arriving later was not in the button's question; it was on his page and in the coordinator's message to him. That 9:00 also alerts when the morning card came earlier is taken here, his to overrule |
 
 ## 12. Design review
 
