@@ -69,10 +69,19 @@ struct Call {
     name: String,
     input: Value,
     decision: Decision,
-    /// It may run: by the policy or by the user.
+    /// It may run, once: by the policy or by the user.
     allowed: bool,
     /// Its permission request came.
     requested: bool,
+}
+
+impl Call {
+    /// The agent asked for something else under its id, so nothing is allowed under it any more:
+    /// a result of it ends the run.
+    fn revoke(&mut self) {
+        self.allowed = false;
+        self.decision = Decision::Refuse(Refusal::Unreadable);
+    }
 }
 
 /// Nothing of the run in it (R-37).
@@ -239,9 +248,16 @@ impl Claude {
         ) else {
             return self.unread(id);
         };
+        if let Some(call) = self.calls.get_mut(call_id) {
+            call.revoke();
+            return self.unread(id);
+        }
+        // As the start was checked (R-12a), at each call.
+        let as_started = |value: &Value, right: &str| value.is_null() || value == right;
         if request["callback_id"] != HOOK
             || hook["hook_event_name"] != "PreToolUse"
-            || self.calls.contains_key(call_id)
+            || !as_started(&hook["permission_mode"], "default")
+            || !as_started(&hook["mcp_server"]["source"], "dynamic")
         {
             return self.unread(id);
         }
@@ -258,6 +274,7 @@ impl Claude {
         let mut decision = decide(&call, &self.spec.policy, &self.seen, self.asks);
         if decision == Decision::Ask(Ask::Question) && questions(input).is_none() {
             decision = Decision::Refuse(Refusal::Unreadable);
+            self.unreadable += 1;
         }
         let (answer, reason, step) = match decision {
             Decision::Allow => {
@@ -314,9 +331,7 @@ impl Claude {
                 && !call.requested;
             call.requested = true;
             if !same {
-                // It may run as something else: a result of it ends the run.
-                call.allowed = false;
-                call.decision = Decision::Refuse(Refusal::Unreadable);
+                call.revoke();
             }
             same.then_some((call_id, call))
         });
@@ -370,11 +385,23 @@ impl Claude {
     /// The results of calls, and whatever else the agent reads from here on.
     fn answered(&mut self, message: &Value) -> Vec<Effect> {
         let mut effects = Vec::new();
-        if let Some(text) = message["message"]["content"].as_str() {
-            self.seen.answered("", text);
+        let results = blocks(message).any(|block| block["type"] == "tool_result");
+        match &message["message"]["content"] {
+            _ if !results && !message["tool_use_result"].is_null() => {
+                return self.fail(Failure::NeverAllowed);
+            }
+            Value::String(text) => self.seen.answered("", text),
+            Value::Array(_) => {}
+            _ => return self.fail(Failure::Garbled),
         }
         for block in blocks(message) {
-            if block["type"] != "tool_result" {
+            let kind = block["type"].as_str().unwrap_or_default();
+            if kind != "tool_result" {
+                if kind.contains("tool") {
+                    // Of a call that ran out of `decide`'s sight.
+                    effects.extend(self.fail(Failure::NeverAllowed));
+                    return effects;
+                }
                 self.seen
                     .answered("", &text_of(&Value::from(vec![block.clone()])));
                 if !comparable(block) {
@@ -390,11 +417,21 @@ impl Claude {
             let text = text_of(&block["content"]);
             self.seen.answered(id, &text);
             let failed = block["is_error"] == true;
-            let call = self.calls.get(id);
-            if !failed && !call.is_some_and(|call| call.allowed) {
+            let announced = self.announced.get(id);
+            // Used up: a second result would be another run of it.
+            let ran = self.calls.get_mut(id).is_some_and(|call| {
+                std::mem::take(&mut call.allowed) && announced.is_none_or(|name| *name == call.name)
+            });
+            if !failed && !ran {
                 effects.extend(self.fail(Failure::NeverAllowed));
                 return effects;
             }
+            let asked = self.open.iter().find(|(_, call)| *call == id);
+            if let Some(ask) = asked.map(|(ask, _)| ask.clone()) {
+                self.open.remove(&ask);
+                effects.push(Effect::Withdrawn(ask));
+            }
+            let call = self.calls.get(id);
             match call {
                 Some(call) => {
                     // A Read of such a file is refused; Grep finds its own files.
