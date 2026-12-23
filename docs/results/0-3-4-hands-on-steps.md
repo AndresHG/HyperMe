@@ -5,8 +5,7 @@ Steps N-4 to N-12 are for work that is not on `master` yet (N-4 to N-7 and N-10:
 and most of N-11: PR 1198; N-12: PR 1260). No candidate is named yet, and no step has run on one.
 
 0.3.4 ships what was merged since v0.3.3 (`CHANGELOG.md`, 0.3.4). Of its 12 steps, a machine runs
-nine and the owner two, in one sitting. One, N-12, has no check yet (#1261): the version gate's R-1
-is red until it has one.
+ten and the owner two, in one sitting.
 
 How to read it: the format, columns and tags are those of
 [0.3.1's steps file](0-3-1-hands-on-steps.md). A step tagged `[run: …]` is run by a machine: an
@@ -47,7 +46,7 @@ Shipped with no step here, and why:
   change could break, Retry in the menu, is N-12.
 - #1161, links in Chat (PR 1227, not merged yet): the page test `home-chat-links`. The E2E test
   that covers it clicks the link in the hidden panel, not in Home.
-- #1224, the timing of a dictation's first sample (PR 1230, not merged yet) and its follow-up
+- #1224, the timing of a dictation's first sample (PR 1230) and its follow-up
   (no pull request yet): local traces only; nothing on screen changes. The
   follow-up brings two E2E tests of its own.
 
@@ -61,6 +60,7 @@ Shipped with no step here, and why:
 | N-4 | [#1233](https://github.com/AndresHG/hyperme/issues/1233) AC-2, AC-3 (PR 1248, not merged yet) | A short maximum length (30 s on the rig), Hyper hidden | "Hold the key past the limit." | The pill counts from 0:10 to 0:01 at one width, then the dictation ends as done | MACHINE: E2E [run: e2e::a_dictation_at_its_limit_counts_down] | `app/web/src/pill/Pill.svelte` |
 | N-5 | As N-4 | As N-4 | "The same, hands-free." | The same, in the hands-free pill | MACHINE: E2E [run: e2e::a_hands_free_dictation_counts_down] | As N-4 |
 | N-6 | #1233 AC-7 (PR 1248, not merged yet) | A `config.toml` with the limit as 0.3.3 and earlier wrote it (120) | "Start the app." | The limit is 300 | MACHINE: E2E [run: e2e::an_old_length_limit_is_raised] | `crates/hyperme-core/src/config/length.rs` |
+| N-12 | [#1250](https://github.com/AndresHG/hyperme/issues/1250) (PR 1260, not merged yet) | History on; speech answers when the dictation starts and fails at its end | "Dictate a sentence, with speech failing once it is said. When the pill offers Retry, open the menu-bar menu. Bring speech back, choose Retry last dictation, and open the menu again when the words arrive." | The first time, the menu's top line says why speech failed and Retry last dictation can be chosen. After the retry the words are pasted or copied, the top line reads Ready and Retry last dictation is greyed out | MACHINE: E2E; a real click opens the menu, which is read through accessibility; that the dictation is done is read from History's store, not from the pasted words (#1261, PR 1264, not merged yet) [run: e2e::a_failed_dictation_offers_retry_in_the_menu] | `app/src-tauri/src/main.rs` (`tray`), `app/src-tauri/src/runtime.rs` (`show_statuses`), `crates/hyperme-core/src/dictation.rs` |
 
 ## Real key and mouse events (live checks, hosted Mac)
 
@@ -69,18 +69,6 @@ Shipped with no step here, and why:
 | N-7 | #1233 AC-3 (PR 1248, not merged yet) | Hyper on screen, a short maximum length | "Hold the key past the limit." | Hyper's own pill counts the last seconds and keeps its size | MACHINE: live check, from captures of its window [run: live::bubble_countdown] | `Hyper.swift` |
 | N-8 | [#1191](https://github.com/AndresHG/hyperme/issues/1191) (PR 1198, not merged yet) | 1,000 dictations in History | "Flick down, then up, fast." | No row overlaps or goes blank, and the list keeps its place | MACHINE: live check, real scroll events [run: live::history_flick_keeps_place] | `app/web/src/home/HistoryList.svelte` |
 | N-9 | As N-8 | The Calendar page | "Flick over the hours." | The hours follow the scroll and settle on a whole hour | MACHINE: live check, real scroll events [run: live::calendar_flick_settles] | `app/web/src/home/CalendarGrid.svelte` |
-
-## Not automated yet
-
-No E2E or live check reads the menu-bar menu. A `[mac]` step can (0.3.1's M-1), but it cannot
-dictate. The step is a machine's, not the owner's; #1261 is its check. By hand: start dictating,
-turn Wi-Fi off (and any other network) once you have said the sentence, then release the key; the
-failure can take half a minute or more. With Wi-Fi off from the start, the recording ends at once
-and there is nothing to retry.
-
-| # | Item (source) | Precondition | Action | Expected | Who | Where the text is |
-| --- | --- | --- | --- | --- | --- | --- |
-| N-12 | [#1250](https://github.com/AndresHG/hyperme/issues/1250) (PR 1260, not merged yet) | History on; speech answers when the dictation starts and fails at its end | "Dictate a sentence, with speech failing once it is said. When the pill offers Retry, open the menu-bar menu. Bring speech back, choose Retry last dictation, and open the menu again when the words arrive." | The first time, the menu's top line says why speech failed and Retry last dictation can be chosen. After the retry the words are pasted or copied, the top line reads Ready and Retry last dictation is greyed out | MACHINE, no check yet [not automated: #1261] | `app/src-tauri/src/main.rs` (`tray`), `app/src-tauri/src/runtime.rs` (`show_statuses`), `crates/hyperme-core/src/dictation.rs` |
 
 ## The owner's sitting
 
