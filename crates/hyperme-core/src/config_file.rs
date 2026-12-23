@@ -209,6 +209,22 @@ pub fn migrate_models_with(
     }
 }
 
+/// Raises the maximum length HyperMe wrote into an older `config.toml`, once, at start (#1233
+/// AC-7). A file that cannot be written keeps its limit and is tried again at the next start.
+/// True when it was raised.
+pub fn raise_max_length_at(path: &Path) -> bool {
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return false;
+    };
+    let Some(raised) = crate::config::raise_max_length(&text) else {
+        return false;
+    };
+    let temp = path.with_extension("toml.new");
+    std::fs::write(&temp, raised)
+        .and_then(|()| std::fs::rename(&temp, path))
+        .is_ok()
+}
+
 /// Keeps the file as it was before `[models]` beside it, as `config.toml.before-models`, only
 /// when there is no such copy yet: a later run never replaces the original (spec 560, R-33).
 fn keep_original(path: &Path, text: &str) -> std::io::Result<()> {
@@ -356,6 +372,47 @@ mod tests {
         assert!(after.contains("[models.default]"), "{after}");
         assert_eq!(migrate_models_at(&path), Migrated::Nothing);
         assert_eq!(std::fs::read_to_string(&path).unwrap(), after);
+    }
+
+    /// #1233 AC-7: a file with a limit someone set (120 included) or with none is left as it is,
+    /// to the byte, and so is one that cannot be replaced.
+    #[test]
+    fn a_limit_hyperme_did_not_write_is_left_alone() {
+        let old = include_str!("../tests/fixtures/config-v0.3.0.toml");
+        let line = "max_length_s = 120\n";
+        assert_eq!(old.matches(line).count(), 1);
+        let raised = crate::config::raise_max_length(old).unwrap();
+        for text in [
+            raised.replace("max_length_s = 300\n", line),
+            old.replace(line, "max_length_s = 90\n"),
+            old.replace(line, ""),
+        ] {
+            let path = temp("length-kept");
+            std::fs::write(&path, &text).unwrap();
+            assert!(!raise_max_length_at(&path));
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
+        }
+        // The new file cannot be written: the old one stays whole.
+        let path = temp("length-unwritable");
+        std::fs::write(&path, old).unwrap();
+        std::fs::create_dir_all(path.with_extension("toml.new")).unwrap();
+        assert!(!raise_max_length_at(&path));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), old);
+    }
+
+    /// #1233 AC-7: an installed copy's file is raised on disk once.
+    #[test]
+    fn an_older_files_limit_is_raised_once() {
+        let path = temp("length");
+        std::fs::write(&path, include_str!("../tests/fixtures/config-v0.3.0.toml")).unwrap();
+        assert!(raise_max_length_at(&path));
+        let limit = ConfigFile::new(&path)
+            .load()
+            .unwrap()
+            .dictation
+            .max_length_s;
+        assert_eq!(limit, 300);
+        assert!(!raise_max_length_at(&path));
     }
 
     /// Spec 560, AC-2 (R-33c): a file that cannot be written keeps its text, the log line says

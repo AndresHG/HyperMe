@@ -44,6 +44,19 @@ pub enum InputKind {
     Other,
 }
 
+impl InputKind {
+    /// The word a trace keeps (spec 671 AC-18). A display's microphone is a USB input.
+    pub fn trace_name(self) -> &'static str {
+        match self {
+            InputKind::BuiltIn => "built_in",
+            InputKind::Bluetooth => "bluetooth",
+            InputKind::Display | InputKind::Usb => "usb",
+            InputKind::Virtual => "virtual",
+            InputKind::Other => "other",
+        }
+    }
+}
+
 /// Gets a stream's interleaved f32 samples, on the audio thread.
 pub type OnAudio = Box<dyn FnMut(&[f32]) + Send>;
 /// Gets a stream's errors, sorted.

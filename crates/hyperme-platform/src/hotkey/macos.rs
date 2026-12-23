@@ -7,13 +7,14 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use core_foundation::runloop::{CFRunLoop, kCFRunLoopCommonModes, kCFRunLoopDefaultMode};
 use core_graphics::event::{
-    CGEventTap, CGEventTapLocation, CGEventTapOptions, CGEventTapPlacement, CGEventType,
+    CGEvent, CGEventTap, CGEventTapLocation, CGEventTapOptions, CGEventTapPlacement, CGEventType,
     CallbackResult, EventField,
 };
+use foreign_types::ForeignType;
 use hyperme_core::config::Hotkey;
 use hyperme_core::dictation::Event;
 use hyperme_core::traits::{Error, ErrorKind};
@@ -143,6 +144,20 @@ impl HotkeyListener {
     }
 }
 
+#[allow(unsafe_code)]
+unsafe extern "C" {
+    fn CGEventGetTimestamp(event: *mut core_graphics::sys::CGEvent) -> u64;
+}
+
+/// When the system says `event` happened: its own stamp, in nanoseconds on `uptime_ns`'s clock,
+/// which on macOS is `Instant`'s too.
+fn press_time(event: &CGEvent) -> Option<Instant> {
+    // SAFETY: the event is alive for the call, which only reads its stamp.
+    #[allow(unsafe_code)]
+    let stamp = unsafe { CGEventGetTimestamp(event.as_ptr()) };
+    super::pressed_at(stamp, crate::perf_marks::uptime_ns(), Instant::now())
+}
+
 fn run(
     matcher: Matcher,
     events: mpsc::Sender<Event>,
@@ -206,12 +221,12 @@ fn run(
                         != 0,
                 };
                 let result = matcher.lock().map(|mut m| m.on(raw));
-                if let Ok(Some(event)) = result {
+                if let Ok(Some(event_out)) = result {
                     // Key-down timing (#441): a real press reaches the app here.
-                    if matches!(event, Event::KeyDown) {
+                    if matches!(event_out, Event::KeyDown) {
                         crate::perf_marks::mark("tap");
                     }
-                    send(event);
+                    super::deliver(event_out, || press_time(event), &send);
                 }
                 CallbackResult::Keep
             },
@@ -252,5 +267,43 @@ fn run(
         if events.is_closed() {
             return;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use core_graphics::event_source::{CGEventSource, CGEventSourceStateID};
+
+    use super::*;
+
+    #[allow(unsafe_code)]
+    unsafe extern "C" {
+        fn CGEventSetTimestamp(event: *mut core_graphics::sys::CGEvent, stamp: u64);
+    }
+
+    /// #1224 AC-10: a key event stamped 43 ms ago was pressed 43 ms ago; one without a stamp has
+    /// no press time. The event is made here and never posted.
+    #[test]
+    fn a_press_time_is_the_events_own_stamp() {
+        let source = CGEventSource::new(CGEventSourceStateID::Private).unwrap();
+        let event = CGEvent::new_keyboard_event(source, 0, true).unwrap();
+        let stamp = |ns| {
+            // SAFETY: the event is alive for the call, which only writes its stamp.
+            #[allow(unsafe_code)]
+            unsafe {
+                CGEventSetTimestamp(event.as_ptr(), ns)
+            }
+        };
+        let age = Duration::from_millis(43);
+        let before = Instant::now();
+        stamp(crate::perf_marks::uptime_ns() - 43_000_000);
+        let at = press_time(&event).unwrap();
+        // However long the calls take: no later than 43 ms before now, no earlier than 43 ms
+        // before the stamp (a millisecond for the two clocks' rounding).
+        assert!(at <= Instant::now() - age);
+        assert!(at + age + Duration::from_millis(1) >= before);
+
+        stamp(0);
+        assert_eq!(press_time(&event), None);
     }
 }

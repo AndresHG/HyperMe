@@ -756,10 +756,12 @@ async fn press_keys(events: mpsc::Sender<Event>, presses: Vec<(Duration, Duratio
     let started = tokio::time::Instant::now();
     for (at, hold) in presses {
         tokio::time::sleep_until(started + at).await;
+        let pressed = std::time::Instant::now();
         if mark {
             hyperme_platform::perf_marks::mark("press");
         }
         let _ = events.send(Event::KeyDown).await;
+        let _ = events.send(Event::PressedAt(pressed)).await;
         tokio::time::sleep(hold).await;
         let _ = events.send(Event::KeyUp).await;
     }
@@ -1222,6 +1224,7 @@ async fn show_statuses(app: AppHandle, mut statuses: mpsc::UnboundedReceiver<Sta
         }
         match status {
             Status::Transcribing if released.is_none() => released = Some(Instant::now()),
+            Status::Ending { left_s, .. } => bubble_countdown(&app, left_s as u8),
             Status::Done { .. } => {
                 if let Some(at) = released.take() {
                     let ms = at.elapsed().as_millis() as u64;
@@ -1286,17 +1289,17 @@ async fn show_statuses(app: AppHandle, mut statuses: mpsc::UnboundedReceiver<Sta
             }
             _ => {}
         }
-        if let Status::Failed { message, retry } = &status {
+        if let Status::Failed { message, .. } = &status {
             set_status(&app, message);
-            let shared = lock(&app);
-            let _ = shared.menu.retry.set_enabled(*retry);
         }
         if matches!(status, Status::Done { .. } | Status::Copied { .. }) {
             // Issue 692, AC-6: without Accessibility macOS dropped the paste silently; the card
             // says why once the panel is free (below, at Idle).
             crate::permission_notice::dictation_ended();
             set_status(&app, "Ready");
-            let _ = lock(&app).menu.retry.set_enabled(false);
+        }
+        if let Some(on) = retry_after(&status) {
+            set_retry(&app, on);
         }
         // Spec 271, R-1, R-24: the answer card holds the question's end, answer or failure;
         // the engine's closing pill does not replace it.
@@ -1429,13 +1432,76 @@ fn bubble_level(app: &AppHandle, gate: &mut crate::native_bubble::LevelGate, lev
     });
 }
 
+/// The last seconds of a dictation, in Hyper's own pill (#1233). On the main thread in order with
+/// the activities, so a dictation that has ended has already taken the countdown away.
+fn bubble_countdown(app: &AppHandle, left_s: u8) {
+    if !crate::native_bubble::mac::active() {
+        return;
+    }
+    let _ = app.run_on_main_thread(move || {
+        crate::native_bubble::mac::with_native(|b| {
+            hyperme_platform::native_bubble::Bubble::set_countdown(b, left_s);
+        });
+    });
+}
+
 fn set_status(app: &AppHandle, text: &str) {
     // The menu shows one line; long provider messages are cut.
     let line: String = text.chars().take(80).collect();
     // Echoed to standard error, for running from a terminal; information, so not kept in the
     // warnings file. Statuses never hold dictated text.
     tracing::info!("{line}");
-    let _ = lock(app).menu.status.set_text(line);
+    let item = lock(app).menu.status.clone();
+    set_newest(
+        &MENU_LINE,
+        line,
+        |set| {
+            let _ = app.run_on_main_thread(set);
+        },
+        move |line| {
+            let _ = item.set_text(line);
+        },
+    );
+}
+
+/// What `status` makes of the menu's Retry: on after a failure that can be retried, off after
+/// any other and once the words are in; `None` leaves it as it is.
+fn retry_after(status: &Status) -> Option<bool> {
+    match status {
+        Status::Failed { retry, .. } => Some(*retry),
+        Status::Done { .. } | Status::Copied { .. } => Some(false),
+        _ => None,
+    }
+}
+
+/// Whether the menu offers Retry. Only the status loop sets it, one at a time.
+fn set_retry(app: &AppHandle, on: bool) {
+    // A handle of its own: the call waits for the main thread, which may want the lock (#1250).
+    let item = lock(app).menu.retry.clone();
+    let _ = item.set_enabled(on);
+}
+
+/// The newest text for the menu's status line.
+static MENU_LINE: Mutex<String> = Mutex::new(String::new());
+
+/// Shows `text` through `set`, in a task `on_main` runs on the main thread, without waiting for
+/// it (#1250). The task shows the newest text there is when it runs: a caller on the main
+/// thread runs its own at once, ahead of tasks already posted, and none of those may put an
+/// older text back.
+fn set_newest(
+    newest: &'static Mutex<String>,
+    text: String,
+    on_main: impl FnOnce(Box<dyn FnOnce() + Send>),
+    set: impl FnOnce(String) + Send + 'static,
+) {
+    *newest.lock().unwrap_or_else(PoisonError::into_inner) = text;
+    on_main(Box::new(move || {
+        let now = newest
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        set(now);
+    }));
 }
 
 fn show(app: &AppHandle, view: View) {
@@ -4831,6 +4897,9 @@ mod tests {
             (Event::CommandKeyDown, true)
         );
         assert_eq!(command_key_event(Event::KeyUp), (Event::KeyUp, false));
+        // #1224 AC-10: the command key's press time reaches the engine as the dictation key's.
+        let pressed = Event::PressedAt(std::time::Instant::now());
+        assert_eq!(command_key_event(pressed.clone()), (pressed, false));
     }
 
     /// T-11 AC-3 (#836 item 3, spec 577 R-15c, W2): as a command's card is armed, the result of
@@ -4882,6 +4951,55 @@ mod tests {
         paint_hidden(app.handle(), show + 1);
         assert_eq!(*hidden.lock().unwrap(), 1);
         assert!(!paint_in_order(show, || {}), "nor a show after that hide");
+    }
+
+    /// R-31, #1250: the menu offers Retry after a failure that can be retried, and not after one
+    /// that cannot or once the words were pasted or copied; other statuses leave it as it is.
+    #[test]
+    fn the_menu_offers_retry_only_after_a_failure_that_can_be_retried() {
+        let failed = |retry| Status::Failed {
+            message: "No connection".to_owned(),
+            retry,
+        };
+        let done = Status::Done {
+            raw: false,
+            via: None,
+        };
+        assert_eq!(retry_after(&failed(true)), Some(true));
+        assert_eq!(retry_after(&failed(false)), Some(false));
+        assert_eq!(retry_after(&done), Some(false));
+        assert_eq!(retry_after(&Status::Copied { raw: false }), Some(false));
+        assert_eq!(retry_after(&Status::Recording), None);
+        assert_eq!(retry_after(&Status::Idle), None);
+    }
+
+    /// #1250: two statuses close together leave the newer text on the menu, also when the newer
+    /// comes from the main thread, whose task runs at once, ahead of the older one still posted.
+    #[test]
+    fn an_older_status_never_replaces_a_newer_one_on_the_menu() {
+        type Task = Box<dyn FnOnce() + Send>;
+        static NEWEST: Mutex<String> = Mutex::new(String::new());
+        static MENU: Mutex<Vec<String>> = Mutex::new(Vec::new());
+        let set = |text: &str, on_main: &mut dyn FnMut(Task)| {
+            set_newest(&NEWEST, text.to_owned(), on_main, |text| {
+                MENU.lock().unwrap().push(text);
+            });
+        };
+        let mut posted: Vec<Task> = Vec::new();
+        set("Failed", &mut |task| posted.push(task));
+        assert!(
+            MENU.lock().unwrap().is_empty(),
+            "nobody waited for the main thread"
+        );
+        set("No dictation yet", &mut |task| task());
+        assert_eq!(MENU.lock().unwrap().last().unwrap(), "No dictation yet");
+        posted.drain(..).for_each(|task| task());
+        assert_eq!(MENU.lock().unwrap().last().unwrap(), "No dictation yet");
+        // Two from other threads: both posted, shown in their order.
+        set("Failed", &mut |task| posted.push(task));
+        set("Ready", &mut |task| posted.push(task));
+        posted.drain(..).for_each(|task| task());
+        assert_eq!(MENU.lock().unwrap().last().unwrap(), "Ready");
     }
 
     /// The panel's state as a test sets it: the card on screen, the generation, and the serial

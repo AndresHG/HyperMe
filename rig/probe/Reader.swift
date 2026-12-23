@@ -17,10 +17,20 @@
 //                                      that title, as a click on it does, and prints {"chose": …}.
 //                                      Exits 1, with one {"error": …} line, when no menu is open
 //                                      or it has no such item.
+//   reader tray PID [--choose TITLE]   the app's menu-bar icon (AXExtrasMenuBar, #1261), as `tree`
+//                                      prints it, and under it its menu and items while it is
+//                                      open: Tauri's tray attaches the menu only while it shows,
+//                                      so before its first opening it reads as the icon alone,
+//                                      whose frame is where to click. Closed again, macOS may
+//                                      still list it and its items, at a size of 0. With --choose, presses that item of the
+//                                      open menu and prints {"chose": …}. Exits 1, with one
+//                                      {"error": …} line, when there is no icon or no such item.
 //   reader fixture LOG                 opens the reader's own fixture window, whose tree is known,
 //                                      and writes `ready pid=<pid>` to LOG (rig/probe/test-reader.sh);
 //                                      once LOG.menu exists it pops up a menu (Alpha, Beta) and
-//                                      writes `chose <title>` to LOG when an item is chosen
+//                                      writes `chose <title>` to LOG when an item is chosen;
+//                                      once LOG.tray exists, its menu-bar icon's menu opens (Can,
+//                                      and Cannot, which is greyed out)
 //
 //   swiftc -O rig/probe/Reader.swift -o reader
 //
@@ -42,7 +52,7 @@ guard env["GITHUB_ACTIONS"] == "true", env["RUNNER_ENVIRONMENT"] == "github-host
 }
 
 func usage() -> Never {
-    FileHandle.standardError.write("usage: reader trust | tree PID [--window TITLE] | menu PID [--choose TITLE] | fixture LOG\n".data(using: .utf8)!)
+    FileHandle.standardError.write("usage: reader trust | tree PID [--window TITLE] | menu PID [--choose TITLE] | tray PID [--choose TITLE] | fixture LOG\n".data(using: .utf8)!)
     exit(64)
 }
 
@@ -130,6 +140,24 @@ func openMenu(_ pid: pid_t) -> AXUIElement? {
     return nil
 }
 
+/// Whether `element` has a size: a closed menu-bar menu stays listed at 0 by 0 (#1261).
+func onScreen(_ element: AXUIElement) -> Bool {
+    var size = CGSize.zero
+    guard let value = attribute(element, kAXSizeAttribute) else { return false }
+    return AXValueGetValue(value as! AXValue, .cgSize, &size) && size.width > 0 && size.height > 0
+}
+
+/// Presses the item of `menu` titled `title`, as a click on it does; prints what it chose.
+func choose(_ title: String, in menu: AXUIElement) {
+    let items = (attribute(menu, kAXChildrenAttribute) as? [AXUIElement]) ?? []
+    guard let item = items.first(where: { string($0, kAXTitleAttribute) == title }) else {
+        fail("the menu has no item \(title)", ["items": items.map { string($0, kAXTitleAttribute) ?? "" }])
+    }
+    let result = AXUIElementPerformAction(item, kAXPressAction as CFString)
+    guard result == .success else { fail("the press was refused", ["code": Int(result.rawValue)]) }
+    line(["chose": title])
+}
+
 let args = Array(CommandLine.arguments.dropFirst())
 
 switch args.first {
@@ -160,13 +188,22 @@ case "menu":
     if args.count == 2 {
         walk(menu, 0)
     } else {
-        let items = (attribute(menu, kAXChildrenAttribute) as? [AXUIElement]) ?? []
-        guard let item = items.first(where: { string($0, kAXTitleAttribute) == args[3] }) else {
-            fail("the menu has no item \(args[3])", ["items": items.map { string($0, kAXTitleAttribute) ?? "" }])
-        }
-        let result = AXUIElementPerformAction(item, kAXPressAction as CFString)
-        guard result == .success else { fail("the press was refused", ["code": Int(result.rawValue)]) }
-        line(["chose": args[3]])
+        choose(args[3], in: menu)
+    }
+
+case "tray":
+    guard args.count == 2 || (args.count == 4 && args[2] == "--choose"), let pid = pid_t(args[1]) else { usage() }
+    guard AXIsProcessTrusted() else { fail("this process may not use accessibility", ["ax_trusted": false]) }
+    let extras = attribute(AXUIElementCreateApplication(pid), kAXExtrasMenuBarAttribute)
+    let icons = extras.flatMap { attribute($0 as! AXUIElement, kAXChildrenAttribute) as? [AXUIElement] } ?? []
+    guard let icon = icons.first else { fail("the app has no menu-bar icon", ["pid": Int(pid)]) }
+    if args.count == 2 {
+        walk(icon, 0)
+    } else {
+        let menus = ((attribute(icon, kAXChildrenAttribute) as? [AXUIElement]) ?? [])
+            .filter { string($0, kAXRoleAttribute) == kAXMenuRole && onScreen($0) }
+        guard let menu = menus.first else { fail("the menu-bar menu is not open", ["pid": Int(pid)]) }
+        choose(args[3], in: menu)
     }
 
 case "fixture":
@@ -192,6 +229,7 @@ case "fixture":
 
     final class Delegate: NSObject, NSApplicationDelegate {
         var window: NSWindow!
+        var icon: NSStatusItem!
         let log: String
         init(log: String) { self.log = log }
 
@@ -227,8 +265,27 @@ case "fixture":
             field.setAccessibilityIdentifier("ask")
             content.addSubview(field)
             window.orderFront(nil)
+            icon = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+            icon.button?.title = "Rig"
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [self] in
                 try? "ready pid=\(getpid())\n".write(toFile: log, atomically: true, encoding: .utf8)
+            }
+            // `reader tray`'s case (#1261): once LOG.tray exists, the icon's menu opens as Tauri's
+            // tray opens it (tray-icon's on_tray_click): attached only while it shows.
+            Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { [self] timer in
+                guard FileManager.default.fileExists(atPath: log + ".tray") else { return }
+                timer.invalidate()
+                let menu = NSMenu(title: "Rig")
+                menu.autoenablesItems = false
+                for (title, can) in [("Can", true), ("Cannot", false)] {
+                    let item = NSMenuItem(title: title, action: #selector(chose(_:)), keyEquivalent: "")
+                    item.target = self
+                    item.isEnabled = can
+                    menu.addItem(item)
+                }
+                icon.menu = menu
+                icon.button?.performClick(nil)
+                icon.menu = nil
             }
             // `reader menu`'s case: once LOG.menu exists, a menu pops up over the field, as the
             // panel's ⋯ menu does, and tracks until an item is chosen.

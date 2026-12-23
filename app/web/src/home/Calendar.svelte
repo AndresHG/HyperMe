@@ -349,7 +349,7 @@
 <svelte:window {onkeydown} />
 <svelte:document onvisibilitychange={onvisibility} />
 
-<section id="calendar" aria-label="Calendar">
+<section id="page-calendar" aria-label="Calendar">
   <header>
     <div>
       <h1>Calendar</h1>
@@ -435,7 +435,7 @@
 <Menu bind:open={menu.open} x={menu.x} y={menu.y} items={menuItems} onpick={run} />
 
 <style>
-  #calendar { max-width: none; height: 100%; display: flex; flex-direction: column; }
+  #page-calendar { max-width: none; height: 100%; display: flex; flex-direction: column; }
   header { margin-bottom: var(--space-3); }
   .status { color: var(--color-label-secondary); }
   .nav { display: flex; align-items: center; gap: var(--space-1); }

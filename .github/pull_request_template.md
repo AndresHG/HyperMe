@@ -2,6 +2,8 @@
 
 <!-- What changed and why, in two or three lines. `Closes #n` if an issue tracks it. -->
 
+Choice: <!-- none, light, middle or full (docs/HOW_WE_DECIDE.md), and where its evidence is -->
+
 ## Verification
 
 <!-- What you ran or checked, and the result. Say so if nothing could be run. -->

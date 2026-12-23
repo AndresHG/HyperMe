@@ -77,12 +77,14 @@ public enum BubbleCommand: Equatable, Sendable {
     case activity(BubbleActivity)
     /// The voice level while listening, 0 to 1, at most 30 times a second.
     case level(Float)
+    /// The seconds left before the dictation stops by itself (#1233); 0 is none.
+    case countdown(UInt8)
 
-    /// The activity and the level only recolour or animate the bubble, so they are shown at once,
-    /// even mid-drag.
+    /// The activity, the level and the countdown only recolour or animate the bubble, so they are
+    /// shown at once, even mid-drag.
     var isActivity: Bool {
         switch self {
-        case .activity, .level: true
+        case .activity, .level, .countdown: true
         default: false
         }
     }
@@ -117,6 +119,7 @@ public struct DrawnState: Equatable, Sendable {
     var sheetSide: HyperPanel?
     public var activity = BubbleActivity.idle
     public var level: Float = 0
+    public var countdown: UInt8 = 0
 }
 
 /// The bubble's cell, as `hyperme_core::geometry::CELL`.
@@ -319,8 +322,14 @@ public final class BubbleController {
             // one that is not a number (NaN passes min and max) is never drawn.
             guard state.activity.listens, level.isFinite else { return }
             state.level = min(max(level, 0), 1)
+        case .countdown(let left):
+            // As the level: one queued before Listening or after it is dropped.
+            guard state.activity.listens else { return }
+            state.countdown = left
         case .activity(let activity):
             if activity != state.activity { state.level = 0 }
+            // A held dictation that becomes hands-free goes on, and so does its countdown.
+            if activity != .handsFree { state.countdown = 0 }
             state.activity = activity
         }
         view.draw(state)
@@ -726,6 +735,9 @@ final class BubbleView: NSView {
         }
         // Hands-free before the mode, so a pill that morphs in already has its ✕ and ✓.
         hyper.setHandsFree(state.activity == .handsFree)
+        // Once the dictation has ended the digits go with the pill: taking them away first would
+        // flash the bars.
+        if state.activity.listens { hyper.setCountdown(state.countdown) }
         if let next { show(next, animated: true) }
         // Opened, closed, or moved to another side while open (a drag re-places the sheet).
         if panel != sheetPanel(before) { hyper.setPanel(panel) }
@@ -774,6 +786,7 @@ final class BubbleView: NSView {
         // What already waits shows still (Hyper may have been built just now, lazily).
         hyper.setWaitingMark(Self.hyperWaiting(state.waitingKind))
         hyper.setHandsFree(state.activity == .handsFree, animated: false)
+        hyper.setCountdown(state.countdown)
         show(modes.shown, animated: false)
         if state.activity.listens, state.level != 0 { drawLevel(state.level) }
         hyper.idleGestures = true
