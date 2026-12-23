@@ -862,9 +862,9 @@ panel_click_outside_verdict() {
 
 # panel_again_verdict <folder>: #1271: rounds.txt has one line a round, `<round> window=<yes|no>
 # rust=<true|false> hyper=<true|false>`, read once a real Esc and a real click on Hyper at about the
-# same moment, in either order, are over: whether the panel's window is on screen, whether Rust holds the panel for open, and
-# what Rust last told Hyper. The three agree in each of the PANEL_AGAIN_ROUNDS rounds. Not measured
-# when fewer than two rounds ended open: then hardly an opening came right after a close. After the
+# same moment, in either order, are over: whether the panel's window is on screen, whether Rust
+# holds the panel for open, and what Rust last told Hyper. The three agree in each of the
+# PANEL_AGAIN_ROUNDS rounds. Not measured when fewer than two rounds ended open: then hardly an opening came right after a close. After the
 # last, ⌥Space opens the panel with the cursor in the box (box.jsonl), a click on Hyper closes it,
 # and a real letter lands in the fixture's field. Says each fault.
 PANEL_AGAIN_ROUNDS=8

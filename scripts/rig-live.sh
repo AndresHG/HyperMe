@@ -982,9 +982,9 @@ report_check panel_menu_keys menu_keys_verdict "${menu_keys:-$work/menu-keys}"
 #             real letter then lands in the fixture's field (#1107)
 #   outside/  a real click in the fixture's field closes the panel and puts the caret there (5.5)
 #   again/    eight times, a real click on Hyper and a real Esc at about the same moment, in
-#             either order; a second after, whether the window shows, whether Rust holds the panel for open
-#             and what it last told Hyper (rounds.txt); at the end ⌥Space
-#             opens it with the cursor in the box, a click on Hyper closes it, a real letter (#1271)
+#             either order; a second after, whether the window shows, whether Rust holds the
+#             panel for open and what it last told Hyper (rounds.txt); at the end ⌥Space opens it
+#             with the cursor in the box, a click on Hyper closes it, and a real letter (#1271)
 #   paste/    with the panel open over the fixture (not key), a dictation's words are pasted into
 #             the fixture's field, not only copied (issue 561: only a key panel holds a paste)
 #   key/      with the rig saying the native panel is key (`/rig/panels-key/native`, the moment
@@ -1163,8 +1163,7 @@ title = \"Water the plants\""; then
       close_panel
       front
       "$gesture" key option_space hid
-      sleep 1
-      keep "$d" box
+      until_n 10 panel_read && sleep 1 && keep "$d" box
       close_panel
       panel_gone && echo yes > "$d/gone"
       fixture_state "$d" before

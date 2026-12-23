@@ -1827,7 +1827,8 @@ pub mod mac {
     /// beside Hyper, as its child, or with Hyper hidden where Hyper would rest, with no parent
     /// (R-14c).
     /// Not under the runtime's lock; the slot is checked again after the panel is set
-    /// ([`super::open_in`]).
+    /// ([`super::open_in`]). Never from the main thread: its commands would run at once, ahead of
+    /// a close another thread queued before (#1271).
     pub fn open(app: &AppHandle, opening: u64) -> super::Opened {
         let screens = crate::native_bubble::mac::screens(app);
         let screen = crate::runtime::screen(app).filter(|_| screens.is_some());
