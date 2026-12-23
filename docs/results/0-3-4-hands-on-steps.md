@@ -1,8 +1,8 @@
 # 0.3.4: every hands-on step, in one place
 
 **Draft, 22 December 2026.** The owner approved the scope that day, as the coordinator relayed it.
-Steps N-4 to N-12 are for work that is not on `master` yet (N-4 to N-7 and N-10: PR 1248; N-8, N-9
-and most of N-11: PR 1198; N-12: PR 1260, and PR 1264 for its check). No candidate is named yet, and no step has run on one.
+Steps N-8, N-9 and most of N-11 are for work that is not on `master` yet (PR 1198). No candidate is
+named yet, and no step has run on one.
 
 0.3.4 ships what was merged since v0.3.3 (`CHANGELOG.md`, 0.3.4). Of its 12 steps, a machine runs
 ten and the owner two, in one sitting.
@@ -19,9 +19,11 @@ answer as the real ones do. The live steps use real clicks, keys and scrolling. 
 steps use his own copy, microphone and keys.
 
 **The live steps and the hidden panel.** The live job runs the native quick panel, which 0.3.4
-ships switched off. While `live::panel_click_outside` is red (#1213), the report ends with an exit
-other than 0, and the ledger then fails every step tagged `live` in it, N-7 to N-9 included, even
-when its own check is ok. PR 1257 (not merged yet) is the fix, and that same check is its proof.
+ships switched off. While any check of it is red and not waived in `rig/awaiting-checks.txt`, the
+report ends with an exit other than 0, and the ledger then fails every step tagged `live` in it, N-7
+to N-9 included, even when its own check is ok. Two have been red: `live::panel_click_outside`
+(#1213), fixed by PR 1257, and `live::dock_click_keeps_home`, which failed on both tries
+of two runs on 23 December, in its own setup by its report (#1244); its fix, PR 1252, is not merged.
 
 Hidden in 0.3.4, and so not here: the native quick panel (spec 1049, slices 0 to 5 and their fixes
 #1142, #1163, #1212 and #1213), which runs only when the app starts with `HYPERME_NATIVE_PANEL=1`.
@@ -39,7 +41,7 @@ Shipped with no step here, and why:
   animations (`motion-switch-on-tokens`, `motion-onboarding-on-tokens`,
   `motion-reduce-stops-everything`, `pill-voice-rate`). No E2E of the running app; how it feels is
   part of N-11.
-- #1250, the freeze at the end of a dictation (PR 1260, not merged yet): never reproduced, since two
+- #1250, the freeze at the end of a dictation (PR 1260): never reproduced, since two
   threads must meet within one turn of the main thread. A source check holds the cause
   (`nothing_waits_for_the_main_thread_under_the_runtimes_lock`), and
   `an_older_status_never_replaces_a_newer_one_on_the_menu` the order of the menu's text. What the
@@ -57,16 +59,16 @@ Shipped with no step here, and why:
 | N-1 | [#1179](https://github.com/AndresHG/hyperme/issues/1179) (PR 1180) | "HyperMe Dev", cleanup on | "Dictate about 60 words or more, in two topics." | The text is in two paragraphs, with the same words | MACHINE: E2E; the cleanup stand-in returns one block of 63 words [run: e2e::a_long_dictation_is_pasted_in_paragraphs] | `crates/hyperme-core/src/tone.rs` |
 | N-2 | [#1167](https://github.com/AndresHG/hyperme/issues/1167) (PR 1169) | A to-do from a GitHub issue and one from a Linear issue | "In Home's Today, point at each row and press Open." | Each opens its own issue's page; a to-do of your own has no Open | MACHINE: E2E; the rig records the address in place of opening the browser [run: e2e::todays_issue_rows_open_their_page] | `app/web/src/home/` (Today) |
 | N-3 | [#1138](https://github.com/AndresHG/hyperme/issues/1138) (PR 1170) | A to-do from a GitHub issue that is already closed on GitHub | "Tick the to-do." | It is done, and there is no offer to close the issue | MACHINE: E2E, ticked in the hidden native panel; Home's Today uses the same command (`tasks_act`), and no test ticks it there [run: e2e::panel_closed_issue_offers_nothing] | `app/src-tauri/src/tasks/commands.rs` |
-| N-4 | [#1233](https://github.com/AndresHG/hyperme/issues/1233) AC-2, AC-3 (PR 1248, not merged yet) | A short maximum length (30 s on the rig), Hyper hidden | "Hold the key past the limit." | The pill counts from 0:10 to 0:01 at one width, then the dictation ends as done | MACHINE: E2E [run: e2e::a_dictation_at_its_limit_counts_down] | `app/web/src/pill/Pill.svelte` |
+| N-4 | [#1233](https://github.com/AndresHG/hyperme/issues/1233) AC-2, AC-3 (PR 1248) | A short maximum length (30 s on the rig), Hyper hidden | "Hold the key past the limit." | The pill counts from 0:10 to 0:01 at one width, then the dictation ends as done | MACHINE: E2E [run: e2e::a_dictation_at_its_limit_counts_down] | `app/web/src/pill/Pill.svelte` |
 | N-5 | As N-4 | As N-4 | "The same, hands-free." | The same, in the hands-free pill | MACHINE: E2E [run: e2e::a_hands_free_dictation_counts_down] | As N-4 |
-| N-6 | #1233 AC-7 (PR 1248, not merged yet) | A `config.toml` with the limit as 0.3.3 and earlier wrote it (120) | "Start the app." | The limit is 300 | MACHINE: E2E [run: e2e::an_old_length_limit_is_raised] | `crates/hyperme-core/src/config/length.rs` |
-| N-12 | [#1250](https://github.com/AndresHG/hyperme/issues/1250) (PR 1260, not merged yet) | History on; speech answers when the dictation starts and fails at its end | "Dictate a sentence, with speech failing once it is said. When the pill offers Retry, open the menu-bar menu. Bring speech back, choose Retry last dictation, and open the menu again when the words arrive." | The first time, the menu's top line says why speech failed and Retry last dictation can be chosen. After the retry the words are pasted or copied, the top line reads Ready and Retry last dictation is greyed out | MACHINE: E2E, with the hidden native panel on; a real click opens the menu, and its lines are read and Retry is chosen through accessibility, not with a click. The top line is checked to start with "Speech:". That the pill offers Retry is not checked, and that the dictation is done is read from History's store, not from the pasted words (#1261, PR 1264, not merged yet) [run: e2e::a_failed_dictation_offers_retry_in_the_menu] | `app/src-tauri/src/main.rs` (`tray`), `app/src-tauri/src/runtime.rs` (`show_statuses`), `crates/hyperme-core/src/dictation.rs` |
+| N-6 | #1233 AC-7 (PR 1248) | A `config.toml` with the limit as 0.3.3 and earlier wrote it (120) | "Start the app." | The limit is 300 | MACHINE: E2E [run: e2e::an_old_length_limit_is_raised] | `crates/hyperme-core/src/config/length.rs` |
+| N-12 | [#1250](https://github.com/AndresHG/hyperme/issues/1250) (PR 1260) | History on; speech answers when the dictation starts and fails at its end | "Dictate a sentence, with speech failing once it is said. When the pill offers Retry, open the menu-bar menu. Bring speech back, choose Retry last dictation, and open the menu again when the words arrive." | The first time, the menu's top line says why speech failed and Retry last dictation can be chosen. After the retry the words are pasted or copied, the top line reads Ready and Retry last dictation is greyed out | MACHINE: E2E, with the hidden native panel on; a real click opens the menu, and its lines are read and Retry is chosen through accessibility, not with a click. The top line is checked to start with "Speech:". That the pill offers Retry is not checked, and that the dictation is done is read from History's store, not from the pasted words (#1261, PR 1264) [run: e2e::a_failed_dictation_offers_retry_in_the_menu] | `app/src-tauri/src/main.rs` (`tray`), `app/src-tauri/src/runtime.rs` (`show_statuses`), `crates/hyperme-core/src/dictation.rs` |
 
 ## Real key and mouse events (live checks, hosted Mac)
 
 | # | Item (source) | Precondition | Action | Expected | Who | Where the text is |
 | --- | --- | --- | --- | --- | --- | --- |
-| N-7 | #1233 AC-3 (PR 1248, not merged yet) | Hyper on screen, a short maximum length | "Hold the key past the limit." | Hyper's own pill counts the last seconds and keeps its size | MACHINE: live check, from captures of its window [run: live::bubble_countdown] | `Hyper.swift` |
+| N-7 | #1233 AC-3 (PR 1248) | Hyper on screen, a short maximum length | "Hold the key past the limit." | Hyper's own pill counts the last seconds and keeps its size | MACHINE: live check, from captures of its window [run: live::bubble_countdown] | `Hyper.swift` |
 | N-8 | [#1191](https://github.com/AndresHG/hyperme/issues/1191) (PR 1198, not merged yet) | 1,000 dictations in History | "Flick down, then up, fast." | No row overlaps or goes blank, and the list keeps its place | MACHINE: live check, real scroll events [run: live::history_flick_keeps_place] | `app/web/src/home/HistoryList.svelte` |
 | N-9 | As N-8 | The Calendar page | "Flick over the hours." | The hours follow the scroll and settle on a whole hour | MACHINE: live check, real scroll events [run: live::calendar_flick_settles] | `app/web/src/home/CalendarGrid.svelte` |
 
@@ -77,5 +79,5 @@ his own speech and cleanup keys.
 
 | # | Item (source) | Precondition | Action | Expected | Who | Where the text is |
 | --- | --- | --- | --- | --- | --- | --- |
-| N-10 | #1233 AC-4 to AC-6 (PR 1248, not merged yet) | Settings → General: "Start and stop sounds" and "Mute audio while dictating" on. Settings → Advanced: "Maximum length (s)" set to 40. The speakers, not a headset. Every music or video app and tab closed: a paused one can count as playing | "Talk for 40 seconds without stopping, with nothing playing. Do it again with music playing. Listen to both in History. Then set Maximum length (s) back to 300." | At 30 seconds the countdown starts at 0:10, and at the end the dictation stops by itself. With nothing playing, one extra soft sound comes with 0:10, and History's audio has your voice without it. With music, no sound comes with 0:10, and History's audio has no music after its first quarter second. The usual start and stop sounds play both times | A real speaker into a real microphone, and whether the sound is soft enough [person: P1] | `crates/hyperme-platform/src/sounds.rs` |
+| N-10 | #1233 AC-4 to AC-6 (PR 1248) | Settings → General: "Start and stop sounds" and "Mute audio while dictating" on, and "Show advanced", which is off after every start. Settings → Advanced: "Maximum length (s)" set to 40, then "Restart HyperMe" pressed at the prompt "Saved. Restart HyperMe to use the new settings." (without the restart the old limit stays). The speakers, not a headset. Every music or video app and tab closed: a paused one can count as playing | "Talk for 40 seconds without stopping, with nothing playing. Do it again with music playing. Listen to both in History. Then turn Show advanced on again, set Maximum length (s) back to 300 and press Restart HyperMe." | At 30 seconds the countdown starts at 0:10, and at the end the dictation stops by itself. With nothing playing, one extra soft sound comes with 0:10, and History's audio has your voice without it. With music, it goes quiet while you talk, stays quiet at 0:10 with no extra sound, and comes back when the dictation ends; History's audio has no music after its first quarter second. In both, no word near second 30 is missing or cut. The usual start and stop sounds play both times | A real speaker into a real microphone, and whether the sound is soft enough [person: P1] | `crates/hyperme-platform/src/sounds.rs` |
 | N-11 | #1191 and [#1190](https://github.com/AndresHG/hyperme/issues/1190) (PR 1198, not merged yet; PR 1195) | Home open, with a long History | "Flick through History and over the Calendar, then turn a switch in Settings off and on." | It feels smooth and nothing jumps | Taste; N-8 and N-9 have already proved that nothing jumps [person: P3] | `app/web/src/home/` |
