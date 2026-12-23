@@ -830,7 +830,8 @@ fn a_changed_link_does_not_open() {
         &mut seen,
         "WebSearch",
         &format!(
-            "{LINK} https://example.com/wiki/Release_(signing) https://a.example.com/?to=https://b.example.com/long/page"
+            "{LINK} https://example.com/wiki/Release_(signing) https://example.com/list?q[page] \
+             https://example.com/items/{{identifier}} https://a.example.com/?to=https://b.example.com/long/page"
         ),
     );
     for tail in [
@@ -862,6 +863,8 @@ fn a_changed_link_does_not_open() {
     }
     for url in [
         "https://example.com/wiki/Release_(signing".to_owned(),
+        "https://example.com/list?q[page".to_owned(),
+        "https://example.com/items/{identifier".to_owned(),
         format!("{LINK}?q=ledger"),
         format!("{LINK}/ledger"),
         format!("{LINK}#ledger"),

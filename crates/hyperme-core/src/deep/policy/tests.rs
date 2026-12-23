@@ -833,7 +833,10 @@ fn a_path_in_another_programs_address_is_found() {
 fn what_follows_a_name_hides_no_secret() {
     let listed = policy_with(&["mcp__files__get_text"], &[]);
     let decided = |name: &str, text: &str| run(&listed, name, json!({ "q": text }));
-    for tail in [":12", ":12:5", ":12-20", "::main", "#L12", "?raw=1", "@v2"] {
+    for tail in [
+        ":12", ":12:5", ":12-20", "::main", "#L12", "?raw=1", "@v2", "!12", "+12", "*", "%12",
+        "\\", "\u{201d}", "\u{200b}",
+    ] {
         for file in ["a/server.pem", "/work/sample/a/server.pem", "see .npmrc"] {
             let text = format!("{file}{tail}");
             for name in ["mcp__files__get_text", "mcp__files__open_item"] {
@@ -857,5 +860,99 @@ fn what_follows_a_name_hides_no_secret() {
             Decision::Allow,
             "{text}"
         );
+    }
+}
+
+/// AC-15, R-17: nor does what stands before a name, as in a file of a version (`HEAD:.env`).
+#[test]
+fn what_precedes_a_name_hides_no_secret() {
+    let listed = policy_with(&["mcp__files__get_text"], &[]);
+    let decided = |name: &str, text: &str| run(&listed, name, json!({ "q": text }));
+    for name in ["mcp__files__get_text", "mcp__files__open_item"] {
+        for text in [
+            "HEAD:.env",
+            "main:secrets.toml",
+            "HEAD:.npmrc:12",
+            "@.env",
+            "path:.npmrc",
+            "-f.env",
+            "**server.pem**",
+            "\u{201c}server.pem\u{201d}",
+        ] {
+            assert_eq!(
+                decided(name, text),
+                Decision::Refuse(Refusal::SecretFile),
+                "{name} {text}"
+            );
+        }
+        for text in ["HEAD:../x", "x#/etc/hosts", "x?/etc/hosts"] {
+            assert_eq!(
+                decided(name, text),
+                Decision::Refuse(Refusal::OutsideFolders),
+                "{name} {text}"
+            );
+        }
+    }
+    for text in [
+        "repo:o/r is:issue",
+        "@scope/pkg@1.2.3",
+        "10:30/11:30",
+        "c++/rust, 50%/month",
+        "std::fs::read",
+        "src/**/a.rs",
+    ] {
+        assert_eq!(
+            decided("mcp__files__get_text", text),
+            Decision::Allow,
+            "{text}"
+        );
+    }
+    // A link of the project named alone, before a line number, is looked up.
+    for text in ["link:12", "link#L1"] {
+        let named = paths("mcp__files__get_text", &json!({ "q": text }));
+        assert!(named.contains(&"link".to_owned()), "{text}: {named:?}");
+    }
+}
+
+/// R-17: a long text full of marks is read in the time and the room of its own length.
+#[test]
+fn a_long_text_of_marks_takes_no_more_room() {
+    for text in [
+        format!("a/{}", ":".repeat(200_000)),
+        "2026-12-23 10:30:15 src/a.rs:12: note\n".repeat(5_000),
+        "a:b/".repeat(50_000),
+    ] {
+        let named = paths("mcp__files__open_item", &json!({ "q": text }));
+        let room: usize = named.iter().map(String::len).sum();
+        assert!(room < 10 * text.len(), "{room} for {}", text.len());
+    }
+}
+
+/// AC-15, R-17: every secret name, with every mark before it, after it and on both sides.
+#[test]
+fn no_mark_hides_a_secret_name() {
+    let listed = policy_with(&["mcp__files__get_text"], &["private/*.txt"]);
+    let marks = [
+        ":", "::", "#", "?", "@", "!", "+", "%", "**", "\\", "\u{201c}", "\u{2019}", "\u{200b}",
+        "\0", "'", "(", ",",
+    ];
+    for pattern in SECRET_FILES.iter().copied().chain(["private/*.txt"]) {
+        let name = pattern.replace('*', "a");
+        for mark in marks {
+            for text in [
+                format!("HEAD{mark}{name}"),
+                format!("{name}{mark}12"),
+                format!("a{mark}HEAD{mark}{name}{mark}12{mark}5"),
+                format!("see HEAD{mark}docs/{name}{mark}12 now"),
+            ] {
+                for tool in ["mcp__files__get_text", "mcp__files__open_item"] {
+                    assert_eq!(
+                        run(&listed, tool, json!({ "q": text })),
+                        Decision::Refuse(Refusal::SecretFile),
+                        "{tool} {text:?}"
+                    );
+                }
+            }
+        }
     }
 }

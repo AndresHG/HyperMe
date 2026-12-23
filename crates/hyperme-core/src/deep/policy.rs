@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf};
 
 use serde_json::Value;
+use unicode_general_category::{GeneralCategory, get_general_category};
 use unicode_normalization::UnicodeNormalization;
 
 use super::web::{self, Carried, Outgoing, Own, Seen};
@@ -660,11 +661,12 @@ pub fn paths(name: &str, input: &Value) -> Vec<String> {
         }
         _ if mcp_name(name).is_some() => {
             for text in web::texts(input) {
-                // The whole of it may be the name of a link.
+                // The whole of it may be the name of a link, a line number after it or not.
                 paths.push(text.trim().to_owned());
+                let alone = !text.trim().contains(char::is_whitespace);
                 paths.extend(
                     candidates(&text)
-                        .filter(|c| c.contains('/') || c.starts_with('~') || *c == "..")
+                        .filter(|c| alone || c.contains('/') || c.starts_with('~') || *c == "..")
                         .map(str::to_owned),
                 );
             }
@@ -825,13 +827,7 @@ fn candidates(text: &str) -> impl Iterator<Item = &str> {
                     .and_then(|_| Some(&piece[piece.find('/')?..])));
             std::iter::once(piece).chain(after)
         })
-        // `server.pem:12`, `notes.md#L3`: the name before what a tool may take after it.
-        .flat_map(|piece| {
-            let names = piece
-                .match_indices([':', '#', '?', '@'])
-                .map(|(at, _)| &piece[..at]);
-            std::iter::once(piece).chain(names)
-        })
+        .flat_map(|piece| std::iter::once(piece).chain(names_in(piece)))
         .map(|piece| {
             let end = piece.trim_end_matches([':', '.', '!', '?']);
             // The dots of `..` are the path, not the end of a sentence.
@@ -842,6 +838,33 @@ fn candidates(text: &str) -> impl Iterator<Item = &str> {
             }
         })
         .filter(|piece| !piece.is_empty())
+}
+
+/// The names that stand between the marks of a piece, where a tool may see a file:
+/// `server.pem:12`, `HEAD:.env`, `notes.md#L3`. Each is taken once, so a long text of marks
+/// takes no more room than its length.
+fn names_in(piece: &str) -> impl Iterator<Item = &str> {
+    let mark = |c: char| {
+        ":#?@!+*%\\\u{201c}\u{201d}\u{2018}\u{2019}".contains(c)
+            || c.is_control()
+            || get_general_category(c) == GeneralCategory::Format
+    };
+    // `a:b/link:12`, where a folder's own name has a mark.
+    let before = piece.rfind(mark).map(|at| &piece[..at]);
+    // `-f.env`
+    let option = piece
+        .strip_prefix('-')
+        .filter(|rest| !rest.contains(char::is_whitespace))
+        .and_then(|rest| rest.get(1..));
+    let mut kept = true;
+    let between = piece.split_inclusive(mark).filter_map(move |part| {
+        let name = part.trim_end_matches(mark);
+        // `c++/rust` names nothing at the disk's root; `x#/etc/hosts` may.
+        let named = kept || !name.starts_with('/');
+        kept = part.ends_with([':', '#', '?', '@']);
+        named.then_some(name)
+    });
+    between.chain(before).chain(option)
 }
 
 /// Whether a piece reads as a file's name and not as a plain word of a sentence: "credentials"
