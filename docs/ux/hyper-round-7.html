@@ -54,6 +54,15 @@
   .mini i { display: block; height: 6px; border-radius: 3px; background: #3a3a40; margin: 9px 9px 0; }
   textarea { width: 100%; font: 14px/1.5 ui-monospace, Menlo, monospace; border: 1px solid var(--line); border-radius: 10px; background: var(--card); color: var(--ink); padding: 10px 12px; }
   .note { background: var(--soft); border-radius: 12px; padding: 12px 16px; margin-top: 14px; font-size: 15px; } .note p { max-width: 90ch; }
+  .says { position: absolute; z-index: 4; width: 224px; padding: 11px 13px; border-radius: 14px; background: #111113; color: #fff; font-size: 13px; line-height: 1.35; box-shadow: 0 0 0 .5px rgba(255,255,255,.16), 0 8px 24px rgba(0,0,0,.4); opacity: 0; visibility: hidden; transform: scale(.9); transform-origin: 100% 60%; transition: opacity .14s, transform .18s cubic-bezier(.3,1.4,.5,1), visibility 0s .14s; }
+  .says.on { opacity: 1; visibility: visible; transform: none; transition-delay: 0s; }
+  .reduce .says { transform: none; transition: opacity .2s; }
+  .says b { display: block; font-size: 14px; } .says span { color: #a1a1aa; }
+  .says u { display: inline-block; text-decoration: none; background: #6a48f5; border-radius: 6px; padding: 3px 11px; margin: 8px 6px 0 0; font-weight: 600; } .says u + u { background: #26262b; font-weight: 400; }
+  .says.tail::after { content: ""; position: absolute; right: -7px; top: 56%; width: 14px; height: 14px; background: #111113; transform: rotate(45deg); border-radius: 2px; box-shadow: .5px -.5px 0 .5px rgba(255,255,255,.16); }
+  .says.card { width: 250px; padding: 16px; border-radius: 12px; }
+  .wide { height: 230px; } .wide .tag { position: absolute; left: 14px; top: 10px; font-size: 13px; opacity: .85; }
+  .chosen { font-size: 13px; font-weight: 600; color: var(--violet-ink); align-self: center; } .chosen.no { color: var(--ink-2); font-weight: 400; }
   @media (max-width: 700px) { .bar { position: static; } #hero .doc { width: 90%; height: 150px; } }
 </style>
 </head>
@@ -94,7 +103,7 @@
 </div></div>
 <main>
   <h1>Hyper, round seven: ideas in motion</h1>
-  <p class="muted">Drawings in a browser, not the app. "Today" redraws what the app does now; "Idea" is new and not built. Pick by eye: love, maybe or no.</p>
+  <p class="muted">Drawings in a browser, not the app. "Today" redraws what the app does now; "Idea" is new and not built. The ones chosen on 23 December 2026 are marked.</p>
 
   <div class="desk" id="hero"><div class="doc">Notes for the week<br><br><span id="typed"></span></div><div id="cap"></div></div>
   <div class="row">
@@ -102,6 +111,11 @@
     <span class="seg" data-opt="who"><button data-v="new">With the ideas</button><button data-v="today">As it is today</button></span>
     <span class="muted">You can also pick Hyper up and drop it.</span>
   </div>
+
+  <h2>New: Hyper says it in words</h2>
+  <p class="muted">When an alert fires, one speech bubble takes the place of today's card. The question is when the words come.</p>
+  <div class="row"><button class="btn plain" id="say">Play the three</button><span class="seg" data-opt="alert"><button data-v="meeting">Meeting</button><button data-v="task">Reminder</button></span></div>
+  <div class="grid" id="saygrid"></div>
 
   <div id="groups"></div>
 
@@ -113,9 +127,6 @@
     <p><b>Idle cost is a limit, not a hope.</b> A single move ends and leaves nothing running. The two working loops and the nap would be measured in the native app before being accepted.</p>
   </div>
 
-  <h2>Your picks</h2>
-  <textarea id="answers" rows="5" readonly aria-label="Your picks as text"></textarea>
-  <div class="row"><button class="btn" id="copy">Copy my picks</button><span id="copied" class="muted" role="status"></span></div>
 </main>
 <script>
 (() => {
@@ -131,7 +142,7 @@
   const tf = (x0, y0, x, y, sx = 1, sy = 1) => `translate(${x.toFixed(2)} ${y.toFixed(2)}) scale(${sx.toFixed(3)} ${sy.toFixed(3)}) translate(${-x0} ${-y0})`;
   const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;');
   const pick = { mark: 'badge', mwork: 'fade', rm: 'side', tell: 'yes' };
-  const opts = { desk: 'dark', size: '168', edge: 'off', who: 'new', what: 'task', amber: 'deep', waits: 'on', motion: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'reduce' : 'full' };
+  const opts = { desk: 'dark', size: '168', edge: 'off', who: 'new', alert: 'meeting', what: 'task', amber: 'deep', waits: 'on', motion: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'reduce' : 'full' };
   const reduce = () => opts.motion === 'reduce';
   // ---------- Hyper as built (Hyper.swift, HyperPose.swift, HyperEffects.swift) ----------
   // Poses: the numbers round five's rig used. Waiting: a 3.6 s breath, a blink every 5.2 s, the dot floating, the scarf
@@ -591,19 +602,19 @@
       { id: 'idle-ball', n: 'Plays with its dot', d: 'Tosses the dot from hand to hand and heads it back into place.', was: 'a small lean', w: 'a few times a day', len: '3.6 s, once', a: now.gest('leanLeft'), b: idea('ball') },
       { id: 'idle-nap', n: 'Falls asleep, and wakes up stretching', d: 'After a long quiet spell it dozes off. Any key or a mark wakes it.', was: 'waits wide awake', w: 'after about 10 quiet minutes', len: 'until something happens', a: now.none, b: (h) => { h.play('nap'); h.then = [5.5, 'wake']; } },
     ] },
-    { t: 'When you touch it', p: 'Hyper answers your hand. The first two you can also try at the top of the page.', ideas: [
+    { t: 'When you touch it', p: 'Hyper answers your hand. You can try the first one at the top of the page.', ideas: [
       { id: 'drag', n: 'Dangles when you carry it', d: 'Swings from the pointer and lands with a squash when you let go.', was: 'moves like a picture', w: 'you drag it', len: 'while you drag, then 0.6 s', a: now.none, b: idea('dangle') },
       { id: 'eyes', n: 'Follows your pointer', d: 'Its eyes and head follow the pointer when it comes close, never across the screen.', was: 'waves after a moment', w: 'the pointer is near', len: 'while it is near', a: (h) => h.hover(), b: idea('follow') },
       { id: 'panel', n: 'Pulls the panel out', d: 'Tugs the panel into view and pushes it away. The panel opens as fast as it does now; Hyper never makes you wait.', was: 'turns and raises a hand', w: 'the panel opens or closes', len: '0.6 s each way', panel: true, a: now.act('openToday'), b: idea('pull') },
     ] },
   ];
   const IDEAS = GROUPS.flatMap((g) => g.ideas);
-  const votes = {}; try { Object.assign(votes, JSON.parse(localStorage.getItem('hyper7') || '{}')); } catch (e) { /* no storage: the picks last until the page closes */ }
+  const CHOSEN = new Set(['mail-catch', 'rem-bell', 'meet-watch', 'todo-jot', 'work-type', 'done-five', 'done-party', 'err-drop', 'idle-flip', 'idle-ball', 'idle-nap', 'drag', 'panel']);   // owner, 23 December 2026
 
   $('groups').innerHTML = GROUPS.map((g) => `<h2>${g.t}</h2><p class="muted">${g.p}</p><div class="grid">${g.ideas.map((x) => `<article class="idea" id="${x.id}">
     <div class="pair"><div class="desk sw cell"><span class="tag">Today</span></div><div class="desk sw cell"><span class="tag">Idea</span></div></div>
     <div class="body"><h3>${x.n}</h3><p>${x.d}</p><p class="facts">When: ${x.w}. Lasts: ${x.len}.<br>Today: ${x.was}.</p>
-    <div class="foot"><button class="btn plain" data-play="${x.id}">Play both</button><span class="seg" data-vote="${x.id}"><button data-v="love">Love it</button><button data-v="maybe">Maybe</button><button data-v="no">No</button></span></div></div></article>`).join('')}</div>`).join('');
+    <div class="foot"><button class="btn plain" data-play="${x.id}">Play both</button><span class="chosen${CHOSEN.has(x.id) ? '' : ' no'}">${CHOSEN.has(x.id) ? 'Chosen' : 'Not chosen'}</span></div></div></article>`).join('')}</div>`).join('');
 
   const cards = IDEAS.map((x) => {
     const cells = [...document.getElementById(x.id).querySelectorAll('.cell')];
@@ -612,15 +623,33 @@
     return { x, cells, hs, play };
   });
   const byId = Object.fromEntries(cards.map((c) => [c.x.id, c]));
+  let hero = null;
   function layout() { const S = +opts.size; cards.forEach((c) => c.hs.forEach((h, i) => { const W = c.cells[i].clientWidth, s = Math.min(S, W - 4); h.div.style.setProperty('--s', s + 'px'); const x = c.x.panel ? Math.max(W * .3, W - s - 2) : (W - s) / 2, y = 200 - s - (S > 100 ? 2 : 30); h.place(x, y);
       if (h.mini) { const w = Math.max(40, x + s * .06 - 8); Object.assign(h.mini.style, { left: '8px', top: '58px', width: w + 'px', height: '96px' }); } }));
+    says.forEach((x) => { const X = x.d.clientWidth - 96 - 10, Y = 230 - 96 - 22; x.h.place(X, Y); const w = x.s.card ? 250 : 224; x.n.style.left = Math.max(6, X - w - (x.s.card ? 8 : 12)) + 'px'; x.n.style.top = (x.s.card ? 76 : 94) + 'px'; });
     const d = $('hero'); if (hero && !hero.moved) hero.place(d.clientWidth - 96 - 60, d.clientHeight - 96 - 40); }
 
+  // ---------- The alert in words: one bubble in place of today's card ----------
+  const WORDS = { meeting: ['You have a meeting in 15 min', 'Weekly planning, 10:00–10:30', 'Join', 'watch'], task: ['Due in 30 min', 'Send the notes to the team', 'Open Today', 'bell'] };
+  const SAYS = [
+    { t: 'Today: a card, and Hyper does nothing', card: true },
+    { t: 'A: the words come when the move ends', at: 3.1, n: 'After the move', d: 'Hyper calls you first, then tells you. You read it about 3 seconds after the alert fires.' },
+    { t: 'B: the words come with the move', at: .55, n: 'With the move', d: 'Hyper rings or checks its watch while the words appear beside it. You read it at once.' },
+  ];
+  const fill = (n, k) => { const w = WORDS[k]; n.innerHTML = `<b>${w[0]}</b><span>${w[1]}</span><div><u>${w[2]}</u><u>Dismiss</u></div>`; };
+  const hush = (n) => n.classList.remove('on');
+  $('saygrid').innerHTML = SAYS.map((s) => `<article class="idea"><div class="desk sw wide"><span class="tag">${s.t}</span></div>${s.n ? `<div class="body"><h3>${s.n}</h3><p>${s.d}</p></div>` : '<div class="body"><h3>As it is now</h3><p>The words sit in a card beside Hyper. It leaves after a minute and the amber mark stays.</p></div>'}</article>`).join('');
+  const says = [...document.querySelectorAll('#saygrid .wide')].map((d, i) => { const h = new Hyper7(d, 96, { what: 'meeting' }), n = document.createElement('div'); n.className = 'says ' + (SAYS[i].card ? 'card' : 'tail'); d.append(n); return { d, h, n, s: SAYS[i], t: -1 }; });
+  function playSays() { says.forEach((x) => { x.h.clear(); hush(x.n); fill(x.n, opts.alert); x.h.o.what = opts.alert; x.t = 0; if (!x.s.card) x.h.play(WORDS[opts.alert][3]); }); }
+  $('say').onclick = playSays;
+
   // ---------- The desktop at the top: a sample hour, and a Hyper you can carry ----------
-  let hero = null; hero = new Hyper7($('hero'), 96, { what: 'mail' });
+  hero = new Hyper7($('hero'), 96, { what: 'mail' });
+  const heroSays = document.createElement('div'); heroSays.className = 'says tail'; $('hero').append(heroSays);
+  const heroTell = (k) => { fill(heroSays, k); heroSays.style.left = (hero.x - 224 - 12) + 'px'; heroSays.style.top = (hero.y - 14) + 'px'; heroSays.classList.toggle('tail', isNew()); heroSays.classList.add('on'); };
   const isNew = () => opts.who === 'new', cap = (s) => { $('cap').textContent = s; }, typed = (s) => { $('typed').textContent = s; };
   const HOUR = [
-    [0, () => { hero.clear(); typed(''); cap('9:00. Waiting.'); }],
+    [0, () => { hero.clear(); hush(heroSays); typed(''); cap('9:00. Waiting.'); }],
     [3, () => { cap('9:02. You dictate a sentence.'); hero.clear(); hero.set('listening'); hero.speaking = true; }],
     [6, () => { hero.speaking = false; hero.set('working'); }], [6.8, () => { hero.set('done'); typed('Move the review to Thursday and tell the team.'); }], [7.9, () => hero.set('idle')],
     [11, () => { cap('9:14. Mail that needs you.'); if (isNew()) { hero.o.what = 'mail'; hero.play('mailCatch'); } else { hero.o.what = 'task'; hero.flag = true; hero.arrive(); } }],
@@ -628,17 +657,17 @@
     [20, () => { cap('9:21. Hyper drafts a reply: longer work.'); hero.set('working'); if (isNew()) hero.play('type'); }],
     [25, () => { hero.stop(); hero.set('done'); cap('9:22. The draft is ready.'); }], [26.2, () => hero.set('idle')],
     [28, () => { cap('9:35. Nothing happening.'); if (isNew()) hero.play('flip'); else hero.gesture('hop'); }],
-    [32, () => { cap('9:48. A long quiet spell.'); if (isNew()) hero.play('nap'); }],
-    [38, () => { cap('9:55. A meeting starts in five minutes.'); if (isNew()) { hero.o.what = 'meeting'; hero.play('watch'); } }],
+    [32, () => { cap('9:42. A long quiet spell.'); if (isNew()) hero.play('nap'); }],
+    [38, () => { cap('9:45. A meeting starts in 15 minutes.'); if (isNew()) { hero.o.what = 'meeting'; hero.play('watch'); } }], [38.6, () => heroTell('meeting')], [42.6, () => hush(heroSays)],
     [43, () => { cap('9:57. You tick off a to-do.'); hero.flag = false; if (isNew()) hero.play('five'); }], [46, () => { cap('That was the hour. Was it fun, or too much?'); }],
   ];
   let hourT = -1, hourI = 0;
   $('day').onclick = () => { hourT = 0; hourI = 0; };
   let drag = null;
-  hero.div.addEventListener('pointerdown', (e) => { hourT = -1; hero.clear(); hero.moved = true; drag = { x: e.clientX - hero.x, y: e.clientY - hero.y, tx: hero.x, v: 0, rv: 0 }; if (isNew()) hero.held = { rot: 0 }; hero.near = null; hero.div.setPointerCapture(e.pointerId); hero.div.classList.add('held'); cap(''); e.preventDefault(); });
+  hero.div.addEventListener('pointerdown', (e) => { hourT = -1; hush(heroSays); hero.clear(); hero.moved = true; drag = { x: e.clientX - hero.x, y: e.clientY - hero.y, tx: hero.x, v: 0, rv: 0 }; if (isNew()) hero.held = { rot: 0 }; hero.near = null; hero.div.setPointerCapture(e.pointerId); hero.div.classList.add('held'); cap(''); e.preventDefault(); });
   $('hero').addEventListener('pointermove', (e) => { const d = $('hero').getBoundingClientRect();
     if (drag) { const nx = clamp(e.clientX - drag.x, 4, d.width - 100), ny = clamp(e.clientY - drag.y, 4, d.height - 100); drag.v += nx - hero.x; hero.place(nx, ny); return; }
-    const x = e.clientX - d.left - hero.x - 48, y = e.clientY - d.top - hero.y - 46; hero.near = isNew() && !hero.busy && hero.state === 'idle' && Math.hypot(x, y) < 170 && !hero.still ? P2(x, y) : null; });
+    const x = e.clientX - d.left - hero.x - 48, y = e.clientY - d.top - hero.y - 46; void x; void y; });
   $('hero').addEventListener('pointerleave', () => { hero.near = null; });
   const drop = () => { if (!drag) return; drag = null; hero.div.classList.remove('held'); if (hero.held) { hero.held = null; if (!hero.still) hero.play('land'); } };
   hero.div.addEventListener('pointerup', drop); hero.div.addEventListener('pointercancel', drop);
@@ -647,25 +676,21 @@
   // ---------- Controls ----------
   function sync() {
     document.querySelectorAll('[data-opt]').forEach((s) => s.querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.v === opts[s.dataset.opt]))));
-    document.querySelectorAll('[data-vote]').forEach((s) => s.querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.v === votes[s.dataset.vote]))));
     document.querySelectorAll('.desk').forEach((d) => { d.classList.toggle('dark', opts.desk === 'dark'); d.classList.toggle('light', opts.desk === 'light'); });
     document.body.classList.toggle('edge', opts.edge === 'on');
-    const list = (v) => IDEAS.filter((x) => votes[x.id] === v).map((x) => x.n).join('; ') || 'none';
-    $('answers').value = `Hyper round seven. Love: ${list('love')}. Maybe: ${list('maybe')}. No: ${list('no')}. Not marked: ${IDEAS.filter((x) => !votes[x.id]).length} of ${IDEAS.length}.`;
+    document.body.classList.toggle('reduce', reduce());
     layout();
   }
   document.addEventListener('click', (e) => {
     const b = e.target.closest('button'); if (!b) return; const s = b.parentElement;
     if (b.dataset.play) byId[b.dataset.play].play();
-    else if (s.dataset.vote) { const k = s.dataset.vote; if (votes[k] === b.dataset.v) delete votes[k]; else votes[k] = b.dataset.v; try { localStorage.setItem('hyper7', JSON.stringify(votes)); } catch (err) { /* not kept */ } sync(); }
-    else if (s.dataset.opt) { opts[s.dataset.opt] = b.dataset.v; if (s.dataset.opt === 'motion') all.forEach((h) => { h.clear(); h.fadeT = 1; h.div.style.opacity = ''; }); if (s.dataset.opt === 'who') { hero.clear(); hourT = -1; cap(''); } sync(); }
+    else if (s.dataset.opt) { opts[s.dataset.opt] = b.dataset.v; if (s.dataset.opt === 'motion') all.forEach((h) => { h.clear(); h.fadeT = 1; h.div.style.opacity = ''; }); if (s.dataset.opt === 'who') { hero.clear(); hourT = -1; cap(''); hush(heroSays); } if (s.dataset.opt === 'alert') playSays(); sync(); }
   });
-  $('copy').onclick = () => { const ta = $('answers'); ta.select(); const say = (m) => { $('copied').textContent = m; };
-    if (navigator.clipboard) navigator.clipboard.writeText(ta.value).then(() => say('Copied.'), () => say('Select the text and copy it.')); else say('Select the text and copy it.'); };
   window.addEventListener('resize', layout);
   // Each card plays once by itself when it first comes on screen, then only when asked.
   const seen = new IntersectionObserver((es) => es.forEach((e) => { if (e.isIntersecting) { seen.unobserve(e.target); setTimeout(byId[e.target.id].play, 500); } }), { threshold: .8 });
   cards.forEach((c) => seen.observe(document.getElementById(c.x.id)));
+  new IntersectionObserver((es, o) => { if (es[0].isIntersecting) { o.disconnect(); playSays(); } }, { threshold: .5 }).observe($('saygrid'));
   sync(); cap('Press play, or pick Hyper up.');
 
   let last = performance.now(), lastK = -1;
@@ -675,6 +700,7 @@
     if (hourT >= 0) { hourT += dt; while (hourI < HOUR.length && HOUR[hourI][0] <= hourT) HOUR[hourI++][1](); if (hourI >= HOUR.length) hourT = -1; }
     if (hero.held) { const s = hero.held; const target = clamp(-(drag ? drag.v : 0) * 2.6, -26, 26); drag.v *= Math.exp(-dt * 9); drag.rv += (target - s.rot) * 90 * dt; drag.rv *= Math.exp(-dt * 5); s.rot += drag.rv * dt; }
     cards.forEach((c) => c.hs.forEach((h) => { if (h.until > 0) { h.until -= dt; if (h.until <= 0) { h.stop(); h.set('idle'); } } if (h.then && h.actT > h.then[0]) { const n = h.then[1]; h.then = null; h.play(n); } }));
+    says.forEach((x) => { if (x.t >= 0) { x.t += dt; if (x.t >= (x.s.card ? .1 : x.s.at)) { x.n.classList.add('on'); x.t = -1; } } });
     all.forEach((h) => { if (h.vis) h.tick(dt); });
   }
   function frame(t) { step(clamp((t - last) / 1000)); last = t; requestAnimationFrame(frame); }

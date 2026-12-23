@@ -59,3 +59,22 @@ and each arrival plays once.
 
 How often a rare move should play before it tires, and the idle cost of any of these products. The
 first needs the owner's own days with it; ours will be measured in the native app.
+
+## What the owner chose (23 December 2026)
+
+On the page `docs/ux/hyper-round-7.html`, by button:
+
+- The level of movement shown there.
+- New mail: catches the letter. Reminder: rings a bell. Meeting soon: checks its watch. Longer work:
+  types on its laptop.
+- Writes down a new to-do, high five for one done, party at the end of the day, drops its dot when
+  something fails.
+- At rest: somersault, plays with its dot, falls asleep and wakes.
+- With you: swings while dragged, pulls the panel out. **Not chosen:** following the pointer.
+- An alert's words come in one speech bubble from Hyper, with the button, in place of today's card.
+  Open: whether the words come with the move or after it.
+
+His two conditions: it must fit the native Hyper, the native quick panel and the rest of HyperMe, and
+stay light in memory and CPU, checked as each move is added.
+
+When alerts fire, how far ahead and how they are set is another item, sent to the coordinator.
