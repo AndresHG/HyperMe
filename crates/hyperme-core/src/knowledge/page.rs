@@ -8,12 +8,22 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Kind {
+    #[serde(alias = "Person")]
     Person,
+    #[serde(alias = "Organisation")]
     Organisation,
     /// A project or a topic.
-    #[serde(alias = "project", alias = "topic")]
+    #[serde(
+        alias = "Context",
+        alias = "project",
+        alias = "Project",
+        alias = "topic",
+        alias = "Topic"
+    )]
     Context,
+    #[serde(alias = "Meeting")]
     Meeting,
+    #[serde(alias = "Me")]
     Me,
 }
 
@@ -70,6 +80,13 @@ impl Section {
             Self::History => "## History",
         }
     }
+
+    /// As a person may write it: any case, closing `#`s.
+    fn named(title: &str) -> Option<Self> {
+        [Self::Now, Self::History]
+            .into_iter()
+            .find(|s| s.heading()[3..].eq_ignore_ascii_case(title))
+    }
 }
 
 /// A fact's line and the part of the page it is in, without its line ending.
@@ -97,6 +114,9 @@ pub enum Applied {
     Already,
     /// The line is neither what it was nor what it becomes: the user changed it, and that wins.
     Theirs,
+    /// The new line would not be read back as it is: it would fall inside a block of code that
+    /// is never closed, or it is not one line with this fact's id.
+    Hidden,
 }
 
 /// Reads a page's header. A fact's id and a page's id are never made up here.
@@ -112,7 +132,10 @@ pub fn header(text: &str) -> Result<Header, BrokenHeader> {
 /// The header's own lines, and where the rest of the page starts.
 fn split_header(text: &str) -> Option<(&str, usize)> {
     let mut lines = text.split_inclusive('\n');
-    let first = lines.next().filter(|l| bare(l) == "---")?;
+    // Some editors on Windows put a byte order mark first.
+    let first = lines
+        .next()
+        .filter(|l| bare(l.trim_start_matches('\u{feff}')) == "---")?;
     let mut at = first.len();
     for line in lines {
         if bare(line) == "---" {
@@ -142,40 +165,74 @@ struct Line<'a> {
     start: usize,
     /// With its ending.
     text: &'a str,
-    /// The part this line is directly under; `None` under any other heading, before the first,
-    /// and inside a block of code.
+    /// The part this line is in, under a heading of the user's own inside it too; `None` in any
+    /// other part, among the copies from other pages, and inside a block of code.
     section: Option<Section>,
     heading: bool,
 }
 
+/// The run of backticks or tildes that opens or closes a block of code, and what follows it.
+fn fence(line: &str) -> Option<(&str, &str)> {
+    let line = bare(line).trim_start();
+    let mark = line.chars().next().filter(|c| matches!(c, '`' | '~'))?;
+    let long = line.len() - line.trim_start_matches(mark).len();
+    (long >= 3).then(|| line.split_at(long))
+}
+
+/// A heading's level and title: `### From other pages ###`.
+fn heading(line: &str) -> Option<(usize, &str)> {
+    let line = bare(line);
+    let line = line
+        .strip_prefix("   ")
+        .or(line.strip_prefix("  "))
+        .or(line.strip_prefix(' '))
+        .unwrap_or(line);
+    let title = line.trim_start_matches('#');
+    let level = line.len() - title.len();
+    let ours = (1..=6).contains(&level) && (title.is_empty() || title.starts_with([' ', '\t']));
+    let title = title.trim();
+    let open = title.trim_end_matches('#');
+    let title = if open.is_empty() || open.ends_with([' ', '\t']) {
+        open.trim_end()
+    } else {
+        title
+    };
+    ours.then_some((level, title))
+}
+
 fn lines(text: &str) -> Vec<Line<'_>> {
     let mut at = split_header(text).map_or(0, |(_, rest)| rest);
-    let (mut section, mut fence) = (None, None::<&str>);
+    // The part, and whether the lines here are copies from other pages, which are not facts of it.
+    let (mut part, mut copies, mut open) = (None, false, None::<&str>);
     let mut all = Vec::new();
     for line in text[at..].split_inclusive('\n') {
-        let word = bare(line).trim_start();
-        let mark = ["```", "~~~"].into_iter().find(|m| word.starts_with(m));
-        let inside = fence.is_some();
-        if let Some(mark) = mark {
-            match fence {
-                None => fence = Some(mark),
-                Some(open) if open == mark => fence = None,
-                Some(_) => {}
+        // As CommonMark has it: a block ends with at least as many of the same mark and nothing
+        // after them, and ```x``` on one line is no block.
+        let code = match (open, fence(line)) {
+            (Some(mark), found) => {
+                if found.is_some_and(|(m, after)| m.starts_with(mark) && after.is_empty()) {
+                    open = None;
+                }
+                true
             }
-        }
-        let code = inside || mark.is_some();
-        let level = line.bytes().take_while(|b| *b == b'#').count();
-        let heading = !code && (1..=6).contains(&level) && line[level..].starts_with([' ', '\t']);
-        if heading {
-            section = [Section::Now, Section::History]
-                .into_iter()
-                .find(|s| s.heading() == bare(line));
+            (None, Some((mark, after))) if mark.starts_with('~') || !after.contains('`') => {
+                open = Some(mark);
+                true
+            }
+            (None, _) => false,
+        };
+        let heading = if code { None } else { heading(line) };
+        match heading {
+            Some((1, _)) => part = None,
+            Some((2, title)) => (part, copies) = (Section::named(title), false),
+            Some((_, title)) => copies = title.eq_ignore_ascii_case("From other pages"),
+            None => {}
         }
         all.push(Line {
             start: at,
             text: line,
-            section: if code { None } else { section },
-            heading,
+            section: part.filter(|_| !code && !copies),
+            heading: heading.is_some(),
         });
         at += line.len();
     }
@@ -251,6 +308,14 @@ pub fn apply(text: &str, edit: &LineEdit) -> Result<Applied, BrokenHeader> {
             }
         }
     };
+    let read_back = |to: &Placed| {
+        facts(&new)
+            .iter()
+            .any(|(id, p)| *id == edit.fact && p.section == to.section && p.line == bare(&to.line))
+    };
+    if edit.to.as_ref().is_some_and(|to| !read_back(to)) {
+        return Ok(Applied::Hidden);
+    }
     Ok(Applied::Changed(new))
 }
 
@@ -384,6 +449,54 @@ mod tests {
             applied(&text, &now),
             format!("{head}# Me\n\n## Now\n{ADDED}\n")
         );
+    }
+
+    /// R-16: headings as people write them are the same parts, and their own headings inside Now
+    /// hide nothing.
+    #[test]
+    fn headings_as_people_write_them() {
+        let head = "\u{feff}---\nid: a\ntype: Person\n---\n";
+        for now in ["## now", "  ## Now ##", "##\tNOW", "## Now\n### Work"] {
+            let text = format!(
+                "{head}{now}\n{OLD}\n### From other pages\n- a copy ^f5t2w8k1nb\n### Mine\n{ADDED}\n"
+            );
+            let ids: Vec<_> = facts(&text).into_iter().map(|(id, _)| id).collect();
+            assert_eq!(ids, ["f8d1x0m4rt", "f0q7r4c9ze"], "{now}");
+            let add = edit("fnewnewnew", None, at(Section::Now, "- new ^fnewnewnew"));
+            assert_eq!(
+                applied(&text, &add).matches("\n##").count(),
+                text.matches("\n##").count(),
+                "{now}"
+            );
+        }
+    }
+
+    /// AC-3: blocks of code end where Markdown ends them, and a line that would be hidden in one,
+    /// or would not be read back, is not written.
+    #[test]
+    fn a_line_is_written_only_where_it_is_read_back() {
+        let head = "---\nid: a\ntype: me\n---\n## Now\n";
+        let add = edit("f0q7r4c9ze", None, at(Section::Now, ADDED));
+        for closed in [
+            "```x``` is a command",
+            "````\n```\n````",
+            "~~~\n```\n~~~",
+            "```\n``` no\n```",
+        ] {
+            let text = format!("{head}{closed}\n{OLD}\n");
+            assert_eq!(facts(&text).len(), 1, "{closed}");
+            applied(&text, &add);
+        }
+        let open = format!("{head}```\nnever closed\n");
+        assert_eq!(apply(&open, &add), Ok(Applied::Hidden));
+        for line in [
+            "- one\n## History\n- said ^f0q7r4c9ze",
+            "- another id ^f8d1x0m4rt",
+            "no list ^f0q7r4c9ze",
+        ] {
+            let add = edit("f0q7r4c9ze", None, at(Section::Now, line));
+            assert_eq!(apply(head, &add), Ok(Applied::Hidden), "{line}");
+        }
     }
 
     /// AC-3, R-16: a line the user changed, moved or deleted is not written over.

@@ -112,13 +112,18 @@ impl Disk for Stops {
         Err(std::io::Error::other("stopped"))
     }
 
-    fn replace(&mut self, path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    fn replace(
+        &mut self,
+        path: &Path,
+        bytes: &[u8],
+        still: &dyn Fn() -> bool,
+    ) -> std::io::Result<bool> {
         if !self.stop() {
-            return OnDisk.replace(path, bytes);
+            return OnDisk.replace(path, bytes, still);
         }
         // A replace is all or nothing; a full `part` is the crash right after it.
         if self.part == Some(10) {
-            OnDisk.replace(path, bytes)?;
+            OnDisk.replace(path, bytes, still)?;
         }
         Err(std::io::Error::other("stopped"))
     }
@@ -147,6 +152,11 @@ fn stopped_everywhere(name: &str, parts: &[Option<usize>]) {
                 break;
             }
             let mut next = KnowledgeStore::new(&root, "this-mac");
+            // The recovery is stopped too, at each of its own writes, before one ends.
+            for left in 0..4 {
+                let disk = Stops { left, part: *part };
+                let _ = KnowledgeStore::with_disk(&root, "this-mac", disk).recover();
+            }
             next.recover().unwrap();
             let after = texts(&root);
             assert!(
@@ -159,7 +169,7 @@ fn stopped_everywhere(name: &str, parts: &[Option<usize>]) {
                 finished += 1
             }
             // The caller was told whether the change is in the log, so it knows not to repeat it.
-            let logged = matches!(ended, Err(StoreError::Disk { logged: true, .. }));
+            let logged = matches!(ended, Err(StoreError::Unfinished(_)));
             assert!(!logged || after == whole, "stop {left}, {part:?}");
             assert_eq!(next.recover().unwrap(), None, "nothing is left open");
             // And the log takes the next change.
@@ -336,5 +346,224 @@ fn second_mac_reads_only() {
         other.commit(&change("c2")),
         Err(StoreError::ReadOnly)
     ));
+    assert_eq!(texts(&root), before);
+    // A sync service may bring the log before the writer's name.
+    std::fs::remove_file(root.join(".hyperme/writer")).unwrap();
+    assert!(!other.writable().unwrap());
+}
+
+/// AC-3: the user saves in an editor while HyperMe's new file is being written: theirs stays, on
+/// the page and with the fact.
+#[test]
+fn a_save_during_the_write_survives() {
+    struct Saves(Option<String>);
+    impl Disk for Saves {
+        fn append(&mut self, path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+            OnDisk.append(path, bytes)
+        }
+        fn replace(
+            &mut self,
+            path: &Path,
+            bytes: &[u8],
+            still: &dyn Fn() -> bool,
+        ) -> std::io::Result<bool> {
+            let saved = if path.ends_with(ALEX) {
+                self.0.take()
+            } else {
+                None
+            };
+            // The new file is ready by now, and only the swap is left.
+            OnDisk.replace(path, bytes, &|| {
+                if let Some(text) = &saved {
+                    std::fs::write(path, text).unwrap();
+                }
+                still()
+            })
+        }
+    }
+    let root = folder("during");
+    let theirs = page("alex", "person", OLD).replace("*mine*", "*saved just now*");
+    let mut store = KnowledgeStore::with_disk(&root, "this-mac", Saves(Some(theirs.clone())));
+    assert!(store.commit(&change("c1")).unwrap().left.is_empty());
+    assert_eq!(store.read(ALEX).unwrap(), theirs.replace(OLD, NEW));
+}
+
+/// AC-1, AC-4: while an earlier change is open the next one is refused, and says that and not
+/// that it was saved; the recovery says what became of the earlier one.
+#[test]
+fn an_open_change_is_not_taken_for_the_next() {
+    let root = folder("open");
+    let disk = Stops {
+        left: 2,
+        part: None,
+    };
+    let mut store = KnowledgeStore::with_disk(&root, "this-mac", disk);
+    assert!(matches!(
+        store.commit(&change("c1")),
+        Err(StoreError::Unfinished(_))
+    ));
+    std::fs::remove_file(root.join(ACME)).unwrap();
+    let mut second = change("c2");
+    second.new_pages.clear();
+    second.edits.truncate(1);
+    let mut store = KnowledgeStore::new(&root, "this-mac");
+    assert!(matches!(
+        store.commit(&second),
+        Err(StoreError::EarlierOpen)
+    ));
+    let done = store.recover().unwrap().unwrap();
+    assert_eq!(done.left, [ACME]);
+    assert_eq!(done.written, ["contexts/Acme pilot.md", ALEX]);
+}
+
+/// R-3: one page that cannot be written blocks neither the rest of its change nor the next one.
+#[cfg(unix)]
+#[test]
+fn one_page_does_not_block_the_others() {
+    use std::os::unix::fs::PermissionsExt;
+    let root = folder("blocked");
+    let long = format!("contexts/{}.md", "a".repeat(240));
+    let disk = Stops {
+        left: 2,
+        part: None,
+    };
+    let mut first = change("c1");
+    first.new_pages[0].path.clone_from(&long);
+    first.edits[2].path = long.clone();
+    KnowledgeStore::with_disk(&root, "this-mac", disk)
+        .commit(&first)
+        .unwrap_err();
+    let mode = |m| {
+        let people = root.join("people");
+        std::fs::set_permissions(people, PermissionsExt::from_mode(m)).unwrap();
+    };
+    mode(0o555);
+    // Its folder is gone, and the page is in another.
+    std::fs::rename(root.join(ACME), root.join("contexts/Acme.md")).unwrap();
+    std::fs::remove_dir(root.join("organisations")).unwrap();
+    let done = KnowledgeStore::new(&root, "this-mac").recover();
+    mode(0o755);
+    let done = done.unwrap().unwrap();
+    assert_eq!(done.left, [ALEX]);
+    assert_eq!(done.written, [long.as_str(), ACME]);
+}
+
+/// R-7, R-16: a new page renamed between the crash and the recovery is not made twice, and one of
+/// the user's own at its name stays and is told.
+#[test]
+fn a_new_page_is_made_once() {
+    let root = folder("once");
+    let new = "contexts/Acme pilot.md";
+    let disk = Stops {
+        left: 3,
+        part: None,
+    };
+    KnowledgeStore::with_disk(&root, "this-mac", disk)
+        .commit(&change("c1"))
+        .unwrap_err();
+    std::fs::rename(root.join(new), root.join("contexts/Pilot.md")).unwrap();
+    let mut store = KnowledgeStore::new(&root, "this-mac");
+    assert!(store.recover().unwrap().unwrap().left.is_empty());
+    assert!(!root.join(new).exists());
+    assert!(
+        store
+            .read("contexts/Pilot.md")
+            .unwrap()
+            .contains("starts in March")
+    );
+
+    let root = folder("once-theirs");
+    let disk = Stops {
+        left: 2,
+        part: None,
+    };
+    KnowledgeStore::with_disk(&root, "this-mac", disk)
+        .commit(&change("c1"))
+        .unwrap_err();
+    let theirs = page("other", "context", "- their page");
+    std::fs::write(root.join(new), &theirs).unwrap();
+    let mut store = KnowledgeStore::new(&root, "this-mac");
+    assert_eq!(store.recover().unwrap().unwrap().left, [new]);
+    assert_eq!(store.read(new).unwrap(), theirs);
+
+    let mut twice = change("c2");
+    twice.new_pages[0].path = "contexts/New.md".into();
+    twice.new_pages.push(NewPage {
+        path: "contexts/NEW.md".into(),
+        ..twice.new_pages[0].clone()
+    });
+    twice.edits.clear();
+    assert!(matches!(
+        store.commit(&twice),
+        Err(StoreError::ChangedMeanwhile(_))
+    ));
+}
+
+/// R-3: a last change longer than one reading of the log's end is found, and empty lines after it
+/// are passed over; the words a crash left in temporary files go.
+#[test]
+fn a_long_log_is_read_to_its_last_change() {
+    let root = folder("long");
+    let mut first = change("c1");
+    first.new_pages[0].text.push_str(&"long\n".repeat(60_000));
+    let disk = Stops {
+        left: 2,
+        part: None,
+    };
+    KnowledgeStore::with_disk(&root, "this-mac", disk)
+        .commit(&first)
+        .unwrap_err();
+    let log = root.join(".hyperme/log.jsonl");
+    OnDisk.append(&log, b"\n\n").unwrap();
+    let left = root.join("people/.Alex Example.md.a1B2c3D4e5.tmp");
+    std::fs::write(&left, "words").unwrap();
+    let mut store = KnowledgeStore::new(&root, "this-mac");
+    assert_eq!(store.recover().unwrap().unwrap().written.len(), 3);
+    assert_eq!(store.recover().unwrap(), None);
+    assert!(!left.exists());
+}
+
+/// R-1: a log or a writer's name that is a link is not followed, read or changed.
+#[cfg(unix)]
+#[test]
+fn a_linked_log_is_refused() {
+    for name in ["log.jsonl", "writer"] {
+        let root = folder("linked-log");
+        let out = temp_dir("linked-log-target");
+        std::fs::create_dir_all(&out).unwrap();
+        let file = out.join("theirs.txt");
+        std::fs::write(&file, "no last line ending").unwrap();
+        std::os::unix::fs::symlink(&file, root.join(".hyperme").join(name)).unwrap();
+        let mut store = KnowledgeStore::new(&root, "this-mac");
+        assert!(
+            matches!(store.recover(), Err(StoreError::BrokenLog)),
+            "{name}"
+        );
+        assert!(
+            matches!(store.commit(&change("c1")), Err(StoreError::BrokenLog)),
+            "{name}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(&file).unwrap(),
+            "no last line ending"
+        );
+    }
+}
+
+/// AC-4: a folder that takes no writes loses nothing: the change is refused and nothing changes.
+#[cfg(unix)]
+#[test]
+fn a_read_only_folder_refuses_the_change() {
+    use std::os::unix::fs::PermissionsExt;
+    let root = folder("read-only");
+    let before = texts(&root);
+    let mode = |m| {
+        let own = root.join(".hyperme");
+        std::fs::set_permissions(own, PermissionsExt::from_mode(m)).unwrap();
+    };
+    mode(0o555);
+    let ended = KnowledgeStore::new(&root, "this-mac").commit(&change("c1"));
+    mode(0o755);
+    assert!(matches!(ended, Err(StoreError::Disk(_))), "{ended:?}");
     assert_eq!(texts(&root), before);
 }

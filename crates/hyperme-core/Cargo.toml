@@ -56,6 +56,11 @@ tempfile = "3.27"
 # hostile input; `serde_yaml` is no longer kept. MIT OR Apache-2.0.
 serde-saphyr = { version = "3.1", default-features = false, features = ["deserialize"] }
 
+# Keeps a file's Finder tags when it is replaced whole (safe_write.rs): the standard library has no
+# extended attributes. Small, widely used (tar); MIT OR Apache-2.0.
+[target.'cfg(unix)'.dependencies]
+xattr = "1"
+
 [features]
 specta = ["dep:specta"]
 

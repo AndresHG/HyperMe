@@ -7,25 +7,49 @@ use std::io::{Result, Write as _};
 use std::path::Path;
 
 /// Replaces `path` with `bytes`. The folder must exist. A file that was there keeps its
-/// permissions. On an error the old file is whole and no temporary file stays.
+/// permissions and its extended attributes (a Finder tag). On an error no temporary file stays,
+/// and the old file is whole; only when syncing the folder is what failed is the new one there.
 pub fn replace(path: &Path, bytes: &[u8]) -> Result<()> {
+    replace_if(path, bytes, &|| true).map(|_| ())
+}
+
+/// [`replace`], if `still` holds once the new file is ready and only the swap is left: writing
+/// and syncing take tens of milliseconds, in which an editor may save. False when it did not
+/// hold, and then nothing changed.
+pub fn replace_if(path: &Path, bytes: &[u8], still: &dyn Fn() -> bool) -> Result<bool> {
     let name = path.file_name().unwrap_or_default().to_string_lossy();
     let folder = folder_of(path);
     let mut temp = temporary(folder, &name)?;
     temp.write_all(bytes)?;
     if let Ok(old) = std::fs::metadata(path) {
         temp.as_file().set_permissions(old.permissions())?;
+        // Best effort: some belong to the system and cannot be set, and some disks have none.
+        #[cfg(unix)]
+        for name in xattr::list(path).into_iter().flatten() {
+            if let Ok(Some(value)) = xattr::get(path, &name) {
+                let _ = xattr::set(temp.path(), &name, &value);
+            }
+        }
     }
     temp.as_file().sync_all()?;
+    if !still() {
+        return Ok(false);
+    }
     temp.persist(path)?;
-    // The new name is on disk only once the folder is; Windows has no such step.
+    sync_folder(folder)?;
+    Ok(true)
+}
+
+/// A new name in a folder is on disk only once the folder is; Windows has no such step.
+pub fn sync_folder(folder: &Path) -> Result<()> {
     #[cfg(unix)]
     std::fs::File::open(folder)?.sync_all()?;
+    let _ = folder;
     Ok(())
 }
 
 /// The file a temporary file of [`replace`] was for, by its name: `.page.md.<random>.tmp`, left by
-/// a crash, was for `page.md`. `None` for any other name.
+/// a crash, was for `page.md` (its first 200 bytes). `None` for any other name.
 pub fn leftover_of(file: &str) -> Option<&str> {
     let (of, random) = file
         .strip_prefix('.')?
@@ -46,6 +70,9 @@ fn folder_of(path: &Path) -> &Path {
 }
 
 fn temporary(folder: &Path, name: &str) -> Result<tempfile::NamedTempFile> {
+    // A long name is cut, so that the temporary one is not too long for the disk.
+    let end = (0..=name.len().min(200)).rfind(|n| name.is_char_boundary(*n));
+    let name = &name[..end.unwrap_or(0)];
     let (prefix, suffix) = (format!(".{name}."), ".tmp");
     let mut builder = tempfile::Builder::new();
     builder.prefix(&prefix).suffix(suffix).rand_bytes(RANDOM);
@@ -128,6 +155,37 @@ mod tests {
         }
         replace(&dir.join("page.md"), b"two").unwrap();
         assert_eq!(std::fs::read(&victim).unwrap(), b"untouched");
+    }
+
+    /// Spec 12, R-4: the check runs when the new file is ready, and a no leaves everything as it was.
+    #[test]
+    fn a_change_before_the_swap_stops_it() {
+        let dir = dir("still");
+        let path = dir.join("page.md");
+        std::fs::write(&path, "one").unwrap();
+        let ready = || {
+            let temp = names(&dir).into_iter().find(|n| leftover_of(n).is_some());
+            std::fs::read(dir.join(temp.unwrap())).unwrap() == b"two"
+        };
+        assert!(!replace_if(&path, b"two", &|| !ready()).unwrap());
+        assert_eq!(std::fs::read(&path).unwrap(), b"one");
+        assert_eq!(names(&dir), ["page.md"]);
+        assert!(replace_if(&path, b"two", &ready).unwrap());
+        assert_eq!(std::fs::read(&path).unwrap(), b"two");
+    }
+
+    /// A Finder tag is an extended attribute, and a name may be as long as the disk allows.
+    #[cfg(unix)]
+    #[test]
+    fn a_long_name_and_a_tag_stay() {
+        let dir = dir("tag");
+        let path = dir.join(format!("{}.md", "ñ".repeat(120)));
+        std::fs::write(&path, "one").unwrap();
+        let tagged = xattr::set(&path, "user.hyperme.tag", b"red").is_ok();
+        replace(&path, b"two").unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"two");
+        let tag = xattr::get(&path, "user.hyperme.tag").ok().flatten();
+        assert_eq!(tag.is_some_and(|t| t == b"red"), tagged);
     }
 
     /// What a crash leaves is known by its name; a file of the user's own is not taken for one.
