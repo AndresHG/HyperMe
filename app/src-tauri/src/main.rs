@@ -1202,6 +1202,7 @@ mod tests {
         let panel = include_str!("quick_panel.rs");
         assert_eq!(panel.matches("p.focus_box(on)").count(), 1);
         assert!(panel.contains("if on && !crate::runtime::box_may_take_key(p.is_key())"));
+        assert!(panel.contains("crate::runtime::box_takes_key_later(app);"));
         // Spec 391, R-53 (review of PR 535): a held card rises only as the last thing `hide_as`
         // does, so nothing after it hides the card or leaves its keys held; every other path
         // that ends the sheet drops what was held.

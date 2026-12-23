@@ -534,7 +534,7 @@ static SPEECH_FAULT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBo
 /// - `POST /rig/hold-main/<ms>` (#1266): the next paste holds the app's main thread that long, once
 ///   ([`hold_main_now`]). 202, `{"hold_main_ms": <ms>}`; 400 for no whole number up to 5000.
 /// - `GET /rig/key-state` (#1266): `settled`, whether a paste goes without asking the main thread;
-///   `pill` and `native`, whether AppKit says that panel is key, in the same turn; `held_main`,
+///   `pill` and `native`, whether that panel is key (`native` also while it waits for a drop); `held_main`,
 ///   whether a paste held the main thread since it was last asked to. 200; 503 with no answer.
 /// - `POST /rig/chat-read-fault/<on|off>`: the quick panel's reads of Chat fail, or read
 ///   again ([`CHAT_READ_FAULT`], spec 1049 AC-7). 202, `{"chat_read_fails": …}`.
@@ -633,7 +633,7 @@ fn panel_request(request: &str, app: Option<&tauri::AppHandle>) -> Option<(&'sta
             ),
         });
     }
-    // #1266: what a paste would go by, beside AppKit's own answer.
+    // #1266: what a paste would go by, beside which panels are key.
     if line.starts_with("GET /rig/key-state ") {
         return Some(match app.and_then(crate::runtime::rig_key_state) {
             Some((settled, pill, native)) => (

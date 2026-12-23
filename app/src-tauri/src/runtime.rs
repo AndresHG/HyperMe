@@ -4108,13 +4108,21 @@ pub(crate) fn box_may_take_key(key_already: bool) -> bool {
 /// claim let go meanwhile gets nothing.
 pub(crate) fn box_takes_key_later(app: AppHandle) {
     tauri::async_runtime::spawn(async move {
-        while PASTING.load(Ordering::SeqCst) {
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-        if key_holder() == pill::KeyHolder::AskBox {
+        if box_waits_out_the_paste(|| PASTING.load(Ordering::SeqCst), key_holder).await {
             crate::quick_panel::mac::focus_box(&app, true);
         }
     });
+}
+
+/// Waits until nothing is `pasting`; whether the box still holds the keyboard then.
+async fn box_waits_out_the_paste(
+    pasting: impl Fn() -> bool,
+    holder: impl Fn() -> pill::KeyHolder,
+) -> bool {
+    while pasting() {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    holder() == pill::KeyHolder::AskBox
 }
 
 /// Counts the pastes, so the guard of an older one never ends a newer one's.
@@ -4222,8 +4230,8 @@ fn settle_key_claims(app: &AppHandle) {
     });
 }
 
-/// The rig's `GET /rig/key-state` (#1266 AC-3): whether the claims are settled, and AppKit's own
-/// answer for the pill's panel and the native one, both read in one turn of the main thread and
+/// The rig's `GET /rig/key-state` (#1266 AC-3): whether the claims are settled, and what
+/// [`panels_key_on_main`] says of the pill's panel and the native one, both read in one turn of the main thread and
 /// settling nothing; `None` when it does not answer in 2 s.
 #[cfg(feature = "rig")]
 pub fn rig_key_state(app: &AppHandle) -> Option<(bool, bool, bool)> {
@@ -4997,6 +5005,22 @@ mod tests {
         );
         assert!(!panels_key_when(false, says(false, false)).await.any());
         assert!(panels_key_when(false, says(false, true)).await.any());
+    }
+
+    /// Issue 1266 AC-4: the native box refused during a paste takes the keyboard once the paste is
+    /// over, not before, and not at all when it let go meanwhile.
+    #[tokio::test(start_paused = true)]
+    async fn a_refused_box_waits_out_the_paste() {
+        let start = tokio::time::Instant::now();
+        let pasting = || start.elapsed() < Duration::from_millis(500);
+        assert!(box_waits_out_the_paste(pasting, || pill::KeyHolder::AskBox).await);
+        assert_eq!(start.elapsed(), Duration::from_millis(500));
+        let let_go = || match start.elapsed() < Duration::from_millis(600) {
+            true => pill::KeyHolder::AskBox,
+            false => pill::KeyHolder::Nobody,
+        };
+        let pasting = || start.elapsed() < Duration::from_millis(700);
+        assert!(!box_waits_out_the_paste(pasting, let_go).await);
     }
 
     /// Spec 1037, R-9 (the owner's Q-8): the command key's key-down is sent as a command and then

@@ -1728,7 +1728,7 @@ panel_shortcut_hyper_hidden() {
 # --- Issue 1266: a paste that never waits for a busy app -----------------------------------------
 #
 # key_state: `GET /rig/key-state`: `settled`, whether a paste goes without asking the main thread;
-# `pill` and `native`, AppKit's own answer for each panel; `held_main`, whether the main thread was
+# `pill` and `native`, whether each panel is key (AppKit's answer); `held_main`, whether the main thread was
 # held across a paste (`POST /rig/hold-main/<ms>`).
 key_state() { rig_get /rig/key-state; }
 # key_state_is <settled> <native>: both, and the pill's panel not key.
