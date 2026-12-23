@@ -103,7 +103,7 @@ Times are examples. "Mark" is the amber mark on Hyper, cleared by looking at Tod
   reminder's hour says nothing of it, and the reminder alerts at its hour.
 - R-13. When an alert rises with nobody there, its 60 seconds shall not start until the first input and it shall hold no keys, so
   the first key of someone who comes back goes to their own app; if that first input is a key, the alert shall stay click-only. Moments that
-  come meanwhile shall join that one alert, by R-11's rules, instead of replacing it. With someone there, keys work as on any alert (spec 1276, R-24).
+  come meanwhile shall join that one alert, by R-11's rules, instead of replacing it. With someone there, keys work as on any alert (spec 1276, R-23).
 - R-14. When a moment is first planned after its time: a due moment or a calendar reminder shall be closed without an alert; a meeting's join
   moment shall alert at once if the meeting has not started; a reminder shall alert at once, never be closed. So the first launch with this version, a newly synced
   event or a late edit raises nothing old.
@@ -124,7 +124,7 @@ Times are examples. "Mark" is the amber mark on Hyper, cleared by looking at Tod
   the voice commands, or a day from a small calendar. A time already past shall not be accepted, and says so.
 - R-22. A day with no hour shall mean 9:00.
 - R-23. Putting off to another day shall set the to-do's day to it; within the day it shall leave the day as it is. The due time never moves. ⌘Z undoes it, like a tick.
-- R-24. On an alert, ⌘K or a click on Later shall open the choices, 1 to 6 or a click pick one, and Esc shall go back. Digits are
+- R-24. On an alert, ⌘K or a click on Later shall open the choices, a digit or a click picks one, and Esc shall go back. Digits are
   held only while the choices are open. The 60 seconds stop meanwhile. Any other key, a click elsewhere, or 15 seconds with no choice shall close the choices and let the digits go.
 - R-25. Esc, or Close, on a to-do's alert shall close it, count as an answer, and not bring it back.
 - R-26. "Remind me later" shall replace Tomorrow in the row's ⋯ menu. The question about a to-do that rolled over many days keeps
@@ -299,6 +299,7 @@ Until its bubble ships, all of this is on today's card.
 - To-dos that repeat ("every Monday"); reminders by place; "if nobody answers".
 - Reminders on mail threads and on answers of Hyper. The table allows them; each needs its own decision.
 - Reading macOS Focus: Apple asks for a permission and, as far as we know, an entitlement (not verified).
+- Starting HyperMe when the Mac starts, planned in `docs/UX.md` ("Launch at login") and not built. Until it is, a reminder due after a restart waits until someone opens HyperMe (R-11).
 - Detecting a shared screen. We found no public macOS call that tells an app. Most sharing happens in a call, which R-60 covers for to-dos.
 - Writing reminders back to Google, GitHub or Linear. Calendars other than the main one, which HyperMe does not read.
 - Google's own notifications: someone who has them on in the browser will see both.
