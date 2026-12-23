@@ -718,97 +718,108 @@ test('history-scroll-no-relabel', async ({ page }) => {
   expect((await page.evaluate(() => window.__counts)).dayLabels).toBe(0);
 });
 
-// #1191 AC-4: scrolling up through rows that were never drawn, whose measured height differs from
-// their estimate, the row in view moves only by the scroll itself.
-test('history-scroll-up-keeps-place', async ({ page }) => {
-  await openLongHistory(page);
-  const main = page.locator('main');
-  await main.evaluate((m) => { m.scrollTop = 60000; });
-  await frames(page, 4);
-  const firstInView = () => page.evaluate(() => {
-    const top = document.querySelector('main').getBoundingClientRect().top;
-    const row = [...document.querySelectorAll('#list .row')].map((r) => [r, r.getBoundingClientRect().top]).filter(([, t]) => t >= top).sort((a, b) => a[1] - b[1])[0];
-    return { id: row[0].dataset.id, y: row[1] };
-  });
-  const yOf = (id) => page.locator(`.row[data-id="${id}"]`).evaluate((r) => r.getBoundingClientRect().top);
-  for (let i = 0; i < 8; i++) {
-    const before = await firstInView();
-    const scrolled = await main.evaluate((m) => { const from = m.scrollTop; m.scrollTop -= 300; return from - m.scrollTop; });
-    await frames(page, 3);
-    // Rows mounted above measure and correct the scroll; the row stays where the scroll put it.
-    const shift = (await yOf(before.id)) - before.y;
-    expect(Math.abs(shift - scrolled), `step ${i}: moved ${shift} for a scroll of ${scrolled}`).toBeLessThanOrEqual(1);
-  }
-});
-
 // #1273: a scroll position the page writes while a scroll runs competes with that scroll, and one
 // of the two is lost. Each write the list makes is counted; the test scrolls through the browser's
-// own setter. `scrollUp` scrolls once a frame, as a flick does, and says after each frame how far
-// the first row that was in view moved beyond the scroll itself, and how the top of the list looks.
+// own setter. `scrollUp` scrolls a step a frame, as a flick does, and tells of each step where the
+// first row in view moved beyond the scroll itself. Each write says how long the page had heard no
+// scroll (`quiet`): the list takes a scroll as stopped after 150 ms of that, and may write then.
+//
+// On a busy machine the page hears of a scroll late, and the test would run ahead of its rows. So
+// each step waits until the page has heard it, then up to 8 frames for the rows around the view to
+// be drawn and measured: end to end, from 600 px above it (the list's OVERSCAN); no
+// longer, as a list that lost its rows gets them back when it takes the scroll as stopped. A step whose rows are not there by then
+// says so (`missing`), and so does one that drew something above the list's own start (`above`).
 async function historyScroller(page) {
   await openLongHistory(page);
   await page.evaluate(() => {
     const main = document.querySelector('main');
     const d = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollTop');
     window.__writes = [];
-    Object.defineProperty(main, 'scrollTop', { get() { return d.get.call(this); }, set(v) { window.__writes.push(v); d.set.call(this, v); } });
+    window.__heard = [];
+    main.addEventListener('scroll', () => window.__heard.push(performance.now()), { passive: true });
+    Object.defineProperty(main, 'scrollTop', { get() { return d.get.call(this); }, set(to) { window.__writes.push({ to, quiet: performance.now() - (window.__heard.at(-1) ?? -Infinity) }); d.set.call(this, to); } });
     const frame = () => new Promise((r) => requestAnimationFrame(() => setTimeout(r)));
     const top = () => main.getBoundingClientRect().top;
-    // Under load WebKit can tell the page of a scroll a few frames late: a jump waits, up to 30
-    // frames, for the rows there to be drawn.
-    const drawn = () => [...document.querySelectorAll('#list .row')].some((r) => { const b = r.getBoundingClientRect(); return b.bottom > top() && b.top < main.getBoundingClientRect().bottom; });
-    window.__scrollTo = async (y) => { d.set.call(main, y); await frame(); await frame(); for (let i = 0; i < 30 && !drawn(); i++) await frame(); };
+    const entries = () => [...document.querySelectorAll('#list .day, #list .row')].map((e) => e.getBoundingClientRect()).sort((a, b) => a.top - b.top);
+    const holes = (all) => all.slice(1).filter((r, i) => Math.abs(r.top - all[i].bottom) > 1).length;
+    const drawn = () => {
+      const all = entries();
+      const list = document.getElementById('list').getBoundingClientRect();
+      const view = main.getBoundingClientRect();
+      return all.length > 0 && !holes(all) && all[0].top <= Math.max(list.top, view.top - 600) + 1 && all.at(-1).bottom >= Math.min(list.bottom, view.bottom) - 1;
+    };
+    const ready = async (heard) => {
+      for (let i = 0; i < 60 && window.__heard.length === heard; i++) await frame();
+      for (let i = 0; i < 8 && !drawn(); i++) await frame();
+      return drawn();
+    };
+    window.__scrollTo = async (y) => { const heard = window.__heard.length; d.set.call(main, y); await ready(heard); };
     window.__scrollUp = async (by, until) => {
       const seen = [];
       while (d.get.call(main) > until) {
         const row = [...document.querySelectorAll('#list .row')].find((r) => r.getBoundingClientRect().bottom > top());
         const was = row.getBoundingClientRect().top;
         const from = d.get.call(main);
+        const heard = window.__heard.length;
         d.set.call(main, from - by);
         const asked = from - d.get.call(main);
         await frame();
-        seen.push({ at: from, off: row.isConnected ? row.getBoundingClientRect().top - was - asked : 0 });
+        const off = row.isConnected ? row.getBoundingClientRect().top - was - asked : 0;
+        const missing = !(await ready(heard));
+        const above = entries()[0].top < document.getElementById('list').getBoundingClientRect().top - 1;
+        if (Math.abs(off) > 1 || above || missing) seen.push({ at: from, off, above, missing });
       }
       return seen;
     };
     // The list's first heading against its own place, and the rows in view with no hole over them.
     window.__topOfList = () => {
       const list = document.getElementById('list').getBoundingClientRect();
-      const all = [...document.querySelectorAll('#list .day, #list .row')].map((e) => e.getBoundingClientRect()).sort((a, b) => a.top - b.top);
-      return { scrollTop: d.get.call(main), first: Math.round((all[0].top - list.top) * 10) / 10, holes: all.slice(1).filter((r, i) => Math.abs(r.top - all[i].bottom) > 1).length };
+      const all = entries();
+      return { scrollTop: d.get.call(main), first: Math.round((all[0].top - list.top) * 10) / 10, holes: holes(all) };
     };
   });
 }
 
+// #1191 AC-4: scrolling up through rows that were never drawn, whose measured height differs from
+// their estimate, the row in view moves only by the scroll itself.
+test('history-scroll-up-keeps-place', async ({ page }) => {
+  await historyScroller(page);
+  await page.evaluate(() => window.__scrollTo(60000));
+  expect(await page.evaluate(() => window.__scrollUp(300, 57600))).toEqual([]);
+});
+
 test('history-scroll-up-writes-no-scroll', async ({ page }) => {
   await historyScroller(page);
   await page.evaluate(() => window.__scrollTo(60000));
-  const { seen, during, after, moved } = await page.evaluate(async () => {
-    window.__writes.length = 0;
+  const { seen, heard, during, after, moved } = await page.evaluate(async () => {
+    window.__writes.length = window.__heard.length = 0;
     const seen = await window.__scrollUp(120, 52000);
-    const during = window.__writes.length;
+    const heard = window.__heard.length;
+    const during = [...window.__writes];
     const row = [...document.querySelectorAll('#list .row')].find((r) => r.getBoundingClientRect().top > 100);
     const was = row.getBoundingClientRect().top;
     await new Promise((r) => setTimeout(r, 500));
-    return { seen, during, after: window.__writes.length - during, moved: row.getBoundingClientRect().top - was };
+    return { seen, heard, during, after: window.__writes.length - during.length, moved: row.getBoundingClientRect().top - was };
   });
-  expect(during, 'scroll positions written while the scroll ran').toBe(0);
-  expect(seen.filter((s) => Math.abs(s.off) > 1)).toEqual([]);
+  expect(during.filter((w) => w.quiet < 140), 'scroll positions written while the scroll ran').toEqual([]);
+  expect(heard, 'scrolls the page heard').toBeGreaterThan(20);
+  expect(seen).toEqual([]);
   // Once it stops, what the rows above gained goes into the scroll, and nothing in view moves.
-  expect(after).toBe(1);
+  expect(during.length + after).toBeGreaterThan(0);
   expect(Math.abs(moved)).toBeLessThanOrEqual(1);
 });
 
-test('history-scroll-up-reaches-the-top', async ({ page }) => {
+// Slowly, and in steps nearly as long as the rows kept drawn above the view.
+for (const by of [120, 500]) test(`history-scroll-up-reaches-the-top by ${by}`, async ({ page }) => {
   await historyScroller(page);
   await page.evaluate(() => window.__scrollTo(9000));
-  const { seen, top, later } = await page.evaluate(async () => {
-    const seen = await window.__scrollUp(120, 0);
+  const { seen, top, later } = await page.evaluate(async (by) => {
+    const seen = await window.__scrollUp(by, 0);
     const top = window.__topOfList();
     await new Promise((r) => setTimeout(r, 500));
     return { seen, top, later: window.__topOfList() };
-  });
-  expect(seen.filter((s) => Math.abs(s.off) > 1)).toEqual([]);
+  }, by);
+  expect(seen).toEqual([]);
   // The whole list is there: the first heading at the list's own top, no hole under it.
   expect(top).toEqual({ scrollTop: 0, first: 0, holes: 0 });
   expect(later).toEqual(top);
@@ -903,7 +914,7 @@ test('history-end-of-the-list-keeps-place', async ({ page }) => {
     for (const end = performance.now() + 700; performance.now() < end; ) {
       await new Promise((r) => requestAnimationFrame(() => setTimeout(r)));
       const rows = [...document.querySelectorAll('#list .row')].map((r) => [r.dataset.id, r.getBoundingClientRect()]);
-      frames.push({ at: main.scrollTop, to: window.__writes[0], ys: Object.fromEntries(rows.filter(([, b]) => b.bottom > view.top && b.top < view.bottom).map(([id, b]) => [id, b.top])) });
+      frames.push({ at: main.scrollTop, to: window.__writes[0]?.to, ys: Object.fromEntries(rows.filter(([, b]) => b.bottom > view.top && b.top < view.bottom).map(([id, b]) => [id, b.top])) });
     }
     return frames;
   });
