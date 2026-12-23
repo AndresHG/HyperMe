@@ -1,6 +1,7 @@
 """T-1: can several of Apple's recognizers run at once, live? Drives apple/applelive on made-up speech.
 
-usage: live_bench.py clips | run ROUNDS [CASE...] | english | table
+usage: live_bench.py clips | run ROUNDS [CASE...] | english | table | language
+LIVE_OUT names another folder under out/ for the logs, so a new session does not overwrite an old one.
 Standard library only. Files in, numbers out: no microphone, no system audio, no permission. Only `english`
 may download (Apple's English model, through macOS): it needs the owner's yes.
 """
@@ -9,7 +10,7 @@ from pathlib import Path
 from textnorm import norm
 
 B = Path(__file__).parent
-C, R = B / "out" / "clips", B / "out" / "live"
+C, R = B / "out" / "clips", B / "out" / os.environ.get("LIVE_OUT", "live")
 RATE = 16000
 VOICES = {"es1": "Mónica", "es2": "Eddy (Español (España))", "en1": "Samantha", "en2": "Daniel"}
 
@@ -67,6 +68,11 @@ CASES = {  # name: (options, [(locale, clip)])
     "1 en, fast": (["--fast"], [(EN, "en-b-en2")]), "1 en (first), fast": (["--fast"], [(EN, "en-a-en1")]),
     "2 es+en, fast": (["--fast"], [(ES, A), (EN, "en-b-en2")]),
     "3 es+en+es, fast": (["--fast"], [(ES, A), (EN, "en-b-en2"), (ES, D)]),
+    "1 en": ([], [(EN, "en-b-en2")]), "1 en (first)": ([], [(EN, "en-a-en1")]), "2 es+en": ([], [(ES, A), (EN, "en-b-en2")]),
+    "2 en+en, fast": (["--fast"], [(EN, "en-a-en1"), (EN, "en-b-en2")]),
+    "2 turns es+en, fast": (["--fast"], [(ES, "turns-mix-me"), (EN, "turns-mix-them")]),
+    "24 es+en, fast": (["--fast", "--limit", "40"], [(ES, A), (EN, "en-b-en2")] * 12),
+    "after, es+en": (["--pace", "0"], [(ES, "turns-mix-me"), (EN, "turns-mix-them")]),
     "both on es, fast": (["--fast"], [(ES + "+" + EN, A)]), "both on en, fast": (["--fast"], [(EN + "+" + ES, "en-b-en2")]),
 }
 ENGLISH = [c for c in CASES if any(EN in l for l, _ in CASES[c][1])]
@@ -76,6 +82,8 @@ MAIN = [c for c in CASES if c.split()[0] in ("1", "2", "3") and c not in ENGLISH
 def ref(clip):
     if clip.startswith("turns-es") or clip.startswith("soak"):
         return norm(" ".join(paras("es-a" if clip.endswith("me") else "es-b"))) .split() * (8 if clip.startswith("soak") else 1)
+    if clip.startswith("turns-mix"):
+        clip = "es-a" if clip.endswith("me") else "en-b"
     return norm(" ".join(paras(clip[:4]))).split()
 
 
@@ -198,10 +206,50 @@ def table():
                   f"| end {f([x['done'][0] - x['secs'][0] if x['done'] else None for x in q], '%.2f')} | fed late {f([1000 * x['late'][0] if x['late'] else None for x in q], '%.0f')} ms | errors {[x['errors'] for x in q if x['errors']]}")
 
 
+LANG_VOICES = {"es": ["Mónica", "Eddy (Español (España))", "Flo (Español (España))", "Paulina"],
+               "en": ["Samantha", "Daniel", "Karen", "Rishi"]}
+
+
+def language():
+    """Which language is it? Reads the start of each clip in Spanish and in English, as after a call, and compares.
+    Guess: the language whose words have the higher mean confidence. The words read are also counted."""
+    d = B / "out" / "language"; d.mkdir(exist_ok=True)
+    rows = []
+    for truth, voices in LANG_VOICES.items():
+        for v, voice in enumerate(voices):
+            for t in ("a", "b"):
+                f = d / f"{truth}-{t}-{v}.wav"
+                if not f.exists():
+                    subprocess.run(["say", "-v", voice, "-o", str(f), f"--data-format=LEI16@{RATE}", "-f", str(B / "live" / f"{truth}-{t}.txt")], check=True)
+                for secs in (60, 30, 10, 5):
+                    got = {}
+                    for loc in (ES, EN):
+                        t0 = time.time()
+                        o = subprocess.run([str(B / "apple/applelive"), "--pace", "0", "--limit", str(secs), f"{loc}={f}"], capture_output=True, text=True)
+                        ev = [json.loads(l) for l in o.stdout.splitlines()]
+                        c = [x for e in ev if e["ev"] == "res" and e["final"] for w, _, _, x in e["runs"] if norm(w) and x >= 0]
+                        got[loc[:2]] = dict(conf=st.mean(c) if c else 0, words=len(c), secs=time.time() - t0, exit=o.returncode)
+                    rows.append(dict(truth=truth, text=t, voice=voice, secs=secs, load=os.getloadavg()[0], **got))
+    (d / "rows.json").write_text(json.dumps(rows, ensure_ascii=False, indent=1))
+    print("load %.1f to %.1f" % (min(r["load"] for r in rows), max(r["load"] for r in rows)))
+    for secs in (60, 30, 10, 5):
+        q = [r for r in rows if r["secs"] == secs]
+        right = [r[r["truth"]]["conf"] for r in q]
+        wrong = [r["en" if r["truth"] == "es" else "es"]["conf"] for r in q]
+        print(f"{secs} s: right {sum(a > b for a, b in zip(right, wrong))} of {len(q)}; confidence right {min(right):.2f} to {max(right):.2f}, "
+              f"wrong {min(wrong):.2f} to {max(wrong):.2f}, smallest gap {min(a - b for a, b in zip(right, wrong)):.2f}; "
+              f"both readings {st.median([r['es']['secs'] + r['en']['secs'] for r in q]):.1f} s")
+    for r in rows:
+        if r["secs"] == 60:
+            print(" ", r["truth"], r["text"], r["voice"], {k: (round(r[k]["conf"], 2), r[k]["words"]) for k in ("es", "en")})
+
+
 if __name__ == "__main__":
     R.mkdir(parents=True, exist_ok=True)
     if sys.argv[1] == "clips":
         clips()
+    elif sys.argv[1] == "language":
+        language()
     elif sys.argv[1] == "table":
         table()
     else:
