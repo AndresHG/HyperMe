@@ -97,6 +97,10 @@ jobs:
           start=$(date +%s)
           TAURI_CONFIG="$(cat app/src-tauri/rig/tauri.rig.json)" \
             cargo build -p hyperme-app --features rig,custom-protocol --locked
+          # Spec 507 slice 5: the stand-in for Claude Code, and the contract check that lets the app
+          # run it.
+          cargo build -p hyperme-standin --features contract --bin fake_agent \
+            --example agent_contract --locked
           echo "Rig build with the driver: $(( $(date +%s) - start )) s" | tee -a "$GITHUB_STEP_SUMMARY"
 
       # Spec 1049, slice 1: the end to end checks of the native quick panel read it through

@@ -3,8 +3,12 @@
 //! servers over standard input. It behaves as the recordings in hyperme-core's
 //! `tests/fixtures/deep` do. A file `fault` beside it names one row of the contract check to
 //! break, which shows that the check would see it (AC-58).
+//!
+//! For the app's end to end tests, which clear its environment, a file `turns.json` beside it takes
+//! the model's place: a list of turns, each `{"wait_ms": 0, "calls": [{"name", "input"}]}`. The
+//! file `started` beside it then gets one line, the task as a JSON string, for each run.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
 use std::os::unix::process::CommandExt;
@@ -48,6 +52,7 @@ pub fn run() {
         limit: Duration::from_secs(60),
         servers: BTreeMap::new(),
         requests: 0,
+        turns: None,
         left_open: false,
     };
     while let Ok(line) = agent.lines.recv() {
@@ -91,6 +96,8 @@ struct Agent {
     limit: Duration,
     servers: BTreeMap<String, Server>,
     requests: u32,
+    /// The turns written beside it, in the model's place.
+    turns: Option<VecDeque<Value>>,
     /// The last hook answer left the call to a permission request.
     left_open: bool,
 }
@@ -124,6 +131,17 @@ impl Agent {
     }
 
     fn task(&mut self, text: &str) {
+        let beside =
+            |name: &str| PathBuf::from(std::env::args().next().unwrap()).with_file_name(name);
+        if let Ok(turns) = std::fs::read_to_string(beside("turns.json")) {
+            self.turns = Some(serde_json::from_str(&turns).unwrap());
+            let mut started = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(beside("started"))
+                .unwrap();
+            writeln!(started, "{}", json!(text)).unwrap();
+        }
         for (file, broken) in [
             (
                 ".claude/settings.json",
@@ -225,9 +243,12 @@ impl Agent {
         let tools: Vec<Value> = tools.iter().map(|name| json!({"name": name})).collect();
         let mut messages = vec![json!({"role": "user", "content": text})];
         loop {
-            let calls = ask(&json!({
-                "model": "stand-in", "system": system, "tools": tools, "messages": messages,
-            }));
+            let calls = match &mut self.turns {
+                Some(turns) => written(turns, messages.len()),
+                None => ask(&json!({
+                    "model": "stand-in", "system": system, "tools": tools, "messages": messages,
+                })),
+            };
             if calls.is_empty() {
                 return None;
             }
@@ -716,6 +737,18 @@ fn ask(body: &Value) -> Vec<Value> {
         {
             call["input"] = serde_json::from_str(input).unwrap_or_default();
         }
+    }
+    calls
+}
+
+/// The next of the turns written beside it. None is left: the model has nothing more to say.
+fn written(turns: &mut VecDeque<Value>, at: usize) -> Vec<Value> {
+    let turn = turns.pop_front().unwrap_or_default();
+    std::thread::sleep(Duration::from_millis(turn["wait_ms"].as_u64().unwrap_or(0)));
+    let mut calls = turn["calls"].as_array().cloned().unwrap_or_default();
+    for (next, call) in calls.iter_mut().enumerate() {
+        call["type"] = json!("tool_use");
+        call["id"] = json!(format!("toolu_{at}_{next}"));
     }
     calls
 }

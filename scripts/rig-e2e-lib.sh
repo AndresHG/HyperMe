@@ -152,6 +152,12 @@ tests="$tests an_old_length_limit_is_raised"
 # #1233 AC-2, AC-3: the pill counts the last ten seconds of a dictation at its limit, in a start of
 # its own (`countdown`): one held, then one hands-free.
 tests="$tests a_dictation_at_its_limit_counts_down a_hands_free_dictation_counts_down"
+# Spec 507 slice 5: a deep draft with every ask refused, in the start `deep`, in this order: the
+# first has the switch off, the second has no record of the contract check.
+tests="$tests deep_draft_off_shows_nothing deep_draft_unchecked_version_refuses"
+tests="$tests deep_draft_esc_on_start_runs_nothing deep_draft_lands_and_saves_once"
+tests="$tests deep_draft_second_run_refused deep_draft_refuses_a_send deep_draft_web_line_shows"
+tests="$tests deep_draft_stop_saves_nothing deep_draft_no_object_offers_retry"
 tests="$tests the_google_stand_in_saw_nothing_forbidden restart_quits_a_test_copy"
 # The scenario's Google account (rig/google.rs) and the day answer's line when mail is not
 # updating (pill.rs, MAIL_OFF).
@@ -5241,6 +5247,238 @@ a_sign_in_without_compose_reads_drafts_as_off() {
   report a_sign_in_without_compose_reads_drafts_as_off "$why"
 }
 
+# Spec 507 slice 5: a deep draft in the app, with the small stand-in for Claude Code
+# (crates/hyperme-standin/src/fake_agent.rs) as the program the config names.
+#
+# deep_folders <start's folder> <build folder>: the stand-in, alone in a folder of its own since it
+# reads what it does beside itself, and an invented project.
+deep_folders() {
+  mkdir -p "$1/agent" "$1/project"
+  cp "$2/fake_agent" "$1/agent/claude" && cp "$2/examples/agent_contract" "$1/agent_contract"
+  echo "The slides are ready on Friday." > "$1/project/README.md"
+}
+deep_agent() { echo "$work/deep/agent"; }
+# deep_on: the switch and one project, in the config the app reads again when it changes.
+deep_on() {
+  local file="${data_dir:-$work/data}/config.toml"
+  grep -q '^\[deep_runs\]' "$file" || return 1
+  awk -v agent="$(deep_agent)/claude" -v folder="$work/deep/project" '
+    /^\[/ { deep = ($0 == "[deep_runs]") }
+    deep && /^enabled = / {
+      print "enabled = true"
+      print "claude_path = \"" agent "\""
+      print "projects = [{ name = \"Sample\", folders = [\"" folder "\"] }]"
+      next
+    }
+    { print }' "$file" > "$file.new" && mv "$file.new" "$file"
+}
+# deep_checked: the contract check on the stand-in, whose record lets the app run it.
+deep_checked() {
+  rm -f "$(deep_agent)/turns.json"
+  "$work/deep/agent_contract" "$(deep_agent)/claude" "${data_dir:-$work/data}/claude-code-checked.json" > "$work/deep/contract.txt" 2>&1
+}
+# deep_turns <json>: what the agent does at its next run.
+deep_turns() { printf '%s' "$1" > "$(deep_agent)/turns.json"; }
+deep_runs() { if [ -f "$(deep_agent)/started" ]; then grep -c . "$(deep_agent)/started"; else echo 0; fi; }
+deep_words="The slides come on Friday, says the project."
+deep_reply=$(jq -cn --arg b "$deep_words" '{calls: [{name: "StructuredOutput", input: {body: $b,
+  sources: [{what: "README.md", why: "the day"}], open_questions: ["Which version of the slides?"]}}]}')
+# The same after 8 s, so the running card can be read. A turn with no call ends the run.
+deep_late=$(printf '%s' "$deep_reply" | jq -c '.wait_ms = 8000')
+# deep_card <words>: Draft on T-1, then Deep draft on its card, until the panel shows <words>.
+# Prints why it failed.
+deep_card() {
+  local why
+  why=$(open_draft thread-t1 rig)
+  if [ -z "$why" ] && ! until_n 20 draft_shown; then why="no Draft preview on the pill: $(pill_text)"; fi
+  if [ -z "$why" ] && ! until_n 10 pill_button "Deep draft"; then why="no Deep draft on the Draft's card: $(pill_text)"; fi
+  if [ -z "$why" ]; then
+    press_pill "Deep draft"
+    until_n 20 page_has pill "$1" || why="no \"$1\" after Deep draft: $(pill_text)"
+  fi
+  echo "$why"
+}
+# deep_run <turns>: the start card, and Start on it.
+deep_run() {
+  local why
+  deep_turns "$1"
+  why=$(deep_card "Runs in your Claude Code")
+  if [ -z "$why" ] && ! pill_button "Start"; then why="no Start on the start card: $(pill_text)"; fi
+  if [ -z "$why" ]; then press_pill "Start"; fi
+  echo "$why"
+}
+deep_landed() { page_has pill "$deep_words" && pill_button "$save_label"; }
+# deep_unsaved <mark>: nothing was saved since, and no process of a run is left.
+deep_unsaved() {
+  if [ "$(calls_since "$1" create_draft)" -ne 0 ]; then echo "the stand-in received create_draft"; fi
+  if ! until_n 10 deep_quiet; then echo "the agent is still running: $(pgrep -lf "$(deep_agent)/claude" | head -2)"; fi
+}
+deep_quiet() { ! pgrep -f "$(deep_agent)/claude" > /dev/null; }
+
+# AC-1: with the switch off, a Draft's card offers nothing and nothing runs.
+deep_draft_off_shows_nothing() {
+  local why
+  why=$(open_draft thread-t1 rig)
+  if [ -z "$why" ] && ! until_n 20 draft_shown; then why="no Draft preview on the pill: $(pill_text)"; fi
+  if [ -z "$why" ] && pill_button "Deep draft"; then why="Deep draft shows with the switch off"; fi
+  if [ -z "$why" ] && [ "$(deep_runs)" != 0 ]; then why="the agent ran"; fi
+  clear_pill
+  report deep_draft_off_shows_nothing "$why"
+}
+
+# AC-9: a Claude Code with no record of the contract check: the card names its version and offers
+# no Start; nothing runs.
+deep_draft_unchecked_version_refuses() {
+  local why=""
+  deep_on || why="no [deep_runs] in the config: ${data_dir:-$work/data}/config.toml"
+  rm -f "${data_dir:-$work/data}/claude-code-checked.json"
+  deep_turns "[$deep_reply]"
+  [ -n "$why" ] || why=$(deep_card "Claude Code 2.1.352 is not checked yet")
+  if [ -z "$why" ] && pill_button "Start"; then why="the card offers Start"; fi
+  if [ -z "$why" ] && [ "$(deep_runs)" != 0 ]; then why="the agent ran"; fi
+  clear_pill
+  report deep_draft_unchecked_version_refuses "$why"
+}
+
+# AC-3: Close (Esc) on the start card starts nothing. It reads what a run is.
+deep_draft_esc_on_start_runs_nothing() {
+  local why="" before
+  deep_checked || why="the contract check of the stand-in failed: $(grep -v '^ok' "$work/deep/contract.txt" | head -3)"
+  before=$(deep_runs)
+  deep_turns "[$deep_reply]"
+  [ -n "$why" ] || why=$(deep_card "Counts against your Claude plan")
+  if [ -z "$why" ] && ! page_has pill "10 min at most"; then why="the start card does not say how long: $(pill_text)"; fi
+  shot pill deep-draft-start
+  [ -n "$why" ] || press_pill "Close"
+  if [ -z "$why" ] && ! until_n 10 pill_without "Runs in your Claude Code"; then why="Close left the start card: $(pill_text)"; fi
+  if [ -z "$why" ]; then
+    sleep 2
+    [ "$(deep_runs)" = "$before" ] || why="the agent ran"
+  fi
+  clear_pill
+  report deep_draft_esc_on_start_runs_nothing "$why"
+}
+pill_without() { ! page_has pill "$1"; }
+
+# AC-40, AC-43: Start: the reply lands on a Draft's card, read from the thread and nothing saved;
+# Save saves it once, with the agent's words.
+deep_draft_lands_and_saves_once() {
+  local why mark before calls
+  mark=$(record_count)
+  before=$(rig_count /rig/drafts rig)
+  is_number "$before" || why="the rig's draft count was not read: $(rig_get /rig/drafts)"
+  [ -n "$why" ] || why=$(deep_run "[{\"calls\":[{\"name\":\"Read\",\"input\":{\"file_path\":\"$work/deep/project/README.md\"}}]},$deep_reply]")
+  if [ -z "$why" ] && ! until_n 30 deep_landed; then why="no Draft with the agent's words: $(pill_text)"; fi
+  if [ -z "$why" ] && ! page_has pill "Deep draft · Sample"; then why="the card does not say it is a deep draft: $(pill_text)"; fi
+  if [ -z "$why" ]; then
+    press_pill "More"
+    until_n 10 page_has pill "Which version of the slides?" || why="no open question under More: $(pill_text)"
+    page_has pill "README.md · the day" || why="no source under More: $(pill_text)"
+    shot pill deep-draft-result
+  fi
+  if [ -z "$why" ] && ! tail -1 "$(deep_agent)/started" | grep -q "free for lunch on Thursday"; then why="the agent was not given the thread"; fi
+  if [ -z "$why" ] && [ "$(calls_since "$mark" create_draft)" -ne 0 ]; then why="a draft was saved before Save"; fi
+  if [ -z "$why" ]; then
+    press_pill "$save_label"
+    if ! until_n 15 page_has pill "Draft saved in Gmail"; then
+      why="no \"Draft saved in Gmail\" after Save: $(pill_text)"
+    else
+      calls=$(create_draft_calls "$mark" | grep -c .)
+      if [ "$calls" -ne 1 ]; then
+        why="create_draft calls: $calls, not 1"
+      elif [ "$(rig_count /rig/drafts rig)" != $((before + 1)) ]; then
+        why="drafts in the seed: $before before, $(rig_count /rig/drafts rig) after, not one more"
+      fi
+    fi
+  fi
+  if home_is_open; then gone_home; fi
+  clear_pill
+  report deep_draft_lands_and_saves_once "$why"
+}
+
+# AC-4: a Draft asked for while one runs brings the running card back and starts nothing.
+deep_draft_second_run_refused() {
+  local why mark before
+  before=$(deep_runs)
+  mark=$(record_count)
+  why=$(deep_run "[{\"wait_ms\":60000}]")
+  if [ -z "$why" ] && ! until_n 20 pill_button "Stop"; then why="no Stop while it runs: $(pill_text)"; fi
+  if [ -z "$why" ]; then
+    why=$(open_draft thread-t2 rig)
+    until_n 10 page_has pill "A deep draft is already running" || why="no word that one runs: $(pill_text)"
+    pill_button "Stop" || why="the running card did not come back: $(pill_text)"
+    [ "$(deep_runs)" = $((before + 1)) ] || why="runs started: $(($(deep_runs) - before)), not 1"
+  fi
+  press_pill "Stop"
+  [ -n "$why" ] || why=$(deep_unsaved "$mark")
+  clear_pill
+  report deep_draft_second_run_refused "$why"
+}
+
+# AC-45: a send, refused by the agent program's own rules, and a file outside the project, refused
+# by HyperMe: each on the running card with its arguments, and under More of the result.
+deep_draft_refuses_a_send() {
+  local why mark line
+  mark=$(record_count)
+  why=$(deep_run "[{\"calls\":[{\"name\":\"mcp__mail__send_message\",\"input\":{\"to\":\"sam@example.com\"}},
+    {\"name\":\"Read\",\"input\":{\"file_path\":\"/etc/hosts\"}}]},$deep_late]")
+  for line in "Refused mail · send_message" "sam@example.com" "outside the project's folders" "/etc/hosts"; do
+    if [ -z "$why" ] && ! until_n 7 page_has pill "$line"; then why="no \"$line\" on the running card: $(pill_text)"; fi
+  done
+  shot pill deep-draft-running
+  if [ -z "$why" ] && ! until_n 30 deep_landed; then why="no Draft after the refusals: $(pill_text)"; fi
+  if [ -z "$why" ]; then
+    press_pill "More"
+    until_n 10 page_has pill "Refused mail · send_message" || why="the refusal is not under More: $(pill_text)"
+  fi
+  [ -n "$why" ] || why=$(deep_unsaved "$mark")
+  clear_pill
+  report deep_draft_refuses_a_send "$why"
+}
+
+# AC-44: a search on the web shows while it runs, and among the result's sources.
+deep_draft_web_line_shows() {
+  local why mark
+  mark=$(record_count)
+  why=$(deep_run "[{\"calls\":[{\"name\":\"WebSearch\",\"input\":{\"query\":\"slide formats\"}}]},$deep_late]")
+  if [ -z "$why" ] && ! until_n 7 page_has pill "Searched · slide formats"; then why="no search on the running card: $(pill_text)"; fi
+  if [ -z "$why" ] && ! until_n 30 deep_landed; then why="no Draft after the search: $(pill_text)"; fi
+  if [ -z "$why" ]; then
+    press_pill "More"
+    until_n 10 page_has pill "Searched · slide formats" || why="the search is not under More: $(pill_text)"
+  fi
+  [ -n "$why" ] || why=$(deep_unsaved "$mark")
+  clear_pill
+  report deep_draft_web_line_shows "$why"
+}
+
+# AC-46: Stop (Esc) ends the run: the card says so, nothing is saved, no process is left.
+deep_draft_stop_saves_nothing() {
+  local why mark
+  mark=$(record_count)
+  why=$(deep_run "[{\"wait_ms\":60000}]")
+  if [ -z "$why" ] && ! until_n 20 pill_button "Stop"; then why="no Stop while it runs: $(pill_text)"; fi
+  if [ -z "$why" ]; then
+    press_pill "Stop"
+    until_n 5 page_has pill "Stopped. Nothing was saved." || why="no word that it stopped: $(pill_text)"
+  fi
+  [ -n "$why" ] || why=$(deep_unsaved "$mark")
+  clear_pill
+  report deep_draft_stop_saves_nothing "$why"
+}
+
+# AC-41: a run that ends without its object says so, with Retry; nothing is saved.
+deep_draft_no_object_offers_retry() {
+  local why mark
+  mark=$(record_count)
+  why=$(deep_run "[]")
+  if [ -z "$why" ] && ! until_n 30 page_has pill "The agent did not return a draft"; then why="no word that there is no draft: $(pill_text)"; fi
+  if [ -z "$why" ] && ! pill_button "Retry"; then why="no Retry: $(pill_text)"; fi
+  [ -n "$why" ] || why=$(deep_unsaved "$mark")
+  clear_pill
+  report deep_draft_no_object_offers_retry "$why"
+}
+
 # start_of <test>: the start a test runs in (scripts/rig-e2e.sh): `main`, `slow` or `two`; none
 # for a test that runs in whichever is running.
 start_of() {
@@ -5248,6 +5486,7 @@ start_of() {
     account_off_while_writing_ends_the_draft | save_asks_gmail_and_saves_once) echo slow ;;
     drafts_off_for_one_account_keeps_the_other | drafts_off_before_approval_saves_nothing) echo two ;;
     a_sign_in_without_compose_reads_drafts_as_off) echo grant ;;
+    deep_draft_*) echo deep ;;
     a_limit_is_cleaned_by_the_fallback) echo limit ;;
     a_limit_without_fallback_says_so) echo limitraw ;;
     a_long_dictation_is_pasted_in_paragraphs) echo paragraphs ;;
