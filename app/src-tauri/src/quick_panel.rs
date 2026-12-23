@@ -908,7 +908,7 @@ const CHOSEN_PT: f64 = 12.0;
 /// `least` a panel may be: the room was not the user's choice (#1235).
 fn chosen(saved: f64, from: f64, now: f64, least: f64) -> f64 {
     let lacked_room = from < saved - 0.5;
-    let shortened = now <= from - CHOSEN_PT || (now <= least && now < from);
+    let shortened = now <= from - CHOSEN_PT || (now <= least && now < from - 0.5);
     if lacked_room && !shortened {
         saved.max(now)
     } else {
@@ -954,6 +954,7 @@ pub fn close_in(
 ) -> Option<Panel> {
     let mut slot = guard(slot);
     let p = slot.as_mut().filter(|p| p.open && p.opening < ended)?;
+    let dragging = p.dragging;
     p.open = false;
     p.dragging = false;
     p.pointer_over = false;
@@ -962,7 +963,8 @@ pub fn close_in(
     if let Some(cause) = hides {
         to.close(cause);
     }
-    Some(*p)
+    // Whether Hyper was being dragged is what `draft_frame` asks of it.
+    Some(Panel { dragging, ..*p })
 }
 
 /// A panel in `slot` still fading out (`fading`, changed only with `slot` held) goes at once, as
@@ -2223,6 +2225,11 @@ pub mod mac {
                 let placed = p
                     .replace_for(opening, cell, &screens.areas, saved, dropped)
                     .filter(|f| super::sent_again(before, f));
+                // With the panel's state held: a close is noted after it.
+                #[cfg(feature = "rig")]
+                if let Some(f) = &placed {
+                    note_place(f.frame, f.hopped);
+                }
                 (placed, saved)
             };
             let (placed, saved) = placed;
@@ -2230,8 +2237,6 @@ pub mod mac {
             // Swift waits for this context after a screen change (it marks its copy stale).
             send_context(&main, &screens.areas, flip, saved);
             if let Some(f) = placed {
-                #[cfg(feature = "rig")]
-                note_place(f.frame, f.hopped);
                 main.place(super::to_appkit(f.frame, flip), f.side.byte(), f.hopped);
             }
         });
@@ -4947,6 +4952,8 @@ mod tests {
     /// the panel clearly shorter remembers that.
     #[test]
     fn a_side_short_of_room_keeps_its_remembered_length() {
+        // Dragged past the length remembered: the new one is.
+        assert_eq!(chosen(700.0, 600.0, 720.0, 400.0), 720.0);
         let short = Rect {
             height: 600.0,
             ..LAPTOP
@@ -4987,8 +4994,12 @@ mod tests {
         assert_eq!(draft_frame(&panel, Some(here)), Some(panel.frame));
         assert_eq!(draft_frame(&panel, Some(moved)), None);
         assert_eq!(draft_frame(&panel, None), Some(panel.frame));
+        // Dragged: as `close_in` hands the panel over, which ends the drag in the slot.
         panel.dragging = true;
-        assert_eq!(draft_frame(&panel, Some(moved)), Some(panel.frame));
+        let slot = std::sync::Mutex::new(Some(panel));
+        let closed = close_in(&slot, u64::MAX, &Fake::default(), None, |_| ()).unwrap();
+        assert_eq!(draft_frame(&closed, Some(moved)), Some(panel.frame));
+        assert!(guard(&slot).is_some_and(|p| !p.dragging));
         panel.dragging = false;
         panel.parented = false;
         assert_eq!(draft_frame(&panel, Some(moved)), Some(panel.frame));

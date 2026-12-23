@@ -840,7 +840,8 @@ and while the panel shrinks the offset is the one geometry gives for that frame.
   live::panel_look]
 - AC-13 (R-18): live: 20 clicks on Hyper with the web panel (slice 0) and with the native panel, on
   the same runner, click to the first frame with content by the perf marks, both taken two
-  display refreshes after the content is drawn; first opens timed apart. [check: live::panel_open_ms] [record: docs/results/<date>-quick-panel-native.md]
+  display refreshes after the content is drawn (the web panel's also counts its page's call to
+  Rust, a few ms); first opens timed apart. [check: live::panel_open_ms] [record: docs/results/<date>-quick-panel-native.md]
 - AC-14 (R-18 to R-21, the owner's display): in the coordinator's M slot on the owner's Mac,
   unattended, a test copy from `target/` (`CLAUDE.md`'s test-copy rule: its own data folder, no
   window but Hyper and the panel, stopped by its pid): idle memory and CPU with Hyper alone, with

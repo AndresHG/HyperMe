@@ -928,7 +928,9 @@ panel_click_outside_verdict() {
   if [ "$(cat "$d/gone" 2> /dev/null)" != yes ]; then echo "a click in the fixture's field left the panel on screen"; bad=1; fi
   if ! in_front "$d/after.state"; then echo "after the click the fixture is not key: $(cat "$d/after.state" 2> /dev/null)"; bad=1; fi
   if [ "$(state_of "$d/after.state" sel)" != 0,0 ]; then echo "the click did not reach the fixture's field (caret at $(state_of "$d/after.state" sel), not 0,0)"; bad=1; fi
-  return "$bad"
+  [ "$bad" = 0 ] || return 1
+  # With an empty field the caret is at its start whether or not the click landed.
+  if ! [ "$(state_of "$d/after.state" text)" -ge 1 ] 2> /dev/null; then echo "not measured: the fixture's field was empty"; return 3; fi
 }
 
 # panel_outside_ways_verdict <folder>: #1256: what panel_click_outside_verdict asks, after each other
@@ -945,10 +947,6 @@ panel_outside_ways_verdict() {
     if [ -n "$said" ]; then echo "$way: ${said//$'\n'/; }"; fi
     case "$got" in
       0)
-        # With an empty field the caret is at its start whether or not the click landed.
-        case "$way" in hidden | draft | returned)
-          if ! [ "$(state_of "$1/$way/after.state" text)" -ge 1 ] 2> /dev/null; then echo "$way: not measured: the fixture's field was empty"; unread=1; fi ;;
-        esac
         case "$way" in draft | returned)
           if [ "$(cat "$1/$way/back" 2> /dev/null)" != yes ]; then echo "$way: the Draft did not come back when the panel closed"; bad=1; fi ;;
         esac ;;
@@ -960,32 +958,32 @@ panel_outside_ways_verdict() {
   [ "$unread" = 0 ] || return 3
 }
 
-# draft_follows_verdict <folder>: #1251: Hyper, dragged DRAFT_FAR_PT to the left with the panel open
-# there, is sent home by Reset position and Draft is picked at once. Each round <n> has <n>-panel.jsonl
-# (the panel before), <n>-log.json (Rust's notes since), <n>-hyper.txt (Hyper's centre at rest, "x y")
-# and <n>-windows.tsv (once the Draft shows). A round counts when the panel closed after Hyper was
-# sent and before it was placed again, and the old frame does not reach Hyper's new place. In each of
-# those a window of the app of at least 360 by 300, not the panel, lies over Hyper's centre across.
-# Not measured when no round counts. Says each fault.
+# draft_follows_verdict <folder>: #1251: Hyper is dragged DRAFT_FAR_PT to the left, the panel opened
+# there, Hyper sent home by Reset position and Draft picked at once. Each round <n> has
+# <n>-panel.jsonl (the panel before), <n>-log.json (Rust's notes since) and <n>-hyper.txt (Hyper's
+# centre at rest, "x y"). A round counts when the Draft's first card opened after Hyper was sent and
+# before the panel was placed again, and the panel's old middle is more than 2 points from Hyper's
+# new one. In each of those the card's middle is within 2 points of Hyper's. Not measured when no
+# round counts. Says each fault.
 DRAFT_ROUNDS=3
+# shellcheck disable=SC2034 # read by rig-live.sh
+DRAFT_FAR_PT=300
 draft_follows_verdict() {
-  local d=$1 n x counted=0 bad=0
+  local d=$1 n x old got counted=0 bad=0
   for ((n = 1; n <= DRAFT_ROUNDS; n++)); do
     x=$(cut -d ' ' -f 1 "$d/$n-hyper.txt" 2> /dev/null)
-    is_count "$x" || continue
-    jq -e '[.[].what] | (index("hyper_moved")) as $m | (index("closed")) as $c | (index("place")) as $p
-      | $m != null and $c != null and $m < $c and ($p == null or $p > $c)' "$d/$n-log.json" > /dev/null 2>&1 || continue
-    panel_window_frame "$d/$n-panel.jsonl" | awk -v x="$x" '{ exit !(x < $1 || x > $1 + $3) }' || continue
+    old=$(panel_window_frame "$d/$n-panel.jsonl" | awk '{ print $1 + $3 / 2 }')
+    got=$(jq -r '[.[].what] as $w | ($w | index("hyper_moved")) as $m | ($w | index("draft")) as $c | ($w | index("place")) as $p
+      | if $m != null and $c != null and $m < $c and ($p == null or $p > $c) then .[$c] | .x + .w / 2 else empty end' "$d/$n-log.json" 2> /dev/null)
+    if ! is_count "$x" || [ -z "$old" ] || [ -z "$got" ] || near "$old" "$x"; then continue; fi
     counted=$((counted + 1))
-    if ! awk -F'\t' -v pid="$pid" -v x="$x" '$2 == pid && $5 == 1 && $10 != "Quick panel" && $8 >= 360 && $9 >= 300 && x >= $6 && x <= $6 + $8 { found = 1 } END { exit !found }' "$d/$n-windows.tsv" 2> /dev/null; then
-      echo "round $n: no Draft beside Hyper's new place (centre $x across)"
-      bad=1
-    fi
+    if ! near "$got" "$x"; then echo "round $n: the Draft opened with its middle at $got, not at Hyper's $x"; bad=1; fi
   done
   [ "$bad" = 0 ] || return 1
-  [ "$counted" -gt 0 ] || { echo "not measured: in no round was Draft picked between Hyper's move and the panel's"; return 3; }
+  [ "$counted" -gt 0 ] || { echo "not measured: in no round did the Draft open between Hyper's move and the panel's"; return 3; }
   echo "$counted of $DRAFT_ROUNDS rounds counted"
 }
+near() { awk -v a="$1" -v b="$2" 'BEGIN { d = a - b; exit !(d <= 2 && d >= -2) }'; }
 
 # panel_again_verdict <folder>: #1271: rounds.txt has one line a round, `<round> window=<yes|no>
 # rust=<true|false> hyper=<true|false>`, read once a real Esc and a real click on Hyper at about the
@@ -1414,7 +1412,7 @@ panel_look_ignored() {
     | by((.id // "") | startswith("row:event:")) as $e | by((.id // "") | startswith("join:event:")) as $j
     | by((.id // "") | startswith("row:mail:")) as $m
     | if ([$w, $d, $o, $e, $j, $m] | any(. == null)) then empty else
-      [[$d[0], $d[1], $o[0] - $d[0], $d[3]], [$e[0], $e[1], $j[0] - $e[0], $e[3]], [$m[0] + $m[2] - 96, $m[1], 96, ([$m[3], 32] | min)]]
+      [[$d[0], $d[1], $o[0] - $d[0], $d[3]], [$e[0], $e[1], $j[0] - $e[0], $e[3]], [$m[0] + $m[2] - 96, $m[1], 96, ([$m[3], 28] | min)]]
       | map("\(.[0] - $w[0]),\(.[1] - $w[1]),\(.[2]),\(.[3])") | "\($w[2]) \(join(" "))" end' "$1" 2> /dev/null
 }
 

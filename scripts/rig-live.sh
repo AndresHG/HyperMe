@@ -1380,7 +1380,7 @@ features = [\"gmail\", \"gmail.drafts\", \"calendar\"]"; then
       clear_pill
       front
       # shellcheck disable=SC2086 # Hyper's "x y"
-      "$gesture" drag $hyper_at $((${hyper_at%% *} - 300)) "${hyper_at#* }" 1 > "$d/$n-drag.txt" 2>&1 || true
+      "$gesture" drag $hyper_at $((${hyper_at%% *} - DRAFT_FAR_PT)) "${hyper_at#* }" 1 > "$d/$n-drag.txt" 2>&1 || true
       if until_n 10 hyper_rests; then hyper_at=$rest; fi
       if click_hyper "run 2e" && until_n 10 panel_read && mail=$(panel_row "$work/panel/tree.jsonl" mail); then
         cp "$work/panel/tree.jsonl" "$d/$n-panel.jsonl"
@@ -1389,7 +1389,6 @@ features = [\"gmail\", \"gmail.drafts\", \"calendar\"]"; then
         panel_intent "$mail" draft || say "#   run 2e: Draft reached no panel (round $n)"
         until_n 20 draft_shown || say "#   run 2e: no Draft on screen (round $n)"
         if until_n 10 hyper_rests; then hyper_at=$rest; echo "$rest" > "$d/$n-hyper.txt"; fi
-        rw list > "$d/$n-windows.tsv" 2> /dev/null
         panel_log_since "$from" > "$d/$n-log.json"
       else
         say "#   run 2e: no panel with a mail row to pick Draft on (round $n)"

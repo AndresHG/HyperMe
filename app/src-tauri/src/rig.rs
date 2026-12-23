@@ -464,6 +464,8 @@ pub enum PanelNote {
     DragEnded,
     /// Hyper was sent to another place with the panel open, which follows once the glide is over.
     HyperMoved,
+    /// Where the first card of a Draft that took the panel's place opened, in top-left points.
+    Draft { x: f64, y: f64, w: f64, h: f64 },
     /// The panel closed, for any cause.
     Closed,
 }

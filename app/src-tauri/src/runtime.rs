@@ -2069,6 +2069,15 @@ fn show_card_as(
             crate::quick_panel::draft_frame(&panel, hyper.map(|place| place.cell()))
         })
         .or_else(|| card_frame_for(app, &card));
+    #[cfg(feature = "rig")]
+    if let Some(f) = frame.filter(|_| sheet_ended && card.sheet_frame()) {
+        crate::rig::note_panel(crate::rig::PanelNote::Draft {
+            x: f.x,
+            y: f.y,
+            w: f.width,
+            h: f.height,
+        });
+    }
     paint_in_order(generation, || {
         if let Some(frame) = frame {
             set_card_frame(app, frame);

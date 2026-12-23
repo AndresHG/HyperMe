@@ -1079,6 +1079,7 @@ s5_case 1 "5.5: the panel still open after the click is red" outside panel_click
 s5_case 1 "5.5: the fixture not key after the click is red" outside panel_click_outside_verdict "s5_state 1 0 0,0 5 > after.state"
 s5_case 1 "5.5: the caret not where the click was is red" outside panel_click_outside_verdict "s5_state 1 1 5,0 5 > after.state"
 
+s5_case 3 "5.5: a caret at the start of an empty field is not measured" outside panel_click_outside_verdict "s5_state 1 1 0,0 0 > after.state"
 s5_case 0 "#1256: a click outside closes the panel after each way of opening it" ways panel_outside_ways_verdict
 s5_case 3 "#1256: a way that was not run is not measured" ways panel_outside_ways_verdict 'rm hidden/opened.jsonl'
 s5_case 1 "#1256: the panel left open after one way is red" ways panel_outside_ways_verdict 'rm drag/gone'
@@ -1252,20 +1253,21 @@ none_flaky() { [ -z "$(unreliable_checks "$scratch/green.tap" "$scratch/green.ta
 expect 0 "R-10: a first run all ok leaves nothing unreliable" none_flaky
 
 # --- AC-31: the native look ----------------------------------------------------------------------
-# #1251: one round that counts, the Draft over Hyper's new place.
+# #1251: one round on the runner's 1024 pt screen: the panel beside Hyper at 212 spans 268 to 688,
+# and a Draft beside Hyper at home, 512, spans 302 to 722.
 follows() { # <Draft's x> <the notes, comma separated> [<panel's old x>]
   rm -rf "$scratch/follows" && mkdir "$scratch/follows"
-  printf '{"role":"AXWindow","frame":[%s,100,420,520]}\n' "${3:-12}" > "$scratch/follows/1-panel.jsonl"
-  echo "$2" | jq -Rc 'split(",") | map({what: .})' > "$scratch/follows/1-log.json"
+  printf '{"role":"AXWindow","frame":[%s,100,420,520]}\n' "${3:-268}" > "$scratch/follows/1-panel.jsonl"
+  echo "$2" | jq -Rc --argjson x "$1" 'split(",") | map({what: ., x: $x, y: 100, w: 420, h: 520})' > "$scratch/follows/1-log.json"
   echo "512 700" > "$scratch/follows/1-hyper.txt"
-  printf '7\t42\tHyperMe\t3\t1\t%s\t100\t420\t520\t\n' "$1" > "$scratch/follows/1-windows.tsv"
-  pid=42 draft_follows_verdict "$scratch/follows"
+  draft_follows_verdict "$scratch/follows"
 }
-status_is 0 "#1251: a Draft beside Hyper's new place is green" follows 302 hyper_moved,closed
-status_is 1 "#1251: a Draft at the panel's old place is red" follows 12 hyper_moved,closed
-status_is 3 "#1251: Draft picked before Hyper moved is not measured" follows 302 closed
-status_is 3 "#1251: Draft picked once the panel had followed is not measured" follows 302 hyper_moved,place,closed
-status_is 3 "#1251: an old place that reaches Hyper's new one is not measured" follows 302 hyper_moved,closed 200
+status_is 0 "#1251: a Draft beside Hyper's new place is green" follows 302 hyper_moved,closed,draft
+status_is 1 "#1251: a Draft at the panel's old place is red" follows 268 hyper_moved,closed,draft
+status_is 3 "#1251: a Draft that opened before Hyper moved is not measured" follows 302 closed,draft,hyper_moved
+status_is 3 "#1251: a Draft that opened once the panel had followed is not measured" follows 302 hyper_moved,place,closed,draft
+status_is 3 "#1251: no Draft is not measured" follows 302 hyper_moved,closed
+status_is 3 "#1251: an old place centred on Hyper's new one is not measured" follows 302 hyper_moved,closed,draft 302
 # AC-13: 20 opens a side, the first apart.
 opens() { # <file> <first> <each of the rest> [<how many>]
   local n
@@ -1296,12 +1298,12 @@ cat > "$scratch/look.jsonl" <<'EOF'
 {"role":"AXWindow","frame":[500,100,420,520]}
 {"id":"date","frame":[512,110,180,20]}
 {"id":"open-home","frame":[800,108,108,24]}
-{"id":"row:event:e1","frame":[508,180,404,64]}
+{"id":"row:event:e1","frame":[508,180,404,56]}
 {"id":"join:event:e1","frame":[850,198,50,28]}
-{"id":"row:mail:m1","frame":[508,260,404,64]}
+{"id":"row:mail:m1","frame":[508,260,404,84]}
 EOF
 ignored_is() { [ "$(panel_look_ignored "$scratch/look.jsonl")" = "$1" ]; }
-expect 0 "AC-12: the date, the event's words and the mail's age are left out" ignored_is "420 12,10,288,20 8,80,342,64 316,160,96,32"
+expect 0 "AC-12: the date, the event's words and the mail's age are left out" ignored_is "420 12,10,288,20 8,80,342,56 316,160,96,28"
 sed -i.bak '/"date"/d' "$scratch/look.jsonl"
 expect 1 "AC-12: a tree without the date says nothing" panel_look_ignored "$scratch/look.jsonl"
 printf 'panel diff 400 100000\n' > "$scratch/look.txt"
