@@ -292,8 +292,10 @@ fn starts_elsewhere(said: &Said, known: &Known) -> bool {
 /// With three words in the name, a surname and a second given name have the same shape: "García" of
 /// Juan García Pinto and "Amaro" of José Amaro Pinto. The second may be someone else, so neither is
 /// a link. In a name of two words the last is the surname, and one who fits is linked (E-3).
+/// Of a longer one, only what people call them by is: another of its words is never a link.
 fn unsure(said: &Said, known: &Known) -> bool {
-    core(&words(&known.name)).len() == 3 && starts_elsewhere(said, known)
+    let length = core(&words(&known.name)).len();
+    starts_elsewhere(said, known) && (length == 3 || (length > 3 && !calls(&said.words, known)))
 }
 
 /// A name as lists have it, the surnames first. With two words only, that may be someone else:
@@ -357,7 +359,8 @@ fn by_name<'a>(said: &Said, known: &[&'a Known]) -> Named<'a> {
     if !fits.is_empty() {
         // A surname alone can also be the last word of a name of three, the second given name out.
         let elsewhere = fits.iter().all(|k| starts_elsewhere(said, k));
-        let more = |k: &Known| begins(k) || (elsewhere && person(k) && part(k));
+        let more =
+            |k: &Known| (exact.is_empty() && begins(k)) || (elsewhere && person(k) && part(k));
         let more = find(&|k| more(k) && !fits.iter().any(|f| f.id == k.id));
         fits.extend(more);
         return Named::Fit(fits);

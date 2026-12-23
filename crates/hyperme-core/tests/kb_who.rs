@@ -369,8 +369,17 @@ fn ways_round_the_rule() {
         one("marta", "Marta Pérez Gil", 1),
         one("luis", "Luis Pérez", 1),
     ];
+    let elena = [
+        one("elena", "María Elena Fonseca Ruiz", 20),
+        one("tina", "Tina Ruiz", 1),
+        one("rosa", "Rosa Elena Gil", 1),
+    ];
+    let soler = [
+        home("juan", "Juan Soler Gil", 40),
+        home("ana", "Ana Soler", 1),
+    ];
     let home_at = Some("casa@home.example");
-    let cases: [Case<'_>; 13] = [
+    let cases: [Case<'_>; 18] = [
         (
             &[me("Tina Molina Gil", 40)],
             "Molina",
@@ -421,6 +430,25 @@ fn ways_round_the_rule() {
         ),
         (&left_out[2..], "Pérez", None, "one", "luis"),
         (&left_out[..1], "Pérez", None, "suggest", "juan"),
+        // Matched only by a word of the name: never the usual one.
+        (&elena, "Ruiz", None, "ask", "elena tina"),
+        (&elena, "Elena", None, "ask", "elena rosa"),
+        (&soler, "Soler", home_at, "ask", "ana juan"),
+        // An exact name is no tie with a longer one.
+        (
+            &[acme("acme", "Acme", 1), labs[0].clone()],
+            "Acme",
+            None,
+            "one",
+            "acme",
+        ),
+        (
+            &[acme("acme", "Acme", 1), labs[0].clone()],
+            "Acme",
+            Some("x@acme.example"),
+            "one",
+            "acme",
+        ),
     ];
     for (known, said, address, want, ids) in cases {
         let asked = Asked {
