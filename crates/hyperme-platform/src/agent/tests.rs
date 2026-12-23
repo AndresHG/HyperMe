@@ -489,7 +489,8 @@ async fn only_text_is_read() {
 async fn the_environment_is_cleared() {
     let folder = Folder::new();
     assert!(std::env::vars().count() > 4);
-    let script = "env | grep -v '^PWD=\\|^SHLVL=\\|^_=\\|^OLDPWD=' | sort; pwd; echo done";
+    let script =
+        "env | grep -v '^PWD=\\|^SHLVL=\\|^_=\\|^OLDPWD=' | sort; pwd; echo done; cat >/dev/null";
     let played = play(&folder, LONG, script, |_| None).await;
     let here = folder.0.display().to_string();
     assert_eq!(
@@ -554,7 +555,7 @@ async fn the_mac_is_kept_awake_only_during_a_run() {
     let folder = Folder::new();
     for (script, stop, end) in [
         (
-            "echo hi; echo done",
+            "echo hi; echo done; cat >/dev/null",
             false,
             Action::Done(Private(json!("done"))),
         ),
