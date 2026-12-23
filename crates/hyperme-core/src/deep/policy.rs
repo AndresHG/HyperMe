@@ -7,6 +7,7 @@
 use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf};
 
+use percent_encoding::percent_decode_str;
 use serde_json::Value;
 use unicode_general_category::{GeneralCategory, get_general_category};
 use unicode_normalization::UnicodeNormalization;
@@ -348,6 +349,9 @@ impl RunPolicy {
             patterns.push("**".to_owned());
         }
         for pattern in patterns {
+            if !one_meaning(pattern.trim()) || pattern.trim().starts_with('~') {
+                return Err(Refusal::Unreadable);
+            }
             let parts = parts_of(&pattern);
             if parts.iter().any(|part| part == "..") {
                 return Err(Refusal::OutsideFolders);
@@ -478,15 +482,9 @@ fn answer(call: &ToolCall<'_>, policy: &RunPolicy, seen: &Seen) -> Result<Decisi
         Some(Value::String(text)) => Ok(Some(text.as_str())),
         Some(_) => Err(Refusal::Unreadable),
     };
-    // Spaces around a path may be dropped by the tool that opens it.
     let path_text = |key: &str| {
         text(key).and_then(|path| match path {
-            Some(path)
-                if path.trim() != path
-                    || path.contains(|c: char| c.is_control() || c == '\u{feff}') =>
-            {
-                Err(Refusal::Unreadable)
-            }
+            Some(path) if !one_meaning(path) => Err(Refusal::Unreadable),
             path => Ok(path),
         })
     };
@@ -577,18 +575,19 @@ fn answer_mcp(
     // A preset's read asks its own service; any other tool may open files on this Mac.
     if !matches!(kind, Kind::PresetRead) {
         for text in web::texts(call.input) {
+            // `x:\/etc` is an address to one tool and a path to another.
+            let addresses = |text: &str| text.matches("://").count();
+            if climbs(&text)
+                || has_variable(&text)
+                || addresses(&text) < addresses(&text.replace('\\', "/"))
+            {
+                return Err(Refusal::OutsideFolders);
+            }
             if candidates(&text).any(|c| names_a_file(c, &text) && policy.secret_as_written(c)) {
                 return Err(Refusal::SecretFile);
             }
         }
         for path in paths(call.name, call.input) {
-            // `$HOME/x`: a place nobody can look up here.
-            let variable = path.strip_prefix('$').is_some_and(|name| {
-                name.starts_with(|c: char| c.is_alphabetic() || "_{".contains(c))
-            });
-            if variable && path.contains('/') {
-                return Err(Refusal::OutsideFolders);
-            }
             policy.path(call, &path)?;
         }
     }
@@ -636,6 +635,19 @@ pub(super) fn own_server(name: &str) -> Option<&str> {
         .map(|(server, _)| server)
 }
 
+/// Whether every program reads a path the same way. What some take for an address, a variable, an
+/// escape or a code of another character is no path that can be looked up, so it is refused.
+fn one_meaning(path: &str) -> bool {
+    let hidden = |c: char| c.is_control() || get_general_category(c) == GeneralCategory::Format;
+    path.trim() == path
+        && !path.contains("://")
+        && !path.contains('\\')
+        && !path.contains(hidden)
+        && !path.starts_with('$')
+        && !fold(path).starts_with("file:")
+        && percent_decode_str(path).decode_utf8_lossy() == path
+}
+
 /// The paths a call names, as written: the caller finds the real place of each for
 /// [`ToolCall::real`]. For a pattern, the folder it starts from.
 pub fn paths(name: &str, input: &Value) -> Vec<String> {
@@ -676,12 +688,9 @@ pub fn paths(name: &str, input: &Value) -> Vec<String> {
                         .map(str::to_owned),
                 );
             }
-            // A web address is checked as one. The agent's own file tools take none.
-            paths.retain(|path| !path.contains("://"));
         }
         _ => {}
     }
-    paths.retain(|path| !path.is_empty());
     paths.sort();
     paths.dedup();
     paths
@@ -795,6 +804,28 @@ fn both_match(a: &str, b: &str) -> bool {
     a.iter().chain(&b).filter(|c| **c == '*').count() > 5 || meet(&a, &b)
 }
 
+/// Whether a text holds a `..` that may be a whole part of a path, whatever stands around it.
+/// `a..b` and `...` are none.
+fn climbs(text: &str) -> bool {
+    text.match_indices("..").any(|(at, dots)| {
+        let after = text[at + dots.len()..].chars().next();
+        !text[..at].ends_with('.')
+            && !after.is_some_and(|c| c.is_alphanumeric() || "._".contains(c))
+    })
+}
+
+/// Whether a text holds `$HOME/x`, a place nobody can look up here. `$5/month` is a price.
+fn has_variable(text: &str) -> bool {
+    text.match_indices('$').any(|(at, _)| {
+        let name = &text[at + 1..];
+        name.starts_with(|c: char| c.is_alphabetic() || "_{".contains(c))
+            && name
+                .split(char::is_whitespace)
+                .next()
+                .is_some_and(|word| word.contains('/'))
+    })
+}
+
 /// The pieces of an argument that could be a path: the whole of it, each word, and what follows
 /// a prefix (`path:/etc`, `@/etc`). A web address is none; a `file:` one is its path.
 fn candidates(text: &str) -> impl Iterator<Item = &str> {
@@ -820,10 +851,13 @@ fn candidates(text: &str) -> impl Iterator<Item = &str> {
         })
         // A mark no one sees, which the tool may drop.
         .map(|piece| piece.trim_matches('\u{feff}'))
-        .filter(|piece| !piece.contains("://"))
         .flat_map(|piece| {
+            // An address is a path too, to a tool that joins it to a folder (`x://../.env`), but
+            // whole.
+            let address = piece.contains("://");
             let after = [":/", "@/", ":~", "@~"]
                 .iter()
+                .filter(|_| !address)
                 .filter_map(|mark| piece.find(mark))
                 .min()
                 .map(|at| &piece[at + 1..])
@@ -834,7 +868,12 @@ fn candidates(text: &str) -> impl Iterator<Item = &str> {
                     .and_then(|_| Some(&piece[piece.find('/')?..])));
             std::iter::once(piece).chain(after)
         })
-        .flat_map(|piece| std::iter::once(piece).chain(names_in(piece)))
+        .flat_map(|piece| {
+            // `//example.com/a` in `https://example.com/a` starts at no disk's root.
+            let address = piece.contains("://");
+            let names = names_in(piece).into_iter();
+            std::iter::once(piece).chain(names.filter(move |n| !address || !n.starts_with('/')))
+        })
         .map(|piece| {
             let end = piece.trim_end_matches([':', '.', '!', '?']);
             // The dots of `..` are the path, not the end of a sentence.
@@ -883,11 +922,13 @@ fn names_in(piece: &str) -> Vec<&str> {
         })
         .map(|(start, end)| &piece[start..end])
         .collect();
-    // `-f.env`
-    let option = piece
-        .strip_prefix('-')
-        .filter(|rest| !rest.contains(char::is_whitespace));
-    names.extend(option.and_then(|rest| rest.get(1..)));
+    // `-f.env`, `-f.env:12`
+    let options: Vec<&str> = std::iter::once(&piece)
+        .chain(&names)
+        .filter_map(|name| name.strip_prefix('-')?.get(1..))
+        .filter(|rest| !rest.is_empty() && !rest.contains(char::is_whitespace))
+        .collect();
+    names.extend(options);
     names
 }
 
@@ -957,5 +998,7 @@ pub(super) fn fold(text: &str) -> String {
     split.to_uppercase().to_lowercase().nfd().collect()
 }
 
+#[cfg(test)]
+mod properties;
 #[cfg(test)]
 mod tests;

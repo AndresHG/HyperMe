@@ -1016,3 +1016,44 @@ fn a_file_tool_takes_no_address() {
         Decision::Refuse(Refusal::Unreadable)
     );
 }
+
+/// AC-15, R-17: found by the properties: what one tool reads as a path and another does not.
+#[test]
+fn a_text_with_two_readings_is_refused() {
+    let listed = policy_with(&["mcp__files__get_text"], &[]);
+    for text in [
+        "HEAD:\\/etc/hosts",
+        "-f..:12",
+        "/work/sample/%2e%2e/plain/%252e%252e/",
+        "see (${HOME}/notes",
+        "-f.env:12",
+        "..\\..\\x",
+        "https://example.com/../../x",
+    ] {
+        for name in ["mcp__files__get_text", "mcp__files__open_item"] {
+            let decision = run(&listed, name, json!({ "q": text }));
+            assert!(
+                matches!(
+                    decision,
+                    Decision::Refuse(Refusal::OutsideFolders | Refusal::SecretFile)
+                ),
+                "{name} {text}: {decision:?}"
+            );
+        }
+    }
+    for text in ["compare 1.2..1.4", "wait... what", "about $5/month", "a\\b"] {
+        assert_eq!(
+            run(&listed, "mcp__files__get_text", json!({ "q": text })),
+            Decision::Allow,
+            "{text}"
+        );
+    }
+    // A name in the middle of a path is the project's own.
+    for path in ["routes/$id.tsx", "a b/c.md", "100%.md", "notes~"] {
+        assert_eq!(
+            run(&listed, "Read", json!({ "file_path": path })),
+            Decision::Allow,
+            "{path}"
+        );
+    }
+}

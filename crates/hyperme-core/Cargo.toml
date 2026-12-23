@@ -58,6 +58,8 @@ unicode-general-category = "1.1.0"
 specta = ["dep:specta"]
 
 [dev-dependencies]
+# Makes the odd spellings that no one writes by hand in the tests of what a deep run may do.
+proptest = { version = "1.12.0", default-features = false, features = ["std"] }
 time = { workspace = true, features = ["macros"] }
 # Tests run the state machine on a runtime with a paused, manually advanced clock.
 tokio = { workspace = true, features = ["macros", "rt", "rt-multi-thread", "test-util"] }

@@ -402,7 +402,8 @@ fn strings(value: &Value) -> Vec<String> {
     out
 }
 
-/// The same, each also percent-decoded when that changes it: a tool may do either.
+/// The same, each also percent-decoded, and with `/` for `\`, when that changes it: a tool may do
+/// either.
 pub(super) fn texts(value: &Value) -> Vec<String> {
     let mut texts = strings(value);
     let more: Vec<String> = texts
@@ -412,6 +413,9 @@ pub(super) fn texts(value: &Value) -> Vec<String> {
         .map(|(decoded, _)| decoded)
         .collect();
     texts.extend(more);
+    let slashes = texts.iter().filter(|text| text.contains('\\'));
+    let slashes: Vec<String> = slashes.map(|text| text.replace('\\', "/")).collect();
+    texts.extend(slashes);
     texts
 }
 
