@@ -7,9 +7,13 @@
   // A scroll costs little (#1191): the viewport is read at most once a frame; the day cards are
   // laid out when the items change, not when a row is measured, and each day's label is formatted
   // once; the rows near the viewport are found by a binary search; a row above the viewport that
-  // measures taller or shorter than its estimate moves the scroll by as much, so what is in view
-  // stays put; rows are placed with a transform.
-  import { tick, untrack } from 'svelte';
+  // measures taller or shorter than its estimate leaves what is in view where it is; rows are placed
+  // with a transform.
+  //
+  // A scroll position written while a scroll runs competes with it, and one of the two is lost
+  // (#1273). So the height gained above the view waits in `shift`, with the whole list drawn that
+  // much higher, and goes into the scroll (`fold`) once the scroll stops or nears the top.
+  import { flushSync, untrack } from 'svelte';
   import { SvelteMap } from 'svelte/reactivity';
   import type { Item } from '../lib/ipc';
   import { dayLabel, startOfDay } from '../lib/format';
@@ -20,6 +24,8 @@
    *  characters a line. */
   const estimate = (item: Item) => 62 + 19 * Math.max(0, Math.ceil((item.text || item.message || '').length / 80) - 1);
   const OVERSCAN = 600;
+  /** A scroll has stopped once this long passes without a scroll event. */
+  const SETTLE_MS = 150;
 
   let {
     items,
@@ -53,6 +59,9 @@
   let el = $state<HTMLDivElement>();
   // Where the viewport is, read at most once a frame on scroll and resize.
   let view = $state({ top: 0, height: 0, offset: 0 });
+  // The height gained above the view and not yet in the scroll: every entry is drawn at its top
+  // less this. Below zero when the rows measured shorter.
+  let shift = $state(0);
 
   // Each day's label, by the day's start, formatted once (Intl is the costly part); cleared when
   // the date changes, since Today and Yesterday move with it. `today` is state, so the cards are
@@ -111,8 +120,8 @@
   const total = $derived(tops[tops.length - 1]!);
 
   const visible = $derived.by(() => {
-    const from = view.top - view.offset - OVERSCAN;
-    const to = view.top - view.offset + view.height + OVERSCAN;
+    const from = view.top - view.offset + shift - OVERSCAN;
+    const to = from + view.height + 2 * OVERSCAN;
     const { entries } = cards;
     // The first entry that ends at or below `from`.
     let lo = 0;
@@ -123,7 +132,7 @@
       else lo = mid + 1;
     }
     const shown: { entry: Entry; top: number }[] = [];
-    for (let i = lo; i < entries.length && tops[i]! <= to; i++) shown.push({ entry: entries[i]!, top: tops[i]! });
+    for (let i = lo; i < entries.length && tops[i]! <= to; i++) shown.push({ entry: entries[i]!, top: tops[i]! - shift });
     return shown;
   });
 
@@ -133,6 +142,7 @@
     if (day !== today) today = day;
     const next = { top: scroller.scrollTop, height: scroller.clientHeight, offset: el?.offsetTop ?? 0 };
     if (next.top !== view.top || next.height !== view.height || next.offset !== view.offset) view = next;
+    if (nearTop()) fold();
   }
 
   let frame = 0;
@@ -144,25 +154,47 @@
     });
   }
 
-  // The height rows above the viewport gained when measured, scrolled by once the list has its
-  // new height.
-  let anchor = 0;
+  // Set while a scroll runs: the timer that ends it.
+  let settle = 0;
+  function scrolled() {
+    clearTimeout(settle);
+    settle = window.setTimeout(() => {
+      settle = 0;
+      fold();
+    }, SETTLE_MS);
+    measureSoon();
+  }
+
+  /** Whether the view is close enough to the list's start for `shift` to show there: rows drawn
+   *  above the list's top edge, or a blank under it. */
+  const nearTop = () => scroller.scrollTop - view.offset < OVERSCAN + Math.abs(shift);
+
+  /** Puts `shift` into the scroll, with nothing in view moving. At the very top it is dropped, so
+   *  the list shows its start. */
+  function fold() {
+    if (!shift) return;
+    // Read before the list changes height, which may clamp it; written after, so it fits.
+    const from = scroller.scrollTop;
+    const to = from > 0 ? from + shift : from;
+    shift = 0;
+    view = { ...view, top: to };
+    flushSync();
+    if (to !== from) scroller.scrollTop = to;
+  }
+
   function measured(item: Item, h: number) {
     const was = tall.get(item.id) ?? estimate(item);
     if (!h || (h === was && tall.has(item.id))) return;
     const i = cards.index.get(item.id);
-    if (h !== was && i !== undefined && tops[i]! < scroller.scrollTop - view.offset) {
-      if (!anchor) tick().then(() => {
-        scroller.scrollTop += anchor;
-        anchor = 0;
-      });
-      anchor += h - was;
-    }
+    const above = i !== undefined && tops[i]! < scroller.scrollTop - view.offset + shift;
     tall.set(item.id, h);
+    if (above) shift += h - was;
+    if (!settle || nearTop()) fold();
   }
 
   /** Scrolls so the row shows whole, and focuses it. */
   export function reveal(id: number) {
+    fold();
     const i = cards.index.get(id);
     const entry = i === undefined ? undefined : cards.entries[i];
     const top = (el?.offsetTop ?? 0) + (i === undefined ? 0 : tops[i]!);
@@ -180,18 +212,20 @@
     // Untracked: measure() reads the view it may write, and a dependency on it would run this
     // again (a second read in the frame, and the listeners added anew) each time the view moves.
     untrack(measure);
-    scroller.addEventListener('scroll', measureSoon, { passive: true });
+    scroller.addEventListener('scroll', scrolled, { passive: true });
     window.addEventListener('resize', measureSoon);
     return () => {
       cancelAnimationFrame(frame);
       frame = 0;
-      scroller.removeEventListener('scroll', measureSoon);
+      clearTimeout(settle);
+      settle = 0;
+      scroller.removeEventListener('scroll', scrolled);
       window.removeEventListener('resize', measureSoon);
     };
   });
 </script>
 
-<div id="list" bind:this={el} style:height={items.length ? total + 'px' : ''}>
+<div id="list" bind:this={el} style:height={items.length ? total - shift + 'px' : ''}>
   {#each visible as { entry, top } (entry.key)}
     {#if 'day' in entry}
       <div class="day" style:transform="translateY({top}px)">{entry.day}</div>
