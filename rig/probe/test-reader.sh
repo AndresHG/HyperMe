@@ -121,7 +121,7 @@ if [ -n "$pid" ]; then
   touch "$out/fixture.log.tray"
   for _ in $(seq 1 20); do
     "$reader" tray "$pid" > "$out/tray.jsonl" 2>&1
-    grep -q AXMenuItem "$out/tray.jsonl" && break
+    jq -se -e 'any(.[]; .role == "AXMenu" and (.frame[2] // 0) > 0)' "$out/tray.jsonl" > /dev/null 2>&1 && break
     sleep 0.25
   done
   if jq -se -e 'any(.[]; .role == "AXMenu" and .frame[2] > 0) and [.[] | select(.role == "AXMenuItem") | [.title, .enabled]] == [["Can", true], ["Cannot", false]]' "$out/tray.jsonl" > /dev/null 2>&1; then
@@ -136,15 +136,20 @@ if [ -n "$pid" ]; then
   else
     not_ok "--choose presses the menu-bar menu's item, as a click on it does" "$(cat "$out/tray-chose.json"); log: $(tr '\n' ' ' < "$out/fixture.log")"
   fi
+  # The menu fades out: wait for it to have no size, then choose.
+  closed=no
   for _ in $(seq 1 20); do
-    "$reader" tray "$pid" --choose Can > "$out/tray-again.json" 2>&1
-    status=$?
-    [ "$status" = 1 ] && break
+    "$reader" tray "$pid" > "$out/tray-after.jsonl" 2>&1
+    if jq -se -e '.[0].role == "AXMenuBarItem" and all(.[]; .role != "AXMenu" or .frame[2] == 0)' "$out/tray-after.jsonl" > /dev/null 2>&1; then
+      closed=yes
+      break
+    fi
     sleep 0.25
   done
-  "$reader" tray "$pid" > "$out/tray-after.jsonl" 2>&1
-  if [ "$status" = 1 ] && jq -e '.error == "the menu-bar menu is not open"' "$out/tray-again.json" > /dev/null 2>&1 \
-    && jq -se -e '.[0].role == "AXMenuBarItem" and all(.[]; .role != "AXMenu" or .frame[2] == 0)' "$out/tray-after.jsonl" > /dev/null 2>&1; then
+  "$reader" tray "$pid" --choose Can > "$out/tray-again.json" 2>&1
+  status=$?
+  if [ "$closed" = yes ] && [ "$status" = 1 ] \
+    && jq -e '.error == "the menu-bar menu is not open"' "$out/tray-again.json" > /dev/null 2>&1; then
     ok "a menu closed again is not open: no size, and --choose is an error"
   else
     not_ok "a menu closed again is not open: no size, and --choose is an error" "exit $status: $(cat "$out/tray-again.json") $(head -c 400 "$out/tray-after.jsonl")"
