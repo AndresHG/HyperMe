@@ -26,7 +26,7 @@ the second try never runs them, so in a run with the soak one bad result of thei
 Excused are `live::panel_follows_drag`, by name in `rig/awaiting-checks.txt`, for as long as it
 reports red; and soak, idle and budgets, in a run started without the soak. An entry in the
 quarantine does not help: the job can turn green, but these steps still fail while that check is
-red ([the theme file](../themes/platform-build-tests.md), "The live job"). Beyond that, only the
+red or not measured ([the theme file](../themes/platform-build-tests.md), "The live job"). Beyond that, only the
 owner's own exception for each failed step, in the candidate's record, gets past the gate.
 
 On 23 December, before the candidate, these stood in the way:
