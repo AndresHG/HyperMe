@@ -179,6 +179,8 @@ cover. For the owner, on his day: idle memory and CPU with the switch on and off
   quick draft back (R-45), and does not say how both show. **Recommended:** after a stop, the quick draft comes back at once with the line
   "Deep draft stopped. Nothing was saved."; after a failure or "no reply needed", the card that says why shows first, and closing it brings the
   quick draft back.
+- **From slice 5's last review:** a start that waits for the run before to be gone looks at Claude Code once more after that wait
+  (today an update in that wait is only noticed by the version the program says as it starts).
 - **What it can't prove here:** the real program's words at a plan's limit come only with a plan sign-in. "Not signed in" is caught before the
   start. A limit HyperMe does not recognise says that Claude Code ended before it had a draft. Slice 8, with the owner signed in, reads the real one.
   This slice changes the adapter, so the contract check runs once more at its end.
