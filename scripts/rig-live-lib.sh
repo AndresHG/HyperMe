@@ -836,11 +836,11 @@ start_click() {
   if button_not_down; then : > "$3"; else say "#   #1221: the button is still down after three more clicks"; fi
 }
 # start_click_verdict <file with start_click_word's word>: how one click on the fixture's field
-# about 2 s after a start ended (#1221). In about 1 start of 8 the button stays down, so one click
+# about 2 s after a start ended (#1221). In 1 start of 7 to 1 of 40, by the run, the button stays down, so one click
 # that ended well does not say the fault is gone, and the words say so.
 start_click_verdict() {
   case "$(cat "$1" 2> /dev/null)" in
-    up) echo "#1221: 1 click in the app's start, 0 stuck (about 1 in 8 sticks, so this does not say it is gone)" ;;
+    up) echo "#1221: 1 click in the app's start, 0 stuck (1 in 7 to 1 in 40 sticks, by the run, so this does not say it is gone)" ;;
     late) echo "#1221: 1 click in the app's start, 1 stuck: the button stayed down over 2 s, then went up by itself"; return 1 ;;
     lost) echo "#1221: 1 click in the app's start, 1 stuck: the button was still down after 5 s"; return 1 ;;
     *) echo "#1221: not measured: no click in the app's start, or the button could not be read"; return 3 ;;

@@ -353,7 +353,7 @@ report_check virtual_input input_verdict "$input" "$output" "$playing"
 # #1221: in the first seconds of a start the left button can stay down after a click, whatever it
 # lands on, 0.3.3 included: 6 of 40 clicks 1.4 to 4.3 s after a start in run 51338850577. None of
 # the 106 clicks made 20 s or more after a start stuck (16, 10 and 80 of them in runs 51331247087,
-# 51338850577 and 51398984539).
+# 51338850577 and 51398984539); not proof, since early clicks stuck only 2 times in 80 in the last.
 # A check about something else waits this long after its start before its first real click.
 SETTLED_S=20
 keys=""
@@ -1450,7 +1450,7 @@ if HYPERME_NO_WALKTHROUGH=1 start_app run2c "$warm_scenario"; then
     mkdir -p "$work/run2c"
     invoke key key_set "{\"role\":\"commands\",\"key\":\"rig-test-key\",\"provider\":\"$scored\"}"
     answer key > "$work/run2c/key.json"
-    sleep 3
+    sleep "$SETTLED_S" # #1221
     front
     # The dictation key: a dictation, whose cleanup request says the press landed. A count not
     # read leaves the window empty, so the verdict is red, never widened (review).

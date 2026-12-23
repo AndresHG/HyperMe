@@ -1012,7 +1012,7 @@ printf '# live\n#   #1221: 1 click, 1 stuck\nok one\nnot ok two\n' > "$scratch/s
 printf '# live\n#   #1221: 1 click, 0 stuck\nok one\nok two\n' > "$scratch/sc2.tap"
 both_said() { [ "$(merge_reports "$scratch/checks-sc.txt" "$scratch/sc1.tap" "$scratch/sc2.tap" | tail -3 | tr '\n' '|')" = "#   #1221, first try: 1 click, 1 stuck|#   #1221, retry: 1 click, 0 stuck|# exit 0|" ]; }
 expect 0 "#1221: a stuck click in a start stays in the merged report beside the retry's" both_said
-# Runs 2b, 2e and 2f: the wait comes after the app is up and before their first real click.
+# Runs 2b, 2c, 2e and 2f: the wait comes after the app is up and before their first real click.
 # shellcheck disable=SC2016 # written as is
 waits_before() { # <rig-live.sh> <from: a line's words> <the first click's words>
   awk -v from="$2" -v click="$3" '
@@ -1022,7 +1022,7 @@ waits_before() { # <rig-live.sh> <from: a line's words> <the first click's words
     END { if (!waited) exit 1 }' "$1"
 }
 # shellcheck disable=SC2016 # written as is
-for run in '2b|start_app dock|dock_open=$(came_back dock)' '2e|start_app ask-box|"$gesture" click $box_bubble' '2f|start_app flick|"$gesture" title "$pid"'; do
+for run in '2c|start_app run2c-auto|    front' '2b|start_app dock|dock_open=$(came_back dock)' '2e|start_app ask-box|"$gesture" click $box_bubble' '2f|start_app flick|"$gesture" title "$pid"'; do
   IFS='|' read -r name from click <<< "$run"
   expect 0 "#1221: run $name clicks only on a settled app" waits_before "$root/scripts/rig-live.sh" "$from" "$click"
   grep -vF 'sleep "$SETTLED_S"' "$root/scripts/rig-live.sh" > "$scratch/no-wait.sh"
