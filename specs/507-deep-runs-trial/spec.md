@@ -278,7 +278,8 @@ Settings) and does not rewrite it.
   left out for how it is written. In the agent's own file tools a path that two programs may read in two ways is refused
   (`://`, `file:`, a backslash, a `$` where it starts, percent codes, a character no one sees; in a pattern also `~` where it
   starts and `@(..)`).
-- **R-17b [23 Dec]. A tool from `read_only_tools` runs unasked only on plain words.** Its arguments are free text, where a
+- **R-17b [23 Dec, default and veto: stricter than what the owner approved, O-12]. A tool from `read_only_tools` runs
+  unasked only on plain words.** Its arguments are free text, where a
   path has no end of spellings (cut over two fields, in quotes, with a wildcard, `$HOME`), and HyperMe's check is the only
   one: Claude Code's `Read(...)` denies do not reach it. So the rule is turned round. It runs unasked when each text is words
   and the marks of a sentence, or one public `https` address. Anything else that could be a path in some spelling (a slash, a wildcard,
@@ -1038,6 +1039,11 @@ default stands unless he vetoes it. **O-10: approved, 23 December 2026**, relaye
   only those you pick go into a small file of their own, outside the project. A picked server starts with each run. Its tools
   that only read, which you name, run by themselves; any other asks you with the `A` card; whatever looks like a write is
   refused. The next section says what it costs and risks.
+- **O-12 (default and veto, 23 December 2026). A tool you listed asks when it gets a file path.** You approved that a tool
+  you list by name only reads, so it runs by itself. Now it does so on plain words or a web address; a path in its
+  arguments shows you the `A` card each time. Why: two reviews found six ordinary ways to write a path that let such a tool open a
+  secret file or one outside the project, and nothing but HyperMe checks those tools. What it costs, and a way
+  to make it cheaper, are below.
 - **O-5 (before 0.4 is released, not before the trial). Anthropic's terms for other people's copies.** Their page
   now has rules for products that run Claude Code, and does not say whether an app that starts the user's own
   copy is one. Recommended: ask Anthropic in writing before the release; try it on your own Mac meanwhile.
@@ -1080,6 +1086,53 @@ default stands unless he vetoes it. **O-10: approved, 23 December 2026**, relaye
 
 B teaches what C needs: which servers matter, and how many of their tools ask. At most 5 asks reach the card in a
 run (R-29), so a server whose reads are not named soon stops being useful.
+
+### O-12: how often a normal run asks
+
+An invented run: the reply about the 2.3 release that breaks someone's dates, in a small library's project, with two
+tool servers whose reads are listed. One call of each kind was put through the real `decide` (23 December 2026); how many of each is
+invented:
+
+| What the agent does | Calls | Asks |
+| --- | --- | --- |
+| Searches and reads the project with its own tools (Grep, Read) | 3 | 0 |
+| Searches the web ("date parsing library 2.3 breaking change") | 1 | 0 |
+| Reads mail or the tracker on a server named at setup (O-6) | any | 0 |
+| Searches the notes ("release 2.3 dates"); opens one by its id or plain name (`release-plan.md`) | 3 | 0 |
+| Looks up a name in the code (`parse_date`, `Dates::parse`); lists `src` | 3 | 0 |
+| Opens notes by path (`notes/release-2.3.md`) | 3 | **3** |
+| Looks up a name in one file (`src/dates.rs`) | 4 | **4** |
+| Lists `src/dates`, then `src/cli` | 2 | **2** |
+
+So this run would ask 9 times, and only 5 reach you (R-29): the last four calls are refused. Without the calls that name a path
+it asks none. The agent has its own file tools, so
+a server that takes words (notes, a tracker, a search) costs nothing; **a server that takes paths asks on every
+call, and can use up the five by itself.** After that a question the agent wanted to ask you is refused too. How often real runs do this is not known: the trial counts asks per run and per tool. One refusal here is needless: a listed
+tool's "what changed in 2.3?" reads as a numeric web address. The agent can ask in other words.
+
+**Ways to keep it usable. A proposal: nothing of it is built.**
+
+| Option | Asks in the run above | Could it allow wrongly? |
+| --- | --- | --- |
+| A. As built | 9, of which 5 reach you | No case known |
+| B. One ask covers one tool on one named folder, for that run | 3 (one for each tool: `notes`, `src`, `src`), if the folder offered is the one above the path | The tool may show a secret file below that folder that no argument names |
+| C. One whole file of the project runs unasked, as Read does | 2 (the listings) | No more than Read: the agent may already open that same file itself |
+| **B and C together (recommended)** | 1 (the listings, on `src`) | As B, for folders only, and you see the folder on the card |
+| D. More than five asks | 9 | No, but many cards teach you to press `A` without reading |
+
+What B and C need so that they do not reopen what the reviews closed:
+
+1. **Only one spelling counts:** one argument is a whole path from `/`, written as the agent's own Read must write it, and every other argument
+   is plain words. A relative path still asks, since a server may start in another folder than the project. The refusal tells the agent to
+   write the whole path. (The asks counted for B and C take the paths so written.)
+2. **It is looked up on every call,** links followed: inside the project, no secret name, and for C a file that is there.
+3. **The card of B names the tool and the folder,** has a key of its own beside `A`, and does not offer it for the project's own folder, for one that
+   holds a secret file, or when `A` is not offered.
+4. **It ends with the run.** Nothing is saved. A write, a command, an outside path or a secret is refused as before, folder or not.
+5. **It gets the same proof:** the property tests with a granted folder, two security reviews and the verifier.
+
+C is the smaller piece and gives nothing the agent does not have; B changes a card, so it would come with slice 7.
+Recommended: run the trial's first day as built, count, and build C, then B, if a run hits the limit because of paths.
 
 **Terms, in one sentence, read and acknowledged with the approval:** starting your own, unmodified Claude Code on your own
 login reads as fitting Anthropic's terms, but no page says so outright, and that risk is yours.
