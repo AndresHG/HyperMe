@@ -42,7 +42,8 @@ fn defaults_are_the_owner_decisions() {
     let d = &config.dictation;
     assert_eq!(d.hotkey, Hotkey::Fn);
     assert_eq!(d.min_hold_ms, 250);
-    assert_eq!(d.max_length_s, 120);
+    // #1233 AC-1 (owner, 22 December 2026).
+    assert_eq!(d.max_length_s, 300);
     // #167 AC-8.
     assert_eq!(d.double_tap_ms, 400);
     assert_eq!(d.short_dictation_words, 4);
@@ -225,7 +226,7 @@ fn out_of_range_values_name_the_key() {
             "dictation.min_hold_ms",
         ),
         (
-            "max_length_s = 120",
+            "max_length_s = 300",
             "max_length_s = 0",
             "dictation.max_length_s",
         ),

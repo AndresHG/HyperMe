@@ -96,6 +96,7 @@ It is hidden while idle.
 | --- | --- | --- | --- |
 | Recording | Red dot, live level bars | none | While held |
 | Hands-free (phase 2) | Live level bars, ✕ at the left, a green ✓ at the right; 140 pt wide. On the Mac with Hyper shown, Hyper's own pill instead: the ✕ in the dot's place, the ✓ mirrored, seven bars between, about 83 pt wide (spec 391, R-51) | none | Until a key press, ✓, ✕ or Esc (#167) |
+| Last 10 seconds before the maximum length ([#1233](https://github.com/AndresHG/hyperme/issues/1233)) | The seconds in the bars' place, in the same pill at the same size, held or hands-free; Hyper's own pill the same. One soft sound as they start | "0:10" to "0:01" | Until release, or the limit |
 | Working | The bars settle into a thin line and a violet light runs along it (U-15) | none | Until text or deadline |
 | Done | Green check | "Pasted" | 600 ms, then fades |
 | Raw text | Amber dot | "Raw text" | 2 s; click shows why (cleanup slow or failed, R-20) |

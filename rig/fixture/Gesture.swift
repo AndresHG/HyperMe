@@ -22,6 +22,8 @@
 //                              through the Dock's accessibility; prints the point clicked
 //   gesture minimise <pid>     one left click on the minimise button of that app's one window
 //                              that has one (Home: the bubble and the pill have none)
+//   gesture close <pid>        one left click on the close button of that same window (#1193: the
+//                              idle check opens Home at start and closes it, as a person does)
 //   gesture title <pid>        one left click in the middle of the title strip of that window
 //   gesture frame <pid>        no input: prints that window's frame and the main display's bounds,
 //                              `x y width height` each, global top-left points (#1061)
@@ -36,6 +38,14 @@
 //                              two flags-changed events a keyboard sends; the right Option key
 //                              carries its device bit, as HyperMe's hotkey reads it (spec 1037,
 //                              R-9: the dictation key and the command key)
+//   gesture scroll <x> <y> <dy-points> <seconds>
+//                              a trackpad flick at that point (#1191): continuous pixel scroll
+//                              events, as a trackpad sends them, with the finger's phases (began,
+//                              changed at 120 a second over that long, ended) carrying <dy-points>
+//                              in all, then the momentum's (begin, 40 continues whose deltas decay
+//                              from the finger's last speed, end). A positive <dy-points> scrolls
+//                              towards the end of a page (content moves up). Prints each event
+//                              and the distance posted, finger and momentum
 //
 //   swiftc -O rig/fixture/Gesture.swift -o gesture
 //
@@ -51,7 +61,7 @@ guard env["GITHUB_ACTIONS"] == "true", env["RUNNER_ENVIRONMENT"] == "github-host
 }
 
 func usage() -> Never {
-    FileHandle.standardError.write("usage: gesture move X Y | click X Y | doubleclick X Y | drag X1 Y1 X2 Y2 SECONDS | key escape|down|left|return|shift_return|cmd_z|cmd_a|cmd_return hid|session | type TEXT hid|session | dock PID | minimise PID | title PID | frame PID | switch | hold fn|right_option MS hid|session\n".data(using: .utf8)!)
+    FileHandle.standardError.write("usage: gesture move X Y | click X Y | doubleclick X Y | drag X1 Y1 X2 Y2 SECONDS | scroll X Y DY SECONDS | key escape|down|left|return|shift_return|cmd_z|cmd_a|cmd_return hid|session | type TEXT hid|session | dock PID | minimise PID | close PID | title PID | frame PID | switch | hold fn|right_option MS hid|session\n".data(using: .utf8)!)
     exit(64)
 }
 
@@ -154,12 +164,13 @@ func frame(_ element: AXUIElement) -> CGRect? {
 }
 
 // The app's first window that has a minimise button (Home: the bubble and the pill have none),
-// with that button's frame.
-func windowWithButton(of pid: pid_t) -> (window: CGRect, button: CGRect) {
+// with the frame of that window's button `named` (the minimise button unless another is named).
+func windowWithButton(of pid: pid_t, named: String = kAXMinimizeButtonAttribute) -> (window: CGRect, button: CGRect) {
     guard AXIsProcessTrusted() else { fail("no accessibility: the app's windows cannot be read") }
     let windows: [AXUIElement] = attribute(AXUIElementCreateApplication(pid), kAXWindowsAttribute) ?? []
     for window in windows {
-        guard let button: AXUIElement = attribute(window, kAXMinimizeButtonAttribute),
+        guard let _: AXUIElement = attribute(window, kAXMinimizeButtonAttribute),
+              let button: AXUIElement = attribute(window, named),
               let b = frame(button), let w = frame(window) else { continue }
         return (w, b)
     }
@@ -176,6 +187,12 @@ case "frame":
 case "minimise":
     guard args.count == 2, let pid = pid_t(args[1]) else { usage() }
     let b = windowWithButton(of: pid).button
+    let at = CGPoint(x: b.midX, y: b.midY)
+    leftClick(at)
+    print("\(Int(at.x)) \(Int(at.y))")
+case "close":
+    guard args.count == 2, let pid = pid_t(args[1]) else { usage() }
+    let b = windowWithButton(of: pid, named: kAXCloseButtonAttribute).button
     let at = CGPoint(x: b.midX, y: b.midY)
     leftClick(at)
     print("\(Int(at.x)) \(Int(at.y))")
@@ -259,6 +276,62 @@ case "drag":
     usleep(200_000)
     send(.leftMouseUp, to)
     print(String(format: "posted %d drag events over %.1f s (%.0f a second; paced for 120)", n, took, Double(n) / took))
+case "scroll":
+    guard args.count == 5, let x = Double(args[1]), let y = Double(args[2]), let dy = Double(args[3]),
+          let seconds = Double(args[4]), seconds > 0, dy != 0 else { usage() }
+    let at = CGPoint(x: x, y: y)
+    // A scroll goes to the window under the pointer, so the pointer goes there first.
+    post(CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: at, mouseButton: .left))
+    usleep(300_000)
+    // Scroll phases (NSEvent.Phase) and momentum phases (CGMomentumScrollPhase) by value.
+    let began: Int64 = 1, changed: Int64 = 2, ended: Int64 = 4
+    let momentumBegin: Int64 = 1, momentumContinue: Int64 = 2, momentumEnd: Int64 = 3
+    var posted = 0
+    var finger = 0.0, momentum = 0.0
+    // One event: `points` towards the end of the page (the wheel's sign is the other way: a wheel
+    // turned up, or two fingers moved down, scrolls towards the top).
+    func send(_ points: Double, phase: Int64, momentumPhase: Int64) {
+        let wheel = Int32((-points).rounded())
+        guard let event = CGEvent(scrollWheelEvent2Source: source, units: .pixel, wheelCount: 1, wheel1: wheel, wheel2: 0, wheel3: 0) else {
+            fail("the scroll event could not be made")
+        }
+        event.location = at
+        event.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
+        event.setIntegerValueField(.scrollWheelEventPointDeltaAxis1, value: Int64(wheel))
+        event.setDoubleValueField(.scrollWheelEventFixedPtDeltaAxis1, value: -points)
+        event.setIntegerValueField(.scrollWheelEventScrollPhase, value: phase)
+        event.setIntegerValueField(.scrollWheelEventMomentumPhase, value: momentumPhase)
+        event.flags = []
+        event.post(tap: .cghidEventTap)
+        posted += 1
+        print(String(format: "event %d phase %lld momentum %lld points %.1f", posted, phase, momentumPhase, points))
+    }
+    let step = 1.0 / 120
+    let n = max(2, Int((seconds * 120).rounded()))
+    let each = dy / Double(n)
+    send(0, phase: began, momentumPhase: 0)
+    for _ in 1...n {
+        usleep(UInt32(step * 1e6))
+        send(each, phase: changed, momentumPhase: 0)
+        finger += each
+    }
+    usleep(UInt32(step * 1e6))
+    send(0, phase: ended, momentumPhase: 0)
+    // The momentum starts at the finger's last speed and loses 8% an event, as AppKit's does
+    // roughly; 40 events at 120 a second.
+    var speed = each
+    usleep(UInt32(step * 1e6))
+    send(speed, phase: 0, momentumPhase: momentumBegin)
+    momentum += speed
+    for _ in 1...40 {
+        usleep(UInt32(step * 1e6))
+        speed *= 0.92
+        send(speed, phase: 0, momentumPhase: momentumContinue)
+        momentum += speed
+    }
+    usleep(UInt32(step * 1e6))
+    send(0, phase: 0, momentumPhase: momentumEnd)
+    print(String(format: "posted %d scroll events: %.0f points by the finger, %.0f by the momentum, %.0f in all", posted, finger, momentum, finger + momentum))
 case "move":
     post(CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: point(), mouseButton: .left))
 case "click":
@@ -330,6 +403,9 @@ case "hold":
         return event
     }
     let press = modifier(true)
+    // An event made in code carries no time (0); a keyboard's carries when it was pressed, in
+    // nanoseconds on the uptime clock, and HyperMe times the press from it (#1224 AC-10).
+    press.timestamp = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
     if args[1] == "fn" {
         press.flags = .maskSecondaryFn
         press.post(tap: at)

@@ -190,7 +190,7 @@ impl BoxPhase {
 pub fn box_phase(status: &hyperme_core::dictation::Status) -> BoxPhase {
     use hyperme_core::dictation::Status;
     match status {
-        Status::Recording | Status::Locked => BoxPhase::Listening,
+        Status::Recording | Status::Locked | Status::Ending { .. } => BoxPhase::Listening,
         Status::Transcribing
         | Status::Cleaning
         | Status::Pasting
@@ -836,7 +836,11 @@ mod tests {
     #[test]
     fn the_box_phase_follows_the_dictation() {
         use hyperme_core::dictation::Status;
-        for status in [Status::Recording, Status::Locked] {
+        let ending = Status::Ending {
+            left_s: 9,
+            hands_free: false,
+        };
+        for status in [Status::Recording, Status::Locked, ending] {
             assert_eq!(box_phase(&status), BoxPhase::Listening, "{status:?}");
         }
         for status in [

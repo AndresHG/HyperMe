@@ -118,7 +118,7 @@ test('home-today-and-hints', async ({ page }) => {
   await open(page, 'home.html#home');
   await expect(page.locator('#today-root')).toBeVisible();
   await expect(page.locator('nav .hint')).toContainText('Say "Hyper, …" for a command.');
-  await expect(page.locator('#home header')).toContainText('Say "Hyper, add a task…"');
+  await expect(page.locator('#page-home header')).toContainText('Say "Hyper, add a task…"');
 });
 
 // #1029 AC-1, AC-4, AC-6, AC-7, AC-8 (as the owner picked on #1048): Today's rows in Home at the
@@ -555,6 +555,218 @@ test('connect-dialog-example', async ({ page }) => {
   await dialog.getByLabel('Personal').check();
   const say = dialog.locator('.say');
   await expect(say).toHaveText('You’ll say it: “Hyper, what’s on my personal calendar?”');
+});
+
+// #1191 (feedback 49): History with 2,000 dictations in one page, of lengths that make many rows
+// taller or shorter than their estimate, and counters on what a scroll may cost: reads of the
+// list's `offsetTop` and of the scroller's `scrollHeight` (each can force a layout), and day labels
+// formatted (Intl). Counted in the page, before it loads; nothing in the app is there for the test.
+async function openLongHistory(page, opener = open) {
+  await page.addInitScript(() => {
+    const counts = { offsetTop: 0, scrollHeight: 0, dayLabels: 0 };
+    window.__counts = counts;
+    // Reads are also counted per animation frame (`perFrame[key]` holds the most in any one frame).
+    let frame = 0;
+    const tick = () => { frame += 1; requestAnimationFrame(tick); };
+    requestAnimationFrame(tick);
+    const inFrame = {};
+    counts.perFrame = {};
+    const count = (proto, name, key, when) => {
+      const d = Object.getOwnPropertyDescriptor(proto, name);
+      Object.defineProperty(proto, name, { ...d, get() {
+        if (when(this)) {
+          counts[key] += 1;
+          const at = inFrame[key]?.frame === frame ? inFrame[key] : (inFrame[key] = { frame, n: 0 });
+          at.n += 1;
+          counts.perFrame[key] = Math.max(counts.perFrame[key] ?? 0, at.n);
+        }
+        return d.get.call(this);
+      } });
+    };
+    count(HTMLElement.prototype, 'offsetTop', 'offsetTop', (el) => el.id === 'list');
+    count(Element.prototype, 'scrollHeight', 'scrollHeight', (el) => el.tagName === 'MAIN');
+    // Only the day label's formatter names the weekday; a row's time does not. Wrapped where the
+    // page reads Intl.DateTimeFormat, whichever one the clock's stand-in put there.
+    let Current = Intl.DateTimeFormat;
+    function Counted(...args) {
+      const f = new Current(...args);
+      if (!f.resolvedOptions().weekday) return f;
+      return new Proxy(f, {
+        get(t, k) {
+          if (k === 'format') return (d) => { counts.dayLabels += 1; return t.format(d); };
+          const v = Reflect.get(t, k);
+          return typeof v === 'function' ? v.bind(t) : v;
+        },
+      });
+    }
+    Object.defineProperty(Intl, 'DateTimeFormat', { configurable: true, get: () => Counted, set: (v) => { Current = v; } });
+    const words = 'send the weekly update to the team before lunch and mention the release moved to thursday'.split(' ');
+    const now = Date.now();
+    const all = Array.from({ length: 2000 }, (_, i) => {
+      const n = 3 + ((i * 37) % 60);
+      const text = Array.from({ length: n }, (_, k) => words[(i + k) % words.length]).join(' ') + '.';
+      return { id: 2000 - i, started_ms: now - i * 17 * 60000, app: 'Notes', language: 'en', text, state: 'done', message: null, has_audio: true, sample: false, audio_ms: 4000, heard: text, actions: [{ id: 'copy', label: 'Copy', key: '⌘C' }] };
+    });
+    window.__mockOverrides = { home_page: ({ before }) => (before ? [] : all) };
+  });
+  await opener(page, 'home.html#history');
+  await expect(page.locator('.row[data-id="2000"]')).toBeVisible();
+}
+const frames = (page, n = 2) => page.evaluate((n) => new Promise((done) => { const step = (k) => (k ? requestAnimationFrame(() => step(k - 1)) : done()); step(n); }), n);
+const resetCounts = (page) => page.evaluate(() => { for (const k in window.__counts) window.__counts[k] = k === 'perFrame' ? {} : 0; });
+
+// #1203: Home opens a section by its hash, and no element may carry that hash as its id. When
+// History's section was `id="history"`, WebKit kept the scroll on the fragment's target, on each
+// layout, until the page finished loading: under CPU load the wheel and ↓ were put back at the
+// section's top while the list measured its rows. An image that takes 20 s holds the page's load
+// open here, as the load did: the wheels must land while it is still loading, so the test never
+// waits for the load to end. On the hosted Mac (approval run 50967102137) a wheel scrolled main to
+// 500 with no write from our code, but more than 1.5 s after it was sent: each wheel now has 5 s,
+// three times the longest seen, and the image outlasts three such waits and the ↓ steps.
+test('history-hash-scrolls', async ({ page }) => {
+  await page.route('**/slow-load.png', async (route) => {
+    await new Promise((r) => setTimeout(r, 20000));
+    await route.fulfill({ status: 404 }).catch(() => {});
+  });
+  await page.addInitScript(() => {
+    document.addEventListener('DOMContentLoaded', () => { const img = document.createElement('img'); img.src = '/slow-load.png'; img.alt = ''; img.hidden = true; document.body.append(img); });
+    // What a failed wheel did (#1203): whether main scrolled at all, and every write to main's
+    // scrollTop with the code that made it. No wheel listener: even a passive one sends WebKit's
+    // wheels another way, and with it the old id="history" passes this test.
+    const seen = { scrolls: 0, writes: [] };
+    window.__wheelSeen = seen;
+    document.addEventListener('scroll', (e) => { if (e.target.tagName === 'MAIN') seen.scrolls += 1; }, { capture: true, passive: true });
+    const d = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollTop');
+    Object.defineProperty(Element.prototype, 'scrollTop', { ...d, set(v) {
+      if (this.tagName === 'MAIN') seen.writes.push({ to: Math.round(v), by: (new Error().stack ?? '').split('\n')[1] ?? '' });
+      d.set.call(this, v);
+    } });
+  });
+  await openLongHistory(page, async (p, url) => {
+    await p.clock.setFixedTime(new Date('2026-11-27T09:30:00+01:00'));
+    await p.setViewportSize({ width: 900, height: 600 });
+    await p.goto(url, { waitUntil: 'domcontentloaded' });
+  });
+  // A row counts as visible once it is laid out, which can be before WebKit has drawn it. On the
+  // hosted Mac (run 50917608546) a wheel sent that early scrolled nothing: 0 after the first wheel,
+  // where the old bug gives the section's top, 32. So the list is drawn first, as the other History
+  // scroll tests do, and the mouse is over a list that can scroll.
+  await frames(page, 2);
+  expect(await page.evaluate(() => document.readyState)).not.toBe('complete');
+  const main = page.locator('main');
+  const box = await main.boundingBox();
+  const at = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  expect(await main.evaluate((m, at) => m.scrollHeight > m.clientHeight + 1500 && m.contains(document.elementFromPoint(at.x, at.y)), at), 'the mouse is over a list that can scroll').toBe(true);
+  await page.mouse.move(at.x, at.y);
+  for (let i = 1; i <= 3; i++) {
+    const from = await main.evaluate((m) => m.scrollTop);
+    await page.mouse.wheel(0, 500);
+    const seen = () => page.evaluate(() => ({ ...window.__wheelSeen, top: document.querySelector('main').scrollTop, readyState: document.readyState }));
+    await expect.poll(() => main.evaluate((m) => m.scrollTop), { message: `wheel ${i}`, timeout: 5000 }).toBeGreaterThan(from + 400)
+      .catch(async (e) => { throw new Error(`wheel ${i} from ${from}: ${JSON.stringify(await seen())}`, { cause: e }); });
+    // And it stays there through the next layouts, where the old fragment bug put it back.
+    await frames(page, 3);
+    expect(await main.evaluate((m) => m.scrollTop), `wheel ${i} kept: ${JSON.stringify(await seen())}`).toBeGreaterThan(from + 400);
+  }
+  // ↓ walks the rows down from the first; the selected row stays in view as the list scrolls.
+  await main.evaluate((m) => { m.scrollTop = 0; });
+  await page.keyboard.press('ArrowDown');
+  await expect(page.locator('.row[data-id="2000"]')).toHaveClass(/sel/);
+  const before = await main.evaluate((m) => m.scrollTop);
+  for (let i = 0; i < 12; i++) await page.keyboard.press('ArrowDown');
+  await expect(page.locator('.row.sel')).toBeInViewport();
+  expect(await main.evaluate((m) => m.scrollTop)).toBeGreaterThan(before + 400);
+  expect(await page.evaluate(() => document.readyState), 'the page still loading throughout').not.toBe('complete');
+});
+
+// #1191 AC-1: many scroll events in one frame read the viewport once in that frame, not once each.
+test('history-scroll-one-read-per-frame', async ({ page }) => {
+  await openLongHistory(page);
+  await frames(page);
+  await resetCounts(page);
+  await page.evaluate(() => {
+    const main = document.querySelector('main');
+    for (let i = 0; i < 20; i++) main.dispatchEvent(new Event('scroll'));
+  });
+  await frames(page);
+  // Under load another frame may measure as well (a row resized), so the count is per frame.
+  const { perFrame } = await page.evaluate(() => window.__counts);
+  expect(perFrame.offsetTop ?? 0).toBeLessThanOrEqual(1);
+  expect(perFrame.scrollHeight ?? 0).toBeLessThanOrEqual(1);
+});
+
+// #1191 AC-2, AC-3: scrolling through a long list already shown formats no day label again, while
+// rows mount and are measured; only the rows near the viewport are in the page, and the one at the
+// top of the viewport is there.
+test('history-scroll-no-relabel', async ({ page }) => {
+  await openLongHistory(page);
+  await frames(page);
+  await resetCounts(page);
+  const main = page.locator('main');
+  // What is drawn at the viewport's top (a row or a day heading), and whether only the rows near
+  // the viewport are in the page.
+  const shown = () => page.evaluate(() => {
+    const m = document.querySelector('main').getBoundingClientRect();
+    const covered = [...document.querySelectorAll('#list .row, #list .day')].some((r) => { const b = r.getBoundingClientRect(); return b.top <= m.top + 1 && b.bottom > m.top; });
+    return { few: document.querySelectorAll('#list .row').length < 60, covered };
+  });
+  // Each step is polled: under load the list can draw a frame or two after the scroll.
+  for (let i = 0; i < 15; i++) {
+    await main.evaluate((m) => { m.scrollTop += 400; });
+    await expect.poll(shown).toEqual({ few: true, covered: true });
+  }
+  expect((await page.evaluate(() => window.__counts)).dayLabels).toBe(0);
+});
+
+// #1191 AC-4: scrolling up through rows that were never drawn, whose measured height differs from
+// their estimate, the row in view moves only by the scroll itself.
+test('history-scroll-up-keeps-place', async ({ page }) => {
+  await openLongHistory(page);
+  const main = page.locator('main');
+  await main.evaluate((m) => { m.scrollTop = 60000; });
+  await frames(page, 4);
+  const firstInView = () => page.evaluate(() => {
+    const top = document.querySelector('main').getBoundingClientRect().top;
+    const row = [...document.querySelectorAll('#list .row')].map((r) => [r, r.getBoundingClientRect().top]).filter(([, t]) => t >= top).sort((a, b) => a[1] - b[1])[0];
+    return { id: row[0].dataset.id, y: row[1] };
+  });
+  const yOf = (id) => page.locator(`.row[data-id="${id}"]`).evaluate((r) => r.getBoundingClientRect().top);
+  for (let i = 0; i < 8; i++) {
+    const before = await firstInView();
+    const scrolled = await main.evaluate((m) => { const from = m.scrollTop; m.scrollTop -= 300; return from - m.scrollTop; });
+    await frames(page, 3);
+    // Rows mounted above measure and correct the scroll; the row stays where the scroll put it.
+    const shift = (await yOf(before.id)) - before.y;
+    expect(Math.abs(shift - scrolled), `step ${i}: moved ${shift} for a scroll of ${scrolled}`).toBeLessThanOrEqual(1);
+  }
+});
+
+// Review of PR 1198 (#1191 AC-2): the day labels are cached, but not past midnight. History open
+// at 23:58 shows "Today"; at 00:03 a scroll shows the same dictations under "Yesterday".
+test('history-day-labels-after-midnight', async ({ page }) => {
+  await page.clock.setFixedTime(new Date('2026-11-27T23:58:00+01:00'));
+  await page.addInitScript(() => {
+    const now = Date.now();
+    const all = Array.from({ length: 40 }, (_, i) => ({ id: 40 - i, started_ms: now - (i + 1) * 60000, app: 'Notes', language: 'en', text: `Dictation number ${i}.`, state: 'done', message: null, has_audio: true, sample: false, audio_ms: 4000, heard: '', actions: [] }));
+    window.__mockOverrides = { home_page: ({ before }) => (before ? [] : all) };
+  });
+  await page.setViewportSize({ width: 900, height: 600 });
+  await page.goto('home.html#history');
+  await expect(page.locator('#list .day').first()).toHaveText('Today');
+  await page.clock.setFixedTime(new Date('2026-11-28T00:03:00+01:00'));
+  await page.locator('main').evaluate((m) => { m.scrollTop += 200; });
+  await expect(page.locator('#list .day').first()).toHaveText('Yesterday');
+});
+
+// #1191 AC-5: rows and day headings are placed with a transform, not `top`.
+test('history-rows-translate', async ({ page }) => {
+  await openLongHistory(page);
+  const placed = await page.evaluate(() => [...document.querySelectorAll('#list .row, #list .day')].map((el) => ({ top: el.style.top, transform: el.style.transform })));
+  expect(placed.length).toBeGreaterThan(3);
+  for (const p of placed) {
+    expect(p.top).toBe('');
+    expect(p.transform).toMatch(/^translateY\(-?\d+(\.\d+)?px\)$/);
+  }
 });
 
 // Spec 267, AC-10 (R-4, R-6), as amended for #370 (AC-1, AC-3): Correct (⌘E) opens the
@@ -2168,9 +2380,9 @@ test('motion-chat-field-no-height', async ({ page }) => {
     };
   });
   await open(page, 'home.html#chat');
-  const field = page.locator('#chat .composer textarea');
+  const field = page.locator('#page-chat .composer textarea');
   await expect(field).toBeVisible();
-  expect(await motionProblems(page, '#chat .composer')).toEqual([]);
+  expect(await motionProblems(page, '#page-chat .composer')).toEqual([]);
   const before = await field.evaluate((el) => el.offsetHeight);
   await field.fill('one\ntwo\nthree');
   expect(await field.evaluate((el) => el.offsetHeight)).toBeGreaterThan(before);
@@ -2423,11 +2635,44 @@ test('home-dictation-key', async ({ page }) => {
   await open(page, 'home.html#chat');
   const sidebar = page.locator('nav .hint');
   await expect(sidebar).toHaveText('Hold Right Option to dictate. Say "Hyper, …" for a command.');
-  await expect(page.locator('#chat .hint', { hasText: 'to dictate' })).toHaveText('↵ to send · ⇧↵ for a new line · hold Right Option to dictate');
+  await expect(page.locator('#page-chat .hint', { hasText: 'to dictate' })).toHaveText('↵ to send · ⇧↵ for a new line · hold Right Option to dictate');
   await page.evaluate(() => window.openSettings('shortcuts'));
   await page.evaluate(() => { window.__mockOverrides.home_info = { ...window.__mockOverrides.home_info, dictation_key: '⌃⌥Space' }; });
   await page.evaluate(() => window.closeSettings());
   await expect(sidebar).toHaveText('Hold ⌃⌥Space to dictate. Say "Hyper, …" for a command.');
+});
+
+// Spec 271 R-18, #1161: an answer's links are the ones in the table the native panel's test reads
+// too (`chat-links.json`): no sentence's `.`, `,`, `:`, `;`, `?` or `!` at a link's end, and a click
+// opens the link without it.
+test('home-chat-links', async ({ page }) => {
+  const fs = await import('node:fs');
+  const table = JSON.parse(fs.readFileSync(new URL('../web/src/lib/pieces/chat-links.json', import.meta.url), 'utf8'));
+  await page.addInitScript((cases) => {
+    const now = Date.UTC(2026, 10, 27, 9, 30);
+    window.__mockOverrides = {
+      home_sections: [
+        { id: 'home', title: 'Home', page: 'home.html', shortcut: '⌘1' },
+        { id: 'chat', title: 'Chat', page: 'home.html', shortcut: '⌘2' },
+      ],
+      chat_info: { keep_chats: true, provider: 'groq', model: 'openai/gpt-oss-20b' },
+      chat_threads: [{ id: 1, started_ms: now, updated_ms: now, question: 'Links', turns: cases.length }],
+      chat_turns: () => cases.map((c, i) => ({ id: i + 1, asked_ms: now, question: `Case ${i + 1}`, answer: c.text, state: 'answered', message: null, model: 'fake', has_audio: false })),
+    };
+  }, table.cases);
+  await open(page, 'home.html#chat');
+  const answers = page.locator('#page-chat .answer');
+  await expect(answers).toHaveCount(table.cases.length);
+  for (const [i, c] of table.cases.entries()) {
+    const links = answers.nth(i).locator('a');
+    expect(await links.allTextContents(), JSON.stringify(c.text)).toEqual(c.links);
+    expect(await links.evaluateAll((all) => all.map((a) => a.getAttribute('href'))), JSON.stringify(c.text)).toEqual(c.links);
+    // The words around the links stay as they were, the sentence's full stop with them.
+    expect(await answers.nth(i).evaluate((p) => p.textContent)).toBe(c.text);
+  }
+  const agenda = table.cases.findIndex((c) => c.text.endsWith('/agenda.'));
+  await answers.nth(agenda).locator('a').click();
+  expect(await page.evaluate(() => window.__mockInvokes.filter((c) => c.cmd === 'chat_open_link').map((c) => c.args.url))).toEqual(['https://example.com/agenda']);
 });
 
 // Spec 271, slice 5 (AC-5, AC-6, AC-9 render half, AC-10 page line): Chat in Home, second with
@@ -2467,16 +2712,16 @@ test('home-chat', async ({ page, baseURL }) => {
   await expect(page.locator('nav a[data-id="chat"]')).toContainText('Chat');
   // Layout amendment of 5 December 2026 (L-1, L-2): no list of chats beside Home's sidebar; it
   // opens from the Chats button.
-  await expect(page.locator('#chat [role="listbox"]')).toHaveCount(0);
+  await expect(page.locator('#page-chat [role="listbox"]')).toHaveCount(0);
   await page.locator('#chat-list-button').click();
-  const list = page.locator('#chat [role="listbox"]');
+  const list = page.locator('#page-chat [role="listbox"]');
   await expect(list.locator('h2').first()).toHaveText(/Today/);
   await expect(list.locator('.thread').first()).toContainText('¿Cuándo es el dentista?');
   await page.keyboard.press('Escape');
   await expect(list).toHaveCount(0);
   await expect(page.locator('#chat-list-button')).toBeFocused();
   // Plain text, never HTML: the tag shows as text and nothing runs; the link is a link.
-  const answer = page.locator('#chat .answer').first();
+  const answer = page.locator('#page-chat .answer').first();
   await expect(answer).toContainText('<img src=x onerror=');
   await expect(answer.locator('img')).toHaveCount(0);
   await expect(answer.locator('a')).toHaveText('https://example.com/cita');
@@ -2493,20 +2738,20 @@ test('home-chat', async ({ page, baseURL }) => {
   await expect(list.locator('.thread')).toHaveCount(2);
   // The list with its search, over the page (L-2).
   await expect(page).toHaveScreenshot('home-chat-list.png');
-  expect(await layoutProblems(page, '#chat .popover')).toEqual([]);
+  expect(await layoutProblems(page, '#page-chat .popover')).toEqual([]);
   // Arrows and ↵ open a chat from the search field; the list closes (L-2).
   await page.keyboard.press('ArrowDown');
   await page.keyboard.press('Enter');
   await expect(list).toHaveCount(0);
   // A thread of 20 turns takes no more; the newest turn is in view (L-3).
-  await expect(page.locator('#chat .ask .note')).toHaveText('Start a new question to keep going');
-  await expect(page.locator('#chat textarea')).toHaveCount(0);
-  await expect(page.locator('#chat .answer', { hasText: 'Answer 20' })).toBeInViewport();
+  await expect(page.locator('#page-chat .ask .note')).toHaveText('Start a new question to keep going');
+  await expect(page.locator('#page-chat textarea')).toHaveCount(0);
+  await expect(page.locator('#page-chat .answer', { hasText: 'Answer 20' })).toBeInViewport();
   await expect(page).toHaveScreenshot('home-chat.png');
   expect(await layoutProblems(page)).toEqual([]);
   // The conversation has most of the width: at 900 points its column is the whole content area,
   // and at 1400 it stays a readable 720 points, centred (L-3).
-  const column = () => page.locator('#chat .column').boundingBox();
+  const column = () => page.locator('#page-chat .column').boundingBox();
   expect((await column()).width).toBeGreaterThan(600);
   await page.setViewportSize({ width: 1400, height: 800 });
   await expect.poll(async () => (await column()).width).toBe(720);
@@ -2517,15 +2762,15 @@ test('home-chat', async ({ page, baseURL }) => {
   expect(await layoutProblems(page)).toEqual([]);
   // New question: the page offers the recent chats and the field (L-4).
   await page.keyboard.press('Meta+n');
-  await expect(page.locator('#chat .landing .recent .thread')).toHaveCount(2);
+  await expect(page.locator('#page-chat .landing .recent .thread')).toHaveCount(2);
   // By day, like the Chats list: each row the name and the time (owner, 6 December 2026).
-  await expect(page.locator('#chat .landing .recent h2')).toHaveText(['Today', 'Yesterday']);
-  await expect(page.locator('#chat .landing .recent .thread .time').first()).toHaveText('10:29');
-  await expect(page.locator('#chat textarea')).toHaveAttribute('placeholder', 'Ask a question');
+  await expect(page.locator('#page-chat .landing .recent h2')).toHaveText(['Today', 'Yesterday']);
+  await expect(page.locator('#page-chat .landing .recent .thread .time').first()).toHaveText('10:29');
+  await expect(page.locator('#page-chat textarea')).toHaveAttribute('placeholder', 'Ask a question');
   await expect(page).toHaveScreenshot('home-chat-new.png');
   expect(await layoutProblems(page)).toEqual([]);
-  await page.locator('#chat .landing .recent .thread', { hasText: 'Peru' }).click();
-  await expect(page.locator('#chat .ask .note')).toHaveText('Start a new question to keep going');
+  await page.locator('#page-chat .landing .recent .thread', { hasText: 'Peru' }).click();
+  await expect(page.locator('#page-chat .ask .note')).toHaveText('Start a new question to keep going');
   await page.setViewportSize({ width: 900, height: 600 });
   expect(outside).toEqual([]);
   // Leaving the page lets go of the open thread (with Keep chats off it goes, R-20).
@@ -2564,17 +2809,17 @@ test('home-chat-mail', async ({ page }) => {
   await open(page, 'home.html#chat/5');
   // The list of chats is the Chats pop-up (spec 271, L-2).
   await page.locator('#chat-list-button').click();
-  const list = page.locator('#chat [role="listbox"]');
+  const list = page.locator('#page-chat [role="listbox"]');
   await expect(list.locator('.thread').first()).toContainText('Alex Rivera · Invoice 1042');
   await expect(list.locator('.thread.on')).toContainText('Alex Rivera · Invoice 1042');
   await page.keyboard.press('Escape');
   await expect(list).toHaveCount(0);
-  const answer = page.locator('#chat .answer').first();
+  const answer = page.locator('#page-chat .answer').first();
   await expect(answer).toContainText('<b>Pay here</b>: [portal](https://pay.example.test/1042)');
   await expect(answer.locator('a, b')).toHaveCount(0);
-  await expect(page.locator('#chat .answer').nth(1)).toHaveText('Draft saved in Gmail');
+  await expect(page.locator('#page-chat .answer').nth(1)).toHaveText('Draft saved in Gmail');
   // R-23a: a draft's line offers no Regenerate or Switch model.
-  await expect(page.locator('#chat .turns button', { hasText: 'Regenerate' })).toHaveCount(0);
+  await expect(page.locator('#page-chat .turns button', { hasText: 'Regenerate' })).toHaveCount(0);
   await expect(page).toHaveScreenshot('home-chat-mail.png');
   expect(await layoutProblems(page)).toEqual([]);
   // A search that leaves the open mail thread out of the list changes nothing in it: still no
@@ -2583,14 +2828,14 @@ test('home-chat-mail', async ({ page }) => {
   await page.locator('#chat-search input').fill('Peru');
   await expect(list.locator('.thread')).toHaveCount(1);
   await expect(answer.locator('a, b')).toHaveCount(0);
-  await expect(page.locator('#chat .turns button', { hasText: 'Regenerate' })).toHaveCount(0);
+  await expect(page.locator('#page-chat .turns button', { hasText: 'Regenerate' })).toHaveCount(0);
   await page.locator('#chat-search input').fill('');
   // The cleared search reloads the list after its debounce and moves the rows; wait for it, or
   // the click lands on a row that moved (#601).
   await expect(list.locator('.thread')).toHaveCount(2);
   // Another thread keeps its links (spec 271, R-18).
   await list.locator('.thread', { hasText: 'Peru' }).click();
-  await expect(page.locator('#chat .answer a')).toHaveText('https://example.com/peru');
+  await expect(page.locator('#page-chat .answer a')).toHaveText('https://example.com/peru');
 });
 
 // Spec 381 slice 5 (AC-14, R-21): two threads fit "summarize the mail from Alex": the card shows
@@ -2627,24 +2872,24 @@ test('home-chat-new-question-streams', async ({ page }) => {
     };
   });
   await open(page, 'home.html#chat', { width: 900, height: 600 });
-  await expect(page.locator('#chat .answer')).toHaveText('Lima');
+  await expect(page.locator('#page-chat .answer')).toHaveText('Lima');
   await page.keyboard.press('Meta+n');
-  await expect(page.locator('#chat .landing')).toBeVisible();
-  await page.locator('#chat textarea').fill('When is the offsite?');
-  await page.locator('#chat textarea').press('Enter');
-  await expect(page.locator('#chat .landing')).toHaveCount(0);
-  await expect(page.locator('#chat .turns')).toContainText('When is the offsite?');
+  await expect(page.locator('#page-chat .landing')).toBeVisible();
+  await page.locator('#page-chat textarea').fill('When is the offsite?');
+  await page.locator('#page-chat textarea').press('Enter');
+  await expect(page.locator('#page-chat .landing')).toHaveCount(0);
+  await expect(page.locator('#page-chat .turns')).toContainText('When is the offsite?');
   // The first progress names the new thread: the answer keeps streaming in view.
   await page.evaluate(() => window.__mockEmit('chat://progress', [2, 'At the lake']));
-  await expect(page.locator('#chat .turns .answer').last()).toHaveText('At the lake');
+  await expect(page.locator('#page-chat .turns .answer').last()).toHaveText('At the lake');
   await page.evaluate(() => window.__mockEmit('chat://progress', [2, 'At the lake, Fri']));
-  await expect(page.locator('#chat .turns .answer').last()).toHaveText('At the lake, Fri');
-  await expect(page.locator('#chat .landing')).toHaveCount(0);
+  await expect(page.locator('#page-chat .turns .answer').last()).toHaveText('At the lake, Fri');
+  await expect(page.locator('#page-chat .landing')).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'New question (⌘N)' })).toBeEnabled();
   // Done: the thread opens with its saved answer.
   await page.evaluate(() => window.__finish());
-  await expect(page.locator('#chat .turns .answer')).toHaveText('At the lake, Friday');
-  await expect(page.locator('#chat .landing')).toHaveCount(0);
+  await expect(page.locator('#page-chat .turns .answer')).toHaveText('At the lake, Friday');
+  await expect(page.locator('#page-chat .landing')).toHaveCount(0);
 });
 
 // Issue 644 AC-2 (review of PR 649): a mail summary typed in a new Chat whose card shows instead
@@ -2663,17 +2908,17 @@ test('home-chat-typed-mail-card-announces-nothing', async ({ page }) => {
     };
   });
   await open(page, 'home.html#chat', { width: 900, height: 600 });
-  await expect(page.locator('#chat .answer')).toHaveText('Lima');
+  await expect(page.locator('#page-chat .answer')).toHaveText('Lima');
   await page.keyboard.press('Meta+n');
-  await page.locator('#chat textarea').fill('resume el correo de Northwind');
-  await page.locator('#chat textarea').press('Enter');
+  await page.locator('#page-chat textarea').fill('resume el correo de Northwind');
+  await page.locator('#page-chat textarea').press('Enter');
   const reloads = () => page.evaluate(() => window.__mockInvokes.filter((i) => i.cmd === 'chat_threads').length);
   const before = await reloads();
   await page.evaluate(() => window.__finish());
   await expect.poll(reloads).toBeGreaterThan(before);
-  await expect(page.locator('#chat p.sr[aria-live]')).toHaveText('');
-  await expect(page.locator('#chat .landing')).toBeVisible();
-  await expect(page.locator('#chat textarea')).toHaveValue('');
+  await expect(page.locator('#page-chat p.sr[aria-live]')).toHaveText('');
+  await expect(page.locator('#page-chat .landing')).toBeVisible();
+  await expect(page.locator('#page-chat textarea')).toHaveValue('');
 });
 
 // L-2, L-4, review of PR 511: ↵ right after a search was sent, before it answers, opens a row of
@@ -2695,16 +2940,16 @@ test('home-chat-list-enter-waits-for-search', async ({ page }) => {
     };
   });
   await open(page, 'home.html#chat', { width: 900, height: 600 });
-  await expect(page.locator('#chat .answer')).toHaveText('Answer 1');
+  await expect(page.locator('#page-chat .answer')).toHaveText('Answer 1');
   await page.keyboard.press('Meta+n');
-  await expect(page.locator('#chat .landing .recent .thread')).toHaveCount(5);
-  await page.locator('#chat .landing .all').click();
+  await expect(page.locator('#page-chat .landing .recent .thread')).toHaveCount(5);
+  await page.locator('#page-chat .landing .all').click();
   await page.locator('#chat-search input').pressSequentially('piano');
   // The search of the whole word is sent and has not answered.
   await expect.poll(() => page.evaluate(() => window.__mockInvokes.filter((i) => i.cmd === 'chat_search').at(-1)?.args?.query)).toBe('piano');
   await page.keyboard.press('Enter');
   await page.evaluate(() => window.__answerSearch());
-  await expect(page.locator('#chat .answer')).toHaveText('Answer 7');
+  await expect(page.locator('#page-chat .answer')).toHaveText('Answer 7');
   // The recent chats behind a search keep every chat.
   await page.keyboard.press('Meta+n');
   await page.locator('#chat-list-button').click();
@@ -2713,9 +2958,9 @@ test('home-chat-list-enter-waits-for-search', async ({ page }) => {
   // whole word, or the answer goes to an older one and is dropped (it timed out on a slower Mac).
   await expect.poll(() => page.evaluate(() => window.__mockInvokes.filter((i) => i.cmd === 'chat_search').at(-1)?.args?.query)).toBe('garden');
   await page.evaluate(() => window.__answerSearch());
-  await expect(page.locator('#chat [role="listbox"] [role="option"]')).toHaveCount(1);
-  await expect(page.locator('#chat .landing .recent .thread')).toHaveCount(5);
-  await expect(page.locator('#chat .landing .recent .thread').first()).toContainText('About the dentist');
+  await expect(page.locator('#page-chat [role="listbox"] [role="option"]')).toHaveCount(1);
+  await expect(page.locator('#page-chat .landing .recent .thread')).toHaveCount(5);
+  await expect(page.locator('#page-chat .landing .recent .thread').first()).toContainText('About the dentist');
 });
 
 // #1098: a menu whose only item is destructive (Chat's "Delete chat…") draws no separator above
@@ -2734,7 +2979,7 @@ test('home-chat-more-menu-no-lone-separator', async ({ page }) => {
     };
   });
   await open(page, 'home.html#chat/1', { width: 720, height: 480 });
-  await expect(page.locator('#chat .answer').first()).toHaveText('Lima.');
+  await expect(page.locator('#page-chat .answer').first()).toHaveText('Lima.');
   await page.getByRole('button', { name: 'More actions for this chat' }).click();
   const item = page.getByRole('menu', { name: 'Chat actions' }).getByRole('menuitem', { name: 'Delete chat…' });
   await expect(item).toBeVisible();
@@ -2768,20 +3013,20 @@ test('home-chat-thread', async ({ page }) => {
   });
   const turnsAsked = (id) => page.evaluate((id) => window.__mockInvokes.filter((c) => c.cmd === 'chat_turns' && c.args.thread === id).length, id);
   await open(page, 'home.html#chat/1');
-  const list = page.locator('#chat [role="listbox"]');
+  const list = page.locator('#page-chat [role="listbox"]');
   // The list of chats opens from the Chats button (layout amendment, L-2).
   const showList = () => page.locator('#chat-list-button').click();
   await showList();
   await expect(list.locator('.thread.on')).toContainText('Capital of Peru?');
-  await expect(page.locator('#chat .answer').first()).toHaveText('Lima.');
+  await expect(page.locator('#page-chat .answer').first()).toHaveText('Lima.');
   // The user goes to the newer thread; a later card of thread 1 opens it again, with the same
   // address, and the thread left goes as R-20 says with Keep chats off.
   await list.locator('.thread', { hasText: 'Typed later' }).click();
-  await expect(page.locator('#chat .answer').first()).toHaveText('Newer.');
+  await expect(page.locator('#page-chat .answer').first()).toHaveText('Newer.');
   await page.evaluate(() => window.openAt('chat/1'));
   await showList();
   await expect(list.locator('.thread.on')).toContainText('Capital of Peru?');
-  await expect(page.locator('#chat .answer').first()).toHaveText('Lima.');
+  await expect(page.locator('#page-chat .answer').first()).toHaveText('Lima.');
   await expect.poll(() => page.evaluate(() => window.__mockInvokes.filter((c) => c.cmd === 'chat_close').map((c) => c.args.thread))).toContain(2);
   // The card's answer finished after it was opened here: Chat reads the thread again.
   const before = await turnsAsked(1);
@@ -2792,7 +3037,7 @@ test('home-chat-thread', async ({ page }) => {
   await page.evaluate(() => window.openAt('chat/99'));
   await showList();
   await expect(list.locator('.thread.on')).toContainText('Typed later');
-  expect(await layoutProblems(page, '#chat .popover')).toEqual([]);
+  expect(await layoutProblems(page, '#page-chat .popover')).toEqual([]);
   await page.keyboard.press('Escape');
   expect(await layoutProblems(page)).toEqual([]);
 });
@@ -2831,11 +3076,11 @@ test('home-chat-thread-past-200', async ({ page }) => {
         : [],
     };
   });
-  const list = page.locator('#chat [role="listbox"]');
+  const list = page.locator('#page-chat [role="listbox"]');
   const showList = () => page.locator('#chat-list-button').click();
   // AC-1: thread 7 is the 244th newest, past the page of 200.
   await open(page, 'home.html#chat/7');
-  await expect(page.locator('#chat .answer').first()).toHaveText('Answer 7');
+  await expect(page.locator('#page-chat .answer').first()).toHaveText('Answer 7');
   await showList();
   await expect(list.locator('.thread.on')).toHaveCount(1);
   await expect(list.locator('.thread.on')).toContainText('Question 7');
@@ -2851,7 +3096,7 @@ test('home-chat-thread-past-200', async ({ page }) => {
   // Review of PR 771 by the verifier: picking another thread drops the older row at once, so
   // the list is the newest 200 again, without waiting for a reload.
   await list.locator('.thread', { hasText: /^Question 250\b/ }).click();
-  await expect(page.locator('#chat .answer').first()).toHaveText('Answer 250');
+  await expect(page.locator('#page-chat .answer').first()).toHaveText('Answer 250');
   await showList();
   await expect(list.locator('.thread.on')).toContainText('Question 250');
   await expect(list.locator('.thread', { hasText: /^Question 7\b/ })).toHaveCount(0);
@@ -2859,7 +3104,7 @@ test('home-chat-thread-past-200', async ({ page }) => {
   await page.keyboard.press('Escape');
   // AC-2: a thread already deleted opens the newest.
   await page.evaluate(() => window.openAt('chat/9999'));
-  await expect(page.locator('#chat .answer').first()).toHaveText('Answer 250');
+  await expect(page.locator('#page-chat .answer').first()).toHaveText('Answer 250');
   await showList();
   await expect(list.locator('.thread.on')).toContainText('Question 250');
   await expect(list.locator('.thread', { hasText: /^Question 7\b/ })).toHaveCount(0);
@@ -2893,17 +3138,17 @@ test('home-chat-thread-past-200-follow-up', async ({ page }) => {
       },
     };
   });
-  const list = page.locator('#chat [role="listbox"]');
+  const list = page.locator('#page-chat [role="listbox"]');
   const showList = () => page.locator('#chat-list-button').click();
   await open(page, 'home.html#chat/7');
-  await expect(page.locator('#chat .answer').first()).toHaveText('Answer 7');
+  await expect(page.locator('#page-chat .answer').first()).toHaveText('Answer 7');
   const field = page.getByPlaceholder('Ask a follow-up');
   await field.fill('And then?');
   await field.press('Enter');
   await expect.poll(() => page.evaluate(() => window.__mockInvokes.filter((c) => c.cmd === 'chat_threads').length)).toBe(2);
   await showList();
   await list.locator('.thread', { hasText: /^Question 250\b/ }).click();
-  await expect(page.locator('#chat .answer').first()).toHaveText('Answer 250');
+  await expect(page.locator('#page-chat .answer').first()).toHaveText('Answer 250');
   await showList();
   await expect(list.locator('.thread').first()).toContainText('Question 7');
   await expect(list.locator('.thread')).toHaveCount(200);
@@ -2932,9 +3177,9 @@ test('home-chat-list-keys', async ({ page }) => {
   });
   await open(page, 'home.html#chat');
   const button = page.locator('#chat-list-button');
-  const list = page.locator('#chat [role="listbox"]');
+  const list = page.locator('#page-chat [role="listbox"]');
   const search = page.locator('#chat-search input');
-  await expect(page.locator('#chat .answer')).toHaveText('Answer 1');
+  await expect(page.locator('#page-chat .answer')).toHaveText('Answer 1');
 
   // A combobox over a listbox, the active row named by aria-activedescendant.
   await button.click();
@@ -2951,7 +3196,7 @@ test('home-chat-list-keys', async ({ page }) => {
   // A click on a day label keeps the list; a click outside closes it.
   await list.locator('h2').first().click();
   await expect(list).toHaveCount(1);
-  await page.locator('#chat h1').click();
+  await page.locator('#page-chat h1').click();
   await expect(list).toHaveCount(0);
   // Tab out of the search closes the list too, so Esc never meets a list left open.
   await button.click();
@@ -2962,21 +3207,21 @@ test('home-chat-list-keys', async ({ page }) => {
   await search.pressSequentially('piano');
   await page.keyboard.press('Enter');
   await expect(list).toHaveCount(0);
-  await expect(page.locator('#chat .answer')).toHaveText('Answer 7');
+  await expect(page.locator('#page-chat .answer')).toHaveText('Answer 7');
   // ⌘N closes an open list and starts a new question; more than five chats offer All chats….
   await button.click();
   await page.keyboard.press('Meta+n');
   await expect(list).toHaveCount(0);
-  await expect(page.locator('#chat .landing .recent .thread')).toHaveCount(5);
+  await expect(page.locator('#page-chat .landing .recent .thread')).toHaveCount(5);
   // Already in a new question: its button rests; the send button is the page's one violet action.
   await expect(page.getByRole('button', { name: 'New question (⌘N)' })).toBeDisabled();
-  await page.locator('#chat .landing .all').click();
+  await page.locator('#page-chat .landing .all').click();
   await expect(list.locator('[role="option"]')).toHaveCount(7);
   await page.keyboard.press('Escape');
   await expect(button).toBeFocused();
 
   // The field grows line by line up to six lines, then scrolls.
-  const textarea = page.locator('#chat textarea');
+  const textarea = page.locator('#page-chat textarea');
   const one = (await textarea.boundingBox()).height;
   await textarea.fill('1\n2\n3');
   await textarea.dispatchEvent('input');
@@ -2994,22 +3239,22 @@ test('home-chat-list-keys', async ({ page }) => {
   await textarea.fill('');
   await textarea.dispatchEvent('input');
   await page.setViewportSize({ width: 720, height: 480 });
-  await page.locator('#chat .landing .recent .thread').first().click();
+  await page.locator('#page-chat .landing .recent .thread').first().click();
   expect(await layoutProblems(page)).toEqual([]);
   await button.click();
-  const box = await page.locator('#chat .popover').boundingBox();
+  const box = await page.locator('#page-chat .popover').boundingBox();
   expect(box.y + box.height).toBeLessThanOrEqual(480);
   expect(box.x).toBeGreaterThanOrEqual(0);
-  expect(await layoutProblems(page, '#chat .popover')).toEqual([]);
+  expect(await layoutProblems(page, '#page-chat .popover')).toEqual([]);
   await expect(page).toHaveScreenshot('home-chat-narrow.png');
   // At every size the list's right edge lines up with the Chats button's, and it opens below the
   // header's buttons, never over them (style coordinator, PR 511).
   for (const size of [{ width: 720, height: 480 }, { width: 900, height: 600 }, { width: 1400, height: 800 }]) {
     await page.setViewportSize(size);
     const b = await button.boundingBox();
-    const pop = await page.locator('#chat .popover').boundingBox();
+    const pop = await page.locator('#page-chat .popover').boundingBox();
     expect(Math.abs(pop.x + pop.width - (b.x + b.width))).toBeLessThan(1);
-    for (const control of await page.locator('#chat header .tools > *').all()) {
+    for (const control of await page.locator('#page-chat header .tools > *').all()) {
       const c = await control.boundingBox();
       if (c) expect(pop.y).toBeGreaterThanOrEqual(c.y + c.height);
     }
@@ -3055,8 +3300,8 @@ test('home-commands', async ({ page }) => {
     };
   });
   await open(page, 'home.html#commands');
-  const rows = page.locator('#commands .row');
-  await expect(page.locator('#commands h2').first()).toHaveText(/Today/);
+  const rows = page.locator('#page-commands .row');
+  await expect(page.locator('#page-commands h2').first()).toHaveText(/Today/);
   await expect(rows).toHaveCount(4);
   await expect(rows.nth(0)).toContainText('remind me to call the dentist');
   await expect(rows.nth(0)).toContainText('Task · Call the dentist');
@@ -4523,9 +4768,9 @@ test('sheet-pieces-are-home-pieces', async ({ page }) => {
   const homeMeetShot = await homeMeet.screenshot();
   await page.goto('home.html#chat');
   await page.waitForLoadState('networkidle');
-  const homeQuestion = await page.locator('#chat [data-piece="chat-turn"] .question').first().screenshot();
-  const homeAnswer = await page.locator('#chat [data-piece="chat-turn"] .answer').nth(1).screenshot();
-  const answerW = await width(page.locator('#chat [data-piece="chat-turn"]').nth(1));
+  const homeQuestion = await page.locator('#page-chat [data-piece="chat-turn"] .question').first().screenshot();
+  const homeAnswer = await page.locator('#page-chat [data-piece="chat-turn"] .answer').nth(1).screenshot();
+  const answerW = await width(page.locator('#page-chat [data-piece="chat-turn"]').nth(1));
   // A History row's text and app (review of PR 425), on a plain background: History's rows are
   // cards and the sheet's are not, so only the piece's own drawing is compared.
   const plain = '.row, .dictation { background: transparent !important; }';
@@ -4533,7 +4778,7 @@ test('sheet-pieces-are-home-pieces', async ({ page }) => {
   await page.waitForLoadState('networkidle');
   await page.addStyleTag({ content: plain });
   await page.mouse.move(0, 0);
-  const homeBody = page.locator('#history .row[data-id="14"] .body');
+  const homeBody = page.locator('#page-history .row[data-id="14"] .body');
   const bodyW = await width(homeBody);
   const homeBodyShot = await homeBody.screenshot();
 
@@ -5525,6 +5770,58 @@ test('calendar-hour-window-shift', async ({ page }) => {
   await expect.poll(start).toBe(8);
 });
 
+// #1191 AC-6, AC-7 (R-3c, kept with AC-21 and AC-22): a trackpad scroll of less than an hour moves
+// the hours and the items by as many points while the gesture lasts, drawing only what the grid
+// shows; when it ends the window settles on the nearer whole hour; at 00:00 it does not move up.
+test('calendar-hour-window-smooth-scroll', async ({ page }) => {
+  await openWeekAt(page, '2026-11-27T11:20:00+01:00');
+  // The clock held, so the gesture's end comes only when the test says.
+  await page.clock.pauseAt(new Date('2026-11-27T11:20:30+01:00'));
+  const { hour } = await hourWindow(page);
+  const drawn = () => page.locator('.grid').evaluate((g) => ({
+    room: g.clientHeight,
+    labels: Object.fromEntries([...g.querySelectorAll('.hour')].map((el) => [el.textContent, parseFloat(el.style.top)])),
+    blocks: [...g.querySelectorAll('.block')].map((el) => ({ key: el.dataset.key, top: parseFloat(el.style.top), height: parseFloat(el.style.height) })),
+  }));
+  const rest = await drawn();
+  expect(rest.labels['09:00']).toBeCloseTo(hour, 1);
+  await page.locator('.grid').hover();
+  const delta = Math.round(hour * 0.4);
+  await page.mouse.wheel(0, delta);
+  // Mid-gesture: still the 08:00 window, everything drawn `delta` points higher, nothing outside.
+  await expect.poll(() => drawn().then((d) => d.labels['09:00'])).toBeCloseTo(hour - delta, 0);
+  const mid = await drawn();
+  expect((await hourWindow(page)).start).toBe(8);
+  for (const top of Object.values(mid.labels)) expect(top > 0 && top < mid.room).toBe(true);
+  for (const b of mid.blocks) {
+    expect(b.top).toBeGreaterThanOrEqual(-0.5);
+    expect(b.top + b.height).toBeLessThanOrEqual(mid.room + 0.5);
+    const before = rest.blocks.find((r) => r.key === b.key);
+    if (before && before.top >= delta && before.top + before.height <= rest.room) expect(b.top).toBeCloseTo(before.top - delta, 0);
+  }
+  // The gesture ends: 0.4 of an hour settles back on 08:00.
+  await page.clock.runFor(1000);
+  await expect.poll(() => drawn().then((d) => d.labels['09:00'])).toBeCloseTo(hour, 1);
+  expect((await hourWindow(page)).start).toBe(8);
+  // 0.6 of an hour settles on the next one.
+  await page.mouse.wheel(0, Math.round(hour * 0.6));
+  await page.clock.runFor(1000);
+  await expect.poll(start(page)).toBe(9);
+  expect((await drawn()).labels['10:00']).toBeCloseTo(hour, 1);
+  // At 00:00 a scroll up moves nothing.
+  for (let i = 0; i < 12; i++) await page.keyboard.press('Shift+ArrowUp');
+  expect((await hourWindow(page)).start).toBe(0);
+  // Read once the grid has handled the wheel (a listener added after the grid's own runs after
+  // it), so the check cannot pass by reading before the event lands.
+  await page.locator('.grid').evaluate((g) => { window.__wheeled = new Promise((done) => g.addEventListener('wheel', () => done(), { once: true })); });
+  await page.mouse.wheel(0, -delta);
+  await page.evaluate(() => window.__wheeled);
+  expect((await drawn()).labels['01:00']).toBeCloseTo(hour, 1);
+  await page.clock.runFor(1000);
+  expect((await hourWindow(page)).start).toBe(0);
+});
+const start = (page) => () => hourWindow(page).then((w) => w.start);
+
 // AC-23 (R-3d, R-22a): items wholly outside the window are counted at the column's edge, not drawn;
 // one partly inside is cut at the edge; a note shows its nearest item; ↓ to a hidden item shows it.
 test('calendar-hour-window-hidden', async ({ page }) => {
@@ -5905,7 +6202,7 @@ test('calendar-week-keys-in-a-field', async ({ page }) => {
   await page.evaluate(() => {
     const field = document.createElement('input');
     field.id = 'probe';
-    document.querySelector('#calendar').append(field);
+    document.querySelector('#page-calendar').append(field);
     field.focus();
   });
   for (const key of ['d', 'w', 't', 'j', 'k']) await page.keyboard.press(key);
@@ -5983,21 +6280,26 @@ test('calendar-sync-end-refetches-the-shown-range', async ({ page }) => {
 });
 
 // R-14, R-22: leaving Calendar before Rust has said which view to open starts nothing after:
-// no read, no fetch, no timer.
+// no read, no fetch, no timer. The view's answer is held until Calendar is gone, never for a fixed
+// time: on the hosted Mac (approval run 50952405970) the leave came after a 1.5 s answer, and the
+// week's cache read then was right, made while Calendar was still open.
 test('calendar-quick-leave-starts-nothing', async ({ page }) => {
   await page.addInitScript((sections) => {
     window.__mockOverrides = {
       home_sections: sections,
-      calendar_view_get: () => new Promise((done) => setTimeout(() => done('week'), 1500)),
+      calendar_view_get: () => new Promise((done) => { window.__answerView = done; }),
     };
   }, withCalendar);
   await page.clock.setFixedTime(new Date('2026-11-27T09:30:00+01:00'));
   await page.setViewportSize({ width: 1100, height: 800 });
   await page.goto('home.html#calendar');
-  await expect(page.locator('#calendar')).toHaveCount(1);
+  await expect(page.locator('#page-calendar')).toHaveCount(1);
+  await expect.poll(() => page.evaluate(() => typeof window.__answerView)).toBe('function');
   await page.locator('nav a[data-id="history"]').click();
-  await expect(page.locator('#calendar')).toHaveCount(0);
-  await page.waitForTimeout(2000);
+  await expect(page.locator('#page-calendar')).toHaveCount(0);
+  await page.evaluate(() => window.__answerView('week'));
+  // Longer than the wait before a fetch (300 ms), so a timer started now would have fired.
+  await page.waitForTimeout(1000);
   expect(await calendarCalls(page)).toEqual([]);
 });
 
@@ -6213,7 +6515,7 @@ test('calendar-week-failed-read-is-not-loading', async ({ page }) => {
   await open(page, 'home.html#calendar', { width: 1100, height: 800 });
   await expect(page.locator('.week .block').first()).toBeVisible();
   await page.keyboard.press('ArrowRight');
-  await expect(page.locator('#calendar .error')).toContainText('Could not read the calendar');
+  await expect(page.locator('#page-calendar .error')).toContainText('Could not read the calendar');
   await expect(page.locator('.week .head .date')).toHaveText(['30', '1', '2', '3', '4', '5', '6']);
   await expect(page.locator('.grid .loading')).toHaveCount(0);
   await expect(page.locator('#calendar-status')).toHaveCount(0);

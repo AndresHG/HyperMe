@@ -24,14 +24,18 @@
     actions?: Snippet;
   } = $props();
 
-  /** Plain text with its links: never HTML (R-18). */
+  /** Plain text with its links: never HTML (R-18). A link stops before a sentence's `.`, `,`,
+   * `:`, `;`, `?` or `!` at its end (#1161); `panel_chat::links` keeps the same rule, and both
+   * tests read `chat-links.json`. */
   function pieces(text: string): { text: string; href?: string }[] {
     const out: { text: string; href?: string }[] = [];
     let at = 0;
     for (const m of text.matchAll(/https?:\/\/[^\s<>"')\]]+/g)) {
+      const href = m[0].replace(/[.,:;?!]+$/, '');
+      if (/^https?:\/\/$/.test(href)) continue;
       if (m.index > at) out.push({ text: text.slice(at, m.index) });
-      out.push({ text: m[0], href: m[0] });
-      at = m.index + m[0].length;
+      out.push({ text: href, href });
+      at = m.index + href.length;
     }
     if (at < text.length) out.push({ text: text.slice(at) });
     return out;
