@@ -17,11 +17,14 @@ use hyperme_platform::agent::{self, NotStarted, Say};
 use tauri::{AppHandle, Manager};
 use tokio::sync::mpsc;
 
-use super::{ALREADY_RUNNING, Ready, Step, Told, Watch, failure_view, start_view, stopped_view};
+use super::{
+    ALREADY_RUNNING, Next, Quick, Ready, Step, Told, Watch, failure_view, gives_back,
+    no_reply_view, start_view, stopped_view,
+};
 use crate::mail_draft::{self, DraftCard, Target, failed_view, label_of};
 use crate::pill::CommandView;
 use crate::runtime;
-use crate::voice_commands::{self, End, Said, Step as Command};
+use crate::voice_commands::{Said, Step as Command};
 
 /// The record of the contract check (R-12), and the process of the run that lives (R-43), in
 /// HyperMe's data folder.
@@ -36,8 +39,6 @@ static ONE_RUN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// HyperMe is ending: no run starts any more.
 static ENDING: AtomicBool = AtomicBool::new(false);
-
-type Next = (Command, CommandView);
 
 /// At launch: ends the run a crash left behind (R-43). No run starts until that is done.
 pub fn launch(app: &AppHandle) {
@@ -64,18 +65,18 @@ pub fn quit(data: &Path) {
     }
 }
 
-/// ⌘↵ or Deep draft on a quick Draft's card: the start card, unless the card was closed or
-/// another came while Claude Code was looked at.
-pub fn pressed(app: &AppHandle, card: DraftCard, mut said: Said) {
+/// ⌘↵ or Deep draft on a quick Draft's card: the start card. When that card was closed, or
+/// another came, while Claude Code was looked at, the quick draft comes back instead.
+pub fn pressed(app: &AppHandle, quick: Quick, mut said: Said) {
     let app = app.clone();
     let seen = runtime::shown_now(&app);
     said.steps.push("Deep draft".to_owned());
     tauri::async_runtime::spawn(async move {
-        let next = start_card(&app, card.target, said).await;
+        let (step, view) = start_card(&app, quick, said).await;
         if runtime::card_still_shown(&app, seen) {
-            runtime::show_command_card(&app, next.0, next.1);
-        } else {
-            voice_commands::dropped(&app, next.0);
+            runtime::show_command_card(&app, step, view);
+        } else if let Ok((step, view)) = gives_back(step) {
+            runtime::quick_draft_back(&app, step, view);
         }
     });
 }
@@ -83,18 +84,28 @@ pub fn pressed(app: &AppHandle, card: DraftCard, mut said: Said) {
 /// Enter on a deep draft's card.
 pub async fn main(app: &AppHandle, step: Step, said: Said) -> Option<Next> {
     match step {
-        Step::Failed(target) | Step::Stopped(target) => Some(start_card(app, target, said).await),
-        Step::Start(target, told) => {
-            let Some(id) = runtime::draft_write_begins(app, &target.account) else {
-                voice_commands::ended(app, End::Dropped, &said, None);
-                let mut view = runtime::writing_view(app);
-                view.note = Some(ALREADY_RUNNING.to_owned());
-                return Some((Command::Notice(None), view));
+        Step::Failed(quick) => Some(start_card(app, quick, said).await),
+        Step::Says(quick) => Some(quick.back(said)),
+        Step::Start(quick, told) => {
+            let Some(id) = runtime::draft_write_begins(app, &quick.target().account) else {
+                return Some(quick.noted(ALREADY_RUNNING).back(said));
             };
-            let (step, mut view) = run(app, id, target, *told, said).await;
+            let (step, mut view) = run(app, id, quick, *told, said).await;
             view.write = std::num::NonZeroU64::new(id);
             Some((step, view))
         }
+    }
+}
+
+/// 1 to 4 on the start card: that project is the chosen one (R-4a). Nothing starts.
+pub fn pick(step: Step, said: Said, n: u8) -> Next {
+    match step {
+        Step::Start(quick, mut told) => {
+            told.pick(n);
+            let view = start_view(&told.projects, told.chosen, &Ready::Yes(told.sign_in));
+            (deep(Step::Start(quick, told), said), view)
+        }
+        step => step.into_quick().back(said),
     }
 }
 
@@ -105,52 +116,58 @@ fn deep(step: Step, said: Said) -> Command {
     }
 }
 
-/// The first project of the config, while the switch is on.
-fn project(app: &AppHandle) -> Result<(Option<String>, DeepProject), String> {
+/// The projects of the config, at least one, while the switch is on.
+fn projects(app: &AppHandle) -> Result<(Option<String>, Vec<DeepProject>), String> {
     let config = runtime::config(app).map_err(|e| e.to_string())?;
-    project_of(&config)
+    projects_of(&config)
 }
 
-fn project_of(config: &Config) -> Result<(Option<String>, DeepProject), String> {
-    let project = config.deep_runs.usable().first().cloned();
-    let project = project.ok_or("Deep tasks are off, or have no project, in the config")?;
-    Ok((config.deep_runs.claude_path.clone(), project))
+fn projects_of(config: &Config) -> Result<(Option<String>, Vec<DeepProject>), String> {
+    let projects = config.deep_runs.usable().to_vec();
+    if projects.is_empty() {
+        return Err("Deep tasks are off, or have no project, in the config".to_owned());
+    }
+    Ok((config.deep_runs.claude_path.clone(), projects))
 }
 
-async fn start_card(app: &AppHandle, target: Target, said: Said) -> Next {
-    let (given, project) = match project(app) {
+async fn start_card(app: &AppHandle, quick: Quick, said: Said) -> Next {
+    let (given, projects) = match projects(app) {
         Ok(found) => found,
-        Err(why) => return off(app, said, &why),
+        Err(why) => return off(quick, said, &why),
     };
     let ready = match account(app) {
         Some(account) => look(&checked(app), &account, given.as_deref()).await.0,
         None => Ready::Missing,
     };
-    told(app, target, project, &ready, said)
+    told(quick, projects, 0, &ready, said)
 }
 
-fn told(app: &AppHandle, target: Target, project: DeepProject, ready: &Ready, said: Said) -> Next {
-    let view = start_view(&project, ready);
-    match ready {
+fn told(
+    quick: Quick,
+    projects: Vec<DeepProject>,
+    chosen: usize,
+    ready: &Ready,
+    said: Said,
+) -> Next {
+    let view = start_view(&projects, chosen, ready);
+    let step = match *ready {
         Ready::Yes(sign_in) if view.main.is_some() => {
-            let sign_in = *sign_in;
-            let told = Box::new(Told { project, sign_in });
-            (deep(Step::Start(target, told), said), view)
+            let told = Told {
+                projects,
+                chosen,
+                sign_in,
+            };
+            Step::Start(quick, Box::new(told))
         }
-        _ => {
-            // Nothing to start: the card only says why.
-            voice_commands::ended(app, End::Failed, &said, None);
-            (Command::Notice(None), view)
-        }
-    }
+        // Nothing to start: the card only says why.
+        _ => Step::Says(quick),
+    };
+    (deep(step, said), view)
 }
 
-fn off(app: &AppHandle, said: Said, why: &str) -> Next {
-    voice_commands::ended(app, End::Failed, &said, None);
-    (
-        Command::Notice(None),
-        failed_view("No deep draft", why, false),
-    )
+fn off(quick: Quick, said: Said, why: &str) -> Next {
+    let view = failed_view("No deep draft", why, false);
+    (deep(Step::Says(quick), said), view)
 }
 
 /// A path of the config's, whose `~/` is the home folder.
@@ -209,7 +226,7 @@ async fn as_told(
     told: &Told,
 ) -> Result<(PathBuf, String), Not> {
     let (ready, program) = look(record, account, given).await;
-    let same = *project == told.project && ready == Ready::Yes(told.sign_in);
+    let same = project == told.project() && ready == Ready::Yes(told.sign_in);
     program.filter(|_| same).ok_or(Not::Changed(ready))
 }
 
@@ -251,14 +268,19 @@ enum Not {
 }
 
 /// The run `id`, from Enter to the card with its reply.
-async fn run(app: &AppHandle, id: u64, target: Target, was: Told, said: Said) -> Next {
-    let (given, project) = match project(app) {
+async fn run(app: &AppHandle, id: u64, quick: Quick, was: Told, said: Said) -> Next {
+    let (given, projects) = match projects(app) {
         Ok(found) => found,
-        Err(why) => return off(app, said, &why),
+        Err(why) => return off(quick, said, &why),
     };
+    // One that is not there any more, or changed, is not what the card told: it shows again.
+    let same = projects.iter().position(|project| project == was.project());
+    let chosen = same.unwrap_or(0);
+    let project = projects[chosen].clone();
+    let target = quick.target().clone();
     let (say, mut heard) = mpsc::channel(32);
     let weak = say.downgrade();
-    let running = Running::start(app, id, &project.name, say);
+    let running = Running::start(app, id, &project.name, say, (quick, said));
     let went = tokio::select! {
         biased;
         // Nothing is said before the run listens but that it is over.
@@ -267,62 +289,55 @@ async fn run(app: &AppHandle, id: u64, target: Target, was: Told, said: Said) ->
     };
     let went = match went {
         Ok((spec, connector, read)) => {
-            let limit = Duration::from_secs(u64::from(project.time_limit_min) * 60);
-            let record = runtime::data_dir(app).join(RUNNING);
+            // With words of their own the user asked for a reply.
+            let may_be_none = target.chat.is_none();
+            let data = runtime::data_dir(app);
             let drawn: Drawn<'_> = (&running.watch, &|| running.draw());
-            drive(spec, limit, &project, &record, drawn, weak, &mut heard)
+            drive(spec, may_be_none, &project, &data, drawn, weak, &mut heard)
                 .await
-                .map(|reply| (reply, connector, read))
+                .map(|result| (result, connector, read))
         }
         Err(not) => Err(not),
     };
     let watch = running.end();
+    let Some((quick, said)) = runtime::deep_run_ends(app, id) else {
+        // The quick draft came back, or ended, where it was stopped: this result is not wanted.
+        tracing::info!("deep draft: stopped");
+        return (Command::Notice(None), stopped_view());
+    };
+    let failed = |quick: Quick, view: CommandView| {
+        let why = view.lines.first().map_or("", String::as_str);
+        let quick = quick.noted(&format!("{}. {why}", view.title));
+        (deep(Step::Failed(quick), said.clone()), view)
+    };
     match went {
-        Ok((reply, connector, read)) => {
+        Ok((deep::Answer::Reply(reply), connector, read)) => {
             tracing::info!("deep draft: a reply");
-            finished(app, target, said, connector, read, reply, watch)
+            let body = reply.body.clone();
+            let card = card_of(target, connector, read, reply, watch);
+            match mail_draft::rebuilt(app, &card) {
+                Ok(view) => {
+                    if let Some(chat) = &card.target.chat {
+                        let mail = crate::mail_summary::mail_of(&card.target);
+                        crate::mail_summary::shown(chat.thread, &mail, &body);
+                    }
+                    let step = mail_draft::Step::Card(Box::new(card));
+                    let said = Some(said);
+                    (Command::Mail { step, said }, view)
+                }
+                Err(why) => off(quick, said, &why),
+            }
         }
-        Err(Not::Stopped) => {
-            tracing::info!("deep draft: stopped");
-            // Said already where it was stopped: this result is no longer wanted.
-            (deep(Step::Stopped(target), said), stopped_view())
+        Ok((deep::Answer::NoReply(why), _, read)) => {
+            tracing::info!("deep draft: no reply needed");
+            let quick = quick.noted(mail_draft::NO_REPLY_LINE);
+            (deep(Step::Says(quick), said), no_reply_view(&read, &why))
         }
-        Err(Not::Changed(ready)) => told(app, target, project, &ready, said),
-        Err(Not::View(view)) => (deep(Step::Failed(target), said), *view),
-        Err(Not::Before(why)) => (
-            deep(Step::Failed(target), said),
-            failed_view("No deep draft", &why, true),
-        ),
-    }
-}
-
-/// The Draft card with the reply, as a quick draft's but for its header and its notes.
-fn finished(
-    app: &AppHandle,
-    target: Target,
-    said: Said,
-    connector: String,
-    read: ReadForReply,
-    reply: deep::DeepReply,
-    watch: Watch,
-) -> Next {
-    if let Some(chat) = &target.chat {
-        crate::mail_summary::shown(
-            chat.thread,
-            &crate::mail_summary::mail_of(&target),
-            &reply.body,
-        );
-    }
-    let card = card_of(target, connector, read, reply, watch);
-    match mail_draft::rebuilt(app, &card) {
-        Ok(view) => (
-            Command::Mail {
-                step: mail_draft::Step::Card(Box::new(card)),
-                said: Some(said),
-            },
-            view,
-        ),
-        Err(why) => off(app, said, &why),
+        // HyperMe is ending.
+        Err(Not::Stopped) => quick.stopped(said),
+        Err(Not::Changed(ready)) => told(quick, projects, chosen, &ready, said),
+        Err(Not::View(view)) => failed(quick, *view),
+        Err(Not::Before(why)) => failed(quick, failed_view("No deep draft", &why, true)),
     }
 }
 
@@ -418,16 +433,18 @@ async fn prepare(
 /// What the running card shows, and what draws it again.
 type Drawn<'a> = (&'a Mutex<Watch>, &'a (dyn Fn() + Sync));
 
-/// The run itself, once the one before is gone.
+/// The run itself, once the one before is gone. `may_be_none`: that the mail needs no reply is an
+/// answer (R-44). `data` is HyperMe's data folder.
 async fn drive(
     spec: RunSpec,
-    limit: Duration,
+    may_be_none: bool,
     project: &DeepProject,
-    record: &Path,
+    data: &Path,
     (watch, draw): Drawn<'_>,
     say: mpsc::WeakSender<Say>,
     heard: &mut mpsc::Receiver<Say>,
-) -> Result<deep::DeepReply, Not> {
+) -> Result<deep::Answer, Not> {
+    let program = (spec.program.clone(), spec.version.clone());
     let claude = Claude::new(spec).map_err(|error| Not::Before(error.to_string()))?;
     let _one = tokio::select! {
         biased;
@@ -437,6 +454,9 @@ async fn drive(
     if ENDING.load(Ordering::SeqCst) {
         return Err(Not::Stopped);
     }
+    // The run before may have taken a while to go.
+    still(&data.join(CHECKED), &program)?;
+    let limit = Duration::from_secs(u64::from(project.time_limit_min) * 60);
     let mut last = None;
     let mut tell = |action: Action| match action {
         Action::Step(step) => {
@@ -457,7 +477,7 @@ async fn drive(
         Action::Stopped => last = Some(Err(Not::Stopped)),
         Action::Done(result) => {
             last = Some(
-                deep::reply(&result.0)
+                deep::answer(&result.0, may_be_none)
                     .ok_or_else(|| Not::View(Box::new(failure_view(Failure::NoResult, project)))),
             );
         }
@@ -467,7 +487,7 @@ async fn drive(
         }
         Action::Write(_) | Action::Kill | Action::Close | Action::Hide => {}
     };
-    let started = agent::drive(claude, limit, record, heard, &mut tell).await;
+    let started = agent::drive(claude, limit, &data.join(RUNNING), heard, &mut tell).await;
     if let Err(error) = started {
         let (kind, words) = match error {
             NotStarted::Unguarded => ("unguarded", "HyperMe can't guard this run"),
@@ -490,11 +510,17 @@ struct Running {
 }
 
 impl Running {
-    fn start(app: &AppHandle, id: u64, project: &str, say: mpsc::Sender<Say>) -> Running {
+    fn start(
+        app: &AppHandle,
+        id: u64,
+        project: &str,
+        say: mpsc::Sender<Say>,
+        quick: (Quick, Said),
+    ) -> Running {
         let watch = Watch::new(project);
         let started = Instant::now();
         // Shown first: kept without it when the user closed the card at once.
-        runtime::deep_run_begins(app, id, say, watch.view(Duration::ZERO));
+        runtime::deep_run_begins(app, id, say, watch.view(Duration::ZERO), quick);
         let watch = Arc::new(Mutex::new(watch));
         let ticks = {
             let (app, watch) = (app.clone(), Arc::clone(&watch));

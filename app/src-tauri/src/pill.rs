@@ -899,6 +899,9 @@ pub struct CommandView {
     pub lines: Vec<String>,
     /// The choices of a choice card, keyed 1, 2, 3.
     pub options: Vec<String>,
+    /// The one of them, from 1, that the main button acts on: a deep draft's project (spec 507
+    /// R-4a). A key only moves it.
+    pub chosen: Option<u8>,
     /// The main button's word: Undo, Paste as text, Save, Create issue.
     pub main: Option<String>,
     /// The second button's word: Paste as text on a best guess.
@@ -1307,6 +1310,8 @@ pub enum Kept {
     Message,
     /// The parked Draft.
     Draft,
+    /// The running line of a deep draft (spec 507 R-45).
+    Run,
     /// A waiting fallback notice.
     Notice,
 }
@@ -1314,7 +1319,8 @@ pub enum Kept {
 /// The pick of `after_kept_panel`: nothing during a dictation; with the parked Draft's own
 /// "Writing a draft…" state on the panel (`parked_writing_shown`), only that Draft, in its place
 /// (spec 577 R-7c, A5); otherwise, with neither the sheet nor a card on the panel, a kept
-/// message, then the parked Draft, then a fallback notice ([`notice_waits`]). An empty panel
+/// message, then the parked Draft, or the deep draft that runs (`run`), then a fallback notice
+/// ([`notice_waits`]). An empty panel
 /// counts, so a Draft whose writing state a dictation's message replaced still rises (W1).
 #[cfg(target_os = "macos")]
 pub fn kept_pick(
@@ -1323,6 +1329,7 @@ pub fn kept_pick(
     parked_writing_shown: bool,
     message: bool,
     parked: bool,
+    run: bool,
     notice: bool,
 ) -> Option<Kept> {
     if busy {
@@ -1335,6 +1342,8 @@ pub fn kept_pick(
         Some(Kept::Message)
     } else if parked {
         Some(Kept::Draft)
+    } else if run {
+        Some(Kept::Run)
     } else {
         notice.then_some(Kept::Notice)
     }
@@ -1355,12 +1364,14 @@ pub enum Freed {
 /// parked; then, only when the panel was closed (`closed`, not a dictation's pill in its place),
 /// what a card kept, and failing that the held card. `None`: the panel rests.
 #[cfg(target_os = "macos")]
+#[allow(clippy::too_many_arguments)]
 pub fn panel_freed(
     sheet_ended: bool,
     closed: bool,
     busy: bool,
     message: bool,
     parked: bool,
+    run: bool,
     notice: bool,
     held: bool,
 ) -> Option<Freed> {
@@ -1371,7 +1382,7 @@ pub fn panel_freed(
     if !closed {
         return None;
     }
-    if kept_pick(busy, None, false, message, parked, notice).is_some() {
+    if kept_pick(busy, None, false, message, parked, run, notice).is_some() {
         Some(Freed::Kept)
     } else {
         rises.then_some(Freed::Held)
@@ -1853,6 +1864,10 @@ impl Card {
                         .collect(),
                     CommandStep::Notice => vec![],
                 };
+                // Spec 507 R-4a: the start card's projects.
+                if view.chosen.is_some() {
+                    keys.extend((1..=view.options.len().min(9) as u8).map(CardKey::Digit));
+                }
                 // Paste as text on a card whose words no History entry keeps (R-20, R-21).
                 if view.second.is_some() && view.step != CommandStep::Confirm {
                     keys.push(CardKey::CmdReturn);
@@ -1935,7 +1950,7 @@ impl Card {
                     Some(CardAnswer::CommandMain)
                 }
                 (_, CardKey::CmdReturn) if view.second.is_some() => Some(CardAnswer::CommandSecond),
-                (CommandStep::Choose, CardKey::Digit(n))
+                (CommandStep::Choose | CommandStep::Confirm, CardKey::Digit(n))
                     if (1..=view.options.len()).contains(&usize::from(n)) =>
                 {
                     Some(CardAnswer::Pick(n))
@@ -3384,6 +3399,7 @@ mod level_tests {
                 working: None,
                 tone: crate::pill::Tone::Plain,
                 keys_until: None,
+                chosen: None,
                 write: None,
             })
         };
@@ -3839,6 +3855,7 @@ mod draft_card_tests {
             working: None,
             tone: crate::pill::Tone::Plain,
             keys_until: None,
+            chosen: None,
             write: None,
         })
     }
@@ -4224,7 +4241,7 @@ mod draft_card_tests {
         holder = holder.after_view_change().released(AskBox);
         assert_eq!(holder, Nobody);
         let closed = |sheet_ended, parked, held| {
-            panel_freed(sheet_ended, true, false, false, parked, false, held)
+            panel_freed(sheet_ended, true, false, false, parked, false, false, held)
         };
         assert_eq!(
             closed(true, true, true),
@@ -4239,7 +4256,7 @@ mod draft_card_tests {
         assert_eq!(closed(false, false, false), None);
         // A dictation's pill in its place (not a close) restores nothing.
         assert_eq!(
-            panel_freed(false, false, false, false, true, false, true),
+            panel_freed(false, false, false, false, true, false, false, true),
             None
         );
     }
@@ -4427,31 +4444,47 @@ mod draft_card_tests {
     #[test]
     fn ac6_577_the_parked_draft_replaces_its_own_writing_state() {
         assert_eq!(
-            kept_pick(false, Some("card"), true, true, true, true),
+            kept_pick(false, Some("card"), true, true, true, false, true),
             Some(Kept::Draft)
         );
-        assert_eq!(kept_pick(true, Some("card"), true, true, true, true), None);
         assert_eq!(
-            kept_pick(false, Some("card"), false, true, true, true),
+            kept_pick(true, Some("card"), true, true, true, false, true),
             None
         );
         assert_eq!(
-            kept_pick(false, Some("sheet"), false, true, true, true),
+            kept_pick(false, Some("card"), false, true, true, false, true),
             None
         );
         assert_eq!(
-            kept_pick(false, None, false, true, true, true),
+            kept_pick(false, Some("sheet"), false, true, true, false, true),
+            None
+        );
+        assert_eq!(
+            kept_pick(false, None, false, true, true, false, true),
             Some(Kept::Message)
         );
         assert_eq!(
-            kept_pick(false, None, false, false, true, true),
+            kept_pick(false, None, false, false, true, false, true),
             Some(Kept::Draft)
         );
         assert_eq!(
-            kept_pick(false, None, false, false, false, true),
+            kept_pick(false, None, false, false, false, false, true),
             Some(Kept::Notice)
         );
-        assert_eq!(kept_pick(false, None, false, false, false, false), None);
+        assert_eq!(
+            kept_pick(false, None, false, false, false, false, false),
+            None
+        );
+        // Spec 507 AC-63 (R-45): a deep draft's running line comes back once the panel is free, after
+        // a message, and never over the sheet, a card or a dictation.
+        let run = |busy, kind, message| kept_pick(busy, kind, false, message, false, true, true);
+        assert_eq!(run(false, None, false), Some(Kept::Run));
+        assert_eq!(run(false, None, true), Some(Kept::Message));
+        assert_eq!(run(false, Some("card"), false), None);
+        assert_eq!(run(false, Some("sheet"), false), None);
+        assert_eq!(run(true, None, false), None);
+        let freed = |closed| panel_freed(false, closed, false, false, false, true, false, false);
+        assert_eq!((freed(true), freed(false)), (Some(Freed::Kept), None));
     }
 
     /// Spec 577 AC-10 (R-8f as amended): cards that rise on their own wait while the sheet or a

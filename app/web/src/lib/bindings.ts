@@ -1047,6 +1047,11 @@ export type CommandCard_Deserialize = {
 	lines: string[],
 	/**  The choices of a choice card, keyed 1, 2, 3. */
 	options: string[],
+	/**
+	 *  The one of them, from 1, that the main button acts on: a deep draft's project (spec 507
+	 *  R-4a). A key only moves it.
+	 */
+	chosen?: number | null,
 	/**  The main button's word: Undo, Paste as text, Save, Create issue. */
 	main?: string | null,
 	/**  The second button's word: Paste as text on a best guess. */
@@ -1096,6 +1101,11 @@ export type CommandCard_Serialize = {
 	lines: string[],
 	/**  The choices of a choice card, keyed 1, 2, 3. */
 	options: string[],
+	/**
+	 *  The one of them, from 1, that the main button acts on: a deep draft's project (spec 507
+	 *  R-4a). A key only moves it.
+	 */
+	chosen: number | null,
 	/**  The main button's word: Undo, Paste as text, Save, Create issue. */
 	main: string | null,
 	/**  The second button's word: Paste as text on a best guess. */

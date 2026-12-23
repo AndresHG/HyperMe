@@ -161,7 +161,7 @@ pub fn end_when_let_go(step: &Step) -> End {
         | Step::Start(_)
         | Step::Pick(_)
         | Step::Summary(_)
-        | Step::Deep(crate::deep_draft::Step::Start(..) | crate::deep_draft::Step::Stopped(_)) => {
+        | Step::Deep(crate::deep_draft::Step::Start(..) | crate::deep_draft::Step::Says(_)) => {
             End::Dropped
         }
         Step::Failed(_) | Step::DraftsOff | Step::Deep(crate::deep_draft::Step::Failed(_)) => {
@@ -269,7 +269,13 @@ pub struct DraftWrites {
 struct DeepRun {
     _say: tokio::sync::mpsc::Sender<hyperme_platform::agent::Say>,
     view: CommandView,
+    /// The quick draft it was asked from, with its command, until someone takes it: the run's end
+    /// or what stops it (R-45).
+    quick: Option<DeepQuick>,
 }
+
+/// A quick draft and its command, while a deep one runs in its place.
+pub type DeepQuick = Box<(crate::deep_draft::Quick, Said)>;
 
 impl std::fmt::Debug for DeepRun {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -278,19 +284,34 @@ impl std::fmt::Debug for DeepRun {
 }
 
 impl DraftWrites {
-    /// The write `id` is a deep draft's run. False when it is no longer wanted: then `say` goes,
-    /// and the run with it.
+    /// The write `id` is a deep draft's run. When it is no longer wanted `say` goes, and the run
+    /// with it, and `quick` comes back.
     pub fn runs(
         &mut self,
         id: u64,
         say: tokio::sync::mpsc::Sender<hyperme_platform::agent::Say>,
         view: CommandView,
-    ) -> bool {
-        let wanted = self.writing == Some(id);
-        if wanted {
-            self.run = Some(DeepRun { _say: say, view });
+        quick: DeepQuick,
+    ) -> Result<(), DeepQuick> {
+        if self.writing != Some(id) {
+            return Err(quick);
         }
-        wanted
+        self.run = Some(DeepRun {
+            _say: say,
+            view,
+            quick: Some(quick),
+        });
+        Ok(())
+    }
+
+    /// The quick draft of the run, once: for whoever ends it.
+    pub fn quick(&mut self) -> Option<DeepQuick> {
+        self.run.as_mut()?.quick.take()
+    }
+
+    /// The same for the run `id` itself, which has its result: none when it was stopped.
+    pub fn ended(&mut self, id: u64) -> Option<DeepQuick> {
+        (self.writing == Some(id)).then(|| self.quick())?
     }
 
     /// The card of the run `id` changed. False when the run is no longer wanted.
@@ -467,6 +488,10 @@ pub fn end_drafts<B>(
         ending.steps.push(step);
     }
     if slots.writes.writing_for().is_some_and(|a| !may(a)) {
+        // Spec 507 R-46: with the run goes the draft it was asked from.
+        if let Some((quick, said)) = slots.writes.quick().map(|quick| *quick) {
+            ending.steps.push(quick.back(said).0);
+        }
         slots.writes.cancel();
         ending.writing_closes |= writing_shown;
     }
@@ -578,6 +603,7 @@ pub(crate) fn notice(title: &str, lines: Vec<String>, main: Option<&str>) -> Com
         working: None,
         tone: crate::pill::Tone::Plain,
         keys_until: None,
+        chosen: None,
         write: None,
     }
 }
@@ -1914,12 +1940,9 @@ mod tests {
         );
         assert_eq!(end_when_let_go(&Step::DraftsOff), End::Failed);
         // Spec 507 AC-46: a deep draft the user stopped did not fail.
-        let stopped = crate::deep_draft::Step::Stopped(Target {
-            account: "a".into(),
-            thread: "t".into(),
-            chat: None,
-        });
-        assert_eq!(end_when_let_go(&Step::Deep(stopped)), End::Dropped);
+        let quick = quick("google:personal").0;
+        let says = crate::deep_draft::Step::Says(quick);
+        assert_eq!(end_when_let_go(&Step::Deep(says)), End::Dropped);
     }
 
     /// Spec 577 AC-1 (R-1, R-1a, D-2): every Draft state is drawn at the sheet's frame, the
@@ -2073,7 +2096,8 @@ mod tests {
         let mut writes = DraftWrites::default();
         let id = writes.begin("google:personal").expect("starts");
         let (say, mut heard) = tokio::sync::mpsc::channel(1);
-        assert!(writes.runs(id, say, view("one")));
+        let quick = || Box::new(quick("google:personal"));
+        assert!(writes.runs(id, say, view("one"), quick()).is_ok());
         assert_eq!(writes.begin("google:personal"), None, "one at a time");
         assert!(writes.moved(id, view("two")));
         assert_eq!(writes.run_view().unwrap().title, "two");
@@ -2082,13 +2106,95 @@ mod tests {
                 .try_recv()
                 .is_err_and(|e| e == tokio::sync::mpsc::error::TryRecvError::Empty)
         );
+        // AC-62: whoever stops it gets the quick draft, and its own result then finds none.
+        assert!(writes.quick().is_some());
         writes.cancel();
+        assert!(writes.ended(id).is_none());
         assert!(heard.blocking_recv().is_none(), "nobody keeps the run");
         assert!(!writes.moved(id, view("three")) && writes.run_view().is_none());
         // One stopped before it had begun never lives.
         let (say, mut heard) = tokio::sync::mpsc::channel(1);
-        assert!(!writes.runs(id, say, view("late")));
+        assert!(writes.runs(id, say, view("late"), quick()).is_err());
         assert!(heard.blocking_recv().is_none());
+        // One that ends by itself has it, once.
+        let id = writes.begin("google:personal").expect("starts");
+        let (say, _heard) = tokio::sync::mpsc::channel(1);
+        assert!(writes.runs(id, say, view("two"), quick()).is_ok());
+        assert!(writes.ended(id).is_some() && writes.ended(id).is_none());
+    }
+
+    /// The quick draft a deep one is asked from, on its card, and its command.
+    fn quick(account: &str) -> (crate::deep_draft::Quick, Said) {
+        let mut card = card(&["alex@example.test"], false, "Hi Alex");
+        card.target.account = account.to_owned();
+        let view = notice("Reply to Alex", vec![], None);
+        let said = said(&card.target);
+        (crate::deep_draft::Quick::new(card, view), said)
+    }
+
+    /// Spec 507 AC-62 (R-45): closing a deep draft's card, or stopping its run, gives the quick
+    /// draft back as it was; a stop says so on it. No other card gives one back.
+    #[test]
+    fn ac62_507_the_quick_draft_comes_back() {
+        use crate::deep_draft::{STOPPED, Step as Deep, gives_back};
+        use crate::voice_commands::Step as Command;
+        let is_quick = |(step, view): &(Command, CommandView)| {
+            let Command::Mail { step, said } = step else {
+                return false;
+            };
+            let same = matches!(step, Step::Card(card) if card.body == "Hi Alex");
+            same && said.is_some() && view.title == "Reply to Alex"
+        };
+        for deep in [Deep::Failed, Deep::Says] {
+            let (quick, said) = quick("google:personal");
+            let step = Step::Deep(deep(quick));
+            let said = Some(said);
+            let Ok(back) = gives_back(Command::Mail { step, said }) else {
+                panic!("it was lost");
+            };
+            assert!(is_quick(&back) && back.1.note.is_none());
+        }
+        let (quick, said) = quick("google:personal");
+        let back = quick.stopped(said);
+        assert!(is_quick(&back));
+        assert_eq!(back.1.note.as_deref(), Some(STOPPED));
+        assert!(
+            gives_back(back.0).is_err(),
+            "a quick draft closed is dropped"
+        );
+    }
+
+    /// Spec 507 AC-64 (R-46): drafts turned off for its account end the run, and the quick draft
+    /// it was asked from ends with it; another account's run goes on.
+    #[test]
+    fn ac64_507_drafts_off_ends_the_run_and_its_quick_draft() {
+        let mut writes = DraftWrites::default();
+        let id = writes.begin("google:personal").expect("starts");
+        let (say, mut heard) = tokio::sync::mpsc::channel(1);
+        let view = notice("Deep draft", vec![], None);
+        let quick = Box::new(quick("google:personal"));
+        assert!(writes.runs(id, say, view, quick).is_ok());
+        let mut off = |account: &str| {
+            let slots = DraftSlots::<()> {
+                command: &mut crate::pill::CommandSlot::default(),
+                parked: &mut None,
+                restoring: &mut None,
+                writes: &mut writes,
+                buffer: &mut None,
+            };
+            end_drafts(slots, true, |a| a != account)
+        };
+        assert!(off("google:work").steps.is_empty());
+        assert!(
+            heard
+                .try_recv()
+                .is_err_and(|e| { e == tokio::sync::mpsc::error::TryRecvError::Empty })
+        );
+        let ending = off("google:personal");
+        assert!(ending.writing_closes && ending.steps.len() == 1);
+        let step = crate::deep_draft::gives_back(ending.steps.into_iter().next().unwrap());
+        assert!(step.is_err_and(|step| draft_account(&step) == Some("google:personal")));
+        assert!(heard.blocking_recv().is_none(), "nobody keeps the run");
     }
 
     /// Spec 507 AC-1, R-32: Deep draft shows on a quick Draft only while the config has a project,

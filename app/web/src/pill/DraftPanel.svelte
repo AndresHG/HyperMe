@@ -148,7 +148,7 @@
         ? 'Keys need Accessibility · click'
         : draft
         ? [draft.ready && '↵ Save', card.second && `⌘↵ ${card.second}`, '⌘K More', 'esc Drop'].filter(Boolean).join(' · ')
-        : [card.main && `↵ ${card.main}`, deep ? 'esc Stop' : 'esc Close'].filter(Boolean).join(' · '),
+        : [card.chosen && `1–${card.options.length} Project`, card.main && `↵ ${card.main}`, deep ? 'esc Stop' : 'esc Close'].filter(Boolean).join(' · '),
   );
   const hintShown = $derived(editing ? formFocused && pageFocused : keys === 'held' || unavailable);
   // Once the hint has shown for this card, its line keeps its height after it fades.
@@ -250,6 +250,16 @@
     <!-- Answer 4: a state's words at the top of the middle, on the 16 pt edge, in its tone. -->
     <div class="middle state {card.tone}" class:quiet={working} class:run={deep}>
       {#each card.lines as line, i (i)}<div class="state-line">{line}</div>{/each}
+      {#if card.chosen}
+        <!-- Spec 507 R-4a: the project a deep draft runs in. A click or its digit only chooses. -->
+        <div class="choices" role="radiogroup" aria-label="Project">
+          {#each card.options as option, i (i)}
+            <button class="choice" role="radio" aria-checked={i + 1 === card.chosen} onclick={() => commands.cardCommandPick(card.serial, i + 1)}>
+              <span class="digit">{i + 1}</span><span class="name">{option}</span><span class="check" aria-hidden="true">{i + 1 === card.chosen ? '✓' : ''}</span>
+            </button>
+          {/each}
+        </div>
+      {/if}
     </div>
   {/if}
   <!-- Answer 9: the note line (spec 577 R-5's line, read out) left, the keys' hint right. -->
@@ -326,6 +336,14 @@
   .state.run { overflow-y: auto; }
   .state.run .state-line { padding-left: var(--space-4); text-indent: calc(-1 * var(--space-4)); }
   .state.quiet.run .state-line:first-child { color: var(--color-label); }
+  /* Spec 507 R-4a: one 28 pt row for each project, on the edge of the words above. */
+  .choices { display: flex; flex-direction: column; gap: var(--space-1); margin-top: var(--space-3); }
+  .choice { display: flex; align-items: center; gap: var(--space-2); height: var(--control-height-large); padding: 0 var(--field-padding-x); border: var(--border-width) solid var(--color-control-border); border-radius: var(--radius-control); background: transparent; color: var(--color-label); font: var(--text-body) var(--font-system); text-align: left; cursor: default; }
+  .choice:hover { background: var(--color-hover); }
+  .choice[aria-checked='true'] { background: var(--color-accent-soft); border-color: var(--color-accent); }
+  .digit { flex: none; color: var(--color-label-secondary); }
+  .name { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .check { flex: none; width: var(--space-4); text-align: center; color: var(--color-accent-text); }
   /* Answer 9: one left-aligned line, the hint at its right; no height when it has nothing. */
   footer { flex: none; display: flex; align-items: center; gap: var(--space-2); min-height: var(--leading-line); padding: var(--space-1) var(--space-4); font-size: var(--text-subheadline); line-height: var(--leading-line); color: var(--color-label-secondary); }
   footer.silent { min-height: 0; height: 0; padding-block: 0; overflow: hidden; }

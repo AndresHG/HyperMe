@@ -6886,6 +6886,39 @@ test('pill-deep-draft', async ({ page }) => {
   await expect(panel.locator('.bar button')).toHaveText(['Retry', 'Close']);
   await settled(page);
   await expect(page).toHaveScreenshot('pill-deep-draft-failed.png');
+
+  // AC-49: the longest reason, whole. AC-61: no reply needed, and why.
+  const signIn = 'Sign in to Claude Code first: open Terminal and run claude once. Nothing was saved.';
+  await emit({ ...start, serial: 12, main: 'Retry', tone: 'failed', title: 'No deep draft', lines: [signIn] });
+  expect(await panel.locator('.state-line').evaluate((el) => el.scrollHeight - el.clientHeight)).toBe(0);
+  await settled(page);
+  expect(await layoutProblems(page)).toEqual([]);
+  await expect(page).toHaveScreenshot('pill-deep-draft-sign-in.png');
+  await emit({ ...start, serial: 13, step: 'notice', main: null, title: 'Reply to Alex', lines: ['This mail needs no reply', 'A receipt for an order.'] });
+  await expect(panel.locator('.bar button')).toHaveText(['Close']);
+
+  // AC-65 (R-4a): several projects, the first chosen; a click only chooses.
+  const several = { ...start, serial: 14, title: 'Deep draft · Sample', options: ['Sample', 'Handbook', 'A project whose name is far too long for one row of this panel'], chosen: 1 };
+  await emit(several);
+  await page.evaluate(() => window.__mockEmit('card-keys', 'held'));
+  await expect(panel.locator('.hint')).toHaveText('1–3 Project · ↵ Start · esc Close');
+  await expect(panel.getByRole('radio', { checked: true })).toHaveText(/Sample/);
+  await panel.getByRole('radio', { name: 'Handbook' }).click();
+  expect(await invoked(page, 'card_command_pick')).toEqual([{ serial: 14, n: 2 }]);
+  expect(await invoked(page, 'card_command_main')).toEqual([]);
+  await emit({ ...several, serial: 15, title: 'Deep draft · Handbook', chosen: 2 });
+  await expect(panel.getByRole('radio', { checked: true })).toHaveText(/Handbook/);
+  await settled(page);
+  expect(await layoutProblems(page)).toEqual([]);
+  await expect(page).toHaveScreenshot('pill-deep-draft-projects.png');
+
+  // AC-62: the quick draft back after a stop, with its line.
+  await emit(draftPanel({ serial: 16, second: 'Deep draft', note: 'Deep draft stopped. Nothing was saved.' }, { restored: true }));
+  await page.evaluate(() => window.__mockEmit('card-keys', null));
+  await expect(panel.locator('.note')).toHaveText('Deep draft stopped. Nothing was saved.');
+  await settled(page);
+  expect(await layoutProblems(page)).toEqual([]);
+  await expect(page).toHaveScreenshot('pill-deep-draft-stopped.png');
 });
 
 // Spec 577 AC-2 (R-2; answer 4): each of the nine Draft states renders in the draft panel with

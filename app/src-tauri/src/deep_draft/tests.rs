@@ -42,7 +42,7 @@ fn watched() -> Watch {
 /// AC-3 (R-4): the start card says where it runs, who pays, how long and what stays.
 #[test]
 fn the_start_card_says_what_a_run_is() {
-    let view = start_view(&project(), &Ready::Yes(SignIn::Plan));
+    let view = start_view(&[project()], 0, &Ready::Yes(SignIn::Plan));
     assert_eq!(view.title, "Deep draft · Sample");
     assert_eq!(
         view.lines,
@@ -54,15 +54,58 @@ fn the_start_card_says_what_a_run_is() {
         ]
     );
     assert_eq!(view.main.as_deref(), Some("Start"));
-    let view = start_view(
-        &DeepProject {
-            keep_thread: false,
-            ..project()
-        },
-        &Ready::Yes(SignIn::Key),
-    );
+    let project = DeepProject {
+        keep_thread: false,
+        ..project()
+    };
+    let view = start_view(&[project], 0, &Ready::Yes(SignIn::Key));
     assert_eq!(view.lines[1], "Up to $1.00 on your API key");
     assert_eq!(view.lines.len(), 3);
+}
+
+/// AC-65 (R-4a): with several projects the card lists them with the first chosen, a digit chooses
+/// another and starts nothing, and with one there is nothing to choose.
+#[test]
+fn the_start_card_lists_the_projects() {
+    use crate::pill::{Card, CardAnswer};
+    use hyperme_platform::card_keys::CardKey;
+    let named = |name: &str| DeepProject {
+        name: name.to_owned(),
+        ..project()
+    };
+    let mut told = Told {
+        projects: vec![named("One"), named("Two\u{202e}"), named("Three")],
+        chosen: 0,
+        sign_in: SignIn::Plan,
+    };
+    let view = |told: &Told| start_view(&told.projects, told.chosen, &Ready::Yes(told.sign_in));
+    let card = view(&told);
+    assert_eq!(card.options, ["One", "Two", "Three"]);
+    assert_eq!(
+        (card.chosen, card.title.as_str()),
+        (Some(1), "Deep draft · One")
+    );
+    let card = Card::Command(card);
+    assert_eq!(card.answer(CardKey::Digit(2), 0), Some(CardAnswer::Pick(2)));
+    assert_eq!(card.answer(CardKey::Digit(4), 0), None);
+    assert_eq!(
+        card.answer(CardKey::Return, 0),
+        Some(CardAnswer::CommandMain)
+    );
+    told.pick(2);
+    assert_eq!(told.project().name, "Two\u{202e}");
+    let card = view(&told);
+    assert_eq!(
+        (card.chosen, card.title.as_str()),
+        (Some(2), "Deep draft · Two")
+    );
+    for none in [0, 4] {
+        told.pick(none);
+        assert_eq!(told.chosen, 1);
+    }
+    let one = start_view(&[project()], 0, &Ready::Yes(SignIn::Plan));
+    assert!(one.options.is_empty() && one.chosen.is_none());
+    assert_eq!(Card::Command(one).answer(CardKey::Digit(1), 0), None);
 }
 
 /// AC-8, AC-9: Enter has nothing to start without a Claude Code that passed the check.
@@ -78,7 +121,7 @@ fn a_start_card_that_cannot_start_takes_no_enter() {
         (Ready::Unchecked(None), "Claude Code is not checked yet"),
         (Ready::Yes(SignIn::Nobody), "Sign in to Claude Code first"),
     ] {
-        let view = start_view(&project(), &ready);
+        let view = start_view(&[project()], 0, &ready);
         assert!(view.lines[0].starts_with(words), "{:?}", view.lines);
         assert!(view.main.is_none() && view.step == CommandStep::Notice);
         let card = crate::pill::Card::Command(view);

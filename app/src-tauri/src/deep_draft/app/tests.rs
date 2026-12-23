@@ -60,7 +60,11 @@ fn program(folder: &Path, turns: &[Vec<Value>], end: &str) -> PathBuf {
     program
 }
 
+/// A run of `program`, which has passed the check when it is there.
 fn spec(folder: &Path, program: PathBuf) -> RunSpec {
+    if let Ok(checked) = Checked::of(&program, "2.1.352", OURS) {
+        checked.write(&folder.join(CHECKED)).unwrap();
+    }
     RunSpec {
         program,
         version: "2.1.352".to_owned(),
@@ -112,7 +116,7 @@ async fn ran(
     name: &str,
     turns: &[Vec<Value>],
     end: &str,
-) -> (Result<deep::DeepReply, Not>, Vec<String>, String) {
+) -> (Result<deep::Answer, Not>, Vec<String>, String) {
     ran_with(name, "When does the export open?", turns, end).await
 }
 
@@ -121,7 +125,7 @@ async fn ran_with(
     mail: &str,
     turns: &[Vec<Value>],
     end: &str,
-) -> (Result<deep::DeepReply, Not>, Vec<String>, String) {
+) -> (Result<deep::Answer, Not>, Vec<String>, String) {
     let folder = Folder::new(name);
     let spec = RunSpec {
         input: vec![Part::Material(Private(mail.to_owned()))],
@@ -129,21 +133,19 @@ async fn ran_with(
     };
     let watch = Mutex::new(Watch::new("Sample"));
     let (say, mut heard) = mpsc::channel(32);
-    let record = folder.0.join(RUNNING);
-    let limit = Duration::from_secs(20);
     let weak = say.downgrade();
     let went = drive(
         spec,
-        limit,
+        true,
         &project(),
-        &record,
+        &folder.0,
         (&watch, &|| {}),
         weak,
         &mut heard,
     )
     .await;
     assert!(
-        !record.exists(),
+        !folder.0.join(RUNNING).exists(),
         "its process is written down only while it lives"
     );
     let lines = locked(&watch).view(Duration::ZERO).lines;
@@ -176,7 +178,7 @@ async fn a_run_gives_its_reply_and_every_ask_is_refused() {
         }))],
     ];
     let (went, lines, told) = ran("reply", &turns, "").await;
-    assert_eq!(went.unwrap().body, "Hi Sam, it opens on Tuesday.");
+    assert_eq!(body(went), "Hi Sam, it opens on Tuesday.");
     assert_eq!(lines.len(), 4, "{lines:?}");
     assert!(
         lines[1].starts_with("A question, not answered · Which plan?"),
@@ -192,6 +194,58 @@ async fn a_run_gives_its_reply_and_every_ask_is_refused() {
         "R-7: on its standard input"
     );
     assert!(!told.contains(r#""behavior":"allow""#), "{told}");
+}
+
+fn body(went: Result<deep::Answer, Not>) -> String {
+    match went {
+        Ok(deep::Answer::Reply(reply)) => reply.body,
+        went => panic!("{went:?}"),
+    }
+}
+
+/// AC-61, AC-49: what else a run can end with.
+#[tokio::test]
+async fn a_run_says_why_there_is_no_draft() {
+    let none = json!({"body": "", "sources": [], "open_questions": [],
+        "no_reply": "A receipt."});
+    let (went, ..) = ran("none", &[vec![done(&none)]], "").await;
+    let Ok(deep::Answer::NoReply(why)) = went else {
+        panic!("{went:?}")
+    };
+    let view = no_reply_view(&read(), &why);
+    assert_eq!(view.lines, [mail_draft::NO_REPLY_LINE, "A receipt."]);
+    assert!(view.main.is_none() && view.draft.is_none());
+    for (kind, words) in [
+        ("authentication_failed", "Sign in to Claude Code first"),
+        ("rate_limit", "Your plan's limit is reached"),
+    ] {
+        let said = json!({"type": "assistant", "error": kind,
+            "message": {"role": "assistant", "content": []}});
+        let end = json!({"type": "result", "subtype": "success", "is_error": true});
+        let (went, ..) = ran("refused", &[vec![said, end]], "").await;
+        let Err(Not::View(view)) = went else {
+            panic!("{went:?}")
+        };
+        assert!(view.lines[0].starts_with(words), "{:?}", view.lines);
+        assert_eq!(view.main.as_deref(), Some("Retry"));
+    }
+}
+
+/// AC-9 (R-12): the run before may take a while to go; a program updated meanwhile is not started.
+#[tokio::test]
+async fn an_update_during_the_wait_starts_nothing() {
+    let folder = Folder::new("wait");
+    let program = program(&folder.0, &[vec![]], "");
+    let spec = spec(&folder.0, program.clone());
+    std::fs::write(&program, "#!/bin/sh\necho $$ > pid\n").unwrap();
+    let watch = Mutex::new(Watch::new("Sample"));
+    let (say, mut heard) = mpsc::channel(32);
+    let weak = say.downgrade();
+    let drawn: Drawn<'_> = (&watch, &|| {});
+    let project = project();
+    let went = drive(spec, true, &project, &folder.0, drawn, weak, &mut heard).await;
+    assert!(matches!(went, Err(Not::Changed(_))), "{went:?}");
+    assert!(!folder.0.join("pid").exists());
 }
 
 /// AC-41, AC-42: an object that does not fit, or one with no words in it, is no draft.
@@ -217,9 +271,7 @@ async fn a_run_let_go_of_is_stopped() {
     let spec = spec(&folder.0, program);
     let watch = Mutex::new(Watch::new("Sample"));
     let (say, mut heard) = mpsc::channel(32);
-    let record = folder.0.join(RUNNING);
     let weak = say.downgrade();
-    let limit = Duration::from_secs(30);
     let project = project();
     let pid = folder.0.join("pid");
     let stop = async {
@@ -230,9 +282,9 @@ async fn a_run_let_go_of_is_stopped() {
     };
     let run = drive(
         spec,
-        limit,
+        true,
         &project,
-        &record,
+        &folder.0,
         (&watch, &|| {}),
         weak,
         &mut heard,
@@ -273,13 +325,11 @@ async fn a_quit_ends_the_run() {
     let folder = Folder::new("quit");
     let program = program(&folder.0, &[vec![]], "echo $$ > pid\nexec sleep 60\n");
     let spec = spec(&folder.0, program);
-    let record = folder.0.join(RUNNING);
     let pid = folder.0.join("pid");
     let (_say, mut heard) = mpsc::channel(32);
     let watch = Mutex::new(Watch::new("Sample"));
     let project = project();
     let weak = _say.downgrade();
-    let limit = Duration::from_secs(30);
     let quit = async {
         while std::fs::read_to_string(&pid).unwrap_or_default().is_empty() {
             tokio::time::sleep(Duration::from_millis(20)).await;
@@ -292,9 +342,9 @@ async fn a_quit_ends_the_run() {
     };
     let run = drive(
         spec,
-        limit,
+        true,
         &project,
-        &record,
+        &folder.0,
         (&watch, &|| {}),
         weak,
         &mut heard,
@@ -381,7 +431,8 @@ async fn a_change_after_the_start_card_starts_nothing() {
     let claude = Installed::new("changed");
     claude.passes();
     let told = |sign_in| Told {
-        project: project(),
+        projects: vec![project()],
+        chosen: 0,
         sign_in,
     };
     let start = async |project: &DeepProject, told: &Told, read: &dyn Fn()| {
@@ -424,8 +475,8 @@ fn the_switch_off_leaves_no_project() {
         );
         Config::parse(&text, Path::new("config.toml")).unwrap()
     };
-    assert_eq!(project_of(&config(true)).unwrap().1.name, "Sample");
-    assert!(project_of(&config(false)).is_err());
+    assert_eq!(projects_of(&config(true)).unwrap().1[0].name, "Sample");
+    assert!(projects_of(&config(false)).is_err());
 }
 
 fn read() -> ReadForReply {
@@ -496,7 +547,7 @@ pub async fn marked_runs(marker: &str) {
         "open_questions": [marker]}),
     );
     let (went, lines, told) = ran_with("marked", marker, &turns(reply), "").await;
-    assert_eq!(went.unwrap().body, marker);
+    assert_eq!(body(went), marker);
     assert!(lines.iter().any(|line| line.contains(marker)), "{lines:?}");
     assert!(told.contains(marker));
     let broken = json!({"type": "result", "subtype": marker, "is_error": true, "result": marker});

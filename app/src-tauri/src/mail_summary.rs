@@ -190,6 +190,7 @@ pub fn choose_view(choices: &[Choice]) -> CommandView {
         working: None,
         tone: crate::pill::Tone::Plain,
         keys_until: None,
+        chosen: None,
         write: None,
     }
 }

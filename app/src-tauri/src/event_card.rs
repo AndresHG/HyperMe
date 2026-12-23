@@ -72,6 +72,7 @@ fn notice(title: &str, lines: Vec<String>, main: Option<&str>) -> CommandView {
         working: None,
         tone: crate::pill::Tone::Plain,
         keys_until: None,
+        chosen: None,
         write: None,
     }
 }

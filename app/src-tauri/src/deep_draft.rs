@@ -12,14 +12,16 @@ use hyperme_core::deep::asks::Asked;
 use hyperme_core::deep::claude::SignIn;
 use hyperme_core::deep::run::{Failure, Step as RunStep};
 use hyperme_core::mail::deep::{DeepReply, marks, shown, shown_whole};
+use hyperme_core::mail::draft::ReadForReply;
 use hyperme_core::sync::ThreadMessage;
 
-use crate::mail_draft::{Target, failed_view, notice};
+use crate::mail_draft::{self, DraftCard, Target, failed_view, notice};
 use crate::pill::{CommandView, DraftNote, DraftNotes, Working};
+use crate::voice_commands::{Said, Step as Command};
 
 #[cfg(test)]
 pub use app::tests::marked_runs;
-pub use app::{launch, main, pressed, quit};
+pub use app::{launch, main, pick, pressed, quit};
 
 /// The second button of a quick Draft's card.
 pub const BUTTON: &str = "Deep draft";
@@ -27,32 +29,112 @@ pub const BUTTON: &str = "Deep draft";
 /// The line when one is asked for while one runs (R-6).
 pub const ALREADY_RUNNING: &str = "A deep draft is already running";
 
+/// The line on the quick draft that comes back after a stop (R-20, R-45).
+pub const STOPPED: &str = "Deep draft stopped. Nothing was saved.";
+
 /// The most lines the running card shows, newest first.
 const SHOWN_LINES: usize = 50;
 
-/// Where a deep draft is.
+/// The quick draft a deep one was asked from, kept with its card until there is a reply to take
+/// its place (R-45). In memory only, as any Draft.
+pub struct Quick {
+    card: Box<DraftCard>,
+    view: Box<CommandView>,
+}
+
+impl Quick {
+    /// `view`: its card as it is parked ([`crate::pill::parked_draft`]), so it holds no keys when
+    /// it comes back.
+    pub fn new(card: DraftCard, view: CommandView) -> Quick {
+        Quick {
+            card: Box::new(card),
+            view: Box::new(CommandView { note: None, ..view }),
+        }
+    }
+
+    fn target(&self) -> &Target {
+        &self.card.target
+    }
+
+    /// The same, with what its card says when it comes back by itself.
+    fn noted(mut self, note: &str) -> Quick {
+        self.view.note = Some(note.to_owned());
+        self
+    }
+
+    /// The quick draft's own card again, as it was.
+    pub fn back(self, said: Said) -> Next {
+        let step = mail_draft::Step::Card(self.card);
+        let said = Some(said);
+        (Command::Mail { step, said }, *self.view)
+    }
+
+    /// The same after a stop.
+    pub fn stopped(self, said: Said) -> Next {
+        self.noted(STOPPED).back(said)
+    }
+}
+
+type Next = (Command, CommandView);
+
+/// Where a deep draft is, with the quick draft it was asked from.
 pub enum Step {
     /// The start card: Enter starts the run it told of, Esc starts nothing (R-4, R-5).
-    Start(Target, Box<Told>),
+    Start(Quick, Box<Told>),
     /// It ended with nothing: Enter is Retry, which is the start card again.
-    Failed(Target),
-    /// The user stopped it, or closed its card: the same, and no failure.
-    Stopped(Target),
+    Failed(Quick),
+    /// A card that only says something: why nothing can start, or that the mail needs no reply.
+    Says(Quick),
 }
 
 impl Step {
+    fn into_quick(self) -> Quick {
+        match self {
+            Step::Start(quick, _) | Step::Failed(quick) | Step::Says(quick) => quick,
+        }
+    }
+
     pub fn target(&self) -> &Target {
         match self {
-            Step::Start(target, _) | Step::Failed(target) | Step::Stopped(target) => target,
+            Step::Start(quick, _) | Step::Failed(quick) | Step::Says(quick) => quick.target(),
         }
+    }
+}
+
+/// What to show or park when the card of `step` goes: the quick draft of a deep one (R-45). Any
+/// other step comes back as it is.
+pub fn gives_back(step: Command) -> Result<Next, Box<Command>> {
+    match step {
+        Command::Mail {
+            step: mail_draft::Step::Deep(step),
+            said: Some(said),
+        } => Ok(step.into_quick().back(said)),
+        step => Err(Box::new(step)),
     }
 }
 
 /// What the start card told the user. When it is no longer so at Enter, the card shows again.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Told {
-    pub project: DeepProject,
+    /// The config's, and which of them runs (R-4a).
+    pub projects: Vec<DeepProject>,
+    pub chosen: usize,
     pub sign_in: SignIn,
+}
+
+impl Told {
+    fn project(&self) -> &DeepProject {
+        &self.projects[self.chosen]
+    }
+
+    /// The project of the key `n`, from 1; the same one when there is none.
+    fn pick(&mut self, n: u8) {
+        if let Some(at) = usize::from(n).checked_sub(1)
+            && at < self.projects.len()
+        {
+            self.chosen = at;
+        }
+    }
 }
 
 /// Whether Enter may start a run, from what is on this Mac now (R-11, R-12).
@@ -65,8 +147,10 @@ pub enum Ready {
     Unchecked(Option<String>),
 }
 
-/// The start card (R-4). Without a main button Enter does nothing, so nothing can start.
-pub fn start_view(project: &DeepProject, ready: &Ready) -> CommandView {
+/// The start card (R-4), with several projects to choose from when there are (R-4a). Without a
+/// main button Enter does nothing, so nothing can start.
+pub fn start_view(projects: &[DeepProject], chosen: usize, ready: &Ready) -> CommandView {
+    let project = &projects[chosen];
     let title = title(&project.name);
     let refused = |line: String| notice(&title, vec![line], None);
     let paid = match ready {
@@ -104,7 +188,13 @@ pub fn start_view(project: &DeepProject, ready: &Ready) -> CommandView {
     if project.keep_thread {
         lines.push("Keeps a thread you can open".to_owned());
     }
-    notice(&title, lines, Some("Start"))
+    let several = projects.len() > 1;
+    let names = projects.iter().map(|project| shown(&project.name));
+    CommandView {
+        options: names.filter(|_| several).collect(),
+        chosen: several.then_some(chosen as u8 + 1),
+        ..notice(&title, lines, Some("Start"))
+    }
 }
 
 fn title(project: &str) -> String {
@@ -319,6 +409,16 @@ pub fn failure_view(failure: Failure, project: &DeepProject) -> CommandView {
             "No deep draft",
             format!("Stopped after {minutes} minutes. Nothing was saved."),
         ),
+        Failure::SignIn => (
+            "No deep draft",
+            "Sign in to Claude Code first: open Terminal and run claude once. Nothing was saved."
+                .to_owned(),
+        ),
+        Failure::Limit => (
+            "No deep draft",
+            "Your plan's limit is reached. Use the quick draft for now. Nothing was saved."
+                .to_owned(),
+        ),
         Failure::Agent => (
             "No deep draft",
             "Claude Code ended before it had a draft. Nothing was saved.".to_owned(),
@@ -327,7 +427,14 @@ pub fn failure_view(failure: Failure, project: &DeepProject) -> CommandView {
     failed_view(title, &line, true)
 }
 
-/// The run was stopped by the user, or drafts were turned off (R-20, R-46).
+/// The mail needs no reply (R-44): a quick draft's card for it, with the agent's reason.
+pub fn no_reply_view(read: &ReadForReply, why: &str) -> CommandView {
+    let mut view = mail_draft::no_reply_view(&read.fields, &read.thread);
+    view.lines.push(why.to_owned());
+    view
+}
+
+/// Drafts were turned off while it ran (R-46).
 pub fn stopped_view() -> CommandView {
     notice("Stopped. Nothing was saved.", vec![], None)
 }

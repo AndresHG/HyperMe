@@ -1542,6 +1542,7 @@ async fn undo_done(
                     working: None,
                     tone: crate::pill::Tone::Plain,
                     keys_until: None,
+                    chosen: None,
                     write: None,
                 },
             )
@@ -1747,6 +1748,10 @@ fn pasting(step: Step) -> Result<(Said, Option<End>), Box<Step>> {
 pub async fn pick(app: &AppHandle, step: Step, n: u8) -> Option<(Step, CommandView)> {
     // Spec 381 R-21: a pick among mail threads to summarize.
     let step = match step {
+        Step::Mail {
+            step: crate::mail_draft::Step::Deep(step),
+            said: Some(said),
+        } => return Some(crate::deep_draft::pick(step, said, n)),
         Step::Mail { step, said } => return crate::mail_summary::pick(app, step, said, n).await,
         other => other,
     };
@@ -2148,6 +2153,7 @@ fn notice(title: &str, line: &str) -> CommandView {
         working: None,
         tone: crate::pill::Tone::Plain,
         keys_until: None,
+        chosen: None,
         write: None,
     }
 }
@@ -2217,6 +2223,7 @@ fn unclear(command: Command, said: Said) -> (Step, CommandView) {
         working: None,
         tone: crate::pill::Tone::Plain,
         keys_until: None,
+        chosen: None,
         write: None,
     };
     (Step::Unclear { command, said }, view)
@@ -2239,6 +2246,7 @@ fn done_card(title: &str, lines: Vec<String>) -> CommandView {
         working: None,
         tone: crate::pill::Tone::Plain,
         keys_until: None,
+        chosen: None,
         write: None,
     }
 }
@@ -2260,6 +2268,7 @@ fn confirm_card(plan: &Plan, open: &[Task]) -> CommandView {
         working: None,
         tone: crate::pill::Tone::Plain,
         keys_until: None,
+        chosen: None,
         write: None,
     }
 }
@@ -2298,6 +2307,7 @@ fn ticket_card(plan: &TicketPlan, said: &Said) -> CommandView {
         working: None,
         tone: crate::pill::Tone::Plain,
         keys_until: None,
+        chosen: None,
         write: None,
     }
 }
@@ -2337,6 +2347,7 @@ fn choose_card(plan: &Plan, said_by: &Said) -> CommandView {
         working: None,
         tone: crate::pill::Tone::Plain,
         keys_until: None,
+        chosen: None,
         write: None,
     }
 }
