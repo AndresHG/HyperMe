@@ -131,6 +131,7 @@ Numbers from measurements are in `docs/results/`.
 - `docs/research/2026-12-18-command-stage-split.md`: how to split command stages 2 and 3, and which model runs commands
 - `docs/research/2026-12-19-openrouter-models.md`: commands and cleanup on OpenRouter: eight cheap models against Haiku and Groq
 - `docs/research/2026-12-22-mic-start.md`: opening the microphone sooner: where the time goes and what can be done, 22 December 2026
+- `docs/research/2026-12-23-everyday-experience.md`: what would make HyperMe part of every day: a day with it as it is, what the field shows, and a ranked shortlist, 23 December 2026
 - `specs/1037-commands-model/spec.md`: Commands on their own model: a measured split per model, and an automatic default
 - `specs/1049-quick-panel-native/spec.md`: The quick panel in native Swift, moving with Hyper
 - `specs/1192-pill-motion/spec.md`: The pill moves in and out, in one step, from Hyper's side (issue 1192)
