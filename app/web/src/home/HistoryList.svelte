@@ -172,12 +172,16 @@
     clearTimeout(settle);
     cancelAnimationFrame(ending);
     settle = window.setTimeout(() => {
-      ending = requestAnimationFrame(() => {
-        settle = 0;
-        fold();
-      });
+      ending = requestAnimationFrame(rest);
     }, SETTLE_MS);
     measureSoon();
+  }
+  /** Folds, unless the scroll has moved from where the page last read it: its event is still to
+   *  come, so a scroll runs. */
+  function rest() {
+    if (scroller.scrollTop !== view.top) return scrolled();
+    settle = 0;
+    fold();
   }
 
   /** Whether the view is close enough to the list's start for `shift` to show there: rows drawn
@@ -204,7 +208,8 @@
     const above = i !== undefined && tops[i]! < scroller.scrollTop - view.offset + shift;
     tall.set(item.id, h);
     if (above) shift += h - was;
-    if (!settle || nearTop()) fold();
+    if (nearTop()) fold();
+    else if (!settle) rest();
   }
 
   /** Scrolls so the row shows whole, and focuses it. */

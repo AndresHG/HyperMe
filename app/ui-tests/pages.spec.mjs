@@ -840,6 +840,29 @@ test('history-busy-page-writes-no-scroll', async ({ page }) => {
   expect(during.length + after, 'written once it stopped').toBeGreaterThan(0);
 });
 
+// A busy WebKit can tell the page of a scroll frames after it was made. Held back here for half a
+// second: the list sees that the scroll moved, and does not take it as stopped.
+test('history-late-scroll-event-writes-no-scroll', async ({ page }) => {
+  await historyScroller(page);
+  await page.evaluate(() => window.__scrollTo(60000));
+  const { during, after } = await page.evaluate(async () => {
+    await window.__scrollUp(120, 57000);
+    window.__writes.length = 0;
+    const hold = (e) => e.stopImmediatePropagation();
+    document.addEventListener('scroll', hold, { capture: true });
+    for (let i = 0; i < 5; i++) {
+      window.__scrollBy(-20);
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    const during = [...window.__writes];
+    document.removeEventListener('scroll', hold, { capture: true });
+    await new Promise((r) => setTimeout(r, 700));
+    return { during, after: window.__writes.length };
+  });
+  expect(during).toEqual([]);
+  expect(after, 'written once it stopped').toBeGreaterThan(0);
+});
+
 // Slowly, and in steps nearly as long as the rows kept drawn above the view; and with rows that
 // measure shorter, where a blank would open over the first heading.
 for (const [by, words] of [[120, WIDE], [500, WIDE], [120, NARROW]]) test(`history-scroll-up-reaches-the-top by ${by}, ${words === WIDE ? 'taller' : 'shorter'} rows`, async ({ page }) => {
