@@ -35,8 +35,7 @@ one() { # name command...
   case "$(questions)" in *Allow*) press Allow; sleep 2 ;; esac
   # Safari has no switch for its own question, in the middle of its window.
   if [ "$name" = safari ]; then
-    osascript -e 'tell application "System Events" to tell process "Safari" to click button "Allow" of sheet 1 of window 1' 2>&1 ||
-      osascript -e 'tell application "System Events" to click at {512, 384}' 2>&1
+    "$bin/meet" click 512 384
     sleep 2
     screen "browser-safari-answered"
   fi

@@ -49,6 +49,12 @@ for b in ("allowed", "refused", "unanswered"):
     f = lambda s: " / ".join(str(tone(out / b / f"{s}.wav", hz)) for hz in (440, 880))
     print(f"| {b} | {tap[0]} after {waited} s | {', '.join(errors)} | {f('system')} | {f('mic')} | {secs('mic', 'mic')} | {secs('system', 'tap')} |")
 
+print("\n## The microphone while macOS's question about system sound is open\n")
+for name, who in (("beside-tap-question", "another program, already allowed"), ("dictating", "the program that asked")):
+    t = {l["ev"]: l["t"] for l in lines(name)}
+    asked, on = t.get("mic_asked", t.get("begin")), t.get("mic_started")
+    print(f"- {who}: " + (f"open {on - asked:.2f} s after it was asked for" if on and asked else "never opened") + f"; frames {[l['frames'] for l in of(name, 'side') if l['side'] == 'mic']}")
+
 print("\n## The witness: a program with no permission\n")
 w = lines("witness")
 print(f"- Permission it had: microphone `{(w or [{}])[0].get('mic_permission')}`. Errors: {[l for l in w if l['ev'] == 'error']}")

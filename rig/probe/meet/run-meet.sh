@@ -26,7 +26,7 @@ swiftc -O -swift-version 5 -target arm64-apple-macosx26.0 "$here/Meet.swift" -o 
 
 # shellcheck source=rig/probe/meet/lib.sh
 . "$here/lib.sh"
-for b in witness allowed refused unanswered; do bundle "$b"; done
+for b in witness allowed refused unanswered dictating; do bundle "$b"; done
 
 echo "== Apple's recognizer"
 "$bin/meet" assets --secs 1 | tee "$out/assets-before.jsonl"
@@ -41,7 +41,7 @@ sleep 5
 "$bin/meet" devices | tee "$out/devices.jsonl"
 
 echo "== permissions"
-for b in allowed refused unanswered; do grant kTCCServiceMicrophone "$b" 2; done
+for b in allowed refused unanswered dictating; do grant kTCCServiceMicrophone "$b" 2; done
 grant kTCCServiceAudioCapture allowed 2
 grant kTCCServiceAudioCapture refused 0
 sudo killall tccd 2> /dev/null
@@ -67,12 +67,20 @@ for b in allowed refused; do
   screen "$b"
   sleep 14
 done
-echo "== system sound: no answer for 100 s"
+echo "== system sound: no answer"
 mkdir -p "$out/unanswered"
-start unanswered unanswered record --mic --tap --secs 100 --out "$out/unanswered" --skip "$me"
+start unanswered unanswered record --mic --tap --secs 40 --out "$out/unanswered" --skip "$me"
 sleep 15
 screen unanswered
-sleep 92
+echo "== with that question open: another program, already allowed, opens the microphone; is it kept waiting?"
+start allowed beside-tap-question record --mic --secs 12
+sleep 34
+clear_questions
+echo "== the same, in the program that asked: a dictation begun 5 s after the question"
+start dictating dictating record --tap --mic-at 5 --secs 30 --skip "$me"
+sleep 20
+screen dictating
+sleep 16
 clear_questions
 echo "== a stand-in for a call lets the microphone go for 5 s and takes it again"
 "$bin/meet" call --mic --tone 330 --secs 20 --mute-at 7 --mute-for 5 > "$out/call.jsonl"

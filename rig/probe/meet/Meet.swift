@@ -9,7 +9,8 @@
 //                                      macOS sends, and beside it a reading every 100 ms
 //   meet call --secs N [--mic] [--tone HZ] [--device NAME] [--mute-at S --mute-for S]
 //                                      a stand-in for a call app: opens the microphone, plays a tone
-//   meet record --secs N [--mic] [--tap] [--out DIR] [--skip PID]
+//   meet click X Y
+//   meet record --secs N [--mic] [--mic-at S] [--tap] [--out DIR] [--skip PID]
 //                                      a stand-in for HyperMe: each side to its own WAV, with levels
 //   meet hear LOCALE FILE... [--alone] reads files with Apple's speech detector and recognizer
 //
@@ -93,7 +94,7 @@ func defaultDevice(_ s: AudioObjectPropertySelector) -> AudioObjectID { read(sys
 /// One side of a recording: counts what arrives, writes it, and says how loud each second was.
 final class Side {
     let name: String
-    let file: AVAudioFile?
+    var file: AVAudioFile?
     var frames = 0, callbacks = 0, sum = 0.0, n = 0, peak: Float = 0
     var first: Double?
     let lock = NSLock()
@@ -117,6 +118,7 @@ final class Side {
         }
         try? file?.write(from: b)
     }
+    func close() { lock.lock(); file = nil; lock.unlock() }  // writes the length into the header
     func second() {
         lock.lock(); defer { lock.unlock() }
         let rms = n == 0 ? -160 : 10 * log10(max(sum / Double(n), 1e-16))
@@ -131,6 +133,15 @@ func startMic(_ dir: String?) throws -> (AVAudioEngine, Side) {
     emit("mic_format", ["rate": format.sampleRate, "channels": format.channelCount])
     let side = try Side("mic", format, dir)
     engine.inputNode.installTap(onBus: 0, bufferSize: 4096, format: format) { b, _ in side.take(b) }
+    // When a sound device changes, macOS stops the engine and says so: whoever records opens it again.
+    NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main) { _ in
+        emit("mic_stopped_by_macos")
+        engine.inputNode.removeTap(onBus: 0)
+        let now = engine.inputNode.outputFormat(forBus: 0)
+        engine.inputNode.installTap(onBus: 0, bufferSize: 4096, format: now) { b, _ in side.take(b) }
+        do { try engine.start(); emit("mic_open_again", ["rate": now.sampleRate, "channels": now.channelCount]) }
+        catch { emit("error", ["at": "mic again", "msg": "\(error)"]) }
+    }
     try engine.start()
     emit("mic_started")
     return (engine, side)
@@ -233,6 +244,13 @@ case "default":
         emit("set", ["status": code(AudioObjectSetPropertyData(system, &a, 0, nil, UInt32(MemoryLayout<AudioObjectID>.size), &d))])
     }
 
+case "click":  // for a question inside a page's window, which System Events does not reach
+    let at = CGPoint(x: Double(args[0])!, y: Double(args[1])!)
+    for kind in [CGEventType.mouseMoved, .leftMouseDown, .leftMouseUp] {
+        CGEvent(mouseEventSource: nil, mouseType: kind, mouseCursorPosition: at, mouseButton: .left)?.post(tap: .cghidEventTap)
+        try await Task.sleep(for: .milliseconds(120))
+    }
+
 case "witness":
     // `notice` lines come from macOS's listeners; `poll` lines from reading every 100 ms. A change
     // that only `poll` shows is a notice that did not arrive.
@@ -305,6 +323,9 @@ case "call":
         // Choosing a device can stop the engine a moment later.
         try await Task.sleep(for: .seconds(1))
         if !player.isRunning { try player.start(); emit("tone_started_again") }
+        NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: player, queue: .main) { _ in
+            try? player.start(); emit("tone_started_again")
+        }
     }
     if muteFor > 0 {
         try await Task.sleep(for: .seconds(muteAt))
@@ -327,11 +348,20 @@ case "record":
             catch { emit("error", ["at": "tap", "msg": "\(error)"]) }
         }
     }
+    // A dictation that starts while macOS's question about system sound is still open.
+    let later = value("--mic-at").flatMap(Double.init)
+    if let later {
+        DispatchQueue.global().asyncAfter(deadline: .now() + later) {
+            emit("mic_asked")
+            do { let m = try startMic(nil); DispatchQueue.main.async { engine = m.0; sides.append(m.1) } }
+            catch { emit("error", ["at": "mic", "msg": "\(error)"]) }
+        }
+    }
     for _ in 0..<Int(secs) { try await Task.sleep(for: .seconds(1)); sides.forEach { $0.second() } }
     engine?.stop()
     if let tap { AudioDeviceStop(tap.1, tap.2); AudioDeviceDestroyIOProcID(tap.1, tap.2)
         AudioHardwareDestroyAggregateDevice(tap.1); AudioHardwareDestroyProcessTap(tap.0) }
-    for s in sides { emit("side", ["side": s.name, "frames": s.frames, "first": s.first ?? -1]) }
+    for s in sides { s.close(); emit("side", ["side": s.name, "frames": s.frames, "first": s.first ?? -1]) }
 
 case "hear":
     // Apple's detector does not run without the recognizer; `--alone` is the recognizer without it.

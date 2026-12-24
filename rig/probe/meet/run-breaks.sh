@@ -32,24 +32,31 @@ for signal in KILL TERM; do
   ls -l "$out/break-$signal"
 done
 
-echo "== the output changes to another device, comes back, then its driver is taken away; the screen locks"
-tones 110
+echo "== the output changes to another device, comes back, then its driver is taken away"
+tones 100
 mkdir -p "$out/break-device"
-start allowed break-device record --mic --tap --secs 100 --out "$out/break-device"
+start allowed break-device record --mic --tap --secs 85 --out "$out/break-device"
 sleep 12
 mark "output changed"
-"$bin/meet" default out "BlackHole 16ch"
+"$bin/meet" default out "Null Audio"
 sleep 12
 mark "output changed back"
 "$bin/meet" default out "BlackHole 2ch"
-sleep 12
-mark "screen locked"
-osascript -e 'tell application "System Events" to key code 12 using {control down, command down}' 2>&1
-sleep 5
-screen locked
 sleep 12
 mark "sound service restarted, output device removed"
 sudo rm -rf "/Library/Audio/Plug-Ins/HAL/BlackHole2ch.driver"
 sudo killall coreaudiod
 sleep 45
+echo "== the screen locks: last, since nobody here knows how to unlock it"
+"$bin/meet" default out "Null Audio"
+"$bin/meet" default in "BlackHole 16ch"
+tones 40
+mkdir -p "$out/break-lock"
+start allowed break-lock record --mic --tap --secs 30 --out "$out/break-lock"
+sleep 12
+mark "screen locked"
+osascript -e 'tell application "System Events" to key code 12 using {control down, command down}' 2>&1
+sleep 5
+screen locked
+sleep 18
 { echo; python3 -I "$here/breaks.py" "$out"; } | tee -a "$out/summary.md"
