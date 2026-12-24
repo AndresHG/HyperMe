@@ -54,7 +54,8 @@ const MIGRATIONS: &[&str] = &[
         id INTEGER PRIMARY KEY,
         read TEXT NOT NULL,
         at TEXT NOT NULL,
-        cost INTEGER NOT NULL
+        cost INTEGER NOT NULL,
+        tries INTEGER NOT NULL DEFAULT 1
     );",
 ];
 
@@ -301,9 +302,9 @@ impl IntakeStore {
         Ok(name.and_then(|name| Ended::ALL.iter().find(|(_, n)| *n == name).map(|(e, _)| *e)))
     }
 
-    /// How often a read was asked for.
+    /// How often a read was tried.
     pub(crate) fn tries(&self, read: &str) -> Result<u32, IntakeError> {
-        let count = "SELECT count(*) FROM call WHERE read = ?1";
+        let count = "SELECT coalesce(sum(tries), 0) FROM call WHERE read = ?1";
         Ok(self.db.query_row(count, [read], |r| r.get(0))?)
     }
 
@@ -325,10 +326,10 @@ impl IntakeStore {
         Ok(self.db.last_insert_rowid())
     }
 
-    /// What it did cost.
-    pub(crate) fn cost(&mut self, call: i64, cost: i64) -> Result<(), IntakeError> {
-        let set = "UPDATE call SET cost = ?2 WHERE id = ?1";
-        self.db.execute(set, params![call, cost])?;
+    /// What it did cost, and as how many tries it counts.
+    pub(crate) fn settle(&mut self, call: i64, cost: i64, tries: u32) -> Result<(), IntakeError> {
+        let set = "UPDATE call SET cost = ?2, tries = ?3 WHERE id = ?1";
+        self.db.execute(set, params![call, cost, tries])?;
         Ok(())
     }
 

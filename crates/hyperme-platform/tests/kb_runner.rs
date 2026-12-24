@@ -40,8 +40,12 @@ impl Allows for User {
 /// Answers the same each time; `None` is a network that is down.
 struct Model<'a> {
     answer: Option<Value>,
-    /// The connection drops after the answer.
-    cut: bool,
+    /// The tokens it says it read.
+    input: u64,
+    /// How it ends when it does not end well, after the answer if there is one.
+    fails: Option<ErrorKind>,
+    /// The folder that goes away while it answers.
+    loses: Option<PathBuf>,
     turns_off: Option<&'a User>,
     asked: AtomicU32,
     seen: Mutex<String>,
@@ -65,15 +69,20 @@ impl LanguageModel for Model<'_> {
         if let Some(user) = self.turns_off {
             user.off.store(true, Ordering::Relaxed);
         }
-        let down = Err(Error {
-            kind: ErrorKind::Network,
-            message: "down".into(),
-        });
+        if let Some(folder) = &self.loses {
+            std::fs::rename(folder, folder.with_extension("away")).unwrap();
+        }
+        let failed = |kind| {
+            Err(Error {
+                kind,
+                message: "it failed".into(),
+            })
+        };
         let Some(answer) = &self.answer else {
-            return down;
+            return failed(self.fails.unwrap_or(ErrorKind::Network));
         };
         on_event(Event::Usage {
-            input: 1000,
+            input: self.input,
             output: 100,
         });
         on_event(Event::ToolCall {
@@ -81,8 +90,8 @@ impl LanguageModel for Model<'_> {
             name: TOOL.into(),
             arguments: answer.clone(),
         });
-        if self.cut {
-            return down;
+        if let Some(kind) = self.fails {
+            return failed(kind);
         }
         on_event(Event::End(End::ToolUse));
         Ok(())
@@ -101,7 +110,9 @@ impl LanguageModel for Model<'_> {
 fn model(answer: Option<Value>) -> Model<'static> {
     Model {
         answer,
-        cut: false,
+        input: 1000,
+        fails: None,
+        loses: None,
         turns_off: None,
         asked: AtomicU32::new(0),
         seen: Mutex::default(),
@@ -226,7 +237,12 @@ async fn off_in_the_middle() {
     let (user, before) = (User::default(), home.page());
     let mut stops = model(answer());
     stops.turns_off = Some(&user);
-    for asked in [1, 1] {
+    // Off before it: nothing is sent. Three answers dropped this way are no tries.
+    for asked in [1, 1, 2, 3] {
+        user.off.store(
+            asked == stops.asked.load(Ordering::Relaxed),
+            Ordering::Relaxed,
+        );
         let read = home.learning(&stops).read(&mail(&["m1"]), &user, AT).await;
         assert_eq!(read.unwrap(), Outcome::Off);
         assert_eq!(stops.asked.load(Ordering::Relaxed), asked);
@@ -332,43 +348,87 @@ async fn tried_three_times() {
     }
 }
 
-/// R-33, R-61: an answer that was cut off saves nothing and is noted as failed. Two facts of one read
-/// are two facts, and what did not fit is for another read.
+/// R-33: an answer that was cut off saves nothing, is noted as that and is not paid for again. A key
+/// that is refused or a limit that is reached costs nothing and is no try.
 #[tokio::test]
-async fn cut_off_and_in_parts() {
+async fn cut_off_or_refused() {
     let mut home = home("cut");
     let user = User::default();
     user.direct.store(true, Ordering::Relaxed);
-    let two = || {
-        let mut two = answer().unwrap();
-        let mut other = two["facts"][0].clone();
-        other["sentence"] = json!("leads the pilot");
-        two["facts"].as_array_mut().unwrap().push(other);
-        model(Some(two))
-    };
-    let mut cut = two();
-    cut.cut = true;
-    let mut long = mail(&["m1", "m2"]);
-    long.pieces[1].text = "x ".repeat(35_000);
-    let read = home.learning(&cut).read(&long, &user, AT).await;
-    assert_eq!(read.unwrap(), Outcome::Failed);
+    for kind in [ErrorKind::Auth, ErrorKind::Limited] {
+        let mut refuses = model(None);
+        refuses.fails = Some(kind);
+        for _ in 0..4 {
+            let read = home
+                .learning(&refuses)
+                .read(&mail(&["m1"]), &user, AT)
+                .await;
+            assert_eq!(read.unwrap(), Outcome::Refused(kind));
+        }
+    }
+    assert_eq!(home.store.spent(AT).unwrap().0, 0);
+    let mut cut = model(answer());
+    cut.fails = Some(ErrorKind::CutOff);
+    for outcome in [Outcome::CutOff, Outcome::GaveUp] {
+        let read = home.learning(&cut).read(&mail(&["m1"]), &user, AT).await;
+        assert_eq!(read.unwrap(), outcome);
+    }
     let db = rusqlite::Connection::open(home.root.join("knowledge.sqlite3")).unwrap();
     let ended: String = db
         .query_row("SELECT ended FROM read", [], |r| r.get(0))
         .unwrap();
-    assert_eq!(ended, "failed");
+    assert_eq!(ended, "cut off");
     assert!(!home.page().contains("signs the offer"));
+}
 
-    let whole = two();
-    let read = home.learning(&whole).read(&long, &user, AT).await;
-    let (saved, waiting, more) = (2, 0, true);
-    assert_eq!(
-        read.unwrap(),
-        Outcome::Read {
-            saved,
-            waiting,
-            more
-        }
-    );
+/// R-61: a paid answer is kept when the folder goes away while the model answers, and is saved when it
+/// is back. Two facts of one read are two facts, and what did not fit is for another read.
+#[tokio::test]
+async fn the_folder_goes_away() {
+    let mut home = home("away");
+    let user = User::default();
+    user.direct.store(true, Ordering::Relaxed);
+    let mut two = answer().unwrap();
+    let mut other = two["facts"][0].clone();
+    other["sentence"] = json!("leads the pilot");
+    two["facts"].as_array_mut().unwrap().push(other);
+    let mut model = model(Some(two));
+    let folder = home.root.join("kb");
+    model.loses = Some(folder.clone());
+    let mut long = mail(&["m1", "m2"]);
+    long.pieces[1].text = "x ".repeat(35_000);
+    let read = home.learning(&model).read(&long, &user, AT).await;
+    assert!(!matches!(read, Ok(Outcome::Failed)), "{read:?}");
+    let _ = std::fs::remove_dir_all(&folder);
+    std::fs::rename(folder.with_extension("away"), &folder).unwrap();
+    home.store.finish(&mut home.folder, AT).unwrap();
     assert!(home.page().contains("signs the offer") && home.page().contains("leads the pilot"));
+    assert_eq!(model.asked.load(Ordering::Relaxed), 1);
+    model.loses = None;
+    let more = home.learning(&model).read(&long, &user, AT).await;
+    assert!(matches!(more.unwrap(), Outcome::Read { more: false, .. }));
+}
+
+/// The app runs it beside the rest, on any thread.
+#[test]
+fn runs_on_any_thread() {
+    fn any_thread(_: impl Send) {}
+    let (mut home, user, model) = (home("send"), User::default(), model(None));
+    let mut learning = home.learning(&model);
+    any_thread(learning.read(&mail(&["m1"]), &user, AT));
+}
+
+/// R-69: a provider that does not say what was used counts at the most, and what is too long for one
+/// read says that there is more.
+#[tokio::test]
+async fn no_counts_and_too_long() {
+    let (mut home, user, mut model) = (home("long"), User::default(), model(answer()));
+    model.input = 0;
+    let mut long = mail(&["m1", "m2"]);
+    long.pieces[1].text = "x ".repeat(35_000);
+    for expected in [true, false] {
+        let read = home.learning(&model).read(&long, &user, AT).await;
+        assert!(matches!(read.unwrap(), Outcome::Read { more, .. } if more == expected));
+        assert!(home.store.spent(AT).unwrap().0 > 160_000);
+    }
 }

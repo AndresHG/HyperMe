@@ -313,12 +313,20 @@ async fn ac14_an_answer_cut_at_the_token_limit_is_an_error() {
                 json!({"type": "message_stop"}),
             ]),
         ),
+        (
+            Kind::Responses,
+            sse(&[json!({"type": "response.incomplete", "response": {
+                "status": "incomplete",
+                "incomplete_details": {"reason": "max_output_tokens"},
+            }})]),
+        ),
     ];
     for (kind, stream) in streams {
         let (base, _) = serve(models(), stream).await;
         let model = client(kind, &base);
         let (_, result) = run(&model).await;
         let error = result.unwrap_err();
+        assert_eq!(error.kind, ErrorKind::CutOff);
         assert!(
             error.message.contains(model.provider())
                 && error.message.contains(model.model())

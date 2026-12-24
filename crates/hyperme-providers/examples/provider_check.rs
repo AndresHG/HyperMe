@@ -309,6 +309,7 @@ fn kind_word(kind: ErrorKind) -> &'static str {
         ErrorKind::Busy => "busy",
         ErrorKind::Limited => "limited",
         ErrorKind::Device => "device",
+        ErrorKind::CutOff => "cut off",
         ErrorKind::Other => "other",
     }
 }
