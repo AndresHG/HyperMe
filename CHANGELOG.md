@@ -6,13 +6,6 @@ All notable changes to HyperMe are recorded here. The format follows
 
 ## [Unreleased]
 
-### Changed
-
-- The quick panel (a click on Hyper, or ⌥Space) is a native Mac panel. It moves with Hyper when you
-  drag it, changes size from its corner, and has three tabs: To do, Chat and Dictations. Hyper stays
-  where you left it. For this version only, the old panel is still there: quit HyperMe, then run
-  `open --env HYPERME_NATIVE_PANEL=0 -a HyperMe` (#1049).
-
 ### Fixed
 
 - HyperMe starts macOS's own tools, such as the one that opens a link, in a stricter way (#1301).

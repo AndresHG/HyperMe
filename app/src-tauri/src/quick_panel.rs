@@ -10,7 +10,7 @@
 //! Slice 2 adds the rest of interface.md that is pure: the model v1, the geometry function Swift
 //! calls during a drag and its context, and the panel's state with its handler, which talks to
 //! Swift through [`Renderer`] so it is tested with a fake. [`mac`] is the glue to the running app
-//! and the `hm_panel_*` functions, not used with `HYPERME_NATIVE_PANEL=0` (R-17a).
+//! and the `hm_panel_*` functions, used only with `HYPERME_NATIVE_PANEL=1` (R-17a).
 
 // Pure, and tested on every platform (R-16); outside macOS nothing but the tests calls it, since
 // its callers are the `mac` glue.
@@ -273,13 +273,13 @@ pub fn decode(kind: u8, bytes: &[u8]) -> Result<PanelEvent, Refused> {
 #[cfg(target_os = "macos")]
 pub const TITLE: &str = "Quick panel";
 
-/// R-17a: the environment variable whose `0` brings the web sheet back, until 0.4 removes both.
+/// R-17a: the environment variable that turns the native panel on.
 #[cfg(target_os = "macos")]
 pub const SWITCH: &str = "HYPERME_NATIVE_PANEL";
 
-/// R-17a: the native panel, unless the variable is exactly `0`.
+/// R-17a: the native panel only when the variable is exactly `1`.
 pub fn switch_on(value: Option<&str>) -> bool {
-    value != Some("0")
+    value == Some("1")
 }
 
 /// The panel model, version 1 (interface.md, "The model, version 1"). Swift decodes it with
@@ -1788,8 +1788,8 @@ pub mod mac {
         f64::from_bits(FLIP.load(Ordering::Relaxed))
     }
 
-    /// R-17a: the native panel is the quick panel whenever the native bubble is active, unless the
-    /// app started with `HYPERME_NATIVE_PANEL=0` (read once): then it is the web sheet.
+    /// R-17a: the native panel replaces the web sheet only when the app started with
+    /// `HYPERME_NATIVE_PANEL=1` (read once) and the native bubble is active.
     pub fn enabled() -> bool {
         static ON: OnceLock<bool> = OnceLock::new();
         let switch =
@@ -4407,14 +4407,13 @@ mod tests {
         assert_eq!(menu_keys(true, todo.menu.is_some()), Some(MenuKeys::Hold));
     }
 
-    /// R-17a: the native panel unless the app starts with `HYPERME_NATIVE_PANEL=0`, the way back to
-    /// the web sheet; any other value keeps it, so a slip leaves nobody on the old one.
+    /// R-17a: the native panel only with `HYPERME_NATIVE_PANEL=1`.
     #[test]
-    fn only_0_brings_the_web_sheet_back() {
-        for on in [None, Some("1"), Some(""), Some("false"), Some("00")] {
-            assert!(switch_on(on), "{on:?}");
+    fn the_switch_is_only_1() {
+        assert!(switch_on(Some("1")));
+        for off in [None, Some(""), Some("0"), Some("true"), Some("yes")] {
+            assert!(!switch_on(off), "{off:?}");
         }
-        assert!(!switch_on(Some("0")));
     }
 
     /// Calls the exported geometry function as Swift does; `None` when it wrote nothing.

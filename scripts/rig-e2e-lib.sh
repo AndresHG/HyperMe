@@ -1594,7 +1594,7 @@ the_old_panel_opens_on_the_installed_app() {
   elif ! why=$(one_panel web); then
     why="with the switch, relaunched: $why"
   fi
-  session_env=(${usual[@]+"${usual[@]}"})
+  session_env=(${usual[@]+"${usual[@]}"} HYPERME_NATIVE_PANEL=1)
   if [ -z "$why" ]; then
     if ! start_installed; then
       why="the installed app did not start without the switch"
