@@ -145,7 +145,7 @@ paid**: if only one set-up is left standing, step 2 is smaller.
 - **The limit is 6 s to the first word at the 90th percentile**, lookup included. A set-up over it is out for answering and preparing. Extraction has 60 s for
   a one-hour meeting, its parts one after the other.
 - Groq's strict form does not stream, so there gpt-oss-120b is tested for extraction only.
-- **Keys.** Anthropic, OpenAI and Groq are makers the app already uses. Mistral, Qwen and Gemini need one new key, OpenRouter, which passes requests on at
+- **Keys.** Anthropic, OpenAI and Groq are makers the app already uses. *(Replaced on 24 December 2026: OpenRouter is only for open models; Gemini goes to Google's own API. See section 9.)* Mistral, Qwen and Gemini need one new key, OpenRouter, which passes requests on at
   the makers' prices plus 5.5% when buying credit. Speed through it is not the maker's own, so it is shown apart. Without that key those three drop out and the rest still stands.
 
 ## 6. What comes out
@@ -214,7 +214,7 @@ failed: 38 of 38 still allows a true rate of about 91%. Where the interval of a 
 The instructions to the models have not changed since before the first run.
 
 **Reasoning levels before a cheap model is called not good enough.** On the long meetings Haiku is under the floor at the level a session gives it, which is not known. It is not ruled out before
-it has run at *medium*, *high* and *max* there; Luna gets the same. The other three cheap ones run at *high*, their default. This first pass goes through OpenRouter. If Haiku or Luna would be
+it has run at *medium*, *high* and *max* there; Luna gets the same. The other three cheap ones run at *high*, their default. This first pass goes through OpenRouter *(not allowed for these two since 24 December 2026, section 9)*. If Haiku or Luna would be
 ruled out by it, the level that did best runs once more on the maker's own API, the one the app would call; that needs the owner's yes for a small sum and is not asked for yet.
 
 **Gemini's third run** starts only if at least USD 0.80 of the 5 is left, so that no run is cut in the middle.
@@ -231,6 +231,10 @@ note in a clean context before the owner sees it.
 
 **What ran.** `spikes/kb-models`, on the owner's Mac and home network, from 23:03 on 22 December to 04:04 on 23 December, through OpenRouter with one fixed provider for each model. It stopped at its own limit:
 USD 4.997 of 5 counted. Invented texts only: four long meetings of about 10,000 words, in four parts each, and 24 short texts.
+
+**Paid through OpenRouter, which will not be done again.** All of this run went that way. For four models it should not have, since each has its maker's own API, and the owner had credits of his own for Claude: Sonnet USD 1.03, Haiku 1.09, Gemini 0.85, Luna 0.73, and Luna 0.26 more in the second run (section 10). The other
+rows are open models: Mistral 0.77, Qwen 0.50, DeepSeek 0.02. **The owner's rule since 24 December 2026: OpenRouter only for open models** (Mistral, Qwen, DeepSeek, gpt-oss). Claude runs in Claude sessions or on Anthropic's API, OpenAI's models on OpenAI's, Gemini on Google's, each with its own key. The program now
+refuses to start with any other. Its numbers stand, but the times of those four are not the maker's own.
 
 **What was judged.** Run 1 of every model (2,428 facts) and, on 23 December, runs 2 and 3 of the two finalists that finished three, Luna and Haiku (1,806 facts). Mixed and without names, by Opus alone, with the rules frozen on
 22 December. A percentage is followed by its 95% interval, from redrawing whole texts 10,000 times. Key facts: 409 in a run, 113 of them critical. Sonnet ran through the API on the four long meetings only (123 and 38), so its API row
@@ -318,7 +322,7 @@ reasoning. Opus judged 2,059 facts, mixed and without names, with the rules of 2
 
 It meets the 60 seconds and finds as much, but writes down more values that changed later in the meeting (22 against 9), and the pass for changes does not catch them all. By the rule, order stays. Nobody waits for this job, so speed is not worth that.
 
-**Left to test:** Sonnet through the API on the new meetings, three times (about USD 3.10, not prepared); and Sonnet on more of the owner's own meetings, in sessions, which costs plan usage and no money (planned in section 13).
+**Left to test:** Sonnet through Anthropic's own API on the new meetings, three times (about USD 3.10, not prepared); and Sonnet on more of the owner's own meetings, in sessions, which costs plan usage and no money (planned in section 13).
 
 ## 11. How the second test was planned (written before it ran)
 
@@ -342,8 +346,8 @@ or sees that a date has changed. Sent together, they lose that, so the test has 
 | --- | --- | --- | --- |
 | **1. Parts together** | Is it under 60 s, and does it lose facts? | Luna, the first four long meetings, three times | about 0.15 |
 | **2. More long meetings** | Luna or Sonnet? | Four new long meetings, three times with each | Luna about 0.15; Sonnet in sessions, on the owner's plan: nothing, for quality only |
-| **Both, in one run** | | `spikes/kb-models/run.sh second` | **about 0.30, hard stop 0.50** |
-| Optional | The two by the same way, the app's | Sonnet through the API, the four new meetings, three times | about 3.10; not prepared |
+| **Both, in one run** | | `spikes/kb-models/run.sh second` (it refuses to start since 24 December 2026: Luna goes to OpenAI's own API) | **about 0.30, hard stop 0.50** |
+| Optional | The two by the same way, the app's | Sonnet through Anthropic's own API, the four new meetings, three times | about 3.10; not prepared |
 
 **Fixed before it runs.** The rule and the floors stay as in sections 2 and 3. The result of test 2 is computed on **all 32 texts together**, the 28 there are and the four new ones, three runs of each model; the new meetings are also shown alone, as information. The choice to pool was made after seeing the 28 results, which stand at −5.7 points of critical facts. If the new meetings behave like the first four, the pooled bad end is about −5.1, so whether the test decides is close to a coin toss (a rough simulation). Test 1 compares Luna with itself, parts
 together against parts in order, on the same four meetings.
@@ -402,7 +406,7 @@ After reading the one-page comparison he answered by button: "Elijo Sonnet ya". 
 3. Code draws 20 at random from what is left, spread over short, middle and long meetings in the proportion of the list, with a seed written down. No swapping afterwards. With 16 to 19 approved, all are used. With fewer than 16 the test does not run.
 4. The word filter for private matters cuts flagged lines with what surrounds them, as in the pilot. The cuts stay out, and are counted.
 
-**What runs.** The same instructions, parts and code as before, unchanged; Sonnet 5.6 at medium reasoning in Claude sessions on his account; one run a meeting; at most three sessions at a time. No paid call. Sessions stand in for the API here, and that is a limit of this test: only Haiku ran both ways, and its true and critical facts differed within chance, but its key facts did not (section 9).
+**What runs.** The same instructions, parts and code as before, unchanged; Sonnet 5.6 at medium reasoning in Claude sessions on his account; one run a meeting; at most three sessions at a time. No paid call, and never through OpenRouter. Sessions stand in for the API here, and that is a limit of this test: only Haiku ran both ways, and its true and critical facts differed within chance, but its key facts did not (section 9).
 
 **Who judges.** Opus 5.6 alone (owner, 22 December), with the rules frozen that day, in clean sessions that did not extract. With a single model there are no names to hide, so two checks on the judge are added:
 

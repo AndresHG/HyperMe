@@ -46,6 +46,8 @@ def together(remote, source):
 
 
 def run(key, fake=None, say=lambda t: print(time.strftime("%H:%M"), t, flush=True)):
+    if not fake:
+        compare.only_open([LUNA])
     sources, ledger = compare.texts(), compare.Ledger(compare.OUT / "spend.jsonl")
 
     def parts_together(r):

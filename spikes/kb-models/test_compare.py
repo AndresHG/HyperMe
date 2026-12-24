@@ -92,6 +92,19 @@ class Tests(unittest.TestCase):
                 with mock.patch.object(compare, "HERE", here), self.assertRaises(pilot.Stop):
                     self.one()
 
+    # ---- OpenRouter is only for open models
+    def test_a_closed_model_never_goes_through_openrouter(self):
+        with mock.patch.object(compare.http.client, "HTTPSConnection", side_effect=AssertionError("connected")), mock.patch.object(compare.getpass, "getpass", side_effect=AssertionError("asked for the key")):
+            for m in ("anthropic/claude-sonnet-5.6", "anthropic/claude-haiku-5.5", "openai/gpt-6-luna", "openai/gpt-6-sol", "google/gemini-3.8-flash", "a-new/model"):
+                with mock.patch.object(compare, "STAGES", [{m: [(1, ["S01"])]}]), self.assertRaisesRegex(pilot.Stop, m):
+                    compare.run(KEY)
+                with self.assertRaisesRegex(pilot.Stop, m):
+                    compare.Remote(KEY, None, m, 1, "S01").send(b"{}")
+            for what in ("ready", "run"):
+                self.assertEqual(compare.main([what]), 1)
+        self.assertFalse((self.out / "spend.jsonl").exists())
+        compare.only_open(["mistralai/mistral-5-flash", "qwen/qwen4-35b-a3b", "deepseek/deepseek-v4.1-flash-1214", "openai/gpt-oss-120b"])
+
     # ---- the request
     def test_one_provider_the_same_prompt_and_form_and_nothing_about_us(self):
         _, s = self.go()
@@ -243,7 +256,7 @@ class Tests(unittest.TestCase):
 
     def test_the_key_is_asked_for_and_only_in_a_terminal(self):
         for tty, typed, sent in ((True, "sk-or-b\n", True), (True, "gsk-x", False), (False, "sk-or-b", False)):
-            with self.subTest(tty=tty, typed=typed), mock.patch.object(sys, "stdin", mock.Mock(isatty=lambda: tty)), mock.patch.object(compare.getpass, "getpass", return_value=typed) as ask, mock.patch.object(compare, "report"), mock.patch.object(compare, "run", return_value={"m": "done"}) as run, mock.patch("builtins.print"):
+            with self.subTest(tty=tty, typed=typed), mock.patch.object(sys, "stdin", mock.Mock(isatty=lambda: tty)), mock.patch.object(compare.getpass, "getpass", return_value=typed) as ask, mock.patch.object(compare, "report"), mock.patch.object(compare, "run", return_value={"m": "done"}) as run, mock.patch("builtins.print"), mock.patch.object(compare, "MODELS", {"mistralai/mistral-5-flash": ()}):
                 self.assertEqual(compare.main(["run"]), 0 if sent else 1); self.assertEqual(ask.call_count, int(tty)); self.assertEqual([c.args for c in run.call_args_list], [("sk-or-b",)] if sent else [])
 
     def test_the_report_and_the_check_run(self):
