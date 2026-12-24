@@ -232,6 +232,18 @@ Prices read on 24 December 2026, in USD per million tokens, in and out, from [Gr
 The last column adds both parts. Only the baseline and the best two run over the 16, so the likely bill is USD 1 to 4 and the most, with Sonnet reasoning at length, about 11 with cleaning on top. **Limit to ask for: USD 10**; the run stops there.
 Groq's free plan takes 8,000 tokens a minute, 200,000 a day and 100 requests a day: an hour's meeting (8,500 to 18,000 tokens) does not fit in one request, and the study would take days. In the app, on that plan, notes have to be made in parts of 4,000 tokens, and a long meeting's take several minutes.
 
+**Who is paid, with which key.** Nothing runs before the owner's yes.
+
+| Provider and key | Models | What it does | Likely | At most |
+| --- | --- | --- | --- | --- |
+| Anthropic, an API key | Haiku 5.5, Sonnet 5.6 | Notes from the 8 with two prompts, then the 16 three times for those that go on; cleaning the text | USD 0.7 to 3 | 8, the stop for this key |
+| OpenRouter, an API key | `gpt-oss-20b` and `gpt-oss-120b`, served by Groq only; GPT-6 Luna | The same | USD 0.2 to 1 | 2, the stop for this key |
+| No key | The Mac's voices, Apple's recognizer, Claude sessions | The meetings, their text, judging the wording with names hidden | 0 | 0 |
+
+- **Why OpenRouter for Groq's models:** the free plan of a Groq key would take four or five days for each model, and it is the same allowance that cleans the user's dictations meanwhile. The price is to be read again on the day, and that OpenRouter can hold a request to Groq alone. The waiting time through it includes its own hop, so the page will say so.
+- **What leaves the Mac:** invented text only. The 24 meetings were written for this by Claude sessions, each from a list of known tasks, decisions and traps; the people, companies and amounts are made up. macOS's voices read them, and Apple's recognizer wrote them down. No real meeting, dictation or note is in them. They are all in [`spikes/meet-notes`](../../spikes/meet-notes).
+- **How a key is given:** typed by the owner at a hidden prompt in his own terminal, for that run only; never in a file, a log or a session. The program that sends the requests is not written yet: it counts the tokens the provider reports and stops by itself at the two limits.
+
 ## What is left, and where
 
 **On a hosted Mac:** another user's session (T-8) was not built. The spec closes a meeting then, as it does on a lock, and slice 1's live check has to prove it.
