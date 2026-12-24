@@ -835,6 +835,9 @@ fn a_result_from_a_secret_file_is_seen() {
             "CHANGELOG.md:12:Removed config/.env on 2026-12-24",
         ),
         ("Grep", &content, "app.log:3:GET /.git/config at 10:30:00"),
+        // One file was searched, so no name comes before the number.
+        ("Grep", &content, "12:Removed config/.env on 2026-12-24"),
+        ("Grep", &content, "7:error at config/.env:3:1"),
         ("Grep", &files, "No files found"),
     ] {
         assert!(!shows_secret(&policy, name, input, result), "{result}");

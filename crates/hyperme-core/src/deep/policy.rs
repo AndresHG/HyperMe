@@ -956,7 +956,11 @@ pub fn shows_secret(policy: &RunPolicy, name: &str, input: &Value, result: &str)
 /// What may be the file before a line of Grep's: `name:12:text`, or `name-12-text` around a
 /// match. A folder's name may hold either sign, so the name ends at the first `:12:`, and any
 /// `-12-` before it may be its end too. What follows is the file's text, dates and times included.
+/// A line that starts with its number has no name: one file was searched, which the call named.
 fn grep_files(line: &str) -> impl Iterator<Item = &str> {
+    let text = line.trim_start_matches(|c: char| c.is_ascii_digit());
+    let named = text.len() == line.len() || !text.starts_with(':');
+    let line = if named { line } else { "" };
     let numbered = |at: usize, end: &str| {
         let rest = &line[at + 1..];
         let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
