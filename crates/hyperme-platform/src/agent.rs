@@ -6,6 +6,7 @@ use std::collections::VecDeque;
 use std::io;
 use std::path::{Component, Path, PathBuf};
 use std::process::Stdio;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use hyperme_core::deep::asks::Reply;
@@ -39,6 +40,18 @@ const LAST_LINES: Duration = Duration::from_millis(500);
 /// A longer line is one HyperMe does not read.
 const LINE_LIMIT: u64 = 32 << 20;
 
+/// The most of an answer to a short question that is kept.
+const ANSWER_LIMIT: usize = 64 << 10;
+
+/// HyperMe is ending.
+static ENDING: AtomicBool = AtomicBool::new(false);
+
+/// No program runs any more from here on. One that is being started either has its note by now, for
+/// [`end_leftover`], or ends without having run.
+pub fn no_more_starts() {
+    ENDING.store(true, Ordering::SeqCst);
+}
+
 /// What the user does while a run lives.
 #[derive(Debug)]
 pub enum Say {
@@ -56,6 +69,8 @@ pub enum NotStarted {
     Program(io::Error),
     /// Its process could not be written down for the next launch (R-43), so it was ended.
     Record(io::Error),
+    /// HyperMe is ending ([`no_more_starts`]).
+    Ending,
 }
 
 /// One run, from its start until its last process is gone. `tell` hears what the screen shows;
@@ -98,8 +113,12 @@ pub async fn ask(
     let mut process = Process::begin(command, record).await?;
     process.input = None;
     let until = Instant::now() + limit;
-    let mut said = Vec::new();
+    let (mut said, mut left) = (Vec::new(), ANSWER_LIMIT);
     while let Ok(Some(line)) = tokio::time::timeout_at(until, process.lines.recv()).await {
+        left = left.saturating_sub(line.len() + 1);
+        if left == 0 {
+            break;
+        }
         said.push(line);
     }
     process.end().await;
@@ -257,6 +276,12 @@ impl Process {
     async fn begin(command: &Command, record: &Path) -> Result<Process, NotStarted> {
         let mut process = Process::start(command).await?;
         process.note(record).map_err(NotStarted::Record)?;
+        // Read after the note is there, as a quit reads the note after it has said so.
+        if ENDING.load(Ordering::SeqCst) {
+            drop(process);
+            let _ = std::fs::remove_file(record);
+            return Err(NotStarted::Ending);
+        }
         process.go();
         Ok(process)
     }

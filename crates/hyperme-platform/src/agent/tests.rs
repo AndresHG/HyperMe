@@ -1173,6 +1173,52 @@ mod letting_go {
         assert!(ran.exists());
     }
 
+    /// R-43: HyperMe ends while a program is written down, too late for its quit to read the note.
+    /// It is a process of its own: after that none starts in it.
+    #[tokio::test]
+    async fn one_whose_note_comes_after_the_end_never_runs() {
+        const ALONE: &str = "HYPERME_TEST_ALONE";
+        if std::env::var_os(ALONE).is_none() {
+            let name = "agent::tests::letting_go::one_whose_note_comes_after_the_end_never_runs";
+            let alone = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", name])
+                .env(ALONE, "1")
+                .output()
+                .unwrap();
+            let said = String::from_utf8_lossy(&alone.stdout);
+            assert!(
+                alone.status.success() && said.contains("1 passed"),
+                "{said}"
+            );
+            return;
+        }
+        let folder = Folder::new();
+        let note = folder.0.join("process.json.tmp");
+        let made = std::process::Command::new("mkfifo").arg(&note).status();
+        assert!(made.unwrap().success());
+        let reader = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(500));
+            no_more_starts();
+            std::fs::read_to_string(note).unwrap()
+        });
+        let said = asked(&command(&folder, "/usr/bin/touch", &["ran"])).await;
+        assert!(matches!(said, Err(NotStarted::Ending)), "{said:?}");
+        assert!(reader.join().unwrap().contains("group"));
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert!(!folder.0.join("ran").exists());
+    }
+
+    /// A program that prints without end is not listened to without end.
+    #[tokio::test]
+    async fn a_long_answer_is_left() {
+        let folder = Folder::new();
+        let started = Instant::now();
+        let said = asked(&command(&folder, "/usr/bin/yes", &["2.1.352"])).await;
+        let long: usize = said.unwrap().iter().map(|line| line.len() + 1).sum();
+        assert!((1 << 10..=64 << 10).contains(&long), "{long}");
+        assert!(started.elapsed() < LONG / 2);
+    }
+
     async fn ends(group: libc::pid_t) -> bool {
         for _ in 0..100 {
             if gone(group) {
