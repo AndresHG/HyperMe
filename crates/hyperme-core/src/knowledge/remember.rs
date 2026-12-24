@@ -151,7 +151,8 @@ impl Told {
     }
 }
 
-const MONTHS: [&str; 24] = [
+/// Words that name a month.
+const MONTHS: [&str; 39] = [
     "january",
     "february",
     "march",
@@ -164,6 +165,18 @@ const MONTHS: [&str; 24] = [
     "october",
     "november",
     "december",
+    "jan",
+    "feb",
+    "mar",
+    "apr",
+    "jun",
+    "jul",
+    "aug",
+    "sep",
+    "sept",
+    "oct",
+    "nov",
+    "dec",
     "enero",
     "febrero",
     "marzo",
@@ -173,19 +186,118 @@ const MONTHS: [&str; 24] = [
     "julio",
     "agosto",
     "septiembre",
+    "setiembre",
     "octubre",
     "noviembre",
     "diciembre",
+    "month",
+    "mes",
 ];
-/// Around a month or a year without making a day of it.
-const AROUND: [&str; 28] = [
-    "in", "on", "by", "the", "of", "since", "from", "before", "next", "this", "last", "early",
-    "late", "mid", "en", "el", "la", "de", "del", "para", "desde", "antes", "este", "proximo",
-    "pasado", "que", "viene", "a",
+/// Words that make a day of it, beside digits and "fifteenth".
+const DAYS: [&str; 53] = [
+    "monday",
+    "tuesday",
+    "wednesday",
+    "thursday",
+    "friday",
+    "saturday",
+    "sunday",
+    "lunes",
+    "martes",
+    "miercoles",
+    "jueves",
+    "viernes",
+    "sabado",
+    "domingo",
+    "day",
+    "dia",
+    "today",
+    "hoy",
+    "tomorrow",
+    "manana",
+    "yesterday",
+    "ayer",
+    "end",
+    "fin",
+    "final",
+    "finales",
+    "first",
+    "second",
+    "third",
+    "twenty",
+    "thirty",
+    "primero",
+    "uno",
+    "dos",
+    "tres",
+    "cuatro",
+    "cinco",
+    "seis",
+    "siete",
+    "ocho",
+    "nueve",
+    "diez",
+    "once",
+    "doce",
+    "trece",
+    "catorce",
+    "quince",
+    "dieciseis",
+    "diecisiete",
+    "dieciocho",
+    "diecinueve",
+    "veinte",
+    "treinta",
+];
+/// Words that name no day by themselves.
+const AROUND: [&str; 43] = [
+    "in",
+    "on",
+    "by",
+    "the",
+    "of",
+    "since",
+    "from",
+    "before",
+    "next",
+    "this",
+    "last",
+    "early",
+    "late",
+    "mid",
+    "year",
+    "during",
+    "around",
+    "about",
+    "sometime",
+    "some",
+    "time",
+    "en",
+    "el",
+    "la",
+    "de",
+    "del",
+    "para",
+    "desde",
+    "antes",
+    "este",
+    "proximo",
+    "pasado",
+    "que",
+    "viene",
+    "a",
+    "an",
+    "ano",
+    "durante",
+    "hacia",
+    "un",
+    "una",
+    "principios",
+    "mediados",
 ];
 
-/// A model's day, when there is one, no finer than its words: "in January" is a month, whatever day
-/// came with it.
+/// A model's day, when there is one, no finer than its words: "in January" and "next month" are a
+/// month, whatever day came with them.
 fn as_said(said: &str, day: &str) -> Option<String> {
     let mut parts = day.split('-').map(|part| part.parse::<u16>().ok());
     let mut part = || parts.next().flatten();
@@ -198,11 +310,22 @@ fn as_said(said: &str, day: &str) -> Option<String> {
     let all = words(said);
     let is_month = |w: &String| MONTHS.contains(&w.as_str());
     let is_year = |w: &String| w.len() == 4 && w.bytes().all(|b| b.is_ascii_digit());
-    let around = |w: &String| is_month(w) || is_year(w) || AROUND.contains(&w.as_str());
-    let long = match all.iter().all(around) {
-        true if all.iter().any(is_month) => 7,
-        true if all.iter().any(is_year) => 4,
-        _ => day.len(),
+    let is_day = |w: &String| {
+        let digits = w.bytes().take_while(u8::is_ascii_digit).count();
+        (1..=2).contains(&digits)
+            || DAYS.contains(&w.as_str())
+            || w.starts_with("veinti")
+            || (w.ends_with("th") && w != "month")
+    };
+    let around = |w: &String| is_year(w) || AROUND.contains(&w.as_str());
+    let long = if all.iter().any(is_month) && !all.iter().any(is_day) {
+        7
+    } else if !all.iter().all(around) {
+        day.len()
+    } else if all.iter().any(|w| is_year(w) || w == "year" || w == "ano") {
+        4
+    } else {
+        return None;
     };
     Some(day.get(..long).unwrap_or(day).to_owned())
 }

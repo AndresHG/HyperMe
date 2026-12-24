@@ -72,7 +72,8 @@ impl Names {
 
     /// The page of `Acme`, `Acme|them`, `Acme#Now` or `organisations/Acme`. With two that have the
     /// name it is nobody's: a line on the wrong page is worse than none. Nor is another name sure
-    /// while some page cannot be read, which may have it too.
+    /// while some page cannot be read, which may have it too; nor a path that one page had and
+    /// another has.
     fn place(&self, link: &str) -> Option<&Place> {
         let whole = link.split('|').next().unwrap_or(link);
         let page = whole.split('#').next().unwrap_or(whole);
@@ -85,11 +86,15 @@ impl Names {
                 (None, None) => continue,
             };
             return match all.as_slice() {
-                [Some(one)] => Some(one),
+                [Some(one)] if self.at(page).is_none_or(|p| p == one) => Some(one),
                 _ => None,
             };
         }
-        // With its folder: that folder's, and no other.
+        self.at(page)
+    }
+
+    /// The page of a link with its folder: that folder's, and no other.
+    fn at(&self, page: &str) -> Option<&Place> {
         let (_, name) = page.rsplit_once('/')?;
         let all = self.files.get(&key(name))?;
         let there = |p: &&Place| {
@@ -209,7 +214,8 @@ pub(super) fn shown(words: &str) -> String {
 fn without_links(words: &str, which: impl Fn(&str) -> bool) -> String {
     let mut left = words.to_owned();
     for link in links(words).filter(|link| which(link)) {
-        let shown = link.rsplit('|').next().unwrap_or(link);
+        let mut parts = link.rsplit('|');
+        let shown = parts.find(|part| !part.trim().is_empty()).unwrap_or("");
         left = left.replace(&format!("[[{link}]]"), shown);
     }
     left

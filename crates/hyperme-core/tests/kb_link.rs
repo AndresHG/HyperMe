@@ -214,6 +214,13 @@ fn what_may_be_a_longer_name_is_asked() {
         ("met Ana (García)", &["Ana"], "Ana", "ana"),
         ("met Juan Vega", &["Juan", "Vega"], "Vega", "diego"),
         ("met Juan de Vega", &["Vega"], "Vega", "diego"),
+        ("met Juan de Vega", &["Juan", "Vega"], "Vega", "diego"),
+        ("met Ana de la Fuente", &["Ana", "Fuente"], "Ana", "ana"),
+        ("met J. Vega", &["Vega"], "Vega", "diego"),
+        ("met Ana d'Angelo", &["Ana"], "Ana", "ana"),
+        ("met Ana al-Farsi", &["Ana"], "Ana", "ana"),
+        ("met Ana 'Pili' García", &["Ana"], "Ana", "ana"),
+        ("met **Ana** García", &["Ana"], "Ana", "ana"),
         ("Juan Vega owes it", &["Vega"], "Vega", "diego"),
         // A needless question, and the price of the line above.
         ("Ayer Ana firmó", &["Ana"], "Ana", "ana"),
@@ -422,4 +429,21 @@ fn from_the_sentence_to_both_pages() {
     let line = "- signs the [[Acme pilot]] contract on 15 January #commitment \
         \u{1f4c5} 2027-01-15 (2026-12-24) \u{b7} told ^f0q7r4c9ze";
     assert_eq!(lines, [("alex", line), ("pilot", line)]);
+}
+
+/// A path that one page had and a new file has by now is nobody's: the old links meant the first.
+#[test]
+fn a_path_of_two_pages() {
+    let moved = "---\nid: moved\ntype: context\naliases: [organisations/Sam, Globex]\n---\n";
+    let words = "asked [[organisations/Sam|Sam]] with Globex";
+    let mut folder: Folder = vec![("contexts/Sam.md", Some(moved.into()))];
+    // It is linked already.
+    let linked = link_in(&folder, "own", words, &["Globex"], &[]);
+    assert_eq!(linked.words, words);
+    folder.push(("organisations/Sam.md", page("new", "organisation", "Sam")));
+    let linked = link_in(&folder, "own", words, &["Globex"], &[]);
+    assert_eq!(
+        linked.words,
+        "asked [[organisations/Sam|Sam]] with [[contexts/Sam|Globex]]"
+    );
 }

@@ -608,6 +608,12 @@ fn copies_that_differ() {
         (text.as_str(), edited.as_str())
     );
     assert!(done.struck.is_empty());
+    // Where it comes from counts too.
+    let from =
+        |text: &str, day: &str| text.replace("(2026-11-12)", &format!("(2026-11-12) [[{day}]]"));
+    let two = [from(&text, "Monday call"), from(&copied, "Friday call")];
+    let (done, _) = both([&text, &was], [Some(&two[0]), Some(&two[1])]);
+    assert_eq!(done.differ, ["f8d1x0m4rt"]);
 
     let alex = Before {
         page: "alex",

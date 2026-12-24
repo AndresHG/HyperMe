@@ -59,10 +59,15 @@ impl Mentions<'_> {
             .given()
             .flat_map(|n| places(words, &tokens, n))
             .collect();
+        let things = self.known.iter().filter(|k| k.kind != Kind::Person);
+        let things: Vec<_> = things
+            .flat_map(|k| std::iter::once(&k.name).chain(&k.aliases))
+            .flat_map(|n| places(words, &tokens, n))
+            .collect();
         for spots in self.spots(words, &tokens, &given) {
             let free = |spot: &Range<usize>| !taken[spot.clone()].contains(&true);
             let free: Vec<_> = spots.into_iter().filter(free).collect();
-            let alone = |spot: &&Range<usize>| !in_a_longer_name(&tokens, &given, spot);
+            let alone = |spot: &&Range<usize>| !in_a_longer_name(&tokens, &given, &things, spot);
             let whole = free.iter().find(alone);
             let Some(spot) = whole.or(free.first()) else {
                 continue;
@@ -148,14 +153,23 @@ impl Mentions<'_> {
 }
 
 /// Whether the word beside a place may be more of the name: "Ana García", "Ana de la Fuente", "María
-/// Ana". Past a "de" it is not, when it is a name of its own: "Diego de Acme".
-fn in_a_longer_name(tokens: &[Token], given: &[Range<usize>], spot: &Range<usize>) -> bool {
+/// Ana". Past a "de" it is not, when both were given as names and one is a company or a project:
+/// "Diego de Acme", and not "Ana de la Fuente".
+fn in_a_longer_name(
+    tokens: &[Token],
+    given: &[Range<usize>],
+    things: &[Range<usize>],
+    spot: &Range<usize>,
+) -> bool {
+    let two = |beside: &Range<usize>| {
+        given.contains(beside) && (things.contains(beside) || things.contains(spot))
+    };
     let after = || {
         let mut n = spot.end;
         while tokens.get(n).is_some_and(|t| t.follows && t.particle) {
             n += 1;
         }
-        let own = n > spot.end && given.iter().any(|g| g.start == n);
+        let own = n > spot.end && given.iter().any(|g| g.start == n && two(g));
         tokens.get(n).is_some_and(|t| t.follows && t.capital) && !own
     };
     let before = || {
@@ -163,7 +177,7 @@ fn in_a_longer_name(tokens: &[Token], given: &[Range<usize>], spot: &Range<usize
         while n > 0 && tokens[n].follows && tokens[n - 1].particle {
             n -= 1;
         }
-        let own = n < spot.start && given.iter().any(|g| g.end == n);
+        let own = n < spot.start && given.iter().any(|g| g.end == n && two(g));
         n > 0 && tokens[n].follows && tokens[n - 1].capital && !own
     };
     after() || before()
@@ -180,7 +194,7 @@ struct Token {
     capital: bool,
     /// "de la", "van": between the parts of a name.
     particle: bool,
-    /// Nothing but spaces, brackets and quotes is between it and the word before.
+    /// Nothing but spaces, brackets, quotes and the dot of an initial is between it and the word before.
     follows: bool,
 }
 
@@ -192,7 +206,9 @@ fn tokens(text: &str) -> Vec<Token> {
         let hyphen = matches!(c, '-' | '\u{2010}' | '\u{2011}' | '\u{2013}');
         hyphen || matches!(c, '@' | '.' | '/' | '\'' | '\u{2019}' | '&')
     };
-    let open = |c: char| c.is_whitespace() || "[]()\"\u{201c}\u{201d}\u{ab}\u{bb}".contains(c);
+    let open = |c: char| {
+        c.is_whitespace() || "[]()*'\"\u{2018}\u{2019}\u{201c}\u{201d}\u{ab}\u{bb}".contains(c)
+    };
     // Each link whole, and where what it shows begins.
     let mut links: Vec<(Range<usize>, usize)> = Vec::new();
     let mut at = 0;
@@ -233,17 +249,23 @@ fn tokens(text: &str) -> Vec<Token> {
         let word = own.filter(|w| !w.is_empty()).unwrap_or(word);
         let last = all.last().map_or(0, |t| t.at.end);
         let mut gap = text[last..start].char_indices();
+        // "J. Vega".
+        let initial = all.last().is_some_and(|t| t.capital && t.at.len() == 1)
+            && text[last..start].trim() == ".";
         let letters = word.chars().count();
         let low = word.to_lowercase();
         all.push(Token {
             at: start..start + word.len(),
             key: key(word),
             linked: links.iter().any(|(all, _)| all.contains(&start)),
-            capital: word.starts_with(char::is_uppercase)
+            // "d'Angelo" and "al-Farsi" too.
+            capital: word
+                .split(['-', '\'', '\u{2019}'])
+                .any(|part| part.starts_with(char::is_uppercase))
                 && (letters == 1 || letters > 4 || word.contains(char::is_lowercase)),
             particle: PARTICLES.contains(&low.as_str())
                 || matches!(low.as_str(), "del" | "di" | "do" | "dos" | "du"),
-            follows: !all.is_empty() && gap.all(|(n, c)| open(c) || hidden(last + n)),
+            follows: initial || !all.is_empty() && gap.all(|(n, c)| open(c) || hidden(last + n)),
         });
     }
     all

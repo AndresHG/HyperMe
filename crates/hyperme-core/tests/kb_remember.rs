@@ -146,6 +146,11 @@ fn since_when_and_by_when() {
             due("some time", "2027-13"),
             "- signs (2026-12-24) · told",
         ),
+        (
+            "signs the",
+            due("the", "2027-01-15"),
+            "- signs (2026-12-24) · told",
+        ),
         // Our own reading wins over the model's slip.
         (
             "firma mañana",
@@ -199,6 +204,7 @@ fn the_sentence_is_only_words() {
         ("met [[[[Acme]]]]", "met Acme"),
         ("met [[Acme|a [[Alex]] b]]", "met Acme|a Alex b"),
         ("met [[Acme", "met Acme"),
+        ("signs with [[Acme|]]", "signs with Acme"),
         ("[x] signs", "signs"),
         ("- signs", "signs"),
         ("works there (2021)", "works there (2021)"),
@@ -250,5 +256,47 @@ fn who_owes_it() {
     ] {
         assert_eq!(commitment.may_be_of(page), fits, "{page:?}");
         assert!(of(Some(FactKind::Status)).may_be_of(page));
+    }
+}
+
+/// A month or a year said in any way is no day, and a day said in any way stays one.
+#[test]
+fn as_exact_as_it_was_said() {
+    let kept = |said: &str, day: &str| {
+        let answer = json!({"sentence": "signs", "date": said, "date_iso": day});
+        let rules = DayRules::default();
+        let heard = format!("signs {said}");
+        let told = Told::read(&answer, &heard, datetime!(2026-12-24 10:00), &rules);
+        told.unwrap().fact.dates.unwrap()
+    };
+    for said in [
+        "next month",
+        "el mes que viene",
+        "sometime in January",
+        "durante enero",
+        "hacia enero",
+        "a principios de enero",
+        "a mediados de enero",
+        "in January or February",
+        "in Jan",
+        "January 2027",
+    ] {
+        assert_eq!(kept(said, "2027-01-01"), "2027-01", "{said}");
+    }
+    for said in ["next year", "el año que viene", "in 2027"] {
+        assert_eq!(kept(said, "2027-01-01"), "2027", "{said}");
+    }
+    for said in [
+        "January 15th",
+        "el 15 de enero",
+        "el quince de enero",
+        "the fifteenth of January",
+        "el veintidós de enero",
+        "the first Friday in January",
+        "a finales de enero",
+        "at Easter 2027",
+        "last week",
+    ] {
+        assert_eq!(kept(said, "2027-01-15"), "2027-01-15", "{said}");
     }
 }
