@@ -74,9 +74,9 @@
   const PADDING = 8;
   const SHORT = PADDING + TITLE + META;
   /** Whether a block has room for its account on a line of its own, under the time. */
-  const twoUnder = (height: number, account: string | null): boolean => !!account && height >= SHORT + META;
+  const twoUnder = (height: number, account?: string | null): boolean => !!account && height >= SHORT + META;
   /** How many lines a title has in a block `height` points high, over its time and account (#1363). */
-  function titleLines(height: number, account: string | null): number {
+  function titleLines(height: number, account?: string | null): number {
     const under = twoUnder(height, account) ? 2 * META : META;
     return Math.max(1, Math.floor((height - PADDING - under) / TITLE));
   }
