@@ -1,14 +1,14 @@
 """The paid part of the notes study (spec 1293, section 7.1): five models write the notes of 40 invented meetings.
 A throwaway test tool, not the app. The owner starts it, through run.sh; a session never does.
 
-  paid.py run      shows what it will send and spend, waits for "yes", asks for the two keys, then runs alone.
+  paid.py run      shows what it will send and spend, waits for "yes", asks for the three keys, then runs alone.
                    Start it again to go on where it stopped: nothing that was answered is asked or paid again
   paid.py dry      the same against a stand-in on this Mac: no key, no money, nothing leaves
   paid.py report   the numbers of what there is
   paid.py lines    the lines somebody has to name, mixed and with no model's name: judge/lines.json in its folder
 
 It sends only the files in sent.sha256, unchanged, and refuses to open the folder of real meetings.
-Its HTTP is Python's own and not the makers' libraries: nothing to install on the owner's Mac, one piece of code for both
+Its HTTP is Python's own and not the makers' libraries: nothing to install on the owner's Mac, one piece of code for all
 services, and no retry that the count of the money does not see. The shape of it comes from spikes/kb-models/compare.py."""
 import fcntl, getpass, hashlib, http.client, json, math, os, random, shutil, socket, ssl, statistics, subprocess, sys, tempfile, threading, time
 from pathlib import Path
@@ -25,13 +25,14 @@ sys.addaudithook(guard)
 import cut, notes  # noqa: E402
 
 OUT = Path.home() / ".hyperme-meet-notes"
-STOP = {"anthropic": 8.0, "openrouter": 2.0}  # USD, for all starts together
+STOP = {"anthropic": 7.8, "openrouter": 1.65, "openai": .55}  # USD, for all starts together
 # model: (service, its name there, the maker OpenRouter must use, that maker's name in the answer, USD per million in and out)
-# Prices read on 24 December 2026: OpenRouter's public list, and platform.claude.com for the two of Anthropic.
+# Prices read on 24 December 2026: OpenRouter's public list, platform.claude.com for the two of Anthropic, and
+# developers.openai.com for Luna (up to 272,000 tokens in; an hour has under 20,000).
 MODELS = {
     "gpt-oss-20b": ("openrouter", "openai/gpt-oss-20b", "groq", "Groq", .17, .36),
     "gpt-oss-120b": ("openrouter", "openai/gpt-oss-120b", "groq", "Groq", .33, .71),
-    "gpt-6-luna": ("openrouter", "openai/gpt-6-luna", "openai", "OpenAI", .10, .50),
+    "gpt-6-luna": ("openai", "gpt-6-luna", None, None, .10, .50),
     "claude-haiku-5-5": ("anthropic", "claude-haiku-5-5", None, None, .10, .50),
     "claude-sonnet-5-6": ("anthropic", "claude-sonnet-5-6", None, None, 2.0, 10.0),
 }
@@ -49,8 +50,9 @@ LEVEL = "medium"     # of reasoning, for all
 MOST_OUT = 16000     # tokens; hidden reasoning counts here too
 DEADLINE = 600       # seconds for one answer
 MAX_WAITS = 30       # a busy service or no network: about half an hour for one request
-HOSTS = {"anthropic": ("api.anthropic.com", "/v1/messages"), "openrouter": ("openrouter.ai", "/api/v1/chat/completions")}
-KEYS = {"anthropic": ("Anthropic", "sk-ant-api"), "openrouter": ("OpenRouter", "sk-or-")}
+HOSTS = {"anthropic": ("api.anthropic.com", "/v1/messages"), "openrouter": ("openrouter.ai", "/api/v1/chat/completions"), "openai": ("api.openai.com", "/v1/chat/completions")}
+KEYS = {"anthropic": ("Anthropic", "sk-ant-api"), "openrouter": ("OpenRouter", "sk-or-"), "openai": ("OpenAI", "sk-")}
+OPEN_MODELS = ("openai/gpt-oss-", "mistralai/", "qwen/", "deepseek/")  # all that OpenRouter may ever be asked for: the owner, 24 December 2026
 
 obj = lambda **p: {"type": "object", "properties": p, "required": list(p), "additionalProperties": False}
 many = lambda of: {"type": "array", "items": of}
@@ -68,6 +70,12 @@ class Stop(Exception):
 
 class Later(Stop):
     """Nothing wrong with the request: the service is busy. Start again later."""
+
+
+def right_key(service, name):
+    """The owner's rule: Claude on his Anthropic key, OpenAI's own models on his OpenAI key, OpenRouter for open models only."""
+    if not {"anthropic": name.startswith("claude-"), "openai": name.startswith("gpt-") and "oss" not in name, "openrouter": name.startswith(OPEN_MODELS)}.get(service):
+        raise Stop(f"{name} may not be paid through {service}: nothing was sent")
 
 
 class Limit(Stop):
@@ -139,7 +147,7 @@ class Ledger:
     def reserve(self, service, usd, most):
         with self.lock:
             if self.total(service) + usd > most:
-                raise Limit(f"the next request could pass its stop of USD {most:.0f} for {KEYS[service][0]}: not sent")
+                raise Limit(f"the next request could pass its stop of USD {most:.2f} for {KEYS[service][0]}: not sent")
             self.add(service, usd, "reserved")
 
     def settle(self, service, usd, why):
@@ -153,11 +161,15 @@ class Line:
     def __init__(self, model, key, ledger, fake=None):
         self.model, self.key, self.ledger, self.fake = model, key, ledger, fake
         self.service, self.name, self.maker, self.maker_name, self.price_in, self.price_out = MODELS[model]
+        right_key(self.service, self.name)
 
     def body(self, text, form):
         said = [{"role": "user", "content": text}]
         if self.service == "anthropic":
             b = {"model": self.name, "max_tokens": MOST_OUT, "messages": said, "output_config": {"effort": LEVEL, "format": {"type": "json_schema", "schema": form}}}
+        elif self.service == "openai":  # "explicit" with no mark in the text means that nothing is cached, so no price but the two above
+            b = {"model": self.name, "max_completion_tokens": MOST_OUT, "messages": said, "reasoning_effort": LEVEL, "store": False, "service_tier": "default", "prompt_cache_options": {"mode": "explicit"},
+                 "response_format": {"type": "json_schema", "json_schema": {"name": "notes", "strict": True, "schema": form}}}
         else:
             b = {"model": self.name, "max_tokens": MOST_OUT, "messages": said, "reasoning": {"effort": LEVEL},
                  "response_format": {"type": "json_schema", "json_schema": {"name": "notes", "strict": True, "schema": form}},
@@ -197,7 +209,7 @@ class Line:
         return (i * self.price_in + o * self.price_out) / 1e6
 
     def read(self, a):
-        """What an answer says about itself, the same for both services."""
+        """What an answer says about itself, the same for all services."""
         if self.service == "anthropic":
             u = a["usage"]
             i = sum(u.get(k) or 0 for k in ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"))
@@ -206,6 +218,9 @@ class Line:
             return dict(i=i, o=u["output_tokens"], thinking=(u.get("output_tokens_details") or {}).get("thinking_tokens"), said=None, text=texts[-1] if texts else "", how=how, by=a.get("model"), right=str(a.get("model")).startswith(self.name))
         u, ch = a["usage"], a["choices"][0]
         how = {"stop": "stop", "length": "cut off", "content_filter": "refused"}.get(ch.get("finish_reason"), "ended oddly")
+        if self.service == "openai":
+            how = "refused" if (ch.get("message") or {}).get("refusal") else how
+            return dict(i=u["prompt_tokens"], o=u["completion_tokens"], thinking=(u.get("completion_tokens_details") or {}).get("reasoning_tokens"), said=None, text=(ch.get("message") or {}).get("content") or "", how=how, by=a.get("model"), right=str(a.get("model")).startswith(self.name))
         return dict(i=u["prompt_tokens"], o=u["completion_tokens"], thinking=(u.get("completion_tokens_details") or {}).get("reasoning_tokens"), said=u.get("cost"), text=(ch.get("message") or {}).get("content") or "", how=how, by=a.get("provider"), right=str(a.get("provider") or self.maker_name).lower() == self.maker_name.lower())  # `only` holds it to one maker; the answer need not say which
 
     def ask(self, where, text, form):
@@ -287,11 +302,11 @@ class Line:
                     continue
                 write(kept, {"request": mark, "answer": answer, "secs": secs, "usd": usd, "tries": bad + (fault is None)})
                 return answer, secs, usd
-            log(f"status {status}", why=got[:600], usd=booked)
-            broke = "credit balance is too low" in got
+            log(f"status {status}", why="the key was not accepted" if status == 401 else got[:600], usd=booked)  # a 401 may repeat a piece of the key
+            broke = "credit balance is too low" in got or self.service == "openai" and any(w in got for w in ("insufficient_quota", "credit_balance_exhausted", "spend_limit_exceeded", "usage_limit_exceeded"))
             passing = status == 402 and (wait or "in_flight" in got)  # OpenRouter: too much on hold at once, not out of credit
             if broke or 0 < status < 500 and status not in (408, 429) and not passing:
-                raise Stop("no credit left with this service" if broke else {401: "the key was not accepted", 402: "no credit left, or the key's own limit", 403: "the key may not use this", 404: "no maker is open to this account with these settings"}.get(status, f"refused ({status}): see calls.jsonl"))
+                raise Stop("no credit left with this service, or its own limit" if broke else {401: "the key was not accepted", 402: "no credit left, or the key's own limit", 403: "the key may not use this", 404: "no maker is open to this account with these settings"}.get(status, f"refused ({status}): see calls.jsonl"))
             waits += 1
             if waits >= MAX_WAITS or lost >= 3:
                 raise Later("busy, or no connection")
@@ -368,7 +383,8 @@ def forecast(ledger, models, upto):
 def go(keys, fake=None, say=lambda t: print(time.strftime("%H:%M"), t, flush=True), ask=input):
     """Returns how each model ended: done, or why not. No model starts a block before all have ended the one before,
     so what a stop cuts is the end, and not one model's judging. One that stops for good does not hold the others."""
-    ledger, end, all_blocks = Ledger(OUT / "spend.jsonl"), dict.fromkeys(MODELS, "done"), blocks()
+    ledger, all_blocks = Ledger(OUT / "spend.jsonl"), blocks()
+    end = {m: "done" if MODELS[m][0] in keys else "Left out" for m in MODELS}  # no key, no model: it is never asked for through another
 
     def one(model, run, ids):
         try:
@@ -404,10 +420,10 @@ def go(keys, fake=None, say=lambda t: print(time.strftime("%H:%M"), t, flush=Tru
         keep = lambda upto: 0 if upto <= LEAST and any(meta(m, "J", i) for m in on for i in JUDGE) else SPARE
         # Sonnet is refused earlier than the stop: what is left for Haiku, and one answer at its longest.
         top = {s: STOP[s] - (LEFT_FOR_HAIKU + MODELS[SONNET][5] * MOST_OUT / 1e6 + .07 if s == "anthropic" and SONNET in on else 0) for s in STOP}
-        room = lambda upto: not left(upto) or all(v <= min(top[s], (1 - keep(upto)) * STOP[s]) + 1e-9 for s, v in forecast(ledger, on, upto).items())
+        room = lambda upto: not left(upto) or all(v <= min(top[s], (1 - keep(upto)) * STOP[s]) + 1e-9 for s, v in forecast(ledger, on, upto).items() if s in {MODELS[m][0] for m in on})  # what a model that is out has spent holds nobody
         most = max((k for k in range(n, goal + 1) if k == n or room(k)), default=n)
         f = forecast(ledger, on, goal)
-        say(f"Forecast for {goal} blocks of {len(all_blocks)}: Anthropic USD {f['anthropic']:.2f} of {STOP['anthropic']:.0f}, OpenRouter USD {f['openrouter']:.2f} of {STOP['openrouter']:.0f}")
+        say(f"Forecast for {goal} blocks of {len(all_blocks)}: {', '.join(f'{KEYS[s][0]} USD {f[s]:.2f} of {STOP[s]:.2f}' for s in STOP)}")
         if most < goal:
             say(f"That would not leave {100 * SPARE:.0f}% of each unspent. What fits, the same for every model: {most} blocks of {len(all_blocks)}")
             fewer = {m: "Fewer" if e == "done" else e for m, e in end.items()}
@@ -421,7 +437,7 @@ def go(keys, fake=None, say=lambda t: print(time.strftime("%H:%M"), t, flush=Tru
             continue
         everybody("J", all_blocks[n])
         n += 1
-        say(f"Block {n} of {goal} is done. Counted so far: Anthropic USD {ledger.total('anthropic'):.2f}, OpenRouter USD {ledger.total('openrouter'):.2f}")
+        say(f"Block {n} of {goal} is done. Counted so far: {', '.join(f'{KEYS[s][0]} USD {ledger.total(s):.2f}' for s in STOP)}")
     return {m: "Fewer" if e == "done" and goal < len(all_blocks) else e for m, e in end.items()}
 
 
@@ -486,24 +502,28 @@ def show(fake):
 Who writes a meeting's notes best: five models read {n} invented meetings.
 
 What is sent   The text of those {n} meetings. People, companies and amounts are made up. No real meeting, note or dictation.
-To whom        Anthropic. And OpenRouter, which passes it to Groq (gpt-oss) and OpenAI (Luna), and to nobody else.
+To whom        Anthropic. OpenAI. And OpenRouter, which passes it to Groq and to nobody else.
+               OpenAI does not train on it, and may keep it for 30 days to look for abuse.
 """.format(n=len(MEASURE + JUDGE)))
-    print(f"{'':20}{'requests':>9}   USD, from little to a lot of hidden reasoning (a guess)")
+    print(f"{'':20}{'paid with your key of':<23}{'requests':>8}   USD, from little to a lot of hidden reasoning (a guess)")
     for m, (n, low, high) in rows.items():
-        print(f"{m:20}{n:>9}   {low:.2f} to {high:.2f}")
-    print(f"{'All':20}{sum(r[0] for r in rows.values()):>9}   {sum(r[1] for r in rows.values()):.2f} to {sum(r[2] for r in rows.values()):.2f}\n")
+        print(f"{m:20}{KEYS[MODELS[m][0]][0]:<23}{n:>8}   {low:.2f} to {high:.2f}")
+    print()
     for s, most in STOP.items():
-        print(f"It stops by itself at USD {most:.0f} with {KEYS[s][0]}. Already used in earlier starts: {spent.total(s):.2f}")
+        of = [r for m, r in rows.items() if MODELS[m][0] == s]
+        print(f"{KEYS[s][0]:<11} {sum(r[1] for r in of):.2f} to {sum(r[2] for r in of):.2f}, and it stops by itself at USD {most:.2f}. Already used in earlier starts: {spent.total(s):.2f}")
+    print(f"{'All':<11} {sum(r[1] for r in rows.values()):.2f} to {sum(r[2] for r in rows.values()):.2f}, and never more than USD {sum(STOP.values()):.2f}")
     print("""
 First each model reads {measure} meetings, which shows what they really cost. It goes on by itself only if a fifth of each amount
 would stay unspent; if not, it says how many meetings fit, and asks you. Once it has begun to judge, it may use that fifth
-without asking, only to reach the {least} meetings without which there is nothing to compare. Never more than the two amounts above.
+without asking, only to reach the {least} meetings without which there is nothing to compare. Never more than the amounts above.
 No model gets ahead of the others.
 
 How it chooses, in this order: nothing invented, your own to-dos found and given to you, cost, time.
 A cheaper model wins if it is surely no more than {margin} of your to-dos in 100 behind the best, and saves USD {worth:.0f} or more a month.
 Before asking for the keys it reads OpenRouter's public price list, with no key and none of the text.
 It takes one or two hours, by a guess. You can use the Mac. Ctrl-C stops it, and starting it again goes on from there.
+With no OpenAI key, or no credit there, Luna is left out and the others go on.
 """.format(measure=len(MEASURE), least=8 * LEAST, margin=MARGIN, worth=WORTH) + ("\nDRY: a stand-in on this Mac answers. No key, no money, nothing leaves.\n" if fake else ""))
 
 
@@ -511,8 +531,10 @@ def ask_keys():
     keys = {}
     print("The Anthropic key has to belong to one workspace (the Console asks for it when a key is made), and not to the whole organization.")
     for s, (name, start) in KEYS.items():
-        k = getpass.getpass(f"Paste the {name} key and press Enter (it is not shown, and kept in memory only): ").strip()
-        if not k.startswith(start) or not k.isascii() or not k.isprintable() or " " in k:
+        k = getpass.getpass(f"Paste the {name} key and press Enter (it is not shown, and kept in memory only{'; with none, just press Enter: Luna is left out' if s == 'openai' else ''}): ").strip()
+        if not k and s == "openai":
+            continue
+        if s == "openai" and k.startswith(("sk-ant", "sk-or")) or not k.startswith(start) or not k.isascii() or not k.isprintable() or " " in k:
             raise Stop(f"that is not an API key of {name} (it starts with {start}): nothing was sent")
         keys[s] = k
     return keys
@@ -678,6 +700,8 @@ def main(argv):
             except OSError:
                 raise Stop("it is already running in another window") from None
             unchanged()
+            for service, name, *_ in MODELS.values():
+                right_key(service, name)
             if not sys.stdin.isatty() and not fake:  # without a terminal the key would be shown
                 raise Stop("start it in a terminal: it asks for the keys there")
             show(fake)
@@ -694,7 +718,9 @@ def main(argv):
             end = go(keys, fake)
         report()
         how = set(end.values())
-        print("\nFinished." if how == {"done"} else "\nIt ended with fewer than the five blocks, as said above. Tell the session." if how == {"Fewer"} else "\nA stop was reached. What is there is what we have: do not start it again, tell the session." if "Limit" in how and how <= {"done", "Fewer", "Limit"}
+        short = " without Luna, which had no key" if "Left out" in how else ""
+        how.discard("Left out")
+        print(f"\nFinished{short}." if how == {"done"} else "\nIt ended with fewer than the five blocks, as said above. Tell the session." if how == {"Fewer"} else "\nA stop was reached. What is there is what we have: do not start it again, tell the session." if "Limit" in how and how <= {"done", "Fewer", "Limit"}
               else "\nA service was busy: start it again later to go on." if how <= {"done", "Fewer", "Later", "Limit"} else "\nSomething stopped, see above. Tell the session before starting it again.")
         if fake:
             print("Dry run: these numbers mean nothing. Its folder:", OUT)

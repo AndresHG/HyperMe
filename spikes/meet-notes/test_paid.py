@@ -1,9 +1,9 @@
-"""python3 -B -m unittest test_paid   No key, no money: both services are played on this Mac (stand_in.py)."""
+"""python3 -B -m unittest test_paid   No key, no money: the services are played on this Mac (stand_in.py)."""
 import contextlib, io, json, tempfile, unittest
 from pathlib import Path
 import paid, stand_in
 
-KEYS = {"anthropic": "sk-ant-api-TESTONLY-A", "openrouter": "sk-or-TESTONLY-B"}
+KEYS = {"anthropic": "sk-ant-api-TESTONLY-A", "openrouter": "sk-or-TESTONLY-B", "openai": "sk-TESTONLY-C"}
 FORM = paid.PARTS_FORM
 said = lambda t: None
 
@@ -41,11 +41,16 @@ class Paid(unittest.TestCase):
                 self.assertEqual((h["x-api-key"], h.get("authorization")), (KEYS["anthropic"], None))
                 self.assertIn(b["model"], ("claude-haiku-5-5", "claude-sonnet-5-6"))
                 self.assertEqual(b["output_config"]["effort"], "medium")
+            elif service == "openai":
+                self.assertEqual((h["authorization"], h.get("x-api-key"), b["model"]), ("Bearer " + KEYS["openai"], None, "gpt-6-luna"))
+                self.assertEqual((b["reasoning_effort"], b["store"], b["service_tier"], b["prompt_cache_options"]), ("medium", False, "default", {"mode": "explicit"}))
+                self.assertNotIn("max_tokens", b)
             else:
                 self.assertEqual((h["authorization"], h.get("x-api-key")), ("Bearer " + KEYS["openrouter"], None))
+                self.assertTrue(b["model"].startswith("openai/gpt-oss-"))
                 self.assertEqual(b["reasoning"], {"effort": "medium"})
                 p = b["provider"]
-                self.assertEqual((p["only"], p["allow_fallbacks"], p["data_collection"], p["zdr"], p["require_parameters"]), (["openai" if "luna" in b["model"] else "groq"], False, "deny", True, True))
+                self.assertEqual((p["only"], p["allow_fallbacks"], p["data_collection"], p["zdr"], p["require_parameters"]), (["groq"], False, "deny", True, True))
         self.assertEqual(set(paid.go(KEYS, self.port, said).values()), {"done"})
         self.assertEqual((len(stand_in.Service.seen), self.ledger.total()), (n, spent))
         kept = "".join(p.read_text() for p in paid.OUT.rglob("*") if p.is_file())
@@ -66,7 +71,7 @@ class Paid(unittest.TestCase):
 
     def dear(self, stop):
         """Sonnet writes a lot: its six meetings come to about one dollar."""
-        paid.STOP, paid.LEFT_FOR_HAIKU = {"anthropic": stop, "openrouter": 2.0}, 0
+        paid.STOP, paid.LEFT_FOR_HAIKU = {"anthropic": stop, "openrouter": 2.0, "openai": 2.0}, 0
         stand_in.Service.hook = lambda s, b, h: (200, {}, stand_in.good(s, b, usage={"input_tokens": 5000, "output_tokens": 15000})) if "sonnet" in b["model"] else None
 
     def judged(self):
@@ -91,7 +96,7 @@ class Paid(unittest.TestCase):
         paid.JUDGE = [i for b in paid.blocks()[:3] for i in b]
         paid.go(KEYS, self.port, said)
         paid.JUDGE = ["T2", "T3", "T5", "T6", "T7"]
-        paid.STOP = {"anthropic": self.ledger.total("anthropic"), "openrouter": 2.0}
+        paid.STOP = {"anthropic": self.ledger.total("anthropic"), "openrouter": 2.0, "openai": 2.0}
         n = len(stand_in.Service.seen)
         end = paid.go(KEYS, self.port, said, lambda t: self.fail("asked"))
         self.assertEqual((set(end.values()), len(stand_in.Service.seen)), ({"Fewer"}, n))
@@ -99,7 +104,7 @@ class Paid(unittest.TestCase):
     def test_the_spare_may_finish_the_least_that_can_be_compared(self):
         self.dear(1.6)
         real, calls = paid.forecast, []
-        paid.forecast = lambda l, on, upto: {"anthropic": (1.33 if any(self.judged().values()) else .5) if upto <= 3 else 9., "openrouter": 0.}
+        paid.forecast = lambda l, on, upto: {"anthropic": (1.33 if any(self.judged().values()) else .5) if upto <= 3 else 9., "openrouter": 0., "openai": 0.}
         try:
             def ask(t):
                 calls.append(t); return "yes"
@@ -114,7 +119,7 @@ class Paid(unittest.TestCase):
         self.assertEqual((end["gpt-6-luna"], end["gpt-oss-20b"], self.judged()["claude-sonnet-5-6"]), ("Stop", "done", 5))
 
     def test_the_stop_holds_with_all_lines_at_once(self):
-        paid.STOP, paid.forecast = {"anthropic": 1.25, "openrouter": .03}, lambda *a: dict.fromkeys(paid.STOP, 0)  # the forecast would end it sooner
+        paid.STOP, paid.forecast = {"anthropic": 1.25, "openrouter": .03, "openai": .03}, lambda *a: dict.fromkeys(paid.STOP, 0)  # the forecast would end it sooner
         end = paid.go(KEYS, self.port, said)
         self.assertEqual((end["claude-sonnet-5-6"], end["claude-haiku-5-5"]), ("Limit", "done")); self.assertIn("Limit", (end["gpt-oss-120b"], end["gpt-oss-20b"]))
         top = {}
@@ -168,7 +173,7 @@ class Paid(unittest.TestCase):
 
     def test_a_cost_said_beside_an_error_is_counted(self):
         self.hook(lambda s, b: (200, {}, {"error": {"code": 502, "message": "x"}, "usage": {"cost": .01}}), None)
-        self.ask("gpt-6-luna")
+        self.ask("gpt-oss-20b")
         self.assertGreater(self.ledger.total("openrouter"), .01)
 
     def test_a_dead_connection_is_not_a_slow_model(self):
@@ -198,8 +203,67 @@ class Paid(unittest.TestCase):
         paid.HERE = self.old["HERE"]; paid.freeze()  # a second start copies again
         self.assertEqual(paid.notes.request("one-d", "T1", "read"), before)
 
+    def test_no_model_is_paid_with_another_key(self):
+        """The owner, 24 December 2026: Claude on Anthropic, OpenAI's own models on OpenAI, only open ones on OpenRouter."""
+        for service, name, *_ in paid.MODELS.values():
+            paid.right_key(service, name)
+        one = ("openrouter", "anthropic/claude-haiku-5-5", "anthropic", "Anthropic", .1, .5)
+        for service, name in (("openrouter", "anthropic/claude-haiku-5-5"), ("openrouter", "claude-haiku-5-5"), ("openrouter", "~anthropic/claude"), ("openrouter", "openai/gpt-6-luna"), ("openrouter", "openrouter/auto"), ("openai", "claude-haiku-5-5"), ("openai", "gpt-oss-20b"), ("anthropic", "gpt-6-luna"), ("other", "gpt-6-luna")):
+            self.assertRaisesRegex(paid.Stop, "may not be paid", paid.right_key, service, name)
+        paid.MODELS = {**paid.MODELS, "claude-haiku-5-5": one}
+        self.assertRaisesRegex(paid.Stop, "may not be paid", self.line)
+        shown = io.StringIO()
+        old, paid.unchanged = paid.unchanged, lambda: None
+        try:
+            with contextlib.redirect_stdout(shown):
+                self.assertEqual(paid.main(["dry"]), 1)  # before it shows or asks anything
+        finally:
+            paid.unchanged = old
+        self.assertIn("may not be paid", shown.getvalue()); self.assertNotIn("To whom", shown.getvalue())
+        self.assertEqual(stand_in.Service.seen, [])
+
+    def test_with_no_openai_key_luna_is_left_out(self):
+        from unittest import mock
+        with contextlib.redirect_stdout(io.StringIO()):
+            with mock.patch("getpass.getpass", side_effect=["sk-ant-api-A", "sk-or-B", ""]):
+                keys = paid.ask_keys()
+            for wrong in ("sk-ant-api-A", "sk-or-B", "x"):
+                with mock.patch("getpass.getpass", side_effect=["sk-ant-api-A", "sk-or-B", wrong]):
+                    self.assertRaisesRegex(paid.Stop, "not an API key of OpenAI", paid.ask_keys)
+            with mock.patch("getpass.getpass", side_effect=[""]):
+                self.assertRaisesRegex(paid.Stop, "not an API key of Anthropic", paid.ask_keys)
+        self.assertEqual(set(keys), {"anthropic", "openrouter"})
+        end = paid.go(keys, self.port, said)
+        self.assertEqual((end.pop("gpt-6-luna"), set(end.values())), ("Left out", {"done"}))
+        self.assertFalse([b for _, b, _ in stand_in.Service.seen if "luna" in b["model"]])
+
+    def test_a_model_that_is_out_holds_nobody(self):
+        paid.STOP = {"anthropic": 8., "openrouter": 2., "openai": .35}
+        self.ledger.add("openai", .29, "an earlier start")
+        no_credit = lambda s, b, h: (429, {}, {"error": {"type": "insufficient_quota"}}) if s == "openai" else None
+        for keys, how, stand_in.Service.hook in (({k: v for k, v in KEYS.items() if k != "openai"}, "Left out", None), (KEYS, "Stop", no_credit)):
+            end = paid.go(keys, self.port, said, lambda t: self.fail("asked"))
+            self.assertEqual((end.pop("gpt-6-luna"), set(end.values())), (how, {"done"}))
+
+    def test_a_refused_key_leaves_no_piece_of_it(self):
+        self.hook(lambda s, b: (401, {}, {"error": {"message": "Incorrect API key provided: sk-T****wXyZ"}}))
+        self.assertRaisesRegex(paid.Stop, "key was not accepted", self.ask, "gpt-6-luna")
+        self.assertNotIn("wXyZ", (paid.OUT / "calls.jsonl").read_text())
+
+    def test_no_credit_with_openai_stops_luna_at_once(self):
+        for code in ("insufficient_quota", "credit_balance_exhausted", "project_spend_limit_exceeded"):
+            self.hook(lambda s, b: (429, {}, {"error": {"type": "x", "code": code}}))
+            self.assertRaisesRegex(paid.Stop, "no credit left", self.ask, "gpt-6-luna", code)
+        self.hook(lambda s, b: (429, {}, {"error": {"code": "rate_limit_exceeded"}}), None)
+        self.assertIsNotNone(self.ask("gpt-6-luna", "busy")[0])
+        self.hook(*[lambda s, b: (200, {}, stand_in.good(s, b, choices=[{"finish_reason": "stop", "message": {"content": None, "refusal": "no"}}]))] * 2)
+        self.assertIsNone(self.ask("gpt-6-luna", "no")[0])
+        self.assertIn("refused", (paid.OUT / "calls.jsonl").read_text())
+
     def test_an_answer_by_another_maker_or_model_stops(self):
         self.hook(lambda s, b: (200, {}, stand_in.good(s, b, provider="Other")))
+        self.assertRaisesRegex(paid.Stop, "not the one asked for", self.ask, "gpt-oss-20b")
+        self.hook(lambda s, b: (200, {}, stand_in.good(s, b, model="gpt-6-sol")))
         self.assertRaisesRegex(paid.Stop, "not the one asked for", self.ask, "gpt-6-luna")
         self.hook(lambda s, b: (200, {}, stand_in.good(s, b, model="claude-opus-5-6")))
         self.assertRaisesRegex(paid.Stop, "not the one asked for", self.ask)

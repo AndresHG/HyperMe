@@ -1,4 +1,4 @@
-"""Both services, played on this Mac, for `run.sh dry` and the tests. It answers in the form asked for, with real quotes of the text it got."""
+"""The three services, played on this Mac, for `run.sh dry` and the tests. It answers in the form asked for, with real quotes of the text it got."""
 import json, re, threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -20,7 +20,7 @@ class Service(BaseHTTPRequestHandler):
 
     def do_POST(self):
         b = json.loads(self.rfile.read(int(self.headers["content-length"])))
-        service = "anthropic" if self.path == "/v1/messages" else "openrouter"
+        service = {"/v1/messages": "anthropic", "/v1/chat/completions": "openai", "/api/v1/chat/completions": "openrouter"}[self.path]
         type(self).seen.append((service, b, dict(self.headers)))
         out = type(self).hook and type(self).hook(service, b, self.headers)
         status, headers, a = out or (200, {}, good(service, b))
@@ -42,7 +42,7 @@ def good(service, b, **change):
     if service == "anthropic":
         a = {"model": b["model"], "stop_reason": "end_turn", "content": [{"type": "thinking", "thinking": ""}, {"type": "text", "text": out}], "usage": {"input_tokens": i, "output_tokens": o, "output_tokens_details": {"thinking_tokens": 500}}}
     else:
-        a = {"model": b["model"], "provider": {"groq": "Groq", "openai": "OpenAI"}[b["provider"]["only"][0]], "choices": [{"finish_reason": "stop", "message": {"content": out}}], "usage": {"prompt_tokens": i, "completion_tokens": o, "completion_tokens_details": {"reasoning_tokens": 500}}}
+        a = {"model": b["model"], **({"provider": "Groq"} if service == "openrouter" else {}), "choices": [{"finish_reason": "stop", "message": {"content": out}}], "usage": {"prompt_tokens": i, "completion_tokens": o, "completion_tokens_details": {"reasoning_tokens": 500}}}
     return {**a, **change}
 
 

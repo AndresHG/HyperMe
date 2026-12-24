@@ -113,7 +113,7 @@ The model lists corrections and code makes them (`clean.py`), so no word changes
 
 ## The paid part
 
-`run.sh`, which the owner starts in his own terminal: it says what it sends and costs, waits for "yes", asks for the two keys and runs alone. `run.sh dry` does the same against `stand_in.py`, with no key and no money.
+`run.sh`, which the owner starts in his own terminal: it says what it sends and costs, waits for "yes", asks for the three keys and runs alone. `run.sh dry` does the same against `stand_in.py`, with no key and no money.
 What it does and the rule that chooses are in [spec 1293](../../specs/1293-meetings/spec.md), 7.1; the code of both is `paid.py`, its tests `python3 -B -m unittest test_paid`.
 
 - What can be set before the run is at the top of `paid.py`: `MARGIN` (points of the user's own to-dos a cheaper model may be behind), `WORTH`, `SPARE`.
