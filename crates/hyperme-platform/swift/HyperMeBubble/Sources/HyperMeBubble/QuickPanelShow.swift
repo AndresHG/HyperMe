@@ -11,9 +11,9 @@ enum QuickPanelShow {
     static let openScale: CGFloat = 0.94
     /// The least opacity an opening, and a hop's second half, starts at. From 0, with no shadow, the
     /// hosted Mac often drew nothing until the motion was over: most openings after the first,
-    /// and 10 of 16 hops with Reduce motion (runs 51619744711, 51622268676 and 51628691030, #1243).
-    /// From 0.01, or with the shadow, it drew every opening. The fade's length makes no difference;
-    /// why is not known.
+    /// whatever the fade's length, and 10 of 16 hops with Reduce motion, though none of 16 full hops.
+    /// From 0.01, or with the shadow, it drew the three openings recorded of each (runs 51619744711,
+    /// 51622268676 and 51628691030, #1243). Why is not known.
     static let openOpacity: CGFloat = 0.01
     /// No token for this one: spec 1049, 5.1.
     static let close: TimeInterval = 0.14
