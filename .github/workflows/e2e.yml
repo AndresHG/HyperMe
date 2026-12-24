@@ -19,6 +19,8 @@ name: End to end
 
 on:
   pull_request:
+    # Issue 1240: a draft starts no Mac job; marking it ready does (scripts/ci-wiring.sh).
+    types: [opened, synchronize, reopened, ready_for_review]
     # The same paths for a push to master (issue 1058): a merge that touches none of them starts
     # no hosted Mac here; master's checks keep a red run open until a newer one is green.
     paths: &paths
@@ -64,6 +66,7 @@ env:
 jobs:
   e2e:
     name: End to end (macos-26)
+    if: github.event.pull_request.draft != true
     # The image the probe read (docs/results/2026-12-09-rig-probe.md): the embedded driver
     # answers, and a binary started from the job's shell has the runner's grants.
     runs-on: macos-26

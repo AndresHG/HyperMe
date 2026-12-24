@@ -215,6 +215,18 @@ of a public release ([RELEASING.md](../RELEASING.md)); this file links to both.
   there is checked with no change to the workflow), runs on a change to `rig/google/**`, and keeps
   the Google stand-in's record and the packet capture (#999; `scripts/test-e2e-workflow.sh` runs the
   step itself against a stand-in).
+- A pull request in draft starts no Mac job, hosted or on the owner's Mac (#1240, 22 December
+  2026: hosted Macs were short, 19 jobs cancelled that day without one). Its Linux jobs and scans
+  run, and its `CI gate` is always red: it says the Mac jobs have not run. "Ready for review"
+  starts the full set on that head; re-running the draft's run does not, because a re-run keeps
+  the old event, and it would cancel the ready run of that workflow: only CI has a gate that shows
+  it. Work that is still being pushed to stays in draft; a label or a run by hand
+  starts its Mac on a draft as on any other. `scripts/ci-wiring.sh` holds a new workflow to it: a
+  Mac job on pull requests needs `if: github.event.pull_request.draft != true` and the types
+  `[opened, synchronize, reopened, ready_for_review]`, never `converted_to_draft`, whose run would
+  cancel the one under way.
+  The check reads the workflows with a YAML parser (Ruby's, then jq): two reviews found ordinary
+  layouts that a reader made of patterns let through.
 - 0.3.0 was published on 9 December 2026 from 1ad7d11, after the owner's re-check of that build
   passed. What was left of the milestone moved to 0.3.1, among it the quarantine's gaps
   (#731 to #734).
@@ -604,6 +616,11 @@ a click that left the button down says `#1221`; the click is not sent again.
 A hand start without the soak (`--no-soak`) ends its report `# exit 0` when every check it ran
 is ok: soak, idle and budgets stay `# SKIP` (not run, never passed) and do not turn the exit line
 red, so the version gate's R-1 can read its live steps (issue 1156).
+- **HyperMe starts the system's tools through `hyperme_core::tools` only** (#1301).
+  `tool_starts_tests.rs` reads the sources and fails on a start made any other way, or when `main`
+  does anything before `keep_to_system_tools`; that line and its own test hold it for libraries.
+  `e2e::the_apps_tools_are_the_systems` checks HyperMe's own starts on the running
+  app. A new tool is a new line in `Tool`.
 - **What is on top comes from the on-screen window list only** (#1244): macOS gives that one front
   to back; `.optionAll` has no order. `rig-windows list` prints the on-screen windows first, and
   `window_at` passes over the Dock's full-screen window and the pointer's. A gesture check must hold
