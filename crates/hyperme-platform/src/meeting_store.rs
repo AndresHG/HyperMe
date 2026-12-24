@@ -569,6 +569,9 @@ impl MeetingStore for SqliteMeetingStore {
             if begun == 0 {
                 return Ok(None);
             }
+            if step == Step::Notes && !by_itself {
+                turn_off(tx, id, Step::Clean)?;
+            }
             tx.query_row(
                 "SELECT s.run, m.revision, m.reading
                  FROM meeting m JOIN meeting_step s ON s.meeting = m.id
