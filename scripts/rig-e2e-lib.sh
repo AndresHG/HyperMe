@@ -967,6 +967,7 @@ remember_a_fact() {
   if [ -z "$why" ]; then
     remember_said "Hyper, remember that Alex Example prefers a call"
     until_n 15 known_has "$page" "- $words"
+    if until_n 5 page_has pill "Replaces: likes tea"; then shot pill remember-replaces; fi
     if ! until_n 5 card_press "Replaces: likes tea" || ! until_n 10 page_has pill "Replaced: likes tea"; then
       why="no key replaced the older fact: $(pill_text)"
     fi
@@ -979,6 +980,8 @@ remember_a_fact() {
       why="Undo on the Commands page left the fact on the page (it ended $(command_ended "$words"))"
     elif ! until_n 10 command_ended_as "$words" undone; then
       why="the command did not end as undone: $(command_ended "$words")"
+    elif ! known "$page" | sed '/^## History/,$d' | grep -qF "likes tea"; then
+      why="the older fact is not current again"
     fi
     gone_home
   fi

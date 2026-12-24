@@ -358,7 +358,7 @@ pub fn undo<D: Disk>(
         let id = now.id(&format!("undo {change}"));
         let done = match store.undo(change, &id, now.at) {
             Err(StoreError::Unfinished(_)) => {
-                let later = "It leaves its page the next time the folder is opened";
+                let later = "Not finished: press Undo again on the Commands page";
                 return Err(Why::Other(later.to_owned()));
             }
             done => done?.ok_or_else(gone)?,

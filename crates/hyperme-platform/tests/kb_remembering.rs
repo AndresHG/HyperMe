@@ -179,10 +179,10 @@ fn undo_of_a_replacement_leaves_an_edit() {
     .unwrap_err();
     assert_eq!(not.to_string(), "Edited since: your words stay as they are");
     let now = home.read(ALEX);
-    assert!(
-        now.contains("prefers a short call") && now.contains("likes email"),
-        "{now}"
-    );
+    let current = now.split("## History").next().unwrap();
+    for words in ["prefers a short call", "likes email"] {
+        assert!(current.contains(words), "{now}");
+    }
 }
 
 /// AC-12 and R-25: nothing is saved for an unknown name until the user picks; a new page is made of
