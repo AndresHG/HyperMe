@@ -2348,6 +2348,96 @@ mod tests {
         assert_eq!(h.frame.width, 420.0);
     }
 
+    /// #1235: Hyper thrown across the laptop and straight back, sooner than 400 ms after the hop,
+    /// leaves the panel's new side with no room at all. It hops back at once, so it stays inside
+    /// the margin on every sample (`drag` asserts it).
+    #[test]
+    fn panel_thrown_to_the_edge_and_back_stays_inside() {
+        let right = drop_on(LAPTOP, pt(LAPTOP.right() - 60.0, 700.0));
+        let left = drop_on(LAPTOP, pt(60.0, 700.0));
+        let bottom = Place::bottom_centre(LAPTOP);
+        let across = LAPTOP.width - 2.0 * MARGIN - CELL;
+        let up = LAPTOP.height - 2.0 * MARGIN - CELL;
+        for (place, dx, dy) in [
+            (right, -across, 0.0),
+            (left, across, 0.0),
+            (bottom, 0.0, -up),
+        ] {
+            for ms in [100.0, 150.0, 200.0] {
+                let cell = place.cell();
+                let n = (ms / 16.0_f64).floor();
+                let there = (1..=n as usize).map(|i| i as f64 / n);
+                let back = (0..n as usize).rev().map(|i| i as f64 / n);
+                let path: Vec<Rect> = there
+                    .chain(back)
+                    .map(|t| moved(cell, dx * t, dy * t))
+                    .collect();
+                let start = sheet(place, LAPTOP, SHEET_DEFAULT);
+                let samples = drag(start, cell, &path, &[LAPTOP], SHEET_DEFAULT);
+                let hops = samples.iter().filter(|(_, f)| f.hopped).count();
+                assert_eq!(hops, 2, "there and back in {ms} ms each, by {dx}, {dy}");
+                assert_eq!(samples.last().unwrap().1.side, start.side);
+            }
+        }
+    }
+
+    /// #1235: what the 400 ms are for. Hyper moved to and fro where each side in turn is a little
+    /// too narrow never hops twice within them; near the laptop's middle it never hops at all.
+    #[test]
+    fn panel_does_not_flicker_on_a_drag_near_the_middle() {
+        let narrow = Rect {
+            x: 0.0,
+            y: 0.0,
+            width: 1000.0,
+            height: 900.0,
+        };
+        // To and fro between `low` and `high`, a turn every 96 ms.
+        let sway = |low: f64, high: f64| -> Vec<Rect> {
+            (1..=240)
+                .map(|n| f64::from(n % 12) / 6.0)
+                .map(|t| if t <= 1.0 { t } else { 2.0 - t })
+                .map(|t| cell_at(high + (low - high) * t, 700.0))
+                .collect()
+        };
+        let hops = |area: Rect, low: f64, high: f64| -> Vec<usize> {
+            let cell = cell_at(high, 700.0);
+            // To Hyper's left, as a panel opened at the right edge is while it is dragged here.
+            let start = Sheet {
+                frame: Rect {
+                    x: cell.x - GAP - SHEET_DEFAULT.width,
+                    y: cell.bottom() - SHEET_DEFAULT.height,
+                    width: SHEET_DEFAULT.width,
+                    height: SHEET_DEFAULT.height,
+                },
+                grip: Corner::TopLeft,
+                side: PanelSide::UpLeft,
+            };
+            let samples = drag(start, cell, &sway(low, high), &[area], SHEET_DEFAULT);
+            (0..samples.len())
+                .filter(|&i| samples[i].1.hopped)
+                .collect()
+        };
+        let forced = hops(narrow, 430.0, 475.0);
+        assert!(forced.len() > 2, "{forced:?}");
+        // 25 samples of 16 ms are the 400 ms.
+        assert!(forced.windows(2).all(|w| w[1] - w[0] >= 25), "{forced:?}");
+        assert_eq!(hops(LAPTOP, 600.0, 800.0), Vec::<usize>::new());
+    }
+
+    /// 5.3: the grip never makes the panel hop, not even from a side with no room at all (#1235).
+    #[test]
+    fn panel_resize_with_no_room_gives_nothing() {
+        let cell = cell_at(LAPTOP.right() - MARGIN - CELL, 700.0);
+        let frame = Rect {
+            x: cell.right() + GAP,
+            y: 300.0,
+            width: 420.0,
+            height: 496.0,
+        };
+        let resized = panel_resize(cell, frame, PanelSide::UpRight, SHEET_DEFAULT, &[LAPTOP]);
+        assert_eq!(resized, None);
+    }
+
     /// AC-5 (R-39): where neither side fits, the panel keeps its side and shrinks to the room,
     /// the minimum giving way; the remembered size is not changed, so it grows back to it when
     /// the room returns.
