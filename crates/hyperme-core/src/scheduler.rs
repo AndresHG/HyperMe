@@ -502,7 +502,7 @@ impl<C: Clock, P: Presence, R: Runner, S: JobStore> Scheduler<C, P, R, S> {
         match event {
             PresenceEvent::Woke => {
                 self.awake = true;
-                self.restart_sync(now);
+                self.cut_syncs();
                 self.nudges = self.runner.plan_alerts().await;
                 self.recompute(now);
                 self.catch_up_all(now).await;
@@ -520,7 +520,7 @@ impl<C: Clock, P: Presence, R: Runner, S: JobStore> Scheduler<C, P, R, S> {
             // Only Hyper needs these (`hyper_signals`): a job may run with the displays off.
             PresenceEvent::DisplaysOff | PresenceEvent::DisplaysOn => {}
             PresenceEvent::ClockChanged | PresenceEvent::ZoneChanged => {
-                self.restart_sync(now);
+                self.cut_syncs();
                 self.nudges = self.runner.plan_alerts().await;
                 self.recompute(now);
                 self.catch_up_all(now).await;
@@ -635,13 +635,17 @@ impl<C: Clock, P: Presence, R: Runner, S: JobStore> Scheduler<C, P, R, S> {
         }
     }
 
-    /// Begins the sync that runs again: a sleep cut its connection, or the clock its limit is
-    /// counted on moved. That is no failure of its server.
-    fn restart_sync(&mut self, now: UtcDateTime) {
-        if let Some(Syncing { job, .. }) = self.syncing.take() {
-            self.syncs_waiting.retain(|name| *name != job.name);
-            self.syncs_waiting.push_front(job.name);
-            self.start_sync(now);
+    /// Stops the syncs: a sleep cut the connection, or the clock their limit is counted on moved.
+    /// That is no failure of a server, so each counts as not run: its next run is now if the user
+    /// is there, else when they are back.
+    fn cut_syncs(&mut self) {
+        let mut cut: Vec<String> = self.syncs_waiting.drain(..).collect();
+        cut.extend(self.syncing.take().map(|s| s.job.name));
+        for entry in &mut self.jobs {
+            if cut.contains(&entry.job.name) {
+                entry.job.last_run = None;
+                entry.retry_after = None;
+            }
         }
     }
 

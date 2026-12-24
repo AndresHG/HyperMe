@@ -799,15 +799,42 @@ async fn a_sync_cut_by_a_sleep_runs_again_on_the_return() {
     assert_eq!(saved.fails_today, 0, "a sleep is no failure");
 }
 
+/// Review of PR 1339: the Mac wakes locked and with no network yet. The sync a sleep cut waits for
+/// the user, instead of failing then and leaving the calendar old after the unlock.
+#[tokio::test(start_paused = true)]
+async fn a_sync_cut_by_a_sleep_waits_for_the_unlock() {
+    let h = Harness::start(
+        local(THU, 22, 0),
+        vec![every_15("google"), every_15("github")],
+    );
+    h.syncs.silent.send_replace(true);
+    h.send(PresenceEvent::Launched).await;
+    h.send(PresenceEvent::Locked).await;
+    h.send(PresenceEvent::Asleep).await;
+    h.sleep_mac(SignedDuration::hours(10));
+    h.syncs.silent.send_replace(false);
+    h.failing.lock().unwrap().insert("sync:google".into());
+    h.send(PresenceEvent::Woke).await;
+    h.pass(SignedDuration::seconds(5)).await;
+    assert_eq!(names(&h.runs()), ["sync:google"], "nobody is there");
+    h.failing.lock().unwrap().clear();
+    h.send(PresenceEvent::Unlocked).await;
+    settle().await;
+    assert_eq!(
+        names(&h.runs()),
+        ["sync:google", "sync:google", "sync:github"]
+    );
+    let saved = h.saved("sync:google");
+    assert_eq!(saved.last_status, Some(JobStatus::Ok));
+    assert_eq!(saved.fails_today, 0);
+}
+
 /// Review of PR 1339: the clock set back an hour during a sync gives it no hour more.
 #[tokio::test(start_paused = true)]
 async fn a_clock_set_back_does_not_lengthen_a_sync() {
     let h = Harness::start(local(THU, 9, 0), vec![every_15("google")]);
     h.syncs.silent.send_replace(true);
-    h.command(Command::Run {
-        job: "sync:google".into(),
-    })
-    .await;
+    h.send(PresenceEvent::Launched).await;
     h.sleep_mac(-SignedDuration::HOUR);
     h.send(PresenceEvent::ClockChanged).await;
     h.pass(SYNC_LIMIT + SignedDuration::SECOND).await;
