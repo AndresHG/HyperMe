@@ -298,6 +298,11 @@ dictation into the box is written); `quick_panel::tests::golden_model_chat*`.
   model is drawn as it is. On `focus_box(true)` the
   box takes the cursor at `caret` and reports nothing for that change.
 
+The box's microphone, on every tab (kind 1): `{"row_id": "ask", "action": "dictate"}`. Rust runs
+`ask_mic`, the web box's command (spec 391 R-16): the box takes the cursor and a dictation starts
+into it, or the one it listens to ends; refused while another runs, with the reason on the red
+line. The microphone is in the recording colour while `phase` is `listening`.
+
 Intents on Chat (kind 1):
 
 | Intent | Does |

@@ -163,19 +163,28 @@ final class QuickPanelRenderTests: XCTestCase {
     private static let reduceMotion = "todo-reduce-motion"
 
     /// Every render, `before` drawn first when there is one.
-    private static func renders() throws -> [(name: String, model: [UInt8], before: [UInt8]?, reduced: Bool)] {
-        try cases().map { ($0.name, $0.model, nil, false) }
-            + [(reduceMotion, try todo { $0["selected"] = "mail:14" }, try todo(), true)]
+    private static func renders() throws
+        -> [(name: String, model: [UInt8], before: [UInt8]?, reduced: Bool, cursor: Bool)]
+    {
+        try cases().map { ($0.name, $0.model, nil, false, false) } + [
+            (reduceMotion, try todo { $0["selected"] = "mail:14" }, try todo(), true, false),
+            // #1329, AC-5: the cursor in the box, with its ring.
+            ("todo-ask-cursor", try todo {
+                ($0["ask"] as? NSMutableDictionary)?.addEntries(from: ["text": "And on Friday?", "caret": 14])
+            }, nil, false, true),
+        ]
     }
 
     /// The panel opened off every screen at `size` with `model` drawn (after `before`, when given),
     /// with Reduce motion `reduced`; no timer runs, so the image is the state the change leaves at
     /// once.
     private func render(
-        _ model: [UInt8], size: CGSize, before: [UInt8]? = nil, reduced: Bool = false, side: UInt8 = 1
+        _ model: [UInt8], size: CGSize, before: [UInt8]? = nil, reduced: Bool = false, side: UInt8 = 1,
+        cursor: Bool = false
     ) throws -> CGImage {
         _ = NSApplication.shared
         let c = kept(QuickPanelController(emit: { _, _ in }, geometry: nil, bubble: { nil }))
+        c.takeKey = { _ in }
         c.movesOpenAndClose = false
         let frame = NSRect(origin: NSPoint(x: -20_000, y: -20_000), size: size)
         c.apply(.open(model: try Self.golden("v1-empty.json"), frame: frame, side: side, parented: false))
@@ -189,6 +198,11 @@ final class QuickPanelRenderTests: XCTestCase {
             panel.contentView?.layoutSubtreeIfNeeded()
         }
         c.apply(.update(model))
+        if cursor {
+            c.apply(.focusBox(true))
+            // The caret blinks: it is not in the image.
+            (view.askField.currentEditor() as? NSTextView)?.insertionPointColor = .clear
+        }
         panel.contentView?.layoutSubtreeIfNeeded()
         panel.displayIfNeeded()
         layerTree(try XCTUnwrap(view.layer)).forEach { $0.removeAllAnimations() }
@@ -211,7 +225,7 @@ final class QuickPanelRenderTests: XCTestCase {
         for c in try Self.renders() {
             for s in Self.sizes {
                 let name = "panel-\(c.name)-\(s.name).png"
-                let image = try render(c.model, size: s.size, before: c.before, reduced: c.reduced)
+                let image = try render(c.model, size: s.size, before: c.before, reduced: c.reduced, cursor: c.cursor)
                 try OffscreenRender.writeOut(image, name)
                 if OffscreenRender.record {
                     try OffscreenRender.write(image, reference: name)

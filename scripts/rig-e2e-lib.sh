@@ -134,6 +134,8 @@ tests="$tests a_failed_dictation_offers_retry_in_the_menu"
 # box while a dictation for the app runs.
 tests="$tests panel_chat_shows_the_thread panel_chat_click_copies panel_chat_retry_reads_again"
 tests="$tests panel_ask_reaches_chat panel_ask_command_card panel_dictation_into_box panel_pop_out"
+# #1329: a click on the box's microphone, and a second one (`chat`).
+tests="$tests panel_microphone_dictates"
 # Spec 1049 AC-10a, Q-8: ⌘↑ with a task, then a dictation selected opens that row (`chat`).
 tests="$tests panel_pop_out_opens_the_row"
 # #1176: a letter typed right after ↵ (`chat`).
@@ -4064,6 +4066,55 @@ panel_dictation_into_box() {
   report "$t" "$why"
 }
 
+# panel_microphone_verdict <text> <words> <on while listening> <on after> <turns before> <turns
+# after>: #1329, AC-1, AC-2: the two clicks on the microphone put <words> in the box and nothing
+# else, it said it was on (1) while the box listened and off (0) after, and Chat was asked nothing.
+# Says each fault.
+panel_microphone_verdict() {
+  local bad=0
+  if [ "$1" != "$2" ]; then echo "the box says '${1}', not the dictated '$2'"; bad=1; fi
+  if [ "$3" != 1 ]; then echo "the microphone said '${3}', not on, while the box listened"; bad=1; fi
+  if [ "$4" != 0 ]; then echo "the microphone said '${4}', not off, after the dictation"; bad=1; fi
+  if [ -z "$5" ] || [ "$5" != "$6" ]; then echo "the dictation asked Chat: ${5:-?} turns before, ${6:-?} after"; bad=1; fi
+  return "$bad"
+}
+# #1329, AC-1, AC-2 (`chat`): on To do, with the cursor in no box, a real click on the box's
+# microphone gives the box the cursor and starts a dictation into it ("Listening…"); a second one
+# ends it ("Writing…"), and its words land in the box, unsent.
+panel_microphone_dictates() {
+  local t=panel_microphone_dictates why at before listening
+  if why=$(panel_open); then
+    before=$(chat_turns_now)
+    if ! at=$(panel_point "$work/panel/tree.jsonl" ask-microphone); then
+      why="no microphone with a frame to click"
+    elif ! real_gesture click "${at% *}" "${at#* }"; then
+      why="no real click on the microphone (RIG_GESTURE: ${RIG_GESTURE:-not set})"
+    elif ! until_fast 15 box_line_is "$BOX_LISTENING"; then
+      panel_keep "$t-listening"
+      why="a click on the microphone at $at started no dictation into the box: its line says '$(panel_text "$work/panel/tree.jsonl" ask-line)', its note '$(panel_text "$work/panel/tree.jsonl" note)'"
+    else
+      listening=$(panel_text "$work/panel/tree.jsonl" ask-microphone)
+      if ! box_focused; then
+        why="the box has no cursor while its dictation listens"
+      else
+        # As long as the rig's own press holds the key (PRESS_HOLD).
+        sleep 1.6
+        if ! real_gesture click "${at% *}" "${at#* }" || ! until_n 10 box_line_is "$BOX_WRITING"; then
+          why="the second click never said $BOX_WRITING"
+        else
+          until_n 20 box_has "$BOX_WORDS"
+          until_n 10 box_line_is ""
+          panel_keep "$t-landed"
+          why=$(panel_microphone_verdict "$(box_text)" "$BOX_WORDS" "$listening" "$(panel_text "$work/panel/tree.jsonl" ask-microphone)" "$before" "$(chat_turns_now)")
+        fi
+      fi
+    fi
+  fi
+  clear_pill
+  panel_close
+  report "$t" "$why"
+}
+
 # panel_box_wait_verdict <turns before> <turns after the dictation> <turns after the idle ↵> <box
 # after the dictation> <its trace outcome>: 7.6, R-14a: ↵ in the box while a dictation for the app
 # ran asked Chat nothing (no new turn), and the same ↵ once it was over asked (a new turn), so the
@@ -5447,7 +5498,7 @@ start_of() {
     panel_todo_empty | panel_dictations_empty | panel_chat_empty) echo empty ;;
     panel_dictation_actions | panel_dictations_follow_new_ones | a_failed_dictation_offers_retry_in_the_menu) echo dictations ;;
     panel_chat_shows_the_thread | panel_chat_click_copies | panel_ask_reaches_chat) echo chat ;;
-    panel_ask_command_card | panel_dictation_into_box | panel_pop_out) echo chat ;;
+    panel_ask_command_card | panel_dictation_into_box | panel_pop_out | panel_microphone_dictates) echo chat ;;
     # Spec 1049 AC-10a, Q-8: ⌘↑ on a selected row, after panel_pop_out.
     panel_pop_out_opens_the_row | panel_letter_after_return) echo chat ;;
     panel_chat_retry_reads_again | panel_box_waits_for_a_dictation) echo chat ;;

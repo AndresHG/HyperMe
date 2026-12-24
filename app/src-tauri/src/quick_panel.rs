@@ -824,6 +824,9 @@ pub enum Then {
     },
     /// ↵ while the box's dictation listens: it ends, as a second microphone click.
     EndDictation,
+    /// A click on the box's microphone (spec 391 R-16, #1329): a dictation starts into the box,
+    /// or the one it started ends; the runtime decides (`ask_mic`), as for the web box's.
+    Dictate,
     /// Esc while the box's dictation listens: it is cancelled, and the keyboard goes back as
     /// with [`Then::Escape`] (`QuickSheet.svelte`'s Esc); a second Esc closes the panel.
     CancelDictation,
@@ -1263,6 +1266,10 @@ impl Panel {
         match event {
             PanelEvent::Tab(tab) => {
                 self.show_tab(tab.n, (todo, dictations, chat), now_ms, renderer)
+            }
+            // The box is on every tab, and so is its microphone.
+            PanelEvent::Intent(intent) if intent.row_id == "ask" && intent.action == "dictate" => {
+                Then::Dictate
             }
             PanelEvent::Intent(intent) if self.tab == 2 => {
                 let act = dictations.intent(&intent.row_id, &intent.action);
@@ -3199,6 +3206,13 @@ pub mod mac {
                 crate::runtime::touch_sheet(app);
                 // The box's own dictation listens, so this is its stop (`Mic::Stop`).
                 let _ = crate::runtime::ask_mic(app, false);
+            }
+            Then::Dictate => {
+                crate::runtime::touch_sheet(app);
+                // Refused (another dictation runs, or is still written): the red line says why.
+                if let Err(why) = crate::runtime::ask_mic(app, false) {
+                    ask_status(app, why, true);
+                }
             }
             // `QuickSheet.svelte`'s Esc: the dictation is cancelled, then the keyboard goes back.
             Then::CancelDictation => {
@@ -6688,6 +6702,44 @@ mod tests {
             Then::Release
         );
         assert!(fake.calls.borrow().is_empty(), "nothing to draw");
+    }
+
+    /// #1329, AC-1 (spec 391 R-16): a click on the box's microphone is the runtime's on every
+    /// tab, also while the box listens (a second click ends it); it draws nothing, and no tab's
+    /// rows take it. Nothing while closed.
+    #[test]
+    fn the_box_s_microphone_dictates_on_every_tab() {
+        let click = intent("ask", "dictate");
+        for tab in 0..3 {
+            for phase in [panel_chat::Phase::Idle, panel_chat::Phase::Listening] {
+                let fake = Fake::default();
+                let mut panel = open_panel();
+                panel.tab = tab;
+                let mut chat = Chat::default();
+                chat.ask.phase = phase;
+                chat.ask.edited("Note: end".into(), 6);
+                let before = chat.clone();
+                let mut on = |panel: &mut Panel| {
+                    panel.on_event(
+                        &click,
+                        FLIP,
+                        || panic!("the runtime's click takes the cursor itself"),
+                        (
+                            &mut Todo::default(),
+                            &mut Dictations::default(),
+                            &mut chat,
+                            0,
+                        ),
+                        &fake,
+                    )
+                };
+                assert_eq!(on(&mut panel), Then::Dictate, "tab {tab}, {phase:?}");
+                panel.open = false;
+                assert_eq!(on(&mut panel), Then::Nothing);
+                assert_eq!(chat, before, "the box keeps its text and caret");
+                assert!(fake.calls.borrow().is_empty());
+            }
+        }
     }
 
     /// Spec 1049 5.7, AC-7: Chat's thread is read before a switch to it draws (a click on its

@@ -843,6 +843,13 @@ verdict_is 1 "AC-10: the words at the end, not at the caret, are red" box "Note:
 verdict_is 1 "AC-10: the words replacing the box's text are red" box "The meeting moved to Friday." "Note: " " end" "The meeting moved to Friday." 3 3
 verdict_is 1 "AC-10: ↵ during Writing… that asked Chat is red" box "Note: The meeting moved to Friday. end" "Note: " " end" "The meeting moved to Friday." 3 4
 verdict_is 1 "AC-10: an unread store proves nothing" box "Note: The meeting moved to Friday. end" "Note: " " end" "The meeting moved to Friday." "" ""
+microphone() { setup s5 > /dev/null && panel_microphone_verdict "$@"; }
+verdict_is 0 "#1329: two clicks on the microphone leave the words in the box, unsent" microphone "The meeting moved to Friday." "The meeting moved to Friday." 1 0 3 3
+verdict_is 1 "#1329: a box without the words is red" microphone "" "The meeting moved to Friday." 1 0 3 3
+verdict_is 1 "#1329: a microphone not on while it listens is red" microphone "The meeting moved to Friday." "The meeting moved to Friday." 0 0 3 3
+verdict_is 1 "#1329: a microphone still on after is red" microphone "The meeting moved to Friday." "The meeting moved to Friday." 1 1 3 3
+verdict_is 1 "#1329: words sent by themselves are red" microphone "The meeting moved to Friday." "The meeting moved to Friday." 1 0 3 4
+verdict_is 1 "#1329: an unread store proves nothing" microphone "The meeting moved to Friday." "The meeting moved to Friday." 1 0 "" ""
 letter() { setup s5 > /dev/null && panel_letter_verdict "$@"; }
 verdict_is 0 "#1176: the letter after ↵ alone in the box, the question asked once" letter x x 1 2
 verdict_is 1 "#1176: the sent question back in the box is red" letter "how many daysx" x 1 2

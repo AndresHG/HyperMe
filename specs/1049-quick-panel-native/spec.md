@@ -797,6 +797,7 @@ it. The live drag never shrinks the panel, so its place while it shrinks is held
   the box, and no letter or dictated word is lost when they cross (#1176). [check:
   e2e::panel_letter_after_return, QuickPanelTests::testNoWordIsLostOrDoubledWhateverArrivesLate,
   e2e::panel_ask_reaches_chat, e2e::panel_ask_command_card, e2e::panel_dictation_into_box,
+  e2e::panel_microphone_dictates (#1329),
   e2e::panel_box_waits_for_a_dictation, quick_panel::tests::ask_enter_phases,
   quick_panel::tests::a_stream_is_drawn_at_most_once_a_frame, live::panel_key_holds_the_paste]
 - AC-10a (spec 391 R-26, R-53, R-27, Q-8): end to end with the rig's clock: two quiet minutes close

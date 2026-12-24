@@ -2647,6 +2647,103 @@ extension QuickPanelTests {
         c.apply(.close(cause: 0))
     }
 
+    /// #1329, AC-1, AC-2: the microphone is at the box's end on every tab; a click asks Rust and
+    /// takes no cursor itself; with the cursor in the box the caret and the typed text stay where
+    /// they are, also when Rust answers with `focus_box`; it is in the recording colour while the
+    /// box listens, says whether it is on, and never takes the cursor from the box.
+    func testTheMicrophoneAsksRustAndKeepsTheBoxsCursor() throws {
+        let (c, _) = try todoPanel()
+        let view = try XCTUnwrap(c.panel?.panelView)
+        let mic = view.askMicrophone
+        let click = ["row_id": "ask", "action": "dictate"] as NSDictionary
+        for name in ["v1-todo.json", "v1-chat.json", "v1-dictations.json"] {
+            c.apply(.update(golden(name)))
+            layout(c)
+            let (box, button) = (view.askField.frame, mic.frame)
+            XCTAssertEqual(view.convert(box, from: view.askField.superview).maxX - button.maxX, Tokens.Space.n1, name)
+            XCTAssertTrue(view.hitTest(NSPoint(x: button.midX, y: button.midY)) === mic, name)
+            events = []
+            mic.performClick(nil)
+            XCTAssertEqual(events.map(\.kind), [1], name)
+            XCTAssertEqual(object(events[0].json), click, name)
+            XCTAssertEqual(keyCalls, 0, name)
+        }
+        XCTAssertTrue(mic.acceptsFirstMouse(for: nil), "a click works on a panel that is not key")
+        XCTAssertFalse(mic.acceptsFirstResponder)
+        XCTAssertEqual(mic.accessibilityLabel(), "Dictate")
+        XCTAssertEqual(mic.accessibilityIdentifier(), "ask-microphone")
+
+        c.apply(.update(todo { _ in }))
+        c.apply(.focusBox(true))
+        let editor = try XCTUnwrap(view.askField.currentEditor() as? NSTextView)
+        editor.insertText("Note: end", replacementRange: NSRange(location: NSNotFound, length: 0))
+        editor.setSelectedRange(NSRange(location: 6, length: 0))
+        mic.performClick(nil)
+        c.apply(.focusBox(true))
+        XCTAssertTrue(c.panel?.firstResponder === editor, "the cursor stays in the box")
+        XCTAssertEqual(editor.string, "Note: end")
+        XCTAssertEqual(editor.selectedRange(), NSRange(location: 6, length: 0))
+
+        for (phase, on) in [("idle", false), ("listening", true), ("writing", false), ("working", false)] {
+            c.apply(.update(todo { ($0["ask"] as! NSMutableDictionary)["phase"] = phase }))
+            XCTAssertEqual(
+                mic.contentTintColor, on ? Tokens.Color.recording : Tokens.Color.pillLabelSecondary, phase)
+            XCTAssertEqual(mic.accessibilityValue() as? Int, on ? 1 : 0, phase)
+        }
+        c.apply(.close(cause: 0))
+    }
+
+    /// #1329, AC-1: the box's text ends before the microphone, and its height is measured at that
+    /// width, so no word is under the button or in a line the box has no room for.
+    func testTheBoxsTextEndsBeforeTheMicrophone() throws {
+        let (c, _) = try todoPanel()
+        layout(c)
+        let view = try XCTUnwrap(c.panel?.panelView)
+        let field = view.askField
+        let text = try XCTUnwrap(field.cell).drawingRect(forBounds: field.bounds)
+        XCTAssertLessThanOrEqual(field.convert(text, to: view).maxX, view.askMicrophone.frame.minX)
+        // One line up to the microphone, two past it.
+        let font = try XCTUnwrap(field.font)
+        func width(_ s: String) -> CGFloat { NSAttributedString(string: s, attributes: [.font: font]).size().width }
+        var words = "a"
+        while width(words + " a") < text.width - 4 { words += " a" }
+        for (s, tall) in [(words, false), (words + " aaa", true)] {
+            c.apply(.update(todo { ($0["ask"] as! NSMutableDictionary)["text"] = s }))
+            layout(c)
+            XCTAssertEqual(field.frame.height > Tokens.Size.controlHeightLarge, tall, "\(s.count)")
+        }
+        c.apply(.close(cause: 0))
+    }
+
+    /// #1329, AC-3, AC-4: the placeholder is in the secondary label colour; the accent border and
+    /// the focus ring show around the box exactly while it has the cursor, whoever takes it away.
+    func testTheBoxShowsTheFocusRingWhileItHasTheCursor() throws {
+        let (c, _) = try todoPanel()
+        layout(c)
+        let view = try XCTUnwrap(c.panel?.panelView)
+        let hint = try XCTUnwrap(view.askField.placeholderAttributedString)
+        XCTAssertEqual(
+            hint.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor,
+            Tokens.Color.pillLabelSecondary)
+        func rings(_ on: Bool, _ when: String) {
+            XCTAssertEqual(view.askRing.isHidden, !on, when)
+            XCTAssertEqual(view.askField.layer?.borderWidth, on ? Tokens.Size.borderWidth : 0, when)
+        }
+        rings(false, "at rest")
+        c.apply(.focusBox(true))
+        rings(true, "with the cursor")
+        let box = view.convert(view.askField.frame, from: view.askField.superview)
+        XCTAssertEqual(
+            view.askRing.frame, box.insetBy(dx: -Tokens.Size.focusRingWidth, dy: -Tokens.Size.focusRingWidth))
+        XCTAssertEqual(view.askRing.layer?.borderColor, Tokens.Color.focusRing.cgColor)
+        c.apply(.focusBox(false))
+        rings(false, "Rust took the cursor back")
+        c.apply(.focusBox(true))
+        c.panel?.resignKey()
+        rings(false, "the panel stopped being key")
+        c.apply(.close(cause: 0))
+    }
+
     /// 5.5 (Rust, slice 5): the line under the box carries any quiet dictation message ("Nothing
     /// heard", "Copied", an edit's), in the secondary colour at the web sheet's size; a long one
     /// wraps to two lines at most, then ends with "…", its whole text in the tooltip.

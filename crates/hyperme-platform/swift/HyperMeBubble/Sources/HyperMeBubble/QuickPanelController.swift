@@ -248,6 +248,9 @@ final class QuickPanelController {
         if appears { panel.panelView.rowList.reopened() }
         // Rust emptied the box when the panel closed, so nothing typed before that comes back.
         panel.panelView.askField.forget()
+        // Nor is the microphone still hovered from the last one: a window that goes away under
+        // the pointer reports no exit.
+        if appears { panel.panelView.askMicrophone.hovered = false }
         // The content is in the first frame (R-32): drawn before the panel is ordered in.
         panel.panelView.draw(model)
         panel.setFrame(frame, display: true)
@@ -383,6 +386,9 @@ final class QuickPanelController {
         if on {
             panel.allowsKey = true
             takeKey(panel)
+            // A click on the microphone with the cursor in the box: the caret stays where it is
+            // (the model's may be older than what was typed).
+            guard panel.panelView.askField.currentEditor() == nil else { return }
             panel.panelView.askField.takeCursor(in: panel, caret: model?.ask.caret)
         } else {
             releasing = true
