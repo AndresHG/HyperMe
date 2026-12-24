@@ -1589,10 +1589,10 @@ set_tool() {
 }
 # tool_says <tool>: what the tool's own row says of the sync it stops or narrows (#1362).
 tool_says() { js home "const s = document.querySelector('select[aria-label=\"$1\"]'); return ((s && s.closest('.row').querySelector('.sync-off')) || {}).textContent || ''"; }
-tool_says_line() { tool_says "$1" | grep -qF "$2"; }
+tool_says_line() { [[ "$(tool_says "$1")" == *"$2"* ]]; }
 # account_state: the account's state at the top of its page.
 account_state() { js home "return (document.querySelector('#connectors .lead .state') || {}).textContent || ''"; }
-account_state_is() { account_state | grep -qF "$1"; }
+account_state_is() { [[ "$(account_state)" == *"$1"* ]]; }
 # line_gone <line> <tool>: the page is read (its tool's select is there), shows no <line>, and says
 # "Works" at the top, so a page that cannot be read never passes for one without the line (review
 # of PR 998).
