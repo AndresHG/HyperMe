@@ -56,6 +56,8 @@ pub const SOUND_GAP: Duration = Duration::from_secs(3);
 /// Nobody has been heard since the start: the notice, and the end (R-53).
 pub const NOBODY_NOTICE: Duration = minutes(2);
 pub const NOBODY_ENDS: Duration = minutes(5);
+/// A recognizer that fails and comes back again and again hides a silence for this long (6.5).
+pub const UNSURE: Duration = minutes(20);
 /// Words still being recognized hold back a question about silence at most this long (6.2).
 pub const PENDING: Duration = minutes(2);
 
@@ -208,7 +210,9 @@ pub enum Event {
         side: Side,
         until: At,
     },
-    /// The start of the words that are still being recognized; `None`: there are none.
+    /// The start of the words that are still being recognized; `None`: there are none. To be told,
+    /// like [`Event::CannotHear`], before the tick of the same moment: these rules cannot wait for
+    /// what they have not been told.
     Pending {
         side: Side,
         from: Option<At>,
@@ -838,9 +842,14 @@ impl Recording {
 
     /// The last moment that answers a question about silence.
     fn quiet_since(&self, sides: &[Side]) -> At {
+        self.last_sign(sides).max(self.hears)
+    }
+
+    /// The last speech or "Keep going"; the yes, if there was none.
+    fn last_sign(&self, sides: &[Side]) -> At {
         let heard = sides.iter().filter_map(|side| self.heard.get(side));
         let last = heard.copied().chain(self.kept).max();
-        last.unwrap_or(self.hears).max(self.hears)
+        last.unwrap_or(self.yes).max(self.yes)
     }
 
     /// When a silence of this length is a question. Words said within it that are still being
@@ -879,16 +888,23 @@ impl Recording {
         let everybody = [Side::Me, Side::Them, Side::Room];
         rows.push((self.long, Row::Ask(StillThere)));
         if let Some(start) = &self.start {
-            let at = |length| self.unless_pending(&everybody, start.from + length);
-            rows.push((at(NOBODY_ENDS), Row::Nobody));
+            let ends = self.unless_pending(&everybody, start.from + NOBODY_ENDS);
+            // A call that is being joined is waited for: its 5 seconds are already running.
+            let joining = self.runs.values().filter(|run| run.on && self.can_bind());
+            let joined = joining.map(|run| run.first + ANOTHER_CALL).max();
+            rows.push((ends.max(joined.unwrap_or(ends)), Row::Nobody));
             if start.notice.is_none() {
-                rows.push((at(NOBODY_NOTICE), Row::Notice));
+                rows.push((start.from + NOBODY_NOTICE, Row::Notice));
             }
         } else if let Some(since) = self.deaf {
             let from = self.kept.map_or(since, |kept| kept.max(since));
             rows.push((from + TEN_MINUTES, Row::Ask(StillThere)));
         } else {
             rows.push((self.silent_at(&everybody, TEN_MINUTES), Row::Ask(CallEnded)));
+        }
+        if self.start.is_none() {
+            let sure = self.last_sign(&everybody);
+            rows.push((sure + UNSURE, Row::Ask(StillThere)));
         }
         if self.kind == Kind::Room {
             return;

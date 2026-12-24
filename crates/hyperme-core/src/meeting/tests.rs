@@ -1834,3 +1834,80 @@ fn a_recognizer_that_fails_in_the_middle() {
     rig.quiet(s(1210));
     assert_eq!(rig.kind(), Some(CardKind::StillThere));
 }
+
+/// 6.5: one that fails and comes back again and again hides no silence for more than 20 minutes.
+#[test]
+fn a_recognizer_that_comes_and_goes() {
+    for kind in [Kind::Call, Kind::Room] {
+        let mut rig = Rig::nobody(kind);
+        let flap = |rig: &mut Rig, until: At| {
+            while rig.now + s(540) <= until {
+                rig.quiet(rig.now + s(100));
+                rig.raw(rig.now, Event::CannotHear(true));
+                rig.quiet(rig.now + s(2));
+                rig.raw(rig.now, Event::CannotHear(false));
+                rig.quiet(rig.now + s(438));
+            }
+            rig.quiet(until);
+        };
+        flap(&mut rig, s(1209));
+        assert_eq!((rig.card, rig.meeting.state()), (None, State::Recording));
+        rig.quiet(s(1210));
+        assert_eq!(rig.kind(), Some(CardKind::StillThere), "{kind:?}");
+        // It answers for 20 minutes more.
+        rig.keep_going(s(1220));
+        flap(&mut rig, s(2409));
+        assert_eq!((rig.card, rig.meeting.state()), (None, State::Recording));
+        rig.quiet(s(2410));
+        assert_eq!(rig.kind(), Some(CardKind::StillThere), "{kind:?}");
+    }
+}
+
+/// AC-37: a call that is being joined as the 5 minutes end is waited for, 5 seconds at most.
+#[test]
+fn a_call_joined_as_the_time_ends() {
+    let join = |at| {
+        let mut rig = Rig::new();
+        rig.yes_in_silence(s(10), None, Kind::Call);
+        rig.quiet(at);
+        rig.app(at, ZOOM, true, true);
+        rig
+    };
+    for at in [s(306), s(308)] {
+        let mut rig = join(at);
+        rig.quiet(at + s(6));
+        assert_eq!((rig.card, rig.meeting.state()), (None, State::Recording));
+        rig.quiet(at + s(305));
+        rig.assert_closed(Why::NobodyHeard, at + s(305));
+    }
+    // It did not stay.
+    let mut rig = join(s(308));
+    rig.app(s(309), ZOOM, false, false);
+    rig.quiet(s(310));
+    rig.assert_closed(Why::NobodyHeard, s(310));
+}
+
+/// The notice comes on time, so that its "3 minutes" is true; words take it away.
+#[test]
+fn the_notice_does_not_wait_for_pending_words() {
+    let mut rig = Rig::nobody(Kind::Call);
+    rig.quiet(s(120));
+    let side = Side::Them;
+    rig.raw(
+        s(120),
+        Event::Pending {
+            side,
+            from: Some(s(119)),
+        },
+    );
+    rig.quiet(s(130));
+    assert_eq!(rig.kind(), Some(CardKind::NobodyYet));
+    rig.raw(
+        s(135),
+        Event::Heard {
+            side,
+            until: s(134),
+        },
+    );
+    assert_eq!(rig.card, None);
+}
