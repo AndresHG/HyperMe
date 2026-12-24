@@ -112,7 +112,7 @@ pub struct ToolRegistry {
 
 /// A date said as words comes back twice (R-11): the words, and the model's ISO value, which
 /// `check` (a schema fragment) holds to its form.
-pub(super) fn when(words: &str, iso: &str, check: Value) -> [(String, Value); 2] {
+pub(crate) fn when(words: &str, iso: &str, check: Value) -> [(String, Value); 2] {
     let mut value = json!({"type": "string", "description": "The same as an ISO 8601 value in the user's time zone."});
     if let (Some(value), Value::Object(check)) = (value.as_object_mut(), check) {
         value.extend(check);
@@ -329,6 +329,13 @@ impl ToolRegistry {
             ToolSource::BuiltIn,
         ));
         self
+    }
+
+    /// With "Hyper, remember …" (spec 12, R-24). Only the switch of the knowledge base adds it:
+    /// without it the model is never offered the tool.
+    pub fn with_remember(self) -> ToolRegistry {
+        use crate::knowledge::remember::{DESCRIPTION, NAME, schema};
+        self.with_built_in(NAME, DESCRIPTION, schema(), ToolClass::Local)
     }
 
     pub fn tools(&self) -> &[Tool] {

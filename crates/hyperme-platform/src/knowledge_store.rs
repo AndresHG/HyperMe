@@ -258,6 +258,16 @@ impl<D: Disk> KnowledgeStore<D> {
         }
     }
 
+    /// Makes this Mac the one that writes the folder, when the user says so in Settings: the other
+    /// Mac is gone, or `writer` was lost (R-6). The other one reads only from its next use on.
+    pub fn take_over(&mut self) -> Result<(), StoreError> {
+        self.own_file(WRITER)?;
+        let writer = self.root.join(OWN).join(WRITER);
+        let mac = self.mac.as_bytes();
+        let done = self.disk.replace(&writer, mac, &|| true);
+        done.map(|_| ()).map_err(StoreError::Disk)
+    }
+
     /// A file of `.hyperme/`, if it is there. A link in its place is not followed (R-1).
     fn own_file(&self, name: &str) -> Result<Option<PathBuf>, StoreError> {
         let own = self.root.join(OWN);
@@ -436,10 +446,7 @@ impl<D: Disk> KnowledgeStore<D> {
             }
         }
         if self.own_file(WRITER)?.is_none() {
-            let writer = self.root.join(OWN).join(WRITER);
-            self.disk
-                .replace(&writer, self.mac.as_bytes(), &|| true)
-                .map_err(StoreError::Disk)?;
+            self.take_over()?;
         }
         self.log(&json!({ "change": change }))
             .map_err(StoreError::Disk)?;

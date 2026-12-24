@@ -41,6 +41,11 @@ impl FactKind {
         (Self::Event, " #event"),
     ];
 
+    /// As a model is offered them.
+    pub(super) fn names() -> [&'static str; 10] {
+        Self::ALL.map(|(_, tag)| tag.trim_start_matches(" #"))
+    }
+
     fn tag(self) -> &'static str {
         Self::ALL
             .iter()
@@ -154,7 +159,7 @@ impl Fact {
 }
 
 /// Words said by a person or a model may hold line breaks; a fact is one line.
-fn one_line(words: &str) -> String {
+pub(super) fn one_line(words: &str) -> String {
     words.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
@@ -299,8 +304,8 @@ pub fn undo(change: &Change, id: &str, at: &str) -> Change {
         edits: change.edits.iter().rev().map(line).collect(),
         parts: change.parts.iter().rev().map(part).collect(),
         gone_pages: change.new_pages.iter().filter(|_| again).cloned().collect(),
-        struck: Vec::new(),
         undoes: Some(change.id.clone()),
+        ..Change::default()
     }
 }
 

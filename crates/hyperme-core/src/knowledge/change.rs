@@ -20,12 +20,26 @@ pub struct Change {
     /// One goes last, and only when all the rest of the change is on its pages.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub gone_pages: Vec<NewPage>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub details: Vec<Detail>,
     /// Fingerprints of facts the user said are wrong: the same words are not learned again (R-14).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub struck: Vec<String>,
     /// The change this one takes back, with what that one struck.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub undoes: Option<String>,
+}
+
+/// What the log knows of a new fact and its line does not say (R-9). When it was learned is the
+/// change's `at`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Detail {
+    pub fact: String,
+    /// The source's exact words.
+    pub said: String,
+    /// Words to find it by in the other language (R-36).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub search: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

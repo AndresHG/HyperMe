@@ -819,3 +819,26 @@ fn a_page_edited_since_is_not_taken_away() {
         assert_eq!(kept, if theirs == TWIN { text } else { twin });
     }
 }
+
+/// AC-4, R-6: with `writer` lost the folder is read only until the user makes this Mac its writer,
+/// which finishes what was open; the other Mac then reads only.
+#[test]
+fn this_mac_takes_over() {
+    let root = folder("take-over");
+    let disk = Stops {
+        left: 2,
+        part: None,
+    };
+    let mut other = KnowledgeStore::with_disk(&root, "other-mac", disk);
+    other.commit(&change("c1")).unwrap_err();
+    std::fs::remove_file(root.join(".hyperme/writer")).unwrap();
+    let mut store = KnowledgeStore::new(&root, "this-mac");
+    assert!(!store.writable().unwrap());
+    assert_eq!(store.recover().unwrap(), None);
+    store.take_over().unwrap();
+    assert!(store.writable().unwrap() && !other.writable().unwrap());
+    assert_eq!(store.recover().unwrap().unwrap().written.len(), 3);
+
+    std::fs::remove_dir_all(root.join(".hyperme")).unwrap();
+    assert!(matches!(store.take_over(), Err(StoreError::NoFolder)));
+}

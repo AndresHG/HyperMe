@@ -6,4 +6,5 @@ pub mod fact;
 pub mod merge;
 pub mod page;
 pub mod private;
+pub mod remember;
 pub mod who;

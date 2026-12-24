@@ -2,6 +2,7 @@
 //! the spec by an agent that had not seen the resolver; the odd ones were looked at while it was
 //! written, the even ones run once at the end.
 
+use hyperme_core::dictionary::{Dictionary, PROMPT_CAP, Term, live};
 use hyperme_core::knowledge::page::Kind;
 use hyperme_core::knowledge::who::{Asked, Known, Who, who};
 use serde_json::Value;
@@ -459,4 +460,67 @@ fn ways_round_the_rule() {
         let ids: Vec<_> = ids.split_whitespace().map(str::to_owned).collect();
         assert_eq!(given(who(asked, known)), (want, ids), "{said} {address:?}");
     }
+}
+
+fn own(count: usize) -> Dictionary {
+    let term = |n| Term {
+        written: format!("Zentrix{n}"),
+        heard: Vec::new(),
+    };
+    Dictionary::new((0..count).map(term).collect())
+}
+
+/// AC-11, R-23: of 450 known names the 50 last used go, and every word of the user's own that went
+/// before still goes, with few entries and with more than the limit.
+#[test]
+fn names_do_not_crowd_out_words() {
+    let names: Vec<_> = (0..450).map(|n| format!("Person{n} Example")).collect();
+    for count in [0, 3, 150, 151, 600] {
+        let (plain, with) = (live(&own(count)), live(&own(count).with_names(&names)));
+        let heard = plain.substitute("ask zentrix2 and zentrix7 about it");
+        let lines = [
+            (plain.prompt_line(PROMPT_CAP), with.prompt_line(PROMPT_CAP)),
+            (
+                plain.relevant_line(&heard, PROMPT_CAP).unwrap_or_default(),
+                with.relevant_line(&heard, PROMPT_CAP).unwrap_or_default(),
+            ),
+        ];
+        for (n, (before, after)) in lines.iter().enumerate() {
+            let has = |line: &str, w: &str| line.split([' ', ',', '.']).any(|x| x == w);
+            for word in (0..count).map(|n| format!("Zentrix{n}")) {
+                assert!(!has(before, &word) || has(after, &word), "{count}: {word}");
+            }
+            let sent = after.matches(" Example").count();
+            assert!(
+                sent == 50 || (n == 1 && count < 151 && sent == 0),
+                "{count}: {sent}"
+            );
+            assert!(sent == 0 || (after.contains("Person49 ") && !after.contains("Person50 ")));
+        }
+        let speech = with.speech_terms();
+        assert_eq!(speech.iter().filter(|w| w.ends_with("Example")).count(), 50);
+        assert!(
+            speech[speech.len() - 50..]
+                .iter()
+                .all(|w| w.ends_with("Example"))
+        );
+        assert_eq!(with.substitute("person1 example").made, 0);
+    }
+}
+
+/// AC-11, R-23: the names are not the user's entries, and a forgotten one is in no request.
+#[test]
+fn forgotten_leaves_the_dictionary() {
+    let names = ["Ana Example".to_owned(), "zentrix1".to_owned()];
+    let with = own(3).with_names(&names);
+    assert!(with.prompt_line(PROMPT_CAP).contains("Ana Example"));
+    assert!(
+        !with.prompt_line(PROMPT_CAP).contains("zentrix1"),
+        "his own form stays"
+    );
+    assert_eq!(with.terms().len(), 3);
+    assert!(!with.to_text().contains("Ana") && !with.to_csv().contains("Ana"));
+    let without = with.with_names(&names[1..]);
+    assert!(!without.prompt_line(PROMPT_CAP).contains("Ana"));
+    assert!(!without.speech_terms().iter().any(|w| w.contains("Ana")));
 }

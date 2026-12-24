@@ -105,7 +105,9 @@ pub fn live(stored: &Dictionary) -> Dictionary {
         }
         None => terms.push(builtin),
     }
-    Dictionary::new(terms).with_uses(stored.uses.clone())
+    Dictionary::new(terms)
+        .with_uses(stored.uses.clone())
+        .with_names(&stored.names)
 }
 
 /// What a fix from History made of the dictionary (R-12, R-17).
@@ -130,7 +132,14 @@ pub struct Dictionary {
     by_first: HashMap<Vec<char>, Vec<usize>, Fast>,
     /// The relevance filter's index (R-5), built with the dictionary so a dictation only scans.
     grams: Box<GramIndex>,
+    /// Names of people and companies the user said yes to in the knowledge base (spec 12, R-23),
+    /// apart from the entries: they count towards no limit of the user's own, and change no word
+    /// of a transcript.
+    names: Vec<String>,
 }
+
+/// The most names from the knowledge base in one request (spec 12, R-23).
+pub const NAMES_MAX: usize = 50;
 
 /// Lower case, and `á é í ó ú ü à è ì ò ù` without their accents. `ñ` stays: `año` and `ano`
 /// are different words.
@@ -291,7 +300,17 @@ impl Dictionary {
             variants,
             by_first,
             grams,
+            names: Vec::new(),
         }
+    }
+
+    /// With the knowledge base's names, the last used first. They are given whole each time, so one
+    /// that was forgotten is in no request after that (spec 12, R-23).
+    pub fn with_names(mut self, names: &[String]) -> Self {
+        let own: HashSet<String> = self.terms.iter().map(|t| key(&t.written)).collect();
+        let new = names.iter().filter(|name| !own.contains(&key(name)));
+        self.names = new.take(NAMES_MAX).cloned().collect();
+        self
     }
 
     /// The use count of each entry, in the order of [`Dictionary::terms`], from the store.
@@ -577,20 +596,25 @@ impl Dictionary {
         order
             .into_iter()
             .map(|at| self.terms[at].written.trim())
+            // After every word of the user's own, so that a short list drops these first.
+            .chain(self.names.iter().map(|name| name.trim()))
             .filter(|written| !written.is_empty() && seen.insert(key(written)))
             .map(str::to_owned)
             .collect()
     }
 
     /// The paragraph added to the cleanup prompt (R-4): every written form, alphabetical, with
-    /// no commas or line breaks of their own. Empty when there are no entries, and above `cap`
-    /// entries, where [`Dictionary::relevant_line`] chooses per dictation (R-5). The same
+    /// no commas or line breaks of their own. Empty when there are no entries. Above `cap`
+    /// entries it has only the knowledge base's names, and [`Dictionary::relevant_line`] chooses per
+    /// dictation (R-5). The same
     /// dictionary always gives the same line, so the prompt's start stays cacheable.
     pub fn prompt_line(&self, cap: usize) -> String {
-        if self.terms.len() > cap {
-            return String::new();
-        }
-        line((0..self.terms.len()).map(|at| &self.terms[at].written))
+        let own = if self.terms.len() > cap {
+            &[][..]
+        } else {
+            &self.terms
+        };
+        line(own.iter().map(|term| &term.written).chain(&self.names))
     }
 
     /// Above `cap` entries (R-5): the line for this dictation, with only the entries that look
@@ -610,7 +634,8 @@ impl Dictionary {
             near.sort_by_key(|&at| (std::cmp::Reverse(self.uses[at]), at));
             chosen.extend(near.into_iter().take(max - chosen.len()));
         }
-        Some(line(chosen.into_iter().map(|at| &self.terms[at].written)))
+        let chosen = chosen.into_iter().map(|at| &self.terms[at].written);
+        Some(line(chosen.chain(&self.names)))
     }
 }
 
