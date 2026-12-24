@@ -84,11 +84,12 @@ gets nothing (R-50).
 
 - R-9. Every fact shall have a random id of ten characters, a home page, a kind, the date it was learned,
   its source and the source's exact words. The log keeps the day and the words. The date in brackets in the line is
-  since when it is true, or the day it was said, and nothing else; a day the fact speaks of, a deadline, has a mark of its own.
+  since when it is true, or the day it was said, and nothing else. A day the fact speaks of, a deadline or an event's, stands before it as `📅 2027-01-15`, or `📅 2027-01` when only the month was said.
 - R-10. When a fact concerns more than one page, code shall show the same line, with the same id, on each. A
   person who was only in the room is not one of them. **The links are written when the fact is saved**: the call
   that returns the sentence also returns the other names in it, R-20 settles each, and code writes
-  `[[File name|as said]]`. When two fit, R-21 holds.
+  `[[File name|as said]]`. When two fit one of those **other** names, a told fact is saved at once with that name as plain words, and the same card asks
+  whose it is; the answer writes the link, and until then the log keeps the question. For whom the fact is about, R-21 and R-25 hold.
 - R-11. When a newer source replaces a fact, the older one shall move to History with its end date. Code
   shall end a fact only if it was offered to the model, is still current, has the same subject and comes
   from an older source. Otherwise both stay current, marked "may replace", and Learned shows them together.
@@ -142,6 +143,7 @@ gets nothing (R-50).
   (E-4, V-9), also when they come from "Hyper, remember". A merge shall be undoable. The only typed relation is a
   `#role` fact with a link. A new page shall never take a name that is a file name or another name of any page, and
   a page renamed by hand shall keep its old name as another name, so that a link never comes to lead to somebody else.
+  The second "Sam Sample" is `Sam Sample 2.md`, titled "Sam Sample"; a card tells the two apart by their company or last fact, never by the number. While a page that cannot be read may have the name, the new one waits and the card says which file it is.
 - R-23. The names of approved people and companies shall go to the dictionary (E-7), kept apart from the words
   the user added, and leave it when the page is deleted or forgotten. At most 50, the most recently used,
   shall go into any one request, and adding them shall never make the user's own words drop out.
