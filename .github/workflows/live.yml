@@ -229,11 +229,13 @@ jobs:
             ${{ runner.temp }}/live/panel6/*/*.json
             ${{ runner.temp }}/live/panel6/*/*.tsv
             ${{ runner.temp }}/live/panel6/*/*.txt
+            ${{ runner.temp }}/live/panel6/*/*.state
             ${{ runner.temp }}/live/panel6/*/*.png
             ${{ runner.temp }}/live-retry/panel6/*/*.jsonl
             ${{ runner.temp }}/live-retry/panel6/*/*.json
             ${{ runner.temp }}/live-retry/panel6/*/*.tsv
             ${{ runner.temp }}/live-retry/panel6/*/*.txt
+            ${{ runner.temp }}/live-retry/panel6/*/*.state
             ${{ runner.temp }}/live-retry/panel6/*/*.png
             # Run 2f's flicks (#1191): the recordings and the rows seen (*.json), the gesture
             # helper's events (*.json.events), the seed's and the title click's errors (*.txt)

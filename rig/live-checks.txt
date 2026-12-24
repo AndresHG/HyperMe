@@ -67,7 +67,9 @@ live::panel_idle_waits_for_the_pointer
 # Spec 1049 slice 6 (5.3, R-38 to R-40): a real drag on the grip, with the fixture in front, makes
 # the panel 40 pt smaller on each axis with its corner beside Hyper still (centred over Hyper, twice
 # that across, to no less than 360, with its middle still); it opens again at that size; a real
-# double-click returns it to 420 by 520. Records whether the resize cursor shows over the grip.
+# double-click returns it to 420 by 520; a real letter typed after the drag and one after the
+# double-click land in the fixture's field (R-42). Records whether the resize cursor shows over the
+# grip.
 live::panel_resizes_from_the_grip
 # #1107 (spec 1049 slice 3): a real click on Hyper opens the panel, and a real click on the Chat
 # tab, then on To do, at their frames from the accessibility reader, each switches the tab shown,

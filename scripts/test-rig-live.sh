@@ -246,7 +246,7 @@ wf="$root/.github/workflows/live.yml"
 panel6_kept() { # <workflow>
   local try kind
   for try in live live-retry; do
-    for kind in jsonl json tsv txt png; do
+    for kind in jsonl json tsv txt state png; do
       grep -qxF "            \${{ runner.temp }}/$try/panel6/*/*.$kind" "$1" || return 1
     done
   done
@@ -1968,6 +1968,13 @@ slid_grip() { # <folder> <resized x y w h>
   win "$2" "$3" "$4" "$5" > "$1/slid-resized.jsonl"
 }
 win() { printf '{"depth":0,"role":"AXWindow","title":"Quick panel","frame":[%s,%s,%s,%s]}\n' "$@"; }
+# The fixture's state before the panel opened, and after a letter typed once the grip was dragged
+# and once it was double-clicked: in front and key, a letter longer each time (R-42).
+grip_keys() { # <folder>
+  echo "state before-1 active=1 key=1 sel=4,0 text=4" > "$1/before.state"
+  echo "state dragged-1 active=1 key=1 sel=5,0 text=5" > "$1/dragged.state"
+  echo "state doubled-1 active=1 key=1 sel=6,0 text=6" > "$1/doubled.state"
+}
 grip_case() { # <want status> <mode>
   local d="$scratch/grip-$2" got=0
   rm -rf "$d"
@@ -1978,7 +1985,14 @@ grip_case() { # <want status> <mode>
   win 572 472 380 480 > "$d/reopened.jsonl"
   win 532 432 420 520 > "$d/reset.jsonl"
   slid_grip "$d" 1072 472 380 480
+  grip_keys "$d"
   case "$2" in
+    stolen) echo "state dragged-1 active=1 key=0 sel=4,0 text=4" > "$d/dragged.state" ;;
+    stolen2) echo "state doubled-1 active=1 key=0 sel=5,0 text=5" > "$d/doubled.state" ;;
+    swallowed) echo "state dragged-1 active=1 key=1 sel=4,0 text=4" > "$d/dragged.state" ;;
+    nostate) rm "$d/doubled.state" ;;
+    nobefore) rm "$d/before.state" ;;
+    notkey) echo "state before-1 active=0 key=0 sel=4,0 text=4" > "$d/before.state" ;;
     twice) slid_grip "$d" 1092 472 360 480 ;;
     centred) echo "1242 1000" > "$d/slid-hyper.txt"; win 1062 472 360 480 > "$d/slid-resized.jsonl" ;;
     noslid) rm "$d/slid-resized.jsonl" ;;
@@ -2002,6 +2016,15 @@ expect 0 "R-38: after a slide, the move across counted twice as if still centred
 expect 0 "R-38: a panel still centred over Hyper after its drag, so no slide was tested, is red" grip_case 1 centred
 expect 0 "5.3: no tree of the grip's drag after a slide is red" grip_case 1 noslid
 expect 0 "5.3: a panel that never opened is not measured" grip_case 3 unopened
+expect 0 "R-42: the keyboard taken by the grip's drag is red" grip_case 1 stolen
+expect 0 "R-42: the keyboard taken by the grip's double-click is red" grip_case 1 stolen2
+expect 0 "R-42: a letter that did not reach the app in front after the grip's drag is red" grip_case 1 swallowed
+expect 0 "R-42: no state of the app in front after the double-click is red" grip_case 1 nostate
+expect 0 "R-42: no state of the app in front before the panel opened is red" grip_case 1 nobefore
+expect 0 "R-42: an app in front that did not have the keyboard before the panel opened is red" grip_case 1 notkey
+# A letter needs a moment to land: each is followed by a second before the state is asked for.
+letters_wait() { awk '/^# --- Run 2h/ { on = 1 } on && k && !/^ *sleep 1$/ { bad = 1 } { k = 0 } on && /key a hid/ { k = 1; n++ } END { exit !(n == 2 && !bad) }' "$here/scripts/rig-live.sh"; }
+expect 0 "R-42: run 2h waits a second after each letter it types" letters_wait
 # The bottom centre (a fresh data folder): the panel centred above Hyper, whose centre is at
 # 960 1000. The grip is top left; 40 pt right and down shrinks it 80 across (to the minimum, 360)
 # and 40 down, its middle and its bottom edge where they were.
@@ -2015,6 +2038,7 @@ centred_case() { # <want status> <resized x y w h>
   win "$2" "$3" "$4" "$5" > "$d/reopened.jsonl"
   win 750 432 420 520 > "$d/reset.jsonl"
   slid_grip "$d" 1072 472 380 480
+  grip_keys "$d"
   grip_verdict "$d" > "$scratch/grip.out" 2>&1 || got=$?
   [ "$got" = "$1" ]
 }
