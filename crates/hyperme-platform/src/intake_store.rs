@@ -389,6 +389,26 @@ impl IntakeStore {
         Ok(tx.commit()?)
     }
 
+    /// Forget (R-18): takes away the facts of `gone`, and leaves those of `cut` as they are given,
+    /// without the forgotten words. Only of what waits.
+    pub(crate) fn forget(
+        &mut self,
+        gone: &[String],
+        cut: &[(String, Checked)],
+    ) -> Result<(), IntakeError> {
+        let tx = self.db.transaction()?;
+        for id in gone {
+            tx.execute("DELETE FROM fact WHERE id = ?1 AND change IS NULL", [id])?;
+        }
+        for (id, fact) in cut {
+            tx.execute(
+                "UPDATE fact SET body = ?2 WHERE id = ?1 AND change IS NULL",
+                params![id, body(fact)?],
+            )?;
+        }
+        Ok(tx.commit()?)
+    }
+
     /// Puts on their pages all the facts that wait for nothing, one change for each read, and gives
     /// back how many were saved. Called after [`Self::keep`] and [`Self::accept`], and when the
     /// knowledge is opened: what a stop left is finished, and nothing is saved twice.
@@ -534,6 +554,9 @@ impl IntakeStore {
         at: &str,
         stay: &mut Vec<String>,
     ) -> Result<Vec<String>, IntakeError> {
+        // Of a forgotten fact only its place is there, and there is nothing to take back.
+        let says = |e: &PageEdit| e.edit.from.is_some() || e.edit.to.is_some();
+        change.edits.retain(says);
         let now = Folder::read(folder)?;
         let pages = now.pages();
         let page = |id: &str| pages.iter().find(|p| p.id == id);

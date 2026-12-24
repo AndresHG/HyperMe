@@ -2,6 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use super::forget::Forgot;
 use super::page::{LineEdit, PartEdit};
 
 /// One change, whole or absent after a crash. The caller gives the id and the time.
@@ -32,6 +33,9 @@ pub struct Change {
     /// undo and is not among them came with the merge or since.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub had: Option<Vec<String>>,
+    /// What the user forgot, by ids and marks: such a change has no edits and no undo (R-18).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub forgot: Option<Forgot>,
 }
 
 /// Words that are wrong of whom one page is about, and of nobody else (K-13).

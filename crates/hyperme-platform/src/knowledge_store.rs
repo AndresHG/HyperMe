@@ -13,6 +13,7 @@ use std::path::{Component, Path, PathBuf};
 use hyperme_core::knowledge::change::{Change, Detail, NewPage, PageEdit, PagePart, Struck};
 use hyperme_core::knowledge::copies::{self, Names};
 use hyperme_core::knowledge::fact::{self, Page};
+use hyperme_core::knowledge::forget::{Forgot, Mark, taken};
 use hyperme_core::knowledge::merge;
 use hyperme_core::knowledge::page::{self, Applied, BrokenHeader, LineEdit, Placed, Section};
 use hyperme_core::safe_write;
@@ -303,7 +304,11 @@ impl<D: Disk> KnowledgeStore<D> {
         let Some(change) = self.open_change()? else {
             return Ok(None);
         };
-        self.write_pages(&change).map(Some)
+        match &change.forgot {
+            Some(forgot) => self.erase(&change.id, forgot),
+            None => self.write_pages(&change),
+        }
+        .map(Some)
     }
 
     /// Removes the temporary files a crash left: they hold the user's words.
@@ -449,7 +454,8 @@ impl<D: Disk> KnowledgeStore<D> {
     /// it. It reads every page, one at a time. A page where the fact still stands is in `left`, and so
     /// is one that cannot be read, which may have it. `None` when there is no such change.
     pub fn undo(&mut self, change: &str, id: &str, at: &str) -> Result<Option<Done>, StoreError> {
-        let Some(change) = self.change(change)? else {
+        // What was forgotten does not come back (R-18), and neither does its fingerprint go.
+        let Some(change) = self.change(change)?.filter(|c| c.forgot.is_none()) else {
             return Ok(None);
         };
         self.take_back(fact::undo(&change, id, at)).map(Some)
@@ -484,6 +490,127 @@ impl<D: Disk> KnowledgeStore<D> {
             ..fact::undo(&part, id, at)
         };
         self.take_back(back).map(Some)
+    }
+
+    /// Forgets a fact (R-18): `change` says which, by ids and marks. What it could not be taken from is
+    /// in `left`; then the fact is still at home and the log has it all, so it can be done again.
+    pub(crate) fn forget(&mut self, change: &Change, forgot: &Forgot) -> Result<Done, StoreError> {
+        if !self.writable()? {
+            return Err(StoreError::ReadOnly);
+        }
+        if self.open_change()?.is_some() {
+            return Err(StoreError::EarlierOpen);
+        }
+        self.log(&json!({ "change": change }))
+            .map_err(StoreError::Disk)?;
+        self.erase(&change.id, forgot)
+    }
+
+    /// Does what the log says was forgotten, and marks it done.
+    fn erase(&mut self, change: &str, forgot: &Forgot) -> Result<Done, StoreError> {
+        let open = |why| StoreError::Unfinished(Box::new(why));
+        let mut done = Done::default();
+        // The line at home last, and only when no other page has the fact: without it the fact is
+        // not in Learned, and what stayed elsewhere could never be forgotten.
+        for home in [false, true] {
+            for path in self.pages().map_err(open)? {
+                let wrote = self.take_lines(&path, forgot, home).map_err(open)?;
+                done.note(&path, wrote);
+            }
+            if !done.left.is_empty() {
+                break;
+            }
+        }
+        if done.left.is_empty() {
+            self.cut_log(forgot).map_err(open)?;
+        }
+        self.log(&json!({ "done": change, "left": done.left }))
+            .map_err(|e| open(StoreError::Disk(e)))?;
+        Ok(done)
+    }
+
+    /// Takes the marked lines off one page: those of its own facts, or those from other pages. The
+    /// page is `Left` when it still has the fact, or cannot be read and may have it.
+    fn take_lines(&mut self, path: &str, forgot: &Forgot, home: bool) -> Result<Wrote, StoreError> {
+        loop {
+            let text = match self.read(path) {
+                Ok(text) => text,
+                Err(StoreError::Disk(e)) if !is_the_pages_own(&e) => {
+                    return Err(StoreError::Disk(e));
+                }
+                Err(_) => return Ok(Wrote::Left),
+            };
+            let Ok(header) = page::header(&text) else {
+                let has = page::names_fact(&text, &forgot.fact);
+                return Ok(if has { Wrote::Left } else { Wrote::Already });
+            };
+            let (mut new, mut at_home) = (text.clone(), Vec::new());
+            for (fact, placed) in page::known(&text) {
+                if fact != forgot.fact {
+                    continue;
+                }
+                if (placed.section != Section::Others) != home {
+                    at_home.push(taken(fact, placed));
+                } else if forgot.lines.contains(&Mark::of(&header.id, &placed))
+                    && !page::has_notes(&text, &placed)
+                    && let Ok(Applied::Changed(cut)) = page::apply(&new, &taken(fact, placed))
+                {
+                    new = cut;
+                }
+            }
+            // What is still to go in the second round does not count in the first.
+            let mut rest = new.clone();
+            for edit in at_home.iter().filter(|_| !home) {
+                if let Ok(Applied::Changed(cut)) = page::apply(&rest, edit) {
+                    rest = cut;
+                }
+            }
+            let left = page::names_fact(&rest, &forgot.fact);
+            if new != text {
+                let Ok(file) = self.checked(path) else {
+                    return Ok(Wrote::Left);
+                };
+                let same = || std::fs::read(&file).is_ok_and(|now| now == text.as_bytes());
+                match self.disk.replace(&file, new.as_bytes(), &same) {
+                    Ok(true) => {}
+                    // Saved in an editor since it was read: read it again (R-4).
+                    Ok(false) => continue,
+                    Err(e) if is_the_pages_own(&e) => return Ok(Wrote::Left),
+                    Err(e) => return Err(StoreError::Disk(e)),
+                }
+            }
+            return Ok(match (left, new != text) {
+                (true, _) => Wrote::Left,
+                (false, true) => Wrote::Now,
+                (false, false) => Wrote::Already,
+            });
+        }
+    }
+
+    /// Writes the log anew without what was forgotten, whole and swapped at once.
+    fn cut_log(&mut self, forgot: &Forgot) -> Result<(), StoreError> {
+        let path = self.own_file(LOG)?.ok_or(StoreError::BrokenLog)?;
+        let was = std::fs::read(&path).map_err(StoreError::Disk)?;
+        let mut new = Vec::with_capacity(was.len());
+        for line in was.split_inclusive(|b| *b == b'\n') {
+            let entry = serde_json::from_slice::<Value>(line).ok();
+            let change = entry.and_then(|mut e| e.get_mut("change").map(Value::take));
+            let change = change.map(serde_json::from_value::<Change>);
+            let change = change.transpose().map_err(|_| StoreError::BrokenLog)?;
+            match change.and_then(|change| forgot.cut(&change)) {
+                Some(cut) => new.extend(format!("{}\n", json!({ "change": cut })).into_bytes()),
+                None => new.extend(line),
+            }
+        }
+        if new == was {
+            return Ok(());
+        }
+        let same = || std::fs::read(&path).is_ok_and(|now| now == was);
+        match self.disk.replace(&path, &new, &same) {
+            Ok(true) => Ok(()),
+            Ok(false) => Err(StoreError::ChangedMeanwhile(LOG.to_owned())),
+            Err(e) => Err(StoreError::Disk(e)),
+        }
     }
 
     fn take_back(&mut self, mut back: Change) -> Result<Done, StoreError> {

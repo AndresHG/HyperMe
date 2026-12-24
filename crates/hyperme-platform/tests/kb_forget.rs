@@ -1,0 +1,540 @@
+//! Forget in the knowledge's own files (spec 12, AC-8 and `forget.md`): it erases what was shown and
+//! nothing else, and leaves no byte of the words. All invented.
+
+mod kb_home;
+
+use std::collections::BTreeMap;
+use std::path::Path;
+
+use hyperme_core::knowledge::change::Struck;
+use hyperme_core::knowledge::fact::{Page, fingerprint, undo};
+use hyperme_core::knowledge::merge::merge;
+use hyperme_platform::forgetting::{Plan, forget, look};
+use hyperme_platform::knowledge_store::{Disk, KnowledgeStore, OnDisk};
+use hyperme_platform::learned;
+use hyperme_platform::remembering::{Moment, Why};
+use kb_home::{AT, Home, MIXED, Stops, TEXT, home};
+
+const ANA: &str = "people/Ana Ruiz.md";
+const ACME: &str = "organisations/Acme.md";
+/// What the first fact of [`MIXED`] says, and its line.
+const SIGNS: &str = "signs the Acme offer";
+const LINE: &str = "- signs the [[Acme]] offer (2026-03-03) ^m100000000";
+
+fn at(at: &str) -> Moment<'_> {
+    Moment {
+        at,
+        today: "2026-03-05",
+    }
+}
+
+const NOW: &str = "2026-03-05T10:00:00.5Z";
+
+/// The folder after a read: two facts on their pages and two that wait. The first is also on Acme's.
+fn after_a_read() -> Home {
+    let home = home();
+    let (asked, facts) = home.read(TEXT, &MIXED);
+    home.store().keep(&asked, &facts, "c1", AT).unwrap();
+    home.store().finish(&mut home.folder(), AT).unwrap();
+    assert!(home.page(ANA).contains(LINE) && home.page(ACME).contains(LINE));
+    home
+}
+
+fn plan(home: &Home, fact: &str) -> Plan {
+    look(&mut home.folder(), &mut home.store(), fact, at(NOW)).unwrap()
+}
+
+fn forgets(home: &Home, plan: &Plan) -> Result<Vec<String>, Why> {
+    forget(&mut home.folder(), &mut home.store(), plan, at(NOW))
+}
+
+/// Every file there is, the log and the database included.
+fn files(dir: &Path) -> BTreeMap<String, Vec<u8>> {
+    let mut all = BTreeMap::new();
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            all.extend(files(&path));
+        } else {
+            all.insert(path.display().to_string(), std::fs::read(&path).unwrap());
+        }
+    }
+    all
+}
+
+#[track_caller]
+fn no_byte_of(home: &Home, words: &str) {
+    for (path, bytes) in files(&home.0) {
+        let text = String::from_utf8_lossy(&bytes);
+        assert!(!text.contains(words), "{words} is in {path}");
+    }
+}
+
+fn stays(plan: &Plan) -> Vec<(&str, &str)> {
+    let all = plan.stays.iter();
+    all.map(|stay| (&*stay.place, &*stay.words)).collect()
+}
+
+fn write(home: &Home, path: &str, change: impl FnOnce(String) -> String) {
+    let text = change(home.page(path));
+    std::fs::write(home.0.join("kb").join(path), text).unwrap();
+}
+
+/// Makes one page of two, as the user's yes does.
+fn joins(home: &Home, keep: &str, gone: &str, id: &str) {
+    let texts = [keep, gone].map(|path| home.page(path));
+    let ids =
+        [&texts[0], &texts[1]].map(|text| hyperme_core::knowledge::page::header(text).unwrap().id);
+    let page = |n: usize, path| Page {
+        id: &ids[n],
+        path,
+        text: &texts[n],
+    };
+    let change = merge(page(0, keep), page(1, gone), id, AT).unwrap();
+    home.folder().commit(&change).unwrap();
+}
+
+/// AC-8a and AC-8b: after it came in, was taken back, came in again, was edited by hand, called wrong
+/// and moved by a merge, no byte of it is left, and all the rest is as it was.
+#[test]
+fn no_words_left() {
+    let home = after_a_read();
+    let row = learned::list(&home.folder()).unwrap().remove(1);
+    assert_eq!(row.words, SIGNS);
+    learned::undo(&mut home.folder(), &row, at("2026-03-04T10:00:00.5Z")).unwrap();
+    // The same words again, of another mail.
+    let (asked, facts) = home.read(&TEXT.replace("m1", "m2"), &MIXED[..1]);
+    home.store().keep(&asked, &facts, "c2", AT).unwrap();
+    home.store().finish(&mut home.folder(), AT).unwrap();
+    let fact = "m200000000";
+    write(&home, ANA, |page| {
+        page.replace("offer (2026-03-03) ^m2", "offer today (2026-03-03) ^m2")
+            + "\n## Notes\nmet in Lisbon\n"
+    });
+    let row = learned::list(&home.folder()).unwrap().remove(0);
+    assert_eq!(row.words, "signs the Acme offer today");
+    learned::wrong(&mut home.folder(), &row, at("2026-03-04T10:00:01.5Z")).unwrap();
+    let twin = "---\nid: anita\ntype: person\n---\n# Anita Ruiz\n\n## Now\n\n- plays chess (2026-01-01) ^old00anita\n";
+    std::fs::write(home.0.join("kb/people/Anita Ruiz.md"), twin).unwrap();
+    joins(&home, "people/Anita Ruiz.md", ANA, "join");
+
+    let before = files(&home.0);
+    let shown = plan(&home, fact);
+    assert_eq!(
+        (&*shown.words, &*shown.page),
+        ("signs the Acme offer today", "Anita Ruiz")
+    );
+    assert_eq!(shown.before, 1);
+    assert_eq!(stays(&shown), Vec::new());
+    assert_eq!(forgets(&home, &shown).unwrap(), Vec::<String>::new());
+
+    for words in ["signs", "offer today"] {
+        no_byte_of(&home, words);
+    }
+    let kept = home.page("people/Anita Ruiz.md");
+    for line in [
+        "- plays chess (2026-01-01) ^old00anita",
+        "met in Lisbon",
+        "- is there (2026-01-01) ^old0000ana",
+    ] {
+        assert!(kept.contains(line), "{kept}");
+    }
+    // The other pages and the log's other lines, byte for byte.
+    let after = files(&home.0);
+    for (path, was) in before {
+        if path.ends_with(".sqlite3") {
+            continue;
+        }
+        let (was, now) = (String::from_utf8(was).unwrap(), &after[&path]);
+        let now = String::from_utf8(now.clone()).unwrap();
+        for line in was
+            .lines()
+            .filter(|l| !l.contains("signs") && !l.contains("m200000000"))
+        {
+            assert!(now.lines().any(|l| l == line), "{path}: {line}");
+        }
+    }
+    let rows = learned::list(&home.folder()).unwrap();
+    assert!(rows.iter().all(|row| row.fact != fact));
+}
+
+/// AC-8c: whatever differs from what was shown, nothing at all is erased.
+#[test]
+fn only_what_was_shown() {
+    let changes: [(&str, fn(String) -> String); 3] = [
+        (ANA, |page| {
+            page.replace("(2026-03-03) ^m1", "(2026-03-04) ^m1")
+        }),
+        (ACME, |page| {
+            page + "\nAna signs the Acme offer on Monday.\n"
+        }),
+        (ACME, |page| {
+            page.replace(
+                "offer (2026-03-03) ^m1",
+                "offer 📅 2027-01-15 (2026-03-03) ^m1",
+            )
+        }),
+    ];
+    for (path, change) in changes {
+        let home = after_a_read();
+        let shown = plan(&home, "m100000000");
+        write(&home, path, change);
+        let before = files(&home.0);
+        let why = forgets(&home, &shown).unwrap_err().to_string();
+        assert!(why.starts_with("Something changed"), "{why}");
+        assert_eq!(files(&home.0), before);
+        // And shown again, it can be.
+        let shown = plan(&home, "m100000000");
+        assert_eq!(forgets(&home, &shown).unwrap(), Vec::<String>::new());
+        assert!(!home.page(ANA).contains("signs"));
+    }
+}
+
+/// AC-8d: stopped before and after each write, the next start has it all forgotten, or all of it
+/// still there for the same card.
+#[test]
+fn stopped_after_every_write() {
+    let whole = {
+        let home = after_a_read();
+        forgets(&home, &plan(&home, "m100000000")).unwrap();
+        home.texts()
+    };
+    let (mut undone, mut finished) = (0, 0);
+    for after in [false, true] {
+        for left in 0.. {
+            let home = after_a_read();
+            let before = home.texts();
+            let shown = plan(&home, "m100000000");
+            let mut stops =
+                KnowledgeStore::with_disk(home.0.join("kb"), "this-mac", Stops { left, after });
+            let ended = forget(&mut stops, &mut home.store(), &shown, at(NOW));
+            if ended.is_ok() {
+                assert!(left >= 5, "each of its writes was stopped at: {left}");
+                break;
+            }
+            // The recovery is stopped too, at each of its own writes.
+            for left in 0..4 {
+                let stops = Stops { left, after };
+                let _ = KnowledgeStore::with_disk(home.0.join("kb"), "this-mac", stops).recover();
+            }
+            home.folder().recover().unwrap();
+            if home.texts() == before {
+                undone += 1;
+                let again = plan(&home, "m100000000");
+                forgets(&home, &again).unwrap();
+            } else {
+                finished += 1;
+            }
+            assert_eq!(home.texts(), whole, "stop {left}, {after}");
+            no_byte_of(&home, "signs");
+        }
+    }
+    assert!(
+        undone > 0 && finished > 0,
+        "{undone} undone, {finished} finished"
+    );
+}
+
+/// AC-8d: a line edited, or copied to another page, during a stop is not erased; neither is the one
+/// at home nor the log then, so that the fact can be forgotten again.
+#[test]
+fn an_edit_during_a_stop_stays() {
+    type Edit = fn(&Home);
+    let edits: [Edit; 2] = [
+        |home| {
+            write(home, ACME, |page| {
+                page.replace("(2026-03-03) ^m1", "(2026-03-04) ^m1")
+            })
+        },
+        |home| {
+            let copied = format!("---\nid: lee\ntype: person\n---\n# Lee\n\n```\n{LINE}\n```\n");
+            std::fs::write(home.0.join("kb/people/Lee.md"), copied).unwrap();
+        },
+    ];
+    for (n, edit) in edits.into_iter().enumerate() {
+        let home = after_a_read();
+        let shown = plan(&home, "m100000000");
+        // Its line is in the log, and no page was touched yet.
+        let stops = Stops {
+            left: 1,
+            after: false,
+        };
+        let mut stopped = KnowledgeStore::with_disk(home.0.join("kb"), "this-mac", stops);
+        forget(&mut stopped, &mut home.store(), &shown, at(NOW)).unwrap_err();
+        edit(&home);
+        let done = home.folder().recover().unwrap().unwrap();
+        assert_eq!(done.left, [[ACME, "people/Lee.md"][n]]);
+        assert!(home.page(ANA).contains(LINE), "the line at home stays");
+        let rows = learned::list(&home.folder()).unwrap();
+        assert!(
+            rows.iter()
+                .any(|row| row.fact == "m100000000" && row.said == TEXT)
+        );
+        if n == 1 {
+            let why = look(&mut home.folder(), &mut home.store(), "m100000000", at(NOW));
+            assert!(why.unwrap_err().to_string().contains("Lee has it where"));
+            std::fs::remove_file(home.0.join("kb/people/Lee.md")).unwrap();
+        }
+        assert_eq!(
+            forgets(&home, &plan(&home, "m100000000")).unwrap(),
+            Vec::<String>::new()
+        );
+        no_byte_of(&home, "signs");
+    }
+}
+
+/// AC-8g: a page that cannot be written keeps the fact, at home and in the log too, and is named.
+#[test]
+fn a_locked_page_keeps_it() {
+    struct Locked(&'static str);
+    impl Disk for Locked {
+        fn append(&mut self, path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+            OnDisk.append(path, bytes)
+        }
+        fn replace(
+            &mut self,
+            path: &Path,
+            bytes: &[u8],
+            still: &dyn Fn() -> bool,
+        ) -> std::io::Result<bool> {
+            if path.ends_with(self.0) {
+                return Err(std::io::ErrorKind::PermissionDenied.into());
+            }
+            OnDisk.replace(path, bytes, still)
+        }
+        fn remove(&mut self, path: &Path, still: &dyn Fn() -> bool) -> std::io::Result<bool> {
+            OnDisk.remove(path, still)
+        }
+    }
+    for (path, name) in [(ACME, "Acme"), (ANA, "Ana Ruiz")] {
+        let home = after_a_read();
+        let mut locked = KnowledgeStore::with_disk(home.0.join("kb"), "this-mac", Locked(path));
+        let shown = plan(&home, "m100000000");
+        let left = forget(&mut locked, &mut home.store(), &shown, at(NOW)).unwrap();
+        assert_eq!(left, [name]);
+        assert!(home.page(ANA).contains(LINE));
+        let rows = learned::list(&home.folder()).unwrap();
+        assert!(rows.iter().any(|row| row.words == SIGNS));
+        assert_eq!(
+            forgets(&home, &plan(&home, "m100000000")).unwrap(),
+            Vec::<String>::new()
+        );
+        no_byte_of(&home, "signs");
+    }
+}
+
+/// AC-8g: what cannot be erased without harm is said before anything is touched.
+#[test]
+fn stops_at_what_it_cannot_take() {
+    let changes: [(fn(String) -> String, &str); 3] = [
+        (
+            |page| page.replace(LINE, &format!("{LINE}\n  he said so at lunch")),
+            "notes of yours",
+        ),
+        (
+            |page| page.replace(LINE, &format!("```\n{LINE}\n```")),
+            "does not read facts",
+        ),
+        (
+            |page| page.replacen("---\n", "---\n[\n", 1),
+            "header is broken",
+        ),
+    ];
+    for (change, says) in changes {
+        let home = after_a_read();
+        write(&home, ACME, change);
+        let before = files(&home.0);
+        let why = look(&mut home.folder(), &mut home.store(), "m100000000", at(NOW));
+        let why = why.unwrap_err().to_string();
+        assert!(
+            why.starts_with("Not forgotten: Acme") && why.contains(says),
+            "{why}"
+        );
+        assert_eq!(files(&home.0), before);
+    }
+}
+
+/// AC-8a and AC-8f: another fact of the same passage stays, in Learned too, without the source's
+/// words; one that waits does not bring them back; and undoing the whole read takes back the rest.
+#[test]
+fn others_lose_only_the_passage() {
+    let home = after_a_read();
+    let shown = plan(&home, "m100000000");
+    assert_eq!(shown.sources, ["has an offer", "is x", "pays it"]);
+    forgets(&home, &shown).unwrap();
+    no_byte_of(&home, "signs");
+    let rows = learned::list(&home.folder()).unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(
+        (&*rows[0].words, &*rows[0].said),
+        ("has an offer", "(forgotten)")
+    );
+
+    let mut waits = home.store().waiting().unwrap();
+    waits.retain(|(_, fact)| fact.told.fact.words == "is x");
+    waits[0].1.waits.clear();
+    home.store().accept(&waits, "c2").unwrap();
+    home.store().finish(&mut home.folder(), AT).unwrap();
+    let rows = learned::list(&home.folder()).unwrap();
+    assert_eq!((&*rows[0].words, &*rows[0].said), ("is x", "(forgotten)"));
+    no_byte_of(&home, "signs");
+
+    let read = &rows[0].source.as_ref().unwrap().read;
+    let undone = home
+        .store()
+        .undo_read(&mut home.folder(), read, AT)
+        .unwrap();
+    assert_eq!((undone.stay, undone.left), (Vec::new(), Vec::new()));
+    let left = home.page(ANA) + &home.page(ACME);
+    assert!(
+        !left.contains("has an offer") && !left.contains("is x"),
+        "{left}"
+    );
+    assert_eq!(left.matches("is there").count(), 2);
+}
+
+/// AC-8: one that waits with the same words of the same one goes too, and the same words of another
+/// stay and are shown.
+#[test]
+fn the_same_that_waits() {
+    let home = home();
+    // All three were read before the first was saved.
+    let of_ana = [("Ana Ruiz", SIGNS, true)];
+    let reads = [
+        (home.read(TEXT, &MIXED[..1]), "c1"),
+        (home.read("m2 Ana Ruiz is there", &of_ana), "c2"),
+        (
+            home.read("m3 Acme is there", &[("Acme", SIGNS, true)]),
+            "c3",
+        ),
+    ];
+    for ((asked, facts), change) in &reads {
+        home.store().keep(asked, facts, change, AT).unwrap();
+    }
+    home.store().finish(&mut home.folder(), AT).unwrap();
+    let shown = plan(&home, "m100000000");
+    assert_eq!(shown.waiting, 1);
+    assert_eq!(stays(&shown), [("Waiting for your yes", SIGNS)]);
+    forgets(&home, &shown).unwrap();
+    let waits = home.store().waiting().unwrap();
+    assert!(waits.iter().all(|(id, _)| id != "m200000000"));
+    assert!(waits.iter().any(|(id, _)| id == "m300000000"));
+}
+
+/// AC-8: the card names all that still has the words: the user's own text, another fact, a text only
+/// the log has, and a page that is not there now.
+#[test]
+fn lists_what_is_kept() {
+    let home = after_a_read();
+    write(&home, ACME, |page| {
+        page + "- signs the Acme offer too (2026-03-03) ^other00001\n\n## Notes\nHe SIGNS the\nÁcme offer, he says.\n"
+    });
+    let gone = "---\nid: lee\ntype: person\n---\n# Lee Wong\n\nLee never signs the Acme offer.\n";
+    std::fs::write(home.0.join("kb/people/Lee Wong.md"), gone).unwrap();
+    let other = "---\nid: wong\ntype: person\n---\n# Mr Wong\n";
+    std::fs::write(home.0.join("kb/people/Mr Wong.md"), other).unwrap();
+    joins(&home, "people/Mr Wong.md", "people/Lee Wong.md", "join");
+    write(&home, "people/Mr Wong.md", |page| {
+        page.replace("Lee never signs the Acme offer.", "He never does.")
+    });
+
+    let shown = plan(&home, "m100000000");
+    let kept = stays(&shown);
+    assert!(
+        kept.contains(&("Acme", "signs the Acme offer too")),
+        "{kept:?}"
+    );
+    assert!(
+        kept.contains(&("HyperMe's own log", "Lee never signs the Acme offer.")),
+        "{kept:?}"
+    );
+    // Over the end of a line, as it was looked for.
+    assert!(kept.contains(&("Acme", "signs the acme offer")), "{kept:?}");
+    assert!(shown.missing.is_empty());
+    forgets(&home, &shown).unwrap();
+    assert!(home.page(ACME).contains("^other00001") && home.page(ACME).contains("He SIGNS the\n"));
+
+    let home = after_a_read();
+    std::fs::remove_file(home.0.join("kb").join(ACME)).unwrap();
+    assert_eq!(plan(&home, "m100000000").missing, ["Acme"]);
+}
+
+/// AC-8h: "agreed" is in many places, and is not looked for: only the same passage loses it.
+#[test]
+fn short_words_erase_nothing_else() {
+    let home = home();
+    for (text, about, words, change) in [
+        ("m1 agreed", "Ana Ruiz", "accepts", "c1"),
+        ("m2 says that m1 agreed to it", "Acme", "has a price", "c2"),
+    ] {
+        let (asked, facts) = home.read(text, &[(about, words, false)]);
+        home.store().keep(&asked, &facts, change, AT).unwrap();
+        home.store().finish(&mut home.folder(), AT).unwrap();
+    }
+    let shown = plan(&home, "m100000000");
+    assert!(shown.short && shown.sources.is_empty());
+    forgets(&home, &shown).unwrap();
+    let rows = learned::list(&home.folder()).unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].said, "m2 says that m1 agreed to it");
+}
+
+/// AC-8e and AC-8f: the words are not learned again of the page the fact is on now, and are of another.
+/// A merge that moved only this fact still leads what was struck on one page to the other, and its undo
+/// brings the page back without the fact.
+#[test]
+fn struck_of_its_page_after_a_merge() {
+    let home = home();
+    let (asked, facts) = home.read(TEXT, &MIXED[..1]);
+    write(&home, ANA, |page| {
+        page.replace("- is there (2026-01-01) ^old0000ana\n", "")
+    });
+    home.store().keep(&asked, &facts, "c1", AT).unwrap();
+    home.store().finish(&mut home.folder(), AT).unwrap();
+    let kept = "---\nid: anita\ntype: person\naliases: [Ana Ruiz]\n---\n# Anita\n";
+    std::fs::write(home.0.join("kb/people/Anita.md"), kept).unwrap();
+    let on = |page: &str, words: &str| Struck {
+        page: page.into(),
+        words: fingerprint(words),
+    };
+    let strike = hyperme_core::knowledge::change::Change {
+        id: "s1".into(),
+        struck: vec![on("ana", "plays chess")],
+        ..Default::default()
+    };
+    home.folder().commit(&strike).unwrap();
+    joins(&home, "people/Anita.md", ANA, "join");
+    let shown = plan(&home, "m100000000");
+    forgets(&home, &shown).unwrap();
+    let struck = home.folder().struck().unwrap();
+    assert!(struck.contains(&on("anita", SIGNS)) && !struck.contains(&on("acme", SIGNS)));
+    assert!(struck.contains(&on("anita", "plays chess")));
+
+    let join = home.folder().change("join").unwrap().unwrap();
+    home.folder().commit(&undo(&join, "u1", AT)).unwrap();
+    assert!(home.page(ANA).contains("# Ana Ruiz"));
+    no_byte_of(&home, "signs");
+}
+
+/// R-18: there is no undo, of it or of the fact, not even by its id.
+#[test]
+fn has_no_undo() {
+    let home = after_a_read();
+    let row = learned::list(&home.folder()).unwrap().remove(1);
+    assert_eq!(row.words, SIGNS);
+    forgets(&home, &plan(&home, &row.fact)).unwrap();
+    let log = std::fs::read_to_string(home.0.join("kb/.hyperme/log.jsonl")).unwrap();
+    let last = log.lines().rev().nth(1).unwrap();
+    let last: serde_json::Value = serde_json::from_str(last).unwrap();
+    let id = last["change"]["id"].as_str().unwrap();
+    let texts = home.texts();
+    assert_eq!(home.folder().undo(id, "u1", AT).unwrap(), None);
+    learned::undo(&mut home.folder(), &row, at(NOW)).unwrap_err();
+    assert_eq!(home.texts(), texts);
+    let struck = home.folder().struck().unwrap();
+    assert!(
+        struck
+            .iter()
+            .any(|s| s.page == "ana" && s.words == fingerprint(SIGNS))
+    );
+}

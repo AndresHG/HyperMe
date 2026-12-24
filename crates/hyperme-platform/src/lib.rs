@@ -10,6 +10,7 @@ pub mod crash;
 pub mod dictionary_store;
 #[cfg(target_os = "macos")]
 pub mod field_watcher;
+pub mod forgetting;
 pub mod history;
 pub mod hotkey;
 pub mod intake_store;
