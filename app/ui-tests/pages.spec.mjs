@@ -6531,7 +6531,7 @@ const EVENTS_NOTE =
 function googleView() {
   const calendar = 'Calendar: read your events and add the ones you confirm';
   const page = {
-    id: 'google:work', title: 'Google · work', state: 'Works · synced 9:28', tone: 'ok', account: true, enabled: true,
+    id: 'google:work', title: 'Google · work', state: 'Works · not synced yet', tone: 'ok', account: true, enabled: true,
     tools_verified: true, oauth: true, label: 'work', features: ['calendar', 'gmail'], requests: [`${calendar} · 31 requests today`],
     approvals: [], disconnect_note: null, tickets: false, default_repo: '', repos: [], destination_label: null,
     default_destination: '', destinations: [],
@@ -6545,7 +6545,7 @@ function googleView() {
     ],
   };
   return {
-    rows: [{ id: 'google:work', connector: 'google', title: 'Google · work', state: 'Works · synced 9:28', tone: 'ok', link: '' }],
+    rows: [{ id: 'google:work', connector: 'google', title: 'Google · work', state: 'Works · not synced yet', tone: 'ok', link: '' }],
     setup: [], choices: [{ id: 'google', name: 'Google', note: 'Mail and calendar', ready: true }],
     pages: [page],
     sheets: [{
@@ -6734,45 +6734,144 @@ test('pill-card-mail', async ({ page }) => {
   expect(drafts).toEqual(['t-Alex Rivera']);
 });
 
-// #745 AC-2, AC-5: a tool not set to Read shows one line per sync it stops or narrows, naming
-// the tool, with the way back; the words come from Rust (`SyncOff::line`, card #794). Invented
-// account.
-test('connector-google-sync-off', async ({ page }) => {
+// #1362 (and #745 AC-2, AC-5): a sync that a tool stops is the account's state, with a link to
+// Tools, and its warning sits in the tool's own row, beside the menu that fixes it. The words come
+// from Rust (`SyncOff::lines`). Invented account.
+const stoppedView = () => {
   const view = googleView();
-  Object.assign(view.pages[0], {
+  const state = { state: 'Mail and calendar are not updating', tone: 'warn' };
+  Object.assign(view.rows[0], state);
+  Object.assign(view.pages[0], state, {
     sign_in_lines: [],
-    sync_off: ['Mail is not updating: search_threads is Off.', 'Calendar is not updating: list_events is set to Ask before.'],
+    sync_off: [
+      { tool: 'list_events', line: 'Calendar is not updating while this is set to Ask before.', stopped: true },
+      { tool: 'search_threads', line: 'Mail is not updating while this is Off.', stopped: true },
+    ],
     tools: [
       { name: 'list_events', access: 'ask', default: 'read', read_allowed: true },
       { name: 'search_threads', access: 'off', default: 'read', read_allowed: true },
       { name: 'get_thread', access: 'read', default: 'read', read_allowed: true },
     ],
   });
+  return view;
+};
+const openConnector = async (page, view, id = view.pages[0].id) => {
   await page.addInitScript((v) => (window.__mockOverrides = { connectors_view: v }), view);
   await open(page, 'home.html#home');
-  await page.evaluate(() => window.openSettings('connectors/google:work'));
+  await page.evaluate((to) => window.openSettings(`connectors/${to}`), id);
   const account = page.locator('#connectors');
-  await expect(account.getByRole('heading', { name: 'Google · work' })).toBeVisible();
-  const lines = account.locator('.row[data-words^="sync off"]');
-  await expect(lines).toHaveCount(2);
-  await expect(lines.nth(0)).toContainText('Mail is not updating: search_threads is Off.');
-  await expect(lines.nth(0)).toContainText('Set it to Read under Tools.');
-  await expect(lines.nth(1)).toContainText('list_events is set to Ask before');
+  await expect(account.getByRole('heading', { level: 1, name: view.pages[0].title })).toBeVisible();
+  return account;
+};
+const toolRow = (account, tool) => account.locator('.row', { has: account.page().getByLabel(tool, { exact: true }) });
+
+test('connector-google-sync-off', async ({ page }) => {
+  const account = await openConnector(page, stoppedView());
+  await expect(account.locator('.lead .state')).toHaveText('Mail and calendar are not updating');
+  await expect(account.locator('.lead .state')).toHaveClass(/warn/);
   await expect(page).toHaveScreenshot('connector-google-sync-off.png');
+  await account.getByRole('link', { name: 'See Tools' }).click();
+  await expect(toolRow(account, 'search_threads').locator('.sync-off')).toBeInViewport({ ratio: 1 });
+  await expect(toolRow(account, 'list_events').locator('.sync-off.stopped')).toContainText('Calendar is not updating while this is set to Ask before.');
+  await expect(toolRow(account, 'search_threads').locator('.sync-off.stopped')).toContainText('Mail is not updating while this is Off.');
+  await expect(toolRow(account, 'get_thread').locator('.sync-off')).toHaveCount(0);
+  await expect(page).toHaveScreenshot('connector-google-sync-off-tools.png');
   expect(await layoutProblems(page, '.settings')).toEqual([]);
 });
 
-// #745 AC-5: only the thread read Off: the mail sync runs, and the line says what that costs.
+// #1362 AC-3: the list shows the same state in the same tone.
+test('connectors-list-sync-off', async ({ page }) => {
+  await page.addInitScript((v) => (window.__mockOverrides = { connectors_view: v }), stoppedView());
+  await open(page, 'home.html#home');
+  await page.evaluate(() => window.openSettings('connectors'));
+  const state = page.locator('#connectors .row', { hasText: 'Google · work' }).locator('.state');
+  await expect(state).toHaveText('Mail and calendar are not updating');
+  await expect(state).toHaveClass(/warn/);
+});
+
+// #1362 AC-6 (#745 AC-5): only the thread read Off: the mail sync runs, so the state stays and the
+// tool's row has a plain note.
 test('connector-google-sync-partial', async ({ page }) => {
   const view = googleView();
-  Object.assign(view.pages[0], { sync_off: ['On a busy inbox, archived mail may stay in HyperMe: get_thread is Off.'] });
-  await page.addInitScript((v) => (window.__mockOverrides = { connectors_view: v }), view);
-  await open(page, 'home.html#home');
-  await page.evaluate(() => window.openSettings('connectors/google:work'));
-  const lines = page.locator('#connectors .row[data-words^="sync off"]');
-  await expect(lines).toHaveCount(1);
-  await expect(lines).toContainText('archived mail may stay in HyperMe: get_thread is Off.');
+  Object.assign(view.pages[0], {
+    sync_off: [{ tool: 'get_thread', line: 'On a busy inbox, archived mail may stay in HyperMe while this is Off.', stopped: false }],
+  });
+  view.pages[0].tools.push({ name: 'get_thread', access: 'off', default: 'read', read_allowed: true });
+  const account = await openConnector(page, view);
+  await expect(account.getByRole('link', { name: 'See Tools' })).toHaveCount(0);
+  const note = toolRow(account, 'get_thread').locator('.sync-off');
+  await expect(note).toContainText('archived mail may stay in HyperMe while this is Off.');
+  await expect(note).not.toHaveClass(/stopped/);
+  await note.scrollIntoViewIfNeeded();
   await expect(page).toHaveScreenshot('connector-google-sync-partial.png');
+  expect(await layoutProblems(page, '.settings')).toEqual([]);
+});
+
+// #1362 AC-7 to AC-10: the page's groups, in order, with none empty; the usage line comes last.
+const groupsOf = (account) => account.locator('.rows-group:visible h2').evaluateAll((all) => all.map((h) => h.firstChild.textContent.trim()));
+test('connector-groups', async ({ page }) => {
+  const account = await openConnector(page, googleView());
+  expect(await groupsOf(account)).toEqual(['Account', 'Permissions', 'Calendar', 'Tools']);
+  const permissions = account.locator('.rows-group', { has: page.getByRole('heading', { name: 'Permissions' }) });
+  await expect(permissions).toContainText('Sign in again to let Hyper add events');
+  await expect(account.locator('.rows-group', { hasText: 'Tools' }).last()).toContainText('For all your Google accounts');
+  const usage = account.locator('.usage').last();
+  await expect(usage).toContainText('31 requests today');
+  expect(await usage.evaluate((el) => !el.nextElementSibling)).toBe(true);
+  // The search leaves one row: its group alone stays, and the card's own edge goes round it.
+  await page.getByPlaceholder('Search settings').fill('default events');
+  await expect.poll(() => groupsOf(account)).toEqual(['Calendar']);
+});
+
+// #1362 AC-7: a card's corners and lines come from the card, so a hidden first or last row
+// leaves no line of its own.
+test('card-rows-with-hidden-ends', async ({ page }) => {
+  const account = await openConnector(page, googleView());
+  const card = account.locator('.card-rows').first();
+  const lines = () =>
+    card.evaluate((el) => {
+      const shown = [...el.children].filter((row) => getComputedStyle(row).display !== 'none');
+      return { radius: getComputedStyle(el).borderTopLeftRadius !== '0px', tops: shown.map((row) => getComputedStyle(row).borderTopWidth), bottoms: shown.map((row) => getComputedStyle(row).borderBottomWidth) };
+    });
+  expect(await lines()).toEqual({ radius: true, tops: ['0px', '1px'], bottoms: ['0px', '0px'] });
+  await card.locator('.row:visible').first().evaluate((row) => row.classList.add('miss'));
+  expect(await lines()).toEqual({ radius: true, tops: ['0px'], bottoms: ['0px'] });
+});
+
+// #1362: the other pages of the same component. Invented accounts and teams.
+const otherView = (over) => {
+  const view = googleView();
+  Object.assign(view.pages[0], { default_events: null, sign_in_lines: [], requests: [] }, over);
+  return view;
+};
+const read = (name) => ({ name, access: 'read', default: 'read', read_allowed: true });
+const OTHERS = {
+  github: { id: 'github:work', title: 'GitHub · work', features: ['issues'], tickets: true, default_repo: 'octo/app', repos: ['octo/mobile-app'], tools: [read('list_issues'), read('get_issue')] },
+  linear: {
+    id: 'linear:team', title: 'Linear · team', label: 'team', features: ['issues'], state: 'Works · not synced yet · tickets to Mobile', destination_label: 'Team', default_destination: 'MOB',
+    destinations: [{ id: 'MOB', name: 'Mobile', said: null }, { id: 'WEB', name: 'Web', said: 'the site' }], tools: [read('list_issues'), read('get_user')],
+  },
+  custom: { id: 'wiki', title: 'Team wiki', label: '', account: false, oauth: false, features: [], state: 'Not signed in', tone: 'warn', tools: [] },
+  'signed-out': { state: 'Not signed in', tone: 'warn' },
+};
+for (const [name, over] of Object.entries(OTHERS)) {
+  test(`connector-page-${name}`, async ({ page }) => {
+    const account = await openConnector(page, otherView(over));
+    const tickets = name === 'github' || name === 'linear' ? ['Tickets'] : [];
+    expect(await groupsOf(account)).toEqual(['Account', ...tickets, 'Tools']);
+    if (name === 'custom') await expect(account).not.toContainText('For all your');
+    await expect(page).toHaveScreenshot(`connector-page-${name}.png`);
+    expect(await layoutProblems(page, '.settings')).toEqual([]);
+  });
+}
+
+// #1362: the smallest window (Home's minimum).
+test('connector-google-sync-off-smallest', async ({ page }) => {
+  const account = await openConnector(page, stoppedView());
+  await page.setViewportSize({ width: 720, height: 480 });
+  await account.getByRole('link', { name: 'See Tools' }).click();
+  await expect(toolRow(account, 'search_threads').locator('.sync-off')).toBeInViewport({ ratio: 1 });
+  await expect(page).toHaveScreenshot('connector-google-sync-off-smallest.png');
   expect(await layoutProblems(page, '.settings')).toEqual([]);
 });
 

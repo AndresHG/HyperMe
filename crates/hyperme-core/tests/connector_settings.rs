@@ -3,7 +3,7 @@
 
 use std::path::Path;
 
-use hyperme_core::config::{Config, DEFAULT_CONFIG};
+use hyperme_core::config::{Config, Connectors, DEFAULT_CONFIG};
 use hyperme_core::connector_settings::{
     self as cs, AccountEntry, AccountHealth, CustomForm, Link, Tone,
 };
@@ -315,4 +315,149 @@ fn sync_ages_read_plainly() {
     assert_eq!(ago(Duration::hours(2)), "synced 2 h ago");
     assert_eq!(ago(Duration::days(3)), "synced 3 days ago");
     assert_eq!(cs::sync_age(now(), None), "not synced yet");
+}
+
+const TWO_GOOGLES: &str = r#"
+[[connectors.accounts]]
+connector = "google"
+label = "work"
+
+[[connectors.accounts]]
+connector = "google"
+label = "desk"
+features = ["calendar"]
+"#;
+
+/// `ACCOUNTS`-like config with `tools` of `connector` set to `access`.
+fn switched(accounts: &str, connector: &str, tools: &[&str], access: ToolAccess) -> Connectors {
+    let mut connectors = config(accounts).connectors;
+    for tool in tools {
+        cs::set_tool(&mut connectors, connector, tool, access).unwrap();
+    }
+    connectors
+}
+
+fn works(_: &str, _: &str) -> AccountHealth {
+    AccountHealth::Works { synced: None }
+}
+
+/// The list page's states with every account signed in.
+fn states(connectors: &Connectors) -> Vec<(String, Tone)> {
+    let registry = cs::registry(None, connectors).unwrap();
+    cs::list_rows(&registry, connectors, &works, now())
+        .into_iter()
+        .map(|r| (r.state, r.tone))
+        .collect()
+}
+
+/// Issue #1362, AC-1 and AC-2: a sync that a tool stops is the account's state, in the warning
+/// tone, in place of "Works"; one that is only narrowed is not.
+#[test]
+fn issue1362_ac1_a_stopped_sync_is_the_state() {
+    let google = "[[connectors.accounts]]\nconnector = \"google\"\nlabel = \"work\"\n";
+    let state = |tools: &[&str], access| {
+        let mut rows = states(&switched(google, "google", tools, access));
+        assert_eq!(rows.len(), 1);
+        rows.remove(0)
+    };
+    let warn = |words: &str| (words.to_owned(), Tone::Warn);
+    let off = ToolAccess::Off;
+    assert_eq!(
+        state(&["search_threads"], off),
+        warn("Mail is not updating")
+    );
+    assert_eq!(
+        state(&["list_events"], off),
+        warn("Calendar is not updating")
+    );
+    assert_eq!(
+        state(&["list_events", "search_threads"], off),
+        warn("Mail and calendar are not updating")
+    );
+    // Ask before stops a background sync too (spec 97 R-22).
+    assert_eq!(
+        state(&["search_threads"], ToolAccess::Ask),
+        warn("Mail is not updating")
+    );
+    // Narrowed: the mail sync still runs.
+    assert_eq!(
+        state(&["get_thread"], off),
+        ("Works · not synced yet".to_owned(), Tone::Ok)
+    );
+}
+
+/// Issue #1362, AC-1: a tracker's stopped sync, and where its tickets go after it.
+#[test]
+fn issue1362_ac1_issues_are_not_updating() {
+    let linear = "[[connectors.accounts]]\nconnector = \"linear\"\nlabel = \"team\"\n\
+                  default_destination = \"MOB\"\n\
+                  destinations = [{ id = \"MOB\", name = \"Mobile\" }]\n";
+    let connectors = config(linear).connectors;
+    let registry = cs::registry(None, &connectors).unwrap();
+    let list_tool = registry.get("linear").unwrap().pulls[0].tool.clone();
+    let connectors = switched(linear, "linear", &[&list_tool], ToolAccess::Off);
+    assert_eq!(
+        states(&connectors),
+        [(
+            "Issues are not updating · tickets to Mobile".to_owned(),
+            Tone::Warn
+        )]
+    );
+}
+
+/// Issue #1362, AC-2: what needs the user first wins, and an account without mail is not
+/// touched by the mail tool.
+#[test]
+fn issue1362_ac2_sign_in_wins_and_only_the_accounts_own_syncs_count() {
+    let connectors = switched(TWO_GOOGLES, "google", &["search_threads"], ToolAccess::Off);
+    assert_eq!(
+        states(&connectors),
+        [
+            ("Mail is not updating".to_owned(), Tone::Warn),
+            ("Works · not synced yet".to_owned(), Tone::Ok),
+        ]
+    );
+    let registry = cs::registry(None, &connectors).unwrap();
+    for (health, words) in [
+        (AccountHealth::NotSignedIn, "Not signed in"),
+        (AccountHealth::SignInAgain, "Sign in again"),
+    ] {
+        let rows = cs::list_rows(&registry, &connectors, &|_, _| health, now());
+        assert_eq!(rows[0].state, words);
+    }
+    let mut off = connectors.clone();
+    off.accounts[0].enabled = false;
+    assert_eq!(states(&off)[0], ("Off".to_owned(), Tone::Off));
+}
+
+/// Issue #1362, AC-3 and AC-4: Setup check shows the stopped sync on the account's row, does
+/// not count it as needing the user, and no longer says the account "works" above it.
+#[test]
+fn issue1362_ac4_setup_check_does_not_count_a_stopped_sync() {
+    let mut connectors = switched(TWO_GOOGLES, "google", &["search_threads"], ToolAccess::Off);
+    let setup = |connectors: &Connectors, health: &dyn Fn(&str, &str) -> AccountHealth| {
+        let registry = cs::registry(None, connectors).unwrap();
+        cs::setup_rows(&registry, connectors, health, now())
+            .into_iter()
+            .map(|r| (r.state, r.tone))
+            .collect::<Vec<_>>()
+    };
+    let rows = setup(&connectors, &works);
+    assert_eq!(rows[0], ("2 accounts signed in".to_owned(), Tone::Ok));
+    assert_eq!(rows[1], ("Mail is not updating".to_owned(), Tone::Warn));
+    // One that needs a new sign-in still counts, alone.
+    let one_refused = |_: &str, label: &str| match label {
+        "desk" => AccountHealth::SignInAgain,
+        _ => AccountHealth::Works { synced: None },
+    };
+    assert_eq!(
+        setup(&connectors, &one_refused)[0],
+        ("1 of 2 accounts needs you".to_owned(), Tone::Bad)
+    );
+    // An account that is Off is not said to be signed in.
+    connectors.accounts[1].enabled = false;
+    assert_eq!(
+        setup(&connectors, &works)[0],
+        ("1 account signed in".to_owned(), Tone::Ok)
+    );
 }
