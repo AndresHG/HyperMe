@@ -1,14 +1,15 @@
 """Cuts a meeting into parts for the shape "parts against whole" (spec 1293, section 7), and joins what came back.
-  usage: cut.py ask FOLDER TOKENS ID...     writes asks/part-<ID>-<n>.md
+  usage: cut.py ask FOLDER TOKENS ID...     writes asks/part-b-<ID>-<n>.md
          cut.py join RUN ID...              answers/<RUN>-parts/<ID>-<n>.json into asks/merge-<ID>.md"""
 import json, sys
 from notes import HERE, turns
 
 what, name, *rest = sys.argv[1:]
+PROMPT = "part-b"
 if what == "ask":
     size, ids = int(rest[0]), rest[1:]
     for id in ids:
-        head, _, tail = (HERE / "asks" / f"part-{id}.md").read_text().partition("<transcript>\n")
+        head, _, tail = (HERE / "asks" / f"{PROMPT}-{id}.md").read_text().partition("<transcript>\n")
         lines = tail.split("\n</transcript>")[0].splitlines()
         parts, n = [[]], 0
         many = max(1, round(sum(map(len, lines)) / 3.6 / size))  # about 3.6 letters a token in both languages
@@ -18,7 +19,7 @@ if what == "ask":
                 parts.append([])
             parts[-1].append(l); n += len(l)
         for i, p in enumerate(parts, 1):
-            (HERE / "asks" / f"part-{id}-{i}.md").write_text(f"{head}(Part {i} of {len(parts)}.)\n<transcript>\n" + "\n".join(p) + "\n</transcript>\n")
+            (HERE / "asks" / f"{PROMPT}-{id}-{i}.md").write_text(f"{head}(Part {i} of {len(parts)}.)\n<transcript>\n" + "\n".join(p) + "\n</transcript>\n")
         print(id, len(parts), "parts")
 else:
     for id in rest:

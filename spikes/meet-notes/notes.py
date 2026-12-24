@@ -1,12 +1,12 @@
 """The free part of the notes study (spec 1293, section 7), by Claude sessions and by code.
 
   notes.py ask PROMPT ID [FROM]     writes asks/<PROMPT>-<ID>.md: the request a session reads (FROM: a folder of texts)
-  notes.py score RUN ID...          scores answers/<RUN>/<ID>.json against the key, by where things were said
+  notes.py score FROM RUN ID...     scores answers/<RUN>/<ID>.json against the key, by where things were said
 
 A model's item counts as the key's when its quote is in the transcript and stands where that item was said
 (places/<ID>.json: for each item and trap, the turns that say it), and it is of the same kind. What matches
 nothing is listed for a person to read: it is invented, or the text says something its key does not have."""
-import json, pathlib, re, sys, unicodedata
+import difflib, json, pathlib, re, sys, unicodedata
 
 HERE = pathlib.Path(__file__).parent
 load = lambda *p: json.loads(HERE.joinpath(*p).read_text())
@@ -47,8 +47,14 @@ def quoted(item, said):
     return min(held, key=lambda i: abs(secs(said[i][0]) - at), default=None)
 
 
+def alike(a, b):
+    """The same person to the ear: the recognizer writes Tesa as Tessa. "me" and "unknown" are never alike to a name."""
+    a, b = plain(a), plain(b)
+    return a == b or not {a, b} & {"me", "unknown", ""} and a[0] == b[0] and difflib.SequenceMatcher(None, a, b).ratio() >= 0.6
+
+
 def score(run, ids, where="texts"):
-    total = dict(mine=0, mine_found=0, items=0, found=0, shown=0, unmatched=0, trap=0, lost=0, owner_wrong=0, due_wrong=0, twice=0, failed=0)
+    total = dict(mine=0, mine_found=0, items=0, found=0, shown=0, unmatched=0, trap=0, lost=0, owner_wrong=0, misheard=0, due_wrong=0, twice=0, failed=0)
     for id in ids:
         k, places, said = load("keys", f"{id}.json"), load("places", f"{id}.json"), turns(id, where)
         at = lambda times: {i for i, (t, _, _) in enumerate(said) if t in times}
@@ -74,7 +80,9 @@ def score(run, ids, where="texts"):
                 got.add(n)
                 want = k["items"][n]
                 if kind == "open" and fresh:
-                    if (item.get("owner") or "").lower() != want["owner"].lower():
+                    if alike(item.get("owner") or "", want["owner"]):
+                        total["misheard"] += item["owner"].lower() != want["owner"].lower()
+                    else:
                         total["owner_wrong"] += 1; print(f"{id} OWNER {item.get('owner')} for {want['owner']}: {want['what']}")
                     if item.get("due") != want["due"]:
                         total["due_wrong"] += 1; print(f"{id} DUE {item.get('due')} for {want['due']}: {want['what']}")
@@ -89,4 +97,4 @@ def score(run, ids, where="texts"):
 
 
 if __name__ == "__main__":
-    ask(*sys.argv[2:]) if sys.argv[1] == "ask" else score(sys.argv[2], sys.argv[3:])
+    ask(*sys.argv[2:]) if sys.argv[1] == "ask" else score(sys.argv[3], sys.argv[4:], sys.argv[2])

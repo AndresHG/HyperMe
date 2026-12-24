@@ -41,3 +41,8 @@ Written on 24 December 2026, after the first answers on T4 and T8 and before any
 - An open item told as a decision is not found: the user is offered no to-do. It is not invented either.
 - A line whose quote is not in the text is **lost**: the app would drop it. It is not shown, so it cannot be invented; if it was the only one for its item, the item is missed.
 - With the recognizer's text, the quote is looked for in what the recognizer wrote. A name misheard is not a wrong owner when it is the same person to the ear; the session that judges says so.
+
+## The recognizer's text, `read/`
+
+Synthetic voices in a clean file give Apple's recognizer an easy job (T5: 4.7% of words wrong), and real calls had 15 to 18%. So `voices.py` puts the voices in a room with an echo and a wordless murmur behind.
+Its level was set on 24 December 2026 on `T` meetings only, and is the same for every meeting of a language: **Spanish 11 dB under the voice, English 6 dB**.
