@@ -295,6 +295,7 @@ struct Run {
 struct Recording {
     meeting: MeetingNo,
     kind: Kind,
+    listens: bool,
     yes: At,
     bound: Option<Bound>,
     hold: Option<Hold>,
@@ -344,6 +345,10 @@ enum Phase {
 /// The rules of one user's meetings, one at a time.
 #[derive(Debug)]
 pub struct Meeting {
+    /// Whether a recognizer runs during the call. When none does, nobody can tell a silence, so no
+    /// row that needs one runs; it is not one that failed (6.5), so nothing asks for it either
+    /// (spec, 12.1).
+    listens: bool,
     now: At,
     reading: Arc<Reading>,
     phase: Phase,
@@ -351,15 +356,11 @@ pub struct Meeting {
     meetings: u64,
 }
 
-impl Default for Meeting {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 impl Meeting {
-    pub fn new() -> Self {
+    /// `listens`: a recognizer will run during the meetings, and tell what it hears.
+    pub fn new(listens: bool) -> Self {
         Meeting {
+            listens,
             now: At::ZERO,
             reading: Arc::new(Reading::Unreadable { since: At::ZERO }),
             phase: Phase::Idle,
@@ -617,6 +618,7 @@ impl Meeting {
         self.phase = Phase::Recording(Box::new(Recording {
             meeting,
             kind,
+            listens: self.listens,
             yes: now,
             // As if it were in use at the yes: if it is not, its end is the yes.
             bound: app.map(|app| Bound {
@@ -625,7 +627,7 @@ impl Meeting {
                 seen: now,
             }),
             hold: None,
-            start: Some(Start {
+            start: self.listens.then_some(Start {
                 from: now,
                 notice: None,
             }),
@@ -885,8 +887,28 @@ impl Recording {
     /// The rows of R-12 that ask, with no hold open.
     fn questions(&self, rows: &mut Vec<(At, Row)>) {
         use CardKind::{CallEnded, StillThere};
-        let everybody = [Side::Me, Side::Them, Side::Room];
         rows.push((self.long, Row::Ask(StillThere)));
+        if self.listens {
+            self.silences(rows);
+        }
+        if self.kind == Kind::Room {
+            return;
+        }
+        // Nobody can tell that a call is on: the app is gone, no app is bound, or no reading has
+        // come that saw it. The checks every 2 seconds keep putting this off.
+        let (known, kind) = match &self.bound {
+            None => (self.yes, StillThere),
+            Some(bound) if bound.since.is_some() => (bound.seen, StillThere),
+            Some(bound) => (bound.seen, CallEnded),
+        };
+        let from = self.kept.map_or(known, |kept| kept.max(known));
+        rows.push((from + TEN_MINUTES, Row::Ask(kind)));
+    }
+
+    /// The rows that need somebody to hear whether there is speech.
+    fn silences(&self, rows: &mut Vec<(At, Row)>) {
+        use CardKind::{CallEnded, StillThere};
+        let everybody = [Side::Me, Side::Them, Side::Room];
         if let Some(start) = &self.start {
             let ends = self.unless_pending(&everybody, start.from + NOBODY_ENDS);
             // A call that is being joined is waited for: its 5 seconds are already running.
@@ -906,24 +928,12 @@ impl Recording {
             let sure = self.last_sign(&everybody);
             rows.push((sure + UNSURE, Row::Ask(StillThere)));
         }
-        if self.kind == Kind::Room {
-            return;
-        }
-        if self.deaf.is_none() {
+        if self.kind == Kind::Call && self.deaf.is_none() {
             rows.push((
                 self.silent_at(&[Side::Them], THEM_SILENT),
                 Row::Ask(CallEnded),
             ));
         }
-        // Nobody can tell that a call is on: the app is gone, no app is bound, or no reading has
-        // come that saw it. The checks every 2 seconds keep putting this off.
-        let (known, kind) = match &self.bound {
-            None => (self.yes, StillThere),
-            Some(bound) if bound.since.is_some() => (bound.seen, StillThere),
-            Some(bound) => (bound.seen, CallEnded),
-        };
-        let from = self.kept.map_or(known, |kept| kept.max(known));
-        rows.push((from + TEN_MINUTES, Row::Ask(kind)));
     }
 }
 

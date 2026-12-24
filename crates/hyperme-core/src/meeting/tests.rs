@@ -39,8 +39,12 @@ struct Rig {
 
 impl Rig {
     fn new() -> Self {
+        Rig::with(Meeting::new(true))
+    }
+
+    fn with(meeting: Meeting) -> Self {
         let mut rig = Rig {
-            meeting: Meeting::new(),
+            meeting,
             senses: Senses::new(s(0)),
             apps: BTreeMap::new(),
             now: s(0),
@@ -330,7 +334,7 @@ fn a_yes_to_an_old_card() {
 #[test]
 fn a_room_is_the_microphone_only() {
     for (kind, sides) in [(Kind::Room, Sides::Microphone), (Kind::Call, Sides::Both)] {
-        let mut meeting = Meeting::new();
+        let mut meeting = Meeting::new(true);
         let Some(Do::Show(card)) = meeting.handle(s(1), Event::Ask { app: None }).pop() else {
             panic!("a card")
         };
@@ -1910,4 +1914,39 @@ fn the_notice_does_not_wait_for_pending_words() {
         },
     );
     assert_eq!(rig.card, None);
+}
+
+/// Spec 12.1: with no recognizer during the call, nobody can tell a silence. A call that is seen
+/// is asked about at 2 hours and never before; one that is not seen, every 10 minutes; and the
+/// hang-up ends it as always.
+#[test]
+fn with_nobody_listening_only_the_clock_and_the_call_ask() {
+    let mut rig = Rig::with(Meeting::new(false));
+    rig.app(s(5), CHROME, true, true);
+    rig.yes_in_silence(s(10), Some(CHROME), Kind::Call);
+    let yes = rig.now;
+    rig.quiet(yes + LONG - s(1));
+    assert_eq!((rig.card, rig.meeting.state()), (None, State::Recording));
+    rig.quiet(yes + LONG);
+    assert_eq!(rig.kind(), Some(CardKind::StillThere));
+    rig.at(rig.now + s(1), Event::KeepGoing(rig.id()));
+    let end = rig.now + s(60);
+    rig.quiet(end);
+    rig.app(end, CHROME, false, false);
+    rig.at(end + HOLD, Event::Tick);
+    rig.assert_closed(Why::Unanswered, end);
+
+    let mut rig = Rig::with(Meeting::new(false));
+    rig.yes_in_silence(s(10), None, Kind::Call);
+    let yes = rig.now;
+    rig.quiet(yes + TEN_MINUTES - s(1));
+    assert_eq!(rig.card, None);
+    rig.quiet(yes + TEN_MINUTES);
+    assert_eq!(rig.kind(), Some(CardKind::StillThere));
+
+    let mut rig = Rig::with(Meeting::new(false));
+    rig.yes_in_silence(s(10), None, Kind::Room);
+    let yes = rig.now;
+    rig.quiet(yes + LONG - s(1));
+    assert_eq!((rig.card, rig.meeting.state()), (None, State::Recording));
 }
