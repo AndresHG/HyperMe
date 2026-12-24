@@ -961,9 +961,10 @@ pub fn shows_secret(policy: &RunPolicy, name: &str, input: &Value, result: &str)
 /// What may be the file before a line of Grep's: `name:12:text`, or `name-12-text` around a
 /// match. A folder's name may hold either sign: Finder's `12/24/2026` is `12:24:2026` on the disk.
 /// So a `:12:` after a digit may end the name or stand in it, the first after anything else ends
-/// it, and any `-12-` before that may be its end too. What follows is the file's text, dates and times included. With one file searched the line
-/// has no name, and looks the same as one from a folder `12:24 notes`: its text is read as a name,
-/// so a line about `.env:3:1` there ends the run rather than a secret going unseen.
+/// it, and any `-12-` before that may be its end too. What follows is the file's text, dates and
+/// times included. With one file searched the line has no name, and looks the same as one from a
+/// folder `12:24 notes`: its text is read as a name, so a line about `.env:3:1` there ends the
+/// run rather than a secret going unseen.
 fn grep_files(line: &str) -> impl Iterator<Item = &str> {
     let numbered = |at: usize, end: &str| {
         let rest = &line[at + 1..];
