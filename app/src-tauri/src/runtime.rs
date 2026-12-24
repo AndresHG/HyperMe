@@ -554,7 +554,12 @@ fn wire(app: &AppHandle, history: Arc<Mutex<HistoryInner>>) -> Result<(), String
             loop {
                 let (tx, rx) = std::sync::mpsc::channel();
                 let asked = Instant::now();
-                if app.run_on_main_thread(move || drop(tx.send(()))).is_err() {
+                if app
+                    .run_on_main_thread(move || {
+                        let _ = tx.send(());
+                    })
+                    .is_err()
+                {
                     return;
                 }
                 let _ = rx.recv();
