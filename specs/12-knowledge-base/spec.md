@@ -26,7 +26,7 @@ where it came from.
 | Open **Knowledge** in Home | Shows people, companies and projects, and **Learned**: every fact that arrived, newest first, with its exact source words, Undo and Wrong, and what waits for your yes | 1 |
 | Open the folder in any editor and fix a line | Takes your words as the truth, on every page that shows the fact | 1, 2 |
 | Ask "what is still open with Acme?" | Answers from current facts, each with its date and source; says so when it has nothing saved | 3 |
-| Open a project, or see its chip on a task | Shows what is known and the work around it | 4 |
+| See a project's chip on a task | Says which project the task belongs to. A view of a project with its tickets is **not approved** (K-2) | 4 |
 | Finish a meeting HyperMe transcribed, with the switch on | Saves its facts by itself; new people and companies, sensitive facts and doubts wait for you | 5 |
 | Say "prepare my meeting with Acme" | Who comes, last decisions, what each side owes, first words within 6 s | 6 |
 
@@ -242,13 +242,14 @@ gets nothing (R-50).
 
 ### Projects
 
-These follow the recommendations of K-1, K-2, K-3 and K-8, and change if he answers otherwise.
+He answered K-1 and K-3 on 24 December 2026, as recommended here. **He did not approve the project view with other
+people's tickets (K-2): R-47 and AC-24 are on hold, and nothing of them is built until he answers.** K-8 is open.
 
 - R-46. One function shall say which person, company and project a task, a ticket or a mail thread belongs to,
   and how sure it is, by the table of the proposal's section 6.11. When its clues disagree, the project
   shall be "none". When sure, HyperMe shall link and show a chip that one key removes (E-3, E-6). When a
   project is only likely, the chip has a "?" and links nothing until one key confirms it (K-1).
-- R-47. When the user opens a project, HyperMe shall show what is known, the user's tasks and the project's
+- R-47. **On hold, not approved (K-2).** When the user opens a project, HyperMe shall show what is known, the user's tasks and the project's
   open tickets, at most 50, read then with a query of its own, with the time they were read (K-2). It shall
   ask only for repositories and teams the user wrote or accepted on that page. It shall say when the list is
   incomplete or could not be read, and write no ticket state to the folder.
@@ -399,7 +400,7 @@ place that holds words, or a request.**
 - AC-23. Of 200 invented tasks and threads, at most 1% link to a wrong project as sure and 5% as likely; clues
   that disagree give none; a likely one is not on the project until confirmed. (R-46) Slice 4
   [check: kb_project::fixture_200, kb_project::disagree_is_none, e2e::confirm_a_likely_project]
-- AC-24. When a stand-in tracker changes a ticket, opening the project shows the new state and no file in the
+- AC-24. **On hold with R-47 (K-2), but for the question about the promise (R-48).** When a stand-in tracker changes a ticket, opening the project shows the new state and no file in the
   folder holds one; a second page of tickets, a failure and no network each say so; only accepted
   repositories are asked for; closing one asks about the promise. (R-47, R-48) Slice 4. The live connector
   check gains the same query. [check: e2e::project_tickets_live, e2e::project_tickets_fail, kb_project::only_accepted_places, e2e::closed_ticket_asks]
@@ -486,7 +487,7 @@ Each is useful alone and stays off until 0.6, as [RELEASES.md](../../docs/RELEAS
 | 1 | Folder, log, index, recovery; who is who; "Hyper, remember"; Learned with Undo, Wrong and Forget; the folder refused to agent runs | 0 |
 | 2 | A fact on every page it concerns, and edits on any of them | 1 |
 | 3 | Finding, the gate, and answers in Chat | 2; a tested model for answers |
-| 4 | Projects and the chip on tasks (place set by K-8). E-6 put the chip first; V-11 puts asking first, so it follows slice 3 | 3; K-1 to K-3 |
+| 4 | The chip on tasks; the project view is on hold (K-2), its place set by K-8. E-6 put the chip first; V-11 puts asking first, so it follows slice 3 | 3; K-1 to K-3 |
 | 5 | Meetings feed it; what waits; summaries | 3; 0.4 |
 | 6 | Preparing a meeting; the switch | 5; a tested model for preparing |
 
@@ -538,9 +539,9 @@ and put to him the same day, by button through the coordinator. **All three are 
 | # | Question | Recommended, and used here | Needed by |
 | --- | --- | --- | --- |
 | K-8 | When does the project view come? | Right after asking works | Slice 4's place |
-| K-1 | One project fits but it is not certain: suggest or link? | Suggest, with one key to confirm | Slice 4 |
-| K-3 | A ticket closes: is the promise done? | Ask | Slice 4 |
-| K-2 | On a project, everybody's tickets or yours? | Everybody's open ones, read live | Slice 4 |
+| K-1 | One project fits but it is not certain: suggest or link? | **Answered, 24 December 2026:** "Lo sugiere", as recommended: a suggestion, with one key to confirm | R-46 |
+| K-3 | A ticket closes: is the promise done? | **Answered, 24 December 2026:** "Me pregunta", as recommended | R-48 |
+| K-2 | On a project, everybody's tickets or yours? | **Not answered, 24 December 2026.** He questions the view itself: tasks are his own to-dos, and a project is something the knowledge base may show, not a place to manage work. Nothing of it is built until he answers | Slice 4 |
 | K-9 | May runs that can read any file go on once the knowledge base is turned on? | Not until both folders can be blocked (R-54). When 0.6 arrives this stops Codex runs **and the coding tasks handed to Claude Code** he decided for 0.5, until a way is found | The release of 0.6 |
 | K-10 | You say only a surname, "García", and one person you know has it. With a name of three words, code cannot tell a surname from a second given name: "García" of Juan García Pinto and "Ramiro" of Jorge Ramiro Molina look the same. Ask, link, or ask for any surname alone? | Ask only for names of three words; link the others, as he decided (one fits, no question). On 300 invented names: 7 more questions in 158 links, no wrong link. Asking for every surname alone: 13. Linking all: 0, but a second given name then puts a fact on the wrong page. What is left of that risk: a person with two middle names, written with four words, and a page that holds only a double given name, as "Jean-Paul" | Before 0.6 is released |
 | K-11 | You type a line about someone in the files yourself. No model reads it, and the list of private words failed its test. How is it treated? | **Answered, 24 December 2026:** "Normal, y marco lo delicado", against the recommendation (private until he says otherwise). An ordinary fact; `#private` is his to add; the list only suggests it. He was told it misses many, and that he sees every draft before anything leaves | R-26, R-57, AC-6 |
