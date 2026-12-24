@@ -110,8 +110,9 @@ final class QuickPanelAskCell: NSTextFieldCell {
     /// line run under the microphone.
     override func edit(withFrame rect: NSRect, in view: NSView, editor: NSText, delegate: Any?, event: NSEvent?) {
         let text = drawingRect(forBounds: rect)
+        let outer = placed
         placed = text
-        defer { placed = nil }
+        defer { placed = outer }
         super.edit(withFrame: text, in: view, editor: editor, delegate: delegate, event: event)
     }
 
@@ -119,8 +120,9 @@ final class QuickPanelAskCell: NSTextFieldCell {
         withFrame rect: NSRect, in view: NSView, editor: NSText, delegate: Any?, start: Int, length: Int
     ) {
         let text = drawingRect(forBounds: rect)
+        let outer = placed
         placed = text
-        defer { placed = nil }
+        defer { placed = outer }
         super.select(
             withFrame: text, in: view, editor: editor, delegate: delegate, start: start, length: length)
     }

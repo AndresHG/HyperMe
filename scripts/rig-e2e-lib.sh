@@ -4080,12 +4080,22 @@ panel_microphone_verdict() {
   if [ -z "$5" ] || [ "$5" != "$6" ]; then echo "the dictation asked Chat: ${5:-?} turns before, ${6:-?} after"; bad=1; fi
   return "$bad"
 }
+# panel_margin_verdict <text> <expected> <cursor: yes or empty>: a letter typed after a click left
+# of the box's first letter is before the words, none of them lost, and the box has the cursor.
+# Says each fault.
+panel_margin_verdict() {
+  local bad=0
+  if [ "$1" != "$2" ]; then echo "after a click left of its text and a letter the box says '${1}', not '$2'"; bad=1; fi
+  if [ "$3" != yes ]; then echo "a click in the box's margin took its cursor away"; bad=1; fi
+  return "$bad"
+}
 # #1329, AC-1, AC-2 (`chat`): on To do, with the cursor in no box, a real click on the box's
 # microphone gives the box the cursor and starts a dictation into it ("Listening…"); a second one
 # in the same place, as a hand that did not move, ends it ("Writing…"), and its words land in the
-# box, unsent.
+# box, unsent. Then a real click in the box's margin, left of the first letter, puts the caret
+# there: AppKit's own path for a click beside the text, not the editor's.
 panel_microphone_dictates() {
-  local t=panel_microphone_dictates why at before listening
+  local t=panel_microphone_dictates why at before listening x y h
   if why=$(panel_open); then
     before=$(chat_turns_now)
     if ! at=$(panel_point "$work/panel/tree.jsonl" ask-microphone); then
@@ -4111,6 +4121,16 @@ panel_microphone_dictates() {
           until_n 10 microphone_says 0
           panel_keep "$t-landed"
           why=$(panel_microphone_verdict "$(box_text)" "$BOX_WORDS" "$listening" "$(panel_text "$work/panel/tree.jsonl" ask-microphone)" "$before" "$(chat_turns_now)")
+          if [ -z "$why" ]; then
+            read -r x y _ h <<< "$(panel_frame "$work/panel/tree.jsonl" ask)"
+            if [ -z "$h" ] || ! real_gesture click $((x + 3)) $((y + h / 2)) || ! real_gesture type x hid; then
+              why="no real click in the box's margin, or no real key after it (RIG_GESTURE: ${RIG_GESTURE:-not set})"
+            else
+              until_n 5 box_text_is "x$BOX_WORDS"
+              panel_keep "$t-margin"
+              why=$(panel_margin_verdict "$(box_text)" "x$BOX_WORDS" "$(box_focused && echo yes)")
+            fi
+          fi
         fi
       fi
     fi
