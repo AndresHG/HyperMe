@@ -232,6 +232,12 @@ const MIGRATIONS: &[&str] = &[
     // (`YYYY-MM-DDTHH:MM`).
     "ALTER TABLE task ADD COLUMN remind_at INTEGER;
     ALTER TABLE task ADD COLUMN remind_local TEXT;",
+    // 18: what says when an event alerts, and whether (specs/1291-alerts, section 5): the minutes of
+    // its pop-up reminders, by commas (NULL when Google did not say, empty for none), the account's
+    // own answer to it and its type, as Google words them.
+    "ALTER TABLE events ADD COLUMN popups TEXT;
+    ALTER TABLE events ADD COLUMN response TEXT;
+    ALTER TABLE events ADD COLUMN kind TEXT;",
 ];
 
 /// The schema version whose migration leaves old senders whole in `sender_name`, to be split.
@@ -1806,6 +1812,36 @@ fn events_error(error: rusqlite::Error) -> String {
     format!("events: {error}")
 }
 
+/// The columns [`read_event`] reads, in its order.
+const EVENT_COLUMNS: &str = "account, id, calendar, title, starts_at, ends_at, all_day, url, \
+                             status, popups, response, kind";
+
+/// A cached event, without its organiser and attendees.
+fn read_event(row: &rusqlite::Row<'_>) -> rusqlite::Result<Event> {
+    let popups: Option<String> = row.get(9)?;
+    Ok(Event {
+        account: row.get(0)?,
+        id: row.get(1)?,
+        calendar: row.get(2)?,
+        title: row.get(3)?,
+        start: from_unix(row.get(4)?)?,
+        end: from_unix(row.get(5)?)?,
+        all_day: row.get(6)?,
+        url: row.get(7)?,
+        status: row.get(8)?,
+        organizer: None,
+        attendees: Vec::new(),
+        popups: popups.map(|p| p.split(',').filter_map(|m| m.parse().ok()).collect()),
+        response: row.get(10)?,
+        kind: row.get(11)?,
+    })
+}
+
+fn popups_text(popups: &[u32]) -> String {
+    let minutes: Vec<String> = popups.iter().map(u32::to_string).collect();
+    minutes.join(",")
+}
+
 /// The calendar cache (specs/97-google-connectors, R-19), in the app's one SQLite file.
 impl EventStore for SqliteTaskStore {
     fn replace(
@@ -1825,8 +1861,9 @@ impl EventStore for SqliteTaskStore {
         for e in events {
             tx.execute(
                 "INSERT OR REPLACE INTO events
-                 (account, id, calendar, title, starts_at, ends_at, all_day, url, status)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                 (account, id, calendar, title, starts_at, ends_at, all_day, url, status,
+                  popups, response, kind)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
                 params![
                     account,
                     e.id,
@@ -1836,7 +1873,10 @@ impl EventStore for SqliteTaskStore {
                     unix(e.end),
                     e.all_day,
                     e.url,
-                    e.status
+                    e.status,
+                    e.popups.as_deref().map(popups_text),
+                    e.response,
+                    e.kind
                 ],
             )
             .map_err(events_error)?;
@@ -1854,12 +1894,11 @@ impl EventStore for SqliteTaskStore {
     ) -> Result<Vec<Event>, String> {
         let db = self.db();
         let mut statement = db
-            .prepare(
-                "SELECT account, id, calendar, title, starts_at, ends_at, all_day, url, status
-                 FROM events
+            .prepare(&format!(
+                "SELECT {EVENT_COLUMNS} FROM events
                  WHERE (?1 IS NULL OR account = ?1) AND starts_at >= ?2 AND starts_at < ?3
                  ORDER BY starts_at, id",
-            )
+            ))
             .map_err(events_error)?;
         let mut people = db
             .prepare(
@@ -1868,21 +1907,7 @@ impl EventStore for SqliteTaskStore {
             )
             .map_err(events_error)?;
         let rows = statement
-            .query_map(params![account, unix(from), unix(to)], |row| {
-                Ok(Event {
-                    account: row.get(0)?,
-                    id: row.get(1)?,
-                    calendar: row.get(2)?,
-                    title: row.get(3)?,
-                    start: from_unix(row.get(4)?)?,
-                    end: from_unix(row.get(5)?)?,
-                    all_day: row.get(6)?,
-                    url: row.get(7)?,
-                    status: row.get(8)?,
-                    organizer: None,
-                    attendees: Vec::new(),
-                })
-            })
+            .query_map(params![account, unix(from), unix(to)], read_event)
             .map_err(events_error)?;
         let mut events = rows
             .collect::<rusqlite::Result<Vec<_>>>()
@@ -1940,27 +1965,12 @@ fn events_between(
     from: UtcDateTime,
     to: UtcDateTime,
 ) -> rusqlite::Result<Vec<Event>> {
-    let mut statement = db.prepare(
-        "SELECT account, id, calendar, title, starts_at, ends_at, all_day, url, status
-         FROM events
+    let mut statement = db.prepare(&format!(
+        "SELECT {EVENT_COLUMNS} FROM events
          WHERE starts_at < ?2 AND (ends_at > ?1 OR starts_at >= ?1)
          ORDER BY starts_at, account, id",
-    )?;
-    let rows = statement.query_map(params![unix(from), unix(to)], |row| {
-        Ok(Event {
-            account: row.get(0)?,
-            id: row.get(1)?,
-            calendar: row.get(2)?,
-            title: row.get(3)?,
-            start: from_unix(row.get(4)?)?,
-            end: from_unix(row.get(5)?)?,
-            all_day: row.get(6)?,
-            url: row.get(7)?,
-            status: row.get(8)?,
-            organizer: None,
-            attendees: Vec::new(),
-        })
-    })?;
+    ))?;
+    let rows = statement.query_map(params![unix(from), unix(to)], read_event)?;
     rows.collect()
 }
 

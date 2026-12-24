@@ -349,6 +349,14 @@ pub struct Event {
     /// (issue #353). Kept for the people index after 1.0; never sent to a model.
     pub organizer: Option<Mailbox>,
     pub attendees: Vec<Mailbox>,
+    /// How many minutes before the start Google Calendar pops up for it: its own reminders, or the
+    /// calendar's when it uses those. `None` when the answer did not say (specs/1291-alerts, R-53).
+    pub popups: Option<Vec<u32>>,
+    /// The account's own answer to the invitation, as Google words it (`declined`); `None` when
+    /// it was not invited.
+    pub response: Option<String>,
+    /// Google's event type (`FOCUS_TIME`).
+    pub kind: Option<String>,
 }
 
 impl Event {
@@ -601,6 +609,60 @@ fn attendees_at(item: &Value, fields: &BTreeMap<String, String>) -> Vec<Mailbox>
         .collect()
 }
 
+/// The account's own answer to an invitation: that of the attendee marked true at `attendee_self`.
+fn response_at(item: &Value, fields: &BTreeMap<String, String>) -> Option<String> {
+    lookup(item, fields.get("attendees")?)?
+        .as_array()?
+        .iter()
+        .find(|attendee| flag_at(attendee, fields, "attendee_self") == Some(true))
+        .and_then(|own| text_at(own, fields, "attendee_response"))
+}
+
+fn flag_at(item: &Value, fields: &BTreeMap<String, String>, field: &str) -> Option<bool> {
+    lookup(item, fields.get(field)?)?.as_bool()
+}
+
+/// As far ahead as a pull reads events, in minutes (specs/1291-alerts, R-50).
+const POPUP_AT_MOST: u64 = 7 * 24 * 60;
+
+/// The minutes of an event's pop-up reminders, in order, each once (specs/1291-alerts, R-50): the
+/// list at `reminders`, where [`give_defaults`] put the calendar's own for an event that uses them.
+/// `None` when the answer does not say (R-53): an event with no reminders says it does not use the
+/// defaults.
+fn popups_at(item: &Value, fields: &BTreeMap<String, String>) -> Option<Vec<u32>> {
+    let Some(list) = lookup(item, fields.get("reminders")?).and_then(Value::as_array) else {
+        return (flag_at(item, fields, "default_reminders_used") == Some(false)).then(Vec::new);
+    };
+    let mut popups: Vec<u32> = list
+        .iter()
+        .filter(|r| text_at(r, fields, "reminder_method").as_deref() == Some("popup"))
+        .filter_map(|r| lookup(r, fields.get("reminder_minutes")?)?.as_u64())
+        .filter(|minutes| *minutes <= POPUP_AT_MOST)
+        .filter_map(|minutes| u32::try_from(minutes).ok())
+        .collect();
+    popups.sort_unstable();
+    popups.dedup();
+    Some(popups)
+}
+
+/// Gives the events of a page that use the calendar's default reminders those the page has beside
+/// its events, as if they were their own: `reminders` is a key of the event, not a path.
+fn give_defaults(page: &mut [Value], answer: &Value, fields: &BTreeMap<String, String>) {
+    let (Some(own), Some(defaults)) = (
+        fields.get("reminders"),
+        (fields.get("default_reminders")).and_then(|path| lookup(answer, path)),
+    ) else {
+        return;
+    };
+    for item in page {
+        if flag_at(item, fields, "default_reminders_used") == Some(true)
+            && let Some(event) = item.as_object_mut()
+        {
+            event.insert(own.clone(), defaults.clone());
+        }
+    }
+}
+
 /// The items of a tool's answer: the list at `pull.list`, or the answer itself.
 fn items<'a>(answer: &'a Value, pull: &Pull) -> Result<&'a [Value], String> {
     let list = if pull.list.is_empty() {
@@ -774,7 +836,11 @@ async fn event_items<C: ToolCaller>(
 ) -> Result<Vec<Value>, SyncError> {
     let read = |answer: &Value| {
         items(answer, pull)
-            .map(|page| Some(page.to_vec()))
+            .map(|page| {
+                let mut page = page.to_vec();
+                give_defaults(&mut page, answer, &pull.fields);
+                Some(page)
+            })
             .map_err(SyncError::Failed)
     };
     let listed = match &pull.cursor {
@@ -836,6 +902,9 @@ fn map_event(item: &Value, pull: &Pull, account: &str, zone: &dyn Zone) -> Optio
         status: field("status"),
         organizer: organizer_at(item, &pull.fields),
         attendees: attendees_at(item, &pull.fields),
+        popups: popups_at(item, &pull.fields),
+        response: response_at(item, &pull.fields),
+        kind: field("kind"),
     })
 }
 
@@ -1037,6 +1106,8 @@ pub struct Meeting {
     pub end: UtcDateTime,
     pub account: String,
     pub url: Option<String>,
+    /// [`Event::popups`]; empty when Google did not say.
+    pub popups: Vec<u32>,
 }
 
 impl From<Event> for Meeting {
@@ -1048,6 +1119,7 @@ impl From<Event> for Meeting {
             end: e.end,
             account: e.account,
             url: e.url,
+            popups: e.popups.unwrap_or_default(),
         }
     }
 }

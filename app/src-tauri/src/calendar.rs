@@ -1030,6 +1030,9 @@ mod tests {
             status: None,
             organizer: None,
             attendees: Vec::new(),
+            popups: None,
+            response: None,
+            kind: None,
         }
     }
 

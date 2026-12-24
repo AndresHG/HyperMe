@@ -4,6 +4,7 @@
 
 use std::path::{Path, PathBuf};
 
+use hyperme_core::sync::{Event, EventStore};
 use hyperme_core::tasks::{
     DayRules, Due, Finish, Group, NewTask, Reminder, RevertStep, Source, Status, Task, TaskError,
     TaskGuard, TaskId, TaskStore, TaskUpdate, order_later, order_today,
@@ -115,7 +116,7 @@ async fn the_store_uses_wal_and_a_schema_version_and_survives_reopening() {
     // keyed by their link (#475), 14 who closed a task, its source or the user (#749, #703),
     // 15 mail threads hidden by the quick panel's Not now (spec 1049), 16 the alerts and 17 when
     // a put-off task comes back (spec 1291).
-    assert_eq!(version, 17);
+    assert_eq!(version, 18);
 
     let store = SqliteTaskStore::open(&path).unwrap();
     let snapshot = store.snapshot(day(WED), 0, 0).await.unwrap();
@@ -860,7 +861,7 @@ async fn the_upgrade_marks_github_mirrors_already_stored() {
     let db = rusqlite::Connection::open(&path).unwrap();
     db.execute_batch(
         "UPDATE task SET source_untrusted = 0;
-         ALTER TABLE task DROP COLUMN remind_at; ALTER TABLE task DROP COLUMN remind_local; ALTER TABLE task DROP COLUMN closed_by_source; ALTER TABLE task DROP COLUMN source_untrusted;
+         ALTER TABLE task DROP COLUMN remind_at; ALTER TABLE task DROP COLUMN remind_local; ALTER TABLE events DROP COLUMN popups; ALTER TABLE events DROP COLUMN response; ALTER TABLE events DROP COLUMN kind; ALTER TABLE task DROP COLUMN closed_by_source; ALTER TABLE task DROP COLUMN source_untrusted;
          PRAGMA user_version = 10;",
     )
     .unwrap();
@@ -1028,7 +1029,7 @@ async fn link_key_upgrade(from: u32) {
         db.execute_batch("DROP INDEX task_day_due").unwrap();
     }
     // Neither had who closed a task yet (#749).
-    db.execute_batch("ALTER TABLE task DROP COLUMN remind_at; ALTER TABLE task DROP COLUMN remind_local; ALTER TABLE task DROP COLUMN closed_by_source")
+    db.execute_batch("ALTER TABLE task DROP COLUMN remind_at; ALTER TABLE task DROP COLUMN remind_local; ALTER TABLE events DROP COLUMN popups; ALTER TABLE events DROP COLUMN response; ALTER TABLE events DROP COLUMN kind; ALTER TABLE task DROP COLUMN closed_by_source")
         .unwrap();
     db.execute_batch(&format!("PRAGMA user_version = {from}"))
         .unwrap();
@@ -1122,7 +1123,7 @@ async fn the_upgrade_adds_the_calendar_index_and_changes_no_row() {
     };
     let db = rusqlite::Connection::open(&path).unwrap();
     db.execute_batch(
-        "DROP INDEX task_day_due; ALTER TABLE task DROP COLUMN remind_at; ALTER TABLE task DROP COLUMN remind_local; ALTER TABLE task DROP COLUMN closed_by_source;
+        "DROP INDEX task_day_due; ALTER TABLE task DROP COLUMN remind_at; ALTER TABLE task DROP COLUMN remind_local; ALTER TABLE events DROP COLUMN popups; ALTER TABLE events DROP COLUMN response; ALTER TABLE events DROP COLUMN kind; ALTER TABLE task DROP COLUMN closed_by_source;
          PRAGMA user_version = 11;",
     )
     .unwrap();
@@ -1137,7 +1138,7 @@ async fn the_upgrade_adds_the_calendar_index_and_changes_no_row() {
     assert_eq!(
         db.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
             .unwrap(),
-        17
+        18
     );
     // Migration 14 (#749) adds `closed_by_source` as 0, and 17 (spec 1291) the reminder's two
     // columns, last, as null: every other value is unchanged.
@@ -1526,7 +1527,7 @@ async fn alert_migration_raises_nothing_old() {
     let db = rusqlite::Connection::open(&path).unwrap();
     db.execute_batch(
         "DROP TABLE alert; ALTER TABLE task DROP COLUMN remind_at;
-         ALTER TABLE task DROP COLUMN remind_local; PRAGMA user_version = 15;",
+         ALTER TABLE task DROP COLUMN remind_local; ALTER TABLE events DROP COLUMN popups; ALTER TABLE events DROP COLUMN response; ALTER TABLE events DROP COLUMN kind; PRAGMA user_version = 15;",
     )
     .unwrap();
     drop(db);
@@ -1552,13 +1553,110 @@ async fn alert_migration_raises_nothing_old() {
     );
 }
 
+/// A cached meeting on Friday at `h`:00, with these pop-ups.
+fn meeting_at(h: u8, popups: Option<Vec<u32>>) -> Event {
+    Event {
+        account: "google:work".into(),
+        id: "e1".into(),
+        calendar: None,
+        title: "Weekly planning".into(),
+        start: fri(h, 0),
+        end: fri(h, 30),
+        all_day: false,
+        url: None,
+        status: None,
+        organizer: None,
+        attendees: Vec::new(),
+        popups,
+        response: None,
+        kind: None,
+    }
+}
+
+/// Spec 1291, AC-27, AC-28 (R-14, R-16, R-53): each sync leaves the calendar's moments right in its
+/// own transaction: a new reminder is planned, one already past is let go, and an answer with no
+/// reminders, a declined event or a moved one takes the open ones away.
+#[test]
+fn a_sync_plans_the_calendars_reminders() {
+    let path = temp_db("alert_calendar");
+    let store = SqliteTaskStore::open(&path).unwrap();
+    let clock = TestClock::at(9, 0);
+    store.plan_alerts_by(std::sync::Arc::new(clock.clone()));
+    let key = |h, kind: &str| {
+        let start = fri(h, 0).unix_timestamp() * 1000;
+        format!("meeting:{start}:{kind}:google:work:e1")
+    };
+    let sync = |event: Event| {
+        store
+            .replace("google:work", fri(0, 0), fri(23, 0), &[event])
+            .unwrap();
+        alerts_in(&path)
+    };
+    let half = || row(key(10, "calendar:30"), "open");
+    let join = || row(key(10, "join"), "open");
+    let known = || meeting_at(10, Some(vec![5, 30]));
+    for _ in 0..2 {
+        assert_eq!(sync(known()), [half(), join()]);
+    }
+    assert_eq!(sync(meeting_at(10, None)), [join()]);
+    assert_eq!(sync(known()), [half(), join()]);
+    let declined = Event {
+        response: Some("declined".into()),
+        ..known()
+    };
+    assert_eq!(sync(declined), []);
+    clock.set(9, 40);
+    assert_eq!(
+        sync(known()),
+        [row(key(10, "calendar:30"), "let go"), join()]
+    );
+    assert_eq!(
+        sync(meeting_at(11, Some(vec![30]))),
+        [
+            row(key(10, "calendar:30"), "let go"),
+            row(key(11, "calendar:30"), "open"),
+            row(key(11, "join"), "open"),
+        ]
+    );
+}
+
+/// Spec 1291, AC-27 (R-53): a calendar kept by the version before keeps its events, whose reminders
+/// are not known until the next sync, so they alert to join and no more.
+#[test]
+fn events_of_the_version_before_only_join() {
+    let path = temp_db("events_upgrade");
+    let store = SqliteTaskStore::open(&path).unwrap();
+    store
+        .replace(
+            "google:work",
+            fri(0, 0),
+            fri(23, 0),
+            &[meeting_at(10, Some(vec![30]))],
+        )
+        .unwrap();
+    drop(store);
+    let db = rusqlite::Connection::open(&path).unwrap();
+    db.execute_batch(
+        "ALTER TABLE events DROP COLUMN popups; ALTER TABLE events DROP COLUMN response;
+         ALTER TABLE events DROP COLUMN kind; PRAGMA user_version = 17;",
+    )
+    .unwrap();
+    drop(db);
+
+    let store = SqliteTaskStore::open(&path).unwrap();
+    let kept = store.between(None, fri(0, 0), fri(23, 0)).unwrap();
+    assert_eq!(kept, [meeting_at(10, None)]);
+    let plan = store.plan_alerts(&TestClock::at(9, 0)).unwrap();
+    let ats: Vec<_> = plan.rows.iter().map(|r| r.at).collect();
+    assert_eq!(ats, [fri(9, 58)]);
+}
+
 /// AC-5 (R-16): each write that changes what is wanted leaves the rows right in the same
 /// transaction, with no plan asked for: a to-do added, renamed, moved, done, reopened, dropped and
 /// removed, a mirror changed and closed by its source, a meeting moved and its account deleted.
 #[tokio::test]
 async fn a_write_takes_its_alerts_with_it() {
     use hyperme_core::connectors::AccountData;
-    use hyperme_core::sync::{Event, EventStore};
     let path = temp_db("alert_writes");
     let store = SqliteTaskStore::open(&path).unwrap();
     let clock = TestClock::at(9, 0);
@@ -1618,26 +1716,13 @@ async fn a_write_takes_its_alerts_with_it() {
     store.upsert_mirror(mirror(13), Some(4)).await.unwrap();
     assert_eq!(open_now(), none);
 
-    let meeting = |h| Event {
-        account: "google:work".into(),
-        id: "e1".into(),
-        calendar: None,
-        title: "Weekly planning".into(),
-        start: fri(h, 0),
-        end: fri(h, 30),
-        all_day: false,
-        url: None,
-        status: None,
-        organizer: None,
-        attendees: Vec::new(),
-    };
     let key = |h| {
         let start = fri(h, 0).unix_timestamp() * 1000;
         vec![format!("meeting:{start}:join:google:work:e1")]
     };
     for h in [10, 11] {
         store
-            .replace("google:work", fri(0, 0), fri(23, 0), &[meeting(h)])
+            .replace("google:work", fri(0, 0), fri(23, 0), &[meeting_at(h, None)])
             .unwrap();
         assert_eq!(open_now(), key(h));
     }

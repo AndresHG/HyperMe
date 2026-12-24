@@ -5,7 +5,7 @@
 //! the write that caused them; the app runs the same two over what it kept in memory while the
 //! store fails.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use time::{PlainDateTime, SignedDuration, UtcDateTime};
 
@@ -21,6 +21,10 @@ pub use view::*;
 pub const DUE_LEAD: SignedDuration = SignedDuration::minutes(10);
 /// A meeting speaks this long before it starts (R-51).
 pub const JOIN_LEAD: SignedDuration = SignedDuration::minutes(2);
+/// A calendar reminder this close to the start, or closer, leaves it to the join alert (R-51).
+const JOIN_ONLY: SignedDuration = SignedDuration::minutes(5);
+/// The kinds of event that never alert (R-52), as [`plain_kind`] writes them.
+const SILENT_KINDS: [&str; 4] = ["focustime", "outofoffice", "workinglocation", "birthday"];
 /// A closed row is kept this long (section 5).
 const KEEP_CLOSED: SignedDuration = SignedDuration::days(30);
 
@@ -100,8 +104,23 @@ fn local_text(at: PlainDateTime) -> String {
 
 /// The key of a meeting's join alert.
 pub fn join_key(meeting: &Meeting) -> String {
+    meeting_key(meeting, "join")
+}
+
+/// The key of a meeting's alert at a reminder of its calendar, `minutes` before it starts.
+pub fn calendar_key(meeting: &Meeting, minutes: u32) -> String {
+    meeting_key(meeting, &format!("calendar:{minutes}"))
+}
+
+fn meeting_key(meeting: &Meeting, kind: &str) -> String {
     let start = meeting.start.unix_timestamp_nanos() / 1_000_000;
-    format!("meeting:{start}:join:{}:{}", meeting.account, meeting.id)
+    format!("meeting:{start}:{kind}:{}:{}", meeting.account, meeting.id)
+}
+
+/// Whether `key` is a moment of `meeting`: its join, or a reminder of its calendar.
+pub fn is_about(meeting: &Meeting, key: &str) -> bool {
+    let minutes = || key.split(':').nth(3)?.parse().ok();
+    key == join_key(meeting) || minutes().is_some_and(|m| key == calendar_key(meeting, m))
 }
 
 /// When a to-do is due, at its local hour in `zone` (R-15).
@@ -135,20 +154,32 @@ pub fn task_of(key: &str) -> Option<TaskId> {
 }
 
 /// The cached events a plan reads: every meeting that has not ended at `now`, whatever its day.
-/// All-day and cancelled events are left out.
+/// What never alerts is left out (R-52): all-day and cancelled events, one the user declined, and
+/// Google's focus time, out of office, working location and birthday.
 pub fn meetings_ahead(events: Vec<Event>, now: UtcDateTime) -> Vec<Meeting> {
     events
         .into_iter()
         .filter(|e| !e.cancelled() && !e.all_day && e.end > now)
+        .filter(|e| e.response.as_deref() != Some("declined"))
+        .filter(|e| {
+            let kind = e.kind.as_deref().map(plain_kind);
+            !kind.is_some_and(|kind| SILENT_KINDS.contains(&kind.as_str()))
+        })
         .map(Meeting::from)
         .collect()
 }
 
+/// An event type in one spelling: Google's calendar tool says `FOCUS_TIME`, its API `focusTime`.
+fn plain_kind(kind: &str) -> String {
+    kind.replace('_', "").to_ascii_lowercase()
+}
+
 /// The moments that apply to these to-dos and meetings: 10 minutes before a to-do's time (R-1), at
 /// its time unless one was answered in those ten minutes (R-2), when a put-off one comes back
-/// (R-4), which leaves out what falls before that (R-5), and 2 minutes before a meeting. Once the
-/// one at its time has spoken there is no more to say ahead of it, in whatever zone (R-15). One
-/// meeting kept by two accounts is one moment.
+/// (R-4), which leaves out what falls before that (R-5), at each reminder of a meeting's calendar
+/// (R-50) and 2 minutes before it (R-51). Once the one at its time has spoken there is no more to
+/// say ahead of it, in whatever zone (R-15). One meeting kept by two accounts is one, with the
+/// reminders of both.
 pub fn wanted(tasks: &[Task], meetings: &[Meeting], rows: &[Row], zone: &dyn Zone) -> Vec<Moment> {
     let answered: HashSet<&str> = rows
         .iter()
@@ -203,21 +234,36 @@ pub fn wanted(tasks: &[Task], meetings: &[Meeting], rows: &[Row], zone: &dyn Zon
         }
     }
     // Always the same account's copy, so its key does not depend on the order they were read in.
-    let mut copies: BTreeMap<_, &Meeting> = BTreeMap::new();
+    let mut copies: BTreeMap<_, (&Meeting, BTreeSet<u32>)> = BTreeMap::new();
     for meeting in meetings {
-        let copy = copies
+        let (copy, popups) = copies
             .entry((meeting.start, &meeting.id))
-            .or_insert(meeting);
+            .or_insert((meeting, BTreeSet::new()));
         if meeting.account < copy.account {
             *copy = meeting;
         }
+        popups.extend(&meeting.popups);
     }
-    moments.extend(copies.into_values().map(|meeting| Moment {
-        key: join_key(meeting),
-        at: meeting.start - JOIN_LEAD,
-        until: Some(meeting.end),
-        late_until: Some(meeting.start),
-    }));
+    for (meeting, popups) in copies.into_values() {
+        let join = meeting.start - JOIN_LEAD;
+        for minutes in popups {
+            let lead = SignedDuration::minutes(minutes.into());
+            if lead > JOIN_ONLY {
+                moments.push(Moment {
+                    key: calendar_key(meeting, minutes),
+                    at: meeting.start - lead,
+                    until: Some(join),
+                    late_until: None,
+                });
+            }
+        }
+        moments.push(Moment {
+            key: join_key(meeting),
+            at: join,
+            until: Some(meeting.end),
+            late_until: Some(meeting.start),
+        });
+    }
     moments
 }
 

@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use time::UtcDateTime;
 
-use super::{Row, State, ahead_key, join_key, next, on_time_key, reminder_key, task_of};
+use super::{Row, State, ahead_key, is_about, join_key, next, on_time_key, reminder_key, task_of};
 use crate::sync::Meeting;
 use crate::tasks::{Status, Task};
 
@@ -58,6 +58,8 @@ pub enum May {
     Everything,
     /// To-dos keep waiting.
     Meetings,
+    /// So do the calendar's reminders: only a meeting's join passes a Draft.
+    Joins,
     /// An alert that is up stays, and nothing joins it.
     WhatIsUp,
     Nothing,
@@ -96,6 +98,7 @@ pub fn may_say(now: &Conditions) -> May {
     if now.busy {
         return May::WhatIsUp;
     }
+    let draft = now.draft_parked || matches!(now.place, Place::Draft { .. });
     let waiting_below = now.morning_due || now.draft_parked;
     let to_dos_held = match now.place {
         Place::Free => waiting_below,
@@ -104,10 +107,10 @@ pub fn may_say(now: &Conditions) -> May {
         Place::Draft { untouched, editing } if untouched >= LEFT_ALONE && !editing => true,
         Place::Card { .. } | Place::Draft { .. } => return May::Nothing,
     };
-    if to_dos_held {
-        May::Meetings
-    } else {
-        May::Everything
+    match (to_dos_held, draft) {
+        (false, _) => May::Everything,
+        (true, false) => May::Meetings,
+        (true, true) => May::Joins,
     }
 }
 
@@ -132,13 +135,24 @@ pub fn view<'a>(
         keys: Vec::new(),
         enter: Enter::OpenToday,
     };
+    // The meetings whose join waits: only these can take ↵ (R-8).
+    let mut joining: Vec<&Meeting> = Vec::new();
     for row in next(rows).into_iter().filter(|r| waits(r, now)) {
         let key = Some(row.key.as_str());
-        if let Some(meeting) = meetings.iter().find(|m| Some(join_key(m).as_str()) == key) {
-            if may == May::WhatIsUp && !up.contains(&row.key) {
+        if let Some(meeting) = meetings.iter().find(|m| is_about(m, &row.key)) {
+            let joins = row.key == join_key(meeting);
+            // By the meeting, not the moment: its time to join may come while it is up.
+            if (may == May::Joins && !joins)
+                || (may == May::WhatIsUp && !up.iter().any(|key| is_about(meeting, key)))
+            {
                 continue;
             }
-            shown.meetings.push(meeting);
+            if joins {
+                joining.push(meeting);
+            }
+            if !shown.meetings.contains(&meeting) {
+                shown.meetings.push(meeting);
+            }
         } else if let Some(task) = tasks.iter().find(|t| {
             t.status == Status::Open
                 && (ahead_key(t).as_deref() == key
@@ -146,7 +160,9 @@ pub fn view<'a>(
                     || t.remind.map(|r| reminder_key(t.id, &r)).as_deref() == key)
         }) {
             // By the to-do, not the moment: its time may come while it is up.
-            if may == May::Meetings || (may == May::WhatIsUp && !up_todos.contains(&task.id)) {
+            if matches!(may, May::Meetings | May::Joins)
+                || (may == May::WhatIsUp && !up_todos.contains(&task.id))
+            {
                 continue;
             }
             if !todos.iter().any(|(_, t)| t.id == task.id) {
@@ -161,23 +177,23 @@ pub fn view<'a>(
         return None;
     }
     shown.meetings.sort_by_key(|m| m.start);
+    joining.sort_by_key(|m| m.start);
     // The last to start is the one about to; with two of them ↵ cannot tell which (R-8).
-    if let Some((last, before)) = shown.meetings.split_last()
+    if let Some((last, before)) = joining.split_last()
         && join_link(last).is_some()
         && before.last().is_none_or(|m| m.start < last.start)
     {
         shown.enter = Enter::Join(last);
     }
     // The next to start, or else the one that started last.
-    let last = shown.meetings.last().map(|m| m.start);
     let first = match shown.enter {
-        Enter::Join(_) => last,
-        Enter::OpenToday => shown
-            .meetings
-            .iter()
-            .map(|m| m.start)
-            .find(|s| *s > now)
-            .or(last),
+        Enter::Join(meeting) => Some(meeting.start),
+        Enter::OpenToday => {
+            let mut starts = shown.meetings.iter().map(|m| m.start);
+            starts
+                .find(|s| *s > now)
+                .or(shown.meetings.last().map(|m| m.start))
+        }
     };
     if let Some(at) = shown.meetings.iter().position(|m| Some(m.start) == first) {
         shown.meetings[..=at].rotate_right(1);

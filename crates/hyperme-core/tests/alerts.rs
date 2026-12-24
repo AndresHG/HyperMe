@@ -1,6 +1,7 @@
 //! Spec 1291, slices 1 and 2: which moments a to-do and a meeting have, what a plan does to those
 //! already written down, and what an alert shows of them. Tests cite `specs/1291-alerts/spec.md`.
 
+use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
 use hyperme_core::alerts::{
@@ -82,6 +83,7 @@ fn meeting(id: &str, start: UtcDateTime) -> Meeting {
         end: start + SignedDuration::minutes(30),
         account: "google:work".into(),
         url: None,
+        popups: Vec::new(),
     }
 }
 
@@ -297,6 +299,160 @@ fn a_meeting_that_moves() {
     assert_eq!(wanted(&[], &three, &[], &Madrid).len(), 2);
 }
 
+/// `meeting`, for which Google Calendar pops up these minutes before.
+fn popping(id: &str, start: UtcDateTime, popups: &[u32]) -> Meeting {
+    Meeting {
+        popups: popups.to_vec(),
+        ..meeting(id, start)
+    }
+}
+
+/// AC-27 (R-50, R-51, R-53): a meeting speaks at each pop-up, until the moment to join, and 2 minutes
+/// before whatever Google says; one of 5 minutes or less says nothing of its own. Every pop-up of
+/// every event is its own moment.
+#[test]
+fn meeting_moments() {
+    let start = at(10, 0);
+    let join = (at(9, 58), start + SignedDuration::minutes(30));
+    let cases: [(&[u32], &[UtcDateTime]); 6] = [
+        (&[30], &[at(9, 30)]),
+        (&[10, 60], &[at(9, 0), at(9, 50)]),
+        (&[6], &[at(9, 54)]),
+        (&[5], &[]),
+        (&[0, 2], &[]),
+        (&[], &[]),
+    ];
+    for (popups, calendar) in cases {
+        let rows = plan(&[], &[], &[popping("a", start, popups)], at(8, 0), &Madrid);
+        let mut expected: Vec<_> = calendar.iter().map(|at| (*at, join.0)).collect();
+        expected.push(join);
+        let got: Vec<_> = rows.iter().map(|r| (r.at, r.until.unwrap())).collect();
+        assert_eq!(got, expected, "{popups:?}");
+        assert!(rows.iter().all(|r| r.state == State::Open));
+    }
+
+    let two = [popping("a", start, &[10, 30]), popping("b", start, &[30])];
+    let keys: HashSet<_> = wanted(&[], &two, &[], &Madrid)
+        .into_iter()
+        .map(|m| m.key)
+        .collect();
+    assert_eq!(keys.len(), 5);
+    let ms = start.unix_timestamp() * 1000;
+    assert!(keys.contains(&format!("meeting:{ms}:calendar:30:google:work:b")));
+}
+
+/// AC-27 (R-14, R-16): a pop-up already past when its event is first read is let go; one changed in
+/// Google takes the old moment away; a moved event has new ones, though the old was answered; an
+/// answer that says nothing leaves the join alone; and doing it twice changes nothing.
+#[test]
+fn calendar_moments_follow_the_calendar() {
+    let start = at(10, 0);
+    let late = plan(
+        &[],
+        &[],
+        &[popping("a", start, &[30, 10])],
+        at(9, 40),
+        &Madrid,
+    );
+    assert_eq!(
+        states(&late),
+        [
+            (at(9, 30), State::LetGo),
+            (at(9, 50), State::Open),
+            (at(9, 58), State::Open)
+        ]
+    );
+    let open = |rows: &[Row]| next(rows).iter().map(|r| r.at).collect::<Vec<_>>();
+
+    let rows = plan(&[], &[], &[popping("a", start, &[30])], at(9, 0), &Madrid);
+    let again = plan(&rows, &[], &[popping("a", start, &[30])], at(9, 0), &Madrid);
+    assert_eq!(again, rows);
+    let changed = [popping("a", start, &[15])];
+    assert_eq!(
+        open(&plan(&rows, &[], &changed, at(9, 1), &Madrid)),
+        [at(9, 45), at(9, 58)]
+    );
+    let silent = [meeting("a", start)];
+    assert_eq!(
+        open(&plan(&rows, &[], &silent, at(9, 1), &Madrid)),
+        [at(9, 58)]
+    );
+    let answered = close(&rows, &rows[0].key, State::Answered, at(9, 31));
+    let moved = [popping("a", at(11, 0), &[30])];
+    assert_eq!(
+        open(&plan(&answered, &[], &moved, at(9, 32), &Madrid)),
+        [at(10, 30), at(10, 58)]
+    );
+}
+
+/// AC-27 (R-50): one meeting in two accounts speaks at the pop-ups of both, once each.
+#[test]
+fn two_accounts_add_their_popups() {
+    let mut copy = popping("a", at(10, 0), &[60, 30]);
+    copy.account = "google:personal".into();
+    let own = popping("a", at(10, 0), &[30, 20]);
+    for both in [[own.clone(), copy.clone()], [copy, own]] {
+        let rows = plan(&[], &[], &both, at(8, 0), &Madrid);
+        let ats: Vec<_> = rows.iter().map(|r| r.at).collect();
+        assert_eq!(ats, [at(9, 0), at(9, 30), at(9, 40), at(9, 58)]);
+        for now in [at(9, 0), at(9, 40)] {
+            assert_eq!(meeting_ids(&alert(&rows, &[], &both, now)), ["a"], "{now}");
+        }
+    }
+}
+
+/// AC-28 (R-52): what does not alert, in the words of Google's calendar tool and of its API; an
+/// invitation not answered, or answered with maybe, does.
+#[test]
+fn events_that_do_not_alert() {
+    let event = |id: &str, kind: Option<&str>, response: Option<&str>| Event {
+        account: "google:work".into(),
+        id: id.into(),
+        calendar: None,
+        title: id.into(),
+        start: at(10, 0),
+        end: at(10, 30),
+        all_day: false,
+        url: None,
+        status: None,
+        organizer: None,
+        attendees: Vec::new(),
+        popups: Some(vec![30]),
+        response: response.map(str::to_owned),
+        kind: kind.map(str::to_owned),
+    };
+    let mut all_day = event("all day", None, None);
+    all_day.all_day = true;
+    let mut cancelled = event("cancelled", None, None);
+    cancelled.status = Some("cancelled".into());
+    let mut events = vec![
+        all_day,
+        cancelled,
+        event("declined", Some("DEFAULT"), Some("declined")),
+        event("own", None, None),
+        event("plain", Some("DEFAULT"), Some("accepted")),
+        event("from mail", Some("FROM_GMAIL"), None),
+        event("not answered", Some("default"), Some("needsAction")),
+        event("maybe", None, Some("tentative")),
+    ];
+    for kind in [
+        "FOCUS_TIME",
+        "focusTime",
+        "OUT_OF_OFFICE",
+        "outOfOffice",
+        "WORKING_LOCATION",
+        "workingLocation",
+        "BIRTHDAY",
+        "birthday",
+    ] {
+        events.push(event(kind, Some(kind), None));
+    }
+    let meetings = meetings_ahead(events, at(9, 0));
+    let ids: Vec<_> = meetings.iter().map(|m| m.id.as_str()).collect();
+    assert_eq!(ids, ["own", "plain", "from mail", "not answered", "maybe"]);
+    assert!(meetings.iter().all(|m| m.popups == [30]));
+}
+
 /// Section 5: what is planned from the calendar is every cached meeting still to end, whatever
 /// its day; all-day and cancelled events are not meetings.
 #[test]
@@ -313,6 +469,9 @@ fn every_meeting_still_to_end_is_planned() {
         status: None,
         organizer: None,
         attendees: Vec::new(),
+        popups: None,
+        response: None,
+        kind: None,
     };
     let mut holiday = event("holiday", at(9, 0));
     holiday.all_day = true;
@@ -766,6 +925,53 @@ fn a_reminder_is_shown_in_its_place() {
     }
 }
 
+/// AC-8, AC-27 (R-6, R-8): at a calendar reminder ↵ opens Today, though the meeting has a link; one
+/// at its join moment beside it has Join and is named first. Two reminders of one meeting that wait
+/// name it once, and all go at the moment to join.
+#[test]
+fn a_calendar_reminder_does_not_join() {
+    let linked = |id: &str, start, popups: &[u32]| Meeting {
+        popups: popups.to_vec(),
+        ..with_link(id, start)
+    };
+    let meetings = [
+        linked("soon", at(10, 2), &[]),
+        linked("later", at(10, 30), &[30, 20]),
+    ];
+    let rows = plan(&[], &[], &meetings, at(9, 0), &Madrid);
+    let both = alert(&rows, &[], &meetings, at(10, 0));
+    assert_eq!(meeting_ids(&both), ["soon", "later"]);
+    assert_eq!(enter_joins(&both), Some("soon"));
+
+    let later = &meetings[1..];
+    let rows = plan(&[], &[], later, at(9, 0), &Madrid);
+    let waiting = alert(&rows, &[], later, at(10, 12));
+    assert_eq!(meeting_ids(&waiting), ["later"]);
+    assert_eq!(enter_joins(&waiting), None);
+    assert_eq!(waiting.unwrap().keys.len(), 2);
+    let joining = alert(&rows, &[], later, at(10, 28));
+    assert_eq!(enter_joins(&joining), Some("later"));
+    assert_eq!(joining.unwrap().keys, [join_key(&later[0])]);
+}
+
+/// R-6: past a Draft only a join may speak; the morning card gives way to a calendar reminder too.
+/// During a dictation the meeting that was up stays when its time to join comes.
+#[test]
+fn a_calendar_reminder_waits_for_a_draft() {
+    let meetings = [popping("a", at(10, 0), &[30])];
+    let rows = plan(&[], &[], &meetings, at(9, 0), &Madrid);
+    let shown = |up: &[String], may, now| {
+        let v = view(&rows, &[], &meetings, up, may, now);
+        meeting_ids(&v).len()
+    };
+    assert_eq!(shown(&[], May::Joins, at(9, 31)), 0);
+    assert_eq!(shown(&[], May::Joins, at(9, 58)), 1);
+    assert_eq!(shown(&[], May::Meetings, at(9, 31)), 1);
+    let up = alert(&rows, &[], &meetings, at(9, 57)).unwrap().keys;
+    assert_eq!(shown(&up, May::WhatIsUp, at(9, 58)), 1);
+    assert_eq!(shown(&[], May::WhatIsUp, at(9, 58)), 0);
+}
+
 /// AC-6 (R-7): Join answers only its meeting; the other and the to-do stay up. Then Esc ends it.
 #[test]
 fn a_press_answers_what_it_is_about() {
@@ -876,9 +1082,9 @@ fn who_may_speak() {
             },
             May::WhatIsUp,
         ),
-        // A Draft gives way to meetings only.
+        // A Draft gives way to a meeting's join only.
         (draft(119, false), May::Nothing),
-        (draft(120, false), May::Meetings),
+        (draft(120, false), May::Joins),
         (draft(300, true), May::Nothing),
         // Parked, it holds the to-dos under the alert that passed it too, and never opens the way
         // over what the user just asked for.
@@ -887,7 +1093,7 @@ fn who_may_speak() {
                 draft_parked: true,
                 ..free
             },
-            May::Meetings,
+            May::Joins,
         ),
         (
             Conditions {
@@ -901,7 +1107,7 @@ fn who_may_speak() {
                 draft_parked: true,
                 ..old_card
             },
-            May::Meetings,
+            May::Joins,
         ),
         // The morning card is the to-dos' alert.
         (
