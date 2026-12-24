@@ -1,6 +1,6 @@
 """Starts the call test, tells the owner what to do, and measures it from outside. usage: by sitting.sh only.
 What it checks by itself: the test program opens no file for writing but its log, and the log holds only levels, counts and times."""
-import json, os, pathlib, signal, statistics, subprocess, sys, time
+import array, json, os, pathlib, signal, statistics, subprocess, sys, time, wave
 from live_bench import ps
 from usage import footprint
 
@@ -33,7 +33,15 @@ def writing(pid):  # files the program has open for writing, but its log
     return found
 
 
-args = ["run", "--log", str(log), "--with", str(os.getpid()), "--them", voices, "--locale", "es-ES"] + (["--dry", "--short"] if dry else [])
+# The voices without their silences, so that every part has somebody speaking.
+speech = out / "voices.wav"
+with wave.open(voices) as r, wave.open(str(speech), "wb") as w:
+    assert r.getparams()[:3] == (1, 2, 16000), "the voices must be 16 kHz, one channel, 16 bits"
+    w.setparams(r.getparams())
+    while piece := r.readframes(1600):
+        if max(map(abs, array.array("h", piece))) > 300: w.writeframes(piece)
+
+args = ["run", "--log", str(log), "--with", str(os.getpid()), "--them", str(speech), "--locale", "es-ES"] + (["--dry", "--short"] if dry else [])
 before = {p for p, *_ in ps()}
 runner = subprocess.Popen(["caffeinate", "-di", "open", "-n", "-W", app, "--args", *args])
 load, wrote, told, pid = [], set(), 0, None
@@ -76,7 +84,7 @@ for (a, name), (b, _) in zip(marks, marks[1:]):
             report.append(f"{name}: {who} {100 * busy:.1f}% of one core, {mbs:.0f} MB")
 report += [json.dumps({k: v for k, v in l.items() if k != "t"}) for l in seen if l["ev"] in ("begin", "level", "keys", "words", "error")]
 report += [f"files the test had open for writing, but its log: {sorted(wrote) or 'none'}",
-           f"sound files in its folder: {[str(p) for p in out.rglob('*') if p.suffix in ('.wav', '.m4a', '.caf', '.aac', '.raw')] or 'none'}",
+           f"sound files in its folder, but the voices it plays: {[str(p) for p in out.rglob('*') if p != speech and p.suffix in ('.wav', '.m4a', '.caf', '.aac', '.raw')] or 'none'}",
            f"anything in the log but levels, counts and times: {sorted(strange) or 'nothing'}"]
 (out / f"{how}.txt").write_text("\n".join(report) + "\n")
 print("\n" + "\n".join(report))

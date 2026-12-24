@@ -51,6 +51,10 @@ final class Ear: @unchecked Sendable {
     init(_ locale: String) async throws {
         words = SpeechTranscriber(locale: Locale(identifier: locale), transcriptionOptions: [],
                                   reportingOptions: [.volatileResults, .fastResults], attributeOptions: [.transcriptionConfidence])
+        // Reserving only claims a model already on disk; nothing here downloads one.
+        if await SpeechTranscriber.installedLocales.contains(where: { $0.identifier(.bcp47) == locale }) {
+            _ = try await AssetInventory.reserve(locale: Locale(identifier: locale))
+        }
         guard await AssetInventory.status(forModules: [words]) == .installed else { stop("no recognizer model for \(locale)") }
         analyzer = SpeechAnalyzer(modules: [words])
         let (stream, feed) = AsyncStream<AnalyzerInput>.makeStream()
@@ -269,6 +273,10 @@ case "run":
     }
     emit("begin", ["pid": getpid(), "dry": dry, "short": short, "microphone": kind(kAudioHardwarePropertyDefaultInputDevice),
                    "speakers": kind(kAudioHardwarePropertyDefaultSystemOutputDevice)])
+    // Before anything is asked for or opened: headphones would leave nothing to measure.
+    if !dry, kind(kAudioHardwarePropertyDefaultInputDevice) != "bltn" || kind(kAudioHardwarePropertyDefaultSystemOutputDevice) != "bltn" {
+        stop("choose the Mac's own microphone and speakers in Sound settings, and start again")
+    }
     let me = Side("me"), them = Side("them")
     func measure(_ part: String) { emit("level", me.level().merging(["part": part]) { $1 }); emit("level", them.level().merging(["part": part]) { $1 }) }
     func keysBothWays(_ part: String) async {
