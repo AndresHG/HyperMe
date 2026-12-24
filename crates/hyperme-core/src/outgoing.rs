@@ -220,9 +220,11 @@ pub(crate) struct Unreadable;
 pub(crate) struct Outgoing {
     /// Each string, percent-decoded.
     pub(crate) texts: Vec<String>,
+    /// The site a fetch of a deep run opens, or nothing.
+    pub(crate) site: String,
     /// All of them joined, so text split over two arguments in this order is still found: without case or
     /// spacing.
-    plain: Vec<char>,
+    pub(crate) plain: Vec<char>,
     /// It [`hides`] something, as written or decoded.
     pub(crate) hidden: bool,
 }
@@ -252,6 +254,7 @@ impl Outgoing {
             .collect();
         Ok(Outgoing {
             texts,
+            site: String::new(),
             plain,
             hidden,
         })
@@ -285,18 +288,6 @@ impl Outgoing {
                     .find(|(_, text)| shares_run(&runs, text, compared))
                     .map(|(from, _)| from)
             })
-    }
-
-    /// Whether it holds an email address or phone number of `texts`.
-    pub(crate) fn contact<'t>(&self, mut texts: impl Iterator<Item = &'t String>) -> bool {
-        let sent: String = self.plain.iter().collect();
-        let digits: String = sent.chars().filter(char::is_ascii_digit).collect();
-        texts.any(|text| {
-            // Without what no one sees, which could cut an address in two.
-            let text: String = decoded(text).0.chars().flat_map(plain).collect();
-            emails(&text).iter().any(|email| sent.contains(email))
-                || phones(&text).iter().any(|phone| digits.contains(phone))
-        })
     }
 
     /// The private keys in it, and the tokens their maker marks.
@@ -367,7 +358,7 @@ fn is_random(piece: &str) -> bool {
 }
 
 /// Percent-decoded until nothing changes, and whether that came to an end.
-fn decoded(text: &str) -> (String, bool) {
+pub(crate) fn decoded(text: &str) -> (String, bool) {
     let mut text = text.to_owned();
     for _ in 0..5 {
         let next = percent_decode_str(&text).decode_utf8_lossy().into_owned();
@@ -580,7 +571,7 @@ fn shares_run(runs: &HashSet<&[char]>, text: &str, compared: fn(char) -> bool) -
 
 /// The email addresses in a text that [`plain`] made, as [`Outgoing`] would hold them: up to the
 /// second part of the host, which every longer copy holds too (`bo@x.io.Thanks`).
-fn emails(text: &str) -> Vec<String> {
+pub(crate) fn emails(text: &str) -> Vec<String> {
     let part = |c: char| c.is_alphanumeric() || "._%+-".contains(c);
     text.match_indices('@')
         .filter_map(|(at, _)| {
@@ -610,7 +601,7 @@ fn emails(text: &str) -> Vec<String> {
 /// The digits that tell apart each number of a text that could be a phone's: every row of
 /// groups that is long enough, since what stands beside a phone may be a number too. A date is
 /// none.
-fn phones(text: &str) -> Vec<String> {
+pub(crate) fn phones(text: &str) -> Vec<String> {
     let between = |c: char| {
         c.is_whitespace()
             || "./()+,·\u{2212}".contains(c)

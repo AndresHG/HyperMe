@@ -320,6 +320,10 @@ fn a_contact_of_the_mail_does_not_reach_the_web() {
     for query in [
         "who is bo@x.io",
         "BO%40x.io",
+        "bo@x,io",
+        "bo x io",
+        "bo/x-io",
+        "bo.x.io",
         "600112233",
         "+34 600-112-233",
     ] {
@@ -357,6 +361,32 @@ fn a_contact_of_the_mail_does_not_reach_the_web() {
             carries(Carried::Contact),
             "{mail}: {query}"
         );
+    }
+    // Words that only hold its letters are no address, and its own site may be opened.
+    let mut seen = Seen::default();
+    seen.material("a@b.co, ana.li@acme.com, bo@shop.co.uk and help@stripe.com.");
+    seen.material("eva@\u{e1}cme.com, eva@stra\u{df}e.de, eva@site.co\u{301} and eva@x.io\u{301}");
+    assert_eq!(search(&seen, "lab costs in 2026"), Decision::Allow);
+    for url in ["https://help.stripe.com/refunds", "https://bo.shop.co.uk/"] {
+        assert_eq!(fetch(&seen, url), Decision::Allow, "{url}");
+    }
+    for url in [
+        "https://help.stripe.com/help-stripe-com",
+        "https://example.com/help.stripe.com",
+        "https://example.com/?q=anali@acme,com",
+        "https://help.stripe.com.example.com/",
+        // Another owner's sites, which the same letters spell.
+        "https://helps.tripe.com/",
+        "https://help.st?ripe.com",
+        "https://help.st#ripe.com",
+        "https://ana.lia.cme.com/",
+        "https://bo.shop.co/",
+        "https://eva.acme.com/",
+        "https://eva.strasse.de/",
+        "https://eva.site.co/",
+        "https://eva.x.io/",
+    ] {
+        assert_eq!(fetch(&seen, url), carries(Carried::Contact), "{url}");
     }
     let mut seen = Seen::default();
     seen.material("Release 2.3 on 01/12/2026, room 12, 3 people, at 2026-12-01 10:30");

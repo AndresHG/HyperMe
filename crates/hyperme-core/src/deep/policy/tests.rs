@@ -815,6 +815,13 @@ fn a_result_from_a_secret_file_is_seen() {
         // Finder's `Q1/Q2` is `Q1:Q2` on the disk.
         ("Grep", &content, "Q1:Q2/.env:3:KEY=1"),
         ("Grep", &content, "Q1:Q2/.env-2-KEY=1"),
+        ("Grep", &content, "12:24 notes/.env:3:KEY=1"),
+        ("Grep", &content, "12:24:2026/.env:3:KEY=1"),
+        ("Grep", &content, "12:24:2026/.env-2-KEY=1"),
+        ("Grep", &content, "Invoices 24:12:2026/.env:3:KEY=1"),
+        ("Grep", &content, "Invoices 24:12:2026/.env-2-KEY=1"),
+        ("Grep", &content, "notes/12:24:2026/.env:3:KEY=1"),
+        ("Grep", &content, "12:24:30:x/.env:3:KEY=1"),
         ("Grep", &files, "Q1:Q2/.env"),
         ("Grep", &files, "Q1:Q2/.env:4"),
     ] {
@@ -835,9 +842,6 @@ fn a_result_from_a_secret_file_is_seen() {
             "CHANGELOG.md:12:Removed config/.env on 2026-12-24",
         ),
         ("Grep", &content, "app.log:3:GET /.git/config at 10:30:00"),
-        // One file was searched, so no name comes before the number.
-        ("Grep", &content, "12:Removed config/.env on 2026-12-24"),
-        ("Grep", &content, "7:error at config/.env:3:1"),
         ("Grep", &files, "No files found"),
     ] {
         assert!(!shows_secret(&policy, name, input, result), "{result}");
