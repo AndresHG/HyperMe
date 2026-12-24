@@ -122,8 +122,8 @@ function with a table test; an engine earns its place when people other than us 
 the web. **What it does not:**
 
 - Words the user says aloud go out if they ask for a search, and the search provider sees the query.
-- A name or a short phrase from a mail can still reach another of his connected services as a search (Q-5). The check
-  finds copied passages, addresses and keys, not a reworded sentence.
+- Up to three words from a mail in a call, and six in a request, can still reach another of his connected services as a search (Q-5). They can be a
+  name or a subject that matters.
 - A **deep run** is looser: it may hold his material and search the web, each search shown and checked but not held. That was
   decided for deep runs on 2 December; its card must say so.
 - A hostile mail can still make an answer wrong, which is why the sources are shown.
@@ -226,15 +226,17 @@ the time predict 77 % ([2602.06948](https://arxiv.org/abs/2602.06948)).
 hand-over marks find a bad model, not a fine difference. Gaps under 5 to 6 points will read as ties.
 
 **The command side, run apart**, on Haiku and Luna, 3 repeats, with and without the door: the 441 cases that keywords leave open (347 commands and 94 dictations), 39
-that a keyword decides and 100 more of those to be written, and, with the door only, the 98 agent requests. Before it runs, each case that expects `answer` or `today` is
+that a keyword decides and 100 more of those to be written, and, with the door only, the 98 agent requests. Of those, 80 should reach the agent; 12 need only the web and stay with `answer` until the web
+slice, which runs this side again with them on the agent's side (about 1 USD); 6 are opened by code before any model. Before it runs, each case that expects `answer` or `today` is
 read again against the new line between `answer` and `work_it_out`.
 
 | Measure | Pass mark |
 | --- | --- |
-| Commands taken by the agent, in any repeat | At most 4 of the 486 |
+| Commands taken by the agent, in any repeat, replies with several commands included | At most 4 of the 486 |
 | Commands right, with the door against without | The 95 % paired interval does not reach 2 points lower |
 | Dictations taken by the agent | At most 1 of the 94 |
-| Agent requests that reach it | At least 90 %; requests with two things have a row of their own |
+| Agent requests that reach it | At least 72 of the 80. The 4 with two things are also listed apart, to read, with no mark |
+| Web questions that go where the description says | At least 11 of the 12 |
 | Time of the same request | Median at most 50 ms higher, p90 at most 100 ms: a small cost, not none |
 
 ### 6.3 Its cost (estimate; nothing runs without the owner's yes)
@@ -287,8 +289,8 @@ and `codex://new?prompt=&path=` ([reference](https://learn.chatgpt.com/docs/refe
 | A full session shown inside HyperMe (`claude -p`, Codex app-server) | No | Yes, with its questions | O-5, and the knowledge base's open point K-9 |
 
 **Proposal.** The first version opens a session with the task written. Later a task that only looks things up may go to a deep run, and last, Hyper starts
-a full session by itself. That is less than the owner asked for in one point: with "pásaselo a Claude" he said it goes without asking,
-and here Claude Code opens at once but he presses send in it. Starting it for him waits for Anthropic's answer and for a
+a full session by itself. That is less than the owner asked for in one point: with "pásaselo a Claude" he said it goes without asking.
+Here Claude Code opens at once only when the request opens with that, and he presses send in it. Starting it for him waits for Anthropic's answer and for a
 policy of its own, never the read-only one loosened.
 
 **What travels in the link:** his words, a fixed line, the project's folder and links to the items. Never the text of a mail: spec
@@ -311,16 +313,16 @@ They go to the coordinator as cards. Each has a recommendation; none is decided 
 3. **Q-3. His things and the web in one request.** Recommended: not in the first version; it says what it found and that it does not search with it. Later it may show the exact
    words and search on Enter. Deep runs already allow both, with each search shown.
 4. **Q-4. The last press when handing over.** Recommended: accept, for the first version, that Claude Code opens with the task written and he sends it; and that a deep run
-   asked for by name still shows its start card.
-5. **Q-5. Words from a mail in another of his services.** To open a ticket from a mail, Hyper looks for one like it with a name or a word or two of that mail. Recommended: yes, showing
-   the words, never copied passages, addresses or keys.
+   asked for by name still shows its start card. And that said at the end ("… y pásaselo a Claude Code") Hyper asks first, so a reminder or a ticket that names Claude never opens it.
+5. **Q-5. Words from a mail in another of his services.** To open a ticket from a mail, Hyper looks for one like it with at most three words of that mail. Recommended: yes, showing
+   the words, never copied passages, addresses, phones or keys, and never in a connector he added himself.
 6. **Q-6. 0.5 before the knowledge base.** At first the agent reads calendar, mail, to-dos, tickets and meeting notes, and gets the knowledge base in 0.6.
    Recommended: keep that order.
 
 In 0.5 the web comes last of the slices, but 0.5 is not complete without it.
 
 He also has to say yes to the new wording of the privacy boundary (spec, section 8). And one thing to know: the agent needs a key for a measured model, so on the
-free default nothing changes.
+free default nothing changes but handing over by name.
 
 ## 10. For other threads
 

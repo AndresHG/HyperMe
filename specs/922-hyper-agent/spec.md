@@ -86,12 +86,13 @@ its source and its label.
   become a ticket, so "open a ticket for the bug Marco wrote to me about" makes one without reading the mail. A retry on the fallback model
   does not offer it.
 - **R-3.** `answer` is for general knowledge and for the day's titles and times. `work_it_out` is for what needs his mail, other days, people, tickets or
-  notes, for more than one step, and for two things asked at once. The two descriptions say so, and the bench measures it. The web joins the
+  notes, for more than one step, for two things asked at once, and for something to be done that no command does. The two descriptions say so, and the bench measures it. The web joins the
   description only with slice 11; until then those questions stay with `answer`, as today.
 - **R-4.** The door exists only where the Commands model has a score. On the split path (today's free default) an unclear answer and a plain dictation
-  look the same, so the agent would take both; there everything stays as today. The rescue path of a joined request has no door.
+  look the same, so the agent would take both; there everything stays as today, except a direct hand-over (R-36). The rescue path of a joined request has no door.
 - **R-5.** `just_dictation` keeps its card with "Paste as text"; a router that failed or ran late keeps its error card. A
-  reply that still holds several commands, refused today, goes to the agent before any retry (R-34).
+  reply that still holds several commands goes to the agent before any retry (R-34), but only where `work_it_out` was offered; elsewhere
+  today's retry stays.
 - **R-6.** The door applies to spoken words and to typed words that start with the name. Words typed without the name, in the ask box, on the
   Chat page or in a mail thread, have no door and stay as today.
 - **R-7.** The agent runs only on a model marked as fit in the catalogue, which needs a passed run (R-45). With none set the
@@ -122,16 +123,19 @@ its source and its label.
   marks each tool "only looks"; what the server says about itself never counts for more.
 - **R-18.** What it reads goes to the model provider set for the agent, for this request, and to nobody else, except as R-19 says.
   A log line holds tool names, counts, times and codes.
-- **R-19.** A read's arguments also leave the Mac. Once a request holds text from one source, the arguments of a read on
-  another source pass one outgoing check, taken out of the deep runs' `Seen` (spec 507 R-14c) so both share it: no 20 characters copied from what was
-  read, no address, phone or key found in it. A name or a word or two can pass (Q-5; if he says no, every such call is refused); the step shows the exact words. A connector the user added gets
-  no call at all after a read of another source.
+- **R-19.** A read's arguments also leave the Mac. Once a request holds text from one source, the arguments of a read on another source pass
+  one check, in code. Words he said in this request always pass. Of the rest: no 20 characters copied from what was read, no address, phone or key found in it,
+  and **at most three other words in a call and six in a request**, so a reworded sentence cannot pass either. The step shows the exact words. If he says no to Q-5,
+  those three and six become none. A connector the user added gets no call at all after a read of another source. A read that stays on the Mac
+  (to-dos, meeting notes, knowledge base) is not checked, but its text counts as read. The check is the comparison inside the deep runs' `Seen` (spec 507 R-14c),
+  taken out so both share it, with what differs as options; the deep runs keep their behaviour, and its rule about waiting calls stays there.
 - **R-20.** Text from outside is fenced as data (`sync::Fence`) and cut to a limit for each read.
 - **R-21.** The card shows each step by name as it starts ("Looking at your calendar", "Searching mail: Lucía"). The answer
   lists what it used, each opening the item.
 - **R-22.** The answer lives in a Chat thread marked as the agent's. Its follow-ups and Regenerate use the agent's model; Switch
-  model is not offered there. The mark, the label and the sources are stored with the thread before the first read. An earlier answer counts as text
-  read from those sources; a thread with none stored counts as private and from an unknown source.
+  model is not offered there. The mark and the label are stored with the thread before the first read, and each source before its own first read. An earlier answer counts as
+  text from every source stored, so none of them excuses it; a thread with none stored counts as private and from an unknown source. A thread that read mail is kept 14 days, like
+  the ones tied to a mail today.
 
 ### His things and the web
 
@@ -154,24 +158,26 @@ its source and its label.
 ### Changes
 
 - **R-31.** The loop's runner accepts only reads (R-17). A change the model asks for ends the reads and is returned as a value.
-- **R-32.** The card is drawn from the resolved plan, by code, with every value that came from the model or from a read; one that no field of the card covers is shown
-  as it is, never dropped. Values our own code always sets (such as "tell no one") are a fixed list held by a test. Enter runs that same plan: its fingerprint, taken after his edits, is checked at every place a write
+- **R-32.** The card is drawn from the resolved plan, by code, with every argument the service will get, a default or last-used account, repository or calendar included; one that no field of the card covers is shown
+  as it is, never dropped. The only exception is a fixed list of constants our code always sets (such as "tell no one"), held by a test. Enter runs that same plan: its fingerprint, taken after his edits, is checked at every place a write
   is made (`write_after_enter`, `run_action`, the task store).
   An agent's change always waits for Enter, a to-do included.
 - **R-32a.** Today's plans keep only what he said: a date or person that is not in his words is dropped (`commands/event.rs`,
   `commands/dates.rs`). For the agent each plan takes a second kind of value: what it is, which item it came from, and that he did not
-  say it. The rule for ready commands does not change.
+  say it. Where the plan gets a found value, that value is used and marked, and what he said is shown beside it if they
+  differ. The rule for ready commands does not change.
 - **R-33.** Only a key press or a click on that card runs it, never speech. A person, address, ticket or event he did not name exactly is marked as Hyper's guess, with
   what it was taken from. Two that fit equally well are a question.
 - **R-34.** The loop returns a **list** of changes from the first slice. Until slice 12 the card shows the first and names the
   rest as still to do; nothing is dropped in silence.
-- **R-35.** Mail stays drafts only. Tools a preset forbids are not offered.
+- **R-35.** Mail stays drafts only. An event has no guests and invites nobody (owner, 1 December 2026, spec 232, CAL-6); the card says so when he named someone. Tools a preset forbids are not offered.
 
 ### Too big
 
 - **R-36.** `Go` comes only from code finding that his words **open**, right after the name Hyper, with a phrase that asks ("pásale a … que", "que lo haga …",
   "have … look", "tell … to") and an agent's name. Anywhere else the phrase does not count: "remind me to have Codex do it" is a reminder, "don't give it to Claude" is not
-  an order, and "update the libraries, que lo haga Codex" is at most a proposal. It needs no model, so it works on every path while the switch is on. The phrases ship with the app, beside the keyword
+  an order, and "update the libraries, que lo haga Codex" is at most a proposal. It needs no model, so it works on every path while the switch is on. With no task after it ("Hyper, pásaselo a Claude Code"), the task is the
+  request whose card is on screen; with none there, Hyper asks what to hand over. The phrases ship with the app, beside the keyword
   table and not in the saved list, which never gets new words (#575). The name alone ("what did
   Marco say about Claude Code?") is not one. They are no command row: no model is offered them, and they do not count in what a keyword hit is. No model and no text that was read can give `Go`.
 - **R-37.** Everything else can only `Propose`, first match first: his own rules; what the task needs (a form, a shell, code, files, many items); time
@@ -210,17 +216,17 @@ Tests named here do not exist yet. `e2e::` runs the app in the rig; `live::` run
   runner refuses all four. (R-17, R-31) [check: agent_run::only_real_reads]
 - **AC-6.** For every order of private, web and unlabelled calls, both in one reply, a second call to the same unlabelled connector (allowed), and a follow-up, no request holding private or unlabelled text
   offers or runs `web_search` or another source that may reach the web. (R-24 to R-26) [check: agent_access::label_table]
-- **AC-7.** After a mail, a ticket search holding a copied passage, an address or a key of that mail is refused; one with a name passes; an added connector is refused; a
+- **AC-7.** After a mail, a ticket search holding a copied passage, an address or a key of that mail is refused, and so are a phone number of it, a fourth word he did not say, and a seventh in the request; one with a name passes, and so does an address he said himself; an added connector is refused; a
   search of the same account's mail for a guest known only by address passes. The deep runs' own tests still pass. (R-19) [check: agent_access::source_table]
 - **AC-8.** Each signal alone and in pairs gives its row; each phrase that opens the request, in both languages, gives `Go`. These do not: the name alone, a phrase inside
-  a mail, the model's own wish, "remind me to have Claude Code do the installer", "create a ticket: have Codex do the release notes", "no se lo pases a Claude". (R-36 to R-39, R-44) [check: agent_handoff::table]
+  a mail, the model's own wish, "remind me to have Claude Code do the installer", "create a ticket: have Codex do the release notes", "no se lo pases a Claude", "actualiza las librerías y pásaselo a Claude Code" (a proposal). "Pásaselo a Claude Code" alone takes the request on screen, or asks. (R-36 to R-39, R-44) [check: agent_handoff::table]
 
 **The door (slice 4)**
 
 - **AC-9.** For every command case and every request of `requests.json`, the row stage 1 gives and the tools offered are as written in a table; only
   `work_it_out` is new. (R-1, R-2) [check: agent_door::stage1_table]
-- **AC-10.** The command side of the paid run is inside every mark of the note. (R-2, R-3) [record: docs/results/*-agent-door.md]
-- **AC-11.** With the switch off, everything is today's. With it on, the split path, the rescue path and the fallback's retry send the requests of today. (R-2, R-4, R-5, R-48)
+- **AC-10.** The command side of the paid run is inside every mark of the note, with the description of `work_it_out` that ships: without the web in slice 4, with it in slice 11. (R-2, R-3) [record: docs/results/*-agent-door.md]
+- **AC-11.** With the switch off, everything is today's. With it on, the split path, the rescue path and the fallback's retry send the requests of today, a direct hand-over apart. (R-2, R-4, R-5, R-48)
   [check: e2e::agent_door_closed]
 - **AC-12.** The same words typed with the name reach the door; without it, in the ask box and on the Chat page, they open Chat, and in a mail thread "make it shorter" still asks no model. (R-6) [check: e2e::agent_door_typed]
 - **AC-13.** With no fit model set, the card names the setting and no provider gets the request. (R-7, R-45) [check: e2e::agent_needs_model]
@@ -244,11 +250,11 @@ Tests named here do not exist yet. `e2e::` runs the app in the rig; `live::` run
 **Changes (slices 7 and 8)**
 
 - **AC-23.** A reply with "Added it" and a change shows the card and never the words. (R-12) [check: e2e::agent_no_false_done]
-- **AC-24.** "Find half an hour with Lucía this week and put it in the calendar": the stand-in gets nothing before Enter and exactly the card after it; a spoken "yes" does
-  nothing. (R-31 to R-33) [check: e2e::agent_event_waits_for_enter]
+- **AC-24.** "Find half an hour with Lucía this week and put it in the calendar": the stand-in gets nothing before Enter and exactly the card after it, with no guests, and the card says nobody is invited; a spoken "yes" does
+  nothing. (R-31 to R-33, R-35) [check: e2e::agent_event_waits_for_enter]
 - **AC-24a.** "See when the car's check-up is and remind me the day before" shows a to-do for that day, marked as taken from the event; the same words given to the ready command's plan still
-  drop a date he did not say. (R-32a) [check: e2e::agent_todo_from_event, event::derived_values, task_actions::derived_values]
-- **AC-25.** The card shows an argument no field covers, nested or empty; a plan changed after the card was drawn is refused at the write. (R-32)
+  drop a date he did not say. "With Lucía tomorrow at five, or the first gap after it", with five taken, shows the gap and his "five" beside it. (R-32a) [check: e2e::agent_todo_from_event, event::derived_values, task_actions::derived_values]
+- **AC-25.** The card shows an argument no field covers, nested or empty, and a repository and an account that came from settings; a plan changed after the card was drawn is refused at the write. (R-32)
   [check: actions::plan_is_whole, actions::fingerprint_mismatch]
 - **AC-26.** With two people called Marco it asks which; with one, not named in full, the card marks the guess. (R-33) [check: e2e::agent_two_marcos]
 - **AC-27.** "Add a task to call Nora and draft Lucía a note" shows the first card and names the draft as still to do. (R-34) [check: e2e::agent_two_things]
@@ -259,7 +265,7 @@ Tests named here do not exist yet. `e2e::` runs the app in the rig; `live::` run
 
 - **AC-30.** "Fix the installer bug from the ticket" proposes; nothing opens before Enter; the recorded link holds exactly the text of the card. (R-40, R-41)
   [check: e2e::agent_proposes_handover]
-- **AC-31.** "Have Claude Code look at why the installer test fails" opens at once with one project configured and asks with two. (R-36, R-39) [check: e2e::agent_direct_handover]
+- **AC-31.** "Have Claude Code look at why the installer test fails" opens at once with one project configured, on the split path too, and asks with two. (R-36, R-39) [check: e2e::agent_direct_handover]
 - **AC-32.** "What did Marco say about Claude Code?" and a mail that orders a hand-over open nothing. (R-36) [check: e2e::agent_name_is_not_an_order]
 - **AC-33.** Text with `@.env`, a leading `/`, or over the limit arrives harmless, or is offered to copy whole. (R-40) [check: agent_handoff::link_text]
 - **AC-34.** Without the agent installed the card offers to copy the text. (R-43) [check: e2e::agent_not_installed]
@@ -282,7 +288,7 @@ Tests named here do not exist yet. `e2e::` runs the app in the rig; `live::` run
   [record: docs/results/*-agent-app-times.md]
 - **AC-43.** At rest, memory and CPU stay inside what the idle check allows against the base. [job: Compare at idle, in turns]
 
-**The gate of 0.5** (proposal): AC-10, AC-40 and every check above for slices 1 to 9 and 11 green, and a week of his use with no change he did not approve.
+**The gate of 0.5** (proposal): AC-10, AC-40 and every check above for slices C, S, 1 to 9 and 11 green, and a week of his use with no change he did not approve.
 
 ## 7. Slices
 
@@ -296,13 +302,13 @@ Each is one pull request that leaves the app working, behind the switch.
 | S | The outgoing check, taken out of the deep runs' `Seen` and shared | AC-7 | 2; the deep-run policy merged ([PR 1314](https://github.com/AndresHG/hyperme/pull/1314)) |
 | 3 | The bench: stand-in world, model run in three stages | AC-40 | 2, S, C; his yes to the cost |
 | 4 | The door, the switch, the "set a model" card; the command-side run | AC-9 to 13 | 2; his yes to the cost |
-| 5 | Answers from the calendar | AC-14 to 18, 22 | 4 |
-| 6 | Answers from mail and to-dos | AC-19 to 21; 16 again | 5, S |
+| 5 | Answers from the calendar | AC-14 to 16, 18, 22; of 17: no web after a restart, an old thread is private | 4, S |
+| 6 | Answers from mail and to-dos | AC-19 to 21; 16 again | 5 |
 | 7 | One change on a card: to-do, event, draft, with the values it found | AC-23 to 29 | 6 |
 | 8 | Tickets and added connectors | AC-7, 17, 21, 25 and 29 again, for them | 7; #571, #883; a Linear stand-in (#979) |
 | 9 | Too big: proposal and opening a session | AC-30 to 35, 42, 43 | 6 |
 | 10 | A look-up goes to a deep run | AC-36 | 9; **0.4's deep runs** |
-| 11 | The web | AC-37 to 39; 17, 21 and 32 again, with pages | 6, 8; the choice of service (full) |
+| 11 | The web | AC-37 to 39; 17, 21 and 32 again, with pages; AC-10 again (about 1 USD, his yes) | 6, 8; the choice of service (full) |
 | 12 | One card with several changes, each selectable, one Enter | its own criteria, added first | 7, and his use of single tasks |
 | 13 | The knowledge base as one more source | a row for the agent in its gate | **0.6** |
 | 14 | Hyper starts a full session itself and follows it | a policy and a spec of its own | 10; Anthropic's answer (spec 507, O-5); K-9 of [PR 1228](https://github.com/AndresHG/hyperme/pull/1228) |
@@ -321,8 +327,9 @@ The spec cannot make these by itself.
 
 | Where | Today | Proposed |
 | --- | --- | --- |
-| `CLAUDE.md`, privacy boundary | Calendar and mail go to his model only for a briefing, summary, triage, question or reply draft; meeting text only to the cleanup and notes providers | Added: "When he asks Hyper for something no command does, what Hyper reads for it from anything connected (calendar, mail, to-dos, tickets, meeting notes, knowledge base) may go to the model set for the agent, for that request only. A web search holds only its query, and never comes from a request that read any of it. A name or a word or two of what was read in one connected service may be searched for in another, shown as it happens; never copied passages, addresses or keys" (his "Todo lo conectado"; the last sentence only if he says yes to Q-5) |
-| His "Hyper, …" always tries | It says "Didn't understand" | It tries where the Commands model has a measured score. On the free default, and on Luna until it has one, all stays as today |
+| `CLAUDE.md`, privacy boundary | Calendar and mail go to his model only for a briefing, summary, triage, question or reply draft; meeting text only to the cleanup and notes providers | Added: "When he asks Hyper for something no command does, what Hyper reads for it from anything connected (calendar, mail, to-dos, tickets, meeting notes, knowledge base) may go to the model set for the agent, for that request and its follow-ups only. A web search holds only its query, and never comes from a request that read any of it. At most three words of what was read in one connected service may be searched for in another, shown as it happens; never copied passages, addresses, phone numbers or keys, and never in a connector he added himself" (his "Todo lo conectado"; the last sentence only if he says yes to Q-5) |
+| His "Hyper, …" always tries | It says "Didn't understand" | It tries where the Commands model has a measured score. On the free default, and on Luna until it has one, all stays as today, except handing over by name |
+| "Asked for directly, it goes without asking" | His decision of 24 December | Kept when the request **opens** with it ("Hyper, pásale a Claude Code que …"). Said at the end ("… y pásaselo a Claude Code"), Hyper asks first, so that a reminder or a ticket that names Claude never opens it (Q-4) |
 | Questions about his own things | Go to Chat, which answers in one or two seconds and cannot look them up | Go to Hyper, which takes several seconds and shows each step |
 | #722 | Typed words with the name that fit no command go to Chat | They go to the agent where the door exists |
 | [Spec 507](../507-deep-runs-trial/spec.md) R-5 | Nothing starts a deep run but Enter on its card | Kept. A look-up he hands over by name shows that card, until he says otherwise (Q-4) |
@@ -423,3 +430,21 @@ Both said to fix what remained; each point was checked against the code and take
 | Critic 5 | No web in the first version, unsaid | Slice 11 is in the gate; R-3 |
 | Critic 6 | Two Marcos, two endings | `requests.json` |
 | Critic 8 | A second call to an unlabelled connector | R-26, AC-6 |
+
+### Third pass, new reviewers, the same day: CHANGE FIRST and FIX FIRST
+
+Only on the fixes above. All taken.
+
+| From | Finding | Answer |
+| --- | --- | --- |
+| Both | 12 of the 98 requests need the web and 6 are opened by code, so 90 % of 98 could not be reached; and the web's own wording was never measured | Note, 6.2; AC-10 again in slice 11 |
+| Both | "Said at the end, it asks first" departs from his words and was not said; the phrase alone had no task | Section 8, Q-4, R-36, AC-8 |
+| Both | Slice 5 could not prove AC-17 | Section 7 |
+| Critic | "A word or two" had no limit in code; the privacy text was looser than R-19 | R-19: three and six words; AC-7; section 8 |
+| Critic | The card seemed to invite Lucía | R-35, AC-24 |
+| Critic | A default repository or account could go unseen | R-32, AC-25 |
+| Critic | A direct hand-over works on the split path, and four places said nothing changes there | R-4, AC-11, AC-31, section 8 |
+| Architect | His own words would be refused, and reads that stay on the Mac were checked | R-19, AC-7 |
+| Architect | Which wins, the time he said or the one Hyper found | R-32a, AC-24a |
+| Architect | When the sources are stored; how long a thread that read mail is kept | R-22 |
+| Architect | The rule for several commands had no condition | R-5 |
