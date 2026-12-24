@@ -34,13 +34,14 @@ private struct ScreenFrame: @unchecked Sendable {
 private final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
     private let lock = NSLock()
     private var frames: [ScreenFrame] = []
+    /// The screen as last recorded, kept through a take that brings no frame.
+    private var last: ScreenFrame?
     private var recording = false
     private var error: Error?
 
     /// Starts a take; the screen as it was last recorded.
     func start() -> ScreenFrame? {
         lock.withLock {
-            let last = frames.last
             frames = []
             recording = true
             return last
@@ -50,10 +51,9 @@ private final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, 
     /// Ends the take: its frames, and why the stream stopped by itself, if it did.
     func stop() -> (frames: [ScreenFrame], error: Error?) {
         lock.withLock {
-            let taken = frames
-            frames = Array(taken.suffix(1))
             recording = false
-            return (taken, error)
+            defer { frames = [] }
+            return (frames, error)
         }
     }
 
@@ -76,8 +76,9 @@ private final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, 
         else { return }
         let time = CMSampleBufferGetPresentationTimeStamp(sample).seconds
         lock.withLock {
-            if !recording { frames = [] }
-            frames.append(ScreenFrame(time: time, image: image))
+            let frame = ScreenFrame(time: time, image: image)
+            last = frame
+            if recording { frames.append(frame) }
         }
     }
 }
@@ -97,11 +98,53 @@ final class QuickPanelMotionFrames: XCTestCase {
     private static let fewest = 8
     /// The same for the tab switch with Reduce motion, whose 100 ms fade is over sooner.
     private static let fewestFaint = 6
+    /// And in each take: one that shows no motion is a jump a person would see, whatever the others
+    /// show.
+    private static let fewestInTake = 2
+    /// The takes from this one on are watched: the main thread notes how the panel's content looks,
+    /// and a dot beside the panel changes in every frame, so the stream has one to send for each the
+    /// Mac draws. A motion missing there is the panel's; missing only in the others, the stream's.
+    private static let watchedFrom = 3
 
     /// A frame of a take, and how long after the command it was shown.
     private struct Shot {
         let ms: Int
         let image: CGImage
+    }
+
+    /// What a take notes about the panel beside its frames.
+    private struct Look {
+        let ms: Int
+        let opacity: Float
+        let scale: CGFloat
+    }
+
+    /// Chat with To do's count on its tab, as Rust sends it on every tab: without it the tabs are
+    /// built again and the switch has no motion.
+    private static func chat(countOf todo: [UInt8]) throws -> [UInt8] {
+        func object(_ bytes: [UInt8]) throws -> NSMutableDictionary {
+            try XCTUnwrap(JSONSerialization.jsonObject(with: Data(bytes), options: .mutableContainers) as? NSMutableDictionary)
+        }
+        let chat = try object(try model("v1-chat.json"))
+        chat["tabs"] = try object(todo)["tabs"]
+        return Array(try JSONSerialization.data(withJSONObject: chat))
+    }
+
+    /// A dot that changes colour all the time, drawn by the window server and not by this process.
+    private static func ticker(at origin: NSPoint) -> NSWindow {
+        let window = NSWindow(
+            contentRect: NSRect(origin: origin, size: CGSize(width: 16, height: 16)), styleMask: .borderless,
+            backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView?.wantsLayer = true
+        let change = CABasicAnimation(keyPath: "backgroundColor")
+        change.fromValue = CGColor(gray: 0, alpha: 1)
+        change.toValue = CGColor(gray: 1, alpha: 1)
+        change.duration = 1
+        change.autoreverses = true
+        change.repeatCount = .infinity
+        window.contentView?.layer?.add(change, forKey: "tick")
+        return window
     }
 
     private static func model(_ name: String) throws -> [UInt8] {
@@ -152,8 +195,8 @@ final class QuickPanelMotionFrames: XCTestCase {
         // Faster than the runner's display, so no frame is held back.
         config.minimumFrameInterval = CMTime(value: 1, timescale: 240)
         let recorder = ScreenRecorder()
-        let stream = SCStream(
-            filter: SCContentFilter(display: display, excludingWindows: []), configuration: config, delegate: recorder)
+        let filter = SCContentFilter(display: display, excludingWindows: [])
+        let stream = SCStream(filter: filter, configuration: config, delegate: recorder)
         try stream.addStreamOutput(recorder, type: .screen, sampleHandlerQueue: DispatchQueue(label: "frames"))
         try await stream.startCapture()
 
@@ -169,11 +212,13 @@ final class QuickPanelMotionFrames: XCTestCase {
             behind.backgroundColor = NSColor(cgColor: backdrop.color)
             _ = kept(behind)
             behind.orderFrontRegardless()
+            // In the region's corner, clear of the panel, its shadow and Hyper.
+            let ticker = kept(Self.ticker(at: NSPoint(x: region.minX + 4, y: region.minY + 4)))
             for reduced in [false, true] {
                 let c = kept(QuickPanelController(emit: { _, _ in }, geometry: nil, bubble: { bubble }))
                 c.takeKey = { _ in }
                 c.reduceMotion = { reduced }
-                let todo = try Self.model("v1-todo.json"), chat = try Self.model("v1-chat.json")
+                let todo = try Self.model("v1-todo.json"), chat = try Self.chat(countOf: todo)
                 let opened = PanelCommand.open(model: todo, frame: frame, side: 1, parented: true)
                 let motions: [(name: String, lasts: TimeInterval, command: PanelCommand)] = [
                     ("open", reduced ? QuickPanelShow.reduced : QuickPanelShow.open, opened),
@@ -182,6 +227,8 @@ final class QuickPanelMotionFrames: XCTestCase {
                 ]
                 var moving: [String: Int] = [:]
                 for n in 1...Self.takes {
+                    let watched = n >= Self.watchedFrom
+                    if watched { ticker.orderFrontRegardless() } else { ticker.orderOut(nil) }
                     for motion in motions {
                         // At rest.
                         try await Task.sleep(for: .seconds(0.5))
@@ -189,9 +236,24 @@ final class QuickPanelMotionFrames: XCTestCase {
                         let start = CACurrentMediaTime()
                         c.apply(motion.command)
                         c.panel?.panelView.rowList.reduceMotion = { reduced }
-                        try await Task.sleep(for: .seconds(Self.recorded))
+                        let applied = Int(((CACurrentMediaTime() - start) * 1000).rounded())
+                        var looks: [Look] = []
+                        if watched {
+                            while CACurrentMediaTime() - start < Self.recorded {
+                                if let layer = c.panel?.panelView.layer?.presentation() {
+                                    looks.append(Look(
+                                        ms: Int(((CACurrentMediaTime() - start) * 1000).rounded()),
+                                        opacity: layer.opacity, scale: layer.transform.m11))
+                                }
+                                try await Task.sleep(for: .milliseconds(8))
+                            }
+                        } else {
+                            try await Task.sleep(for: .seconds(Self.recorded))
+                        }
                         let (frames, error) = recorder.stop()
                         XCTAssertNil(error, "the stream stopped")
+                        // Whether the stream's last frame is what the screen shows.
+                        let screenNow = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
                         let shots = frames.map {
                             Shot(ms: Int((($0.time - start) * 1000).rounded()), image: $0.image)
                         }.filter { $0.ms >= 0 }
@@ -206,7 +268,21 @@ final class QuickPanelMotionFrames: XCTestCase {
                             shots, from: first, in: panelPixels, lasts: motion.lasts,
                             faint: reduced && motion.name == "tab")
                         moving[name, default: 0] += onItsWay.count
-                        print("motion-frames: \(name) take \(n): \(Int(motion.lasts * 1000)) ms long, on its way at \(onItsWay), all frames at \(shots.map(\.ms))")
+                        XCTAssertGreaterThanOrEqual(
+                            onItsWay.count, Self.fewestInTake, "\(name) take \(n): it shows no motion")
+                        print("motion-frames: \(name) take \(n): \(Int(motion.lasts * 1000)) ms long, on its way at \(onItsWay), all frames at \(shots.map(\.ms)), the command took \(applied) ms")
+                        if watched {
+                            print("motion-looks: \(name) take \(n): " + looks.map {
+                                String(format: "%d:%.2f/%.3f", $0.ms, $0.opacity, $0.scale)
+                            }.joined(separator: " "))
+                        }
+                        let lastSeen = try XCTUnwrap((shots.last?.image ?? first).cropping(to: panelPixels))
+                        let behindBy = OffscreenRender.difference(
+                            lastSeen, try XCTUnwrap(screenNow.cropping(to: panelPixels)))
+                        if behindBy > 0.001 {
+                            print("motion-stale: \(name) take \(n): the screen differs from the stream's last frame by \(behindBy)")
+                            try OffscreenRender.png(screenNow).write(to: out.appendingPathComponent("screen-\(name)-take\(n).png"))
+                        }
                         try Self.keep(shots, after: first, of: name, take: n, in: out)
                     }
                 }
@@ -215,6 +291,7 @@ final class QuickPanelMotionFrames: XCTestCase {
                     XCTAssertGreaterThanOrEqual(count, fewest, "\(name): too few frames show the motion")
                 }
             }
+            ticker.orderOut(nil)
             behind.orderOut(nil)
         }
         try await stream.stopCapture()
