@@ -566,6 +566,15 @@ verdict_is 0 "AC-8 (7.6): ⌘Z on a reopened task says so, and a second ⌘Z lea
 verdict_is 1 "AC-8 (7.6): no note after the failed ⌘Z is red" undo_gone "" "done"
 verdict_is 1 "AC-8 (7.6): a second ⌘Z that undid the tick again is red (the entry stayed)" undo_gone "Only a done task can be undone" open
 
+undo_page() { setup s3 > /dev/null && undo_page_verdict "$@"; }
+given="2026-11-27 2026-11-27 10:00"
+verdict_is 0 "#1345: Undo on the Commands page that leaves no day and no due time is green" undo_page "$given" undone "none none none"
+verdict_is 1 "#1345: a due time left after Undo is red" undo_page "$given" undone "$given"
+verdict_is 1 "#1345: a day left after Undo is red" undo_page "$given" undone "2026-11-27 none none"
+verdict_is 1 "#1345: a command that gave nothing is red (nothing measured)" undo_page "none none none" undone "none none none"
+verdict_is 1 "#1345: a command not undone is red" undo_page "$given" "done" "none none none"
+verdict_is 1 "#1345: a task not read is red" undo_page "" "" ""
+
 yesclick() { setup s3 > /dev/null && panel_yes_click_verdict "$@"; }
 verdict_is 0 "AC-8: a click on the offer's Yes that closed the issue once more is green" yesclick 1 2
 verdict_is 1 "AC-8: the Yes click sent but no close recorded is red" yesclick 1 1
@@ -1667,6 +1676,30 @@ for stored in laid block; do
     fail "the paragraphs test says $want for the $stored text (it printed: $(echo "$out" | tr '\n' ' '))"
   fi
 done
+# Spec 1049 slice 6 (R-15, R-40): the panel opens at the remembered size. <first> is the tree of
+# the first opening in a fresh data folder, <again> the tree after the size was saved through the
+# grip's own `resized` (`done`) and the app started again on the same folder.
+size_tree() { printf '{"depth":0,"role":"AXWindow","title":"Quick panel","frame":[100,200,%s,%s]}\n' "$2" "$3" > "$1"; }
+size_case() { # <want status> <first w h> <again w h | none>
+  local got=0
+  (
+    setup size > /dev/null
+    size_tree "$work/first.jsonl" "$2" "$3"
+    if [ "$4" = none ]; then : > "$work/again.jsonl"; else size_tree "$work/again.jsonl" "$4" "$5"; fi
+    panel_size_verdict "$work/first.jsonl" "$work/again.jsonl" 380 460
+  ) > /dev/null 2>&1 || got=$?
+  [ "$got" = "$1" ]
+}
+size_expect() { # <case> <size_case args...>
+  local name=$1
+  shift
+  if size_case "$@"; then pass "R-40: $name"; else fail "R-40: $name"; fi
+}
+size_expect "the remembered size after a restart is green" 0 420 520 380 460
+size_expect "the default size after a restart (today's app) is red" 1 420 520 420 520
+size_expect "a size 2 pt off the remembered one is red" 1 420 520 382 458
+size_expect "a first opening at another size than 420 by 520 is red" 1 380 460 380 460
+size_expect "no window read after the restart is red" 1 420 520 none
 # #1233 AC-3: the countdown is ok only complete, in order, without bars and at one width.
 count_looks() { # <jq change to the ten looks> <what follows them>
   jq -nc "[{kind:\"recording\",label:\"\",width:120,bars:true}]

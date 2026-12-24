@@ -818,6 +818,43 @@ pub fn follow(
     })
 }
 
+/// Spec 1049, 5.3 (R-38, R-39): the panel's frame while its grip asks for `wanted`, with Hyper's
+/// cell at `cell` and the panel at `frame` on `side`. The side never changes (no hop). The size is
+/// `wanted` within the minimum and the room on that side of Hyper, 12 pt inside the usable area
+/// of the screen under Hyper's middle (the minimum gives way where the room is smaller). The
+/// corner beside Hyper stays put: beside it, as [`follow`] lays the panel; straight above or
+/// below, the panel's edge on the side it leans to, or its middle when it is centred over Hyper,
+/// sliding the other way at the margin. `None` with no screen or no room.
+pub fn panel_resize(
+    cell: Rect,
+    frame: Rect,
+    side: PanelSide,
+    wanted: Size,
+    screens: &[Rect],
+) -> Option<Rect> {
+    // No hop (no time since one has passed): the side stays, the size is `wanted` within the
+    // minimum and the room there, and beside Hyper the corner next to it stays put.
+    let f = follow(cell, frame, side, wanted, screens, Some(0.0))?;
+    if !matches!(side, PanelSide::Above | PanelSide::Below) {
+        return Some(f.frame);
+    }
+    // Straight above or below, `follow` keeps the middle; a resize keeps the edge the panel leans
+    // to (`layout`'s fixed corner), or the middle when it is centred over Hyper.
+    let area = screens[screen_under(cell.centre(), screens)?];
+    let (w, middle, hyper) = (f.frame.width, frame.x + frame.width / 2.0, cell.centre().x);
+    let x = if (middle - hyper).abs() < 0.5 {
+        hyper - w / 2.0
+    } else if middle < hyper {
+        frame.right() - w
+    } else {
+        frame.x
+    };
+    Some(Rect {
+        x: x.min(area.right() - MARGIN - w).max(area.x + MARGIN),
+        ..f.frame
+    })
+}
+
 /// One axis of the panel beside Hyper during a drag: the room inside the margins (`lo`..`hi`),
 /// where the panel ends on the low side (left or up) and where it starts on the high side.
 #[derive(Debug, Clone, Copy)]
@@ -2552,5 +2589,70 @@ mod tests {
         };
         let f = follow(place.cell(), s.frame, s.side, saved, &AREAS, None).unwrap();
         assert_eq!(f.frame.size(), SHEET_DEFAULT);
+    }
+
+    /// Spec 1049 AC-5, 5.3 (spec 391 R-38, R-39): straight above or below Hyper, a resize keeps the panel's
+    /// edge on the side it leans to, or its middle when that is Hyper's (within half a point), and
+    /// slides the other way at the margin. It stays 8 pt from Hyper.
+    #[test]
+    fn panel_resize_over_hyper_keeps_the_edge_it_leans_to() {
+        // Hyper's middle is at 948.
+        let cell = Rect {
+            x: 900.0,
+            y: 800.0,
+            width: CELL,
+            height: CELL,
+        };
+        // Where the panel starts (420 wide), the width asked, where it starts then.
+        for (x, wanted, want) in [
+            (576.0, 500.0, 496.0), // leaning left: its right edge stays
+            (900.0, 500.0, 900.0), // leaning right: its left edge stays
+            (738.0, 500.0, 698.0), // centred: its middle stays
+            (738.5, 500.0, 738.5), // half a point off is leaning
+            (900.0, 700.0, 800.0), // the right margin
+            (576.0, 1100.0, 12.0), // the left margin
+        ] {
+            let frame = Rect {
+                x,
+                y: 272.0,
+                width: 420.0,
+                height: 520.0,
+            };
+            let size = Size {
+                width: wanted,
+                height: 450.0,
+            };
+            assert_eq!(
+                panel_resize(cell, frame, PanelSide::Above, size, &AREAS),
+                Some(Rect {
+                    x: want,
+                    y: 342.0,
+                    width: wanted,
+                    height: 450.0,
+                }),
+                "{x} at {wanted} wide"
+            );
+        }
+        // Below Hyper, the same along the edge: leaning left, its right edge stays.
+        let high = Rect { y: 100.0, ..cell };
+        let frame = Rect {
+            x: 576.0,
+            y: 204.0,
+            width: 420.0,
+            height: 520.0,
+        };
+        let size = Size {
+            width: 500.0,
+            height: 450.0,
+        };
+        assert_eq!(
+            panel_resize(high, frame, PanelSide::Below, size, &AREAS),
+            Some(Rect {
+                x: 496.0,
+                y: 204.0,
+                width: 500.0,
+                height: 450.0,
+            })
+        );
     }
 }
