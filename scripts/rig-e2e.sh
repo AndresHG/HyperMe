@@ -316,10 +316,6 @@ scenario() {
 # driver's session; the lib's reads (record, stores, config) follow its data folder. Fails when
 # the driver did not answer in 60 s.
 started=""
-# shellcheck disable=SC2329 # called through until_n
-ready() { wd GET /status | jq -e '.value.ready == true' > /dev/null 2>&1; }
-# shellcheck disable=SC2329 # called through until_n
-pill_up() { [ "$(js pill "return document.readyState")" = '"complete"' ]; }
 start_app() {
   local file
   if [ -n "$started" ]; then keep_keychain "$started"; fi
@@ -355,9 +351,7 @@ launch() {
   other_tools "$work/other-tools" "$work/other-tools.txt"
   env ${idle_env[@]+"${idle_env[@]}"} PATH="$work/other-tools:$PATH" HYPERME_PERF_LOG="$work/perf.log" HYPERME_NATIVE_PANEL=$native HYPERME_NO_WALKTHROUGH=1 HYPERME_RIG="$1" TAURI_WEBDRIVER_PORT=$port "$binary" >> "$work/app.out" 2>&1 &
   pid=$!
-  until_n 60 ready || return 1
-  session=$(wd POST /session '{"capabilities":{}}' | jq -r '.value.sessionId // empty')
-  until_n 30 pill_up || say "#   the pill's page did not say complete in 30 s"
+  driver_up || return 1
   baseline=$(windows)
   say "#   windows before Home: $baseline"
 }
