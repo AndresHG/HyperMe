@@ -95,6 +95,8 @@ final class QuickPanelMotionFrames: XCTestCase {
     /// Under this many frames with the panel on its way, a motion's takes together, they cannot
     /// show it.
     private static let fewest = 8
+    /// The same for the tab switch with Reduce motion, whose 100 ms fade is over sooner.
+    private static let fewestFaint = 6
 
     /// A frame of a take, and how long after the command it was shown.
     private struct Shot {
@@ -198,18 +200,19 @@ final class QuickPanelMotionFrames: XCTestCase {
                             XCTFail("\(name) take \(n): no frame at all")
                             continue
                         }
-                        // With Reduce motion a tab's content changes at once, and only the tab bar's
-                        // faint fade is left.
+                        // With Reduce motion a tab's content changes at once. What fades is the tab
+                        // bar's fill, 11 to 12 of 255 from its track, so it takes a finer comparison.
                         let onItsWay = try Self.moving(
                             shots, from: first, in: panelPixels, lasts: motion.lasts,
-                            atOnce: reduced && motion.name == "tab")
+                            faint: reduced && motion.name == "tab")
                         moving[name, default: 0] += onItsWay.count
                         print("motion-frames: \(name) take \(n): \(Int(motion.lasts * 1000)) ms long, on its way at \(onItsWay), all frames at \(shots.map(\.ms))")
                         try Self.keep(shots, after: first, of: name, take: n, in: out)
                     }
                 }
                 for (name, count) in moving {
-                    XCTAssertGreaterThanOrEqual(count, Self.fewest, "\(name): too few frames show the motion")
+                    let fewest = name.hasSuffix("tab-reduced") ? Self.fewestFaint : Self.fewest
+                    XCTAssertGreaterThanOrEqual(count, fewest, "\(name): too few frames show the motion")
                 }
             }
             behind.orderOut(nil)
@@ -217,11 +220,11 @@ final class QuickPanelMotionFrames: XCTestCase {
         try await stream.stopCapture()
     }
 
-    /// When the frames were shown that have the panel on its way: unlike before the command and, but
-    /// for a change that comes `atOnce`, unlike where it settled; no later than the motion `lasts`
-    /// after the first change.
+    /// When the frames were shown that have the panel on its way: unlike before the command and unlike
+    /// where it settled (by a finer measure when what moves is `faint`); no later than the motion
+    /// `lasts` after the first change.
     private static func moving(
-        _ shots: [Shot], from first: CGImage, in panel: CGRect, lasts: TimeInterval, atOnce: Bool
+        _ shots: [Shot], from first: CGImage, in panel: CGRect, lasts: TimeInterval, faint: Bool
     ) throws -> [Int] {
         guard let last = shots.last else { return [] }
         let before = try XCTUnwrap(first.cropping(to: panel)), settled = try XCTUnwrap(last.image.cropping(to: panel))
@@ -231,7 +234,8 @@ final class QuickPanelMotionFrames: XCTestCase {
             let image = try XCTUnwrap(shot.image.cropping(to: panel))
             guard OffscreenRender.difference(before, image) > 0.001 else { continue }
             from = from ?? shot.ms
-            if atOnce || OffscreenRender.difference(settled, image) > 0.001 { found.append(shot.ms) }
+            let channel = faint ? 2 : OffscreenRender.channelTolerance
+            if OffscreenRender.difference(settled, image, channel: channel) > 0.001 { found.append(shot.ms) }
         }
         return found
     }
