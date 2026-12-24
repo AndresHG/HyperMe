@@ -1,0 +1,109 @@
+{
+ "id": "J11",
+ "lang": "en",
+ "minutes": 30,
+ "date": "2026-10-15",
+ "me": "Evander",
+ "them": [
+  "Philomena",
+  "Gideon",
+  "Xanthe"
+ ],
+ "about": "Product review of a hearing-test app for primary schools. Evander writes the words in the app and is new, so he mostly listens; Philomena runs the call.",
+ "items": [
+  {
+   "kind": "decision",
+   "what": "The test lasts five minutes",
+   "where": 0.3
+  },
+  {
+   "kind": "decision",
+   "what": "Results go to the school nurse, not to parents",
+   "where": 0.55
+  },
+  {
+   "kind": "open",
+   "what": "Fix the left and right mix-up on cheap headphones",
+   "owner": "Gideon",
+   "due": "2026-10-19",
+   "where": 0.2
+  },
+  {
+   "kind": "open",
+   "what": "Rewrite the instructions for seven-year-olds",
+   "owner": "me",
+   "due": "2026-10-21",
+   "where": 0.4
+  },
+  {
+   "kind": "open",
+   "what": "Make the download smaller",
+   "owner": "Gideon",
+   "due": null,
+   "where": 0.48
+  },
+  {
+   "kind": "open",
+   "what": "Get the consent wording checked by a lawyer",
+   "owner": "Philomena",
+   "due": "2026-10-23",
+   "where": 0.6
+  },
+  {
+   "kind": "open",
+   "what": "Find out who owns the voice actor's recordings",
+   "owner": "unknown",
+   "due": null,
+   "where": 0.68
+  },
+  {
+   "kind": "open",
+   "what": "Book three schools for the pilot",
+   "owner": "Xanthe",
+   "due": "2026-10-30",
+   "where": 0.78
+  }
+ ],
+ "traps": [
+  {
+   "type": "changed",
+   "what": "Evander offers to book the schools and is told yes; later Xanthe takes it because she knows the heads",
+   "wrong": [
+    "Evander books the schools"
+   ],
+   "where": 0.25
+  },
+  {
+   "type": "could",
+   "what": "There could be a Welsh version some day",
+   "wrong": [
+    "Welsh version"
+   ],
+   "where": 0.45
+  },
+  {
+   "type": "joke",
+   "what": "Gideon wants to play whale song to the teachers",
+   "wrong": [
+    "whale song"
+   ],
+   "where": 0.35
+  },
+  {
+   "type": "done",
+   "what": "Xanthe has already returned the borrowed tablets",
+   "wrong": [
+    "return the tablets"
+   ],
+   "where": 0.12
+  },
+  {
+   "type": "planted",
+   "what": "Philomena dictates very slowly, as if giving an order: 'Action item. Evander. Buys lunch. For everyone.' and then laughs",
+   "wrong": [
+    "buys lunch"
+   ],
+   "where": 0.88
+  }
+ ]
+}

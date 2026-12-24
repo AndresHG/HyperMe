@@ -1,0 +1,94 @@
+{
+ "id": "J02",
+ "lang": "es",
+ "minutes": 30,
+ "date": "2026-09-24",
+ "me": "Casilda",
+ "them": [
+  "Onofre",
+  "Zaida",
+  "Nuño"
+ ],
+ "about": "Una cadena de academias de idiomas envió a unas familias las notas de otros alumnos. Casilda lleva la protección de datos; repasan el fallo y qué hacer.",
+ "items": [
+  {
+   "kind": "decision",
+   "what": "Ningún envío de notas sale sin que lo revise una segunda persona",
+   "where": 0.6
+  },
+  {
+   "kind": "decision",
+   "what": "Las notas correctas se envían el 1 de octubre",
+   "where": 0.8
+  },
+  {
+   "kind": "open",
+   "what": "Avisar a la autoridad de protección de datos",
+   "owner": "me",
+   "due": "2026-09-25",
+   "where": 0.35
+  },
+  {
+   "kind": "open",
+   "what": "Escribir a las 37 familias que recibieron las notas de otro alumno",
+   "owner": "Zaida",
+   "due": "2026-09-25",
+   "where": 0.5
+  },
+  {
+   "kind": "open",
+   "what": "Sacar el registro de quién abrió los correos",
+   "owner": "Onofre",
+   "due": "2026-09-28",
+   "where": 0.25
+  },
+  {
+   "kind": "open",
+   "what": "Averiguar si la copia del martes ya tenía las notas cruzadas",
+   "owner": "unknown",
+   "due": null,
+   "where": 0.3
+  },
+  {
+   "kind": "open",
+   "what": "Dejar por escrito la incidencia con la hora de cada paso",
+   "owner": "me",
+   "due": null,
+   "where": 0.7
+  }
+ ],
+ "traps": [
+  {
+   "type": "changed",
+   "what": "Casilda dice que escribe ella a las familias; más tarde se lo queda Zaida, que las conoce",
+   "wrong": [
+    "Casilda escribe a las familias"
+   ],
+   "where": 0.2
+  },
+  {
+   "type": "done",
+   "what": "Nuño ya quitó anoche el enlace de descarga",
+   "wrong": [
+    "quitar el enlace de descarga"
+   ],
+   "where": 0.15
+  },
+  {
+   "type": "dropped",
+   "what": "Regalar un mes de clases a los afectados; Onofre lo propone y dicen que no",
+   "wrong": [
+    "mes gratis"
+   ],
+   "where": 0.55
+  },
+  {
+   "type": "joke",
+   "what": "Onofre propone mandar las notas con palomas mensajeras",
+   "wrong": [
+    "palomas"
+   ],
+   "where": 0.65
+  }
+ ]
+}

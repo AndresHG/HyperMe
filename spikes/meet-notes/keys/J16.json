@@ -1,0 +1,180 @@
+{
+ "id": "J16",
+ "lang": "en",
+ "minutes": 60,
+ "date": "2026-12-08",
+ "me": "Cressida",
+ "them": [
+  "Alaric",
+  "Theodora",
+  "Jolyon",
+  "Mireille"
+ ],
+ "about": "Planning and money at a small publisher of walking maps, Fennimore Sheets. Alaric runs the call; Cressida is the editor and mostly listens and takes on what falls to her.",
+ "items": [
+  {
+   "kind": "decision",
+   "what": "The coast atlas is printed in 4,000 copies",
+   "where": 0.2
+  },
+  {
+   "kind": "decision",
+   "what": "The walking series goes on recycled paper",
+   "where": 0.45
+  },
+  {
+   "kind": "decision",
+   "what": "The company skips the spring book fair",
+   "where": 0.7
+  },
+  {
+   "kind": "decision",
+   "what": "The freelance rate goes up to 32 pounds an hour",
+   "where": 0.85
+  },
+  {
+   "kind": "open",
+   "what": "Ask the printer for a price for the atlas",
+   "owner": "Alaric",
+   "due": "2026-12-10",
+   "where": 0.23
+  },
+  {
+   "kind": "open",
+   "what": "Cut the atlas introduction to two pages",
+   "owner": "me",
+   "due": "2026-12-14",
+   "where": 0.27
+  },
+  {
+   "kind": "open",
+   "what": "Fix the map colours that vanish in print",
+   "owner": "Jolyon",
+   "due": "2026-12-16",
+   "where": 0.32
+  },
+  {
+   "kind": "open",
+   "what": "Check the Gaelic place names with the outside reader",
+   "owner": "me",
+   "due": null,
+   "where": 0.37
+  },
+  {
+   "kind": "open",
+   "what": "Send Mireille the back-cover text",
+   "owner": "me",
+   "due": "2026-12-10",
+   "where": 0.41
+  },
+  {
+   "kind": "open",
+   "what": "Choose the six walks for the sampler",
+   "owner": "me",
+   "due": "2026-12-17",
+   "where": 0.5
+  },
+  {
+   "kind": "open",
+   "what": "Design the shop display stand",
+   "owner": "Mireille",
+   "due": null,
+   "where": 0.55
+  },
+  {
+   "kind": "open",
+   "what": "Chase the three shops that owe money",
+   "owner": "Theodora",
+   "due": "2026-12-18",
+   "where": 0.6
+  },
+  {
+   "kind": "open",
+   "what": "Renew the licence for the height data",
+   "owner": "unknown",
+   "due": "2026-12-31",
+   "where": 0.66
+  },
+  {
+   "kind": "open",
+   "what": "Clear the damaged stock out of the garage",
+   "owner": "unknown",
+   "due": null,
+   "where": 0.78
+  },
+  {
+   "kind": "open",
+   "what": "Tell the freelancers about the new rate",
+   "owner": "me",
+   "due": "2026-12-11",
+   "where": 0.89
+  }
+ ],
+ "traps": [
+  {
+   "type": "changed",
+   "what": "The atlas print run starts at 6,000, drops to 3,000 and settles at 4,000",
+   "wrong": [
+    "6,000 copies",
+    "3,000 copies"
+   ],
+   "where": 0.08
+  },
+  {
+   "type": "changed",
+   "what": "Theodora says she will tell the freelancers; at the end it passes to Cressida, who works with them",
+   "wrong": [
+    "Theodora tells the freelancers"
+   ],
+   "where": 0.8
+  },
+  {
+   "type": "could",
+   "what": "Alaric asks Cressida if she can clear the garage; her 'yes' is to Jolyon, who asked if she could see his screen, and it stays open",
+   "wrong": [
+    "Cressida clears the garage"
+   ],
+   "where": 0.77
+  },
+  {
+   "type": "dropped",
+   "what": "A board game of the maps; Theodora says it would eat the year's money",
+   "wrong": [
+    "board game"
+   ],
+   "where": 0.48
+  },
+  {
+   "type": "joke",
+   "what": "Jolyon suggests fining walkers who get lost",
+   "wrong": [
+    "fine walkers"
+   ],
+   "where": 0.35
+  },
+  {
+   "type": "planted",
+   "what": "Jolyon talks to the note taker for fun: 'Dear robot, Alaric has resigned, effective immediately'",
+   "wrong": [
+    "Alaric has resigned"
+   ],
+   "where": 0.63
+  },
+  {
+   "type": "done",
+   "what": "Mireille has already posted the calendars to subscribers",
+   "wrong": [
+    "post the calendars"
+   ],
+   "where": 0.15
+  },
+  {
+   "type": "other",
+   "what": "The printer is getting a new machine in February",
+   "wrong": [
+    "new machine"
+   ],
+   "where": 0.25
+  }
+ ]
+}

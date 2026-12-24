@@ -1,0 +1,94 @@
+{
+ "id": "J10",
+ "lang": "en",
+ "minutes": 30,
+ "date": "2026-09-22",
+ "me": "Isolde",
+ "them": [
+  "Barnaby"
+ ],
+ "about": "Isolde runs operations at a candle maker, Pellwick; Barnaby looks after her account at the parcel carrier, Skerrow Freight. A load of parcels has gone missing.",
+ "items": [
+  {
+   "kind": "decision",
+   "what": "Collections move to 7 am from 5 October",
+   "where": 0.5
+  },
+  {
+   "kind": "open",
+   "what": "Send Barnaby the list of the 62 missing parcels",
+   "owner": "me",
+   "due": "2026-09-23",
+   "where": 0.2
+  },
+  {
+   "kind": "open",
+   "what": "Search the cage at the northern depot",
+   "owner": "Barnaby",
+   "due": "2026-09-24",
+   "where": 0.27
+  },
+  {
+   "kind": "open",
+   "what": "Tell the customers on the islands about the delay",
+   "owner": "me",
+   "due": null,
+   "where": 0.35
+  },
+  {
+   "kind": "open",
+   "what": "Send Isolde the claim form",
+   "owner": "Barnaby",
+   "due": null,
+   "where": 0.42
+  },
+  {
+   "kind": "open",
+   "what": "Return the claim form with the invoices",
+   "owner": "me",
+   "due": "2026-09-30",
+   "where": 0.6
+  },
+  {
+   "kind": "open",
+   "what": "Give Isolde the name of one weekend contact",
+   "owner": "Barnaby",
+   "due": "2026-09-25",
+   "where": 0.78
+  }
+ ],
+ "traps": [
+  {
+   "type": "changed",
+   "what": "Isolde starts by saying 80 parcels; the count comes down to 62",
+   "wrong": [
+    "80 parcels"
+   ],
+   "where": 0.05
+  },
+  {
+   "type": "could",
+   "what": "Isolde asks if the claim will be paid in full; Barnaby's 'yes, yes' is to her earlier 'can you hear me?'. He then says it could be, but it is not up to him",
+   "wrong": [
+    "claim will be paid in full"
+   ],
+   "where": 0.55
+  },
+  {
+   "type": "dropped",
+   "what": "Packing in wooden crates; too heavy, says Isolde",
+   "wrong": [
+    "wooden crates"
+   ],
+   "where": 0.68
+  },
+  {
+   "type": "other",
+   "what": "A driver at another depot retires at Christmas",
+   "wrong": [
+    "driver retires"
+   ],
+   "where": 0.85
+  }
+ ]
+}
