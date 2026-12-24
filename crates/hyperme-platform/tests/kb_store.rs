@@ -914,54 +914,77 @@ fn a_duplicated_page_file() {
     assert!(store.read(copy).unwrap().contains("- two ^fnew000002"));
 }
 
-/// AC-10, R-22: what an undone merge leaves on the page, since the user moved or edited it, is said
-/// line by line; with nothing left, nothing is said.
+/// AC-10, R-22: after a merge is undone, every line that was not on the page before it is named,
+/// with whether it is known to have come with the merge; with nothing left, nothing is named. The
+/// same when it is asked again, as after a stop.
 #[test]
 fn an_undo_says_what_stayed() {
-    let gone = "---\nid: g\ntype: person\n---\n# Gone\n\nMet in Lisbon.\nLikes tea.\n\n## Now\n- b two ^fbbbbbbbbb\n";
-    let two = "- b two ^fbbbbbbbbb";
+    let gone = "---\nid: g\ntype: person\n---\n# Gone\n\nMet in Lisbon.\nLikes tea.\n\n## Now\n- b two · told ^fbbbbbbbbb\n- a - b ^fccccccccc\n";
+    let two = "- b two · told ^fbbbbbbbbb";
     let from = "\n## From Gone\n";
+    // Its lines that stay, and after `|` the ones the user wrote or changed.
     for (n, (was, now, stayed)) in [
-        ("", "", vec![]),
+        ("", "", ""),
         // Under another heading, further in, or in a block of code: the fact is on both pages.
-        (two, "## Mine\n- b two ^fbbbbbbbbb", vec![two]),
         (
             two,
-            "- mine\n  - b two ^fbbbbbbbbb",
-            vec!["- b two ^fbbbbbbbbb"],
+            "## Mine\n- b two · told ^fbbbbbbbbb",
+            "- b two · told ^fbbbbbbbbb;- a - b ^fccccccccc|## Mine",
+        ),
+        (
+            two,
+            "- mine\n  - b two · told ^fbbbbbbbbb",
+            "- b two · told ^fbbbbbbbbb|- mine",
+        ),
+        (
+            "- a - b ^fccccccccc\n",
+            "```\n- a - b ^fccccccccc\n```\n",
+            "- a - b ^fccccccccc|",
         ),
         // The text of the other page, with a word changed, a line typed in it, or its heading gone.
-        ("Lisbon", "Porto", vec!["Likes tea.", "## From Gone"]),
+        ("Lisbon", "Porto", "## From Gone;Likes tea.|Met in Porto."),
         (
             "Lisbon.\n",
             "Lisbon.\nmine\n",
-            vec!["Likes tea.", "## From Gone", "Met in Lisbon."],
+            "## From Gone;Met in Lisbon.;Likes tea.|mine",
         ),
-        (from, "\n", vec!["Likes tea.", "Met in Lisbon."]),
+        (from, "\n", "Met in Lisbon.;Likes tea.|"),
         // Copied, and only one of the two is taken away.
         (
-            two,
-            "- b two ^fbbbbbbbbb\n\n## Mine\n- b two ^fbbbbbbbbb",
-            vec![two],
+            "\n## Notes\n",
+            "\n## Notes\n- b two · told ^fbbbbbbbbb\n",
+            "- b two · told ^fbbbbbbbbb|",
         ),
         (
-            "# A page\n",
-            "# A page\n\n## From Gone\n\nMet in Lisbon.\nLikes tea.\n",
-            vec!["## From Gone", "Met in Lisbon.", "Likes tea."],
+            "\n## Notes\n",
+            "\n## Notes\n- b two · told\n",
+            "- b two · told|",
         ),
-        // The same words with no id, when the fact itself was taken away, may be the user's own.
-        ("\n## Notes\n", "\n## Notes\n- b two\n", vec![]),
-        // The id rubbed out, or with a full stop after it.
-        (two, "- b two", vec!["- b two"]),
-        (two, "- b two ^fbbbbbbbbb.", vec!["- b two ^fbbbbbbbbb."]),
+        (
+            "\n## Notes\n",
+            "\n## Notes\nMet in Lisbon.\n",
+            "Met in Lisbon.|",
+        ),
+        // The id rubbed out, whole or in part, alone or with the words before it.
+        (two, "- b two · told", "- b two · told|"),
+        (two, "- b two", "|- b two"),
+        (two, "- b two · told ^fbbb", "|- b two · told ^fbbb"),
+        (
+            two,
+            "- b two · told (^fbbbbbbbbb).",
+            "- b two · told (^fbbbbbbbbb).|",
+        ),
+        ("- a - b ^fccccccccc", "- a - b", "- a - b|"),
         // One line of the text moved above its heading.
         (
             "\n## From Gone\n\nMet in Lisbon.\n",
             "Met in Lisbon.\n\n## From Gone\n\n",
-            vec!["Likes tea.", "Met in Lisbon.", "## From Gone"],
+            "Met in Lisbon.;## From Gone;Likes tea.|",
         ),
+        // A fact learned since is no news, and has an id of its own.
+        (two, "- b two · told ^fbbbbbbbbb\n- new ^fnew000001", ""),
         // A smaller heading moves nothing.
-        (two, "### Mine\n- b two ^fbbbbbbbbb", vec![]),
+        (two, "### Mine\n- b two · told ^fbbbbbbbbb", "|### Mine"),
     ]
     .into_iter()
     .enumerate()
@@ -981,9 +1004,22 @@ fn an_undo_says_what_stayed() {
         std::fs::write(root.join(ALEX), one.replacen(was, now, 1)).unwrap();
 
         let done = store.commit(&undo(&merged, "c2", "")).unwrap();
-        let said: Vec<_> = done.stayed.iter().map(|s| s.line.as_str()).collect();
-        assert_eq!(said, stayed, "{now}");
+        let said = |brought| {
+            let lines = done.stayed.iter().filter(|s| s.brought == brought);
+            lines.map(|s| s.line.as_str()).collect::<Vec<_>>().join(";")
+        };
+        assert_eq!(
+            format!("{}|{}", said(true), said(false)).trim_matches('|'),
+            stayed.trim_matches('|'),
+            "{now}"
+        );
+        assert_eq!(
+            said(true).is_empty(),
+            stayed.is_empty() || stayed.starts_with('|'),
+            "{now}"
+        );
         assert!(done.stayed.iter().all(|s| s.path == ALEX) && done.left.is_empty());
+        assert_eq!(store.stayed(&undo(&merged, "c2", "")), done.stayed);
         if now == was {
             assert_eq!(store.read(ALEX).unwrap(), keep);
         }

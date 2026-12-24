@@ -11,6 +11,7 @@ use std::io::{BufRead, BufReader, Read as _, Seek as _, SeekFrom, Write as _};
 use std::path::{Component, Path, PathBuf};
 
 use hyperme_core::knowledge::change::{Change, NewPage, PageEdit, PagePart};
+use hyperme_core::knowledge::merge;
 use hyperme_core::knowledge::page::{self, Applied, BrokenHeader};
 use hyperme_core::safe_write;
 use serde_json::{Value, json};
@@ -145,8 +146,8 @@ pub struct Done {
     /// since, deleted or locked the page, or has one of their own at a new page's name. Theirs
     /// stays, that part of the change is not saved, and the caller says so.
     pub left: Vec<String>,
-    /// Lines the change was to take away and that are still on their page, where the user moved or
-    /// edited them. They stay, and the caller says which: an undone merge has them on both pages.
+    /// After an undo, the lines on its pages that were not there before what it undid, and the
+    /// caller says which: see [`KnowledgeStore::stayed`].
     pub stayed: Vec<Stayed>,
 }
 
@@ -154,6 +155,8 @@ pub struct Done {
 pub struct Stayed {
     pub path: String,
     pub line: String,
+    /// It says what the undone change brought; otherwise the user wrote or changed it since.
+    pub brought: bool,
 }
 
 enum Wrote {
@@ -477,7 +480,7 @@ impl<D: Disk> KnowledgeStore<D> {
             let wrote = if homeless {
                 Wrote::Left
             } else {
-                self.write_edit(edit, &mut done.stayed).map_err(open)?
+                self.write_edit(edit).map_err(open)?
             };
             done.note(edit.path(), wrote);
         }
@@ -493,7 +496,31 @@ impl<D: Disk> KnowledgeStore<D> {
         }
         self.log(&json!({ "done": change.id, "left": done.left }))
             .map_err(|e| open(StoreError::Disk(e)))?;
+        done.stayed = self.stayed(change);
         Ok(done)
+    }
+
+    /// What an undo leaves on the pages it took something from. It only reads them, so it can be
+    /// asked again at any time, as after a stop. A page that cannot be read is in `Done::left`.
+    pub fn stayed(&self, undo: &Change) -> Vec<Stayed> {
+        let mut pages: Vec<(&str, &str)> = Vec::new();
+        for edit in edits(undo).filter(|edit| edit.takes_away()) {
+            if !pages.iter().any(|(id, _)| *id == edit.page()) {
+                pages.push((edit.page(), edit.path()));
+            }
+        }
+        let mut all = Vec::new();
+        for (id, at) in pages {
+            let Ok((path, text)) = self.find(id, at) else {
+                continue;
+            };
+            all.extend(merge::stayed(undo, &text).iter().map(|left| Stayed {
+                path: path.clone(),
+                line: left.line.to_owned(),
+                brought: left.brought,
+            }));
+        }
+        all
     }
 
     fn write_new(&mut self, new: &NewPage) -> Result<Wrote, StoreError> {
@@ -544,11 +571,7 @@ impl<D: Disk> KnowledgeStore<D> {
         }
     }
 
-    fn write_edit(
-        &mut self,
-        edit: Edit<'_>,
-        stayed: &mut Vec<Stayed>,
-    ) -> Result<Wrote, StoreError> {
+    fn write_edit(&mut self, edit: Edit<'_>) -> Result<Wrote, StoreError> {
         loop {
             let (path, text) = match self.find(edit.page(), edit.path()) {
                 Ok(found) => found,
@@ -560,10 +583,7 @@ impl<D: Disk> KnowledgeStore<D> {
             };
             let new = match edit.apply(&text) {
                 Ok(Applied::Changed(new)) => new,
-                Ok(Applied::Already) => {
-                    stayed.extend(edit.still_on(&path, &text, false));
-                    return Ok(Wrote::Already);
-                }
+                Ok(Applied::Already) => return Ok(Wrote::Already),
                 Ok(Applied::Theirs | Applied::Hidden) | Err(_) => return Ok(Wrote::Left),
             };
             let Ok(file) = self.checked(&path) else {
@@ -572,10 +592,7 @@ impl<D: Disk> KnowledgeStore<D> {
             // Saved in an editor since it was read: read it again (R-4).
             let same = || std::fs::read(&file).is_ok_and(|now| now == text.as_bytes());
             match self.disk.replace(&file, new.as_bytes(), &same) {
-                Ok(true) => {
-                    stayed.extend(edit.still_on(&path, &new, true));
-                    return Ok(Wrote::Now);
-                }
+                Ok(true) => return Ok(Wrote::Now),
                 Ok(false) => {}
                 Err(e) if is_the_pages_own(&e) => return Ok(Wrote::Left),
                 Err(e) => return Err(StoreError::Disk(e)),
@@ -739,23 +756,18 @@ impl<'a> Edit<'a> {
         }
     }
 
+    fn takes_away(self) -> bool {
+        match self {
+            Self::Line(edit) => edit.edit.to.is_none(),
+            Self::Part(edit) => edit.edit.to.is_none(),
+        }
+    }
+
     fn apply(self, text: &str) -> Result<Applied, BrokenHeader> {
         match self {
             Self::Line(edit) => page::apply(text, &edit.edit),
             Self::Part(edit) => page::apply_part(text, &edit.edit),
         }
-    }
-
-    fn still_on(self, path: &str, text: &str, gone: bool) -> Vec<Stayed> {
-        let lines = match self {
-            Self::Line(edit) => page::line_still_on(text, &edit.edit, gone),
-            Self::Part(edit) => page::part_still_on(text, &edit.edit, gone),
-        };
-        let stayed = |line: &str| Stayed {
-            path: path.to_owned(),
-            line: line.to_owned(),
-        };
-        lines.into_iter().map(stayed).collect()
     }
 }
 

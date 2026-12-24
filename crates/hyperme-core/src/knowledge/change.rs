@@ -28,6 +28,10 @@ pub struct Change {
     /// The change this one takes back, with what that one struck.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub undoes: Option<String>,
+    /// The lines the kept page had before a merge, as marks of their words: what is there after its
+    /// undo and is not among them came with the merge or since.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub had: Option<Vec<String>>,
 }
 
 /// What the log knows of a new fact and its line does not say (R-9). When it was learned is the

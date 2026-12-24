@@ -2,7 +2,7 @@
 
 use hyperme_core::knowledge::change::Change;
 use hyperme_core::knowledge::fact::{Fact, FactKind, Page, tell, undo};
-use hyperme_core::knowledge::merge::{merge, new_page};
+use hyperme_core::knowledge::merge::{merge, new_page, stayed};
 use hyperme_core::knowledge::page::{
     Applied, Kind, Part, PartEdit, apply, apply_part, facts, header,
 };
@@ -221,7 +221,8 @@ fn what_is_typed_below_the_other_text_stays_a_line() {
 
 /// AC-10: any two pages, made of parts at random, are as they were to the byte once their merge is
 /// undone, also when the undo is done twice over, as after a crash. What the user wrote in between is
-/// on lines of its own, and no fact of theirs stops being one.
+/// on lines of its own, and no fact of theirs stops being one. Whatever they wrote, copied or moved,
+/// each line that was not there before the merge is named, and no other.
 #[test]
 fn any_merge_undone() {
     let mut seed = 20_261_224_u64;
@@ -297,12 +298,14 @@ fn any_merge_undone() {
         let end = if keep.contains("\r\n") { "\r\n" } else { "\n" };
         let mut typed = Vec::new();
         for n in 0..1 + roll(3) {
-            let line = match roll(6) {
+            let line = match roll(8) {
                 0 => "## History".to_owned(),
                 1 => format!("## Mine {n}"),
                 2 => format!("### Mine {n}"),
                 3 => "### From other pages".to_owned(),
                 4 => format!("typed {n}"),
+                5 => "- likes tea".to_owned(),
+                6 => "x Met in Lisbon.".to_owned(),
                 _ => format!("- typed {n} ^u{n}aaaaaaaa"),
             };
             let ends: Vec<_> = theirs.match_indices('\n').map(|(at, _)| at + 1).collect();
@@ -328,6 +331,22 @@ fn any_merge_undone() {
             let least = count(&keep) + typed.iter().filter(|t| *t == line).count();
             assert!(count(&left) >= least, "{line:?} {}", show());
         }
+        let body = |t: &str| t.match_indices("---").nth(1).unwrap().0 + 3;
+        let mut before: Vec<_> = keep[body(&keep)..].lines().map(str::trim).collect();
+        let mut new: Vec<_> = left[body(&left)..].lines().map(str::trim).collect();
+        new.retain(|l| {
+            let known = before.iter().position(|b| b == l);
+            let since = l.contains(" ^u") || l.is_empty() || *l == "```";
+            let part = matches!(*l, "## Now" | "## History");
+            known.map(|at| before.swap_remove(at)).is_none() && !since && !part
+        });
+        let mut named: Vec<_> = stayed(&undo(&change, "c2", ""), &left)
+            .iter()
+            .map(|s| s.line)
+            .collect();
+        new.sort_unstable();
+        named.sort_unstable();
+        assert_eq!(named, new, "{}", show());
         let own = |t: &str| -> Vec<_> {
             let of = |id: &String| id.starts_with(['k', 'u']);
             let own = facts(t).into_iter().filter(|(id, _)| of(id));
@@ -339,6 +358,7 @@ fn any_merge_undone() {
         let back = undo(&change, "c2", "");
         let two = step(one.clone(), &back);
         assert_eq!(two, keep, "{case} {gone:?} {one:?}");
+        assert_eq!(stayed(&back, &two), [], "{case}");
         assert_eq!(step(two.clone(), &back), keep, "{case} twice {gone:?}");
         assert_eq!(
             step(two, &undo(&back, "c3", "")),

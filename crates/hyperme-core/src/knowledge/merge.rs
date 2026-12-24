@@ -2,7 +2,7 @@
 //! takes away a page, and both are for the moment after the user's yes on a card.
 
 use super::change::{Change, NewPage, PageEdit, PagePart};
-use super::fact::Page;
+use super::fact::{Page, fingerprint};
 use super::page::{self, Applied, Header, Kind, LineEdit, Part, PartEdit};
 use super::who::{PARTICLES, words};
 
@@ -64,6 +64,7 @@ pub fn merge(keep: Page<'_>, gone: Page<'_>, id: &str, at: &str) -> Option<Chang
             path: gone.path.into(),
             text: gone.text.into(),
         }],
+        had: Some(own_lines(keep.text).map(mark).collect()),
         ..Change::default()
     };
     let mut there = page::facts(keep.text);
@@ -179,6 +180,60 @@ pub fn merge(keep: Page<'_>, gone: Page<'_>, id: &str, at: &str) -> Option<Chang
         part(Part::End, None, text);
     }
     Some(change)
+}
+
+/// The lines of a page below its header that say something. The headings of the two parts do not.
+fn own_lines(text: &str) -> impl Iterator<Item = &str> {
+    let says = |l: &&str| l.contains(|c: char| c.is_alphanumeric() || !c.is_ascii());
+    let lines = page::body(text).lines().map(str::trim);
+    lines.filter(says).filter(|l| !page::is_part(l))
+}
+
+/// Kept in the log in place of a line, so that Forget has nothing of it to take away.
+fn mark(line: &str) -> String {
+    fingerprint(line)[..16].to_owned()
+}
+
+/// A line without the id of its fact.
+fn without_id(line: &str) -> &str {
+    page::fact_id(line).map_or(line, |id| &line[..line.len() - id.len() - 1])
+}
+
+/// A line on a page after an undo that was not there before what was undone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Stayed<'a> {
+    pub line: &'a str,
+    /// It says what the undone change brought. Otherwise the user wrote it since, or changed the
+    /// words of one it brought: which of the two cannot be told.
+    pub brought: bool,
+}
+
+/// What is left on a page after `undo`. It is asked of the page as it is, and not of what the undo
+/// did, so that nothing has to be foreseen: every line that was not there before the merge, but for
+/// facts learned since, which have an id of their own. Of a change that is no merge, where what was
+/// there before is not known, the lines with the id of a fact it took away.
+pub fn stayed<'a>(undo: &Change, text: &'a str) -> Vec<Stayed<'a>> {
+    let gone = undo.edits.iter().filter(|e| e.edit.to.is_none());
+    let ids: Vec<_> = gone.map(|e| format!("^{}", e.edit.fact)).collect();
+    let ends = undo.parts.iter().filter(|p| p.edit.part == Part::End);
+    let ends = ends.filter_map(|p| p.edit.from.as_deref());
+    let theirs = undo.new_pages.iter().map(|page| page.text.as_str());
+    let theirs = theirs.chain(ends).flat_map(own_lines);
+    let theirs: Vec<_> = theirs.map(|line| mark(without_id(line))).collect();
+    let mut had = undo.had.clone();
+    let left = own_lines(text).filter_map(|line| {
+        let mut brought = ids.iter().any(|id| line.contains(id));
+        if !brought {
+            let had = had.as_mut()?;
+            if let Some(at) = had.iter().position(|had| *had == mark(line)) {
+                had.swap_remove(at);
+                return None;
+            }
+            brought = theirs.contains(&mark(without_id(line)));
+        }
+        (brought || page::fact_id(line).is_none()).then_some(Stayed { line, brought })
+    });
+    left.collect()
 }
 
 /// Whether a title can be what somebody is called, and is not a sentence.

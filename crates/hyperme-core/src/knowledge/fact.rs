@@ -310,6 +310,7 @@ pub fn undo(change: &Change, id: &str, at: &str) -> Change {
         parts: change.parts.iter().rev().map(part).collect(),
         gone_pages: change.new_pages.iter().filter(|_| again).cloned().collect(),
         undoes: Some(change.id.clone()),
+        had: change.had.clone(),
         ..Change::default()
     }
 }

@@ -64,53 +64,6 @@ impl OneOrMany {
     }
 }
 
-/// The lines of a fact that is to go and that are still on a page: under another heading, further
-/// in, in a block of code, or a copy. With `gone`, one was just taken away, and only the id tells a
-/// copy from the user's own words; without it the same words count too, for an id rubbed out.
-pub fn line_still_on<'a>(text: &'a str, edit: &LineEdit, gone: bool) -> Vec<&'a str> {
-    let (Some(from), None) = (&edit.from, &edit.to) else {
-        return Vec::new();
-    };
-    let id = format!("^{}", edit.fact);
-    let is_id = |w: &str| w.trim_end_matches(|c: char| !c.is_alphanumeric()) == id;
-    let words = |l: &'a str| {
-        l.split_whitespace()
-            .filter(|w| !matches!(*w, "-" | "*" | "+"))
-    };
-    let was: Vec<_> = from
-        .line
-        .split_whitespace()
-        .skip(1)
-        .filter(|w| !is_id(w))
-        .collect();
-    let has = |l: &&'a str| words(l).any(is_id) || (!gone && words(l).eq(was.iter().copied()));
-    text.lines().filter(has).map(str::trim).collect()
-}
-
-/// The lines of a text that is to go and are still on a page, each once. With `gone`, it was just
-/// taken away whole, and what is left is a copy only if its heading is there. One of the user's own
-/// with the same words is among them, since they cannot be told apart.
-pub fn part_still_on<'a>(text: &'a str, edit: &PartEdit, gone: bool) -> Vec<&'a str> {
-    let (Part::End, Some(from), None) = (&edit.part, &edit.from, &edit.to) else {
-        return Vec::new();
-    };
-    let was: Vec<_> = from
-        .lines()
-        .map(str::trim)
-        .filter(|l| !l.is_empty())
-        .collect();
-    let mut still = Vec::new();
-    for line in text.lines().map(str::trim) {
-        if was.contains(&line) && !still.contains(&line) {
-            still.push(line);
-        }
-    }
-    if gone && !was.first().is_some_and(|heading| still.contains(heading)) {
-        still.clear();
-    }
-    still
-}
-
 /// The header cannot be read, so nothing is written to the page (R-4). Says no word of the page.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BrokenHeader;
@@ -218,6 +171,18 @@ fn split_header(text: &str) -> Option<(&str, usize)> {
         at += line.len();
     }
     None
+}
+
+/// The heading of one of the two parts, which HyperMe makes when a fact needs it.
+pub(super) fn is_part(line: &str) -> bool {
+    [Section::Now, Section::History]
+        .iter()
+        .any(|part| part.heading() == bare(line))
+}
+
+/// A page without its header.
+pub(super) fn body(text: &str) -> &str {
+    split_header(text).map_or(text, |(_, at)| &text[at..])
 }
 
 /// A line without its ending and without spaces after it.
