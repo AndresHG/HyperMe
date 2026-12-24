@@ -236,7 +236,7 @@ read again against the new line between `answer` and `work_it_out`.
 | Commands right, with the door against without | The 95 % paired interval does not reach 2 points lower |
 | Dictations taken by the agent | At most 1 of the 94 |
 | Agent requests that reach it | At least 72 of the 80. The 4 with two things are also listed apart, to read, with no mark |
-| Web questions that go where the description says | At least 9 of the 10 that are only a question. `web-5` also asks for an event, so either place is right |
+| Web questions that go where the description says | At least 9 of the 10 that are only a question. `web-5` also asks for a to-do, so either place is right |
 | Time of the same request | Median at most 50 ms higher, p90 at most 100 ms: a small cost, not none |
 
 ### 6.3 Its cost (estimate; nothing runs without the owner's yes)
@@ -326,12 +326,13 @@ free default nothing changes but handing over by name.
 
 ## 10. For other threads
 
-- **Knowledge base.** What the agent may read there and what its threads may teach was agreed with that session on 24 December (spec, R-49 and R-50). Three points
+- **Knowledge base.** What the agent may read there and what its threads may teach was agreed with that session on 24 December (spec, R-49 and R-50). Four points
   are the owner's, before 0.6 and not before 0.5:
-  - **A. The agent as a reader.** His "Todo lo conectado" covers it, but he was not asked about private facts, nor told that "draft a mail with what we agreed" is refused at first.
+  - **A. The agent as a reader.** His "Todo lo conectado" covers it, but he was not asked about private facts, nor told that at first, once it has read the knowledge base, Hyper can propose only a to-do: "draft a mail with what we agreed" is refused, and so are a ticket and an event.
     Recommended: yes, private facts only about whoever he names.
   - **B. Sessions of his own agents.** V-8 lets them teach without asking. Recommended: only his own words in them teach. It narrows his decision.
   - **C. "Remember that", said of an answer that came from a ticket or a connected tool.** V-8 does not list them. Recommended: yes, through the card only.
+  - **D. Threads with Hyper that read his mail or calendar.** V-8 lets Chat teach without asking. Recommended: there, only a complete "Hyper, remember …" saves at once; the rest goes to the card.
 - **Deep runs.** Spec 507 R-5 starts a run only from Enter on its start card. The owner's "goes without asking" could change that
   for a run he asks for by name; Q-4 asks him.
 - **Settings for Sonnet.** The catalogue's Sonnet entry uses `between_tools`, which Sonnet 5.6 refuses

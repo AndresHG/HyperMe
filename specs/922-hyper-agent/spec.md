@@ -197,16 +197,17 @@ its source and its label.
 
 ### The knowledge base, from 0.6 (slice 13)
 
-Agreed with the knowledge base's session on 24 December 2026. [Its spec](https://github.com/AndresHG/hyperme/pull/1228) owns both rules and
-says them in full; until it has the reader "Hyper's own agent", approved by the owner, the agent gets nothing from it.
+Agreed with the knowledge base's session on 24 December 2026, as a proposal for 0.6: approving this spec does not approve them (section 8). [Its spec](https://github.com/AndresHG/hyperme/pull/1228)
+will own both rules; until it says them, this is the only text, and until the owner approves the reader "Hyper's own agent" there, the agent gets nothing from it.
 
 - **R-49.** What the agent may read: current facts; past ones when asked; private ones only about a person he names in this request, or about himself when he asks about
-  himself. From then on the whole **thread** has no web and no tool that may reach it, and nothing from the knowledge base goes into a hand-over. A search in any connected service may
-  hold only words he said or words of an item read there. The only change it may propose is a to-do that stays on the Mac and uses no private fact: no draft,
-  ticket or event. The thread and the to-do store the id of every fact sent, so follow-ups pass the gate again and Forget finds them.
+  himself. From then on the whole **thread** has no web and no tool that may reach it, and nothing from the knowledge base goes into a hand-over or a deep run. In a search in any connected
+  service R-19 still applies, with its three words reduced to none: only his own words, dates worked out from them, and words of an item read there that are in nothing read elsewhere.
+  The only change it may propose is a to-do that stays on the Mac (no draft, ticket or event), and none once a private fact was sent in the thread.
+  The thread and the to-do store the id of every fact sent, so follow-ups pass the gate again and Forget finds them. Reading such a to-do later counts as reading the knowledge base.
 - **R-50.** What a thread may teach: its answers and what it read teach nothing by themselves. A complete "Hyper, remember …" in his own words saves at once, and that call gets
-  only that sentence. In a thread that read mail or calendar, or whose sources are unknown, anything else goes to the accept card with its source, and so does
-  "remember that", pointing at an answer.
+  nothing of the thread. "Remember that", pointing at an answer, goes to the accept card with its source, in any agent thread. In a thread that read mail or calendar, or whose
+  sources are unknown, so does anything else.
 
 ### Model, time and cost
 
@@ -346,6 +347,7 @@ The spec cannot make these by itself.
 | "Asked for directly, it goes without asking" | His decision of 24 December | Kept when the request **opens** with it ("Hyper, pásale a Claude Code que …"). Said at the end ("… y pásaselo a Claude Code"), Hyper asks first, so that a reminder or a ticket that names Claude never opens it (Q-4) |
 | Questions about his own things | Go to Chat, which answers in one or two seconds and cannot look them up | Go to Hyper, which takes several seconds and shows each step |
 | #722 | Typed words with the name that fit no command go to Chat | They go to the agent where the door exists |
+| `docs/VISION.md` V-8 (0.6, not decided by approving this spec) | What he tells Hyper, and Chat, teach the knowledge base without asking | R-49 and R-50 wait for his answers to points A to D of the note's section 10 |
 | [Spec 507](../507-deep-runs-trial/spec.md) R-5 | Nothing starts a deep run but Enter on its card | Kept. A look-up he hands over by name shows that card, until he says otherwise (Q-4) |
 
 ## 9. Prior art and reuse
@@ -463,4 +465,5 @@ Only on the fixes above. All taken.
 | Architect | When the sources are stored; how long a thread that read mail is kept | R-22 |
 | Architect | The rule for several commands had no condition | R-5 |
 
-**The same reviewers on those answers:** FITS, and FIX FIRST for one line (three words in a request or six). Taken: three, and R-19 says what counts as a word.
+**The same reviewers on those answers:** FITS, and FIX FIRST for one line (three words in a request or six). Taken: three, and R-19 says what counts as a word. Then, on that and on R-49 and R-50: **FITS and MERGE**. Their
+last notes, all wording that makes a rule clearer or stricter, are in the text.
