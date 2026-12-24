@@ -93,7 +93,8 @@ never a piece. `who` is empty when the source does not know: a meeting of 0.4 kn
 | `knowledge/change.rs` | `Detail` gets its source, and the fact it may replace or conflict with | Two fields |
 | `hyperme-core/src/mail/filter.rs` | R-72, R-74. Pure. The no-reply rule moves here from `sync.rs` | New; its own pull request may go first |
 | `hyperme-platform/src/intake_store.rs` | `knowledge.sqlite3`: reads and waiting facts (R-60, R-61, R-65), with `secure_delete`. A file of its own, since nothing joins it to the to-dos and it holds the most private words there are | New |
-| `src-tauri` | The runner (R-69) and the adapters | The runner with a fake model; adapters later |
+| `hyperme-platform/src/learning.rs` | One read of one source, whatever its kind (R-59, R-69): may it now, one request, may it still, save. The app gives it the switches, whether the user is busy, the model with its price, and the limits | New, tested with an invented model |
+| `src-tauri` | When to call it (a mail thread quiet for some hours), the settings and the adapters | Later |
 
 **No trait for an adapter.** Each is a function that returns a `Source`; they have nothing else in common. **No new crate.** The model is called through `LanguageModel`, with the one tool required.
 
@@ -101,7 +102,7 @@ never a piece. `who` is empty when the source does not know: a meeting of 0.4 kn
 for saved when its page was locked, and an undo could fail for ever once a page of it was deleted. A second review found five more, two of them opened by those fixes, and a verifier found that "Dr Alex" linked in silence to the only Alex known and that several ways of
 writing a password were not cut. All are put right, each with a test.
 
-**Not built, for whoever wires a source:** the runner (R-69) and the second look at the switches (R-59); reading a source again when the user asks (R-60): today the store refuses the same read twice; and, for the mail adapter,
+**Not built, for whoever wires a source:** when a source is quiet enough to be read (R-69); reading a source again when the user asks (R-60): today the store refuses the same read twice; and, for the mail adapter,
 a message the user forwards: what is under it was written by somebody else, so it must not count as his (R-77).
 
 **To do first, in what is there:** #1344 merged. A struck fact now counts only for its page (K-13). When two pages of one person are merged, what was struck on the page that goes is struck on the one that stays.
