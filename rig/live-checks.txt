@@ -98,6 +98,8 @@ live::panel_click_outside
 # Issue 561, spec 1049 AC-9 (slice 5): with the panel opened over the fixture by a real click (not
 # key), a dictation's words are pasted into the fixture's field, not only copied.
 live::panel_dictation_pastes
+# #1266 AC-6: the same with the app's main thread held for 2 s from the start of the paste.
+live::panel_dictation_pastes_while_busy
 # Issue 561, spec 1049 AC-10 (slice 5): with the rig saying the native panel is key, a dictation
 # for the fixture is only copied: its field stays empty.
 live::panel_key_holds_the_paste
