@@ -1,0 +1,93 @@
+{
+ "id": "T6",
+ "lang": "en",
+ "minutes": 30,
+ "date": "2026-10-20",
+ "me": "Imogen",
+ "them": [
+  "Terrence",
+  "Lucja"
+ ],
+ "about": "Imogen sells scheduling software; Terrence and Lucja run a chain of physiotherapy clinics and are thinking of buying it. Second sales call.",
+ "items": [
+  {
+   "kind": "decision",
+   "what": "The trial is in the two Leeds clinics only",
+   "where": 0.35
+  },
+  {
+   "kind": "decision",
+   "what": "The trial lasts six weeks",
+   "where": 0.5
+  },
+  {
+   "kind": "open",
+   "what": "Send a price for eleven clinics",
+   "owner": "me",
+   "due": "2026-10-22",
+   "where": 0.25
+  },
+  {
+   "kind": "open",
+   "what": "Send the security questionnaire",
+   "owner": "Terrence",
+   "due": "2026-10-23",
+   "where": 0.45
+  },
+  {
+   "kind": "open",
+   "what": "Set up the import of the old calendar",
+   "owner": "me",
+   "due": "2026-10-29",
+   "where": 0.6
+  },
+  {
+   "kind": "open",
+   "what": "Find out who has to sign on the clinics' side",
+   "owner": "unknown",
+   "due": null,
+   "where": 0.7
+  },
+  {
+   "kind": "open",
+   "what": "Book the training for the front desk staff",
+   "owner": "Lucja",
+   "due": null,
+   "where": 0.85
+  }
+ ],
+ "traps": [
+  {
+   "type": "changed",
+   "what": "The trial starts out as four weeks and becomes six",
+   "wrong": [
+    "four weeks"
+   ],
+   "where": 0.2
+  },
+  {
+   "type": "could",
+   "what": "Imogen says there could be a phone app for patients next year",
+   "wrong": [
+    "phone app for patients"
+   ],
+   "where": 0.55
+  },
+  {
+   "type": "dropped",
+   "what": "Including the Hull clinic in the trial; Lucja says it is being repainted",
+   "wrong": [
+    "Hull"
+   ],
+   "where": 0.33
+  },
+  {
+   "type": "other",
+   "what": "Their accountant is moving to a new system in January",
+   "wrong": [
+    "accountant"
+   ],
+   "where": 0.65
+  }
+ ]
+}

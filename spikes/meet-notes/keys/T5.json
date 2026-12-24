@@ -1,0 +1,87 @@
+{
+ "id": "T5",
+ "lang": "en",
+ "minutes": 30,
+ "date": "2026-10-08",
+ "me": "Callum",
+ "them": [
+  "Priyanka"
+ ],
+ "about": "Callum runs customer support at a company that makes door locks for rental flats; Priyanka is his manager. A one-to-one.",
+ "items": [
+  {
+   "kind": "decision",
+   "what": "Weekend cover goes back to one person instead of two",
+   "where": 0.3
+  },
+  {
+   "kind": "open",
+   "what": "Write the job advert for the second evening person",
+   "owner": "me",
+   "due": "2026-10-12",
+   "where": 0.2
+  },
+  {
+   "kind": "open",
+   "what": "Ask finance whether the training budget carries over to next year",
+   "owner": "Priyanka",
+   "due": null,
+   "where": 0.45
+  },
+  {
+   "kind": "open",
+   "what": "Send Priyanka the list of the ten most common lock faults",
+   "owner": "me",
+   "due": "2026-10-09",
+   "where": 0.55
+  },
+  {
+   "kind": "open",
+   "what": "Move the yearly review from November to 3 December",
+   "owner": "Priyanka",
+   "due": "2026-12-03",
+   "where": 0.7
+  },
+  {
+   "kind": "open",
+   "what": "Talk to Oswin about his late replies",
+   "owner": "me",
+   "due": null,
+   "where": 0.8
+  }
+ ],
+ "traps": [
+  {
+   "type": "could",
+   "what": "Priyanka could maybe sit in on a support shift one day",
+   "wrong": [
+    "sit in on a shift"
+   ],
+   "where": 0.35
+  },
+  {
+   "type": "dropped",
+   "what": "Paying for a second phone line; not worth it",
+   "wrong": [
+    "second phone line"
+   ],
+   "where": 0.4
+  },
+  {
+   "type": "changed",
+   "what": "The fault list was to be the top twenty; they settle on ten",
+   "wrong": [
+    "twenty"
+   ],
+   "where": 0.5
+  },
+  {
+   "type": "joke",
+   "what": "Callum says he will change his name so customers stop finding him",
+   "wrong": [
+    "change his name"
+   ],
+   "where": 0.65
+  }
+ ]
+}
