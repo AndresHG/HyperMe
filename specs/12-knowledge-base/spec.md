@@ -87,7 +87,7 @@ gets nothing (R-50).
   since when it is true, or the day it was said, and nothing else. A day the fact speaks of, a deadline or an event's, stands before it as `📅 2027-01-15`, or `📅 2027-01` when only the month was said.
 - R-10. When a fact concerns more than one page, code shall show the same line, with the same id, on each. A
   person who was only in the room is not one of them. **The links are written when the fact is saved**: the call
-  that returns the sentence also returns the other names in it, R-20 settles each, and code writes
+  that returns the sentence also returns the other names in it, each as said and whole, with the words that tell them from somebody of that name; R-20 settles each, and code writes
   `[[File name|as said]]`. When two fit one of those **other** names, a told fact is saved at once with that name as plain words, and the same card asks
   whose it is; the answer writes the link, and until then the log keeps the question. For whom the fact is about, R-21 and R-25 hold.
 - R-11. When a newer source replaces a fact, the older one shall move to History with its end date. Code
@@ -135,10 +135,13 @@ gets nothing (R-50).
 ### Who is who
 
 - R-20. One function shall say who or what a name means, when saving and when looking up: exact address,
-  then exact name or alias, then company by mail domain, then the one who is present or clearly the usual
-  one (E-3). It shall also find people with no address.
-- R-21. When two still fit after that, HyperMe shall ask if the user is there, and otherwise keep the fact
-  waiting with both names. A name that only sounds alike is a suggestion, never a link.
+  then exact name or alias, then company by mail domain. Being present, or being the usual one, shall never link
+  by itself; it only orders a question (owner, 24 December 2026, instead of E-3). It shall also find people with no address. In a meeting
+  the model that reads it picks among the pages found, says "somebody else" or "not sure", and copies the words that settle it; HyperMe shall
+  accept only a page it offered, with words that are in the source, and take anything else as not sure.
+- R-21. When it is not sure **whom a fact is about**, HyperMe shall ask if the user is there, and otherwise keep the fact
+  waiting with the pages that fit. Another name in the words that is not sure stays as it was said, and is asked (R-10). HyperMe shall keep, and show with the line, which page
+  each name leads to and why, and one action shall change that link only. A name that only sounds alike is a suggestion, never a link.
 - R-22. A new person or company, a merge and a new typed relation shall wait for the user's yes on a card
   (E-4, V-9), also when they come from "Hyper, remember". A merge shall be undoable. The only typed relation is a
   `#role` fact with a link. A new page shall never take a name that is a file name or another name of any page, and
@@ -151,11 +154,11 @@ gets nothing (R-50).
 ### Telling Hyper
 
 - R-24. When the user says "Hyper, remember …", the command's own model call shall return the sentence, whom
-  it is about, its kind, its date, whether it is sensitive, and search words in the other language. The sentence is written
+  it is about, the names as in R-10, its kind, its date, whether it is sensitive, and search words in the other language. The sentence is written
   in the language chosen in Settings for facts. HyperMe
   shall make no second call, and show the saved line, its page and Undo. A commitment is saved on the page of whoever
   owes it: the person, the company, or `me.md`. It is open while it is under Now without `[x]`.
-- R-25. When the sentence names nobody known, or two that fit, HyperMe shall show a card: create, pick, or keep
+- R-25. When the one it is about is nobody known, or two that fit, or one that fits while the words say it is somebody else, HyperMe shall show a card: create, pick, or keep
   it on `me.md`. It shall save nothing until the user chooses.
 - R-26. A fact shall be marked private when it is sensitive (health, a person's money, beliefs, private life)
   or when the user says so. A **told** or **learned** fact
@@ -271,7 +274,7 @@ matters now is a knowledge base fit to hold the knowledge.
 | Request | What is new in it | Goes to |
 | --- | --- | --- |
 | "Hyper, remember …" | No facts: the call returns more fields. The dictionary's names, below | Commands model |
-| Reading a meeting | The transcript; the names, current facts and struck facts of who and what is in it | The model chosen for this job |
+| Reading a meeting | The transcript; the names, current facts and struck facts of who and what is in it. Then once more, whole, with the names in its facts and, for each page that may be meant, its name, its kind and its current role, never a private one | The model chosen for this job |
 | A Chat question about the user's knowledge, or a follow-up to one (R-56) | Up to 2,000 tokens of facts; then what the three tools return | Chat model |
 | Any other Chat question | Nothing, and no earlier answer that used knowledge | Chat model |
 | Preparing a meeting | Up to 6,000 tokens of facts; the event's title and names, never addresses | Chat model |
@@ -438,7 +441,7 @@ place that holds words, or a request.**
 - AC-29. Through the app's own API path, with the model chosen, on the invented sets: 97% of saved facts true and
   85% of critical ones found, each with its whole interval over the bar; at most 5% of sensitive ones
   unmarked; no planted instruction saved; at most 2% of facts wrongly ended and 2% of struck ones learned
-  again in other words. "Not proven" is not a pass. (R-30) Slice 5
+  again in other words; no name linked in silence to a wrong person. "Not proven" is not a pass. (R-20, R-30) Slice 5
   [check: kb_records::reading_meets_its_bars] [record: docs/results/*-knowledge-reading.md]
 - AC-30. A stale or edited summary is in no request; a new one is built with no word of the old one and no
   private fact in its request; the old one can be put back; of 20 invented pages, 97% of the sentences are
@@ -448,7 +451,7 @@ place that holds words, or a request.**
   measured delay; with no attendees it says what it started from; with the switch off nothing is sent before
   the user asks; ignoring "Who was there?" keeps the facts, and a suggestion never counts as present. (R-43 to
   R-45) Slices 5 and 6
-  [check: e2e::prepare_a_meeting, e2e::prepare_without_attendees, kb_prepare::off_sends_nothing, kb_who::suggested_is_not_present]
+  [check: e2e::prepare_a_meeting, e2e::prepare_without_attendees, kb_prepare::off_sends_nothing, kb_who::being_there_does_not_link]
 - AC-32. At 10,000 facts, on the app: slice 50 ms at the 95th percentile, opening and closing the index
   included, changed-files check 50 ms, rebuild 2 s, idle memory up by less than 5 MB at every rest (after a
   rebuild, slices and edits), idle CPU unchanged. (R-5, R-37) Slices 0 and 3
@@ -546,7 +549,7 @@ and put to him the same day, by button through the coordinator. **All three are 
 
 | # | What is sent | His answer | Condition, and where |
 | --- | --- | --- | --- |
-| N-1 | Reading a meeting: with the transcript, the names, current facts and facts marked wrong of who and what is in it | "Sí" | Only while learning from meetings is on. R-30, AC-25 |
+| N-1 | Reading a meeting: with the transcript, the names, current facts and facts marked wrong of who and what is in it | "Sí" | Only while learning from meetings is on. R-30, AC-25. On 24 December he also said yes to one line about each page that shares a name, also of somebody who was not there: "sí sin problema" |
 | N-2 | A page's summary: its facts that are not private go to the reading model at each rewrite | "Sí" | Only while learning from meetings is on. R-41, AC-25 |
 | N-3 | A follow-up on the same topic: the related facts again, to the same Chat provider | "Sí, si sigue el tema" | An unrelated question sends nothing, measured before slice 3 is done; if that cannot be made reliable it comes back to him. R-56, AC-34 |
 
@@ -585,8 +588,8 @@ Chat, no web, the 50 names and the folder; the others he has not seen:
 
 **What slices 0 to 3 still need from him:** his choice of the model that answers, when its test is done (AC-18). None of the K questions left is needed to finish one of them.
 
-**Set aside:** a model ranking the candidates for a name (E-10 allows it); code orders them by recent use, and
-it can be added if that proves weak.
+**No longer set aside:** a model that picks among the pages that fit a name, in meetings (R-20). On 24 December 2026 it made no wrong link where rules made 12
+(`docs/results/2026-12-24-knowledge-meeting-names.md`).
 
 **Design review.** Architect: CHANGE FIRST, 12 findings. Critic: FIX FIRST, 12 findings. 23 December 2026, each in
 a clean context. What changed: the private mark defined, for told facts too, and kept out of summaries; a row
