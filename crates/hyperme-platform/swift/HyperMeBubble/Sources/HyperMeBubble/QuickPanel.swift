@@ -631,7 +631,8 @@ final class QuickPanelView: NSView {
     /// Runs `motion` on `layer` for `time` on the rows' clock, then takes it off (5.8).
     private func run(_ motion: CAAnimation, on layer: CALayer?, key: String, for time: TimeInterval) {
         motion.duration = time
-        // A frame drawn before the motion's first moment shows its start, not its end (#1243).
+        // Holds the motion's start should a frame be drawn before it begins. In 3 of 16 recorded
+        // switches one frame showed the end first; whether this is why is not known (#1243).
         motion.fillMode = .backwards
         layer?.add(motion, forKey: key)
         tabEnds.append(rowList.schedule(time) { [weak layer] in layer?.removeAnimation(forKey: key) })
