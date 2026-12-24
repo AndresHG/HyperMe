@@ -71,6 +71,12 @@ pub struct Link {
     pub why: Option<String>,
 }
 
+impl std::fmt::Debug for Link {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Link").finish_non_exhaustive()
+    }
+}
+
 /// What came in, the newest first.
 pub fn list<D: Disk>(store: &KnowledgeStore<D>) -> Result<Vec<Row>, Why> {
     // Each fact as it came, and what was settled of its names since, the last word last.
