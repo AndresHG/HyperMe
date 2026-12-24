@@ -4,12 +4,14 @@
 //
 // Compiled only with `HYPERME_SWIFT_MOTION_FRAMES=1`, which the "Approve images" workflow sets
 // (`-f which=motions`), and run only on a GitHub-hosted Mac: it opens windows on the screen and
-// records it. It judges no look. It is red when the recording cannot show a motion: too few frames,
-// or no panel in them.
+// records it. It judges no look. It is red when the recording cannot show a motion: too few frames
+// with the panel on its way.
 //
-// Written to HYPER_FRAMES_OUT: every frame, `<backdrop>-<motion>-<ms since the command>-take<n>.png`,
-// and one sheet for each motion with the frames of all its takes in order of that time,
-// `sheet-<backdrop>-<motion>.png`.
+// Written to HYPER_FRAMES_OUT, for each take of each motion: its frames,
+// `<backdrop>-<motion>-take<n>-<ms since the command>.png`, and a sheet of them in order,
+// `sheet-<backdrop>-<motion>-take<n>.png`. The takes are never mixed: a motion starts when Core
+// Animation commits it, a frame or more after the command and not the same in every take, so mixed
+// frames would show a bounce that is not there.
 //
 // The stream's set-up (up to 240 frames a second, read on its own queue) follows `rig-windows pixels`
 // of #1201, which measures one window without its shadow and keeps no picture.
@@ -27,17 +29,31 @@ private struct ScreenFrame: @unchecked Sendable {
     let image: CGImage
 }
 
-/// Keeps each new frame of the stream; its callbacks come on the stream's own queue.
+/// Keeps each new frame of a take, and between takes only the last one: a still screen sends none.
+/// The stream's callbacks come on its own queue.
 private final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
     private let lock = NSLock()
     private var frames: [ScreenFrame] = []
+    private var recording = false
     private var error: Error?
 
-    /// The frames since the last call, and why the stream stopped by itself, if it did.
-    func take() -> (frames: [ScreenFrame], error: Error?) {
+    /// Starts a take; the screen as it was last recorded.
+    func start() -> ScreenFrame? {
         lock.withLock {
-            defer { frames = [] }
-            return (frames, error)
+            let last = frames.last
+            frames = []
+            recording = true
+            return last
+        }
+    }
+
+    /// Ends the take: its frames, and why the stream stopped by itself, if it did.
+    func stop() -> (frames: [ScreenFrame], error: Error?) {
+        lock.withLock {
+            let taken = frames
+            frames = Array(taken.suffix(1))
+            recording = false
+            return (taken, error)
         }
     }
 
@@ -59,7 +75,10 @@ private final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, 
             let image = context.makeImage()
         else { return }
         let time = CMSampleBufferGetPresentationTimeStamp(sample).seconds
-        lock.withLock { frames.append(ScreenFrame(time: time, image: image)) }
+        lock.withLock {
+            if !recording { frames = [] }
+            frames.append(ScreenFrame(time: time, image: image))
+        }
     }
 }
 
@@ -70,24 +89,17 @@ final class QuickPanelMotionFrames: XCTestCase {
     private static let margin: CGFloat = 60
     /// How long each motion is recorded, from its command: the motion, and the shadow's return.
     private static let recorded: TimeInterval = 0.5
-    /// The runner's display skips frames at times, 33 to 48 ms (the results of #1201), so a motion of
-    /// 140 ms may show in 4 or 5. Each is recorded this many times, and all its frames are kept.
+    /// The runner's display skips frames at times, 33 to 48 ms and more (#1201, its results at
+    /// 0693d8f), so a motion of 140 ms may show in 4 or 5. Each is recorded this many times.
     private static let takes = 4
-    /// Under this many frames while a motion runs, its takes together, they cannot show it.
+    /// Under this many frames with the panel on its way, a motion's takes together, they cannot
+    /// show it.
     private static let fewest = 8
 
-    /// A frame of a motion: in which take, and how long after its command.
+    /// A frame of a take, and how long after the command it was shown.
     private struct Shot {
-        let take: Int
         let ms: Int
         let image: CGImage
-    }
-
-    /// A motion's takes: the last frame before the first one, and every frame since their commands.
-    private struct Recording {
-        let before: ScreenFrame?
-        let lasts: TimeInterval
-        var shots: [Shot] = []
     }
 
     private static func model(_ name: String) throws -> [UInt8] {
@@ -104,7 +116,8 @@ final class QuickPanelMotionFrames: XCTestCase {
         let out = URL(fileURLWithPath: try XCTUnwrap(env["HYPER_FRAMES_OUT"], "HYPER_FRAMES_OUT is not set"))
         try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
 
-        _ = NSApplication.shared
+        // As the app itself, and the rig's own windows.
+        NSApplication.shared.setActivationPolicy(.accessory)
         let screen = try XCTUnwrap(NSScreen.screens.first)
         let bubble = kept(BubbleController(emit: { _ in }))
         // Up and to the left of Hyper, 8 pt away: the panel opens from its bottom right corner. The
@@ -142,8 +155,12 @@ final class QuickPanelMotionFrames: XCTestCase {
         try stream.addStreamOutput(recorder, type: .screen, sampleHandlerQueue: DispatchQueue(label: "frames"))
         try await stream.startCapture()
 
-        // The screen as last recorded: a still screen sends no frame.
-        var seen: ScreenFrame?
+        // The panel's own pixels, at the top left of the recording. Hyper, which moves by itself, is
+        // outside them.
+        let scale = screen.backingScaleFactor
+        let panelPixels = CGRect(
+            x: Self.margin * scale, y: Self.margin * scale,
+            width: Self.panelSize.width * scale, height: Self.panelSize.height * scale)
         for backdrop in Backdrop.allCases {
             let behind = NSWindow(contentRect: region, styleMask: .borderless, backing: .buffered, defer: false)
             behind.isReleasedWhenClosed = false
@@ -161,51 +178,72 @@ final class QuickPanelMotionFrames: XCTestCase {
                     ("tab", reduced ? QuickPanelMotion.reducedFade : Tokens.Motion.base, .update(chat)),
                     ("close", reduced ? QuickPanelShow.reduced : QuickPanelShow.close, .close(cause: 0)),
                 ]
-                var recordings: [String: Recording] = [:]
+                var moving: [String: Int] = [:]
                 for n in 1...Self.takes {
                     for motion in motions {
-                        // At rest, and the frames of what came before are done with.
+                        // At rest.
                         try await Task.sleep(for: .seconds(0.5))
-                        let before = recorder.take().frames.last ?? seen
+                        let before = recorder.start()
                         let start = CACurrentMediaTime()
                         c.apply(motion.command)
                         c.panel?.panelView.rowList.reduceMotion = { reduced }
                         try await Task.sleep(for: .seconds(Self.recorded))
-                        let (frames, error) = recorder.take()
+                        let (frames, error) = recorder.stop()
                         XCTAssertNil(error, "the stream stopped")
-                        seen = frames.last ?? before
                         let shots = frames.map {
-                            Shot(take: n, ms: Int((($0.time - start) * 1000).rounded()), image: $0.image)
+                            Shot(ms: Int((($0.time - start) * 1000).rounded()), image: $0.image)
                         }.filter { $0.ms >= 0 }
                         let name = "\(backdrop.rawValue)-\(motion.name)\(reduced ? "-reduced" : "")"
-                        print("motion-frames: \(name) take \(n): \(Int(motion.lasts * 1000)) ms long, frames at \(shots.map(\.ms))")
-                        recordings[name, default: Recording(before: before, lasts: motion.lasts)].shots += shots
+                        guard let first = before?.image ?? shots.first?.image else {
+                            XCTFail("\(name) take \(n): no frame at all")
+                            continue
+                        }
+                        // With Reduce motion a tab's content changes at once, and only the tab bar's
+                        // faint fade is left.
+                        let onItsWay = try Self.moving(
+                            shots, from: first, in: panelPixels, lasts: motion.lasts,
+                            atOnce: reduced && motion.name == "tab")
+                        moving[name, default: 0] += onItsWay.count
+                        print("motion-frames: \(name) take \(n): \(Int(motion.lasts * 1000)) ms long, on its way at \(onItsWay), all frames at \(shots.map(\.ms))")
+                        try Self.keep(shots, after: first, of: name, take: n, in: out)
                     }
                 }
-                for (name, recording) in recordings { try keep(recording, of: name, in: out) }
+                for (name, count) in moving {
+                    XCTAssertGreaterThanOrEqual(count, Self.fewest, "\(name): too few frames show the motion")
+                }
             }
             behind.orderOut(nil)
         }
         try await stream.stopCapture()
     }
 
-    /// Writes a motion's frames and their sheet, the last frame before the motion first, and checks
-    /// that they can show it.
-    private func keep(_ recording: Recording, of name: String, in out: URL) throws {
-        let shots = recording.shots.sorted { ($0.ms, $0.take) < ($1.ms, $1.take) }
+    /// When the frames were shown that have the panel on its way: unlike before the command and, but
+    /// for a change that comes `atOnce`, unlike where it settled; no later than the motion `lasts`
+    /// after the first change.
+    private static func moving(
+        _ shots: [Shot], from first: CGImage, in panel: CGRect, lasts: TimeInterval, atOnce: Bool
+    ) throws -> [Int] {
+        guard let last = shots.last else { return [] }
+        let before = try XCTUnwrap(first.cropping(to: panel)), settled = try XCTUnwrap(last.image.cropping(to: panel))
+        var from: Int?, found: [Int] = []
+        for shot in shots {
+            if let from, Double(shot.ms - from) > lasts * 1000 { break }
+            let image = try XCTUnwrap(shot.image.cropping(to: panel))
+            guard OffscreenRender.difference(before, image) > 0.001 else { continue }
+            from = from ?? shot.ms
+            if atOnce || OffscreenRender.difference(settled, image) > 0.001 { found.append(shot.ms) }
+        }
+        return found
+    }
+
+    /// Writes a take's frames and their sheet, the screen before the command first.
+    private static func keep(_ shots: [Shot], after first: CGImage, of name: String, take: Int, in out: URL) throws {
         for s in shots {
-            let file = String(format: "%@-%03d-take%d.png", name, s.ms, s.take)
+            let file = String(format: "%@-take%d-%03d.png", name, take, s.ms)
             try OffscreenRender.png(s.image).write(to: out.appendingPathComponent(file))
         }
-        let during = shots.filter { Double($0.ms) <= recording.lasts * 1000 }.count
-        XCTAssertGreaterThanOrEqual(during, Self.fewest, "\(name): too few frames to show the motion")
-        // The other motions are still kept.
-        guard let last = shots.last else { return XCTFail("\(name): no frame at all") }
-        let first = recording.before?.image ?? shots[0].image
-        XCTAssertGreaterThan(
-            OffscreenRender.difference(first, last.image), 0.01, "\(name): the screen looks the same before and after it")
-        let sheet = try Self.sheet([("before", first)] + shots.map { ("\($0.ms) ms, take \($0.take)", $0.image) })
-        try OffscreenRender.png(sheet).write(to: out.appendingPathComponent("sheet-\(name).png"))
+        let sheet = try Self.sheet([("before the command, which the times count from", first)] + shots.map { ("\($0.ms) ms", $0.image) })
+        try OffscreenRender.png(sheet).write(to: out.appendingPathComponent("sheet-\(name)-take\(take).png"))
     }
 
     /// The frames side by side, five to a row, each under its time.
