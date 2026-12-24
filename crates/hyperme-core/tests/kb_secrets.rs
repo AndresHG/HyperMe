@@ -76,7 +76,10 @@ fn cut_what_is_secret() {
             "Use token 550e8400-e29b-41d4-a716-446655440000",
             "Use token [removed]",
         ),
-        (concat!("wJalrXUtnF", "EMI/K7MDENG/bPxRfiCYEXAMPLEKEY"), "[removed]"),
+        (
+            concat!("wJalrXUtnF", "EMI/K7MDENG/bPxRfiCYEXAMPLEKEY"),
+            "[removed]",
+        ),
         ("Your account:\n12345678", "Your account:\n[removed]"),
         ("SSN 078-05-1120", "SSN [removed]"),
         ("Cuenta 1500 0512", "Cuenta [removed] [removed]"),
@@ -125,7 +128,10 @@ fn cut_what_is_secret() {
         ("{\"key\":\"sk-abcdefghij1234\"}", "{\"key\": [removed]"),
         ("`sk-abcdefghij1234`", "`[removed]`"),
         ("use sk-abcdefghij1234 now", "use [removed] now"),
-        (concat!("KE", "Y=ghp_abc", "defghijklmnop1234"), "KEY= [removed]"),
+        (
+            concat!("KE", "Y=ghp_abc", "defghijklmnop1234"),
+            "KEY= [removed]",
+        ),
         (concat!("X=ghp_abc", "defghijklmnop1234"), "[removed]"),
         (concat!("(AK", "IAABCDEFGHIJKLMNOP)"), "([removed])"),
         ("card 4111 1111 1111 1111, thanks", "card [removed] thanks"),
