@@ -22,7 +22,9 @@ and how this repository's own agents work ([platform-build-tests.md](platform-bu
 - The trial: deep reply drafts in Claude Code only, behind a switch of its own, approved by
   the owner on 6 December 2026 ("Approve the spec";
   [spec 507](../../specs/507-deep-runs-trial/spec.md)).
-  No date and no build yet: after 0.3's own work, and the trial day waits for his word.
+  Checked again against master and Claude Code on 22 December 2026 and cut into nine slices
+  ([tasks](../../specs/507-deep-runs-trial/tasks.md)); he approved that refresh the same day. Slices 1 to
+  7 are written, and so is the half of 8 that needs no sign-in (invented mails that try to turn the agent); the contract check passed on the real Claude Code 2.1.352; their hosted checks have not run and none is merged yet; 0.3.4, which they waited for, came out on 23 December; the trial day waits for his word.
 - Paid accounts (owner, 27 November 2026): no sign-in replaces the speech key; "Continue with
   ChatGPT" is the only plan sign-in; a Claude Code or Codex task runs on their own command line
   on the user's login, never an embedded interface
@@ -35,6 +37,12 @@ and how this repository's own agents work ([platform-build-tests.md](platform-bu
 
 - The agent is the user's own, unmodified, and read-only: a change that lets a run write,
   run a shell, or start without the user is a change to a decision above and needs the owner.
+- A run never drops `--restricted` or reads the user's own Claude Code settings: a permission stored
+  there let a fake send go through unasked (spec 507, section 8, P-2). HyperMe decides every call
+  before it runs, and only runs a Claude Code version that passed the contract check (R-12, R-13a).
+- Mail text goes to the agent marked `client_composed`: sent plainly, an `@file` in a mail is read with no
+  tool call for HyperMe to refuse (spec 507, R-7a, P-7).
+- What cannot be enforced is listed in spec 507, section 6. Read it before widening what a run may use.
 - Examples and test projects are invented; a run on the owner's real mail or folders is his
   own step, never a thread's.
 - A change to what a run is sent or may use changes what leaves the Mac, so it is L and gets
@@ -48,6 +56,10 @@ and how this repository's own agents work ([platform-build-tests.md](platform-bu
 - Sending a run to the project the task belongs to, proposed on the start card
   ([#625](https://github.com/AndresHG/hyperme/issues/625)).
 - Deep runs that extract knowledge for the knowledge base: research ([#508](https://github.com/AndresHG/hyperme/issues/508)).
+- Before 0.4 gives deep runs to other people: whether Anthropic's rules for products that run Claude
+  Code cover an app that starts the user's own copy (spec 507, O-5).
+- Codex reads files by running commands in its read-only sandbox, which meets "no shell", and its hooks
+  do not see web searches: the owner decides before its adapter is built (spec 507, section 5).
 - Whether onboarding offers "Continue with ChatGPT" ([PRD](../PRD.md) Q-17).
 - Phase 5, meetings, and phase 6 (0.5), agents and coding hand-offs ([#29](https://github.com/AndresHG/hyperme/issues/29)).
 
