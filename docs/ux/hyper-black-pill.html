@@ -92,7 +92,7 @@
 </svg>
 <main>
   <h1>Hyper as the black pill while you dictate</h1>
-  <p>A drawing in a browser, not the app (issue 1364). Hyper turns into the old black pill while you talk and comes back when you let go. There is still only one pill on screen.</p>
+  <p>A drawing in a browser, not the app (issue 1364). Hyper turns into the old black pill while you talk and comes back when you let go. There is still only one pill on screen. Decided on 24 December 2026: black, in Hyper's place, as a try.</p>
 
   <section id="live">
     <div class="row">
@@ -125,13 +125,13 @@
     <p style="margin-top:14px">Same scale in all. Today: the app's own test images. Black pill: a drawing with the old pill's sizes and colours.</p>
   </div></section>
 
-  <section><div class="sheet" id="states"><h2>Every state</h2><p class="muted">With version A, the recommended one.</p><div class="grid" style="margin-top:10px"></div></div></section>
+  <section><div class="sheet" id="states"><h2>Every state</h2><p class="muted">With A, what happens when you let go today.</p><div class="grid" style="margin-top:10px"></div></div></section>
   <section><div class="sheet" id="frames"><h2>How Hyper turns into it</h2>
-    <p class="muted">180 ms. The black pill opens from the middle of Hyper, over it, and Hyper fades. Its middle never moves. Recording has already started. With Reduce motion nothing grows: a 120 ms fade.</p><div class="grid" style="margin-top:10px"></div></div></section>
+    <p class="muted">180 ms. The black pill opens from the middle of Hyper, over it, and Hyper fades. Away from the edges its middle does not move. The red dot comes in once the pill has opened past it. Recording has already started. With Reduce motion nothing grows: a 120 ms fade.</p><div class="grid" style="margin-top:10px"></div></div></section>
   <section><div class="sheet" id="edges"><h2>Near the edges</h2>
     <p class="muted">Dashed: Hyper's 96 point window, which does not move or grow. Violet line: 12 points from the edge of the screen. The pill grows the same to both sides; where there is no room it slides away from the edge, and it only gets narrower when the panel is open beside it.</p><div class="grid" style="margin-top:10px"></div></div></section>
-  <section><div class="sheet" id="choice"><h2>The one choice: when you let go</h2>
-    <p class="muted">Both are the same while you talk. They differ only in the moment between letting go and the text.</p><div class="grid" style="margin-top:10px"></div></div></section>
+  <section><div class="sheet" id="choice"><h2>When you let go</h2>
+    <p class="muted">The black pill is decided; this part keeps A, today's behaviour, unless the owner says otherwise. Both are the same while you talk.</p><div class="grid" style="margin-top:10px"></div></div></section>
 </main>
 <script>
 (() => {
@@ -208,7 +208,9 @@
     draw(u, from, fade) {
       const c = this.cell.x + CELL / 2, f = from || { x: c - BODY / 2, w: BODY }, r = this.rect, show = u > 0;
       this.wrap.style.display = show ? '' : 'none';
-      if (show) { const l = lerp(f.x, r.x, u) - r.x, e = r.x + r.w - lerp(f.x + f.w, r.x + r.w, u); this.pill.style.clipPath = u < 1 ? `inset(0 ${Math.max(0, e)}px 0 ${Math.max(0, l)}px round 16px)` : ''; this.wrap.style.opacity = fade ?? 1; }
+      if (show) { const l = lerp(f.x, r.x, u) - r.x, e = r.x + r.w - lerp(f.x + f.w, r.x + r.w, u); this.pill.style.clipPath = u < 1 ? `inset(0 ${Math.max(0, e)}px 0 ${Math.max(0, l)}px round 16px)` : ''; this.wrap.style.opacity = fade ?? 1;
+        /* the red dot (14 to 22 pt in) shows only once the opening edge has passed it */
+        const rec = this.pill.querySelector('.rec'); if (rec) rec.style.opacity = u < 1 ? clamp((13 - l) / 8, 0, 1) : 1; }
       const out = from ? 1 : clamp(u * 1.25, 0, 1);
       this.h.style.opacity = fade != null ? 1 - fade : 1 - out; this.h.style.transform = fade != null || from ? '' : `scale(1, ${1 - .5 * out})`; this.h.style.visibility = this.h.style.opacity === '0' ? 'hidden' : '';
       this.dot.querySelector('.c').setAttribute('fill', show ? 'url(#dotR)' : 'url(#dot)'); this.dot.querySelector('.g').setAttribute('fill', show ? 'url(#dotGlowR)' : 'url(#dotGlow)');
@@ -253,7 +255,7 @@
   ].forEach(([name, kind, cell, ls, panel], i) => { const d = div('', eg); d.innerHTML = `<h3 style="font-size:13px;margin-bottom:5px">${name}</h3>`; const b = tile(d, i % 4 > 1 ? 'light' : 'dark', 0, 176, cell, panel); lines(b, ls); drawPanel(b); FULL(b, kind, 0); });
 
   const cg = document.querySelector('#choice .grid');
-  [['A. Hyper gets up at once', 'Recommended. You see at once that it stopped listening, and it is what Hyper does today.', (b) => { b.face('work'); b.fill('hold', 0); b.draw(0); b.dot.setAttribute('transform', 'translate(26 10)'); }],
+  [['A. Hyper gets up at once', 'The default. You see at once that it stopped listening, and it is what Hyper does today.', (b) => { b.face('work'); b.fill('hold', 0); b.draw(0); b.dot.setAttribute('transform', 'translate(26 10)'); }],
    ['B. The black pill stays', 'As the old pill did: a small violet light runs along a line. Hyper comes back with the text.', (b) => FULL(b, 'work', 0)]].forEach(([name, text, mid], i) => {
     const d = div('', cg); d.innerHTML = `<h3 class="${i ? '' : 'pick'}">${name}</h3><p class="muted" style="font-size:13px;line-height:1.35">${text}</p>`;
     [['You talk', (b) => FULL(b, 'hold', 0)], ['You let go: working', mid], ['The text is in', (b) => { b.face('done'); b.fill('hold', 0); b.draw(0); }]].forEach(([tag, f]) => f(tile(cg, 'dark', 0, 136, (w) => ({ x: w / 2 - 48, y: 8 }), null, tag))); });

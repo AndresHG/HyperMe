@@ -1,7 +1,7 @@
 # Hyper as the old black pill while dictating (24 December 2026)
 
-Design input for [#1364](https://github.com/AndresHG/hyperme/issues/1364). Nothing here is built, and
-the owner has not answered yet. The prototype is
+Design input for [#1364](https://github.com/AndresHG/hyperme/issues/1364). Nothing here is built. The
+owner chose the black pill, as a try, on 24 December 2026 (section 2). The prototype is
 [`docs/ux/hyper-black-pill.html`](../ux/hyper-black-pill.html); its pictures are in
 [`docs/ux/hyper-black-pill/`](../ux/hyper-black-pill/). The code was read at `b7b5aca`. The app was not
 built or run, so every cost below is either an older measurement, with its source, or marked as not
@@ -21,7 +21,7 @@ bars", and the hands-free pill "a bit wider, just slightly". One pill while dict
 | Working, done, error | Hyper stands | The same in version A; see section 2 |
 | Height | 32 pt | 32 pt, at the same height on the screen |
 
-- **Which way it grows.** From Hyper's middle, the same to both sides. Hyper's 96 pt window and saved
+- **Which way it grows.** From Hyper's middle, the same to both sides, away from the edges. Hyper's 96 pt window and saved
   place do not change. The pill sticks out of that window by 12 pt a side when held and 22 pt hands-free.
 - **At a side edge** it slides to stay 12 pt inside the screen. Hyper's own window already sits on that
   line, so the end at the edge stays still and only the other end moves.
@@ -30,24 +30,31 @@ bars", and the hands-free pill "a bit wider, just slightly". One pill while dict
   held and five hands-free. A panel above or below Hyper changes nothing.
 - **The change** takes 180 ms (`--duration`). The first frame already has the black pill, as wide as
   Hyper's body, and flat bars; Hyper's dot turns red in the same frame. The pill opens to its width while
-  Hyper fades under it. Coming back is the reverse.
+  Hyper fades under it. The pill's own red dot fades in once the opening edge has passed it, so it is never
+  cut. Coming back is the reverse.
 - **Reduce motion:** nothing grows. The pill fades in over 120 ms, and out the same way.
 - **Dark backgrounds:** the black pill has only a faint line round it, as the old one had. It stands out
   less there than today's white one. `states.png` shows both. The white bars and the red dot carry it.
 
-## 2. The one choice
+## 2. What is decided and what is default
 
-What shows between letting go and the text:
+**The first choice: the look. Decided.** There were two: the black pill, or today's white and violet pill a
+little wider in hands-free. The owner chose the black pill (24 December 2026, relayed by the coordinator):
+Hyper turns into it in its own place, near a screen edge too, never at the centre of the screen, with the old
+widths of 120 and 140 pt. He is not sure of the place and calls it a try, so colours, widths, bars and place
+must be easy to change or take back.
 
-- **A. Hyper gets up at once** (recommended). It looks up and the dot circles, as today. It tells the user at
+**The second: what shows between letting go and the text.** He did not speak about it. A is the default, and
+he can veto it:
+
+- **A. Hyper gets up at once.** It looks up and the dot circles, as today. It tells the user at
   once that it stopped listening, it keeps the owner's choice of 4 December (D-12), and a state with words
   ("Still working") still has its usual place beside Hyper.
 - **B. The black pill stays** until the text lands, with the old violet light running on a line. Closer to
   the old pill and one change less to look at, but Hyper's working look is lost for dictations, and a
   state with words needs a new place or must send the pill away first.
 
-The rest is default and veto: the 96 pt pill beside an open panel, the growth from the middle and the
-180 ms.
+Also default and veto: the 96 pt pill beside an open panel, the growth from the middle and the 180 ms.
 
 ## 3. How to draw it
 
@@ -55,7 +62,7 @@ The pill is wider than Hyper's window, and a layer cannot draw outside its windo
 
 | Way | For | Against |
 | --- | --- | --- |
-| 1. The old web pill, moved over Hyper | It exists, with every state | Slower first frame in the last runs: 87.0 ms median for the 0.1 pill (4 December) against 54.1 ms for Hyper (5 December); different days and loads. The page's panel also shows the states with words beside Hyper, so it would jump between two places |
+| 1. The old web pill, moved over Hyper | It exists, with every state | **Left out.** Its panel also shows the states with words, the cards and the sheet beside Hyper, so it would jump between two places, and it cannot be over Hyper while it holds an open sheet or card. It is also slower: in one run its first frame came at 80.1 ms median and Hyper's at 66.6 (20 taps, `docs/results/2026-12-04-hyper-gate-3.md`, "Key-down") |
 | 2. Hyper's window always wider | One window; the pieces are already there | To slide at both edges it must reach 44 pt past the cell on each side, 184 pt in all. Hover, clicks, drag, glide, the saved place and the panel all take the window's frame as Hyper's cell today; each needs an offset. It hangs over the screen's edge |
 | 3. Hyper's window widened at key-down | Nothing changes at rest | Resizes a window on the live path at every dictation, twice when it becomes hands-free. The window and what it holds must change in the same frame |
 | **4. A small native window for the pill, over Hyper** | Hyper's window, clicks, drags, panel and cards stay as they are | One more window; its order-in time and memory are not measured |
@@ -66,8 +73,8 @@ because no candidate has been timed with this look.
 How it would work:
 
 - **Reuse.** The bars, the digits, the ✕ and ✓, the voice level and the hit test move out of `HyperLayer`
-  into one pill layer; they are not copied. Hyper then loses its lying half (`Layout`'s `lie` values, the
-  lying branch of `apply`). Colours come from the generated `Tokens` (`pillBg`, `recording`, `pillHover`, `doneSoft`),
+  into one pill layer; they are not copied. Hyper's lying half (`Layout`'s `lie` values, the
+  lying branch of `apply`) goes only once the owner keeps the try. Colours come from the generated `Tokens` (`pillBg`, `recording`, `pillHover`, `doneSoft`),
   sizes from `Pill.svelte` and `voice.ts`.
 - **The bars** redraw once per level, at most 30 times a second, as now. The old ripple moves out one
   bar every 1/30 s, so each level can shift it by one bar with no timer.
@@ -82,10 +89,13 @@ How it would work:
 
 What a wider pill does to the things around it, with way 4:
 
-- **Clicks.** The pill's window ignores the mouse while the key is held. Hands-free it takes clicks: ✕ and ✓
-  act, the rest of the pill does nothing, as now. It covers up to 44 pt more of the app under it than
-  Hyper's window. The 0.4 s of quiet after a button stays, or the second click of a double click would
-  open the panel.
+- **The mouse.** As today in what it does; only the area changes. Hyper's 96 pt window stays under the pill and
+  takes its presses as now. The pill's window takes the mouse too, held and hands-free, and passes a press on to
+  the same code. Held: a press does nothing, and does not reach the app under it. Hands-free: ✕ and ✓ act and
+  take their hover colour; the rest does nothing. With the panel open, a click on Hyper closes the panel even
+  during a dictation (`sheet_panel::on_click`); the pill does the same. The pill covers up to 44 pt more of the
+  app under it than Hyper's window. The 0.4 s of quiet after a button stays, or the second click of a double
+  click would open the panel. At rest the pill's window is out, or lets every click through.
 - **Drags.** None: Hyper is not dragged while dictating (R-7). Hyper's window keeps its size, so the drop and
   the saved place do not change.
 - **Panel.** A dictation into the panel's ask box runs with the panel open; that is why the pill stays 8 pt
@@ -100,6 +110,8 @@ What a wider pill does to the things around it, with way 4:
   Hyper's red dot. D-14's red stays. The text on the 83 pt pill, its seven bars and the ✓'s dark circle goes; D-19 (the ✕ in
   the dot's place) stays.
 - **R-7:** same behaviour; the ✕ and ✓ are on the black pill.
+- **`docs/DESIGN.md`, "Windows"**, "Only the pill may be transparent": it now also names the black pill's own
+  native window, whose shape is the capsule Swift draws, with macOS's shadow.
 - **R-46 and R-47:** the cell stays 96 pt; a line for the pill's own window, and its frame as a command from Rust.
 - **R-48:** D-18 stays (one pill). Add the place of the pill, and its width beside an open panel.
 - **R-50 and R-52:** the limits stay. The first frame is the black pill's first frame; #573's step in AC-23 can then be
@@ -113,14 +125,17 @@ before code, and two reviews after.
 ## 5. What must be measured before it merges
 
 First a spike of ways 4 and 2 against today's pill: the same build, Mac and run, in mixed order. Way 3 is
-tried only if both fail; way 1 is the comparison for time.
+tried only if both fail; way 1 is out (section 3).
 
 The rule, proposed before any run:
 
 1. Key-down to recording: not slower than today's pill in the same run beyond the spread between two runs of
-   today's pill. The target is under 50 ms (R-52); the last gate read 53.5 ms median, a miss already accepted (D-10).
-2. Key-down to the pill's first frame: median no slower than 87.0 ms (R-50, D-21), and no more than one frame of
-   the screen slower than today's pill in the same run.
+   today's pill. The target is under 50 ms (R-52); the last gate read 53.5 ms median, a miss already accepted (D-10). In
+   real use it is slower: 73 ms median over 47 dictations, none under 50
+   (`docs/results/2026-12-21-perf-fluidity.md`, section 1).
+2. Key-down to the pill's first frame: median no slower than 87.0 ms (R-50, D-21), and no more than one frame slower
+   than today's pill in the same run. One frame is 8.3 ms, a 120 Hz screen's, whatever the screen of the run; the
+   report writes down its refresh rate, which the older gates did not.
 3. Idle memory: within 2 MB of today (R-34). Idle CPU: no difference beyond the spread (R-35).
 4. CPU while listening: not above today's (0.712% in the gate of 5 December, made-up bars) beyond the spread.
 5. No frame with an empty window, two pills, or neither Hyper nor the pill, in a capture of the change.
@@ -141,7 +156,7 @@ cost was not measured for Hyper either; the note with the results says so again 
   are the same before and after.
 - **AC-5** With the panel open, at every place, the pill and the panel do not overlap, the panel does not move,
   and the words land in the ask box.
-- **AC-6** While the key is held, a click on the pill reaches the app under it. The keyboard never leaves the
+- **AC-6** While the key is held, a click on the pill does nothing, as today. The keyboard never leaves the
   user's app, hands-free included.
 - **AC-7** Letting go, cancelling, and a second dictation started during the change each end with exactly one
   of Hyper or the pill.
