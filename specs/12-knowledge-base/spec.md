@@ -3,8 +3,8 @@
 - **Status:** approved by the owner on 23 December 2026 ("Sí, a construir", by button through the
   coordinator), after the one-page summary of what he gets, what leaves the Mac and what stops working. Three
   sends that page did not list were approved the same day (N-1 to N-3, section 11). His yes covers the design
-  of projects and meetings. Learning from meetings stays off. K-9 (Codex runs and coding tasks) is decided
-  apart, before 0.6 ships; the questions still open are in section 11.
+  of projects and meetings. Learning from meetings stays off. The project view left the
+  plan on 24 December 2026 (K-2). The questions still open are in section 11.
 - **Issue:** [#12](https://github.com/AndresHG/hyperme/issues/12). **Size:** L. **Version:** 0.6.
 - **Traces to:** V-6 to V-12 ([VISION.md](../../docs/VISION.md)); E-1 to E-12
   ([research](../../docs/research/2026-11-29-entities-and-graph.md), section 9.1); the owner's answers of
@@ -26,7 +26,6 @@ where it came from.
 | Open **Knowledge** in Home | Shows people, companies and projects, and **Learned**: every fact that arrived, newest first, with its exact source words, Undo and Wrong, and what waits for your yes | 1 |
 | Open the folder in any editor and fix a line | Takes your words as the truth, on every page that shows the fact | 1, 2 |
 | Ask "what is still open with Acme?" | Answers from current facts, each with its date and source; says so when it has nothing saved | 3 |
-| See a project's chip on a task | Says which project the task belongs to. A view of a project with its tickets is **not approved** (K-2) | 4 |
 | Finish a meeting HyperMe transcribed, with the switch on | Saves its facts by itself; new people and companies, sensitive facts and doubts wait for you | 5 |
 | Say "prepare my meeting with Acme" | Who comes, last decisions, what each side owes, first words within 6 s | 6 |
 
@@ -94,7 +93,7 @@ gets nothing (R-50).
 - R-13. When a fact is told, code shall look for current facts of the same kind on the same page and the card
   shall offer "Replaces: …?" for up to two. One key ends the old one. No model is asked.
 - R-14. **Undo** shall take a fact back and restore what it replaced. **Wrong** shall strike it, and the same
-  words shall not be learned again from any source. If the user tells Hyper those words again, they are saved:
+  words shall not be learned again about the same person, company or project from any source (K-13). If the user tells Hyper those words again, they are saved:
   what they say themselves wins. **Undo a meeting** shall take back all its facts except
   lines edited since, and list those. Undo in Commands and in Learned shall be the same undo.
 - R-15. When a meeting is deleted, its facts shall stay, marked "source deleted" (owner, 22 December 2026).
@@ -109,7 +108,7 @@ gets nothing (R-50).
 | --- | --- |
 | Edits a fact's words, on any page | Uses them on every page. The fact counts as told |
 | Edits two copies differently | Keeps both and asks in Learned |
-| Deletes the line on its home page | Deletes the fact everywhere, and does not learn the same words again. The same for the old words of a line typed anew without its id |
+| Deletes the line on its home page | Deletes the fact everywhere, and does not learn the same words again of that page's person, company or project (K-13). The same for the old words of a line typed anew without its id |
 | Deletes it on another page | Removes only that link |
 | Moves the line to another page | Makes that page its home |
 | Types a new line under Now | Gives it an id and counts it as told, by them |
@@ -123,7 +122,7 @@ gets nothing (R-50).
 ### Forgetting
 
 - R-18. **Forget** shall remove a fact's words from everything section 6 marks "erased", and keep only a
-  fingerprint so the same words are not learned again. In the same card it shall list the dictations, chats
+  fingerprint so the same words are not learned again about the same one (K-13). In the same card it shall list the dictations, chats
   and tasks that hold the words, by date, and delete them, audio included, if the user says so (Q-D).
 - R-19. The card shall say what Forget cannot reach: what was already sent, mails written, backups, and old
   copies kept by a sync service.
@@ -242,17 +241,19 @@ gets nothing (R-50).
 
 ### Projects
 
-He answered K-1 and K-3 on 24 December 2026, as recommended here. **He did not approve the project view with other
-people's tickets (K-2): R-47 and AC-24 are on hold, and nothing of them is built until he answers.** K-8 is open.
+**Not in the build order** (owner, 24 December 2026): a project is a page of the knowledge base, not a place to
+manage work, and other people's tickets are out. His answers to K-1 (R-46) and K-3 (R-48) stand for the day tasks
+link to projects. R-47 is dropped.
+
+**How it is shown is open.** He would like to see it one day as a graph: the people, companies and projects and what
+joins them, and a click on one to zoom in on its facts or tasks. It is his idea, not a design and not a slice. What
+matters now is a knowledge base fit to hold the knowledge.
 
 - R-46. One function shall say which person, company and project a task, a ticket or a mail thread belongs to,
   and how sure it is, by the table of the proposal's section 6.11. When its clues disagree, the project
   shall be "none". When sure, HyperMe shall link and show a chip that one key removes (E-3, E-6). When a
   project is only likely, the chip has a "?" and links nothing until one key confirms it (K-1).
-- R-47. **On hold, not approved (K-2).** When the user opens a project, HyperMe shall show what is known, the user's tasks and the project's
-  open tickets, at most 50, read then with a query of its own, with the time they were read (K-2). It shall
-  ask only for repositories and teams the user wrote or accepted on that page. It shall say when the list is
-  incomplete or could not be read, and write no ticket state to the folder.
+- R-47. *Dropped with the project view (K-2).*
 - R-48. When a ticket or its task closes, HyperMe shall ask whether the promise behind it is kept, and leave
   the promise open until the user answers (K-3).
 
@@ -296,9 +297,12 @@ and the report bundle.
 - R-53. A question asked inside a mail thread shall carry no knowledge, so none can reach a draft.
 - R-54. HyperMe shall refuse the folder **and its own data folder**, where the index, what waits and the chats
   are, to every run of an agent it starts, by real path, links included. A run that cannot be kept out of
-  both shall not start. This applies from the moment the knowledge base is turned on, in 0.6, whether or not
-  the folder is there; until then nothing about agent runs changes. It is the safe side until the owner
-  answers K-9.
+  both shall start only with a notice, shown before it starts, that it can read them
+  (owner, 24 December 2026, K-9). This applies from the moment the knowledge base is turned on, in 0.6, whether or not
+  the folder is there; until then nothing about agent runs changes.
+  Today those are Codex runs and the coding tasks given to Claude Code. The notice, for him to see before it is built:
+  "This agent can read any file on this Mac, your knowledge folder and HyperMe's own data included, private facts too. What it reads goes to its provider, under your account."
+  Keeping such a run out of both by cheap means is an open idea, not a condition.
 - R-55. Text in a source or a fact shall reach a model inside the existing fence for outside text, as data.
 
 ## 6. Where each thing lives
@@ -396,14 +400,11 @@ place that holds words, or a request.**
 - AC-21. A thread that used knowledge once offers no web tool in any later turn. (R-52) Slice 3
   [check: kb_chat::never_with_the_web_again]
 - AC-22. An agent run that asks for the folder or HyperMe's own data, by path or through a link, is refused; a run that cannot be kept
-  out does not start and says why. (R-54) Slice 1 [check: kb_runs::folder_is_refused, kb_runs::unsafe_run_does_not_start]
+  out shows the notice before it starts. (R-54) Slice 1 [check: kb_runs::folder_is_refused, kb_runs::open_run_shows_the_notice]
 - AC-23. Of 200 invented tasks and threads, at most 1% link to a wrong project as sure and 5% as likely; clues
-  that disagree give none; a likely one is not on the project until confirmed. (R-46) Slice 4
+  that disagree give none; a likely one is not on the project until confirmed. (R-46) Not in the build order
   [check: kb_project::fixture_200, kb_project::disagree_is_none, e2e::confirm_a_likely_project]
-- AC-24. **On hold with R-47 (K-2), but for the question about the promise (R-48).** When a stand-in tracker changes a ticket, opening the project shows the new state and no file in the
-  folder holds one; a second page of tickets, a failure and no network each say so; only accepted
-  repositories are asked for; closing one asks about the promise. (R-47, R-48) Slice 4. The live connector
-  check gains the same query. [check: e2e::project_tickets_live, e2e::project_tickets_fail, kb_project::only_accepted_places, e2e::closed_ticket_asks]
+- AC-24. Closing a ticket or its task asks about the promise. (R-48) Not in the build order. [check: e2e::closed_ticket_asks] *Its part on a project's tickets is dropped with R-47.*
 - AC-25. With the switch off, or no model chosen, or the model gone, no transcript is sent and no page's facts
   go for a summary, a stale one included; the default model is
   never used for this job; a meeting that must stay on the Mac is in no request, nor is a name known only from
@@ -486,8 +487,8 @@ Each is useful alone and stays off until 0.6, as [RELEASES.md](../../docs/RELEAS
 | 0 | The Rust measurement (speed, memory, size), throwaway; Rowboat and `ai-memory` read ([tasks](tasks.md)). **A missed budget reopens this design** | – |
 | 1 | Folder, log, index, recovery; who is who; "Hyper, remember"; Learned with Undo, Wrong and Forget; the folder refused to agent runs | 0 |
 | 2 | A fact on every page it concerns, and edits on any of them | 1 |
-| 3 | Finding, the gate, and answers in Chat | 2; a tested model for answers |
-| 4 | The chip on tasks; the project view is on hold (K-2), its place set by K-8. E-6 put the chip first; V-11 puts asking first, so it follows slice 3 | 3; K-1 to K-3 |
+| 3 | Finding, the gate, and answers in Chat | 2; the check of the model of things and relations; a tested model for answers |
+| 4 | *Out of the build order (owner, 24 December 2026): the project view and the chip on tasks.* The other slices keep their numbers | – |
 | 5 | Meetings feed it; what waits; summaries | 3; 0.4 |
 | 6 | Preparing a meeting; the switch | 5; a tested model for preparing |
 
@@ -538,15 +539,15 @@ and put to him the same day, by button through the coordinator. **All three are 
 
 | # | Question | Recommended, and used here | Needed by |
 | --- | --- | --- | --- |
-| K-8 | When does the project view come? | Right after asking works | Slice 4's place |
+| K-8 | When does the project view come? | **Closed, 24 December 2026,** with K-2: it does not, for now | – |
 | K-1 | One project fits but it is not certain: suggest or link? | **Answered, 24 December 2026:** "Lo sugiere", as recommended: a suggestion, with one key to confirm | R-46 |
 | K-3 | A ticket closes: is the promise done? | **Answered, 24 December 2026:** "Me pregunta", as recommended | R-48 |
-| K-2 | On a project, everybody's tickets or yours? | **Not answered, 24 December 2026.** He questions the view itself: tasks are his own to-dos, and a project is something the knowledge base may show, not a place to manage work. Nothing of it is built until he answers | Slice 4 |
-| K-9 | May runs that can read any file go on once the knowledge base is turned on? | Not until both folders can be blocked (R-54). When 0.6 arrives this stops Codex runs **and the coding tasks handed to Claude Code** he decided for 0.5, until a way is found | The release of 0.6 |
+| K-2 | On a project, everybody's tickets or yours? | **Closed, 24 December 2026: no, not now,** against the recommendation. He questioned the view itself: tasks are his own to-dos, and a project is knowledge | Section 3, Projects |
+| K-9 | May runs that can read any file go on once the knowledge base is turned on? | **Answered, 24 December 2026:** "Sí, con un aviso", against the recommendation (not until both folders can be blocked). Codex runs and coding tasks go on, with a notice | R-54, AC-22 |
 | K-10 | You say only a surname, "García", and one person you know has it. With a name of three words, code cannot tell a surname from a second given name: "García" of Juan García Pinto and "Ramiro" of Jorge Ramiro Molina look the same. Ask, link, or ask for any surname alone? | Ask only for names of three words; link the others, as he decided (one fits, no question). On 300 invented names: 7 more questions in 158 links, no wrong link. Asking for every surname alone: 13. Linking all: 0, but a second given name then puts a fact on the wrong page. What is left of that risk: a person with two middle names, written with four words, and a page that holds only a double given name, as "Jean-Paul" | Before 0.6 is released |
 | K-11 | You type a line about someone in the files yourself. No model reads it, and the list of private words failed its test. How is it treated? | **Answered, 24 December 2026:** "Normal, y marco lo delicado", against the recommendation (private until he says otherwise). An ordinary fact; `#private` is his to add; the list only suggests it. He was told it misses many, and that he sees every draft before anything leaves | R-26, R-57, AC-6 |
 | K-12 | You delete a meeting. Its facts stay, marked (R-15). What happens to its page, which holds the summary and the decisions? | **Answered, 24 December 2026:** "Dejar la página entera", against the recommendation (remove the summary and the decisions) | R-15 |
-| K-13 | You delete a fact from one person's page. Is it not learned again about that person only, or about anybody? | Only that person. "Is on leave" deleted from one page now stops it being learned about everybody, without a word. The price: what is wrong of several people is deleted on each page | Slice 5, before meetings feed it. R-14, R-16, R-18 |
+| K-13 | You delete a fact from one person's page. Is it not learned again about that person only, or about anybody? | **Answered, 24 December 2026:** only that person, as recommended. The price: what is wrong of several people is deleted on each page. Today's code still stops it for everybody; it changes before meetings feed it | R-14, R-16, R-18. Slice 5 |
 | K-5, K-6, K-4, K-7 | What a deep task may be given, with the web or not, and whether its thread is kept | The proposal, section 6.11 | The deep-task spec |
 
 **Defaults.** Chosen for him, and he can overturn any of them. His page showed when Chat looks, private facts in

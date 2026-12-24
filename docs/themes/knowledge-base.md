@@ -66,7 +66,7 @@ Not here: recording and transcribing meetings (0.4), mail and its drafts
 
 ## Open questions
 
-- K-1 to K-9 (projects, tickets, what a deep task may be given): [the draft spec](../../specs/12-knowledge-base/spec.md), section 11.
+- K-4 to K-7 and K-10 (what a deep task may be given; a surname alone): [the spec](../../specs/12-knowledge-base/spec.md), section 11.
 - **Mail: passed, by a hair.** 290 of 295 facts true on 50 new threads, 98.3% (97.1 to 99.6), judged by
   Opus only ([numbers](../results/2026-12-23-knowledge-mail-facts.md)). It does not prove meetings.
 - Is Sonnet good enough on real meetings? 94% true (90 to 98) on four, under the floor. The test
