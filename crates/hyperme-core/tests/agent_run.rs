@@ -488,6 +488,26 @@ async fn text_cut_at_the_end_is_dropped_when_a_change_was_on_offer() {
     assert_eq!(shown, 0);
 }
 
+/// R-12: a round that has already asked for a read and is still open at 20 s gives no text, even
+/// with only reads on offer: what it wrote came before a call.
+#[tokio::test(start_paused = true)]
+async fn text_before_a_call_is_dropped_when_the_time_ends() {
+    let start = Instant::now();
+    let model = Scripted::new(vec![vec![
+        say("Let me look."),
+        look_for("a"),
+        after(60, say("never")),
+    ]]);
+    let (outcome, shown, runner) = go(&model, agent()).await;
+    assert_eq!(start.elapsed().as_secs(), 20);
+    assert!(
+        matches!(&outcome, Outcome::Stopped { why: Stop::Time, text, .. } if text.is_empty()),
+        "{outcome:?}"
+    );
+    assert!(shown.is_empty(), "{shown:?}");
+    assert!(runner.ran.lock().unwrap().is_empty());
+}
+
 /// R-9: a round that has begun to write goes on after 15 s, but a read it asks for then does not
 /// run: the last round is asked instead.
 #[tokio::test(start_paused = true)]
