@@ -392,13 +392,16 @@ async fn an_agent_that_ends_at_once_needs_no_note() {
         script: script.to_owned(),
         folder: folder.0.clone(),
     };
-    let mut ended = Process::start(&shell("echo last; exit 1").open().0).unwrap();
+    let mut ended = Process::start(&shell("echo last; exit 1").open().0)
+        .await
+        .unwrap();
+    ended.go();
     ended.child.wait().await.unwrap();
     ended.note(&note).unwrap();
     assert!(!note.exists());
     assert_eq!(ended.lines.recv().await.as_deref(), Some("last"));
 
-    let mut lives = Process::start(&shell("sleep 60").open().0).unwrap();
+    let mut lives = Process::start(&shell("sleep 60").open().0).await.unwrap();
     assert!(lives.note(&folder.0.join("no/folder")).is_err());
     lives.note(&note).unwrap();
     assert!(note.exists());
@@ -967,4 +970,175 @@ fn no_allowed_path_opens_what_it_should_not() {
     tried.unwrap();
     // It proves nothing if nothing is ever opened.
     assert!(opened.get() > 500, "{}", opened.get());
+}
+
+/// R-72: a run's program is let go when it starts, and what it starts with it.
+#[cfg(target_os = "macos")]
+mod letting_go {
+    use super::super::let_go::System;
+    use super::*;
+
+    fn command(folder: &Folder, program: &str, args: &[&str]) -> Command {
+        Command {
+            program: PathBuf::from(program),
+            args: args.iter().map(|arg| (*arg).to_owned()).collect(),
+            env: [("ONE", "1"), ("TWO", "a b=c")]
+                .map(|(name, value)| (name.to_owned(), value.to_owned()))
+                .into(),
+            folder: folder.0.clone(),
+        }
+    }
+
+    fn who(pid: libc::pid_t) -> libc::pid_t {
+        let system = System::find().unwrap();
+        // SAFETY: takes a number and gives one.
+        #[allow(unsafe_code)]
+        unsafe {
+            (system.responsible)(pid)
+        }
+    }
+
+    /// AC-87: the program answers for itself and so does what it starts, while one started the
+    /// ordinary way does not.
+    #[tokio::test]
+    async fn an_agent_and_its_programs_answer_for_themselves() {
+        let folder = Folder::new();
+        let seen = Mutex::new(Vec::new());
+        let script = "echo $$; sleep 60 >/dev/null 2>&1 & echo $!; wait";
+        play(&folder, LONG, script, |action| {
+            let Action::Step(_) = action else { return None };
+            let pid = number(action);
+            let mut seen = seen.lock().unwrap();
+            seen.push((pid, who(pid)));
+            (seen.len() == 2).then_some(Say::Stop)
+        })
+        .await;
+        let seen = seen.into_inner().unwrap();
+        let agent = seen[0].0;
+        assert_eq!(seen[0].1, agent);
+        assert_ne!(seen[1].0, agent);
+        assert_eq!(seen[1].1, agent);
+
+        let mut ordinary = std::process::Command::new("/bin/sleep")
+            .arg("60")
+            .spawn()
+            .unwrap();
+        let pid = libc::pid_t::try_from(ordinary.id()).unwrap();
+        let answers = who(pid);
+        ordinary.kill().unwrap();
+        ordinary.wait().unwrap();
+        assert_ne!(answers, pid);
+        assert_eq!(answers, who(std::process::id().cast_signed()));
+    }
+
+    /// AC-87, R-10: it gets the run's environment, arguments and folder, and nothing of HyperMe's.
+    #[tokio::test]
+    async fn it_starts_with_what_the_run_gives_it_and_no_more() {
+        let folder = Folder::new();
+        let said = ask(&command(&folder, "/usr/bin/env", &[]), LONG).await;
+        assert_eq!(said.unwrap(), ["ONE=1", "TWO=a b=c"]);
+        let script = "pwd; echo \"$#\" \"$1\" \"$2\"";
+        let said = ask(
+            &command(&folder, "/bin/sh", &["-c", script, "sh", "a b", ""]),
+            LONG,
+        )
+        .await;
+        let place = folder.0.display().to_string();
+        assert_eq!(said.unwrap(), [place.as_str(), "2 a b "]);
+    }
+
+    /// AC-87: nothing of a program runs before `go`, and one that is dropped first never does.
+    #[tokio::test]
+    async fn it_runs_nothing_before_it_is_told_to() {
+        let folder = Folder::new();
+        let command = command(&folder, "/bin/sh", &["-c", "echo x > ran; sleep 60"]);
+        let held = Process::start(&command).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert!(!folder.0.join("ran").exists());
+        let group = held.group;
+        drop(held);
+        assert!(ends(group).await);
+        assert!(!folder.0.join("ran").exists());
+    }
+
+    async fn ends(group: libc::pid_t) -> bool {
+        for _ in 0..100 {
+            if gone(group) {
+                return true;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        false
+    }
+
+    // SAFETY (the three below): they touch nothing they are given.
+    #[allow(unsafe_code)]
+    unsafe extern "C" fn fails(_: *mut libc::posix_spawnattr_t, _: libc::c_int) -> libc::c_int {
+        libc::EINVAL
+    }
+    #[allow(unsafe_code)]
+    unsafe extern "C" fn does_nothing(
+        _: *mut libc::posix_spawnattr_t,
+        _: libc::c_int,
+    ) -> libc::c_int {
+        0
+    }
+    #[allow(unsafe_code)]
+    unsafe extern "C" fn nobody(_: libc::pid_t) -> libc::pid_t {
+        -1
+    }
+
+    /// AC-87: with the call failing, without effect, or its effect unknown, nothing runs. A call
+    /// that is missing is an error before anything starts.
+    #[tokio::test]
+    async fn one_that_is_not_let_go_never_runs() {
+        let real = System::find().unwrap();
+        for (name, system) in [
+            (
+                "fails",
+                System {
+                    disclaim: fails,
+                    ..real
+                },
+            ),
+            (
+                "without effect",
+                System {
+                    disclaim: does_nothing,
+                    ..real
+                },
+            ),
+            (
+                "unknown",
+                System {
+                    responsible: nobody,
+                    ..real
+                },
+            ),
+        ] {
+            let folder = Folder::new();
+            let command = command(&folder, "/bin/sh", &["-c", "echo x > ran"]);
+            let started = Process::start_on(system, &command).await.map(|_| ());
+            assert!(matches!(started, Err(NotStarted::NotLetGo(_))), "{name}");
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            assert!(!folder.0.join("ran").exists(), "{name}");
+        }
+        assert!(super::super::let_go::symbol(c"responsibility_no_such_call").is_err());
+    }
+
+    /// A program that is not there, and an argument that cannot be given whole, say so.
+    #[tokio::test]
+    async fn a_program_that_cannot_start_says_why() {
+        let folder = Folder::new();
+        let none = Process::start(&command(&folder, "/nowhere/agent", &[])).await;
+        let Err(NotStarted::Program(error)) = none.map(|_| ()) else {
+            panic!("started, or let go was blamed")
+        };
+        assert_eq!(error.kind(), io::ErrorKind::NotFound);
+        let cut = Process::start(&command(&folder, "/bin/echo", &["a\0b"])).await;
+        let Err(NotStarted::Program(error)) = cut.map(|_| ()) else {
+            panic!("started, or let go was blamed")
+        };
+        assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
+    }
 }

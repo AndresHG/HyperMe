@@ -83,16 +83,22 @@ pub fn end_leftover(file: &Path) -> bool {
 
 /// When a process started, in the system's own unit.
 #[cfg(target_os = "macos")]
-#[allow(unsafe_code)]
 fn started(pid: libc::pid_t) -> Option<u64> {
+    let info = info(pid)?;
+    Some(info.pbi_start_tvsec * 1_000_000 + info.pbi_start_tvusec)
+}
+
+/// What macOS says of a process.
+#[cfg(target_os = "macos")]
+#[allow(unsafe_code)]
+pub(super) fn info(pid: libc::pid_t) -> Option<libc::proc_bsdinfo> {
     let size = size_of::<libc::proc_bsdinfo>() as libc::c_int;
     // SAFETY: a struct of numbers and byte arrays, for which zeros are a value.
     let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
     // SAFETY: the struct is as long as the size given with it.
     let read =
         unsafe { libc::proc_pidinfo(pid, libc::PROC_PIDTBSDINFO, 0, (&raw mut info).cast(), size) };
-    let started = info.pbi_start_tvsec * 1_000_000 + info.pbi_start_tvusec;
-    (read == size).then_some(started)
+    (read == size).then_some(info)
 }
 
 #[cfg(not(target_os = "macos"))]
