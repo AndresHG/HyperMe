@@ -48,10 +48,13 @@ Each has its tests first, leaves the app working, and gets a clean-context revie
 ### 1c. The door, the calendar and the card (L, user-visible)
 
 - R-1 to R-7, R-14, R-16, R-18, R-21 to R-23, R-25, R-30, R-45, R-48.
-- `work_it_out` is offered after a keyword hit and in the joined call; never on the rescue, the fallback's retry or the split path. With the switch off, or no fit model, the
-  tools offered are exactly today's. With the switch on and no fit model, the card names the setting (R-7).
+- `work_it_out` is offered after a keyword hit and in the joined call, and its description names only questions about his calendar on other days (R-3). A
+  ticket, a to-do or a draft goes to its command as today, and a reply with several calls keeps today's retry (R-5). It is never offered on the rescue, the
+  fallback's retry or the split path.
+- With the switch off, or no fit model, the tools offered are exactly today's. With the switch on and no fit model, only the card that says "Didn't understand" today
+  changes: it also names the setting (R-7).
 - The mark, the label and the source are stored before the first read. A follow-up runs on the agent's model; there is no Switch model.
-- What it cannot reach yet (mail, tickets, the web, a change) it says in one sentence, and offers nothing.
+- If a request also needs what it cannot reach yet (mail, tickets, the web, a change), it says so in one sentence and offers nothing.
 - An account that fails is named in the answer. A second "Hyper, …" replaces the card; the first answer is in Chat.
 - Rig pieces: several scripted replies in a row for one request; `search_events` in the Google stand-in.
 - Tests: AC-9, 11 to 16, 18, 22, and of AC-17 that an old thread counts as private. `live-connectors`: `search_events` added to `examples/test_account.rs check`.

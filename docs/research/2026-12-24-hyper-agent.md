@@ -252,7 +252,7 @@ read again against the new line between `answer` and `work_it_out`.
 - "With caching" needs slice C of the spec first.
 
 **Who gets paid, for stages A and B.** Hard rule (owner, 24 December 2026): OpenRouter is only for open models. Claude runs on Anthropic's own API, OpenAI's models on
-OpenAI's, Gemini on Google's, each with its maker's own key, and never through OpenRouter: "No puede volver a pasar". The harness refuses to start with any of
+OpenAI's, Gemini on Google's, each with its maker's own key, and never through OpenRouter: "No puede volver a pasar". (He named Claude and OpenAI; Gemini is the coordinator's reading.) The harness refuses to start with any of
 them on OpenRouter, and a model whose maker's key is missing is left out. Same estimate, split:
 
 | Paid to | A, likely | B, likely | A and B, likely | Ceiling | Models |
@@ -264,7 +264,9 @@ them on OpenRouter, and a model whose maker's key is missing is left out. Same e
 | **All 13 setups, USD** | 2.1 | 3.0 to 5.8 | **5.1 to 7.9** | **15** | |
 | **Claude only, USD** | 1.5 | 1.8 to 3.4 | **3.3 to 4.9** | **9.5** | 5 setups |
 
-- So 62 to 64 % goes to Anthropic. The harness keeps one ceiling for each payee and stops at any of them.
+- So 62 to 65 % goes to Anthropic. The harness keeps one ceiling for each payee. Before each call it sets aside the most that call can cost (its
+  input and its full output limit) and does not make it if that would pass the ceiling; retries and the judge count too.
+- Anthropic's part comes out of the monthly API credits of his plan while they last. How much is left this month was not checked: he sees it in his Anthropic console before he starts.
 - Claude only leaves out the comparison with other makers and Luna's command side, so Luna would have no door. Both can be added before stage C.
 - **Groq's free quota cannot carry gpt-oss-120b here.** Its [limits page](https://console.groq.com/docs/rate-limits) gives it 8,000 tokens a minute and 200,000 a day
   (read 24 December; the page does not say clearly for which plan). One late round alone holds 9,000 to 16,000 tokens, and the ten requests about 270,000. So it runs through
@@ -330,7 +332,7 @@ is a question to him.
 
 **Answered on 24 December 2026, through the coordinator** (his words are in the spec, section 2): Q-1 yes to stages A and B, at most 15 USD, but the part not paid
 to Anthropic waits for his word (6.3); Q-4 and Q-5 yes; Q-2 to be decided with the test's results. Q-3 and Q-6 were shown to him as defaults and not vetoed. He also
-said yes to what the new line of the privacy boundary allows. The questions as they were asked:
+said yes to what Hyper reads going to the model he chooses; he has not seen the wording proposed for the privacy boundary. The questions as they were asked:
 
 1. **Q-1. The paid run.** Likely 114 USD with caching or 218 without, never more than 415, in four stages, each a stop. Recommended: yes to stages A and B
    (likely 5 to 8 USD, at most 15), then decide on real figures.

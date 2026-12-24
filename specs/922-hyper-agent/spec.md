@@ -105,16 +105,17 @@ its source and its label.
   does not offer it.
 - **R-3.** `answer` is for general knowledge and for the day's titles and times. `work_it_out` is for what needs his mail, other days, people, tickets or
   notes, for more than one step, for two things asked at once, and for something to be done that no command does. The two descriptions say so, and the bench measures it. The web joins the
-  description only with slice 11; until then those questions stay with `answer`, as today.
+  description only with slice 11; until then those questions stay with `answer`, as today. In the same way it names only what Hyper can do already: in slice 1, questions about
+  his calendar on other days; mail and to-dos with slice 6; changes with slice 7. So no command that works today is lost to an agent that cannot do it yet.
 - **R-4.** The door exists only where the Commands model has a score. On the split path (today's free default) an unclear answer and a plain dictation
   look the same, so the agent would take both; there everything stays as today, except a direct hand-over (R-36). The rescue path of a joined request has no door.
 - **R-5.** `just_dictation` keeps its card with "Paste as text"; a router that failed or ran late keeps its error card. A
-  reply that still holds several commands goes to the agent before any retry (R-34), but only where `work_it_out` was offered; elsewhere
+  reply that still holds several commands goes to the agent before any retry (R-34), but only where `work_it_out` was offered, and only from slice 7, when it can prepare a change; elsewhere and until then
   today's retry stays.
 - **R-6.** The door applies to spoken words and to typed words that start with the name. Words typed without the name, in the ask box, on the
   Chat page or in a mail thread, have no door and stay as today.
-- **R-7.** The agent runs only on a model marked as fit in the catalogue, which needs a passed run (R-45). With none set the
-  card says which setting to open, and no provider gets the request.
+- **R-7.** The agent runs only on a model marked as fit in the catalogue, which needs a passed run (R-45). With none set
+  there is no door: the tools are today's, and only the card that says "Didn't understand" today also names the setting.
 
 ### The loop
 
@@ -229,8 +230,9 @@ will own both rules; until it says them, this is the only text, and until the ow
 ### Model, time and cost
 
 - **R-51.** In any measurement, a Claude model runs only on Anthropic's own API, an OpenAI model only on OpenAI's and a Gemini model only on Google's, each with that maker's own key.
-  OpenRouter is only for open models (Mistral, Qwen, DeepSeek, gpt-oss). Hard rule of the owner, 24 December 2026: "No puede volver a pasar". The bench checks its whole
-  list before the first request and refuses to start otherwise; it takes from OpenRouter only the open models it names, so an unknown one is refused too. A model whose key is missing is left out and
+  OpenRouter is only for open models (Mistral, Qwen, DeepSeek, gpt-oss). Hard rule of the owner, 24 December 2026: "No puede volver a pasar" (he named Claude and OpenAI; Gemini is the coordinator's reading). Before the first
+  request the bench checks every client it built, the judge's included, by the **address it will call** and the model, not by the provider's name: a Claude, OpenAI or Gemini model passes only on its maker's
+  host, and `openrouter.ai` takes only an exact list of open models. Anything else stops it before any request. No fallback or rescue model is set. A model whose key is missing is left out and
   the report says so. No model changes provider in the middle of a run.
 - **R-45.** The model is set apart from Commands and Chat (`[models.agent]`), and marked as fit after a run under the note's section 6.2.
 - **R-46.** Prompt caching is used where the provider has it, and `Usage` counts cached tokens.
@@ -261,11 +263,11 @@ Tests named here do not exist yet. `e2e::` runs the app in the rig; `live::` run
 
 - **AC-9.** For every command case and every request of `requests.json`, the row stage 1 gives and the tools offered are as written in a table; only
   `work_it_out` is new. (R-1, R-2) [check: agent_door::stage1_table]
-- **AC-10.** The command side of the paid run is inside every mark of the note, with the description of `work_it_out` that ships: without the web in slice 3, with it in slice 11. (R-2, R-3) [record: docs/results/*-agent-door.md]
+- **AC-10.** The command side of the paid run is inside every mark of the note, with the description of `work_it_out` that ships: in slice 3 with the wording slice 7 will ship, and again in slice 11 with the web. (R-2, R-3) [record: docs/results/*-agent-door.md]
 - **AC-11.** With the switch off, everything is today's. With it on, the split path, the rescue path and the fallback's retry send the requests of today, a direct hand-over apart. (R-2, R-4, R-5, R-48)
   [check: e2e::agent_door_closed]
 - **AC-12.** The same words typed with the name reach the door; without it, in the ask box and on the Chat page, they open Chat, and in a mail thread "make it shorter" still asks no model. (R-6) [check: e2e::agent_door_typed]
-- **AC-13.** With no fit model set, the card names the setting and no provider gets the request. (R-7, R-45) [check: e2e::agent_needs_model]
+- **AC-13.** With no fit model set, a request no command fits shows "Didn't understand" with the setting's name, the tools offered are today's, and no agent's provider is called. (R-7, R-45) [check: e2e::agent_needs_model]
 
 **Answers (slices 1 and 6)**
 
@@ -319,7 +321,7 @@ Tests named here do not exist yet. `e2e::` runs the app in the rig; `live::` run
 
 - **AC-40.** A model is marked as fit only with a results file inside every mark of the note's section 6.2. (R-45)
   [record: docs/results/*-agent-model.md] [check: catalogue::agent_mark_has_a_record]
-- **AC-44.** With a Claude, OpenAI or Gemini model on OpenRouter, or one it does not know, by any spelling of its name there, the bench ends before any request, naming it; gpt-oss and Mistral there pass; a model with no key is
+- **AC-44.** With a Claude, OpenAI or Gemini model on OpenRouter, or one it does not know, by any spelling of its name, under a provider with another name whose address is OpenRouter's, or as the judge, the bench ends before any request, naming it; gpt-oss and Mistral there pass; a model with no key is
   left out and named. (R-51) [check: agent_bench::refuses_wrong_provider]
 - **AC-41.** Later rounds send the caching fields each protocol documents, and the cached count is read back. (R-46) [check: layer::prompt_caching]
 - **AC-42.** In the built app, from key release: the door's own line at 2 s median and 3 s p90, the first step by name at 3.5 s and 5.5 s, all of it at 8 s and 15 s. (R-9)
@@ -338,7 +340,7 @@ Each is one pull request that leaves the app working, behind the switch.
 | C | Prompt caching in the provider layer (Chat and mail gain too) | AC-41 | – |
 | 2 | The label with the web and unlabelled tools, and the hand-over decision, in the core only | AC-6, 8 | 1 |
 | S | The outgoing check, taken out of the deep runs' `Seen` and shared | AC-7 | 2; the deep-run policy merged ([PR 1314](https://github.com/AndresHG/hyperme/pull/1314)) |
-| 3 | The bench. First stages A and B, whose ten requests read only the calendar and to-dos; then C and D | AC-10, AC-40, AC-44 | 1 and C for A and B; 2 and S too for C and D; his yes to each cost |
+| 3 | The bench. First stages A and B, whose ten requests read only a stand-in calendar; then C and D | AC-10, AC-40, AC-44 | 1 and C for A and B; 2 and S too for C and D; his yes to each cost |
 | 4, 5 | Joined to slice 1; the numbers stay free so the others hold | | |
 | 6 | Answers from mail and to-dos, and the outgoing check in use | AC-17, 19 to 21; 16 again | 1, S |
 | 7 | One change on a card: to-do, event, draft, with the values it found | AC-23 to 29 | 6 |
