@@ -150,6 +150,8 @@ where
             run.answer(started.elapsed(), &id, &reply)
         } else {
             tokio::select! {
+                // What the agent said is read before its time is up (R-69), and the user goes first.
+                biased;
                 said = say.recv() => match said {
                     Some(Say::Answer { id, reply }) => run.answer(started.elapsed(), &id, &reply),
                     Some(Say::Stop) | None => run.stop(),

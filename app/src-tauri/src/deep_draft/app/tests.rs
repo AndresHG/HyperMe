@@ -725,7 +725,10 @@ fn a_servers_file_in_a_project_is_refused() {
     std::fs::create_dir_all(home.join("other/deep")).unwrap();
     // `mine` is a folder of the repository `code`.
     std::fs::create_dir_all(home.join("code/mine")).unwrap();
-    std::fs::create_dir(home.join("code/.git")).unwrap();
+    std::fs::create_dir_all(home.join("code/.git/modules/mine")).unwrap();
+    // Which is a submodule of it.
+    let git = "gitdir: ../.git/modules/mine\n";
+    std::fs::write(home.join("code/mine/.git"), git).unwrap();
     for file in [
         "servers.json",
         "other/deep/servers.json",

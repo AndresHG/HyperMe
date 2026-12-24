@@ -182,15 +182,19 @@ fn configured(
 pub fn projects_own(folder: &Path, home: &Path) -> Result<Vec<PathBuf>, Unreadable> {
     let above = folder.ancestors().take_while(|above| !within(home, above));
     let above: Vec<&Path> = above.collect();
-    let root = above.iter().position(|above| above.join(".git").exists());
+    // The outermost one: a submodule's repository is in another's.
+    let root = above.iter().rposition(|above| above.join(".git").exists());
     let Some(root) = root else {
         return Ok(vec![folder.to_owned()]);
     };
     let mut folders: Vec<PathBuf> = above[..=root].iter().map(|p| (*p).to_owned()).collect();
-    if above[root].join(".git").is_file() {
-        let text = own(above[root], ".git")?.ok_or(Unreadable)?;
+    for above in &above[..=root] {
+        if !above.join(".git").is_file() {
+            continue;
+        }
+        let text = own(above, ".git")?.ok_or(Unreadable)?;
         let place = text.strip_prefix("gitdir:").ok_or(Unreadable)?.trim();
-        let place = std::fs::canonicalize(above[root].join(place)).map_err(|_| Unreadable)?;
+        let place = std::fs::canonicalize(above.join(place)).map_err(|_| Unreadable)?;
         // `main/.git/worktrees/name`. Any other, a submodule's too, has no other checkout.
         let mut parts = place.ancestors().skip(1);
         if let (Some(worktrees), Some(git)) = (parts.next(), parts.next())
