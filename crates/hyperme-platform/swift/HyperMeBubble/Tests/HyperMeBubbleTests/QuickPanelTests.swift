@@ -360,6 +360,30 @@ final class QuickPanelTests: XCTestCase {
         c.apply(.close(cause: 0))
     }
 
+    /// Issue 1266: while Hyper is dragged, a claim on the keyboard that waits for the drop counts as
+    /// key, so a dictation's words are never pasted into the panel about to take it; letting go
+    /// cancels it, so the drop never makes the panel key with nobody to pass the keyboard on.
+    func testAClaimWaitingForTheDropCountsAsKeyUntilLetGo() throws {
+        let bubble = makeBubble()
+        let c = makeController(bubble: bubble)
+        open(c, parented: true)
+        let panel = try XCTUnwrap(c.panel)
+        var takes = 0
+        c.takeKey = { _ in takes += 1 }
+        XCTAssertFalse(c.keyOrWaiting)
+        bubble.pressBegan(at: NSPoint(x: offscreen + 40, y: offscreen + 40))
+        bubble.pressMoved(to: NSPoint(x: offscreen + 80, y: offscreen + 40))
+        XCTAssertTrue(bubble.dragging)
+        c.apply(.focusBox(true))
+        XCTAssertTrue(c.keyOrWaiting, "it takes the keyboard at the drop")
+        c.apply(.focusBox(false))
+        XCTAssertFalse(c.keyOrWaiting, "let go")
+        bubble.pressEnded(at: NSPoint(x: offscreen + 80, y: offscreen + 40))
+        XCTAssertEqual(takes, 0, "let go before the drop, so never key")
+        XCTAssertFalse(panel.canBecomeKey)
+        c.apply(.close(cause: 0))
+    }
+
     // MARK: Events (interface.md)
 
     /// `placed` after every placement applied, open and place, with the frame and the side's name.

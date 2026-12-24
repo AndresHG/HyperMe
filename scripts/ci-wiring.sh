@@ -4,7 +4,7 @@
 #     runs would reach no tracking issue), or that list names a workflow that does not exist;
 #   - a workflow that runs on a schedule (GitHub runs it on master) is followed by neither
 #     master-report.yml nor scripts/nightly-jobs.txt;
-#   - either kind has a macOS job and is missing from rerun-cancelled.yml's list or from
+#   - either kind, or one a pull request starts, has a macOS job and is missing from rerun-cancelled.yml's list or from
 #     RERUN_WORKFLOWS in scripts/ci-runs-lib.sh (a lost Mac runner would leave it cancelled: the
 #     nightly App start, 14 December 2026);
 #   - a draft would start a Mac job, or marking it ready would not (issue 1240): a workflow with a
@@ -186,7 +186,9 @@ for f in "$wf"/*.yml; do
   elif on_schedule "$f"; then
     printf '%s\n' "$report" | grep -qxF -- "$name" || grep -q "^$file " "$root/scripts/nightly-jobs.txt" 2> /dev/null \
       || gap "$file ('$name') runs on a schedule on master but neither master-report.yml nor scripts/nightly-jobs.txt follows it"
-  else
+  elif ! grep -v '^[[:space:]]*#' "$f" | grep -q ready_for_review; then
+    # A Mac workflow that a pull request starts names ready_for_review (draft_gaps holds it to it). One
+    # started by a label is not re-run: the label is put back by hand.
     continue
   fi
   # Any macOS label on a line that is not a comment: runs-on, a list or a matrix.

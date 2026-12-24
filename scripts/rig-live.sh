@@ -1230,6 +1230,7 @@ report_check panel_menu_keys menu_keys_verdict "${menu_keys:-$work/menu-keys}"
 #   outside/  a real click in the fixture's field closes the panel and puts the caret there (5.5)
 #   paste/    with the panel open over the fixture (not key), a dictation's words are pasted into
 #             the fixture's field, not only copied (issue 561: only a key panel holds a paste)
+#   busy/     as paste/, with the app's main thread held for 2 s from the start of the paste (#1266)
 #   key/      with the rig saying the native panel is key (`/rig/panels-key/native`, the moment
 #             between a field letting go and the key passing back), a dictation is only copied:
 #             the fixture's field stays empty (issue 561)
@@ -1244,7 +1245,7 @@ delay_ms = 120
 text = \"$cleaned\"
 [[tasks]]
 title = \"Water the plants\""; then
-  mkdir -p "$ask_box"/{focus,release,box,escape,outside,paste,key} "$work/panel"
+  mkdir -p "$ask_box"/{focus,release,box,escape,outside,paste,busy,key} "$work/panel"
   if until_n 30 bubble_up; then
     sleep "$SETTLED_S" # #1221
     until_n 10 bubble_up || say "#   run 2e: no bubble window of the app on screen 10 s after the wait"
@@ -1379,6 +1380,15 @@ title = \"Water the plants\""; then
     fi
     close_panel
 
+    # For the two dictations below: one more is done, and the fixture's field holds its words.
+    # shellcheck disable=SC2329 # called through until_n
+    dictated() { [ "$(done_count)" -gt "${was:-0}" ] 2> /dev/null; }
+    # shellcheck disable=SC2329 # called through until_n
+    field_holds() {
+      fx "value $d/value.txt"
+      sleep 0.3
+      [ "$(cat "$d/value.txt" 2> /dev/null)" = "$cleaned" ]
+    }
     # Issue 561, AC-9: a dictation with the panel open, not key, pastes into the fixture.
     d="$ask_box/paste"
     front
@@ -1386,14 +1396,6 @@ title = \"Water the plants\""; then
     sleep 0.5
     was=$(done_count)
     if open_panel "$d"; then
-      # shellcheck disable=SC2329 # called through until_n
-      dictated() { [ "$(done_count)" -gt "${was:-0}" ] 2> /dev/null; }
-      # shellcheck disable=SC2329 # called through until_n
-      field_holds() {
-        fx "value $d/value.txt"
-        sleep 0.3
-        [ "$(cat "$d/value.txt" 2> /dev/null)" = "$cleaned" ]
-      }
       rig_post /rig/press > "$d/press.json"
       until_n 30 dictated || say "#   run 2e: no done dictation 30 s after the press"
       # The paste lands after the store's done: the field is read until it holds the words, for
@@ -1402,6 +1404,27 @@ title = \"Water the plants\""; then
       keep "$d" after
       until_n 5 newest_traced || say "#   run 2e: the dictation's trace was not written 5 s after it was done"
       outcome_of_newest > "$d/outcome.txt" 2>&1 || true
+    fi
+    close_panel
+
+    # #1266 AC-6: the same with the app's main thread held for 2 s from the start of the paste, after
+    # the box was used: the words still land in the fixture's field.
+    d="$ask_box/busy"
+    front
+    fx "clear"
+    sleep 0.5
+    was=$(done_count)
+    if open_panel "$d"; then
+      rig_post /rig/hold-main/2000 > "$d/hold.json"
+      rig_post /rig/press > "$d/press.json"
+      until_n 30 dictated || say "#   run 2e: no done dictation 30 s after the press with the main thread held"
+      until_n 3 field_holds || say "#   run 2e: the fixture's field did not hold the dictated words about 5 s after it was done, the main thread held"
+      sleep 2
+      keep "$d" after
+      until_n 5 newest_traced || say "#   run 2e: the dictation's trace was not written 5 s after it was done"
+      outcome_of_newest > "$d/outcome.txt" 2>&1 || true
+      rig_get /rig/key-state > "$d/key-state.json" 2>&1 || true
+      rig_post /rig/hold-main/0 > /dev/null
     fi
     close_panel
 
@@ -1441,6 +1464,7 @@ report_check panel_ask_box_cursor panel_ask_box_cursor_verdict "$ask_box/box"
 report_check panel_esc_gives_the_keyboard_back panel_esc_back_verdict "$ask_box/escape"
 report_check panel_click_outside panel_click_outside_verdict "$ask_box/outside"
 report_check panel_dictation_pastes panel_dictation_pastes_verdict "$ask_box/paste" "$cleaned"
+report_check panel_dictation_pastes_while_busy panel_busy_paste_verdict "$ask_box/busy" "$cleaned"
 report_check panel_key_holds_the_paste panel_key_holds_paste_verdict "$ask_box/key" "$ask_box/paste"
 
 # --- Run 2h: the grip, Reset position and the idle close (spec 1049 slice 6, 5.2, 5.3, R-8) ------

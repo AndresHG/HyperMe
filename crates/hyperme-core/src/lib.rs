@@ -39,6 +39,7 @@ pub mod sheet;
 pub mod sync;
 pub mod tasks;
 pub mod tone;
+pub mod tools;
 pub mod trace;
 pub mod traits;
 pub mod usage;
