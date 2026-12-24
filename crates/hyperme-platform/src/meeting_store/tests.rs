@@ -792,6 +792,7 @@ fn only_what_was_asked_for_runs_by_itself() {
     let failed = (Step::Notes, StepState::Failed, false);
     for (id, turn) in [(&id, words[0].id), (&asked, more[0].id)] {
         let pressed = begin(&place, id, Step::Notes, false).unwrap();
+        assert_eq!(begin(&place, id, Step::Clean, true), None);
         assert!(place.store.correct(turn, Some("bravo")).unwrap());
         let saved = place.store.end_step(&pressed, StepState::Done).unwrap();
         assert_eq!(saved, Saved::No);
