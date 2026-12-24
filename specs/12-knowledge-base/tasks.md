@@ -1,0 +1,153 @@
+# Slice 1: the order of work
+
+For [spec 12](spec.md). Written 23 December 2026. **No code is written until slice 0 passes its rule**
+([the rule](../../docs/results/2026-12-23-knowledge-spike.md)).
+
+## Slice 0: what the two outside projects taught
+
+Read on 23 December 2026; nothing is copied, so `NOTICE.md` needs no line.
+
+- **Rowboat** (Apache-2.0, `b99a35b`, `apps/x/packages/core/src/knowledge`). It finds changed files by time first,
+  then by a hash of the content (`graph_state.ts`), and undoes by keeping the whole folder in git
+  (`version_history.ts`). It has no plan written before a change, so in what was read a crash between two pages
+  leaves one changed. Taken: after size and time say "changed", compare the content before reading a page again.
+  Not taken: git, which keeps forgotten words in its history (R-18).
+- **ai-memory** (MIT, `4f4a1df`, `companions/ai-memory-wikisync/src/atomic.rs` and `page_file.rs`). It writes to a file with
+  a random name, created new, in the same folder; syncs it; renames it; then syncs the folder. A fixed name such
+  as `page.md.tmp`, which our code uses, can be a link planted by someone who shares the folder. Taken: that
+  order, and the random name, through the `tempfile` crate (MIT or Apache-2.0, already in `Cargo.lock`).
+  Its header reader refuses any key it does not know; ours must keep them (R-4).
+
+## Where it lives
+
+- `hyperme-core::knowledge`: pages, facts, names, the plan of a change. No files, no clock, no network.
+- `hyperme-platform::knowledge_store`: the folder, the log, the index, recovery.
+- The app: the command's card, Learned, the pages.
+- Off by default, behind one switch read in one place, as the native quick panel is (`HYPERME_NATIVE_PANEL`).
+  With it off no folder is made, `remember` is not in the tools the model is offered, and nothing shows.
+
+## Steps
+
+Each starts from its failing tests and is a commit that passes by itself.
+
+| # | What | Proves | Reuses | New |
+| --- | --- | --- | --- | --- |
+| 1 | One write that is safe on disk; `config_file`, `sample_store` and `bubble_place` move to it | Their own tests | Their write-and-rename | `tempfile` as a dependency |
+| 2 | Pages read and changed a line at a time; the log; recovery | AC-1, AC-3, AC-4 | – | `serde-saphyr`, to read headers |
+| 3 | The index: rebuilt whole, or only the lines that changed | AC-2 | `rusqlite` as the app has it | `frostem`; its own SQLite file |
+| 4 | Who a name means | AC-9, AC-10 | The commands' `folded_words`, `strsim` | – |
+| 5 | Facts: tell, replace, Undo, Wrong, the private mark, edits by hand | AC-6 (its slice 1 rows), AC-7, AC-14 (first half) | `RevertStep`'s pattern | – |
+| 6 | "Hyper, remember …" and its card | AC-12, AC-13 | The tools, keywords, preview and undo of commands | One tool |
+| 7 | Learned, the pages in Home, Forget | AC-8, AC-33 | Home's lists and tokens | – |
+| 8 | Names in the dictionary | AC-11 | The dictionary's line | Chat moves to the line that picks entries |
+| 9 | The folder refused to agent runs | AC-22 | The deep runs of 0.4 | – |
+
+**What the measurement taught** (step 3, 23 December 2026). The links table needs an index by fact as well, or SQLite
+builds one for every search. On a changed page only the lines that differ are touched: erasing and writing back a
+whole large page took 2.8 s, its changed line 14 ms. `secure_delete` and FTS5's `secure-delete` are both on, and Forget empties the
+write-ahead log. The parts to write again, tests first, are in the throwaway program's `src/two.rs`; none of it is copied.
+Text search must not `order by rank`: keep the best 40 while reading. A filter on linked facts needs `+rowid`, or a search
+that took milliseconds takes minutes. A page is read a line at a time.
+**What slice 1 may build before idle memory is settled** ([numbers](../../docs/results/2026-12-23-knowledge-spike.md),
+[the measurement inside the app](../../docs/plans/2026-12-23-kb-idle-in-app.md); coordinator, 23 December 2026): steps 1, 2, 4 and 5,
+and the parts of 6 and 8 that read no index. Step 3, and what reads the index (AC-2, AC-8, AC-33), waits. Step 1 is written.
+
+**What the names test taught** (step 4, 23 December 2026). 300 invented names, labelled by an agent that had not seen the
+code, gave no wrong link, and a reviewer still found nine shapes that linked wrongly or not at all: they were not among the 300
+(two given names in three words, an address two people share, a meeting page with a person's name). Two more reviews found
+six more, two of them opened by the fix before. Each has its case now, and what is left is written in K-10.
+**Before slice 1 is called done**: a way to say "this Mac writes the folder now", since losing `.hyperme/writer` leaves
+the folder read-only.
+
+**What slice 1 proves today, and what it does not** (the verifier, 24 December 2026, at `458b5b0`, and the fixes after it). Nothing is
+wired to the app: these are the core and the store by themselves.
+
+| Criterion | Proven | Not built yet, so not proven |
+| --- | --- | --- |
+| AC-1 | Pages and log whole or absent | The index agrees |
+| AC-3 | All | |
+| AC-4 | Folder missing, read-only or another Mac's; full, by a simulated error of the disk; a deleted page is not written back | A told fact is kept and shown as not saved; a deleted page is asked about once and is in no request |
+| AC-6 | What is done to lines, and the private mark | Asking in Learned, asking once about a deleted page, and the suggestion about sick leave. A line deleted on another page is slice 2 |
+| AC-7 | Replace, undo, strike | From Commands and Learned; learning refuses the struck words |
+| AC-9 | All | |
+| AC-10 | The merge, and its undo to the byte when nobody wrote on the page since. After edits no line of the user's is lost or joined to another, and merged lines still on the page are named | The card that shows which lines stayed. Whoever wires it asks for the yes: the store writes any new page it is given |
+| AC-11 | The dictionary's list | A Chat and a cleanup request with names; Forget |
+| AC-14, first half | The mark on the line | The card |
+| AC-2, 8, 12, 13, 22, 33 | | All of it |
+
+The verifier refused two things: a fact deleted while something else was typed on its page could be learned again, which the reviews had
+taken for right, and an undone merge left an empty heading, which was on this list. Both are done. Seven of the 21 rules it broke had no
+test. Five have one now. One is checked twice in the code. For the last, that the log is really synced to the disk, there is only a test of
+what happens when the sync fails. **For step 1**: settings, samples and the bubble's place now reach the disk at each save (19 ms and not 0.3 on a busy
+Mac), and a crash can leave a temporary file beside them that nothing cleans yet.
+
+**What the review of 24 December 2026 found** (steps 2, 4, 5, 6 and 8, two readers in clean contexts): thirteen faults, each shown by
+running it, each now with a test. Seven in the files: an undone merge cut short could leave its facts on no page; a line
+in an unclosed block of code was taken for deleted; a retyped line end lost the private mark; and four more. Six in the names:
+words in brackets, a surname with its particle, "Don" and "los", someone as likely left out of a tie, a near name at a
+shared address, a company put before a person. Left for the steps that meet them:
+- **Step 6 or 7, merges**: Undo of a merge is all or nothing. When one moved fact was edited since, it is refused and says so;
+  whether to give back the rest is decided with its card.
+- **Step 7, notes under a fact**: indented lines below a fact stay where they are when it is struck, replaced or merged.
+- **Step 8, wiring**: the names are added each time the dictionary is read from the store and each time it changes
+  (`current`, `update_dictionary`), or the first saved word drops them until the next start. 50 short names add about 890
+  bytes to every cleanup, Chat and command request: their effect on time and on wrongly changed words is measured before
+  the switch goes on.
+- **Names, known and not wrong links**: "Van" alone finds nobody; "Tina Ruiz" finds nobody when the page is only "Tina";
+  a misspelled surname at its owner's address is offered, not linked.
+- **Not tried**: a folder on a disk that refuses a full sync (exFAT, some network disks). Before the user can choose a folder.
+- **The second look** found nine more, five of them opened by the fixes, all with their tests now. Two tests try many shapes and not only
+  the ones somebody thought of: random edits by hand, and every pair of alike people. Each found a fault at once.
+- **The third look** found six more: a private fact's words without the mark when its id was lost and another line said the same, a line typed
+  again under History, and four ways to a wrong link.
+- **A private line cut from one page and typed in other words on another**, without its id, is an ordinary fact, and the old words
+  count as deleted. Code cannot tell it from one deleted and another typed. Learned could ask: the owner's to decide.
+- **Names turned round without a comma**: "Martín Alonso Vega" is linked to Alonso Vega Martín when only he is known, and "Carlos Juan
+  Pérez" to Juan Pérez Carlos when he is in the meeting or the usual one, though Carlos Juan Pérez Gil fits better.
+- **Before the names are wired to the app** (the names reviewer's condition): titles and endings the list does not have, in what is said
+  and in a page's own name: "D.", "Dña.", "Ing.", "Lic.", "Arq.", "Sir", and what follows a dash, or a comma when it is a firm or a degree. With "Ing.
+  Juan Carlos Pérez" as a page, "Carlos" is linked and not only suggested. Best cleaned once, when the page is made.
+- **With them**: "Vega, Alonso" and "Alonso (Nick) Vega" say which word is the first name, so they should never match two surnames. The pair
+  test compares with the other's given names only, with a list of the exceptions, and its comment says so. And a check that runs every pair
+  whenever `who.rs` changes: the everyday sample (90 of 65,262) had missed 51.
+- **The last look at the files** (MERGE) left four small ones. No matching by place under History
+  (done since). A lone `^` at the end of a new line is dropped. A comment after
+  `- Lexi, 'n co # keep` is lost in a merge, though Undo has it. A copy of a private line without its id under History has no mark:
+  whatever sends the text of a page, and not its facts, has to check that.
+- **For the card that undoes a merge** (steps 6 and 7). **The card shows what stayed** (`Done::stayed`). Editing a merged
+  line, or typing `## History` above one of Now, refuses the whole undo, and the message names that line. But a merged line that ends under
+  another heading (`## Mine`, `## Notes`), or a "From …" text with one word changed, stays on the page. The undo
+  then names each line that stayed, since the same words, and the same id, are on both pages. Without its "From …" heading, one of the
+  user's own lines with the same words is named too: they cannot be told apart. A line typed below the other page's text ("From …") falls under Now or History when that
+  text goes: no word is lost, but under Now a plain note would then become a fact. Leaving the "From …" heading when something of the user's
+  follows it would avoid that; it is a choice about behaviour, still to be made. An empty heading can stay when the user typed the same one.
+- **Before learning is wired: whose words are struck.** A fingerprint holds the words and not the page. Deleting "is on leave" from one
+  person's page stops it being learned about anybody. Since deleting a line now always strikes its words, this happens more. It has to say
+  whose page it was, which changes what R-14 and R-18 keep. Asked as K-13, before slice 5.
+- **Words still on the page but not on a line of Now or History** (under Notes, or with `*`) can be struck when their id is gone. He loses
+  nothing, but learning does not bring them back as a fact.
+- **Two lines typed again at once**, one of them private: both are private afterwards, since which was which cannot be told.
+
+**The pass mark for the private words** (step 5), written on 23 December 2026 before anyone here opened the test: 200
+invented notes, 100 private and 100 ordinary, by an agent that has not seen the list. The list is the only guard for
+lines typed by hand, and a second one behind the model for the rest, so the two mistakes are judged apart.
+- **Misses**: at least 60 of the 100 private notes marked. Below that, typed lines need another guard, and the
+  design is looked at again instead of adding words until it passes.
+- **False alarms**: at most 5 of the 100 ordinary notes marked. A mark too many keeps a fact out of drafts and answers.
+- **Result, the same day: failed, 9 and 15** ([numbers](../../docs/results/2026-12-23-knowledge-private-words.md)). The owner's answer
+  (K-11, 24 December 2026) needs no new guard: a typed line is ordinary, and the list only suggests the mark.
+- One run counts. If the list is changed afterwards, these 200 no longer judge it: new ones are written.
+
+**One id in two places** (step 3, found by the speed measurement, 23 December 2026). R-16 says what happens when a
+line is moved, not when it is copied to another page or a page file is duplicated by hand. The index must not fail
+on it: a failing test first, for a copied line and for a duplicated page. The rebuild finishes, no line is changed
+or lost, the fact counts once, and its home stays the page the log gives. Copies whose words differ follow R-16's
+"edits two copies differently".
+
+## What can stop it
+
+- **AC-13 needs a real model** (100 invented sentences). It is a paid run, so it waits for the owner's word. Until
+  then the harness is written and tested against a stand-in, and AC-13 is reported as not run.
+- **AC-22 needs the code that starts agent runs**, which is not on `master` yet. Step 9 comes after it.
+- **AC-12's, AC-14's and AC-33's checks run the app**, on a hosted Mac. They are written with their step and run once 0.3.4 is cut.
+- **Key release to text**: step 8 is the only one that touches a dictation. It is timed before and after.

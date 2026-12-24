@@ -40,6 +40,12 @@ Not here: recording and transcribing meetings (0.4), mail and its drafts
   ya, privado"). Forget shows the chats and dictations that hold the fact, audio included, in the same
   card, and he decides ("Me los enseña y pregunta"). With nothing saved, Hyper says so and, if it can,
   answers in general, marked as not from his notes ("Lo dice y ayuda").
+- **The spec is approved** (owner, 23 December 2026, by button: "Sí, a construir"), and the same day three sends
+  his summary page had not listed. With learning from meetings on, the names, current facts and facts marked
+  wrong go with the transcript, and a page's non-private facts go when its summary is rewritten ("Sí"); both
+  only while it is on. In Chat, a follow-up on the same topic sends the related facts again, and an unrelated
+  question sends nothing ("Sí, si sigue el tema"): measured on invented texts before slice 3 is done, and back
+  to him if it cannot be made reliable.
 - **More real sources** (owner, 23 December 2026): "No tengo más reuniones. Utilizar los correos y seguir
   avanzando." Mail does not prove meetings: learning from meetings stays unproven, and off for him, until
   there are recordings.
@@ -66,7 +72,11 @@ Not here: recording and transcribing meetings (0.4), mail and its drafts
 - Is Sonnet good enough on real meetings? 94% true (90 to 98) on four, under the floor. The test
   on meetings waits for recordings ([#1280](https://github.com/AndresHG/hyperme/issues/1280)); its plan is in [models.md](../research/2026-12-22-knowledge-base/models.md), section 13.
 - The default model for other people, and the models for answering and preparing.
-- Speed and memory: the Rust measurement has not run.
+- **Memory: the measurement failed its bar** (23 December 2026): 7.6 and 11.6 MB left idle, bar 5 MB. Speed was inside
+  its bars, in two valid worlds of the three needed. The new design is faster and leaves 4.1 to 5.2 MB in trials, nearly all
+  of it freed space macOS keeps, so it is to be measured inside the app on a hosted Mac
+  ([plan and rule](../plans/2026-12-23-kb-idle-in-app.md)). Until then only the parts of slice 1 that do not depend on it
+  ([numbers](../results/2026-12-23-knowledge-spike.md)).
 - Deep runs that extract facts ([#508](https://github.com/AndresHG/hyperme/issues/508)).
 
 ## Budgets

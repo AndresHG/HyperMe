@@ -25,6 +25,8 @@ Numbers from measurements are in `docs/results/`.
   and the audit (draft, 10 December 2026)
 - `docs/plans/2026-12-01-v0-3.md`: how 0.3 (email) is delivered: what exists and what has no
   spec, the 0.3 preview switch (removed on 8 December 2026: 0.3 is the default), the waves and the rules that never bend
+- `docs/plans/2026-12-23-kb-idle-in-app.md`: what the knowledge base's index adds to the app's idle
+  memory: the plan and the rule, written before the run, 23 December 2026
 - `docs/PITCH.md`: pitch, positioning against Wispr Flow, and the ledger of claims still to earn
 - `specs/25-dictation-core/`: draft Phase 1 spec, design and slices (approved 6 December 2026)
 - `specs/96-provider-settings/`: draft spec for choosing the speech and cleanup provider in Settings
