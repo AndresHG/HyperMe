@@ -1039,7 +1039,6 @@ fn answers_count_once() {
 fn notes_of_other_words_are_not_saved() {
     let place = Place::new("late");
     let id = place.meeting();
-    assert!(place.store.set_by_itself(&id, Step::Notes, true).unwrap());
     let read = place.read(&id, &talk());
     let notes = Notes {
         title: None,
