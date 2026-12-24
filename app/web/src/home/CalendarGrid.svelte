@@ -298,7 +298,7 @@
   .title { font-size: var(--text-callout); line-height: var(--leading-callout); font-weight: var(--weight-semibold); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .meta { font-size: var(--text-caption); line-height: var(--leading-caption); }
   .meta :is(.time, .account) { display: inline-block; white-space: pre; }
-  .block:not(.short) .title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: var(--lines); white-space: normal; overflow-wrap: break-word; }
+  .block:not(.short) .title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: var(--lines); line-clamp: var(--lines); white-space: normal; overflow-wrap: break-word; }
   /* A short block's one line: what does not fit whole beside the title wraps out of sight. */
   .block.short { padding-top: 0; padding-bottom: 0; align-items: center; }
   .block.short .text { flex-flow: row wrap; align-items: center; column-gap: var(--space-1); height: var(--leading-callout); overflow: hidden; }
