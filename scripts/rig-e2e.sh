@@ -299,6 +299,8 @@ scenario() {
     esac
     if [ "$1" = slow ]; then
       printf '[[google.scripts]]\ntool = "get_thread"\ndelay_ms = 4000\n'
+      # Spec 1291 AC-6: a calendar sync that takes longer than an alert may (10 s).
+      printf '[[google.scripts]]\ntool = "list_events"\ndelay_ms = 25000\n'
     fi
     if [ "$1" = grant ]; then
       printf '[[google.scripts]]\nsign_in = "grant_only"\nscopes = ["%s", "%s", "%s", "%s"]\n' \
@@ -328,6 +330,9 @@ start_app() {
   if [ "$1" = main ]; then data_dir="$work/data"; else data_dir="$work/$1/data"; fi
   if [ "$1" = main ]; then draft_words=$cleaned; else draft_words=$reply; fi
   started=$1
+  # Its clock is the Mac's again (/rig/clock).
+  # shellcheck disable=SC2034 # read by the lib's alert_now
+  alert_ahead=0
   say "#   start: $1"
   launch "$file" || return 1
   # Spec 1037, AC-6c: `auto`'s first launch writes the rig's config; it is made Automatic

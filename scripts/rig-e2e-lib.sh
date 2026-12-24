@@ -38,6 +38,8 @@ tests="$tests thread_read_off_shows_its_line calendar_tool_off_shows_its_line"
 tests="$tests create_draft_off_ends_a_parked_draft signing_in_without_drafts_closes_the_draft"
 tests="$tests draft_with_drafts_off_asks_to_turn_them_on"
 tests="$tests account_off_while_writing_ends_the_draft save_asks_gmail_and_saves_once"
+# Spec 1291 AC-6 (slice 2): last in the same start (`slow`), since it moves the app's clock.
+tests="$tests a_slow_sync_does_not_hold_alerts"
 tests="$tests drafts_off_for_one_account_keeps_the_other drafts_off_before_approval_saves_nothing"
 # Issue 1021, AC-5: a near form of the name routes, in a start of its own (`name`).
 tests="$tests a_near_form_of_the_name_routes"
@@ -4641,6 +4643,34 @@ alert_without_the_store() {
   clear_pill
   report "$t" "$why"
 }
+# refresh_says <true|false>: the calendar's ⌘R starts a sync, or says the one it asked for runs.
+refresh_says() {
+  invoke refresh calendar_refresh '{}'
+  [ "$(answer refresh | jq -r '.ok' 2> /dev/null)" = "$1" ]
+}
+# AC-6 (section 5, "Alerts before syncs"; `slow`, whose calendar answers after 25 s): a to-do's
+# card rises within 10 s of its time while the calendar's sync still waits for its server.
+a_slow_sync_does_not_hold_alerts() {
+  local t=a_slow_sync_does_not_hold_alerts why due up still=no saw
+  alert_begin
+  due=$(alert_due 12)
+  why=$(alert_task "Water the garden" "$due")
+  if [ -z "$why" ]; then
+    # The app has the plan, before the sync asks for the server.
+    alert_at $((due - 660)) "Water the garden"
+    if ! until_n 90 refresh_says true; then
+      why="the calendar's sync did not start: $(answer refresh)"
+    else
+      alert_at $((due - 598)) "Water the garden"; up=$saw
+      refresh_says false && still=yes
+      why=$(alert_verdict \
+        "10 minutes before, with a sync running" "Due at $(date -r "$due" +%H:%M) · in 10 min" "$up" \
+        "the sync still running then" yes "$still")
+    fi
+  fi
+  clear_pill
+  report "$t" "$why"
+}
 
 # parked_is <true|false>: /rig/marks says a Draft is parked, or not.
 parked_is() { [ "$(rig_get /rig/marks | jq -r '.parked | tostring' 2> /dev/null)" = "$1" ]; }
@@ -5531,6 +5561,7 @@ a_sign_in_without_compose_reads_drafts_as_off() {
 start_of() {
   case "$1" in
     account_off_while_writing_ends_the_draft | save_asks_gmail_and_saves_once) echo slow ;;
+    a_slow_sync_does_not_hold_alerts) echo slow ;;
     drafts_off_for_one_account_keeps_the_other | drafts_off_before_approval_saves_nothing) echo two ;;
     a_sign_in_without_compose_reads_drafts_as_off) echo grant ;;
     a_limit_is_cleaned_by_the_fallback) echo limit ;;
