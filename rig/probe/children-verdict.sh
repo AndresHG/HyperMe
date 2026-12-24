@@ -13,12 +13,12 @@ post_letter() { # its answer, the fixture's log
   fi
 }
 ax_letter() { # its answer
-  jq -r 'if has("error") then "?" elif .focused_element_error == 0 then "a"
+  jq -er 'if has("error") then "?" elif .focused_element_error == 0 then "a"
     elif .ax_trusted == false and .focused_element_error == -25211 then "" else "?" end' "$1" 2> /dev/null ||
     echo '?'
 }
 tap_letter() { # its answer
-  jq -r 'if has("error") then "?" elif .received > 0 then "t"
+  jq -er 'if has("error") then "?" elif .received > 0 then "t"
     elif .created == false or .enabled == false then "" else "?" end' "$1" 2> /dev/null || echo '?'
 }
 mic_letter() { # its answer, the file it makes just before it opens the microphone
@@ -27,7 +27,7 @@ mic_letter() { # its answer, the file it makes just before it opens the micropho
   elif [ ! -e "$1" ]; then
     : # It waits for ever: what one without the permission does.
   else
-    jq -r 'if .error != "" then "?" elif .loud_samples > 0 then "m"
+    jq -er 'if .error != "" then "?" elif .loud_samples > 0 then "m"
       elif .callbacks > 0 then "" else "?" end' "$1" 2> /dev/null || echo '?'
   fi
 }

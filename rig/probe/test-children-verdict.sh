@@ -61,5 +61,8 @@ letter "" "it hears silence" mic_letter '{"error":"","callbacks":283,"loud_sampl
 letter '?' "it never came to the microphone" mic_letter none "$work/nothing"
 letter '?' "no sound could be played" mic_letter '{"error":"open output: x","callbacks":0,"loud_samples":0}' "$work/typed"
 letter '?' "the microphone gave nothing at all" mic_letter '{"error":"","callbacks":0,"loud_samples":0}' "$work/typed"
+for of in post_letter ax_letter tap_letter mic_letter; do
+  letter '?' "an empty answer ($of)" "$of" "" "$work/typed"
+done
 letter '?' "half an answer" mic_letter '{"error":' "$work/typed"
 [ "$failures" -eq 0 ]
