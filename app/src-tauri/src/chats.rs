@@ -20,7 +20,8 @@ pub struct ThreadView {
     pub turns: u32,
     /// A mail thread's sender and subject (spec 381 R-22): the list shows it for the question.
     pub title: Option<String>,
-    /// Tied to a mail thread: its turns show as plain text, links not live (spec 381 R-27).
+    /// Tied to a mail thread, or the agent's: its turns show as plain text, links not live (spec
+    /// 381 R-27; spec 922, R-30).
     pub mail: bool,
 }
 
@@ -33,7 +34,7 @@ impl From<Thread> for ThreadView {
             question: t.question,
             turns: u32::try_from(t.turns).unwrap_or(u32::MAX),
             title: t.title,
-            mail: t.mail,
+            mail: t.mail || t.agent,
         }
     }
 }
@@ -56,6 +57,8 @@ pub struct TurnView {
     /// Its thread is tied to a mail thread (spec 381 R-27): plain text, no live link, no
     /// Regenerate on a draft's line. Taken from the thread, not the page's list.
     pub mail: bool,
+    /// Its thread is the agent's (spec 922, R-22, R-30): plain text too, and no Switch model.
+    pub agent: bool,
 }
 
 impl From<Turn> for TurnView {
@@ -75,6 +78,7 @@ impl From<Turn> for TurnView {
             model: t.model,
             has_audio: t.has_audio,
             mail: false,
+            agent: false,
         }
     }
 }
@@ -145,6 +149,14 @@ pub(crate) trait Threads {
         mail: &hyperme_platform::history::MailRef,
         title: &str,
     ) -> Result<(), String>;
+}
+
+/// What a new thread is, when it is not a plain question's.
+pub(crate) enum About {
+    /// A mail thread's summary (spec 381, R-22).
+    Mail(crate::mail_summary::Asked),
+    /// A request the router gave to the agent (spec 922, R-2).
+    Agent,
 }
 
 /// A turn about mail (spec 381, R-22, R-23): the thread read once the turn is kept, then the
@@ -298,7 +310,7 @@ pub(crate) fn setup(
 /// question (moving the audio of `from`, the dictation it was spoken in), streams the answer to
 /// `on_text`, and keeps the answer or the failure in the thread. `except` is a turn the model
 /// does not see (Regenerate); `model` another model of the answers provider (Switch model,
-/// R-12). With `summary`, a new summary's first turn (spec 381, R-22). Returns the thread and
+/// R-12). With `about`, the first turn of a thread of its own kind. Returns the thread and
 /// the outcome for the card.
 #[allow(clippy::too_many_arguments)]
 async fn answer_any(
@@ -308,17 +320,29 @@ async fn answer_any(
     question: &str,
     from: Option<hyperme_core::traits::DictationId>,
     model: Option<&str>,
-    summary: Option<crate::mail_summary::Asked>,
+    about: Option<About>,
     on_thread: impl FnOnce(TurnKept),
-    on_text: impl FnMut(&str),
+    on_text: impl FnMut(&str) + Send,
 ) -> Result<(i64, hyperme_core::chat::AnswerOutcome), String> {
     // Spec 381 R-23a: every way to ask in a thread tied to a mail thread (typed, spoken,
     // Regenerate, Switch model, Retry) re-reads the mail and offers no tools.
-    let mail = match (summary, thread) {
-        (Some(asked), _) => Some(asked),
+    let agent = match (&about, thread) {
+        (Some(About::Agent), _) => true,
+        // Spec 922 R-22: what is asked in the agent's thread goes to its model and no other.
+        (None, Some(id)) => crate::runtime::with_history(app, |h| h.mark(id))?.agent,
+        _ => false,
+    };
+    if agent {
+        if model.is_some() {
+            return Err("This chat stays on the model set for Hyper".to_owned());
+        }
+        return crate::agent::answer(app, thread, except, question, from, on_thread, on_text).await;
+    }
+    let mail = match (about, thread) {
+        (Some(About::Mail(asked)), _) => Some(asked),
         (None, Some(id)) => crate::runtime::with_history(app, |h| h.mail_ref(id))?
             .map(crate::mail_summary::Asked::FollowUp),
-        (None, None) => None,
+        (None | Some(About::Agent), _) => None,
     };
     if let Some(asked) = mail {
         return crate::mail_summary::answer(
@@ -343,7 +367,7 @@ async fn answer_any(
 
 /// The thread's line for a failure: what failed and who, never the provider's error body,
 /// which stays in the warnings file (review of PR 328).
-fn thread_message(message: &str) -> String {
+pub(crate) fn thread_message(message: &str) -> String {
     match message.find("HTTP ") {
         Some(at) => match message[at..].find(':') {
             Some(colon) => message[..at + colon].to_owned(),
@@ -362,11 +386,11 @@ pub(crate) struct TurnKept {
 
 /// A turn being answered. Dropped before it is settled, as when the card is closed while the
 /// answer streams, it is kept as cancelled (R-23), never left waiting.
-struct Pending<'a, T: Threads> {
-    threads: &'a T,
-    turn: i64,
-    root: Option<tracing::Span>,
-    settled: bool,
+pub(crate) struct Pending<'a, T: Threads> {
+    pub threads: &'a T,
+    pub turn: i64,
+    pub root: Option<tracing::Span>,
+    pub settled: bool,
 }
 
 impl<T: Threads> Drop for Pending<'_, T> {
@@ -629,8 +653,14 @@ impl hyperme_core::commands::questions::QuestionHandler for ChatQuestions {
     > {
         Box::pin(async move {
             use hyperme_core::commands::questions::Asked;
-            match ask_from_voice(&self.0, &question.text, question.dictation, &question.kept).await
-            {
+            let asked = ask_from_voice(
+                &self.0,
+                &question.text,
+                question.dictation,
+                &question.kept,
+                question.work_it_out,
+            );
+            match asked.await {
                 Ok(Spoken::Answered) => Asked::Answered,
                 Ok(Spoken::Failed(message)) => Asked::Failed {
                     message,
@@ -906,16 +936,22 @@ pub(crate) fn paste_allowed(target: Option<i32>, front: Option<i32>, secure: boo
 /// A spoken question from the router (spec 27 slice 8; spec 271, R-1 to R-6): a day question
 /// shows the day card (R-6); any other streams into the answer card, in the thread of the
 /// answer card on screen when there is one (R-5). The answer and any failure are kept in the
-/// thread either way.
+/// thread either way. One the router gave to the agent (`agent`; spec 922, R-2) starts a thread of
+/// its own, whatever card is on screen.
 pub async fn ask_from_voice(
     app: &AppHandle,
     question: &str,
     from: Option<hyperme_core::traits::DictationId>,
     kept: &hyperme_core::commands::questions::Kept,
+    agent: bool,
 ) -> Result<Spoken, String> {
     let config = crate::runtime::config(app).map_err(|e| e.to_string())?;
     let rows = hyperme_core::commands::day::DayRows::new(&config.commands.day);
     let open = crate::runtime::open_answer_thread(app);
+    if agent {
+        let about = Some(About::Agent);
+        return stream_into_card(app, None, None, question, from, kept, about, None).await;
+    }
     if open.is_none() && rows.is_day_question(question) {
         let answered = answer_day(app, question, from).await;
         if answered.is_ok() {
@@ -942,7 +978,7 @@ pub async fn summary_into_card(
         words,
         from,
         &Default::default(),
-        Some(asked),
+        Some(About::Mail(asked)),
         None,
     )
     .await
@@ -956,7 +992,15 @@ pub async fn summary_into_page(
     words: &str,
     asked: crate::mail_summary::Asked,
 ) -> Result<(i64, bool), String> {
-    ask_in_page(app, None, None, words, None, Some(asked)).await
+    ask_in_page(app, None, None, words, None, Some(About::Mail(asked))).await
+}
+
+/// A request typed after the name that the router gave to the agent (spec 922, R-2, R-6): a new
+/// thread of the agent's, answered in the page. Returns the thread.
+pub async fn work_it_out(app: &AppHandle, request: &str) -> Result<i64, String> {
+    ask_in_page(app, None, None, request, None, Some(About::Agent))
+        .await
+        .map(|(thread, _)| thread)
 }
 
 /// A follow-up typed in a mail thread that the router read as a question (spec 381, R-23):
@@ -1160,7 +1204,7 @@ async fn stream_into_card(
     question: &str,
     from: Option<hyperme_core::traits::DictationId>,
     kept_question: &hyperme_core::commands::questions::Kept,
-    summary: Option<crate::mail_summary::Asked>,
+    about: Option<About>,
     serial: Option<u64>,
 ) -> Result<Spoken, String> {
     let Some(stream) = CardStream::begin(app, &IN_FLIGHT, &CARD_TURNS, thread, question, serial)
@@ -1178,7 +1222,7 @@ async fn stream_into_card(
         question,
         from,
         None,
-        summary,
+        about,
         |kept| {
             kept_question.set();
             stream.kept(kept);
@@ -1293,7 +1337,7 @@ async fn ask_in_page(
     except: Option<i64>,
     question: &str,
     model: Option<&str>,
-    summary: Option<crate::mail_summary::Asked>,
+    about: Option<About>,
 ) -> Result<(i64, bool), String> {
     use tauri_specta::Event as _;
     // The same one answer slot as the card (review of PR 338): a page answer cancels a card's
@@ -1308,7 +1352,7 @@ async fn ask_in_page(
         question,
         None,
         model,
-        summary,
+        about,
         |kept| shown.store(kept.thread, std::sync::atomic::Ordering::Relaxed),
         |piece| {
             text.push_str(piece);
@@ -1449,11 +1493,14 @@ fn web_link(url: &str) -> Result<&str, String> {
 #[specta::specta]
 pub fn chat_open_link(app: AppHandle, url: String, thread: Option<i64>) -> Result<(), String> {
     // Spec 381 R-27 (security review of PR 521): a mail thread's text is never a live link.
-    let mail = match thread {
-        Some(id) => crate::runtime::with_history(&app, |h| h.mail_ref(id))?,
-        None => None,
+    // Spec 922 R-30: nor is the agent's.
+    let plain = match thread {
+        Some(id) => crate::runtime::with_history(&app, |h| {
+            Ok(h.mail_ref(id)?.is_some() || h.mark(id)?.agent)
+        })?,
+        None => false,
     };
-    link_allowed(mail.is_some())?;
+    link_allowed(plain)?;
     let url = web_link(&url)?;
     // Spec 1049 AC-10: under a scenario the rig records the checked address, as it would open.
     #[cfg(feature = "rig")]
@@ -1467,10 +1514,11 @@ pub fn chat_open_link(app: AppHandle, url: String, thread: Option<i64>) -> Resul
         .map_err(|e| e.to_string())
 }
 
-/// Whether a link from a thread may open: never from a mail thread (spec 381 R-27).
-fn link_allowed(mail: bool) -> Result<(), String> {
-    if mail {
-        Err("Links in a chat about mail do not open from HyperMe".to_owned())
+/// Whether a link from a thread may open: never from one shown as `plain` text (spec 381 R-27;
+/// spec 922, R-30).
+fn link_allowed(plain: bool) -> Result<(), String> {
+    if plain {
+        Err("Links in this chat do not open from HyperMe".to_owned())
     } else {
         Ok(())
     }
@@ -2597,6 +2645,7 @@ mod tests {
             message: None,
             model: None,
             has_audio: false,
+            used: Vec::new(),
         };
         let earlier = super::earlier_of((1..=3).map(turn).collect(), Some(3));
         assert_eq!(
@@ -2875,11 +2924,21 @@ mod tests {
             .unwrap();
         let turns = threads.lock().unwrap().turns(thread).unwrap();
         assert!(
-            super::with_mail_flag(turns.clone(), true)
+            super::with_flags(turns.clone(), true, false)
                 .iter()
                 .all(|t| t.mail)
         );
-        assert!(super::with_mail_flag(turns, false).iter().all(|t| !t.mail));
+        assert!(
+            super::with_flags(turns.clone(), false, false)
+                .iter()
+                .all(|t| !t.mail && !t.agent)
+        );
+        // Spec 922 R-22, R-30: the agent's thread, told apart from a mail thread.
+        assert!(
+            super::with_flags(turns, false, true)
+                .iter()
+                .all(|t| t.agent && !t.mail)
+        );
         assert!(super::link_allowed(true).is_err());
         assert!(super::link_allowed(false).is_ok());
     }
@@ -2959,16 +3018,20 @@ pub fn chat_thread(app: AppHandle, thread: i64) -> Result<Option<ThreadView>, St
 #[tauri::command(async)]
 #[specta::specta]
 pub fn chat_turns(app: AppHandle, thread: i64) -> Result<Vec<TurnView>, String> {
-    crate::runtime::with_history(&app, |h| Ok((h.turns(thread)?, h.mail_ref(thread)?)))
-        .map(|(turns, mail)| with_mail_flag(turns, mail.is_some()))
+    crate::runtime::with_history(&app, |h| {
+        Ok((h.turns(thread)?, h.mail_ref(thread)?, h.mark(thread)?))
+    })
+    .map(|(turns, mail, mark)| with_flags(turns, mail.is_some(), mark.agent))
 }
 
-/// Each turn marked with its thread's mail tie (spec 381 R-27).
-fn with_mail_flag(turns: Vec<Turn>, mail: bool) -> Vec<TurnView> {
+/// Each turn marked with its thread's mail tie (spec 381 R-27), and as the agent's (spec 922,
+/// R-22).
+fn with_flags(turns: Vec<Turn>, mail: bool, agent: bool) -> Vec<TurnView> {
     turns
         .into_iter()
         .map(|t| TurnView {
             mail,
+            agent,
             ..TurnView::from(t)
         })
         .collect()

@@ -1,0 +1,184 @@
+//! The agent's turns in Chat (specs/922-hyper-agent, R-18, R-21, R-22, R-25): the question kept
+//! in a thread marked as the agent's before anything is read, the calendar read with the user's
+//! own accounts, and the answer kept with what it used. What a request says and how it ends is
+//! `hyperme_core::agent::request`'s.
+
+use std::sync::{Mutex, PoisonError};
+
+use hyperme_core::agent::calendar::{Account, Calendar, Seen, read_of};
+use hyperme_core::agent::request::{Reply, Request, work_it_out};
+use hyperme_core::chat::AnswerOutcome;
+use hyperme_core::config::Task;
+use hyperme_core::cost::TokenPrices;
+use hyperme_core::registry::Connector;
+use hyperme_core::scheduler::Clock;
+use hyperme_core::traits::{DictationId, Error, ErrorKind};
+use hyperme_platform::presence::MacClock;
+use hyperme_providers::llm::AnswersModel;
+use hyperme_providers::mcp::McpCaller;
+use tauri::AppHandle;
+
+use crate::chats::{Pending, Setup, Threads, TurnKept, setup, thread_message};
+use crate::runtime::with_history_mut;
+
+/// A follow-up in the agent's thread with the switch off, or no fit model: nothing is sent, to
+/// the agent's provider or to Chat's (R-22, R-48).
+const OFF: &str = "Hyper cannot go on with this chat: working things out is off, or has no model";
+
+/// What a request runs with.
+struct Ready {
+    setup: Setup<AnswersModel>,
+    prices: TokenPrices,
+    connector: Connector,
+    accounts: Vec<Account<McpCaller>>,
+}
+
+fn ready(app: &AppHandle) -> Result<Ready, String> {
+    let config = crate::runtime::config(app).map_err(|e| e.to_string())?;
+    let agent = config.agent().ok_or(OFF)?;
+    let (connector, accounts) = crate::calendar::for_agent(app)?;
+    Ok(Ready {
+        setup: setup(app, Task::Agent, None)?,
+        prices: agent.prices,
+        connector,
+        accounts,
+    })
+}
+
+/// Answers `question` with the agent, in its own `thread` or in a new one, as `chats::run_turn`
+/// does for Chat: the question kept first, so whatever fails is in the thread too. Each step goes
+/// to `on_text` as it starts; the answer that ends the stream takes their place. Dropped before
+/// its end (Esc, another answer), it is kept as cancelled and nothing more is asked of anyone.
+pub(crate) async fn answer(
+    app: &AppHandle,
+    thread: Option<i64>,
+    except: Option<i64>,
+    question: &str,
+    from: Option<DictationId>,
+    on_thread: impl FnOnce(TurnKept),
+    on_text: impl FnMut(&str) + Send,
+) -> Result<(i64, AnswerOutcome), String> {
+    use hyperme_core::trace::{ANSWER, QUESTION};
+    use tracing::Instrument;
+
+    let is_new = thread.is_none();
+    let earlier = match thread {
+        Some(id) => app.earlier(id, except)?,
+        None => Vec::new(),
+    };
+    let (thread, turn) = Threads::ask(app, thread, question, from)?;
+    if is_new && let Err(why) = with_history_mut(app, |h| h.mark_agent(thread)) {
+        let _ = app.failed(turn, "The chat could not be kept");
+        return Err(why);
+    }
+    on_thread(TurnKept { thread, turn });
+    let mut pending = Pending {
+        threads: app,
+        turn,
+        root: None,
+        settled: false,
+    };
+    let Ready {
+        setup,
+        prices,
+        connector,
+        accounts,
+    } = match ready(app) {
+        Ok(ready) => ready,
+        Err(message) => {
+            pending.settled = true;
+            app.failed(turn, &message)?;
+            let error = Error {
+                kind: ErrorKind::Other,
+                message,
+            };
+            return Ok((thread, AnswerOutcome::Failed(error)));
+        }
+    };
+    let root = tracing::info_span!(
+        QUESTION,
+        turn_id = turn as u64,
+        outcome = tracing::field::Empty,
+        error_kind = tracing::field::Empty,
+        task = setup.task.key(),
+        task_provider = setup.provider.as_str(),
+        task_model = hyperme_core::chat::AnswerModel::model(&setup.model),
+        task_reasoning = setup.reasoning.as_deref().unwrap_or("provider default"),
+    );
+    pending.root = Some(root.clone());
+    let span = tracing::info_span!(
+        parent: &root,
+        ANSWER,
+        tokens_in = tracing::field::Empty,
+        tokens_out = tracing::field::Empty,
+    );
+
+    let on_text = Mutex::new(on_text);
+    let step = |line: &str| {
+        let mut on_text = on_text.lock().unwrap_or_else(PoisonError::into_inner);
+        (*on_text)(&format!("{line}\n"));
+    };
+    let keep = |account: &str| with_history_mut(app, |h| h.read_from(thread, account));
+    let reply = match read_of(&connector) {
+        None => Reply::Failed(Error {
+            kind: ErrorKind::Other,
+            message: "This calendar cannot be read".to_owned(),
+        }),
+        Some((pull, _)) => {
+            let calendar = Calendar {
+                pull,
+                accounts,
+                now: MacClock.now(),
+                zone: &MacClock,
+                keep: &keep,
+                step: &step,
+                seen: Seen::default(),
+            };
+            let request = Request {
+                text: question,
+                earlier: &earlier,
+                context: &setup.context,
+            };
+            work_it_out(&setup.model, prices, &connector, &calendar, &request)
+                .instrument(span.clone())
+                .await
+        }
+    };
+    pending.settled = true;
+    match reply {
+        Reply::Answered {
+            text,
+            used,
+            tokens_in,
+            tokens_out,
+        } => {
+            span.record("tokens_in", tokens_in);
+            span.record("tokens_out", tokens_out);
+            root.record("outcome", "answered");
+            let model = hyperme_core::chat::AnswerModel::model(&setup.model);
+            with_history_mut(app, |h| h.agent_answered(turn, &text, model, &used)).or_else(
+                |why| {
+                    app.failed(turn, "The answer could not be saved")?;
+                    Err(why)
+                },
+            )?;
+            let outcome = AnswerOutcome::Answered {
+                text,
+                day_offered: false,
+                day_called: false,
+                tokens_in,
+                tokens_out,
+            };
+            Ok((thread, outcome))
+        }
+        Reply::Failed(error) => {
+            root.record("outcome", "failed");
+            root.record(
+                "error_kind",
+                format!("{:?}", error.kind).to_lowercase().as_str(),
+            );
+            app.failed(turn, &thread_message(&error.message))?;
+            Ok((thread, AnswerOutcome::Failed(error)))
+        }
+    }
+}

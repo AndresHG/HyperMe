@@ -4,7 +4,8 @@
 //! app in front is never activated. Typed text is a question for Chat, and the router is not
 //! called; only text that starts with the name ("Hyper, …"), checked as dictation checks it, goes
 //! through the voice-command router (#617). A command shows its card from the sheet, with its
-//! usual preview; a question, or words after the name that come to no card, opens or continues
+//! usual preview; a request for the agent (spec 922, R-6) opens a new thread there; a question, or
+//! words after the name that come to no card, opens or continues
 //! a thread on the Chat tab, without the name (issue 722). A dictation while the
 //! box has the cursor puts its words in the box, and one while a draft's Edit form has it puts them
 //! in the form ([`FieldInserter`], issue 561). Esc in the box, a command's
@@ -173,6 +174,8 @@ pub(crate) trait BoxApp {
     );
     /// Asks `words` in Chat, continuing `thread` when given.
     async fn chat(&self, thread: Option<i64>, words: &str) -> Result<SheetAsked, String>;
+    /// Gives `words` to the agent, in a new thread of its own (spec 922, R-2, R-6).
+    async fn work_it_out(&self, words: &str) -> Result<SheetAsked, String>;
 }
 
 impl BoxApp for AppHandle {
@@ -193,6 +196,11 @@ impl BoxApp for AppHandle {
     }
     async fn chat(&self, thread: Option<i64>, words: &str) -> Result<SheetAsked, String> {
         crate::chats::ask(self, thread, words)
+            .await
+            .map(|thread| SheetAsked::Thread { thread })
+    }
+    async fn work_it_out(&self, words: &str) -> Result<SheetAsked, String> {
+        crate::chats::work_it_out(self, words)
             .await
             .map(|thread| SheetAsked::Thread { thread })
     }
@@ -227,6 +235,7 @@ async fn sheet_ask_in<H: crate::voice_commands::CommandHost, A: BoxApp>(
             app.answer_day(&words).await.map(|()| SheetAsked::Card)
         },
         |step, card| app.command(step, card),
+        async |words: String| app.work_it_out(&words).await,
         async |words: String| app.chat(thread, &words).await,
     )
     .await
@@ -243,19 +252,24 @@ fn day_answer_for(rows: &hyperme_core::commands::day::DayRows, words: &str) -> b
 
 /// [`sheet_ask`]'s way for `text`, the router reached through `host` (verifier of PR 872: a test
 /// drives it): a card the router's answer comes to is shown by `show`, and the words that come
-/// to none are asked by `chat` ([`ask_with`]).
+/// to none are asked by `chat` ([`ask_with`]), or by `agent` when the router gave them to it.
 async fn box_ask<H: crate::voice_commands::CommandHost>(
     host: &H,
     text: &str,
     is_day: impl FnOnce(&str) -> bool,
     day: impl AsyncFnOnce(String) -> Result<SheetAsked, String>,
     show: impl FnOnce(Box<crate::voice_commands::Step>, Option<crate::pill::CommandView>),
+    agent: impl AsyncFnOnce(String) -> Result<SheetAsked, String>,
     chat: impl AsyncFnOnce(String) -> Result<SheetAsked, String>,
 ) -> Result<SheetAsked, String> {
     let command = async move |words: String| {
-        let (step, card) = card_of(crate::voice_commands::typed(host, &words).await)?;
+        let typed = crate::voice_commands::typed(host, &words).await;
+        if matches!(typed, crate::voice_commands::Typed::WorkItOut) {
+            return Some(agent(words).await);
+        }
+        let (step, card) = card_of(typed)?;
         show(step, card);
-        Some(SheetAsked::Card)
+        Some(Ok(SheetAsked::Card))
     };
     ask_with(text, is_day, day, command, chat).await
 }
@@ -274,14 +288,14 @@ fn card_of(
     use crate::voice_commands::Typed;
     match typed {
         Typed::Card(step, card) => Some((step, card)),
-        Typed::Chat | Typed::Failed(_) => None,
+        Typed::Chat | Typed::WorkItOut | Typed::Failed(_) => None,
     }
 }
 
 /// Where typed text goes (#617): to `command` with the words after the name when it starts with
 /// the name ("Hyper" or "HyperMe", issue 722), by the router's own name check (greetings, any
 /// case, the separators after it), else to `chat` as typed, and the router is not called (AC-4,
-/// AC-5). When `command` shows no card (`None`), the words after the name go to `chat`, once
+/// AC-5). When `command` takes them nowhere (`None`), the words after the name go to `chat`, once
 /// (issue 722, AC-1, AC-3). The dictionary's misheard forms are not looked for: they come from
 /// speech, and a dictation into the box has had them turned into the name already. The router's
 /// near forms ("Kyper, …", issue 1021) do count, only before a pause mark or after a greeting, as
@@ -292,7 +306,7 @@ async fn ask_with(
     text: &str,
     is_day: impl FnOnce(&str) -> bool,
     day: impl AsyncFnOnce(String) -> Result<SheetAsked, String>,
-    command: impl AsyncFnOnce(String) -> Option<SheetAsked>,
+    command: impl AsyncFnOnce(String) -> Option<Result<SheetAsked, String>>,
     chat: impl AsyncFnOnce(String) -> Result<SheetAsked, String>,
 ) -> Result<SheetAsked, String> {
     use hyperme_core::commands::route::{Route, route};
@@ -308,7 +322,7 @@ async fn ask_with(
         return chat(words).await;
     }
     match command(words.clone()).await {
-        Some(card) => Ok(card),
+        Some(asked) => asked,
         None => chat(words).await,
     }
 }
@@ -338,6 +352,7 @@ mod tests {
                 |_| false,
                 async |_| unreachable!("not a day question"),
                 |_, card| shown.lock().unwrap().push(card.map(|c| (c.title, c.lines))),
+                async |_| unreachable!("the door is closed"),
                 async |words: String| {
                     asked.lock().unwrap().push(words);
                     Ok(SheetAsked::Thread { thread: 1 })
@@ -516,7 +531,7 @@ mod tests {
             async |_| unreachable!("not a day question"),
             async |words| {
                 went.lock().unwrap().push(Went::Router(words));
-                routed
+                routed.map(Ok)
             },
             async |words| {
                 went.lock().unwrap().push(Went::Chat(words));
@@ -714,6 +729,10 @@ mod tests {
                 .unwrap()
                 .push(format!("chat {thread:?}: {words}"));
             Ok(SheetAsked::Thread { thread: 1 })
+        }
+        async fn work_it_out(&self, words: &str) -> Result<SheetAsked, String> {
+            self.0.lock().unwrap().push(format!("agent: {words}"));
+            Ok(SheetAsked::Thread { thread: 2 })
         }
     }
 

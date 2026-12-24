@@ -20,6 +20,7 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
 
+use hyperme_core::agent::door::{self, WORK_IT_OUT};
 use hyperme_core::commands::event::CREATE_EVENT;
 use hyperme_core::commands::handler::{Command, CommandHandler, Ran};
 use hyperme_core::commands::keywords::{KeywordTable, Stage1};
@@ -49,6 +50,27 @@ impl CommandHandler for AppCommands {
     fn in_mail_thread(&self) -> bool {
         crate::mail_summary::open_in_mail(&self.0).is_some()
     }
+
+    /// Spec 922 R-2a: only with the agent's door open, and never a whole day question, which
+    /// needs no model.
+    fn routes_question(&self, question: &str) -> bool {
+        !self.in_mail_thread() && door_open(&self.0) && !is_day_question(&self.0, question)
+    }
+}
+
+/// Whether the agent's door is open (spec 922, R-4, R-7): the switch is on, the agent has a fit
+/// model, and the Commands model has a measured score.
+fn door_open<H: CommandHost>(host: &H) -> bool {
+    host.config().is_ok_and(|config| config.agent().is_some())
+        && host
+            .command_models()
+            .is_ok_and(|models| models.joined().is_some())
+}
+
+fn is_day_question<H: CommandHost>(host: &H, question: &str) -> bool {
+    host.config().is_ok_and(|config| {
+        hyperme_core::commands::day::DayRows::new(&config.commands.day).is_day_question(question)
+    })
 }
 
 /// What was said, carried through a command's cards: the words for Paste as text, the process
@@ -462,8 +484,13 @@ async fn run<H: CommandHost>(host: H, command: Command) -> Ran {
     let mut pending = Pending::new(Said::of(&command), move |said, end| {
         dropped.ended(end, said);
     });
-    let result = work_out(&host, &command, &mut pending.said).await;
+    let mut result = work_out(&host, &command, &mut pending.said).await;
     pending.disarm();
+    // Spec 922 R-2a: a question that comes to no command is asked in Chat, never shown as an
+    // error or as not understood.
+    if command.question && matches!(result, Ok(None) | Err(Handed::Failed(_))) {
+        result = Err(Handed::Question);
+    }
     let said = &pending.said;
     match spoken(result, &command, said) {
         Ok((step, card)) => {
@@ -475,6 +502,7 @@ async fn run<H: CommandHost>(host: H, command: Command) -> Ran {
             Ran::Taken
         }
         Err(Handed::Question) => Ran::Question,
+        Err(Handed::WorkItOut) => Ran::WorkItOut,
         // Its message is the pill's reason (issue 868: "Commands have no key: …").
         Err(Handed::Failed(message)) => {
             let end = if message == TOO_LONG {
@@ -518,6 +546,7 @@ pub async fn retry(app: &AppHandle, words: String, of: i64, ticket: bool) -> Res
         app: None,
         selection: None,
         trace_key: None,
+        question: false,
     };
     let mut said = Said::of(&command);
     // HyperMe's own Home is in front: Paste as text copies instead of pasting into it.
@@ -527,6 +556,7 @@ pub async fn retry(app: &AppHandle, words: String, of: i64, ticket: bool) -> Res
     let found = match work_out(app, &command, &mut said).await {
         Ok(found) => found,
         Err(Handed::Question) => return Err("That reads as a question: ask it in Chat".into()),
+        Err(Handed::WorkItOut) => return Err(ASK_AGAIN.into()),
         Err(Handed::Failed(message)) => {
             let end = if message == TOO_LONG {
                 End::TooLong
@@ -564,6 +594,8 @@ pub enum Typed {
     Card(Box<Step>, Option<CommandView>),
     /// A question, or words that are no command: asked in Chat.
     Chat,
+    /// A request for the agent (spec 922, R-2).
+    WorkItOut,
     /// The router failed; the message says why (the provider, the deadline).
     Failed(String),
 }
@@ -573,6 +605,7 @@ fn typed_route(found: Result<Option<(Step, Option<CommandView>)>, Handed>) -> Ty
     match found {
         Ok(Some((step, card))) => Typed::Card(Box::new(step), card),
         Ok(None) | Err(Handed::Question) => Typed::Chat,
+        Err(Handed::WorkItOut) => Typed::WorkItOut,
         Err(Handed::Failed(message)) => Typed::Failed(message),
     }
 }
@@ -587,6 +620,7 @@ fn typed_command(text: &str) -> Command {
         app: None,
         selection: None,
         trace_key: None,
+        question: false,
     }
 }
 
@@ -777,6 +811,7 @@ fn typed_end(
         }
         Typed::Card(..) => (None, "card", None),
         Typed::Chat => (None, "chat", None),
+        Typed::WorkItOut => (None, "agent", None),
         Typed::Failed(message) if message == TOO_LONG => {
             (Some(End::TooLong), "failed", Some("deadline"))
         }
@@ -919,8 +954,13 @@ fn read_by(keyed: bool, by: ReadBy, stand_in: bool) -> &'static str {
     }
 }
 
+/// A question for the agent on a card that only retries a command (spec 922).
+const ASK_AGAIN: &str = "That is a question for Hyper: ask it again";
+
 pub(crate) enum Handed {
     Question,
+    /// The Commands model called `work_it_out` (spec 922, R-2).
+    WorkItOut,
     Failed(String),
 }
 
@@ -1188,6 +1228,9 @@ async fn work_out_in<H: CommandHost>(
             if matches!(call.tool.name.as_str(), "answer" | "today") {
                 return Err(Handed::Question);
             }
+            if call.tool.name == WORK_IT_OUT {
+                return Err(Handed::WorkItOut);
+            }
             Act::Call { call, dates, sure }
         }
     };
@@ -1359,7 +1402,8 @@ fn ready_connectors(
 /// in `ready` (or, with none ready, to be refused on a card when the words say a ticket word:
 /// #748, #869), the mail tools (spec 381; a
 /// reply draft only in the mail thread `in_mail`), and `create_event` when an account may add
-/// events; those switched off in Settings never.
+/// events; those switched off in Settings never. With the agent ready, and outside a mail thread,
+/// the door to it too (spec 922, R-2, R-6), which `commands::stages` offers only where it may.
 fn command_tools(
     connectors: &hyperme_core::registry::Registry,
     config: &hyperme_core::config::Config,
@@ -1368,7 +1412,7 @@ fn command_tools(
     words: &str,
 ) -> ToolRegistry {
     let table = KeywordTable::new(&config.commands.keywords);
-    crate::mail_summary::with_tools(
+    let tools = crate::mail_summary::with_tools(
         ToolRegistry::built_in()
             .with_tickets_said(
                 connectors,
@@ -1379,7 +1423,12 @@ fn command_tools(
             .with_events(connectors, &config.connectors),
         in_mail,
     )
-    .without(&config.commands.off)
+    .without(&config.commands.off);
+    if in_mail.is_none() && config.agent().is_some() {
+        door::offer(tools)
+    } else {
+        tools
+    }
 }
 
 async fn apply(
@@ -1660,6 +1709,7 @@ fn tried(
             End::Dropped,
             "That reads as a question: ask it in Chat".to_owned(),
         ),
+        Err(Handed::WorkItOut) => Tried::Ended(End::Dropped, ASK_AGAIN.to_owned()),
         Err(Handed::Failed(message)) if message == TOO_LONG => Tried::Ended(End::TooLong, message),
         Err(Handed::Failed(message)) => Tried::Ended(End::Failed, message),
     }
@@ -2855,6 +2905,7 @@ mod tests {
             app: Some("TextEdit".to_owned()),
             selection: None,
             trace_key: Some(1),
+            question: false,
         }
     }
 
@@ -3921,6 +3972,49 @@ mod tests {
             table.stage1(&tools, "put lunch with Sam on my calendar on Thursday at one"),
             Stage1::Hit { ref command, .. } if command == "event"
         ));
+    }
+
+    /// Spec 922 AC-11, AC-13 (R-7, R-48): with the switch off, or on with no fit model, the
+    /// router's tools are exactly today's and no question meets it.
+    #[test]
+    fn with_no_agent_the_door_is_closed() {
+        let names = |config: &hyperme_core::config::Config| -> Vec<String> {
+            let registry =
+                hyperme_core::connector_settings::registry(None, &config.connectors).unwrap();
+            command_tools(&registry, config, &config.connectors, None, "")
+                .tools()
+                .iter()
+                .map(|t| t.name.clone())
+                .collect()
+        };
+        let off = hyperme_core::config::Config::default();
+        let mut on = off.clone();
+        on.commands.work_it_out = true;
+        assert!(!names(&off).iter().any(|n| n == WORK_IT_OUT));
+        assert_eq!(names(&on), names(&off));
+        let mut host = stand_in::Host::new(Err(no_commands_model(ErrorKind::Auth)));
+        host.config = Arc::new(on);
+        assert!(!door_open(&host));
+    }
+
+    /// Spec 922 AC-14 (R-2a): a question that met the router and came to no command, here one
+    /// whose models could not be built, is asked in Chat: no card, no reason and no row. The
+    /// same words as a command still fail as today.
+    #[tokio::test]
+    async fn a_question_the_router_cannot_read_is_asked_in_chat() {
+        for (question, ran) in [
+            (true, Ran::Question),
+            (false, Ran::Failed(no_commands_model(ErrorKind::Auth))),
+        ] {
+            let host = stand_in::Host::new(Err(no_commands_model(ErrorKind::Auth)));
+            let command = Command {
+                question,
+                ..spoken_command()
+            };
+            assert_eq!(run(host.clone(), command).await, ran);
+            assert!(host.shown.lock().unwrap().is_empty());
+            assert_eq!(host.ended.lock().unwrap().is_empty(), question);
+        }
     }
 
     /// Issue 869, AC-1 and AC-3: with no tracker, the router is offered the ticket tool for
