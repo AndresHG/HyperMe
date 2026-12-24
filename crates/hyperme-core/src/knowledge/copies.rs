@@ -531,14 +531,32 @@ pub fn by_hand(
         // Lines the user changed, of those that said what the fact did. Any other that says
         // something else is theirs, and tells nothing about the rest.
         let in_step = |f: &Fact| old.as_ref().is_some_and(|old| same(old, f));
+        // With a line under Now, one under History is the past: neither gives words to the other.
+        let current = lines.iter().any(|l| l.placed.section == Section::Now);
+        // Also when the one under Now is on a page that is away, or in its file where no fact is read.
+        let out_of_reach = !current
+            && was.iter().any(|(b, _, p)| {
+                let page = pages.iter().find(|page| page.id == b.page);
+                let hidden = page.is_some_and(|page| {
+                    let all = page.text.lines().filter(|l| page::names_fact(l, id));
+                    all.count() > lines.iter().filter(|l| l.page == page.id).count()
+                });
+                p.section == Section::Now && (b.now == Now::Unsure || hidden)
+            });
+        let past = |l: &Here<'_>| (current || out_of_reach) && l.placed.section == Section::History;
         let changed: Vec<_> = lines
             .iter()
-            .filter(|l| l.read && !in_step(&l.fact))
+            .filter(|l| l.read && !past(l) && !in_step(&l.fact))
             .filter(|l| {
-                // One more line beside the one that was there is no edit of it.
+                // One more line beside the one that was there is no edit of it, also when that one
+                // was marked private meanwhile.
                 let still = |p: &Placed| {
-                    let same = |o: &Here<'_>| o.page == l.page && o.placed == *p;
-                    lines.iter().any(same)
+                    let was = Fact::read(&p.line);
+                    let there = |o: &Here<'_>| {
+                        let section = o.page == l.page && o.placed.section == p.section;
+                        section && was.as_ref().is_some_and(|was| same(was, &o.fact))
+                    };
+                    lines.iter().any(there)
                 };
                 let was = was_on(l).filter(|p| !still(p));
                 let was = was.and_then(|p| Fact::read(&p.line));
@@ -593,9 +611,10 @@ pub fn by_hand(
             let copy = |p: &Placed| p.section == Section::Others;
             !hidden.contains(&page) && was.iter().any(|(b, _, p)| b.page == page && copy(p))
         };
-        let at_home: Vec<_> = lines.iter().filter(|l| l.is_home()).collect();
+        let mut at_home: Vec<_> = lines.iter().filter(|l| l.is_home()).collect();
+        at_home.sort_by_key(|l| l.placed.section != Section::Now);
         let others: Vec<_> = lines.iter().filter(|l| !l.is_home()).collect();
-        if at_home.is_empty() && (unsure || held) {
+        if out_of_reach || at_home.is_empty() && (unsure || held) {
             // What they did here cannot reach the home now.
             if !changed.is_empty() || marked_now || gone.iter().any(|p| copy_gone(p)) {
                 done.differ.push(id.to_owned());
@@ -664,8 +683,10 @@ pub fn by_hand(
         }
 
         // Beside a line he copied to another page in other words, the one that was at home already.
-        let own =
-            |l: &&&Here<'_>| in_step(&l.fact) || changed.iter().any(|c| std::ptr::eq(*c, **l));
+        let own = |l: &&&Here<'_>| {
+            let edited = changed.iter().any(|c| std::ptr::eq(*c, **l));
+            !past(l) && (in_step(&l.fact) || edited)
+        };
         let mine = at_home.iter().find(own);
         let home = mine.unwrap_or(&at_home[0]);
         let mut fact = home.fact.clone();
@@ -700,16 +721,19 @@ pub fn by_hand(
         let asks = gone
             .iter()
             .any(|page| unclear.contains(&(*page, id.to_owned())));
-        let current = at_home.iter().any(|l| l.placed.section == Section::Now);
         for line in &at_home {
-            let ours = std::ptr::eq(*line, *home)
-                || in_step(&line.fact)
-                || versions.iter().any(|v| same(v, &line.fact));
+            let ours = !past(line)
+                && (std::ptr::eq(*line, *home)
+                    || in_step(&line.fact)
+                    || versions.iter().any(|v| same(v, &line.fact)));
             let to = fact.placed(line.placed.section);
             if ours && to.as_ref() != Some(&line.placed) {
                 edits.push(line.becomes(to));
             } else {
                 edits.extend(marked(line));
+            }
+            if past(line) && !same(&line.fact, &fact) {
+                done.differ.push(id.to_owned());
             }
         }
         let homes: Vec<_> = at_home.iter().map(|l| l.page).collect();

@@ -1679,8 +1679,8 @@ fn any_edit_of_three_pages() {
                 show()
             );
         }
-        let (again, two) = three(&one, &one);
-        assert!(again.edits.is_empty() && two == one, "{}", show());
+        // A line with something under it that should go is asked for again, and passed over again.
+        assert_eq!(three(&one, &one).1, one, "{}", show());
         // Read as changed too, with what is known now.
         let lines = one.each_ref().map(|t| known(t));
         let before: [Before<'_>; 3] = std::array::from_fn(|n| Before {
@@ -1692,7 +1692,7 @@ fn any_edit_of_three_pages() {
         let all = pages(&one);
         let again = copies::by_hand(&before, &all, &Names::of(&all), || "fagain0000".into());
         assert!(
-            again.edits.is_empty() && again.struck.is_empty(),
+            all_after(&one, &again.edits) == one && again.struck.is_empty(),
             "again {again:?} {}",
             show()
         );
@@ -2065,7 +2065,7 @@ fn any_rounds_of_three_pages() {
                 let facts: Vec<_> = (0..all.len())
                     .filter(|i| id_in(&all[*i]).is_some())
                     .collect();
-                if let (Some(at), what @ 0..7) = (facts.get(roll(3)), roll(10)) {
+                if let (Some(at), what @ 0..8) = (facts.get(roll(3)), roll(11)) {
                     let (at, f) = (*at, id_in(&all[*at]).unwrap());
                     let word = format!("r{case}n{round}{n}{}", words.len());
                     match what {
@@ -2091,6 +2091,15 @@ fn any_rounds_of_three_pages() {
                             if !all[at].contains("#private") {
                                 all[at] = all[at].replacen(" ^", " #private ^", 1);
                             }
+                        }
+                        7 => {
+                            // The words of today, kept as the past.
+                            doubled[f] = true;
+                            let line = all[at].trim_start().replacen('*', "-", 1);
+                            if !all.iter().any(|l| l == "## History") {
+                                all.push("## History".to_owned());
+                            }
+                            all.push(line);
                         }
                         5 => {
                             doubled[f] = true;
@@ -2170,6 +2179,24 @@ fn any_rounds_of_three_pages() {
                     assert!(*was == is || !home, "{note} {story}");
                 }
             }
+            let everywhere: Vec<_> = after.iter().flat_map(|t| known(t)).collect();
+            for (now, after) in now.iter().zip(&after) {
+                let past = |t: &str| {
+                    let all = known(t)
+                        .into_iter()
+                        .filter(|(_, p)| p.section == Section::History);
+                    all.map(|(id, p)| (id, p.line.replace(" #private", "")))
+                        .collect::<Vec<_>>()
+                };
+                let current = |id: &str| {
+                    let mut all = everywhere.iter();
+                    all.any(|(i, p)| i == id && p.section == Section::Now)
+                };
+                let kept = past(after);
+                for line in past(now).iter().filter(|(id, _)| current(id)) {
+                    assert!(kept.contains(line), "{line:?} {story}");
+                }
+            }
             // The words of a fact go when they delete it.
             let theirs = |(f, _): &&(Option<usize>, String)| f.is_none_or(|f| !deleted[f]);
             for (_, word) in words.iter().filter(theirs) {
@@ -2195,11 +2222,12 @@ fn any_rounds_of_three_pages() {
                             && e.edit.to.is_none()
                     };
                     // Left behind like that, it is at home nowhere and no fact: it asks when read.
-                    let homeless = !after.iter().any(|t| {
-                        known(t)
-                            .iter()
-                            .any(|(i, p)| *i == id && p.section != Section::Others)
-                    });
+                    let homeless = !done.held.contains(&id)
+                        && !after.iter().any(|t| {
+                            known(t)
+                                .iter()
+                                .any(|(i, p)| *i == id && p.section != Section::Others)
+                        });
                     let marked =
                         placed.line.contains("#private") || homeless || done.edits.iter().any(gone);
                     assert!(!is_secret || marked, "{id} {story}");
@@ -2217,12 +2245,11 @@ fn any_rounds_of_three_pages() {
                 if away == Some(n) {
                     return lines[n].clone();
                 }
+                // All the lines of a held fact there, also when it has two.
                 let mut all = known(&after[n]);
-                for (id, placed) in &lines[n] {
-                    if done.held.contains(id) && !all.iter().any(|(there, _)| there == id) {
-                        all.push((id.clone(), placed.clone()));
-                    }
-                }
+                let there: Vec<_> = all.iter().map(|(id, _)| id.clone()).collect();
+                let gone = lines[n].iter().filter(|(id, _)| !there.contains(id));
+                all.extend(gone.filter(|(id, _)| done.held.contains(id)).cloned());
                 all
             });
             was_held += done.held.len();
@@ -2252,6 +2279,59 @@ fn a_second_line_in_other_words_stays() {
     now[2] = now[2].replace("- runs", "- pays for");
     let (done, all) = three(&was, &now);
     assert_eq!((done.differ, all), (vec!["f8d1x0m4rt".to_owned()], now));
+}
+
+/// R-16: a new line under Now, a line kept under History and an edited copy, with the fact's own line hidden:
+/// the past one is not the fact, so nothing is written over or taken away.
+#[test]
+fn the_past_does_not_stand_for_the_fact() {
+    let mut was = shared();
+    was[2] += &format!("\n## History\n{RUNS}\n");
+    let mut now = was.clone();
+    now[0] = now[0].replace("## Now", "## Current");
+    let new = RUNS.replace("runs", "leads");
+    now[1] = now[1].replacen("## Now\n", &format!("## Now\n{new}\n"), 1);
+    now[2] = now[2].replacen("- runs", "- pays for", 1);
+    let (done, all) = three(&was, &now);
+    assert_eq!(done.differ, ["f8d1x0m4rt"]);
+    assert_eq!(all, now);
+}
+
+/// R-16: a line kept under History on another page: an edit of it says nothing of now, and with the fact's own
+/// line hidden, a copy deleted on one page does not take the others away.
+#[test]
+fn the_past_on_another_page_changes_nothing() {
+    let mut was = shared();
+    was[1] = was[1].replace(&format!("{RUNS}\n"), "") + &format!("\n## History\n{RUNS}\n");
+    let mut now = was.clone();
+    now[1] = now[1].replace("- runs", "- ran");
+    let (done, all) = three(&was, &now);
+    assert_eq!((done.differ, all), (vec!["f8d1x0m4rt".to_owned()], now));
+
+    let mut was = shared();
+    was[0] += &format!("\n## History\n{RUNS}\n");
+    let mut now = was.clone();
+    now[0] = now[0].replace("## Now", "## Current");
+    now[1] = now[1].replace(&format!("{RUNS}\n"), "");
+    let (done, all) = three(&was, &now);
+    assert_eq!((done.differ, all), (vec!["f8d1x0m4rt".to_owned()], now));
+}
+
+/// R-16: the same beside the line that was there, marked private in the same go: it is still that one.
+#[test]
+fn a_second_line_beside_a_marked_one_stays() {
+    let was = shared();
+    let both = [RUNS, &RUNS.replace("runs", "leads")].map(|l| l.replace(" ^", " #private ^"));
+    for lines in [
+        [both[0].clone(), RUNS.replace("runs", "leads")],
+        [RUNS.replace("runs", "leads"), both[0].clone()],
+    ] {
+        let mut now = was.clone();
+        now[0] = now[0].replace(RUNS, &lines.join("\n"));
+        let (done, all) = three(&was, &now);
+        assert_eq!(done.differ, ["f8d1x0m4rt"]);
+        assert!(both.iter().all(|l| all[0].contains(l)), "{all:?}");
+    }
 }
 
 /// R-26: a mark that only a line on another page has stays on it, when the app changes the fact and
@@ -2291,6 +2371,49 @@ fn a_mark_on_one_line_is_not_taken_off() {
     let (done, all) = three(&was, &now);
     assert_eq!(done.differ, ["f8d1x0m4rt"]);
     assert!(all[2].contains(&theirs), "{all:?}");
+}
+
+/// R-16: a line kept under History is the past: an edit elsewhere never gives it new words, nor does an
+/// edit of it change what is said now. Its private mark is the fact's all the same (R-26).
+#[test]
+fn the_past_keeps_its_words() {
+    let mut was = shared();
+    was[0] += &format!("\n## History\n{RUNS}\n");
+    for page in 0..3 {
+        // The first line of the page, so at home the one under Now.
+        let mut now = was.clone();
+        now[page] = now[page].replacen("- runs", "- leads", 1);
+        let (done, all) = three(&was, &now);
+        let (current, past) = all[0].split_once("## History").unwrap();
+        assert!(
+            past.contains(RUNS) && current.contains("- leads"),
+            "{page} {all:?}"
+        );
+        assert!(
+            all[1].contains("- leads") && all[2].contains("- leads"),
+            "{page}"
+        );
+        assert_eq!(done.differ, ["f8d1x0m4rt"], "{page}");
+        // Known like that, it stays so.
+        assert_eq!(three(&all, &all).1, all);
+    }
+    // Nor while the line under Now is hidden.
+    let mut now = was.clone();
+    now[0] = now[0].replace("## Now", "## Current");
+    now[1] = now[1].replace("- runs", "- leads");
+    let (done, all) = three(&was, &now);
+    assert_eq!((done.differ, all), (vec!["f8d1x0m4rt".to_owned()], now));
+
+    let mut now = was.clone();
+    let (current, past) = was[0].split_once("## History").unwrap();
+    now[0] = format!("{current}## History{}", past.replace("- runs", "- ran"));
+    let (done, all) = three(&was, &now);
+    assert_eq!((done.differ, all), (vec!["f8d1x0m4rt".to_owned()], now));
+
+    let mut now = was.clone();
+    now[1] = now[1].replace(RUNS, &RUNS.replace(" ^", " #private ^"));
+    let (_, all) = three(&was, &now);
+    assert!(all.iter().all(|t| !t.contains(RUNS)), "{all:?}");
 }
 
 /// R-16: two lines at home that differ already: an edit of one does not go over the other.
