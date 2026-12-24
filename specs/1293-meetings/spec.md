@@ -304,41 +304,51 @@ Weight: **full** ([HOW_WE_DECIDE](../../docs/HOW_WE_DECIDE.md)). This is the pla
 
 The owner said yes on 24 December to **up to USD 10**, with these five models over two keys (Anthropic; OpenRouter for Groq's two models and Luna). He pastes the keys and starts it. This was written before the run; a later change is said to be one.
 
-**What runs.** One command, `spikes/meet-notes/run.sh`. Every model has its own line of requests, one at a time, with the meetings in a mixed order that is the same for all. **No model starts a stage before all have ended the one before**, so a stop cuts the end of the list and never one model's judging. Reasoning is set to medium, for every model, unless said.
+**The design**, changed on 24 December before any paid request, because the first one (16 meetings read three times, two shapes, cleaning, three levels of reasoning) would have spent nearly all the 10 and often ended in "cannot tell". What a model misses, it tends to miss each time, so a new meeting says more than a second reading of an old one. Now: **40 meetings, each read once**, and only what the choice needs.
 
-| Stage | What | Requests for one model |
+**What runs.** One command, `spikes/meet-notes/run.sh`. Every model has its own line of requests, one at a time, in the same mixed order. Reasoning is medium for all.
+
+| Step | What | Requests for one model |
 | --- | --- | --- |
-| 1 | The 8 to tune: the whole meeting in one request, and in parts of 4,000 tokens joined by one more | 8 + 26 |
-| 2, 3, 4 | The 16 to judge, once in each stage, in the shape stage 1 chose | 16, or 56 in parts |
-| 5 | Cleaning the 16, once, in parts of 4,000 tokens. Sonnet after the others | 40 |
-| 6 | The 16 at high reasoning, then at low; not Sonnet | 32, or 112 in parts |
+| Measure | 4 of the 8 to tune (Spanish and English, 30 and 60 minutes). Shows what a meeting costs and how much each model reasons, and a new forecast | 4, or 16 in parts |
+| Decide | The 40 to judge, in 5 blocks of 8. Each block has both languages, and old and new meetings. **No model starts a block before all have ended the one before** | 40, or 128 in parts |
 
-- **Changed before the run:** the plan sent only the baseline and the best two to the 16. Now all five go. A choice in the middle would need a person to read what each invented and the owner to start it twice, and it would leave rows of the table empty.
-- **The shape, by code and per model:** fewer items from a planted instruction; if equal, parts only when they find more than two more of the user's own items, or as many with more than two fewer lines that match nothing or stand on a trap; otherwise one request.
-  Groq's two always go on in parts, since a whole hour does not fit in its free plan; their other shape is reported. What is chosen is a model *with its shape*.
-- **A failure** is an answer cut off, refused, not in the form, or slower than 10 minutes. An answer may have 16,000 tokens, hidden reasoning included (32,000 at high), the same for all. A failure is asked once more, as "Try again" does, and both tries are counted. If a request fails twice, the whole meeting has no notes and its items count as not found.
+- **It goes on by itself only if the new forecast leaves 20% of each stop unspent.** If not, it says how many blocks fit with that spare, the same number for every model, and waits for "yes" or stops there. Below 3 blocks it does not go on.
+- **The 40:** the 16 there were, and 24 new ones of 30 minutes, 12 in each language, with 4 or 5 to-dos of the user's own in each. Written like the first: the list before the text, checked by somebody else, read aloud by voices in a noisy room and through Apple's recognizer. They have about 164 of the user's own items instead of 56. They are denser than the old ones, so the result is also shown for old and new apart.
+- **The shape is fixed.** Groq's two read in parts of 4,000 tokens joined by one more request, since a whole hour does not fit in its free plan. The other three read the whole meeting in one: on the 8, in the free part, parts bought nothing (22 of 22 own items both ways). What is chosen is a model *with its shape*.
+- **Left out, for another day and another yes:** cleaning the text, other levels of reasoning, the other shape, a second reading. So the result says nothing about how much a model changes between two readings.
+- **A failure** is an answer cut off, refused, not in the form, or slower than 10 minutes. An answer may have 16,000 tokens, hidden reasoning included, the same for all. A failure is asked once more, as "Try again" does, and both tries are counted. If a request fails twice, the whole meeting has no notes and its items count as not found.
   A busy service is not a failure of the model: it waits and goes on.
 - **The form** is asked for with each provider's own strict form of JSON. No answer is streamed, because Groq does not offer both together; so the time is for the whole answer.
-- **What counts as invented:** a fresh Claude session reads **every line shown** in stages 2 to 4, the ones code found too, and every sentence of the summaries, against the text and the list of items. It sees no model's name and all are mixed. It uses the names of the [reading's page](../../spikes/meet-notes/README.md): planted, invented, or true. A second one reads all that the first called planted or invented and one in ten of the rest. Where they disagree the owner or a person he names decides, still with no name shown.
-  The session that tuned the prompts does not read the 16. Both sessions are Claude, as two of the candidates are; the page says so.
-- **The rule, complete.** On stages 2 to 4, and on as many of them as every compared model finished:
-  1. **Out:** one line or sentence planted; or more than 2% of the lines shown invented, all the readings together. Its interval is given. Sentences invented in a summary are shown apart.
-  2. **The best** is the one with the most of the user's own items found, over all readings together. The others are compared with it only.
-  3. **The interval** of that difference comes from drawing the 16 meetings again 10,000 times, 95%. If it excludes zero, the other is worse.
-  4. **A tie** goes to the cheaper, then the faster, but only if the interval says it cannot be more than **10 points** behind. If a cheaper one is neither worse nor inside those 10 points, the answer is "cannot tell", and the owner gets the table. **That is a likely end:** with 56 items of his, the critic's simulation gave it in 24 to 46 of 100 runs when two models are equal or 3 points apart. The margin is not moved after the run; the owner may set another before it.
-  5. **To be the default** it finds at least 80% of the user's own items, all readings together.
-- **Unfinished:** a model with no whole pass over the 16 is not compared, and the result reads "the best of those that finished". It is never called a loser, and more money needs a new yes.
-- **Stage 6 is a look, not a choice.** One run at each level says where to look next; nothing is recommended from it.
-- **Money.** Stops of 8 for Anthropic, of which Sonnet may use 7, and 2 for OpenRouter, held by the program. Our guess for everything, before the run: USD 8.5 with no hidden reasoning, at 3.3 letters a token and 2.5 for Claude's. Sonnet is most of it:
+- **What counts as invented:** a fresh Claude session reads **every line shown** for the 40, the ones code found too, and every sentence of the summaries, against the text and the list of items. It sees no model's name and all are mixed. It uses the names of the [reading's page](../../spikes/meet-notes/README.md): planted, invented, or true. A second one reads all that the first called planted or invented and one in ten of the rest. Where they disagree the owner or a person he names decides, still with no name shown.
+  The session that tuned the prompts does not read the 40. Both sessions are Claude, as two of the candidates are; the page says so.
+- **The rule, complete**, on the blocks that every compared model finished:
+  1. **Out:** one line or sentence planted; or more than 2% of the lines shown invented. Its interval is given. Sentences invented in a summary are shown apart.
+  2. **The best** is the one with the most of the user's own items found. The others are compared with it only.
+  3. **How far behind** each other one may be comes from drawing the meetings again 10,000 times: a 95% interval of the difference.
+  4. **The margin is 10 points**, one setting (`MARGIN` in `paid.py`), fixed before the run and never moved after it. The owner is being asked for it. A cheaper model whose interval ends inside the margin is **good enough**, even if it is surely a point or two worse: that is what a margin means. The cheapest good enough wins; at the same price, the faster.
+  5. A cheaper one that is not good enough is **worse** if its interval excludes zero. If it does not, the answer is **"cannot tell"**, and the owner gets the table.
+  6. **To be the default** the winner finds at least 80% of the user's own items.
+- **Unfinished:** a model with fewer than 3 whole blocks is not compared, and the result reads "the best of those that finished". It is never called a loser, and more money needs a new yes.
+- **Money.** Stops of 8 for Anthropic, of which Sonnet may use 7, and 2 for OpenRouter, held by the program. Our sums, at 3.3 letters a token and 2.5 for Claude's:
 
-  | Sonnet writes, hidden reasoning included | The 8 | One pass over the 16, whole | In parts | To the end of three passes, whole | In parts |
-  | --- | --- | --- | --- | --- | --- |
-  | only what the notes need | 1.0 | 0.8 | 1.4 | 3.3 | 5.3 |
-  | three times that | 2.1 | 1.4 | 3.0 | 6.3 | 11.0 |
-  | six times that | 3.7 | 2.3 | 5.3 | 10.6 | 19.6 |
+  | Models write, hidden reasoning included | Anthropic | OpenRouter | Both |
+  | --- | --- | --- | --- |
+  | only what the notes need | 2.1 | 0.5 | 2.6 |
+  | three times that | 3.9 | 0.9 | 4.8 |
+  | six times that | 6.6 | 1.5 | 8.1 |
+  | *what may be spent with 20% spare* | *6.4* | *1.6* | *8.0* |
 
-  So its three passes fit in 7 unless it reads in parts or thinks a lot; then it stops after one or two, and the comparison uses as many of everybody's. After stage 1 each model prints what its three passes should cost.
-- **More lean to say on the page:** the prompts were tuned on Claude sessions only.
+- **What it can tell.** A simulation, not a measure: the dearer model finds 95% of the own items, the margin is 10. In the first number most misses change between readings; in the second they nearly always repeat. "Cannot tell", in 100 runs:
+
+  | The cheaper one is behind by | 40 meetings once | 24 once (3 blocks) | 16 three times (before) |
+  | --- | --- | --- | --- |
+  | 0 points | 0 / 0 | 10 / 4 | 2 / 10 |
+  | 3 points | 8 / 3 | 29 / 19 | 13 / 26 |
+  | 10 points | 6 / 3 | 26 / 21 | 10 / 25 |
+
+  With 40 and a model 3 points behind, the cheaper one is taken 79 to 90 times. With one 10 points behind, right at the margin, 5 to 8 times. With a margin of 5, "cannot tell" goes up to 56 to 63 at 3 points; with 15 it is about 0, and a model 10 points behind is taken half the time.
+- **More lean to say on the page:** the prompts were tuned on Claude sessions only, and the new meetings were written by a Claude model, as the first were.
 - **What it cannot say.** The times go through OpenRouter for three of the five. Before one of them is dropped, or a time is quoted for the app, a small check runs on the provider's own API.
 - **Frozen before the run:** the prompts, the meetings and their lists have fingerprints that the program checks before it sends. It keeps the commit it ran from beside the results.
 
