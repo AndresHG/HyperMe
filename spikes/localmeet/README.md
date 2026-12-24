@@ -42,3 +42,10 @@ nice -n 10 .venv/bin/python llm_bench.py mlx-community/Qwen3-4B-Instruct-2507-4b
 
 Python is used here because the MLX model ports are Python packages. The product stays Rust
 (`CLAUDE.md`); this folder is a measurement tool only.
+
+## The owner's Mac: 0.8 and 0.9 together
+
+`sitting.sh VOICES.wav OUT` takes about 19 minutes with the Mac alone, 2 of them his: what a call costs, how fast the dictation key
+still is (from the same program and from another one), and how loud the speakers come back into the microphone. It keeps no sound
+and no words, and checks that itself. `sitting.sh VOICES.wav OUT dry` opens no microphone and plays nothing.
+**Not run yet, not even dry** (24 December 2026). Google Meet (0.10) is not in it.
