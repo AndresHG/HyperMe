@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use serde_json::{Map, Value, json};
 
 use super::Private;
-use super::web::holds_key;
+use super::web::looks_like_key;
 
 /// Variables that change what a program loads or runs, or where from (R-64).
 const LOADS: &[&str] = &[
@@ -314,7 +314,7 @@ fn has_key(text: &str) -> bool {
     let mut given =
         text.split_inclusive(|c: char| !(c.is_ascii_alphanumeric() || "_-".contains(c)));
     signed_in
-        || holds_key(text)
+        || looks_like_key(text)
         || (text.starts_with('-') && names_a_key(text))
         || given.any(|word| word.ends_with(['=', ':']) && names_a_key(word))
 }

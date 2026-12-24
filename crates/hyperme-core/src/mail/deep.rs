@@ -15,6 +15,8 @@ use crate::mail::draft::{self, EMAIL_STYLE, ReadForReply};
 use crate::mail::{MailParts, one_line, wrap};
 use crate::sync::{Fence, ThreadMessage};
 
+pub mod servers;
+
 /// The user's own name and style, as data.
 const PROFILE: &str = "profile";
 

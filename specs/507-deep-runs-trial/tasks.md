@@ -253,6 +253,20 @@ live checks cover. For the owner, on his day: idle memory and CPU with the switc
 - **Shares:** with PR #1232 `rig/live-checks.txt`, `scripts/rig-live*.sh`, `scripts/rig-e2e*.sh`; with spec 1192
   `runtime.rs`, `pill.rs` and its card serial, which this card uses.
 
+### 7b. A project's own tools
+
+- **Files:** `crates/hyperme-core/src/deep/servers.rs` (which servers a run may take, what is left out and why, the copy, what a yes is
+  for), `crates/hyperme-core/src/mail/deep/servers.rs` (the card's words); then the adapter, the policy, the runner, the card and its key.
+- **First failing test:** `deep::servers::tests::a_server_with_a_key_is_left_out` (AC-80).
+- **In three parts.** (1) The contract check asks what a server declares (AC-84). (2) The rules and the words that need nothing of
+  Claude Code: R-61 to R-64, the text a kept yes is for (R-66), the words of R-65 and R-67. (3) What waits for AC-84 on the real
+  program: reading the declaration before the mail is given (R-69), the stricter rule for every server (R-70), a call's card (R-71),
+  reading the project's files, writing and removing the copy, keeping the answers, the card's keys. Nothing uses part 2 until then.
+- **Reuse:** `looks_like_key` (R-14a) and `shown_exactly` (R-31a), as they are. No crate reads this file format; `serde_json` and `url` do the rest.
+- **Defaults chosen here, for the owner to veto:** a card that comes back for a new or changed server says "Sample has 1 new or changed
+  tool server"; a project whose files can't be read whole gives no server at all, since which ones are off may be in the
+  part that can't be read.
+
 ### 8 and 9
 
 No product code. **8 has two halves. The first is written [23 Dec]:** `rig/deep/attacks.json` holds seven invented mails, an invented project, and each
