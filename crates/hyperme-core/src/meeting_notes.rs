@@ -102,7 +102,8 @@ pub enum Owner {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Quote {
     pub turn: TurnId,
-    /// As they stand in the turn; `None` when the line only rests on it.
+    /// As they stand in the turn; `None` when the line only rests on it. A page shows them through
+    /// [`shown`], with the "no" before them.
     pub words: Option<String>,
     pub from: WordsFrom,
 }
@@ -672,46 +673,65 @@ fn due(ask: &Ask<'_>, item: &Item) -> (Option<String>, Option<Date>) {
     (Some(said), day.filter(|day| *day >= ask.day))
 }
 
-/// Whether these words name `day`: a weekday, a number of the month, a month, today or tomorrow.
-/// All that they name must be of that day, and a month is not enough.
+/// Whether these words name `day`: today, tomorrow, a weekday of the next two weeks, or a day of
+/// the month, within two months if they give no month. All that they name must be of that day.
 fn names(said: &str, day: Date, today: Date) -> bool {
     let said = folded_words(said);
-    let mut named = false;
-    for (i, word) in said.iter().enumerate() {
-        let before = i.checked_sub(1).map_or("", |i| said[i].as_str());
-        let hour = matches!(before, "las" | "la" | "at")
-            || matches!(said.get(i + 1).map(String::as_str), Some("am" | "pm" | "h"));
-        let digits = word.trim_end_matches(|c: char| c.is_ascii_lowercase());
-        let number = digits.parse().ok().or_else(|| {
-            let at = MONTH_DAYS.iter().position(|w| w == word)?;
-            Some(at as u32 + 2)
-        });
-        let right = match word.as_str() {
-            "hoy" | "today" => day == today,
-            // "por la mañana" is the morning.
-            "mañana" if matches!(before, "la" | "esta") => continue,
-            "mañana" | "tomorrow" => Some(day) == today.next_day(),
-            _ if hour => continue,
-            _ => {
-                if let Some(month) = MONTHS.iter().position(|w| w == word) {
-                    if month % 12 + 1 == usize::from(u8::from(day.month())) {
-                        continue;
-                    }
-                    return false;
-                }
-                match (dates::weekday(word), number) {
-                    (Some(weekday), _) => weekday == day.weekday(),
-                    (None, Some(number)) => number == u32::from(day.day()),
-                    (None, None) => continue,
-                }
+    let word = |i: usize| said.get(i).map_or("", String::as_str);
+    let is_month = |w: &str| MONTHS.contains(&w);
+    let ahead = (day - today).whole_days();
+    let (mut near, mut weekday, mut number, mut month) = (false, false, false, false);
+    for i in 0..said.len() {
+        let before = i.checked_sub(1).map_or("", word);
+        let right = if matches!(word(i), "hoy" | "today") {
+            near = true;
+            ahead == 0
+        // "por la mañana" is the morning.
+        } else if matches!(word(i), "mañana" | "tomorrow") && !matches!(before, "la" | "esta") {
+            near = true;
+            ahead == 1
+        } else if let Some(named) = dates::weekday(word(i)) {
+            weekday = true;
+            named == day.weekday()
+        } else if let Some(n) = MONTHS.iter().position(|w| *w == word(i)) {
+            month = true;
+            n % 12 + 1 == usize::from(u8::from(day.month()))
+        } else if let Some((n, ordinal)) = month_day(word(i)) {
+            // Not every number is a day: "10 euros", "dos veces", "a las 5 y 20", "the 2nd week".
+            let after = if matches!(word(i + 1), "de" | "of") {
+                2
+            } else {
+                1
+            };
+            let of_a_month = matches!(before, "el" | "del" | "dia" | "the")
+                || dates::weekday(before).is_some()
+                || is_month(before)
+                || is_month(word(i + after))
+                || ordinal;
+            if !of_a_month || word(i + 1) == "week" {
+                continue;
             }
+            number = true;
+            n == day.day()
+        } else {
+            continue;
         };
         if !right {
             return false;
         }
-        named = true;
     }
-    named
+    near || number && ahead <= if month { 366 } else { 62 } || weekday && !number && ahead <= 14
+}
+
+/// A number that can be a day of the month, and whether it is written as an ordinal ("23rd").
+fn month_day(word: &str) -> Option<(u8, bool)> {
+    let digits = word.trim_end_matches(|c: char| c.is_ascii_lowercase());
+    let n = match digits.parse() {
+        Ok(n) => n,
+        Err(_) => MONTH_DAYS.iter().position(|w| *w == word)? as u8 + 2,
+    };
+    let ordinal = matches!(&word[digits.len()..], "st" | "nd" | "rd" | "th");
+    (1..=31).contains(&n).then_some((n, ordinal))
 }
 
 /// From "dos" on; "uno" is somebody far more often.

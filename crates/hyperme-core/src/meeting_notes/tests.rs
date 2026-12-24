@@ -543,6 +543,20 @@ fn due_days() {
         ("a las 10", "2026-12-10", false),
         ("en diciembre", "2026-12-31", false),
         ("cuando pueda", "2026-12-10", false),
+        ("para el viernes sin falta", "2026-12-11", true),
+        ("para el viernes sin falta", "2026-12-10", false),
+        ("para el viernes sin falta", "2027-06-04", false),
+        ("sobre el día 13", "2027-06-13", false),
+        ("el 11 de diciembre de 2026", "2026-12-11", true),
+        ("January 3rd, 2027", "2027-01-03", true),
+        ("el viernes 11 a las 10:30", "2026-12-11", true),
+        ("Friday the 11th, 3pm", "2026-12-11", true),
+        ("dos veces", "2027-01-02", false),
+        ("10 euros", "2026-12-10", false),
+        ("dentro de 10 días", "2026-12-10", false),
+        ("once we can", "2026-12-11", false),
+        ("a las 5 y 20", "2026-12-20", false),
+        ("the 11th week", "2026-12-11", false),
     ] {
         let turns = [turn(1, Me, 0, &format!("Lo mando mañana. {words}"))];
         let shown = |line: Line| (line.due_said, line.due.is_some());
