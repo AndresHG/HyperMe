@@ -143,6 +143,8 @@ final class QuickPanelController {
     /// after `focus_box(false)` lets go. Tests replace it, so a test never takes the keyboard
     /// from the app the user types in.
     var takeKey: @MainActor (QuickPanel) -> Void = { $0.makeKey() }
+    /// Whether the panel is the key window; tests replace it with `takeKey`.
+    var hasKey: @MainActor (QuickPanel) -> Bool = { $0.isKeyWindow }
 
     private let emitBytes: (UInt8, [UInt8]) -> Void
     private let bubble: @MainActor () -> BubbleController?
@@ -166,8 +168,9 @@ final class QuickPanelController {
     }
 
     /// Whether the panel is the key window, or becomes it when Hyper, now dragged, is dropped
-    /// (`hm_panel_is_key`, issue 1266); not while it fades out.
-    var keyOrWaiting: Bool { (shows && panel?.isKeyWindow == true) || pending.contains(where: claimsKey) }
+    /// (`hm_panel_is_key`, issue 1266). Also while it fades out: until Rust passes the keyboard
+    /// on, a paste would go to it.
+    var keyOrWaiting: Bool { panel.map(hasKey) == true || pending.contains(where: claimsKey) }
 
     private func claimsKey(_ command: PanelCommand) -> Bool {
         if case .focusBox(true) = command { return true }
