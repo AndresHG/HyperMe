@@ -146,6 +146,10 @@ tests="$tests panel_holds_cards"
 # Spec 1291 slice 1a: the clock a test moves and the task store that fails, which slice 1b's tests
 # need; the same start, last in it.
 tests="$tests the_rig_moves_the_clock the_rig_fails_the_task_store"
+# Spec 1291 slice 1b, AC-1, AC-2 and AC-5: a to-do speaks ahead and at its time. Last in the same
+# start, in this order: each moves the app's clock on from where the one before left it.
+tests="$tests todo_alerts_ahead_and_on_time todo_set_late_alerts_on_time closed_todo_takes_its_alert"
+tests="$tests alert_without_the_store"
 # Spec 1049 AC-10b: ⌥Space with Hyper hidden opens the panel with the cursor in its box, in a
 # start of its own (`hidden`, "Show while idle" off). Slice 2 (both halves) makes it pass; it is
 # on no awaiting list.
@@ -4467,6 +4471,170 @@ the_rig_fails_the_task_store() {
   report "$t" "$why"
 }
 
+# --- Spec 1291 slice 1b: a to-do speaks ten minutes ahead, and at its time ----------------------
+# The app's clock, in real seconds ahead of the Mac's; only ever forward (rig/clock.rs).
+alert_ahead=0
+# alert_now: the app's time, in whole seconds.
+alert_now() { echo $((($(now_ms) + alert_ahead) / 1000)); }
+# alert_go <s>: the app's clock reads that time; fails when the rig did not take it.
+alert_go() {
+  local to=$(($1 * 1000 - $(now_ms)))
+  if [ "$to" -lt "$alert_ahead" ]; then to=$alert_ahead; fi
+  rig_post "/rig/clock/$to" | jq -e --argjson to "$to" '.clock_ahead == $to' > /dev/null 2>&1 || return 1
+  alert_ahead=$to
+}
+# alert_begin: nothing on the screen, and the day's turn (4:00, with its morning card) not inside
+# the hour and a half these tests move the clock: the clock passes it first when it would be.
+alert_begin() {
+  local now left
+  panel_close
+  now=$(alert_now)
+  # Seconds until the next 4:00, from the local hour and minute.
+  left=$((((240 - 10#$(date -r "$now" +%H) * 60 - 10#$(date -r "$now" +%M) + 1440) % 1440) * 60))
+  if [ "$left" -lt 6000 ]; then
+    alert_go $((now + left + 60))
+    until_n 10 card_view
+  fi
+  clear_pill
+}
+# alert_due <minutes>: the app's time that many minutes from now, on the next whole minute.
+alert_due() { echo $((($(alert_now) / 60 + $1 + 1) * 60)); }
+# alert_task <title> <due s>: a to-do due then, put in the store and planned by the app's own
+# rename of it. Prints why not.
+alert_task() {
+  sqlite3 "$data_dir/hyperme.sqlite3" ".timeout 5000" "INSERT INTO task (title, due_date, due_time, created_at, arrived_day)
+    VALUES ('$1', '$(date -r "$2" +%F)', '$(date -r "$2" +%H:%M)', $(now_ms), '$(date -r "$(alert_now)" +%F)')" 2>&1
+  invoke plan tasks_act "{\"id\":$(task_id "$1"),\"action\":\"rename\",\"value\":\"$1\"}"
+  answer plan | jq -r 'if has("ok") then empty else "tasks_act: \(.)" end' 2>&1
+}
+alert_up() { card_view && page_has pill "$1"; }
+alert_down() { ! alert_up "$1"; }
+# alert_at <s> <title>: moves the clock there and leaves in `saw` the words of that to-do's card,
+# up within 10 s, or `nothing`.
+alert_at() {
+  if ! alert_go "$1"; then
+    saw="the clock did not move"
+  elif until_n 10 alert_up "$2"; then
+    saw=$(pill_text | tr '\n' ' ')
+  else
+    saw=nothing
+  fi
+}
+# alert_verdict (<when> <words, or nothing> <what showed>)...: each moment showed its card with
+# those words, or nothing. Says each fault.
+alert_verdict() {
+  local bad=0
+  while [ $# -ge 3 ]; do
+    if [ "$2" = nothing ]; then
+      if [ "$3" != nothing ]; then echo "$1: '$3', not nothing"; bad=1; fi
+    else
+      case "$3" in *"$2"*) ;; *) echo "$1: '${3:-unread}', not a card saying '$2'"; bad=1 ;; esac
+    fi
+    shift 3
+  done
+  return "$bad"
+}
+# AC-1 (R-1, R-2), on one line of time: three to-dos due two minutes apart, so each has its own
+# answer to the first card. One is left alone until its minute on screen ends, and speaks again at
+# its time; one gets its button and one Later, the commands ↵ and Esc run, and are silent then.
+todo_alerts_ahead_and_on_time() {
+  local t=todo_alerts_ahead_and_on_time why a b c early ahead gone=no pressed later again b_then c_then after saw
+  alert_begin
+  a=$(alert_due 20)
+  b=$((a + 120))
+  c=$((a + 240))
+  why=$(alert_task "Send the numbers" "$a" && alert_task "Order the cake" "$b" && alert_task "Return the keys" "$c")
+  if [ -z "$why" ]; then
+    alert_at $((a - 660)) "Send the numbers"; early=$saw
+    alert_at $((a - 598)) "Send the numbers"; ahead=$saw
+    until_n 75 alert_down "Send the numbers" && gone=yes
+    alert_at $((b - 598)) "Order the cake"; pressed=$saw
+    invoke act_card card_action '{}'
+    answer act_card > /dev/null
+    alert_at $((c - 598)) "Return the keys"; later=$saw
+    clear_pill
+    alert_at $((a + 2)) "Send the numbers"; again=$saw
+    clear_pill
+    alert_at $((b + 2)) "Order the cake"; b_then=$saw
+    alert_at $((c + 2)) "Return the keys"; c_then=$saw
+    alert_at $((a + 1200)) "Send the numbers"; after=$saw
+    why=$(alert_verdict \
+      "11 minutes before" nothing "$early" \
+      "10 minutes before" "Due at $(date -r "$a" +%H:%M) · in 10 min" "$ahead" \
+      "left alone for its minute" yes "$gone" \
+      "the second to-do, 10 minutes before" "Order the cake" "$pressed" \
+      "the third to-do, 10 minutes before" "Return the keys" "$later" \
+      "at its time, left alone before" "Due at $(date -r "$a" +%H:%M) · now" "$again" \
+      "at its time, its button pressed before" nothing "$b_then" \
+      "at its time, put away with Later before" nothing "$c_then" \
+      "20 minutes after" nothing "$after")
+  fi
+  clear_pill
+  report "$t" "$why"
+}
+# AC-2 (R-14): a to-do set when less than ten minutes are left says nothing at once, and speaks
+# at its time.
+todo_set_late_alerts_on_time() {
+  local t=todo_set_late_alerts_on_time why due at_once at_time saw
+  alert_begin
+  due=$(alert_due 5)
+  why=$(alert_task "Call the garage" "$due")
+  if [ -z "$why" ]; then
+    alert_at "$(alert_now)" "Call the garage"; at_once=$saw
+    alert_at $((due + 2)) "Call the garage"; at_time=$saw
+    why=$(alert_verdict \
+      "just set, 5 minutes before" nothing "$at_once" \
+      "at its time" "Due at $(date -r "$due" +%H:%M) · now" "$at_time")
+  fi
+  clear_pill
+  report "$t" "$why"
+}
+# AC-5 (R-16): a to-do ticked with its card up takes the card with it, and is silent at its time.
+closed_todo_takes_its_alert() {
+  local t=closed_todo_takes_its_alert why due up gone=no at_time saw
+  alert_begin
+  due=$(alert_due 12)
+  why=$(alert_task "Print the tickets" "$due")
+  if [ -z "$why" ]; then
+    alert_at $((due - 598)) "Print the tickets"; up=$saw
+    task_act "$(task_id "Print the tickets")" "done"
+    until_n 5 alert_down "Print the tickets" && gone=yes
+    alert_at $((due + 2)) "Print the tickets"; at_time=$saw
+    why=$(alert_verdict \
+      "10 minutes before" "Print the tickets" "$up" \
+      "ticked: its card gone within 5 s" yes "$gone" \
+      "at its time" nothing "$at_time")
+  fi
+  clear_pill
+  report "$t" "$why"
+}
+# AC-5 (section 5): planned, and then the task store fails: the card still rises with the to-do's
+# title and time, and Diagnostics has the line.
+alert_without_the_store() {
+  local t=alert_without_the_store why due up line=no saw
+  alert_begin
+  due=$(alert_due 12)
+  why=$(alert_task "Book the ferry" "$due")
+  if [ -z "$why" ]; then
+    # The app has read the plan, not only the store: it keeps the title in memory.
+    alert_at $((due - 660)) "Book the ferry"
+    if ! rig_post /rig/task-store-fault/on | jq -e '.task_store_fails == true' > /dev/null 2>&1; then
+      why="the rig did not make the task store fail"
+    else
+      alert_at $((due - 598)) "Book the ferry"; up=$saw
+      invoke diagnostics diagnostics_view '{}'
+      answer diagnostics | jq -e '.ok.warnings | any(contains("alerts: planned from memory"))' > /dev/null 2>&1 && line=yes
+      why=$(alert_verdict \
+        "10 minutes before, its title" "Book the ferry" "$up" \
+        "10 minutes before, its time" "Due at $(date -r "$due" +%H:%M) · in 10 min" "$up" \
+        "the line in Diagnostics" yes "$line")
+    fi
+  fi
+  rig_post /rig/task-store-fault/off > /dev/null
+  clear_pill
+  report "$t" "$why"
+}
+
 # parked_is <true|false>: /rig/marks says a Draft is parked, or not.
 parked_is() { [ "$(rig_get /rig/marks | jq -r '.parked | tostring' 2> /dev/null)" = "$1" ]; }
 # panel_parked_verdict <parked while open> <panel open> <Draft back> <parked after>: AC-10a (spec
@@ -5391,6 +5559,8 @@ start_of() {
     panel_box_takes_a_dictation | panel_idle_close) echo idle ;;
     panel_holds_cards) echo cards ;;
     the_rig_moves_the_clock | the_rig_fails_the_task_store) echo cards ;;
+    todo_alerts_ahead_and_on_time | todo_set_late_alerts_on_time) echo cards ;;
+    closed_todo_takes_its_alert | alert_without_the_store) echo cards ;;
     panel_shortcut_hyper_hidden | an_old_length_limit_is_raised) echo hidden ;;
     a_dictation_at_its_limit_counts_down | a_hands_free_dictation_counts_down) echo countdown ;;
     a_near_form_of_the_name_routes) echo name ;;

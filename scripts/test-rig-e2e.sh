@@ -1012,6 +1012,13 @@ verdict_is 1 "1291: a read that works while it fails is red" rig_store worked fa
 verdict_is 1 "1291: a write that works while it fails is red" rig_store failed worked no yes
 verdict_is 1 "1291: a refused task in the store is red" rig_store failed failed yes yes
 verdict_is 1 "1291: a store that stays broken is red" rig_store failed failed no no
+# Spec 1291 slice 1b: what each moment of a to-do showed.
+alerts_were() { setup s5 > /dev/null && alert_verdict "$@"; }
+verdict_is 0 "1291: a card with its words, then nothing" alerts_were ahead "in 10 min" "Pay · in 10 min" later nothing nothing
+verdict_is 1 "1291: no card where one is due is red" alerts_were ahead "in 10 min" nothing
+verdict_is 1 "1291: a card without the words is red" alerts_were ahead "in 10 min" "Pay · now"
+verdict_is 1 "1291: a card again after an answer is red" alerts_were ahead "in 10 min" "Pay · in 10 min" later nothing "Pay · now"
+verdict_is 1 "1291: a clock that did not move does not pass for nothing" alerts_were later nothing "the clock did not move"
 
 parked() { setup s5 > /dev/null && panel_parked_verdict "$@"; }
 verdict_is 0 "AC-10a: the Draft parked by the click comes back when the panel closes" parked yes yes yes yes
