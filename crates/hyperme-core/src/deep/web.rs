@@ -11,7 +11,7 @@ use super::policy::{Refusal, fold, own_server};
 #[cfg(test)]
 use crate::outgoing::KEPT;
 pub use crate::outgoing::unseen;
-use crate::outgoing::{Kept, Outgoing, Unreadable, plain, shown, strings, unescaped};
+use crate::outgoing::{Kept, Outgoing, plain, shown, strings, unescaped};
 
 /// The last part of names that lead to this Mac or a private network.
 const PRIVATE: &[&str] = &[
@@ -227,10 +227,10 @@ impl Seen {
     }
 }
 
-impl From<Unreadable> for Refusal {
-    fn from(Unreadable: Unreadable) -> Self {
-        Refusal::Unreadable
-    }
+/// A call's arguments, ready to compare. Refused when they are percent-encoded more often than
+/// anyone does.
+pub(super) fn outgoing(input: &Value) -> Result<Outgoing, Refusal> {
+    Outgoing::new(input).map_err(|_| Refusal::Unreadable)
 }
 
 /// The checks of a fetch: a link the web itself returned may be opened (R-14a).
@@ -240,7 +240,7 @@ pub(super) fn check_link(address: &str, seen: &Seen) -> Result<(), Refusal> {
     } else {
         Own::Nothing
     };
-    check(&Outgoing::new(&Value::from(address))?, seen, own)
+    check(&outgoing(&Value::from(address))?, seen, own)
 }
 
 /// The checks of a call that reaches the web (R-14a, R-14b).
@@ -265,7 +265,7 @@ pub(super) fn shows(input: &Value) -> Result<(), Refusal> {
     if !shown(&strings(input)) {
         return Err(Refusal::Hidden);
     }
-    Outgoing::new(input)?.seen_whole()
+    outgoing(input)?.seen_whole()
 }
 
 /// Whether a tool's full name says it reaches the web (R-14c).

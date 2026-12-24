@@ -13,7 +13,7 @@ use unicode_general_category::{GeneralCategory, get_general_category};
 use unicode_normalization::UnicodeNormalization;
 
 use super::web::{self, Carried, Own, Seen};
-use crate::outgoing::{self, Outgoing};
+use crate::outgoing;
 use crate::registry::{Connector, Registry, ToolAccess, glob, send_like};
 
 /// Words that make a tool a write, anywhere in its own name (R-16).
@@ -656,7 +656,7 @@ fn answer(call: &ToolCall<'_>, policy: &RunPolicy, seen: &Seen) -> Result<Decisi
             if !sites.into_iter().flatten().all(words) {
                 return Err(Refusal::Hidden);
             }
-            web::check(&Outgoing::new(call.input)?, seen, Own::Nothing)?;
+            web::check(&web::outgoing(call.input)?, seen, Own::Nothing)?;
             web::shows(call.input)?;
             return Ok(Decision::Allow);
         }
@@ -691,7 +691,7 @@ fn answer_mcp(
     tool: &str,
 ) -> Result<Decision, Refusal> {
     let kind = kind(policy, call.name, server, tool)?;
-    let outgoing = Outgoing::new(call.input)?;
+    let outgoing = web::outgoing(call.input)?;
     if matches!(kind, Kind::Unknown) {
         // It may open files on this Mac, and only the user can say yes. Nothing here proves a text
         // harmless: what plainly names a secret or a place outside is refused before the card.
