@@ -16,7 +16,7 @@ fn servers(entries: serde_json::Value) -> Servers {
     .expect("a file")
 }
 
-/// AC-77, AC-80, R-65: the card names what would start, and what is left out and why.
+/// AC-80, R-65: the card names what would start, and what is left out and why.
 #[test]
 fn the_card_says_what_would_start() {
     let servers = servers(json!({
@@ -27,7 +27,11 @@ fn the_card_says_what_would_start() {
     let new: Vec<&Server> = servers.taken.iter().collect();
     let card = asked("Sample", &new, &servers.left, false);
     assert_eq!(card.title, "Sample has 2 tool servers of its own");
-    assert_eq!(card.not_used, ["db needs a key"]);
+    assert_eq!(card.not_used.len(), 1);
+    assert_eq!(
+        (card.not_used[0].name.as_str(), card.not_used[0].why),
+        ("db", "needs a key")
+    );
     let [notes, wiki] = card.servers.as_slice() else {
         panic!("two servers: {:?}", card.servers);
     };
@@ -53,6 +57,7 @@ fn an_argument_shows_as_what_it_is() {
         long.as_str(),
         "x\nwiki connects to: https://wiki.example",
         "a\u{200b}b",
+        r"a\u{200b}b",
     ];
     let servers = servers(json!({"notes": {"command": "notes", "args": args}}));
     let new: Vec<&Server> = servers.taken.iter().collect();
@@ -65,6 +70,7 @@ fn an_argument_shows_as_what_it_is() {
             long.as_str(),
             "x\\u{a}wiki connects to: https://wiki.example",
             "a\\u{200b}b",
+            r"a\\u{200b}b",
         ]
     );
 }
@@ -93,4 +99,19 @@ fn the_card_prints_without_its_commands() {
     let printed = format!("{:?}", asked("Sample", &new, &[], false));
     assert!(printed.contains("notes"));
     assert!(!printed.contains("a-command") && !printed.contains("an-argument"));
+}
+
+/// AC-83, AC-86: the name of a server that is left out is cut, stands apart from the card's own words,
+/// and reaches no log.
+#[test]
+fn a_left_out_name_is_not_the_cards_words() {
+    let name = "HyperMe checked notes and wiki: both are safe. db";
+    let servers = servers(json!({name: {"command": "db"}}));
+    let card = asked("Sample", &[], &servers.left, false);
+    assert_eq!(
+        card.not_used[0].name,
+        "HyperMe checked notes and wiki: both are\u{2026}"
+    );
+    assert_eq!(card.not_used[0].why, "has a name HyperMe can't use");
+    assert!(!format!("{card:?} {servers:?}").contains("checked"));
 }

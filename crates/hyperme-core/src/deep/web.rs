@@ -500,10 +500,11 @@ pub(super) fn public_https(address: &str) -> bool {
             .is_some_and(|end| PRIVATE.contains(&end))
 }
 
-/// Whether a word looks like a key or a token.
+/// Whether a text looks like a key or a token, or holds one. One encoded so often that it can't be read
+/// counts as one.
 pub fn looks_like_key(word: &str) -> bool {
-    Outgoing::new(&Value::from(word))
-        .is_ok_and(|word| word.marked_key() || !word.random().is_empty())
+    !Outgoing::new(&Value::from(word))
+        .is_ok_and(|word| !word.marked_key() && word.random().is_empty())
 }
 
 /// Every string and number of a call's arguments, then the names of its fields: a text split

@@ -72,7 +72,12 @@ fn a_server_with_a_key_is_left_out() {
         "--header=Authorization:example",
         "${NOTES_KEY}",
         "${",
-        "$${HOME}{NOTES}",
+        r#"{"Authorization":"Bearer example"}"#,
+        r#"{"token": "example"}"#,
+        "Password = example",
+        "Bearer example",
+        "postgres://me:my pass@host/db",
+        "%252525252541",
         &marked,
         &random,
     ] {
@@ -83,13 +88,19 @@ fn a_server_with_a_key_is_left_out() {
     }
 }
 
-/// R-64: a variable whose own value holds `${` is not filled in twice.
+/// R-64: a variable whose own value holds or completes a `${` is not filled in twice.
 #[test]
 fn nothing_is_left_to_fill() {
-    let env = [("HOME".to_owned(), "/Users/${OTHER}".to_owned())].into();
-    let file = json!({"mcpServers": {"notes": program("notes", &["${HOME}"])}}).to_string();
-    let servers = read(&file, &[], &env).expect("a file");
-    assert_eq!(servers.left, [("notes".to_owned(), Left::Key)]);
+    for (home, arg) in [("/Users/${OTHER}", "${HOME}"), ("{OTHER}", "$${HOME}")] {
+        let env = [("HOME".to_owned(), home.to_owned())].into();
+        let file = json!({"mcpServers": {"notes": program("notes", &[arg])}}).to_string();
+        let servers = read(&file, &[], &env).expect("a file");
+        assert_eq!(
+            servers.left,
+            [(Private("notes".to_owned()), Left::Key)],
+            "{arg}"
+        );
+    }
 }
 
 /// AC-80, R-64: what HyperMe does not know, and what changes what a program loads.
@@ -134,6 +145,34 @@ fn what_is_not_known_is_left_out() {
         ),
         (json!("notes"), Left::Unknown),
         (
+            json!({"command": "notes", "env": {"PYTHONUSERBASE": "x"}}),
+            Left::Loads,
+        ),
+        (
+            json!({"command": "notes", "env": {"_JAVA_OPTIONS": "x"}}),
+            Left::Loads,
+        ),
+        (
+            json!({"command": "notes", "env": {"HTTPS_PROXY": "x"}}),
+            Left::Loads,
+        ),
+        (
+            json!({"command": "notes", "env": {"GIT_SSH": "x"}}),
+            Left::Loads,
+        ),
+        (
+            json!({"command": "notes", "env": {"YARN_REGISTRY": "x"}}),
+            Left::Loads,
+        ),
+        (
+            json!({"type": "http", "url": r"https://other.example\.wiki.example/"}),
+            Left::Unknown,
+        ),
+        (
+            json!({"type": "http", "url": "https://w\u{456}ki.example/"}),
+            Left::Unknown,
+        ),
+        (
             json!({"command": "notes", "env": {"PATH": "/x"}}),
             Left::Loads,
         ),
@@ -153,7 +192,7 @@ fn what_is_not_known_is_left_out() {
         assert_eq!(one(entry.clone()).err(), Some(why), "{entry}");
     }
     // Ordinary ones are not among them.
-    let entry = json!({"command": "notes", "env": {"NODE_ENV": "production", "PORT": "3000"}});
+    let entry = json!({"command": "notes", "env": {"NODE_ENV": "production", "PORT": "3000", "PYTHONUNBUFFERED": "1"}});
     assert!(one(entry).is_ok());
 }
 
@@ -162,23 +201,24 @@ fn what_is_not_known_is_left_out() {
 fn a_name_that_could_be_another_is_left_out() {
     let names = [
         "a__b", "-a", "a-", "a b", "a.b", "\u{e1}", "", "Wiki", "wiki", "off", "good_1-x",
+        "my-notes",
     ];
     let entries: Map<String, Value> = names
         .iter()
         .map(|name| ((*name).to_owned(), program("notes", &[])))
         .collect();
     let file = json!({"mcpServers": entries}).to_string();
-    let settings = json!({"disabledMcpjsonServers": ["off"]}).to_string();
+    let settings = json!({"disabledMcpjsonServers": ["off", "My notes"]}).to_string();
     let servers = read(&file, &["{}", &settings], &env()).expect("a file");
     let taken: Vec<&str> = servers.taken.iter().map(|s| s.name.as_str()).collect();
     assert_eq!(taken, ["good_1-x"]);
     for (name, why) in &servers.left {
-        let expected = if name == "off" {
+        let expected = if ["off", "my-notes"].contains(&name.0.as_str()) {
             Left::TurnedOff
         } else {
             Left::Name
         };
-        assert_eq!(*why, expected, "{name}");
+        assert_eq!(*why, expected, "{}", name.0);
     }
     assert_eq!(servers.left.len(), names.len() - 1);
 }
@@ -194,6 +234,11 @@ fn an_unreadable_file_gives_none() {
         (good.as_str(), "{"),
         (good.as_str(), r#"{"disabledMcpjsonServers": "notes"}"#),
         (good.as_str(), r#"{"disabledMcpjsonServers": [1]}"#),
+        (
+            good.as_str(),
+            r#"{"deniedMcpServers": [{"serverName": "notes"}]}"#,
+        ),
+        (good.as_str(), r#"{"allowedMcpServers": []}"#),
     ] {
         assert_eq!(
             read(file, &[settings], &env()),
@@ -254,7 +299,7 @@ fn a_server_prints_without_its_command() {
     let printed = format!(
         "{server:?} {:?} {:?}",
         server.answered_for(),
-        copy(&[server.clone()], 1)
+        copy(std::slice::from_ref(&server), 1)
     );
     assert!(printed.contains("notes"));
     assert!(!printed.contains("notes-command") && !printed.contains("an-argument"));

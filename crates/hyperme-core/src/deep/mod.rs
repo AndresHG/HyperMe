@@ -20,6 +20,7 @@ pub const FINGERPRINT: u64 = {
         include_bytes!("policy.rs"),
         include_bytes!("result.rs"),
         include_bytes!("run.rs"),
+        include_bytes!("servers.rs"),
         include_bytes!("web.rs"),
         include_bytes!("../registry.rs"),
     ]);

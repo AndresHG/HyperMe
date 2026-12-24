@@ -264,8 +264,12 @@ live checks cover. For the owner, on his day: idle memory and CPU with the switc
   reading the project's files, writing and removing the copy, keeping the answers, the card's keys. Nothing uses part 2 until then.
 - **Reuse:** `looks_like_key` (R-14a) and `shown_exactly` (R-31a), as they are. No crate reads this file format; `serde_json` and `url` do the rest.
 - **Defaults chosen here, for the owner to veto:** a card that comes back for a new or changed server says "Sample has 1 new or changed
-  tool server"; a project whose files can't be read whole gives no server at all, since which ones are off may be in the
-  part that can't be read.
+  tool server"; a project whose settings can't be read whole, or hold `deniedMcpServers` or `allowedMcpServers`, gives no server at all.
+- **Its reviews [24 Dec]:** two security passes by reading, both FIX FIRST: a key inside JSON passed for text, a left-out server's
+  name could write the card's own words, more variables change what a program loads. All fixed, each with a test.
+- **Open, for part 3:** a server turned off in the user's own `~/.claude/settings.json` is still offered on the card, since HyperMe
+  does not open that file. For a project that is a folder inside a repository, Claude Code may keep `settings.local.json` at the
+  repository's root: find out before reading it (with AC-84).
 
 ### 8 and 9
 

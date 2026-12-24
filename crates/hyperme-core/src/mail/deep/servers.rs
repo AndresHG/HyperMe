@@ -3,6 +3,7 @@
 //! whole and as what it is (AC-86).
 
 use super::shown_exactly;
+use crate::deep::Private;
 use crate::deep::servers::{Left, Reach, Server};
 
 /// Said of every server added to Claude Code for one project: which ones, HyperMe can't tell (O-14).
@@ -19,9 +20,24 @@ pub const A_PROGRAM_CAN: &str = "A program can do anything you can do on this Ma
 pub struct Asked {
     pub title: String,
     pub servers: Vec<Line>,
-    /// `db needs a key`.
-    pub not_used: Vec<String>,
+    pub not_used: Vec<NotUsed>,
     pub a_yes_covers: String,
+}
+
+/// A server the card names only to say why it is left out.
+#[derive(PartialEq, Eq)]
+pub struct NotUsed {
+    /// May be any text, so it is drawn in marks of its own, like a [`Line`]'s parts.
+    pub name: String,
+    pub why: &'static str,
+}
+
+impl std::fmt::Debug for NotUsed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("NotUsed")
+            .field("why", &self.why)
+            .finish_non_exhaustive()
+    }
 }
 
 /// One server of the card.
@@ -47,7 +63,12 @@ impl std::fmt::Debug for Line {
 
 /// The card for the servers that have no answer yet, never none. `answered` says that others of the
 /// project have one, so these are new or changed.
-pub fn asked(project: &str, new: &[&Server], left: &[(String, Left)], answered: bool) -> Asked {
+pub fn asked(
+    project: &str,
+    new: &[&Server],
+    left: &[(Private<String>, Left)],
+    answered: bool,
+) -> Asked {
     let project = super::shown(project);
     let servers = if new.len() == 1 { "server" } else { "servers" };
     let count = new.len();
@@ -60,7 +81,10 @@ pub fn asked(project: &str, new: &[&Server], left: &[(String, Left)], answered: 
         servers: new.iter().map(|server| line(server)).collect(),
         not_used: left
             .iter()
-            .map(|(name, why)| format!("{} {}", shown_exactly(name), why.words()))
+            .map(|(name, why)| NotUsed {
+                name: short(&exactly(&name.0)),
+                why: why.words(),
+            })
             .collect(),
         a_yes_covers: format!(
             "If you allow {}, every deep task in {project} starts {}. HyperMe asks again if these \
@@ -71,7 +95,7 @@ pub fn asked(project: &str, new: &[&Server], left: &[(String, Left)], answered: 
     }
 }
 
-/// The start card's line in later runs, for a project whose servers all have an answer.
+/// The start card's line in later runs, for a project with servers a run may take, all with an answer.
 pub fn later(allowed: &[&Server]) -> String {
     let names: Vec<&str> = allowed.iter().map(|server| server.name.as_str()).collect();
     match names.as_slice() {
@@ -86,19 +110,33 @@ pub fn later(allowed: &[&Server]) -> String {
     }
 }
 
+/// [`shown_exactly`], with two `\` for each one, so that a line break and the letters `\u{a}` do not
+/// look the same.
+fn exactly(text: &str) -> String {
+    shown_exactly(&text.replace('\\', "\\\\"))
+}
+
+/// A name that is not used need not show to its end.
+fn short(name: &str) -> String {
+    match name.char_indices().nth(40) {
+        Some((end, _)) => format!("{}…", &name[..end]),
+        None => name.to_owned(),
+    }
+}
+
 fn line(server: &Server) -> Line {
     let (does, parts, sets) = match &server.reach.0 {
         Reach::Program { command, args, env } => (
             "runs a program:",
             std::iter::once(command)
                 .chain(args)
-                .map(|part| shown_exactly(part))
+                .map(|part| exactly(part))
                 .collect(),
             env.iter()
-                .map(|(name, value)| shown_exactly(&format!("{name}={value}")))
+                .map(|(name, value)| exactly(&format!("{name}={value}")))
                 .collect(),
         ),
-        Reach::Address { url, .. } => ("connects to:", vec![shown_exactly(url)], Vec::new()),
+        Reach::Address { url, .. } => ("connects to:", vec![exactly(url)], Vec::new()),
     };
     Line {
         name: server.name.clone(),

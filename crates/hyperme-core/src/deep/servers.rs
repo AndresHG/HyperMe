@@ -14,24 +14,39 @@ use super::web::looks_like_key;
 const LOADS: &[&str] = &[
     "PATH",
     "HOME",
+    "SHELL",
     "ENV",
     "BASH_ENV",
     "ZDOTDIR",
-    "NODE_OPTIONS",
-    "NODE_PATH",
-    "PYTHONPATH",
-    "PYTHONHOME",
-    "PYTHONSTARTUP",
-    "RUBYOPT",
-    "RUBYLIB",
-    "PERL5OPT",
-    "PERL5LIB",
-    "JAVA_TOOL_OPTIONS",
-    "GIT_SSH_COMMAND",
+    "CLASSPATH",
 ];
 
-/// How whole families of them start.
-const LOADS_START: &[&str] = &["DYLD_", "LD_", "NPM_CONFIG_", "PIP_", "UV_", "GIT_CONFIG"];
+/// How whole families of them start, and end.
+const LOADS_START: &[&str] = &[
+    "DYLD_",
+    "LD_",
+    "NODE_",
+    "NPM_",
+    "YARN_",
+    "BUN_",
+    "DENO_",
+    "COREPACK_",
+    "PYTHON",
+    "PIP_",
+    "UV_",
+    "RUBY",
+    "GEM_",
+    "BUNDLE_",
+    "PERL",
+    "JAVA_",
+    "DOTNET_",
+    "GIT_",
+    "XDG_",
+];
+const LOADS_END: &[&str] = &["_OPTIONS", "_PROXY", "_CA_CERTS"];
+
+/// Common ones of those families that load nothing.
+const HARMLESS: &[&str] = &["NODE_ENV", "PYTHONUNBUFFERED"];
 
 /// What the names of keys hold (R-64), and of some that are not: a server too many left out is safe.
 /// `PASS` is in `PASSWORD`, `PASSWD` and `PASSPHRASE`.
@@ -43,14 +58,17 @@ const KEYS: &[&str] = &[
     "PWD",
     "CREDENTIAL",
     "AUTH",
+    "COOKIE",
+    "SESSION",
+    "JWT",
 ];
 
 /// What the project configured. The order is that of the names.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Servers {
     pub taken: Vec<Server>,
-    /// By name, for the card.
-    pub left: Vec<(String, Left)>,
+    /// By name, for the card. A name here may be any text at all.
+    pub left: Vec<(Private<String>, Left)>,
 }
 
 /// A server a run may start once the user allows it.
@@ -110,7 +128,8 @@ impl Left {
     }
 }
 
-/// A file of the project's that HyperMe cannot read whole: none of its servers is used.
+/// A file of the project's that HyperMe cannot read whole, or that limits servers in a way it does not
+/// follow: none of them is used.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Unreadable;
 
@@ -130,9 +149,17 @@ pub fn read(
     let mut off = Vec::new();
     for text in settings {
         let settings: Map<String, Value> = serde_json::from_str(text).map_err(|_| Unreadable)?;
+        // Lists by name, command or address, which a server under a name of the run's own would pass by.
+        if ["allowedMcpServers", "deniedMcpServers"]
+            .iter()
+            .any(|list| settings.contains_key(*list))
+        {
+            return Err(Unreadable);
+        }
         if let Some(names) = settings.get("disabledMcpjsonServers") {
+            // Two spellings of one name are one name.
             for name in names.as_array().ok_or(Unreadable)? {
-                off.push(name.as_str().ok_or(Unreadable)?.to_owned());
+                off.push(loose(name.as_str().ok_or(Unreadable)?));
             }
         }
     }
@@ -142,7 +169,7 @@ pub fn read(
     };
     for (name, entry) in entries {
         let same = |other: &&String| other.eq_ignore_ascii_case(name);
-        let reach = if off.contains(name) {
+        let reach = if off.contains(&loose(name)) {
             Err(Left::TurnedOff)
         } else if !plain_name(name) || entries.keys().filter(same).count() > 1 {
             Err(Left::Name)
@@ -154,7 +181,7 @@ pub fn read(
                 name: name.clone(),
                 reach: Private(reach),
             }),
-            Err(why) => servers.left.push((name.clone(), why)),
+            Err(why) => servers.left.push((Private(name.clone()), why)),
         }
     }
     Ok(servers)
@@ -190,6 +217,19 @@ impl Server {
             Reach::Address { kind, url } => json!({"type": kind, "url": url}),
         }
     }
+}
+
+/// A name as it may be written in the settings.
+fn loose(name: &str) -> String {
+    name.chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() {
+                c.to_ascii_lowercase()
+            } else {
+                '_'
+            }
+        })
+        .collect()
 }
 
 /// Letters and figures, with single `-` or `_` between them (R-63).
@@ -241,7 +281,9 @@ fn reach(entry: &Value, env: &BTreeMap<String, String>) -> Result<Reach, Left> {
             let url = text(entry.get("url").ok_or(Left::Unknown)?)?;
             let web = url::Url::parse(&url)
                 .is_ok_and(|url| matches!(url.scheme(), "http" | "https") && url.has_host());
-            if !web || url.contains(|c: char| c.is_whitespace() || c.is_control()) {
+            // Only what reads the same to him and to every program: `\` ends a host for some, and a
+            // letter of another script can look like a plain one.
+            if !web || !url.bytes().all(|b| b.is_ascii_graphic() && b != b'\\') {
                 return Err(Left::Unknown);
             }
             Ok(Reach::Address {
@@ -269,9 +311,10 @@ fn variables(
         }
         // `npm_config_` counts in any case.
         let upper = name.to_ascii_uppercase();
-        if LOADS.contains(&upper.as_str())
+        let loads = LOADS.contains(&upper.as_str())
             || LOADS_START.iter().any(|start| upper.starts_with(start))
-        {
+            || LOADS_END.iter().any(|end| upper.ends_with(end));
+        if loads && !HARMLESS.contains(&name.as_str()) {
             return Err(Left::Loads);
         }
         if names_a_key(name) {
@@ -304,19 +347,24 @@ fn filled(text: &str, env: &BTreeMap<String, String>) -> Result<String, Left> {
 }
 
 /// Whether a text holds what looks like a key: one its maker marks or a long random one, an address
-/// with a user, or a value given to a name like `--token` or `api_key=`.
+/// with a password, or a value given to a name such as `--token`, `api_key=` or `"password":`.
 fn has_key(text: &str) -> bool {
-    // `scheme://user:password@host`, in any of the ways programs accept it.
-    let signed_in = text.split(char::is_whitespace).any(|word| {
-        word.rsplit_once('@')
-            .is_some_and(|(before, _)| before.contains(':'))
+    let upper = text.to_ascii_uppercase();
+    // Anything may stand between the name and its value: quotes, spaces, the rest of the name.
+    let given = KEYS.iter().any(|key| {
+        upper
+            .split_once(key)
+            .is_some_and(|(_, after)| after.contains(['=', ':']))
     });
-    let mut given =
-        text.split_inclusive(|c: char| !(c.is_ascii_alphanumeric() || "_-".contains(c)));
-    signed_in
+    // `scheme://user:password@host`, in any of the ways programs accept it.
+    let signed_in = text
+        .rsplit_once('@')
+        .is_some_and(|(before, _)| before.contains(':'));
+    given
+        || signed_in
         || looks_like_key(text)
+        || upper.contains("BEARER ")
         || (text.starts_with('-') && names_a_key(text))
-        || given.any(|word| word.ends_with(['=', ':']) && names_a_key(word))
 }
 
 fn names_a_key(name: &str) -> bool {
