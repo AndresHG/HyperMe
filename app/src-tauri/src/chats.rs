@@ -66,8 +66,8 @@ impl From<Turn> for TurnView {
         TurnView {
             id: t.id,
             asked_ms: t.asked_ms,
+            answer: t.shown_answer(),
             question: t.question,
-            answer: t.answer,
             state: match t.state {
                 TurnState::Asking => "asking",
                 TurnState::Answered => "answered",
@@ -817,8 +817,7 @@ impl Slot {
 
     /// The answer holding `mine` ended: the slot is free, unless another took it since.
     pub(crate) fn done(&mut self, mine: &std::sync::Arc<tokio::sync::Notify>) {
-        self.going_on
-            .retain(|a| !std::sync::Arc::ptr_eq(a, mine));
+        self.going_on.retain(|a| !std::sync::Arc::ptr_eq(a, mine));
         if self
             .current
             .as_ref()
@@ -1047,10 +1046,7 @@ pub(crate) fn agents_thread(app: &AppHandle, open: Option<i64>) -> Option<i64> {
     crate::runtime::with_history(app, |h| Ok(agents_of(h, open))).unwrap_or_default()
 }
 
-fn agents_of(
-    history: &hyperme_platform::history::SqliteHistory,
-    open: Option<i64>,
-) -> Option<i64> {
+fn agents_of(history: &hyperme_platform::history::SqliteHistory, open: Option<i64>) -> Option<i64> {
     open.filter(|id| history.mark(*id).is_ok_and(|mark| mark.agent))
 }
 
@@ -1333,8 +1329,7 @@ async fn stream_into_card(
         hyperme_platform::paste::macos::frontmost().map(|(pid, _)| pid);
     // Spec 922 R-2: the agent's answer may take 20 s, so the engine is free once the turn is
     // kept. With Keep chats off no thread outlives its card, so a replaced card stops it.
-    let agent =
-        matches!(about, Some(About::Agent)) || agents_thread(app, thread).is_some();
+    let agent = matches!(about, Some(About::Agent)) || agents_thread(app, thread).is_some();
     let ends_in_chat =
         agent && crate::runtime::config(app).is_ok_and(|config| config.history.keep_chats);
     let answer = answer_any(
@@ -1622,13 +1617,13 @@ fn web_link(url: &str) -> Result<&str, String> {
 pub fn chat_open_link(app: AppHandle, url: String, thread: Option<i64>) -> Result<(), String> {
     // Spec 381 R-27 (security review of PR 521): a mail thread's text is never a live link.
     // Spec 922 R-30: nor is the agent's.
-    let plain = match thread {
+    let (mail, agent) = match thread {
         Some(id) => crate::runtime::with_history(&app, |h| {
-            Ok(h.mail_ref(id)?.is_some() || h.mark(id)?.agent)
+            Ok((h.mail_ref(id)?.is_some(), h.mark(id)?.agent))
         })?,
-        None => false,
+        None => (false, false),
     };
-    link_allowed(plain)?;
+    link_allowed(mail, agent)?;
     let url = web_link(&url)?;
     // Spec 1049 AC-10: under a scenario the rig records the checked address, as it would open.
     #[cfg(feature = "rig")]
@@ -1642,10 +1637,12 @@ pub fn chat_open_link(app: AppHandle, url: String, thread: Option<i64>) -> Resul
         .map_err(|e| e.to_string())
 }
 
-/// Whether a link from a thread may open: never from one shown as `plain` text (spec 381 R-27;
-/// spec 922, R-30).
-fn link_allowed(plain: bool) -> Result<(), String> {
-    if plain {
+/// Whether a link from a thread may open: never from a mail thread (spec 381 R-27), nor from the
+/// agent's (spec 922, R-30).
+fn link_allowed(mail: bool, agent: bool) -> Result<(), String> {
+    if mail {
+        Err("Links in a chat about mail do not open from HyperMe".to_owned())
+    } else if agent {
         Err("Links in this chat do not open from HyperMe".to_owned())
     } else {
         Ok(())
@@ -2873,14 +2870,20 @@ mod tests {
             model: None,
             has_audio: false,
             used: Vec::new(),
+            // Shown under the answer, and never sent with it (spec 922, R-14).
+            note: Some("I could not read this calendar: studio.".to_owned()),
         };
+        assert_eq!(
+            super::TurnView::from(turn(1)).answer.as_deref(),
+            Some("A1\n\nI could not read this calendar: studio.")
+        );
         let earlier = super::earlier_of((1..=3).map(turn).collect(), Some(3));
         assert_eq!(
             earlier
                 .iter()
-                .map(|e| e.question.as_str())
+                .map(|e| (e.question.as_str(), e.answer.as_str()))
                 .collect::<Vec<_>>(),
-            ["Q1", "Q2"]
+            [("Q1", "A1"), ("Q2", "A2")]
         );
         let many = super::earlier_of((1..=40).map(turn).collect(), None);
         assert_eq!(many.len(), super::MAX_TURNS - 1);
@@ -3166,8 +3169,15 @@ mod tests {
                 .iter()
                 .all(|t| t.agent && !t.mail)
         );
-        assert!(super::link_allowed(true).is_err());
-        assert!(super::link_allowed(false).is_ok());
+        assert_eq!(
+            super::link_allowed(true, false).unwrap_err(),
+            "Links in a chat about mail do not open from HyperMe"
+        );
+        assert_eq!(
+            super::link_allowed(false, true).unwrap_err(),
+            "Links in this chat do not open from HyperMe"
+        );
+        assert!(super::link_allowed(false, false).is_ok());
     }
 
     /// Spec 381 AC-1 (R-1): a question with no mail turn takes the 0.2 path unchanged: the

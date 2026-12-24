@@ -114,6 +114,25 @@ pub struct Turn {
     pub has_audio: bool,
     /// What an answer of the agent's used (spec 922, R-21); empty for any other.
     pub used: Vec<Used>,
+    /// What HyperMe says under an answer of the agent's, such as an account it could not read:
+    /// shown with it, and never sent to a model with it (spec 922, R-14).
+    pub note: Option<String>,
+}
+
+impl Turn {
+    /// The answer as it shows, HyperMe's own note under it.
+    pub fn shown_answer(&self) -> Option<String> {
+        let answer = self.answer.as_ref()?;
+        Some(with_note(answer, self.note.as_deref()))
+    }
+}
+
+/// `answer` with `note` under it.
+pub fn with_note(answer: &str, note: Option<&str>) -> String {
+    match note {
+        Some(note) => format!("{answer}\n\n{note}"),
+        None => answer.to_owned(),
+    }
 }
 
 pub(super) fn create(db: &Connection) -> Result<(), Error> {
@@ -140,8 +159,8 @@ pub(super) fn create(db: &Connection) -> Result<(), Error> {
     )
     .map_err(|e| error(format!("creating the chat tables: {e}")))?;
     // Spec 381 slice 5: a thread tied to a mail thread (R-22) and when it goes (R-31). Spec 922,
-    // R-22: the agent's mark, the label and the accounts read, and what an answer used. Additive,
-    // so tables made before them get them; old rows stay `NULL`.
+    // R-22: the agent's mark, the label and the accounts read, what an answer used and its note.
+    // Additive, so tables made before them get them; old rows stay `NULL`.
     for (table, column, kind) in [
         ("chat_threads", "title", "TEXT"),
         ("chat_threads", "mail_account", "TEXT"),
@@ -151,6 +170,7 @@ pub(super) fn create(db: &Connection) -> Result<(), Error> {
         ("chat_threads", "label", "TEXT"),
         ("chat_threads", "sources", "TEXT"),
         ("chat_turns", "used", "TEXT"),
+        ("chat_turns", "note", "TEXT"),
     ] {
         let has: bool = db
             .query_row(
@@ -169,7 +189,7 @@ pub(super) fn create(db: &Connection) -> Result<(), Error> {
 }
 
 const TURN_COLUMNS: &str =
-    "id, asked_ms, question, answer, state, message, model, audio_bytes, used";
+    "id, asked_ms, question, answer, state, message, model, audio_bytes, used, note";
 
 const THREAD_SELECT: &str = "SELECT t.id, t.started_ms, t.updated_ms,
         (SELECT question FROM chat_turns WHERE thread_id = t.id ORDER BY id LIMIT 1),
@@ -466,26 +486,28 @@ impl SqliteHistory {
         }
     }
 
-    /// The agent's answer arrived, with the items it used (spec 922, R-21): as
-    /// [`answered`](Self::answered).
+    /// The agent's answer arrived, with the items it used and HyperMe's `note` (spec 922, R-14,
+    /// R-21): as [`answered`](Self::answered).
     pub fn agent_answered(
         &mut self,
         turn: TurnId,
         answer: &str,
         model: &str,
         used: &[Used],
+        note: Option<&str>,
     ) -> Result<(), Error> {
         let used = serde_json::to_string(used).map_err(|e| error(format!("the items: {e}")))?;
         Self::sql(self.db.execute(
-            "UPDATE chat_turns SET used = ?2 WHERE id = ?1",
-            params![turn, used],
+            "UPDATE chat_turns SET used = ?2, note = ?3 WHERE id = ?1",
+            params![turn, used, note],
         ))?;
         self.answered(turn, answer, Some(model))
     }
 
-    /// The account was disconnected: its mail threads in Chat go now (spec 381, R-31).
-    pub fn delete_mail_threads(&mut self, account: &str) -> Result<(), Error> {
-        let threads: Vec<ThreadId> = {
+    /// The account was disconnected: its mail threads in Chat go now (spec 381, R-31), and the
+    /// agent's threads that read it (spec 922, R-22), one whose accounts are not known included.
+    pub fn delete_account_threads(&mut self, account: &str) -> Result<(), Error> {
+        let mut threads: Vec<ThreadId> = {
             let mut query = Self::sql(
                 self.db
                     .prepare("SELECT id FROM chat_threads WHERE mail_account = ?1"),
@@ -493,6 +515,12 @@ impl SqliteHistory {
             let rows = Self::sql(query.query_map(params![account], |r| r.get(0)))?;
             Self::sql(rows.collect())?
         };
+        for thread in self.ids("SELECT id FROM chat_threads WHERE agent = ?1", 1)? {
+            let sources = self.mark(thread)?.sources;
+            if sources.is_none_or(|sources| sources.iter().any(|s| s == account)) {
+                threads.push(thread);
+            }
+        }
         for thread in threads {
             self.delete_thread(thread)?;
         }
@@ -531,6 +559,7 @@ impl SqliteHistory {
                     .get::<_, Option<String>>(8)?
                     .and_then(|json| serde_json::from_str(&json).ok())
                     .unwrap_or_default(),
+                note: r.get(9)?,
             })
         }))?;
         let turns: Vec<Turn> = Self::sql(rows.collect())?;
@@ -566,13 +595,7 @@ impl SqliteHistory {
             let text: String = self
                 .turns(thread.id)?
                 .iter()
-                .map(|t| {
-                    format!(
-                        "{} {} ",
-                        t.question,
-                        t.answer.as_deref().unwrap_or_default()
-                    )
-                })
+                .map(|t| format!("{} {} ", t.question, t.shown_answer().unwrap_or_default()))
                 .collect();
             let text = fold(&text);
             Ok(words.iter().all(|w| text.contains(w)))

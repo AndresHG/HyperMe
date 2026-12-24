@@ -520,7 +520,7 @@ fn save(
 trait Disconnecting {
     /// No client keeps a disconnected account's token (spec 382, PR 437).
     fn forget_auth(&self, account: &str);
-    /// Its mail threads in Chat go (spec 381 R-31).
+    /// Its mail threads in Chat go (spec 381 R-31), and the agent's that read it (spec 922, R-22).
     fn clear_mail(&self, account: &str);
     /// Every open Draft whose account `may` refuses ends (issue 639).
     fn end_drafts_of(&self, may: &dyn Fn(&str) -> bool);
@@ -532,7 +532,10 @@ impl Disconnecting for AppHandle {
     }
 
     fn clear_mail(&self, account: &str) {
-        if let Err(why) = crate::runtime::with_history_mut(self, |h| h.delete_mail_threads(account))
+        // One still being written would go on reading the account.
+        crate::chats::cancel_every_answer();
+        if let Err(why) =
+            crate::runtime::with_history_mut(self, |h| h.delete_account_threads(account))
         {
             tracing::warn!("disconnect: chats not cleared: {why}");
         }

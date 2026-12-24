@@ -728,7 +728,29 @@ fn spec381_disconnect_deletes_that_accounts_mail_threads() {
     };
     store.tie_mail(work, &other, "Sam · Offsite").unwrap();
 
-    store.delete_mail_threads("google:personal").unwrap();
+    // Spec 922 R-22 (review of PR 1413): the agent's chats that read the account go too, and one
+    // whose accounts cannot be told; one that read only another account, or nothing, stays.
+    let mut agents = |sources: &[&str]| {
+        let (thread, _) = store.ask(None, "When was my last lunch?", None).unwrap();
+        store.mark_agent(thread).unwrap();
+        for source in sources {
+            store.read_from(thread, source).unwrap();
+        }
+        thread
+    };
+    agents(&["google:work", "google:personal"]);
+    let other_account = agents(&["google:work"]);
+    let read_nothing = agents(&[]);
+    let unknown = agents(&["google:work"]);
+    rusqlite::Connection::open(dir.join("history.sqlite3"))
+        .unwrap()
+        .execute(
+            "UPDATE chat_threads SET sources = 'not a list' WHERE id = ?1",
+            [unknown],
+        )
+        .unwrap();
+
+    store.delete_account_threads("google:personal").unwrap();
     let mut left: Vec<i64> = store
         .threads(None, 50)
         .unwrap()
@@ -736,7 +758,7 @@ fn spec381_disconnect_deletes_that_accounts_mail_threads() {
         .map(|t| t.id)
         .collect();
     left.sort_unstable();
-    assert_eq!(left, vec![plain, work]);
+    assert_eq!(left, vec![plain, work, other_account, read_nothing]);
 }
 
 /// Spec 381 R-24a: with Keep chats off, a mail thread lives only while its card is open, as
@@ -820,8 +842,9 @@ fn the_agents_mark_label_and_sources_are_kept() {
         for source in ["google:personal", "google:studio", "google:personal"] {
             store.read_from(thread, source).unwrap();
         }
+        let note = Some("I could not read this calendar: studio.");
         store
-            .agent_answered(turn, "On 19 November.", "m", &used)
+            .agent_answered(turn, "On 19 November.", "m", &used, note)
             .unwrap();
         store.ask(Some(thread), "And before?", None).unwrap();
         thread
@@ -833,7 +856,12 @@ fn the_agents_mark_label_and_sources_are_kept() {
     );
     let turns = store.turns(thread).unwrap();
     assert_eq!(turns[0].used, used);
+    // HyperMe's own note is kept apart from the answer, which a follow-up sends (R-14).
     assert_eq!(turns[0].answer.as_deref(), Some("On 19 November."));
+    assert_eq!(
+        turns[0].shown_answer().as_deref(),
+        Some("On 19 November.\n\nI could not read this calendar: studio.")
+    );
     assert!(turns[1].used.is_empty());
 }
 
@@ -856,6 +884,7 @@ fn a_thread_from_before_the_mark_is_private() {
         ("chat_threads", "label"),
         ("chat_threads", "sources"),
         ("chat_turns", "used"),
+        ("chat_turns", "note"),
     ] {
         db.execute_batch(&format!("ALTER TABLE {table} DROP COLUMN {column}"))
             .unwrap();

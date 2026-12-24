@@ -871,6 +871,11 @@ mod tests {
             !c.progress(7, "Not ours"),
             "another thread's answer never lands here"
         );
+        // Spec 922 R-30: a line still coming (a step of the agent's, before its new thread is
+        // known as the agent's) is never a link.
+        assert!(c.progress(9, "Looking at your calendar: https://a.b"));
+        assert!(last(&c).links.is_empty() && !last(&c).plain);
+        assert_eq!(c.intent("pending/link:0", "open"), Act::Nothing);
         assert!(c.progress(9, "Lunch"));
         assert_eq!(last(&c).answer.as_deref(), Some("Lunch"));
         assert_eq!(last(&c).state, "streaming");

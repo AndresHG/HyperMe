@@ -8,11 +8,12 @@ use std::sync::{Mutex, PoisonError};
 use hyperme_core::agent::calendar::{Account, Calendar, Seen, read_of};
 use hyperme_core::agent::request::{Reply, Request, work_it_out};
 use hyperme_core::chat::AnswerOutcome;
-use hyperme_core::config::Task;
+use hyperme_core::config::{AgentModel, Config, Task};
 use hyperme_core::cost::TokenPrices;
 use hyperme_core::registry::Connector;
 use hyperme_core::scheduler::Clock;
 use hyperme_core::traits::{DictationId, Error, ErrorKind};
+use hyperme_platform::history::with_note;
 use hyperme_platform::presence::MacClock;
 use hyperme_providers::llm::AnswersModel;
 use hyperme_providers::mcp::McpCaller;
@@ -23,7 +24,8 @@ use crate::runtime::with_history_mut;
 
 /// A follow-up in the agent's thread with the switch off, or no fit model: nothing is sent, to
 /// the agent's provider or to Chat's (R-22, R-48).
-pub(crate) const OFF: &str = "Hyper cannot go on with this chat: working things out is off, or has no model";
+pub(crate) const OFF: &str =
+    "Hyper cannot go on with this chat: working things out is off, or has no model";
 
 /// What a request runs with.
 struct Ready {
@@ -33,9 +35,14 @@ struct Ready {
     accounts: Vec<Account<McpCaller>>,
 }
 
+/// The agent's model as `config` stands, or why nothing may be asked of it.
+pub(crate) fn fit(config: &Config) -> Result<AgentModel, &'static str> {
+    config.agent().ok_or(OFF)
+}
+
 fn ready(app: &AppHandle) -> Result<Ready, String> {
     let config = crate::runtime::config(app).map_err(|e| e.to_string())?;
-    let agent = config.agent().ok_or(OFF)?;
+    let agent = fit(&config)?;
     let (connector, accounts) = crate::calendar::for_agent(app)?;
     Ok(Ready {
         setup: setup(app, Task::Agent, None)?,
@@ -148,6 +155,7 @@ pub(crate) async fn answer(
     match reply {
         Reply::Answered {
             text,
+            note,
             used,
             tokens_in,
             tokens_out,
@@ -156,14 +164,15 @@ pub(crate) async fn answer(
             span.record("tokens_out", tokens_out);
             root.record("outcome", "answered");
             let model = hyperme_core::chat::AnswerModel::model(&setup.model);
-            with_history_mut(app, |h| h.agent_answered(turn, &text, model, &used)).or_else(
-                |why| {
-                    app.failed(turn, "The answer could not be saved")?;
-                    Err(why)
-                },
-            )?;
+            with_history_mut(app, |h| {
+                h.agent_answered(turn, &text, model, &used, note.as_deref())
+            })
+            .or_else(|why| {
+                app.failed(turn, "The answer could not be saved")?;
+                Err(why)
+            })?;
             let outcome = AnswerOutcome::Answered {
-                text,
+                text: with_note(&text, note.as_deref()),
                 day_offered: false,
                 day_called: false,
                 tokens_in,
