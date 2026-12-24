@@ -1,6 +1,7 @@
 # Hyper as the old black pill while dictating (24 December 2026)
 
-Design input for [#1364](https://github.com/AndresHG/hyperme/issues/1364). Nothing here is built. The
+Design input for [#1364](https://github.com/AndresHG/hyperme/issues/1364). Nothing here is built; the draft
+spec is [`specs/1364-black-pill/spec.md`](../../specs/1364-black-pill/spec.md), and where the two differ the spec holds. The
 owner chose the black pill, as a try, on 24 December 2026 (section 2). The prototype is
 [`docs/ux/hyper-black-pill.html`](../ux/hyper-black-pill.html); its pictures are in
 [`docs/ux/hyper-black-pill/`](../ux/hyper-black-pill/). The code was read at `b7b5aca`. The app was not
