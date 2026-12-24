@@ -794,7 +794,42 @@ async fn a_sync_cut_by_a_sleep_runs_again_on_the_return() {
     h.syncs.silent.send_replace(false);
     settle().await;
     assert_eq!(names(&h.runs()), ["sync:google", "sync:google"]);
-    assert_eq!(h.saved("sync:google").last_status, Some(JobStatus::Ok));
+    let saved = h.saved("sync:google");
+    assert_eq!(saved.last_status, Some(JobStatus::Ok));
+    assert_eq!(saved.fails_today, 0, "a sleep is no failure");
+}
+
+/// Review of PR 1339: the clock set back an hour during a sync gives it no hour more.
+#[tokio::test(start_paused = true)]
+async fn a_clock_set_back_does_not_lengthen_a_sync() {
+    let h = Harness::start(local(THU, 9, 0), vec![every_15("google")]);
+    h.syncs.silent.send_replace(true);
+    h.command(Command::Run {
+        job: "sync:google".into(),
+    })
+    .await;
+    h.sleep_mac(-SignedDuration::HOUR);
+    h.send(PresenceEvent::ClockChanged).await;
+    h.pass(SYNC_LIMIT + SignedDuration::SECOND).await;
+    assert_eq!(h.syncs.ended.lock().unwrap().len(), 1);
+}
+
+/// R-36 (review of PR 1339): a sync that took too long waits its minute from when it ended, not
+/// from when it began.
+#[tokio::test(start_paused = true)]
+async fn a_sync_that_took_too_long_waits_before_it_is_tried_again() {
+    let h = Harness::start(local(THU, 9, 0), vec![every_15("google")]);
+    h.syncs.silent.send_replace(true);
+    h.command(Command::Run {
+        job: "sync:google".into(),
+    })
+    .await;
+    h.pass(SYNC_LIMIT + SignedDuration::SECOND).await;
+    h.send(PresenceEvent::Unlocked).await;
+    assert_eq!(h.runs().len(), 1, "too soon");
+    h.pass(SignedDuration::MINUTE).await;
+    h.send(PresenceEvent::Unlocked).await;
+    assert_eq!(h.runs().len(), 2);
 }
 
 /// An account disconnected while its sync runs or waits: neither puts its job back in the table,

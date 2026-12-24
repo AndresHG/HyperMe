@@ -502,6 +502,7 @@ impl<C: Clock, P: Presence, R: Runner, S: JobStore> Scheduler<C, P, R, S> {
         match event {
             PresenceEvent::Woke => {
                 self.awake = true;
+                self.restart_sync(now);
                 self.nudges = self.runner.plan_alerts().await;
                 self.recompute(now);
                 self.catch_up_all(now).await;
@@ -519,6 +520,7 @@ impl<C: Clock, P: Presence, R: Runner, S: JobStore> Scheduler<C, P, R, S> {
             // Only Hyper needs these (`hyper_signals`): a job may run with the displays off.
             PresenceEvent::DisplaysOff | PresenceEvent::DisplaysOn => {}
             PresenceEvent::ClockChanged | PresenceEvent::ZoneChanged => {
+                self.restart_sync(now);
                 self.nudges = self.runner.plan_alerts().await;
                 self.recompute(now);
                 self.catch_up_all(now).await;
@@ -624,11 +626,22 @@ impl<C: Clock, P: Presence, R: Runner, S: JobStore> Scheduler<C, P, R, S> {
                 continue;
             };
             entry.job.last_run = Some(now);
+            entry.retry_after = None;
             self.syncing = Some(Syncing {
                 job: entry.job.clone(),
                 began: now,
                 run: self.runner.sync(&entry.job),
             });
+        }
+    }
+
+    /// Begins the sync that runs again: a sleep cut its connection, or the clock its limit is
+    /// counted on moved. That is no failure of its server.
+    fn restart_sync(&mut self, now: UtcDateTime) {
+        if let Some(Syncing { job, .. }) = self.syncing.take() {
+            self.syncs_waiting.retain(|name| *name != job.name);
+            self.syncs_waiting.push_front(job.name);
+            self.start_sync(now);
         }
     }
 
@@ -647,11 +660,12 @@ impl<C: Clock, P: Presence, R: Runner, S: JobStore> Scheduler<C, P, R, S> {
         self.start_sync(self.clock.now());
     }
 
-    /// Job `i` ran at `now`: its result, and the alerts it may have changed.
-    async fn ran(&mut self, i: usize, now: UtcDateTime, result: Result<(), String>) {
+    /// Job `i`, begun at `began`, ended: its result, and the alerts it may have changed.
+    async fn ran(&mut self, i: usize, began: UtcDateTime, result: Result<(), String>) {
+        let now = self.clock.now();
         let today = self.local_date(now);
         let entry = &mut self.jobs[i];
-        entry.job.last_run = Some(now);
+        entry.job.last_run = Some(began);
         if entry.job.fails_day != Some(today) {
             entry.job.fails_today = 0;
             entry.job.fails_day = Some(today);

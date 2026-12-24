@@ -275,6 +275,7 @@ pub fn start(app: &tauri::AppHandle, presence: hyperme_platform::presence::MacPr
                 app: app.clone(),
                 store: store.clone(),
             }),
+            syncs: Arc::default(),
             ui: AppUi(app.clone()),
         };
         hyperme_core::scheduler::run(hyperme_core::scheduler::Parts {
@@ -302,6 +303,7 @@ pub async fn day_card(app: &tauri::AppHandle) -> Result<MorningCard, String> {
             app: app.clone(),
             store,
         }),
+        syncs: Arc::default(),
         ui: AppUi(app.clone()),
     };
     runner.day_card().await

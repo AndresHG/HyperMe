@@ -60,6 +60,9 @@ pub struct DailyRunner<C, Y, U> {
     pub rules: DayRules,
     /// Shared with the sync that runs beside the scheduler's loop.
     pub syncer: Arc<Y>,
+    /// Held by the sync that runs until it truly ends: one stopped while it blocks its thread goes
+    /// on, and the next waits for it.
+    pub syncs: Arc<tokio::sync::Mutex<()>>,
     pub ui: U,
 }
 
@@ -356,9 +359,11 @@ impl<C: Clock + Sync, Y: Syncer + 'static, U: Ui> Runner for DailyRunner<C, Y, U
             return Box::pin(std::future::ready(Ok(())));
         };
         let (syncer, allowlist) = (self.syncer.clone(), job.allowlist.clone());
+        let syncs = self.syncs.clone();
         let now = self.clock.now();
         // A task of its own: reading the Keychain blocks its thread.
         let mut run = Beside(tauri::async_runtime::spawn(async move {
+            let _one = syncs.lock().await;
             syncer.sync(&id, &allowlist, now).await
         }));
         Box::pin(async move {

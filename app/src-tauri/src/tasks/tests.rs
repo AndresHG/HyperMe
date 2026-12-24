@@ -146,6 +146,7 @@ fn setup(store: Arc<SqliteTaskStore>, at: UtcDateTime, feeds: Feeds, fail: bool)
                 fail,
                 calls: Arc::clone(&calls),
             }),
+            syncs: Arc::default(),
             ui: ui.clone(),
         },
         ui,
@@ -195,13 +196,25 @@ fn run_sync(s: &mut Setup, job: &Job) -> Result<(), String> {
 }
 
 /// Spec 1291, AC-6 (section 5): a sync that blocks its thread, as a Keychain question does, holds
-/// up neither the scheduler that waits for it nor the end of its time.
+/// up neither the scheduler that waits for it nor the end of its time. The next one waits for it
+/// all the same, so no more than one thread is ever blocked (review of PR 1339).
 #[test]
 fn a_sync_that_blocks_its_thread_holds_nothing_up() {
-    struct Blocks;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::{Duration, Instant};
+    #[derive(Default)]
+    struct Blocks {
+        now: AtomicUsize,
+        most: AtomicUsize,
+        ended: AtomicUsize,
+    }
     impl Syncer for Blocks {
         async fn sync(&self, _: &str, _: &[String], _: UtcDateTime) -> Result<(), String> {
-            std::thread::sleep(std::time::Duration::from_secs(2));
+            let now = self.now.fetch_add(1, Ordering::SeqCst) + 1;
+            self.most.fetch_max(now, Ordering::SeqCst);
+            std::thread::sleep(Duration::from_secs(1));
+            self.now.fetch_sub(1, Ordering::SeqCst);
+            self.ended.fetch_add(1, Ordering::SeqCst);
             Ok(())
         }
         fn feeds(&self) -> Feeds {
@@ -209,20 +222,25 @@ fn a_sync_that_blocks_its_thread_holds_nothing_up() {
         }
     }
     let store = store("sync_blocks");
+    let blocks = Arc::new(Blocks::default());
     let runner = DailyRunner {
         store: store.clone(),
         alerts: Arc::new(Alerts::new(store)),
         clock: FixedClock(local(FRI, 9, 0)),
         rules: DayRules::default(),
-        syncer: Arc::new(Blocks),
+        syncer: blocks.clone(),
+        syncs: Arc::default(),
         ui: Arc::new(FakeUi::default()),
     };
-    let began = std::time::Instant::now();
-    let limit = std::time::Duration::from_millis(50);
-    let sync = runner.sync(&sync_job());
-    let ended = block_on(async { tokio::time::timeout(limit, sync).await });
+    let began = Instant::now();
+    let limit = Duration::from_millis(100);
+    let first = runner.sync(&sync_job());
+    let ended = block_on(async { tokio::time::timeout(limit, first).await });
     assert!(ended.is_err(), "still running");
-    assert!(began.elapsed() < std::time::Duration::from_secs(1));
+    assert!(began.elapsed() < Duration::from_millis(800));
+    block_on(runner.sync(&sync_job())).unwrap();
+    assert_eq!(blocks.ended.load(Ordering::SeqCst), 2);
+    assert_eq!(blocks.most.load(Ordering::SeqCst), 1, "one at a time");
 }
 
 /// AC-7 (app half), R-13: the roll-over job rolls yesterday's open task into today with a
@@ -1345,6 +1363,7 @@ fn ac4a_the_jobs_never_build_a_model_request() {
             clock: _,
             rules: _,
             syncer: _,
+            syncs: _,
             ui: _,
         } = runner;
     };
