@@ -2431,6 +2431,78 @@ mod tests {
         assert_eq!(hops(LAPTOP, 600.0, 800.0), Vec::<usize>::new());
     }
 
+    /// #1235 (both reviews): Hyper held where two screens meet, its middle wavering from one to the
+    /// other, leaves the panel's side with no room at each crossing. The 400 ms hold still counts
+    /// there: also with screens of different heights, and with a Dock and a menu bar between them.
+    #[test]
+    fn panel_does_not_flicker_where_two_screens_meet() {
+        let below = Rect { y: 975.0, ..LAPTOP };
+        let above = Rect {
+            height: 833.0,
+            ..LAPTOP
+        };
+        let short = Rect {
+            height: 500.0,
+            ..DESK
+        };
+        for (screens, middle, side, across) in [
+            (AREAS, pt(1512.0, 748.0), PanelSide::UpLeft, true),
+            ([LAPTOP, short], pt(1512.0, 480.0), PanelSide::UpLeft, true),
+            ([above, below], pt(700.0, 916.5), PanelSide::Above, false),
+        ] {
+            let mut cell = cell_at(middle.x - CELL / 2.0, middle.y - CELL / 2.0);
+            let (home, mut side) = (cell, side);
+            let mut frame = Rect {
+                x: cell.x - GAP - 420.0,
+                y: cell.y - GAP - 520.0,
+                width: 420.0,
+                height: 520.0,
+            };
+            let mut hops: Vec<u32> = Vec::new();
+            for n in 0..120 {
+                // 3 pt to each side, a crossing every 64 ms.
+                let d = if n / 4 % 2 == 0 { -3.0 } else { 3.0 };
+                let to = if across {
+                    moved(home, d, 0.0)
+                } else {
+                    moved(home, 0.0, d)
+                };
+                frame = moved(frame, to.x - cell.x, to.y - cell.y);
+                cell = to;
+                let since = hops.last().map(|h| f64::from(n - h) * 16.0);
+                // With no answer the panel stays where Hyper carried it.
+                if let Some(f) = follow(cell, frame, side, SHEET_DEFAULT, &screens, since) {
+                    (frame, side) = (f.frame, f.side);
+                    if f.hopped {
+                        hops.push(n);
+                    }
+                }
+            }
+            // 25 samples of 16 ms are the 400 ms.
+            assert!(
+                hops.windows(2).all(|w| w[1] - w[0] >= 25),
+                "{screens:?}: {hops:?}"
+            );
+        }
+    }
+
+    /// #1235: only a side with no room at all ends the 400 ms hold early; a strip does not.
+    #[test]
+    fn panel_on_a_small_side_keeps_the_400_ms() {
+        for (room, hops) in [(200.0, false), (1.0, false), (0.0, true)] {
+            let cell = cell_at(LAPTOP.right() - MARGIN - room - GAP - CELL, 700.0);
+            let frame = Rect {
+                x: cell.right() + GAP,
+                y: cell.bottom() - 520.0,
+                width: 420.0,
+                height: 520.0,
+            };
+            let side = PanelSide::UpRight;
+            let f = follow(cell, frame, side, SHEET_DEFAULT, &AREAS[..1], Some(100.0)).unwrap();
+            assert_eq!(f.hopped, hops, "{room} pt of room");
+        }
+    }
+
     /// 5.3: the grip never makes the panel hop, not even from a side with no room at all (#1235).
     #[test]
     fn panel_resize_with_no_room_gives_nothing() {
