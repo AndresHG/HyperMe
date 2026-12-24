@@ -1,6 +1,7 @@
 # Meetings: transcribe a call on the Mac, and end with notes, decisions and to-dos
 
-- **Status:** draft, 24 December 2026. Not approved.
+- **Status:** approved by the owner, 24 December 2026, by button in the coordinator's session ("Sí, a construir"), told that locking the Mac
+  ends the recording and that the first slice only measures. The notes study (section 7) and the use of his microphone for tests each still need his yes.
 - **Issue:** [#1293](https://github.com/AndresHG/hyperme/issues/1293). **Size:** L. **Version:** 0.4.
 - **Traces to:** the owner's twelve answers of 24 December 2026 (section 13); his decisions on meetings since 26 November
   ([research](../../docs/research/2026-12-23-meetings-0-4.md), section 2.1); V-4 and V-7 ([VISION](../../docs/VISION.md)).
@@ -178,7 +179,7 @@ learn from a meeting (that is 0.6, with a switch that starts off).
 
 Traces, logs, crash files and the report bundle shall carry counts, times and step names only.
 
-**The privacy boundary of `CLAUDE.md` changes**, since it was written for the user's own words. The owner said yes to this (Q-2). The line to add at the end of that point:
+**The privacy boundary of `CLAUDE.md` changes**, since it was written for the user's own words. The owner said yes to this (Q-2). The line, now at the end of that point:
 *"The text of a meeting the user chose to transcribe, other people's words included, may go to the user's own cleanup and notes providers, only when cleanup for meetings is in the cloud or they press Make notes; its sound never leaves the Mac (owner, 24 December 2026, spec 1293)."*
 
 ## 5. How a meeting is stored

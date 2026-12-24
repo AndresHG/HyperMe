@@ -1,6 +1,6 @@
 # Slices 0 and 1
 
-The spec is a draft: nothing here starts before the owner approves it. The T numbers are the [research](../../docs/research/2026-12-23-meetings-0-4.md)'s, section 4.8; T-11 and T-12 are new. Minutes are estimates.
+The owner approved the spec on 24 December 2026. The T numbers are the [research](../../docs/research/2026-12-23-meetings-0-4.md)'s, section 4.8; T-11 and T-12 are new. Minutes are estimates.
 
 ## What needs the owner, in one place
 

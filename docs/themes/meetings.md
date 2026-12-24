@@ -15,7 +15,7 @@ and a summary made by the user's own agent ([deep-runs-agents.md](deep-runs-agen
 - On the Mac first: Apple's recognizer; cleanup in the cloud (Groq by default), on this Mac, or off (owner, 26 November 2026).
 - The twelve answers of 24 December 2026: sound kept 30 days, calls first, a small red sign, stops by itself at hang-up,
   the user's own to-dos wait apart, a section of its own, and the rest, in
-  [spec 1293](../../specs/1293-meetings/spec.md), section 13. The spec itself is a draft.
+  [spec 1293](../../specs/1293-meetings/spec.md), section 13. He approved the spec the same day.
 - Four more the same day: the card waits 5 seconds of call sound; the text may go to his own services; HyperMe goes on and asks
   when it cannot see the end; an accepted to-do carries no link to its meeting until contexts exist (0.6).
 
