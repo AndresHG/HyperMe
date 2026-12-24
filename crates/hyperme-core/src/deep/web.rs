@@ -333,12 +333,15 @@ impl Seen {
         let digits: String = text.chars().filter(char::is_ascii_digit).collect();
         self.material.iter().chain(&self.given).any(|given| {
             // Without what no one sees, which could cut an address in two.
-            let given: String = decoded(given).0.chars().flat_map(plain).collect();
+            let written = decoded(given).0;
+            let given: String = written.chars().flat_map(plain).collect();
+            // With its accents: `ácme.com` is not `acme.com`.
+            let written = written.to_lowercase();
             emails(&given).iter().any(|email| {
                 let letters: String = email.chars().filter(|c| c.is_alphanumeric()).collect();
                 let name = email.split('@').next().unwrap_or_default();
                 // After `https` and the site's own words.
-                let from = if is_site(&given, name, &outgoing.site) {
+                let from = if is_site(&written, name, &outgoing.site) {
                     1 + self::words(&outgoing.site).len()
                 } else {
                     0
@@ -954,7 +957,9 @@ fn is_site(text: &str, name: &str, site: &str) -> bool {
             // The end of a sentence is not more of the host.
             let mut rest = text[at + address.len()..].chars();
             let next = rest.next().filter(|c| *c != '.').or_else(|| rest.next());
-            next.is_none_or(|c| !(c.is_alphanumeric() || c == '-'))
+            next.is_none_or(|c| {
+                c.is_whitespace() || c.is_ascii() && !c.is_ascii_alphanumeric() && c != '-'
+            })
         })
     })
 }
