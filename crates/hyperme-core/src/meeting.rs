@@ -267,6 +267,9 @@ struct Run {
     on: bool,
     /// When they stopped being so.
     off_at: At,
+    /// Its microphone was taken before the yes, and told after it: it can be this meeting's call,
+    /// never another one.
+    before_yes: bool,
 }
 
 #[derive(Debug)]
@@ -280,6 +283,8 @@ struct Recording {
     /// `None` until something could be read.
     older: Option<BTreeSet<AppKey>>,
     runs: BTreeMap<AppKey, Run>,
+    /// Nothing can be read since a moment: the runs stand, and none comes due.
+    blind: bool,
     /// From when the last "Keep going" counts: the start of the hold it joined.
     kept: Option<At>,
     /// When it was pressed. Nothing before it is deleted for an end that is found later.
@@ -305,7 +310,7 @@ enum Phase {
     Idle,
     Asked { card: Card, app: Option<AppKey> },
     Recording(Box<Recording>),
-    Closed(Why),
+    Closed(MeetingNo, Why),
 }
 
 /// The rules of one user's meetings, one at a time.
@@ -341,7 +346,7 @@ impl Meeting {
             Phase::Asked { .. } => State::Asked,
             Phase::Recording(r) if r.hold.is_some() => State::Closing,
             Phase::Recording(_) => State::Recording,
-            Phase::Closed(why) => State::Closed(*why),
+            Phase::Closed(_, why) => State::Closed(*why),
         }
     }
 
@@ -350,7 +355,7 @@ impl Meeting {
         match &self.phase {
             Phase::Asked { card, .. } => Some(card.until),
             Phase::Recording(r) => r.next(self.now).map(|(at, _)| at),
-            Phase::Idle | Phase::Closed(_) => None,
+            Phase::Idle | Phase::Closed(..) => None,
         }
     }
 
@@ -389,7 +394,7 @@ impl Meeting {
                         self.fire(row, out);
                     }
                 }
-                Phase::Idle | Phase::Closed(_) => {}
+                Phase::Idle | Phase::Closed(..) => {}
             }
         }
     }
@@ -403,7 +408,7 @@ impl Meeting {
             Row::AnotherCall(app) => {
                 // The first call joined after a yes given with no call is this meeting's (R-12).
                 let microphone = self.reading.app(&app).and_then(|a| a.microphone);
-                if r.kind == Kind::Call && r.bound.is_none() && r.kept.is_none() {
+                if r.can_bind() {
                     r.runs.remove(&app);
                     r.bound = Some(Bound {
                         app,
@@ -455,13 +460,13 @@ impl Meeting {
             cut_from: held.into_iter().chain(from).min(),
             why,
         });
-        self.phase = Phase::Closed(why);
+        self.phase = Phase::Closed(r.meeting, why);
     }
 
     fn take(&mut self, event: Event, out: &mut Vec<Do>) {
         match event {
             Event::Ask { app } => {
-                if matches!(self.phase, Phase::Idle | Phase::Closed(_)) {
+                if matches!(self.phase, Phase::Idle | Phase::Closed(..)) {
                     let card = self.card(CardKind::Transcribe, self.now + ASKED);
                     out.push(Do::Show(card));
                     self.phase = Phase::Asked { card, app };
@@ -487,8 +492,9 @@ impl Meeting {
             Event::Pending { side, from } => {
                 if let Phase::Recording(r) = &mut self.phase {
                     match from {
-                        Some(from) => r.pending.insert(side, from),
-                        None => r.pending.remove(&side),
+                        // Older words are of the meeting before.
+                        Some(from) if from >= r.yes => r.pending.insert(side, from),
+                        _ => r.pending.remove(&side),
                     };
                 }
             }
@@ -500,10 +506,10 @@ impl Meeting {
             }
             Event::Stop => self.close(Why::Stopped, None, out),
             Event::StopAndDelete => {
-                if let Phase::Recording(r) = &self.phase {
-                    let meeting = r.meeting;
-                    self.close(Why::Stopped, None, out);
-                    out.push(Do::ConfirmDelete(meeting));
+                self.close(Why::Stopped, None, out);
+                // Also when it had just closed by itself: somebody asked for it.
+                if let Phase::Closed(meeting, _) = &self.phase {
+                    out.push(Do::ConfirmDelete(*meeting));
                 }
             }
             Event::MacLeft(left) => self.leave(Some(Why::MacLeft(left)), out),
@@ -556,6 +562,7 @@ impl Meeting {
             hold: None,
             older: None,
             runs: BTreeMap::new(),
+            blind: false,
             kept: None,
             clicked: now,
             long: now + LONG,
@@ -598,8 +605,7 @@ impl Meeting {
             return;
         };
         let Reading::Apps(apps) = &*self.reading else {
-            // Nothing is known of the other apps: their seconds stop here.
-            r.stop_runs(now, |_| true);
+            r.blind = true;
             return;
         };
         r.other_calls(apps, now);
@@ -662,6 +668,11 @@ impl Meeting {
 }
 
 impl Recording {
+    /// Whether the first call that comes is this meeting's (R-12).
+    fn can_bind(&self) -> bool {
+        self.kind == Kind::Call && self.bound.is_none() && self.kept.is_none()
+    }
+
     /// Opens the hold, or makes the open one begin earlier.
     fn hold_from(&mut self, from: At, out: &mut Vec<Do>) {
         match &mut self.hold {
@@ -670,16 +681,6 @@ impl Recording {
             None => self.hold = Some(Hold { from, card: None }),
         }
         out.push(Do::Hold { from });
-    }
-
-    /// Stops the seconds of these apps.
-    fn stop_runs(&mut self, now: At, stopped: impl Fn(&AppKey) -> bool) {
-        for (app, run) in &mut self.runs {
-            if run.on && stopped(app) {
-                run.on = false;
-                run.off_at = now;
-            }
-        }
     }
 
     /// Follows the listed apps that took the microphone after the yes (R-12).
@@ -695,15 +696,31 @@ impl Recording {
             Some(older) => holding.filter(|app| older.contains(app)).collect(),
         };
         let bound = self.bound.as_ref().map(|b| &b.app);
-        let calls: BTreeMap<&AppKey, At> = apps
+        let calls: BTreeMap<&AppKey, (At, bool)> = apps
             .iter()
             .filter(|a| a.app.is_call_app() && Some(&a.app) != bound && !older.contains(&a.app))
-            .filter_map(|a| Some((&a.app, a.microphone?.at.max(a.sound?.at))))
+            .filter_map(|a| {
+                let (microphone, sound) = (a.microphone?, a.sound?);
+                let before_yes = microphone.seen && microphone.at <= yes;
+                Some((&a.app, (microphone.at.max(sound.at), before_yes)))
+            })
             .collect();
-        self.stop_runs(now, |app| !calls.contains_key(app));
-        for (app, from) in calls {
+        let was_blind = std::mem::take(&mut self.blind);
+        for (app, run) in &mut self.runs {
+            if !calls.contains_key(app) {
+                if run.on {
+                    run.on = false;
+                    run.off_at = now;
+                }
+            } else if was_blind && run.on {
+                // Nobody saw it stop, so its first moment stands, but for what a click kept.
+                run.first = run.first.max(self.clicked);
+            }
+        }
+        for (app, (from, before_yes)) in calls {
             let run = self.runs.entry(app.clone()).or_insert(Run {
                 first: from,
+                before_yes,
                 on: true,
                 off_at: from,
             });
@@ -711,6 +728,7 @@ impl Recording {
                 if from > run.off_at + SOUND_GAP {
                     run.first = from;
                 }
+                run.before_yes = before_yes;
                 run.on = true;
             }
         }
@@ -737,7 +755,8 @@ impl Recording {
     /// The next thing due, never before `now`.
     fn next(&self, now: At) -> Option<(At, Row)> {
         let mut rows = Vec::new();
-        for (app, run) in self.runs.iter().filter(|(_, run)| run.on) {
+        let due = |run: &Run| run.on && !self.blind && (!run.before_yes || self.can_bind());
+        for (app, run) in self.runs.iter().filter(|(_, run)| due(run)) {
             rows.push((run.first + ANOTHER_CALL, Row::AnotherCall(app.clone())));
         }
         match &self.hold {

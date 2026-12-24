@@ -1219,6 +1219,105 @@ fn another_call_across_a_failed_reading() {
     rig.assert_closed(Why::AnotherCall, s(90));
 }
 
+/// Nobody saw the other call stop: its seconds and its first moment stand, however few the
+/// readings are. A click made meanwhile keeps what came before it.
+#[test]
+fn another_call_with_few_readings() {
+    let room = || {
+        let mut rig = Rig::new();
+        rig.yes(s(10), None, Kind::Room);
+        rig.app(s(100), TEAMS, true, true);
+        rig.cannot_read(s(102));
+        rig
+    };
+    let mut rig = room();
+    rig.at(s(105), Event::Tick);
+    assert_eq!(rig.meeting.state(), State::Recording);
+    rig.read(s(106), Cause::Check);
+    rig.assert_closed(Why::AnotherCall, s(100));
+
+    // It had stopped: no call.
+    let mut rig = room();
+    rig.apps.insert(TEAMS, (false, false));
+    rig.read(s(106), Cause::Check);
+    rig.at(s(120), Event::Tick);
+    assert_eq!(rig.meeting.state(), State::Recording);
+
+    let mut rig = room();
+    rig.at(s(610), Event::Tick);
+    rig.keep_going(s(620));
+    rig.read(s(700), Cause::Check);
+    rig.assert_closed(Why::AnotherCall, s(620));
+}
+
+/// A microphone taken just before the yes and told just after it is not another call, but it can
+/// be this one.
+#[test]
+fn a_start_told_after_the_yes() {
+    for (app, there) in [(Some(ZOOM), true), (None, false)] {
+        let mut rig = Rig::new();
+        rig.app(s(5), ZOOM, there, there);
+        rig.at(
+            s(9),
+            Event::Ask {
+                app: app.map(bundle),
+            },
+        );
+        rig.apps.insert(CHROME, (true, true));
+        let processes = rig.processes();
+        rig.senses.read(
+            ms(9_950),
+            Cause::Notice { pid: pid(CHROME) },
+            Some(&processes),
+        );
+        let card = rig.id();
+        rig.at(
+            s(10),
+            Event::Yes {
+                card,
+                kind: Kind::Call,
+            },
+        );
+        rig.raw(
+            ms(10_050),
+            Event::Sense(Arc::new(rig.senses.reading().clone())),
+        );
+        rig.at(s(30), Event::Tick);
+        assert_eq!(rig.meeting.state(), State::Recording);
+        rig.app(s(40), CHROME, false, false);
+        assert_eq!(rig.held_from, (!there).then_some(s(40)));
+    }
+}
+
+/// R-21: "Stop and delete" pressed as the meeting closes by itself still asks to delete it.
+#[test]
+fn stop_and_delete_comes_late() {
+    let mut rig = Rig::in_zoom();
+    rig.app(s(100), ZOOM, false, false);
+    rig.at(s(130), Event::StopAndDelete);
+    rig.assert_closed(Why::Unanswered, s(100));
+    assert!(rig.confirm);
+}
+
+/// What was being recognized for the meeting before is not this one's.
+#[test]
+fn pending_words_of_the_meeting_before() {
+    let mut rig = Rig::in_zoom();
+    rig.at(s(50), Event::Stop);
+    rig.why = None;
+    rig.yes(s(60), Some(ZOOM), Kind::Call);
+    rig.at(
+        s(61),
+        Event::Pending {
+            side: Side::Me,
+            from: Some(s(48)),
+        },
+    );
+    rig.read(s(600), Cause::Check);
+    rig.at(s(660), Event::Tick);
+    assert_eq!(rig.kind(), Some(CardKind::CallEnded));
+}
+
 /// The app was already gone at a click made with nothing to read: when it comes back, the 2 seconds
 /// of R-14 are not known, so the card is there at once.
 #[test]
