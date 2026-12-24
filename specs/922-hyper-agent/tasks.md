@@ -1,7 +1,7 @@
-# Spec 922: slice 1, ready to start
+# Spec 922: slice 1
 
-Only slice 1 is broken down here; the rest are the table in [the spec](spec.md), section 7. **It starts when the owner has approved the spec and 0.4 leaves
-room.** It needs no paid run, no key and no other slice.
+Only slice 1 is broken down here; the rest are the table in [the spec](spec.md), section 7. Started on 24 December 2026 (the spec's status line), beside
+slices C and S, off for everyone. It needs no paid run, no key and no other slice.
 
 ## What it does
 
@@ -43,7 +43,7 @@ Each has its tests first, leaves the app working, and gets a clean-context revie
 ### 1b. The agent's limits and its reads (M, core only)
 
 - R-9 to R-13, R-17, R-20, R-31, R-47: 6 rounds, 15 s and 20 s, the cost stop, reads of one reply together, a third equal call, only real reads. A change the
-  model asks for comes back as a value (R-34) and, until slice 7, ends in a sentence that says Hyper cannot do that yet.
+  model asks for comes back as a value (R-34).
 - `agent::access` with one source. The web and unlabelled tools are slice 2: until then neither is ever offered, and a test says so.
 - Tests: AC-2 to AC-5, in paused time, with a scripted model.
 
@@ -57,6 +57,8 @@ Each has its tests first, leaves the app working, and gets a clean-context revie
   changes: it also names the setting (R-7).
 - The mark, the label and the source are stored before the first read. A follow-up runs on the agent's model; there is no Switch model.
 - If a request also needs what it cannot reach yet (mail, tickets, the web, a change), it says so in one sentence and offers nothing.
+- Until slice 7, a change the model asks for ends in a sentence that says Hyper cannot do that yet. A request a limit stopped says so, and
+  names what was read and what failed (R-9).
 - An account that fails is named in the answer. A second "Hyper, …" replaces the card; the first answer is in Chat.
 - Rig pieces: several scripted replies in a row for one request; `fullText` honoured by the Google stand-in's `list_events`.
 - Tests: AC-9, 11 to 16, 18, 22, and a unit test that a thread from before counts as private (AC-17 itself is slice 6). `live-connectors`: a `list_events` with `fullText` added to `examples/test_account.rs check`.
