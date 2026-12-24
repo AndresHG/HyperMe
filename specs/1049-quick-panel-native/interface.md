@@ -4,13 +4,13 @@ The contract between Rust and Swift for the native quick panel (section 7.2 of `
 exact). Slices 3 to 6 extend it; a change here changes both sides and the golden files in the same
 pull request.
 
-## The switch until slice 7
+## The switch
 
-The native panel is used only when the app starts with `HYPERME_NATIVE_PANEL=1` on macOS with the
-native bubble active (`quick_panel::enabled()`, read once). Otherwise everything is as before slice
-2: a click on Hyper and ⌥Space open the web sheet, and a drag closes it. The rig, the end to end
-job and the live job set the variable. Slice 7 makes the native panel the default and removes the
-web sheet and the variable (R-17).
+The native panel is the quick panel on macOS whenever the native bubble is active, unless the app
+starts with `HYPERME_NATIVE_PANEL=0` (`quick_panel::enabled()`, read once). Then, or with no native
+bubble, everything is as before slice 2: a click on Hyper and ⌥Space open the web sheet, and a drag
+closes it. The end to end and live jobs set nothing, but where they check the web sheet. 0.3.6
+removes the web sheet and the variable (R-17).
 
 ## Coordinates and sides
 
