@@ -213,24 +213,27 @@ fn follow(
             line.is_home()
                 || !homes.contains(&line.page) && (linked(new) || !old.is_some_and(linked))
         };
-        let to = new
-            .filter(stays)
-            .and_then(|f| f.placed(line.placed.section));
+        // A mark only this line has is theirs; one that the fact had goes when the change takes it.
+        let theirs = line.fact.private && !old.is_some_and(|old| old.private);
+        let to = new.filter(stays).and_then(|f| {
+            let fact = Fact {
+                private: f.private || theirs,
+                ..f.clone()
+            };
+            fact.placed(line.placed.section)
+        });
         // A link taken from the words that may have been to this page.
         let lost = |new: &Fact| {
             let old = old.iter().flat_map(|f| links(&f.words));
             old.filter(|l| names.unsure(l))
                 .any(|l| !links(&new.words).any(|n| n == l))
         };
-        if new.is_some_and(|new| !line.is_home() && !linked(new) && lost(new)) {
-            asks = true;
-            continue;
-        }
-        if to.as_ref() == Some(&line.placed) {
+        let lost = new.is_some_and(|new| !line.is_home() && !linked(new) && lost(new));
+        if !lost && to.as_ref() == Some(&line.placed) {
             continue;
         }
         let mut known = ours.iter().chain(old.iter()).chain(new.iter());
-        if known.any(|f| same(f, &line.fact)) {
+        if !lost && known.any(|f| same(f, &line.fact)) {
             edits.push(line.becomes(to));
             continue;
         }
@@ -565,15 +568,39 @@ pub fn by_hand(
             done.differ.push(id.to_owned());
             continue;
         }
-        if !touched && gone.len() == hidden.len() {
+        // The mark goes on every line of a private fact, also one that was away or hidden when it
+        // was made, and also when the line it was made on is.
+        let known = was.iter().filter_map(|(_, _, p)| Fact::read(&p.line));
+        let private = known.chain(lines.iter().map(|l| l.fact.clone()));
+        let private = private.into_iter().any(|f| f.private);
+        let unmarked = private && lines.iter().any(|l| !l.fact.private);
+        if !touched && gone.len() == hidden.len() && !unmarked {
             continue;
         }
+        // The line as it is, with the mark if it lacks it.
+        let marked = |line: &Here<'_>| {
+            let fact = Fact {
+                private,
+                ..line.fact.clone()
+            };
+            let lacks = private && !line.fact.private;
+            lacks.then(|| line.becomes(fact.placed(line.placed.section)))
+        };
+        let marked_now = private && old.as_ref().is_some_and(|old| !old.private);
+        let old = old.clone().map(|old| Fact { private, ..old });
+        let old = old.as_ref();
+        let copy_gone = |page: &str| {
+            let copy = |p: &Placed| p.section == Section::Others;
+            !hidden.contains(&page) && was.iter().any(|(b, _, p)| b.page == page && copy(p))
+        };
         let at_home: Vec<_> = lines.iter().filter(|l| l.is_home()).collect();
         let others: Vec<_> = lines.iter().filter(|l| !l.is_home()).collect();
         if at_home.is_empty() && (unsure || held) {
-            if !changed.is_empty() {
+            // What they did here cannot reach the home now.
+            if !changed.is_empty() || marked_now || gone.iter().any(|p| copy_gone(p)) {
                 done.differ.push(id.to_owned());
             }
+            edits.extend(lines.iter().filter_map(marked));
             continue;
         }
         // A page that is not there now has a line that cannot follow.
@@ -586,8 +613,6 @@ pub fn by_hand(
                 versions.push(&line.fact);
             }
         }
-        let private = old.iter().chain(lines.iter().map(|l| &l.fact));
-        let private = private.into_iter().any(|f| f.private);
 
         if at_home.is_empty() {
             if old.is_none() {
@@ -620,22 +645,34 @@ pub fn by_hand(
             }
             let mut rest = others.clone();
             rest.retain(|l| !moved.is_some_and(|m| std::ptr::eq(*m, *l)));
-            let both = (old.as_ref(), new.as_ref());
+            let both = (old, new.as_ref());
             if follow(names, both, &[], &home, &rest, &gone, &mut edits) || away {
                 done.differ.push(id.to_owned());
             }
             continue;
         }
 
+        // Two lines at home that said different things before, and still do: which one is the fact is
+        // not known, so an edit of one says nothing of the other.
+        let was_home = was.iter().filter(|(_, _, p)| p.section != Section::Others);
+        let mut was_home = was_home.filter_map(|(_, _, p)| Fact::read(&p.line));
+        let disputed = was_home.any(|f| !in_step(&f));
+        if disputed && at_home.iter().any(|l| !same(&l.fact, &at_home[0].fact)) {
+            done.differ.push(id.to_owned());
+            edits.extend(lines.iter().filter_map(marked));
+            continue;
+        }
+
         // Beside a line he copied to another page in other words, the one that was at home already.
         let own =
             |l: &&&Here<'_>| in_step(&l.fact) || changed.iter().any(|c| std::ptr::eq(*c, **l));
-        let home = at_home.iter().find(own).unwrap_or(&at_home[0]);
+        let mine = at_home.iter().find(own);
+        let home = mine.unwrap_or(&at_home[0]);
         let mut fact = home.fact.clone();
         fact.private = private;
         match versions.as_slice() {
             [] => {}
-            [one] => {
+            [one] if mine.is_some() => {
                 let told = fact.told || changed.iter().any(|l| !l.is_home());
                 fact = Fact {
                     private,
@@ -646,13 +683,7 @@ pub fn by_hand(
             _ => {
                 // Every line stays as the user wrote it, but for the private mark.
                 done.differ.push(id.to_owned());
-                for line in lines.iter().filter(|l| private && !l.fact.private) {
-                    let marked = Fact {
-                        private,
-                        ..line.fact.clone()
-                    };
-                    edits.push(line.becomes(marked.placed(line.placed.section)));
-                }
+                edits.extend(lines.iter().filter_map(marked));
                 continue;
             }
         }
@@ -660,12 +691,7 @@ pub fn by_hand(
         let unlink: Vec<_> = gone
             .iter()
             .copied()
-            .filter(|page| {
-                let copy = |p: &Placed| p.section == Section::Others;
-                was.iter().any(|(b, _, p)| b.page == *page && copy(p))
-                    && !hidden.contains(page)
-                    && !unclear.contains(&(*page, id.to_owned()))
-            })
+            .filter(|page| copy_gone(page) && !unclear.contains(&(*page, id.to_owned())))
             .collect();
         // Which link was to that page is not known.
         let unsure = unlink.iter().any(|page| !names.links_to(&fact, page))
@@ -682,11 +708,13 @@ pub fn by_hand(
             let to = fact.placed(line.placed.section);
             if ours && to.as_ref() != Some(&line.placed) {
                 edits.push(line.becomes(to));
+            } else {
+                edits.extend(marked(line));
             }
         }
         let homes: Vec<_> = at_home.iter().map(|l| l.page).collect();
-        let both = (old.as_ref(), current.then_some(&fact));
-        let away = away && !(current && in_step(&fact));
+        let both = (old, current.then_some(&fact));
+        let away = away && !(current && in_step(&fact) && !marked_now);
         if follow(names, both, &versions, &homes, &others, &gone, &mut edits)
             || asks
             || away

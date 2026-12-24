@@ -1990,6 +1990,17 @@ fn a_name_of_signs_and_a_reference() {
     );
 }
 
+/// The edits without those for a page that is away: only a new line may be asked for there, and the
+/// store passes over it.
+fn reaching(edits: &[PageEdit], away: Option<usize>) -> Vec<PageEdit> {
+    let (there, here): (Vec<_>, Vec<_>) = edits
+        .iter()
+        .cloned()
+        .partition(|e| away.is_some_and(|n| e.page == IDS[n].0));
+    assert!(there.iter().all(|e| e.edit.from.is_none()), "{there:?}");
+    here
+}
+
 /// AC-6, R-16: several rounds of edits, with lines hidden and shown again between them. No word of
 /// theirs goes, no note comes under another fact, no edit is refused, and a fact with no line
 /// deleted keeps all its lines and links.
@@ -2037,17 +2048,24 @@ fn any_rounds_of_three_pages() {
         let mut texts = start.clone();
         let mut lines: [Vec<(String, Placed)>; 3] = texts.each_ref().map(|t| known(t));
         let mut held: Vec<String> = Vec::new();
-        let (mut deleted, mut words) = ([false; 3], Vec::new());
+        let (mut deleted, mut doubled, mut secret) = ([false; 3], [false; 3], [false; 3]);
+        let mut words = Vec::new();
+        let mut was_away = None;
         let mut story = String::new();
         for round in 0..5 {
             let mut now = texts.clone();
+            // One page may be missing for a round; it is read again when it is back.
+            let away = Some(roll(9)).filter(|n| *n < 3);
             for _ in 0..=roll(3) {
                 let n = roll(3);
+                if away == Some(n) {
+                    continue;
+                }
                 let mut all: Vec<String> = now[n].lines().map(str::to_owned).collect();
                 let facts: Vec<_> = (0..all.len())
                     .filter(|i| id_in(&all[*i]).is_some())
                     .collect();
-                if let (Some(at), what @ 0..5) = (facts.get(roll(3)), roll(8)) {
+                if let (Some(at), what @ 0..7) = (facts.get(roll(3)), roll(10)) {
                     let (at, f) = (*at, id_in(&all[*at]).unwrap());
                     let word = format!("r{case}n{round}{n}{}", words.len());
                     match what {
@@ -2068,6 +2086,20 @@ fn any_rounds_of_three_pages() {
                                 ("-", "*")
                             };
                             all[at] = all[at].replacen(a, b, 1);
+                        }
+                        4 => {
+                            if !all[at].contains("#private") {
+                                all[at] = all[at].replacen(" ^", " #private ^", 1);
+                            }
+                        }
+                        5 => {
+                            doubled[f] = true;
+                            let line = all[at].trim_start().replacen('*', "-", 1);
+                            let line = line.replacen(" with", &format!(" {word} with"), 1);
+                            if let Some(now) = all.iter().position(|l| l == "## Now") {
+                                all.insert(now + 1, line);
+                                words.push((Some(f), word));
+                            }
                         }
                         _ => {
                             all.insert(at + 1, format!("  note{word}"));
@@ -2092,25 +2124,32 @@ fn any_rounds_of_three_pages() {
                     let has = |id: &String| {
                         now[n].contains(id.as_str()) || lines[n].iter().any(|(fact, _)| fact == id)
                     };
-                    now[n] != texts[n] || held.iter().any(has)
+                    now[n] != texts[n] || held.iter().any(has) || was_away == Some(n)
                 })
                 .collect();
             let before: [Before<'_>; 3] = std::array::from_fn(|n| Before {
                 page: IDS[n].0,
                 path: IDS[n].1,
                 facts: &lines[n],
-                now: if read[n] { Now::Read } else { Now::Same },
+                now: match read[n] {
+                    _ if away == Some(n) => Now::Unsure,
+                    true => Now::Read,
+                    false => Now::Same,
+                },
             });
             let all = pages(&now);
-            let given: Vec<_> = (0..3).filter(|n| read[*n]).map(|n| all[n]).collect();
+            let given: Vec<_> = (0..3)
+                .filter(|n| read[*n] && away != Some(*n))
+                .map(|n| all[n])
+                .collect();
             let mut n = 0;
             let done = copies::by_hand(&before, &given, &Names::of(&all), || {
                 n += 1;
                 format!("fnew{round}{n:05}")
             });
-            let after = all_after(&now, &done.edits);
+            let after = all_after(&now, &reaching(&done.edits, away));
             story += &format!(
-                "\n===== {round}\n{}\n-----\n{}\n{done:?}",
+                "\n===== {round} away {away:?}\n{}\n-----\n{}\n{done:?}",
                 now.join("\n"),
                 after.join("\n")
             );
@@ -2138,7 +2177,35 @@ fn any_rounds_of_three_pages() {
                     |t: &[String; 3]| t.iter().any(|t| t.split_whitespace().any(|w| w == word));
                 assert!(!there(&now) || there(&after), "{word} {story}");
             }
-            for f in (0..3).filter(|f| !deleted[*f]) {
+            // A mark that can be read on one line is on every line that can be read.
+            for (n, text) in now.iter().enumerate().filter(|(n, _)| away != Some(*n)) {
+                for (id, placed) in known(text) {
+                    if let Some(f) = ids.iter().position(|i| *i == id) {
+                        secret[f] |= placed.line.contains("#private") && read[n];
+                    }
+                }
+            }
+            for (n, text) in after.iter().enumerate().filter(|_| away.is_none()) {
+                for (id, placed) in known(text) {
+                    let is_secret = ids.iter().position(|i| *i == id).is_some_and(|f| secret[f]);
+                    // One to be taken away with a note under it stays, and the store says so.
+                    let gone = |e: &PageEdit| {
+                        e.page == IDS[n].0
+                            && e.edit.from.as_ref() == Some(&placed)
+                            && e.edit.to.is_none()
+                    };
+                    // Left behind like that, it is at home nowhere and no fact: it asks when read.
+                    let homeless = !after.iter().any(|t| {
+                        known(t)
+                            .iter()
+                            .any(|(i, p)| *i == id && p.section != Section::Others)
+                    });
+                    let marked =
+                        placed.line.contains("#private") || homeless || done.edits.iter().any(gone);
+                    assert!(!is_secret || marked, "{id} {story}");
+                }
+            }
+            for f in (0..3).filter(|f| !deleted[*f] && !doubled[*f]) {
                 for t in &after {
                     let mut own = t.lines().filter(|l| id_in(l) == Some(f));
                     let whole = |l: &str| l.matches("[[").count() == 2;
@@ -2147,6 +2214,9 @@ fn any_rounds_of_three_pages() {
                 kept_whole += 1;
             }
             lines = std::array::from_fn(|n| {
+                if away == Some(n) {
+                    return lines[n].clone();
+                }
                 let mut all = known(&after[n]);
                 for (id, placed) in &lines[n] {
                     if done.held.contains(id) && !all.iter().any(|(there, _)| there == id) {
@@ -2158,10 +2228,142 @@ fn any_rounds_of_three_pages() {
             was_held += done.held.len();
             held = done.held;
             texts = after;
+            was_away = away;
         }
     }
     assert!(
         kept_whole > cases && was_held > cases,
         "{kept_whole} {was_held}"
     );
+}
+
+/// R-16: a line cut and written anew on a page that still has the fact's line, and other words on a
+/// third page: all are theirs, all stay, and it asks.
+#[test]
+fn a_second_line_in_other_words_stays() {
+    let was = shared();
+    let mut now = was.clone();
+    now[0] = now[0].replace(&format!("{RUNS}\n"), "");
+    now[1] = now[1].replacen(
+        "## Now\n",
+        &format!("## Now\n{}\n", RUNS.replace("runs", "leads")),
+        1,
+    );
+    now[2] = now[2].replace("- runs", "- pays for");
+    let (done, all) = three(&was, &now);
+    assert_eq!((done.differ, all), (vec!["f8d1x0m4rt".to_owned()], now));
+}
+
+/// R-26: a mark that only a line on another page has stays on it, when the app changes the fact and
+/// when the fact is deleted at home and that line says something else.
+#[test]
+fn a_mark_on_one_line_is_not_taken_off() {
+    let mut was = shared();
+    let theirs = RUNS.replace("runs", "leads").replace(" ^", " #private ^");
+    was[1] = was[1].replace(RUNS, &RUNS.replace(" ^", " #private ^"));
+    was[2] = was[2].replace(RUNS, &RUNS.replace("runs", "leads"));
+    let all = pages(&was);
+    let placed = |line: &str| Placed {
+        section: Section::Now,
+        line: line.to_owned(),
+    };
+    let mut change = Change {
+        edits: vec![PageEdit {
+            page: "alex".into(),
+            path: ALEX.into(),
+            edit: hyperme_core::knowledge::page::LineEdit {
+                fact: "f8d1x0m4rt".into(),
+                from: Some(placed(RUNS)),
+                to: Some(placed(&RUNS.replace("runs", "sells"))),
+            },
+        }],
+        ..Change::default()
+    };
+    copies::spread(&mut change, &all[1..], &Names::of(&all));
+    let after = all_after(&was, &change.edits);
+    assert!(
+        after[1].contains("sells the [[Acme pilot]] at [[Acme]] · told #private"),
+        "{after:?}"
+    );
+
+    let mut now = was.clone();
+    now[0] = now[0].replace(&format!("{RUNS}\n"), "");
+    let (done, all) = three(&was, &now);
+    assert_eq!(done.differ, ["f8d1x0m4rt"]);
+    assert!(all[2].contains(&theirs), "{all:?}");
+}
+
+/// R-16: two lines at home that differ already: an edit of one does not go over the other.
+#[test]
+fn two_homes_in_doubt_are_both_kept() {
+    let mut was = shared();
+    let second = RUNS.replace("runs", "leads");
+    was[1] = was[1].replacen("## Now\n", &format!("## Now\n{second}\n"), 1);
+    for (from, to) in [("- leads", "- pays for"), ("- runs", "- sells")] {
+        let mut now = was.clone();
+        let page = usize::from(from == "- leads");
+        now[page] = now[page].replacen(from, to, 1);
+        let (done, all) = three(&was, &now);
+        assert_eq!(
+            (done.differ, all),
+            (vec!["f8d1x0m4rt".to_owned()], now),
+            "{to}"
+        );
+    }
+}
+
+/// R-26, R-16: a mark made, or a line deleted, while another page is away is told then, and the mark is on
+/// every line once that page is back.
+#[test]
+fn a_mark_waits_for_a_page_that_is_away() {
+    let secret = RUNS.replace(" ^", " #private ^");
+    let round = |was: &[String; 3], now: &[String; 3], away: Option<usize>| {
+        let lines = was.each_ref().map(|t| known(t));
+        let all = pages(now);
+        let before: [Before<'_>; 3] = std::array::from_fn(|n| Before {
+            page: IDS[n].0,
+            path: IDS[n].1,
+            facts: &lines[n],
+            now: if away == Some(n) {
+                Now::Unsure
+            } else {
+                Now::Read
+            },
+        });
+        let given: Vec<_> = (0..3)
+            .filter(|n| away != Some(*n))
+            .map(|n| all[n])
+            .collect();
+        let done = copies::by_hand(&before, &given, &Names::of(&all), || unreachable!());
+        let after = all_after(now, &reaching(&done.edits, away));
+        (done, after)
+    };
+    // Marked on Acme's page with the home away, and at home with Acme's away.
+    for (marked, away) in [(1, 0), (0, 1)] {
+        let was = shared();
+        let mut now = was.clone();
+        now[marked] = now[marked].replace(RUNS, &secret);
+        let (done, all) = round(&was, &now, Some(away));
+        assert_eq!(done.differ, ["f8d1x0m4rt"], "{marked}");
+        assert_eq!(all[away], was[away]);
+        let (done, all) = round(&all, &all, None);
+        assert!(
+            done.differ.is_empty() && all.iter().all(|t| t.contains(&secret)),
+            "{marked} {all:?}"
+        );
+    }
+    // The home's line is hidden, not away.
+    let was = shared();
+    let mut now = was.clone();
+    now[0] = now[0].replace("## Now", "## Current");
+    now[1] = now[1].replace(RUNS, &secret);
+    let (done, mut all) = round(&was, &now, None);
+    assert_eq!(done.differ, ["f8d1x0m4rt"]);
+    all[0] = was[0].clone();
+    let (_, all) = round(&all, &all, None);
+    assert!(all.iter().all(|t| t.contains(&secret)), "{all:?}");
+    // Deleted on Acme's page with the home away: its link cannot go now.
+    let mut now = was.clone();
+    now[1] = now[1].replace(&format!("{RUNS}\n"), "");
+    assert_eq!(round(&was, &now, Some(0)).0.differ, ["f8d1x0m4rt"]);
 }
