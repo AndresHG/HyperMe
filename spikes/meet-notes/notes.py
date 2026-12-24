@@ -51,8 +51,8 @@ def score(run, ids, where="texts"):
     total = dict(mine=0, mine_found=0, items=0, found=0, shown=0, unmatched=0, trap=0, lost=0, owner_wrong=0, due_wrong=0, twice=0, failed=0)
     for id in ids:
         k, places, said = load("keys", f"{id}.json"), load("places", f"{id}.json"), turns(id, where)
-        index = {t: i for i, (t, _, _) in enumerate(said)}
-        spans = [("item", n, {index[t] for t in p}) for n, p in enumerate(places["items"])] + [("trap", n, {index[t] for t in p}) for n, p in enumerate(places["traps"])]
+        at = lambda times: {i for i, (t, _, _) in enumerate(said) if t in times}
+        spans = [("item", n, at(p)) for n, p in enumerate(places["items"])] + [("trap", n, at(p)) for n, p in enumerate(places["traps"])]
         mine = [n for n, i in enumerate(k["items"]) if i.get("owner") == "me"]
         total["mine"] += len(mine); total["items"] += len(k["items"])
         try:
