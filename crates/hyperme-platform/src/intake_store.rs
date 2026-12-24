@@ -13,7 +13,7 @@ use hyperme_core::knowledge::change::{Change, PageEdit, SourceKind};
 use hyperme_core::knowledge::copies::{Names, spread};
 use hyperme_core::knowledge::fact::{self, Page};
 use hyperme_core::knowledge::intake::{Ask, Base, Checked, Why, plan};
-use hyperme_core::knowledge::page::{self, Section};
+use hyperme_core::knowledge::page::{self, Placed, Section};
 use hyperme_core::knowledge::who::Known;
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 
@@ -496,7 +496,21 @@ impl IntakeStore {
         };
         let mut left: Vec<String> = change.edits.iter().map(|e| e.path.clone()).collect();
         left.retain(|path| now.unread.contains(path));
-        let (home, mut copies): (Vec<_>, Vec<_>) = change.edits.into_iter().partition(at_home);
+        let (mut home, mut copies): (Vec<_>, Vec<_>) = change.edits.into_iter().partition(at_home);
+        // On another page since, as after a merge.
+        for edit in home.iter_mut().filter(|e| page(&e.page).is_none()) {
+            let there = pages.iter().find(|p| {
+                let known = page::known(p.text);
+                let at_home = |(id, placed): &(String, Placed)| {
+                    *id == edit.edit.fact && placed.section != Section::Others
+                };
+                known.iter().any(at_home)
+            });
+            if let Some(there) = there {
+                there.id.clone_into(&mut edit.page);
+                there.path.clone_into(&mut edit.path);
+            }
+        }
         // But when its page is gone, a fact cannot be followed. A page that cannot be read may be it.
         let gone: Vec<_> = home.iter().filter(|e| page(&e.page).is_none()).collect();
         if !now.unread.is_empty() {

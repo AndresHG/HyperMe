@@ -51,18 +51,19 @@ const PASSWORD: [&str; 12] = [
 ];
 
 /// These are ordinary words too: only what is given after a colon is cut, and what looks like a code.
-const CODE: [&str; 10] = [
-    "code", "codigo", "pin", "otp", "clave", "token", "secret", "pass", "key", "cvv",
+const CODE: [&str; 11] = [
+    "code", "codigo", "pin", "otp", "clave", "token", "secret", "pass", "key", "cvv", "cvc",
 ];
-const ACCOUNT: [&str; 4] = ["account", "cuenta", "card", "tarjeta"];
+const ACCOUNT: [&str; 6] = ["account", "acct", "cuenta", "card", "tarjeta", "ssn"];
 
 /// The text without its secrets.
 pub fn cut(text: &str) -> String {
     let mut out = Vec::new();
-    // A line that ends in "password" or "code:": it is in the next one that says something.
-    let (mut password, mut code) = (false, false);
+    // A line that ends in "password is" or "code:": it is in the next one that says something.
+    let (mut whole, mut code, mut account) = (false, false, false);
     let mut key = false;
-    for line in text.lines() {
+    // First, since a card may go on in the next line.
+    for line in numbers(text).lines() {
         if line.contains("-----BEGIN") || key {
             key = !line.contains("-----END");
             out.push(CUT.to_owned());
@@ -72,23 +73,29 @@ pub fn cut(text: &str) -> String {
             out.push(line.to_owned());
             continue;
         }
-        let ends = |names: &[&str]| {
-            line.trim_end().ends_with([':', '='])
-                || (folded_words(line).last()).is_some_and(|w| names.contains(&w.as_str()))
-        };
-        let of_password = has(line, &PASSWORD);
-        if of_password || password {
-            password = of_password && ends(&PASSWORD);
-            code = false;
+        let sign = line.trim_end().ends_with([':', '=']);
+        let last = folded_words(line).pop().unwrap_or_default();
+        let is = matches!(last.as_str(), "is" | "es");
+        // "userPassword" too.
+        let of_password = has(line, &PASSWORD) || line.to_lowercase().contains("password");
+        if of_password || whole {
+            whole = of_password && (sign || is || PASSWORD.contains(&last.as_str()));
+            (code, account) = (false, false);
             out.push(CUT.to_owned());
             continue;
         }
         let of_code = has(line, &CODE);
-        out.push(words(&without_code(line, of_code || code)));
-        code = of_code && ends(&CODE);
+        let of_account = has(line, &ACCOUNT);
+        out.push(words(&without_code(
+            line,
+            of_code || code,
+            of_account || account,
+        )));
+        account = of_account && sign;
+        whole = of_code && sign;
+        code = of_code && (is || CODE.contains(&last.as_str()));
     }
-    // A card may go on in the next line.
-    numbers(&out.join("\n"))
+    out.join("\n")
 }
 
 fn has(text: &str, names: &[&str]) -> bool {
@@ -102,7 +109,7 @@ fn digits(word: &str) -> usize {
 }
 
 /// The line without the codes and account numbers it names.
-fn without_code(line: &str, code: bool) -> String {
+fn without_code(line: &str, code: bool, account: bool) -> String {
     let all = split(line);
     // "Clave de acceso: tulipan", "token=x".
     for (n, (space, word)) in all.iter().enumerate() {
@@ -116,25 +123,54 @@ fn without_code(line: &str, code: bool) -> String {
         if more && !value.starts_with("//") && near.iter().any(|(_, w)| has(w, &CODE)) {
             let before = all[..n].iter().flat_map(|(s, w)| [*s, *w]);
             let sign = &word[name.len()..=name.len()];
-            return format!("{}{space}{name}{sign} {CUT}", before.collect::<String>());
+            let before = without_code(&before.collect::<String>(), true, account);
+            return format!("{before}{space}{name}{sign} {CUT}");
         }
     }
-    let least = match (code, has(line, &ACCOUNT)) {
-        (true, _) => 4,
-        (_, true) => 8,
-        _ => return line.to_owned(),
-    };
-    let secret = |word: &str| {
+    if !code && !account {
+        return line.to_owned();
+    }
+    // "123-456" and "483 920", and not "10:30" or a day.
+    let number = |word: &str| {
         let word = word.trim_matches(|c: char| !c.is_alphanumeric());
-        let mixed =
-            code && digits(word) > 0 && word.len() > 5 && word.contains(char::is_alphabetic);
-        (digits(word) >= least || mixed) && word.chars().all(char::is_alphanumeric)
+        digits(word) > 0
+            && !word.contains([':', '='])
+            && !word.contains(char::is_alphabetic)
+            && !ordinary(word)
     };
-    let cut = |(space, word): (&str, &str)| {
-        let word = if secret(word) { CUT } else { word };
+    joined(&all, |n, word| {
+        let near = |w: &&(&str, &str)| number(w.1);
+        // A comma ends one: "in 2025, 1500 more".
+        let ends = |w: &(&str, &str)| w.1.ends_with(',');
+        let before = all[..n].iter().rev().take_while(|w| near(w) && !ends(w));
+        let run: usize = before.map(|(_, w)| digits(w)).sum();
+        let last = all[n..]
+            .iter()
+            .position(ends)
+            .map_or(all.len(), |at| n + at + 1);
+        let after = all[n..last].iter().take_while(near);
+        let run = run + after.map(|(_, w)| digits(w)).sum::<usize>();
+        if account && number(word) && run > 7 {
+            return true;
+        }
+        if !code {
+            return false;
+        }
+        // "The pass is Luna9", "PIN 482".
+        let given = n > 0 && (matches!(all[n - 1].1, "is" | "es") || has(all[n - 1].1, &CODE));
+        let time = word.contains(':');
+        let mixed = word.contains(char::is_alphabetic) && word.len() > 5;
+        digits(word) > 0 && !ordinary(word) && !time && (given || mixed || digits(word) > 3)
+            || number(word) && run > 3
+    })
+}
+
+fn joined(all: &[(&str, &str)], secret: impl Fn(usize, &str) -> bool) -> String {
+    let words = all.iter().enumerate().map(|(n, (space, word))| {
+        let word = if secret(n, word) { CUT } else { word };
         format!("{space}{word}")
-    };
-    all.into_iter().map(cut).collect()
+    });
+    words.collect()
 }
 
 /// The words of a line as they stand, each with the space before it.
@@ -200,7 +236,7 @@ fn plain(word: &str) -> String {
     }
     // A link without its beginning: "acme.test/reset/8f7a6b5c4d".
     if let Some((site, path)) = inside.split_once(['/', '?'])
-        && (path.chars().count() >= 12 || digits(path) > 0)
+        && !path.is_empty()
         && site.contains('.')
         && !site.contains('@')
         && site
@@ -210,6 +246,12 @@ fn plain(word: &str) -> String {
     {
         return link(inside, "");
     }
+    // "mailto:ana@acme.test?body=…"
+    if let Some((address, _)) = inside.split_once('?')
+        && address.contains('@')
+    {
+        return format!("{before}{address}{after}");
+    }
     let key = inside.split([':', '=']).any(|part| {
         let part = part.trim_matches(edge);
         let known = |k: &&str| part.starts_with(*k) && part.len() > k.len() + 8;
@@ -217,7 +259,15 @@ fn plain(word: &str) -> String {
             && part.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
             && digits(part) > 0
             && part.contains(|c: char| c.is_ascii_alphabetic());
-        made || KEYS.iter().any(known)
+        // With signs in it, as many keys have.
+        let signs = part.len() >= MADE
+            && (part.chars())
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '/' | '+' | '_' | '-'))
+            && digits(part) > 0
+            && part.contains(|c: char| c.is_ascii_lowercase())
+            && part.contains(|c: char| c.is_ascii_uppercase())
+            && part.contains(['/', '+']);
+        made || signs || KEYS.iter().any(known)
     });
     if key || inside.chars().count() > LONGEST {
         return format!("{before}{CUT}{after}");

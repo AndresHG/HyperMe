@@ -6,7 +6,7 @@
 //! last change can be unfinished. Its edits say what each line was and what it becomes, so
 //! finishing it is applying them again.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader, Read as _, Seek as _, SeekFrom, Write as _};
 use std::path::{Component, Path, PathBuf};
 
@@ -350,19 +350,38 @@ impl<D: Disk> KnowledgeStore<D> {
     }
 
     /// What the user struck, which is not learned again of the same page (R-14, K-13).
+    /// What was struck on a page is struck on the one it was merged into.
     pub fn struck(&self) -> Result<HashSet<Struck>, StoreError> {
         let mut all = Vec::new();
         self.each_change(|change| {
-            if change.undoes.is_some() || !change.struck.is_empty() {
-                all.push((change.id, change.undoes, change.struck));
+            let merged = change.gone_pages.first();
+            let merged = merged.and_then(|gone| {
+                let kept = edits(&change).next()?.page().to_owned();
+                Some((page::header(&gone.text).ok()?.id, kept))
+            });
+            if change.undoes.is_some() || !change.struck.is_empty() || merged.is_some() {
+                all.push((change.id, change.undoes, change.struck, merged));
             }
         })?;
         // The last first: an undo that was itself undone takes nothing back.
         let (mut struck, mut undone) = (HashSet::new(), HashSet::new());
-        for (id, undoes, words) in all.into_iter().rev() {
-            if !undone.contains(&id) {
-                undone.extend(undoes);
-                struck.extend(words);
+        let mut into: HashMap<String, String> = HashMap::new();
+        for (id, undoes, words, merged) in all.into_iter().rev() {
+            if undone.contains(&id) {
+                continue;
+            }
+            undone.extend(undoes);
+            for wrong in words {
+                let kept = into.get(&wrong.page).cloned();
+                struck.extend(kept.map(|page| Struck {
+                    page,
+                    words: wrong.words.clone(),
+                }));
+                struck.insert(wrong);
+            }
+            if let Some((gone, kept)) = merged {
+                let last = into.get(&kept).cloned().unwrap_or(kept);
+                into.insert(gone, last);
             }
         }
         Ok(struck)

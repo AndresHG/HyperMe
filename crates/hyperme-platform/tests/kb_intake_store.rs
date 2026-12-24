@@ -498,6 +498,35 @@ fn undo_with_a_copy_out_of_reach() {
     assert_eq!(home.page("people/Ana R.md"), before["people/Ana Ruiz.md"]);
 }
 
+/// R-75: a fact that moved to another page, as in a merge, is taken back there; edited, it stays with
+/// its line on the other page.
+#[test]
+fn undo_on_another_page() {
+    for edited in [false, true] {
+        let home = home();
+        let (asked, facts) = home.read(TEXT, &MIXED[..1]);
+        home.store().keep(&asked, &facts, "c1", AT).unwrap();
+        home.store().finish(&mut home.folder(), AT).unwrap();
+        let ana = home.0.join("kb/people/Ana Ruiz.md");
+        let mut text = std::fs::read_to_string(&ana).unwrap();
+        if edited {
+            text = text.replace("signs the", "never signs the");
+        }
+        std::fs::remove_file(&ana).unwrap();
+        let kept = text.replace("id: ana\n", "id: kept\naliases: [Ana Ruiz]\n");
+        std::fs::write(home.0.join("kb/people/Ana.md"), kept).unwrap();
+        let undone = home
+            .store()
+            .undo_read(&mut home.folder(), &asked.read, AT)
+            .unwrap();
+        assert_eq!(undone.stay.len(), usize::from(edited));
+        for path in ["people/Ana.md", "organisations/Acme.md"] {
+            let page = home.page(path);
+            assert_eq!(page.contains("signs the"), edited, "{path} {page}");
+        }
+    }
+}
+
 /// R-75: a fact the user edited stays whole, its line on another page too; and one that a stop left
 /// in the log only is taken back all the same.
 #[test]
