@@ -479,8 +479,8 @@ final class QuickPanelController {
     }
 
     /// The hop (5.2): the panel's content slides away from Hyper and fades out, the panel moves to
-    /// `frame` on `side`, and its content slides in and fades in. `placed` goes at once, with the
-    /// new side, and Hyper turns to it (R-54).
+    /// `frame` on `side`, and its content slides in and fades in; with Reduce motion it moves at once
+    /// and fades in. `placed` goes at once, with the new side, and Hyper turns to it (R-54).
     private func hop(_ panel: QuickPanel, to frame: NSRect, side new: UInt8) {
         settle()
         let from = side
@@ -491,9 +491,12 @@ final class QuickPanelController {
         let reduced = reduceMotion()
         // The window's shadow does not fade with its content: none while it does.
         panel.hasShadow = false
-        animate(panel, opacity: (1, 0), away: (0, 1), on: from, reduced: reduced)
-        hop?.cancel = schedule(reduced ? QuickPanelHop.reduced : QuickPanelHop.out) { [weak self] in
-            self?.arrive()
+        if reduced {
+            // One step: the halves' timer came about 100 ms late (#1243, run 51651939801).
+            arrive()
+        } else {
+            animate(panel, opacity: (1, 0), away: (0, 1), on: from, reduced: false)
+            hop?.cancel = schedule(QuickPanelHop.out) { [weak self] in self?.arrive() }
         }
         emitPlaced(frame, new)
         bubble()?.turnToPanel(new)
@@ -505,14 +508,18 @@ final class QuickPanelController {
         return hop.target.offsetBy(dx: now.x - anchor.x, dy: now.y - anchor.y)
     }
 
-    /// The hop's middle: the panel shows on its new side, its grip in the new far corner.
+    /// The hop's middle, or its start with Reduce motion: the panel shows on its new side, its grip
+    /// in the new far corner.
     private func arrive() {
         guard var running = hop, let panel else { return }
         let frame = target(running)
         let reduced = reduceMotion()
+        animate(panel, opacity: (QuickPanelShow.openOpacity, 1), away: (1, 0), on: running.to, reduced: reduced)
+        // The fade reaches the screen before the window moves: in one step the panel was whole until
+        // now, and would show whole on its new side for a frame.
+        if reduced { CATransaction.flush() }
         panel.setFrame(frame, display: true)
         placeGrip(panel, frame: frame)
-        animate(panel, opacity: (0, 1), away: (1, 0), on: running.to, reduced: reduced)
         running.arrived = true
         running.cancel = schedule(reduced ? QuickPanelHop.reduced : QuickPanelHop.into) { [weak self] in
             self?.landed()
