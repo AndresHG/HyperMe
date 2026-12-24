@@ -552,6 +552,8 @@ static SPEECH_FAULT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBo
 ///   `pill` and `native`, whether that panel is key (`native` also while it waits for a drop);
 ///   `pasting`, whether a paste is on its way; `held_main`, whether a paste held the main thread
 ///   since it was last asked to. 200; 503 with no answer.
+/// - `GET /rig/paste-key` (#1266): `copy_only`, what a paste would be told now, through the call a
+///   paste makes; asking may settle the claims. 200; 503 with no answer.
 /// - `POST /rig/chat-read-fault/<on|off>`: the quick panel's reads of Chat fail, or read
 ///   again ([`CHAT_READ_FAULT`], spec 1049 AC-7). 202, `{"chat_read_fails": …}`.
 /// - `POST /rig/speech-fault/<on|off>`: the speech stand-in fails its sessions, or answers
@@ -682,6 +684,16 @@ fn panel_request(request: &str, app: Option<&tauri::AppHandle>) -> Option<(&'sta
             None => (
                 "503 Service Unavailable",
                 json!({"why": "the main thread did not answer"}).to_string(),
+            ),
+        });
+    }
+    // #1266 AC-2: what a paste would be told now.
+    if line.starts_with("GET /rig/paste-key ") {
+        return Some(match app.and_then(crate::runtime::rig_paste_key) {
+            Some(copy_only) => ("200 OK", json!({"copy_only": copy_only}).to_string()),
+            None => (
+                "503 Service Unavailable",
+                json!({"why": "no answer"}).to_string(),
             ),
         });
     }
@@ -2946,8 +2958,11 @@ reasoning = ["off"]
         assert_eq!(status, "202 Accepted");
         assert_eq!(keep_pasting(), Duration::from_secs(8));
         assert_eq!(keep_pasting(), Duration::ZERO, "taken once");
-        let (status, _) = panel_request("GET /rig/key-state HTTP/1.1\r\n\r\n", None).unwrap();
-        assert_eq!(status, "503 Service Unavailable");
+        for state in ["key-state", "paste-key"] {
+            let ask = format!("GET /rig/{state} HTTP/1.1\r\n\r\n");
+            let (status, _) = panel_request(&ask, None).unwrap();
+            assert_eq!(status, "503 Service Unavailable", "{state}");
+        }
     }
 
     /// Issue 561 (spec 1049 AC-10): `POST /rig/panels-key/native` and `/pill` make the rig say

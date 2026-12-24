@@ -1773,8 +1773,8 @@ the_first_dictation_pastes_while_the_app_is_busy() {
   say "#   inserts, outcome and ms: $(insert_times | command paste -sd ',' -)"
   report "$t" "$why"
 }
-# AC-3: ⌥Space gives the panel's box the cursor: AppKit says the native panel is key and the claims
-# are not settled. Esc in the box, then a press that opens it again and one that closes it with the
+# AC-2, AC-3: ⌥Space gives the panel's box the cursor: AppKit says the native panel is key, the claims
+# are not settled, and a paste would be told to copy only (`GET /rig/paste-key`, the paste's own call). Esc in the box, then a press that opens it again and one that closes it with the
 # cursor in it: each time no panel is key and the claims settle.
 the_keyboard_claims_follow_the_panel() {
   local t=the_keyboard_claims_follow_the_panel why=""
@@ -1785,6 +1785,8 @@ the_keyboard_claims_follow_the_panel() {
   rig_post /rig/shortcut > /dev/null
   if ! until_n 10 key_state_is false true; then
     why="with the cursor in the box: $(key_state)"
+  elif ! rig_get /rig/paste-key | jq -e '.copy_only == true' > /dev/null 2>&1; then
+    why="with the cursor in the box a paste would go ahead: $(rig_get /rig/paste-key)"
   else
     rig_post /rig/panel/12 > /dev/null
     if ! until_n 5 key_state_is true false; then why="after Esc in the box: $(key_state)"; fi

@@ -1199,6 +1199,8 @@ mod tests {
         let store = update.find("KEY_HOLDER.store(").expect("stored");
         assert!(update[..store].contains("KEY_CLAIMS.claim()"));
         assert!(update[store..].contains("KEY_CLAIMS.claim()"));
+        // And a paste goes by those claims.
+        assert!(runtime.contains("    panels_key_when(KEY_CLAIMS.settled(), async move {"));
         let panel = include_str!("quick_panel.rs");
         assert_eq!(panel.matches("p.focus_box(on)").count(), 1);
         assert!(panel.contains("if on && !crate::runtime::box_may_take_key(p.is_key())"));

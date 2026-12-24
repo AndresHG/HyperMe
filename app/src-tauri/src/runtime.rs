@@ -4250,6 +4250,19 @@ pub fn rig_key_state(app: &AppHandle) -> Option<(bool, bool, bool, bool)> {
     rx.recv_timeout(Duration::from_secs(2)).ok()
 }
 
+/// The rig's `GET /rig/paste-key` (#1266 AC-2): what a paste asks before its ⌘V
+/// ([`panel_key_now`]), true for copy only. As in a paste, asking may settle the claims. `None`
+/// with no answer in 2 s.
+#[cfg(feature = "rig")]
+pub fn rig_paste_key(app: &AppHandle) -> Option<bool> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let _ = tx.send(panel_key_now(app).await);
+    });
+    rx.recv_timeout(Duration::from_secs(2)).ok()
+}
+
 /// Each panel's key state for a paste: neither at once while the claims are `settled` (issue 1266),
 /// so it never waits for a busy main thread; otherwise what `ask` says. No answer within
 /// [`PANEL_KEY_WAIT`] counts as key.
