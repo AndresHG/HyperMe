@@ -37,23 +37,27 @@ pub(crate) fn create(path: &Path, rate: u32) -> io::Result<File> {
     Ok(file)
 }
 
-/// Adds `pcm`. Unbuffered: it reaches the system before this returns.
+/// Adds `pcm`. Unbuffered: it reaches the system before this returns. After an error the file may
+/// end in half a sample, and what is added next would be noise.
 pub(crate) fn append(file: &mut File, pcm: &[i16]) -> io::Result<()> {
     let bytes: Vec<u8> = pcm.iter().flat_map(|s| s.to_le_bytes()).collect();
     file.write_all(&bytes)
 }
 
-/// Writes the sizes of the file at `path`, whether it ended well or a crash cut it, and answers
-/// with its length before that. `None` when it cannot be opened.
-pub(crate) fn close(path: &Path, rate: u32) -> io::Result<Option<u64>> {
-    let Ok(mut file) = OpenOptions::new().read(true).write(true).open(path) else {
-        return Ok(None);
-    };
+/// Opens a file made before, to [`close`] it. The caller decides what a file that is there and
+/// cannot be opened means: it is not the same as no sound.
+pub(crate) fn reopen(path: &Path) -> io::Result<File> {
+    OpenOptions::new().read(true).write(true).open(path)
+}
+
+/// Writes the sizes, whether the file ended well or a crash cut it, and answers with its length
+/// before that.
+pub(crate) fn close(file: &mut File, rate: u32) -> io::Result<u64> {
     let len = file.metadata()?.len();
     let data = u32::try_from(len.saturating_sub(HEADER_BYTES)).unwrap_or(u32::MAX);
     file.seek(SeekFrom::Start(0))?;
     file.write_all(&header(rate, data))?;
-    Ok(Some(len))
+    Ok(len)
 }
 
 /// The sound in the bytes of a file, closed or not. Half a sample at the end is left out.
@@ -80,8 +84,8 @@ mod tests {
         u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap())
     }
 
-    /// AC-9: a meeting's side is kept at 16 kHz, and a crash at any byte leaves a file that closes
-    /// with everything that had arrived.
+    /// The file's part of AC-9: a meeting's side is kept at 16 kHz, and a crash at any byte leaves
+    /// a file that closes with everything that had arrived.
     #[test]
     fn a_file_cut_anywhere_keeps_what_had_arrived() {
         let dir = temp_dir("cut");
@@ -96,7 +100,8 @@ mod tests {
 
         for cut in 0..=whole.len() {
             std::fs::write(&path, &whole[..cut]).unwrap();
-            assert_eq!(close(&path, 16_000).unwrap(), Some(cut as u64));
+            let mut file = reopen(&path).unwrap();
+            assert_eq!(close(&mut file, 16_000).unwrap(), cut as u64);
             let bytes = std::fs::read(&path).unwrap();
             let kept = cut.saturating_sub(44);
             assert_eq!(samples(&bytes), sound[..kept / 2], "cut at {cut}");
@@ -105,13 +110,6 @@ mod tests {
             assert_eq!(number(&bytes, 40) as usize, kept);
             assert_eq!(number(&bytes, 4) as usize, bytes.len() - 8);
         }
-        std::fs::remove_dir_all(dir).unwrap();
-    }
-
-    #[test]
-    fn closing_a_file_that_is_not_there_is_no_error() {
-        let dir = temp_dir("none");
-        assert_eq!(close(&dir.join("no.wav"), 16_000).unwrap(), None);
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

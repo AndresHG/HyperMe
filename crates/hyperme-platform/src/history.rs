@@ -329,10 +329,10 @@ impl SqliteHistory {
     /// Closes the audio file, writes the WAV sizes and records the file's size.
     fn finalize(&mut self, id: DictationId) -> Result<(), Error> {
         self.writers.remove(&id);
-        let closed = wav_file::close(&self.audio_path(id), SAMPLE_RATE).map_err(error)?;
-        let Some(len) = closed else {
+        let Ok(mut file) = wav_file::reopen(&self.audio_path(id)) else {
             return Ok(());
         };
+        let len = wav_file::close(&mut file, SAMPLE_RATE).map_err(error)?;
         Self::sql(self.db.execute(
             "UPDATE dictations SET audio_bytes = ?2 WHERE id = ?1",
             params![id, len as i64],
