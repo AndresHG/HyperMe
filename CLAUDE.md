@@ -49,7 +49,7 @@ the gates check them.
 
 ## Current phase
 
-0.3.3 is the last release (20 December 2026). What is in hand, what each version brought and what
+0.3.4 is the last release (23 December 2026). What is in hand, what each version brought and what
 comes next are in `docs/RELEASES.md`; the coordinator keeps it true. The owner's feedback list was
 started by him on 17 December 2026 and goes out in the 0.3.x versions.
 
@@ -91,6 +91,8 @@ passed. When a gate passes, record the evidence in `docs/results/`.
   The text the user selects may go to their own cleanup provider when they ask Hyper to edit it
   (owner, 27 November 2026, spec 151). Calendar and mail content from a connected account may go to the user's own language-model
   provider, only when a briefing, summary, triage, question or a reply draft the user asks for needs it (owner, 26 November 2026; reply drafts added by the owner, 2 December 2026, spec 381).
+  The text of a meeting the user chose to transcribe, other people's words included, may go to the user's own cleanup and notes
+  providers, only when cleanup for meetings is in the cloud or they press Make notes; its sound never leaves the Mac (owner, 24 December 2026, spec 1293).
 - The versions are dictation (0.1), voice commands and the to-do list (0.2), email (0.3), meetings
   (0.4), agents (0.5) and the personal knowledge base (0.6), all before 1.0 (owner, 27 November,
   21 and 22 December 2026). The knowledge base holds memory ("Hyper, remember …"), facts, people,
@@ -125,8 +127,9 @@ passed. When a gate passes, record the evidence in `docs/results/`.
   (owner, 25 November 2026).
 - Code-of-conduct reports go through GitHub private reporting, like security reports; no
   personal email in the repository (owner, 25 November 2026).
-- Public positioning leads with the full copilot ("the open-source voice copilot for your
-  workday"), and says plainly that it starts with dictation. The name HyperMe stays for the
+- Public positioning leads with the personal assistant ("Tu asistente personal para el trabajo: lo
+  dices y está hecho"), with learning told right below as what comes (owner, 24 December 2026, V-15).
+  Proposed, not his yet: open source among the first things said. The name HyperMe stays for the
   public launch (owner, 25 November 2026). See `docs/PITCH.md`.
 - Notes and contexts (owner, 27 November 2026): when a call is detected HyperMe asks "Transcribe?"
   every time and never records without a yes; tags are two-level contexts (Customers > Amazon),

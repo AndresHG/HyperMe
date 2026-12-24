@@ -203,6 +203,16 @@ how Hyper shows that it is listening ([hyper-panel-look.md](hyper-panel-look.md)
   status line goes through `runtime::set_status`, which never leaves an older text over a newer
   one. A source check in `main.rs` holds this
   ([#1250](https://github.com/AndresHG/hyperme/issues/1250)).
+- A paste asks the main thread whether a panel of HyperMe's has the keyboard only when one can: every
+  field that takes the keyboard counts a claim (`KeyClaims`, `pill.rs`), and the main thread settles
+  the claims once nobody holds the keyboard and no panel is key. Settled, the paste goes at once, so
+  a busy app never turns it into "Copied"; not settled, it asks and waits 250 ms, and no answer
+  means only copied, so words never land in HyperMe itself. A claim that Swift holds back until a
+  drag of Hyper ends counts as key. A new way to make a panel key must go through
+  `update_key_holder`, check on the main thread that no paste is running, and count as key while it
+  waits
+  ([#1266](https://github.com/AndresHG/hyperme/issues/1266), after
+  [#561](https://github.com/AndresHG/hyperme/issues/561)).
 
 ## Open questions
 
@@ -244,8 +254,10 @@ how Hyper shows that it is listening ([hyper-panel-look.md](hyper-panel-look.md)
   frame, about 21 ms after the first captured sample that spec 25 AC-2 names. The owner chose on
   22 December 2026 to log the first sample and set the target from real use; the coordinator set
   the count that day at 100 dictations, about two weeks, from the next release on
-  ([research](../research/2026-12-22-mic-start.md)). Twenty taps on an idle microphone that day: first
-  sample 57 ms at the median and 110 ms at the 90th, 54.5 and 76 ms without the four taps under load
+  ([research](../research/2026-12-22-mic-start.md)). The one figure to quote, and to set the target on, is
+  key press to first sample, on the Mac's uptime clock, from macOS's stamp on the key event (the
+  coordinator, same day). Twenty taps sent inside the app on an idle microphone that day: 57 ms at
+  the median and 110 ms at the 90th, 54.5 and 76 ms without the four taps under load
   ([results](../results/2026-12-22-mic-first-sample.md)). The slowest tenth of dictations misses
   800 ms ([#631](https://github.com/AndresHG/hyperme/issues/631)).
 - Cleaning text in pieces while the user speaks ([#220](https://github.com/AndresHG/hyperme/issues/220),
@@ -307,7 +319,7 @@ how Hyper shows that it is listening ([hyper-panel-look.md](hyper-panel-look.md)
 
 | Measure | Target | Measured by |
 | --- | --- | --- |
-| Key-down to recording | under 50 ms (to be restated from real use of `first_sample_ms`, owner, 22 December 2026; 100 dictations) | the trace store's `first_sample_ago_us` and `timing.tsv`'s `first_sample_ms` (#1224); `scripts/gate-391.sh`; the idle-gap run `scripts/mic-first-sample.sh` |
+| Key-down to recording | under 50 ms (to be restated from real use of `first_sample_ms`, owner, 22 December 2026; 100 dictations) | key press to first sample: the trace store's `press_wait_us` and `first_sample_ago_us`, with the microphone's kind (`input`), and `timing.tsv`'s `first_sample_ms` (#1224); `scripts/gate-391.sh`; the idle-gap run `scripts/mic-first-sample.sh` |
 | Key release to cleaned text | under 800 ms | the trace store; `crates/hyperme-quality` |
 
 Idle memory and CPU are in [platform-build-tests.md](platform-build-tests.md).

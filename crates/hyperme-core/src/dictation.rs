@@ -121,6 +121,10 @@ pub enum Event {
     /// The optional command key went down (spec 27, R-1, R-26): a dictation like `KeyDown`'s,
     /// routed as a command without the name. Its key-up is a plain `KeyUp`.
     CommandKeyDown,
+    /// When the key of the key-down just sent was pressed, by the system's own stamp on it
+    /// (#1224 AC-10). Sent after that key-down, so the microphone never waits for it; it only
+    /// labels the trace. A start with no key (the ask box's microphone) sends none.
+    PressedAt(std::time::Instant),
     /// Esc, or the pill's ✕: cancel (R-6).
     Esc,
     /// The pill's stop button: stop a locked dictation and process it (#167 AC-4). Ignored
@@ -539,7 +543,9 @@ where
                 }
                 Event::Retry(None) => self.retry(&mut events).await,
                 Event::Retry(Some(id)) => self.retry_by_id(id, &mut events).await,
-                Event::KeyUp | Event::Esc | Event::Stop | Event::Audio(_) => continue,
+                Event::KeyUp | Event::PressedAt(_) | Event::Esc | Event::Stop | Event::Audio(_) => {
+                    continue;
+                }
             };
             let _ = self.status.send(Status::Idle);
             if flow == Flow::Closed {
@@ -703,7 +709,7 @@ where
                         if !first_audio {
                             first_audio = true;
                             // #1224: asked now, so its clock and the trace's meet here.
-                            trace.first_audio(mic.first_sample_ago());
+                            trace.first_audio(mic.input_kind(), mic.first_sample_ago());
                         }
                         warning.take_if(|(_, until)| samples >= *until);
                         if let Some((notch, _)) = &mut warning {
@@ -743,6 +749,12 @@ where
                         Hold::Locked => break,
                         Hold::Held => {}
                     },
+                    // #1224 AC-10: a press after `start` (a hands-free lock's) is no wait.
+                    Some(Event::PressedAt(at)) => {
+                        if let Some(wait) = start.into_std().checked_duration_since(at) {
+                            trace.press_wait(wait);
+                        }
+                    }
                     // AC-4, AC-7.
                     Some(Event::Stop) if hold == Hold::Locked => break,
                     // R-6.
@@ -1679,7 +1691,13 @@ async fn wait<T>(
                 None => return Waited::Closed,
                 Some(Event::Esc) => return Waited::Cancelled,
                 Some(Event::KeyDown | Event::CommandKeyDown) => emit(Status::StillWorking),
-                Some(Event::KeyUp | Event::Stop | Event::Audio(_) | Event::Retry(_)) => {}
+                Some(
+                    Event::KeyUp
+                    | Event::PressedAt(_)
+                    | Event::Stop
+                    | Event::Audio(_)
+                    | Event::Retry(_),
+                ) => {}
             },
         }
     }

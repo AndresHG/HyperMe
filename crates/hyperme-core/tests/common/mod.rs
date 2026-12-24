@@ -116,6 +116,10 @@ impl Microphone for FakeMic {
     fn first_sample_ago(&self) -> Option<Duration> {
         Some(Duration::from_millis(21))
     }
+
+    fn input_kind(&self) -> Option<&'static str> {
+        Some("bluetooth")
+    }
 }
 
 #[derive(Clone)]

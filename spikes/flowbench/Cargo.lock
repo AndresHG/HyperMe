@@ -835,10 +835,11 @@ dependencies = [
 
 [[package]]
 name = "hyperme-core"
-version = "0.3.4"
+version = "0.3.5"
 dependencies = [
  "futures-util",
  "jsonschema",
+ "percent-encoding",
  "serde",
  "serde_ignored",
  "serde_json",
@@ -849,12 +850,13 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "unicode-general-category",
+ "unicode-normalization",
  "url",
 ]
 
 [[package]]
 name = "hyperme-providers"
-version = "0.3.4"
+version = "0.3.5"
 dependencies = [
  "base64 0.22.1",
  "futures-util",

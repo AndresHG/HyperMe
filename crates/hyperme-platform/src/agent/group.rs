@@ -139,17 +139,26 @@ fn members(group: libc::pid_t) -> Vec<libc::pid_t> {
 
 /// The group a process is in and when it started, in the system's own unit.
 #[cfg(target_os = "macos")]
-#[allow(unsafe_code)]
 fn place(pid: libc::pid_t) -> Option<(libc::pid_t, u64)> {
+    let info = info(pid)?;
+    let group = libc::pid_t::try_from(info.pbi_pgid).ok()?;
+    Some((
+        group,
+        info.pbi_start_tvsec * 1_000_000 + info.pbi_start_tvusec,
+    ))
+}
+
+/// What macOS says of a process.
+#[cfg(target_os = "macos")]
+#[allow(unsafe_code)]
+pub(super) fn info(pid: libc::pid_t) -> Option<libc::proc_bsdinfo> {
     let size = size_of::<libc::proc_bsdinfo>() as libc::c_int;
     // SAFETY: a struct of numbers and byte arrays, for which zeros are a value.
     let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
     // SAFETY: the struct is as long as the size given with it.
     let read =
         unsafe { libc::proc_pidinfo(pid, libc::PROC_PIDTBSDINFO, 0, (&raw mut info).cast(), size) };
-    let started = info.pbi_start_tvsec * 1_000_000 + info.pbi_start_tvusec;
-    let group = libc::pid_t::try_from(info.pbi_pgid).ok()?;
-    (read == size).then_some((group, started))
+    (read == size).then_some(info)
 }
 
 #[cfg(not(target_os = "macos"))]

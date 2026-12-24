@@ -122,6 +122,7 @@ cp "$root/scripts/nightly-jobs.txt" "$R/scripts/nightly-jobs.txt"
 echo '[]' > "$FIX/issues.json"
 run_at 4 success > "$FIX/runs-live.yml.json"
 run_at 4 success > "$FIX/runs-app-start.yml.json"
+run_at 4 success > "$FIX/runs-let-go.yml.json"
 master_runs success
 report
 has "#977 AC-1 the report lists master's head" "^Master's head abcdef1"

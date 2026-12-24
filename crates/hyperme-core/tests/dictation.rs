@@ -846,7 +846,11 @@ async fn timing_logs_the_first_sample_before_the_first_frame() {
     let cleanup = FakeCleanup::new(&log, "Please send the quarterly numbers to the team.");
     let mut h = Harness::start_timed(&log, speech, cleanup, settings(), timing.clone(), true);
 
+    // AC-10: the key went down 43 ms before the engine took the event, as on a loaded Mac.
+    let pressed = tokio::time::Instant::now().into_std();
+    tokio::time::sleep(ms(43)).await;
     h.send(Event::KeyDown).await;
+    h.send(Event::PressedAt(pressed)).await;
     tokio::time::sleep(ms(40)).await;
     h.frames(0, 5).await;
     tokio::time::sleep(ms(960)).await;
@@ -860,8 +864,65 @@ async fn timing_logs_the_first_sample_before_the_first_frame() {
     let line = timing.lines.lock().unwrap()[0].clone();
     assert_eq!(
         (line.first_audio_ms, line.first_sample_ms),
-        (Some(40), Some(19))
+        (Some(40), Some(62))
     );
+}
+
+/// #1224 AC-10: the microphone starts on the key-down alone; the press time comes after it and
+/// only labels the trace. The press of a hands-free lock never replaces the first one, and a
+/// start with no key (the ask box's microphone) has no wait and no first sample.
+#[tokio::test(start_paused = true)]
+async fn the_press_time_only_labels_the_trace() {
+    let log = Log::new();
+    let speech = FakeSpeech::new(&log, "please send the quarterly numbers to the team");
+    let cleanup = FakeCleanup::new(&log, "Please send the quarterly numbers to the team.");
+    let timing = FakeTiming::default();
+    let mut h = Harness::start_timed(&log, speech, cleanup, settings(), timing.clone(), true);
+    let done = Status::Done {
+        raw: false,
+        via: None,
+    };
+
+    let pressed = tokio::time::Instant::now().into_std();
+    tokio::time::sleep(ms(5)).await;
+    h.send(Event::KeyDown).await;
+    h.until(&Status::Recording).await;
+    assert!(
+        log.entries().contains(&"mic start".to_owned()),
+        "the microphone waited for the press time"
+    );
+    h.send(Event::PressedAt(pressed)).await;
+    h.frames(0, 5).await;
+    tokio::time::sleep(ms(100)).await;
+    h.send(Event::KeyUp).await;
+    tokio::time::sleep(ms(50)).await;
+    h.send(Event::KeyDown).await;
+    // On a loaded Mac both presses of a double tap can come before the engine takes the first.
+    h.send(Event::PressedAt(pressed + ms(2))).await;
+    tokio::time::sleep(ms(900)).await;
+    h.send(Event::KeyDown).await;
+    h.until(&done).await;
+    h.until(&Status::Idle).await;
+
+    // The ask box's microphone: no press of its own, and a key pressed later is not one.
+    h.send(Event::KeyDown).await;
+    tokio::time::sleep(ms(40)).await;
+    h.frames(0, 5).await;
+    h.send(Event::PressedAt(tokio::time::Instant::now().into_std()))
+        .await;
+    tokio::time::sleep(ms(900)).await;
+    h.send(Event::KeyUp).await;
+    h.until(&done).await;
+    h.until(&Status::Idle).await;
+
+    let waits: Vec<_> = h
+        .traces
+        .all()
+        .iter()
+        .map(|t| t.root().u64("press_wait_us"))
+        .collect();
+    assert_eq!(waits, [Some(5_000), None]);
+    assert_eq!(timing.lines.lock().unwrap()[1].first_sample_ms, None);
 }
 
 /// AC-20: a fallback is marked, and a short dictation has no first cleaned token.

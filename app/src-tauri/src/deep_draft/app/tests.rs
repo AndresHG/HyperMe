@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 
 use hyperme_core::deep::Private;
+use hyperme_core::deep::claude::SignIn;
 use hyperme_core::deep::run::Part;
 use hyperme_core::mail::draft::ReplyFields;
 use hyperme_core::sync::ThreadMessage;
@@ -94,12 +95,16 @@ fn spec(folder: &Path, program: PathBuf) -> RunSpec {
 }
 
 fn hook(id: &str, name: &str, input: &Value) -> Value {
-    json!({"type": "control_request", "request_id": format!("hook-{id}"), "request": {
+    let mut line = json!({"type": "control_request", "request_id": format!("hook-{id}"), "request": {
         "subtype": "hook_callback", "callback_id": "pre", "input": {
             "hook_event_name": "PreToolUse", "tool_name": name, "tool_input": input,
             "tool_use_id": id,
         },
-    }})
+    }});
+    if name.starts_with("mcp__") {
+        line["request"]["input"]["mcp_server"] = json!({"name": "fake", "source": "dynamic"});
+    }
+    line
 }
 
 fn permission(id: &str, name: &str, input: &Value) -> Value {
@@ -475,6 +480,63 @@ async fn only_a_claude_code_that_passed_the_check_can_start() {
     let nowhere = claude.folder.0.join("nowhere");
     let missing = look(&claude.record, &claude.account, nowhere.to_str()).await;
     assert_eq!(missing, (Ready::Missing, None));
+}
+
+/// AC-87 (R-43, R-72): a question starts as a run does, written down while it lives. The note of the question is its own, and a run that lives keeps its own.
+#[tokio::test]
+async fn a_question_leaves_the_runs_note_alone() {
+    let claude = Installed::new("notes");
+    let running = claude.folder.0.join(RUNNING);
+    std::fs::write(&running, "a run that lives").unwrap();
+    let script = format!(
+        "#!/bin/sh\nls '{0}' > '{0}/seen'\necho 2.1.352\n",
+        claude.folder.0.display()
+    );
+    std::fs::write(&claude.program, script).unwrap();
+    let (ready, _) = claude.look().await;
+    assert_eq!(ready, Ready::Unchecked(Some("2.1.352".to_owned())));
+    let seen = std::fs::read_to_string(claude.folder.0.join("seen")).unwrap();
+    assert!(seen.lines().any(|name| name == ASKING), "{seen}");
+    assert!(!claude.folder.0.join(ASKING).exists());
+    assert_eq!(
+        std::fs::read_to_string(running).unwrap(),
+        "a run that lives"
+    );
+}
+
+/// AC-46 (R-43): a question that hangs is ended with HyperMe, and at the next launch, as a run is.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_question_left_behind_is_ended() {
+    let claude = Installed::new("left");
+    let pid = claude.folder.0.join("pid");
+    let script = format!("#!/bin/sh\necho $$ > '{}'\nexec sleep 60\n", pid.display());
+    std::fs::write(&claude.program, script).unwrap();
+    let end = async {
+        while std::fs::read_to_string(&pid).unwrap_or_default().is_empty() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        let data = claude.folder.0.clone();
+        tokio::task::spawn_blocking(move || end_left(&data))
+            .await
+            .unwrap()
+    };
+    let started = Instant::now();
+    let ((ready, _), ended) = tokio::join!(claude.look(), end);
+    assert!(ended);
+    assert!(!alive(&pid));
+    assert_eq!(ready, Ready::Unchecked(None));
+    assert!(started.elapsed() < QUESTION_LIMIT);
+}
+
+/// AC-87 (R-72): when macOS does not let go of it the card says so, at the look and at the start.
+#[test]
+fn one_that_is_not_let_go_says_so() {
+    let line = "Deep tasks can't start safely on this version of macOS, so nothing was started.";
+    let why = NotStarted::NotLetGo(std::io::Error::other("no such call"));
+    assert_eq!(not_started(&why).1, line);
+    let view = start_view(&[project()], 0, &Ready::NotLetGo);
+    assert!(view.main.is_none());
+    assert_eq!(view.lines, [line]);
 }
 
 /// AC-9 (R-12): what changed between the card and the start is not started.
