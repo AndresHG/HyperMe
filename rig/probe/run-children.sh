@@ -93,7 +93,7 @@ from() {
   shift 3
   rm -f "$dir/holder.json"
   perl -e 'alarm shift; exec @ARGV' 60 open -n -W --env GITHUB_ACTIONS=true \
-    --env RUNNER_ENVIRONMENT=github-hosted --env "ImageOS=$ImageOS" \
+    --env RUNNER_ENVIRONMENT=github-hosted --env "ImageOS=${ImageOS:-}" \
     "$bin/$app.app" --args run "$way" "$dir" "$bin/agent" "$@"
 }
 
