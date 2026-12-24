@@ -251,11 +251,11 @@ read again against the new line between `answer` and `work_it_out`. The time a s
 
 - "With caching" needs slice C of the spec first.
 
-**Who gets paid, for stages A and B.** Hard rule (owner, 24 December 2026): OpenRouter is only for open models. Claude runs on Anthropic's own API, OpenAI's models on
-OpenAI's, Gemini on Google's, each with its maker's own key, and never through OpenRouter: "No puede volver a pasar". (He named Claude and OpenAI; Gemini is the coordinator's reading.) The harness refuses to start with any of
-them on OpenRouter, and a model whose maker's key is missing is left out. Same estimate, split:
+**Who gets paid, for stages A and B.** Hard rule (owner, 24 December 2026, "No puede volver a pasar"): Claude always runs on his Anthropic credits, no exception. OpenAI's
+models run on OpenAI's own API, and through OpenRouter only if he says yes for that run; no such yes is asked for here. Gemini runs on Google's own API (the coordinator's
+reading). OpenRouter is for open models. The harness refuses to start otherwise, and a model whose maker's key is missing is left out (spec, R-51). Same estimate, split:
 
-| Paid to | A, likely | B, likely | A and B, likely | Ceiling | Models |
+| Paid to, by key | A, likely | B, likely | A and B, likely | Ceiling | Models |
 | --- | --- | --- | --- | --- | --- |
 | **Anthropic** | 1.5 | 1.8 to 3.4 | **3.3 to 4.9** | **9.5** | Haiku and Sonnet at low and medium, Opus at low |
 | **OpenAI** | 0.6 | 0.7 to 1.3 | **1.3 to 1.9** | **4** | Luna and Sol at low and medium |
