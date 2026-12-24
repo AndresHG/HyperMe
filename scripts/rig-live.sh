@@ -303,6 +303,14 @@ field_centre() {
   sed -n 's/^ready .* field=\([0-9-]*\),\([0-9-]*\),\([0-9]*\),\([0-9]*\).*/\1 \2 \3 \4/p' "$flog" | head -1 \
     | awk '{ print $1 + int($3 / 2), $2 + int($4 / 2) }'
 }
+# fixture_state <folder> <name>: the fixture's state line, kept as <folder>/<name>.state.
+fixture_state() {
+  local tag="$2-$RANDOM"
+  fx "state $tag"
+  sleep 1
+  grep "^state $tag " "$flog" | tail -1 > "$1/$2.state"
+}
+
 # front: a real click in the fixture's text field, so it is in front and key whatever the app's
 # start did, then the caret at the end of its text.
 front() {
@@ -418,6 +426,39 @@ started=$(date +%s)
 bubble_up() {
   rw list > "$work/windows.tsv" 2> /dev/null
   bubble_centre "$work/windows.tsv" "$pid" > /dev/null
+}
+# click_hyper <run>: a real click on Hyper where it is now (#1221). It waits up to about 10 s for
+# two window lists 0.5 s apart to find Hyper at the same place (bubble_still), clicks there, and
+# says when Hyper is not where it was last found (hyper_at), or not at rest. Each click's two lists
+# and the list after it are kept in hyper-clicks/ (<n>-rest, <n>-later, <n>-after), so a click that
+# hits Hyper and opens nothing can be read afterwards.
+hyper_at=""
+hyper_clicks=0
+# shellcheck disable=SC2329 # called through until_n
+hyper_rests() {
+  rw list > "$work/windows.tsv" 2> /dev/null
+  sleep 0.5
+  rw list > "$work/windows-later.tsv" 2> /dev/null
+  rest=$(bubble_still "$work/windows.tsv" "$work/windows-later.tsv" "$pid")
+}
+click_hyper() {
+  local rest="" kept="$work/hyper-clicks"
+  hyper_clicks=$((hyper_clicks + 1))
+  mkdir -p "$kept"
+  if ! until_n 5 hyper_rests; then
+    cp "$work/windows-later.tsv" "$kept/$hyper_clicks-later.tsv" 2> /dev/null
+    say "#   $1: Hyper not at rest on screen in about 10 s (no single bubble, or it kept moving; hyper-clicks/$hyper_clicks-later.tsv); no click"
+    return 1
+  fi
+  cp "$work/windows.tsv" "$kept/$hyper_clicks-rest.tsv" 2> /dev/null
+  cp "$work/windows-later.tsv" "$kept/$hyper_clicks-later.tsv" 2> /dev/null
+  if [ -n "$hyper_at" ] && [ "$rest" != "$hyper_at" ]; then
+    say "#   $1: Hyper moved from $hyper_at to $rest since it was last found (#1221)"
+  fi
+  hyper_at=$rest
+  # shellcheck disable=SC2086 # Hyper's "x y"
+  "$gesture" click $hyper_at
+  rw list > "$kept/$hyper_clicks-after.tsv" 2> /dev/null
 }
 if until_n 30 bubble_up; then
   bubble=$(bubble_centre "$work/windows.tsv" "$pid")
@@ -610,25 +651,41 @@ fi
 report_check panel_paste_again paste_again_verdict "$paste_again"
 report_check panel_double_click_opens_history double_click_verdict "$double_click"
 
-# Spec 1049 AC-6: a click on Hyper opens the panel; a 10 s drag of Hyper towards the left edge of
-# the screen, through the hop to the panel's other side; the sampler (rig-windows frames) records
+# Spec 1049 slice 6: Rust's notes on the panel (rig.rs, `GET /rig/panel-log`) from the start's own
+# stand-in. panel_log_count: how many there are so far (0 when unread); panel_log_since <n>: those
+# after the first <n>, as a JSON array (nothing when unread, which the verdicts call red).
+panel_log_count() { rig_get /rig/panel-log | jq -er 'length' 2> /dev/null || echo 0; }
+panel_log_since() { rig_get /rig/panel-log | jq -c --argjson n "$1" '.[$n:]' 2> /dev/null; }
+
+# Spec 1049 AC-6: Hyper is dragged to the right third of the screen, where the panel opens beside
+# it, up and to its left (straight above, at the bottom centre, it would slide and never hop); a
+# click on Hyper opens the panel; a 10 s drag of Hyper towards the left edge of the screen, through
+# the hop to the panel's other side; the sampler (rig-windows frames) records
 # both frames from the window server at 60 a second, from just before the press to about 3 s past
-# the drop, so the frames after it show the panel still open; Escape closes the panel.
-# Added red in slice 1 (rig/awaiting-checks.txt): today's click opens the web quick sheet, and no
-# window titled "Quick panel" is on screen. The samples are kept as evidence (drag.tsv).
+# the drop, so the frames after it show the panel still open; Escape closes the panel. Rust's
+# notes from just before the click (drag-log.json) say its first side, each hop's `placed`, the
+# side Hyper was told, and the drop (drag_full_verdict).
+# Added red in slice 1 (rig/awaiting-checks.txt); slice 6 brings the hop and the notes. The
+# samples are kept as evidence (drag.tsv).
 if [ -n "${bubble:-}" ]; then
+  # shellcheck disable=SC2086 # the bubble's "x y"
+  "$gesture" drag $bubble 880 "${bubble#* }" 1 > "$work/drag-start.txt" 2>&1 || true
+  sleep 1
+  if bubble_up; then bubble=$(bubble_centre "$work/windows.tsv" "$pid"); fi
+  log_from=$(panel_log_count)
   # shellcheck disable=SC2086 # the bubble's "x y"
   "$gesture" click $bubble
   sleep 1
   rw frames "$pid" 14 "$work/drag.tsv" > "$work/drag-sampler.txt" 2>&1 &
   sampler=$!
   sleep 0.5
-  "$gesture" drag "${bubble% *}" "${bubble#* }" 150 "${bubble#* }" 10 > "$work/drag-gesture.txt" 2>&1 || true
+  "$gesture" drag "${bubble% *}" "${bubble#* }" 300 "${bubble#* }" 10 > "$work/drag-gesture.txt" 2>&1 || true
   wait "$sampler" || true
+  panel_log_since "$log_from" > "$work/drag-log.json"
   "$gesture" key escape hid
 fi
-# With no bubble to drag there are no samples, and drag_verdict says it was not measured.
-report_check panel_follows_drag drag_verdict "$work/drag.tsv"
+# With no bubble to drag there are no samples, and the verdict says it was not measured.
+report_check panel_follows_drag drag_full_verdict "$work/drag.tsv" "$work/drag-log.json"
 # Evidence, not a verdict: one memory reading of run 1, so a run without the soak still shows
 # whether the app's WebKit helpers were found (run3/memory.txt).
 app_kib run1 > /dev/null
@@ -1059,9 +1116,8 @@ features = [\"gmail\", \"calendar\"]"; then
     # The mail row's check is about the mail row, so it clicks a settled app.
     sleep "$SETTLED_S"
     until_n 10 bubble_up || say "#   run 2d: no bubble window of the app on screen 10 s after the wait"
-    hover_bubble=$(bubble_centre "$work/windows.tsv" "$pid")
-    # shellcheck disable=SC2086 # the bubble's "x y"
-    "$gesture" click $hover_bubble
+    hyper_at=$(bubble_centre "$work/windows.tsv" "$pid")
+    click_hyper "run 2d"
     until_n 10 panel_read || {
       say "#   run 2d: no window titled $PANEL_TITLE 10 s after a click on Hyper"
       keep_missing_panel hover first
@@ -1104,8 +1160,7 @@ features = [\"gmail\", \"calendar\"]"; then
     front
     keep_after_click first
     from=$(wc -l < "$flog")
-    # shellcheck disable=SC2086 # the bubble's "x y"
-    "$gesture" click $hover_bubble
+    click_hyper "run 2d"
     if until_n 10 panel_read; then
       cp "$work/panel/tree.jsonl" "$menu_keys/opened.jsonl"
       if to_mail "$menu_keys/opened.jsonl"; then
@@ -1127,11 +1182,9 @@ features = [\"gmail\", \"calendar\"]"; then
         sleep 1
         panel_read && cp "$work/panel/tree.jsonl" "$menu_keys/letgo.jsonl"
       fi
-      # shellcheck disable=SC2086 # the bubble's "x y"
-      "$gesture" click $hover_bubble
+      click_hyper "run 2d"
       until_n 5 panel_gone || say "#   run 2d: the panel still on screen 5 s after a click on Hyper"
-      # shellcheck disable=SC2086 # the bubble's "x y"
-      "$gesture" click $hover_bubble
+      click_hyper "run 2d"
       if until_n 10 panel_read && to_mail "$work/panel/tree.jsonl"; then
         "$gesture" key shift_return hid
         until_n 5 menu_read
@@ -1145,11 +1198,9 @@ features = [\"gmail\", \"calendar\"]"; then
       # Every key the fixture got over all of that, raw; menu_keys_verdict tells the letter apart.
       # No log, no keys.txt: the verdict is then red, never "none received".
       if [ -r "$flog" ]; then keys_since "$from" > "$menu_keys/keys.txt"; fi
-      # shellcheck disable=SC2086 # the bubble's "x y"
-      "$gesture" click $hover_bubble
+      click_hyper "run 2d"
       until_n 5 panel_gone || say "#   run 2d: the panel still on screen 5 s after a click on Hyper"
-      # shellcheck disable=SC2086 # the bubble's "x y"
-      "$gesture" click $hover_bubble
+      click_hyper "run 2d"
       if until_n 10 panel_read; then
         cp "$work/panel/tree.jsonl" "$menu_keys/third.jsonl"
         from=$(wc -l < "$flog")
@@ -1158,8 +1209,7 @@ features = [\"gmail\", \"calendar\"]"; then
         keys_since "$from" > "$menu_keys/passed.txt"
         menu_read
         cp "$work/panel/menu.jsonl" "$menu_keys/menu-passed.jsonl" 2> /dev/null
-        # shellcheck disable=SC2086 # the bubble's "x y"
-        "$gesture" click $hover_bubble
+        click_hyper "run 2d"
         until_n 5 panel_gone || say "#   run 2d: the panel still on screen 5 s after a click on Hyper"
       fi
     else
@@ -1215,30 +1265,21 @@ title = \"Water the plants\""; then
   if until_n 30 bubble_up; then
     sleep "$SETTLED_S" # #1221
     until_n 10 bubble_up || say "#   run 2e: no bubble window of the app on screen 10 s after the wait"
-    box_bubble=$(bubble_centre "$work/windows.tsv" "$pid")
+    hyper_at=$(bubble_centre "$work/windows.tsv" "$pid")
     # open_panel <folder>: a real click on Hyper, the panel read into <folder>/opened.jsonl.
     open_panel() {
-      # shellcheck disable=SC2086 # the bubble's "x y"
-      "$gesture" click $box_bubble
+      click_hyper "run 2e"
       until_n 10 panel_read && cp "$work/panel/tree.jsonl" "$1/opened.jsonl"
     }
     # close_panel: a real click on Hyper when the panel still shows.
     close_panel() {
       if panel_read; then
-        # shellcheck disable=SC2086 # the bubble's "x y"
-        "$gesture" click $box_bubble
+        click_hyper "run 2e"
         until_n 5 panel_gone || say "#   run 2e: the panel still on screen 5 s after a click on Hyper"
       fi
     }
     # keep <folder> <name>: the panel's tree now, kept as <folder>/<name>.jsonl.
     keep() { panel_read && cp "$work/panel/tree.jsonl" "$1/$2.jsonl"; }
-    # fixture_state <folder> <name>: the fixture's state line, kept as <folder>/<name>.state.
-    fixture_state() {
-      local tag="$2-$RANDOM"
-      fx "state $tag"
-      sleep 1
-      grep "^state $tag " "$flog" | tail -1 > "$1/$2.state"
-    }
     since() { tail -n +$(($1 + 1)) "$flog" | grep '^keydown ' || true; }
 
     # AC-9: focus stays in the fixture.
@@ -1441,6 +1482,176 @@ report_check panel_click_outside panel_click_outside_verdict "$ask_box/outside"
 report_check panel_dictation_pastes panel_dictation_pastes_verdict "$ask_box/paste" "$cleaned"
 report_check panel_dictation_pastes_while_busy panel_busy_paste_verdict "$ask_box/busy" "$cleaned"
 report_check panel_key_holds_the_paste panel_key_holds_paste_verdict "$ask_box/key" "$ask_box/paste"
+
+# --- Run 2h: the grip, Reset position and the idle close (spec 1049 slice 6, 5.2, 5.3, R-8) ------
+
+# Two starts of their own, each in a fresh data folder, with the fixture in front; Hyper is clicked
+# where it rests (click_hyper, #1221). Each step keeps its evidence in panel6/:
+#   grip/   a real click on Hyper opens the panel; the real pointer rests on the grip (the corner
+#           farthest from Hyper, grip_point) and the cursor shown there is recorded (cursor.txt,
+#           cursor.png: whether the resize cursor shows while another app is in front, 5.3); a
+#           real drag of the grip GRIP_DRAG_PT toward Hyper on each axis; real clicks on Hyper close
+#           and open it again; a real double-click on the grip; the reader's tree after each step;
+#           a real letter typed after the drag and after the double-click, and the fixture's state
+#           then (R-42: the grip never takes the keyboard);
+#           then Hyper dragged to the right with the panel open, which slides at the margin, and the
+#           same drag of the grip there (slid*); then Hyper dragged back
+#   reset/  Hyper dragged near the top of the screen with the panel open, so the panel lies below
+#           it (its side, as Rust last heard it, in before.txt); Reset position (Settings' own command, bubble_reset_position) glides Hyper to the
+#           bottom centre, where below has no room; the frames sampled from just before it for 3 s,
+#           with the sampler's clock, and Rust's notes from just before it
+#   idle/   in the second start, whose quiet time before the panel closes is PANEL6_IDLE_S
+#           (HYPERME_RIG_SHEET_IDLE_MS, rig builds only): the real pointer rests on the open panel
+#           for twice that and a look, then leaves it; opened again, a real drag of Hyper for the
+#           quiet time and a look; Rust's notes from before that drag to the panel's close
+PANEL6_IDLE_S=10
+PANEL6_POLL_S=5
+panel6="$work/panel6"
+panel6_scenario() { # <name>: a start with no press, no account and no task
+  echo "data_dir = \"$panel6/$1/data\"
+logs_dir = \"$panel6/$1/logs\"
+[speech]
+transcript = \"remind me to water the plants on friday\"
+delay_ms = 120
+[cleanup]
+text = \"$cleaned\""
+}
+# close_if_open <run>: a real click on Hyper when the panel still shows.
+close_if_open() {
+  if panel_read; then
+    click_hyper "$1"
+    until_n 5 panel_gone || say "#   $1: the panel still on screen 5 s after a click on Hyper"
+  fi
+}
+mkdir -p "$panel6"/{grip,reset,idle} "$work/panel"
+data_dir="$panel6/sized/data"
+if [ -n "${RIG_READER:-}" ] && HYPERME_NO_WALKTHROUGH=1 start_app panel6-sized "$(panel6_scenario sized)"; then
+  if until_n 30 bubble_up; then
+    sleep "$SETTLED_S" # #1221
+    until_n 10 bubble_up || say "#   run 2h: no bubble window of the app on screen 10 s after the wait"
+    hyper_at=$(bubble_centre "$work/windows.tsv" "$pid")
+    front
+    d="$panel6/grip"
+    fixture_state "$d" before
+    if click_hyper "run 2h" && until_n 10 panel_read; then
+      cp "$work/panel/tree.jsonl" "$d/opened.jsonl"
+      echo "$hyper_at" > "$d/hyper.txt"
+      if grip=$(grip_point "$d/opened.jsonl" "$hyper_at"); then
+        # shellcheck disable=SC2086 # the grip's "x y"
+        "$gesture" move $grip
+        sleep 0.7
+        "$gesture" cursor "$d/cursor.png" > "$d/cursor.txt" 2>&1 || true
+        say "#   run 2h: over the grip, with the fixture in front, the cursor is: $(head -1 "$d/cursor.txt")"
+        # shellcheck disable=SC2046,SC2086 # two points, "x y" each
+        "$gesture" drag $grip $(toward "$grip" "$hyper_at" "$GRIP_DRAG_PT") 1 > "$d/drag.txt" 2>&1 || true
+        sleep 0.5
+        panel_read && cp "$work/panel/tree.jsonl" "$d/resized.jsonl"
+        "$gesture" key a hid
+        sleep 1
+        fixture_state "$d" dragged
+        close_if_open "run 2h"
+        if click_hyper "run 2h" && until_n 10 panel_read; then
+          cp "$work/panel/tree.jsonl" "$d/reopened.jsonl"
+          if grip=$(grip_point "$d/reopened.jsonl" "$hyper_at"); then
+            # shellcheck disable=SC2086 # the grip's "x y"
+            "$gesture" doubleclick $grip
+            sleep 0.6
+            panel_read && cp "$work/panel/tree.jsonl" "$d/reset.jsonl"
+            "$gesture" key a hid
+            sleep 1
+            fixture_state "$d" doubled
+            home_at=$hyper_at
+            # shellcheck disable=SC2086 # Hyper's "x y"
+            "$gesture" drag $hyper_at 860 "${hyper_at#* }" 1 > "$d/slid-drag.txt" 2>&1 || true
+            if until_n 10 hyper_rests; then hyper_at=$rest; fi
+            echo "$hyper_at" > "$d/slid-hyper.txt"
+            if panel_read && cp "$work/panel/tree.jsonl" "$d/slid.jsonl" && grip=$(grip_point "$d/slid.jsonl" "$hyper_at"); then
+              # shellcheck disable=SC2046,SC2086 # two points, "x y" each
+              "$gesture" drag $grip $(toward "$grip" "$hyper_at" "$GRIP_DRAG_PT") 1 > "$d/slid-grip.txt" 2>&1 || true
+              sleep 0.5
+              panel_read && cp "$work/panel/tree.jsonl" "$d/slid-resized.jsonl"
+              # Back to the default size, for the steps after.
+              grip=$(grip_point "$d/slid-resized.jsonl" "$hyper_at")
+              # shellcheck disable=SC2086 # the grip's "x y"
+              "$gesture" doubleclick $grip
+              sleep 0.6
+            fi
+            # shellcheck disable=SC2086 # two points, "x y" each
+            "$gesture" drag $hyper_at $home_at 1 > "$d/slid-back.txt" 2>&1 || true
+            if until_n 10 hyper_rests; then hyper_at=$rest; fi
+          fi
+        fi
+      fi
+      close_if_open "run 2h"
+    fi
+    d="$panel6/reset"
+    if click_hyper "run 2h" && until_n 10 panel_read; then
+      # shellcheck disable=SC2046,SC2086 # Hyper's "x y", then the point 95 pt below the top, where
+      # the runner's 768 pt screen has room below for the whole panel
+      "$gesture" drag $hyper_at $(awk -v a="$hyper_at" 'BEGIN { split(a, p, " "); printf "%d 95\n", p[1] }') 2 > "$d/drag.txt" 2>&1 || true
+      sleep 1
+      if until_n 10 hyper_rests; then hyper_at=$rest; fi
+      rig_get /rig/panel-log | jq -r '[.[] | select(.what == "placed")] | last | .side' > "$d/before.txt" 2> /dev/null || true
+      from=$(panel_log_count)
+      rw frames "$pid" 3 "$d/frames.tsv" > "$d/sampler.txt" 2>&1 &
+      sampler=$!
+      sleep 0.3
+      invoke reset bubble_reset_position '{}'
+      wait "$sampler" || true
+      answer reset > "$d/answer.json"
+      panel_log_since "$from" > "$d/log.json"
+      panel_read && cp "$work/panel/tree.jsonl" "$d/after.jsonl"
+      close_if_open "run 2h"
+    fi
+  else
+    say "#   run 2h: no bubble window of the app on screen in 30 s"
+  fi
+  stop
+elif [ -n "${RIG_READER:-}" ]; then
+  stop
+  say "#   run 2h: the rig build's driver did not answer in 60 s"
+fi
+data_dir="$panel6/idle-start/data"
+if [ -n "${RIG_READER:-}" ] && HYPERME_RIG_SHEET_IDLE_MS=$((PANEL6_IDLE_S * 1000)) HYPERME_NO_WALKTHROUGH=1 \
+  start_app panel6-idle "$(panel6_scenario idle-start)"; then
+  if until_n 30 bubble_up; then
+    sleep "$SETTLED_S" # #1221
+    until_n 10 bubble_up || say "#   run 2h: no bubble window of the app on screen 10 s after the wait"
+    hyper_at=$(bubble_centre "$work/windows.tsv" "$pid")
+    front
+    d="$panel6/idle"
+    if click_hyper "run 2h" && until_n 10 panel_read; then
+      cp "$work/panel/tree.jsonl" "$d/opened.jsonl"
+      # shellcheck disable=SC2046 # the panel's centre, "x y"
+      "$gesture" move $(panel_window_frame "$d/opened.jsonl" | awk '{ printf "%d %d\n", $1 + $3 / 2, $2 + $4 / 2 }')
+      sleep $((PANEL6_IDLE_S * 2 + PANEL6_POLL_S))
+      panel_read && echo yes > "$d/rest-open"
+      "$gesture" move 5 5
+      until_n $((PANEL6_IDLE_S + PANEL6_POLL_S + 6)) panel_gone && echo yes > "$d/left-gone"
+      close_if_open "run 2h"
+      if click_hyper "run 2h" && until_n 10 panel_read; then
+        from=$(panel_log_count)
+        # shellcheck disable=SC2046,SC2086 # Hyper's "x y", then 200 pt to its left
+        "$gesture" drag $hyper_at $(awk -v a="$hyper_at" 'BEGIN { split(a, p, " "); printf "%d %d\n", p[1] - 200, p[2] }') \
+          $((PANEL6_IDLE_S + PANEL6_POLL_S)) > "$d/drag.txt" 2>&1 || true
+        panel_read && echo yes > "$d/drag-open"
+        until_n $((PANEL6_IDLE_S + PANEL6_POLL_S + 6)) panel_gone || say "#   run 2h: the panel still on screen a quiet time and a look after the drop"
+        panel_log_since "$from" > "$d/log.json"
+      fi
+      close_if_open "run 2h"
+    fi
+  else
+    say "#   run 2h: no bubble window of the app on screen in 30 s"
+  fi
+  stop
+elif [ -n "${RIG_READER:-}" ]; then
+  stop
+  say "#   run 2h: the rig build's driver did not answer in 60 s"
+fi
+data_dir=""
+report_check panel_resizes_from_the_grip grip_verdict "$panel6/grip"
+report_check panel_follows_reset_position reset_verdict "$panel6/reset"
+report_check panel_idle_waits_for_the_pointer idle_pointer_verdict "$panel6/idle" $((PANEL6_IDLE_S * 1000))
 
 # --- Run 2c: the command key opens the Commands host (spec 1037, R-9) ---------------------------
 

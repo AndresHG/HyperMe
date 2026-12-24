@@ -193,8 +193,12 @@ jobs:
             # The clicks and the screen after each check, on the retry too (clicks.tsv,
             # after-checks.tsv; the red nights of 21 December 2026).
             ${{ runner.temp }}/live-retry/*.tsv
-            # What the app printed, on the retry too: the first try's is below.
+            # What the app printed, on the retry too (the first try's is below): "Hyper moved …
+            # (R-9)" is echoed there (#1221).
             ${{ runner.temp }}/live-retry/*.out
+            # Each click on Hyper's window lists, before and after (#1221).
+            ${{ runner.temp }}/live/hyper-clicks
+            ${{ runner.temp }}/live-retry/hyper-clicks
             ${{ runner.temp }}/live/look
             ${{ runner.temp }}/live/run3/budgets.*
             ${{ runner.temp }}/live/run3/memory.txt
@@ -215,9 +219,25 @@ jobs:
             ${{ runner.temp }}/live/ask-box/logs
             ${{ runner.temp }}/live/ask-box/*/*.jsonl
             ${{ runner.temp }}/live/ask-box/*/*.txt
+            ${{ runner.temp }}/live/ask-box/*/*.state
             ${{ runner.temp }}/live-retry/ask-box/logs
             ${{ runner.temp }}/live-retry/ask-box/*/*.jsonl
             ${{ runner.temp }}/live-retry/ask-box/*/*.txt
+            ${{ runner.temp }}/live-retry/ask-box/*/*.state
+            # Run 2h (spec 1049 slice 6): the panel's trees, the frames, Rust's notes and the cursor over
+            # the grip, on the retry too.
+            ${{ runner.temp }}/live/panel6/*/*.jsonl
+            ${{ runner.temp }}/live/panel6/*/*.json
+            ${{ runner.temp }}/live/panel6/*/*.tsv
+            ${{ runner.temp }}/live/panel6/*/*.txt
+            ${{ runner.temp }}/live/panel6/*/*.state
+            ${{ runner.temp }}/live/panel6/*/*.png
+            ${{ runner.temp }}/live-retry/panel6/*/*.jsonl
+            ${{ runner.temp }}/live-retry/panel6/*/*.json
+            ${{ runner.temp }}/live-retry/panel6/*/*.tsv
+            ${{ runner.temp }}/live-retry/panel6/*/*.txt
+            ${{ runner.temp }}/live-retry/panel6/*/*.state
+            ${{ runner.temp }}/live-retry/panel6/*/*.png
             # Run 2f's flicks (#1191): the recordings and the rows seen (*.json), the gesture
             # helper's events (*.json.events), the seed's and the title click's errors (*.txt)
             # and the app's logs, on the retry too.

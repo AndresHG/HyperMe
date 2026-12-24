@@ -627,7 +627,7 @@ late is not known, and no real mouse was tested. The gesture helper now stays un
 as posted (2 s at most, then status 3). Keys, moves and scrolls are not waited for: in
 the first 20 s of a start, wait before posting one or check that it arrived; not every check does
 yet. Run 2d clicks the fixture once at that moment: `live::click_at_start_lets_go` is
-red when the button stays down or the system never took the click. Runs 2b to 2f still wait 20 s
+red when the button stays down or the system never took the click. Runs 2b to 2h still wait 20 s
 before their first click of a check. A check that is not green after a click that left the button
 down says `#1221`; the click is not sent again.
 A hand start without the soak (`--no-soak`) ends its report `# exit 0` when every check it ran
@@ -1032,6 +1032,10 @@ is `idle-compare.yml`, which writes invented keys on a GitHub-hosted runner.
   silent dictation key ([#692](https://github.com/AndresHG/hyperme/issues/692), 0.3.1; built, see [dictation-speech.md](dictation-speech.md)).
 - Open: Dependabot advisories ([#489](https://github.com/AndresHG/hyperme/issues/489)), Unicode-3.0 crates ([#16](https://github.com/AndresHG/hyperme/issues/16)), older
   harness issues ([#9](https://github.com/AndresHG/hyperme/issues/9), [#11](https://github.com/AndresHG/hyperme/issues/11) to [#14](https://github.com/AndresHG/hyperme/issues/14)).
+- More Mac capacity ([research](../research/2026-12-24-mac-capacity.md), 24 December 2026; nothing
+  decided). macOS may not run on a computer that is not Apple's, and a Windows or Linux one takes
+  nothing off the Mac queue. While Mac jobs waited, 22 to 24 December, GitHub ran five of ours at
+  once 1% of the time and none 23%, which points to its supply and not to the limit of five.
 
 ## Budgets
 

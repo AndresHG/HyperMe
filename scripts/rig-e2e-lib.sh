@@ -29,6 +29,8 @@ tests="$tests todays_issue_rows_open_their_page"
 # #1027: a task typed after the name, in English and in Spanish, through the scenario's
 # scripted add_tasks calls (rig.rs, ScriptedCall).
 tests="$tests a_typed_task_starts_with_a_capital a_spanish_typed_task_starts_with_a_capital"
+# #1345: Undo on the Commands page takes back a day and a due time the task did not have before.
+tests="$tests the_commands_page_undoes_a_first_due_time"
 tests="$tests mail_tool_off_shows_its_line the_day_answer_says_mail_is_not_updating mail_tool_ask_before_shows_its_line"
 tests="$tests thread_read_off_shows_its_line calendar_tool_off_shows_its_line"
 # Slice 4: Drafts, approvals and the sign-in, in three starts (start_of).
@@ -140,6 +142,9 @@ tests="$tests panel_box_waits_for_a_dictation"
 # The box's claim and the idle close, in a start of their own (`idle`) whose quiet time is
 # PANEL_IDLE_S, not two minutes (HYPERME_RIG_SHEET_IDLE_MS, rig builds only).
 tests="$tests panel_box_takes_a_dictation panel_idle_close"
+# Spec 1049 slice 6 (R-15, R-40): the panel opens at the size the grip left, after the app starts
+# again on the same data folder, in a start of its own (`size`). Added red; slice 6 makes it pass.
+tests="$tests panel_opens_at_the_remembered_size"
 # Spec 1049 AC-10a (slice 5): a nudge that comes while the panel is open is held, in a start of its
 # own (`cards`) with a task due a few minutes after it starts.
 tests="$tests panel_holds_cards"
@@ -1286,6 +1291,59 @@ a_spanish_typed_task_starts_with_a_capital() {
   typed_task a_spanish_typed_task_starts_with_a_capital "Hyper, añade una tarea: llamar al banco" "Llamar al banco"
 }
 
+# undo_page_verdict <given> <ended> <left>: #1345: the command gave the task a day and a due time
+# (`when_of` read it), Undo on the Commands page ended it as undone, and the task has neither
+# again. Says each fault.
+undo_page_verdict() {
+  local bad=0
+  case "$1" in
+    *-*-*" "*-*-*" 10:00"*) ;;
+    *) echo "the command did not give the task tomorrow and 10:00: '$1'"; bad=1 ;;
+  esac
+  if [ "$2" != undone ]; then echo "Undo on the Commands page did not end the command as undone: '$2'"; bad=1; fi
+  if [ "$3" != "none none none" ]; then echo "after Undo the task still has a day or a due time it did not have: '$3'"; bad=1; fi
+  return "$bad"
+}
+# when_of <title>: that task's day, due date and due time, "none" for each it does not have.
+when_of() {
+  task_db "SELECT coalesce(day, 'none') || ' ' || coalesce(due_date, 'none') || ' ' || coalesce(due_time, 'none')
+    FROM task WHERE title = '$1'"
+}
+has_due_time() { case "$(when_of "$1")" in "" | *" none") return 1 ;; esac; }
+# command_ended <words>: how the newest command said with them ended; its row is written when its
+# card goes.
+command_ended() { sql "SELECT outcome FROM command_log WHERE said LIKE '%$1%' ORDER BY id DESC LIMIT 1"; }
+command_ended_as() { [ "$(command_ended "$1")" = "$2" ]; }
+# undo_on_page <words>: goes to Home's Commands page and presses Undo on the row that shows them;
+# fails while there is no such row or button.
+undo_on_page() {
+  [ "$(js home "if (location.hash !== '#commands') { location.hash = 'commands'; return false; }
+    const row = [...document.querySelectorAll('#page-commands .row')].find(r => r.innerText.includes('$1'));
+    const undo = row && [...row.querySelectorAll('button')].find(b => b.innerText.trim() === 'Undo');
+    if (undo) undo.click(); return !!undo")" = true ]
+}
+# #1345: a task with no day and no due time gets both by a typed command (the scenario's scripted
+# update_task call); Undo on the Commands page, which reads the undo kept as JSON, takes both away.
+the_commands_page_undoes_a_first_due_time() {
+  local t=the_commands_page_undoes_a_first_due_time title="Send the tax form" given="" ended="" left=""
+  seed_today_task "$title" > /dev/null
+  if [ "$(when_of "$title")" = "none none none" ]; then
+    invoke task sheet_ask '{"thread":null,"text":"Hyper, move the tax form to tomorrow, due tomorrow at 10"}'
+    answer task > /dev/null
+    until_n 15 has_due_time "$title"
+    given=$(when_of "$title")
+    clear_pill
+    until_n 10 command_ended_as "the tax form" "done"
+    if open_home home && until_n 15 undo_on_page "the tax form"; then until_n 10 command_ended_as "the tax form" undone; fi
+    ended=$(command_ended "the tax form")
+    left=$(when_of "$title")
+    shot home "$t"
+    gone_home
+  fi
+  unseed_task "$title"
+  report "$t" "$(undo_page_verdict "$given" "$ended" "$left")"
+}
+
 # #1301: stand-ins for the tools HyperMe starts; each notes its name when it runs, and none may
 # (scripts/rig-e2e.sh, launch).
 other_tools() { # <folder> <file for the names>
@@ -2193,6 +2251,12 @@ panel_add_task() {
 panel_point() {
   jq -er --arg id "$2" 'select(.id == $id) | .frame | select(type == "array" and length == 4)
     | "\((.[0] + .[2] / 2) | round) \((.[1] + .[3] / 2) | round)"' "$1" 2> /dev/null | head -1 | grep .
+}
+# panel_window_frame <tree>: the panel window's frame from the reader's lines, "x y w h"; fails
+# when the tree has no window with a frame.
+panel_window_frame() {
+  jq -er 'select(.role == "AXWindow") | .frame | select(type == "array" and length == 4) | map(tostring) | join(" ")' \
+    "$1" 2> /dev/null | head -1 | grep .
 }
 # panel_shown_tab <tree>: the id of the tab shown (value 1 or selected), as panel_tabs_verdict reads it.
 panel_shown_tab() {
@@ -4726,6 +4790,58 @@ panel_idle_close() {
   report "$t" "$why"
 }
 
+# Spec 1049 slice 6 (R-15, R-40): the size the grip leaves is the one the panel opens at, after
+# the app starts again. <first> is the reader's tree of the first opening in a fresh data folder,
+# <again> the tree after the size <w> <h> was saved and the app started again on the same folder.
+# Green when the first opened at 420 by 520 and the second at <w> by <h>, each within 1 pt. Says
+# each fault.
+panel_size_verdict() { # <first> <again> <w> <h>
+  local first again bad=0
+  if ! first=$(panel_window_frame "$1"); then
+    echo "no window frame in the first opening's tree"
+    bad=1
+  elif ! awk -v f="$first" 'BEGIN { split(f, a, " "); d = a[3] - 420; e = a[4] - 520; exit !(d * d <= 1 && e * e <= 1) }'; then
+    echo "the first opening in a fresh data folder was ${first#* * } (w h), not 420 520"
+    bad=1
+  fi
+  if ! again=$(panel_window_frame "$2"); then
+    echo "no window frame in the tree read after the restart"
+    bad=1
+  elif ! awk -v f="$again" -v w="$3" -v h="$4" 'BEGIN { split(f, a, " "); d = a[3] - w; e = a[4] - h; exit !(d * d <= 1 && e * e <= 1) }'; then
+    echo "after a restart the panel opened at ${again#* * } (w h), not at the remembered $3 $4"
+    bad=1
+  fi
+  return "$bad"
+}
+PANEL_SIZE_W=380
+PANEL_SIZE_H=460
+# R-15, R-40 (`size`): the panel opened by the rig's click on Hyper; the size saved through the
+# grip's own event, `resized` with `done` (7.2, kind 8: Swift's mouse-up, the one Rust saves on);
+# the app stopped and started again on the same data folder (as `auto`'s restart is); the panel
+# opened again, its frame read by the accessibility reader.
+panel_opens_at_the_remembered_size() {
+  local t=panel_opens_at_the_remembered_size why
+  if why=$(panel_open); then
+    panel_keep "$t-first"
+    if ! panel_event 8 "{\"w\":$PANEL_SIZE_W,\"h\":$PANEL_SIZE_H,\"done\":true}"; then
+      why="the grip's resized event (done) reached no panel"
+    else
+      sleep 1
+      panel_close
+      keep_keychain size
+      stop
+      if ! launch "$work/size/scenario.toml"; then
+        why="the app did not start again on the size start's folder"
+      elif why=$(panel_open); then
+        panel_keep "$t-again"
+        why=$(panel_size_verdict "$work/panel/$t-first.jsonl" "$work/panel/$t-again.jsonl" "$PANEL_SIZE_W" "$PANEL_SIZE_H")
+      fi
+    fi
+  fi
+  panel_close
+  report "$t" "$why"
+}
+
 # panel_holds_verdict <open> <lit> <card while open> <card after> <its words>: AC-10a (R-53): a
 # card that rose on its own while the panel was open (the task's nudge) did not show, rang Hyper
 # (the mark lit), and rose with its words once the panel closed. Says each fault.
@@ -5695,6 +5811,7 @@ start_of() {
     panel_pop_out_opens_the_row) echo chat ;;
     panel_chat_retry_reads_again | panel_box_waits_for_a_dictation) echo chat ;;
     panel_box_takes_a_dictation | panel_idle_close) echo idle ;;
+    panel_opens_at_the_remembered_size) echo size ;;
     panel_holds_cards) echo cards ;;
     panel_shortcut_hyper_hidden | an_old_length_limit_is_raised) echo hidden ;;
     the_first_dictation_pastes_while_the_app_is_busy | the_keyboard_claims_follow_the_panel) echo hidden ;;

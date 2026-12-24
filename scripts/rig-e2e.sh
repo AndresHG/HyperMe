@@ -139,8 +139,9 @@ finish() {
 # and no Google account: one task due 11 to 12 minutes after the scenario is written (`due_at`),
 # whose nudge rises ten minutes before, at the time in cards/nudge.at; it keeps the quiet time of
 # two minutes, since its panel stays open about a minute. `idle` is `chat` with no thread and a
-# quiet time of PANEL_IDLE_S (HYPERME_RIG_SHEET_IDLE_MS). Every start scripts the two add_tasks
-# calls of #1027.
+# quiet time of PANEL_IDLE_S (HYPERME_RIG_SHEET_IDLE_MS). `size` (spec 1049 slice 6), no press, no
+# Google account and no task: its test saves the panel's size and starts the app again on the same
+# folder. Every start scripts the two add_tasks calls of #1027.
 scenario() {
   local dir="$work" text="$cleaned" said="remind me to water the plants on friday" delay=120 lead
   if [ "$1" != main ]; then
@@ -244,6 +245,9 @@ scenario() {
       '{"tasks":[{"title":"call the bank"}]}'
     printf "[[commands]]\nwhen = \"llamar al banco\"\ntool = \"add_tasks\"\narguments = '%s'\n" \
       '{"tasks":[{"title":"llamar al banco"}]}'
+    # #1345: the first day and due time a task gets, for the undo on the Commands page.
+    printf "[[commands]]\nwhen = \"the tax form\"\ntool = \"update_task\"\narguments = '%s'\n" \
+      '{"task":"the tax form","day":"tomorrow","due":"tomorrow at 10"}'
     # Spec 1037 R-16: the tool call Settings' Test asks the Commands model for (check_commands).
     if [ "$1" = auto ]; then
       printf "[[commands]]\nwhen = \"<command>test</command>\"\ntool = \"just_dictation\"\narguments = '{}'\n"
@@ -275,9 +279,9 @@ scenario() {
       printf '[[tasks]]\ntitle = "%s"\ndue_at = %s\n' "$CARD_TASK" "$due"
     fi
     # Spec 1049 AC-7's empty To do (`empty`): no Google account, so no event, no mail and nothing
-    # waiting; no task either. Nor `dayturn`'s, `tabturn`'s, `dictations`', `chat`'s, `idle`'s or
-    # `cards`'.
-    if [ "$1" != empty ] && [ "$1" != dayturn ] && [ "$1" != tabturn ] && [ "$1" != dictations ] && [ "$1" != chat ] && [ "$1" != idle ] && [ "$1" != cards ]; then
+    # waiting; no task either. Nor `dayturn`'s, `tabturn`'s, `dictations`', `chat`'s, `idle`'s,
+    # `cards`' or `size`'s.
+    if [ "$1" != empty ] && [ "$1" != dayturn ] && [ "$1" != tabturn ] && [ "$1" != dictations ] && [ "$1" != chat ] && [ "$1" != idle ] && [ "$1" != cards ] && [ "$1" != size ]; then
     echo "[google]"
     case "$1" in
       panel | panel-twelve | websheet) echo "seed = \"$root/rig/google/panel.toml\"" ;;
