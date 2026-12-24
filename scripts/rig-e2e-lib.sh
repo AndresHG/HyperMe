@@ -4066,6 +4066,8 @@ panel_dictation_into_box() {
   report "$t" "$why"
 }
 
+# microphone_says <0|1>: whether the box's microphone says it is off or on.
+microphone_says() { panel_read && [ "$(panel_text "$work/panel/tree.jsonl" ask-microphone)" = "$1" ]; }
 # panel_microphone_verdict <text> <words> <on while listening> <on after> <turns before> <turns
 # after>: #1329, AC-1, AC-2: the two clicks on the microphone put <words> in the box and nothing
 # else, it said it was on (1) while the box listened and off (0) after, and Chat was asked nothing.
@@ -4080,7 +4082,8 @@ panel_microphone_verdict() {
 }
 # #1329, AC-1, AC-2 (`chat`): on To do, with the cursor in no box, a real click on the box's
 # microphone gives the box the cursor and starts a dictation into it ("Listening…"); a second one
-# ends it ("Writing…"), and its words land in the box, unsent.
+# in the same place, as a hand that did not move, ends it ("Writing…"), and its words land in the
+# box, unsent.
 panel_microphone_dictates() {
   local t=panel_microphone_dictates why at before listening
   if why=$(panel_open); then
@@ -4093,6 +4096,8 @@ panel_microphone_dictates() {
       panel_keep "$t-listening"
       why="a click on the microphone at $at started no dictation into the box: its line says '$(panel_text "$work/panel/tree.jsonl" ask-line)', its note '$(panel_text "$work/panel/tree.jsonl" note)'"
     else
+      # Rust draws the line, then the phase.
+      until_fast 2 microphone_says 1
       listening=$(panel_text "$work/panel/tree.jsonl" ask-microphone)
       if ! box_focused; then
         why="the box has no cursor while its dictation listens"
@@ -4103,7 +4108,7 @@ panel_microphone_dictates() {
           why="the second click never said $BOX_WRITING"
         else
           until_n 20 box_has "$BOX_WORDS"
-          until_n 10 box_line_is ""
+          until_n 10 microphone_says 0
           panel_keep "$t-landed"
           why=$(panel_microphone_verdict "$(box_text)" "$BOX_WORDS" "$listening" "$(panel_text "$work/panel/tree.jsonl" ask-microphone)" "$before" "$(chat_turns_now)")
         fi

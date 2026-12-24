@@ -335,6 +335,8 @@ final class QuickPanelController {
         panel.allowsKey = false
         // Rust empties the box as the panel closes: nothing typed before goes on what comes next.
         panel.panelView.askField.forget()
+        // A window ordered out keeps its cursor: the next opening would show the focus ring.
+        panel.makeFirstResponder(nil)
         panel.parent?.removeChildWindow(panel)
         if atOnce || !panel.isVisible || !movesOpenAndClose {
             panel.orderOut(nil)

@@ -2666,6 +2666,7 @@ extension QuickPanelTests {
             mic.performClick(nil)
             XCTAssertEqual(events.map(\.kind), [1], name)
             XCTAssertEqual(object(events[0].json), click, name)
+            XCTAssertEqual(mic.state, .off, "a click alone does not turn it on")
             XCTAssertEqual(keyCalls, 0, name)
         }
         XCTAssertTrue(mic.acceptsFirstMouse(for: nil), "a click works on a panel that is not key")
@@ -2689,6 +2690,26 @@ extension QuickPanelTests {
             XCTAssertEqual(
                 mic.contentTintColor, on ? Tokens.Color.recording : Tokens.Color.pillLabelSecondary, phase)
             XCTAssertEqual(mic.accessibilityValue() as? Int, on ? 1 : 0, phase)
+        }
+        c.apply(.close(cause: 0))
+    }
+
+    /// #1329, AC-1: the box and its microphone stay where they are as its line comes and goes, so
+    /// a second click in the same place ends the dictation.
+    func testTheMicrophoneStaysPutWhileTheBoxListens() throws {
+        let (c, _) = try todoPanel()
+        layout(c)
+        let view = try XCTUnwrap(c.panel?.panelView)
+        let (mic, box) = (view.askMicrophone.frame, view.askField.frame)
+        XCTAssertGreaterThan(mic.height, 0)
+        for (phase, line) in [("listening", "Listening…"), ("writing", "Writing…"), ("idle", "")] {
+            c.apply(.update(todo {
+                ($0["ask"] as! NSMutableDictionary).addEntries(from: ["phase": phase, "line": line])
+            }))
+            layout(c)
+            XCTAssertEqual(view.askMicrophone.frame, mic, phase)
+            XCTAssertEqual(view.askField.frame, box, phase)
+            if !line.isEmpty { XCTAssertGreaterThanOrEqual(view.askLine.frame.minY, 0, phase) }
         }
         c.apply(.close(cause: 0))
     }
@@ -2741,6 +2762,12 @@ extension QuickPanelTests {
         c.apply(.focusBox(true))
         c.panel?.resignKey()
         rings(false, "the panel stopped being key")
+        // Closed with the cursor in the box, Rust's `focus_box(false)` never coming.
+        c.apply(.focusBox(true))
+        c.apply(.close(cause: 0))
+        open(c)
+        rings(false, "opened again")
+        XCTAssertNil(view.askField.currentEditor())
         c.apply(.close(cause: 0))
     }
 

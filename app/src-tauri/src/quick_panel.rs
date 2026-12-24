@@ -3219,7 +3219,12 @@ pub mod mac {
                 let _ = crate::runtime::ask_mic(app, true);
                 crate::runtime::ask_release(app, true);
             }
-            Then::Escape => crate::runtime::ask_release(app, true),
+            Then::Escape => {
+                if crate::runtime::mic_starting(app) {
+                    let _ = crate::runtime::ask_mic(app, true);
+                }
+                crate::runtime::ask_release(app, true);
+            }
             Then::PopOut => {
                 let tab = panel().map_or(0, |p| p.tab);
                 // Spec 391 R-27: Chat opens on the thread shown.

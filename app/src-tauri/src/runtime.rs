@@ -3849,9 +3849,18 @@ pub(crate) fn claim_ask_cursor(app: &AppHandle) -> Result<(), String> {
 }
 
 /// A dictation runs (spec 1049 7.6): the native box's ↵ waits while one asked for has had no
-/// phase yet, as the web box's `awaitingPhase`.
+/// phase yet, as the web box's `awaitingPhase`: the microphone's from its click, before the
+/// engine's first status sets `busy` (#1329).
 pub fn dictation_busy(app: &AppHandle) -> bool {
-    lock(app).busy
+    let shared = lock(app);
+    shared.busy || shared.panel.box_mic
+}
+
+/// The box's microphone was clicked and the engine has said nothing yet: Esc then cancels it, as
+/// the web box's does (#1329).
+pub fn mic_starting(app: &AppHandle) -> bool {
+    let shared = lock(app);
+    shared.panel.box_mic && !shared.busy
 }
 
 /// A click on the ask box's microphone (spec 391, R-16, R-23): on the open sheet with nothing

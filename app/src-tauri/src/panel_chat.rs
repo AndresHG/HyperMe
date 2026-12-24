@@ -522,6 +522,7 @@ impl Chat {
         self.failed_ask = None;
         self.info = None;
         self.ask.sending = true;
+        self.ask.failure = None;
         self.ask.clear();
     }
 
@@ -918,6 +919,16 @@ mod tests {
         fresh.asked("Hi", None);
         assert!(fresh.progress(12, "Hello"));
         assert!(!fresh.progress(13, "Other"));
+    }
+
+    /// #1329: why the box's microphone was refused is over once a question is sent.
+    #[test]
+    fn a_question_sent_clears_the_box_s_red_line() {
+        let mut chat = Chat::default();
+        chat.dictation_line("Dictation is not ready yet".into(), true);
+        assert!(chat.ask.failure.is_some());
+        chat.asked("Lunch?", None);
+        assert_eq!(chat.ask.failure, None);
     }
 
     /// Spec 1049 5.5 (a failure is one red line with Retry): an ask that failed restores its
