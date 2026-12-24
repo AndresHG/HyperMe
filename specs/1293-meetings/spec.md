@@ -554,7 +554,7 @@ Slices 1b, 1c and 3 touch sound that dictation uses, or keys: two critics each. 
 **What the first version does without a recognizer during the call.** It only records, and reads afterwards (R-25). So until step 7:
 
 - Nobody hears whether someone speaks. The two silence rows of R-12, the start with nobody (R-53) and the question about the language (R-19) do not run. The language is the one on the card, and the page can change it.
-- This is not a recognizer that failed, and the rules are told so when they are made (`listens`): a meeting bound to a call is asked about at 2 hours and not every 10 minutes. One bound to none, or whose sensor cannot read, still asks every 10 minutes.
+- This is not a recognizer that failed, and the rules are told so when they are made (`listens`): a meeting bound to a call is asked about at 2 hours and not every 10 minutes. One bound to none, or whose sensor cannot read, still asks every 10 minutes. A room, which is never bound, is asked at 2 hours only, as in R-15; without a recognizer its silence asks nothing, so rooms wait for the recognizer.
 - What that can cost: a call left open with nobody in it is recorded until he presses Stop, until the 2-hour question, or until Meet lets go of the microphone. The red sign shows it all that time. **He asked for the notice at 2 minutes and the close at 5 (R-53), so whether the first calls may go without them is his answer, not ours. OPEN 4.**
 - The first call is a short one, with headphones that are connected before it starts. It is an ordinary use of his own app, as O-7: not of his work, with somebody who has agreed, and no session reads it. A test that a session reads waits for the private copy (AC-31).
 
