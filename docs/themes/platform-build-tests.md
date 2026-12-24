@@ -204,11 +204,12 @@ of a public release ([RELEASING.md](../RELEASING.md)); this file links to both.
   failed, or was cancelled with nothing to re-run it, or cancelled again after its re-run, opens
   or adds to it; a green run closes it once every workflow's newest push run on master is green.
   `rerun-cancelled.yml` re-runs a Mac job no runner took for CI, End to end, Look and Rig build
-  (#964), and the nightly App start and Live rig (#1008: the nightly App start of 14 December
-  2026 lost its runner and stayed red); the list is `RERUN_WORKFLOWS` in `scripts/ci-runs-lib.sh`,
+  (#964), the nightly App start and Live rig (#1008: the nightly App start of 14 December
+  2026 lost its runner and stayed red), and Release rehearsal, Update test and Upgrade fixtures (an
+  Update test of 22 December 2026 lost its runner and nobody re-ran it); the list is `RERUN_WORKFLOWS` in `scripts/ci-runs-lib.sh`,
   which also holds the job rule both scripts read. `scripts/ci-wiring.sh`, in CI, fails when a
-  workflow on push to master, or on a schedule (a nightly runs on master too), is left out of
-  either list or followed by no report, or a `scripts/test-*.sh` is run by no workflow.
+  Mac workflow on push to master, on a schedule (a nightly runs on master too) or on pull requests
+  is left out of either list, or a master one is followed by no report, or a `scripts/test-*.sh` is run by no workflow.
   A Mac job "no runner took" is GitHub's arm64 capacity, not the repository (#1017): such jobs
   carry GitHub's annotation "The job was not acquired by Runner of type hosted even after
   multiple attempts" and are cancelled at exactly 15 minutes of queue time, whatever the job's
@@ -699,10 +700,10 @@ the run's first attempt, only in the newest CI run of its branch, and never besi
 failure (the CI gate aside, which fails on it). A second cancel fails that workflow with the
 job named, and the run stays red, in the morning report and on the tracking issue (#977). It
 covers End to end, Look and Rig build too since #977. It holds `actions: write` and no secret, and runs only the
-default branch's script. Two limits: a run someone cancelled by hand while its Mac jobs still
-waited looks the same and is re-run (Mac minutes only, never a green); and whether GitHub starts
-it again when the re-run, made with the workflow's own token, finishes is not known until the
-first real case, so a second cancel may show only as CI's red gate. Try it on a recorded run with its script and a `gh` that only prints
+default branch's script. A run that ended `cancelled` is left alone: GitHub ends a run `failure` when it
+gave a job no runner, and `cancelled` when a person or a newer push stopped it, although the jobs
+look the same (two runs cancelled by hand on 22 December 2026 were re-run before this). GitHub does start it
+again when the re-run it made finishes (run 51117907985), so a second loss is named. Try it on a recorded run with its script and a `gh` that only prints
 `run rerun`: `GH=<that gh> REPO=AndresHG/HyperMe sh scripts/ci-rerun-cancelled.sh <run id>`. That `macos-latest`, `macos-26` and `macos-15` share that pool, and only the Intel
 labels do not, is observed from the queued jobs on 8 December 2026, not checked against
 GitHub's documentation; the Intel labels test another architecture than the one we ship.
