@@ -15,14 +15,14 @@ The look also makes the cut in memory and searches what is left. Whatever still 
 
 | On the card | What it is | Chosen by the user |
 | --- | --- | --- |
-| **Goes** | The fact's line on every page, and all the log has of it: each version of the line, its exact words, search words, names, source | No: it is what Forget means |
+| **Goes** | The fact's line on every page, each shown with what it says there, since the user may have written in one; and all the log has of it: each version of the line, its exact words, search words, names, source | No: it is what Forget means |
 | **Goes** | The same fact when it was told or learned before and taken back since: it is on no page, and only the log has it | No, but counted |
 | **Goes** | The source's exact words of another fact, saved or waiting, when they are the same passage or hold this fact's words; and its source's title, when that holds them. That fact stays, and shows "(forgotten)" in their place | No, but each fact is shown by its words |
 | **Goes** | A fact that waits for a yes with the same words about the same one | No, but counted |
 | **Goes** (part 2) | In the log of commands, the row of the command that told it: words, field, fields, steps, search text, link and Undo. The row stays, with its label and outcome | No, but shown |
 | **May go too** (part 2) | Other commands, dictations with their sound, ground-truth samples, single chat questions with their answer, and to-dos that hold the words, each with its date and words | Yes, each one (Q-D) |
-| **Stays, and is named** | The user's own text with the same words; another fact that says the same; the version this one replaced, in History; anything else the search above finds; a page that had it and is not in the folder now | – |
-| **Stays, and is said in one line** | The mail or meeting it came from; what was already sent, mails written, backups, old copies of a sync service (R-19); the same thing said in other words, which is not looked for | – |
+| **Stays, and is named** | The user's own text with the same words; another fact that says the same; what HyperMe's own log still has, a page's old text for one; anything else the search above finds; a page that had it and is not in the folder now | – |
+| **Stays, and is said in one line** | What this fact replaced, which is another one and stays in History; files in the folder that are no pages of HyperMe's; the mail or meeting it came from; what was already sent, mails written, backups, old copies of a sync service (R-19); the same thing said in other words, which is not looked for | – |
 
 **What "holds the words" means.** The text, folded as a name is (case, accents and marks do not count, and a link counts as what it shows), has the fact's words, in any of its versions, or its source's exact words, as a run of whole words. **Fewer than three words are never looked for**, neither the fact's nor the source's: "is out" or "yes, agreed" would name half of everything. Below that, another fact's source words go only when they are the same passage of the same piece. The card says that short words were not looked for elsewhere.
 No model is asked, so something said in other words is not found, and the card says it.
@@ -39,7 +39,7 @@ In the log it is a change with no edits: `Change { struck, forgot }`. `Forgot` h
 2. What waits (`knowledge.sqlite3`, `secure_delete` on) is erased. The fact itself is still there, so after a stop here the same card can be made again.
 3. The change goes into the log. From here `recover` finishes it.
 4. The lines on other pages go. Then the line at home, **only if no other page has the fact any more**. A line edited in between has another mark: it stays, and so does the one at home, so that the fact is still in Learned and can be forgotten again.
-5. If no page has it, the log is written anew, whole and swapped at once. If one does, the log stays as it is.
+5. If it is at home nowhere any more, the log is written anew, whole and swapped at once. Otherwise the log stays as it is. A line that came back on another page during a stop does not keep the log: the fact is not in Learned then, and could not be forgotten again.
 6. It is marked done, with the pages that still have it.
 
 **What is taken from the log.** The fact's details. Its edits stay in their place **without their lines**: a merge is known by its first edit, and the fact another one replaced by the edit before it, so none may go or move. Its line in the whole text of a page that a merge took away or made, by the same `page::apply` that takes it off a page. A line of the log that had nothing of it is copied byte for byte.
@@ -78,4 +78,8 @@ Parts of AC-8, in `kb_forget`:
 
 Architect: CHANGE FIRST, 9 findings. Critic: FIX FIRST, 5. All are answered above. The first draft searched again after the yes; cleared unrelated commands and facts by short source words; took a line whose date was edited for the one shown; let the home line go while a copy stayed, after which the fact could not be forgotten; left the words with a fact that waits, which wrote them back when accepted; and missed a fact told, undone and told again.
 
-**Left for later, as issues:** forgetting a fact that is on no page and was not told again; fields of a newer version in a log line that is written anew.
+A critic of the code (FIX FIRST, 6) found that a line the user had written in went without its words being shown; that the same words of another, whose page was not there, were taken for this fact's; and that a line that came back after the one at home had gone left the words in the log for good.
+
+**Before part 2 is wired:** what a recovery could not take away has to be said to the user; today it is dropped. When a page cannot be read then, the log is kept whole, and that has to be said too.
+
+**Left for later, as issues:** the fingerprint after a merge is undone; a log that can be added to and not replaced; forgetting a fact that is on no page and was not told again; fields of a newer version in a log line that is written anew.
