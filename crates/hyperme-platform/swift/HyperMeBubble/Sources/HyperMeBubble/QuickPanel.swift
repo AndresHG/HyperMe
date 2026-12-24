@@ -90,6 +90,7 @@ final class QuickPanelAskCell: NSTextFieldCell {
 
     override func drawingRect(forBounds rect: NSRect) -> NSRect {
         var r = super.drawingRect(forBounds: rect)
+        guard rect != placed else { return r }
         r.origin.x += Self.leading
         r.size.width = max(r.width - Self.leading - Self.trailing, 0)
         // The same room above and below at every height: `fitAsk` makes the box as tall as its
@@ -100,19 +101,28 @@ final class QuickPanelAskCell: NSTextFieldCell {
 
     static let lineHeight = ceil(NSLayoutManager().defaultLineHeight(for: .systemFont(ofSize: Tokens.Text.body)))
 
+    /// The rectangle the editor is being placed in, which already has the insets: a macOS that
+    /// asks for its `drawingRect` on the way must not take them twice. Not a flag: a click stays
+    /// in `super.edit` until the mouse is up, and the box may be laid out meanwhile.
+    private var placed: NSRect?
+
     /// AppKit hands the editor the whole box: the text would move as the cursor comes, and a long
     /// line run under the microphone.
     override func edit(withFrame rect: NSRect, in view: NSView, editor: NSText, delegate: Any?, event: NSEvent?) {
-        super.edit(
-            withFrame: drawingRect(forBounds: rect), in: view, editor: editor, delegate: delegate, event: event)
+        let text = drawingRect(forBounds: rect)
+        placed = text
+        defer { placed = nil }
+        super.edit(withFrame: text, in: view, editor: editor, delegate: delegate, event: event)
     }
 
     override func select(
         withFrame rect: NSRect, in view: NSView, editor: NSText, delegate: Any?, start: Int, length: Int
     ) {
+        let text = drawingRect(forBounds: rect)
+        placed = text
+        defer { placed = nil }
         super.select(
-            withFrame: drawingRect(forBounds: rect), in: view, editor: editor, delegate: delegate, start: start,
-            length: length)
+            withFrame: text, in: view, editor: editor, delegate: delegate, start: start, length: length)
     }
 }
 
