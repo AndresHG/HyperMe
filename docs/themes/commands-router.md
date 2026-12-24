@@ -157,6 +157,8 @@ Not here: the tools a command calls on a connector
   and a fit model in `[models.agent]`; `commands::stages` then offers it to a Commands model with a measured score alone, after a keyword hit or in the joined call.
   The fallback, the rescue and the split path send the requests they always sent. Only then does a spoken question meet the router before Chat, and one that
   comes to no command is asked in Chat, never shown as an error.
+- The engine is given back once the agent's request is stored (`Questions::goes_on`): a dictation records and pastes while it works. A card in its place lets
+  the answer end in Chat (`chats::replace_card_answer`); closing the card stops it (`chats::cancel_card_answer`). Chat's own answers keep the engine as before.
 - The agent runs only on a model whose prices the catalogue has, since its 25 cent stop cannot work without them (spec 922, R-47).
 - The one answer slot is taken, and an answer card's stream is cancelled, under the panel's lock
   that shows or closes the card; a stream's updates show only while it holds the slot. Lock order

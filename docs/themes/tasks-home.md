@@ -97,7 +97,8 @@ the Commands page's content ([commands-router.md](commands-router.md)), and the 
   while it is open ([#400](https://github.com/AndresHG/hyperme/issues/400)).
 - The agent's threads (spec 922, R-22) carry a mark, a label (clean or private) and the accounts read, stored before each read. Every way to ask in one goes to
   the agent's model (`chats::answer_any`), never to Chat's; there is no Switch model, and its text is plain, with no live link. A thread from before the mark
-  counts as private, from accounts not known.
+  counts as private, from accounts not known. What HyperMe adds under an answer (`Turn::note`: an account not read, a partial list) shows with it and is
+  never sent in a follow-up. Disconnecting an account deletes the threads that read it.
 - Sheets: the order they opened decides both which one Esc closes and which one is drawn on
   top (`Sheet`'s stack). A page's own keys under a sheet check `onTopSheet` before acting; a
   question meant to sit over another sheet opens only once that sheet shows

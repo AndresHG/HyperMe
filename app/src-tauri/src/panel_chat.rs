@@ -875,7 +875,7 @@ mod tests {
         // known as the agent's) is never a link.
         assert!(c.progress(9, "Looking at your calendar: https://a.b"));
         assert!(last(&c).links.is_empty() && !last(&c).plain);
-        assert_eq!(c.intent("pending/link:0", "open"), Act::Nothing);
+        assert_eq!(c.intent("turn:pending/link:0", "open"), Act::Nothing);
         assert!(c.progress(9, "Lunch"));
         assert_eq!(last(&c).answer.as_deref(), Some("Lunch"));
         assert_eq!(last(&c).state, "streaming");

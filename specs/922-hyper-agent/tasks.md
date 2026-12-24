@@ -27,8 +27,8 @@ Checked on `master` at 2f28a8c.
 | Text from outside | `sync::Fence` | Used as it is |
 | A model marked as fit | `CommandScore` in `config/providers.rs` | The same shape for the agent; the rig's config marks its stand-in |
 
-No new crate. New: the module `agent` in `hyperme-core`, the tool, the switch, the "set a model" card, three columns of `chat_threads` (mark, label, sources) and one of `chat_turns` (the ids of the items an answer used, so its
-links survive a restart).
+No new crate. New: the module `agent` in `hyperme-core`, the tool, the switch, the "set a model" card, three columns of `chat_threads` (mark, label, sources) and two of `chat_turns` (the ids of the items an answer used, so its
+links survive a restart, and HyperMe's own note under it, which no model gets).
 
 ## Three pull requests
 
@@ -57,7 +57,7 @@ Each has its tests first, leaves the app working, and gets a clean-context revie
   changes: it also names the setting (R-7).
 - The mark, the label and the source are stored before the first read. A follow-up runs on the agent's model; there is no Switch model.
 - If a request also needs what it cannot reach yet (mail, tickets, the web, a change), it says so in one sentence and offers nothing.
-- Until slice 7, a change the model asks for ends in a sentence that says Hyper cannot do that yet. A request a limit stopped says so, and
+- Until slice 7 only reads are offered, so the model cannot ask for a change; its instructions tell it to say what it cannot do yet. A request a limit stopped says so, and
   names what was read and what failed (R-9).
 - An account that fails is named in the answer. A second "Hyper, …" replaces the card; the first answer is in Chat.
 - Rig pieces: several scripted replies in a row for one request; `fullText` honoured by the Google stand-in's `list_events`.
@@ -66,10 +66,14 @@ Each has its tests first, leaves the app working, and gets a clean-context revie
 
 **Cut in three** (24 December 2026), because the whole passes 1,500 lines apart from tests:
 
-- 1c-1: the door, the calendar read, the three columns and the one of the turns, and the app wiring: spoken, typed in the box, a follow-up, Regenerate. Steps show as lines
+- 1c-1: the door, the calendar read, the three columns and the two of the turns, and the app wiring: spoken, typed in the box, a follow-up, Regenerate. Steps show as lines
   of the answer card. The switch is in the config file only.
-- 1c-2: the card (the steps, what was used with its links, "Didn't understand" with the setting's name) and the switch in Settings.
-- 1c-3: the two rig pieces, the E2E tests, the page's image, the live check, and the `fullText` line of `test_account.rs`. **No model gets the fit mark before 1c-3 is
+- 1c-2: the card (the steps, what was used with its links, "Didn't understand" with the setting's name) and the switch in Settings. Tests by name:
+  `pages::agent_answer_is_plain` (AC-15; a step line and an answer with a URL, in a new thread too), `tauri_conf::csp_is_closed` (AC-15), and
+  `agent_follow_up_refused_when_off` and `agent_switch_model_refused`, through the app's own commands.
+- 1c-3: the two rig pieces, the E2E tests, the page's image, the live check, and the `fullText` and `orderBy` lines of `test_account.rs`. Tests by name:
+  `e2e::agent_whole_day_question_asks_no_model` (door open), `agent_slow_account_is_named` (8 s for each account, paused time) and
+  `e2e::agent_first_answer_kept_when_replaced`. **No model gets the fit mark before 1c-3 is
   green**, so the switch alone opens nothing until a machine has run it.
 
 ## Not in slice 1
