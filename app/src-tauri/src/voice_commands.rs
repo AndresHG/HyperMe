@@ -408,9 +408,6 @@ pub(crate) fn words_unkept(said: &Said) -> bool {
     unkept(Some(said)).is_some()
 }
 
-/// How long the done card offers ⌘Z (spec 92, T-3).
-pub const UNDO_FOR: Duration = Duration::from_secs(5);
-
 /// A command being worked out: if the engine drops it before it is decided (Esc on the pill,
 /// or the engine's backstop), it still ends, dropped, in one command log row (review of PR
 /// 365). Disarmed once the command has ended or gone on another way.

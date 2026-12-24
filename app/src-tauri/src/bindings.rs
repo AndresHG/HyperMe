@@ -194,6 +194,7 @@ pub fn events<R: tauri::Runtime>() -> Builder<R> {
             crate::events::PillHidden,
             crate::events::Card,
             crate::events::CardKeys,
+            crate::events::CardTime,
             crate::events::ChatProgress,
             crate::events::Level,
             crate::events::OnboardingLevel,

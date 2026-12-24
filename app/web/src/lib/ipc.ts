@@ -40,6 +40,7 @@ const channels = {
   'pill-hidden': events.pillHidden,
   card: events.card,
   'card-keys': events.cardKeys,
+  'card-time': events.cardTime,
   'sheet-key': events.sheetKey,
   'ask-text': events.askText,
   'edit-text': events.editText,

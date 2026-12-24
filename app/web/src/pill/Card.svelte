@@ -3,13 +3,15 @@
   // (docs/UX.md, "Alerts") or an answer (spec 271, R-1 to R-4; docs/ux/chat.svg). Heights match
   // pill.rs (CARD_*), so the panel fits it exactly. It never takes focus, so it is answered with
   // a click; the keys each button names come with the card keys.
-  import { commands, type Card } from '../lib/ipc';
+  import { commands, type Card, type Payload } from '../lib/ipc';
   import DraftPanel from './DraftPanel.svelte';
 
   // `keys` (card keys, owner 29 November 2026): `held` while the card answers to ↵ and Esc,
   // `click` once the user typed in their app (or the card rose mid-typing), `unavailable` when
   // keys cannot be held. Unknown until Rust says.
-  let { card, keys = null }: { card: Card | null; keys?: string | null } = $props();
+  // `time` (issue 1361): how long a card that leaves by itself still has, for the line it fills.
+  let { card, keys = null, time = null }: { card: Card | null; keys?: string | null; time?: Payload<'card-time'> | null } = $props();
+  const line = $derived(card?.kind === 'command' && time?.serial === card.serial ? time : null);
   const held = $derived(keys === 'held');
   const hint = $derived(keys === 'click' ? 'Click to confirm' : keys === 'unavailable' ? 'Keys need Accessibility · click' : '');
   // Spec 27, slice 6: the key each command step's main button answers to (pill.rs Card::keys).
@@ -134,12 +136,21 @@
       {#if hint}<span class="hint">{hint}</span>{/if}
     </div>
   {/if}
+  {#if line}
+    <!-- Issue 1361, AC-2: a step a second, by transform alone; Rust says when it stops or goes on. -->
+    {#key line}
+      <i
+        class="time-left" class:running={line.running} aria-hidden="true"
+        style:--used={1 - line.left_ms / line.total_ms} style:--left="{line.left_ms}ms" style:--steps={Math.max(1, Math.ceil(line.left_ms / 1000))}
+      ></i>
+    {/key}
+  {/if}
 </div>
 {/if}
 
 <style>
   .card {
-    width: 100%; height: 100%; padding: var(--space-5); border-radius: var(--radius-sheet);
+    position: relative; width: 100%; height: 100%; padding: var(--space-5); border-radius: var(--radius-sheet);
     background: var(--color-pill-bg); box-shadow: inset 0 0 0 1px var(--color-pill-border-strong); color: var(--color-pill-label);
     font: var(--text-callout) var(--font-system); overflow: hidden;
   }
@@ -189,6 +200,9 @@
   button.more { flex: none; height: 20px; padding: 0; background: none; color: var(--color-pill-accent-text); font-weight: 400; }
   /* docs/DESIGN.md, "Behaviour", in the pill's dark tokens: a disabled button keeps the card's
      button fill (never the accent) and shows its label in the tertiary colour (issue 525). */
+  .time-left { position: absolute; left: 0; bottom: 0; width: 100%; height: 2px; background: var(--color-pill-accent-text); transform: scaleX(var(--used)); transform-origin: left; }
+  .time-left.running { animation: fill var(--left) steps(var(--steps)) forwards; }
+  @keyframes fill { to { transform: scaleX(1); } }
   button:disabled { color: var(--color-pill-label-tertiary); cursor: default; }
   button.main:disabled { background: var(--color-pill-hover); }
 </style>

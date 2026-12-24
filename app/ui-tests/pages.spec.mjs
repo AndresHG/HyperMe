@@ -3441,6 +3441,39 @@ test('pill-answer-card', async ({ page }) => {
   expect(await page.evaluate(() => window.__mockCalls)).toContain('answer_retry');
 });
 
+// Issue 1361 AC-2, AC-4: a done card shows the time it has left as a line that fills a step a
+// second and is full at the end; it stops where Rust says and goes on; a card that waits for an
+// answer, or another card's time, shows none.
+test('pill-time-line', async ({ page }) => {
+  await open(page, 'pill.html', { width: 360, height: 40 + 24 + 20 + 42 });
+  const command = (over) => ({ kind: 'command', serial: 3, step: 'done', title: 'Added', lines: ['Check the mark · today'], main: 'Undo', options: [], second: null, attention: null, similar: [], note: null, ...over });
+  const time = (over) => ({ serial: 3, left_ms: 10000, total_ms: 10000, running: true, ...over });
+  const line = page.locator('#card .time-left');
+  const filled = () => line.evaluate((el) => Number(new DOMMatrix(getComputedStyle(el).transform).a.toFixed(2)));
+  const at = (ms) => line.evaluate((el, ms) => { const [run] = el.getAnimations(); run.pause(); run.currentTime = ms; }, ms);
+  await page.evaluate((c) => window.__mockEmit('card', c), command({}));
+  await expect(line).toHaveCount(0);
+
+  await page.evaluate((t) => window.__mockEmit('card-time', t), time({}));
+  for (const [ms, wanted] of [[0, 0], [900, 0], [1100, 0.1], [9900, 0.9], [10000, 1]]) {
+    await at(ms);
+    expect(await filled(), `${ms} ms`).toBe(wanted);
+  }
+
+  await page.evaluate((t) => window.__mockEmit('card-time', t), time({ left_ms: 6000, running: false }));
+  expect(await line.evaluate((el) => el.getAnimations().length)).toBe(0);
+  expect(await filled()).toBe(0.4);
+  await expect(page).toHaveScreenshot('pill-time-line.png');
+  expect(await layoutProblems(page)).toEqual([]);
+
+  await page.evaluate((t) => window.__mockEmit('card-time', t), time({ left_ms: 6000 }));
+  await at(1100);
+  expect(await filled()).toBe(0.5);
+
+  await page.evaluate((c) => window.__mockEmit('card', c), command({ serial: 4, step: 'confirm', main: 'Create' }));
+  await expect(line).toHaveCount(0);
+});
+
 // #539 AC-1, AC-3, AC-6 (spec 27, R-15 and R-23 as amended 5 December 2026): a command's done
 // card shows Undo as a plain button (no highlighted one), still ⌘Z; the "didn't understand" card
 // for named words the model read as dictation shows the words, Try again (↵, the main button) and

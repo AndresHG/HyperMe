@@ -660,6 +660,7 @@ export const events = {
 	askText: makeEvent<AskText, AskText>("ask-text"),
 	card: makeEvent<Card_Serialize, Card_Deserialize>("card"),
 	cardKeys: makeEvent<CardKeys, CardKeys>("card-keys"),
+	cardTime: makeEvent<CardTime, CardTime>("card-time"),
 	chatProgress: makeEvent<ChatProgress, ChatProgress>("chat://progress"),
 	connectorApproval: makeEvent<ConnectorApproval_Serialize, ConnectorApproval_Deserialize>("connector-approval"),
 	connectorApprovalClosed: makeEvent<ConnectorApprovalClosed, ConnectorApprovalClosed>("connector-approval-closed"),
@@ -897,6 +898,17 @@ export type CardLine = {
 	mark: string,
 	/**  `due`, `unblocked` or empty: the page's colour for the mark and the line's dot. */
 	tone: string,
+};
+
+/**
+ *  How long the card `serial` still has before it leaves by itself (issue 1361), for the line
+ *  along its bottom: sent when the card shows, and when the time stops, goes on or starts again.
+ */
+export type CardTime = {
+	serial: number,
+	left_ms: number,
+	total_ms: number,
+	running: boolean,
 };
 
 /**  The morning card or an alert, shown in the pill's place. */
@@ -1183,7 +1195,7 @@ export type CommandRow_Serialize = {
 
 /**  Where a voice command's card is (spec 27, slice 6). macOS only, like the command handler. */
 export type CommandStep = 
-/**  Saved: Undo (⌘Z) for 5 seconds (R-13, R-15). */
+/**  Saved: Undo (⌘Z) for 10 seconds (R-13, R-15). */
 "done" | 
 /**  Undone: Paste as text (↵) (R-15). */
 "undone" | 

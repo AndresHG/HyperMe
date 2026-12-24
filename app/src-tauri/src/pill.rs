@@ -873,7 +873,7 @@ fn thousands(n: u64) -> String {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, specta::Type)]
 #[serde(rename_all = "lowercase")]
 pub enum CommandStep {
-    /// Saved: Undo (⌘Z) for 5 seconds (R-13, R-15).
+    /// Saved: Undo (⌘Z) for 10 seconds (R-13, R-15).
     Done,
     /// Undone: Paste as text (↵) (R-15).
     Undone,
@@ -1574,6 +1574,19 @@ pub fn shows_command(card: Option<&Card>, serial: u64) -> bool {
     matches!(card, Some(Card::Command(view)) if view.serial == serial)
 }
 
+/// Whether the done card `serial` leaves now that its time is up (issue 1361, AC-6): only while it
+/// is the card on the panel and still has its step, so another card that took its place, or an
+/// Undo under way, is left alone; and never in the middle of a dictation.
+#[cfg(target_os = "macos")]
+pub fn done_card_leaves(
+    card: Option<&Card>,
+    current: Option<u64>,
+    dictating: bool,
+    serial: u64,
+) -> bool {
+    !dictating && current == Some(serial) && shows_command(card, serial)
+}
+
 /// What a key on a card does.
 #[cfg(target_os = "macos")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1898,12 +1911,13 @@ impl Card {
     /// edit's text (spec 151, review of PR 324), a draft's Edit form (spec 381), nor a Draft's
     /// preview or its writing and saving states, which hold text he would lose (spec 577 R-14).
     /// The other draft panel states (read first, saved, failed, drafts off, nothing saved) keep
-    /// the linger.
+    /// the linger. A done card has its own time (issue 1361).
     #[cfg(target_os = "macos")]
     pub fn lingers(&self) -> bool {
         match self {
             Card::Alert(alert) => alert.copy.is_none(),
             Card::Command(view) if view.draft.as_ref().is_some_and(|d| d.editing) => false,
+            Card::Command(view) if view.step == CommandStep::Done => false,
             Card::Command(view) => {
                 !(view.sheet_frame && (view.draft.is_some() || view.working.is_some()))
             }
@@ -4441,6 +4455,45 @@ mod draft_card_tests {
             assert!(Card::Command(view.clone()).lingers(), "{}", view.title);
         }
         assert!(ticket().lingers());
+    }
+
+    /// Issue 1361 AC-6: the end of a done card's time closes that card only. An alert that rose at
+    /// that moment, another command's card, an Undo under way and a dictation are left alone.
+    #[test]
+    fn ac6_1361_a_done_cards_time_closes_only_its_own_card() {
+        let mut view = view_of(ticket());
+        view.step = CommandStep::Done;
+        view.serial = 7;
+        let done = Card::Command(view.clone());
+        assert!(!done.lingers(), "its own time, not the linger's");
+        assert!(done_card_leaves(Some(&done), Some(7), false, 7));
+
+        assert!(
+            !done_card_leaves(Some(&done), Some(7), true, 7),
+            "a dictation"
+        );
+        assert!(
+            !done_card_leaves(Some(&done), None, false, 7),
+            "an Undo under way"
+        );
+        view.serial = 8;
+        let next = Card::Command(view);
+        assert!(
+            !done_card_leaves(Some(&next), Some(8), false, 7),
+            "another command"
+        );
+        let alert = Card::Alert(AlertView {
+            title: "Due now".to_owned(),
+            detail: "Call Ana".to_owned(),
+            action: "Open Today".to_owned(),
+            link: None,
+            copy: None,
+        });
+        assert!(
+            !done_card_leaves(Some(&alert), Some(7), false, 7),
+            "an alert"
+        );
+        assert!(!done_card_leaves(None, Some(7), false, 7), "no card");
     }
 
     /// Spec 577 AC-6 (R-7c, R-7d, R-7e): a Draft that finishes during a dictation, or with

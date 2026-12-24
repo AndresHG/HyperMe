@@ -15,6 +15,7 @@ use hyperme_core::dictation::{
 use hyperme_core::dictionary::Dictionary;
 use hyperme_core::fallback::{FallbackStreak, LimitSpell};
 use hyperme_core::microphones::{MuteSettings, Muting};
+use hyperme_core::time_left::{Line, Next, Now, TimeLeft, UNDO_FOR};
 use hyperme_core::trace::{self, TimingSink, TraceSink};
 use hyperme_core::traits::{
     DictationId, Error, ErrorKind, History, Inserter, TimingLine, TimingLog,
@@ -76,6 +77,8 @@ struct Shared {
     traces: Option<Arc<TraceStore>>,
     /// A dictation or retry is in progress: from its first status until Idle.
     busy: bool,
+    /// How many dictations and retries have begun, so one that is over between two looks is seen.
+    dictations: u64,
     /// The dictation Home asked to retry, while that retry runs (spec 98, R-16).
     home_retry: Option<DictationId>,
     /// History is on in the config (spec 98, R-19).
@@ -304,6 +307,7 @@ pub fn start(app: &AppHandle, menu: TrayMenu) {
         timing_on,
         traces,
         busy: false,
+        dictations: 0,
         home_retry: None,
         history_enabled: self::config(app).map_or(true, |config| config.history.enabled),
         dictionary: None,
@@ -2964,36 +2968,110 @@ fn arm_command_card(
         crate::event_card::spawn_clashes(app, base, plan);
     }
     if done {
-        // A done card offers ⌘Z for five seconds, then goes (R-13), unless another card has
-        // taken its place since.
-        let shown = lock(app).generation;
-        let app = app.clone();
-        tauri::async_runtime::spawn(async move {
-            tokio::time::sleep(crate::voice_commands::UNDO_FOR).await;
-            // Not in the middle of a dictation that left the card on screen (issue 561): it
-            // goes once the dictation is over.
-            let expired = loop {
-                let busy = {
+        watch_done_card(app, serial);
+    }
+}
+
+/// The time of the done card `serial`, just shown (issue 1361): one wake a second while it is up,
+/// which moves nothing but tells the page's line when it stops or goes on, lets the keys go in
+/// their time, and closes the card at the end. What to do is [`TimeLeft`]'s to say.
+fn watch_done_card(app: &AppHandle, serial: u64) {
+    /// The panel as the card's time needs it, read under one lock.
+    struct Seen {
+        up: bool,
+        dictating: bool,
+        dictations: u64,
+        awaited: bool,
+    }
+    let app = app.clone();
+    let seen = move |app: &AppHandle| {
+        let shared = lock(app);
+        Seen {
+            up: pill::done_card_leaves(shared.card.card(), shared.command.current(), false, serial),
+            dictating: shared.busy,
+            dictations: shared.dictations,
+            awaited: shared.panel.card_message.is_some() || draft_parked(&shared),
+        }
+    };
+    let first = seen(&app);
+    if !first.up {
+        // A dictation began before it could show: what was done stays done, and what is on the
+        // panel is not this card's to close.
+        if let Some(step) = lock(&app).command.take_for(serial) {
+            crate::voice_commands::dropped(&app, step);
+        }
+        return;
+    }
+    tauri::async_runtime::spawn(async move {
+        // The pointer is read with no lock held: it waits for the main thread.
+        let now = |app: &AppHandle, dictating: bool, awaited: bool| Now {
+            at: Instant::now(),
+            dictating,
+            awaited,
+            pointer: pointer_on_pill(app),
+        };
+        let tell = |app: &AppHandle, line: Line| {
+            let ms = |time: Duration| u32::try_from(time.as_millis()).unwrap_or(u32::MAX);
+            let _ = events::CardTime {
+                serial,
+                left_ms: ms(line.left),
+                total_ms: ms(line.total),
+                running: line.running,
+            }
+            .emit_to(app, PILL);
+        };
+        let (mut time, line) = TimeLeft::new(UNDO_FOR, now(&app, false, false));
+        tell(&app, line);
+        let mut dictations = first.dictations;
+        loop {
+            let Seen {
+                up,
+                dictating,
+                dictations: so_far,
+                awaited,
+            } = seen(&app);
+            if !up {
+                return;
+            }
+            // A dictation shorter than a wait counts as one too.
+            let missed = !dictating && so_far != dictations;
+            dictations = so_far;
+            let before = missed.then(|| time.ask(now(&app, true, awaited)));
+            let answer = time.ask(now(&app, dictating, awaited));
+            if answer.let_keys_go || before.is_some_and(|b| b.let_keys_go) {
+                let released = {
                     let mut shared = lock(&app);
-                    if shared.command.current() != Some(serial) || shared.generation != shown {
-                        break None;
+                    let mine = pill::shows_command(shared.card.card(), serial)
+                        && shared.card.keys().holding();
+                    if mine {
+                        shared.card.keys().let_go();
                     }
-                    if !shared.busy {
-                        // Serial-checked above: the done card's own step, its ⌘Z time over.
-                        break shared.command.take();
-                    }
-                    true
+                    mine
                 };
-                if busy {
+                if released {
+                    let _ = events::CardKeys("click".to_owned()).emit_to(&app, PILL);
+                }
+            }
+            if let Some(line) = answer.line {
+                tell(&app, line);
+            }
+            match answer.next {
+                Next::Wait(wait) => tokio::time::sleep(wait).await,
+                Next::Leave => {
+                    settle_when(&app, |shared| {
+                        pill::done_card_leaves(
+                            shared.card.card(),
+                            shared.command.current(),
+                            shared.busy,
+                            serial,
+                        )
+                    });
+                    // Still up only when a dictation began just now: its end is waited for.
                     tokio::time::sleep(BUSY_POLL).await;
                 }
-            };
-            if let Some(step) = expired {
-                crate::voice_commands::dropped(&app, step);
-                settle(&app);
             }
-        });
-    }
+        }
+    });
 }
 
 /// What a command card's answer leads to: the next card, or the card goes.
@@ -4676,7 +4754,7 @@ fn watch_sheet_idle(app: &AppHandle, generation: u64) {
             let dictating = lock(&app).busy;
             // Spec 1049 R-8: the native panel's idle clock waits during a drag of Hyper and while
             // the pointer is over it.
-            let held = pointer_over_pill(&app) || crate::quick_panel::mac::holds_idle(&app);
+            let held = pointer_on_pill(&app).is_some() || crate::quick_panel::mac::holds_idle(&app);
             match idle(quiet, dictating || held) {
                 Idle::Wait(next) => wait = next,
                 Idle::Touched(next) => {
@@ -4702,16 +4780,17 @@ fn watch_sheet_idle(app: &AppHandle, generation: u64) {
     });
 }
 
-/// Whether the pointer is over the pill's panel now, in physical pixels on both sides.
-fn pointer_over_pill(app: &AppHandle) -> bool {
+/// Where the pointer is while it is over the pill's panel, in physical pixels on both sides.
+fn pointer_on_pill(app: &AppHandle) -> Option<(f64, f64)> {
     let (Ok(pointer), Some(window)) = (app.cursor_position(), app.get_webview_window(PILL)) else {
-        return false;
+        return None;
     };
     let (Ok(at), Ok(size)) = (window.outer_position(), window.outer_size()) else {
-        return false;
+        return None;
     };
+    let pointer = (pointer.x, pointer.y);
     crate::sheet_panel::inside(
-        (pointer.x, pointer.y),
+        pointer,
         hyperme_core::geometry::Rect {
             x: f64::from(at.x),
             y: f64::from(at.y),
@@ -4719,6 +4798,7 @@ fn pointer_over_pill(app: &AppHandle) -> bool {
             height: f64::from(size.height),
         },
     )
+    .then_some(pointer)
 }
 
 /// Tells Home how a retry it asked for is going, and that the history changed after any other
@@ -4727,7 +4807,9 @@ fn follow_for_home(app: &AppHandle, status: &Status) {
     use crate::home::{RetryEvent, RetryUpdate, retry_update};
     let retrying = {
         let mut shared = lock(app);
-        shared.busy = *status != Status::Idle;
+        let busy = *status != Status::Idle;
+        shared.dictations += u64::from(busy && !shared.busy);
+        shared.busy = busy;
         shared.home_retry
     };
     let Some(id) = retrying else {

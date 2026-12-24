@@ -1378,17 +1378,12 @@ mod tests {
 
     /// Spec 577 AC-7 (R-8, R-8a): the command step is taken to replace its card only through
     /// `take_step`, which parks a Draft on its way back or on screen. Any other raw take is a
-    /// named site: the done card's timer (serial-checked) and a second Draft asked for (the open
-    /// one shown again). A new raw take elsewhere fails here.
+    /// named site: a second Draft asked for (the open one shown again). A new raw take elsewhere fails here.
     #[test]
     fn ac7_577_the_command_step_is_taken_only_where_it_cannot_drop_a_draft() {
         let squash = |text: &str| text.split_whitespace().collect::<String>();
         let runtime = include_str!("runtime.rs");
-        let allowed = [
-            ("fn take_step(", 1),
-            ("fn arm_command_card(", 1),
-            ("pub fn draft_asked(", 1),
-        ];
+        let allowed = [("fn take_step(", 1), ("pub fn draft_asked(", 1)];
         let total = squash(runtime).matches("command.take()").count();
         let mut named = 0;
         for (head, count) in allowed {
