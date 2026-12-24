@@ -1185,6 +1185,7 @@ report_check panel_menu_keys menu_keys_verdict "${menu_keys:-$work/menu-keys}"
 #             between a field letting go and the key passing back), a dictation is only copied:
 #             the fixture's field stays empty (issue 561)
 #   late/     no panel: the fixture is busy for 1.2 s when the ⌘V comes, and still gets the words (#1390)
+#   quit/     no panel: the app is asked to quit right after a paste; the clipboard is back (#1390)
 ask_box="$work/ask-box"
 data_dir="$work/ask-box/data"
 if [ -n "${RIG_READER:-}" ] && HYPERME_NO_WALKTHROUGH=1 start_app ask-box "data_dir = \"$data_dir\"
@@ -1196,7 +1197,7 @@ delay_ms = 120
 text = \"$cleaned\"
 [[tasks]]
 title = \"Water the plants\""; then
-  mkdir -p "$ask_box"/{focus,release,box,escape,outside,paste,busy,key,late} "$work/panel"
+  mkdir -p "$ask_box"/{focus,release,box,escape,outside,paste,busy,key,late,quit} "$work/panel"
   if until_n 30 bubble_up; then
     sleep "$SETTLED_S" # #1221
     until_n 10 bubble_up || say "#   run 2e: no bubble window of the app on screen 10 s after the wait"
@@ -1430,6 +1431,37 @@ title = \"Water the plants\""; then
     fx "slow-paste 0"
     sleep 0.5
     grep '^slow-paste ' "$flog" | tail -1 > "$d/held.txt"
+
+    # #1390 AC-6: the app is asked to quit while the dictation is still on the clipboard. Last,
+    # since it ends the app.
+    d="$ask_box/quit"
+    front
+    fx "clear"
+    printf 'rig-live quit %s' "$RANDOM$RANDOM" | pbcopy
+    pbpaste > "$d/clip-before.txt" 2> /dev/null
+    rig_post /rig/press > "$d/press.json" &
+    press_pid=$!
+    on_clipboard=""
+    for _ in $(seq 300); do
+      if [ "$(pbpaste 2> /dev/null)" = "$cleaned" ]; then on_clipboard=$(now_ms); break; fi
+      sleep 0.05
+    done
+    if [ -n "$on_clipboard" ]; then
+      fx "quit-app $pid"
+      for _ in $(seq 200); do
+        if gone; then break; fi
+        sleep 0.05
+      done
+      echo "$(($(now_ms) - on_clipboard))" > "$d/took.txt"
+      pbpaste > "$d/clip-after.txt" 2> /dev/null
+      if gone; then
+        wait "$pid"
+        echo "$?" > "$d/code.txt"
+        pid=""
+        session=""
+      fi
+    fi
+    wait "$press_pid" 2> /dev/null
   else
     say "#   run 2e: no bubble window of the app on screen in 30 s"
   fi
@@ -1448,6 +1480,7 @@ report_check panel_dictation_pastes panel_dictation_pastes_verdict "$ask_box/pas
 report_check panel_dictation_pastes_while_busy panel_busy_paste_verdict "$ask_box/busy" "$cleaned"
 report_check panel_key_holds_the_paste panel_key_holds_paste_verdict "$ask_box/key" "$ask_box/paste"
 report_check busy_app_gets_the_dictation busy_app_paste_verdict "$ask_box/late" "$cleaned"
+report_check quitting_puts_the_clipboard_back quit_restores_clipboard_verdict "$ask_box/quit"
 
 # --- Run 2c: the command key opens the Commands host (spec 1037, R-9) ---------------------------
 

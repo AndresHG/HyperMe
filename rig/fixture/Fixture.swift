@@ -30,6 +30,7 @@
 //   value <file>                 writes the text field's text to <file>
 //   clear                        empties the text field (spec 1049 AC-7: before a paste again)
 //   slow-paste <ms>              holds the next ⌘V that long, as a busy app does (#1390)
+//   quit-app <pid>               asks that app to quit, as Quit in the Dock does
 //   mark <word>                  writes `mark <word>`
 //   quit
 //
@@ -177,6 +178,8 @@ final class Fixture: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextFi
             field.stringValue = ""
         case "slow-paste":
             slowPaste = Int(rest) ?? 0
+        case "quit-app":
+            Int32(rest).flatMap { NSRunningApplication(processIdentifier: $0) }?.terminate()
         case "mark":
             write("mark \(rest)")
         case "quit":

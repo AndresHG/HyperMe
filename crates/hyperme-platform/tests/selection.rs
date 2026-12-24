@@ -246,3 +246,27 @@ async fn ending_an_edit_leaves_a_waiting_paste_alone() {
     inserter.restore_clipboard();
     assert_eq!(board.items(), vec![text_item("Dictated text.")]);
 }
+
+/// #1390 AC-1, AC-5: an app too busy to answer an edit's copy is still busy with the earlier paste:
+/// the dictation stays on the clipboard until that paste's own time.
+#[tokio::test]
+async fn an_unanswered_copy_does_not_cut_an_earlier_pastes_wait_short() {
+    let board = Board::holding(users_items());
+    let app = App {
+        board: board.clone(),
+        selection: None,
+        log: Log::default(),
+    };
+    let wait = Duration::from_millis(600);
+    let mut inserter = ClipboardInserter::new(board.clone(), app, wait);
+    let pasted = Instant::now();
+    inserter.paste("Dictated text.").await.unwrap();
+    let copied = inserter.copy_selection(Duration::from_millis(20)).await;
+    assert_eq!(copied, None);
+    // On a very slow runner the paste's wait may be over: then this moment says nothing.
+    if pasted.elapsed() < wait {
+        assert_eq!(board.items(), vec![text_item("Dictated text.")]);
+    }
+    inserter.wait_for_restore();
+    assert_eq!(board.items(), users_items());
+}

@@ -64,8 +64,8 @@ struct Pending {
     /// The change count right after the last write; any other value means someone else wrote.
     ours: i64,
     generation: u64,
-    /// Kept by the copy fallback of an edit, not by a paste.
-    by_copy: bool,
+    /// When the paste's timer puts it back; none when an edit's copy fallback keeps it.
+    due: Option<Instant>,
 }
 
 #[derive(Default)]
@@ -163,22 +163,22 @@ impl<P: Pasteboard, K: Keystrokes> ClipboardInserter<P, K> {
     async fn copy_now(&mut self, wait: Duration) -> Option<String> {
         // Taken over from an earlier paste still waiting: its timer firing now would pass for
         // the app's copy, and the user's clipboard for the selection (#1390 AC-5).
-        let (saved, before, generation, owed) = {
+        let (saved, before, generation, earlier) = {
             let mut state = self.restores.lock();
             state.late = None;
             state.generation += 1;
             let before = self.board.change_count();
-            let (saved, owed) = match state.pending.take() {
-                Some(p) if p.ours == before => (p.saved, true),
-                _ => (self.board.save(), false),
+            let (saved, earlier) = match state.pending.take() {
+                Some(p) if p.ours == before => (p.saved, Some((p.generation, p.due))),
+                _ => (self.board.save(), None),
             };
             state.pending = Some(Pending {
                 saved: saved.clone(),
                 ours: before,
                 generation: state.generation,
-                by_copy: true,
+                due: None,
             });
-            (saved, before, state.generation, owed)
+            (saved, before, state.generation, earlier)
         };
         let sent = self.keys.copy_shortcut().is_ok();
         let until = Instant::now() + wait;
@@ -191,14 +191,26 @@ impl<P: Pasteboard, K: Keystrokes> ClipboardInserter<P, K> {
         let pending = state.pending.take_if(|p| p.generation == generation)?;
         let now = self.board.change_count();
         if now == before {
-            // R-8: the app wrote nothing, so there is something to put back only when an
-            // earlier paste left it. A slow app may still copy late: for a grace period that
-            // copy is undone.
-            if owed {
-                put_back(Some(pending), &*self.board);
+            // R-8: the app wrote nothing. A slow app may still copy late: for a grace period
+            // that copy is undone.
+            let mut seen = now;
+            match earlier {
+                // An earlier paste's words: its own timer has yet to run and ends its wait.
+                Some((generation, Some(due))) if Instant::now() < due => {
+                    state.pending = Some(Pending {
+                        generation,
+                        due: Some(due),
+                        ..pending
+                    });
+                }
+                Some(_) => {
+                    put_back(Some(pending), &*self.board);
+                    seen = self.board.change_count();
+                }
+                None => {}
             }
             if sent {
-                self.watch_late(&mut state, saved, wait * 2);
+                self.watch_late(&mut state, saved, seen, wait * 2);
             }
             return None;
         }
@@ -220,12 +232,12 @@ impl<P: Pasteboard, K: Keystrokes> ClipboardInserter<P, K> {
     /// Spec 151, R-8, R-20: after a copy fallback timed out, a Cmd+C the app answers within
     /// `grace` would leave the selection on the user's clipboard with nothing to restore it.
     /// A short thread watches for that change and puts `saved` back; it ends at the first
-    /// change or after `grace`, and does nothing once any write of ours has cancelled it.
-    fn watch_late(&self, state: &mut State, saved: Vec<Item>, grace: Duration) {
+    /// change from `before` or after `grace`, and does nothing once any write of ours has
+    /// cancelled it.
+    fn watch_late(&self, state: &mut State, saved: Vec<Item>, before: i64, grace: Duration) {
         state.generation += 1;
         let token = state.generation;
         state.late = Some(token);
-        let before = self.board.change_count();
         let (board, restores) = (self.board.clone(), self.restores.clone());
         let _ = std::thread::Builder::new()
             .name("late-copy".to_owned())
@@ -260,7 +272,7 @@ impl<P: Pasteboard, K: Keystrokes> ClipboardInserter<P, K> {
                 saved,
                 ours,
                 generation: state.generation,
-                by_copy: false,
+                due: Some(Instant::now() + self.restore_after),
             });
             state.generation
         };
@@ -289,8 +301,9 @@ impl<P: Pasteboard, K: Keystrokes + Send + Sync> Inserter for ClipboardInserter<
 
     fn restore_clipboard(&mut self) {
         // Only what an edit's copy kept: a paste still waiting ends on its own time.
-        let kept = self.restores.lock().pending.take_if(|p| p.by_copy);
-        put_back(kept, &*self.board);
+        // The lock is held until it is back: a paste in between would save the selection.
+        let mut state = self.restores.lock();
+        put_back(state.pending.take_if(|p| p.due.is_none()), &*self.board);
     }
 
     async fn paste(&mut self, text: &str) -> Result<(), Error> {
