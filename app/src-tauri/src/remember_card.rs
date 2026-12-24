@@ -4,7 +4,8 @@
 //!
 //! The steps ride in the voice commands' card slot (`voice_commands::Step::Remember`), so the card,
 //! its keys, its serial and its one row in the command log are those of every other command. No word
-//! of a fact reaches a log or a trace from here.
+//! of a fact reaches a trace. The command log keeps what it keeps of any command, under History's own
+//! setting: Forget (R-18) must clear it there too.
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -130,8 +131,11 @@ fn ask(told: Box<Told>, asked: Asked, said: Said) -> Next {
 fn saved(shown: Shown, mut said: Said, confirmed: bool) -> Next {
     let lines = shown.lines();
     said.field = Some(shown.words.clone());
-    said.steps
-        .extend(lines.iter().map(|line| format!("Remembered: {line}")));
+    // Once, however often the card is drawn, and without the older fact it replaced.
+    let step = format!("Remembered on: {}", shown.page.0);
+    if !said.steps.contains(&step) {
+        said.steps.push(step);
+    }
     let view = CommandView {
         options: shown.options(),
         ..voice_commands::done_card("Remembered", lines)

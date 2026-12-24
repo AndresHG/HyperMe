@@ -249,9 +249,9 @@ scenario() {
     # Spec 12 (`knowledge`): what the model calls for each sentence of its three tests.
     if [ "$1" = knowledge ]; then
       for fact in "likes tea" "prefers a call" "is on sick leave"; do
-        case "$fact" in *sick*) private=true ;; *) private=false ;; esac
+        case "$fact" in *sick*) private=true kind=status ;; *) private=false kind=preference ;; esac
         printf "[[commands]]\nwhen = \"%s\"\ntool = \"remember\"\narguments = '%s'\n" "$fact" \
-          "{\"sentence\":\"$fact\",\"about\":{\"said\":\"Alex Example\",\"whole\":\"Alex Example\",\"other\":\"\"},\"sensitive\":$private}"
+          "{\"sentence\":\"$fact\",\"about\":{\"said\":\"Alex Example\",\"whole\":\"Alex Example\",\"other\":\"\"},\"kind\":\"$kind\",\"sensitive\":$private}"
       done
     fi
     # #1345: the first day and due time a task gets, for the undo on the Commands page.

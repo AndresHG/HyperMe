@@ -450,7 +450,8 @@ impl<'a, C: CommandModel + Sync, F: CommandModel + Sync> Stages<'a, C, F> {
         let tools: Vec<&Tool> = tools.iter().filter_map(|n| self.registry.get(n)).collect();
         let offered: Vec<&str> = tools.iter().map(|t| t.name.as_str()).collect();
         let mut system = fields_prompt(context, thread);
-        // Spec 12: only with the tool that needs them, so every other request stays as it was.
+        // Spec 12: only with the tool that needs them. While the knowledge base is off it is never
+        // offered, so every request stays as it was.
         if offered.contains(&remember::NAME) {
             system = format!("{system}\n\n{}", remember::days(context.today()));
         }

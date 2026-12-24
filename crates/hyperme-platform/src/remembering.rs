@@ -22,6 +22,9 @@ use crate::knowledge_store::{Disk, KnowledgeStore, ME, StoreError};
 /// What the private mark does (R-81).
 pub const PRIVATE: &str = "Private: not used in drafts or summaries";
 
+/// The id of the one change that makes the user's own page.
+const OWN_PAGE: &str = "own-page";
+
 /// Now, from the caller.
 #[derive(Debug, Clone, Copy)]
 pub struct Moment<'a> {
@@ -189,7 +192,7 @@ pub enum Why {
 impl std::fmt::Display for Why {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Edited => write!(f, "Edited since: nothing was changed"),
+            Self::Edited => write!(f, "Edited since: your words stay as they are"),
             Self::Other(why) => write!(f, "{why}"),
         }
     }
@@ -219,7 +222,8 @@ impl From<NotSaved> for Why {
 
 /// Opens the folder, and makes it the first time only: `mac`, a file of the app's own, holds the
 /// name this Mac writes under, so when it is there and the folder is not, the folder is gone (R-7).
-/// A change that a stop cut short is finished (R-3).
+/// The user's own page likewise: once it was made, one that is missing stays so. A change that a
+/// stop cut short is finished (R-3).
 pub fn open(root: &Path, mac: &Path, now: Moment<'_>) -> Result<KnowledgeStore, Why> {
     let disk = |error| Why::from(StoreError::Disk(error));
     let mut store = match std::fs::read_to_string(mac) {
@@ -234,9 +238,9 @@ pub fn open(root: &Path, mac: &Path, now: Moment<'_>) -> Result<KnowledgeStore, 
         Err(e) => return Err(disk(e)),
     };
     store.recover()?;
-    if !store.pages()?.iter().any(|path| path == ME) {
+    if !store.pages()?.iter().any(|path| path == ME) && store.change(OWN_PAGE)?.is_none() {
         let made = store.commit(&Change {
-            id: now.id("own page"),
+            id: OWN_PAGE.to_owned(),
             at: now.at.to_owned(),
             new_pages: vec![NewPage {
                 path: ME.to_owned(),
@@ -265,6 +269,9 @@ pub fn tell<D: Disk>(
     })?;
     match whose {
         Ok(to) => save(store, told, heard, &to, now).map(Answer::Saved),
+        Err(asked) if asked.options.is_empty() => Err(Why::Other(
+            "Your own page is not in the folder, and no other name was said".to_owned(),
+        )),
         Err(asked) => Ok(Answer::Ask(asked)),
     }
 }
@@ -349,7 +356,13 @@ pub fn undo<D: Disk>(
     for change in changes.iter().rev() {
         let gone = || Why::Other("The knowledge log does not have this change".to_owned());
         let id = now.id(&format!("undo {change}"));
-        let done = store.undo(change, &id, now.at)?.ok_or_else(gone)?;
+        let done = match store.undo(change, &id, now.at) {
+            Err(StoreError::Unfinished(_)) => {
+                let later = "It leaves its page the next time the folder is opened";
+                return Err(Why::Other(later.to_owned()));
+            }
+            done => done?.ok_or_else(gone)?,
+        };
         left.extend(done.left.iter().map(|path| file(path)));
     }
     left.sort();

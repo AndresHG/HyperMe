@@ -945,7 +945,8 @@ remember_unknown_name() {
   report remember_unknown_name "$why"
 }
 # AC-12 and R-14: a known name is saved with one model request, the card shows the words, the page
-# and Undo, and Undo takes it back, on the card and on the Commands page.
+# and Undo, and Undo takes it back, on the card and, with the older fact it replaced (R-13), on the
+# Commands page.
 remember_a_fact() {
   local why="" before after words="prefers a call" page="people/Alex Example.md"
   before=$(model_requests)
@@ -966,8 +967,13 @@ remember_a_fact() {
   if [ -z "$why" ]; then
     remember_said "Hyper, remember that Alex Example prefers a call"
     until_n 15 known_has "$page" "- $words"
+    if ! until_n 5 card_press "Replaces: likes tea" || ! until_n 10 page_has pill "Replaced: likes tea"; then
+      why="no key replaced the older fact: $(pill_text)"
+    fi
     shot pill remember-saved
     clear_pill
+  fi
+  if [ -z "$why" ]; then
     until_n 10 command_ended_as "$words" "done"
     if ! open_home home || ! until_n 15 undo_on_page "$words" || ! until_n 10 known_lacks "$page" "$words"; then
       why="Undo on the Commands page left the fact on the page (it ended $(command_ended "$words"))"

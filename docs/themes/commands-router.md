@@ -95,6 +95,10 @@ Not here: the tools a command calls on a connector
   comandos … Y si no, es formato agéntico, igual que cuando le pides algo a Claude". Single tasks first, one card with several changes
   later; it may read everything connected ("Todo lo conectado"), and every change waits for Enter. How is a draft, not approved
   ([spec 922](../../specs/922-hyper-agent/spec.md)); for 0.5.
+- "Hyper, remember …" keeps a fact in the knowledge folder ([#12](https://github.com/AndresHG/hyperme/issues/12)),
+  behind `HYPERME_KNOWLEDGE=1` while it is being built. With it off its keywords and its tool are
+  not there. What it asks and saves is `hyperme-platform`'s `remembering.rs`; its card is
+  `remember_card.rs`, in the same slot as every other command.
 
 ## Rules
 

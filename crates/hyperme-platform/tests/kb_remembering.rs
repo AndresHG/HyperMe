@@ -160,6 +160,31 @@ fn undo_leaves_a_line_edited_since() {
     assert_eq!(home.read(ALEX), edited);
 }
 
+/// R-13 and R-14: after a replacement, Undo brings the old fact back and still leaves the user's edit.
+#[test]
+fn undo_of_a_replacement_leaves_an_edit() {
+    let mut home = Home::new("remembering-replaced-edited");
+    let now = at("2026-12-24T10:00:00.2Z");
+    let shown = saved(tell(&mut home.store, &prefers(), CALLS, now).unwrap());
+    let shown = replace(&mut home.store, shown, 0, at("2026-12-24T10:00:02.3Z")).unwrap();
+    let edited = home
+        .read(ALEX)
+        .replace("prefers a call", "prefers a short call");
+    std::fs::write(home.root.join(ALEX), edited).unwrap();
+    let not = undo(
+        &mut home.store,
+        &shown.changes,
+        at("2026-12-24T10:00:04.4Z"),
+    )
+    .unwrap_err();
+    assert_eq!(not.to_string(), "Edited since: your words stay as they are");
+    let now = home.read(ALEX);
+    assert!(
+        now.contains("prefers a short call") && now.contains("likes email"),
+        "{now}"
+    );
+}
+
 /// AC-12 and R-25: nothing is saved for an unknown name until the user picks; a new page is made of
 /// the kind they say, and it has the fact.
 #[test]
@@ -279,6 +304,24 @@ fn something_private_says_so() {
     let shown = saved(tell(&mut home.store, &told, heard, at("2026-12-24T10:00:00.2Z")).unwrap());
     assert_eq!(shown.lines()[2], PRIVATE);
     assert!(home.read(ALEX).contains("is on sick leave") && home.read(ALEX).contains("#private"));
+}
+
+/// R-7: the user's own page is made once. Missing later, it is not written back, and with nobody named
+/// there is nothing to choose.
+#[test]
+fn an_own_page_that_is_gone_is_not_made_again() {
+    let home = Home::new("remembering-own-page");
+    std::fs::remove_file(home.root.join("me.md")).unwrap();
+    let mac = home.root.with_file_name("mac");
+    let mut store = open(&home.root, &mac, at("2026-12-24T10:00:00.2Z")).unwrap();
+    assert!(!home.root.join("me.md").exists());
+    let heard = "remember the door code changed";
+    let nobody = told(heard, "the door code changed", None, json!({}));
+    let not = tell(&mut store, &nobody, heard, at("2026-12-24T10:00:01.2Z")).unwrap_err();
+    assert!(
+        not.to_string()
+            .starts_with("Your own page is not in the folder")
+    );
 }
 
 /// R-7: the folder is made the first time only, with the user's own page; one that is gone later is
