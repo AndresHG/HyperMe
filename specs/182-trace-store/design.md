@@ -39,8 +39,8 @@ stage starts and dropped where it ends; the engine already has those points.
 ```
 dictation  {history_id, outcome, error_kind, language, words, fallback,
             speech_provider, speech_model, cleanup_provider, cleanup_model, cleanup_level,
-            retry_of}
-├── mic_start      key-down → first captured sample
+            retry_of, press_wait_us}
+├── mic_start      key-down → first captured frame   {no_audio, first_sample_ago_us, input}
 ├── capture        key-down → key release
 ├── speech         release → final transcript   {audio_bytes, attempts}
 ├── dictionary     {entries_applied}
@@ -107,7 +107,8 @@ app quits mid-dictation) is dropped.
 
 | Column | From |
 | --- | --- |
-| `first_audio_ms` | end of `mic_start` |
+| `first_audio_ms` | end of `mic_start` (the first 20 ms frame reaching the dictation) |
+| `first_sample_ms` | the dictation's `press_wait_us` + end of `mic_start` − its `first_sample_ago_us`: key press to first captured sample, spec 25 AC-2's measure; last column of the file (#1224). The other columns still count from when the engine took the key-down. Empty with no key press (the ask box's microphone) |
 | `release_ms` | end of `capture` |
 | `stt_ms` | end of `speech` − release |
 | `first_ms` | `first_token` event − release |

@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use common::*;
 use hyperme_core::dictation::{Event, Status};
-use hyperme_core::trace::{FinishedTrace, TraceLayer, TraceSink};
+use hyperme_core::trace::{DictationTrace, FinishedTrace, Outcome, TraceLayer, TraceSink};
 use hyperme_core::traits::ErrorKind;
 use tracing_subscriber::layer::SubscriberExt;
 
@@ -61,6 +61,16 @@ async fn a_pasted_dictation_is_one_trace_with_its_stages() {
     assert_eq!(root.bool("fallback"), Some(false));
     assert!(root.u64("history_id").is_some());
     assert_eq!(trace.span("mic_start").unwrap().end_us(), 40_000);
+    // #1224 AC-1: the microphone's age of its first sample, taken as the span closed.
+    assert_eq!(
+        trace.span("mic_start").unwrap().u64("first_sample_ago_us"),
+        Some(21_000)
+    );
+    // #1224 AC-7: and how that microphone is connected.
+    assert_eq!(
+        trace.span("mic_start").unwrap().name("input"),
+        Some("bluetooth")
+    );
     assert_eq!(trace.span("capture").unwrap().end_us(), 1_000_000);
     assert_eq!(trace.span("speech").unwrap().duration_us, 300_000);
     // #195 (R-2): the history write comes after the paste.
@@ -209,4 +219,23 @@ async fn a_question_trace_keeps_numbers_and_names_only() {
     assert_eq!(answer.u64("tokens_in"), Some(120));
     assert_eq!(answer.u64("tokens_out"), Some(9));
     assert!(answer.event_us(FIRST_TOKEN).is_some());
+}
+
+/// Spec 671 AC-18: the trace holds the microphone's word as it was given, and `unknown`, never
+/// nothing, when the microphone could not tell.
+#[test]
+fn input_kind_is_a_fixed_word() {
+    for (told, kept) in [(Some("usb"), "usb"), (None, "unknown")] {
+        let traces = FakeTraces::default();
+        let sinks: Vec<Arc<dyn TraceSink>> = vec![Arc::new(traces.clone())];
+        let subscriber = tracing_subscriber::registry().with(TraceLayer::new(sinks));
+        tracing::subscriber::with_default(subscriber, || {
+            let mut trace = DictationTrace::dictation();
+            trace.first_audio(told, None);
+            trace.released();
+            trace.end(Outcome::Pasted);
+        });
+        let all = traces.all();
+        assert_eq!(all[0].span("mic_start").unwrap().name("input"), Some(kept));
+    }
 }

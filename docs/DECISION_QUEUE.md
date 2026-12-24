@@ -78,4 +78,4 @@ If a thread is not sure which class a question is, it is blocking.
 - Routine steps: pushing, opening a pull request, rebasing, removing a worktree.
 - The go to install or to stop his running copy: that is his own typed line in the
   coordinator's session, each time ([themes/platform-build-tests.md](themes/platform-build-tests.md)).
-- His own feedback list, which starts on his word.
+- His own feedback list, which he started on 17 December 2026 and the coordinator hands out in order.

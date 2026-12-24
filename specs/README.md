@@ -34,7 +34,8 @@ specs/<issue>-<slug>/
 - **Tags.** Every criterion ends with the checks that prove it, as tags a machine can look up
   (below). A spec added from now on fails CI when a criterion has none.
 - **Prior art and reuse:** what already exists in this repository that does the job or comes
-  close, which libraries were looked at, and what was chosen and why.
+  close, which libraries were looked at, and what was chosen and why. A middle or full choice
+  (`docs/HOW_WE_DECIDE.md`) names its candidates and baseline here, or links the research note.
 - **Non-goals:** what this change will not do.
 - **Pre-mortem:** "It is three months later and this failed. Why?" Each answer becomes a
   requirement, a test or a non-goal.

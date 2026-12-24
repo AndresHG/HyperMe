@@ -128,6 +128,18 @@ struct Shared {
     first_frames: AtomicU64,
 }
 
+impl Shared {
+    /// A new stream's flags. Its first callback is the first after a start, so it is stamped
+    /// even when the stream was built during the start: a rebuild, a rescue, a redirect that
+    /// fell back (#1224 review 1).
+    fn fresh() -> Self {
+        Shared {
+            reset: AtomicBool::new(true),
+            ..Shared::default()
+        }
+    }
+}
+
 /// Key-down timing marks (#441), written only when `HYPERME_PERF_LOG` is set (macOS).
 mod perf {
     #[cfg(target_os = "macos")]
@@ -278,6 +290,16 @@ impl<B: InputBackend> Capture<B> {
 impl<B: InputBackend> Core<B> {
     fn lock(&self) -> MutexGuard<'_, State<B>> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The state if it is free now: a start or stop holding it at the first frame means no
+    /// number for the trace, never a later frame (#1224).
+    fn try_lock(&self) -> Option<MutexGuard<'_, State<B>>> {
+        match self.state.try_lock() {
+            Ok(state) => Some(state),
+            Err(std::sync::TryLockError::Poisoned(e)) => Some(e.into_inner()),
+            Err(std::sync::TryLockError::WouldBlock) => None,
+        }
     }
 
     /// The device a dictation uses (`hyperme_core::microphones::choose`), and whether it is the
@@ -443,7 +465,7 @@ impl<B: InputBackend> Core<B> {
     }
 
     fn build(self: &Arc<Self>, device: &B::Device) -> Result<Built<B>, Error> {
-        let shared = Arc::new(Shared::default());
+        let shared = Arc::new(Shared::fresh());
         let on_error = {
             let core = Arc::downgrade(self);
             let shared = shared.clone();
@@ -755,6 +777,20 @@ fn first_buffer_times(shared: &Shared, device_rate: u32) -> Option<(u64, u64)> {
     Some((at, at.saturating_sub(length)))
 }
 
+/// #1224: how long before `now` the first sample since the last start was captured, on the
+/// backend's clock: `now` less the first callback's arrival less its length. Only reads, so the
+/// stamp stays for [`first_buffer_times`] at stop. `None` before a callback, or when the clock
+/// tells nothing (0 off macOS) or reads before the sample.
+fn first_sample_ago(shared: &Shared, device_rate: u32, now: u64) -> Option<Duration> {
+    let at = shared.first_at.load(Ordering::SeqCst);
+    if at == 0 || device_rate == 0 || now == 0 {
+        return None;
+    }
+    let frames = shared.first_frames.load(Ordering::SeqCst);
+    let sampled = at.saturating_sub(frames * 1_000_000_000 / u64::from(device_rate));
+    now.checked_sub(sampled).map(Duration::from_nanos)
+}
+
 fn device_error(what: impl fmt::Display) -> Error {
     Error {
         kind: ErrorKind::Device,
@@ -869,6 +905,23 @@ impl<B: InputBackend> Microphone for Capture<B> {
         perf::mark_at("mic play", playing);
         perf::mark_at("mic started", started);
         result
+    }
+
+    /// #1224 AC-1: never waits ([`Core::try_lock`]).
+    fn first_sample_ago(&self) -> Option<Duration> {
+        let core = &self.core;
+        let state = core.try_lock()?;
+        let built = state.stream.as_ref()?;
+        first_sample_ago(&built.shared, built.device_rate, (core.clock)())
+    }
+
+    /// #1224 AC-8: from the backend's cache only, and never waits for a start or stop
+    /// ([`Core::try_lock`]). The cache has a lock of its own, held for a map read or insert and
+    /// never across a system call; `start` takes it too.
+    fn input_kind(&self) -> Option<&'static str> {
+        let state = self.core.try_lock()?;
+        let kind = self.core.kind_of(state.stream.as_ref()?.id.as_ref())?;
+        Some(kind.trace_name())
     }
 
     fn stop(&mut self) {
@@ -1029,6 +1082,45 @@ mod tests {
             Some((1_000_000_000, 990_000_000))
         );
         assert_eq!(first_buffer_times(&shared, 48_000), None);
+    }
+
+    /// #1224 AC-1, AC-5: the first sample's age is the clock now less the first callback's
+    /// arrival less its length, and reading it leaves the stamp for the perf marks at stop.
+    #[test]
+    fn the_first_sample_age_leaves_the_stamp_for_the_marks() {
+        let shared = Shared::default();
+        assert_eq!(first_sample_ago(&shared, 48_000, 2_000_000_000), None);
+        shared.first_at.store(1_000_000_000, Ordering::SeqCst);
+        shared.first_frames.store(512, Ordering::SeqCst);
+        // 512 frames at 48 kHz is 10.666 ms; the frame came 10.666 ms after that arrival.
+        let ago = first_sample_ago(&shared, 48_000, 1_010_666_666).unwrap();
+        assert_eq!(ago.as_micros(), 21_333);
+        // A clock that reads 0 (no perf clock off macOS) or reads before the sample tells
+        // nothing.
+        assert_eq!(first_sample_ago(&shared, 48_000, 0), None);
+        assert_eq!(first_sample_ago(&shared, 48_000, 900_000_000), None);
+        // A device that reports no rate tells nothing either (#1230 mutants).
+        assert_eq!(first_sample_ago(&shared, 0, 1_010_666_666), None);
+        // Last, since this takes the stamp: after it every read above would be `None` anyway.
+        assert_eq!(
+            first_buffer_times(&shared, 48_000),
+            Some((1_000_000_000, 989_333_334))
+        );
+    }
+
+    /// #1224 review 1: a stream built during a start (a rebuild or a rescue) stamps its first
+    /// callback too, so that dictation still has a first sample.
+    #[test]
+    fn a_new_stream_stamps_its_first_callback() {
+        let (tx, _rx) = mpsc::channel(16);
+        let shared = Arc::new(Shared::fresh());
+        let mut pipeline = Pipeline::new(48_000, 24_000, 1, tx, shared.clone())
+            .clocked(Arc::new(|| 5_000_000_000));
+        pipeline.push(&vec![0.1f32; 512]);
+        assert_eq!(
+            first_buffer_times(&shared, 48_000),
+            Some((5_000_000_000, 4_989_333_334))
+        );
     }
 
     /// A stream that plays or fails, for `play_or_rebuild`.

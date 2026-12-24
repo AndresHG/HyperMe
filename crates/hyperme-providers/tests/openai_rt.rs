@@ -250,3 +250,23 @@ fn resolve_builds_openai_speech_with_the_shared_openai_key() {
     assert!(matches!(**providers.speech.main(), AnySpeech::OpenAi(_)));
     assert!(any::key_ready(&config, "openai-speech", &keys));
 }
+
+/// #1233: the final wait counts the audio sent faster than real time, so a Retry of 50 s of saved
+/// audio, sent at once, waits about 70 s instead of being cut off at 30 s.
+#[tokio::test]
+async fn the_final_wait_counts_the_audio_sent() {
+    let (base, _server) = serve(None, updated_then(|_| vec![])).await;
+    let mut session = speech(&base).open().await.unwrap();
+    session.send_audio(&vec![1i16; 50 * 24_000]).await.unwrap();
+    tokio::time::pause();
+    let error = session.finish().await.unwrap_err();
+    tokio::time::resume();
+    let seconds: u64 = error
+        .message
+        .split("within ")
+        .nth(1)
+        .and_then(|rest| rest.split(' ').next())
+        .and_then(|n| n.parse().ok())
+        .unwrap_or_else(|| panic!("{error}"));
+    assert!((60..=70).contains(&seconds), "{error}");
+}

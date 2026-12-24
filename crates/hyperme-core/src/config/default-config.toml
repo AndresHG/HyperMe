@@ -20,11 +20,12 @@ min_hold_ms = 250
 # Hands-free: tap, then press again within this many ms to keep recording without holding the
 # key; press once more to stop. 100 to 1000.
 double_tap_ms = 400
-# Recording stops and is processed at this length. 5 to 600.
-max_length_s = 120
+# Recording stops and is processed at this length, in seconds; the last 10 are counted down in
+# the pill. 5 to 600.
+max_length_s = 300
 # Dictations with fewer words skip the cleanup model. 0 to 50; 0 always cleans.
 short_dictation_words = 4
-# A soft sound when recording starts and stops.
+# A soft sound when recording starts and stops, and 10 seconds before the length above.
 sounds = true
 # A small still bead at the bottom centre while idle; it grows into the pill when you dictate.
 show_while_idle = true

@@ -145,6 +145,8 @@ pub const SCHEMA: &[(&str, &[(&str, Kind)])] = &[
             // its history id is reused (review of PR 365).
             ("trace_key", Kind::U64),
             ("retry_of", Kind::U64),
+            // #1224 AC-10: how long before this span started the key was pressed.
+            ("press_wait_us", Kind::U64),
             ("outcome", Kind::Name),
             ("error_kind", Kind::Name),
             ("language", Kind::Name),
@@ -167,7 +169,18 @@ pub const SCHEMA: &[(&str, &[(&str, Kind)])] = &[
             ("selection_read_ms", Kind::U64),
         ],
     ),
-    (MIC_START, &[("no_audio", Kind::Bool)]),
+    (
+        MIC_START,
+        &[
+            ("no_audio", Kind::Bool),
+            // #1224: how long before this span closed (the first frame) the first sample was
+            // captured, as the microphone told it at that instant.
+            ("first_sample_ago_us", Kind::U64),
+            // Spec 671 AC-18: how the microphone is connected, one of five fixed words or
+            // `unknown`, never its name or id.
+            ("input", Kind::Name),
+        ],
+    ),
     (CAPTURE, &[]),
     (
         SPEECH,
@@ -568,12 +581,21 @@ impl TimingLine {
         let release = trace.span(CAPTURE)?.end_us();
         let after = |at: u64| ms(at.saturating_sub(release));
         let insert = trace.span(INSERT)?;
-        let first_audio = trace
+        let mic = trace
             .span(MIC_START)
-            .filter(|s| s.bool("no_audio") != Some(true))
-            .map(|s| ms(s.end_us()));
+            .filter(|s| s.bool("no_audio") != Some(true));
+        let first_audio = mic.map(|s| ms(s.end_us()));
+        // #1224: from the key press: the wait for the engine, then the span's end less the age
+        // the microphone gave at that end. No number without the press.
+        let first_sample = mic.and_then(|s| {
+            let wait = root.u64("press_wait_us")?;
+            let ago = s.u64("first_sample_ago_us")?;
+            // A sample after the frame would be a clock fault: no number rather than a 0.
+            s.end_us().checked_sub(ago).map(|at| ms(wait + at))
+        });
         Some(TimingLine {
             first_audio_ms: first_audio,
+            first_sample_ms: first_sample,
             release_ms: ms(release),
             stt_ms: after(trace.span(SPEECH)?.end_us()),
             first_ms: trace
@@ -677,6 +699,8 @@ pub struct DictationTrace {
     key: u64,
     // Last, so every child closes before it.
     root: Span,
+    /// The press that started it is recorded (`press_wait`).
+    pressed: bool,
 }
 
 impl DictationTrace {
@@ -686,14 +710,19 @@ impl DictationTrace {
         let key = new_key();
         root.record("trace_key", key);
         DictationTrace {
-            mic_start: Some(
-                tracing::info_span!(parent: &root, "mic_start", no_audio = tracing::field::Empty),
-            ),
+            mic_start: Some(tracing::info_span!(
+                parent: &root,
+                "mic_start",
+                no_audio = tracing::field::Empty,
+                first_sample_ago_us = tracing::field::Empty,
+                input = tracing::field::Empty
+            )),
             capture: Some(tracing::info_span!(parent: &root, "capture")),
             speech: None,
             cleanup: None,
             insert: None,
             outcome: None,
+            pressed: false,
             key,
             root,
         }
@@ -714,6 +743,7 @@ impl DictationTrace {
             cleanup: None,
             insert: None,
             outcome: None,
+            pressed: false,
             key,
             root,
         };
@@ -741,6 +771,15 @@ impl DictationTrace {
         self.root.in_scope(f)
     }
 
+    /// How long the key-down waited for the engine: from the press to this trace's start
+    /// (#1224 AC-10). Only the first press counts: the second of a double tap can also come
+    /// before a late engine starts.
+    pub fn press_wait(&mut self, wait: std::time::Duration) {
+        if !std::mem::replace(&mut self.pressed, true) {
+            self.root.record("press_wait_us", wait.as_micros() as u64);
+        }
+    }
+
     pub fn history_id(&self, id: i64) {
         self.root.record("history_id", id);
     }
@@ -751,9 +790,19 @@ impl DictationTrace {
         tracing::info_span!(parent: &self.root, "command", tool = tracing::field::Empty)
     }
 
-    /// The first captured sample.
-    pub fn first_audio(&mut self) {
-        self.mic_start = None;
+    /// The first captured frame, with what the microphone knows at this instant (#1224): its
+    /// kind (`unknown` when it cannot tell) and the age of its first sample, read last.
+    pub fn first_audio(
+        &mut self,
+        input: Option<&'static str>,
+        first_sample_ago: Option<std::time::Duration>,
+    ) {
+        if let Some(mic) = self.mic_start.take() {
+            mic.record("input", input.unwrap_or("unknown"));
+            if let Some(ago) = first_sample_ago {
+                mic.record("first_sample_ago_us", ago.as_micros() as u64);
+            }
+        }
     }
 
     /// Key release: capture ends and speech starts.
@@ -877,6 +926,7 @@ fn new_root() -> Span {
         "dictation",
         history_id = tracing::field::Empty,
         trace_key = tracing::field::Empty,
+        press_wait_us = tracing::field::Empty,
         retry_of = tracing::field::Empty,
         outcome = tracing::field::Empty,
         error_kind = tracing::field::Empty,
