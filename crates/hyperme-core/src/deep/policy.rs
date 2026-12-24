@@ -959,13 +959,12 @@ pub fn shows_secret(policy: &RunPolicy, name: &str, input: &Value, result: &str)
 }
 
 /// What may be the file before a line of Grep's: `name:12:text`, or `name-12-text` around a
-/// match. A folder's name may hold either sign, so the name ends at the first `:12:`, and any
-/// `-12-` before it may be its end too. What follows is the file's text, dates and times included.
-/// A line that starts with its number has no name: one file was searched, which the call named.
+/// match. A folder's name may hold either sign, so the name ends at the first `:12:` after more
+/// than digits (`12/24/2026` is `12:24:2026` on the disk), and any `-12-` before it may be its end
+/// too. What follows is the file's text, dates and times included. With one file searched the line
+/// has no name, and looks the same as one from a folder `12:24 notes`: its text is read as a name,
+/// so a line about `.env:3:1` there ends the run rather than a secret going unseen.
 fn grep_files(line: &str) -> impl Iterator<Item = &str> {
-    let text = line.trim_start_matches(|c: char| c.is_ascii_digit());
-    let named = text.len() == line.len() || !text.starts_with(':');
-    let line = if named { line } else { "" };
     let numbered = |at: usize, end: &str| {
         let rest = &line[at + 1..];
         let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
@@ -973,8 +972,9 @@ fn grep_files(line: &str) -> impl Iterator<Item = &str> {
     };
     let colon = line
         .match_indices(':')
-        .find(|(at, sign)| numbered(*at, sign))
-        .map(|(at, _)| at);
+        .filter(|(at, sign)| numbered(*at, sign))
+        .map(|(at, _)| at)
+        .find(|at| !line[..*at].bytes().all(|b| b.is_ascii_digit()));
     let name = &line[..colon.unwrap_or(line.len())];
     name.match_indices('-')
         .filter(move |(at, sign)| numbered(*at, sign))
