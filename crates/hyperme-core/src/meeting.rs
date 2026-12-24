@@ -267,9 +267,6 @@ struct Run {
     on: bool,
     /// When they stopped being so.
     off_at: At,
-    /// Its microphone was taken before the yes, and told after it: it can be this meeting's call,
-    /// never another one.
-    before_yes: bool,
 }
 
 #[derive(Debug)]
@@ -310,7 +307,7 @@ enum Phase {
     Idle,
     Asked { card: Card, app: Option<AppKey> },
     Recording(Box<Recording>),
-    Closed(MeetingNo, Why),
+    Closed(Why),
 }
 
 /// The rules of one user's meetings, one at a time.
@@ -346,7 +343,7 @@ impl Meeting {
             Phase::Asked { .. } => State::Asked,
             Phase::Recording(r) if r.hold.is_some() => State::Closing,
             Phase::Recording(_) => State::Recording,
-            Phase::Closed(_, why) => State::Closed(*why),
+            Phase::Closed(why) => State::Closed(*why),
         }
     }
 
@@ -355,7 +352,7 @@ impl Meeting {
         match &self.phase {
             Phase::Asked { card, .. } => Some(card.until),
             Phase::Recording(r) => r.next(self.now).map(|(at, _)| at),
-            Phase::Idle | Phase::Closed(..) => None,
+            Phase::Idle | Phase::Closed(_) => None,
         }
     }
 
@@ -394,7 +391,7 @@ impl Meeting {
                         self.fire(row, out);
                     }
                 }
-                Phase::Idle | Phase::Closed(..) => {}
+                Phase::Idle | Phase::Closed(_) => {}
             }
         }
     }
@@ -460,13 +457,13 @@ impl Meeting {
             cut_from: held.into_iter().chain(from).min(),
             why,
         });
-        self.phase = Phase::Closed(r.meeting, why);
+        self.phase = Phase::Closed(why);
     }
 
     fn take(&mut self, event: Event, out: &mut Vec<Do>) {
         match event {
             Event::Ask { app } => {
-                if matches!(self.phase, Phase::Idle | Phase::Closed(..)) {
+                if matches!(self.phase, Phase::Idle | Phase::Closed(_)) {
                     let card = self.card(CardKind::Transcribe, self.now + ASKED);
                     out.push(Do::Show(card));
                     self.phase = Phase::Asked { card, app };
@@ -493,8 +490,9 @@ impl Meeting {
                 if let Phase::Recording(r) = &mut self.phase {
                     match from {
                         // Older words are of the meeting before.
-                        Some(from) if from >= r.yes => r.pending.insert(side, from),
-                        _ => r.pending.remove(&side),
+                        Some(from) if from < r.yes => None,
+                        Some(from) => r.pending.insert(side, from),
+                        None => r.pending.remove(&side),
                     };
                 }
             }
@@ -508,8 +506,8 @@ impl Meeting {
             Event::StopAndDelete => {
                 self.close(Why::Stopped, None, out);
                 // Also when it had just closed by itself: somebody asked for it.
-                if let Phase::Closed(meeting, _) = &self.phase {
-                    out.push(Do::ConfirmDelete(*meeting));
+                if self.meetings > 0 {
+                    out.push(Do::ConfirmDelete(MeetingNo(self.meetings)));
                 }
             }
             Event::MacLeft(left) => self.leave(Some(Why::MacLeft(left)), out),
@@ -539,7 +537,10 @@ impl Meeting {
         let meeting = MeetingNo(self.meetings);
         let app = match kind {
             Kind::Room => None,
-            Kind::Call => app.or_else(|| only_app(&self.reading)),
+            Kind::Call => app.or_else(|| match &*self.reading {
+                Reading::Apps(apps) => only_app(apps.iter()),
+                Reading::Unreadable { .. } => None,
+            }),
         };
         out.push(Do::Hide(id));
         out.push(Do::Open(Consent {
@@ -685,25 +686,34 @@ impl Recording {
 
     /// Follows the listed apps that took the microphone after the yes (R-12).
     fn other_calls(&mut self, apps: &[AppUse], now: At) {
-        // An app is older until it is read without the microphone, or its new start is seen.
+        // An app is older until it is read without the microphone, or its new start is seen. One
+        // that took it just before the yes can be told just after.
         let yes = self.yes;
-        let holding = apps
+        let known = |app: &AppKey| self.older.as_ref().is_none_or(|older| older.contains(app));
+        let older: BTreeSet<AppKey> = apps
             .iter()
-            .filter(|a| a.microphone.is_some_and(|m| !(m.seen && m.at > yes)))
-            .map(|a| a.app.clone());
-        let older: BTreeSet<AppKey> = match &self.older {
-            None => holding.collect(),
-            Some(older) => holding.filter(|app| older.contains(app)).collect(),
-        };
+            .filter(|a| {
+                a.microphone.is_some_and(|m| match m.seen {
+                    true => m.at <= yes,
+                    false => known(&a.app),
+                })
+            })
+            .map(|a| a.app.clone())
+            .collect();
+        if self.can_bind() && self.older.is_some() && !older.iter().all(known) {
+            // It was there at the yes: that rule, not the later one.
+            self.bound =
+                only_app(apps.iter().filter(|a| older.contains(&a.app))).map(|app| Bound {
+                    app,
+                    since: Some(yes),
+                    seen: yes,
+                });
+        }
         let bound = self.bound.as_ref().map(|b| &b.app);
-        let calls: BTreeMap<&AppKey, (At, bool)> = apps
+        let calls: BTreeMap<&AppKey, At> = apps
             .iter()
             .filter(|a| a.app.is_call_app() && Some(&a.app) != bound && !older.contains(&a.app))
-            .filter_map(|a| {
-                let (microphone, sound) = (a.microphone?, a.sound?);
-                let before_yes = microphone.seen && microphone.at <= yes;
-                Some((&a.app, (microphone.at.max(sound.at), before_yes)))
-            })
+            .filter_map(|a| Some((&a.app, a.microphone?.at.max(a.sound?.at))))
             .collect();
         let was_blind = std::mem::take(&mut self.blind);
         for (app, run) in &mut self.runs {
@@ -713,14 +723,15 @@ impl Recording {
                     run.off_at = now;
                 }
             } else if was_blind && run.on {
-                // Nobody saw it stop, so its first moment stands, but for what a click kept.
-                run.first = run.first.max(self.clicked);
+                // Nobody saw it stop, so its first moment stands, but for what a click kept, and
+                // for 10 minutes at most: a real meeting may lie in between.
+                let longest = now.saturating_sub(TEN_MINUTES);
+                run.first = run.first.max(self.clicked).max(longest);
             }
         }
-        for (app, (from, before_yes)) in calls {
+        for (app, from) in calls {
             let run = self.runs.entry(app.clone()).or_insert(Run {
                 first: from,
-                before_yes,
                 on: true,
                 off_at: from,
             });
@@ -728,7 +739,6 @@ impl Recording {
                 if from > run.off_at + SOUND_GAP {
                     run.first = from;
                 }
-                run.before_yes = before_yes;
                 run.on = true;
             }
         }
@@ -755,7 +765,7 @@ impl Recording {
     /// The next thing due, never before `now`.
     fn next(&self, now: At) -> Option<(At, Row)> {
         let mut rows = Vec::new();
-        let due = |run: &Run| run.on && !self.blind && (!run.before_yes || self.can_bind());
+        let due = |run: &Run| run.on && !self.blind;
         for (app, run) in self.runs.iter().filter(|(_, run)| due(run)) {
             rows.push((run.first + ANOTHER_CALL, Row::AnotherCall(app.clone())));
         }
@@ -796,12 +806,10 @@ impl Recording {
 
 /// The app a meeting is bound to when its card named none: the first of these that is exactly one
 /// app (R-12).
-fn only_app(reading: &Reading) -> Option<AppKey> {
-    let Reading::Apps(apps) = reading else {
-        return None;
-    };
+fn only_app<'a>(apps: impl Iterator<Item = &'a AppUse>) -> Option<AppKey> {
+    let apps: Vec<&AppUse> = apps.collect();
     let using = |listed: bool, sound: bool| {
-        apps.iter().filter(move |a| {
+        apps.iter().copied().filter(move |a| {
             a.microphone.is_some() && a.app.is_call_app() == listed && a.sound.is_some() == sound
         })
     };

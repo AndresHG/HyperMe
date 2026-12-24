@@ -1289,6 +1289,82 @@ fn a_start_told_after_the_yes() {
     }
 }
 
+/// The same microphone later: a video after a failed reading is no call, a new start is one.
+#[test]
+fn a_start_told_after_the_yes_stays_older() {
+    let rig = || {
+        let mut rig = Rig::new();
+        rig.app(s(5), ZOOM, true, true);
+        rig.at(
+            s(9),
+            Event::Ask {
+                app: Some(bundle(ZOOM)),
+            },
+        );
+        rig.apps.insert(CHROME, (true, false));
+        let processes = rig.processes();
+        rig.senses.read(
+            ms(9_950),
+            Cause::Notice { pid: pid(CHROME) },
+            Some(&processes),
+        );
+        let card = rig.id();
+        rig.at(
+            s(10),
+            Event::Yes {
+                card,
+                kind: Kind::Call,
+            },
+        );
+        rig.raw(
+            ms(10_050),
+            Event::Sense(Arc::new(rig.senses.reading().clone())),
+        );
+        rig.read(s(100), Cause::Check);
+        rig
+    };
+    let mut video = rig();
+    video.cannot_read(s(101));
+    video.read(s(102), Cause::Check);
+    video.app(s(200), CHROME, true, true);
+    video.at(s(300), Event::Tick);
+    assert_eq!(
+        (video.meeting.state(), video.card),
+        (State::Recording, None)
+    );
+
+    // It let go and took it again, and only the last reading was told.
+    let mut call = rig();
+    call.apps.insert(CHROME, (false, false));
+    let processes = call.processes();
+    call.senses
+        .read(ms(100_200), Cause::Check, Some(&processes));
+    call.app(ms(100_600), CHROME, true, true);
+    call.at(s(106), Event::Tick);
+    call.assert_closed(Why::AnotherCall, ms(100_600));
+}
+
+/// When nothing could be read for very long, 10 minutes at most go with the other call.
+#[test]
+fn a_long_blind_time_deletes_ten_minutes_at_most() {
+    let mut rig = Rig::new();
+    rig.yes(s(10), None, Kind::Room);
+    rig.app(s(100), TEAMS, true, true);
+    rig.cannot_read(s(101));
+    while rig.now < s(3_600) {
+        let until = rig.now + s(60);
+        rig.at(
+            until,
+            Event::Heard {
+                side: Side::Room,
+                until,
+            },
+        );
+    }
+    rig.read(s(3_700), Cause::Check);
+    rig.assert_closed(Why::AnotherCall, s(3_100));
+}
+
 /// R-21: "Stop and delete" pressed as the meeting closes by itself still asks to delete it.
 #[test]
 fn stop_and_delete_comes_late() {
@@ -1297,6 +1373,23 @@ fn stop_and_delete_comes_late() {
     rig.at(s(130), Event::StopAndDelete);
     rig.assert_closed(Why::Unanswered, s(100));
     assert!(rig.confirm);
+
+    // And with the next call's card already up.
+    let mut rig = Rig::in_zoom();
+    rig.app(s(100), TEAMS, true, true);
+    rig.at(
+        s(105),
+        Event::Ask {
+            app: Some(bundle(TEAMS)),
+        },
+    );
+    rig.at(s(106), Event::StopAndDelete);
+    assert!(rig.confirm && rig.meeting.state() == State::Asked);
+
+    // With no meeting before there is nothing to delete.
+    let mut rig = Rig::new();
+    rig.at(s(1), Event::StopAndDelete);
+    assert!(!rig.confirm);
 }
 
 /// What was being recognized for the meeting before is not this one's.
