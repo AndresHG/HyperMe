@@ -731,6 +731,14 @@ fn a_new_page_takes_nobodys_name() {
         make(&all, Kind::Person, "Sam Sample").path,
         "people/Sam Sample 3.md"
     );
+    // The name said counts too, where the file has to be called something else.
+    let other = names(&[(
+        "contexts/Sharp.md",
+        Some("---\nid: s\ntype: context\naliases: [C#]\n---\n"),
+    )]);
+    let new = make(&other, Kind::Context, "C#");
+    assert_eq!(new.path, "contexts/C- 2.md");
+    assert_eq!(header(&new.text).unwrap().aliases.as_slice(), [""; 0]);
     // What a link cannot hold is not in the name of a file.
     let odd = make(&all, Kind::Context, "C# [old]|x^y");
     assert_eq!(odd.path, "contexts/C- -old--x-y.md");

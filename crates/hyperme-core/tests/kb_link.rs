@@ -200,6 +200,25 @@ fn once_each() {
     );
 }
 
+/// What stands inside a link is not looked at, and the first word of a sentence has its capital
+/// anyway.
+#[test]
+fn what_is_beside_it() {
+    check(
+        "asked [[Alex Example|Sam]] twice",
+        &["Sam"],
+        "asked [[Alex Example|Sam]] twice",
+        &[],
+    );
+    check(
+        "Ayer Ana firmó",
+        &["Ana"],
+        "Ayer [[Ana Ruiz|Ana]] firmó",
+        &[],
+    );
+    check("met Ana, Ruiz too", &["Ana Ruiz"], "met Ana, Ruiz too", &[]);
+}
+
 /// Neither the page the fact is on nor the user's own.
 #[test]
 fn not_to_itself() {
@@ -281,6 +300,20 @@ fn a_second_one_of_the_same_name() {
         let linked = link_in(&folder, "own", &words, &[said], &[(said, "two")]);
         assert_eq!(linked.words, format!("met [[Alex Example 2|{said}]]"));
     }
+}
+
+/// Also when its title is not the kind of words that a name is.
+#[test]
+fn a_second_project_of_the_same_name() {
+    let mut folder = folder();
+    let plan = || page("q", "context", "Q4 plan");
+    folder.push(("contexts/Q4 plan.md", plan()));
+    folder.push((
+        "contexts/Q4 plan 2.md",
+        plan().map(|p| p.replace("id: q", "id: q2")),
+    ));
+    let linked = link_in(&folder, "own", "leads the Q4 plan", &["Q4 plan"], &[]);
+    assert_eq!(linked.open, [open("Q4 plan", &["q", "q2"])]);
 }
 
 /// What `who` knows of a page: the names of the file and the header, and a title that is a name.

@@ -2627,6 +2627,7 @@ fn the_day_it_speaks_of() {
     ] {
         assert_eq!(Fact::read(line).unwrap().line(), line);
     }
+    assert_eq!(Fact::read("- signs 📅 2027").unwrap().due, None);
     // It ends and is struck with its day.
     let text = page_with(line);
     let on = page(&text);
