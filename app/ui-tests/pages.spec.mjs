@@ -6080,6 +6080,7 @@ for (const view of ['week', 'day']) {
     await open(page, 'home.html#calendar', { width: 1100, height: 800 });
     await expect(page.locator('.block')).not.toHaveCount(0);
     const words = page.locator('.event :is(.title, .meta, .account, .join)');
+    await expect(words).not.toHaveCount(0);
     for (const { text, ratio } of await contrastOf(words)) expect(ratio, text).toBeGreaterThanOrEqual(4.5);
     if (view === 'day') return;
     const violet = page.locator('[data-key="google:work/2026-11-27-call"]');
