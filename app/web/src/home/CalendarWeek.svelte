@@ -83,7 +83,7 @@
                   class="allday event"
                   class:second={e.colour === 1}
                   class:on={selected === `${s.day.day}/${e.key}`}
-                  title="{e.title}{e.account ? ` · ${e.account}` : ''}"
+                  title="{e.title} · {e.time}{e.account ? ` · ${e.account}` : ''}"
                   onclick={() => pick({ event: e, task: null, start: 0, end: 0, column: 0, columns: 1, past: false }, s.day.day)}
                 >
                   <span class="title">{e.title}</span>{#if e.account}<span class="account">{e.account}</span>{/if}

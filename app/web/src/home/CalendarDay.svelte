@@ -56,7 +56,7 @@
   {#if rows}
     <div class="strip" class:open={expanded}>
       {#each shownEvents as e (e.key)}
-        <button data-key={e.key} data-sel="{day.day}/{e.key}" class="allday event" class:second={e.colour === 1} class:on={selected === `${day.day}/${e.key}`} onclick={() => pick({ event: e, task: null, start: 0, end: 0, column: 0, columns: 1, past: false }, day.day)}>
+        <button data-key={e.key} data-sel="{day.day}/{e.key}" class="allday event" title="{e.title} · {e.time}{e.account ? ` · ${e.account}` : ''}" class:second={e.colour === 1} class:on={selected === `${day.day}/${e.key}`} onclick={() => pick({ event: e, task: null, start: 0, end: 0, column: 0, columns: 1, past: false }, day.day)}>
           <span class="title">{e.title}</span>{#if e.account}<span class="account">{e.account}</span>{/if}
         </button>
       {/each}

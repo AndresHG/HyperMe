@@ -6163,7 +6163,8 @@ test('calendar-look-titles', async ({ page }) => {
 
 // #1363 AC-4: whatever a block's height and width, its time and its account are drawn whole or not
 // at all: a time cut through a digit reads as another time. Events of 45 minutes, two and three at
-// once, and one with room for its start even in the smallest window.
+// once, and one with room for its start in the smallest window, whose hours end at 14:00. An account
+// on a line of its own may end in "…". The bars of Week's strip follow the same rule.
 for (const view of ['week', 'day']) {
   test(`calendar-look-whole-words-${view}`, async ({ page }) => {
     await page.addInitScript((overrides) => {
@@ -6177,7 +6178,7 @@ for (const view of ['week', 'day']) {
             const event = { ...like.event, key: `google:personal/${d.day}-${id}`, title: id, account: 'personal', colour: 1, time: `${hhmm(start)}–${hhmm(start + minutes)}` };
             return { ...like, event, start, end: start + minutes, column, columns, past: false };
           };
-          d.timed = [at('Review', 510, 45, 0, 1), at('Plan', 570, 60, 0, 2), at('Call', 570, 60, 1, 2), at('One', 660, 90, 0, 3), at('Two', 660, 90, 1, 3), at('Three', 660, 90, 2, 3), at('Workshop', 780, 120, 0, 1)];
+          d.timed = [at('Review', 510, 45, 0, 1), at('Plan', 570, 60, 0, 2), at('Call', 570, 60, 1, 2), at('One', 630, 90, 0, 3), at('Two', 630, 90, 1, 3), at('Three', 630, 90, 2, 3), at('Workshop', 720, 120, 0, 1)];
         }
         return range;
       };
@@ -6186,20 +6187,20 @@ for (const view of ['week', 'day']) {
     for (const [width, height] of [[1100, 800], [900, 600], [720, 480]]) {
       await open(page, 'home.html#calendar', { width, height });
       await expect(page.locator('.block', { hasText: 'Review' })).not.toHaveCount(0);
-      const { cut, whole } = await page.locator('.block :is(.time, .end, .account)').evaluateAll((parts) => {
+      const { cut, whole } = await page.locator('.block :is(.time, .end, .account), .week .allday .account').evaluateAll((parts) => {
         const cut = [];
         let whole = 0;
         for (const el of parts) {
           const r = el.getBoundingClientRect();
           let c = { left: -1e9, top: -1e9, right: 1e9, bottom: 1e9 };
-          for (let a = el.parentElement; !a.matches('.column'); a = a.parentElement) {
+          for (let a = el.parentElement; !a.matches('.column, .cell'); a = a.parentElement) {
             if (getComputedStyle(a).overflow === 'visible') continue;
             const b = a.getBoundingClientRect();
             c = { left: Math.max(c.left, b.left), top: Math.max(c.top, b.top), right: Math.min(c.right, b.right), bottom: Math.min(c.bottom, b.bottom) };
           }
           if (r.top >= c.bottom - 1) continue;
           if (r.left >= c.left - 1 && r.right <= c.right + 1 && r.bottom <= c.bottom + 1) whole++;
-          else cut.push(`${el.closest('.block').querySelector('.title').textContent}: ${el.textContent}`);
+          else cut.push(`${el.closest('.event').querySelector('.title').textContent}: ${el.textContent}`);
         }
         return { cut, whole };
       });

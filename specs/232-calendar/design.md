@@ -93,7 +93,7 @@ portable; AC-2, AC-3 and AC-4 (positions) test it without a window.
   `--text-callout` semibold, on as many lines as the block has room for over its time; a block
   under 36 pt has one line, the title and then, only where they fit whole, the start time and the
   account; a taller one has the start, the end and the account under the title by the same rule, and
-  the account on a line of its own from 49 pt. The tooltip has them all. Past blocks today are `--color-accent-selected-solid` with `--color-accent-text` (the
+  the account on a line of its own from 49 pt, with "…" if it is too long. The tooltip has them all. Past blocks today are `--color-accent-selected-solid` with `--color-accent-text` (the
   second account's in blue). A selected event has a ring inside its edge; Join is the block's
   colours in reverse. A task with a due time is a chip at
   its time: the task circle and title, no fill, `--color-separator` outline, 24 pt high.
