@@ -3220,7 +3220,14 @@ pub mod mac {
                 crate::runtime::ask_release(app, true);
             }
             Then::Escape => {
-                if crate::runtime::mic_starting(app) {
+                // Clicked, and the box not yet told that it listens: Esc cancels it, as the web
+                // box's does (#1329).
+                let phase = todo().chat.ask.phase;
+                let written = matches!(
+                    phase,
+                    panel_chat::Phase::Writing | panel_chat::Phase::Working
+                );
+                if !written && crate::runtime::mic_dictates(app) {
                     let _ = crate::runtime::ask_mic(app, true);
                 }
                 crate::runtime::ask_release(app, true);

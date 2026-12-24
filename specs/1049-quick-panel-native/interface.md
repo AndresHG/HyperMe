@@ -284,7 +284,8 @@ dictation into the box is written); `quick_panel::tests::golden_model_chat*`.
   R-26, Q-1 "Keep it open"), in the secondary label colour as the web sheet draws it: "",
   "Listening…", "Writing…", or a dictation's state with words ("Nothing heard", "Copied …", an
   edit's message). A dictation's failure is not in `line`: it is the red `note` (no Retry) on every
-  tab, under a tab's own note, until the next dictation's status or the next opening.
+  tab, under a tab's own note, until the next dictation's status, a
+  question sent or the next opening.
   Rust puts dictated words at `caret` (a space on each side where needed) and sends the new text
   and caret; it empties the box after a send and when the panel closes. Swift gets
   the models in the order Rust made them, and leaves out one with an older `rev`. Once an edit was

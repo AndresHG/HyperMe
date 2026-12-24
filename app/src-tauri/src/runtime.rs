@@ -3856,11 +3856,9 @@ pub fn dictation_busy(app: &AppHandle) -> bool {
     shared.busy || shared.panel.box_mic
 }
 
-/// The box's microphone was clicked and the engine has said nothing yet: Esc then cancels it, as
-/// the web box's does (#1329).
-pub fn mic_starting(app: &AppHandle) -> bool {
-    let shared = lock(app);
-    shared.panel.box_mic && !shared.busy
+/// The dictation the box's microphone started is not over (#1329).
+pub fn mic_dictates(app: &AppHandle) -> bool {
+    lock(app).panel.box_mic
 }
 
 /// A click on the ask box's microphone (spec 391, R-16, R-23): on the open sheet with nothing
@@ -3944,7 +3942,8 @@ pub fn ask_release(app: &AppHandle, escape: bool) {
     if escape {
         hyperme_platform::card_keys::forget_typing();
         let mut shared = lock(app);
-        shared.sheet_keys_after = shared.busy;
+        // The microphone's dictation may not have said anything yet (#1329).
+        shared.sheet_keys_after = shared.busy || shared.panel.box_mic;
     }
     give_keyboard_back(app);
     hold_sheet_keys(app, generation);

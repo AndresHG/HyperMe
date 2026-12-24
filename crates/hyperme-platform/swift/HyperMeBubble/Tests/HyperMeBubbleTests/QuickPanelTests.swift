@@ -2687,9 +2687,15 @@ extension QuickPanelTests {
 
         for (phase, on) in [("idle", false), ("listening", true), ("writing", false), ("working", false)] {
             c.apply(.update(todo { ($0["ask"] as! NSMutableDictionary)["phase"] = phase }))
-            XCTAssertEqual(
-                mic.contentTintColor, on ? Tokens.Color.recording : Tokens.Color.pillLabelSecondary, phase)
-            XCTAssertEqual(mic.accessibilityValue() as? Int, on ? 1 : 0, phase)
+            // As drawn, at the left side of the glyph's capsule: red while it listens, else grey.
+            let rep = try XCTUnwrap(mic.bitmapImageRepForCachingDisplay(in: mic.bounds))
+            mic.cacheDisplay(in: mic.bounds, to: rep)
+            let scale = CGFloat(rep.pixelsWide) / mic.bounds.width
+            let drawn = try XCTUnwrap(rep.colorAt(x: Int(7.5 * scale), y: Int(8 * scale)))
+            XCTAssertGreaterThan(drawn.alphaComponent, 0.3, phase)
+            XCTAssertEqual(drawn.redComponent - drawn.greenComponent > 0.3, on, "\(phase): \(drawn)")
+            // The cell's is what another process reads; the view's own is empty for any button.
+            XCTAssertEqual(mic.cell?.accessibilityValue() as? Int, on ? 1 : 0, phase)
         }
         c.apply(.close(cause: 0))
     }
@@ -2709,7 +2715,12 @@ extension QuickPanelTests {
             layout(c)
             XCTAssertEqual(view.askMicrophone.frame, mic, phase)
             XCTAssertEqual(view.askField.frame, box, phase)
-            if !line.isEmpty { XCTAssertGreaterThanOrEqual(view.askLine.frame.minY, 0, phase) }
+            guard !line.isEmpty else { continue }
+            XCTAssertGreaterThanOrEqual(view.askLine.frame.minY, 0, phase)
+            let text = try XCTUnwrap(view.askField.cell).drawingRect(forBounds: view.askField.bounds)
+            XCTAssertEqual(
+                view.askField.convert(text, to: view).minX,
+                view.askLine.convert(view.askLine.bounds, to: view).minX, "one text edge")
         }
         c.apply(.close(cause: 0))
     }

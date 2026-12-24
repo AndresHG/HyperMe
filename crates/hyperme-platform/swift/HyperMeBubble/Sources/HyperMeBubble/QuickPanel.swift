@@ -84,10 +84,14 @@ final class QuickPanelAskCell: NSTextFieldCell {
     /// The microphone, its place from the box's end, and a gap, as the web box's.
     static let trailing = Tokens.Space.n1 + Tokens.Size.controlHeightSmall + Tokens.Space.n2
 
+    /// AppKit draws the text 2 pt further in, so its edge is `n2` from the box's, as every other
+    /// line's of the panel.
+    static let leading = Tokens.Space.n2 - 2
+
     override func drawingRect(forBounds rect: NSRect) -> NSRect {
         var r = super.drawingRect(forBounds: rect)
-        r.origin.x += Tokens.Space.n2
-        r.size.width = max(r.width - Tokens.Space.n2 - Self.trailing, 0)
+        r.origin.x += Self.leading
+        r.size.width = max(r.width - Self.leading - Self.trailing, 0)
         let h = cellSize(forBounds: r).height
         guard h < r.height else { return r }
         return NSRect(x: r.minX, y: r.minY + (r.height - h) / 2, width: r.width, height: h)
@@ -100,12 +104,7 @@ final class QuickPanelAskCell: NSTextFieldCell {
 /// the keyboard's way.
 final class QuickPanelMicrophone: QuickPanelButton {
     /// Its `state` says so to accessibility, as a tab's says whether it is shown.
-    var listening = false {
-        didSet {
-            state = listening ? .on : .off
-            contentTintColor = listening ? Tokens.Color.recording : Tokens.Color.pillLabelSecondary
-        }
-    }
+    var listening = false { didSet { state = listening ? .on : .off } }
     var hovered = false { didSet { paint() } }
     override var isHighlighted: Bool { didSet { paint() } }
 
@@ -113,13 +112,14 @@ final class QuickPanelMicrophone: QuickPanelButton {
         super.init(frame: .zero)
         title = ""
         isBordered = false
-        setButtonType(.pushOnPushOff)
-        // The colours below are the only sign of a press or of listening.
-        (cell as? NSButtonCell)?.showsStateBy = []
-        (cell as? NSButtonCell)?.highlightsBy = []
+        // A toggle: AppKit gives other processes its `state` as the accessibility value only for
+        // a button that shows its state. One image per state, in its colour: AppKit tints an off
+        // toggle in a colour of its own. A press only changes the fill (`paint`).
+        setButtonType(.toggle)
+        (cell as? NSButtonCell)?.highlightsBy = .pushInCellMask
         imagePosition = .imageOnly
-        image = Self.glyph
-        contentTintColor = Tokens.Color.pillLabelSecondary
+        image = Self.glyph(Tokens.Color.pillLabelSecondary)
+        alternateImage = Self.glyph(Tokens.Color.recording)
         refusesFirstResponder = true
         wantsLayer = true
         layer?.cornerRadius = Tokens.Radius.small
@@ -144,9 +144,9 @@ final class QuickPanelMicrophone: QuickPanelButton {
     }
 
     /// The web box's glyph (`QuickSheet.svelte`), in its own 16 by 16 coordinates, y down.
-    private static let glyph: NSImage = {
-        let image = NSImage(size: NSSize(width: 16, height: 16), flipped: true) { _ in
-            NSColor.black.setStroke()
+    private static func glyph(_ color: NSColor) -> NSImage {
+        NSImage(size: NSSize(width: 16, height: 16), flipped: true) { _ in
+            color.setStroke()
             let path = NSBezierPath(
                 roundedRect: NSRect(x: 5.5, y: 1.5, width: 5, height: 8.5), xRadius: 2.5, yRadius: 2.5)
             path.move(to: NSPoint(x: 3, y: 7.5))
@@ -159,9 +159,7 @@ final class QuickPanelMicrophone: QuickPanelButton {
             path.stroke()
             return true
         }
-        image.isTemplate = true
-        return image
-    }()
+    }
 }
 
 /// The ask box. A click is a request to Rust (`ask_focus`); the box takes the cursor only once
@@ -729,7 +727,7 @@ final class QuickPanelView: NSView {
         let lineHeight = ceil(NSLayoutManager().defaultLineHeight(for: font))
         // The box's width inside the panel's inset, less the cell's insets and its text padding.
         let width = max(
-            bounds.width - 2 * Tokens.Space.n3 - Tokens.Space.n2 - QuickPanelAskCell.trailing - 4, 1)
+            bounds.width - 2 * Tokens.Space.n3 - QuickPanelAskCell.leading - QuickPanelAskCell.trailing - 4, 1)
         var text = askField.shownText
         if text.isEmpty || text.hasSuffix("\n") { text += " " }
         let height = NSAttributedString(string: text, attributes: [.font: font]).boundingRect(
