@@ -47,7 +47,7 @@ fn player(sound: Sound) -> Option<Retained<NSSound>> {
         Some(name) => NSSound::soundNamed(&NSString::from_str(name)),
         None => {
             let pcm = warning_tone();
-            let mut wav = crate::history::wav_header((pcm.len() * 2) as u32).to_vec();
+            let mut wav = crate::wav_file::header(CAPTURE_RATE, (pcm.len() * 2) as u32).to_vec();
             wav.extend(pcm.iter().flat_map(|s| s.to_le_bytes()));
             NSSound::initWithData(NSSound::alloc(), &NSData::with_bytes(&wav))
         }

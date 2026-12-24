@@ -12,7 +12,7 @@ use hyperme_core::config::{self, Retention};
 use hyperme_core::traits::{DictationId, Error};
 use rusqlite::{Connection, params};
 
-use super::{DAY_MS, FAILED_KEPT_MS, HEADER_BYTES, SqliteHistory, error, fold};
+use super::{DAY_MS, FAILED_KEPT_MS, HEADER_BYTES, SqliteHistory, error, fold, wav_file};
 
 pub type ThreadId = i64;
 pub type TurnId = i64;
@@ -412,13 +412,7 @@ impl SqliteHistory {
     pub fn question_audio(&self, turn: TurnId) -> Result<Vec<i16>, Error> {
         let bytes = std::fs::read(self.turn_audio_path(turn))
             .map_err(|e| error(format!("no audio for question {turn}: {e}")))?;
-        let data = bytes.get(HEADER_BYTES as usize..).unwrap_or_default();
-        Ok(data
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .map(|b| i16::from_le_bytes(*b))
-            .collect())
+        Ok(wav_file::samples(&bytes))
     }
 
     /// The turns of a thread, oldest first; empty for an unknown thread.
