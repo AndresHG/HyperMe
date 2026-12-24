@@ -654,7 +654,7 @@ def lines():
         ids = [i for i in JUDGE if meta(m, "J", i)]
         score(m, "J", ids, seen)
         seen += [x for i in ids for x in summary(m, i)]
-    out = {code(*s): {"meeting": s[0], "kind": s[1], **s[2]} for s in seen}
+    out = {code(*s): {"meeting": s[0], "kind": s[1], **{k: v for k, v in s[2].items() if k not in ("due", "due_said")}} for s in seen}  # days are counted by code
     write(OUT / "judge" / "lines.json", dict(random.Random(7).sample(sorted(out.items()), len(out))))
     print(f"{len(out)} different lines in {OUT / 'judge' / 'lines.json'}. The names go in named.json beside it: code to one of: {', '.join(NAMES)}.")
 

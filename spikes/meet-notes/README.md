@@ -43,7 +43,9 @@ Written on 24 December 2026, after the first answers on T4 and T8 and before any
 - A line whose quote is not in the text is **lost**: the app would drop it. It is not shown, so it cannot be invented; if it was the only one for its item, the item is missed.
 - **The sentences of the summary and the title** (form `d`, written on 24 December 2026 before any answer in it was seen). They are read like the lines, and one name is given, the first that fits: planted, invented, wrong source, true. A sentence that says something the meeting did not is **invented**, whatever turn it names; a turn that shows a part of it is enough for a right source. The title has no source: it is planted, invented or true.
   A sentence that names **no turn there is** is left out by the app (R-32). So it is not shown, nobody names it, and it is counted apart, like a line whose quote is not in the text.
-- **A day whose words are not in the text**, or with no words, is not shown by the app: the item stays, with no day. It is counted apart and is not invented. "Date wrong" still compares the day the model gave with the list's.
+- **For a decision or an open item, `what` and `owner` are judged.** A date inside `what` that the meeting did not say makes the line invented, like any other false detail. The day in its own field is counted by code and never named: the judging session does not see it.
+- **A day whose words are not in one turn**, or with no words, is not shown by the app: the item stays, with no day. It is counted apart. "Date wrong" still compares the day the model gave with the list's.
+- **The user's own name as the owner is the user.** The request says "Me is" and the name, so a model may answer with it, and the app takes it as him. Until 24 December, before any paid request, the scorer did not.
 - With the recognizer's text, the quote is looked for in what the recognizer wrote. A name misheard is not a wrong owner when it is the same person to the ear; the session that judges says so.
 
 ## The recognizer's text, `read/`
@@ -86,14 +88,15 @@ The `c` prompts plus three things the app needs: the turns of each summary sente
 
 | Prompt and shape | Items found | The user's own, given to him | Shown | Matches nothing | Taken from a trap | Quote not in the text | Whose it is, wrong | Sentences with no turn | Days with no words |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `one-c` | 63 | 22 | 75 | 6 | 3 | 1 | 8 | | |
+| `one-c` | 62 | 22 | 67 | 4 | 1 | 1 | 6 | | |
 | **`one-d`** | 62 | 21 | 67 | 4 | 1 | 0 | 5 | 0 of 27 | 0 |
 | `part-c`, `merge` | 61 | 22 | 69 | 5 | 1 | 1 | 8 | | |
 | **`part-d`, `merge-d`** | 57 | 22 | 62 | 4 | 1 | 0 | 5 | 0 of 25 | 0 |
 
 The first try stands: no word of the prompts changed after it. The `c` rows are the answers of before, counted by today's scorer.
-The 57 were looked into, since the parts alone hold 63 with both prompts. The same parts of four meetings were joined again by fresh sessions, two meetings each and not four: 38 of 42 with `merge-d`, 37 with the old `merge`, where the first try had 33. So it was the session, not the form.
-The answers are 14% longer for a whole meeting (about 900 tokens, 1,450 at most), and as long as before for the parts and the joining (1,600 at most).
+The 57 were looked into, since the parts alone hold 63 with both prompts. The same parts of four meetings were joined again by fresh sessions, two meetings each and not four: 38 of 42 with `merge-d`, 37 with the old `merge`, where the first try had 33. So it was more likely the session than the form; none of the user's own was lost in any of them.
+The answers are 23% longer for a whole meeting (about 900 tokens, 1,450 at most), and as long as before for the parts and the joining (1,600 at most).
+The whole answer for T1 was overwritten by mistake after it was scored, so its row cannot be counted again from the files.
 
 ## Cleaning the text first
 

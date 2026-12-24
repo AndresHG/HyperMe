@@ -251,7 +251,7 @@ class Paid(unittest.TestCase):
                 for j in [j for j, it in enumerate(k["items"]) if it.get("owner") == "me"][i in misses:]:
                     at = max((t for t in places["items"][j] if t in turns), key=lambda t: len(turns[t]))
                     items.append({"what": f"{m}{j}", "quote": turns[at], "at": at, "owner": owner, "due": None, "due_said": None})
-                paid.write(paid.OUT / "answers" / m / "J" / f"{i}.json", {"title": "x", "summary": [{"what": f"{m} sums up", "at": [paid.notes.turns(i, "read")[0][0]]}, {"what": "nowhere", "at": ["99:59"]}], "decisions": [], "open": items})
+                paid.write(paid.OUT / "answers" / m / "J" / f"{i}.json", {"title": "x", "summary": [{"what": f"{m} sums up", "at": [paid.notes.turns(i, "read")[0][0]]}, {"what": "nowhere", "at": ["99:59"]}, {"what": "nor here", "at": []}], "decisions": [], "open": items})
                 paid.write(paid.OUT / "meetings" / m / "J" / f"{i}.json", {"ok": True, "secs": 1, "usd": usd})
         (paid.OUT / "judge" / "named.json").unlink(missing_ok=True)
         self.assertIsNone(paid.rule(said))  # nothing is chosen while a line has no name
@@ -343,16 +343,35 @@ class Paid(unittest.TestCase):
         self.assertEqual(pick, "gpt-oss-20b"); self.assertIn("| 5 of 5 |", told); self.assertIn("| 0 of 10 | 0 of 5 |", told)
         lines = json.loads((paid.OUT / "judge" / "lines.json").read_text()).values()
         self.assertNotIn("nowhere", [l["what"] for l in lines]); self.assertIn("title", [l["kind"] for l in lines])
-        self.assertEqual(paid.unsourced("gpt-oss-20b", "J", "T2"), 1)
+        self.assertEqual(paid.unsourced("gpt-oss-20b", "J", "T2"), 2)
+        self.assertNotIn("due", {k for l in lines for k in l})
         self.assertEqual(self.rule(models, lambda c, l: "planted" if l["kind"] == "title" else "true")[0], None)
+        pick, told = self.rule(models, lambda c, l: "invented" if l["kind"] == "title" else "true")
+        self.assertEqual(pick, "gpt-oss-20b"); self.assertIn("| 5 of 10 | 0 of 5 |", told)
         self.answers(models, lambda c, l: "wrong source")
         self.assertRaises(paid.Stop, paid.rule, said)
 
     def test_a_day_needs_words_that_were_said(self):
         at, _, words = max(paid.notes.turns("T2", "read"), key=lambda t: len(t[2]))
-        for due_said, n in ((" ".join(words.split()[:2]), 0), ("a zebra Tuesday", 1), (None, 1)):
+        turns = paid.notes.turns("T2", "read")
+        across = turns[0][2].split()[-1] + " " + turns[1][2].split()[0]  # the end of one turn and the start of the next
+        for due_said, n in ((" ".join(words.split()[:2]), 0), ("a zebra Tuesday", 1), (across, 1), (None, 1)):
             paid.write(paid.OUT / "answers" / "m" / "J" / "T2.json", {"title": "", "summary": [], "decisions": [], "open": [{"what": "x", "quote": words, "at": at, "owner": "me", "due": "2026-12-01", "due_said": due_said}]})
             self.assertEqual(paid.score("m", "J", ["T2"])["due_unsaid"], n)
+        paid.write(paid.OUT / "answers" / "m" / "J" / "T2.json", {"title": "", "summary": [], "decisions": [], "open": [{"what": "x", "quote": words, "at": at, "owner": "me", "due": None, "due_said": None}]})
+        self.assertEqual(paid.score("m", "J", ["T2"])["due_unsaid"], 0)
+
+    def test_his_own_name_is_him(self):
+        """The request says "Me is <name>": a model that answers with it is as right as one that says "me", and the app takes it so."""
+        for i in paid.JUDGE:
+            me = paid.notes.load("keys", f"{i}.json")["me"]
+            self.answers({"gpt-oss-20b": ([], .1)}, owner=me.upper())
+            t = paid.score("gpt-oss-20b", "J", [i])
+            self.assertEqual((t["mine_his"], t["owner_wrong"]), (t["mine"], 0))
+
+    def test_a_time_is_a_time_however_it_is_written(self):
+        said = [("01:05", "Me", "a"), ("75:12", "Them", "b")]
+        self.assertEqual(paid.notes.real(["1:05", "[1:15:12]", "01:06", "x", ""], said), ["1:05", "[1:15:12]"])
 
     def test_a_name_nobody_knows_gives_no_answer(self):
         self.answers({"gpt-oss-20b": ([], .1)}, lambda c, l: "Invented")

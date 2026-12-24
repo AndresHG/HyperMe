@@ -51,10 +51,20 @@ def quoted(item, said):
     return min(held, key=lambda i: abs(secs(said[i][0]) - at), default=None)
 
 
+def seconds(t):
+    """"[75:12]", "1:15:12" or "1:05" as seconds, as the app reads them; None when it is no time."""
+    n = 0
+    for part in re.sub(r"^\D+|\D+$", "", t).split(":"):
+        if not part.isdecimal():
+            return None
+        n = 60 * n + int(part)
+    return n
+
+
 def real(at, said):
     """The times in `at` that a turn starts at. The app shows no sentence of the summary that has none (R-32)."""
-    label = lambda t: re.sub(r"[^\d:]", "", t)
-    return [label(t) for t in at if label(t) in {t for t, _, _ in said}]
+    starts = {seconds(t) for t, _, _ in said}
+    return [t for t in at if seconds(t) in starts]
 
 
 def alike(a, b):
@@ -78,13 +88,15 @@ def score(run, ids, where="texts", print=print, seen=None):
             total["failed"] += 1; print(f"{id}: no answer: {e}"); continue
         got, his = set(), set()
         for kind, item in [("decision", i) for i in answer["decisions"]] + [("open", i) for i in answer["open"]]:
+            if plain(item.get("owner") or "") == plain(k["me"]):
+                item = {**item, "owner": "me"}  # the request says "Me is <name>", so a model may answer with it: the app takes it as him
             turn = quoted(item, said)
             if turn is None:
                 total["lost"] += 1; print(f"{id} LOST (quote not in the text): {item['what']} | {item.get('quote')}"); continue
             total["shown"] += 1
             if seen is not None:
                 seen.append((id, kind, item))
-            if item.get("due") and "due_said" in item and f" {plain(item['due_said'] or '-')} " not in " " + " ".join(plain(w) for _, _, w in said) + " ":
+            if item.get("due") and "due_said" in item and not ((words := plain(item["due_said"] or "")) and any(f" {words} " in f" {plain(w)} " for _, _, w in said)):
                 total["due_unsaid"] += 1; print(f"{id} DAY WITH NO WORDS {item['due']} | {item['due_said']}")  # the app shows no day then
             hit = [(what, n) for what, n, s in spans if turn in s]
             same = [n for what, n in hit if what == "item" and k["items"][n]["kind"] == kind]
