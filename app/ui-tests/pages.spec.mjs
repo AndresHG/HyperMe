@@ -6777,6 +6777,10 @@ test('connector-google-sync-off', async ({ page }) => {
   await expect(toolRow(account, 'get_thread').locator('.sync-off')).toHaveCount(0);
   await expect(page).toHaveScreenshot('connector-google-sync-off-tools.png');
   expect(await layoutProblems(page, '.settings')).toEqual([]);
+  // The search in Settings finds the stopped tools by "sync", and only them.
+  await page.getByPlaceholder('Search settings').fill('sync off');
+  await expect(toolRow(account, 'search_threads')).toBeVisible();
+  await expect(toolRow(account, 'get_thread')).toBeHidden();
 });
 
 // #1362 AC-3: the list shows the same state in the same tone.
