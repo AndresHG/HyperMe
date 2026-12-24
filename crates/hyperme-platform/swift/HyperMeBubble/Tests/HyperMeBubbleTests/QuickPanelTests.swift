@@ -3240,6 +3240,8 @@ extension QuickPanelTests {
             XCTAssertEqual(view.tabFill.frame, view.segments[2].frame)
             let moves = try XCTUnwrap(fill.animation(forKey: QuickPanelView.segmentKey))
             let fades = view.content.layer?.animation(forKey: kCATransition) as? CATransition
+            // Else a frame drawn before the motion begins shows the new tab whole, and the next one goes back.
+            XCTAssertEqual(moves.fillMode, .backwards)
             if reduced {
                 XCTAssertEqual((moves as? CABasicAnimation)?.keyPath, "opacity")
                 XCTAssertEqual(moves.duration, 0.1)
@@ -3252,6 +3254,7 @@ extension QuickPanelTests {
                 XCTAssertEqual((parts.first?.values?.last as? NSValue)?.pointValue, fill.position)
                 XCTAssertEqual(fades?.type, .fade)
                 XCTAssertEqual(fades?.duration, 0.12)
+                XCTAssertEqual(fades?.fillMode, .backwards)
             }
             clock.advance(0.18)
             XCTAssertEqual(running(c), [])
