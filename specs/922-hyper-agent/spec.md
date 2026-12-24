@@ -332,7 +332,7 @@ Tests named here do not exist yet. `e2e::` runs the app in the rig; `live::` run
   [record: docs/results/*-agent-app-times.md]
 - **AC-43.** At rest, memory and CPU stay inside what the idle check allows against the base. [job: Compare at idle, in turns]
 
-**The gate of 0.5** (proposal): AC-10, AC-40 and every check above for slices C, S, 1 to 9 and 11 green, and a week of his use with no change he did not approve.
+**The gate of 0.5** (proposal): AC-10, AC-40 and every check above for slices C, S, 1 to 9 (8b included) and 11 green, and a week of his use with no change he did not approve.
 
 ## 7. Slices
 
@@ -348,10 +348,12 @@ Each is one pull request that leaves the app working, behind the switch.
 | 4, 5 | Joined to slice 1; the numbers stay free so the others hold | | |
 | 6 | Answers from mail and to-dos, and the outgoing check in use | AC-17, 19 to 21; 16 again | 1, S |
 | 7 | One change on a card: to-do, event, draft, with the values it found | AC-23 to 29 | 6 |
-| 8 | Tickets and added connectors | AC-7, 17, 21, 25 and 29 again, for them | 7; #571, #883; a Linear stand-in (#979) |
+| 8 | Tickets, in GitHub or Linear | AC-7, 17, 21, 25 and 29 again, for them | 7; #571, #883; a Linear stand-in (#979) |
+| 8b | Any connector he adds, another app's MCP server included ([#1366](https://github.com/AndresHG/hyperme/issues/1366)): its reads are offered, a change waits for Enter (R-17, R-26, R-32) | AC-5, 6, 7, 17, 21, 25 and 29 again, for them | 8; first, a check that adding a server by its address works today |
+| P | Settings: providers in one place, and a map of who does each job, the agent's box included ([#1365](https://github.com/AndresHG/hyperme/issues/1365)) | its own spec, a prototype first | 1, for the agent's model; beside the others |
 | 9 | Too big: proposal and opening a session | AC-30 to 35, 42, 43 | 6 |
 | 10 | A look-up goes to a deep run | AC-36 | 9; **0.4's deep runs** |
-| 11 | The web | AC-37 to 39; 17, 21 and 32 again, with pages; AC-10 again (about 1 USD, his yes) | 6, 8; the choice of service (full) |
+| 11 | The web | AC-37 to 39; 17, 21 and 32 again, with pages; AC-10 again (about 1 USD, his yes) | 6, 8b; the choice of service (full) |
 | 12 | One card with several changes, each selectable, one Enter | its own criteria, added first | 7, and his use of single tasks |
 | 13 | The knowledge base as one more source (R-49, R-50) | its own criteria, in the knowledge base's spec | **0.6**, and its reader "Hyper's own agent" approved |
 | 14 | Hyper starts a full session itself and follows it | a policy and a spec of its own | 10; Anthropic's answer (spec 507, O-5); K-9 of [PR 1228](https://github.com/AndresHG/hyperme/pull/1228) |
@@ -362,7 +364,7 @@ he decided that Hyper can look things up on the web. Meeting notes join as
 one more source when 0.4 has them. The model run needs no card or window: the core returns changes, searches and hand-overs as values.
 
 **New rig pieces, each built in the slice that first needs it:** several replies in a row for one request (today one reply for each phrase),
-slice 1; an added connector, 8; a stand-in Claude Code and Codex, 9 and 10; a search service, 11.
+slice 1; an added connector, 8b; a stand-in Claude Code and Codex, 9 and 10; a search service, 11.
 `GET /rig/opened` already records links.
 
 ## 8. Changes to earlier decisions, for the owner's yes
