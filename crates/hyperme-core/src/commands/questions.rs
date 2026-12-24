@@ -89,7 +89,9 @@ pub const BACKSTOP: std::time::Duration = std::time::Duration::from_secs(120);
 
 /// Answers a question. Implemented in the app; tests use fakes. Esc on the pill drops the
 /// future, which cancels the question; so does the engine's [`BACKSTOP`]. A dropped question
-/// counts as kept only if the handler set [`Question::kept`] before it was dropped.
+/// counts as kept only if the handler set [`Question::kept`] before it was dropped. A request for
+/// the agent ([`Question::work_it_out`]) goes on by itself once kept: from then on only the
+/// handler's own cancel, or the backstop, ends it.
 pub trait QuestionHandler: Send + Sync {
     fn ask(&self, question: Question) -> Pin<Box<dyn Future<Output = Asked> + Send + '_>>;
 }

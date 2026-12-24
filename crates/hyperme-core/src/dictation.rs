@@ -15,6 +15,7 @@
 use std::future::Future;
 use std::pin::{Pin, pin};
 use std::sync::{Arc, Mutex, PoisonError};
+use std::task::Poll;
 use std::time::Duration;
 
 use tokio::sync::{mpsc, watch};
@@ -212,7 +213,8 @@ pub enum Status {
     /// ("Action") while it works out what was meant.
     Action,
     /// Spec 27: the command handler took the command; its card follows once the dictation has
-    /// ended.
+    /// ended. Also the question handler with a request for the agent (spec 922, R-2): its card
+    /// is up, and the answer goes on there.
     Acted,
 }
 
@@ -1839,7 +1841,8 @@ pub const NOT_FINISHED: &str = "Command not finished";
 
 /// Asks `text` of the question handler (spec 27, R-13 "Read"; spec 271) and ends the dictation:
 /// discards the entry only if the handler kept the question, else keeps it for Retry (R-15,
-/// R-21, R-28 as amended).
+/// R-21, R-28 as amended). A request for the agent (`work_it_out`; spec 922) ends the dictation as
+/// soon as the handler keeps it: the answer goes on without the engine, which records again.
 #[allow(clippy::too_many_arguments)]
 async fn ask_question<H: History>(
     questions: &Questions,
@@ -1866,11 +1869,18 @@ async fn ask_question<H: History>(
         kept: kept.clone(),
         work_it_out,
     };
+    let handler = Arc::clone(&questions.handler);
+    let mut asking = Box::pin(async move {
+        tokio::time::timeout(questions::BACKSTOP, handler.ask(question)).await
+    });
+    // `None`: the agent's request is kept, and its answer is still to come. The handler sets
+    // `kept` while it is polled, so looking after each poll misses nothing.
     let asked = wait(
-        pin!(tokio::time::timeout(
-            questions::BACKSTOP,
-            questions.handler.ask(question)
-        )),
+        pin!(std::future::poll_fn(|cx| match asking.as_mut().poll(cx) {
+            Poll::Ready(asked) => Poll::Ready(Some(asked)),
+            Poll::Pending if work_it_out && kept.get() => Poll::Ready(None),
+            Poll::Pending => Poll::Pending,
+        })),
         events,
         warm,
         warming,
@@ -1878,9 +1888,18 @@ async fn ask_question<H: History>(
     )
     .await;
     let asked = match asked {
-        Waited::Done(Ok(asked)) => asked,
+        Waited::Done(None) => {
+            tokio::spawn(asking);
+            if let Some(id) = id {
+                let _ = history.discard(id);
+            }
+            trace.end(Outcome::Acted);
+            emit(Status::Acted);
+            return Flow::Ended;
+        }
+        Waited::Done(Some(Ok(asked))) => asked,
         // The handler's future is dropped: what it holds is what it said it holds.
-        Waited::Done(Err(_)) => Asked::Failed {
+        Waited::Done(Some(Err(_))) => Asked::Failed {
             message: "Took too long".to_owned(),
             kept: kept.get(),
         },

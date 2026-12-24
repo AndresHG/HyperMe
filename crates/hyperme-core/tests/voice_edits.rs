@@ -823,6 +823,7 @@ fn with_questions(log: &Log, selection: FakeSelection, answer: Option<Asked>) ->
             log: log.clone(),
             answer,
             holds: false,
+            takes: Duration::ZERO,
         }),
         ..FakeEdits::on(selection)
     }
@@ -1648,4 +1649,74 @@ async fn a_question_over_a_selection_keeps_it() {
         entry.is_some_and(|e| e.contains("Quarterly report"))
     };
     assert!(has("command: ") && has("question: "), "{:?}", log.entries());
+}
+
+/// Spec 922, R-2: an answer that takes 20 s, the question kept at once, as the app does.
+fn slow_answer(log: &Log, ran: Ran) -> FakeEdits {
+    let edits = with_commands(log, Some(ran), None);
+    FakeEdits {
+        door: true,
+        questions: Some(FakeQuestions {
+            log: log.clone(),
+            answer: Some(Asked::Answered),
+            holds: true,
+            takes: ms(20_000),
+        }),
+        ..edits
+    }
+}
+
+/// R-2 (review of PR 1413): once the agent's request is kept, the engine is free while the answer
+/// is worked out: a plain dictation is recorded and pasted meanwhile, its audio not lost, and the
+/// answer still comes.
+#[tokio::test(start_paused = true)]
+async fn a_dictation_is_pasted_while_the_agent_works() {
+    let log = Log::new();
+    let mut h = engine(&log, LAST_LUNCH, slow_answer(&log, Ran::WorkItOut));
+    dictate(&h).await;
+    h.until(&Status::Acted).await;
+    h.settle().await;
+    assert!(
+        log.has("history discard 1"),
+        "the thread holds it: {:?}",
+        log.entries()
+    );
+
+    h.switch
+        .send(std::sync::Arc::new(hyperme_core::dictation::Providers {
+            speech: FakeSpeech::new(&log, "The report is ready."),
+            cleanup: FakeCleanup::new(&log, "The report is ready."),
+        }))
+        .unwrap();
+    dictate(&h).await;
+    let seen = h
+        .until(&Status::Done {
+            raw: false,
+            via: None,
+        })
+        .await;
+    assert!(seen.contains(&Status::Recording), "{seen:?}");
+    assert!(!seen.contains(&Status::StillWorking), "{seen:?}");
+    assert_eq!(log.pasted().len(), 1, "{:?}", log.entries());
+    assert!(
+        position(&log, "question answered").is_none(),
+        "pasted before the answer came"
+    );
+
+    tokio::time::sleep(ms(20_000)).await;
+    h.settle().await;
+    assert!(log.has("question answered"), "{:?}", log.entries());
+}
+
+/// Spec 271, R-23: Chat's own question still holds the engine until it is answered.
+#[tokio::test(start_paused = true)]
+async fn a_chat_question_still_holds_the_engine() {
+    let log = Log::new();
+    let mut h = engine(&log, LAST_LUNCH, slow_answer(&log, Ran::Question));
+    dictate(&h).await;
+    h.until(&Status::Question).await;
+    h.send(Event::KeyDown).await;
+    let seen = h.until(&Status::Answered).await;
+    assert!(seen.contains(&Status::StillWorking), "{seen:?}");
+    assert!(!seen.contains(&Status::Acted), "{seen:?}");
 }
