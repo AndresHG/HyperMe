@@ -552,6 +552,8 @@ mod app {
                 // The store's message only: it never holds the event.
                 tracing::warn!("event into the cache: {why}");
             }
+            // Its alert is planned (spec 1291).
+            crate::tasks::plan_nudges(&app);
         });
     }
 }

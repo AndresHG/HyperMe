@@ -577,6 +577,8 @@ impl<C: Clock, P: Presence, R: Runner, S: JobStore> Scheduler<C, P, R, S> {
             }
         }
         self.save(i).await;
+        // A sync may have written meetings before it failed for another account (spec 1291).
+        self.nudges = self.runner.plan_alerts().await;
     }
 
     async fn save(&mut self, i: usize) {

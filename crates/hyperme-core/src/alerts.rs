@@ -120,12 +120,18 @@ pub fn meetings_ahead(events: Vec<Event>, now: UtcDateTime) -> Vec<Meeting> {
 }
 
 /// The moments that apply to these to-dos and meetings: 10 minutes before a to-do's time (R-1),
-/// at its time unless the one before was answered (R-2), and 2 minutes before a meeting. One
+/// at its time unless the one before was answered (R-2), and 2 minutes before a meeting. Once the
+/// one at its time has spoken there is no more to say ahead of it, in whatever zone (R-15). One
 /// meeting kept by two accounts is one moment.
 pub fn wanted(tasks: &[Task], meetings: &[Meeting], rows: &[Row], zone: &dyn Zone) -> Vec<Moment> {
     let answered: HashSet<&str> = rows
         .iter()
         .filter(|r| r.state == State::Answered)
+        .map(|r| r.key.as_str())
+        .collect();
+    let closed: HashSet<&str> = rows
+        .iter()
+        .filter(|r| r.state != State::Open)
         .map(|r| r.key.as_str())
         .collect();
     let mut moments = Vec::new();
@@ -136,12 +142,14 @@ pub fn wanted(tasks: &[Task], meetings: &[Meeting], rows: &[Row], zone: &dyn Zon
             continue;
         };
         let silent = answered.contains(ahead.as_str());
-        moments.push(Moment {
-            key: ahead,
-            at: due - DUE_LEAD,
-            until: Some(due),
-            late_until: None,
-        });
+        if !closed.contains(on_time.as_str()) {
+            moments.push(Moment {
+                key: ahead,
+                at: due - DUE_LEAD,
+                until: Some(due),
+                late_until: None,
+            });
+        }
         if !silent {
             moments.push(Moment {
                 key: on_time,

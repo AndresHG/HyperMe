@@ -1844,7 +1844,15 @@ fn rise_held(app: &AppHandle) {
         dropped.retain(|(_, held)| held != own);
     }
     held_dropped(app, &dropped);
-    if let Some((card, own)) = rises {
+    if let Some((mut card, own)) = rises {
+        if let Some(key) = &own.alert {
+            // Its to-do was done, or its meeting moved, since it was taken from what is held.
+            let Some(now) = crate::tasks::alert_card(app, key) else {
+                alert_closed(app, &own, hyperme_core::alerts::State::LetGo);
+                return;
+            };
+            card = pill::Card::Alert(now);
+        }
         rise_on_its_own(app, card, own);
     }
 }

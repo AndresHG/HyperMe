@@ -1454,7 +1454,7 @@ async fn alert_migration_raises_nothing_old() {
 
     let store = SqliteTaskStore::open(&path).unwrap();
     let clock = TestClock::at(15, 55);
-    let plan = store.plan_alerts(&[], &clock).unwrap();
+    let plan = store.plan_alerts(&clock).unwrap();
     let open: Vec<_> = hyperme_core::alerts::next(&plan.rows)
         .iter()
         .map(|r| (r.key.clone(), r.at))
@@ -1579,9 +1579,9 @@ async fn an_answer_is_kept_until_its_todo_is_removed() {
     let id = store.add(due_at("Call Ana", 16, 0)).await.unwrap();
     let ahead = format!("task:{id}:ahead:2026-11-27T16:00");
     clock.set(15, 51);
-    let closing = [(ahead.clone(), State::Answered, fri(15, 51))];
+    store.close_alert(&ahead, State::Answered, fri(15, 51));
     for _ in 0..2 {
-        store.plan_alerts(&closing, &clock).unwrap();
+        store.plan_alerts(&clock).unwrap();
         assert_eq!(alerts_in(&path), [row(ahead.clone(), "answered")]);
     }
     store.finish(id, Finish::Done, 1).await.unwrap();

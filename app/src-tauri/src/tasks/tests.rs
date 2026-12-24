@@ -1043,9 +1043,7 @@ fn a_nudge_card_says_what_and_when() {
 fn the_nudge_job_shows_its_card() {
     let store = store("nudge_job");
     block_on(store.add(due_task("Send the numbers", 16, 0))).unwrap();
-    store
-        .plan_alerts(&[], &FixedClock(local(FRI, 9, 0)))
-        .unwrap();
+    store.plan_alerts(&FixedClock(local(FRI, 9, 0))).unwrap();
     let mut s = setup(store, local(FRI, 15, 50), Feeds::default(), false);
     let nudges = block_on(s.runner.plan_alerts());
     let at: Vec<_> = nudges.iter().map(|n| n.at).collect();
@@ -1069,9 +1067,7 @@ fn how_an_alert_left_decides_the_next() {
     for (state, left) in [(State::Answered, 0), (State::LetGo, 1)] {
         let store = store(&format!("alert_left_{left}"));
         block_on(store.add(due_task("Send the numbers", 16, 0))).unwrap();
-        store
-            .plan_alerts(&[], &FixedClock(local(FRI, 9, 0)))
-            .unwrap();
+        store.plan_alerts(&FixedClock(local(FRI, 9, 0))).unwrap();
         let mut s = setup(store.clone(), local(FRI, 15, 51), Feeds::default(), false);
         let first = block_on(s.runner.plan_alerts()).remove(0).id;
         block_on(s.runner.run(&job(&first, JobKind::Nudge))).unwrap();
@@ -1094,15 +1090,76 @@ fn how_an_alert_left_decides_the_next() {
     }
 }
 
+/// Spec 1291, AC-1, "costly failure" (review of PR 1326): an answer is written when it is given, so
+/// a write that comes before the next plan, after the hour or not, cannot lose it; nor a quit.
+#[test]
+fn an_answer_survives_a_write_before_the_next_plan() {
+    use hyperme_core::alerts::State;
+    for case in ["a write after the hour", "ticked and undone", "a quit"] {
+        let store = store(&format!("alert_answer_{}", case.len()));
+        let id = block_on(store.add(due_task("Send the numbers", 16, 0))).unwrap();
+        store.plan_alerts(&FixedClock(local(FRI, 9, 0))).unwrap();
+        let mut s = setup(store.clone(), local(FRI, 15, 50), Feeds::default(), false);
+        let first = block_on(s.runner.plan_alerts()).remove(0).id;
+        block_on(s.runner.run(&job(&first, JobKind::Nudge))).unwrap();
+        s.runner
+            .alerts
+            .left(&first, State::Answered, local(FRI, 15, 51));
+        let after = match case {
+            "a write after the hour" => {
+                store.plan_alerts_by(Arc::new(FixedClock(local(FRI, 16, 1))));
+                block_on(store.add(due_task("Call the garage", 18, 0))).unwrap();
+                local(FRI, 16, 1)
+            }
+            "ticked and undone" => {
+                store.plan_alerts_by(Arc::new(FixedClock(local(FRI, 15, 52))));
+                block_on(store.finish(id, Finish::Done, 0)).unwrap();
+                block_on(store.reopen(id)).unwrap();
+                local(FRI, 15, 52)
+            }
+            _ => {
+                s = setup(store.clone(), local(FRI, 15, 52), Feeds::default(), false);
+                local(FRI, 15, 52)
+            }
+        };
+        s.runner.clock = FixedClock(after);
+        let task = format!("task:{id}:");
+        let open = block_on(s.runner.plan_alerts());
+        assert!(
+            !open.iter().any(|n| n.id.starts_with(&task)),
+            "{case}: {open:?}"
+        );
+    }
+}
+
+/// Spec 1291, slice 1 (review of PR 1326): a card held past its hour says when it was due as it
+/// rises, not "now"; one whose to-do was done has nothing to say.
+#[test]
+fn a_held_alert_is_worded_as_it_rises() {
+    let store = store("alert_held");
+    let id = block_on(store.add(due_task("Send the numbers", 16, 0))).unwrap();
+    store.plan_alerts(&FixedClock(local(FRI, 15, 55))).unwrap();
+    let mut s = setup(store.clone(), local(FRI, 16, 0), Feeds::default(), false);
+    let key = block_on(s.runner.plan_alerts()).remove(0).id;
+    block_on(s.runner.run(&job(&key, JobKind::Nudge))).unwrap();
+    assert_eq!(s.ui.nudges.lock().unwrap()[0].detail, "Due at 16:00 · now");
+    let late = FixedClock(local(FRI, 17, 5));
+    assert_eq!(
+        s.runner.alerts.card(&key, &late).unwrap().detail,
+        "Due at 16:00"
+    );
+    block_on(store.finish(id, Finish::Done, 0)).unwrap();
+    block_on(s.runner.plan_alerts());
+    assert_eq!(s.runner.alerts.card(&key, &late), None);
+}
+
 /// Spec 1291, AC-5 (R-16): a to-do done with its card up takes the card away, once, and nothing
 /// is left to come; undone, only its time is.
 #[test]
 fn a_closed_todo_takes_its_card() {
     let store = store("alert_gone");
     let id = block_on(store.add(due_task("Send the numbers", 16, 0))).unwrap();
-    store
-        .plan_alerts(&[], &FixedClock(local(FRI, 9, 0)))
-        .unwrap();
+    store.plan_alerts(&FixedClock(local(FRI, 9, 0))).unwrap();
     let mut s = setup(store.clone(), local(FRI, 15, 51), Feeds::default(), false);
     let first = block_on(s.runner.plan_alerts()).remove(0).id;
     block_on(s.runner.run(&job(&first, JobKind::Nudge))).unwrap();
@@ -1146,7 +1203,12 @@ fn alerts_rise_from_memory_while_the_store_fails() {
         .left(&nudges[0].id, State::Answered, local(FRI, 15, 51));
     assert!(block_on(s.runner.plan_alerts()).is_empty());
 
+    // The store works again after the hour, and a write is the first to reach it (review of PR
+    // 1326).
     store.rig_fail_calls(false);
+    store.plan_alerts_by(Arc::new(FixedClock(local(FRI, 16, 1))));
+    block_on(store.add(due_task("Call the garage", 9, 0))).unwrap();
+    s.runner.clock = FixedClock(local(FRI, 16, 1));
     assert!(block_on(s.runner.plan_alerts()).is_empty());
     let mut again = setup(store, local(FRI, 16, 5), Feeds::default(), false);
     assert!(

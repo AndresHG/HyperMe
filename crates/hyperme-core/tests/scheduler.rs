@@ -806,6 +806,24 @@ async fn a_nudge_shows_once_at_its_time() {
     assert_eq!(h.clock.wakeups.load(Ordering::SeqCst), 2, "one timer each");
 }
 
+/// Spec 1291, AC-5: a sync that fails for one account may have written another's meetings, so a job
+/// is followed by a plan whether it worked or not.
+#[tokio::test(start_paused = true)]
+async fn a_failed_job_is_followed_by_a_plan() {
+    let sync = Job::new(
+        "sync:google",
+        JobKind::Sync("google".into()),
+        Schedule::EveryWhilePresent { minutes: 15 },
+    );
+    let h = Harness::start(local(THU, 9, 0), vec![sync]);
+    h.failing.lock().unwrap().insert("sync:google".into());
+    h.send(PresenceEvent::Launched).await;
+    h.pass(SignedDuration::minutes(1)).await;
+    *h.alerts.wanted.lock().unwrap() = vec![nudge("meeting:1", local(THU, 10, 28))];
+    h.pass(SignedDuration::minutes(100)).await;
+    assert!(names(&h.runs()).contains(&"meeting:1"), "{:?}", h.runs());
+}
+
 /// Spec 1291, section 5: an alert whose time came while the Mac slept is asked for on wake, not
 /// dropped; its row says whether it still has something to say.
 #[tokio::test(start_paused = true)]

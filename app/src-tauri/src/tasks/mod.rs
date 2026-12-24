@@ -564,12 +564,18 @@ impl Ui for AppUi {
 
 /// Asks the scheduler to plan the alerts again ([`Runner::plan_alerts`]). Called after every job
 /// (a sync brings new meetings), after every change in Home and when an alert left the screen.
-fn plan_nudges(app: &tauri::AppHandle) {
+pub(crate) fn plan_nudges(app: &tauri::AppHandle) {
     if let Ok(tasks) = tasks_on(app) {
         let _ = tasks
             .commands
             .send(hyperme_core::scheduler::Command::PlanAlerts);
     }
+}
+
+/// The card of the alert `key` in the words of now, for one that was held; `None` when it has
+/// nothing left to say.
+pub(crate) fn alert_card(app: &tauri::AppHandle, key: &str) -> Option<crate::pill::AlertView> {
+    tasks_on(app).ok()?.alerts.card(key, &AppClock)
 }
 
 /// An alert left the screen, answered or let go (specs/1291-alerts, R-7): it never speaks again,

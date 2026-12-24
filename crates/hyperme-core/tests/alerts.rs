@@ -326,6 +326,21 @@ fn every_meeting_still_to_end_is_planned() {
     assert_eq!(got, ["running", "after midnight"]);
 }
 
+/// R-15: its first alert slept through and the one at its time answered, a to-do says nothing more
+/// when the Mac then flies west and ten minutes before is still to come there; nor let go.
+#[test]
+fn flying_west_does_not_bring_back_the_first_alert() {
+    let tasks = [due(7, 16, 0)];
+    for state in [State::Answered, State::LetGo] {
+        let rows = plan(&[], &tasks, &[], at(9, 0), &Madrid);
+        let rows = plan(&rows, &tasks, &[], at(16, 5), &Madrid);
+        assert_eq!(states(&rows), [(at(16, 0), State::Open)]);
+        let rows = close(&rows, "task:7:on-time:2026-11-27T16:00", state, at(16, 6));
+        let rows = plan(&rows, &tasks, &[], at(16, 10), &Fixed(0));
+        assert!(next(&rows).is_empty(), "{state:?}: {rows:?}");
+    }
+}
+
 /// The moments carry nothing of the to-do but its id and time as given: no title is written down,
 /// and one answered for 16:00 says nothing about 16:05.
 #[test]

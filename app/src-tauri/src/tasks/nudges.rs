@@ -7,7 +7,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use hyperme_core::alerts::{self, PlanTime, State};
 use hyperme_core::scheduler::Nudge;
-use hyperme_platform::task_store::{AlertPlan, Closing};
+use hyperme_platform::task_store::AlertPlan;
 
 use super::*;
 
@@ -17,7 +17,7 @@ pub const TODAY_LINK: &str = "hyperme://home/today";
 /// The alerts of this run of the app, over the store's rows.
 pub struct Alerts {
     store: Arc<SqliteTaskStore>,
-    /// One plan at a time, so an older one never lands on a newer.
+    /// One plan or answer at a time, so an older plan never lands on a newer one or an answer.
     planning: Mutex<()>,
     kept: Mutex<Kept>,
 }
@@ -30,8 +30,6 @@ struct Kept {
     /// Alerts on the screen, or held behind the panel. Their rows stay open until they leave, so
     /// they come back after a crash; until then no plan asks for them again.
     up: HashSet<String>,
-    /// Alerts that left, not yet written: with the store failing they still never speak again.
-    closings: Vec<Closing>,
     /// The last plan could not reach the store: said once in Diagnostics.
     failing: bool,
 }
@@ -62,14 +60,12 @@ impl Alerts {
     /// Plans again from the store, or from the last plan while the store fails.
     pub fn plan(&self, time: &dyn PlanTime) -> Planned {
         let _one = self.planning.lock().unwrap_or_else(PoisonError::into_inner);
-        let closings = self.kept().closings.clone();
-        let planned = self.store.plan_alerts(&closings, time);
+        let planned = self.store.plan_alerts(time);
         let now = time.plan_now();
         let mut kept = self.kept();
         match planned {
             Ok(plan) => {
                 kept.plan = plan;
-                kept.closings.drain(..closings.len());
                 kept.failing = false;
             }
             Err(e) => {
@@ -77,13 +73,11 @@ impl Alerts {
                     tracing::warn!("alerts: planned from memory, the task store failed: {e}");
                 }
                 let plan = &kept.plan;
-                let rows = closed(&plan.rows, &kept.closings);
-                let wanted = alerts::wanted(&plan.tasks, &plan.meetings, &rows, time);
-                kept.plan.rows = alerts::reconcile(&rows, &wanted, now);
+                let wanted = alerts::wanted(&plan.tasks, &plan.meetings, &plan.rows, time);
+                kept.plan.rows = alerts::reconcile(&plan.rows, &wanted, now);
             }
         }
-        // An alert that left while the store was read is closed here already.
-        let rows = closed(&kept.plan.rows, &kept.closings);
+        let rows = kept.plan.rows.clone();
         let open = alerts::next(&rows);
         let applies: HashSet<&str> = open.iter().map(|r| r.key.as_str()).collect();
         let gone = (kept.up.iter())
@@ -105,32 +99,34 @@ impl Alerts {
     /// The card of the alert `key`, as the last plan has it, which is now up; `None` when it was
     /// answered, is up already or has nothing left to say.
     pub fn rise(&self, key: &str, time: &dyn PlanTime) -> Option<crate::pill::AlertView> {
-        let mut kept = self.kept();
-        let rows = closed(&kept.plan.rows, &kept.closings);
-        let open = rows.iter().any(|r| r.key == key && r.state == State::Open);
-        if !open || kept.up.contains(key) {
+        if self.kept().up.contains(key) {
             return None;
         }
-        let plan = &kept.plan;
-        let card = nudge_card(key, &plan.meetings, &plan.tasks, time.plan_now(), time)?;
-        kept.up.insert(key.to_owned());
+        let card = self.card(key, time)?;
+        self.kept().up.insert(key.to_owned());
         Some(card)
     }
 
-    /// The alert `key` left the screen, answered or let go. The next plan writes it.
-    pub fn left(&self, key: &str, state: State, now: UtcDateTime) {
-        let mut kept = self.kept();
-        kept.up.remove(key);
-        kept.closings.push((key.to_owned(), state, now));
+    /// The card of the alert `key` in the words of this moment, or `None` when it has nothing left
+    /// to say. A held card is worded again as it rises: it may say "now" an hour late otherwise.
+    pub fn card(&self, key: &str, time: &dyn PlanTime) -> Option<crate::pill::AlertView> {
+        let kept = self.kept();
+        let plan = &kept.plan;
+        (plan.rows.iter())
+            .any(|r| r.key == key && r.state == State::Open)
+            .then(|| nudge_card(key, &plan.meetings, &plan.tasks, time.plan_now(), time))?
     }
-}
 
-fn closed(rows: &[alerts::Row], closings: &[Closing]) -> Vec<alerts::Row> {
-    closings
-        .iter()
-        .fold(rows.to_vec(), |rows, (key, state, at)| {
-            alerts::close(&rows, key, *state, *at)
-        })
+    /// The alert `key` left the screen, answered or let go: written down now.
+    pub fn left(&self, key: &str, state: State, now: UtcDateTime) {
+        let _one = self.planning.lock().unwrap_or_else(PoisonError::into_inner);
+        {
+            let mut kept = self.kept();
+            kept.up.remove(key);
+            kept.plan.rows = alerts::close(&kept.plan.rows, key, state, now);
+        }
+        self.store.close_alert(key, state, now);
+    }
 }
 
 /// The card of the alert `key` at `now`: "Weekly planning in 2 min" with Join, or a task's title

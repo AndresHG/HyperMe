@@ -302,6 +302,9 @@ pub struct SqliteTaskStore {
     /// The time and zone alerts are planned by, once the app gave them
     /// ([`SqliteTaskStore::plan_alerts_by`]).
     plan_time: OnceLock<Arc<dyn PlanTime>>,
+    /// Alerts that left the screen and could not be written: each plan counts them until one has
+    /// written them.
+    closings: Mutex<Vec<Closing>>,
     /// While on, every read and write fails ([`SqliteTaskStore::rig_fail_calls`]).
     #[cfg(feature = "rig")]
     fails: std::sync::atomic::AtomicBool,
@@ -600,7 +603,7 @@ fn load(db: &Connection, id: TaskId) -> Result<Option<Task>, TaskError> {
 }
 
 /// An alert that left the screen: its key, how, and when.
-pub type Closing = (String, alerts::State, UtcDateTime);
+type Closing = (String, alerts::State, UtcDateTime);
 
 /// What a plan of the alerts was made from and what it left (specs/1291-alerts, section 5).
 #[derive(Debug, Clone, Default)]
@@ -718,16 +721,32 @@ impl SqliteTaskStore {
         let _ = self.plan_time.set(time);
     }
 
-    /// Closes what left the screen and plans the alerts again, in one transaction.
-    pub fn plan_alerts(
-        &self,
-        closings: &[Closing],
-        time: &dyn PlanTime,
-    ) -> Result<AlertPlan, TaskError> {
+    fn closings(&self) -> MutexGuard<'_, Vec<Closing>> {
+        self.closings.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// The alert `key` left the screen, answered or let go: written at once, so no write or quit
+    /// before the next plan loses it. When the store fails it is kept for the plans to come.
+    pub fn close_alert(&self, key: &str, state: alerts::State, at: UtcDateTime) {
+        // Kept first, so a write in between already counts it.
+        self.closings().push((key.to_owned(), state, at));
+        let written = self.db().execute(
+            "UPDATE alert SET state = ?2, closed_at = ?3 WHERE key = ?1 AND state = 'open'",
+            params![key, alert_state_text(state), unix_ms(at)],
+        );
+        if written.is_ok() {
+            self.closings().retain(|(kept, ..)| kept != key);
+        }
+    }
+
+    /// Plans the alerts again, in one transaction.
+    pub fn plan_alerts(&self, time: &dyn PlanTime) -> Result<AlertPlan, TaskError> {
+        let closings = self.closings().clone();
         let mut db = self.db();
         let tx = sql(db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate))?;
-        let plan = plan_in(&tx, closings, time)?;
+        let plan = plan_in(&tx, &closings, time)?;
         sql(tx.commit())?;
+        self.closings().retain(|kept| !closings.contains(kept));
         Ok(plan)
     }
 
@@ -749,7 +768,7 @@ impl SqliteTaskStore {
             })
             .and_then(|concerned: bool| {
                 if concerned {
-                    plan_in(tx, &[], &**time)?;
+                    plan_in(tx, &self.closings().clone(), &**time)?;
                 }
                 Ok(())
             });
@@ -805,6 +824,7 @@ impl SqliteTaskStore {
         Ok(SqliteTaskStore {
             db: Mutex::new(db),
             plan_time: OnceLock::new(),
+            closings: Mutex::default(),
             #[cfg(feature = "rig")]
             fails: std::sync::atomic::AtomicBool::new(false),
         })
@@ -1171,7 +1191,11 @@ impl SqliteTaskStore {
         let mut db = self.db();
         let tx = sql(db.transaction())?;
         remove_in(&tx, id)?;
-        sql(tx.commit())
+        sql(tx.commit())?;
+        // As its rows: the next to-do may get its id.
+        self.closings()
+            .retain(|(key, ..)| alerts::task_of(key) != Some(id));
+        Ok(())
     }
 
     fn upsert_mirror_now(

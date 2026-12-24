@@ -1213,8 +1213,10 @@ mod tests {
         for path in ["fn show_when(", "fn show_card_as("] {
             let body = &runtime[runtime.find(path).expect(path)..];
             let body = &body[..body.find("\n}\n").expect("end of fn")];
+            // Spec 1291: and the alerts among them are let go.
             assert!(
-                body.contains("shared.held.clear()"),
+                body.contains("std::mem::take(&mut shared.held)")
+                    && body.contains("held_dropped(app, &held)"),
                 "{path} drops held cards"
             );
             assert!(!body.contains("rise_held("), "{path} does not rise them");
