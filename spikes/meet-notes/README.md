@@ -80,6 +80,21 @@ Chosen on the eight `T` meetings (67 items, 22 of them the user's own), on the r
 The two in bold go on. The second request of `items` buys nothing. Joining by code keeps what was changed later in the meeting (a moving date, a budget date): the join has to be a request.
 Haiku stands in here for the cheap models; it picks prompts, never the winner.
 
+### The app's form, `d`, 24 December 2026, before any paid request
+
+The `c` prompts plus three things the app needs: the turns of each summary sentence, the words that say a day, and a title. Haiku sessions, the same eight `T` meetings, one run each.
+
+| Prompt and shape | Items found | The user's own, given to him | Shown | Matches nothing | Taken from a trap | Quote not in the text | Whose it is, wrong | Sentences with no turn | Days with no words |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `one-c` | 63 | 22 | 75 | 6 | 3 | 1 | 8 | | |
+| **`one-d`** | 62 | 21 | 67 | 4 | 1 | 0 | 5 | 0 of 27 | 0 |
+| `part-c`, `merge` | 61 | 22 | 69 | 5 | 1 | 1 | 8 | | |
+| **`part-d`, `merge-d`** | 57 | 22 | 62 | 4 | 1 | 0 | 5 | 0 of 25 | 0 |
+
+The first try stands: no word of the prompts changed after it. The `c` rows are the answers of before, counted by today's scorer.
+The 57 were looked into, since the parts alone hold 63 with both prompts. The same parts of four meetings were joined again by fresh sessions, two meetings each and not four: 38 of 42 with `merge-d`, 37 with the old `merge`, where the first try had 33. So it was the session, not the form.
+The answers are 14% longer for a whole meeting (about 900 tokens, 1,450 at most), and as long as before for the parts and the joining (1,600 at most).
+
 ## Cleaning the text first
 
 The model lists corrections and code makes them (`clean.py`), so no word changes that is not on the list, and code refuses a correction that touches a number, a weekday or a "no". Haiku and Opus sessions, `T` meetings; one run each.
