@@ -607,7 +607,14 @@ async function openLongHistory(page, opener = open, say = 'send the weekly updat
       const text = Array.from({ length: n }, (_, k) => words[(i + k) % words.length]).join(' ') + '.';
       return { id: 2000 - i, started_ms: now - i * 17 * 60000, app: 'Notes', language: 'en', text, state: 'done', message: null, has_audio: true, sample: false, audio_ms: 4000, heard: text, actions: [{ id: 'copy', label: 'Copy', key: '⌘C' }] };
     });
-    window.__mockOverrides = { home_page: ({ before }) => (before ? [] : all) };
+    // Given once the styles are loaded: WebKit can run the page before them (#1116), where nothing
+    // scrolls yet and all 2,000 rows are drawn at once, which holds the page for a minute or more.
+    // The app asks for 50 at a time.
+    window.__mockOverrides = { home_page: ({ before }) => {
+      const page = before ? [] : all;
+      const late = [...document.querySelectorAll('link[rel="stylesheet"]')].filter((l) => !l.sheet);
+      return late.length ? Promise.all(late.map((l) => new Promise((r) => l.addEventListener('load', r)))).then(() => page) : page;
+    } };
   }, say);
   await opener(page, 'home.html#history' + (at && '/' + at));
   await expect(page.locator(`.row[data-id="${at || 2000}"]`)).toBeVisible();
@@ -998,17 +1005,19 @@ test('history-late-styles-first-scroll-stays', async ({ page }) => {
 // Opening at a dictation lands where it lands with the styles there from the start. The one near the
 // end needs the page as tall as the new width makes it before the scroll is written.
 for (const id of [1955, 3]) {
-  test('history-late-styles-opens-at-the-dictation ' + id, async ({ page, context }) => {
-    const place = async (p, opener) => {
-      await openLongHistory(p, opener, WIDE, id);
-      const row = p.locator(`.row[data-id="${id}"]`);
+  test('history-late-styles-opens-at-the-dictation ' + id, async ({ page }) => {
+    const place = async (opener) => {
+      await openLongHistory(page, opener, WIDE, id);
+      const row = page.locator(`.row[data-id="${id}"]`);
       await expect(row).toHaveClass(/sel/);
-      await p.evaluate(() => new Promise((r) => setTimeout(r, 400)));
+      await page.evaluate(() => new Promise((r) => setTimeout(r, 400)));
       await expect(row).toBeInViewport();
       return row.evaluate((r) => Math.round(r.getBoundingClientRect().top));
     };
-    const late = await place(page, lateStyles);
-    expect(late).toBe(await place(await context.newPage(), open));
+    const there = await place(open);
+    // The same address again would only move to its hash, not load the page.
+    await page.goto('about:blank');
+    expect(await place(lateStyles)).toBe(there);
   });
 }
 
