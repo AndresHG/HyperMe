@@ -53,6 +53,9 @@ const PASSWORD: [&str; 8] = [
 const CODE: [&str; 11] = [
     "code", "codigo", "pin", "otp", "clave", "token", "secret", "pass", "key", "cvv", "cvc",
 ];
+/// Of those, the ones that say little: "key customers", "the date pass 2027". Only a value right
+/// beside them counts, or one with letters and digits.
+const WEAK: [&str; 3] = ["key", "pass", "clave"];
 const ACCOUNT: [&str; 6] = ["account", "acct", "cuenta", "card", "tarjeta", "ssn"];
 
 /// The text without its secrets.
@@ -90,7 +93,7 @@ pub fn cut(text: &str) -> String {
             of_code || code,
             of_account || account,
         )));
-        account = of_account && (sign || is || is_one(&last, &ACCOUNT));
+        account = of_account;
         whole = of_code && sign;
         code = of_code && (is || is_one(&last, &CODE));
     }
@@ -112,8 +115,8 @@ fn joined_to(word: &str) -> bool {
 
 fn is_one(word: &str, names: &[&str]) -> bool {
     let word = word.replace('ñ', "n");
-    let one = |end: &str| word.strip_suffix(end).is_some_and(|w| names.contains(&w));
-    names.contains(&word.as_str()) || one("s") || one("es")
+    let one = word.strip_suffix('s').is_some_and(|w| names.contains(&w));
+    names.contains(&word.as_str()) || one
 }
 
 fn digits(word: &str) -> usize {
@@ -132,7 +135,11 @@ fn without_code(line: &str, code: bool, account: bool) -> String {
         // Not "10:30".
         let named = name.is_empty() || name.contains(char::is_alphabetic);
         let more = named && (!value.is_empty() || n + 1 < all.len());
-        if more && !value.starts_with("//") && near.iter().any(|(_, w)| has(w, &CODE)) {
+        // "Code:" says it itself; "Clave de acceso: tulipan" does with one word after it, and "Code
+        // freeze: Monday 9 March" does not.
+        let one = usize::from(!value.is_empty()) + all.len() - n - 1 == 1;
+        let says = has(name, &CODE) || one && near.iter().any(|(_, w)| has(w, &CODE));
+        if more && !value.starts_with("//") && says {
             let before = all[..n].iter().flat_map(|(s, w)| [*s, *w]);
             let sign = &word[name.len()..=name.len()];
             let before = without_code(&before.collect::<String>(), true, account);
@@ -150,11 +157,16 @@ fn without_code(line: &str, code: bool, account: bool) -> String {
             && !word.contains(char::is_alphabetic)
             && !ordinary(word)
     };
+    let strong = CODE.iter().any(|c| !WEAK.contains(c) && has(line, &[c])) || !has(line, &CODE);
     joined(&all, |n, word| {
         let near = |w: &&(&str, &str)| number(w.1);
         // A comma ends one: "in 2025, 1500 more".
         let ends = |w: &(&str, &str)| w.1.ends_with(',');
         let before = all[..n].iter().rev().take_while(|w| near(w) && !ends(w));
+        let phone = before
+            .clone()
+            .chain([&all[n]])
+            .any(|w| w.1.starts_with('+'));
         let run: usize = before.map(|(_, w)| digits(w)).sum();
         let last = all[n..]
             .iter()
@@ -163,18 +175,27 @@ fn without_code(line: &str, code: bool, account: bool) -> String {
         let after = all[n..last].iter().take_while(near);
         let run = run + after.map(|(_, w)| digits(w)).sum::<usize>();
         let long = digits(word) > 7 && !ordinary(word);
-        if account && (long || number(word) && run > 7) {
+        if account && !phone && (long || number(word) && run > 7) {
             return true;
         }
         if !code {
             return false;
         }
         // "The pass is Luna9", "PIN 482".
-        let given = n > 0 && (matches!(all[n - 1].1, "is" | "es") || has(all[n - 1].1, &CODE));
+        let is = |at: usize| all.get(at).is_some_and(|w| matches!(w.1, "is" | "es"));
+        // "We pass 12500 units" gives none.
+        let named = |w: &str| has(w, &CODE) && (n + 1 == all.len() || !has(w, &WEAK));
+        let given = n > 0 && (is(n - 1) || named(all[n - 1].1)) || digits(word) > 3 && is(n + 1);
+        let bare = word.trim_matches(|c: char| !c.is_alphanumeric());
+        let year = bare.len() == 4 && (bare.starts_with("19") || bare.starts_with("20"));
+        let alone = strong && !phone && !year;
         let time = word.contains(':');
         let mixed = word.contains(char::is_alphabetic) && word.len() > 5;
-        digits(word) > 0 && !ordinary(word) && !time && (given || mixed || digits(word) > 3)
-            || number(word) && run > 3
+        digits(word) > 0
+            && !ordinary(word)
+            && !time
+            && (given || mixed || alone && digits(word) > 3)
+            || alone && number(word) && run > 3
     })
 }
 
@@ -250,7 +271,11 @@ fn plain(word: &str) -> String {
     // A link without its beginning: "acme.test/reset/8f7a6b5c4d", "localhost:3000/r/8f7a".
     let bare = inside.trim_start_matches('/');
     if let Some((site, path)) = bare.split_once(['/', '?', '#']) {
-        let host = site.split(':').next().unwrap_or(site);
+        // "link:acme.test:8443/…"
+        let port = |c: char| c.is_ascii_digit() || c == ':';
+        let host = site
+            .split_once(':')
+            .map_or(site, |_| site.trim_end_matches(port));
         let last = host.rsplit('.').next().unwrap_or(host);
         let named =
             host.contains('.') && last.len() > 1 && last.chars().all(|c| c.is_ascii_alphabetic());
