@@ -1506,6 +1506,7 @@ one_panel() {
   rig_post /rig/bubble-click > /dev/null
   if [ "$1" = web ]; then
     if ! until_n 10 web_sheet_shown; then said="no web panel 10 s after a click on Hyper"; fi
+    sleep 1
     if panel_read; then said="${said:+$said; }the native panel shows"; fi
   else
     if ! until_n 10 panel_read; then said="no native panel 10 s after a click on Hyper"; fi
@@ -3501,8 +3502,9 @@ web_sheet_gone() { [ "$(sheet_drawn)" = false ]; }
 # Spec 391 R-14, R-17 (start `websheet`: the panel seed with the web sheet, the way back): a click on
 # Hyper opens the web sheet, and no native panel (spec 1049 R-17a); Today shown (its new items seen), then
 # Waiting shown again lists `work`'s calendar OK (home_waiting; read 1.5 s after the click, past
-# the reply that replaces what the opening read); Chat shown, two clicks on Hyper close and open
-# it, and Chat is the tab selected (sheet_closed).
+# the reply that replaces what the opening read); Chat shown, a click on Hyper closes it, ⌥Space
+# (`/rig/shortcut`) opens it again, still with no native panel, and Chat is the tab selected
+# (sheet_closed).
 web_sheet_keeps_its_tab_and_waiting() {
   local t=web_sheet_keeps_its_tab_and_waiting why rows="" shown=""
   mkdir -p "$work/panel"
@@ -3526,11 +3528,12 @@ web_sheet_keeps_its_tab_and_waiting() {
         sleep 0.5
         rig_post /rig/bubble-click > /dev/null
         until_n 5 web_sheet_gone
-        rig_post /rig/bubble-click > /dev/null
+        rig_post /rig/shortcut > /dev/null
         until_n 10 web_sheet_shown
-        sleep 0.5
+        sleep 1
         shown=$(web_tab_shown)
         why=$(web_sheet_verdict "$rows" "$shown")
+        if panel_read; then why="${why:+$why; }the native panel shows after ⌥Space, beside the web sheet"; fi
       fi
     fi
   fi
@@ -5081,6 +5084,7 @@ panel_after_an_update_from_0_3_4() {
           rig_post /rig/bubble-click > /dev/null
           until_n 10 web_sheet_shown
           web=$(sheet_drawn)
+          sleep 1
           if panel_read; then native=yes; fi
           shot pill "$t-web"
           rig_post /rig/bubble-click > /dev/null
