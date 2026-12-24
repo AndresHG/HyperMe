@@ -178,7 +178,7 @@ learn from a meeting (that is 0.6, with a switch that starts off).
 | --- | --- | --- |
 | **The sound** | Never | – |
 | The text of a meeting, both sides, with the dictionary's words | Cleanup is Cloud: after the call | The user's cleanup provider |
-| The cleaned text, and the names on the invitation (never addresses) | Cleanup is Cloud, or the user pressed Make notes | The notes' provider |
+| The cleaned text and the user's own name. Never who was invited: code matches the names afterwards, so the model cannot take an owner from the invitation (R-34; narrowed on 24 December) | Cleanup is Cloud, or the user pressed Make notes: one request, and a second to the same service only for quotes that were not in the text (R-33) | The notes' provider |
 | The same two | Cleanup is On this Mac | The user's own server on this Mac |
 | Anything of it | Cleanup is Off, and no press | Nobody |
 | One open item, as the user edited it | ↵ on a ticket preview | GitHub or Linear |

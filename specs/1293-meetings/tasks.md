@@ -119,3 +119,31 @@ From the architect's pass of 24 December 2026. Each is the more careful reading,
 Time is a count that goes on while the Mac sleeps, given by who calls; the wall clock can step back.
 
 **The owner's three steps come only after the verifier has passed slice 1** and each has been run by a machine as far as it goes. O-7 is an ordinary use of his own app with cleanup off, since slice 1 has none: nothing of it leaves the Mac and nobody but him reads it. Tests that a session reads follow section 11 of the spec and wait for AC-31.
+
+## Slice 2: notes, his to-dos and tickets
+
+Started on 24 December 2026, before slice 1 is whole, with what needs no Mac, no microphone and no page. Nothing here is offered to anyone before the study has its result and the owner has chosen the default (spec, section 7).
+
+| # | Pull request, and its files | Tests first | Waits for |
+| --- | --- | --- | --- |
+| **2-1** (L) **today** | **From the text to checked notes.** New `hyperme-core/src/meeting_notes.rs`: the request (the measured prompt, the turns inside `Fence`, no tools), the reading of the answer, the checks of R-32 to R-34, the second try, and which new items are ones he already accepted or removed (R-37). It takes any `LanguageModel`; the tests give it one that answers from a script | AC-22's last part, AC-23, AC-24, AC-25's "notes made again", in `meeting_notes::tests` | 1b-2, for `Turn` |
+| **2-1b** (M) | **The strict form.** `llm::Output` gets an answer held to a JSON schema, in the three clients, as the study asks for it. Cleanup's request stays as it is, byte for byte | A test per client of what is sent; cleanup's own tests, untouched. Two critics: it is the code dictation's cleanup uses | 2-1 |
+| **2-2** (M) | **Keeping them.** `MeetingStore` gets: the people of a meeting (`PersonId`), how many lines were left out, save the notes, the items of a meeting, the ones that wait, accept, edit, remove and its undo, make one mine | AC-25 on the store: accepted and removed ones stay as they were, `erase` and deletion reach the new rows, and `erase` takes every sentence of the summary, since one may hold words of a turn it does not name | 2-1 |
+| **2-3** (M) | **Who may read.** One plain rule for R-27 to R-29: the meeting, the setting and the press in, one service or nobody out. `Task::MeetingNotes`, which takes cleanup's model when it has none of its own | AC-21, its "goes only where chosen" part, for every combination | 2-1. It merges before anything in the app calls 2-1 |
+| **2-4** (M) | **Cleaning the text** of a meeting | AC-21 | Its own test of the cleaning prompt, with its own yes (section 7) |
+| **2-5** (M) | **The steps in order**, one again alone, and at the next launch | AC-21 | 1b-4, 2-2, 2-3 |
+| **2-6** (L) | **What he sees:** the notes on the page, the group on To do, the ticket preview, correcting a turn | AC-22 to AC-26, AC-34 | 1d, 2-5; the design pass |
+| **2-7** (M) | **The private copy** | AC-31 | 2-5 |
+
+**What 2-1 decides where the spec leaves room** (each with its test). The architect's pass of 24 December said CHANGE FIRST, with 12 points; this is how it stands after them.
+
+1. **A quote** is found whole inside one turn, by its folded words. One word counts only as a whole turn at the time given ("Vale."). If several turns have it, the one at that time, else the nearest; if both sides said it and the time is of neither, it counts as not found. A "no" up to three words before it is shown with it.
+2. **Asked once more** in the same talk: only a new quote and its time come back, and it counts only if half its words were in the first one, so that an invented line cannot take other real words. If the second request fails, what was checked stays. What is left out is counted, so the page never says "nothing was found" when something was dropped.
+3. **Raw words beside:** the numbers and negations of the raw words and of the cleaned ones, in order, are not the same list. Not when the user wrote the turn himself.
+4. **Whose:** *me* only if some turns are marked Me, or the name is the user's own and no guest's. The model is not told who was invited. A name counts only if it was said, with its capital ("I will" is not Will); then it is a guest when it fits exactly one. "The team", "they" and everything else is unknown. Code cannot tell "I'll send it", said by them, from his own task, so the page shows who said the quote.
+5. **The day** is ours when the words can be read and the model agrees, the model's when only it can read them, and none when they differ or nobody said them; counted from the day of the meeting (`commands/dates.rs`).
+6. **The summary's sentences** name the times of the turns they rest on; one with no real turn is left out. That shows a source was named, not that the sentence is true.
+7. **The same item** is what R-37 says, and in one same turn the two quotes must also overlap in place. One answered item stands for one new item, the most alike first.
+8. **Whole meeting in one request.** Parts come with the model that needs them, if the study chooses one. Groq's free plan does not take an hour whole, so 2-5 does not run the starting default on a long meeting before parts exist.
+
+**The form differs from the measured one** in three things the spec asks for: the sources of the summary, the date as said, and a title (R-48). The architect says to change the paid comparison to this form before it runs; asked of the coordinator on 24 December.
