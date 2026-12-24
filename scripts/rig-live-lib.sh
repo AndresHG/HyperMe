@@ -679,11 +679,21 @@ busy_app_paste_verdict() {
   return "$bad"
 }
 
+# copy_kept_verdict <folder>: #1390 AC-3: what the user copies while a dictation is on the clipboard is
+# still there after the time the old contents would come back. <folder> holds copied.txt (what was
+# copied, absent when no dictation was seen on the clipboard: not measured, 3) and clip-after.txt.
+copy_kept_verdict() {
+  local d=$1 got
+  got=$(cat "$d/copied.txt" 2> /dev/null)
+  [ -n "$got" ] || { echo "not measured: no dictation on the clipboard to copy after"; return 3; }
+  if [ "$(cat "$d/clip-after.txt" 2> /dev/null)" != "$got" ]; then echo "what was copied after the dictation is gone from the clipboard"; return 1; fi
+}
+
 # quit_restores_clipboard_verdict <folder>: #1390 AC-6: the app asked to quit while a dictation is still
 # on the clipboard ends by itself, with status 0, and the clipboard holds what it held before.
 # <folder> holds clip-before.txt, clip-after.txt, code.txt (the app's exit status, empty when it
 # did not end) and took.txt (ms from the dictation on the clipboard to the app gone). Not measured
-# (3) when no dictation was on the clipboard, or when the app took 1.9 s or more: the paste's own
+# (3) when no dictation was on the clipboard, or when the app took 1.5 s or more: the paste's own
 # timer (2 s) could then have put it back. Says each fault.
 quit_restores_clipboard_verdict() {
   local d=$1 bad=0 got took
@@ -694,7 +704,7 @@ quit_restores_clipboard_verdict() {
   got=$(cat "$d/clip-before.txt" 2> /dev/null)
   if [ -z "$got" ]; then echo "the clipboard could not be read before the dictation"; bad=1; fi
   if [ "$(cat "$d/clip-after.txt" 2> /dev/null)" != "$got" ]; then echo "the clipboard did not come back when the app quit"; bad=1; fi
-  if [ "$bad" -eq 0 ] && [ "$took" -ge 1900 ]; then echo "not measured: the app took $took ms to quit, so the paste's own timer may have run"; return 3; fi
+  if [ "$bad" -eq 0 ] && [ "$took" -ge 1500 ]; then echo "not measured: the app took $took ms to quit, so the paste's own timer may have run"; return 3; fi
   return "$bad"
 }
 

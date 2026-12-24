@@ -100,6 +100,8 @@ live::panel_key_holds_the_paste
 # #1390 AC-1, AC-2: an app busy for 1.2 s when the paste comes still gets the dictation, and the
 # clipboard is back afterwards.
 live::busy_app_gets_the_dictation
+# #1390 AC-3: something copied right after a dictation is not overwritten.
+live::a_copy_after_a_dictation_is_kept
 # #1390 AC-6: HyperMe quitting right after a paste puts the user's clipboard back.
 live::quitting_puts_the_clipboard_back
 # Design 9: idle after the soak under wide limits on a shared runner (130 MB, 2% of one core).

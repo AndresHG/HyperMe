@@ -1276,6 +1276,16 @@ late 1 "#1390: a dictation only copied is red" 'echo copied > outcome.txt'
 late 1 "#1390: a clipboard that did not come back is red" 'echo "Remind me." > clip-after.txt'
 late 1 "#1390: an unread clipboard proves nothing" ': > clip-before.txt; : > clip-after.txt'
 
+# #1390 AC-3: something copied during the wait.
+d="$scratch/s5-copied"
+mkdir -p "$d"
+copy_not_measured() { local got=0; copy_kept_verdict "$1" || got=$?; [ "$got" -eq 3 ]; }
+expect 0 "#1390: no dictation to copy after is not measured" copy_not_measured "$d"
+echo new > "$d/copied.txt"; echo new > "$d/clip-after.txt"
+expect 0 "#1390: a copy after the dictation that stays is green" copy_kept_verdict "$d"
+echo old > "$d/clip-after.txt"
+expect 1 "#1390: a copy overwritten by the old clipboard is red" copy_kept_verdict "$d"
+
 # #1390 AC-6: the app quits with a dictation still on the clipboard.
 quitting() { # <want> <name> [setup]
   local d="$scratch/s5-quit" got=0
@@ -1451,6 +1461,7 @@ verdict_for() {
     panel_dictation_pastes_while_busy) echo panel_busy_paste_verdict ;;
     panel_key_holds_the_paste) echo panel_key_holds_paste_verdict ;;
     busy_app_gets_the_dictation) echo busy_app_paste_verdict ;;
+    a_copy_after_a_dictation_is_kept) echo copy_kept_verdict ;;
     quitting_puts_the_clipboard_back) echo quit_restores_clipboard_verdict ;;
     history_flick_keeps_place) echo flick_verdict ;;
     calendar_flick_settles) echo calendar_flick_verdict ;;

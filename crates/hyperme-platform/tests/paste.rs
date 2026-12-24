@@ -241,6 +241,19 @@ async fn pastes_of_two_inserters_restore_the_users_clipboard() {
     assert_eq!(board.text().as_deref(), Some("the user's own"));
 }
 
+/// #1390 AC-3: dictate, copy something, dictate again, all inside the wait: the user's new copy
+/// comes back, not the older one.
+#[tokio::test]
+async fn a_copy_between_two_pastes_is_what_comes_back() {
+    let board = FakeBoard::holding("old");
+    let (mut inserter, _) = inserter(&board);
+    inserter.paste("First.").await.unwrap();
+    board.set("new");
+    inserter.paste("Second.").await.unwrap();
+    inserter.wait_for_restore();
+    assert_eq!(board.text().as_deref(), Some("new"));
+}
+
 /// #1390 AC-6: HyperMe quitting during the wait puts the user's clipboard back at once, unless
 /// the user has copied something since.
 #[tokio::test]

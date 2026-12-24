@@ -270,3 +270,21 @@ async fn an_unanswered_copy_does_not_cut_an_earlier_pastes_wait_short() {
     inserter.wait_for_restore();
     assert_eq!(board.items(), users_items());
 }
+
+/// #1390 AC-3, AC-5: something the user copied after a dictation is what an edit puts back.
+#[tokio::test]
+async fn an_edit_puts_back_what_the_user_copied_after_a_paste() {
+    let board = Board::holding(users_items());
+    let app = App {
+        board: board.clone(),
+        selection: Some(vec![text_item("Selected.")]),
+        log: Log::default(),
+    };
+    let mut inserter = ClipboardInserter::new(board.clone(), app, Duration::from_secs(60));
+    inserter.paste("Dictated text.").await.unwrap();
+    board.put(vec![text_item("Copied since.")]);
+    let text = inserter.copy_selection(WAIT).await;
+    assert_eq!(text.as_deref(), Some("Selected."));
+    inserter.restore_clipboard();
+    assert_eq!(board.items(), vec![text_item("Copied since.")]);
+}

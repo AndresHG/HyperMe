@@ -99,7 +99,10 @@ impl Restores {
     /// Puts the user's clipboard back at once, unless something else wrote to it since: HyperMe
     /// is quitting, and the wait would end with it (#1390 AC-6).
     pub fn put_back_now(&self, board: &impl Pasteboard) {
-        put_back(self.lock().pending.take(), board);
+        let mut state = self.lock();
+        // A watch for a late copy would take this for one.
+        state.late = None;
+        put_back(state.pending.take(), board);
     }
 }
 

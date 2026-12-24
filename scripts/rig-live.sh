@@ -1185,6 +1185,7 @@ report_check panel_menu_keys menu_keys_verdict "${menu_keys:-$work/menu-keys}"
 #             between a field letting go and the key passing back), a dictation is only copied:
 #             the fixture's field stays empty (issue 561)
 #   late/     no panel: the fixture is busy for 1.2 s when the ⌘V comes, and still gets the words (#1390)
+#   copied/   no panel: something copied right after a paste is still there 3 s later (#1390)
 #   quit/     no panel: the app is asked to quit right after a paste; the clipboard is back (#1390)
 ask_box="$work/ask-box"
 data_dir="$work/ask-box/data"
@@ -1197,7 +1198,7 @@ delay_ms = 120
 text = \"$cleaned\"
 [[tasks]]
 title = \"Water the plants\""; then
-  mkdir -p "$ask_box"/{focus,release,box,escape,outside,paste,busy,key,late,quit} "$work/panel"
+  mkdir -p "$ask_box"/{focus,release,box,escape,outside,paste,busy,key,late,copied,quit} "$work/panel"
   if until_n 30 bubble_up; then
     sleep "$SETTLED_S" # #1221
     until_n 10 bubble_up || say "#   run 2e: no bubble window of the app on screen 10 s after the wait"
@@ -1432,6 +1433,35 @@ title = \"Water the plants\""; then
     sleep 0.5
     grep '^slow-paste ' "$flog" | tail -1 > "$d/held.txt"
 
+    # The moment the dictated words are on the clipboard; fails after about 15 s.
+    words_on_clipboard() {
+      local _
+      for _ in $(seq 300); do
+        if [ "$(pbpaste 2> /dev/null)" = "$cleaned" ]; then return 0; fi
+        sleep 0.05
+      done
+      return 1
+    }
+
+    # #1390 AC-3: something copied while the dictation is on the clipboard is kept.
+    d="$ask_box/copied"
+    front
+    fx "clear"
+    printf 'rig-live before %s' "$RANDOM$RANDOM" | pbcopy
+    was=$(done_count)
+    rig_post /rig/press > "$d/press.json" &
+    press_pid=$!
+    if words_on_clipboard; then
+      sleep 0.3
+      printf 'rig-live copied %s' "$RANDOM$RANDOM" > "$d/copied.txt"
+      pbcopy < "$d/copied.txt"
+      sleep 3
+      pbpaste > "$d/clip-after.txt" 2> /dev/null
+    fi
+    wait "$press_pid" 2> /dev/null
+    until_n 30 dictated || say "#   run 2e: no done dictation 30 s after the press before a copy"
+    until_n 5 newest_traced || say "#   run 2e: the dictation's trace was not written 5 s after it was done"
+
     # #1390 AC-6: the app is asked to quit while the dictation is still on the clipboard. Last,
     # since it ends the app.
     d="$ask_box/quit"
@@ -1441,12 +1471,8 @@ title = \"Water the plants\""; then
     pbpaste > "$d/clip-before.txt" 2> /dev/null
     rig_post /rig/press > "$d/press.json" &
     press_pid=$!
-    on_clipboard=""
-    for _ in $(seq 300); do
-      if [ "$(pbpaste 2> /dev/null)" = "$cleaned" ]; then on_clipboard=$(now_ms); break; fi
-      sleep 0.05
-    done
-    if [ -n "$on_clipboard" ]; then
+    if words_on_clipboard; then
+      on_clipboard=$(now_ms)
       fx "quit-app $pid"
       for _ in $(seq 200); do
         if gone; then break; fi
@@ -1480,6 +1506,7 @@ report_check panel_dictation_pastes panel_dictation_pastes_verdict "$ask_box/pas
 report_check panel_dictation_pastes_while_busy panel_busy_paste_verdict "$ask_box/busy" "$cleaned"
 report_check panel_key_holds_the_paste panel_key_holds_paste_verdict "$ask_box/key" "$ask_box/paste"
 report_check busy_app_gets_the_dictation busy_app_paste_verdict "$ask_box/late" "$cleaned"
+report_check a_copy_after_a_dictation_is_kept copy_kept_verdict "$ask_box/copied"
 report_check quitting_puts_the_clipboard_back quit_restores_clipboard_verdict "$ask_box/quit"
 
 # --- Run 2c: the command key opens the Commands host (spec 1037, R-9) ---------------------------
