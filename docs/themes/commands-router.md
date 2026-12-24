@@ -148,6 +148,8 @@ Not here: the tools a command calls on a connector
 - A Chat answer is never a command's result. Chat's instructions already say "You cannot change
   anything: never say you did", and the model still claimed an action (#868). No prompt line
   is relied on: words that name an action are kept away from Chat.
+- Chat, mail summaries and, once built, the agent run on one loop, `hyperme_core::agent::run` (spec 922, R-8). Where they differ is
+  `agent::Params`; Chat's values are in `Answers::params`. Never a second loop.
 - The one answer slot is taken, and an answer card's stream is cancelled, under the panel's lock
   that shows or closes the card; a stream's updates show only while it holds the slot. Lock order
   is the panel's lock, then the slot's, never the reverse
