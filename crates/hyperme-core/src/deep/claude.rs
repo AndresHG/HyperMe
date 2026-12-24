@@ -175,19 +175,28 @@ impl Claude {
     }
 
     fn as_started(&self, message: &Value) -> Option<bool> {
+        let servers = message["mcp_servers"].as_array()?;
+        // The start of the names of each server's tools, as Claude Code writes it.
+        let listed: Vec<String> = servers
+            .iter()
+            .filter_map(|server| server["name"].as_str())
+            .map(|name| {
+                let kept = |c: char| c.is_ascii_alphanumeric() || c == '-';
+                format!("mcp__{}__", name.replace(|c: char| !kept(c), "_"))
+            })
+            .collect();
         let own_tools = message["tools"].as_array()?.iter().all(|tool| {
             tool.as_str().is_some_and(|name| {
-                name.starts_with("mcp__") || TOOLS.contains(&name) || name == RESULT_TOOL
+                TOOLS.contains(&name)
+                    || name == RESULT_TOOL
+                    || listed.iter().any(|server| name.starts_with(server))
             })
         });
         let built_in = message["plugins"]
             .as_array()?
             .iter()
             .all(|plugin| plugin["path"] == "builtin");
-        let ours = message["mcp_servers"]
-            .as_array()?
-            .iter()
-            .all(|server| server["source"] == "dynamic");
+        let ours = servers.iter().all(|server| server["source"] == "dynamic");
         Some(
             own_tools
                 && built_in
@@ -255,10 +264,13 @@ impl Claude {
         };
         // As the start was checked (R-12a), at each call.
         let as_started = |value: &Value, right: &str| value.is_null() || value == right;
+        let source = &hook["mcp_server"]["source"];
         if request["callback_id"] != HOOK
             || hook["hook_event_name"] != "PreToolUse"
             || !as_started(&hook["permission_mode"], "default")
-            || !as_started(&hook["mcp_server"]["source"], "dynamic")
+            || !as_started(source, "dynamic")
+            // A server's tool always says where its server comes from.
+            || (name.starts_with("mcp__") && source.is_null())
         {
             return self.unread(id);
         }
@@ -430,6 +442,8 @@ impl Claude {
             let announced = self.announced.get(id);
             // Used up: a second result would be another run of it.
             let ran = self.calls.get_mut(id).is_some_and(|call| {
+                // The call is over: nor is it asked for again.
+                call.requested = true;
                 std::mem::take(&mut call.allowed) && announced.is_none_or(|name| *name == call.name)
             });
             if !failed && !ran {
