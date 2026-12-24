@@ -37,9 +37,10 @@ and how this repository's own agents work ([platform-build-tests.md](platform-bu
   hand over; Hyper itself only looks things up there. One step of his before Claude Code starts is fine
   (the same day): he presses send there, and a deep run shows its start card. The rules sit in one place and can grow. Draft, not approved:
   [spec 922](../../specs/922-hyper-agent/spec.md).
-- What Hyper knows, in a deep task (owner, by button, 24 December 2026; for 0.6): a reply carries only what was already shared with
-  that person; a task for himself may carry what Hyper knows of that one project, listed before it starts, and keeps its
-  conversation only if he chose so. Whether such a task may search the web is open, and until he answers it may not (spec 507, section 12).
+- What Hyper knows, in a deep task (owner, by button, 24 December 2026; for 0.6): of what Hyper knows, a reply carries only what was
+  already shared with that person; a task for himself may carry what Hyper knows of that one project, listed before it starts, with
+  one key that takes all of it out, and keeps its conversation only if he chose so (spec 507, section 12). Not decided: whether such
+  a task may also search the web. Our stricter default until he answers: it may not.
 - No agent framework runtime; a small in-process tool-calling loop is enough.
 - HyperMe stays standalone: it never indexes or searches the user's files; a separate app with
   an MCP server is an ordinary connector (owner, 27 November 2026).
@@ -71,6 +72,7 @@ and how this repository's own agents work ([platform-build-tests.md](platform-bu
   Code cover an app that starts the user's own copy (spec 507, O-5).
 - Codex reads files by running commands in its read-only sandbox, which meets "no shell", and its hooks
   do not see web searches: the owner decides before its adapter is built (spec 507, section 5).
+- For 0.6: whether a deep task that carries what Hyper knows may also search the web (spec 507, section 12, K-6).
 - Whether onboarding offers "Continue with ChatGPT" ([PRD](../PRD.md) Q-17).
 - Phase 5, meetings, and phase 6 (0.5), agents and coding hand-offs ([#29](https://github.com/AndresHG/hyperme/issues/29)).
 
