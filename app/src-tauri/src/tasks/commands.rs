@@ -346,7 +346,7 @@ pub fn tasks_open_meeting(url: String) -> Result<(), String> {
     if crate::rig::record_opened(&url) {
         return Ok(());
     }
-    std::process::Command::new("open")
+    hyperme_core::tools::command(hyperme_core::tools::Tool::Open)
         .arg(url)
         .status()
         .map(drop)
