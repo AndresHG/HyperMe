@@ -323,6 +323,7 @@ fn a_contact_of_the_mail_does_not_reach_the_web() {
         "bo@x,io",
         "bo x io",
         "bo/x-io",
+        "bo.x.io",
         "600112233",
         "+34 600-112-233",
     ] {
@@ -360,6 +361,22 @@ fn a_contact_of_the_mail_does_not_reach_the_web() {
             carries(Carried::Contact),
             "{mail}: {query}"
         );
+    }
+    // Words that only hold its letters are no address, and its own site may be opened.
+    let mut seen = Seen::default();
+    seen.material("a@b.co and ana.lopez@acme.com and support@stripe.com");
+    assert_eq!(search(&seen, "lab costs in 2026"), Decision::Allow);
+    assert_eq!(
+        fetch(&seen, "https://support.stripe.com/refunds"),
+        Decision::Allow
+    );
+    for url in [
+        "https://support.stripe.com/support-stripe-com",
+        "https://example.com/support.stripe.com",
+        "https://example.com/?q=analopez@acme,com",
+        "https://support.stripe.com.example.com/",
+    ] {
+        assert_eq!(fetch(&seen, url), carries(Carried::Contact), "{url}");
     }
     let mut seen = Seen::default();
     seen.material("Release 2.3 on 01/12/2026, room 12, 3 people, at 2026-12-01 10:30");
