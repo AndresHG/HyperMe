@@ -959,18 +959,23 @@ pub fn shows_secret(policy: &RunPolicy, name: &str, input: &Value, result: &str)
 }
 
 /// What may be the file before a line of Grep's: `name:12:text`, or `name-12-text` around a
-/// match. A folder's name may hold either sign, so each place that fits counts, as far as a path
-/// can be long.
+/// match. A folder's name may hold either sign, so the name ends at the first `:12:`, and any
+/// `-12-` before it may be its end too. What follows is the file's text, dates and times included.
 fn grep_files(line: &str) -> impl Iterator<Item = &str> {
-    const LONGEST_PATH: usize = 4096;
-    line.match_indices([':', '-'])
-        .take_while(|(at, _)| *at <= LONGEST_PATH)
-        .filter(|(at, sign)| {
-            let rest = &line[at + 1..];
-            let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
-            digits > 0 && rest[digits..].starts_with(sign)
-        })
+    let numbered = |at: usize, end: &str| {
+        let rest = &line[at + 1..];
+        let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
+        digits > 0 && rest[digits..].starts_with(end)
+    };
+    let colon = line
+        .match_indices(':')
+        .find(|(at, sign)| numbered(*at, sign))
+        .map(|(at, _)| at);
+    let name = &line[..colon.unwrap_or(line.len())];
+    name.match_indices('-')
+        .filter(move |(at, sign)| numbered(*at, sign))
         .map(|(at, _)| &line[..at])
+        .chain(colon.map(|_| name))
 }
 
 /// The part of a pattern before its first wildcard.

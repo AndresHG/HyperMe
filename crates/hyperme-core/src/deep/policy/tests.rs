@@ -842,6 +842,12 @@ fn a_result_from_a_secret_file_is_seen() {
         ("Grep", &content, "README.md:3:copy it to .env: then run"),
         ("Grep", &content, "12:credentials: none"),
         ("Grep", &content, "secrets.toml: put them here"),
+        (
+            "Grep",
+            &content,
+            "CHANGELOG.md:12:Removed config/.env on 2026-12-24",
+        ),
+        ("Grep", &content, "app.log:3:GET /.git/config at 10:30:00"),
         ("Grep", &files, "No files found"),
     ] {
         assert!(!shows_secret(&policy, name, input, result), "{result}");
