@@ -99,12 +99,18 @@ final class QuickPanelMotionFrames: XCTestCase {
     /// The same for the tab switch with Reduce motion, whose 100 ms fade is over sooner.
     private static let fewestFaint = 6
     /// And in each take: one that shows no motion is a jump a person would see, whatever the others
-    /// show.
-    private static let fewestInTake = 2
-    /// The takes from this one on are watched: the main thread notes how the panel's content looks,
-    /// and a dot beside the panel changes in every frame, so the stream has one to send for each the
-    /// Mac draws. A motion missing there is the panel's; missing only in the others, the stream's.
-    private static let watchedFrom = 3
+    /// show. Of a 100 ms motion the skips above may leave one frame.
+    private static func fewestInTake(reduced: Bool) -> Int { reduced ? 1 : 2 }
+    /// From this take on the main thread notes how the panel's content looks (`Look`), and asks once
+    /// for a screenshot on the way.
+    private static let looksFrom = 3
+    /// In this take, besides, a dot by the panel changes in every frame, so the stream has one to
+    /// send for each the Mac draws. A motion that shows only here does not clear the panel: the dot
+    /// keeps the window server drawing, which no user's Mac has.
+    private static let dotIn = 4
+    /// The panel's edge, in points: the window's shadow, off while it moves, draws a rim there, so a
+    /// panel already in place without it would count as on its way (run 51605181627, dark open).
+    private static let edge: CGFloat = 4
 
     /// A frame of a take, and how long after the command it was shown.
     private struct Shot {
@@ -117,6 +123,16 @@ final class QuickPanelMotionFrames: XCTestCase {
         let ms: Int
         let opacity: Float
         let scale: CGFloat
+        /// Its motion is on the layer, and the window has its shadow.
+        let runs: Bool
+        let shadow: Bool
+    }
+
+    /// A screenshot asked for while a motion ran, and when it was asked for and came.
+    private struct Midway {
+        let asked: Int
+        let came: Int
+        let image: CGImage
     }
 
     /// Chat with To do's count on its tab, as Rust sends it on every tab: without it the tabs are
@@ -200,12 +216,13 @@ final class QuickPanelMotionFrames: XCTestCase {
         try stream.addStreamOutput(recorder, type: .screen, sampleHandlerQueue: DispatchQueue(label: "frames"))
         try await stream.startCapture()
 
-        // The panel's own pixels, at the top left of the recording. Hyper, which moves by itself, is
+        // The panel's own pixels but its edge, at the top left of the recording. Hyper, which moves by itself, is
         // outside them.
         let scale = screen.backingScaleFactor
         let panelPixels = CGRect(
             x: Self.margin * scale, y: Self.margin * scale,
-            width: Self.panelSize.width * scale, height: Self.panelSize.height * scale)
+            width: Self.panelSize.width * scale, height: Self.panelSize.height * scale
+        ).insetBy(dx: Self.edge * scale, dy: Self.edge * scale)
         for backdrop in Backdrop.allCases {
             let behind = NSWindow(contentRect: region, styleMask: .borderless, backing: .buffered, defer: false)
             behind.isReleasedWhenClosed = false
@@ -227,8 +244,7 @@ final class QuickPanelMotionFrames: XCTestCase {
                 ]
                 var moving: [String: Int] = [:]
                 for n in 1...Self.takes {
-                    let watched = n >= Self.watchedFrom
-                    if watched { ticker.orderFrontRegardless() } else { ticker.orderOut(nil) }
+                    if n == Self.dotIn { ticker.orderFrontRegardless() } else { ticker.orderOut(nil) }
                     for motion in motions {
                         // At rest.
                         try await Task.sleep(for: .seconds(0.5))
@@ -236,14 +252,27 @@ final class QuickPanelMotionFrames: XCTestCase {
                         let start = CACurrentMediaTime()
                         c.apply(motion.command)
                         c.panel?.panelView.rowList.reduceMotion = { reduced }
-                        let applied = Int(((CACurrentMediaTime() - start) * 1000).rounded())
+                        func sinceStart() -> Int { Int(((CACurrentMediaTime() - start) * 1000).rounded()) }
+                        let applied = sinceStart()
                         var looks: [Look] = []
-                        if watched {
+                        var midway: Task<Midway, Error>?
+                        if n >= Self.looksFrom {
                             while CACurrentMediaTime() - start < Self.recorded {
-                                if let layer = c.panel?.panelView.layer?.presentation() {
+                                if let panel = c.panel, let layer = panel.panelView.layer {
+                                    let shown = layer.presentation() ?? layer
+                                    let runs = motion.name == "tab"
+                                        ? panel.panelView.tabFill.layer?.animation(forKey: QuickPanelView.segmentKey) != nil
+                                        : layer.animation(forKey: QuickPanelShow.key) != nil
                                     looks.append(Look(
-                                        ms: Int(((CACurrentMediaTime() - start) * 1000).rounded()),
-                                        opacity: layer.opacity, scale: layer.transform.m11))
+                                        ms: sinceStart(), opacity: shown.opacity, scale: shown.transform.m11,
+                                        runs: runs, shadow: panel.hasShadow))
+                                    if runs, midway == nil, let seen = looks.first(where: \.runs), sinceStart() - seen.ms >= 40 {
+                                        let asked = sinceStart()
+                                        midway = Task {
+                                            let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+                                            return Midway(asked: asked, came: sinceStart(), image: image)
+                                        }
+                                    }
                                 }
                                 try await Task.sleep(for: .milliseconds(8))
                             }
@@ -269,12 +298,23 @@ final class QuickPanelMotionFrames: XCTestCase {
                             faint: reduced && motion.name == "tab")
                         moving[name, default: 0] += onItsWay.count
                         XCTAssertGreaterThanOrEqual(
-                            onItsWay.count, Self.fewestInTake, "\(name) take \(n): it shows no motion")
+                            onItsWay.count, Self.fewestInTake(reduced: reduced), "\(name) take \(n): it shows no motion")
                         print("motion-frames: \(name) take \(n): \(Int(motion.lasts * 1000)) ms long, on its way at \(onItsWay), all frames at \(shots.map(\.ms)), the command took \(applied) ms")
-                        if watched {
+                        if !looks.isEmpty {
+                            // Milliseconds, opacity, scale; m: its motion is on the layer, s: the shadow is.
                             print("motion-looks: \(name) take \(n): " + looks.map {
                                 String(format: "%d:%.2f/%.3f", $0.ms, $0.opacity, $0.scale)
+                                    + ($0.runs ? "m" : "") + ($0.shadow ? "s" : "")
                             }.joined(separator: " "))
+                        }
+                        // Part-way here with no such frame in the take: the stream did not send it.
+                        // Settled or empty proves nothing, as a screenshot can be late.
+                        if let shot = try await midway?.value {
+                            let image = try XCTUnwrap(shot.image.cropping(to: panelPixels))
+                            let fromBefore = OffscreenRender.difference(image, try XCTUnwrap(first.cropping(to: panelPixels)))
+                            let fromAfter = OffscreenRender.difference(image, try XCTUnwrap(screenNow.cropping(to: panelPixels)))
+                            print("motion-midway: \(name) take \(n): asked at \(shot.asked), came at \(shot.came), differs by \(fromBefore) from before and by \(fromAfter) from after")
+                            try OffscreenRender.png(shot.image).write(to: out.appendingPathComponent("midway-\(name)-take\(n).png"))
                         }
                         let lastSeen = try XCTUnwrap((shots.last?.image ?? first).cropping(to: panelPixels))
                         let behindBy = OffscreenRender.difference(
