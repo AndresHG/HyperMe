@@ -1010,3 +1010,29 @@ fn time_on_screen_adds_up() {
     time.run(&key, start + secs(600));
     assert_eq!(time.next_end(), Some(start + secs(660)));
 }
+
+/// AC-6, AC-17 (R-2, R-15, #1405): a reminder answered in the ten minutes before the due time
+/// silences it for good, also when a flight west puts the hour ahead again; one answered outside
+/// them never does, also when a flight east makes that answer fall inside them.
+#[test]
+fn a_flight_does_not_change_what_an_answered_reminder_silences() {
+    // The alert ahead of it now falls before the reminder, so it stays out (R-5).
+    let east = [("on-time".into(), at(16, 0))];
+    // Madrid is UTC+1: six hours west, and six hours east.
+    for (due_hour, there, left) in [(16, Fixed(-5), &[][..]), (22, Fixed(7), &east[..])] {
+        let now = at(15, 0);
+        let length = SignedDuration::minutes(55);
+        let tasks = [put_off(
+            &due(1, due_hour, 0),
+            Reminder::after(now, length),
+            now,
+        )];
+        let rows = plan(&[], &tasks, &[], now, &Madrid);
+        let reminder = rows.iter().find(|r| r.at == at(15, 55)).unwrap();
+        // The answer comes before the plane, so a plan in the new zone finds it written down.
+        let rows = close(&rows, &reminder.key, State::Answered, at(15, 55));
+        let rows = plan(&rows, &tasks, &[], at(15, 55), &Madrid);
+        let rows = plan(&rows, &tasks, &[], at(15, 56), &there);
+        assert_eq!(to_come(&rows), left, "due at {due_hour}:00");
+    }
+}

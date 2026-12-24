@@ -728,6 +728,26 @@ fn open_tasks(db: &Connection) -> Result<Vec<Task>, TaskError> {
     Ok(tasks)
 }
 
+/// Writes down that the alert `key` was answered or let go, with every row that closes with it, or
+/// none of them.
+fn close_in(
+    db: &mut Connection,
+    key: &str,
+    state: alerts::State,
+    at: UtcDateTime,
+) -> Result<(), TaskError> {
+    let tx = sql(db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate))?;
+    for row in alert_rows(&tx)? {
+        if alerts::closes(&row, key, state, at) {
+            sql(tx.execute(
+                "UPDATE alert SET state = ?2, closed_at = ?3 WHERE key = ?1",
+                params![row.key, alert_state_text(state), unix_ms(at)],
+            ))?;
+        }
+    }
+    sql(tx.commit())
+}
+
 /// Closes what left the screen and plans the alerts again, inside the caller's transaction: the
 /// moments wanted now against the rows, writing only the rows that change.
 fn plan_in(
@@ -792,12 +812,7 @@ impl SqliteTaskStore {
     pub fn close_alert(&self, key: &str, state: alerts::State, at: UtcDateTime) {
         // Kept first, so a write in between already counts it.
         self.closings().push((key.to_owned(), state, at));
-        let written = self.db().execute(
-            // As `alerts::close`: an answer counts over let go.
-            "UPDATE alert SET state = ?2, closed_at = ?3
-             WHERE key = ?1 AND (state = 'open' OR (state = 'let go' AND ?2 = 'answered'))",
-            params![key, alert_state_text(state), unix_ms(at)],
-        );
+        let written = close_in(&mut self.db(), key, state, at);
         if written.is_ok() {
             self.closings().retain(|(kept, ..)| kept != key);
         }
