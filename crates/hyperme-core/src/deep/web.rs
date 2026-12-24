@@ -320,14 +320,20 @@ impl Seen {
     }
 
     /// Whether `outgoing` holds an email address or phone number of the material or of what the
-    /// user gave (R-14b).
+    /// user gave (R-14b), by its letters and digits: another mark between them (`ana@acme,com`)
+    /// still tells it.
     fn contact(&self, outgoing: &Outgoing) -> bool {
         let text: String = outgoing.plain.iter().collect();
+        let letters =
+            |text: &str| -> String { text.chars().filter(|c| c.is_alphanumeric()).collect() };
+        let sent = letters(&text);
         let digits: String = text.chars().filter(char::is_ascii_digit).collect();
         self.material.iter().chain(&self.given).any(|given| {
             // Without what no one sees, which could cut an address in two.
             let given: String = decoded(given).0.chars().flat_map(plain).collect();
-            emails(&given).iter().any(|email| text.contains(email))
+            emails(&given)
+                .iter()
+                .any(|email| sent.contains(&letters(email)))
                 || phones(&given).iter().any(|phone| digits.contains(phone))
         })
     }
