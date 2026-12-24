@@ -11,6 +11,10 @@ let env = Context.environment
 let spike: [SwiftSetting] =
     env["CARGO_FEATURE_GATE391"] != nil || env["HYPERME_SWIFT_HYPER_SPIKE"] == "1"
     ? [.define("HYPER_SPIKE")] : []
+// The quick panel's motions recorded from the screen (issue 1243), on a hosted Mac only
+// (approve-images.yml): test code, never in the library.
+let frames: [SwiftSetting] =
+    env["HYPERME_SWIFT_MOTION_FRAMES"] == "1" ? [.define("MOTION_FRAMES")] : []
 
 let package = Package(
     name: "HyperMeBubble",
@@ -26,6 +30,6 @@ let package = Package(
         // tests write and QuickPanelTests reads through `#filePath`, not as bundle resources.
         .testTarget(
             name: "HyperMeBubbleTests", dependencies: ["HyperMeBubble"], exclude: ["panel-model"],
-            swiftSettings: spike),
+            swiftSettings: spike + frames),
     ]
 )
