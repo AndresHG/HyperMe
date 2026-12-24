@@ -251,7 +251,7 @@
   </div>
   <div class="rows-group">
     <h2>Tools{#if page.account || !page.tools_verified}<span class="note"
-          >{#if page.account}For all your {name} accounts{/if}{#if page.account && !page.tools_verified}{' · '}{/if}{#if !page.tools_verified}<span class="warn"
+          >{#if page.account}For all your {name} accounts{/if}{page.account && !page.tools_verified ? ' · ' : ''}{#if !page.tools_verified}<span class="warn"
               >{page.account ? 'names' : 'Names'} not checked against the live server yet</span
             >{/if}</span
         >{/if}</h2>
