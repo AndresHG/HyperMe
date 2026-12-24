@@ -747,7 +747,7 @@ it. The live drag never shrinks the panel, so its place while it shrinks is held
   `KeyHolder` and `field_has_keyboard` count the native box. End to end tests inject intents
   without Swift (section 9), so that a real press reports the right row id is checked only by the
   Swift test here and the live job (AC-6, AC-9). [check: quick_panel::tests::*,
-  QuickPanelTests::testPressReportsRowId]
+  QuickPanelTests::testEachButtonSendsItsIntent]
 - AC-3 (R-15): the model's golden files decode in Swift, and every field Rust writes is read; a
   renamed field fails. [check: quick_panel::tests::golden_model,
   QuickPanelTests::testDecodesGoldenModel]
