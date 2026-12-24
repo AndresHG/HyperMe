@@ -310,49 +310,6 @@ pub fn default_choice(choices: &[Choice], read: bool) -> Option<usize> {
         .or_else(|| choices.iter().position(|c| !c.is_deny()))
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn ask() -> ApprovalAsk {
-        ApprovalAsk {
-            account: "google:personal".into(),
-            server: "gmail".into(),
-            tool: "search_threads".into(),
-            title: "secret title".into(),
-            message: "secret message".into(),
-            choices: vec![Choice {
-                value: "DENY_ONCE".into(),
-                label: "Don't allow".into(),
-            }],
-        }
-    }
-
-    /// R-20: the title and message stay out of `Debug`, so they cannot reach a log by accident.
-    #[test]
-    fn debug_leaves_out_the_title_and_message() {
-        let text = format!("{:?}", ask());
-        assert!(text.contains("search_threads"));
-        assert!(!text.contains("secret"));
-    }
-
-    /// R-7: the unattended approver never answers.
-    #[tokio::test]
-    async fn unattended_never_answers() {
-        assert_eq!(Unattended.answer(ask()).await, Approval::NoAnswer);
-    }
-
-    #[test]
-    fn deny_choices_start_with_deny() {
-        assert!(ask().choices[0].is_deny());
-        let allow = Choice {
-            value: "ALLOW_ONCE".into(),
-            label: "Allow once".into(),
-        };
-        assert!(!allow.is_deny());
-    }
-}
-
 /// The approval cards open during one request (spec 381 R-14a, R-36): a draft's deadline pauses
 /// while one is, so a card the user is reading never times the request out. Clones share the
 /// count.
@@ -428,5 +385,48 @@ pub async fn within<F: Future>(
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ask() -> ApprovalAsk {
+        ApprovalAsk {
+            account: "google:personal".into(),
+            server: "gmail".into(),
+            tool: "search_threads".into(),
+            title: "secret title".into(),
+            message: "secret message".into(),
+            choices: vec![Choice {
+                value: "DENY_ONCE".into(),
+                label: "Don't allow".into(),
+            }],
+        }
+    }
+
+    /// R-20: the title and message stay out of `Debug`, so they cannot reach a log by accident.
+    #[test]
+    fn debug_leaves_out_the_title_and_message() {
+        let text = format!("{:?}", ask());
+        assert!(text.contains("search_threads"));
+        assert!(!text.contains("secret"));
+    }
+
+    /// R-7: the unattended approver never answers.
+    #[tokio::test]
+    async fn unattended_never_answers() {
+        assert_eq!(Unattended.answer(ask()).await, Approval::NoAnswer);
+    }
+
+    #[test]
+    fn deny_choices_start_with_deny() {
+        assert!(ask().choices[0].is_deny());
+        let allow = Choice {
+            value: "ALLOW_ONCE".into(),
+            label: "Allow once".into(),
+        };
+        assert!(!allow.is_deny());
     }
 }
