@@ -91,6 +91,8 @@ passed. When a gate passes, record the evidence in `docs/results/`.
   The text the user selects may go to their own cleanup provider when they ask Hyper to edit it
   (owner, 27 November 2026, spec 151). Calendar and mail content from a connected account may go to the user's own language-model
   provider, only when a briefing, summary, triage, question or a reply draft the user asks for needs it (owner, 26 November 2026; reply drafts added by the owner, 2 December 2026, spec 381).
+  The text of a meeting the user chose to transcribe, other people's words included, may go to the user's own cleanup and notes
+  providers, only when cleanup for meetings is in the cloud or they press Make notes; its sound never leaves the Mac (owner, 24 December 2026, spec 1293).
 - The versions are dictation (0.1), voice commands and the to-do list (0.2), email (0.3), meetings
   (0.4), agents (0.5) and the personal knowledge base (0.6), all before 1.0 (owner, 27 November,
   21 and 22 December 2026). The knowledge base holds memory ("Hyper, remember …"), facts, people,
