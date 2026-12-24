@@ -571,6 +571,15 @@ verdict_is 0 "AC-8 (7.6): ⌘Z on a reopened task says so, and a second ⌘Z lea
 verdict_is 1 "AC-8 (7.6): no note after the failed ⌘Z is red" undo_gone "" "done"
 verdict_is 1 "AC-8 (7.6): a second ⌘Z that undid the tick again is red (the entry stayed)" undo_gone "Only a done task can be undone" open
 
+undo_page() { setup s3 > /dev/null && undo_page_verdict "$@"; }
+given="2026-11-27 2026-11-27 10:00"
+verdict_is 0 "#1345: Undo on the Commands page that leaves no day and no due time is green" undo_page "$given" undone "none none none"
+verdict_is 1 "#1345: a due time left after Undo is red" undo_page "$given" undone "$given"
+verdict_is 1 "#1345: a day left after Undo is red" undo_page "$given" undone "2026-11-27 none none"
+verdict_is 1 "#1345: a command that gave nothing is red (nothing measured)" undo_page "none none none" undone "none none none"
+verdict_is 1 "#1345: a command not undone is red" undo_page "$given" "done" "none none none"
+verdict_is 1 "#1345: a task not read is red" undo_page "" "" ""
+
 yesclick() { setup s3 > /dev/null && panel_yes_click_verdict "$@"; }
 verdict_is 0 "AC-8: a click on the offer's Yes that closed the issue once more is green" yesclick 1 2
 verdict_is 1 "AC-8: the Yes click sent but no close recorded is red" yesclick 1 1
