@@ -573,10 +573,11 @@ verdict_is 1 "#1361: a done card with no line is red" done_card yes false yes ye
 verdict_is 1 "#1361: a done card that never leaves is red" done_card yes true yes no "" open
 verdict_is 1 "#1361: no done card is red (nothing measured)" done_card no "" no no "" ""
 after_dictation() { setup s3 > /dev/null && after_dictation_verdict "$@"; }
-verdict_is 0 "#1361: a card that starts again after a dictation, its keys gone and Undo working, is green" after_dictation yes yes false true undone
-verdict_is 1 "#1361: a line that ran on during the dictation is red" after_dictation no yes false true undone
-verdict_is 1 "#1361: a card gone too soon after the dictation is red" after_dictation yes no "" "" "done"
-verdict_is 1 "#1361: keys taken again after the dictation are red" after_dictation yes yes true true undone
+verdict_is 0 "#1361: a card that starts again after a dictation, its keys gone and Undo working, is green" after_dictation true yes yes false true undone
+verdict_is 1 "#1361: a card that never showed its keys is red (nothing measured)" after_dictation false yes yes false true undone
+verdict_is 1 "#1361: a line that ran on during the dictation is red" after_dictation true no yes false true undone
+verdict_is 1 "#1361: a card gone too soon after the dictation is red" after_dictation true yes no "" "" "done"
+verdict_is 1 "#1361: keys taken again after the dictation are red" after_dictation true yes yes true true undone
 undo_late() { setup s3 > /dev/null && undo_late_verdict "$@"; }
 verdict_is 0 "#1361: Undo pressed at 7 s that took the task away is green" undo_late true undone dropped
 verdict_is 1 "#1361: no Undo at 7 s is red" undo_late false "done" open

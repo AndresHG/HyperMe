@@ -1382,11 +1382,14 @@ done_card_stays() {
 }
 # line_stopped: the card's line is there and does not run (AC-5: a dictation stops it).
 line_stopped() { [ "$(js pill "return !!document.querySelector('#card .time-left:not(.running)')")" = true ]; }
-# after_dictation_verdict <stopped> <up at 6 s after> <keys shown> <pressed> <ended>: AC-5. The card
-# showed 4 s before the press, so 6 s after the dictation its first 10 s are long over. Says each
-# fault.
+card_shows_keys() { js pill "return document.querySelector('#card').innerText.includes('⌘Z')"; }
+# after_dictation_verdict <keys before> <stopped> <up at 6 s after> <keys after> <pressed> <ended>:
+# AC-5. The card showed 4 s before the press, so 6 s after the dictation its first 10 s are long
+# over. Says each fault.
 after_dictation_verdict() {
   local bad=0
+  if [ "$1" != true ]; then echo "nothing measured: the card never showed its keys: '$1'"; return 1; fi
+  shift
   if [ "$1" != yes ]; then echo "the line did not stop for the dictation"; bad=1; fi
   if [ "$2" != yes ]; then echo "the card was gone 6 s after the dictation"; return 1; fi
   if [ "$3" != false ]; then echo "the card still shows its keys after the dictation: '$3'"; bad=1; fi
@@ -1395,8 +1398,9 @@ after_dictation_verdict() {
   return "$bad"
 }
 done_card_after_a_dictation() {
-  local t=done_card_after_a_dictation stopped=no up=no keys="" pressed=""
+  local t=done_card_after_a_dictation held="" stopped=no up=no keys="" pressed=""
   if done_card_for "Hyper, add a task: feed the cat" "Feed the cat"; then
+    held=$(card_shows_keys)
     sleep 4
     rig_post /rig/press > /dev/null
     if until_n 5 line_stopped; then stopped=yes; fi
@@ -1404,13 +1408,15 @@ done_card_after_a_dictation() {
     sleep 6
     if done_card_up; then
       up=yes
-      keys=$(js pill "return document.querySelector('#card').innerText.includes('⌘Z')")
+      keys=$(card_shows_keys)
       pressed=$(js pill "const undo = [...document.querySelectorAll('#card .keys button')].find(b => b.innerText.startsWith('Undo'));
         if (undo) undo.click(); return !!undo")
       until_n 10 command_ended_as "feed the cat" undone
     fi
+    # Text left on the clipboard has a card of its own to show, so the done card rightly goes.
+    say "#   the dictation ended as (outcome and ms): $(insert_times | tail -1)"
   fi
-  report "$t" "$(after_dictation_verdict "$stopped" "$up" "$keys" "$pressed" "$(command_ended "feed the cat")")"
+  report "$t" "$(after_dictation_verdict "$held" "$stopped" "$up" "$keys" "$pressed" "$(command_ended "feed the cat")")"
   clear_pill
 }
 # undo_late_verdict <pressed> <ended> <task>: AC-3: Undo pressed 7 s after the card showed took
