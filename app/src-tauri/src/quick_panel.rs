@@ -4430,13 +4430,14 @@ mod tests {
         assert_eq!(menu_keys(true, todo.menu.is_some()), Some(MenuKeys::Hold));
     }
 
-    /// R-17a: the native panel only with `HYPERME_NATIVE_PANEL=1`.
+    /// R-17a: the native panel unless the app starts with `HYPERME_NATIVE_PANEL=0`, the way back to
+    /// the web sheet; any other value keeps it, so a slip leaves nobody on the old one.
     #[test]
-    fn the_switch_is_only_1() {
-        assert!(switch_on(Some("1")));
-        for off in [None, Some(""), Some("0"), Some("true"), Some("yes")] {
-            assert!(!switch_on(off), "{off:?}");
+    fn only_0_brings_the_web_sheet_back() {
+        for on in [None, Some("1"), Some(""), Some("false"), Some("00")] {
+            assert!(switch_on(on), "{on:?}");
         }
+        assert!(!switch_on(Some("0")));
     }
 
     /// Calls the exported geometry function as Swift does; `None` when it wrote nothing.
