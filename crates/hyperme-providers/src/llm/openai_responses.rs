@@ -38,6 +38,10 @@
 //!   needed: `response.output_item.done` carries the whole call. Others are skipped.
 //! - Not streamed: the same `output` items, `status` (`completed`, `incomplete`, `failed`) and
 //!   `usage`.
+//! - Prompt caching (spec 922, R-46; the prompt caching guide, checked on 24 December 2026):
+//!   automatic, so no field is sent; `prompt_cache_key` "is not needed to optimize caching" from
+//!   GPT-5.6 on. `usage.input_tokens_details` holds `cached_tokens` and `cache_write_tokens`, both
+//!   parts of `input_tokens`.
 
 use std::fmt;
 
@@ -233,6 +237,12 @@ impl OpenAiResponses {
 fn usage(usage: &Value) -> Event {
     Event::Usage {
         input: usage["input_tokens"].as_u64().unwrap_or(0),
+        cached: usage["input_tokens_details"]["cached_tokens"]
+            .as_u64()
+            .unwrap_or(0),
+        cache_written: usage["input_tokens_details"]["cache_write_tokens"]
+            .as_u64()
+            .unwrap_or(0),
         output: usage["output_tokens"].as_u64().unwrap_or(0),
     }
 }
