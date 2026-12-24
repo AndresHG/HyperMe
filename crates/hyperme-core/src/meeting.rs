@@ -716,6 +716,11 @@ impl Recording {
             .filter_map(|a| Some((&a.app, a.microphone?.at.max(a.sound?.at))))
             .collect();
         let was_blind = std::mem::take(&mut self.blind);
+        if was_blind {
+            // One that is over by now may have ended long ago: a new one is not joined to it.
+            self.runs
+                .retain(|app, run| !run.on || calls.contains_key(app));
+        }
         for (app, run) in &mut self.runs {
             if !calls.contains_key(app) {
                 if run.on {

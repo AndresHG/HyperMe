@@ -1365,6 +1365,31 @@ fn a_long_blind_time_deletes_ten_minutes_at_most() {
     rig.assert_closed(Why::AnotherCall, s(3_100));
 }
 
+/// A call that was over when readings came back is over: a new one a moment later starts there.
+#[test]
+fn a_call_that_ended_unseen_is_not_joined_to_the_next() {
+    let mut rig = Rig::new();
+    rig.yes(s(10), None, Kind::Room);
+    rig.app(s(100), TEAMS, true, true);
+    rig.cannot_read(s(101));
+    while rig.now < s(3_540) {
+        let until = rig.now + s(60);
+        rig.at(
+            until,
+            Event::Heard {
+                side: Side::Room,
+                until,
+            },
+        );
+    }
+    rig.app(s(3_600), TEAMS, false, false);
+    rig.app(s(3_602), TEAMS, true, true);
+    rig.at(s(3_604), Event::Tick);
+    assert_eq!(rig.meeting.state(), State::Recording);
+    rig.at(s(3_607), Event::Tick);
+    rig.assert_closed(Why::AnotherCall, s(3_602));
+}
+
 /// R-21: "Stop and delete" pressed as the meeting closes by itself still asks to delete it.
 #[test]
 fn stop_and_delete_comes_late() {
