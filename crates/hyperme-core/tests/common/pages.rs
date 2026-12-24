@@ -21,6 +21,10 @@ pub struct PagedCalendar {
     pub repeat: bool,
     /// The first answer's next token is a number, not text.
     pub numeric_token: bool,
+    /// How many calls fail before the first that answers.
+    pub fail_first: Mutex<u32>,
+    /// No call is ever answered.
+    pub hangs: bool,
     /// The arguments of each call.
     pub calls: Mutex<Vec<Value>>,
 }
@@ -41,6 +45,18 @@ impl PagedCalendar {
 impl ToolCaller for PagedCalendar {
     async fn call(&self, _server: &str, _tool: &str, args: Value) -> Result<Value, SyncError> {
         self.calls.lock().unwrap().push(args.clone());
+        if self.hangs {
+            return std::future::pending().await;
+        }
+        let failing = {
+            let mut left = self.fail_first.lock().unwrap();
+            let failing = *left > 0;
+            *left = left.saturating_sub(1);
+            failing
+        };
+        if failing {
+            return Err(SyncError::Failed("could not reach the server".to_owned()));
+        }
         let index = args["pageToken"]
             .as_str()
             .and_then(|t| t.strip_prefix('p'))

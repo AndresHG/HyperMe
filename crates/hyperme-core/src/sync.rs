@@ -829,14 +829,15 @@ pub struct FoundEvent {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct FoundEvents {
     pub events: Vec<FoundEvent>,
-    /// False when more follow that were not read, or one could not be read as an event.
+    /// False when more follow that were not read.
     pub whole: bool,
 }
 
 /// Searches one account's events from the start of `from` to `to` (spec 922, R-16): the calendar
 /// pull's own tool, every page within MAX_PAGES, with `pull.search` holding `words` when there
-/// are any. Unlike a sync, a partial list is returned and says so (R-14). Cancelled events are
-/// left out, and nothing is written anywhere.
+/// are any, in the order `newest_first` says. Unlike a sync, a partial list is returned and says
+/// so (R-14). Left out: cancelled events, those the user declined, and an item without the fields
+/// an event needs. Nothing is written anywhere.
 pub async fn search_events<C: ToolCaller>(
     caller: &C,
     account: &str,
@@ -848,6 +849,17 @@ pub async fn search_events<C: ToolCaller>(
 ) -> Result<FoundEvents, SyncError> {
     let first = local_midnight(from, zone);
     let mut args = fill_args(&pull.args, first, first, to, now, zone);
+    if let Some(map) = args.as_object_mut() {
+        let order = match newest_first(first, to, now) {
+            true => &pull.newest_first,
+            false => &pull.soonest_first,
+        };
+        map.extend(
+            order
+                .iter()
+                .map(|(key, value)| (key.clone(), value.clone())),
+        );
+    }
     if let (Some(words), Some(map)) = (words, args.as_object_mut()) {
         if pull.search.is_empty() {
             return Err(SyncError::Failed(format!("{}: has no search", pull.tool)));
@@ -861,15 +873,42 @@ pub async fn search_events<C: ToolCaller>(
     };
     for item in &listed.items {
         let Some(event) = map_event(item, pull, account, zone) else {
-            found.whole = false;
             continue;
         };
-        if !event.cancelled() && !found.events.iter().any(|f| f.event.id == event.id) {
+        if event.cancelled() || declined(item, &pull.fields) {
+            continue;
+        }
+        if !found.events.iter().any(|f| f.event.id == event.id) {
             let page = text_at(item, &pull.fields, "page");
             found.events.push(FoundEvent { event, page });
         }
     }
     Ok(found)
+}
+
+/// Whether a search from `from` to `to` lists the newest events first: when most of it has gone
+/// by, so a list cut short loses the oldest ("the last time", though it ends today); else the
+/// soonest first.
+pub(crate) fn newest_first(from: OffsetDateTime, to: OffsetDateTime, now: UtcDateTime) -> bool {
+    now - from.to_utc() >= to.to_utc() - now
+}
+
+/// Whether the user said no to an event: the attendee marked at `attendee_self` answered
+/// "declined" at `attendee_answer`.
+fn declined(item: &Value, fields: &BTreeMap<String, String>) -> bool {
+    let at = |attendee: &Value, field: &str| -> Option<Value> {
+        lookup(attendee, fields.get(field)?).cloned()
+    };
+    fields
+        .get("attendees")
+        .and_then(|path| lookup(item, path))
+        .and_then(Value::as_array)
+        .is_some_and(|list| {
+            list.iter().any(|a| {
+                at(a, "attendee_self") == Some(Value::Bool(true))
+                    && at(a, "attendee_answer").is_some_and(|answer| answer == "declined")
+            })
+        })
 }
 
 /// `args` with `{words}` filled in: the arguments of a pull's own search.
@@ -2151,7 +2190,7 @@ fn selector(c: char) -> bool {
 /// `1️⃣` loses its selector and reaches the model as `1⃣`. The kept selector cannot hide a
 /// letter: it sits only after a symbol, never inside a word or a tag name, and [`as_read`] drops
 /// every selector for the tag-absence check. Stored and displayed text is untouched (#443).
-fn shown(text: &str) -> String {
+pub(crate) fn shown(text: &str) -> String {
     use unicode_general_category::{GeneralCategory, get_general_category};
     let mut out = String::with_capacity(text.len());
     let mut after_base = false;

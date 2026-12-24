@@ -169,6 +169,12 @@ pub struct Pull {
     /// the agent's reads with words (spec 922, R-16).
     #[serde(default)]
     pub search: BTreeMap<String, Value>,
+    /// Calendar: what the agent's reads add over `args` for the soonest events first, and for the
+    /// newest first (spec 922, R-14). Empty: the service's own order.
+    #[serde(default)]
+    pub soonest_first: BTreeMap<String, Value>,
+    #[serde(default)]
+    pub newest_first: BTreeMap<String, Value>,
     /// Mail: an open mirrored task whose thread the search did not return is read now and then
     /// with the body tool and the thread read (issue #608): kept open with its real subject
     /// while any message has this label, closed otherwise. Without it, such tasks are left alone.

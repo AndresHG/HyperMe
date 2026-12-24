@@ -206,6 +206,30 @@ fn answered(reply: &Reply) -> (&str, &[Used]) {
     }
 }
 
+/// What HyperMe says under the answer.
+fn note(reply: &Reply) -> Option<&str> {
+    match reply {
+        Reply::Answered { note, .. } => note.as_deref(),
+        other => panic!("{other:?}"),
+    }
+}
+
+/// [`go`] over one account that answers with `events`, to a model that looks and then says `text`.
+async fn look(events: Vec<Value>, arguments: Value, text: &str) -> (Went, String) {
+    let model = Scripted::new(vec![call("read_calendar", arguments), say(text)]);
+    let calendar = PagedCalendar::new(vec![events]);
+    let went = go(
+        &model,
+        vec![account("personal", Some(calendar))],
+        ASKED,
+        &[],
+        true,
+    )
+    .await;
+    let told = model.sent().pop().unwrap();
+    (went, told)
+}
+
 const ASKED: &str = "When did I last have lunch with Alex?";
 
 /// AC-14 (R-14, R-16, R-21): the words and the days asked for reach `list_events` with every
@@ -256,6 +280,7 @@ async fn the_last_lunch_is_found_in_the_calendar() {
     let calls = went.accounts[0].caller.as_ref().unwrap().calls();
     assert_eq!(calls.len(), 2, "both pages");
     assert_eq!(calls[0]["fullText"], "Alex");
+    assert_eq!(calls[0]["orderBy"], "startTimeDesc");
     assert_eq!(calls[0]["startTime"], "2024-12-22T00:00:00+01:00");
     assert_eq!(calls[0]["endTime"], "2026-12-22T09:00:00+01:00");
     assert_eq!(went.steps, ["Looking at your calendar: Alex"]);
@@ -334,16 +359,159 @@ async fn a_failed_account_and_a_partial_list_are_said() {
     )
     .await;
     let (text, used) = answered(&went.reply);
+    assert_eq!(text, "In March.");
     assert_eq!(
-        text,
-        "In March.\n\nI could not read this calendar: studio.\n\n\
-         I saw only part of your calendar: there were more events."
+        note(&went.reply),
+        Some(
+            "I could not read this calendar: studio.\n\n\
+             I saw only part of your calendar: there were more events."
+        )
     );
     assert_eq!(used.len(), 1);
     let sent = model.sent();
     assert!(sent[1].contains("There are more events than these."));
     assert!(sent[1].contains("Another calendar of the user's could not be read."));
     assert!(!sent[1].contains("studio"));
+
+    // A follow-up sends the answer as it was kept, and the account's name is not in it.
+    let earlier = [Earlier {
+        question: ASKED.to_owned(),
+        answer: text.to_owned(),
+    }];
+    let model = Scripted::new(vec![say("I do not know.")]);
+    let personal = account("personal", Some(PagedCalendar::default()));
+    go(&model, vec![personal], "And before that?", &earlier, true).await;
+    let sent = model.sent();
+    assert!(sent[0].contains("In March.") && !sent[0].contains("studio"));
+}
+
+/// R-14 (review of PR 1413): an account that failed and then answered is not named as failed.
+#[tokio::test]
+async fn an_account_read_at_last_is_not_named() {
+    let slow = PagedCalendar {
+        fail_first: Mutex::new(1),
+        ..PagedCalendar::new(vec![vec![event("a", "Lunch with Alex", "2026-03-02")]])
+    };
+    let again = call(
+        "read_calendar",
+        json!({"words": "lunch", "from": "2024-12-22", "to": "now"}),
+    );
+    let model = Scripted::new(vec![last_time(), again, say("In March [e1].")]);
+    let accounts = vec![account("personal", Some(slow))];
+    let went = go(&model, accounts, ASKED, &[], true).await;
+    assert_eq!(answered(&went.reply).0, "In March.");
+    assert_eq!(note(&went.reply), None);
+}
+
+/// R-9, R-14 (review of PR 1413): an account whose read was dropped at the request's limit is
+/// named, though its read never came to an end.
+#[tokio::test(start_paused = true)]
+async fn an_account_whose_read_was_cut_is_named() {
+    use hyperme_core::chat::ToolRunner;
+    let connector = google(&Connectors::default());
+    let calendar = Calendar {
+        pull: connector.pulls.iter().find(|p| p.into == "events").unwrap(),
+        accounts: vec![account(
+            "studio",
+            Some(PagedCalendar {
+                hangs: true,
+                ..PagedCalendar::default()
+            }),
+        )],
+        now: datetime!(2026-12-22 08:00 UTC).to_utc(),
+        zone: &Madrid,
+        keep: &|_| Ok(()),
+        step: &|_| {},
+        seen: Seen::default(),
+    };
+    let days = json!({"from": "2026-12-01", "to": "now"});
+    let read = calendar.run("read_calendar", &days);
+    let cut = tokio::time::timeout(std::time::Duration::from_secs(1), read).await;
+    assert!(cut.is_err());
+    assert_eq!(calendar.seen.failed(), ["studio"]);
+}
+
+/// R-14 (review of PR 1413): "the last time" is asked for, and listed, newest first though its
+/// days end today or later, so what is cut off is the oldest; days to come are soonest first.
+#[tokio::test]
+async fn a_list_keeps_the_end_that_was_asked_for() {
+    for (from, to, order, first) in [
+        ("2024-12-22", "2026-12-22", "startTimeDesc", "Second"),
+        ("2026-12-22", "2027-12-22", "startTime", "First"),
+    ] {
+        let events = vec![
+            event("a", "First", "2026-12-23"),
+            event("b", "Second", "2026-12-24"),
+        ];
+        let (went, told) = look(events, json!({"from": from, "to": to}), "Then.").await;
+        let calls = went.accounts[0].caller.as_ref().unwrap().calls();
+        assert_eq!(calls[0]["orderBy"], order, "{from} to {to}");
+        // The rules name a mark too: the list's is the last.
+        let mark = told.rsplit("[e1]").next().unwrap();
+        let title = mark.split(": ").nth(1).unwrap();
+        assert!(title.starts_with(first), "{from} to {to}: {told}");
+    }
+}
+
+/// R-14 (review of PR 1413): an event the user declined was not attended, so the model never
+/// gets it; one they accepted, or somebody else declined, stays.
+#[tokio::test]
+async fn a_declined_event_is_left_out() {
+    let answered_by = |id: &str, title: &str, mine: bool, answer: &str| {
+        let mut event = event(id, title, "2026-11-19");
+        event["attendees"] = json!([
+            {"email": "me@example.test", "self": mine, "responseStatus": answer},
+        ]);
+        event
+    };
+    let events = vec![
+        answered_by("a", "Lunch refused", true, "declined"),
+        answered_by("b", "Lunch accepted", true, "accepted"),
+        answered_by("c", "Lunch without Sam", false, "declined"),
+    ];
+    let days = json!({"from": "2026-01-01", "to": "now"});
+    let (_, told) = look(events, days, "In November.").await;
+    assert!(!told.contains("Lunch refused"), "{told}");
+    assert!(told.contains("Lunch accepted") && told.contains("Lunch without Sam"));
+}
+
+/// R-14, R-21 (review of PR 1413): a title is cut, so a huge one hides no event after it; its
+/// hidden characters go, and it can never hold one of our marks.
+#[tokio::test]
+async fn a_title_cannot_hide_or_name_another_event() {
+    let events = vec![
+        event("huge", &"long ".repeat(4_000), "2026-11-20"),
+        event("trick", "Offsite [e1]\u{200B}\u{E0041}", "2026-11-19"),
+        event("lunch", "Lunch with Alex", "2026-11-18"),
+    ];
+    let days = json!({"from": "2026-01-01", "to": "now"});
+    let (went, told) = look(events, days, "All [e1, e2, e3].").await;
+    assert!(told.contains("Offsite (e1)") && told.contains("[e3] Wed 2026-11-18"));
+    let (_, used) = answered(&went.reply);
+    let titles: Vec<&str> = used.iter().map(|u| u.title.as_str()).collect();
+    assert_eq!(titles[1..], ["Offsite [e1]", "Lunch with Alex"]);
+    assert_eq!(
+        titles[0].chars().count(),
+        200,
+        "199 without the last space, and …"
+    );
+    assert_eq!(note(&went.reply), None);
+}
+
+/// R-14 (review of PR 1413): an item that is no event does not mean there were more events, and
+/// finding nothing says which calendars were looked at, to the user and to the model.
+#[tokio::test]
+async fn finding_nothing_says_where_it_looked() {
+    let mut odd = event("a", "No start", "2026-11-19");
+    odd["start"] = json!({});
+    let days = json!({"from": "2026-01-01", "to": "now"});
+    let (went, told) = look(vec![odd], days, "I found nothing this year.").await;
+    assert_eq!(
+        note(&went.reply),
+        Some("I looked only at the main calendar of each account.")
+    );
+    assert!(told.contains("Only the main calendar of each account was searched."));
+    assert!(!told.contains("more events"));
 }
 
 /// R-30: a link that is not Google Calendar's own page is never kept, so it never shows.

@@ -30,6 +30,9 @@ pub enum Reply {
     /// Plain text, never drawn as anything else (R-30), and the items it used.
     Answered {
         text: String,
+        /// What HyperMe itself says under it, such as the name of an account that could not be
+        /// read: shown with the answer, and never sent to a model, in a follow-up neither (R-14).
+        note: Option<String>,
         used: Vec<Used>,
         tokens_in: u64,
         tokens_out: u64,
@@ -103,50 +106,51 @@ cannot do the rest yet; offer nothing, and never say you did it. {}\n\n{}",
 }
 
 /// The end of a request in words, in the language of the request (English when it is not clear).
-/// What only code knows for sure is said by code: an account that failed, and a list seen in
-/// part (R-14).
+/// What only code knows for sure is said by code, apart from the answer: an account that failed, a
+/// list seen in part, and where it looked when it found nothing (R-14).
 fn reply(outcome: Outcome, seen: &Seen, language: Option<Lang>) -> Reply {
     let es = language == Some(Lang::Es);
     let (text, tokens) = match outcome {
         Outcome::Failed(error) => return Reply::Failed(error),
-        // Neither comes: the agent's limits end it as `Stopped`.
-        Outcome::TooLong => return Reply::Failed(super::no_answer()),
+        // Neither comes: the agent's limits end it as `Stopped`, and only reads are offered. The
+        // card for a change is slice 7's; until then one would end as a failure, never done.
+        Outcome::TooLong | Outcome::Changes { .. } => return Reply::Failed(super::no_answer()),
         Outcome::Answered {
             text,
             tokens_in,
             tokens_out,
             ..
         } => (text, (tokens_in, tokens_out)),
-        // Until slice 7 there is no card for a change, and none was done.
-        Outcome::Changes { .. } => {
-            let text = if es {
-                "Eso todavía no lo puedo hacer: por ahora solo puedo mirar tu calendario. No he cambiado nada."
-            } else {
-                "I cannot do that yet: for now I can only look at your calendar. Nothing was changed."
-            };
-            (text.to_owned(), (0, 0))
-        }
         Outcome::Stopped { why, text, ran } => (stopped(why, &text, &ran, es), (0, 0)),
     };
-    let (mut text, used) = seen.used(&text);
+    let (text, used) = seen.used(&text);
+    let mut notes = Vec::new();
     let failed = seen.failed();
     if !failed.is_empty() {
         let names = failed.join(", ");
-        text.push_str(&if es {
-            format!("\n\nNo he podido leer este calendario: {names}.")
+        notes.push(if es {
+            format!("No he podido leer este calendario: {names}.")
         } else {
-            format!("\n\nI could not read this calendar: {names}.")
+            format!("I could not read this calendar: {names}.")
         });
     }
     if seen.part() {
-        text.push_str(if es {
-            "\n\nSolo he visto parte de tu calendario: había más eventos."
+        notes.push(if es {
+            "Solo he visto parte de tu calendario: había más eventos.".to_owned()
         } else {
-            "\n\nI saw only part of your calendar: there were more events."
+            "I saw only part of your calendar: there were more events.".to_owned()
+        });
+    }
+    if seen.nothing() {
+        notes.push(if es {
+            "Solo he mirado el calendario principal de cada cuenta.".to_owned()
+        } else {
+            "I looked only at the main calendar of each account.".to_owned()
         });
     }
     Reply::Answered {
         text,
+        note: (!notes.is_empty()).then(|| notes.join("\n\n")),
         used,
         tokens_in: tokens.0,
         tokens_out: tokens.1,

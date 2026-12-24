@@ -29,6 +29,9 @@ const ACCOUNT_LIMIT: Duration = Duration::from_secs(8);
 /// Left of a read's characters for what is said around the list.
 const AROUND: usize = 600;
 
+/// The longest title kept and sent, so one never takes the place of the events after it.
+const TITLE_LIMIT: usize = 200;
+
 /// The calendar pull of `connector`, and the read the model is offered over its tool.
 pub fn read_of(connector: &Connector) -> Option<(&Pull, Tool)> {
     let pull = connector.pulls.iter().find(|p| p.into == "events")?;
@@ -39,8 +42,8 @@ pub fn read_of(connector: &Connector) -> Option<(&Pull, Tool)> {
         READ_CALENDAR,
         "The user's calendar: the events of a range of days, with their titles and times. With \
 words, only the events that hold every one of them in their title, description, place or \
-guests. For the last time something happened, give words, start about two years back and end \
-now; the newest comes first.",
+guests. An invitation the user declined is left out. For the last time something happened, give \
+words, start about two years back and end now; the newest comes first.",
         json!({
             "type": "object",
             "properties": {
@@ -98,8 +101,13 @@ pub struct Seen(Mutex<Found>);
 struct Found {
     /// Each event given to the model, once; its mark is its place here, from 1.
     items: Vec<Used>,
-    /// The names of the accounts that could not be read.
-    failed: Vec<String>,
+    /// How many reads have started.
+    reads: usize,
+    /// A calendar answered.
+    answered: bool,
+    /// Each account with a read that did not end well: that read, by its number, and the
+    /// account's name. One starts here and leaves when it, or a later one, succeeds.
+    unread: Vec<(usize, String)>,
     /// A list was longer than what was read or sent.
     part: bool,
 }
@@ -109,9 +117,21 @@ impl Seen {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// The accounts that could not be read, in the order found out.
+    /// The accounts that could not be read, or whose read was cut short, each once.
     pub fn failed(&self) -> Vec<String> {
-        self.found().failed.clone()
+        let mut names: Vec<String> = Vec::new();
+        for (_, name) in &self.found().unread {
+            if !names.contains(name) {
+                names.push(name.clone());
+            }
+        }
+        names
+    }
+
+    /// Whether the calendars were read and held no event.
+    pub fn nothing(&self) -> bool {
+        let found = self.found();
+        found.answered && found.items.is_empty()
     }
 
     /// Whether a read gave only part of a list (R-14).
@@ -157,6 +177,18 @@ fn marks(inside: &str) -> Option<Vec<usize>> {
         .split(',')
         .map(|mark| mark.trim().strip_prefix('e')?.parse().ok())
         .collect()
+}
+
+/// An event's title as it shows: hidden characters dropped, on one line and never too long.
+fn title_of(text: &str) -> String {
+    // Each word cleaned by itself, so one of hidden characters alone leaves no gap.
+    let words: Vec<String> = text.split_whitespace().map(sync::shown).collect();
+    let line = words.join(" ");
+    let line = line.split_whitespace().collect::<Vec<_>>().join(" ");
+    match line.char_indices().nth(TITLE_LIMIT) {
+        Some((end, _)) => format!("{}…", line[..end].trim_end()),
+        None => line,
+    }
 }
 
 /// What the model asked for.
@@ -245,12 +277,7 @@ impl<C: ToolCaller + Sync> Calendar<'_, C> {
             let item = Used {
                 source: event.event.account.clone(),
                 id: event.event.id.clone(),
-                title: event
-                    .event
-                    .title
-                    .split_whitespace()
-                    .collect::<Vec<_>>()
-                    .join(" "),
+                title: title_of(&event.event.title),
                 when: self.when(event),
                 page: event
                     .page
@@ -262,7 +289,9 @@ impl<C: ToolCaller + Sync> Calendar<'_, C> {
                 .iter()
                 .position(|i| (&i.source, &i.id) == (&item.source, &item.id));
             let mark = known.unwrap_or(found.items.len()) + 1;
-            let line = format!("[e{mark}] {}: {}\n", item.when, item.title);
+            // Only our marks have square brackets, so a title can never hold one.
+            let title = item.title.replace('[', "(").replace(']', ")");
+            let line = format!("[e{mark}] {}: {title}\n", item.when);
             length += line.chars().count();
             if length > READ_LIMIT - AROUND {
                 return (list, false);
@@ -287,6 +316,15 @@ impl<C: ToolCaller + Sync> ToolRunner for Calendar<'_, C> {
             Some(words) => format!("Looking at your calendar: {words}"),
             None => "Looking at your calendar".to_owned(),
         });
+        // Unread until it answers: a read dropped at the request's limit is named too (R-14).
+        let read = {
+            let mut found = self.seen.found();
+            found.reads += 1;
+            let read = found.reads;
+            let names = self.accounts.iter().map(|a| (read, a.label.clone()));
+            found.unread.extend(names);
+            read
+        };
         let mut searches = Vec::with_capacity(self.accounts.len());
         for account in &self.accounts {
             searches.push(self.search(account, &asked));
@@ -299,26 +337,26 @@ impl<C: ToolCaller + Sync> ToolRunner for Calendar<'_, C> {
                 Ok(found) => {
                     whole &= found.whole;
                     events.extend(found.events);
+                    let mut seen = self.seen.found();
+                    seen.answered = true;
+                    seen.unread
+                        .retain(|(n, name)| *n > read || *name != account.label);
                 }
                 Err(error) => {
                     failed += 1;
                     // The kind only: the words may quote what the service answered (R-18).
                     let kind = sync::error_kind(&error);
                     tracing::warn!(kind, "the agent could not read a calendar");
-                    let mut found = self.seen.found();
-                    if !found.failed.contains(&account.label) {
-                        found.failed.push(account.label.clone());
-                    }
                 }
             }
         }
         if failed == self.accounts.len() {
             return Err("no calendar could be read".to_owned());
         }
-        // The newest first for days gone by, so a long list loses the oldest; else the soonest.
-        let past = asked.to.to_utc() <= self.now;
+        // As each account was asked, so a list too long to send loses the same end.
+        let from = sync::local_midnight(asked.from, self.zone);
         events.sort_by_key(|e: &FoundEvent| e.event.start);
-        if past {
+        if sync::newest_first(from, asked.to, self.now) {
             events.reverse();
         }
         let (list, all) = self.list(&events);
@@ -331,7 +369,9 @@ impl<C: ToolCaller + Sync> ToolRunner for Calendar<'_, C> {
             "the agent read the calendar"
         );
         let mut text = match (events.is_empty(), asked.words) {
-            (true, _) => "No event found.\n".to_owned(),
+            (true, _) => {
+                "No event found. Only the main calendar of each account was searched.\n".to_owned()
+            }
             (false, None) => "Events:\n".to_owned(),
             (false, Some(_)) => "Events with those words in their title, description, place or \
 guests (which one is not said):\n"

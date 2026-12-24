@@ -107,14 +107,19 @@ args = { startTime = "{yesterday_start}", endTime = "{today_plus_7}" }
 cursor = { arg = "pageToken", next = "nextPageToken" }
 page_size = { pageSize = 250 }
 keep = ["id", "summary", "start", "end", "conferenceUrl", "htmlLink", "status", "organizer.email",
-        "organizer.displayName", "attendees[].email", "attendees[].displayName", "attendees[].resource"]
+        "organizer.displayName", "attendees[].email", "attendees[].displayName", "attendees[].resource",
+        "attendees[].self", "attendees[].responseStatus"]
 list = "events"
-fields = { id = "id", title = "summary", start = "start.dateTime|start.date", end = "end.dateTime|end.date", url = "conferenceUrl|htmlLink", page = "htmlLink", status = "status", calendar = "organizer.email", organizer_address = "organizer.email", organizer_name = "organizer.displayName", attendees = "attendees", attendee_address = "email", attendee_name = "displayName", attendee_resource = "resource" }
+fields = { id = "id", title = "summary", start = "start.dateTime|start.date", end = "end.dateTime|end.date", url = "conferenceUrl|htmlLink", page = "htmlLink", status = "status", calendar = "organizer.email", organizer_address = "organizer.email", organizer_name = "organizer.displayName", attendees = "attendees", attendee_address = "email", attendee_name = "displayName", attendee_resource = "resource", attendee_self = "self", attendee_answer = "responseStatus" }
 into = "events"
 # What the agent's reads add when it looks for words (spec 922, R-16): an event holds every word in
 # its title, description, location or attendees (Google's list_events reference, read
 # 24 December 2026). The sync never sends it.
 search = { fullText = "{words}" }
+# And the order they ask for, since only the first pages are read: orderBy takes "startTime" and
+# "startTimeDesc"; without it the order is only "deterministic" (the same reference and day).
+soonest_first = { orderBy = "startTime" }
+newest_first = { orderBy = "startTimeDesc" }
 
 # The inbox of the last 7 days outside Gmail's four categories (R-26). Threads to answer are
 # those whose last message is not SENT by the account; each is mirrored as a task (R-27). Bodies
