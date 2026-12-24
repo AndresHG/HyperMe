@@ -137,11 +137,12 @@
     </div>
   {/if}
   {#if line}
-    <!-- Issue 1361, AC-2: a step a second, by transform alone; Rust says when it stops or goes on. -->
+    <!-- Issue 1361, AC-2: a step a second, by transform alone; Rust says when it stops or goes on.
+         Full half a second early, so the card is never closed before the last step is drawn. -->
     {#key line}
       <i
         class="time-left" class:running={line.running} aria-hidden="true"
-        style:--used={1 - line.left_ms / line.total_ms} style:--left="{line.left_ms}ms" style:--steps={Math.max(1, Math.ceil(line.left_ms / 1000))}
+        style:--used={1 - line.left_ms / line.total_ms} style:--left="{Math.max(0, line.left_ms - 500)}ms" style:--steps={Math.max(1, Math.ceil(line.left_ms / 1000))}
       ></i>
     {/key}
   {/if}

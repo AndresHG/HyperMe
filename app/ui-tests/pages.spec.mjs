@@ -3442,7 +3442,7 @@ test('pill-answer-card', async ({ page }) => {
 });
 
 // Issue 1361 AC-2, AC-4: a done card shows the time it has left as a line that fills a step a
-// second and is full at the end; it stops where Rust says and goes on; a card that waits for an
+// second and is full half a second before the card leaves; it stops where Rust says and goes on; a card that waits for an
 // answer, or another card's time, shows none.
 test('pill-time-line', async ({ page }) => {
   await open(page, 'pill.html', { width: 360, height: 40 + 24 + 20 + 42 });
@@ -3455,7 +3455,7 @@ test('pill-time-line', async ({ page }) => {
   await expect(line).toHaveCount(0);
 
   await page.evaluate((t) => window.__mockEmit('card-time', t), time({}));
-  for (const [ms, wanted] of [[0, 0], [900, 0], [1100, 0.1], [9900, 0.9], [10000, 1]]) {
+  for (const [ms, wanted] of [[0, 0], [900, 0], [1100, 0.1], [9400, 0.9], [9500, 1]]) {
     await at(ms);
     expect(await filled(), `${ms} ms`).toBe(wanted);
   }
