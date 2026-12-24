@@ -625,7 +625,8 @@ red, so the version gate's R-1 can read its live steps (issue 1156).
   `tool_starts_tests.rs` reads the sources and fails on a start made any other way, or when `main`
   does anything before `keep_to_system_tools`; that line and its own test hold it for libraries.
   `e2e::the_apps_tools_are_the_systems` checks HyperMe's own starts on the running
-  app. A new tool is a new line in `Tool`.
+  app. A new tool is a new line in `Tool`. The test names one other place, the runner of a deep task (`hyperme-platform`'s
+  `agent`): it starts the user's own agent, only by its whole path (#507).
 - **What is on top comes from the on-screen window list only** (#1244): macOS gives that one front
   to back; `.optionAll` has no order. `rig-windows list` prints the on-screen windows first, and
   `window_at` passes over the Dock's full-screen window and the pointer's. A gesture check must hold

@@ -1253,4 +1253,19 @@ mod letting_go {
         };
         assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
     }
+
+    /// A program without its whole path would be looked for in the project, which may hold one of
+    /// that name.
+    #[tokio::test]
+    async fn a_program_without_its_whole_path_never_starts() {
+        let folder = Folder::new();
+        std::fs::copy("/bin/echo", folder.0.join("agent")).unwrap();
+        for program in ["agent", "./agent", "echo"] {
+            let none = Process::start(&command(&folder, program, &[])).await;
+            assert!(
+                matches!(none.map(|_| ()), Err(NotStarted::Program(_))),
+                "{program}"
+            );
+        }
+    }
 }

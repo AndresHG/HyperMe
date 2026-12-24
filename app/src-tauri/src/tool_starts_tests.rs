@@ -13,8 +13,13 @@ const SOURCES: [&str; 6] = [
     "crates/hyperme-providers/src",
 ];
 
-/// The one place that may start a program.
-const THE_PLACE: &str = "crates/hyperme-core/src/tools.rs";
+/// The one place that starts the system's tools, and the runner of a deep task, which starts the
+/// user's own agent and refuses one without its whole path (issue 507).
+const PLACES: [&str; 3] = [
+    "crates/hyperme-core/src/tools.rs",
+    "crates/hyperme-platform/src/agent.rs",
+    "crates/hyperme-platform/src/agent/let_go.rs",
+];
 
 /// Starts that are not built for macOS: the browser on Windows and Linux.
 const ELSEWHERE: [&str; 2] = [r#"Command::new("rundll32")"#, r#"Command::new("xdg-open")"#];
@@ -106,7 +111,7 @@ fn every_start_goes_through_the_one_place() {
         assert!(!all.is_empty(), "{folder} has no sources");
         for file in all {
             let name = file.strip_prefix(&root).unwrap().display().to_string();
-            if name == THE_PLACE {
+            if PLACES.contains(&name.as_str()) {
                 continue;
             }
             let text = std::fs::read_to_string(&file).unwrap();

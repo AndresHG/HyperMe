@@ -268,6 +268,11 @@ impl Process {
     }
 
     async fn start_on(system: System, command: &Command) -> Result<Process, NotStarted> {
+        // Any other is looked for in the project's folder, or along a list of folders.
+        if !command.program.is_absolute() {
+            let error = io::Error::other("the program is not given by its whole path");
+            return Err(NotStarted::Program(error));
+        }
         let mut start = tokio::process::Command::new(&command.program);
         start
             .args(&command.args)
