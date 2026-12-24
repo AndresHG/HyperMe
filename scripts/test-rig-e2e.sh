@@ -1563,4 +1563,18 @@ if [ "$inserts" = "pasted 4,copied 251" ]; then
 else
   fail "#1233: each dictation's outcome and insert time are read from its trace (read: $inserts)"
 fi
+# #1266 AC-5: a dictation counts only pasted; copied, and no trace at all, both fail.
+ends=""
+for n in 1 2 3; do
+  if (setup inserts > /dev/null; insert_verdict "$n" > /dev/null); then ends="${ends}y"; else ends="${ends}n"; fi
+done
+# AC-1: an insert that took as long as the limit waited for something.
+for limit in 5 4; do
+  if (setup inserts > /dev/null; insert_verdict 1 "$limit" > /dev/null); then ends="${ends}y"; else ends="${ends}n"; fi
+done
+if [ "$ends" = ynnyn ]; then
+  pass "#1266: a dictation passes only pasted and in time, not copied and not without a trace"
+else
+  fail "#1266: a dictation passes only pasted and in time, not copied and not without a trace ($ends, not ynnyn)"
+fi
 exit "$total_failures"
