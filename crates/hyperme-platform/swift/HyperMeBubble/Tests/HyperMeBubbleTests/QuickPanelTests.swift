@@ -3082,54 +3082,69 @@ extension QuickPanelTests {
 
     /// AC-11 (5.2): a hop takes 200 ms: the panel slides 16 pt away from Hyper and fades out over
     /// the first 80 ms, then shows on the new side, sliding in 16 pt and fading in over 120 ms,
-    /// eased; with Reduce motion it is a 100 ms cross-fade with nothing sliding. Rust's place with
-    /// `hop` runs it too, and `placed` goes at its start.
+    /// eased. Rust's place with `hop` runs it too, and `placed` goes at its start.
     func testHopTimings() throws {
         XCTAssertEqual(QuickPanelHop.out, 0.08)
         XCTAssertEqual(QuickPanelHop.into, 0.12)
-        XCTAssertEqual(QuickPanelHop.reduced, 0.05)
         XCTAssertEqual(QuickPanelHop.distance, 16)
         XCTAssertEqual(QuickPanelHop.spring, 0.18)
         let right = frame.offsetBy(dx: 524, dy: 0)
-        for reduced in [false, true] {
-            let (c, panel) = try movingPanel(side: 1, reduced: reduced)
-            c.apply(.place(frame: right, side: 3, hop: true))
-            XCTAssertEqual(events.map(\.kind), [10])
-            XCTAssertEqual(object(events[0].json)?["side"] as? String, "up_right")
-            let first = reduced ? QuickPanelHop.reduced : QuickPanelHop.out
-            let second = reduced ? QuickPanelHop.reduced : QuickPanelHop.into
-            let away = try XCTUnwrap(hopMotion(panel))
-            XCTAssertEqual(away.duration, first)
-            XCTAssertEqual(clock.delays.last, first)
-            XCTAssertEqual(controlPoints(away.timingFunction), Tokens.Motion.easing)
-            XCTAssertEqual(number(part(away, "opacity")?.fromValue), 1)
-            XCTAssertEqual(number(part(away, "opacity")?.toValue), 0)
-            if reduced {
-                XCTAssertNil(part(away, "transform.translation.x"), "nothing slides")
-                XCTAssertNil(part(away, "transform.translation.y"))
-            } else {
-                XCTAssertEqual(number(part(away, "transform.translation.x")?.toValue), -16, "away from Hyper")
-                XCTAssertEqual(number(part(away, "transform.translation.y")?.toValue), 0)
-            }
-            clock.advance(first - 0.001)
-            XCTAssertEqual(panel.frame, frame)
-            clock.advance(0.001)
-            XCTAssertEqual(panel.frame, right)
-            let back = try XCTUnwrap(hopMotion(panel))
-            XCTAssertEqual(back.duration, second)
-            XCTAssertEqual(clock.delays.last, second)
-            XCTAssertEqual(number(part(back, "opacity")?.fromValue), 0)
-            XCTAssertEqual(number(part(back, "opacity")?.toValue), 1)
-            if !reduced {
-                XCTAssertEqual(number(part(back, "transform.translation.x")?.fromValue), 16, "from away on the new side")
-                XCTAssertEqual(number(part(back, "transform.translation.x")?.toValue), 0)
-            }
-            clock.advance(second)
-            XCTAssertNil(hopMotion(panel))
-            XCTAssertFalse(c.hopping)
-            XCTAssertEqual(clock.now, reduced ? 0.1 : 0.2, accuracy: 1e-9)
-            c.apply(.close(cause: 0))
-        }
+        let (c, panel) = try movingPanel(side: 1)
+        c.apply(.place(frame: right, side: 3, hop: true))
+        XCTAssertEqual(events.map(\.kind), [10])
+        XCTAssertEqual(object(events[0].json)?["side"] as? String, "up_right")
+        let away = try XCTUnwrap(hopMotion(panel))
+        XCTAssertEqual(away.duration, QuickPanelHop.out)
+        XCTAssertEqual(clock.delays.last, QuickPanelHop.out)
+        XCTAssertEqual(controlPoints(away.timingFunction), Tokens.Motion.easing)
+        XCTAssertEqual(number(part(away, "opacity")?.fromValue), 1)
+        XCTAssertEqual(number(part(away, "opacity")?.toValue), 0)
+        XCTAssertEqual(number(part(away, "transform.translation.x")?.toValue), -16, "away from Hyper")
+        XCTAssertEqual(number(part(away, "transform.translation.y")?.toValue), 0)
+        clock.advance(QuickPanelHop.out - 0.001)
+        XCTAssertEqual(panel.frame, frame)
+        clock.advance(0.001)
+        XCTAssertEqual(panel.frame, right)
+        let back = try XCTUnwrap(hopMotion(panel))
+        XCTAssertEqual(back.duration, QuickPanelHop.into)
+        XCTAssertEqual(clock.delays.last, QuickPanelHop.into)
+        XCTAssertEqual(number(part(back, "opacity")?.fromValue), 0.01, "never from nothing, as the opening (#1243)")
+        XCTAssertEqual(number(part(back, "opacity")?.toValue), 1)
+        XCTAssertEqual(number(part(back, "transform.translation.x")?.fromValue), 16, "from away on the new side")
+        XCTAssertEqual(number(part(back, "transform.translation.x")?.toValue), 0)
+        clock.advance(QuickPanelHop.into)
+        XCTAssertNil(hopMotion(panel))
+        XCTAssertFalse(c.hopping)
+        XCTAssertEqual(clock.now, 0.2, accuracy: 1e-9)
+        c.apply(.close(cause: 0))
+    }
+
+    /// AC-11 (5.2, #1243): with Reduce motion the hop is one step: the panel is on its new side at
+    /// once and fades in there over 100 ms, with nothing sliding and no timer before it shows. In two
+    /// halves the second one waited for a timer that came late.
+    func testAReducedHopIsOneStep() throws {
+        let right = frame.offsetBy(dx: 524, dy: 0)
+        let (c, panel) = try movingPanel(side: 1, reduced: true)
+        let timers = clock.delays.count
+        c.apply(.place(frame: right, side: 3, hop: true))
+        XCTAssertEqual(panel.frame, right, "no time on the old side")
+        XCTAssertEqual(events.map(\.kind), [10])
+        XCTAssertEqual(object(events[0].json)?["side"] as? String, "up_right")
+        let fade = try XCTUnwrap(hopMotion(panel))
+        XCTAssertEqual(fade.duration, 0.1)
+        XCTAssertEqual(controlPoints(fade.timingFunction), Tokens.Motion.easing)
+        XCTAssertEqual(number(part(fade, "opacity")?.fromValue), 0.01)
+        XCTAssertEqual(number(part(fade, "opacity")?.toValue), 1)
+        XCTAssertNil(part(fade, "transform.translation.x"), "nothing slides")
+        XCTAssertNil(part(fade, "transform.translation.y"))
+        XCTAssertFalse(panel.hasShadow, "none while it fades")
+        XCTAssertEqual(Array(clock.delays.dropFirst(timers)), [0.1], "one timer, its end")
+        clock.advance(0.1)
+        XCTAssertNil(hopMotion(panel))
+        XCTAssertFalse(c.hopping)
+        XCTAssertTrue(panel.hasShadow)
+        XCTAssertEqual(clock.pending, 0)
+        c.apply(.close(cause: 0))
     }
 
     /// 5.8: after a hop and its 200 ms nothing runs, no animation and no timer, and the panel is
@@ -3222,7 +3237,7 @@ extension QuickPanelTests {
             XCTAssertEqual(clock.delays.last, opens.duration)
             let fadeIn = try XCTUnwrap(part(opens, "opacity"))
             XCTAssertEqual(fadeIn.duration, reduced ? 0.1 : 0.12)
-            XCTAssertEqual(number(fadeIn.fromValue), 0)
+            XCTAssertEqual(number(fadeIn.fromValue), 0.01, "never from nothing: that was not drawn")
             XCTAssertEqual(number(fadeIn.toValue), 1)
             let grows = scales(opens).map(\.m11)
             if reduced {
@@ -3424,7 +3439,7 @@ extension QuickPanelTests {
         }
         let opens = PanelCommand.open(model: todoModel, frame: frame, side: 1, parented: false)
         c.apply(opens)
-        try check(0, 0.94, "opened from rest")
+        try check(0.01, 0.94, "opened from rest")
         clock.advance(0.03)
         c.apply(.close(cause: 0))
         try check(0.6, 0.97, "closed while it opens")
@@ -3435,6 +3450,12 @@ extension QuickPanelTests {
         XCTAssertTrue(panel.isVisible)
         c.apply(.close(cause: 0))
         try check(1, 1, "closed from rest")
+        // Opened again at the very end of the close, when almost nothing of it is left.
+        c.presented = { _ in (opacity: 0, scale: 0.96) }
+        c.apply(opens)
+        try check(0.01, 0.96, "opened as the close ends")
+        c.apply(.close(cause: 0))
+        try check(0, 0.96, "closed as it starts to open")
         clock.advance(1)
         XCTAssertFalse(panel.isVisible)
         XCTAssertEqual(clock.pending, 0)
@@ -3457,6 +3478,8 @@ extension QuickPanelTests {
             XCTAssertEqual(view.tabFill.frame, view.segments[2].frame)
             let moves = try XCTUnwrap(fill.animation(forKey: QuickPanelView.segmentKey))
             let fades = view.content.layer?.animation(forKey: kCATransition) as? CATransition
+            // A frame drawn before the motion begins would show the new tab whole.
+            XCTAssertEqual(moves.fillMode, .backwards)
             if reduced {
                 XCTAssertEqual((moves as? CABasicAnimation)?.keyPath, "opacity")
                 XCTAssertEqual(moves.duration, 0.1)
@@ -3469,6 +3492,7 @@ extension QuickPanelTests {
                 XCTAssertEqual((parts.first?.values?.last as? NSValue)?.pointValue, fill.position)
                 XCTAssertEqual(fades?.type, .fade)
                 XCTAssertEqual(fades?.duration, 0.12)
+                XCTAssertEqual(fades?.fillMode, .backwards)
             }
             clock.advance(0.18)
             XCTAssertEqual(running(c), [])

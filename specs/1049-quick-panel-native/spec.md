@@ -177,12 +177,19 @@ rest follows spec 391 as cited.
   R-14.
 - **Open:** a 180 ms spring, scaling from 0.94 to 1 from the corner nearest Hyper, with a fade that
   ends at 120 ms. Content is in the first frame: the spring never runs before the content (R-32).
+  *(#1243)* The fade starts at 1 %, with Reduce motion too: from 0 the opening was often not drawn.
   Hyper turns to the panel and presents it (R-54).
 - **Close** *(new numbers inside spec 391's 180 ms family)*: 140 ms ease-in, scaling to 0.96, with
   a fade. It closes on everything R-26 lists **except the start of a drag** (section 5.2).
   *(#1243)* While it fades it is already closed for the keyboard, the pointer and every command.
   When a card, a Draft or a dictation's pill takes its place it goes at once, with no fade (R-14b),
   and opened again during the fade it opens from how it looks then.
+- **The window's shadow** *(#1243, a default, not yet the owner's answer)*: off while the panel opens
+  or closes, as macOS keeps it at the panel's full size while the content scales. It goes in the
+  close's first frame and comes back, with the panel's rim, in one frame after the opening. That
+  was 83 to 84 ms after the last frame without it, in three openings on GitHub's hosted Mac (screen
+  recording at 1x, about 17 ms a frame, light backdrop, run 51622268676). Not measured on a real
+  Mac yet; the owner sees it at real speed before the panel is on by default.
 - **Reduce motion:** every movement becomes a 100 ms fade.
 
 ### 5.2 Dragging Hyper with the panel open (feedback item 3)
@@ -197,8 +204,11 @@ rest follows spec 391 as cited.
   usable area on its side, and the other side on that axis fits. Each axis hops on its own. A hop
   takes 200 ms: the old panel slides 16 pt away and fades out (0 to 80 ms), then it shows on the
   new side, sliding in 16 pt and fading in (80 to 200 ms). It never crosses over Hyper. It cannot
-  hop back for 400 ms. Hyper turns to the new side (R-54). With Reduce motion it is a 100 ms
-  cross-fade.
+  hop back for 400 ms. Hyper turns to the new side (R-54). It fades in from 1 %,
+  as the opening does *(#1243)*. With Reduce motion it is one step: the panel is on its new side at
+  once and fades in there over 100 ms *(#1243; default, 24 December 2026, owner may veto)*. It was a
+  cross-fade in two halves; recorded, the second came late and was not drawn in 4 hops of 16
+  (run 51651939801).
 - **It also hops when its side is too small to use** *(owner, 22 December 2026, D-10, #1239)*: on
   an axis where its side has less than the smallest usable size (360 wide, 400 high) and the other
   side has at least that, it hops there, at the remembered size or the room there is.
@@ -333,6 +343,8 @@ poder añadir quizá otra pestaña más adelante"). This replaces spec 391 R-16'
 Waiting become one tab, which answers feedback item 4. ⌘4 does nothing until a fourth tab exists.
 The selected segment moves in a 180 ms spring, and the content cross-fades in 120 ms with no slide
 (none with Reduce motion, where the segment fades in at its new place in 100 ms). Counts show only when there is a number and change without animation.
+*(#1243, a default, not yet the owner's answer)* When a count appears or goes, or a tab's title
+changes, in the same update as a switch, that switch has no motion: the new tab shows at once.
 
 - **To do** is everything that needs doing, in one list with icons for the source, in this order:
   the next event today (time, Join); what waits for the owner's yes (a connector's OK, a draft to
@@ -827,6 +839,7 @@ it. The live drag never shrinks the panel, so its place while it shrinks is held
   fold 180 ms, panel-key highlight fade 120 ms, grip reset 180 ms spring; and
   after a change no animation or transaction remains running. [check: QuickPanelRenderTests::*,
   QuickPanelTests::testTimingsMatch, QuickPanelTests::testOpenAndCloseMotions,
+  QuickPanelTests::testHopTimings, QuickPanelTests::testAReducedHopIsOneStep,
   QuickPanelTests::testTabMotions, QuickPanelTests::testOpenAndCloseTakeOverFromEachOther,
   QuickPanelTests::testNoAnimationAtRest,
   live::panel_fades_out]
@@ -892,7 +905,7 @@ checks are green.
 | 3 | **To do.** Event line and Join, waiting items with Review, task rows with icons, tick and ⌘Z, the GitHub offer's rules, selection, the grown mail row (#1048), Reply and Draft, panel keys | AC-7, AC-8, part of AC-11 |
 | 4 | **Dictations**, with item 20 | AC-7, part of AC-11 |
 | 5 | **Chat and the ask box**: the Chat tab (thread, New, "Older chats in HyperMe"), focus, Esc in the box told apart from ⌘Tab (a second Esc closes the panel), dictation into the box, ↵ phases, streaming, command cards, links, the opening tab | AC-7 (Chat, `e2e::panel_opens_on_the_right_tab`), AC-9, AC-10, AC-10a |
-| 6 | **Resize, hop and shrink, screens**. Right after it, each in its own pull request: the hop of a panel whose side is too small to use ([#1239](https://github.com/AndresHG/hyperme/issues/1239)), and the open, close, tab segment and tab content motions with the Chat tab's approved image while it is listening ([#1243](https://github.com/AndresHG/hyperme/issues/1243)) | AC-5, AC-6 and AC-11 in full |
+| 6 | **Resize, hop and shrink, screens**. Right after it, each in its own pull request: the hop of a panel whose side is too small to use ([#1239](https://github.com/AndresHG/hyperme/issues/1239)), and the open, close, tab segment and tab content motions with the Chat tab's approved image while it is listening ([#1243](https://github.com/AndresHG/hyperme/issues/1243)). Open faults: the hop with Reduce motion is often not drawn, until a recording shows it cured (#1243); in a fast drag the panel can be outside its margin during the 400 ms after a hop ([#1235](https://github.com/AndresHG/hyperme/issues/1235)) | AC-5, AC-6 and AC-11 in full |
 | 7 | **The switch**, not before the Chat tab's listening image is approved and merged (#1243): the web sheet and `HYPERME_NATIVE_PANEL` removed (R-17, R-17a), budgets recorded, the look approved, the theme file and DESIGN.md updated (hover growth as the owner's exception, #683) | AC-12 to AC-17 |
 
 Slice 2's Mac mutants runs left mutants alive in code only the running app reaches (issue 1107).

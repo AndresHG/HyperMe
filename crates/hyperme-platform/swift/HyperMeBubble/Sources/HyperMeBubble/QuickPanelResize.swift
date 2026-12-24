@@ -52,14 +52,15 @@ func gripCentred(side: UInt8, panel: NSRect, hyper: NSRect?) -> Bool {
 
 /// The hop's motion (5.2): 200 ms, the old panel sliding 16 pt away from Hyper and fading out over
 /// the first 80 ms, the new one sliding in 16 pt and fading in over the last 120 ms; with Reduce
-/// motion a 100 ms cross-fade (half out, half in) with nothing sliding. And the grip's reset: a
+/// motion one step, the panel on its new side at once and fading in there over 100 ms, with nothing
+/// sliding (#1243). And the grip's reset: a
 /// 180 ms spring, none with Reduce motion.
 enum QuickPanelHop {
     /// No token for this one: spec 1049, 5.2.
     static let out: TimeInterval = 0.08
     static let into = Tokens.Motion.fast
-    /// Each half of the cross-fade with Reduce motion; no token either.
-    static let reduced: TimeInterval = 0.05
+    /// The fade in with Reduce motion, the whole hop.
+    static let reduced = QuickPanelMotion.reducedFade
     static let distance = Tokens.Space.n4
     /// The place that answers the grip's reset springs this long; no other place does.
     static let spring = Tokens.Motion.base
@@ -69,16 +70,13 @@ enum QuickPanelHop {
     /// The hop at `t` seconds from its start, linear in each phase: the content's opacity, its
     /// distance from its place away from Hyper, and whether it shows on the new side yet. The
     /// animations run the same values, eased; the render test draws its frames from this.
-    static func look(at t: TimeInterval, reduced: Bool = false) -> (opacity: CGFloat, distance: CGFloat, arrived: Bool) {
-        let first = reduced ? Self.reduced : out
-        let second = reduced ? Self.reduced : into
-        let slide = reduced ? 0 : distance
-        if t < first {
-            let p = CGFloat(max(t, 0) / first)
-            return (1 - p, slide * p, false)
+    static func look(at t: TimeInterval) -> (opacity: CGFloat, distance: CGFloat, arrived: Bool) {
+        if t < out {
+            let p = CGFloat(max(t, 0) / out)
+            return (1 - p, distance * p, false)
         }
-        let p = CGFloat(min((t - first) / second, 1))
-        return (p, slide * (1 - p), true)
+        let p = CGFloat(min((t - out) / into, 1))
+        return (p, distance * (1 - p), true)
     }
 
     /// The unit direction away from Hyper on `side`, along the axes the hop from `from` to `to`
