@@ -579,10 +579,22 @@ pub(crate) fn alert_card(app: &tauri::AppHandle, key: &str) -> Option<crate::pil
 }
 
 /// An alert left the screen, answered or let go (specs/1291-alerts, R-7): it never speaks again,
-/// and answered before its task was due, neither does the one at its time.
+/// and answered before its task was due, neither does the one at its time. An answer is written
+/// before this returns, so a quit cannot lose it. One let go is written aside: a dictation may be
+/// what took its place, and must not wait for the store.
 pub(crate) fn alert_left(app: &tauri::AppHandle, key: &str, state: hyperme_core::alerts::State) {
-    if let Ok(tasks) = tasks_on(app) {
-        tasks.alerts.left(key, state, AppClock.now());
+    let Ok(tasks) = tasks_on(app) else {
+        return;
+    };
+    let now = AppClock.now();
+    if state == hyperme_core::alerts::State::Answered {
+        tasks.alerts.left(key, state, now);
         plan_nudges(app);
+        return;
     }
+    let (alerts, app, key) = (tasks.alerts.clone(), app.clone(), key.to_owned());
+    tauri::async_runtime::spawn_blocking(move || {
+        alerts.left(&key, state, now);
+        plan_nudges(&app);
+    });
 }

@@ -220,12 +220,15 @@ pub fn reconcile(rows: &[Row], wanted: &[Moment], now: UtcDateTime) -> Vec<Row> 
     after
 }
 
-/// `rows` with the open one of `key` answered or let go at `now`; a closed one keeps its state.
+/// `rows` with the open one of `key` answered or let go at `now`. One already closed keeps its
+/// state, but an answer counts over let go: a to-do ticked and undone with its card up has a row
+/// let go, and the card can still be answered.
 pub fn close(rows: &[Row], key: &str, state: State, now: UtcDateTime) -> Vec<Row> {
     rows.iter()
         .cloned()
         .map(|mut row| {
-            if row.key == key && row.state == State::Open {
+            let over = state == State::Answered && row.state == State::LetGo;
+            if row.key == key && (row.state == State::Open || over) {
                 row.state = state;
                 row.closed_at = Some(now);
             }

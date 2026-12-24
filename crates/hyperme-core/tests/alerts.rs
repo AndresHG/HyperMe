@@ -341,6 +341,20 @@ fn flying_west_does_not_bring_back_the_first_alert() {
     }
 }
 
+/// "Costly failure" (review of PR 1326): ticked and undone with its card up, its row is let go; the
+/// answer on that card still counts, and one let go afterwards does not undo it.
+#[test]
+fn an_answer_counts_over_let_go() {
+    let tasks = [due(7, 16, 0)];
+    let ahead = "task:7:ahead:2026-11-27T16:00";
+    let rows = plan(&[], &tasks, &[], at(15, 52), &Madrid);
+    assert_eq!(states(&rows)[0], (at(15, 50), State::LetGo));
+    let rows = close(&rows, ahead, State::Answered, at(15, 53));
+    let rows = close(&rows, ahead, State::LetGo, at(15, 54));
+    let rows = plan(&rows, &tasks, &[], at(15, 54), &Madrid);
+    assert!(next(&rows).is_empty(), "{rows:?}");
+}
+
 /// The moments carry nothing of the to-do but its id and time as given: no title is written down,
 /// and one answered for 16:00 says nothing about 16:05.
 #[test]

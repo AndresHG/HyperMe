@@ -731,12 +731,20 @@ impl SqliteTaskStore {
         // Kept first, so a write in between already counts it.
         self.closings().push((key.to_owned(), state, at));
         let written = self.db().execute(
-            "UPDATE alert SET state = ?2, closed_at = ?3 WHERE key = ?1 AND state = 'open'",
+            // As `alerts::close`: an answer counts over let go.
+            "UPDATE alert SET state = ?2, closed_at = ?3
+             WHERE key = ?1 AND (state = 'open' OR (state = 'let go' AND ?2 = 'answered'))",
             params![key, alert_state_text(state), unix_ms(at)],
         );
         if written.is_ok() {
             self.closings().retain(|(kept, ..)| kept != key);
         }
+    }
+
+    /// The answers of removed to-dos go, as their rows: the next to-do may get the id.
+    fn forget_closings(&self, removed: &[TaskId]) {
+        self.closings()
+            .retain(|(key, ..)| alerts::task_of(key).is_none_or(|id| !removed.contains(&id)));
     }
 
     /// Plans the alerts again, in one transaction.
@@ -1062,9 +1070,13 @@ impl SqliteTaskStore {
             }
         }
         let ran = run.len();
+        let mut removed = Vec::new();
         for step in run {
             match step {
-                RevertStep::Remove(g) => remove_in(&tx, g.id)?,
+                RevertStep::Remove(g) => {
+                    remove_in(&tx, g.id)?;
+                    removed.push(g.id);
+                }
                 RevertStep::Restore {
                     task,
                     before,
@@ -1092,6 +1104,7 @@ impl SqliteTaskStore {
         }
         self.plan_after(&tx, None);
         sql(tx.commit())?;
+        self.forget_closings(&removed);
         Ok(ran)
     }
 
@@ -1192,9 +1205,7 @@ impl SqliteTaskStore {
         let tx = sql(db.transaction())?;
         remove_in(&tx, id)?;
         sql(tx.commit())?;
-        // As its rows: the next to-do may get its id.
-        self.closings()
-            .retain(|(key, ..)| alerts::task_of(key) != Some(id));
+        self.forget_closings(&[id]);
         Ok(())
     }
 

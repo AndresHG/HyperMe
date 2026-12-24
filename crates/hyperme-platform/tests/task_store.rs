@@ -1600,3 +1600,19 @@ async fn an_answer_is_kept_until_its_todo_is_removed() {
         ]
     );
 }
+
+/// "Costly failure" (review of PR 1326): in the store too, an answer counts over let go.
+#[tokio::test]
+async fn an_answer_is_written_over_let_go() {
+    use hyperme_core::alerts::State;
+    let path = temp_db("alert_over_let_go");
+    let store = SqliteTaskStore::open(&path).unwrap();
+    let clock = TestClock::at(15, 52);
+    store.plan_alerts_by(std::sync::Arc::new(clock.clone()));
+    let id = store.add(due_at("Call Ana", 16, 0)).await.unwrap();
+    let ahead = format!("task:{id}:ahead:2026-11-27T16:00");
+    store.close_alert(&ahead, State::Answered, fri(15, 53));
+    store.close_alert(&ahead, State::LetGo, fri(15, 54));
+    store.plan_alerts(&clock).unwrap();
+    assert_eq!(alerts_in(&path), [row(ahead, "answered")]);
+}
