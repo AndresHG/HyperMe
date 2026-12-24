@@ -931,13 +931,35 @@ fn an_undo_says_what_stayed() {
             vec!["- b two ^fbbbbbbbbb"],
         ),
         // The text of the other page, with a word changed, a line typed in it, or its heading gone.
-        ("Lisbon", "Porto", vec!["## From Gone", "Likes tea."]),
+        ("Lisbon", "Porto", vec!["Likes tea.", "## From Gone"]),
         (
             "Lisbon.\n",
             "Lisbon.\nmine\n",
-            vec!["## From Gone", "Met in Lisbon.", "Likes tea."],
+            vec!["Likes tea.", "## From Gone", "Met in Lisbon."],
         ),
         (from, "\n", vec!["Likes tea.", "Met in Lisbon."]),
+        // Copied, and only one of the two is taken away.
+        (
+            two,
+            "- b two ^fbbbbbbbbb\n\n## Mine\n- b two ^fbbbbbbbbb",
+            vec![two],
+        ),
+        (
+            "# A page\n",
+            "# A page\n\n## From Gone\n\nMet in Lisbon.\nLikes tea.\n",
+            vec!["## From Gone", "Met in Lisbon.", "Likes tea."],
+        ),
+        // The same words with no id, when the fact itself was taken away, may be the user's own.
+        ("\n## Notes\n", "\n## Notes\n- b two\n", vec![]),
+        // The id rubbed out, or with a full stop after it.
+        (two, "- b two", vec!["- b two"]),
+        (two, "- b two ^fbbbbbbbbb.", vec!["- b two ^fbbbbbbbbb."]),
+        // One line of the text moved above its heading.
+        (
+            "\n## From Gone\n\nMet in Lisbon.\n",
+            "Met in Lisbon.\n\n## From Gone\n\n",
+            vec!["Likes tea.", "Met in Lisbon.", "## From Gone"],
+        ),
         // A smaller heading moves nothing.
         (two, "### Mine\n- b two ^fbbbbbbbbb", vec![]),
     ]

@@ -561,10 +561,7 @@ impl<D: Disk> KnowledgeStore<D> {
             let new = match edit.apply(&text) {
                 Ok(Applied::Changed(new)) => new,
                 Ok(Applied::Already) => {
-                    stayed.extend(edit.still_on(&text).into_iter().map(|line| Stayed {
-                        path: path.clone(),
-                        line: line.to_owned(),
-                    }));
+                    stayed.extend(edit.still_on(&path, &text, false));
                     return Ok(Wrote::Already);
                 }
                 Ok(Applied::Theirs | Applied::Hidden) | Err(_) => return Ok(Wrote::Left),
@@ -575,7 +572,10 @@ impl<D: Disk> KnowledgeStore<D> {
             // Saved in an editor since it was read: read it again (R-4).
             let same = || std::fs::read(&file).is_ok_and(|now| now == text.as_bytes());
             match self.disk.replace(&file, new.as_bytes(), &same) {
-                Ok(true) => return Ok(Wrote::Now),
+                Ok(true) => {
+                    stayed.extend(edit.still_on(&path, &new, true));
+                    return Ok(Wrote::Now);
+                }
                 Ok(false) => {}
                 Err(e) if is_the_pages_own(&e) => return Ok(Wrote::Left),
                 Err(e) => return Err(StoreError::Disk(e)),
@@ -746,11 +746,16 @@ impl<'a> Edit<'a> {
         }
     }
 
-    fn still_on(self, text: &str) -> Vec<&str> {
-        match self {
-            Self::Line(edit) => page::line_still_on(text, &edit.edit),
-            Self::Part(edit) => page::part_still_on(text, &edit.edit),
-        }
+    fn still_on(self, path: &str, text: &str, gone: bool) -> Vec<Stayed> {
+        let lines = match self {
+            Self::Line(edit) => page::line_still_on(text, &edit.edit, gone),
+            Self::Part(edit) => page::part_still_on(text, &edit.edit, gone),
+        };
+        let stayed = |line: &str| Stayed {
+            path: path.to_owned(),
+            line: line.to_owned(),
+        };
+        lines.into_iter().map(stayed).collect()
     }
 }
 

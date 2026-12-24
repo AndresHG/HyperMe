@@ -64,18 +64,33 @@ impl OneOrMany {
     }
 }
 
-/// The lines of a fact that is to go and that are on a page outside the parts HyperMe writes in:
-/// under another heading, further in, or in a block of code.
-pub fn line_still_on<'a>(text: &'a str, edit: &LineEdit) -> Vec<&'a str> {
+/// The lines of a fact that is to go and that are still on a page: under another heading, further
+/// in, in a block of code, or a copy. With `gone`, one was just taken away, and only the id tells a
+/// copy from the user's own words; without it the same words count too, for an id rubbed out.
+pub fn line_still_on<'a>(text: &'a str, edit: &LineEdit, gone: bool) -> Vec<&'a str> {
+    let (Some(from), None) = (&edit.from, &edit.to) else {
+        return Vec::new();
+    };
     let id = format!("^{}", edit.fact);
-    let has = |l: &&str| edit.to.is_none() && l.split_whitespace().any(|w| w == id);
+    let is_id = |w: &str| w.trim_end_matches(|c: char| !c.is_alphanumeric()) == id;
+    let words = |l: &'a str| {
+        l.split_whitespace()
+            .filter(|w| !matches!(*w, "-" | "*" | "+"))
+    };
+    let was: Vec<_> = from
+        .line
+        .split_whitespace()
+        .skip(1)
+        .filter(|w| !is_id(w))
+        .collect();
+    let has = |l: &&'a str| words(l).any(is_id) || (!gone && words(l).eq(was.iter().copied()));
     text.lines().filter(has).map(str::trim).collect()
 }
 
-/// The lines of a text that is to go and was not found whole, each once. They are looked for below
-/// its heading; without it, one of the user's own with the same words is among them, since they
-/// cannot be told apart.
-pub fn part_still_on<'a>(text: &'a str, edit: &PartEdit) -> Vec<&'a str> {
+/// The lines of a text that is to go and are still on a page, each once. With `gone`, it was just
+/// taken away whole, and what is left is a copy only if its heading is there. One of the user's own
+/// with the same words is among them, since they cannot be told apart.
+pub fn part_still_on<'a>(text: &'a str, edit: &PartEdit, gone: bool) -> Vec<&'a str> {
     let (Part::End, Some(from), None) = (&edit.part, &edit.from, &edit.to) else {
         return Vec::new();
     };
@@ -84,13 +99,14 @@ pub fn part_still_on<'a>(text: &'a str, edit: &PartEdit) -> Vec<&'a str> {
         .map(str::trim)
         .filter(|l| !l.is_empty())
         .collect();
-    let now: Vec<_> = text.lines().map(str::trim).collect();
-    let start = now.iter().rposition(|l| was.first() == Some(l));
     let mut still = Vec::new();
-    for line in &now[start.unwrap_or(0)..] {
-        if was.contains(line) && !still.contains(line) {
-            still.push(*line);
+    for line in text.lines().map(str::trim) {
+        if was.contains(&line) && !still.contains(&line) {
+            still.push(line);
         }
+    }
+    if gone && !was.first().is_some_and(|heading| still.contains(heading)) {
+        still.clear();
     }
     still
 }
