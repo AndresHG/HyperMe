@@ -535,9 +535,9 @@ final class QuickPanelController {
         panel.invalidateShadow()
     }
 
-    /// One half of the hop on the panel's content: its opacity, and its distance away from Hyper
+    /// One half of the hop, or its one step with Reduce motion, on the panel's content: its opacity, and its distance away from Hyper
     /// on `side` as a share of 16 pt (none with Reduce motion), eased. The model values stay as
-    /// they are (opaque, in place): the animation holds its end until the next half replaces it.
+    /// they are (opaque, in place): the animation holds its end until the next half, or `landed`.
     private func animate(
         _ panel: QuickPanel, opacity: (CGFloat, CGFloat), away: (CGFloat, CGFloat), on side: UInt8,
         reduced: Bool
