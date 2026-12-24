@@ -800,8 +800,9 @@ impl Slot {
         }
     }
 
-    /// The answer card closed: cancels the answer in flight only when it streams into the card. An answer the Chat page took the slot for streams on (#707): the card that
-    /// closed was not its own.
+    /// The answer card closed: cancels the answer in flight only when it streams into the card. An
+    /// answer the Chat page took the slot for streams on (#707): the card that closed was not its
+    /// own.
     pub(crate) fn cancel_card(&mut self) {
         if self.card {
             self.cancel();
