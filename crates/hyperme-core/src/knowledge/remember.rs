@@ -316,15 +316,17 @@ const AROUND: [&str; 43] = [
 ];
 
 /// "Met them on Monday": what is no promise may be behind, and our own reader only looks forward. The
-/// model's day is taken when it is that weekday.
+/// model's day is taken when it is that weekday, today or in the week before, and the words do not
+/// say that it is ahead.
 fn is_behind(said: Option<&str>, day: Option<&str>, today: Date) -> bool {
     let (Some(said), Some(day)) = (said, day.and_then(real_day)) else {
         return false;
     };
-    day < today
-        && words(said)
-            .iter()
-            .any(|w| weekday(w) == Some(day.weekday()))
+    let said = words(said);
+    let ahead = ["next", "this", "coming", "proximo", "este", "viene"];
+    (0..=7).contains(&(today - day).whole_days())
+        && said.iter().any(|w| weekday(w) == Some(day.weekday()))
+        && !said.iter().any(|w| ahead.contains(&w.as_str()))
 }
 
 /// The day, or the first one of a month or a year. `None` when there is no such day.

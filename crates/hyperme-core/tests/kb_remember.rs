@@ -254,7 +254,7 @@ fn on_another_page_it_keeps_its_name() {
     assert_eq!(mine.clone().on_another_page(), mine);
     let mine = told(json!({"sentence": "delivers it", "about": "mí"})).unwrap();
     assert_eq!(mine.clone().on_another_page(), mine);
-    // A promise is never behind.
+    // Of a promise, Monday is the next one.
     let promise = json!({"sentence": "signs", "kind": "commitment", "due": "on Monday", "due_iso": "2026-12-21"});
     let promise = told_of("signs on Monday", promise).unwrap();
     assert_eq!(promise.fact.due.as_deref(), Some("2026-12-28"));
@@ -335,5 +335,26 @@ fn as_exact_as_it_was_said() {
         "last week",
     ] {
         assert_eq!(kept(said, "2027-01-15"), "2027-01-15", "{said}");
+    }
+}
+
+/// Which Monday: the one behind only for what is no promise, of this last week, and when the words
+/// do not say that it is ahead. The model's slip is put right by our own reader.
+#[test]
+fn a_weekday_behind_or_ahead() {
+    for (said, day, kept) in [
+        ("on Monday", "2026-12-21", "2026-12-21"),
+        ("on Thursday", "2026-12-24", "2026-12-24"),
+        ("on Monday", "2026-12-14", "2026-12-28"),
+        ("next Monday", "2026-12-21", "2026-12-28"),
+        ("this Friday", "2026-12-18", "2026-12-25"),
+        ("el próximo lunes", "2026-12-21", "2026-12-28"),
+        ("este viernes", "2026-12-18", "2026-12-25"),
+        ("el lunes que viene", "2026-12-21", "2026-12-28"),
+        ("last Friday", "2026-12-18", "2026-12-18"),
+    ] {
+        let answer = json!({"sentence": "a call", "kind": "event", "due": said, "due_iso": day});
+        let told = told_of(&format!("a call {said}"), answer).unwrap();
+        assert_eq!(told.fact.due.as_deref(), Some(kept), "{said} {day}");
     }
 }
