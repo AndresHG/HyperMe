@@ -91,8 +91,9 @@ final class QuickPanelMotionFrames: XCTestCase {
     /// How long each motion is recorded, from its command: the motion, and the shadow's return.
     private static let recorded: TimeInterval = 0.5
     /// The runner's display skips frames at times, 33 to 48 ms and more (#1201, its results at
-    /// 0693d8f), so a motion of 140 ms may show in 4 or 5. Each is recorded this many times.
-    private static let takes = 4
+    /// 0693d8f), so a motion of 140 ms may show in 4 or 5. Each is recorded this many times: a switch
+    /// of tab showed its end first in 3 takes of 16 (run 51619744711), so few clean ones prove little.
+    private static let takes = 8
     /// Under this many frames with the panel on its way, a motion's takes together, they cannot
     /// show it.
     private static let fewest = 8
@@ -103,11 +104,11 @@ final class QuickPanelMotionFrames: XCTestCase {
     private static func fewestInTake(reduced: Bool) -> Int { reduced ? 1 : 2 }
     /// From this take on the main thread notes how the panel's content looks (`Look`), and asks once
     /// for a screenshot on the way.
-    private static let looksFrom = 3
+    private static let looksFrom = 7
     /// In this take, besides, a dot by the panel changes in every frame, so the stream has one to
     /// send for each the Mac draws. A motion that shows only here does not clear the panel: the dot
     /// keeps the window server drawing, which no user's Mac has.
-    private static let dotIn = 4
+    private static let dotIn = 8
     /// The panel's edge, in points: the window's shadow, off while it moves, draws a rim there, so a
     /// panel already in place without it would count as on its way (run 51605181627, dark open).
     private static let edge: CGFloat = 4
