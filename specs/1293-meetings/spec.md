@@ -537,26 +537,28 @@ Slices 1b, 1c and 3 touch sound that dictation uses, or keys: two critics each. 
 
 **Set on 24 December 2026.** The owner asked for a solid base that works before the rare cases; the coordinator agreed this order. The aim is one real Google Meet call in Chrome, from "Transcribe?" to his to-dos. The table above still says what each part is and which criteria prove it; this one says what comes first.
 
-| Step | What | Taken from | What he has at the end |
-| --- | --- | --- | --- |
-| 1 | **Notice the call** on macOS, for Meet in Chrome only | 1a | HyperMe knows that a call began and ended |
-| 2 | **The sound file and the reading**: dictation's file writer and its repair, shared; Apple's recognizer after the call; the fakes for the tests | 1b | A recording becomes text, on the Mac |
-| 3 | **The card and the red sign**, on fake sound: "Transcribe?" by itself for Meet, with the language and the reminder; Stop; Stop and delete; "Call ended" | 1c, 1d, and R-46 without the calendar from 3 | It asks, and it always shows when it records |
-| 4 | **The recording**: both sides to disk as they arrive; closed on hang-up, sleep, quit or crash; dictation beside it | 1c | No lost recording, and none without a yes |
-| 5 | **The meeting's page**: the list, the text, the state of each step, try again, delete | 1d | He reads his call |
-| 6 | **The notes and his to-dos**: who may read the text, the notes on the page, accept, edit, remove | 2 | The whole path. **The first real call** |
-| 7 | **Live text** when he clicks the sign | 4 | First after that call, and still in 0.4: he asked for it |
+| Step | What | Taken from | Needs first | What he has at the end |
+| --- | --- | --- | --- | --- |
+| 1 | **Notice the call** on macOS. Only the card that comes by itself is limited to Chrome; the call list stays whole, since another listed app that starts a call must still close this meeting (R-12). HyperMe sees Chrome and not Meet, so any page in Chrome that uses the microphone and plays sound brings the card | 1a | 0.10 and O-3: what Meet does with the microphone at a mute. If a mute looks like a hang-up, that goes to the owner before step 4 (R-14) | HyperMe knows that a call began and ended |
+| 2 | **The sound file and the reading**: dictation's file writer and its repair, shared; Apple's recognizer after the call; the fakes for the tests. The reader takes sound in pieces and gives timed text, a file being one source, so that live text can use it as it is | 1b | The store (1b-2) | A recording becomes text, on the Mac |
+| 3 | **The card and the red sign**, on fake sound: "Transcribe?" by itself, with the language and the reminder; Stop; Stop and delete; "Call ended" | 1c, 1d, and R-46 without the calendar from 3 | The rules (1c-1, 1c-1b), told that nothing listens during the call | It asks, and it always shows when it records |
+| 4 | **The recording**: both sides to disk as they arrive; closed on hang-up, sleep, quit or crash, and by its own 5-second deadline (R-16); the disk's limits (R-9); the Mac kept awake and an update that waits (R-17); a side that is lost is opened again, the sign says so and the gap is written down (6.5, R-30, AC-36), "I can't hear the others yet" among them; dictation beside it. The capture hands on each side's sound once dictation is silenced and the hold applied, and the file is its first receiver | 1c | 0.8 (app or helper) and O-2 | No lost recording, and none without a yes |
+| 5 | **The meeting's page**: the list, the text, the state of each step, try again, **Change language**, delete | 1d | 2, 4 | He reads his call |
+| 6 | **The notes and his to-dos**: who may read the text; the card and Copy message name the outside service once cleanup can be Cloud (R-5, R-20); the notes on the page; accept, edit, remove | 2 | 2-1 to 2-3 and 2-5, and the study with the default he chose. Without it, the first call runs with cleanup Off and Make notes | The whole path. **The first real call** |
+| 7 | **Live text** when he clicks the sign | 4 | 6 | First after that call, and still in 0.4: he asked for it |
 
 **What never waits:** no recording without a yes (R-1), the sound never leaves the Mac, the red sign or the red icon for as long as a stream is open (R-7), and a recording closed properly on hang-up, sleep or a crash (R-12, R-16).
 
-**After the first call, still in 0.4 unless he says otherwise:** other call apps, rooms, the calendar event and its guests, cleaning the text, tickets from an item, the private copy, small files and the size limit, repeated lines from the speakers, headset changes. **The deletion after 30 days (R-40) blocks the release of 0.4** and must be in before his first recording is 30 days old ([1356](https://github.com/AndresHG/HyperMe/issues/1356)).
+**After the first call, still in 0.4 unless he says otherwise:** the card by itself for other apps, rooms, the calendar event and its guests, cleaning the text, tickets from an item, the private copy, small files and the size limit of R-41, repeated lines from the speakers, and what slice 5 adds to a headset change (opening the side again is in step 4). **The deletion after 30 days (R-40) blocks the release of 0.4** and must be in before his first recording is 30 days old ([1356](https://github.com/AndresHG/HyperMe/issues/1356)).
 
 **What the first version does without a recognizer during the call.** It only records, and reads afterwards (R-25). So until step 7:
 
 - Nobody hears whether someone speaks. The two silence rows of R-12, the start with nobody (R-53) and the question about the language (R-19) do not run. The language is the one on the card, and the page can change it.
-- A meeting ends at the hang-up, by Stop, when another call begins, when the Mac is left, and by the rows that ask by time alone. This is not a recognizer that failed: a meeting bound to a call does not ask every 10 minutes, and is asked about at 2 hours, as R-12 says.
-- What that can cost: a call left open with nobody in it is recorded until he presses Stop, until the 2-hour question, or until Meet lets go of the microphone. The red sign shows it all that time.
-- The first call is a short one, with headphones that are connected before it starts.
+- This is not a recognizer that failed, and the rules are told so when they are made (`listens`): a meeting bound to a call is asked about at 2 hours and not every 10 minutes. One bound to none, or whose sensor cannot read, still asks every 10 minutes.
+- What that can cost: a call left open with nobody in it is recorded until he presses Stop, until the 2-hour question, or until Meet lets go of the microphone. The red sign shows it all that time. **He asked for the notice at 2 minutes and the close at 5 (R-53), so whether the first calls may go without them is his answer, not ours. OPEN 4.**
+- The first call is a short one, with headphones that are connected before it starts. It is an ordinary use of his own app, as O-7: not of his work, with somebody who has agreed, and no session reads it. A test that a session reads waits for the private copy (AC-31).
+
+The architect read this order on 24 December 2026 and asked for nine changes, all of them made here.
 
 ## 13. Decisions
 
