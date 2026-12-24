@@ -705,7 +705,8 @@ pub fn resize(place: Place, area: Rect, pointer: Point) -> Sheet {
     }
 }
 
-/// How long after a hop the panel may not hop back (spec 1049, 5.2).
+/// How long after a hop the panel may not hop back (spec 1049, 5.2), unless its side has no room
+/// at all (#1235).
 pub const HOP_HOLD_MS: f64 = 400.0;
 
 /// How much more room the other side must have than the panel's own before the panel hops there
@@ -728,9 +729,9 @@ pub struct Follow {
 /// axis is taken on its own: the panel keeps its side while it fits, and hops to the other side
 /// of Hyper only when at its present size it would pass the 12 pt margin on its side (or it is
 /// already shrunk there), the other side has room for the remembered size, and [`HOP_HOLD_MS`]
-/// have passed since the last hop. A side under [`SHEET_MIN`] is too small to use: it leaves that
-/// one as soon as the other side has the minimum (D-10, #1239). In both cases the other side must
-/// be [`HOP_SLACK`] better.
+/// have passed since the last hop, or its side has no room at all (#1235). A side under
+/// [`SHEET_MIN`] is too small to use: it leaves that one as soon as the other side has the minimum
+/// (D-10, #1239). In both cases the other side must be [`HOP_SLACK`] better.
 /// Otherwise it keeps its side and is as large as the room there allows, up to the remembered
 /// size (the minimum gives way; `saved` itself never changes), so it shrinks and grows back
 /// live. Straight above or below, the axis along the edge keeps the panel's offset from Hyper and
@@ -842,6 +843,10 @@ pub fn panel_resize(
     // No hop (no time since one has passed): the side stays, the size is `wanted` within the
     // minimum and the room there, and beside Hyper the corner next to it stays put.
     let f = follow(cell, frame, side, wanted, screens, Some(0.0))?;
+    // With no room at all on its side `follow` hops whatever the time (#1235); a resize never does.
+    if f.hopped {
+        return None;
+    }
     if !matches!(side, PanelSide::Above | PanelSide::Below) {
         return Some(f.frame);
     }
@@ -885,13 +890,15 @@ impl Axis {
     /// hops only when it is forced (at `now`, its length now, it would pass the margin, or it is
     /// already shrunk below `want` because its side has no room for it), the other side has room
     /// for `want`, or for `min` when its own does not (D-10), the other side is better by
-    /// [`HOP_SLACK`], and a hop `may` happen; else it keeps its side at `want` or the room there is.
+    /// [`HOP_SLACK`], and a hop `may` happen or its side has no room at all (#1235: it would be
+    /// left off the margin); else it keeps its side at `want` or the room there is.
     fn place(&self, low: bool, now: f64, want: f64, min: f64, may: bool) -> (f64, f64, bool) {
         const EPS: f64 = 1e-9;
         let room = self.room(low);
         let passes = now > room + EPS || (now + EPS < want && room + EPS < want);
         let other = self.room(!low);
         let fits = other + EPS >= want || (room + EPS < min && other + EPS >= min);
+        let may = may || room <= EPS;
         let low = if passes && may && fits && other + EPS >= room + HOP_SLACK {
             !low
         } else {
