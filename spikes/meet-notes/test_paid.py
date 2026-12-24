@@ -85,7 +85,28 @@ class Paid(unittest.TestCase):
     def test_a_forecast_with_room_for_too_few_ends_without_asking(self):
         self.dear(.6)
         end = paid.go(KEYS, self.port, said, lambda t: self.fail("asked"))
-        self.assertEqual((set(end.values()), set(self.judged().values())), ({"Limit"}, {0}))
+        self.assertEqual((set(end.values()), set(self.judged().values())), ({"Fewer"}, {0}))
+
+    def test_blocks_already_done_are_kept_and_not_asked_about(self):
+        paid.JUDGE = [i for b in paid.blocks()[:3] for i in b]
+        paid.go(KEYS, self.port, said)
+        paid.JUDGE = ["T2", "T3", "T5", "T6", "T7"]
+        paid.STOP = {"anthropic": self.ledger.total("anthropic"), "openrouter": 2.0}
+        n = len(stand_in.Service.seen)
+        end = paid.go(KEYS, self.port, said, lambda t: self.fail("asked"))
+        self.assertEqual((set(end.values()), len(stand_in.Service.seen)), ({"Fewer"}, n))
+
+    def test_the_spare_may_finish_the_least_that_can_be_compared(self):
+        self.dear(1.1)
+        real, calls = paid.forecast, []
+        paid.forecast = lambda l, on, upto: {"anthropic": (1.0 if any(self.judged().values()) else .5) if upto <= 3 else 9., "openrouter": 0.}
+        try:
+            def ask(t):
+                calls.append(t); return "yes"
+            paid.go(KEYS, self.port, said, ask)
+        finally:
+            paid.forecast = real
+        self.assertEqual((len(calls), set(self.judged().values())), (1, {3}))
 
     def test_one_that_stops_for_good_does_not_hold_the_others(self):
         stand_in.Service.hook = lambda s, b, h: (401, {}, {"error": {"message": "no"}}) if "luna" in b["model"] else None
@@ -251,6 +272,35 @@ class Paid(unittest.TestCase):
         paid.MARGIN = 10
         pick, told = self.rule(models)
         self.assertIsNone(pick); self.assertIn("cannot tell", told)
+
+    def test_a_model_behind_but_perhaps_inside_the_margin_is_never_dropped_in_silence(self):
+        """Surely worse by a little is no reason to be dropped: only an estimate past the margin is."""
+        real = paid.drawn
+        paid.drawn = lambda share, ids: (1.2, 14.4)
+        try:
+            paid.MARGIN = 10  # one of eleven missed: 9.1 points
+            self.assertIn("cannot tell", self.rule({"gpt-oss-20b": (["T5"], .1), "claude-sonnet-5-6": ([], 1.)})[1])
+            paid.MARGIN = 9
+            self.assertEqual(self.rule({"gpt-oss-20b": (["T5"], .1), "claude-sonnet-5-6": ([], 1.)})[0], "claude-sonnet-5-6")
+        finally:
+            paid.drawn = real
+
+    def test_giving_him_everything_is_no_way_to_win(self):
+        for i in paid.JUDGE:
+            places, turns, key = paid.notes.load("places", f"{i}.json"), {t: w for t, _, w in paid.notes.turns(i, "read")}, paid.notes.load("keys", f"{i}.json")
+            items = []
+            for j, it in enumerate(key["items"]):
+                at = max((t for t in places["items"][j] if t in turns), key=lambda t: len(turns[t]))
+                if it["kind"] == "open":
+                    items.append({"what": str(j), "quote": turns[at], "at": at, "owner": "me", "due": None})
+            paid.write(paid.OUT / "answers" / "gpt-oss-20b" / "J" / f"{i}.json", {"summary": [], "decisions": [], "open": items})
+            paid.write(paid.OUT / "meetings" / "gpt-oss-20b" / "J" / f"{i}.json", {"ok": True, "secs": 1, "usd": .1})
+        paid.MODELS = {"gpt-oss-20b": paid.MODELS["gpt-oss-20b"]}
+        with contextlib.redirect_stdout(io.StringIO()):
+            paid.lines()
+        paid.write(paid.OUT / "judge" / "named.json", dict.fromkeys(json.loads((paid.OUT / "judge" / "lines.json").read_text()), "true"))
+        told = []
+        self.assertIsNone(paid.rule(told.append)); self.assertIn("gives him others' to-dos", "\n".join(told))
 
     def test_cents_do_not_beat_a_to_do(self):
         paid.MARGIN = 40

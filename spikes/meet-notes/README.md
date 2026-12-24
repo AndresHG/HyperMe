@@ -76,7 +76,7 @@ The model lists corrections and code makes them (`clean.py`), so no word changes
 | `clean-b`: every word that does not fit | Haiku | 12.0% | 11.5% | 16.4% | 120 / 0 |
 | `clean-b` | Opus | 8.2% | 7.9% | 11.4% | 442 / 7 |
 
-`clean-b` goes on. A cheap model mends the names on the invitation and little else; whether that is worth a request is a question for the paid part.
+`clean-b` goes on. A cheap model mends the names on the invitation and little else; whether that is worth a request needs a test of its own.
 
 ## The paid part
 

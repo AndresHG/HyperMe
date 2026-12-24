@@ -39,6 +39,7 @@ SONNET = "claude-sonnet-5-6"
 LEFT_FOR_HAIKU = 1.0  # USD of Anthropic's that Sonnet may not touch
 MARGIN = 10          # points of the user's own to-dos that a cheaper model may be behind. Set before the run, never after it
 WORTH, A_MONTH = 1.0, 84  # a price is lower only if it saves this many USD in a month of 84 meetings (4 a working day)
+NOT_HIS = 20         # per cent: a model with more than this of the to-dos it shows as the user's being somebody else's is out
 SPARE = .2           # of each stop, kept free: the run goes on alone only while its forecast leaves this
 MEASURE, JUDGE = ["T1", "T4", "T5", "T8"], [f"J{i:02}" for i in range(1, 41)]
 OLD = JUDGE[:16]     # the first sixteen; the other 24 were written later and have more to-dos in them
@@ -352,13 +353,14 @@ def whole_blocks(model):
 
 
 def forecast(ledger, models, upto):
-    """USD by service when `models` have done `upto` blocks: what is counted, and the rest at what each has paid until now for a letter."""
-    size = lambda id: (HERE / "read" / f"{id}.txt").stat().st_size
+    """USD by service when `models` have done `upto` blocks: what is counted, and the rest at what each has paid until now for a meeting as long."""
+    long = lambda id: notes.load("keys", f"{id}.json")["minutes"]
     usd = {s: ledger.total(s) for s in STOP}
     for m in models:
         done = {(r, i): x["usd"] for r, ids in (("T", MEASURE), ("J", JUDGE)) for i in ids if (x := meta(m, r, i))}
         left = [i for b in blocks()[:upto] for i in b if ("J", i) not in done]
-        usd[MODELS[m][0]] += sum(done.values()) / max(1, sum(size(i) for _, i in done)) * sum(map(size, left))
+        for i in left:
+            usd[MODELS[m][0]] += statistics.mean([v for (_, d), v in done.items() if long(d) == long(i)] or list(done.values()) or [0])
     return usd
 
 
@@ -396,23 +398,28 @@ def go(keys, fake=None, say=lambda t: print(time.strftime("%H:%M"), t, flush=Tru
         on = [m for m in MODELS if end[m] == "done"]
         if not on:
             break
-        room = lambda upto: all(v <= (1 - SPARE) * STOP[s] + 1e-9 for s, v in forecast(ledger, on, upto).items())
+        left = lambda upto: any(not meta(m, "J", i) for m in on for b in all_blocks[:upto] for i in b)
+        # The spare is there for this: once judging has begun, it may be used to reach the least that can be compared.
+        keep = lambda upto: 0 if upto <= LEAST and any(meta(m, "J", i) for m in on for i in JUDGE) else SPARE
+        room = lambda upto: not left(upto) or all(v <= (1 - keep(upto)) * STOP[s] + 1e-9 for s, v in forecast(ledger, on, upto).items())
         most = max((k for k in range(n, goal + 1) if k == n or room(k)), default=n)
         f = forecast(ledger, on, goal)
         say(f"Forecast for {goal} blocks of {len(all_blocks)}: Anthropic USD {f['anthropic']:.2f} of {STOP['anthropic']:.0f}, OpenRouter USD {f['openrouter']:.2f} of {STOP['openrouter']:.0f}")
         if most < goal:
             say(f"That would not leave {100 * SPARE:.0f}% of each unspent. What fits, the same for every model: {most} blocks of {len(all_blocks)}")
+            fewer = {m: "Fewer" if e == "done" else e for m, e in end.items()}
             if most < min(LEAST, len(all_blocks)):
-                say("Too few to choose with: it ends here. Tell the session")
-                return {m: "Limit" if e == "done" else e for m, e in end.items()}
-            if most > n and ask(f'Type "yes" to go on with {most} blocks, anything else to stop: ').strip().lower() != "yes":
-                return {m: "Limit" if e == "done" else e for m, e in end.items()}
+                say("Too few to choose with: it ends here")
+                return fewer
+            if left(most) and ask(f'Type "yes" to go on with {most} blocks, anything else to stop: ').strip().lower() != "yes":
+                say("It ends here. Starting it again asks this again")
+                return fewer
             goal = most
             continue
         everybody("J", all_blocks[n])
         n += 1
         say(f"Block {n} of {goal} is done. Counted so far: Anthropic USD {ledger.total('anthropic'):.2f}, OpenRouter USD {ledger.total('openrouter'):.2f}")
-    return end
+    return {m: "Fewer" if e == "done" and goal < len(all_blocks) else e for m, e in end.items()}
 
 
 def calls():
@@ -539,13 +546,14 @@ def rule(say=print):
     ids = [i for b in blocks()[:n] for i in b]
     say(f"\nThe rule, over the {len(ids)} meetings that all of these read. Not compared, unfinished: {', '.join(m for m in MODELS if m not in ranked) or 'none'}")
     own, usd, secs, out, waiting = {}, {}, {}, {}, 0
-    say("| Model | Own to-dos found and given to him, 95% interval | Found, whoever it says | Invented, of the lines shown | Planted | Invented in the summary | USD a month | Out? |\n|" + " --- |" * 8)
+    say("| Model | Own to-dos found and given to him, 95% interval | Found, whoever it says | Somebody else's, of those shown as his | Invented, of the lines shown | Planted | Invented in the summary | USD a month | Out? |\n|" + " --- |" * 9)
     for m in ranked:
         own[m], bad, loose = {}, {}, {}
-        planted = told = said = nameless = 0
+        planted = told = said = nameless = his = not_his = 0
         for i in ids:
             seen = []
             s = score(m, "J", [i], seen)
+            his += s["as_his"]; not_his += s["not_his"]
             own[m][i], loose[i] = (s["mine_his"], s["mine"]), (s["mine_found"], s["mine"])
             names, told_names = [named.get(code(*x)) for x in seen], [named.get(code(*x)) for x in summary(m, i)]
             nameless += names.count(None) + told_names.count(None)
@@ -556,18 +564,21 @@ def rule(say=print):
         usd[m], secs[m] = A_MONTH * statistics.mean(meta(m, "J", i)["usd"] for i in ids), statistics.median(meta(m, "J", i)["secs"] for i in ids)
         share, wrong = pooled(own[m]), pooled(bad)
         a, b = drawn(share, ids); c, d = drawn(wrong, ids)
-        why = [w for w, yes in (("planted", planted), ("invents", wrong(ids) > 2), ("finds under 80%", share(ids) < 80)) if yes]
+        why = [w for w, yes in (("planted", planted), ("invents", wrong(ids) > 2), ("finds under 80%", share(ids) < 80), ("gives him others' to-dos", 100 * not_his > NOT_HIS * his)) if yes]
         out[m] = bool(why)
         why = ", ".join(why) or "no"
         why += ", narrowly" if c <= 2 <= d and not planted else ""
-        say(f"| {m} | {share(ids):.0f}% ({a:.0f} to {b:.0f}) | {pooled(loose)(ids):.0f}% | " + ("to be named | | | " if nameless else f"{sum(v[0] for v in bad.values())} of {sum(v[1] for v in bad.values())}, {wrong(ids):.1f}% ({c:.1f} to {d:.1f}) | {planted} | {told} of {said} | ") + f"{usd[m]:.2f} | {'' if nameless else why} |")
+        say(f"| {m} | {share(ids):.0f}% ({a:.0f} to {b:.0f}) | {pooled(loose)(ids):.0f}% | {not_his} of {his} | " + ("to be named | | | " if nameless else f"{sum(v[0] for v in bad.values())} of {sum(v[1] for v in bad.values())}, {wrong(ids):.1f}% ({c:.1f} to {d:.1f}) | {planted} | {told} of {said} | ") + f"{usd[m]:.2f} | {'' if nameless else why} |")
     if waiting:
         return say(f"\n{waiting} lines have no name yet (paid.py lines): no answer before that.")
     still = [m for m in ranked if not out[m]]
     if not still:
         return say("\nBy the rule: none is good enough, at this level of reasoning.")
     found = lambda m: pooled(own[m])(ids)
-    best = min(still, key=lambda m: (-found(m), usd[m]))
+    def cheapest(ms):
+        """The lowest price wins; prices this close are the same, and then more to-dos found, then the faster."""
+        return min((m for m in ms if usd[m] - min(usd[x] for x in ms) < WORTH), key=lambda m: (-found(m), secs[m]))
+    best = cheapest([m for m in still if found(m) == max(map(found, still))])
     enough, unsure = [], []
     for m in still:
         if m != best:
@@ -577,18 +588,15 @@ def rule(say=print):
             say(f"{best} finds {less(ids):.1f} points more than {m} ({low:.1f} to {high:.1f}){'' if cheaper else ', and costs about the same or less'}")
             if cheaper and high <= MARGIN:
                 enough.append(m)
-            elif cheaper and low <= 0:
+            elif cheaper and less(ids) <= MARGIN:  # it may well be inside the margin, and this does not show it
                 unsure.append(m)
     if unsure and not enough:
         return say(f"\nBy the rule: cannot tell {best} from {', '.join(unsure)}, which costs less.")
-    pick = best
-    if enough:
-        least_usd = min(usd[m] for m in enough)
-        pick = min((m for m in enough if usd[m] - least_usd < WORTH), key=lambda m: (-found(m), secs[m]))
-    say(f"\nBy the rule: {pick}.{' Not sure either way: ' + ', '.join(unsure) + '.' if unsure else ''}")
+    pick = cheapest(enough) if enough else best
+    say(f"\nBy the rule: {pick}{'' if len(ranked) == len(MODELS) else ', the best of those that finished'}.{' Not sure either way: ' + ', '.join(unsure) + '.' if unsure else ''}")
     old = [i for i in ids if i in OLD]
     if old and max(pooled(own[m])(old) for m in still) - pooled(own[pick])(old) > MARGIN:
-        say("On the first sixteen meetings alone it is more than the margin behind the best: the two sets disagree, and the owner decides.")
+        say(f"On the {len(old)} older meetings alone it is more than the margin behind the best: the two sets disagree, and the owner decides.")
         return None
     return pick
 
@@ -664,8 +672,8 @@ def main(argv):
             end = go(keys, fake)
         report()
         how = set(end.values())
-        print("\nFinished." if how == {"done"} else "\nA stop was reached. What is there is what we have: do not start it again, tell the session." if "Limit" in how and how <= {"done", "Limit"}
-              else "\nA service was busy: start it again later to go on." if how <= {"done", "Later", "Limit"} else "\nSomething stopped, see above. Tell the session before starting it again.")
+        print("\nFinished." if how == {"done"} else "\nIt ended with fewer than the five blocks, as said above. Tell the session." if how == {"Fewer"} else "\nA stop was reached. What is there is what we have: do not start it again, tell the session." if "Limit" in how and how <= {"done", "Fewer", "Limit"}
+              else "\nA service was busy: start it again later to go on." if how <= {"done", "Fewer", "Later", "Limit"} else "\nSomething stopped, see above. Tell the session before starting it again.")
         if fake:
             print("Dry run: these numbers mean nothing. Its folder:", OUT)
         return 0 if how == {"done"} else 1

@@ -59,7 +59,7 @@ def alike(a, b):
 
 def score(run, ids, where="texts", print=print, seen=None):
     """`seen`, if given, gets (id, kind, item) for each line shown."""
-    total = dict(mine=0, mine_found=0, mine_his=0, items=0, found=0, shown=0, unmatched=0, trap=0, planted=0, lost=0, owner_wrong=0, misheard=0, due_wrong=0, twice=0, failed=0)
+    total = dict(mine=0, mine_found=0, mine_his=0, as_his=0, not_his=0, items=0, found=0, shown=0, unmatched=0, trap=0, planted=0, lost=0, owner_wrong=0, misheard=0, due_wrong=0, twice=0, failed=0)
     for id in ids:
         k, places, said = load("keys", f"{id}.json"), load("places", f"{id}.json"), turns(id, where)
         at = lambda times: {i for i, (t, _, _) in enumerate(said) if t in times}
@@ -80,6 +80,8 @@ def score(run, ids, where="texts", print=print, seen=None):
                 seen.append((id, kind, item))
             hit = [(what, n) for what, n, s in spans if turn in s]
             same = [n for what, n in hit if what == "item" and k["items"][n]["kind"] == kind]
+            if kind == "open" and alike(item.get("owner") or "", "me"):
+                total["as_his"] += 1; total["not_his"] += bool(same) and not set(same) & set(mine)
             fresh = [n for n in same if n not in got]
             if fresh or same:
                 n = (fresh or same)[0]
