@@ -216,6 +216,15 @@ jobs:
             ${{ runner.temp }}/live-retry/ask-box/logs
             ${{ runner.temp }}/live-retry/ask-box/*/*.jsonl
             ${{ runner.temp }}/live-retry/ask-box/*/*.txt
+            # Run 2f's flicks (#1191): the recordings and the rows seen (*.json), the gesture
+            # helper's events (*.json.events), the seed's and the title click's errors (*.txt)
+            # and the app's logs, on the retry too.
+            ${{ runner.temp }}/live/flick/*.json*
+            ${{ runner.temp }}/live/flick/*.txt
+            ${{ runner.temp }}/live/flick/logs
+            ${{ runner.temp }}/live-retry/flick/*.json*
+            ${{ runner.temp }}/live-retry/flick/*.txt
+            ${{ runner.temp }}/live-retry/flick/logs
           retention-days: 7
           if-no-files-found: warn
 

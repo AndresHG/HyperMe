@@ -34,6 +34,9 @@ final class BubbleRenderTests: XCTestCase {
         // Spec 671, AC-24: hands-free (Locked), as Rust sends it after Recording: the pill with
         // its cancel and finish buttons and the bars between.
         ("hands-free", [.activity(.listening), .activity(.handsFree), .level(0.6)], nil),
+        // #1233 AC-3: the last seconds of a dictation, held and hands-free.
+        ("countdown", [.activity(.listening), .level(0.6), .countdown(9)], nil),
+        ("countdown-hands-free", [.activity(.listening), .activity(.handsFree), .countdown(10)], nil),
         // Spec 671, AC-24: hover, the pointer moved over the cancel button while hands-free.
         ("hover", [.activity(.listening), .activity(.handsFree), .level(0.6)], .cancel),
     ]

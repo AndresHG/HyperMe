@@ -130,7 +130,7 @@
   const topMax = $derived(view?.top_apps[0]?.words ?? 0);
 </script>
 
-<section id="insights" aria-labelledby="insights-title">
+<section id="page-insights" aria-labelledby="insights-title">
   <header>
     <div>
       <h1 id="insights-title">Insights</h1>

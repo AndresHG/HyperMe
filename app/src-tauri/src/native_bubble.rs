@@ -20,13 +20,19 @@ use hyperme_core::waiting_mark::Sends;
 use hyperme_platform::native_bubble::{Activity, Bubble, Event};
 
 /// R-52: what a dictation status tells the bubble. "Listening" comes only from Recording (the
-/// recorder has already started), "hands-free" from Locked (Hyper's pill with ✕ and ✓, owner,
-/// 5 December 2026); "done" from a pasted or copied dictation, "error"
-/// from a failed one; `None` leaves the bubble as it is.
+/// recorder has already started) and its countdown (#1233), "hands-free" from Locked (Hyper's pill
+/// with ✕ and ✓, owner, 5 December 2026) and its countdown; "done" from a pasted or copied
+/// dictation, "error" from a failed one; `None` leaves the bubble as it is.
 pub fn activity_for(status: &Status) -> Option<Activity> {
     match status {
-        Status::Recording => Some(Activity::Listening),
-        Status::Locked => Some(Activity::HandsFree),
+        Status::Recording
+        | Status::Ending {
+            hands_free: false, ..
+        } => Some(Activity::Listening),
+        Status::Locked
+        | Status::Ending {
+            hands_free: true, ..
+        } => Some(Activity::HandsFree),
         Status::Transcribing | Status::Cleaning | Status::Pasting => Some(Activity::Working),
         Status::Done { .. } | Status::Copied { .. } => Some(Activity::Done),
         Status::Failed { .. } => Some(Activity::Error),
@@ -1327,6 +1333,9 @@ mod tests {
         }
         fn set_level(&self, level: f32) {
             self.0.borrow_mut().push(format!("level {level}"));
+        }
+        fn set_countdown(&self, left_s: u8) {
+            self.0.borrow_mut().push(format!("countdown {left_s}"));
         }
     }
 
