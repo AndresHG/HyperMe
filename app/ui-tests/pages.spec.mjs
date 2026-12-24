@@ -993,19 +993,22 @@ test('history-late-styles-first-scroll-stays', async ({ page }) => {
   expect(at).toBe(10);
 });
 
-// Opening at a dictation lands where it lands with the styles there from the start.
-test('history-late-styles-opens-at-the-dictation', async ({ page, context }) => {
-  const place = async (p, opener) => {
-    await openLongHistory(p, opener, WIDE, 1955);
-    const row = p.locator('.row[data-id="1955"]');
-    await expect(row).toHaveClass(/sel/);
-    await p.evaluate(() => new Promise((r) => setTimeout(r, 400)));
-    await expect(row).toBeInViewport();
-    return row.evaluate((r) => Math.round(r.getBoundingClientRect().top));
-  };
-  const late = await place(page, lateStyles);
-  expect(late).toBe(await place(await context.newPage(), open));
-});
+// Opening at a dictation lands where it lands with the styles there from the start. The one near the
+// end needs the page as tall as the new width makes it before the scroll is written.
+for (const id of [1955, 3]) {
+  test('history-late-styles-opens-at-the-dictation ' + id, async ({ page, context }) => {
+    const place = async (p, opener) => {
+      await openLongHistory(p, opener, WIDE, id);
+      const row = p.locator(`.row[data-id="${id}"]`);
+      await expect(row).toHaveClass(/sel/);
+      await p.evaluate(() => new Promise((r) => setTimeout(r, 400)));
+      await expect(row).toBeInViewport();
+      return row.evaluate((r) => Math.round(r.getBoundingClientRect().top));
+    };
+    const late = await place(page, lateStyles);
+    expect(late).toBe(await place(await context.newPage(), open));
+  });
+}
 
 // An arrow key with height still waiting to go into the scroll: the row it selects is whole in
 // view, 8 px under the top, not off by that height.
