@@ -94,8 +94,8 @@ passed. When a gate passes, record the evidence in `docs/results/`.
   The text of a meeting the user chose to transcribe, other people's words included, may go to the user's own cleanup and notes
   providers, only when cleanup for meetings is in the cloud or they press Make notes; its sound never leaves the Mac (owner, 24 December 2026, spec 1293).
   When the user asks Hyper for something no command does, what Hyper reads for it from anything connected (calendar, mail, to-dos,
-  tickets, meeting notes, knowledge base) may go to the model set for the agent, for that request and its follow-ups only. A web
-  search holds only its query, and never comes from a request that read any of it. In a whole request, at most three words of what
+  tickets, knowledge base) may go to the model set for the agent, for that request and its follow-ups only. A web
+  search holds only its query, and never comes from a request that read any of it, or from its follow-ups. In a whole request, at most three words of what
   was read in one connected service may be searched for in another, shown as it happens; never copied passages, addresses, phone
   numbers or keys, and never in a connector the user added themselves (owner, 24 December 2026, spec 922; 0.5, off by default).
 - The versions are dictation (0.1), voice commands and the to-do list (0.2), email (0.3), meetings
