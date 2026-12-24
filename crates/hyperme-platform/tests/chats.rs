@@ -847,6 +847,9 @@ fn the_agents_mark_label_and_sources_are_kept() {
             .agent_answered(turn, "On 19 November.", "m", &used, note)
             .unwrap();
         store.ask(Some(thread), "And before?", None).unwrap();
+        // Review of PR 1413: a turn of Chat's never takes an answer of the agent's.
+        let (_, chats) = store.ask(None, "Capital of Peru?", None).unwrap();
+        assert!(store.agent_answered(chats, "No", "m", &[], None).is_err());
         thread
     };
     let (store, _) = open_store(&dir, settings(), chats(true, Retention::Days(30)));
@@ -863,6 +866,12 @@ fn the_agents_mark_label_and_sources_are_kept() {
         Some("On 19 November.\n\nI could not read this calendar: studio.")
     );
     assert!(turns[1].used.is_empty());
+    // Review of PR 1413: HyperMe quit before it was answered, so it no longer waits.
+    assert_eq!(turns[1].state, TurnState::Failed);
+    assert_eq!(
+        turns[1].message.as_deref(),
+        Some("HyperMe stopped while answering")
+    );
 }
 
 /// Spec 922, R-22: a thread from a database made before the mark is not the agent's and counts as

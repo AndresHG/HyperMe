@@ -311,6 +311,7 @@ impl SqliteHistory {
             held_undo: HashMap::new(),
         };
         store.recover()?;
+        store.recover_turns()?;
         store.cleanup()?;
         Ok(store)
     }

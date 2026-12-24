@@ -349,6 +349,18 @@ impl SqliteHistory {
         self.cleanup()
     }
 
+    /// A question still being answered in an earlier run was cut off by a crash or a quit: it
+    /// failed, and stays to be asked again (R-24).
+    pub(super) fn recover_turns(&mut self) -> Result<(), Error> {
+        let now = (self.now)();
+        Self::sql(self.db.execute(
+            "UPDATE chat_turns SET state = 'failed', finished_ms = ?1,
+             message = 'HyperMe stopped while answering' WHERE state = 'asking'",
+            params![now],
+        ))?;
+        Ok(())
+    }
+
     /// The answer failed or passed its deadline (R-24): the question and the failure stay, and
     /// the audio stays for Retry.
     pub fn turn_failed(&mut self, turn: TurnId, message: &str) -> Result<(), Error> {
@@ -497,10 +509,15 @@ impl SqliteHistory {
         note: Option<&str>,
     ) -> Result<(), Error> {
         let used = serde_json::to_string(used).map_err(|e| error(format!("the items: {e}")))?;
-        Self::sql(self.db.execute(
-            "UPDATE chat_turns SET used = ?2, note = ?3 WHERE id = ?1",
+        // A deleted turn's id may be another's by now: never written into a thread not the agent's.
+        let changed = Self::sql(self.db.execute(
+            "UPDATE chat_turns SET used = ?2, note = ?3 WHERE id = ?1
+             AND thread_id IN (SELECT id FROM chat_threads WHERE agent = 1)",
             params![turn, used, note],
         ))?;
+        if changed == 0 {
+            return Err(error(format!("turn {turn} is not the agent's")));
+        }
         self.answered(turn, answer, Some(model))
     }
 
