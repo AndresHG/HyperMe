@@ -70,7 +70,8 @@ the Commands page's content ([commands-router.md](commands-router.md)), and the 
 - Alerts and "Remind me later" (owner, 23 December 2026, by button, "Sí a las seis";
   [spec 1291](../../specs/1291-alerts/spec.md), approved; slice 1, the alert at the hour, is built and waits
   for its Mac run; the rules and storage of Remind me later (3a) are built too, with nothing on screen that
-  uses them yet; the rest is not;
+  uses them yet; so are the reading, storage and rules of Google's reminders (6a), whose card is still to
+  do; the rest is not;
   [#1291](https://github.com/AndresHG/hyperme/issues/1291)):
   - a to-do with a time alerts 10 minutes before, and again at its time if the first got no answer;
   - Later opens the times to put it off, and Esc closes that alert;
@@ -139,7 +140,7 @@ the Commands page's content ([commands-router.md](commands-router.md)), and the 
 ## Open questions
 
 - Alerts (spec 1291), to prove while building: Google's reminders have not been seen in a real
-  `list_events` answer (slice 6 looks first), and which macOS version tells which app is using the
+  `list_events` answer (6b looks first; without them only the 2-minute alert comes), and which macOS version tells which app is using the
   microphone (slice 8).
 - State on 9 December 2026, after 0.3.0 was published: #400, #374, #634 and #740 are in the 0.3.1
   milestone; #490, #228 and #349 have no milestone.

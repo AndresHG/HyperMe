@@ -120,6 +120,10 @@ Card against Today after the 18:04 sync: at 18:13, after the 17:34 sync (the 18:
   or his dictated text. From `~/Library/Logs/HyperMe/warnings.log` it may read only the
   calendar lines and the `mail recheck` line, both of which carry counts and codes only. A
   diagnosis is done from the code. Any count from his data needs his yes each time.
+- **What a calendar sync keeps for alerts** ([spec 1291](../../specs/1291-alerts/spec.md), slice 6): each
+  event's pop-up reminders in minutes, the account's own answer to it and its type. They stay on the Mac and
+  no model gets them. Google's calendar tool names them unlike its API (`overrideReminders`, not
+  `reminders.overrides`); they have not been seen in a real `list_events` answer yet.
 - **The calendar's hour grid never scrolls, yet a scroll is smooth**
   ([#1191](https://github.com/AndresHG/hyperme/issues/1191), spec 232 R-3c, D-10): a trackpad
   scroll moves the drawn window by the point (`drag` in `CalendarGrid.svelte`), shifting `start`

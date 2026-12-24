@@ -158,3 +158,69 @@ For 3b, from the review of 3a:
   guard compares the instant.
 - A reminder answered at 15:55 also silences a due time then changed to 16:03, as R-2 is written. Decide
   whether a due time just given should alert.
+
+## Slice 6: meetings with Google's reminders
+
+Two parts. The first needs no Mac; the second is what a person sees.
+
+| # | What | Criteria | Waits for |
+| --- | --- | --- | --- |
+| 6a | Reading the reminders, keeping them, the moments and what an alert shows of them | the `alerts::` checks of AC-27 and AC-28 | 3a, which it is built on |
+| 6b | One real answer of the test account, the card's words, the machine check | AC-29 and the E2E test of AC-27 | 6a; 2b for one alert with several |
+
+### 6a, built on `feat/1291-calendar-reminders` (24 December 2026)
+
+**What Google documents** (read 24 December 2026). HyperMe reads the calendar with the `list_events`
+tool of Google's calendar server, not with the Calendar API, and the two differ:
+
+- The tool, [`list_events`](https://developers.google.com/workspace/calendar/api/v3/reference/mcp/tools_list/list_events):
+  `defaultReminders` (`method`, `minutes`) beside `events`; on each event `useDefaultReminders`,
+  `overrideReminders` (the same shape), `eventType` (`FOCUS_TIME`, `OUT_OF_OFFICE`, `WORKING_LOCATION`,
+  `BIRTHDAY`, ...) and, on an attendee, `self` and `responseStatus`. "If false and overrideReminders is
+  empty, the event has no reminders." With no `eventType` asked for, it leaves out working locations and
+  birthdays by itself.
+- The API, [`Event`](https://developers.google.com/workspace/calendar/api/v3/reference/events) and
+  [`events.list`](https://developers.google.com/workspace/calendar/api/v3/reference/events/list):
+  `reminders.useDefault`, `reminders.overrides[]`, 5 at most, 0 to 40320 minutes. Not what HyperMe reads.
+
+**Whether the real answer carries them is not proven.** HyperMe sends only `startTime`, `endTime`,
+`pageSize` and `pageToken`; it asks for no fields, so nothing it sends leaves the reminders out. Until now it
+dropped them. A real `get_event` had `useDefaultReminders`; nobody has looked for them in a real `list_events`.
+If they are missing, everything stays as today: the join alert alone (R-53).
+
+**Built**
+
+- `crates/hyperme-core/presets/google.toml` and `sync.rs`: an event's `popups` (minutes, pop-ups only, 7 days at
+  most, each once), `response` and `kind`. An event that uses the defaults gets those of its page.
+- `alerts.rs`: a moment at each pop-up more than 5 minutes ahead, until the moment to join. Its key is
+  `meeting:<start>:calendar:<minutes>:<account>:<id>`. `meetings_ahead` leaves out what R-52 names. One meeting in
+  two accounts speaks at the reminders of both.
+- `alerts/view.rs`: only a *join* gives ↵ its Join (R-8), a meeting with two reminders waiting is named once, and
+  only a *join* passes a Draft (R-6): `May::Joins`.
+- `task_store.rs`: `popups`, `response` and `kind` on `events`, in migration 18. **The number is provisional:
+  whoever merges second takes the next.** `popups` is null when Google did not say and empty for none.
+
+**Decided by the spec:** a sync answer without the fields replaces what was known, so the open calendar moments
+go and the join stays (R-53). A day Google withholds keeps its cached events whole, reminders too.
+
+**Not compiled here:** `hyperme-app`. Only three literals in its tests changed, by reading: `Event` in
+`app/src-tauri/src/calendar.rs` and in `tasks/tests.rs`, and `Meeting` in `tasks/tests.rs`.
+
+### 6b, still to do
+
+1. First, one real `list_events` answer of the test account, with a default reminder and an event of its own
+   (AC-29): `examples/test_account.rs check` asserts it, and `docs/results/` records it. The committed shape
+   (`tests/fixtures/live-shapes/list_events.json`) gains the new keys from that run.
+2. `tasks/nudges.rs`: `nudge_card` finds a meeting by `join_key` only, so today a calendar moment comes and **shows
+   nothing**. Use `alerts::is_about`, with "In 30 min · 10:00" and Open Today, never Join, for one that is not
+   the join. If 2b has moved the app to `view`, the words are what is left.
+3. The stand-in's events (`crates/hyperme-standin/src/google.rs`) get reminders, and
+   `e2e::calendar_reminder_alerts` is written on them.
+4. Slice 7's Meetings row (R-62): `wanted` leaves the calendar moments, or all of a meeting's, out. The store keeps
+   every pop-up, those of 5 minutes or less too, so a setting needs no new sync.
+
+Each its own issue, rare and with little harm (the join alert still comes):
+
+- An event just made by voice has no reminders until the next sync, since the answer to `create_event` has
+  no defaults.
+- A reminder exactly 7 days ahead of an event just after midnight can be read too late, and is let go.
