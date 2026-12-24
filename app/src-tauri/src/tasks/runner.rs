@@ -29,9 +29,12 @@ pub trait Ui: Send + Sync {
     /// The morning card, built now. `update` is true when a sync filled in a card already
     /// shown today (R-18); the view replaces it only if it is still on screen.
     fn morning(&self, card: &MorningCard, update: bool);
-    /// A nudge before a meeting or a due time (R-22), by its job id (`meeting:<start ms>` or
-    /// `task:<id>`), so the card knows what it is about (spec 391, R-31, R-53).
+    /// A nudge before a meeting or at a due time (R-22), by its alert's key
+    /// (`hyperme_core::alerts`), so the card knows what it is about (spec 391, R-31, R-53).
     fn nudge(&self, id: &str, card: &crate::pill::AlertView);
+    /// The nudge `id` no longer applies: its card leaves the screen, with no mark (spec 1291,
+    /// R-16).
+    fn gone(&self, id: &str);
     /// Sync job `job` ended, done or failed: Calendar's ⌘R may start again (spec 232, R-17).
     fn sync_ended(&self, _job: &str) {}
 }
@@ -52,6 +55,7 @@ pub trait Syncer: Send + Sync {
 /// Does each job's work (R-13, R-15 to R-18, R-21).
 pub struct DailyRunner<C, Y, U> {
     pub store: Arc<SqliteTaskStore>,
+    pub alerts: Arc<Alerts>,
     pub clock: C,
     pub rules: DayRules,
     pub syncer: Y,
@@ -294,6 +298,14 @@ impl<C: Clock + Sync, Y: Syncer, U: Ui> DailyRunner<C, Y, U> {
 }
 
 impl<C: Clock + Sync, Y: Syncer, U: Ui> Runner for DailyRunner<C, Y, U> {
+    async fn plan_alerts(&mut self) -> Vec<hyperme_core::scheduler::Nudge> {
+        let planned = self.alerts.plan(&self.clock);
+        for key in &planned.gone {
+            self.ui.gone(key);
+        }
+        planned.nudges
+    }
+
     async fn run(&mut self, job: &Job) -> Result<(), String> {
         let now = self.clock.now();
         match &job.kind {
@@ -326,14 +338,11 @@ impl<C: Clock + Sync, Y: Syncer, U: Ui> Runner for DailyRunner<C, Y, U> {
                 self.ui.refresh();
             }
             JobKind::Nudge => {
-                let (today, day_began_ms) = self.today(now);
-                let meetings = sync::meetings_on(&*self.store, today, &self.clock)?;
-                let snapshot = self
-                    .store
-                    .snapshot(today, day_began_ms)
-                    .await
-                    .map_err(|e| e.to_string())?;
-                if let Some(card) = nudge_card(&job.name, &meetings, &snapshot, now, &self.clock) {
+                // The rows as they are now: it may have been answered, or its task done.
+                for key in &self.alerts.plan(&self.clock).gone {
+                    self.ui.gone(key);
+                }
+                if let Some(card) = self.alerts.rise(&job.name, &self.clock) {
                     self.ui.nudge(&job.name, &card);
                 }
             }

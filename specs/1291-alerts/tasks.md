@@ -4,8 +4,8 @@ Spec: [spec.md](spec.md), whose section 9 lists the eight slices, their criteria
 for. Only slice 1 is planned here; each later one is planned when it is next.
 
 **Slice 1a is built on `feat/1291-rig-clock`, on top of spec 1276's quiet part**
-(`feat/1276-hyper-rules`), and merges after it; 1b waits for 1a's review (coordinator, 24 December
-2026). Read against `master` at 79b41cb;
+(`feat/1276-hyper-rules`), and merges after it. **1b is built on `feat/1291-alert-at-the-hour`**, on
+top of 1a (24 December 2026); its E2E tests have not run on a Mac yet. Read against `master` at 79b41cb;
 code is named by function, since lines move.
 
 ## Slice 1: an alert at the hour, and one for a to-do set late
@@ -53,17 +53,18 @@ come up at some later, odd time.
   drops a late moment. **The call that plans again on wake:** `Scheduler::event`, on `Woke`,
   `ClockChanged` and `ZoneChanged`, calls a new `Runner::plan_alerts` before `recompute`. Today
   nothing there plans: `recompute` sets only the jobs' times, and `plan_nudges` runs at start,
-  after a job and after an edit. `DailyRunner` implements it with the function `plan_nudges` uses.
+  after a job and after an edit. `plan_alerts` returns the open moments, and `Command::PlanAlerts`
+  replaces `SetNudges`: `plan_nudges` only asks for a plan, so the scheduler alone writes its list.
 - `crates/hyperme-platform/src/task_store.rs`: table `alert` in the next free migration (16 today;
   look again before merging), and reconcile in one transaction with the write that caused it: add,
   done, drop, move, undo, and the sync's writes. Closed rows go after 30 days.
 - `app/src-tauri/src/tasks/nudges.rs`: `nudges_for` and its `due_at` go; the card's words stay, plus
-  those of *on time*. `mod.rs`: `plan_nudges` reads `open_now` and every cached meeting. It keeps in
+  those of *on time*. The new `Alerts` plans from the open to-dos and every cached meeting. It keeps in
   memory the last plan **and the to-dos and meetings it was made from**: the rows hold no titles, so
   with the store failing the card takes its words from there. A store that fails from the start has
   nothing to say, and planning tries again at the next event.
 - `app/src-tauri/src/tasks/runner.rs`: `plan_alerts`; the `Nudge` job finds its card by the moment's
-  key, in the store or, when that fails, in what `plan_nudges` kept.
+  key, in the store or, when that fails, in what `Alerts` kept.
 - `app/src-tauri/src/pill.rs` and `runtime.rs`: `OwnCard::nudge` takes the key; `own_left` and
   `own_answered` say how the card left (pressed, ran out, cut short) and with which key, so that
   row is closed. The mark's kinds do not change.

@@ -11,8 +11,8 @@ use std::sync::{Arc, Mutex};
 use hyperme_core::config::Config;
 use hyperme_core::schedule::{Schedule, Zone};
 use hyperme_core::scheduler::{
-    Clock, Command, Job, JobKind, JobStatus, JobStore, Parts, Presence, PresenceEvent, Runner,
-    Signal, builtin_jobs, run, seed,
+    Clock, Command, Job, JobKind, JobStatus, JobStore, Nudge, Parts, Presence, PresenceEvent,
+    Runner, Signal, builtin_jobs, run, seed,
 };
 use hyperme_core::tasks::{TaskError, WeekdaySet};
 use time::{Date, Month, SignedDuration, Time, UtcDateTime, UtcOffset, Weekday};
@@ -83,9 +83,26 @@ struct FakeRunner {
     clock: FakeClock,
     runs: Runs,
     failing: Arc<Mutex<HashSet<String>>>,
+    alerts: Alerts,
+}
+
+/// What the runner plans, and how many times it was asked to. As the app's, it plans a moment no
+/// more once it was asked for.
+#[derive(Clone, Default)]
+struct Alerts {
+    wanted: Arc<Mutex<Vec<Nudge>>>,
+    plans: Arc<AtomicUsize>,
 }
 
 impl Runner for FakeRunner {
+    async fn plan_alerts(&mut self) -> Vec<Nudge> {
+        self.alerts.plans.fetch_add(1, Ordering::SeqCst);
+        let runs = self.runs.lock().unwrap();
+        let mut wanted = self.alerts.wanted.lock().unwrap().clone();
+        wanted.retain(|n| !runs.iter().any(|(name, _)| *name == n.id));
+        wanted
+    }
+
     async fn run(&mut self, job: &Job) -> Result<(), String> {
         self.runs
             .lock()
@@ -123,6 +140,7 @@ struct Harness {
     runs: Runs,
     failing: Arc<Mutex<HashSet<String>>>,
     saved: MemoryJobs,
+    alerts: Alerts,
 }
 
 impl Harness {
@@ -134,6 +152,7 @@ impl Harness {
         let runs = Runs::default();
         let failing = Arc::new(Mutex::new(HashSet::new()));
         let saved = MemoryJobs::default();
+        let alerts = Alerts::default();
         tokio::spawn(run(Parts {
             clock: clock.clone(),
             presence: FakePresence {
@@ -144,6 +163,7 @@ impl Harness {
                 clock: clock.clone(),
                 runs: runs.clone(),
                 failing: failing.clone(),
+                alerts: alerts.clone(),
             },
             store: saved.clone(),
             jobs,
@@ -158,6 +178,7 @@ impl Harness {
             runs,
             failing,
             saved,
+            alerts,
         }
     }
 
@@ -170,6 +191,12 @@ impl Harness {
     async fn command(&self, command: Command) {
         self.commands.send(command).unwrap();
         settle().await;
+    }
+
+    /// The app's tasks and meetings now want these alerts, and it asks for a plan.
+    async fn plan(&self, nudges: Vec<Nudge>) {
+        *self.alerts.wanted.lock().unwrap() = nudges;
+        self.command(Command::PlanAlerts).await;
     }
 
     /// Lets monotonic time pass, as when the Mac is awake.
@@ -749,16 +776,10 @@ async fn a_new_job_list_adds_and_removes_jobs() {
     );
 }
 
-// --- Nudges --------------------------------------------------------------------------------
+// --- Alerts (specs/1291-alerts) -------------------------------------------------------------
 
-use hyperme_core::scheduler::Nudge;
-
-fn nudge(id: &str, at: UtcDateTime, until: UtcDateTime) -> Nudge {
-    Nudge {
-        id: id.into(),
-        at,
-        until,
-    }
+fn nudge(id: &str, at: UtcDateTime) -> Nudge {
+    Nudge { id: id.into(), at }
 }
 
 /// AC-10, R-22: a task due at 16:00 shows its nudge at 15:50, once, with no wake-up before it
@@ -766,12 +787,10 @@ fn nudge(id: &str, at: UtcDateTime, until: UtcDateTime) -> Nudge {
 #[tokio::test(start_paused = true)]
 async fn a_nudge_shows_once_at_its_time() {
     let h = Harness::start(local(THU, 9, 0), Vec::new());
-    h.command(Command::SetNudges {
-        nudges: vec![
-            nudge("task:7", local(THU, 15, 50), local(THU, 16, 0)),
-            nudge("meeting:1", local(THU, 10, 28), local(THU, 10, 30)),
-        ],
-    })
+    h.plan(vec![
+        nudge("task:7", local(THU, 15, 50)),
+        nudge("meeting:1", local(THU, 10, 28)),
+    ])
     .await;
     h.pass(SignedDuration::minutes(87)).await;
     assert!(h.runs().is_empty(), "nothing before 10:28");
@@ -784,50 +803,66 @@ async fn a_nudge_shows_once_at_its_time() {
         "each once, the task at 15:50"
     );
     assert_eq!(h.runs()[1].1, local(THU, 15, 50));
+    assert_eq!(h.clock.wakeups.load(Ordering::SeqCst), 2, "one timer each");
 }
 
-/// R-22, R-35: a nudge whose moment passed while the Mac slept is shown on wake only if its
-/// meeting or due time is still ahead; otherwise it is dropped.
+/// Spec 1291, section 5: an alert whose time came while the Mac slept is asked for on wake, not
+/// dropped; its row says whether it still has something to say.
 #[tokio::test(start_paused = true)]
-async fn a_nudge_missed_asleep_shows_only_while_still_useful() {
+async fn a_nudge_missed_asleep_is_asked_for_on_wake() {
     let h = Harness::start(local(THU, 9, 0), Vec::new());
-    h.command(Command::SetNudges {
-        nudges: vec![
-            nudge("meeting:1", local(THU, 10, 28), local(THU, 10, 30)),
-            nudge("task:7", local(THU, 10, 50), local(THU, 11, 0)),
-        ],
-    })
-    .await;
-    // Asleep from 09:00 to 10:55: the meeting has started, the task is due in 5 minutes.
-    h.sleep_mac(SignedDuration::minutes(115));
+    h.plan(vec![nudge("task:7", local(THU, 11, 0))]).await;
+    h.sleep_mac(SignedDuration::minutes(155));
     h.send(PresenceEvent::Woke).await;
     h.pass(SignedDuration::SECOND).await;
-    assert_eq!(names(&h.runs()), ["task:7"]);
+    assert_eq!(h.runs(), [("task:7".to_owned(), local(THU, 11, 35))]);
 }
 
-/// R-23: while HyperMe is paused, nudges are held and not shown; a new list replaces the old.
+/// Spec 1291, AC-3 (R-15): alerts are planned at start and again on a wake, a change of clock and
+/// a change of zone, and the new plan replaces the old one.
 #[tokio::test(start_paused = true)]
-async fn nudges_are_held_while_paused_and_replaced_by_a_new_list() {
+async fn a_wake_a_clock_and_a_zone_change_plan_again() {
     let h = Harness::start(local(THU, 9, 0), Vec::new());
-    h.command(Command::SetNudges {
-        nudges: vec![nudge("task:1", local(THU, 9, 30), local(THU, 9, 40))],
-    })
-    .await;
+    settle().await;
+    let plans = || h.alerts.plans.load(Ordering::SeqCst);
+    assert_eq!(plans(), 1, "at start");
+    h.plan(vec![nudge("task:1", local(THU, 16, 0))]).await;
+    for (n, event) in [
+        PresenceEvent::Woke,
+        PresenceEvent::ClockChanged,
+        PresenceEvent::ZoneChanged,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        h.send(event).await;
+        assert_eq!(plans(), n + 3, "{event:?}");
+    }
+    // The zone moved: 16:00 there is an hour sooner, and only that one is left.
+    *h.alerts.wanted.lock().unwrap() = vec![nudge("task:1", local(THU, 15, 0))];
+    h.send(PresenceEvent::ZoneChanged).await;
+    h.pass(SignedDuration::hours(8)).await;
+    assert_eq!(h.runs(), [("task:1".to_owned(), local(THU, 15, 0))]);
+}
+
+/// R-23: while HyperMe is paused, nudges are held and not shown, with no timer of their own; at
+/// its end those still wanted are asked for, and a new plan replaces the old.
+#[tokio::test(start_paused = true)]
+async fn nudges_are_held_while_paused_and_replaced_by_a_new_plan() {
+    let h = Harness::start(local(THU, 9, 0), Vec::new());
+    h.plan(vec![nudge("task:1", local(THU, 9, 30))]).await;
     h.command(Command::Pause {
         until: local(THU, 10, 0),
     })
     .await;
-    h.pass(SignedDuration::hours(1)).await;
+    h.pass(SignedDuration::minutes(59)).await;
     assert!(h.runs().is_empty(), "held during the pause");
+    assert_eq!(h.clock.wakeups.load(Ordering::SeqCst), 0);
+    h.pass(SignedDuration::minutes(2)).await;
+    assert_eq!(h.runs(), [("task:1".to_owned(), local(THU, 10, 0))]);
 
-    h.command(Command::SetNudges {
-        nudges: vec![nudge("task:2", local(THU, 11, 0), local(THU, 11, 10))],
-    })
-    .await;
-    h.command(Command::SetNudges {
-        nudges: vec![nudge("task:3", local(THU, 11, 5), local(THU, 11, 15))],
-    })
-    .await;
+    h.plan(vec![nudge("task:2", local(THU, 11, 0))]).await;
+    h.plan(vec![nudge("task:3", local(THU, 11, 5))]).await;
     h.pass(SignedDuration::hours(2)).await;
-    assert_eq!(names(&h.runs()), ["task:3"]);
+    assert_eq!(names(&h.runs()), ["task:1", "task:3"]);
 }

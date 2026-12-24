@@ -1678,6 +1678,9 @@ pub struct OwnCard {
     pub missed: Option<hyperme_core::waiting_mark::WaitingKind>,
     /// Unix ms after which a held card no longer rises: a meeting nudge once the meeting began.
     pub until_ms: Option<i64>,
+    /// The key of the alert this card is (`hyperme_core::alerts`, spec 1291): how it leaves is
+    /// written down under it. `None` for the other cards that rise on their own.
+    pub alert: Option<String>,
 }
 
 impl OwnCard {
@@ -1687,22 +1690,29 @@ impl OwnCard {
             key: "card:morning".to_owned(),
             missed: Some(hyperme_core::waiting_mark::WaitingKind::Task),
             until_ms: None,
+            alert: None,
         }
     }
 
-    /// A nudge by its job id (`tasks::nudges_for`): `meeting:<start ms>` until the meeting
-    /// begins, `task:<id>` a due task.
+    /// A nudge by its alert's key (`hyperme_core::alerts`): `meeting:<start ms>:…` until the
+    /// meeting begins, `task:<id>:…` a due task, whose two alerts leave one mark.
     pub fn nudge(id: &str) -> Self {
         use hyperme_core::waiting_mark::WaitingKind;
-        let start = id.strip_prefix("meeting:").map(|ms| ms.parse::<i64>().ok());
+        let start = id
+            .strip_prefix("meeting:")
+            .map(|rest| rest.split(':').next()?.parse::<i64>().ok());
         OwnCard {
-            key: format!("card:{id}"),
+            key: match hyperme_core::alerts::task_of(id) {
+                Some(task) => format!("card:task:{task}"),
+                None => format!("card:{id}"),
+            },
             missed: Some(if start.is_some() {
                 WaitingKind::Meeting
             } else {
                 WaitingKind::Task
             }),
             until_ms: start.flatten(),
+            alert: Some(id.to_owned()),
         }
     }
 
@@ -1713,6 +1723,7 @@ impl OwnCard {
             key: format!("card:{key}"),
             missed: None,
             until_ms: None,
+            alert: None,
         }
     }
 
@@ -4455,12 +4466,16 @@ mod own_card_tests {
     /// task mark and always apply; an alert leaves none.
     #[test]
     fn cards_that_rise_on_their_own_and_what_they_leave() {
-        let meeting = OwnCard::nudge("meeting:1000");
-        assert_eq!(meeting.key, "card:meeting:1000");
+        let meeting = OwnCard::nudge("meeting:1000:join:google:work:e1");
+        assert_eq!(meeting.key, "card:meeting:1000:join:google:work:e1");
         assert_eq!(meeting.missed, Some(WaitingKind::Meeting));
         assert!(meeting.applies(999));
         assert!(!meeting.applies(1000), "the meeting has begun");
-        let task = OwnCard::nudge("task:7");
+        let task = OwnCard::nudge("task:7:on-time:2026-11-27T16:00");
+        let ahead = OwnCard::nudge("task:7:ahead:2026-11-27T16:00");
+        assert_eq!(task.key, "card:task:7");
+        assert_eq!(ahead.key, task.key, "a to-do leaves one mark (spec 1291)");
+        assert_ne!(ahead.alert, task.alert);
         assert_eq!(task.missed, Some(WaitingKind::Task));
         assert!(task.applies(i64::MAX));
         let morning = OwnCard::morning();
@@ -4469,6 +4484,7 @@ mod own_card_tests {
         let failed = OwnCard::alert("job:sync");
         assert_eq!(failed.missed, None);
         assert!(failed.applies(0));
+        assert_eq!((failed.alert, morning.alert), (None, None));
     }
 
     /// Spec 391, R-53 (review of PR 535): the newest held card that still applies rises; a
@@ -4481,7 +4497,7 @@ mod own_card_tests {
             cards.iter().cloned().enumerate().collect()
         };
         let morning = OwnCard::morning();
-        let meeting = OwnCard::nudge("meeting:1000");
+        let meeting = OwnCard::nudge("meeting:1000:join:google:work:e1");
         let ok = OwnCard::alert("needs-ok:google:work:gmail");
         let all = |_: &str| true;
         let cards = [morning.clone(), meeting.clone(), ok.clone()];

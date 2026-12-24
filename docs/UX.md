@@ -496,7 +496,8 @@ focus and stays in one place. Each kind maps to a roadmap job:
 
 | Alert | Example | Keys |
 | --- | --- | --- |
-| Meeting now | "Weekly planning in 2 min" | ↵ Join and take notes · Esc |
+| Meeting now | "Weekly planning in 2 min"; late (the Mac was asleep), "Weekly planning started at 10:30" | ↵ Join and take notes · Esc |
+| To-do due | "Send the numbers", 10 minutes before ("Due at 16:00 · in 10 min") and, if that one got no answer, at its time ("Due at 16:00 · now"); one missed says when it was due ("Due at 16:00", "Due Fri 27, 16:00") | ↵ Open Today · Esc |
 | Waiting for you | "Reply draft ready" | ↵ Review · ⌘K More |
 | Agent done | "Claude Code finished: pull request ready" | ↵ Review |
 | Job failed | "Morning plan could not reach your calendar" | ↵ Fix (opens the setting) |

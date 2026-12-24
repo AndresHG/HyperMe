@@ -135,6 +135,10 @@ impl Job {
 /// Does a job's work: roll-over, a card, a sync. An error is recorded and retried (R-36).
 pub trait Runner: Send {
     fn run(&mut self, job: &Job) -> impl Future<Output = Result<(), String>> + Send;
+    /// Plans the alerts again (specs/1291-alerts, R-15) and returns those still to be shown. Called
+    /// at start, on a wake, on a change of clock or zone, and on [`Command::PlanAlerts`]: only the
+    /// scheduler's own loop does, so an older plan never lands on a newer one.
+    fn plan_alerts(&mut self) -> impl Future<Output = Vec<Nudge>> + Send;
 }
 
 /// The job table on disk.
@@ -162,22 +166,19 @@ pub enum Command {
     SetJobs {
         jobs: Vec<Job>,
     },
-    /// Replaces the nudges still to come; the app computes them from the calendar cache and the
-    /// tasks with a due time.
-    SetNudges {
-        nudges: Vec<Nudge>,
-    },
+    /// Plans the alerts again ([`Runner::plan_alerts`]): a task or a meeting changed, or an alert
+    /// left the screen.
+    PlanAlerts,
 }
 
-/// A one-off card at a moment (R-22): a meeting a few minutes ahead, or a task's due time. It
-/// shows once at `at`, or later after a sleep while `until` (the meeting's start, the due time)
-/// is still ahead; after that it is dropped. While HyperMe is paused it is held and not shown
-/// (R-23). The runner gets it as a job of kind [`JobKind::Nudge`] named `id`.
+/// A one-off card at a moment (R-22; specs/1291-alerts): a meeting a few minutes ahead, or a
+/// task's due time. It is asked for once at `at`, or as soon after as the Mac is awake and HyperMe
+/// not paused (R-23); whether it still has something to say is the runner's to decide. The runner
+/// gets it as a job of kind [`JobKind::Nudge`] named `id`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Nudge {
     pub id: String,
     pub at: UtcDateTime,
-    pub until: UtcDateTime,
 }
 
 /// What the scheduler tells the app.
@@ -305,6 +306,7 @@ pub async fn run<C: Clock, P: Presence, R: Runner, S: JobStore>(parts: Parts<C, 
         nudges: Vec::new(),
     };
     let now = s.clock.now();
+    s.nudges = s.runner.plan_alerts().await;
     s.recompute(now);
     s.catch_up_all(now).await;
 
@@ -376,7 +378,13 @@ impl<C: Clock, P: Presence, R: Runner, S: JobStore> Scheduler<C, P, R, S> {
             .iter()
             .filter_map(|e| e.next)
             .chain(self.paused_until)
-            .chain(self.nudges.iter().map(|n| n.at))
+            // Held while paused: the pause's own end wakes for them.
+            .chain(
+                self.nudges
+                    .iter()
+                    .filter(|_| self.paused_until.is_none())
+                    .map(|n| n.at),
+            )
             .min()
     }
 
@@ -405,18 +413,16 @@ impl<C: Clock, P: Presence, R: Runner, S: JobStore> Scheduler<C, P, R, S> {
         let paused = self.paused_until.is_some_and(|until| until > now);
         let (due, later): (Vec<Nudge>, Vec<Nudge>) = std::mem::take(&mut self.nudges)
             .into_iter()
-            .partition(|n| n.at <= now);
+            .partition(|n| n.at <= now && !paused);
         self.nudges = later;
         for nudge in due {
-            if now < nudge.until && !paused {
-                let job = Job::new(
-                    &nudge.id,
-                    JobKind::Nudge,
-                    Schedule::EveryWhilePresent { minutes: 0 },
-                );
-                // A nudge is not in the job table: nothing to record or retry.
-                let _ = self.runner.run(&job).await;
-            }
+            let job = Job::new(
+                &nudge.id,
+                JobKind::Nudge,
+                Schedule::EveryWhilePresent { minutes: 0 },
+            );
+            // A nudge is not in the job table: nothing to record or retry.
+            let _ = self.runner.run(&job).await;
         }
         for i in 0..self.jobs.len() {
             if !self.jobs[i].next.is_some_and(|next| next <= now) {
@@ -449,6 +455,7 @@ impl<C: Clock, P: Presence, R: Runner, S: JobStore> Scheduler<C, P, R, S> {
         match event {
             PresenceEvent::Woke => {
                 self.awake = true;
+                self.nudges = self.runner.plan_alerts().await;
                 self.recompute(now);
                 self.catch_up_all(now).await;
                 if self.missed_on_low_power {
@@ -465,6 +472,7 @@ impl<C: Clock, P: Presence, R: Runner, S: JobStore> Scheduler<C, P, R, S> {
             // Only Hyper needs these (`hyper_signals`): a job may run with the displays off.
             PresenceEvent::DisplaysOff | PresenceEvent::DisplaysOn => {}
             PresenceEvent::ClockChanged | PresenceEvent::ZoneChanged => {
+                self.nudges = self.runner.plan_alerts().await;
                 self.recompute(now);
                 self.catch_up_all(now).await;
             }
@@ -592,7 +600,7 @@ impl<C: Clock, P: Presence, R: Runner, S: JobStore> Scheduler<C, P, R, S> {
                 }
             }
             Command::SetJobs { jobs } => self.set_jobs(jobs, now),
-            Command::SetNudges { nudges } => self.nudges = nudges,
+            Command::PlanAlerts => self.nudges = self.runner.plan_alerts().await,
         }
     }
 
@@ -622,7 +630,7 @@ impl<C: Clock, P: Presence, R: Runner, S: JobStore> Scheduler<C, P, R, S> {
     }
 
     /// Ends a pause: the held cards collapse into one, the latest morning or evening card.
-    /// Held nudges are dropped, since their moment has passed (R-23).
+    /// Nudges whose time came during it are asked for next, by the timer.
     async fn resume(&mut self, now: UtcDateTime) {
         self.paused_until = None;
         let held = std::mem::take(&mut self.held);

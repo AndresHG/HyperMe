@@ -107,8 +107,8 @@ async fn the_store_uses_wal_and_a_schema_version_and_survives_reopening() {
     // 9 the check-the-date mark (specs/27), 10 people data apart (#353), 11 the untrusted mark
     // on mirrors (#389), 12 the Calendar's index on day and due date (#474), 13 GitHub mirrors
     // keyed by their link (#475), 14 who closed a task, its source or the user (#749, #703),
-    // 15 mail threads hidden by the quick panel's Not now (spec 1049).
-    assert_eq!(version, 15);
+    // 15 mail threads hidden by the quick panel's Not now (spec 1049), 16 the alerts (spec 1291).
+    assert_eq!(version, 16);
 
     let store = SqliteTaskStore::open(&path).unwrap();
     let snapshot = store.snapshot(day(WED), 0).await.unwrap();
@@ -1073,7 +1073,7 @@ async fn the_upgrade_adds_the_calendar_index_and_changes_no_row() {
     assert_eq!(
         db.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
             .unwrap(),
-        15
+        16
     );
     // Migration 14 (#749) adds `closed_by_source`, last, as 0: every other value is unchanged.
     let after: Vec<_> = rows(&db)
@@ -1380,4 +1380,223 @@ async fn only_a_close_by_the_source_opens_again_by_the_source() {
         .unwrap();
     assert!(!store.finish_open(e, Finish::Done, THU_BEGAN + 1).unwrap());
     assert!(!store.reopen_source_closed(e).await.unwrap());
+}
+
+// --- Alerts (specs/1291-alerts, slice 1) ----------------------------------------------------
+
+/// A clock a test moves, in Madrid's winter (UTC+1).
+#[derive(Clone)]
+struct TestClock(std::sync::Arc<std::sync::Mutex<time::UtcDateTime>>);
+
+impl TestClock {
+    fn at(h: u8, m: u8) -> Self {
+        TestClock(std::sync::Arc::new(std::sync::Mutex::new(fri(h, m))))
+    }
+    fn set(&self, h: u8, m: u8) {
+        *self.0.lock().unwrap() = fri(h, m);
+    }
+}
+
+impl hyperme_core::schedule::Zone for TestClock {
+    fn offset_at(&self, _at: time::UtcDateTime) -> time::UtcOffset {
+        time::UtcOffset::from_hms(1, 0, 0).unwrap()
+    }
+}
+
+impl hyperme_core::alerts::PlanTime for TestClock {
+    fn plan_now(&self) -> time::UtcDateTime {
+        *self.0.lock().unwrap()
+    }
+}
+
+fn fri(h: u8, m: u8) -> time::UtcDateTime {
+    time::UtcDateTime::new(day(FRI), Time::from_hms(h, m, 0).unwrap()) - time::SignedDuration::HOUR
+}
+
+fn due_at(title: &str, h: u8, m: u8) -> NewTask {
+    NewTask {
+        due: Some(Due {
+            date: day(FRI),
+            time: Some(Time::from_hms(h, m, 0).unwrap()),
+        }),
+        ..new(title)
+    }
+}
+
+/// The rows as the file has them, read apart from the store: key, state.
+fn alerts_in(path: &Path) -> Vec<(String, String)> {
+    let db = rusqlite::Connection::open(path).unwrap();
+    db.prepare("SELECT key, state FROM alert ORDER BY key")
+        .unwrap()
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect()
+}
+
+fn row(key: String, state: &str) -> (String, String) {
+    (key, state.to_owned())
+}
+
+/// AC-4 (R-14): the first start on a store of the version before lets go what is already past,
+/// and what is still ahead waits.
+#[tokio::test]
+async fn alert_migration_raises_nothing_old() {
+    let path = temp_db("alert_upgrade");
+    let store = SqliteTaskStore::open(&path).unwrap();
+    let old = store.add(due_at("Old", 9, 0)).await.unwrap();
+    let soon = store.add(due_at("Soon", 16, 0)).await.unwrap();
+    drop(store);
+    let db = rusqlite::Connection::open(&path).unwrap();
+    db.execute_batch("DROP TABLE alert; PRAGMA user_version = 15;")
+        .unwrap();
+    drop(db);
+
+    let store = SqliteTaskStore::open(&path).unwrap();
+    let clock = TestClock::at(15, 55);
+    let plan = store.plan_alerts(&[], &clock).unwrap();
+    let open: Vec<_> = hyperme_core::alerts::next(&plan.rows)
+        .iter()
+        .map(|r| (r.key.clone(), r.at))
+        .collect();
+    assert_eq!(
+        open,
+        [(format!("task:{soon}:on-time:2026-11-27T16:00"), fri(16, 0))]
+    );
+    assert_eq!(
+        alerts_in(&path),
+        [
+            row(format!("task:{old}:on-time:2026-11-27T09:00"), "let go"),
+            row(format!("task:{soon}:ahead:2026-11-27T16:00"), "let go"),
+            row(format!("task:{soon}:on-time:2026-11-27T16:00"), "open"),
+        ]
+    );
+}
+
+/// AC-5 (R-16): each write that changes what is wanted leaves the rows right in the same
+/// transaction, with no plan asked for: a to-do added, renamed, moved, done, reopened, dropped and
+/// removed, a mirror changed and closed by its source, a meeting moved and its account deleted.
+#[tokio::test]
+async fn a_write_takes_its_alerts_with_it() {
+    use hyperme_core::connectors::AccountData;
+    use hyperme_core::sync::{Event, EventStore};
+    let path = temp_db("alert_writes");
+    let store = SqliteTaskStore::open(&path).unwrap();
+    let clock = TestClock::at(9, 0);
+    store.plan_alerts_by(std::sync::Arc::new(clock.clone()));
+    let open_now = || -> Vec<String> {
+        alerts_in(&path)
+            .into_iter()
+            .filter(|(_, state)| state == "open")
+            .map(|(key, _)| key)
+            .collect()
+    };
+    let both = |id: TaskId, time: &str| {
+        vec![
+            format!("task:{id}:ahead:2026-11-27T{time}"),
+            format!("task:{id}:on-time:2026-11-27T{time}"),
+        ]
+    };
+    let none: Vec<String> = Vec::new();
+
+    let id = store.add(due_at("Call Ana", 16, 0)).await.unwrap();
+    assert_eq!(open_now(), both(id, "16:00"));
+    let due = |h| TaskUpdate {
+        due: Some(due_at("", h, 0).due),
+        ..TaskUpdate::default()
+    };
+    store.update(id, due(18)).await.unwrap();
+    assert_eq!(open_now(), both(id, "18:00"));
+    store.finish(id, Finish::Done, 1).await.unwrap();
+    assert_eq!(open_now(), none);
+    store.reopen(id).await.unwrap();
+    assert_eq!(open_now(), both(id, "18:00"));
+    assert!(store.finish_open(id, Finish::Dropped, 2).unwrap());
+    assert_eq!(open_now(), none);
+    store.reopen(id).await.unwrap();
+    let clear = TaskUpdate {
+        due: Some(None),
+        ..TaskUpdate::default()
+    };
+    store.update(id, clear).await.unwrap();
+    assert_eq!(open_now(), none, "its time was taken away");
+    store.update(id, due(17)).await.unwrap();
+    store.remove(id).await.unwrap();
+    assert!(alerts_in(&path).is_empty());
+
+    let mirror = |h| NewTask {
+        due: due_at("", h, 0).due,
+        ..issue("9", "Fix the login page")
+    };
+    let id = store.upsert_mirror(mirror(12), None).await.unwrap();
+    assert_eq!(open_now(), both(id, "12:00"));
+    store.upsert_mirror(mirror(13), None).await.unwrap();
+    assert_eq!(open_now(), both(id, "13:00"));
+    store.finish_from_source(id, Finish::Done, 3).await.unwrap();
+    assert_eq!(open_now(), none);
+    assert!(store.reopen_source_closed(id).await.unwrap());
+    assert_eq!(open_now(), both(id, "13:00"));
+    store.upsert_mirror(mirror(13), Some(4)).await.unwrap();
+    assert_eq!(open_now(), none);
+
+    let meeting = |h| Event {
+        account: "google:work".into(),
+        id: "e1".into(),
+        calendar: None,
+        title: "Weekly planning".into(),
+        start: fri(h, 0),
+        end: fri(h, 30),
+        all_day: false,
+        url: None,
+        status: None,
+        organizer: None,
+        attendees: Vec::new(),
+    };
+    let key = |h| {
+        let start = fri(h, 0).unix_timestamp() * 1000;
+        vec![format!("meeting:{start}:join:google:work:e1")]
+    };
+    for h in [10, 11] {
+        store
+            .replace("google:work", fri(0, 0), fri(23, 0), &[meeting(h)])
+            .unwrap();
+        assert_eq!(open_now(), key(h));
+    }
+    store.delete_account("google:work").unwrap();
+    assert_eq!(open_now(), none);
+}
+
+/// AC-1, AC-5 (R-2, R-16): an answer is written and planned in one go, so its *on time* goes with
+/// it; an undo of the tick does not open the answered one again. A removed to-do takes its closed
+/// rows too: the next one may get its id.
+#[tokio::test]
+async fn an_answer_is_kept_until_its_todo_is_removed() {
+    use hyperme_core::alerts::State;
+    let path = temp_db("alert_answer");
+    let store = SqliteTaskStore::open(&path).unwrap();
+    let clock = TestClock::at(9, 0);
+    store.plan_alerts_by(std::sync::Arc::new(clock.clone()));
+    let id = store.add(due_at("Call Ana", 16, 0)).await.unwrap();
+    let ahead = format!("task:{id}:ahead:2026-11-27T16:00");
+    clock.set(15, 51);
+    let closing = [(ahead.clone(), State::Answered, fri(15, 51))];
+    for _ in 0..2 {
+        store.plan_alerts(&closing, &clock).unwrap();
+        assert_eq!(alerts_in(&path), [row(ahead.clone(), "answered")]);
+    }
+    store.finish(id, Finish::Done, 1).await.unwrap();
+    store.reopen(id).await.unwrap();
+    assert_eq!(alerts_in(&path), [row(ahead, "answered")]);
+
+    store.remove(id).await.unwrap();
+    clock.set(15, 52);
+    let next = store.add(due_at("Call Ben", 16, 0)).await.unwrap();
+    assert_eq!(next, id, "SQLite gives the id again");
+    assert_eq!(
+        alerts_in(&path),
+        [
+            row(format!("task:{id}:ahead:2026-11-27T16:00"), "let go"),
+            row(format!("task:{id}:on-time:2026-11-27T16:00"), "open"),
+        ]
+    );
 }

@@ -1,0 +1,234 @@
+//! When HyperMe speaks up on its own (specs/1291-alerts, slice 1): the moments of each to-do with
+//! a time and of each meeting, and what a plan does to those already written down.
+//!
+//! Pure. The store keeps the [`Row`]s and runs [`wanted`] and [`reconcile`] in the transaction of
+//! the write that caused them; the app runs the same two over what it kept in memory while the
+//! store fails.
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+
+use time::{SignedDuration, UtcDateTime};
+
+use crate::schedule::{Zone, local_instant};
+use crate::scheduler::Clock;
+use crate::sync::{Event, Meeting};
+use crate::tasks::{Status, Task, TaskId};
+
+/// A to-do with a time speaks this long before it (R-1).
+pub const DUE_LEAD: SignedDuration = SignedDuration::minutes(10);
+/// A meeting speaks this long before it starts (R-51).
+pub const JOIN_LEAD: SignedDuration = SignedDuration::minutes(2);
+/// A closed row is kept this long (section 5).
+const KEEP_CLOSED: SignedDuration = SignedDuration::days(30);
+
+/// The time and zone a plan is made by: any scheduler clock. The store holds one, so a write plans
+/// in its own transaction.
+pub trait PlanTime: Zone + Send + Sync {
+    fn plan_now(&self) -> UtcDateTime;
+}
+
+impl<C: Clock + Sync> PlanTime for C {
+    fn plan_now(&self) -> UtcDateTime {
+        self.now()
+    }
+}
+
+/// One thing Hyper has to say, as it is wanted now.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Moment {
+    /// What it is about and the time as it was given, never an instant worked out from it: the
+    /// same to-do and hour is the same moment in every zone.
+    pub key: String,
+    pub at: UtcDateTime,
+    /// After this it has nothing to say; `None` waits until it is shown.
+    pub until: Option<UtcDateTime>,
+    /// First planned after its time, it still speaks until this (R-14: a join before the start).
+    late_until: Option<UtcDateTime>,
+}
+
+/// Where a moment written down stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum State {
+    /// Still to come, or waiting.
+    Open,
+    /// The user pressed something about it (R-7).
+    Answered,
+    /// It had its time on screen, or was past before it was ever planned.
+    LetGo,
+}
+
+/// A moment written down (table `alert`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Row {
+    pub key: String,
+    pub at: UtcDateTime,
+    pub until: Option<UtcDateTime>,
+    pub state: State,
+    /// When it was answered or let go.
+    pub closed_at: Option<UtcDateTime>,
+}
+
+/// The key of a to-do's alert ahead, `None` without an hour.
+pub fn ahead_key(task: &Task) -> Option<String> {
+    task_key(task, "ahead")
+}
+
+/// The key of a to-do's alert at its time, `None` without an hour.
+pub fn on_time_key(task: &Task) -> Option<String> {
+    task_key(task, "on-time")
+}
+
+fn task_key(task: &Task, kind: &str) -> Option<String> {
+    let due = task.due?;
+    let time = due.time?;
+    Some(format!(
+        "task:{}:{kind}:{:04}-{:02}-{:02}T{:02}:{:02}",
+        task.id,
+        due.date.year(),
+        u8::from(due.date.month()),
+        due.date.day(),
+        time.hour(),
+        time.minute()
+    ))
+}
+
+/// The key of a meeting's join alert.
+pub fn join_key(meeting: &Meeting) -> String {
+    let start = meeting.start.unix_timestamp_nanos() / 1_000_000;
+    format!("meeting:{start}:join:{}:{}", meeting.account, meeting.id)
+}
+
+/// When a to-do is due, at its local hour in `zone` (R-15).
+pub fn due_at(task: &Task, zone: &dyn Zone) -> Option<UtcDateTime> {
+    let due = task.due?;
+    Some(local_instant(due.date, due.time?, zone))
+}
+
+/// The to-do a moment's key is about.
+pub fn task_of(key: &str) -> Option<TaskId> {
+    key.strip_prefix("task:")?.split(':').next()?.parse().ok()
+}
+
+/// The cached events a plan reads: every meeting that has not ended at `now`, whatever its day.
+/// All-day and cancelled events are left out.
+pub fn meetings_ahead(events: Vec<Event>, now: UtcDateTime) -> Vec<Meeting> {
+    events
+        .into_iter()
+        .filter(|e| !e.cancelled() && !e.all_day && e.end > now)
+        .map(Meeting::from)
+        .collect()
+}
+
+/// The moments that apply to these to-dos and meetings: 10 minutes before a to-do's time (R-1),
+/// at its time unless the one before was answered (R-2), and 2 minutes before a meeting. One
+/// meeting kept by two accounts is one moment.
+pub fn wanted(tasks: &[Task], meetings: &[Meeting], rows: &[Row], zone: &dyn Zone) -> Vec<Moment> {
+    let answered: HashSet<&str> = rows
+        .iter()
+        .filter(|r| r.state == State::Answered)
+        .map(|r| r.key.as_str())
+        .collect();
+    let mut moments = Vec::new();
+    for task in tasks.iter().filter(|t| t.status == Status::Open) {
+        let (Some(due), Some(ahead), Some(on_time)) =
+            (due_at(task, zone), ahead_key(task), on_time_key(task))
+        else {
+            continue;
+        };
+        let silent = answered.contains(ahead.as_str());
+        moments.push(Moment {
+            key: ahead,
+            at: due - DUE_LEAD,
+            until: Some(due),
+            late_until: None,
+        });
+        if !silent {
+            moments.push(Moment {
+                key: on_time,
+                at: due,
+                until: None,
+                late_until: None,
+            });
+        }
+    }
+    // Always the same account's copy, so its key does not depend on the order they were read in.
+    let mut copies: BTreeMap<_, &Meeting> = BTreeMap::new();
+    for meeting in meetings {
+        let copy = copies
+            .entry((meeting.start, &meeting.id))
+            .or_insert(meeting);
+        if meeting.account < copy.account {
+            *copy = meeting;
+        }
+    }
+    moments.extend(copies.into_values().map(|meeting| Moment {
+        key: join_key(meeting),
+        at: meeting.start - JOIN_LEAD,
+        until: Some(meeting.end),
+        late_until: Some(meeting.start),
+    }));
+    moments
+}
+
+/// The rows after a plan at `now` (section 5, "Reconcile"), by time. A moment with no row is
+/// written as open, or as let go when its time has passed (R-14). An open row follows its moment,
+/// and goes with it or once its `until` passes. A closed row is never touched until it goes, 30
+/// days after it closed.
+pub fn reconcile(rows: &[Row], wanted: &[Moment], now: UtcDateTime) -> Vec<Row> {
+    let mut left: HashMap<&str, &Row> = rows
+        .iter()
+        .filter(|r| r.closed_at.is_none_or(|at| now - at < KEEP_CLOSED))
+        .map(|r| (r.key.as_str(), r))
+        .collect();
+    let mut after: Vec<Row> = Vec::with_capacity(wanted.len());
+    for moment in wanted {
+        let state = match left.remove(moment.key.as_str()) {
+            Some(row) if row.state != State::Open => {
+                after.push(row.clone());
+                continue;
+            }
+            // Over: nothing is left to say, whether it was written down or not.
+            _ if moment.until.is_some_and(|until| until <= now) => continue,
+            Some(_) => State::Open,
+            None if moment.at >= now || moment.late_until.is_some_and(|until| now < until) => {
+                State::Open
+            }
+            None => State::LetGo,
+        };
+        after.push(Row {
+            key: moment.key.clone(),
+            at: moment.at,
+            until: moment.until,
+            state,
+            closed_at: (state != State::Open).then_some(now),
+        });
+    }
+    after.extend(
+        left.into_values()
+            .filter(|r| r.state != State::Open)
+            .cloned(),
+    );
+    after.sort_by(|a, b| (a.at, &a.key).cmp(&(b.at, &b.key)));
+    after
+}
+
+/// `rows` with the open one of `key` answered or let go at `now`; a closed one keeps its state.
+pub fn close(rows: &[Row], key: &str, state: State, now: UtcDateTime) -> Vec<Row> {
+    rows.iter()
+        .cloned()
+        .map(|mut row| {
+            if row.key == key && row.state == State::Open {
+                row.state = state;
+                row.closed_at = Some(now);
+            }
+            row
+        })
+        .collect()
+}
+
+/// The open moments, the next one first: what the scheduler's one timer waits for.
+pub fn next(rows: &[Row]) -> Vec<&Row> {
+    let mut open: Vec<&Row> = rows.iter().filter(|r| r.state == State::Open).collect();
+    open.sort_by(|a, b| (a.at, &a.key).cmp(&(b.at, &b.key)));
+    open
+}

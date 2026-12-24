@@ -47,6 +47,7 @@ pub(crate) use hyperme_platform::presence::MacClock as AppClock;
 pub struct Tasks {
     commands: tokio::sync::mpsc::UnboundedSender<hyperme_core::scheduler::Command>,
     store: Arc<SqliteTaskStore>,
+    alerts: Arc<Alerts>,
     rules: DayRules,
     /// Whether daily tasks run: the config loaded at start-up.
     on: bool,
@@ -200,10 +201,12 @@ pub fn start(app: &tauri::AppHandle, presence: hyperme_platform::presence::MacPr
         .unwrap_or_default();
     let (commands, commands_rx) = tokio::sync::mpsc::unbounded_channel();
     let on = should_run_scheduler(loaded.as_deref());
+    let alerts = Arc::new(Alerts::new(store.clone()));
     // The store stays open either way: the connectors keep their counts and cache in it.
     app.manage(Tasks {
         commands,
         store: store.clone(),
+        alerts: alerts.clone(),
         rules,
         on,
     });
@@ -213,6 +216,8 @@ pub fn start(app: &tauri::AppHandle, presence: hyperme_platform::presence::MacPr
         drop(commands_rx);
         return;
     }
+    // From here every write to the store leaves its alerts right (specs/1291-alerts, R-16).
+    store.plan_alerts_by(Arc::new(AppClock));
     let (signals_tx, mut signals) = tokio::sync::mpsc::unbounded_channel();
     // Home's Home page showed Today: what arrived until now is no longer "new" (R-21), the dot
     // goes, and Today's part of the mark on Hyper clears (spec 391, R-13). Its waiting part
@@ -261,9 +266,9 @@ pub fn start(app: &tauri::AppHandle, presence: hyperme_platform::presence::MacPr
                 return;
             }
         };
-        plan_nudges(&app);
         let runner = DailyRunner {
             store: store.clone(),
+            alerts,
             clock: AppClock,
             rules,
             syncer: McpSyncer {
@@ -290,6 +295,7 @@ pub async fn day_card(app: &tauri::AppHandle) -> Result<MorningCard, String> {
     let (store, rules) = state(app)?;
     let runner = DailyRunner {
         store: store.clone(),
+        alerts: tasks_on(app)?.alerts.clone(),
         clock: AppClock,
         rules,
         syncer: McpSyncer {
@@ -377,6 +383,8 @@ pub fn jobs_changed(app: &tauri::AppHandle) {
     let Ok(tasks) = tasks_on(app) else {
         return;
     };
+    // An account removed took its meetings with it (spec 1291, R-16).
+    plan_nudges(app);
     let (commands, store, app) = (tasks.commands.clone(), tasks.store.clone(), app.clone());
     tauri::async_runtime::spawn(async move {
         match job_table(&app, &store).await {
@@ -545,29 +553,30 @@ impl Ui for AppUi {
             crate::pill::OwnCard::nudge(id),
         );
     }
+    fn gone(&self, id: &str) {
+        crate::runtime::withdraw_alert(&self.0, id);
+    }
     fn sync_ended(&self, job: &str) {
         // ⌘R may start again, and an open Calendar reloads (spec 232, R-17, R-19).
         crate::calendar::sync_ended(&self.0, job);
     }
 }
 
-/// Computes the nudges still to come today and hands them to the scheduler. Called at start,
-/// after every job (a sync brings new meetings) and after every change in Home.
+/// Asks the scheduler to plan the alerts again ([`Runner::plan_alerts`]). Called after every job
+/// (a sync brings new meetings), after every change in Home and when an alert left the screen.
 fn plan_nudges(app: &tauri::AppHandle) {
-    let Ok(tasks) = tasks_on(app) else {
-        return;
-    };
-    let (commands, store, rules) = (tasks.commands.clone(), tasks.store.clone(), tasks.rules);
-    tauri::async_runtime::spawn(async move {
-        let now = AppClock.now();
-        let (today, day_began_ms) = today_of(&AppClock, &rules, now);
-        let (Ok(meetings), Ok(snapshot)) = (
-            sync::meetings_on(&*store, today, &AppClock),
-            store.snapshot(today, day_began_ms).await,
-        ) else {
-            return;
-        };
-        let nudges = nudges_for(&meetings, &snapshot, now, &AppClock);
-        let _ = commands.send(hyperme_core::scheduler::Command::SetNudges { nudges });
-    });
+    if let Ok(tasks) = tasks_on(app) {
+        let _ = tasks
+            .commands
+            .send(hyperme_core::scheduler::Command::PlanAlerts);
+    }
+}
+
+/// An alert left the screen, answered or let go (specs/1291-alerts, R-7): it never speaks again,
+/// and answered before its task was due, neither does the one at its time.
+pub(crate) fn alert_left(app: &tauri::AppHandle, key: &str, state: hyperme_core::alerts::State) {
+    if let Ok(tasks) = tasks_on(app) {
+        tasks.alerts.left(key, state, AppClock.now());
+        plan_nudges(app);
+    }
 }

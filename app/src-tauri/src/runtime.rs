@@ -1528,7 +1528,7 @@ fn card_replaced(shared: &mut Shared) -> bool {
 /// changes it (issue 410: decide from the view on screen when acting). Returns the generation it
 /// set when it showed, so what follows acts on this view and no later one (review of PR 446).
 fn show_when(app: &AppHandle, view: View, may: impl FnOnce(&Shared) -> bool) -> Option<u64> {
-    let (generation, was_pill, dropped, sheet_ended, keyboard_back, own) = {
+    let (generation, was_pill, dropped, sheet_ended, keyboard_back, own, held) = {
         let mut shared = lock(app);
         if !may(&shared) {
             return None;
@@ -1557,9 +1557,11 @@ fn show_when(app: &AppHandle, view: View, may: impl FnOnce(&Shared) -> bool) -> 
         let own = shared.own.take();
         // A pill state in the sheet's place (a dictation): what was held has left its mark and
         // does not rise later (review of PR 535).
-        if sheet_ended {
-            shared.held.clear();
-        }
+        let held = if sheet_ended {
+            std::mem::take(&mut shared.held)
+        } else {
+            Vec::new()
+        };
         (
             shared.generation,
             was_pill,
@@ -1567,8 +1569,10 @@ fn show_when(app: &AppHandle, view: View, may: impl FnOnce(&Shared) -> bool) -> 
             sheet_ended,
             keyboard_back,
             own,
+            held,
         )
     };
+    held_dropped(app, &held);
     // A card that rose on its own, replaced before it was answered (spec 391, R-31).
     own_left(app, own.as_ref());
     if sheet_ended {
@@ -1701,9 +1705,29 @@ pub fn rise_on_its_own(app: &AppHandle, card: pill::Card, own: pill::OwnCard) {
     let mark = own.clone();
     // Held (the sheet is open) or refused (a dictation records): it waits as its mark. The
     // decision and `Shared::own` are taken under the lock that shows the card (review of PR 535).
-    if show_card_as(app, card, false, false, Some(own), |_| true, |_| {}) != CardFate::Shown {
-        own_left(app, Some(&mark));
+    match show_card_as(app, card, false, false, Some(own), |_| true, |_| {}) {
+        CardFate::Shown => {}
+        // It may still rise, so an alert's row stays open (spec 1291).
+        CardFate::Held => own_marked(app, &mark),
+        CardFate::Refused => own_left(app, Some(&mark)),
     }
+}
+
+/// Spec 1291, R-16: the alert `key` no longer applies (its task was done, dropped or moved, or its
+/// meeting was): its card leaves the screen or what is held, and leaves no mark.
+pub fn withdraw_alert(app: &AppHandle, key: &str) {
+    let own = pill::OwnCard::nudge(key);
+    let shown = {
+        let mut shared = lock(app);
+        shared.held.retain(|(_, held)| *held != own);
+        // Taken first, so hiding it below marks nothing.
+        let up = shared.own.take_if(|up| *up == own).is_some();
+        up.then_some(shared.generation)
+    };
+    if let Some(generation) = shown {
+        let _ = hide_when(app, |shared| shared.generation == generation);
+    }
+    crate::waiting_mark::answered(app, &own.key);
 }
 
 /// Issue 692: the card that rose on its own under `key` (`pill::OwnCard::alert`) leaves the
@@ -1749,14 +1773,36 @@ enum CardFate {
     Refused,
 }
 
-/// A card that rose on its own left without an answer, or was held: its mark (R-31, R-53).
+/// A card that rose on its own waits as its mark (R-31, R-53).
+fn own_marked(app: &AppHandle, own: &pill::OwnCard) {
+    match own.missed {
+        Some(kind) => crate::waiting_mark::missed(app, &own.key, kind),
+        // Its item already waits elsewhere (a connector's OK): the mark reads it.
+        None => crate::waiting_mark::refresh(app),
+    }
+}
+
+/// A card that rose on its own left without an answer (its time ran out, or something took its
+/// place) or could not show: its mark, and an alert is let go (spec 1291).
 fn own_left(app: &AppHandle, own: Option<&pill::OwnCard>) {
     if let Some(own) = own {
-        match own.missed {
-            Some(kind) => crate::waiting_mark::missed(app, &own.key, kind),
-            // Its item already waits elsewhere (a connector's OK): the mark reads it.
-            None => crate::waiting_mark::refresh(app),
-        }
+        own_marked(app, own);
+        alert_closed(app, own, hyperme_core::alerts::State::LetGo);
+    }
+}
+
+/// How the alert `own` left, if it is one: written down, so it never speaks again (spec 1291).
+fn alert_closed(app: &AppHandle, own: &pill::OwnCard, how: hyperme_core::alerts::State) {
+    if let Some(key) = &own.alert {
+        crate::tasks::alert_left(app, key, how);
+    }
+}
+
+/// Held cards that will not rise any more: they have left their marks (R-53), and the alerts among
+/// them are let go.
+fn held_dropped(app: &AppHandle, held: &[(pill::Card, pill::OwnCard)]) {
+    for (_, own) in held {
+        alert_closed(app, own, hyperme_core::alerts::State::LetGo);
     }
 }
 
@@ -1773,6 +1819,7 @@ fn own_answered(app: &AppHandle, serial: Option<u64>) -> bool {
     };
     if let Some(own) = own {
         crate::waiting_mark::answered(app, &own.key);
+        alert_closed(app, &own, hyperme_core::alerts::State::Answered);
     }
     true
 }
@@ -1787,11 +1834,16 @@ fn rise_held(app: &AppHandle) {
     }
     let now = hyperme_core::scheduler::Clock::now(&crate::tasks::AppClock);
     let now_ms = (now.unix_timestamp_nanos() / 1_000_000) as i64;
+    let mut dropped = held.clone();
     let rises = pill::held_rises(held, now_ms, crate::waiting_mark::is_missed, |server| {
         crate::tasks::needs_ok_now(app)
             .iter()
             .any(|w| format!("{}:{}", w.account, w.server) == server)
     });
+    if let Some((_, own)) = &rises {
+        dropped.retain(|(_, held)| held != own);
+    }
+    held_dropped(app, &dropped);
     if let Some((card, own)) = rises {
         rise_on_its_own(app, card, own);
     }
@@ -2005,9 +2057,11 @@ fn show_card_as(
         );
         // A card in the sheet's place (a command from the ask box): what was held while the
         // sheet was open has left its mark already and does not rise later (review of PR 535).
-        if sheet_ended {
-            shared.held.clear();
-        }
+        let held = if sheet_ended {
+            std::mem::take(&mut shared.held)
+        } else {
+            Vec::new()
+        };
         // Issue 561: an answer card a dictation left on screen, replaced now by another card.
         let answer_gone = if update {
             None
@@ -2038,9 +2092,12 @@ fn show_card_as(
             keyboard_back,
             replaced_own,
             answer_gone,
+            held,
         )
     };
-    let (generation, dropped, sheet_ended, keyboard_back, replaced_own, answer_gone) = generation;
+    let (generation, dropped, sheet_ended, keyboard_back, replaced_own, answer_gone, held) =
+        generation;
+    held_dropped(app, &held);
     // Spec 271, R-20: with Keep chats off its thread goes with the card (its stream stopped
     // above).
     if let Some((thread, _)) = answer_gone {
