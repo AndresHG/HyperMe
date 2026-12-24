@@ -332,7 +332,7 @@ pub enum Step {
     Confirm { plan: Plan, said: Said },
     /// A ticket's preview: ↵ makes it, Esc drops it (R-13, R-16).
     Ticket { plan: TicketPlan, said: Said },
-    /// Saved: ⌘Z undoes it for 5 seconds (R-13, R-15). `confirmed`: after ↵ or a pick.
+    /// Saved: ⌘Z undoes it for 10 seconds (R-13, R-15). `confirmed`: after ↵ or a pick.
     Done {
         undo: Option<Undo>,
         said: Said,
@@ -3250,7 +3250,7 @@ mod tests {
     }
 
     /// Review of PR 365 (AC-13): every way the runtime lets go of a card (Esc, a new dictation
-    /// taking its place, the busy card parked, the done card's five seconds) goes through
+    /// taking its place, the busy card parked, the end of the done card's time) goes through
     /// `dropped`, and each step ends in exactly one row with its outcome; a notice's command
     /// had already ended, so it adds none, nor does a parked card dropped later.
     #[test]

@@ -95,6 +95,10 @@ Not here: the tools a command calls on a connector
   comandos … Y si no, es formato agéntico, igual que cuando le pides algo a Claude". Single tasks first, one card with several changes
   later; it may read everything connected ("Todo lo conectado"), and every change waits for Enter. How is a draft, not approved
   ([spec 922](../../specs/922-hyper-agent/spec.md)); for 0.5.
+- The card of a to-do changed by voice stays 10 s, shown by a thin line that fills along its bottom;
+  the pointer on it stops the time (owner, 24 December 2026,
+  [#1361](https://github.com/AndresHG/hyperme/issues/1361)). One clock, `watch_done_card`, asks
+  `hyperme_core::time_left` what to do and closes that card only.
 
 ## Rules
 

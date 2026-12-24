@@ -64,7 +64,7 @@ EARS form. "The app" is HyperMe on macOS.
   ("Hyper, recuérdame …", "Hyper, apunta …"), the command loop shall add a task with the day,
   due and blockers the user said, resolved to dates in the Mac's local time zone.
 - R-3. When a task is added by voice, the app shall save it at once and show a done card with
-  what was understood (title, day, due, blocked by) and ⌘Z to undo for 5 seconds. It shall not
+  what was understood (title, day, due, blocked by) and ⌘Z to undo for 10 seconds. It shall not
   wait for Enter, because nothing leaves the Mac (decision T-3).
 - R-4. The app shall let the user mark a task done, drop it, change its day or due, rename it
   and change its blockers from Home, from the quick sheet and by voice ("Hyper, done with the
@@ -225,7 +225,7 @@ Each is checked by a test with fakes, unless it says it is measured.
 
 - AC-1. "Hyper, remind me to call the dentist tomorrow at 10" with today Thursday 26 November in
   Europe/Madrid adds a task with day Friday 27 November and due 10:00 local, and a done card
-  shows it with ⌘Z. ⌘Z within 5 s removes it. (R-2, R-3)
+  shows it with ⌘Z. ⌘Z within 10 s removes it. (R-2, R-3)
 - AC-2. "Hyper, send Ana the numbers after the insurance call" with one open task "Call the
   insurance" adds a task blocked by it. With two matching tasks, the card asks which. With none,
   it offers to add "Call the insurance". (R-6, R-9)
@@ -316,7 +316,7 @@ It is three months later and this failed. Why?
 | --- | --- | --- | --- |
 | T-1 | What triggers the morning card | The first time you are at the Mac after 06:00 on a workday, with 09:30 as the latest | Decided by the owner, 26 November 2026: as recommended |
 | T-2 | Evening time | 18:30 on workdays, a setting | Deferred with the evening summary |
-| T-3 | Voice-captured tasks: save at once or wait for Enter | Save at once with ⌘Z for 5 s, since nothing leaves the Mac | Decided by the owner, 26 November 2026: as recommended |
+| T-3 | Voice-captured tasks: save at once or wait for Enter | Save at once with ⌘Z for 10 s, since nothing leaves the Mac | Decided by the owner, 26 November 2026: as recommended, with 5 s; 10 s since 24 December 2026 (issue 1361) |
 | T-4 | Evening summary: local list or a recap by the model | Local list by default; model recap as a switch, off | Deferred with the evening summary (owner, 26 November 2026) |
 | T-5 | When to build | Keep phase 4 for the app, but build the pure core slices (store, dependencies, roll-over, scheduler; tests only, no UI) now, beside phases 1 and 2 | Decided by the owner, 26 November 2026: build core slices 1 to 6 now |
 | T-6 | Dependency model | "Blocked by" links between tasks, a graph without cycles, as Linear and GitHub do; no sub-tasks | Our pick |
