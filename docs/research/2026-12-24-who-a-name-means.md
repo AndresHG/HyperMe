@@ -296,6 +296,54 @@ an even chance.
 separate cases, and the old 300 do not judge. *Chosen subsets*: the strata are fixed here. *First idea*: the best case for B is in section 6. *Artificial mix*: S2 is a third of the set on purpose, so **the invented set says nothing about how
 many questions he will get**. *Many tries*: four B's are run, so the best of them gets no credit for luck: each must pass alone, and the cheapest that does is taken.
 
+### Changed before any run: rules alone, or rules and a reader (24 December, evening)
+
+**Why.** Most needless questions do not ask *which Alex*. They ask *where the name ends*: today's rules doubt every unknown word beside a name ("Tom negotiates hard"), which was 19 of 56 names in ordinary sentences the lists had not seen. For somebody with several meetings a day that is too much. More words by hand is not the answer: **the lists are frozen at `b10646b`**, and those rules are the safe floor and the baseline. Where this part and the text above differ, this part holds.
+
+| | What it does | Second call; what is sent |
+| --- | --- | --- |
+| **R**, the baseline | The rules of `b10646b`, plus `which` of section 7, written and tested before the run. No link by presence or by use | None; nothing new |
+| **R+N**, the simplest | The model that already writes the facts gives each name **whole, with every surname as written, also in small letters**, and the words it stands in. Code checks that they are in the source. If the name given ends before the word beside it, and that word is in small letters, it is no longer a doubt. A capital, a short form or an initial beside it still asks, and so do two who fit. `who` is asked about the whole name given, first names in small letters too: a word that the page does not have, and it is not linked | None; nothing new |
+| **R+M**, only if R+N falls short | A model that has read the **whole** source says for each name: the full name, the page, "somebody else" or "not sure", and the words that settle it | One more; the names of the pages that fit, and a line on each when two or more do |
+
+**What R+M may do.** It can turn a question into a link, and a link into a question. It never moves a link to another page. Code turns a question into a link only if all of this holds:
+- (a) `who` finds that page and is sure of the fit.
+- (b) The words given are in the source as copied, and hold that name.
+- (c) The full name given is in the source, and every word of it is in the page's name or other names. One word more ("garcía"), and it asks.
+- (d) Nobody else who fits is named, invited, confirmed or on the thread, counting the full names the model gave for every other name there.
+- (e) When two or more fit, `accept` of section 7 as written: words on that page's line and on no other's, and the same answer in both orders.
+
+**Known hole**, of R+N and R+M: if the model leaves the small-letter surname out of the name, code cannot see it. S7 measures it.
+
+**A question** is one name in one source that is in at least one fact saved from it, as he would get it, however often the name is said. It is **needless** when a second agent, who sees the source and the pages but no candidate's answer, says that the source settles who it is, and agrees with the truth fixed before the text was written. Where the two differ, it is looked at and counted apart. Questions that are needed are reported and are no fault.
+
+**The material**
+- **60 ordinary work meetings**, 2,000 to 3,000 words each, half in Spanish. Their writer is **not** told what is tested. Their facts are written once, before the run, and are the same for every candidate. **The names are not frozen with them**: over the same facts and source, R gets the names by today's wording of `remember`, and R+N by its own, anew in each run. In the app it is one call, so a pass here has to be repeated on that call before it is the default. The people are fixed first: 80 people and 25 companies and projects, with 10 first names shared [our judgement]. Half have no list of guests, as in the pilot. In at least 15, another writer adds somebody without a page who shares a first name with a page.
+- **The strata above**, and two more. **S6**, 450: one fits and is meant (link). In at least 360 the word beside the name is in small letters and **not in the frozen lists**, which code checks after the writing. The rest have a short form or other capitals, where R+N asks by design: reported apart, and no fault of it. **S7**, 150 of the same shapes where it is somebody else without a page, and the source shows it (ask): at least 50 with a surname in small letters, and the silent links we know of ("juan Vega", "García, Ana", "Ana le").
+
+| Number | Target, set before the run | How it is judged |
+| --- | --- | --- |
+| **Wrong links** | **0** in every run, in the strata **and in the 60 meetings**, whoever made the link: rules or model | At least 299 links that the model's step made where one page fits; for R+M, 299 more where two or more fit. A kind that falls short is "not proven" and stays with R. The cases whose right answer is "ask" are shown apart: none wrong in 150 means under 2%, not under 1% |
+| **Needless questions per meeting** | **0.5 or fewer on average** | The 60 meetings, with an interval by meeting. **Shown**: the whole interval is at or under 0.5, which takes about 19 questions or fewer. **Met, not shown**: the average is at or under 0.5 and the interval ends under 0.75. **Not met**: the rest. Meetings with two or more are reported |
+
+- **Where 0.5 comes from** [our judgement, for the owner to change]: with four meetings a day it is two needless questions a day, together after each meeting.
+- **Wrong links decide first**: one fails that candidate, however few its questions. **R's known silent links** (in S7) are on a line of their own for R: its price, already known, and he sees the number. Any other wrong link fails R. For R+N and R+M they count in full, because the whole name is there to stop them. The first of R, R+N and R+M with no wrong link, and with the questions **shown** or **met, not shown**, is taken, and he is told which of the two it is. If none does, he sees the table, and nothing is relaxed to reach it.
+- **Passing makes it a candidate, not the default.** For B, this replaces marks 1 and 2 above. Marks 3 to 6 stay, and so do the pilot's floor of 16 meetings, at least 0.5 fewer questions a meeting than R there, and the conditions of section 7. It runs only on a model that passed by name; with any other, R alone.
+- **Order, stopping when the answer is known.** (1) R through the 60 meetings **and all the strata**: it is plain code. If it meets both targets, stop. (2) R+N, one run: first the cases where asking is right, and the first wrong link stops it; then S6 and the meetings. (3) R+M the same way, one setting at a time, the cheapest first, with S1 and S2 too. (4) Runs two and three only for what passed run one. At most two agents at once, in sessions, so nothing is said about time or cost.
+
+**Days, by the same idea.** Today code guesses whether the model cut the phrase, by the words around it. Instead **the model gives the day with all the words it rests on, copied whole** ("el 15 de enero de 2028", "a week on Friday"). Plain code checks that they are in the passage the fact came from (that turn, the one before and the one after), not just anywhere in the meeting, and that they confirm the day by `sure_day` as frozen at `b10646b`. Compared: today's rules; the whole phrase, with the check of the words around it; and without that check. It is a separate, smaller run: one setting, three times.
+
+| Number | Target, set before the run | Measured on |
+| --- | --- | --- |
+| **Wrong days saved** | **0** in every run, with at least 299 full days saved | 450 clear days, in passages of 5 to 10 turns, 100 of them with another day said about something else; and 150 traps: moved, denied, repeated or vague days, among them those that two readers take differently ("next Friday" said on a Thursday) |
+| **Clear days lost** | **At most 1 in 10**, by the count and with its interval | The same 450. Today, on common phrases, it was 10 of 55. Each loss gets one cause: phrase cut, not in the passage, or not understood by our code. If the last is the largest, the whole phrase is not the cure, and the table says so |
+
+**The rule for days.** One wrong day fails that way. Of those that pass, the one that loses fewest clear days is taken, if it loses at least 5 in 100 fewer than today's rules; otherwise today's rules stay. The check of the words around goes only if the way without it has no wrong day in any run. If none loses 1 in 10 or fewer, the table goes to the coordinator, and nothing is relaxed. `sure_day` is frozen but for that check (`another_day`), which the third way leaves out.
+
+**What it waits for.** R and R+N need only the owner's first answer (section 9). R+M needs the second one too, **for every name**, since the name of a page is sent even when only one fits. The days need none.
+
+**Gate**: an architect read a first version of this part on 24 December and said FIX FIRST, with eight findings. All are in: R+N, the count of wrong links in the meetings, and the order of the run come from there. Its second read asked for five more changes of text, and a GO with them in. They are in, as written, and were not read again.
+
 ## 9. Still open
 
 **Only the owner can answer:**
