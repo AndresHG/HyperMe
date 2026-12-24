@@ -77,3 +77,7 @@ The model lists corrections and code makes them (`clean.py`), so no word changes
 | `clean-b` | Opus | 8.2% | 7.9% | 11.4% | 442 / 7 |
 
 `clean-b` goes on. A cheap model mends the names on the invitation and little else; whether that is worth a request is a question for the paid part.
+
+## The judging meetings, the free part
+
+On all 16, one run each: 161 items, 56 of them the user's own. Results and what they mean are in [the results page](../../docs/results/2026-12-24-meetings-slice-0.md). Who named the lines did not know who wrote them.

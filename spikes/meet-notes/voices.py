@@ -6,7 +6,7 @@ real mistakes (spec 1293, section 7).
 Files only: nothing is played, no microphone, no permission. `Me` has one voice and `Them` others, each side in
 its own file with silence while the other talks, as the app records. The words go back to the turn they were said
 in, by their time, under the turn's own label, so places/ still serves."""
-import json, pathlib, subprocess, sys, wave
+import json, os, pathlib, subprocess, sys, wave
 import numpy as np
 
 HERE = pathlib.Path(__file__).resolve().parent
@@ -67,6 +67,11 @@ def hear(work, live, db, out, id):
     for side in ("Me", "Them"):
         path = work / f"{id}-{side}-room.wav"
         save(path, room(pcm(work / f"{id}-{side}.wav"), float(db), sum(map(ord, id + side))))
+        if os.environ.get("AAC"):  # bits a second: through the small file the app would keep (spec 6.4)
+            small = path.with_suffix(".m4a")
+            subprocess.run(["afconvert", "-f", "m4af", "-d", "aac", "-b", os.environ["AAC"], str(path), str(small)], check=True)
+            subprocess.run(["afconvert", "-f", "WAVE", "-d", "LEI16@16000", "-c", "1", str(small), str(path)], check=True)
+            small.unlink()
         o = subprocess.run([live, "--pace", "0", f"{'es-ES' if k['lang'] == 'es' else 'en-US'}={path}"], capture_output=True, text=True)
         path.unlink()
         if o.returncode:

@@ -231,10 +231,13 @@ if T-3 shows that an unanswered or refused prompt harms the microphone of the sa
 ### 6.2 From sound to text
 
 During the call, two recognizers give the live text with Apple's fast option. It is for the screen and is not stored. After the call, both files are read again with the default option, and that is the text that stays: on the harder of T-1's two Spanish voices the fast option
-raised words wrong from 8% to 14%. An hour takes about 31 to 38 s in Spanish, by proportion from 24 minutes. Until slice 4 there is no live reading at all, except the 30 seconds of R-19.
+raised words wrong from 8% to 14%. An hour takes about 31 to 38 s in Spanish, by proportion from 24 minutes. Until slice 4 the live text is used only to know whether somebody speaks and for the 30 seconds of R-19; it is not shown.
 
 **Who hears that someone speaks** (R-12's silence, R-19's 30 seconds, R-42). Nothing here does today. Two candidates, both on the Mac: the level of the sound, in plain code, and Apple's own speech detector. Slice 0 (T-12) tries both on 40 clips each of speech, silence with keyboard, and music. Two marks, each to be passed alone: speech is heard in 39 of 40, and silence and music are taken for speech in at most 2 of 40 each. Music matters: with a tab that keeps the microphone and another that plays a song, a detector that
 hears speech in it would let the recording go on until the 2-hour row. If neither passes on music, the 15-minute row asks by time alone, and that goes to the owner. Its cost goes in the hour's budget.
+
+**Settled by slice 0** ([results](../../docs/results/2026-12-24-meetings-slice-0.md)): neither candidate passes, and a third does, Apple's recognizer itself. There is speech in a stretch of 10 seconds when it gives 3 words or more with a mean confidence of 0.6 or more. So from slice 1c on, both recognizers
+run during the call; what they write is not shown before slice 4 and is never stored. Where the recognizer cannot run, the 15-minute row asks by time alone.
 
 If the system refuses a second recognizer, on another Mac, the live window shows the other side only. The reading after the call does one side at a time.
 
@@ -247,7 +250,7 @@ So a bar that looks prudent, such as 0.2, would never warn about an English call
 ### 6.4 Files
 
 While recording: raw 16 kHz, one file per side, with the WAV writer and the repair at launch that dictation has (`history.rs`), its rate made a parameter. 230 MB an hour. After the steps: AAC at 32 kbps, 29 MB an hour. At 8 hours a week for 30 days that is about
-1 GB, against 8 GB raw. Slice 0 reads the same clips from both: AAC stays if words wrong rise by at most 1 point, else a lossless format is measured.
+1 GB, against 8 GB raw. Slice 0 read the same clips from both, with the rule "AAC stays if words wrong rise by at most 1 point": **it stays** (at most 0.8 points more on the mean, in noisy Spanish; the text comes from the raw file anyway).
 
 ### 6.5 When something fails
 
@@ -273,6 +276,7 @@ Weight: **full** ([HOW_WE_DECIDE](../../docs/HOW_WE_DECIDE.md)). This is the pla
 - **Candidates.** (1) No model: words such as "I'll send", with a date, found by code. (2) **Baseline:** `gpt-oss-20b` on Groq, which cleans today. (3) `gpt-oss-120b` on Groq. (4) Claude Haiku 5.5. (5) GPT-6 Luna. (6) Claude Sonnet 5.6. (7) On the Mac: Qwen3 4B, which read a four-minute Spanish text well once.
   (8) Apple's own model, whose window of 4,096 tokens would cut an hour into pieces. Names, prices and API shapes are read again in the providers' pages on the day. Each cheap one is tried with its reasoning levels.
 - **Shapes.** One request, against two (items first, then the summary from them), on the baseline and the best two. Whole meeting against parts of 8,000 to 16,000 tokens.
+  **Changed by the free part (24 December):** two requests bought nothing and are dropped. On Groq's free plan (8,000 tokens a minute, read on 24 December 2026) an hour of 8,500 to 18,000 tokens does not fit in one request, so the parts are of 4,000 tokens, joined by one more request.
 - **Reference.** Invented meetings written from a list of known items, so the answer exists before the text. Not a model's output. For real ones, the owner's own accept, edit and remove.
 - **Data.** 24 invented meetings: 12 in Spanish, 12 in English; 4 of each an hour long; two-person and group calls; with traps ("I could do that", an idea dropped, a changed date, a joke, a planted instruction). Read aloud by synthetic voices and through the real recognizer, so the errors are real. 8 to tune, 16 to judge.
 - **Rule, written before the run.** Out: any item from a planted instruction; more than 2% of shown items invented; a quote check that lets one altered quote through. Then the most of the user's own items found. A difference counts when its interval over meetings excludes zero. On a tie: the cheaper, then the faster.

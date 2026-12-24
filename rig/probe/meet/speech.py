@@ -15,6 +15,7 @@ meet, live, out = sys.argv[1], sys.argv[2], pathlib.Path(sys.argv[3]) / "speech"
 texts, RATE = here.parents[2] / "spikes" / "localmeet" / "live", 16000
 VOICES = {"es": ["Mónica", "Eddy (Español (España))", "Flo (Español (España))", "Reed (Español (España))"],
           "en": ["Samantha", "Daniel", "Karen", "Rishi"]}
+ALONE = bool(os.environ.get("ALONE"))  # the recognizer without the detector
 SINGERS = ["Cellos", "Good News", "Organ", "Bells"]
 LOCALE = {"es": "es-ES", "en": "en-US"}
 
@@ -143,7 +144,7 @@ def clips():
 def hearing():
     files, got = clips(), []
     for lang in ("es", "en"):
-        o = subprocess.run([meet, "hear", LOCALE[lang], "--secs", "900", *[str(f) for f in files if f"-{lang}" in f.stem]], capture_output=True, text=True)
+        o = subprocess.run([meet, "hear", LOCALE[lang], "--secs", "900", *(["--alone"] if ALONE else []), *[str(f) for f in files if f"-{lang}" in f.stem]], capture_output=True, text=True)
         got += [json.loads(l) for l in o.stdout.splitlines()]
     (out / "heard.jsonl").write_text("\n".join(json.dumps(g) for g in got))
     kind = lambda f: pathlib.Path(f).stem.split("-")[0]
@@ -164,10 +165,10 @@ def hearing():
     for line in (-50, -45, -40, -35):
         for need in (10, 30):
             row(f"Level over {line} dB for {need / 10:.0f} s of 10", lambda f: sum(v > line for v in share[f]) >= need)
-    for level in (0, 1, 2):
+    for level in (1,) if ALONE else (0, 1, 2):
         by = {g["file"]: g for g in got if g["ev"] == "heard" and g["level"] == level}
         name = f"Apple's detector, level {level}"
-        for need in (.5, 2):
+        for need in () if ALONE else (.5, 2):
             row(f"{name}, {need} s or more", lambda f: by.get(f, {}).get("speech_secs", 0) >= need)
         if level == 1:
             for need in (1, 3):
@@ -175,9 +176,10 @@ def hearing():
             for sure in (.5, .6, .7, .8):
                 row(f"Recognizer, 3 words or more, confidence {sure}", lambda f: by.get(f, {}).get("words", 0) >= 3 and by[f]["confidence"] >= sure)
     # With the detector beside it, the recognizer refuses a file that has no speech: an answer, not a fault.
+    wanted = (1 if ALONE else 3) * len(files)
     errors = [g for g in got if g["ev"] == "error" and "RecogRejected" not in g["msg"]]
     heard = sum(g["ev"] == "heard" or "RecogRejected" in g.get("msg", "") for g in got)
-    print(f"\nApple's side read {heard} of {3 * len(files)}{'' if heard == 3 * len(files) else ': ITS ROWS ABOVE ARE NOT AN ANSWER'}.")
+    print(f"\nApple's side read {heard} of {wanted}{'' if heard == wanted else ': ITS ROWS ABOVE ARE NOT AN ANSWER'}.")
     print(f"\nErrors: {len(errors)} {errors[:2]}")
 
 

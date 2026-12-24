@@ -11,7 +11,7 @@
 //                                      a stand-in for a call app: opens the microphone, plays a tone
 //   meet record --secs N [--mic] [--tap] [--out DIR] [--skip PID]
 //                                      a stand-in for HyperMe: each side to its own WAV, with levels
-//   meet hear LOCALE FILE...           reads files with Apple's speech detector and recognizer
+//   meet hear LOCALE FILE... [--alone] reads files with Apple's speech detector and recognizer
 //
 // Runs only on a GitHub-hosted macOS runner (the checks of rig/probe/guard.sh).
 
@@ -334,17 +334,19 @@ case "record":
     for s in sides { emit("side", ["side": s.name, "frames": s.frames, "first": s.first ?? -1]) }
 
 case "hear":
-    // Both modules on one analyzer, as the app would: the detector does not run alone.
+    // Apple's detector does not run without the recognizer; `--alone` is the recognizer without it.
+    let alone = flag("--alone")
     let locale = Locale(identifier: args.removeFirst())
-    for level in [SpeechDetector.SensitivityLevel.low, .medium, .high] {
+    for level in alone ? [SpeechDetector.SensitivityLevel.medium] : [.low, .medium, .high] {
         for path in args {
             let words = SpeechTranscriber(locale: locale, transcriptionOptions: [], reportingOptions: [], attributeOptions: [.transcriptionConfidence])
             let detector = SpeechDetector(detectionOptions: .init(sensitivityLevel: level), reportResults: true)
-            let analyzer = SpeechAnalyzer(modules: [detector, words])
+            let analyzer = SpeechAnalyzer(modules: alone ? [words] : [detector, words])
             let file = try AVAudioFile(forReading: URL(fileURLWithPath: path))
             let start = DispatchTime.now().uptimeNanoseconds
             async let heard = { () async throws -> (Double, Int) in
                 var secs = 0.0, n = 0
+                if alone { return (0, 0) }
                 for try await r in detector.results { n += 1; if r.speechDetected { secs += r.range.duration.seconds } }
                 return (secs, n)
             }()
