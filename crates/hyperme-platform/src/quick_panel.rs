@@ -140,7 +140,8 @@ pub mod macos {
             unsafe { hm_panel_focus_box(on) }
         }
 
-        /// The panel is the key window now (false while it is closed).
+        /// The panel is the key window now, or becomes it at the drop of a drag of Hyper (false while it
+        /// is closed).
         pub fn is_key(&self) -> bool {
             // SAFETY: main thread.
             unsafe { hm_panel_is_key() }
