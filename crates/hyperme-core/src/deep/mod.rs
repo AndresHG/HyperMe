@@ -7,6 +7,7 @@ pub mod claude;
 pub mod policy;
 pub mod result;
 pub mod run;
+pub mod servers;
 pub mod web;
 
 /// What decides what a run may do and how it is started, as one number. The runner adds its own

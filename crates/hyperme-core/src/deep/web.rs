@@ -664,6 +664,13 @@ fn runs(sent: &[char]) -> HashSet<&[char]> {
         .collect()
 }
 
+/// Whether a text holds a key its maker marks, or a long random string.
+pub(super) fn holds_key(text: &str) -> bool {
+    // What cannot be decoded whole may hide one.
+    Outgoing::new(&Value::from(text))
+        .is_err_or(|outgoing| outgoing.marked_key() || !outgoing.random().is_empty())
+}
+
 /// Letters of a key or token.
 fn key_letter(c: char) -> bool {
     c.is_ascii_alphanumeric() || "+_=-".contains(c)
