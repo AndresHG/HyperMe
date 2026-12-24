@@ -142,6 +142,14 @@ job "Gate" skipped "" 0 ubuntu-latest; jobs 901 1
 answer 901
 expect 0 "901 --failed --repo owner/name" "two Mac jobs with no runner"
 
+# Issue 1240: a draft's run skips its Mac jobs and its gate is red. Nothing was lost: no re-run.
+fresh; run 921 1; newest 921; green_rest
+job "Rust (macOS)" skipped "" 0 macos-26
+job "App start" skipped "" 0 ubuntu-latest
+job "CI gate" failure "GitHub Actions 5" 4 ubuntu-latest; jobs 921 1
+answer 921
+expect 0 "" "1240 a draft's skipped Mac jobs are not re-run" "no Mac job cancelled before a runner took it"
+
 # T-2 AC-7: a second cancel is not re-run; the workflow fails and names the job.
 fresh; run 902 2; newest 902; green_rest
 job "Native bubble (Swift, macOS)" cancelled "" 0 macos-latest

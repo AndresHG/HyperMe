@@ -132,6 +132,8 @@ release never contains them, and CI checks that (spec 182, R-17). Warnings and e
 
 - Branch from `master`; never commit to `master`. One topic per pull request.
 - Fill in the template, including `## Lessons` ("None" is a valid answer).
+- Keep it in draft while you are still pushing. A draft runs the Linux checks and no Mac job, so
+  its `CI gate` stays red; mark it ready for review to run the full set.
 - Small commits with clear messages. A commit that adds a crate says why it is needed.
 - Anything you defer gets its own issue, linked from `## Not done`.
 

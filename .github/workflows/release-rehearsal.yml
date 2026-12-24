@@ -22,6 +22,8 @@ on:
   # version bump). Its record lines are read by scripts/candidate-record.sh.
   workflow_dispatch:
   pull_request:
+    # Issue 1240: a draft starts no Mac job; marking it ready does (scripts/ci-wiring.sh).
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - .github/workflows/release-rehearsal.yml
       - .github/workflows/update-test.yml
@@ -80,6 +82,7 @@ jobs:
 
   rehearse:
     name: Rehearse the release (macos-26)
+    if: github.event.pull_request.draft != true
     # Apple silicon, as every published archive (docs/RELEASING.md). The image the probe read: a
     # bundle started with `open` has no permission (AC-3 needs the missing ones named).
     runs-on: macos-26
@@ -215,7 +218,7 @@ jobs:
   update:
     name: Update test on the rehearsed archive
     needs: rehearse
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && github.event.pull_request.draft != true }}
     uses: ./.github/workflows/update-test.yml
     with:
       candidate_artifact: rehearsal-candidate
