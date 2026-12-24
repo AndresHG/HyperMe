@@ -95,8 +95,8 @@ public func hmPanelFocusBox(_ on: Bool) {
 }
 
 /// The panel is the key window now, or becomes it at the drop of a drag of Hyper (issue 1266); false
-/// while it is closed or fades out. A dictation's start asks it: the box holds the keyboard only while its panel
-/// is key (review of PR 568, #1107).
+/// while it is closed or fades out. A dictation's start asks it: the box holds the keyboard only
+/// while its panel is key (review of PR 568, #1107).
 @_cdecl("hm_panel_is_key")
 public func hmPanelIsKey() -> Bool {
     MainActor.assumeIsolated { sharedPanelController?.keyOrWaiting == true }
