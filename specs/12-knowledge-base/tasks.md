@@ -70,7 +70,7 @@ wired to the app: these are the core and the store by themselves.
 | AC-6 | What is done to lines, and the private mark | Asking in Learned, asking once about a deleted page, and the suggestion about sick leave. A line deleted on another page is slice 2 |
 | AC-7 | Replace, undo, strike | From Commands and Learned; learning refuses the struck words |
 | AC-9 | All | |
-| AC-10 | The merge, and its undo to the byte when nobody wrote on the page since. After edits no line of the user's is lost or joined to another, and merged lines still on the page are named | The card that shows which lines stayed. Whoever wires it asks for the yes: the store writes any new page it is given |
+| AC-10 | The merge, and its undo to the byte when nobody wrote on the page since. After edits no line of the user's is lost or joined to another, and merged lines still on the page are named, within the limits noted below | The card that shows which lines stayed. Whoever wires it asks for the yes: the store writes any new page it is given |
 | AC-11 | The dictionary's list | A Chat and a cleanup request with names; Forget |
 | AC-14, first half | The mark on the line | The card |
 | AC-2, 8, 12, 13, 22, 33 | | All of it |
@@ -114,11 +114,15 @@ shared address, a company put before a person. Left for the steps that meet them
   (done since). A lone `^` at the end of a new line is dropped. A comment after
   `- Lexi, 'n co # keep` is lost in a merge, though Undo has it. A copy of a private line without its id under History has no mark:
   whatever sends the text of a page, and not its facts, has to check that.
-- **For the card that undoes a merge** (steps 6 and 7). **The card shows what stayed** (`Done::stayed`). Editing a merged
-  line, or typing `## History` above one of Now, refuses the whole undo, and the message names that line. But a merged line that ends under
-  another heading (`## Mine`, `## Notes`), or a "From …" text with one word changed, stays on the page. The undo
-  then names each line that stayed, since the same words, and the same id, are on both pages. Without its "From …" heading, one of the
-  user's own lines with the same words is named too: they cannot be told apart. A line typed below the other page's text ("From …") falls under Now or History when that
+- **For the card that undoes a merge** (steps 6 and 7). **The card shows what stayed** (`Done::stayed`). Editing the words of a merged
+  line, or typing `## History` above one of Now, refuses the whole undo. The store's answer then names only the page; the card has to show
+  the line too. A merged line moved under another heading (`## Mine`, `## Notes`), further in or into a block of code, a copy with its id,
+  a line whose id was rubbed out, and a "From …" text with something changed in it all stay on the page, and the undo names them. **Not
+  named:** a line of the "From …" text whose own words were changed (its heading is named, if it is there); a copy of a fact without its
+  id, or of that text without its heading, when the original was taken away; and what stayed, when the program stops after the last write
+  of the undo and before its answer. **Named although it is the user's own:** a line with the same words, when the merged one was not
+  found (moved, deleted, or already taken away before a stop), and a line that only mentions the id.
+  A line typed below the other page's text ("From …") falls under Now or History when that
   text goes: no word is lost, but under Now a plain note would then become a fact. Leaving the "From …" heading when something of the user's
   follows it would avoid that; it is a choice about behaviour, still to be made. An empty heading can stay when the user typed the same one.
 - **Before learning is wired: whose words are struck.** A fingerprint holds the words and not the page. Deleting "is on leave" from one
