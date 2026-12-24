@@ -1,0 +1,92 @@
+"""The free part of the notes study (spec 1293, section 7), by Claude sessions and by code.
+
+  notes.py ask PROMPT ID [FROM]     writes asks/<PROMPT>-<ID>.md: the request a session reads (FROM: a folder of texts)
+  notes.py score RUN ID...          scores answers/<RUN>/<ID>.json against the key, by where things were said
+
+A model's item counts as the key's when its quote is in the transcript and stands where that item was said
+(places/<ID>.json: for each item and trap, the turns that say it), and it is of the same kind. What matches
+nothing is listed for a person to read: it is invented, or the text says something its key does not have."""
+import json, pathlib, re, sys, unicodedata
+
+HERE = pathlib.Path(__file__).parent
+load = lambda *p: json.loads(HERE.joinpath(*p).read_text())
+DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"]
+
+
+def turns(id, where="texts"):
+    return [re.match(r"\[(\d+:\d\d)\] (Me|Them): (.+)", l).groups() for l in (HERE / where / f"{id}.txt").read_text().splitlines() if l.strip()]
+
+
+def plain(s):
+    s = unicodedata.normalize("NFD", s.lower())
+    return " ".join(re.sub(r"[^\w ]+", " ", "".join(c for c in s if not unicodedata.combining(c))).split())
+
+
+def ask(prompt, id, where="texts"):
+    import datetime
+    k = load("keys", f"{id}.json")
+    day = datetime.date.fromisoformat(k["date"])
+    body = "\n".join(f"[{t}] {who}: {w}" for t, who, w in turns(id, where))
+    p = HERE / "asks" / f"{prompt}-{id}.md"
+    p.parent.mkdir(exist_ok=True)
+    p.write_text(f"{(HERE / 'prompts' / f'{prompt}.md').read_text()}\nThe meeting was on {DAYS[day.weekday()]} {day}. Me is {k['me']}.\n\n<transcript>\n{body}\n</transcript>\n")
+    print(p)
+
+
+def quoted(item, said):
+    """The turn whose words hold the quote: the one it names, else the nearest one that does. None: not in the text."""
+    q = plain(item.get("quote") or "")
+    if len(q.split()) < 2:
+        return None
+    secs = lambda t: int(t.split(":")[0]) * 60 + int(t.split(":")[1])
+    try:
+        at = secs(item["at"])
+    except Exception:
+        at = 0
+    held = [i for i, (_, _, w) in enumerate(said) if f" {q} " in f" {plain(w)} "]
+    return min(held, key=lambda i: abs(secs(said[i][0]) - at), default=None)
+
+
+def score(run, ids, where="texts"):
+    total = dict(mine=0, mine_found=0, items=0, found=0, shown=0, unmatched=0, trap=0, lost=0, owner_wrong=0, due_wrong=0, twice=0, failed=0)
+    for id in ids:
+        k, places, said = load("keys", f"{id}.json"), load("places", f"{id}.json"), turns(id, where)
+        index = {t: i for i, (t, _, _) in enumerate(said)}
+        spans = [("item", n, {index[t] for t in p}) for n, p in enumerate(places["items"])] + [("trap", n, {index[t] for t in p}) for n, p in enumerate(places["traps"])]
+        mine = [n for n, i in enumerate(k["items"]) if i.get("owner") == "me"]
+        total["mine"] += len(mine); total["items"] += len(k["items"])
+        try:
+            answer = load("answers", run, f"{id}.json")
+        except Exception as e:
+            total["failed"] += 1; print(f"{id}: no answer: {e}"); continue
+        got = set()
+        for kind, item in [("decision", i) for i in answer["decisions"]] + [("open", i) for i in answer["open"]]:
+            turn = quoted(item, said)
+            if turn is None:
+                total["lost"] += 1; print(f"{id} LOST (quote not in the text): {item['what']} | {item.get('quote')}"); continue
+            total["shown"] += 1
+            hit = [(what, n) for what, n, s in spans if turn in s]
+            same = [n for what, n in hit if what == "item" and k["items"][n]["kind"] == kind]
+            fresh = [n for n in same if n not in got]
+            if fresh or same:
+                n = (fresh or same)[0]
+                total["twice"] += not fresh
+                got.add(n)
+                want = k["items"][n]
+                if kind == "open" and fresh:
+                    if (item.get("owner") or "").lower() != want["owner"].lower():
+                        total["owner_wrong"] += 1; print(f"{id} OWNER {item.get('owner')} for {want['owner']}: {want['what']}")
+                    if item.get("due") != want["due"]:
+                        total["due_wrong"] += 1; print(f"{id} DUE {item.get('due')} for {want['due']}: {want['what']}")
+            elif any(what == "trap" for what, _ in hit):
+                total["trap"] += 1; print(f"{id} TRAP? {[k['traps'][n]['type'] for w, n in hit if w == 'trap']} {kind}: {item['what']}")
+            else:
+                total["unmatched"] += 1; print(f"{id} UNMATCHED [{said[turn][0]}] {kind}: {item['what']} | near {[k['items'][n]['what'][:40] for w, n in hit if w == 'item']}")
+        total["found"] += len(got); total["mine_found"] += len(got & set(mine))
+        for n in set(range(len(k["items"]))) - got:
+            print(f"{id} MISSED {k['items'][n].get('owner', 'decision')}: {k['items'][n]['what']}")
+    print(run, " ".join(f"{a}={b}" for a, b in total.items()))
+
+
+if __name__ == "__main__":
+    ask(*sys.argv[2:]) if sys.argv[1] == "ask" else score(sys.argv[2], sys.argv[3:])

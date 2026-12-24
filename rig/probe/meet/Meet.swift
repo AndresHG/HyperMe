@@ -11,6 +11,7 @@
 //                                      a stand-in for a call app: opens the microphone, plays a tone
 //   meet record --secs N [--mic] [--tap] [--out DIR] [--skip PID]
 //                                      a stand-in for HyperMe: each side to its own WAV, with levels
+//   meet hear LOCALE FILE...           reads files with Apple's speech detector and recognizer
 //
 // Runs only on a GitHub-hosted macOS runner (the checks of rig/probe/guard.sh).
 
@@ -313,6 +314,41 @@ case "record":
     if let tap { AudioDeviceStop(tap.1, tap.2); AudioDeviceDestroyIOProcID(tap.1, tap.2)
         AudioHardwareDestroyAggregateDevice(tap.1); AudioHardwareDestroyProcessTap(tap.0) }
     for s in sides { emit("side", ["side": s.name, "frames": s.frames, "first": s.first ?? -1]) }
+
+case "hear":
+    // Both modules on one analyzer, as the app would: the detector does not run alone.
+    let locale = Locale(identifier: args.removeFirst())
+    for level in [SpeechDetector.SensitivityLevel.low, .medium, .high] {
+        for path in args {
+            let words = SpeechTranscriber(locale: locale, transcriptionOptions: [], reportingOptions: [], attributeOptions: [.transcriptionConfidence])
+            let detector = SpeechDetector(detectionOptions: .init(sensitivityLevel: level), reportResults: true)
+            let analyzer = SpeechAnalyzer(modules: [detector, words])
+            let file = try AVAudioFile(forReading: URL(fileURLWithPath: path))
+            let start = DispatchTime.now().uptimeNanoseconds
+            async let heard = { () async throws -> (Double, Int) in
+                var secs = 0.0, n = 0
+                for try await r in detector.results { n += 1; if r.speechDetected { secs += r.range.duration.seconds } }
+                return (secs, n)
+            }()
+            async let said = { () async throws -> (Int, [Double]) in
+                var n = 0, sure: [Double] = []
+                for try await r in words.results where r.isFinal {
+                    n += String(r.text.characters).split(separator: " ").count
+                    sure += r.text.runs.compactMap(\.transcriptionConfidence)
+                }
+                return (n, sure)
+            }()
+            do {
+                if let last = try await analyzer.analyzeSequence(from: file) { try await analyzer.finalizeAndFinish(through: last) }
+                else { await analyzer.cancelAndFinishNow() }
+                let (h, w) = try await (heard, said)
+                emit("heard", ["file": path, "level": level.rawValue, "speech_secs": h.0, "results": h.1, "words": w.0,
+                               "confidence": w.1.isEmpty ? 0 : w.1.reduce(0, +) / Double(w.1.count),
+                               "secs": Double(file.length) / file.processingFormat.sampleRate,
+                               "took": Double(DispatchTime.now().uptimeNanoseconds - start) / 1e9])
+            } catch { emit("error", ["at": "hear", "file": path, "msg": "\(error)"]) }
+        }
+    }
 
 default:
     emit("error", ["at": "no such command"]); exit(1)
