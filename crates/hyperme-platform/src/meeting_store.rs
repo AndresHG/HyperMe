@@ -2,8 +2,9 @@
 //! line of the notes and adding its to-do are one transaction. The sound is beside it, in a folder
 //! for each meeting. Portable code: the app passes the paths.
 //!
-//! Forgotten words leave the file too: `secure_delete` overwrites what a change frees, and the
-//! journal is emptied after every deletion.
+//! Forgotten words leave the file too. `secure_delete` overwrites what a change frees, but SQLite
+//! keeps old copies of rows it has moved within the file, so after every deletion the file is
+//! written anew and its journal emptied ([`sweep`]).
 
 use std::collections::BTreeSet;
 use std::fmt::Display;
@@ -120,21 +121,46 @@ fn finished(tx: &Transaction<'_>, run: &Run, state: StepState) -> rusqlite::Resu
     Ok(())
 }
 
-/// Moves the journal into the file and empties it, so that no deleted word stays in it.
-fn empty_journal(db: &Connection) -> Result<(), Error> {
-    let busy: bool = db
-        .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| r.get(0))
+/// Notes, with the deletion itself, that the file has to be swept: a crash or a busy file leaves
+/// it for the next time, at the next launch at the latest.
+fn to_sweep(tx: &Transaction<'_>) -> rusqlite::Result<()> {
+    tx.execute("INSERT OR IGNORE INTO meeting_sweep (id) VALUES (1)", [])?;
+    Ok(())
+}
+
+/// Writes the file anew and empties its journal, if words were deleted since the last time.
+fn sweep(db: &Connection) -> Result<(), Error> {
+    let busy = |e| {
+        failed(format!(
+            "deleted, but old copies may stay until the next launch: {e}"
+        ))
+    };
+    let waiting: bool = db
+        .query_row("SELECT EXISTS (SELECT 1 FROM meeting_sweep)", [], |r| {
+            r.get(0)
+        })
         .map_err(failed)?;
-    if busy {
-        return Err(failed("deleted, but the journal is in use: try again"));
+    if !waiting {
+        return Ok(());
     }
+    db.execute_batch("VACUUM")
+        .map_err(|e| busy(e.to_string()))?;
+    let in_use: bool = db
+        .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| r.get(0))
+        .map_err(|e| busy(e.to_string()))?;
+    if in_use {
+        return Err(busy("somebody else reads the file".into()));
+    }
+    db.execute("DELETE FROM meeting_sweep", [])
+        .map_err(failed)?;
     Ok(())
 }
 
 impl SqliteMeetingStore {
     /// Opens the meetings of the to-dos' database, with their sound under `sound`. Once, at
     /// launch: a step that was running is written down as cut off, and a deletion that was cut
-    /// short is finished.
+    /// short is finished. When that cannot be, the meetings open all the same, and the next launch
+    /// tries again.
     pub fn open(tasks: Arc<SqliteTaskStore>, sound: PathBuf) -> Result<Self, Error> {
         let store = SqliteMeetingStore { tasks, sound };
         {
@@ -146,9 +172,13 @@ impl SqliteMeetingStore {
                 [],
             )
             .map_err(failed)?;
-            empty_journal(&db)?;
+            if let Err(e) = sweep(&db) {
+                tracing::warn!("{e}");
+            }
         }
-        store.finish_deletions()?;
+        if let Err(e) = store.finish_deletions() {
+            tracing::warn!("{e}");
+        }
         Ok(store)
     }
 
@@ -185,17 +215,19 @@ impl SqliteMeetingStore {
         }
     }
 
+    /// Tries every folder, also after one that fails.
     fn finish_deletions(&self) -> Result<(), Error> {
+        let mut done = Ok(());
         let folders = match std::fs::read_dir(&self.sound) {
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
             folders => folders.map_err(failed)?,
         };
         for folder in folders {
             if let Some(id) = folder.map_err(failed)?.file_name().to_str() {
-                self.delete_sound(id)?;
+                done = self.delete_sound(id).and(done);
             }
         }
-        Ok(())
+        done
     }
 }
 
@@ -352,8 +384,8 @@ impl MeetingStore for SqliteMeetingStore {
                 params![id, language],
                 |r| r.get(0),
             )?;
-            // What the user forgot is found by the stretch he named, not by those that overlap
-            // it: or each new reading would forget a little more.
+            // The stretches that `erase` blanked, not those a reading blanked after it: or each
+            // new reading would forget a little more.
             let mut forgotten = tx.prepare(
                 "SELECT EXISTS (SELECT 1 FROM meeting_turn WHERE meeting = ?1 AND side = ?2
                     AND erased = 1 AND start_ms < ?4 AND end_ms > ?3)",
@@ -416,8 +448,10 @@ impl MeetingStore for SqliteMeetingStore {
     fn end_step(&self, run: &Run, state: StepState) -> Result<Saved, Error> {
         self.write(|tx| {
             let saved = may_save(tx, run)?;
-            if saved == Saved::Yes {
-                set_state(tx, run, state)?;
+            match (saved, state) {
+                (Saved::Yes, StepState::Done | StepState::Empty) => finished(tx, run, state)?,
+                (Saved::Yes, _) => set_state(tx, run, state)?,
+                _ => {}
             }
             Ok(saved)
         })
@@ -495,14 +529,15 @@ impl MeetingStore for SqliteMeetingStore {
                 let named = turns.contains(&TurnId(*id));
                 tx.execute(
                     "UPDATE meeting_turn SET raw = '', cleaned = NULL, corrected = NULL,
-                        erased = CASE WHEN ?2 OR erased = 1 THEN 1 ELSE 2 END
+                        erased = CASE WHEN ?2 OR erased != 2 THEN 1 ELSE 2 END
                      WHERE id = ?1",
                     params![id, named],
                 )?;
                 // The line of an accepted to-do stays with no words, so that asking twice gives
                 // the same answer.
                 let mut lines = tx.prepare(
-                    "UPDATE meeting_item SET text = '', due_said = NULL, due_day = NULL
+                    "UPDATE meeting_item SET text = '', owner_said = NULL, recipient_said = NULL,
+                        due_said = NULL, due_day = NULL
                      WHERE state = 'accepted' AND id IN (SELECT item FROM meeting_quote WHERE turn = ?1)
                      RETURNING task",
                 )?;
@@ -522,10 +557,11 @@ impl MeetingStore for SqliteMeetingStore {
             }
             for id in meetings {
                 raise(tx, &MeetingId(id))?;
+                to_sweep(tx)?;
             }
             Ok(accepted)
         })?;
-        empty_journal(&self.tasks.db())?;
+        sweep(&self.tasks.db())?;
         Ok(accepted.into_iter().collect())
     }
 
@@ -547,12 +583,14 @@ impl MeetingStore for SqliteMeetingStore {
                     "INSERT INTO meeting_gone (id, deleted_ms) VALUES (?1, ?2)",
                     params![id.0, now_ms],
                 )?;
+                to_sweep(tx)?;
             }
             Ok(())
         })?;
-        // The sound first: a busy journal must not keep it.
-        self.delete_sound(&id.0)?;
-        empty_journal(&self.tasks.db())
+        // Neither waits for the other: a folder that stays must not keep the words, nor a busy
+        // file the sound.
+        let sound = self.delete_sound(&id.0);
+        sweep(&self.tasks.db()).and(sound)
     }
 }
 

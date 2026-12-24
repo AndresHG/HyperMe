@@ -107,7 +107,7 @@ async fn the_store_uses_wal_and_a_schema_version_and_survives_reopening() {
     // 9 the check-the-date mark (specs/27), 10 people data apart (#353), 11 the untrusted mark
     // on mirrors (#389), 12 the Calendar's index on day and due date (#474), 13 GitHub mirrors
     // keyed by their link (#475), 14 who closed a task, its source or the user (#749, #703),
-    // 15 mail threads hidden by the quick panel's Not now (spec 1049).
+    // 15 mail threads hidden by the quick panel's Not now (spec 1049), 16 meetings (spec 1293).
     assert_eq!(version, 16);
 
     let store = SqliteTaskStore::open(&path).unwrap();

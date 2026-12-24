@@ -345,13 +345,13 @@ fn erase_reaches_every_reading() {
         Saved::WaitsAgain
     );
     let third = place.read(&id, &again);
-    // Only the stretch that was named, not all that the long turn covered.
+    // All that was blanked then, also what only the long turn covered.
     assert_eq!(
         heard(&third),
         [
             (TurnSide::Them, 0, "charlie-three".into(), false),
             (TurnSide::Me, 1_000, String::new(), true),
-            (TurnSide::Me, 10_000, "bravo-three".into(), false),
+            (TurnSide::Me, 10_000, String::new(), true),
         ]
     );
     assert!(!place.on_disk("alpha-three"));
@@ -519,4 +519,180 @@ fn a_deleted_todo_leaves_its_line() {
         .unwrap();
     assert_eq!(place.count("meeting_item WHERE task IS NULL"), 1);
     assert!(place.store.erase(&[read[0].id]).unwrap().is_empty());
+}
+
+/// AC-18: a reading that cuts the turns elsewhere brings no forgotten word back, and the stretch
+/// does not grow with each reading.
+#[test]
+fn a_forgotten_stretch_stays_as_it_was() {
+    let place = Place::new("stretch");
+    let id = place.meeting();
+    let me = |from, to, words| turn(TurnSide::Me, from, to, words);
+    place.read(
+        &id,
+        &[
+            me(0, 10_000, "hello the secret is blue"),
+            me(10_000, 20_000, "next"),
+        ],
+    );
+    let second = place.read(
+        &id,
+        &[
+            me(0, 4_000, "hello the"),
+            me(4_200, 10_000, "secret is blue"),
+        ],
+    );
+    place.store.erase(&[second[1].id]).unwrap();
+    let words = |turns: Vec<Turn>| turns.into_iter().map(|t| t.raw).collect::<Vec<_>>();
+    let third = [
+        me(0, 4_200, "hello the secret"),
+        me(4_200, 9_000, "is blue"),
+        me(9_000, 30_000, "next and on"),
+    ];
+    assert_eq!(words(place.read(&id, &third)), ["", "", ""]);
+    place.store.erase(&[second[1].id]).unwrap();
+    let fourth = [
+        me(0, 10_000, "hello the secret is blue"),
+        me(10_000, 20_000, "next"),
+        me(20_000, 30_000, "on"),
+    ];
+    assert_eq!(words(place.read(&id, &fourth)), ["", "next", "on"]);
+}
+
+/// AC-17: a folder that cannot be deleted keeps no word in the database, and closes nothing.
+#[cfg(unix)]
+#[test]
+fn a_folder_that_stays_keeps_no_words() {
+    use std::os::unix::fs::PermissionsExt;
+    let mut place = Place::new("folder");
+    let id = place.meeting();
+    place.read(&id, &[turn(TurnSide::Me, 0, 1_000, "secret-words")]);
+    let lock = |place: &Place, mode| {
+        std::fs::set_permissions(place.sound(&id), std::fs::Permissions::from_mode(mode)).unwrap();
+    };
+    lock(&place, 0o500);
+    let deleted = place.store.delete(&id, 1);
+    let left = place.on_disk("secret-words");
+    place.relaunch();
+    lock(&place, 0o700);
+    assert!(deleted.is_err(), "it says so");
+    assert!(!left, "the words are still in the file");
+    place.relaunch();
+    assert!(!place.sound(&id).exists());
+}
+
+/// Somebody else reading the file: the words go when they can, at the next launch at the latest.
+#[test]
+fn a_busy_file_is_swept_later() {
+    let mut place = Place::new("busy");
+    let id = place.meeting();
+    place.read(&id, &[turn(TurnSide::Me, 0, 1_000, "secret-words")]);
+    let other = Connection::open(place.dir.join("hyperme.sqlite3")).unwrap();
+    other
+        .execute_batch("BEGIN; SELECT * FROM meeting_turn;")
+        .unwrap();
+    place
+        .store
+        .tasks
+        .db()
+        .busy_timeout(std::time::Duration::from_millis(10))
+        .unwrap();
+    assert!(place.store.delete(&id, 1).is_err(), "it says so");
+    drop(other);
+    place.relaunch();
+    assert!(!place.on_disk("secret-words"));
+}
+
+/// AC-25's ground: a step ended as done is of today's words.
+#[test]
+fn a_step_done_again_is_not_of_older_words() {
+    let place = Place::new("older");
+    let id = place.meeting();
+    let read = place.read(&id, &[turn(TurnSide::Me, 0, 1_000, "words")]);
+    let facts = |state| {
+        let run = place.begin(&id, Step::Facts);
+        assert_eq!(place.store.end_step(&run, state).unwrap(), Saved::Yes);
+        place.step(&id, Step::Facts).from_older_words
+    };
+    assert!(!facts(StepState::Done));
+    assert!(place.store.correct(read[0].id, Some("mine")).unwrap());
+    assert!(facts(StepState::Failed), "a failed one changes nothing");
+    assert!(!facts(StepState::Empty));
+}
+
+/// AC-17 and AC-18 in any order: SQLite leaves old copies of a row where it moves it, so what
+/// matters is the bytes, right after each time. Always the same sequences.
+#[test]
+fn no_order_leaves_forgotten_words() {
+    let mut seed = 1_293_u64;
+    let mut any = move |below: usize| {
+        seed = seed
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        (seed >> 33) as usize % below
+    };
+    let mut left = vec![];
+    for round in 0..40 {
+        let place = Place::new(&format!("order-{round}"));
+        let mut made = 0;
+        let mut words = |length: usize| {
+            made += 1;
+            format!("<{round}-{made}>").repeat(1 + length)
+        };
+        let mut ids = vec![];
+        for _ in 0..12 {
+            if ids.len() < 2 {
+                ids.push(place.meeting());
+            }
+            let at = any(ids.len());
+            let id: MeetingId = ids[at].clone();
+            let turns = place.store.turns(&id).unwrap();
+            let named = match any(5) {
+                _ if turns.is_empty() => {
+                    let new: Vec<_> = (0..1 + any(80) as i64)
+                        .map(|n| turn(TurnSide::Me, n * 1_000, n * 1_000 + 900, &words(any(60))))
+                        .collect();
+                    place.read(&id, &new);
+                    continue;
+                }
+                0 | 1 => {
+                    let run = place.begin(&id, Step::Clean);
+                    let new: Vec<_> = turns.iter().map(|t| (t.id, words(any(60)))).collect();
+                    assert_eq!(place.store.save_cleaned(&run, &new).unwrap(), Saved::Yes);
+                    continue;
+                }
+                2 => {
+                    for _ in 0..10 {
+                        let t = &turns[any(turns.len())];
+                        place.store.correct(t.id, Some(&words(any(60)))).unwrap();
+                    }
+                    continue;
+                }
+                3 => {
+                    let from = any(turns.len());
+                    let named = &turns[from..turns.len().min(from + 5)];
+                    let ids: Vec<_> = named.iter().map(|t| t.id).collect();
+                    place.store.erase(&ids).unwrap();
+                    named
+                }
+                _ => {
+                    place.store.delete(&id, 1).unwrap();
+                    ids.remove(at);
+                    &turns[..]
+                }
+            };
+            let file = std::fs::read(place.dir.join("hyperme.sqlite3")).unwrap();
+            let file = String::from_utf8_lossy(&file);
+            for t in named {
+                let all = [Some(&t.raw), t.cleaned.as_ref(), t.corrected.as_ref()];
+                for words in all.into_iter().flatten().filter(|w| !w.is_empty()) {
+                    let one = words.split_inclusive('>').next().unwrap();
+                    if file.contains(one) {
+                        left.push(one.to_string());
+                    }
+                }
+            }
+        }
+    }
+    assert!(left.is_empty(), "still in the file: {left:?}");
 }

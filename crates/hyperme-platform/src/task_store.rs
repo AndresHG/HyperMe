@@ -218,8 +218,11 @@ const MIGRATIONS: &[&str] = &[
     ) WITHOUT ROWID;",
     // 16: meetings (specs/1293-meetings, section 5; `meeting_store.rs`). The whole form at once,
     // so that the knowledge base reads it with no migration. AUTOINCREMENT: an id that others
-    // point at is never used again. `erased`: 1 the user forgot this turn, 2 it overlaps one.
-    // `IF NOT EXISTS`: as in 15.
+    // point at is never used again. `erased`: 1 blanked when the user forgot it, 2 blank since it
+    // was read, over such a stretch. `owner_said`: a name in the words that is nobody on the list.
+    // `meeting_sweep`: a row while deleted words may still be in the file's unused space.
+    // `IF NOT EXISTS`: as in 15. A later migration that makes `task` anew turns `foreign_keys` off
+    // first, or every `meeting_item.task` is lost.
     "CREATE TABLE IF NOT EXISTS meeting (
         id             TEXT    PRIMARY KEY,
         started_ms     INTEGER NOT NULL,
@@ -285,6 +288,8 @@ const MIGRATIONS: &[&str] = &[
         language  TEXT    NOT NULL,
         owner     INTEGER REFERENCES meeting_person (id) ON DELETE SET NULL,
         recipient INTEGER REFERENCES meeting_person (id) ON DELETE SET NULL,
+        owner_said     TEXT,
+        recipient_said TEXT,
         due_said  TEXT,
         due_day   TEXT,
         notes_run INTEGER NOT NULL,
@@ -320,7 +325,8 @@ const MIGRATIONS: &[&str] = &[
     CREATE TABLE IF NOT EXISTS meeting_gone (
         id         TEXT    PRIMARY KEY,
         deleted_ms INTEGER NOT NULL
-    ) WITHOUT ROWID;",
+    ) WITHOUT ROWID;
+    CREATE TABLE IF NOT EXISTS meeting_sweep (id INTEGER PRIMARY KEY);",
 ];
 
 /// The schema version whose migration leaves old senders whole in `sender_name`, to be split.
