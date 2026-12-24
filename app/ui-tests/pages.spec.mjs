@@ -6861,16 +6861,20 @@ const OTHERS = {
     id: 'linear:team', title: 'Linear · team', label: 'team', features: ['issues'], state: 'Works · not synced yet · tickets to Mobile', destination_label: 'Team', default_destination: 'MOB',
     destinations: [{ id: 'MOB', name: 'Mobile', said: null }, { id: 'WEB', name: 'Web', said: 'the site' }], tools: [read('list_issues'), read('get_user')], tools_verified: false,
   },
-  custom: { id: 'wiki', title: 'Team wiki', label: '', account: false, oauth: false, features: [], state: 'Not signed in', tone: 'warn', tools: [] },
-  // A stopped sync's link waits: signing in comes first.
-  'signed-out': { state: 'Not signed in', tone: 'warn', sync_off: [{ tool: 'search_threads', line: 'Mail is not updating while this is Off.', stopped: true }] },
+  custom: { id: 'wiki', title: 'Team wiki', label: '', account: false, oauth: false, features: [], state: 'Not signed in', tone: 'warn', tools: [], tools_verified: false },
+  // A stopped sync's link waits: signing in comes first. Rust still offers "Default for events".
+  'signed-out': { state: 'Not signed in', tone: 'warn', default_events: googleView().pages[0].default_events, sync_off: [{ tool: 'search_threads', line: 'Mail is not updating while this is Off.', stopped: true }] },
 };
 for (const [name, over] of Object.entries(OTHERS)) {
   test(`connector-page-${name}`, async ({ page }) => {
     const account = await openConnector(page, otherView(over));
     const tickets = name === 'github' || name === 'linear' ? ['Tickets'] : [];
-    expect(await groupsOf(account)).toEqual(['Account', ...tickets, 'Tools']);
-    if (name === 'custom') await expect(account).not.toContainText('For all your');
+    const calendar = name === 'signed-out' ? ['Calendar'] : [];
+    expect(await groupsOf(account)).toEqual(['Account', ...calendar, ...tickets, 'Tools']);
+    if (name === 'custom') {
+      await expect(account).not.toContainText('For all your');
+      await expect(account).toContainText('ames not checked against the live server yet');
+    }
     if (name === 'linear') await expect(account).toContainText('For all your Linear accounts · names not checked against the live server yet');
     await expect(account.getByRole('link', { name: 'See Tools' })).toHaveCount(0);
     await expect(page).toHaveScreenshot(`connector-page-${name}.png`);
