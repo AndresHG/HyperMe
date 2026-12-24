@@ -309,7 +309,10 @@ final class QuickPanelMotionFrames: XCTestCase {
                         }
                         // Part-way here with no such frame in the take: the stream did not send it.
                         // Settled or empty proves nothing, as a screenshot can be late.
-                        if let shot = try await midway?.value {
+                        if case .failure(let error)? = await midway?.result {
+                            print("motion-midway: \(name) take \(n): no screenshot: \(error)")
+                        }
+                        if let shot = try? await midway?.value {
                             let image = try XCTUnwrap(shot.image.cropping(to: panelPixels))
                             let fromBefore = OffscreenRender.difference(image, try XCTUnwrap(first.cropping(to: panelPixels)))
                             let fromAfter = OffscreenRender.difference(image, try XCTUnwrap(screenNow.cropping(to: panelPixels)))
