@@ -1957,28 +1957,42 @@ fn with_nobody_listening_only_the_clock_and_the_call_ask() {
 
 // --- Voices without words (R-53 with no recognizer) ---------------------------------------
 
-/// AC-37 with voices only: the notice at 2 minutes, the end at 5. Nobody recognizes words, so none
-/// can be pending and put the end off.
+/// AC-37 with voices only: the notice at 2 minutes, the end at 5. A voice begun before the end and
+/// not yet confirmed is waited for, 2 minutes at most.
 #[test]
 fn voices_alone_close_a_start_with_nobody() {
+    let side = Side::Me;
     for kind in [Kind::Call, Kind::Room] {
         let mut rig = Rig::nobody_with(Hearing::Voices, kind);
         rig.quiet(s(129));
         assert_eq!(rig.card, None);
         rig.quiet(s(130));
         assert_eq!(rig.kind(), Some(CardKind::NobodyYet), "{kind:?}");
-        rig.quiet(s(300));
-        rig.raw(
-            s(300),
-            Event::Pending {
-                side: Side::Me,
-                from: Some(s(299)),
-            },
-        );
         rig.quiet(s(309));
         assert_eq!(rig.meeting.state(), State::Recording);
         rig.quiet(s(310));
         rig.assert_closed(Why::NobodyHeard, s(310));
+
+        let begun = || {
+            let mut rig = Rig::nobody_with(Hearing::Voices, kind);
+            rig.quiet(s(308));
+            let from = Some(s(308));
+            rig.raw(s(308), Event::Pending { side, from });
+            rig.quiet(s(312));
+            assert_eq!(rig.meeting.state(), State::Recording, "{kind:?}");
+            rig
+        };
+        let mut rig = begun();
+        let until = s(312);
+        rig.raw(until, Event::Heard { side, until });
+        rig.quiet(s(440));
+        assert_eq!((rig.card, rig.meeting.state()), (None, State::Recording));
+
+        let mut rig = begun();
+        rig.quiet(s(429));
+        assert_eq!(rig.meeting.state(), State::Recording);
+        rig.quiet(s(430));
+        rig.assert_closed(Why::NobodyHeard, s(430));
     }
 }
 

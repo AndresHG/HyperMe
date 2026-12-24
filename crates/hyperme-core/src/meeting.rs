@@ -103,7 +103,7 @@ pub enum Hearing {
     /// (R-53), and used for nothing after the first voice: one that misses soft voices must not
     /// end a real meeting later.
     Voices,
-    /// A recognizer: every row about silence runs (R-12), and words may be pending (6.2).
+    /// A recognizer: every row about silence runs (R-12).
     Words,
 }
 
@@ -228,7 +228,8 @@ pub enum Event {
         side: Side,
         until: At,
     },
-    /// The start of the words that are still being recognized; `None`: there are none. To be told,
+    /// The start of the words that are still being recognized, or of a voice that a detector has
+    /// not confirmed yet; `None`: there are none. To be told,
     /// like [`Event::CannotHear`], before the tick of the same moment: these rules cannot wait for
     /// what they have not been told.
     Pending {
@@ -541,9 +542,7 @@ impl Meeting {
                 }
             }
             Event::Pending { side, from } => {
-                if let Phase::Recording(r) = &mut self.phase
-                    && r.hearing == Hearing::Words
-                {
+                if let Phase::Recording(r) = &mut self.phase {
                     match from {
                         // Older words are of the meeting before.
                         Some(from) if from < r.yes => None,
