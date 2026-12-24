@@ -510,7 +510,8 @@ symbols, and `release_build.rs` on the feature. What differs from the design is 
 sets the clock of the daily tasks, the scheduler and the runtime ahead and posts a wake, so no test
 waits for real minutes; `POST /rig/task-store-fault/<on|off>` makes every read and write of the task
 store fail. Both are in `rig/clock.rs`. In a release the app's clock (`tasks::AppClock`) is `MacClock`
-itself. Voice commands, mail, Chat and Calendar's page still read the real clock.
+itself. Everything else (voice commands, mail, Chat, Calendar, the event card, connector settings, the
+pages) still reads the real clock, and a clock set back plans again what it already showed.
 
 **End to end** (spec 671 slice 7, T-6): the workflow `e2e.yml` builds the rig build with the
 end-to-end driver's two plugins (`tauri-plugin-wdio` and `-webdriver` 1.5.1, behind `rig`,

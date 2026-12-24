@@ -9,6 +9,11 @@ use hyperme_platform::presence::MacClock;
 use serde_json::json;
 use time::{Duration, UtcDateTime, UtcOffset};
 
+/// Held by each test that moves a clock `runtime::unix_ms` reads: the rig's tests are threads of one
+/// process.
+#[cfg(test)]
+pub(super) static MOVING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 /// How far ahead of the Mac's clock [`RigClock`] runs, in milliseconds.
 static AHEAD: AtomicU64 = AtomicU64::new(0);
 
@@ -46,8 +51,10 @@ impl Clock for RigClock {
 /// - `POST /rig/clock/<ms>`: sets [`RigClock`] that many milliseconds ahead of the Mac's clock (0
 ///   sets it back), then posts the wake, which reaches the scheduler and Hyper through the one
 ///   presence stream. 202, `{"clock_ahead": <ms>}`; 400 when `<ms>` is not a whole number up to 31
-///   days, 503 before the app listens. It moves the daily tasks and the runtime, not the clocks that
-///   voice commands, mail, Chat and Calendar's page read. `/rig/clock-ahead/` moves only
+///   days, 503 before the app listens. It moves the daily tasks and the runtime; everything else
+///   (voice commands, mail, Chat, Calendar, the event card, connector settings, the pages) reads the
+///   real clock. Move it only forward while a start's tests need its alerts: set back, a nudge
+///   already shown is planned again, and a job run ahead of time waits for its later hour. `/rig/clock-ahead/` moves only
 ///   `runtime::unix_ms`, sends nothing, and adds to this one there.
 /// - `POST /rig/task-store-fault/<on|off>`: every read and write of the app's task store fails, or
 ///   works again with what it held. 202, `{"task_store_fails": …}`; 400 for any other state, 503
@@ -108,10 +115,10 @@ mod tests {
     }
 
     /// Spec 1291 slice 1a: a move reaches everything that reads the app's clock, the wait of the
-    /// scheduler and the runtime's milliseconds among them, and 0 sets it back. One minute, so the
-    /// other tests of this process, which share the clock, do not notice.
+    /// scheduler and the runtime's milliseconds among them, and 0 sets it back.
     #[test]
     fn a_move_reaches_the_scheduler_and_the_runtime() {
+        let _moving = MOVING.lock().unwrap_or_else(|p| p.into_inner());
         let tokio = tokio::runtime::Builder::new_current_thread()
             .enable_time()
             .build()

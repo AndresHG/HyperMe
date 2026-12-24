@@ -2916,10 +2916,10 @@ reasoning = ["off"]
 
     /// #1142: `POST /rig/clock-ahead/<ms>` moves the app's wall clock ahead by that much and 0
     /// sets it back; anything but a whole number of milliseconds up to a day is refused. The clock
-    /// is the process's own: nextest gives each test its process, and no other test of the `rig`
-    /// feature reads `unix_ms` against the real time (review of #1175).
+    /// is the process's own, so a test that moves it holds `clock::MOVING` (review of #1322).
     #[test]
     fn the_rig_sets_the_wall_clock_ahead() {
+        let _moving = clock::MOVING.lock().unwrap_or_else(|p| p.into_inner());
         let before = crate::runtime::unix_ms();
         let (status, body) =
             panel_request("POST /rig/clock-ahead/3600000 HTTP/1.1\r\n\r\n", None).unwrap();
