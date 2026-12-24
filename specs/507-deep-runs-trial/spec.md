@@ -1244,6 +1244,7 @@ server already runs its command on this Mac, before any tool is called; Claude C
   > **notes** runs a program: `npx` `-y` `notes-server`
   > **wiki** connects to: `https://wiki.example/mcp`
   > Not used: **db** needs a key. Nor any server you added to Claude Code for this project only: HyperMe doesn't read that file
+  > If you turned one of these off in your own Claude Code settings, HyperMe can't tell
   >
   > A program can do anything you can do on this Mac, as soon as it starts. HyperMe decides which of its tools the agent may use, but can't see
   > or stop what the program does by itself.
@@ -1285,7 +1286,9 @@ server already runs its command on this Mac, before any tool is called; Claude C
    teaches pressing `A` without reading. It is the trust he gives in any session he opens there.
 3. **It does not take away a permission the user gave the program itself.** HyperMe's own microphone and Accessibility permissions do not reach it, once
    runs start as R-72 says (section 8, AC-85). The program may then ask for one in its own name.
-4. **Many servers will offer nothing:** those whose author did not write the declaration, and those that need a key. The trial counts both.
+4. **It does not know what the user turned off elsewhere.** HyperMe reads the project's own settings (R-61), not `~/.claude/settings.json`,
+   which can hold keys. A server turned off or blocked only there still shows on the card, which says so, and nothing of it starts without `A` (coordinator, 24 December 2026).
+5. **Many servers will offer nothing:** those whose author did not write the declaration, and those that need a key. The trial counts both.
 
 **O-14 (approved, 24 December 2026: "Sí, por ahora"). What the trial leaves out,** with the card saying which and why: servers that need a key or a
 sign-in, and those he added to Claude Code for one project with a plain `claude mcp add`. These last are in Claude Code's private file, which can hold keys and
@@ -1301,7 +1304,7 @@ kind reaches a run as it does today (O-1).
 - **AC-81 (S).** A tool that declares nothing, one that declares a write, one added during the run, and every tool when the status answer is missing or unreadable are refused and shown; one declared read-only shows the card on every call. (R-69 to R-71)
 - **AC-82 (S).** A write verb declared read-only is refused. (R-70)
 - **AC-83 (S).** No command, address or key of a server reaches a log, a trace or the store; the copy is gone once the servers have started, and after a stop or a crash. An unexpected server ends the run before any mail is written. (R-62, R-69)
-- **AC-84 (contract check, before the slice is built).** On the real program: `mcp_status` answers before the first message, says which `source` a server of `--mcp-config` has, names each tool as a call does or in a way HyperMe can match, and tells a declared tool from an undeclared one; a relative command starts in the project's folder; removing the copy after the start breaks nothing. If the first fails, R-69 needs a new design. (R-62, R-69)
+- **AC-84 (contract check, before the slice is built).** **Held on Claude Code 2.1.352 on 24 December, before slice 4's runner let go; asked again in slice 4's own check.** On the real program: `mcp_status` answers before the first message, says which `source` a server of `--mcp-config` has, names each tool as a call does or in a way HyperMe can match, and tells a declared tool from an undeclared one; a relative command starts in the project's folder; removing the copy after the start breaks nothing. If the first fails, R-69 needs a new design. (R-62, R-69)
 - **AC-85 (before the slice is built).** On a test copy that holds the microphone and Accessibility permissions, a program started as a run would start it has neither. If it has, this slice is blocked until a run can start without them. (section 8) **Answered 24 December: it has both, and one that is let go has neither, on a throwaway app on macOS 26.7.3. The slice waits for AC-88.**
 - **AC-86 (S).** A long command, a line break, an invisible character and a false "connects to" line inside an argument all show as what they are. The card of a call names where it goes, and offers no `A` for a call to a program that holds an email address of the thread. A double Enter answers nothing. (R-65, R-71)
 

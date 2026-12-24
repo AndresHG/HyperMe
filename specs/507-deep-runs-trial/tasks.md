@@ -259,17 +259,17 @@ live checks cover. For the owner, on his day: idle memory and CPU with the switc
   for), `crates/hyperme-core/src/mail/deep/servers.rs` (the card's words); then the adapter, the policy, the runner, the card and its key.
 - **First failing test:** `deep::servers::tests::a_server_with_a_key_is_left_out` (AC-80).
 - **In three parts.** (1) The contract check asks what a server declares (AC-84). (2) The rules and the words that need nothing of
-  Claude Code: R-61 to R-64, the text a kept yes is for (R-66), the words of R-65 and R-67. (3) What waits for AC-84 on the real
-  program: reading the declaration before the mail is given (R-69), the stricter rule for every server (R-70), a call's card (R-71),
+  Claude Code: R-61 to R-64, the text a kept yes is for (R-66), the words of R-65 and R-67. (3) What is left:
+  reading the declaration before the mail is given (R-69), the stricter rule for every server (R-70), a call's card (R-71),
   reading the project's files, writing and removing the copy, keeping the answers, the card's keys. Nothing uses part 2 until then.
+  The five questions of part 1 held on the real program on 24 December and are now in slice 4's check, so its one run asks them again.
 - **Reuse:** `looks_like_key` (R-14a) and `shown_exactly` (R-31a), as they are. No crate reads this file format; `serde_json` and `url` do the rest.
 - **Defaults chosen here, for the owner to veto:** a card that comes back for a new or changed server says "Sample has 1 new or changed
   tool server"; a project whose settings can't be read whole, or hold `deniedMcpServers` or `allowedMcpServers`, gives no server at all.
 - **Its reviews [24 Dec]:** two security passes by reading, both FIX FIRST: a key inside JSON passed for text, a left-out server's
   name could write the card's own words, more variables change what a program loads. All fixed, each with a test.
-- **Open, for part 3:** a server turned off in the user's own `~/.claude/settings.json` is still offered on the card, since HyperMe
-  does not open that file. For a project that is a folder inside a repository, Claude Code may keep `settings.local.json` at the
-  repository's root: find out before reading it (with AC-84).
+- **Open, for part 3:** for a project that is a folder inside a repository, Claude Code may keep `settings.local.json` at the
+  repository's root: find out before reading it.
 
 ### 8 and 9
 

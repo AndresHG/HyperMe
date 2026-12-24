@@ -10,6 +10,10 @@ use crate::deep::servers::{Left, Reach, Server};
 pub const NOT_READ: &str = "Nor any server you added to Claude Code for this project only: \
     HyperMe doesn't read that file";
 
+/// Said under the servers it asks about: his own settings are not opened either.
+pub const CANT_TELL: &str =
+    "If you turned one of these off in your own Claude Code settings, HyperMe can't tell";
+
 /// What a yes means (R-65). HyperMe never calls a command safe.
 pub const A_PROGRAM_CAN: &str = "A program can do anything you can do on this Mac, as soon as it \
     starts. HyperMe decides which of its tools the agent may use, but can't see or stop what the \
