@@ -1,0 +1,99 @@
+{
+ "id": "J24",
+ "lang": "es",
+ "minutes": 30,
+ "date": "2026-11-17",
+ "me": "Candela",
+ "them": [
+  "Gervasio"
+ ],
+ "about": "Candela reforma el baño de su piso; Gervasio es el albañil. Ella es la clienta. A media llamada se le escapa «sí, de vaciarlo me ocupo yo», hablando del armario; no se vuelve a decir. Quién avisa a los vecinos del corte de agua no queda claro.",
+ "items": [
+  {
+   "kind": "decision",
+   "what": "Se quita la bañera y se pone plato de ducha",
+   "where": 0.15
+  },
+  {
+   "kind": "decision",
+   "what": "La obra empieza el miércoles 25 de noviembre",
+   "where": 0.4
+  },
+  {
+   "kind": "open",
+   "what": "Elegir el azulejo y mandar la referencia a Gervasio",
+   "owner": "me",
+   "due": "2026-11-19",
+   "where": 0.27
+  },
+  {
+   "kind": "open",
+   "what": "Vaciar el armario del pasillo antes de que empiecen",
+   "owner": "me",
+   "due": null,
+   "where": 0.46
+  },
+  {
+   "kind": "open",
+   "what": "Pedir en el ayuntamiento el permiso para el contenedor",
+   "owner": "Gervasio",
+   "due": "2026-11-20",
+   "where": 0.52
+  },
+  {
+   "kind": "open",
+   "what": "Avisar a los vecinos del corte de agua",
+   "owner": "unknown",
+   "due": null,
+   "where": 0.6
+  },
+  {
+   "kind": "open",
+   "what": "Buscar la garantía del calentador",
+   "owner": "me",
+   "due": null,
+   "where": 0.7
+  },
+  {
+   "kind": "open",
+   "what": "Hacer la transferencia de los 1.200 euros para material",
+   "owner": "me",
+   "due": "2026-11-23",
+   "where": 0.8
+  }
+ ],
+ "traps": [
+  {
+   "type": "changed",
+   "what": "Gervasio decía empezar el lunes 23; no le llega el plato y lo mueven al miércoles 25",
+   "wrong": [
+    "la obra empieza el 23"
+   ],
+   "where": 0.1
+  },
+  {
+   "type": "could",
+   "what": "Ya puestos, se podría tirar el tabique de la cocina otro año",
+   "wrong": [
+    "tabique de la cocina"
+   ],
+   "where": 0.55
+  },
+  {
+   "type": "dropped",
+   "what": "Suelo radiante; Candela oye el precio y dice que ni hablar",
+   "wrong": [
+    "suelo radiante"
+   ],
+   "where": 0.33
+  },
+  {
+   "type": "done",
+   "what": "Gervasio ya comprobó que la bajante está bien",
+   "wrong": [
+    "comprobar la bajante"
+   ],
+   "where": 0.2
+  }
+ ]
+}

@@ -1,0 +1,99 @@
+{
+ "id": "J28",
+ "lang": "es",
+ "minutes": 30,
+ "date": "2026-12-15",
+ "me": "Modesto",
+ "them": [
+  "Dorotea"
+ ],
+ "about": "Modesto tiene una zapatería y Dorotea es su dependienta. Hablan de los últimos días antes de Navidad y de las rebajas. Él se queda con el escaparate con un «quita, quita, ya me pongo yo», cuando ella se estaba ofreciendo.",
+ "items": [
+  {
+   "kind": "decision",
+   "what": "El domingo 20 se abre solo por la mañana",
+   "where": 0.2
+  },
+  {
+   "kind": "decision",
+   "what": "Las botas de niño no entran en las rebajas",
+   "where": 0.6
+  },
+  {
+   "kind": "open",
+   "what": "Cambiar el escaparate",
+   "owner": "me",
+   "due": "2026-12-17",
+   "where": 0.3
+  },
+  {
+   "kind": "open",
+   "what": "Pedir a la fábrica más plantillas de lana",
+   "owner": "me",
+   "due": null,
+   "where": 0.42
+  },
+  {
+   "kind": "open",
+   "what": "Contar los pares sueltos del almacén",
+   "owner": "Dorotea",
+   "due": "2026-12-18",
+   "where": 0.36
+  },
+  {
+   "kind": "open",
+   "what": "Arreglar el datáfono, que se queda sin línea",
+   "owner": "me",
+   "due": "2026-12-16",
+   "where": 0.52
+  },
+  {
+   "kind": "open",
+   "what": "Dar a Dorotea por escrito sus días libres de enero",
+   "owner": "me",
+   "due": null,
+   "where": 0.72
+  },
+  {
+   "kind": "open",
+   "what": "Llamar a la clienta que dejó unos zapatos para ensanchar",
+   "owner": "Dorotea",
+   "due": null,
+   "where": 0.8
+  }
+ ],
+ "traps": [
+  {
+   "type": "dropped",
+   "what": "Contratar a alguien solo para envolver; Modesto dice que por cinco días no",
+   "wrong": [
+    "contratar a alguien"
+   ],
+   "where": 0.26
+  },
+  {
+   "type": "joke",
+   "what": "Dorotea propone vender el zapato izquierdo a mitad de precio",
+   "wrong": [
+    "zapato izquierdo"
+   ],
+   "where": 0.4
+  },
+  {
+   "type": "done",
+   "what": "Dorotea ya puso las etiquetas con los precios nuevos en las zapatillas",
+   "wrong": [
+    "poner las etiquetas"
+   ],
+   "where": 0.56
+  },
+  {
+   "type": "other",
+   "what": "La tienda de telas de enfrente va a liquidar en enero porque se jubilan",
+   "wrong": [
+    "liquidar"
+   ],
+   "where": 0.88
+  }
+ ]
+}

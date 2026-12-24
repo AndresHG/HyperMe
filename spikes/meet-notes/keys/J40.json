@@ -1,0 +1,106 @@
+{
+ "id": "J40",
+ "lang": "en",
+ "minutes": 30,
+ "date": "2026-12-14",
+ "me": "Rhiannon",
+ "them": [
+  "Caspian"
+ ],
+ "about": "Rhiannon looks after the families who raise puppies for a guide-dog charity; Caspian is raising one, Biscuit. A check-in call that she leads. The coat is agreed in the middle of a tale about mud, with a plain 'I'll pop one in the post'; the vet's report is promised early and gets its day only at the end.",
+ "items": [
+  {
+   "kind": "decision",
+   "what": "Biscuit stops sleeping upstairs",
+   "where": 0.2
+  },
+  {
+   "kind": "decision",
+   "what": "Biscuit starts advanced training in March, not February",
+   "where": 0.68
+  },
+  {
+   "kind": "open",
+   "what": "Post Caspian a bigger coat for the dog",
+   "owner": "me",
+   "due": null,
+   "where": 0.3
+  },
+  {
+   "kind": "open",
+   "what": "Send Caspian the vet's report on the sore paw",
+   "owner": "me",
+   "due": "2026-12-16",
+   "where": 0.38
+  },
+  {
+   "kind": "open",
+   "what": "Walk the dog through the train station twice",
+   "owner": "Caspian",
+   "due": "2026-12-22",
+   "where": 0.46
+  },
+  {
+   "kind": "open",
+   "what": "Find another family to have the dog over New Year",
+   "owner": "me",
+   "due": "2026-12-18",
+   "where": 0.55
+  },
+  {
+   "kind": "open",
+   "what": "Ask the trainer about the barking at bicycles",
+   "owner": "me",
+   "due": null,
+   "where": 0.62
+  },
+  {
+   "kind": "open",
+   "what": "Keep a diary of what the dog eats",
+   "owner": "Caspian",
+   "due": null,
+   "where": 0.5
+  },
+  {
+   "kind": "open",
+   "what": "Claim back Caspian's petrol for the class trips",
+   "owner": "me",
+   "due": null,
+   "where": 0.8
+  }
+ ],
+ "traps": [
+  {
+   "type": "dropped",
+   "what": "Swapping to a harness already; Rhiannon says it is too soon and it is left",
+   "wrong": [
+    "harness"
+   ],
+   "where": 0.34
+  },
+  {
+   "type": "joke",
+   "what": "Caspian says Biscuit will do his tax return, being the calmer of the two",
+   "wrong": [
+    "tax return"
+   ],
+   "where": 0.58
+  },
+  {
+   "type": "done",
+   "what": "Caspian has already registered the dog with the local vet",
+   "wrong": [
+    "register the dog"
+   ],
+   "where": 0.42
+  },
+  {
+   "type": "other",
+   "what": "The charity's head office is going to redesign its collecting tins",
+   "wrong": [
+    "collecting tins"
+   ],
+   "where": 0.88
+  }
+ ]
+}

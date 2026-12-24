@@ -1,0 +1,117 @@
+{
+ "id": "J31",
+ "lang": "en",
+ "minutes": 30,
+ "date": "2026-10-21",
+ "me": "Lysander",
+ "them": [
+  "Beatrix",
+  "Rufus"
+ ],
+ "about": "Lysander is stage manager of an amateur theatre group; Beatrix directs and Rufus builds the sets. Three weeks before they open. Rufus offers to borrow the sofa, then his van fails him and Lysander says he'll do it. Nobody ends up with the programme notes.",
+ "items": [
+  {
+   "kind": "decision",
+   "what": "The interval comes after the second act, not the first",
+   "where": 0.2
+  },
+  {
+   "kind": "open",
+   "what": "Collect the green sofa from the charity shop",
+   "owner": "me",
+   "due": "2026-10-27",
+   "where": 0.35
+  },
+  {
+   "kind": "open",
+   "what": "Mark the furniture positions on the floor with tape",
+   "owner": "me",
+   "due": null,
+   "where": 0.42
+  },
+  {
+   "kind": "open",
+   "what": "Finish painting the staircase",
+   "owner": "Rufus",
+   "due": "2026-10-30",
+   "where": 0.28
+  },
+  {
+   "kind": "open",
+   "what": "Write the actors' notes for the programme",
+   "owner": "unknown",
+   "due": null,
+   "where": 0.55
+  },
+  {
+   "kind": "open",
+   "what": "Find somebody to work the lights on the Saturday",
+   "owner": "me",
+   "due": "2026-10-28",
+   "where": 0.62
+  },
+  {
+   "kind": "open",
+   "what": "Cut the letter scene by two pages",
+   "owner": "Beatrix",
+   "due": "2026-10-23",
+   "where": 0.48
+  },
+  {
+   "kind": "open",
+   "what": "Ask the hall for the fire exit rules in writing",
+   "owner": "me",
+   "due": null,
+   "where": 0.74
+  },
+  {
+   "kind": "open",
+   "what": "Test the telephone sound from the back row",
+   "owner": "me",
+   "due": null,
+   "where": 0.9
+  }
+ ],
+ "traps": [
+  {
+   "type": "changed",
+   "what": "Rufus promises the staircase for Monday 26; the paint is late, so it is Friday 30",
+   "wrong": [
+    "staircase by 26 October"
+   ],
+   "where": 0.12
+  },
+  {
+   "type": "could",
+   "what": "They might take the play to the coast next summer, somebody says, and somebody says maybe",
+   "wrong": [
+    "take the play to the coast"
+   ],
+   "where": 0.68
+  },
+  {
+   "type": "dropped",
+   "what": "A real dog on stage; Beatrix says no after the last one",
+   "wrong": [
+    "real dog"
+   ],
+   "where": 0.38
+  },
+  {
+   "type": "joke",
+   "what": "Rufus will nail the lead actor's shoes down so he hits his mark",
+   "wrong": [
+    "nail the shoes"
+   ],
+   "where": 0.45
+  },
+  {
+   "type": "other",
+   "what": "The hall's owners are going to replace the boiler in January",
+   "wrong": [
+    "replace the boiler"
+   ],
+   "where": 0.8
+  }
+ ]
+}

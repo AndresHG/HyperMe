@@ -1,0 +1,99 @@
+{
+ "id": "J30",
+ "lang": "en",
+ "minutes": 30,
+ "date": "2026-10-12",
+ "me": "Tabitha",
+ "them": [
+  "Clement"
+ ],
+ "about": "Tabitha is the new music teacher at a secondary school; Clement is the head and leads the talk. He mentions the broken piano early and only near the end does she take it on, with no more than 'leave the piano with me, then'.",
+ "items": [
+  {
+   "kind": "decision",
+   "what": "Choir moves to Thursday lunchtimes",
+   "where": 0.22
+  },
+  {
+   "kind": "decision",
+   "what": "Year seven gets ukuleles instead of recorders",
+   "where": 0.4
+  },
+  {
+   "kind": "open",
+   "what": "Get the school piano looked at by a tuner",
+   "owner": "me",
+   "due": null,
+   "where": 0.85
+  },
+  {
+   "kind": "open",
+   "what": "Give Clement the list of pupils who want lessons",
+   "owner": "me",
+   "due": "2026-10-16",
+   "where": 0.3
+  },
+  {
+   "kind": "open",
+   "what": "Sort out a cupboard key for Tabitha",
+   "owner": "Clement",
+   "due": "2026-10-13",
+   "where": 0.47
+  },
+  {
+   "kind": "open",
+   "what": "Choose two pieces for the remembrance assembly",
+   "owner": "me",
+   "due": "2026-10-19",
+   "where": 0.55
+  },
+  {
+   "kind": "open",
+   "what": "Sit in on a maths lesson to see how the noisy class behaves",
+   "owner": "me",
+   "due": null,
+   "where": 0.65
+  },
+  {
+   "kind": "open",
+   "what": "Speak to the caretaker about the cold practice room",
+   "owner": "Clement",
+   "due": null,
+   "where": 0.72
+  }
+ ],
+ "traps": [
+  {
+   "type": "could",
+   "what": "A school trip to the opera could be lovely, both say, some year",
+   "wrong": [
+    "trip to the opera"
+   ],
+   "where": 0.5
+  },
+  {
+   "type": "joke",
+   "what": "Clement says he will play the triangle solo and expects a dressing room",
+   "wrong": [
+    "triangle solo"
+   ],
+   "where": 0.6
+  },
+  {
+   "type": "other",
+   "what": "The drama teacher is going to repaint the stage at Easter; not on the call",
+   "wrong": [
+    "repaint the stage"
+   ],
+   "where": 0.35
+  },
+  {
+   "type": "done",
+   "what": "Tabitha has already done her safeguarding course",
+   "wrong": [
+    "safeguarding course"
+   ],
+   "where": 0.15
+  }
+ ]
+}

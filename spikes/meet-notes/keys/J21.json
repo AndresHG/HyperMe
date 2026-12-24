@@ -1,0 +1,108 @@
+{
+ "id": "J21",
+ "lang": "es",
+ "minutes": 30,
+ "date": "2026-11-04",
+ "me": "Hortensia",
+ "them": [
+  "Crisanto",
+  "Leire"
+ ],
+ "about": "Hortensia es madre y vocal de la asociación de familias de un colegio; Crisanto la preside y Leire es la jefa de estudios. Preparan la fiesta de invierno. Hortensia dice «venga, eso va conmigo» a lo de los permisos cuando ya están con otro asunto.",
+ "items": [
+  {
+   "kind": "decision",
+   "what": "La fiesta será en el gimnasio y no en el patio",
+   "where": 0.18
+  },
+  {
+   "kind": "decision",
+   "what": "Lo que se saque irá a renovar los libros de la biblioteca del colegio",
+   "where": 0.8
+  },
+  {
+   "kind": "open",
+   "what": "Pedir a la panadería del barrio precio para doscientas raciones de bizcocho",
+   "owner": "me",
+   "due": "2026-11-10",
+   "where": 0.3
+  },
+  {
+   "kind": "open",
+   "what": "Recoger las autorizaciones para hacer fotos",
+   "owner": "me",
+   "due": null,
+   "where": 0.44
+  },
+  {
+   "kind": "open",
+   "what": "Preguntar al conserje cuántas mesas plegables hay",
+   "owner": "Leire",
+   "due": "2026-11-05",
+   "where": 0.38
+  },
+  {
+   "kind": "open",
+   "what": "Buscar quien preste un equipo de sonido",
+   "owner": "unknown",
+   "due": null,
+   "where": 0.55
+  },
+  {
+   "kind": "open",
+   "what": "Escribir el mensaje para pedir voluntarios a las familias",
+   "owner": "me",
+   "due": "2026-11-06",
+   "where": 0.65
+  },
+  {
+   "kind": "open",
+   "what": "Llevar la caja con cambio el día de la fiesta",
+   "owner": "me",
+   "due": null,
+   "where": 0.73
+  }
+ ],
+ "traps": [
+  {
+   "type": "could",
+   "what": "Podría venir un mago, conocen a uno; ahí se queda",
+   "wrong": [
+    "contratar a un mago"
+   ],
+   "where": 0.34
+  },
+  {
+   "type": "dropped",
+   "what": "Una rifa; Leire recuerda el lío del año pasado y la quitan",
+   "wrong": [
+    "rifa"
+   ],
+   "where": 0.5
+  },
+  {
+   "type": "joke",
+   "what": "Crisanto dice que se vestirá de muñeco de nieve y que habrá que derretirlo a las ocho",
+   "wrong": [
+    "vestirse de muñeco de nieve"
+   ],
+   "where": 0.6
+  },
+  {
+   "type": "done",
+   "what": "Leire ya avisó al ayuntamiento de que ese día cierran más tarde",
+   "wrong": [
+    "avisar al ayuntamiento"
+   ],
+   "where": 0.24
+  },
+  {
+   "type": "other",
+   "what": "El colegio de al lado va a organizar un mercadillo; lo lleva su propia asociación",
+   "wrong": [
+    "mercadillo"
+   ],
+   "where": 0.88
+  }
+ ]
+}

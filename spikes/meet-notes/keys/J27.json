@@ -1,0 +1,118 @@
+{
+ "id": "J27",
+ "lang": "es",
+ "minutes": 30,
+ "date": "2026-12-09",
+ "me": "Aitana",
+ "them": [
+  "Fermín",
+  "Olga",
+  "Kepa"
+ ],
+ "about": "Aitana prueba los programas en una empresa que hace una aplicación de aparcamientos; Fermín es el jefe de proyecto, Olga programa y Kepa atiende a los clientes. Repasan lo que falta para la versión de enero. Kepa iba a grabar el vídeo del fallo y Aitana dice que lo hace ella, que tiene el teléfono viejo; al final, casi despidiéndose, le cae lo de las cuentas de prueba.",
+ "items": [
+  {
+   "kind": "decision",
+   "what": "Esta versión no admite teléfonos con más de seis años",
+   "where": 0.35
+  },
+  {
+   "kind": "open",
+   "what": "Grabar un vídeo del fallo al pagar dos veces",
+   "owner": "me",
+   "due": "2026-12-10",
+   "where": 0.2
+  },
+  {
+   "kind": "open",
+   "what": "Corregir el mapa que sale en blanco sin cobertura",
+   "owner": "Olga",
+   "due": "2026-12-16",
+   "where": 0.3
+  },
+  {
+   "kind": "open",
+   "what": "Escribir los casos de prueba para las multas",
+   "owner": "me",
+   "due": "2026-12-14",
+   "where": 0.45
+  },
+  {
+   "kind": "open",
+   "what": "Traducir los avisos al portugués",
+   "owner": "unknown",
+   "due": null,
+   "where": 0.55
+  },
+  {
+   "kind": "open",
+   "what": "Probar la aplicación en el aparcamiento subterráneo de la estación",
+   "owner": "me",
+   "due": null,
+   "where": 0.62
+  },
+  {
+   "kind": "open",
+   "what": "Responder al cliente de la plaza para personas con movilidad reducida mal pintada",
+   "owner": "Kepa",
+   "due": null,
+   "where": 0.7
+  },
+  {
+   "kind": "open",
+   "what": "Decir a Fermín cuántos fallos graves quedan abiertos",
+   "owner": "me",
+   "due": "2026-12-18",
+   "where": 0.8
+  },
+  {
+   "kind": "open",
+   "what": "Borrar las cuentas de prueba que ya no se usan",
+   "owner": "me",
+   "due": null,
+   "where": 0.94
+  }
+ ],
+ "traps": [
+  {
+   "type": "changed",
+   "what": "Olga promete el mapa para el viernes 11; hay algo más dentro y lo deja en el miércoles 16",
+   "wrong": [
+    "mapa para el 11"
+   ],
+   "where": 0.12
+  },
+  {
+   "type": "could",
+   "what": "Se podría pensar en motos algún día, dice Fermín; no pasa de ahí",
+   "wrong": [
+    "aparcamiento de motos"
+   ],
+   "where": 0.5
+  },
+  {
+   "type": "dropped",
+   "what": "Un juego de puntos por aparcar bien; a Kepa le parece ridículo y lo quitan",
+   "wrong": [
+    "juego de puntos"
+   ],
+   "where": 0.4
+  },
+  {
+   "type": "joke",
+   "what": "Fermín quiere que la aplicación aplauda al que aparca a la primera",
+   "wrong": [
+    "aplauda"
+   ],
+   "where": 0.66
+  },
+  {
+   "type": "done",
+   "what": "Kepa ya cambió el texto de la página de ayuda",
+   "wrong": [
+    "cambiar la página de ayuda"
+   ],
+   "where": 0.75
+  }
+ ]
+}

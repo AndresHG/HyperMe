@@ -1,0 +1,99 @@
+{
+ "id": "J34",
+ "lang": "en",
+ "minutes": 30,
+ "date": "2026-11-06",
+ "me": "Horatio",
+ "them": [
+  "Sunniva"
+ ],
+ "about": "Horatio has a small pottery with a shop; Sunniva is his accountant. He is her client. The mileage is mentioned in the first minutes and he only says 'all right, I'll dig it out' much later, half laughing.",
+ "items": [
+  {
+   "kind": "decision",
+   "what": "He stays a sole trader for this tax year",
+   "where": 0.28
+  },
+  {
+   "kind": "decision",
+   "what": "From January the shop takings are entered every week, not every month",
+   "where": 0.52
+  },
+  {
+   "kind": "open",
+   "what": "Send Sunniva the invoice for the new kiln",
+   "owner": "me",
+   "due": "2026-11-09",
+   "where": 0.2
+  },
+  {
+   "kind": "open",
+   "what": "Work out his van mileage since April",
+   "owner": "me",
+   "due": null,
+   "where": 0.7
+  },
+  {
+   "kind": "open",
+   "what": "Chase the gallery that owes him for the blue vases",
+   "owner": "me",
+   "due": "2026-11-13",
+   "where": 0.4
+  },
+  {
+   "kind": "open",
+   "what": "Draft the letter to the tax office about the late penalty",
+   "owner": "Sunniva",
+   "due": "2026-11-11",
+   "where": 0.34
+  },
+  {
+   "kind": "open",
+   "what": "Open a separate bank account for the pottery classes",
+   "owner": "me",
+   "due": null,
+   "where": 0.6
+  },
+  {
+   "kind": "open",
+   "what": "Check whether clay for classes is taxed differently",
+   "owner": "Sunniva",
+   "due": null,
+   "where": 0.65
+  }
+ ],
+ "traps": [
+  {
+   "type": "could",
+   "what": "He could perhaps rent out the back room one day; Sunniva says it is a thought",
+   "wrong": [
+    "rent out the back room"
+   ],
+   "where": 0.46
+  },
+  {
+   "type": "dropped",
+   "what": "Taking on an apprentice this winter; Horatio looks at the figures and says no",
+   "wrong": [
+    "apprentice"
+   ],
+   "where": 0.56
+  },
+  {
+   "type": "joke",
+   "what": "Horatio asks if broken teapots count as staff losses",
+   "wrong": [
+    "teapots as staff"
+   ],
+   "where": 0.25
+  },
+  {
+   "type": "other",
+   "what": "Sunniva's landlord is going to put new windows in her building in spring",
+   "wrong": [
+    "new windows"
+   ],
+   "where": 0.85
+  }
+ ]
+}

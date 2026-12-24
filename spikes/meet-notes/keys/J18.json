@@ -1,0 +1,99 @@
+{
+ "id": "J18",
+ "lang": "es",
+ "minutes": 30,
+ "date": "2026-10-14",
+ "me": "Fulgencio",
+ "them": [
+  "Violante"
+ ],
+ "about": "Fulgencio tiene una carpintería; Violante abre un restaurante y le encarga las mesas. Hablan de medidas, madera y plazos. Lo del barniz lo acepta él a medias en un momento y lo remata mucho después.",
+ "items": [
+  {
+   "kind": "decision",
+   "what": "Las mesas serán de castaño",
+   "where": 0.2
+  },
+  {
+   "kind": "decision",
+   "what": "La entrega se hace en dos viajes, primero el comedor y luego la terraza",
+   "where": 0.68
+  },
+  {
+   "kind": "open",
+   "what": "Llevar al restaurante una muestra con el barniz mate",
+   "owner": "me",
+   "due": "2026-10-20",
+   "where": 0.45
+  },
+  {
+   "kind": "open",
+   "what": "Medir el hueco del banco corrido en el local",
+   "owner": "me",
+   "due": "2026-10-16",
+   "where": 0.33
+  },
+  {
+   "kind": "open",
+   "what": "Pasar a Violante el precio de las banquetas de la barra",
+   "owner": "me",
+   "due": null,
+   "where": 0.52
+  },
+  {
+   "kind": "open",
+   "what": "Pagar la señal del 40 %",
+   "owner": "Violante",
+   "due": "2026-10-19",
+   "where": 0.6
+  },
+  {
+   "kind": "open",
+   "what": "Buscar bisagras para la mesa plegable de la entrada",
+   "owner": "me",
+   "due": null,
+   "where": 0.78
+  },
+  {
+   "kind": "open",
+   "what": "Preguntar en el edificio a qué horas se puede usar el montacargas",
+   "owner": "Violante",
+   "due": null,
+   "where": 0.72
+  }
+ ],
+ "traps": [
+  {
+   "type": "changed",
+   "what": "Violante pide catorce mesas; al contar los pasillos lo dejan en once",
+   "wrong": [
+    "catorce mesas"
+   ],
+   "where": 0.1
+  },
+  {
+   "type": "done",
+   "what": "Fulgencio ya serró los tablones para las patas la semana pasada",
+   "wrong": [
+    "serrar los tablones"
+   ],
+   "where": 0.26
+  },
+  {
+   "type": "other",
+   "what": "El cuñado de Violante va a pintar la fachada a finales de mes; no está en la llamada",
+   "wrong": [
+    "pintar la fachada"
+   ],
+   "where": 0.57
+  },
+  {
+   "type": "could",
+   "what": "Quizá más adelante haría falta un mueble para los vinos, ya se verá",
+   "wrong": [
+    "mueble para los vinos"
+   ],
+   "where": 0.86
+  }
+ ]
+}

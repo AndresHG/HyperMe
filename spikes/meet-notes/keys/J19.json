@@ -1,0 +1,117 @@
+{
+ "id": "J19",
+ "lang": "es",
+ "minutes": 30,
+ "date": "2026-10-19",
+ "me": "Itziar",
+ "them": [
+  "Nicanor",
+  "Fabiola"
+ ],
+ "about": "Itziar coordina la enfermería de un centro de salud; Nicanor lleva la administración y Fabiola es enfermera. Organizan la campaña de vacunación de la gripe. Itziar acepta los turnos con un «eso déjamelo a mí» casi tapado por otra conversación; el cartel lo iba a hacer Fabiola y se lo acaba quedando Itziar.",
+ "items": [
+  {
+   "kind": "decision",
+   "what": "Los miércoles por la tarde se vacuna sin cita",
+   "where": 0.25
+  },
+  {
+   "kind": "open",
+   "what": "Cerrar el cuadro de turnos de las enfermeras para la campaña",
+   "owner": "me",
+   "due": "2026-10-23",
+   "where": 0.32
+  },
+  {
+   "kind": "open",
+   "what": "Pedir una segunda nevera al almacén de la comarca",
+   "owner": "Nicanor",
+   "due": "2026-10-21",
+   "where": 0.42
+  },
+  {
+   "kind": "open",
+   "what": "Llamar a la residencia de mayores para fijar qué día van",
+   "owner": "me",
+   "due": "2026-10-20",
+   "where": 0.5
+  },
+  {
+   "kind": "open",
+   "what": "Hacer el cartel de la entrada con los horarios",
+   "owner": "me",
+   "due": null,
+   "where": 0.58
+  },
+  {
+   "kind": "open",
+   "what": "Contar las jeringuillas que quedan del año pasado",
+   "owner": "Fabiola",
+   "due": null,
+   "where": 0.46
+  },
+  {
+   "kind": "open",
+   "what": "Revisar el protocolo de reacciones alérgicas y repartirlo",
+   "owner": "me",
+   "due": "2026-10-26",
+   "where": 0.7
+  },
+  {
+   "kind": "open",
+   "what": "Conseguir sillas para la sala de espera de después del pinchazo",
+   "owner": "unknown",
+   "due": null,
+   "where": 0.77
+  },
+  {
+   "kind": "open",
+   "what": "Contestar a la asociación de pacientes que pidió una charla",
+   "owner": "me",
+   "due": null,
+   "where": 0.88
+  }
+ ],
+ "traps": [
+  {
+   "type": "changed",
+   "what": "La tarde sin cita iba a ser el lunes; choca con las curas y pasa al miércoles",
+   "wrong": [
+    "lunes sin cita"
+   ],
+   "where": 0.1
+  },
+  {
+   "type": "could",
+   "what": "Se podría vacunar también en el mercado, dice Fabiola; nadie lo recoge",
+   "wrong": [
+    "vacunar en el mercado"
+   ],
+   "where": 0.37
+  },
+  {
+   "type": "dropped",
+   "what": "Mandar cartas a todos los mayores de sesenta; Nicanor dice que no compensa y lo descartan",
+   "wrong": [
+    "mandar cartas"
+   ],
+   "where": 0.62
+  },
+  {
+   "type": "done",
+   "what": "Fabiola ya hizo el curso del programa nuevo de registro",
+   "wrong": [
+    "hacer el curso"
+   ],
+   "where": 0.54
+  },
+  {
+   "type": "other",
+   "what": "El hospital va a cambiar la centralita en noviembre; lo hace su propia gente",
+   "wrong": [
+    "cambiar la centralita"
+   ],
+   "where": 0.82
+  }
+ ]
+}

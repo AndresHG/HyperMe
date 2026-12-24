@@ -1,0 +1,108 @@
+{
+ "id": "J37",
+ "lang": "en",
+ "minutes": 30,
+ "date": "2026-11-24",
+ "me": "Esmeralda",
+ "them": [
+  "Quentin",
+  "Nell"
+ ],
+ "about": "Esmeralda is a caterer; Quentin and Nell are getting married on 16 January and have hired her. She is the supplier. The high chairs come up in a story about cousins and she says 'I've got those, they'll be on the van', and that is all that is said of them.",
+ "items": [
+  {
+   "kind": "decision",
+   "what": "Dinner is served at the tables, not as a buffet",
+   "where": 0.22
+  },
+  {
+   "kind": "decision",
+   "what": "The cake is lemon",
+   "where": 0.6
+  },
+  {
+   "kind": "open",
+   "what": "Send the couple three menus to choose from",
+   "owner": "me",
+   "due": "2026-11-27",
+   "where": 0.3
+  },
+  {
+   "kind": "open",
+   "what": "Give Esmeralda the final list of allergies",
+   "owner": "Nell",
+   "due": "2026-12-11",
+   "where": 0.42
+  },
+  {
+   "kind": "open",
+   "what": "Bring two high chairs on the day",
+   "owner": "me",
+   "due": null,
+   "where": 0.5
+  },
+  {
+   "kind": "open",
+   "what": "Go and see the kitchen at the barn",
+   "owner": "me",
+   "due": "2026-12-03",
+   "where": 0.55
+  },
+  {
+   "kind": "open",
+   "what": "Ask the band what time they want to eat",
+   "owner": "Quentin",
+   "due": null,
+   "where": 0.7
+  },
+  {
+   "kind": "open",
+   "what": "Work out the price of a late-night snack",
+   "owner": "me",
+   "due": null,
+   "where": 0.78
+  }
+ ],
+ "traps": [
+  {
+   "type": "changed",
+   "what": "Nell says 110 guests at first; Quentin's list brings it down to 85",
+   "wrong": [
+    "110 guests"
+   ],
+   "where": 0.1
+  },
+  {
+   "type": "dropped",
+   "what": "An ice sculpture; Nell says it is not them, and Quentin gives way",
+   "wrong": [
+    "ice sculpture"
+   ],
+   "where": 0.36
+  },
+  {
+   "type": "joke",
+   "what": "Quentin wants the vows printed on the napkins in case he forgets",
+   "wrong": [
+    "vows on the napkins"
+   ],
+   "where": 0.65
+  },
+  {
+   "type": "done",
+   "what": "Nell has already paid the deposit on the barn",
+   "wrong": [
+    "pay the deposit"
+   ],
+   "where": 0.16
+  },
+  {
+   "type": "other",
+   "what": "Nell's sister is going to sew the dress for the flower girl; she is not on the call",
+   "wrong": [
+    "sew the dress"
+   ],
+   "where": 0.86
+  }
+ ]
+}

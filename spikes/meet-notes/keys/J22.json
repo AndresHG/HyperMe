@@ -1,0 +1,101 @@
+{
+ "id": "J22",
+ "lang": "es",
+ "minutes": 30,
+ "date": "2026-11-09",
+ "me": "Ginés",
+ "them": [
+  "Adoración"
+ ],
+ "about": "Ginés conduce un autobús municipal; Adoración es la jefa de tráfico y lleva la conversación. Hablan de sus turnos y de la línea 6. Ginés va a escribir un parte que en principio iba a hacer ella; y lo del compañero nuevo lo acepta con un «bueno, pues que venga conmigo», sin más ceremonia.",
+ "items": [
+  {
+   "kind": "decision",
+   "what": "Ginés deja el turno de noche a partir del lunes 23 de noviembre",
+   "where": 0.25
+  },
+  {
+   "kind": "open",
+   "what": "Escribir el parte del retrovisor roto",
+   "owner": "me",
+   "due": "2026-11-10",
+   "where": 0.35
+  },
+  {
+   "kind": "open",
+   "what": "Pasar el reconocimiento médico",
+   "owner": "me",
+   "due": "2026-11-19",
+   "where": 0.45
+  },
+  {
+   "kind": "open",
+   "what": "Llevar en su autobús al conductor nuevo durante sus primeros días",
+   "owner": "me",
+   "due": null,
+   "where": 0.55
+  },
+  {
+   "kind": "open",
+   "what": "Apuntar en qué paradas de la línea 6 se acumula el retraso",
+   "owner": "me",
+   "due": "2026-11-20",
+   "where": 0.65
+  },
+  {
+   "kind": "open",
+   "what": "Corregir en la nómina las horas del festivo",
+   "owner": "Adoración",
+   "due": null,
+   "where": 0.5
+  },
+  {
+   "kind": "open",
+   "what": "Pedir que poden el árbol que tapa la parada del mercado",
+   "owner": "Adoración",
+   "due": "2026-11-13",
+   "where": 0.74
+  },
+  {
+   "kind": "open",
+   "what": "Devolver la chaqueta del uniforme que le queda pequeña",
+   "owner": "me",
+   "due": null,
+   "where": 0.86
+  }
+ ],
+ "traps": [
+  {
+   "type": "changed",
+   "what": "El cambio de turno se dice primero para el 16; falta quien lo cubra y queda en el 23",
+   "wrong": [
+    "16 de noviembre"
+   ],
+   "where": 0.12
+  },
+  {
+   "type": "joke",
+   "what": "Ginés propone cobrar entrada al que se sube solo para contarle su vida",
+   "wrong": [
+    "cobrar entrada"
+   ],
+   "where": 0.6
+  },
+  {
+   "type": "done",
+   "what": "Adoración ya cambió las baterías de las máquinas de billetes",
+   "wrong": [
+    "cambiar las baterías"
+   ],
+   "where": 0.7
+  },
+  {
+   "type": "other",
+   "what": "La empresa del metro va a cerrar una estación en verano por obras",
+   "wrong": [
+    "cerrar una estación"
+   ],
+   "where": 0.8
+  }
+ ]
+}

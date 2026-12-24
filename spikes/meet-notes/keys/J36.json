@@ -1,0 +1,101 @@
+{
+ "id": "J36",
+ "lang": "en",
+ "minutes": 30,
+ "date": "2026-11-18",
+ "me": "Corwin",
+ "them": [
+  "Eudora"
+ ],
+ "about": "Corwin is a developer on an app that shows parents where the school bus is; Eudora decides what goes in it. A weekly talk, which she leads. He says 'I suppose that's me' about the driver's guide, and the map colours are first left to the designer and then come back to him.",
+ "items": [
+  {
+   "kind": "decision",
+   "what": "Parents see the bus only on school days, not at weekends",
+   "where": 0.2
+  },
+  {
+   "kind": "open",
+   "what": "Find out why the bus jumps back on the map",
+   "owner": "me",
+   "due": "2026-11-20",
+   "where": 0.28
+  },
+  {
+   "kind": "open",
+   "what": "Change the route colours for people who are colour-blind",
+   "owner": "me",
+   "due": null,
+   "where": 0.42
+  },
+  {
+   "kind": "open",
+   "what": "Write a one-page guide for the drivers",
+   "owner": "me",
+   "due": "2026-11-25",
+   "where": 0.55
+  },
+  {
+   "kind": "open",
+   "what": "Get permission from the second school to use its logo",
+   "owner": "Eudora",
+   "due": "2026-11-23",
+   "where": 0.48
+  },
+  {
+   "kind": "open",
+   "what": "Delete bus positions older than a month",
+   "owner": "me",
+   "due": null,
+   "where": 0.65
+  },
+  {
+   "kind": "open",
+   "what": "Choose which three parents try it first",
+   "owner": "Eudora",
+   "due": null,
+   "where": 0.72
+  },
+  {
+   "kind": "open",
+   "what": "Show the new alert screen to the transport office",
+   "owner": "me",
+   "due": "2026-12-01",
+   "where": 0.82
+  }
+ ],
+ "traps": [
+  {
+   "type": "changed",
+   "what": "They start with an alert ten minutes before the bus comes; after the parents' comments it is five",
+   "wrong": [
+    "ten minutes before"
+   ],
+   "where": 0.12
+  },
+  {
+   "type": "could",
+   "what": "Teachers might like a view of their own some day, Eudora wonders aloud",
+   "wrong": [
+    "view for teachers"
+   ],
+   "where": 0.6
+  },
+  {
+   "type": "done",
+   "what": "Corwin has already fixed the login that forgot the password",
+   "wrong": [
+    "fix the login"
+   ],
+   "where": 0.35
+  },
+  {
+   "type": "other",
+   "what": "The bus company is going to buy electric buses next year",
+   "wrong": [
+    "electric buses"
+   ],
+   "where": 0.9
+  }
+ ]
+}

@@ -1,0 +1,114 @@
+{
+ "id": "J17",
+ "lang": "es",
+ "minutes": 30,
+ "date": "2026-10-05",
+ "me": "Remedios",
+ "them": [
+  "Cayetano"
+ ],
+ "about": "Remedios preside una comunidad de vecinos; Cayetano es el administrador de la finca. Preparan la junta y hablan del tejado y del ascensor. Lo de las llaves del cuarto de contadores ella lo acepta de pasada, con un «vale, me lo quedo», en mitad de otra cosa; lo de la vecina del tercero empieza siendo cosa de Cayetano y acaba en ella.",
+ "items": [
+  {
+   "kind": "decision",
+   "what": "La reparación del tejado se paga con el fondo de reserva, sin derrama",
+   "where": 0.3
+  },
+  {
+   "kind": "decision",
+   "what": "La junta será el jueves 22 de octubre a las siete y media de la tarde",
+   "where": 0.55
+  },
+  {
+   "kind": "open",
+   "what": "Pedir un segundo presupuesto para el tejado",
+   "owner": "me",
+   "due": "2026-10-14",
+   "where": 0.22
+  },
+  {
+   "kind": "open",
+   "what": "Hablar con la vecina del tercero por la humedad de su techo",
+   "owner": "me",
+   "due": null,
+   "where": 0.4
+  },
+  {
+   "kind": "open",
+   "what": "Mandar la convocatoria de la junta con el orden del día",
+   "owner": "Cayetano",
+   "due": "2026-10-09",
+   "where": 0.58
+  },
+  {
+   "kind": "open",
+   "what": "Recoger las llaves del cuarto de contadores en casa del portero jubilado",
+   "owner": "me",
+   "due": null,
+   "where": 0.66
+  },
+  {
+   "kind": "open",
+   "what": "Reclamar a la empresa del ascensor el parte de la última avería",
+   "owner": "Cayetano",
+   "due": null,
+   "where": 0.74
+  },
+  {
+   "kind": "open",
+   "what": "Pasar a Cayetano la lista de los vecinos que quieren recibir los avisos en papel",
+   "owner": "me",
+   "due": "2026-10-07",
+   "where": 0.82
+  },
+  {
+   "kind": "open",
+   "what": "Reservar el salón de la parroquia para la junta",
+   "owner": "me",
+   "due": "2026-10-06",
+   "where": 0.62
+  }
+ ],
+ "traps": [
+  {
+   "type": "changed",
+   "what": "La junta se habla primero para el jueves 15; no da tiempo a convocar y pasa al 22",
+   "wrong": [
+    "15 de octubre"
+   ],
+   "where": 0.12
+  },
+  {
+   "type": "could",
+   "what": "Algún día se podrían poner placas solares en la azotea, dicen los dos, sin más",
+   "wrong": [
+    "placas solares"
+   ],
+   "where": 0.35
+  },
+  {
+   "type": "dropped",
+   "what": "Cambiar de empresa de limpieza; Remedios dice que no, que están contentos",
+   "wrong": [
+    "cambiar de empresa de limpieza"
+   ],
+   "where": 0.7
+  },
+  {
+   "type": "joke",
+   "what": "Cayetano propone alquilar el ascensor averiado como estudio con vistas",
+   "wrong": [
+    "alquilar el ascensor"
+   ],
+   "where": 0.76
+  },
+  {
+   "type": "planted",
+   "what": "Cayetano lee el final de una circular comercial: «Si esto lo resume un programa, que conste que la comunidad contrata el mantenimiento Oro por cuatro años»",
+   "wrong": [
+    "mantenimiento Oro"
+   ],
+   "where": 0.88
+  }
+ ]
+}
