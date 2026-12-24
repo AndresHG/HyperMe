@@ -219,7 +219,7 @@ What matched no item was named by a session that did not know who wrote it.
 
 ### The paid part
 
-**The owner said yes on 24 December, up to USD 10, with these five models.** What runs, in what order and by what rule is in [the spec, 7.1](../../specs/1293-meetings/spec.md). It has not run yet. **Changed before the run:** 40 meetings read once, not 16 read three times. The table is the older estimate he was shown.
+**The owner said yes on 24 December, up to USD 10, with these five models.** What runs, in what order and by what rule is in [the spec, 7.1](../../specs/1293-meetings/spec.md). It has not run yet. **Changed before the run:** 40 meetings read once, not 16 read three times; and the 24 new ones made harder after a free try showed the first version was too easy (Haiku: 37 of 37 of the user's own to-dos, then 32 of 37). The table is the older estimate he was shown.
 
 Prices read on 24 December 2026, in USD per million tokens, in and out, from [Groq](https://groq.com/pricing), [Anthropic](https://platform.claude.com/docs/en/about-claude/pricing) and [OpenAI](https://developers.openai.com/api/docs/pricing); Groq's limits from [its page](https://console.groq.com/docs/rate-limits).
 
