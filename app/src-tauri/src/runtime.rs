@@ -2997,7 +2997,9 @@ fn watch_done_card(app: &AppHandle, serial: u64) {
     if !first.up {
         // A dictation began before it could show: what was done stays done, and what is on the
         // panel is not this card's to close.
-        if let Some(step) = lock(&app).command.take_for(serial) {
+        // Two statements, so the lock is let go before the command ends.
+        let step = lock(&app).command.take_for(serial);
+        if let Some(step) = step {
             crate::voice_commands::dropped(&app, step);
         }
         return;
