@@ -322,7 +322,8 @@ impl Seen {
     /// Whether `outgoing` holds an email address or phone number of the material or of what the
     /// user gave (R-14b): as it is written, or as whole words with other marks between them
     /// (`ana@acme,com`). A fetch may open the site that is a whole address with a dot for its `@`
-    /// (`support.stripe.com`, `support@stripe.com`): only that address's own site learns it.
+    /// (`help.stripe.com`, `help@stripe.com`): only that address's own site learns it. A longer
+    /// one is a copy already ([`COPIED`]).
     fn contact(&self, outgoing: &Outgoing) -> bool {
         let text: String = outgoing.plain.iter().collect();
         let words: Vec<String> = outgoing
