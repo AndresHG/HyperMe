@@ -300,7 +300,8 @@ final class QuickPanelMotionFrames: XCTestCase {
                         moving[name, default: 0] += onItsWay.count
                         XCTAssertGreaterThanOrEqual(
                             onItsWay.count, Self.fewestInTake(reduced: reduced), "\(name) take \(n): it shows no motion")
-                        let back = try Self.goingBack(shots, in: panelPixels, faint: reduced && motion.name == "tab")
+                        // The finer measure for every switch: the fill alone may flash.
+                        let back = try Self.goingBack(shots, in: panelPixels, faint: motion.name == "tab")
                         XCTAssertEqual(back, [], "\(name) take \(n): it shows its end, then goes back")
                         print("motion-frames: \(name) take \(n): \(Int(motion.lasts * 1000)) ms long, on its way at \(onItsWay), all frames at \(shots.map(\.ms)), the command took \(applied) ms")
                         if !looks.isEmpty {
