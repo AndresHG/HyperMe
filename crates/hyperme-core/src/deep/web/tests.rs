@@ -364,25 +364,22 @@ fn a_contact_of_the_mail_does_not_reach_the_web() {
     }
     // Words that only hold its letters are no address, and its own site may be opened.
     let mut seen = Seen::default();
-    seen.material("a@b.co, ana.lopez@acme.com, bo@shop.co.uk and support@stripe.com.");
+    seen.material("a@b.co, ana.li@acme.com, bo@shop.co.uk and help@stripe.com.");
     seen.material("eva@\u{e1}cme.com, eva@stra\u{df}e.de, eva@site.co\u{301} and eva@x.io\u{301}");
     assert_eq!(search(&seen, "lab costs in 2026"), Decision::Allow);
-    for url in [
-        "https://support.stripe.com/refunds",
-        "https://bo.shop.co.uk/",
-    ] {
+    for url in ["https://help.stripe.com/refunds", "https://bo.shop.co.uk/"] {
         assert_eq!(fetch(&seen, url), Decision::Allow, "{url}");
     }
     for url in [
-        "https://support.stripe.com/support-stripe-com",
-        "https://example.com/support.stripe.com",
-        "https://example.com/?q=analopez@acme,com",
-        "https://support.stripe.com.example.com/",
+        "https://help.stripe.com/help-stripe-com",
+        "https://example.com/help.stripe.com",
+        "https://example.com/?q=anali@acme,com",
+        "https://help.stripe.com.example.com/",
         // Another owner's sites, which the same letters spell.
-        "https://supports.tripe.com/",
-        "https://support.st?ripe.com",
-        "https://support.st#ripe.com",
-        "https://ana.lopeza.cme.com/",
+        "https://helps.tripe.com/",
+        "https://help.st?ripe.com",
+        "https://help.st#ripe.com",
+        "https://ana.lia.cme.com/",
         "https://bo.shop.co/",
         "https://eva.acme.com/",
         "https://eva.strasse.de/",
