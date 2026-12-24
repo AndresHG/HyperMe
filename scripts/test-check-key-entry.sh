@@ -1,7 +1,8 @@
 #!/bin/sh
 # Tests scripts/check-key-entry.sh (issue 1277) on throwaway checkouts: it reads files only, and
-# neither it nor this test runs the security tool.
-# The recipes under test keep their variables: nothing here expands or runs them.
+# neither it nor this test runs the security tool. The commands under test keep their variables:
+# nothing here expands them. Only flowbench's two key recipes are run, at the end, with invented
+# keys, none of the caller's environment, and stand-ins for flowbench and the security tool.
 # shellcheck disable=SC2016
 set -eu
 
@@ -119,22 +120,23 @@ awk -v out="$work/recipe" '
   /^```bash$/ { n++; inside = 1; next }
   /^```$/ { inside = 0 }
   inside { print > (out n ".sh") }' "$here/../spikes/flowbench/README.md"
+mkdir -p "$work/target/release" "$work/stand-ins"
+printf '#!/bin/sh\necho "got $GROQ_API_KEY $OPENAI_API_KEY ${ANTHROPIC_API_KEY-unset}"\n' >"$work/target/release/flowbench"
+printf '#!/bin/sh\nexit 1\n' >"$work/stand-ins/security"
+chmod +x "$work/target/release/flowbench" "$work/stand-ins/security"
 asked=0
 for recipe in "$work"/recipe*.sh; do
   grep -q 'read -rs' "$recipe" || continue
   asked=$((asked + 1))
   if bash -n "$recipe"; then echo "ok - flowbench recipe $asked is a whole command"; else failed=1; fi
-  # Run with a stand-in flowbench and invented keys, each pasted with a line break of its own and
-  # then Enter: an empty answer must not move a key to the next name.
-  mkdir -p "$work/target/release"
-  # shellcheck disable=SC2016
-  printf '#!/bin/sh\necho "got $GROQ_API_KEY $OPENAI_API_KEY ${ANTHROPIC_API_KEY-unset}"\n' >"$work/target/release/flowbench"
-  chmod +x "$work/target/release/flowbench"
-  got=$(cd "$work" && printf 'invented-1\n\ninvented-2\n\n-\n' | bash "$recipe" | grep '^got')
+  # Each invented key is pasted with a line break of its own and then Enter: an empty answer must
+  # not move a key to the next name. What came back is never printed.
+  got=$(cd "$work" && printf 'invented-1\n\ninvented-2\n\n-\n' |
+    env -i PATH="$work/stand-ins:$PATH" bash "$recipe" 2>/dev/null | grep '^got') || got=
   if [ "$got" = "got invented-1 invented-2 unset" ]; then
     echo "ok - flowbench recipe $asked keeps each key under its own name"
   else
-    echo "not ok - flowbench recipe $asked: $got"
+    echo "not ok - flowbench recipe $asked: a key is missing or under another name"
     failed=1
   fi
 done
