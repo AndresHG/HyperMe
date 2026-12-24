@@ -1084,6 +1084,7 @@ mod tests {
                 model: None,
                 has_audio: false,
                 used: Vec::new(),
+                note: None,
             });
             assert_eq!(Asked::named(&view.state), Some(asked), "{}", view.state);
         }
