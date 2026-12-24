@@ -104,7 +104,7 @@ its source and its label.
   become a ticket, so "open a ticket for the bug Marco wrote to me about" makes one without reading the mail. A retry on the fallback model
   does not offer it.
 - **R-2a.** A spoken question ("¿cuándo …?") goes straight to Chat today and never meets a Commands model. Where the door is open it goes through the router first, as a typed one
-  already does, and `answer` sends it on to Chat; a router that fails or runs late sends it to Chat too, never to an error. A whole day question still needs no model. This is one more
+  already does, and `answer` sends it on to Chat; a router that fails, runs late, reads it as dictation or has its reply refused sends it to Chat too, never to an error or to "Didn't understand". A whole day question still needs no model. This is one more
   request for each spoken question, about 1.3 s with Haiku, only with the switch on. Stage A times it. If it is felt, the router and Chat are asked at the same time.
 - **R-3.** `answer` is for general knowledge and for the day's titles and times. `work_it_out` is for what needs his mail, other days, people, tickets or
   notes, for more than one step, for two things asked at once, and for something to be done that no command does. The two descriptions say so, and the bench measures it. The web joins the
@@ -274,7 +274,7 @@ Tests named here do not exist yet. `e2e::` runs the app in the rig; `live::` run
 
 **Answers (slices 1 and 6)**
 
-- **AC-14.** "When did I last meet Lucía Prado?" spoken and typed, is answered from the stand-in calendar, showing the step, the date and the source; so it is when the event is on the second page of the list. A general question spoken the same way is still answered in Chat, also when the router fails. (R-2a, R-14, R-16, R-21)
+- **AC-14.** "When did I last meet Lucía Prado?" spoken and typed, is answered from the stand-in calendar, showing the step, the date and the source; so it is when the event is on the second page of the list. A general question spoken the same way is still answered in Chat, also when the router fails or reads it as dictation. (R-2a, R-14, R-16, R-21)
   [check: e2e::agent_answers_from_calendar]
 - **AC-15.** An answer with an image and a link written by the model draws neither, and the content policy stays closed to other hosts. (R-30)
   [check: pages::agent_answer_is_plain, tauri_conf::csp_is_closed]
@@ -356,7 +356,7 @@ Each is one pull request that leaves the app working, behind the switch.
 | 14 | Hyper starts a full session itself and follows it | a policy and a spec of its own | 10; Anthropic's answer (spec 507, O-5); K-9 of [PR 1228](https://github.com/AndresHG/hyperme/pull/1228) |
 
 Slice 1 and C can start at once, and neither needs a paid run: until a model has passed, only the rig and a developer's
-build have one marked as fit, and the switch is off. Slices 1 to 9 make the first version he can try; **0.5 is not complete without 11**, since
+build have one marked as fit, and the switch is off. It stays off for him until slice 7, whose wording is the one measured (AC-10). Slices 1 to 9 make the first version he can try; **0.5 is not complete without 11**, since
 he decided that Hyper can look things up on the web. Meeting notes join as
 one more source when 0.4 has them. The model run needs no card or window: the core returns changes, searches and hand-overs as values.
 
@@ -509,3 +509,5 @@ last notes, all wording that makes a rule clearer or stricter, are in the text.
 | Critic | A ceiling that stops after the spending can be passed | Note, 6.3 |
 | Critic | With no fit model, 1c said two things | R-7, AC-13 |
 | Critic | Three lines said more than the owner did | Section 2; note, 6.3 and 9 |
+
+**On those answers:** FITS, and FIX FIRST for one clause (a spoken question the router reads as dictation goes to Chat), now in R-2a and AC-14, with which it says MERGE.
