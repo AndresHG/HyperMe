@@ -246,7 +246,7 @@ wf="$root/.github/workflows/live.yml"
 panel6_kept() { # <workflow>
   local try kind
   for try in live live-retry; do
-    for kind in jsonl json tsv txt png; do
+    for kind in jsonl json tsv txt state png; do
       grep -qxF "            \${{ runner.temp }}/$try/panel6/*/*.$kind" "$1" || return 1
     done
   done
@@ -1969,6 +1969,7 @@ grip_case() { # <want status> <mode>
     swallowed) echo "state dragged-1 active=1 key=1 sel=4,0 text=4" > "$d/dragged.state" ;;
     nostate) rm "$d/doubled.state" ;;
     nobefore) rm "$d/before.state" ;;
+    notkey) echo "state before-1 active=0 key=0 sel=4,0 text=4" > "$d/before.state" ;;
     twice) slid_grip "$d" 1092 472 360 480 ;;
     centred) echo "1242 1000" > "$d/slid-hyper.txt"; win 1062 472 360 480 > "$d/slid-resized.jsonl" ;;
     noslid) rm "$d/slid-resized.jsonl" ;;
@@ -1997,6 +1998,10 @@ expect 0 "R-42: the keyboard taken by the grip's double-click is red" grip_case 
 expect 0 "R-42: a letter that did not reach the app in front after the grip's drag is red" grip_case 1 swallowed
 expect 0 "R-42: no state of the app in front after the double-click is red" grip_case 1 nostate
 expect 0 "R-42: no state of the app in front before the panel opened is red" grip_case 1 nobefore
+expect 0 "R-42: an app in front that did not have the keyboard before the panel opened is red" grip_case 1 notkey
+# A letter needs a moment to land: each is followed by a second before the state is asked for.
+letters_wait() { awk '/^# --- Run 2h/ { on = 1 } on && k && !/^ *sleep 1$/ { bad = 1 } { k = 0 } on && /key a hid/ { k = 1; n++ } END { exit !(n == 2 && !bad) }' "$here/scripts/rig-live.sh"; }
+expect 0 "R-42: run 2h waits a second after each letter it types" letters_wait
 # The bottom centre (a fresh data folder): the panel centred above Hyper, whose centre is at
 # 960 1000. The grip is top left; 40 pt right and down shrinks it 80 across (to the minimum, 360)
 # and 40 down, its middle and its bottom edge where they were.

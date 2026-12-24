@@ -522,7 +522,7 @@ toward() {
 # centred over Hyper (its middle within GRIP_CENTRED_PT of Hyper's: the bottom centre, where a
 # fresh data folder puts Hyper) shrinks evenly both ways, so twice that across, and keeps its
 # middle and its edge beside Hyper instead of a corner (interface.md, "Resize, hop and drop").
-# Either way no smaller than 360 by 400 (R-39). The grip never takes the keyboard (R-42): after its
+# Either way no smaller than 360 by 400 (R-39). The grip leaves the keyboard where it was (R-42): after its
 # drag and after its double-click the fixture is in front and key, and a real letter typed then
 # landed in its field (before.state, dragged.state, doubled.state: one letter longer each time).
 # Not measured (3) without opened.jsonl. Says each fault.
@@ -585,6 +585,7 @@ grip_verdict() { # <folder>
     bad=1
   fi
   local s text n
+  if ! in_front "$d/before.state"; then echo "the fixture was not key before the panel opened, so the grip was not what took the keyboard: $(cat "$d/before.state" 2> /dev/null)"; bad=1; fi
   n=$(state_of "$d/before.state" text)
   for s in dragged doubled; do
     if ! in_front "$d/$s.state"; then echo "the grip took the keyboard ($s): the fixture is not key: $(cat "$d/$s.state" 2> /dev/null)"; bad=1; fi

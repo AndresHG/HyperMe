@@ -1507,6 +1507,7 @@ if [ -n "${RIG_READER:-}" ] && HYPERME_NO_WALKTHROUGH=1 start_app panel6-sized "
         sleep 0.5
         panel_read && cp "$work/panel/tree.jsonl" "$d/resized.jsonl"
         "$gesture" key a hid
+        sleep 1
         fixture_state "$d" dragged
         close_if_open "run 2h"
         if click_hyper "run 2h" && until_n 10 panel_read; then
@@ -1517,6 +1518,7 @@ if [ -n "${RIG_READER:-}" ] && HYPERME_NO_WALKTHROUGH=1 start_app panel6-sized "
             sleep 0.6
             panel_read && cp "$work/panel/tree.jsonl" "$d/reset.jsonl"
             "$gesture" key a hid
+            sleep 1
             fixture_state "$d" doubled
             home_at=$hyper_at
             # shellcheck disable=SC2086 # Hyper's "x y"
