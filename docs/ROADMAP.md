@@ -165,5 +165,5 @@ The single list of open questions is now [PRD.md](PRD.md) section 12. Earlier it
 ## Not checked
 
 Whether a roadmap exists on a GitHub Projects board: this session can read the repository and
-its issues but not the account's Projects. Milestones 0.1 to 0.4 exist in the repository (0.5 gets its own when its spec is approved), one
+its issues but not the account's Projects. Milestones 0.1 to 0.4 exist in the repository (0.5 has its own too), one
 per version in [RELEASES.md](RELEASES.md).
