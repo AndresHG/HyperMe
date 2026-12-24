@@ -140,7 +140,7 @@ learn from a meeting (that is 0.6, with a switch that starts off).
 ### Open items, to-dos and tickets
 
 - R-36. The user's own open items shall wait in a group apart on the to-do list, "From your meetings", in Home and in the quick panel. They shall not count as to-dos, alert, or show on the morning card until accepted.
-- R-37. **Accept** makes an ordinary to-do, with a link to its meeting (Q-4). **Edit** opens it first. **Remove** takes it away, with ⌘Z. Reading the meeting or making its notes again shall not bring back what was removed, nor add twice what was accepted. Two items are the same when they are of the same kind, their quoted turns overlap in time on the same side, and their quotes share at least half their words. Otherwise it is a new item and shows as proposed: a repeated line is better than a lost one.
+- R-37. **Accept** makes an ordinary to-do. **It has no link to the meeting and does not say where it came from**, in any page, card, alert or ticket: that comes with contexts in 0.6 (Q-4). Until then an item that waits shows its quote, in its group and on the meeting's page, so he can judge it before accepting. **Edit** opens it first. **Remove** takes it away, with ⌘Z. Reading the meeting or making its notes again shall not bring back what was removed, nor add twice what was accepted. Two items are the same when they are of the same kind, their quoted turns overlap in time on the same side, and their quotes share at least half their words. Otherwise it is a new item and shows as proposed: a repeated line is better than a lost one.
 - R-38. Other people's items and unknown ones shall stay on the meeting's page. One click makes any of them mine.
 - R-39. Any open item shall open the ticket preview that exists today. Nothing is created before ↵.
 
@@ -149,7 +149,7 @@ learn from a meeting (that is 0.6, with a switch that starts off).
 - R-40. Text and notes shall stay until the user deletes them. The sound shall be deleted 30 days after the meeting. Settings offers: when the notes are ready, 7 days, 30 days.
 - R-41. After the last step ends well, HyperMe shall make each side's file small (section 6.4). Meetings' sound has a limit of its own, 5 GB, and never pushes a dictation out, nor a dictation a meeting. Over it, the oldest sound goes
   first, and Settings says it may go before its 30 days.
-- R-42. A meeting under 20 seconds, or with no words, shall be offered for deletion. Deleting a meeting shall remove its sound, text, notes, quotes, copy of the invitation and the items that wait, in one action. Accepted to-dos and tickets stay, without the quote. A row
+- R-42. A meeting under 20 seconds, or with no words, shall be offered for deletion. Deleting a meeting shall remove its sound, text, notes, quotes, copy of the invitation and the items that wait, in one action. Accepted to-dos and tickets stay as they are. A row
   with its id and the date stays, with no words, so that others can mark what cites it. The words shall be gone from the database file and its journal too: `task_store.rs` does not ask for that today (`history.rs` does), so this adds `secure_delete` and empties the journal after a deletion and after `erase`. Search reads the turns themselves and keeps no index.
 - R-43. When only the sound goes, nothing else changes. The page says the sound is gone, and Change language and listening are no longer offered.
 - R-44. **What was learned from a meeting** (0.6): when a meeting is deleted, its facts stay and are marked "source deleted" (spec 12, R-15). When only its sound goes, its facts stay as they are. When the user
@@ -158,7 +158,7 @@ learn from a meeting (that is 0.6, with a switch that starts off).
 
 ### The card by itself, and the page
 
-- R-46. HyperMe shall show "In a call. Transcribe?" when a call app uses the microphone and plays sound for 5 seconds, or when a calendar event with other people starts. ↵ starts, Esc or 20 seconds closes, and a third choice
+- R-46. The first seconds of a call are not recorded, and he knows it. HyperMe shall show "In a call. Transcribe?" when a call app uses the microphone and plays sound for 5 seconds, or when a calendar event with other people starts. ↵ starts, Esc or 20 seconds closes, and a third choice
   stops asking for that app. It asks once for a call. After it closes, Start meeting in the menu still works, from then on.
 - R-47. When an alert for the same event is up (spec 1291's *join*), the card shall take its place, since the user has joined. For any other card in the place, it waits its turn, up to 2 minutes.
 - R-48. A meeting shall take the event whose time overlaps it, within 15 minutes, with a copy of who was invited. With two that fit it takes none and offers both. The user can change it. Without one, the notes step gives a title.
@@ -178,9 +178,8 @@ learn from a meeting (that is 0.6, with a switch that starts off).
 
 Traces, logs, crash files and the report bundle shall carry counts, times and step names only.
 
-**The privacy boundary of `CLAUDE.md` changes** when slice 2 merges, since it was written for the user's own words. Proposed line, for the owner to see:
-*"The text of a meeting the user chose to transcribe, other people's words included, may go to the user's own cleanup and notes providers, only when cleanup for meetings is Cloud or he
-presses Make notes. Its sound never leaves the Mac."*
+**The privacy boundary of `CLAUDE.md` changes**, since it was written for the user's own words. The owner said yes to this (Q-2). The line to add at the end of that point:
+*"The text of a meeting the user chose to transcribe, other people's words included, may go to the user's own cleanup and notes providers, only when cleanup for meetings is in the cloud or they press Make notes; its sound never leaves the Mac (owner, 24 December 2026, spec 1293)."*
 
 ## 5. How a meeting is stored
 
@@ -193,7 +192,7 @@ transaction. Sound in `meetings/<id>/`, outside the knowledge folder.
 | `meeting_person` | An id of its own that never changes, the name, the address apart, whether it is the user, organiser or guest, their answer to the invitation, and presence: *invited*, *suggested* or *confirmed*. 0.4 writes only *invited*: an invitation does not prove someone came. Someone who was not invited has no role and no answer. The meeting says if the calendar's guest list was incomplete. 0.6 adds people and sets presence through one function of 0.4's |
 | `meeting_reading` | One pass over the sound: number, language, model, when |
 | `meeting_turn` | Id, reading, position, side (me, them, room), speaker (empty in 0.4), start and end in ms, language, the raw words, the cleaned words, and the words as the user corrected them, which win |
-| `meeting_item` | One line of the notes: kind (a **sentence of the summary**, decision, open item), text, language, whose and to whom, unknown allowed, the date as said and as a day, the run of the notes that made it, and its state: proposed, accepted, removed; the to-do or ticket made from it |
+| `meeting_item` | One line of the notes: kind (a **sentence of the summary**, decision, open item), text, language, whose and to whom, unknown allowed, the date as said and as a day, the run of the notes that made it, and its state: proposed, accepted, removed; the to-do or ticket made from it. **This origin is stored here only, never on the to-do, and nothing shows it.** It is kept because R-37 needs it so as not to add a to-do twice, `erase` to name the to-dos that came from forgotten words, and 0.6 to link through contexts without a migration |
 | `meeting_quote` | Item, turn, exact words, and which words of the turn they come from: raw, cleaned or corrected. Each sentence of the summary has at least one; a row with no words only says that the line rests on that turn |
 | `meeting_step` | Read, clean, notes, and one row for 0.6's *facts* (which keeps the state of its parts on its side): its state (R-25), service, model, when, and the reading it used |
 | `meeting_gone` | Id and date of a deleted meeting. No words |
@@ -279,7 +278,16 @@ Weight: **full** ([HOW_WE_DECIDE](../../docs/HOW_WE_DECIDE.md)). This is the pla
   To be the default, at least 80% of his own items found.
 - **Also measured:** wrong owners, items lost to the quote check, failures, cost an hour and a month, time at the median and the 90th percentile.
 - **Bias.** Counted by code against the list; where a person or model must judge a wording, names are hidden and the order is random. Sixteen meetings show large differences only, and the note says so.
-- **Cost:** by the research's figures, under USD 0.10 an hour of meeting for the dearest of these, so about USD 10 for the whole plan with repeats. An estimate, to be redone with that day's prices and put to the owner as a card.
+- **What costs nothing, and goes first.** By "Money and tokens" in HOW_WE_DECIDE, a strong model in a Claude session does this, with invented text only:
+  1. The 24 meetings and their keys, starting from those the knowledge base thread already has; the synthetic voices and Apple's recognizer, on the Mac.
+  2. The form of the answer, the prompts and the quote check, tuned on the 8.
+  3. One request against two, and the whole hour against parts, with Haiku, Sonnet and Opus sessions. Opus is a ceiling: if it misses the marks of the rule, the task or the prompt is wrong, not the model.
+  4. Candidate 1 in plain code, and candidates 7 and 8 on the Mac. These three are the real thing, speed included.
+  5. Judging the wording, with names hidden.
+- **What a session cannot say:** how long the app waits, what it costs, what a reasoning level does (a session does not say which it used), whether the provider keeps to the form or cuts the answer, and anything about Groq's models or GPT-6 Luna. **So a session may drop a prompt or a shape, and never picks the model.**
+- **What needs the app's real path and keys:** `gpt-oss-20b`, `gpt-oss-120b`, Haiku, Luna and Sonnet, each once over the 8 with the winning prompt; then the baseline and the best two over the 16, three times, with their reasoning levels.
+- **Cost of that part:** one pass over all 24 meetings (16 hours, 13,000 tokens an hour, 2,000 written for each) is about USD 0.03 to 0.10 for each cheap model and USD 0.90 for Sonnet. So about **USD 1 to 3** in all, instead of 10; hidden reasoning is billed too and is the part that could raise it. To be redone with that day's prices and put to the owner. Groq's two may cost nothing if his key is on the free plan; the coordinator knows.
+- **One more bias:** Claude writes the meetings and is also a candidate. The key comes from the list of items and not from a Claude reading, and the note gives the results for Claude's models and the others side by side, with this said beside them.
 - **The cleaning prompt** for a meeting is a new job too, so it is in the same study: words wrong, names mended, and numbers and negations changed, which must be none in the judging set.
 
 Slice 2 can be built with the starting point and a stand-in model. It is not offered to anyone until the study has its result and the owner has chosen the default.
@@ -307,7 +315,7 @@ The hour's limits come from T-1 (3 to 7% for Apple's service, 150 to 230 MB, 1 t
 | **Fake recognizer** | Gives scripted turns, a missing model, a refusal, a confidence for each language | Slice 1b, first |
 | **The rig's clock** | Hours pass in a moment. It is 1291's slice 1a; whichever comes first builds it | Slice 1a or 1291 |
 | **A small call app** | Takes and releases the microphone and plays sound on command. An extension of `rig/fixture` | Slice 1a, with `CallSense` |
-| **An open-stream witness** | From outside the app, asks macOS whether HyperMe's processes use the microphone or a tap. The proof that a recording ended does not rest on our own word. If macOS does not show a tap to another program (task 0.1), it proves it by effect: the call app plays a tone after the end, and no file of HyperMe's grows or is made | Slice 1a |
+| **An open-stream witness** | From outside the app, asks macOS whether HyperMe's processes use the microphone or a tap. The proof that a recording ended does not rest on our own word. If macOS does not show a tap to another program (task 0.2), it proves it by effect: the call app plays a tone after the end, and no file of HyperMe's grows or is made | Slice 1a |
 | **A stand-in notes model** | Returns real, altered and invented quotes, an unknown owner, a cut-off answer | Slice 2 |
 | **T-10: the hosted Mac** | Can it be granted system sound; does it have Apple's recognizer and its models; can two virtual devices keep two sounds apart | Slice 0 |
 
@@ -354,7 +362,7 @@ Test names are the ones to write; none exists yet. All voices and meetings are i
 - AC-34 (R-51): a corrected turn shows and is quoted as corrected; the notes stay as they were until Make the notes again, which reads the corrected words. [check: e2e::correct_a_turn]
 - AC-23 (R-33): with a stand-in that returns real, altered and invented quotes, only the real ones show, after one more try; a changed number or negation shows the raw words. [check: meeting_notes::tests::quotes, e2e::invented_quote_is_dropped]
 - AC-24 (R-34, R-35): an unknown owner is shown as unknown, never as a guest of the event; words in the call that give orders to the model change nothing and call no tool. [check: e2e::meeting_owner_unknown, e2e::orders_inside_a_meeting]
-- AC-25 (R-36 to R-38): my items wait apart and neither count, alert nor show on the morning card; Accept, Edit, Remove and ⌘Z do what they say; notes made again bring back no removed item and double no accepted one that is the same by R-37, with new words around the same quote too, and one with another quote from the same turn does show; another's item becomes mine with one click. [check: e2e::meeting_todos_wait_apart]
+- AC-25 (R-36 to R-38): my items wait apart and neither count, alert nor show on the morning card; Accept, Edit, Remove and ⌘Z do what they say; an accepted to-do shows no link and no origin in Home, the quick panel, the morning card, an alert or a ticket preview; notes made again bring back no removed item and double no accepted one that is the same by R-37, with new words around the same quote too, and one with another quote from the same turn does show; another's item becomes mine with one click. [check: e2e::meeting_todos_wait_apart]
 - AC-26 (R-39): an item opens the ticket preview, and the stand-in tracker gets nothing before ↵. [check: e2e::ticket_from_a_meeting]
 - AC-27 (section 7): the study is run by its plan after the owner's yes, and he chose the default from its table. [record: docs/results/<date>-meeting-notes-model.md] [needs a person: P5]
 
@@ -399,7 +407,7 @@ Each stays behind a switch that is off until 0.4 is complete. **No slice that re
 | # | What | Criteria | Needs |
 | --- | --- | --- | --- |
 | 0 | **Measure.** T-2 to T-8 and T-10 to T-12, throwaway tool, numbers in `docs/results/`. Decides app or helper, the call rules of R-14, the file format and the hour's budget. Plan in [tasks.md](tasks.md) | AC-1 | His turn at the Mac for prompts and headsets |
-| 1a | **Knowing a call is on:** `CallSense`, the small call app, the witness. Serves 1291 too, and lands with no switch | AC-10 | 0.1 and 0.4 of slice 0 |
+| 1a | **Knowing a call is on:** `CallSense`, the small call app, the witness. Serves 1291 too, and lands with no switch | AC-10 | 0.2 and 0.10 of slice 0 |
 | 1b | **Keeping and reading:** the store, the files taken out of history, Apple's reader, all on invented tracks. Nothing opens a stream yet | AC-16, AC-18, AC-20 | 0 |
 | 1c | **Recording:** the yes, the streams, the hold, every way to stop, who hears speech (6.2), the sign, dictation beside it. The switch only opens in tests | AC-2 to AC-9, AC-14, AC-15, AC-35, AC-36 | 1a, 1b |
 | 1d | **By hand, whole:** the page, the language, the message, delete. The first one anybody can use | AC-11 to AC-13, AC-17, AC-19 | 1c |
@@ -429,14 +437,14 @@ Slices 1b, 1c and 3 touch sound that dictation uses, or keys: two critics each. 
 | 11 | A section of its own | R-49 |
 | 12 | Real meetings of his work may prove it, with no personal data and no reference to the project on GitHub | Section 11 |
 
-**For him to see before he approves**, because each changes what he sees or what leaves the Mac. None was in the twelve questions.
+**Four more, by the owner, 24 December 2026, by button**, asked by the coordinator and relayed to this thread.
 
-| # | What | Used here |
-| --- | --- | --- |
-| Q-1 | His rule of 27 November says the card comes when a call app holds the microphone. Waiting until it also plays sound for 5 seconds avoids a card for each voice note, and it comes 5 seconds later | Wait the 5 seconds (R-46) |
-| Q-2 | The line about other people's words in the privacy boundary | The line of section 4 |
-| Q-3 | Some ends cannot be seen: a room has no hang-up, and a browser may keep the microphone after the call. So HyperMe asks "Still in the meeting?" when it has been silent for 10 minutes, when the others have been silent for 15, after 2 hours, and every 10 minutes when it cannot see any call; and it stops if nobody answers in 30 seconds. Until one of those, it can go on recording after a call it could not see end. The alternative is not to record at all when it cannot see the call | Yes (R-12) |
-| Q-4 | On 27 November he decided that to-dos link to meetings only through contexts, which arrive with 0.6. Here an accepted to-do has a link to its meeting, so he can see the words it came from | The link (R-37) |
+| # | Question | His answer | Where |
+| --- | --- | --- | --- |
+| Q-1 | The card waits until the call app has played sound for 5 seconds, so a voice note brings none. The first seconds of the call are lost | "Tras 5 s de sonido" | R-46 |
+| Q-2 | The text of a meeting, other people's words included, may go to his own cleanup and notes services, only with cleanup in the cloud or after Make notes | "Sí" | Section 4 |
+| Q-3 | When HyperMe cannot see that the call ended, it goes on and asks "Still in the meeting?": after 10 minutes of silence, 15 with only the user speaking, 2 hours, and every 10 minutes when it sees no call. With no answer it stops in 30 seconds. Until one of those, it can go on recording after such a call | "Sigue y pregunta" | R-12 |
+| Q-4 | An accepted to-do links to its meeting, before contexts exist | "No, esperar a los contextos". His decision of 27 November stands | R-37, section 5 |
 
 **Defaults taken here, his to overrule:** a second call closes the first meeting; locking the Mac closes it too, since nobody can see the red sign; an app that lets go of the microphone when you mute asks each time, unless slice 0 finds a way to tell; 5 GB for meetings' sound; browsers count as call apps; to-dos wait during a room meeting too; Stop and delete has no Undo; one language for a meeting; a removed item never comes back.
 
@@ -462,7 +470,7 @@ Slices 1b, 1c and 3 touch sound that dictation uses, or keys: two critics each. 
 | Slice 1 was too big and needed later slices; reuse was described as easier than it is | Sections 12 and 14 |
 | Second round: a second call after "Keep going", which app wins at the yes, when the hold starts, what another call may delete, music taken for speech, `erase` in the middle of a step, criteria in the wrong slice | R-12 to R-15, 6.2, section 5, section 12 |
 | Nobody was said to hear speech; the headphones of spec 1276 were forgotten | 6.2, slice 4 |
-| A to-do's link to its meeting differs from a decision of 27 November | Q-4 |
+| A to-do's link to its meeting differs from a decision of 27 November | Q-4: put to the owner, who kept his decision |
 
 ## 14. Prior art and reuse
 

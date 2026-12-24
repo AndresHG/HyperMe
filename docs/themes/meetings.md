@@ -16,6 +16,8 @@ and a summary made by the user's own agent ([deep-runs-agents.md](deep-runs-agen
 - The twelve answers of 24 December 2026: sound kept 30 days, calls first, a small red sign, stops by itself at hang-up,
   the user's own to-dos wait apart, a section of its own, and the rest, in
   [spec 1293](../../specs/1293-meetings/spec.md), section 13. The spec itself is a draft.
+- Four more the same day: the card waits 5 seconds of call sound; the text may go to his own services; HyperMe goes on and asks
+  when it cannot see the end; an accepted to-do carries no link to its meeting until contexts exist (0.6).
 
 ## Rules
 
@@ -26,7 +28,7 @@ and a summary made by the user's own agent ([deep-runs-agents.md](deep-runs-agen
 
 ## Open questions
 
-- The spec's Q-1 to Q-3, for the owner, and everything slice 0 measures
+- Everything slice 0 measures
   ([tasks](../../specs/1293-meetings/tasks.md)).
 - Who writes the notes: a full choice, planned in the spec's section 7. Not run; it needs his yes.
 
