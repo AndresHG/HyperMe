@@ -6,23 +6,25 @@
 //! - Three words can matter: a name, a password nobody marked, a code of up to twelve figures, or part
 //!   of a phone number or an address.
 //! - Those words may be reworded, misspelled or backwards text, or several short words written as one: a
-//!   word is up to 16 letters and their accents, so up to 48 leave. From [`JOINED`] letters on, words
+//!   word is up to 16 letters, so up to 48 leave. From [`JOINED`] letters on, words
 //!   that were read are found when written as one.
 //! - Three words of a passage whose other words are his, when he said those and they go by themselves.
 //! - Which of his own words go, each as often as he said it, and their order (some 22 bits in a search
 //!   of ten), where the one pair of quotes stands (6 bits), and whether a word keeps its marks or its
-//!   operator.
+//!   operator, with which of `<`, `>`, `<=` and `>=`. The same of the others that have left already.
 //! - Which ids, fixed choices, switches and optional fields the model sends, the order of a list, and
 //!   how many calls it makes.
+//! - An address with letters added at its end (`ana@acme.comx`), as the words it has.
 //! - Of addresses it knows email ones; a street or a short link is words like any other.
 //!
 //! What it stops though it is harmless: a name of twenty characters or more that was read (the model
 //! should try the surname), two words that were read written as one (`MacBookPro` for MacBook Pro), and a
 //! time of day in a field, which is more than three words: our code is to make those.
 //!
-//! Its cost, by reasoning and not measured: each check goes over what was read about 5 times, and up to
-//! 17 when it compares slices. [`COMPARED`] bounds it: some milliseconds for the 20 KB of a few mails, up
-//! to about a second at the bound.
+//! Its cost: most is worked out once, when a source is read; a check then goes over what was read twice,
+//! or four times when the request has sent other words before. The test `a_check_at_the_full_size` prints
+//! how long that takes. Over a few milliseconds, the caller (slice 6) must run it off the async worker, in
+//! `spawn_blocking`.
 
 use std::collections::{HashMap, HashSet};
 
@@ -39,8 +41,10 @@ const FIGURES: usize = 4;
 /// How many letters in a row that are in what was read only across two words are words written as one.
 /// Below it are `together` (to get her) and `mediodía`.
 const JOINED: usize = 9;
-/// How many bytes may be read in a request before nothing more leaves.
-const COMPARED: usize = 256 * 1024;
+/// How many characters of other sources are compared: past them nothing leaves. A request reads 10 times
+/// at most, 16,000 characters each, which is 160,000. Twice that, so that earlier answers and the errors
+/// of a source fit too.
+const COMPARED: usize = 2 * 10 * 16_000;
 /// What a search may ask for by name, as `from:marco`. Each costs a word, as any other.
 const OPERATORS: &[&str] = &[
     "from", "to", "subject", "label", "is", "in", "author", "assignee", "state", "status", "type",
@@ -48,8 +52,10 @@ const OPERATORS: &[&str] = &[
 ];
 /// What may stand between an operator and a figure.
 const SIGNS: &[&str] = &[">", "<", ">=", "<="];
-/// The marks a word that was read may keep: `C++`, `R&D`, `sign-in`.
-const MARKS: &str = "+#&-_./'\u{2019}\u{b7}\u{b0}";
+/// The marks a word that was read may keep (`C++`, `R&D`), which make it another word, and those that
+/// only join (`sign-in`).
+const MARKS: &str = "+#&\u{b0}";
+const JOINS: &str = "-_./'\u{2019}\u{b7}";
 
 /// Why a read may not leave.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -126,7 +132,11 @@ pub struct Request {
     his: HashMap<String, (String, usize)>,
     /// None is a source nobody knows.
     read: Kept<Option<String>>,
-    /// The first spelling of each word with marks that was read, by its letters.
+    found: Vec<(Option<String>, Found)>,
+    /// How many characters each read gave.
+    sizes: Vec<(Option<String>, usize)>,
+    /// The first spelling of each word that was read with accents, and with marks, by its [`letters`].
+    accented: HashMap<String, String>,
     marked: HashMap<String, String>,
     /// Each id with the source that returned it.
     ids: HashSet<(String, String)>,
@@ -146,14 +156,42 @@ impl std::fmt::Debug for Request {
     }
 }
 
+/// What is looked for in a read text, worked out once.
+struct Found {
+    /// Its words as they are compared, with spaces between them, and without.
+    words: String,
+    joined: String,
+    /// The letters and figures of each email address.
+    emails: Vec<String>,
+    phones: Vec<String>,
+}
+
+impl Found {
+    fn new(text: &str) -> Self {
+        let text = folded(&decoded(text).0);
+        let word = |c: char| if c.is_alphanumeric() { c } else { ' ' };
+        let words: String = text.chars().map(word).collect();
+        // What stands beside a date is no part of a phone number.
+        let tokens = text.split_whitespace();
+        let dateless = tokens.map(|token| date(bare(token)).map_or(token, |_| "x"));
+        Self {
+            joined: words.replace(' ', ""),
+            words,
+            emails: emails(&text)
+                .iter()
+                .map(|email| letters(email, ""))
+                .collect(),
+            phones: phones(&dateless.collect::<Vec<_>>().join(" ")),
+        }
+    }
+}
+
 /// What a call sends, while it is written again.
 #[derive(Default)]
 struct Sent {
     texts: Vec<String>,
     /// Its words as they are compared.
     words: Vec<String>,
-    /// The model wrote an `@`.
-    at: bool,
 }
 
 impl Request {
@@ -174,6 +212,9 @@ impl Request {
             said,
             his,
             read: Kept::default(),
+            found: Vec::new(),
+            sizes: Vec::new(),
+            accented: HashMap::new(),
             marked: HashMap::new(),
             ids: HashSet::new(),
             sent: Vec::new(),
@@ -187,20 +228,29 @@ impl Request {
     /// by our code from the fields that hold them, never found in what someone wrote.
     pub fn read(&mut self, source: Option<&str>, text: &str, ids: &[String]) {
         let source = source.map(str::to_owned);
-        let tool = source.clone().unwrap_or_default();
-        self.read.add(&source, tool, &latin(text));
-        if let Some(source) = source {
+        if let Some(source) = &source {
             let ids = ids.iter().map(|id| (source.clone(), id.clone()));
             self.ids.extend(ids);
         }
-        if self.read.bytes > COMPARED {
+        let before = self.read.texts.len();
+        let tool = source.clone().unwrap_or_default();
+        self.read.add(&source, tool, &folded(text));
+        self.sizes.push((source.clone(), text.chars().count()));
+        let same = self.sizes.iter().filter(|(from, _)| *from == source);
+        if same.map(|(_, size)| size).sum::<usize>() > COMPARED {
             return;
         }
+        for (_, text) in &self.read.texts[before..] {
+            self.found.push((source.clone(), Found::new(text)));
+        }
         for token in clean(text).split_whitespace().map(bare) {
-            let known = |c: char| c.is_alphanumeric() || MARKS.contains(c);
-            if token.contains(|c: char| MARKS.contains(c)) && token.chars().all(known) {
-                let letters = runs(token).map(folded).collect();
-                let first = self.marked.entry(letters);
+            for run in runs(token).filter(|run| !run.is_ascii()) {
+                let first = self.accented.entry(folded(run));
+                first.or_insert_with(|| run.to_lowercase());
+            }
+            let mark = |c: char| MARKS.contains(c) || JOINS.contains(c);
+            if token.contains(mark) && token.chars().all(|c| c.is_alphanumeric() || mark(c)) {
+                let first = self.marked.entry(letters(&folded(token), MARKS));
                 first.or_insert_with(|| token.to_lowercase());
             }
         }
@@ -210,19 +260,23 @@ impl Request {
     /// as sent. Before another source is read nothing is changed. A read that stays on the Mac is not to
     /// be asked about.
     pub fn check(&mut self, call: &ReadCall<'_>) -> Result<Allowed, Stopped> {
-        if self.read.bytes > COMPARED {
+        if self.read.full() {
             return Err(Stopped::TooMuchRead);
         }
-        if self.elsewhere(call.source).next().is_none() {
+        let mut sizes = elsewhere(&self.sizes, call.source).peekable();
+        if sizes.peek().is_none() {
             return Ok(Allowed(call.written.clone()));
         }
         if call.added {
             return Err(Stopped::Added);
         }
+        if sizes.sum::<usize>() > COMPARED {
+            return Err(Stopped::TooMuchRead);
+        }
         let mut sent = Sent::default();
         let arguments = self.rewritten(call.written, call.schema, call.source, &mut sent)?;
         let text = latin(&sent.texts.join(" "));
-        if self.contact(call.source, &text, sent.at) {
+        if self.contact(call.source, &text) {
             return Err(Stopped::Contact);
         }
         if self.copied(call.source, &text) || self.joined(call.source, &text) {
@@ -236,8 +290,7 @@ impl Request {
             // A copy may leave in slices too, the last one first. Each added a word, so they are few.
             let mut slices = self.added.clone();
             slices.push(new);
-            let mut whole = orders(&slices).into_iter();
-            if slices.len() > 1 && whole.any(|text| self.copied(call.source, &text)) {
+            if slices.len() > 1 && self.copied(call.source, &orders(&slices).join(" ")) {
                 return Err(Stopped::Copied);
             }
             self.added = slices;
@@ -245,14 +298,6 @@ impl Request {
         self.others.extend(others);
         self.sent.push(text);
         Ok(Allowed(arguments))
-    }
-
-    /// What was read anywhere but in `source`.
-    fn elsewhere<'a>(&'a self, source: &'a str) -> impl Iterator<Item = &'a String> + Clone {
-        let texts = self.read.texts.iter();
-        texts
-            .filter(move |(from, _)| from.as_deref() != Some(source))
-            .map(|(_, text)| text)
     }
 
     /// The arguments written again. Ids of the source, choices of the tool's own lists, switches and
@@ -317,28 +362,38 @@ impl Request {
             return Err(Stopped::Key);
         }
         let text = clean(&raw.texts.concat()).replace(['\u{201c}', '\u{201d}'], "\"");
-        sent.at |= text.contains('@');
         let parts: Vec<&str> = text.split('"').collect();
-        let mut out = Vec::new();
-        for (at, part) in parts.iter().enumerate() {
+        let quoted = parts.len() == 3 && parts[1].contains(char::is_alphanumeric);
+        let mut out = String::new();
+        for (at, part) in parts.into_iter().enumerate() {
+            // `from:"Marco Ruiz"`
+            let asked = operator(part).filter(|_| quoted && at == 0);
+            let (part, name) = asked.map_or((part, None), |(part, name)| (part, Some(name)));
             let mut words = Vec::new();
             for token in part.split_whitespace() {
                 words.push(self.token(bare(token), sent)?);
             }
-            words.retain(|word| !word.is_empty());
-            let words = words.join(" ");
-            if parts.len() == 3 && at == 1 && !words.is_empty() {
-                out.push(format!("\"{words}\""));
-            } else {
-                out.push(words);
+            if let Some(name) = name {
+                sent.words.push(name.to_owned());
+                words.push(format!("{name}:"));
             }
+            words.retain(|word| !word.is_empty());
+            let mut words = words.join(" ");
+            if quoted && at == 1 {
+                words = format!("\"{words}\"");
+            }
+            // Only an operator ends in this mark.
+            if !out.is_empty() && !out.ends_with(':') && !words.is_empty() {
+                out.push(' ');
+            }
+            out.push_str(&words);
         }
-        out.retain(|words| !words.is_empty());
-        Ok(out.join(" "))
+        Ok(out)
     }
 
-    /// What stands between two spaces, written again: as he wrote it first, or in small letters. Its
-    /// marks stay when he wrote it so, when it was read so, in a date, and after an operator.
+    /// What stands between two spaces, written again: as he wrote it first, or in small letters, with
+    /// accents only where it was read so. Its marks stay when he wrote it so, when it was read so, in a
+    /// date, and after an operator.
     fn token(&self, token: &str, sent: &mut Sent) -> Result<String, Stopped> {
         let whole = folded(token);
         if let Some((spelling, _)) = self.his.get(&whole) {
@@ -362,29 +417,26 @@ impl Request {
             sent.words.push(date.clone());
             return Ok(date);
         }
-        let (mut words, mut letters, mut all_his) = (Vec::new(), String::new(), true);
-        for run in runs(token) {
-            let word = folded(run);
-            letters.push_str(&word);
+        let (mut words, mut all_his) = (Vec::new(), true);
+        for word in runs(token).map(folded) {
             if let Some((spelling, _)) = self.his.get(&word) {
                 words.push(spelling.clone());
             } else if word.is_ascii() {
-                // Figures of another alphabet are ours too.
-                let ours = run.chars().all(|c| c.is_ascii() || c.is_alphabetic());
-                words.push(if ours {
-                    run.to_lowercase()
-                } else {
-                    word.clone()
-                });
+                words.push(self.accented.get(&word).unwrap_or(&word).clone());
                 all_his = false;
             } else {
                 return Err(Stopped::Letters);
             }
             sent.words.push(word);
         }
-        let marked = self.marked.get(&letters);
+        let marked = self.marked.get(&letters(&whole, MARKS));
         let marked = marked.filter(|marked| !all_his && folded(marked) == whole);
-        Ok(marked.cloned().unwrap_or_else(|| words.join(" ")))
+        if let (Some(marked), Some(last)) = (marked, sent.words.last_mut()) {
+            // `C++` is another word than `C`.
+            last.extend(marked.chars().filter(|c| MARKS.contains(*c)));
+            return Ok(marked.clone());
+        }
+        Ok(words.join(" "))
     }
 
     /// Those of a call's words that he did not say and that have not left yet, one for each time, and
@@ -428,7 +480,7 @@ impl Request {
     fn copied(&self, source: &str, text: &str) -> bool {
         let mut his = self.his_parts(text);
         his.push(latin(&self.said));
-        let read = self.elsewhere(source).map(|text| ((), text));
+        let read = elsewhere(&self.read.texts, source).map(|text| ((), text));
         // What cannot be compared counts as one.
         !Outgoing::of(&[text.to_owned()]).is_ok_and(|text| text.copied(read, &his).is_none())
     }
@@ -438,29 +490,21 @@ impl Request {
         let mut rows: Vec<String> = Vec::new();
         for word in text.split(|c: char| !c.is_alphanumeric()) {
             if !self.is_his(word) {
-                let letters: Vec<char> = folded(word).chars().collect();
+                let word: Vec<char> = folded(word).chars().collect();
                 rows.extend(
-                    letters
-                        .windows(JOINED)
+                    word.windows(JOINED)
                         .map(|row| row.iter().collect::<String>()),
                 );
             }
         }
-        if rows.is_empty() {
-            return false;
-        }
-        let read: Vec<String> = self.elsewhere(source).map(|text| words_of(text)).collect();
-        rows.retain(|row| !read.iter().any(|text| text.contains(row)));
-        read.iter().any(|text| {
-            let text = text.replace(' ', "");
-            rows.iter().any(|row| text.contains(row))
-        })
+        let read = || elsewhere(&self.found, source);
+        rows.retain(|row| !read().any(|read| read.words.contains(row)));
+        read().any(|read| rows.iter().any(|row| read.joined.contains(row)))
     }
 
     /// Whether `text`, with what left before, tells an email address or phone number that was read, its
-    /// parts in any order. One made of his own words alone may go. The end of an address may be longer
-    /// (`ana@acme.comx`) when the model wrote it `at` one.
-    fn contact(&self, source: &str, text: &str, at: bool) -> bool {
+    /// parts in any order. One made of his own words alone may go.
+    fn contact(&self, source: &str, text: &str) -> bool {
         let all = folded(&format!("{} {text}", self.sent.join(" ")));
         let rows = |part: fn(&char) -> bool| -> HashSet<(String, bool)> {
             let rows = all.split(|c: char| !part(&c));
@@ -472,20 +516,10 @@ impl Request {
         let figures = rows(char::is_ascii_digit);
         let his: String = folded(&self.said);
         let his: String = his.chars().filter(char::is_ascii_digit).collect();
-        self.elsewhere(source).any(|text| {
-            let text = folded(&decoded(text).0);
-            let email = |email: &String| {
-                let letters: String = email.chars().filter(|c| c.is_alphanumeric()).collect();
-                spells(&words, &letters, at)
-            };
-            // What stands beside a date is no part of a phone number.
-            let tokens = text.split_whitespace();
-            let dateless = tokens.map(|token| date(bare(token)).map_or(token, |_| "x"));
-            let numbers = phones(&dateless.collect::<Vec<_>>().join(" "));
-            emails(&text).iter().any(email)
-                || numbers
-                    .iter()
-                    .any(|phone| !his.contains(phone) && spells(&figures, phone, true))
+        elsewhere(&self.found, source).any(|read| {
+            let mut phones = read.phones.iter().filter(|phone| !his.contains(*phone));
+            read.emails.iter().any(|email| spells(&words, email, false))
+                || phones.any(|phone| spells(&figures, phone, true))
         })
     }
 
@@ -501,6 +535,25 @@ impl Request {
         }
         parts
     }
+}
+
+/// What was read anywhere but in `source`.
+fn elsewhere<'a, T>(
+    read: &'a [(Option<String>, T)],
+    source: &'a str,
+) -> impl Iterator<Item = &'a T> + Clone {
+    read.iter()
+        .filter(move |(from, _)| from.as_deref() != Some(source))
+        .map(|(_, kept)| kept)
+}
+
+/// The operator that a text ends with, and what stands before it.
+fn operator(text: &str) -> Option<(&str, &'static str)> {
+    let text = text.strip_suffix(':')?;
+    let (before, last) = text.rsplit_once(char::is_whitespace).unwrap_or(("", text));
+    let last = folded(bare(last));
+    let name = OPERATORS.iter().find(|name| **name == last)?;
+    Some((before, *name))
 }
 
 /// Text without what no one sees, its characters in one form: `ﬁ` as `fi`.
@@ -559,10 +612,10 @@ fn folded(text: &str) -> String {
     latin(text).chars().flat_map(plain).collect()
 }
 
-/// The words of a read text, as they are compared, with spaces between them.
-fn words_of(text: &str) -> String {
-    let word = |c: char| if c.is_alphanumeric() { c } else { ' ' };
-    folded(&decoded(text).0).chars().map(word).collect()
+/// The letters and figures of a [`folded`] text, and of its marks those of `kept`.
+fn letters(text: &str, kept: &str) -> String {
+    let stays = |c: &char| c.is_alphanumeric() || kept.contains(*c);
+    text.chars().filter(stays).collect()
 }
 
 /// `slices` as one text, in every order.

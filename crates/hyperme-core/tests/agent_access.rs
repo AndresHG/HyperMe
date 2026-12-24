@@ -1,5 +1,7 @@
 //! AC-7 (spec 922, R-19): once a mail was read, what a read of another service may carry.
 
+use std::time::Instant;
+
 use hyperme_core::outgoing::{Allowed, ReadCall, Request, Stopped};
 use proptest::prelude::*;
 use proptest::sample::{Index, select};
@@ -216,6 +218,9 @@ fn a_search_has_one_spelling() {
         (".-.. ..- -.-. .. .-", ""),
         ("Ana \"\" \"release", "Ana release"),
         ("L\u{200b}ucía", "lucía"),
+        ("Lucia", "lucía"),
+        ("lúčîå", "lucía"),
+        ("crémè", "creme"),
         ("LUCÍA\u{e0041}  prado\n", "lucía prado"),
         ("Lucía 🍎%E2%80%8B%09Prado", "lucía prado"),
         (
@@ -252,9 +257,38 @@ fn an_ordinary_search_keeps_its_marks() {
         ("created:>=2026-12-01", "created:>=2026-12-01"),
         ("created:>marco", "created:Marco"),
         ("login: crash", "login crash"),
+        (
+            "crash from:\"Marco Ruiz\" login",
+            "crash from:\"Marco ruiz\" login",
+        ),
+        ("to:\"😀\" login", "to 😀 login"),
+        ("c#", "c#"),
     ] {
         assert_eq!(sent(his, mail, search), Ok(left.to_owned()), "{search}");
     }
+}
+
+/// AC-7: a word with another mark is another word, and each has one spelling in every call.
+#[test]
+fn marks_that_mean_something_make_a_word() {
+    let mail = "We use C# and C++ in R&D, and sign-in or sign_in.";
+    let left = |searches: &[&str]| -> Vec<Result<String, Stopped>> {
+        let answers = over_calls(HIS, mail, searches).into_iter();
+        answers
+            .map(|answer| answer.map(|words| words.concat()))
+            .collect()
+    };
+    assert_eq!(
+        left(&["C++", "c#", "C", "C++ C#", "invoice"]),
+        [
+            Ok("c++".to_owned()),
+            Ok("c#".to_owned()),
+            Ok("c".to_owned()),
+            Ok("c++ c#".to_owned()),
+            Err(Stopped::TooManyWords),
+        ]
+    );
+    assert_eq!(left(&["Sign-In"]), [Ok("sign-in".to_owned())]);
 }
 
 /// AC-7: numbers, lists and nested fields; what the tool does not have does not leave.
@@ -406,7 +440,6 @@ fn an_address_does_not_leave_with_other_marks() {
     for search in [
         "ana acme com",
         "ana@acme.com",
-        "ana@acme.comx",
         "xana acme com",
         "ana-acme/com",
         "anaacme com",
@@ -438,15 +471,51 @@ fn an_earlier_answer_counts_for_every_source() {
     );
 }
 
-/// AC-7: past what can be compared, nothing leaves.
+/// AC-7: past what can be compared, nothing leaves for another source.
 #[test]
-fn too_much_read_stops_every_call() {
+fn too_much_read_stops_the_other_sources() {
     let mut request = Request::new(HIS);
-    request.read(Some("google"), &"a".repeat(256 * 1024 + 1), &[]);
+    request.read(Some("google"), &"a ".repeat(160_001), &[]);
+    assert!(ask(&mut request, "google", &query("release")).is_ok());
+    request.read(Some("github"), "#48213 Crash at start", &[]);
+    assert!(ask(&mut request, "google", &query("release")).is_ok());
     assert_eq!(
         ask(&mut request, "github", &query("release")),
         Err(Stopped::TooMuchRead)
     );
+}
+
+/// AC-7: ten reads of 16,000 characters, all a request may hold, and twice that, the most that is
+/// compared. CI prints how long they take (`.config/nextest.toml`); no time is asserted.
+#[test]
+fn a_check_at_the_full_size() {
+    for reads in [10, 20] {
+        let mut request = Request::new(HIS);
+        let start = Instant::now();
+        for read in 0..reads {
+            let mut text = String::new();
+            for line in 0..400 {
+                let n = read * 1000 + line;
+                text += &format!(
+                    "{n} Lucía wrote on 2026-12-01 to guest{n}@example.org, call +34 6{n:05} 11 22: \
+                     plan {} caf\\u00e9\n",
+                    n * 7919
+                );
+            }
+            let text: String = text.chars().take(16_000).collect();
+            assert_eq!(text.chars().count(), 16_000);
+            request.read(Some("google"), &text, &[]);
+        }
+        println!("{reads} reads: {:?} to read", start.elapsed());
+        for search in ["release invoice", "Ana budget", "ticket summary"] {
+            let start = Instant::now();
+            assert!(
+                ask(&mut request, "github", &query(search)).is_ok(),
+                "{search}"
+            );
+            println!("{reads} reads: {:?} to check {search:?}", start.elapsed());
+        }
+    }
 }
 
 /// R-18: no debug line holds what was said, read or sent.
