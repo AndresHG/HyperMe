@@ -171,6 +171,8 @@ reading of pages, plan of a change, log and recovery, used as they are. No new c
 - **A line is written over only when it says what the fact said.** One that says something else holds words of the user's: it stays, and
   Learned asks (`differ`). Only its private mark is put right.
   Two lines at home that say different things are both kept, whatever is edited elsewhere, until the user settles it.
+- **A line under History is the past.** With the fact's line under Now, also when that one is hidden or on a page that is away, an edit elsewhere never gives the
+  past one new words, an edit of the past one says nothing of now, and it never stands for the fact. If they differ, Learned asks. A private mark goes on both.
 - **A private mark** made on any line goes on every line of the fact, also later on a page that was away or hidden when it was made. Until the home has it,
   Learned asks. A line left behind by a fact that was deleted (it had a note under it) is no fact and may lack the mark.
 - **A line deleted on another page** takes away that link: in the fact's line, `[[Acme]]` becomes `Acme`. The files say
@@ -199,9 +201,12 @@ reading of pages, plan of a change, log and recovery, used as they are. No new c
 - **A third look**, by another reader, found two more: a line written anew on a page that still had the old one was written over, and a private mark made while another page was
   away never reached it. The random test, made wider for them (marks, second lines, pages away), found three others by itself: two lines at home that already differed, where an edit of
   one went over the other; a mark forgotten when the line it was on was hidden; a mark not put on a line that stays after a deletion.
+  Its check of those fixes found that an old wording kept under History was written over. With such lines in the random test, that one found two more, fixed too: a second line
+  beside one marked private in the same go, and a past line taken for the fact beside a new one.
 - **To settle before it is wired**: a page's file that is missing for a while (still syncing) frees its name, so a link by that name can go to a page that has it as another name.
   The folder's names have to come from the index or the log too, not only from the files there now. An Undo is refused whole when a line the change itself wrote on another page
   was edited since, though it could undo the rest and name that page.
+  And before the app ever marks an existing fact private: the Undo of that, with a page away, gets the mark back from that page.
 - **Known, nothing lost**: what the user types without an id among the lines from other pages is left as it is and is not learned, and since those
   are at the end of Now, a line typed at the bottom of a page falls there: Learned has to show it, or it is moved up (to decide with Learned). If such a line is there, one deleted
   beside it asks and does not remove the link. With the heading renamed to another of the third level, the lines become facts at home there too, and deleting the
