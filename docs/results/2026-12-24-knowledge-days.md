@@ -25,8 +25,12 @@ The simple check: the phrase was said; no weekday, month, number or year in it i
 
 | Set | Clear days wrong | Clear days lost | Traps that got a day |
 | --- | --- | --- | --- |
-| 1: 160 passages, 60 of them traps | 0 | 2 of 93 | 10 of 60 |
-| 2: 120 passages, 60 of them traps, after one more sentence in the wording | 0 | 1 of 52 | 2 of 60 |
+| 1: 160 passages, 60 of them traps | 0 | 3 of 93 (2 before) | 9 of 60 (10 before) |
+| 2: 120 passages, 60 of them traps, after one more sentence in the wording | 0 | 2 of 52 (1 before) | 2 of 60 |
+
+"Before" is the code until the evening of the 24th. A verifier then found that "el lunes, perdón, el martes" kept whichever of the two days the model gave. Now every
+weekday and number said must be that day's. The answers are the same ones, so these sets are no longer unseen for this rule. The price is "Monday the 13th, and the Friday after".
+
 
 - Months and years said alone came out right in both.
 - Set 1 broke the rule: "before Monday" became Monday, a weekend its Saturday, a range its first day. So the wording now says "one sure day only: leave it out for a range, a weekend, a time before or after a day, or a maybe". Set 2 is the test of that sentence.

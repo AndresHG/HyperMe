@@ -378,7 +378,7 @@ place that holds words, or a request.**
   by themselves; two that fit wait or ask; a sound-alike only suggests. (R-20, R-21) Slice 1
   The test also had a floor on links made, which is not a criterion: it was lowered from 95% to 94% on 24 December 2026
   after the run, and the same day replaced by the exact list of answers not as labelled ([why, and its history](../../docs/results/2026-12-24-knowledge-names.md)).
-  [check: kb_who::at_most_three_wrong, kb_who::two_fit_waits, kb_who::sound_alike_suggests]
+  [check: kb_who::at_most_three_wrong, kb_who::being_there_does_not_link, kb_who::sound_alike_suggests]
 - AC-10. No path creates or merges a person or company without a yes; a merge undone gives back both pages.
   (R-22) Slice 1 [check: kb_merge::nothing_new_without_a_yes, kb_merge::merge_undone, kb_merge::any_merge_undone, kb_merge::a_merge_undone_leaves_no_heading, kb_merge::a_merge_undone_leaves_what_was_written_since]
 - AC-11. With 450 known people, no request carries more than 50 of their names, and the user's own words reach
