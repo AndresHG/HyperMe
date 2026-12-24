@@ -568,6 +568,11 @@ open, so a check of this menu clicks the icon first (`tray_open`) and closes the
 one holds the app's main thread. Closed again, macOS 26 still lists the menu and its items, at a size
 of 0 (run 51188668284): only a menu with a size is open.
 
+**The let-go check** (spec 507, AC-88, #507): `let-go.yml`, every night at 03:47 UTC on `macos-26`, and on a pull request that changes
+how a deep task's agent starts. `rig/probe/run-children.sh` starts programs with the real runner from an app that holds the microphone
+and Accessibility permissions, and is green only when they get neither and the ordinary start gives both. By hand, "Rig probe" with
+`only: let-go` also records what macOS asks about a downloaded program (`rig/probe/marked.sh`); that part judges nothing.
+
 **The live job** (spec 671 slices 8a and 8b, T-7): the workflow `live.yml`, every night at 03:00 UTC
 and by hand, builds e2e's rig build, the fixture app (`rig/fixture/Fixture.swift`)
 and the gesture helper (`rig/fixture/Gesture.swift`), makes BlackHole the default input and
@@ -616,6 +621,12 @@ a click that left the button down says `#1221`; the click is not sent again.
 A hand start without the soak (`--no-soak`) ends its report `# exit 0` when every check it ran
 is ok: soak, idle and budgets stay `# SKIP` (not run, never passed) and do not turn the exit line
 red, so the version gate's R-1 can read its live steps (issue 1156).
+- **HyperMe starts the system's tools through `hyperme_core::tools` only** (#1301).
+  `tool_starts_tests.rs` reads the sources and fails on a start made any other way, or when `main`
+  does anything before `keep_to_system_tools`; that line and its own test hold it for libraries.
+  `e2e::the_apps_tools_are_the_systems` checks HyperMe's own starts on the running
+  app. A new tool is a new line in `Tool`. The test names one other place, the runner of a deep task (`hyperme-platform`'s
+  `agent`): it starts the user's own agent, only by its whole path (#507).
 - **What is on top comes from the on-screen window list only** (#1244): macOS gives that one front
   to back; `.optionAll` has no order. `rig-windows list` prints the on-screen windows first, and
   `window_at` passes over the Dock's full-screen window and the pointer's. A gesture check must hold

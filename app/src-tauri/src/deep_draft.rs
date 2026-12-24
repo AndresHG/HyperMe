@@ -27,6 +27,10 @@ pub const BUTTON: &str = "Deep task";
 /// The line when one is asked for while one runs (R-6).
 pub const ALREADY_RUNNING: &str = "A deep task is already running";
 
+/// The line when macOS does not let go of Claude Code at its start (R-72).
+const NOT_LET_GO: &str =
+    "Deep tasks can't start safely on this version of macOS, so nothing was started.";
+
 /// The most lines the running card shows, newest first.
 const SHOWN_LINES: usize = 50;
 
@@ -63,6 +67,8 @@ pub enum Ready {
     Missing,
     /// Not the program that passed the contract check: its version, when it says one.
     Unchecked(Option<String>),
+    /// macOS would not let go of it (R-72).
+    NotLetGo,
 }
 
 /// The start card (R-4). Without a main button Enter does nothing, so nothing can start.
@@ -84,6 +90,7 @@ pub fn start_view(project: &DeepProject, ready: &Ready) -> CommandView {
                 version.unwrap_or_default()
             ));
         }
+        Ready::NotLetGo => return refused(NOT_LET_GO.to_owned()),
         Ready::Yes(SignIn::Nobody) => {
             return refused(
                 "Sign in to Claude Code first: open Terminal and run claude once".into(),

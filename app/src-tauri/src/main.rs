@@ -68,6 +68,9 @@ mod launch_scripts_tests;
 // `scripts/bundle-macos.sh --dev`: the test copy as an application of its own (#841).
 #[cfg(test)]
 mod dev_bundle_tests;
+// Every start of a system tool goes through `hyperme_core::tools` (#1301).
+#[cfg(test)]
+mod tool_starts_tests;
 // Its pure part uses the core and platform crates, which the app links on macOS only.
 #[cfg(target_os = "macos")]
 mod samples;
@@ -227,7 +230,18 @@ fn activate_at_launch() -> bool {
     false
 }
 
+/// The first line of `main` (#1301): keeps to the system's own tools (`hyperme_core::tools`).
+#[cfg(target_os = "macos")]
+#[allow(unsafe_code)]
+fn keep_to_system_tools() {
+    // SAFETY: called first in `main`, while the process has one thread, so nothing else reads or
+    // changes the environment meanwhile.
+    unsafe { std::env::set_var("PATH", hyperme_core::tools::SYSTEM_FOLDERS) };
+}
+
 fn main() {
+    #[cfg(target_os = "macos")]
+    keep_to_system_tools();
     #[cfg(target_os = "macos")]
     let logs = head();
     let builder = tauri::Builder::default();
@@ -698,6 +712,39 @@ mod tests {
     #[cfg(target_os = "macos")]
     fn crash_in_child() {
         assert!(std::panic::catch_unwind(|| panic!("a test crash")).is_err());
+    }
+
+    /// #1301 AC-1, AC-2: once `main` has begun, a tool is the system's.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_tool_is_the_systems_once_main_has_begun() {
+        use std::os::unix::fs::PermissionsExt as _;
+        if std::env::var_os(CHILD).is_some() {
+            super::keep_to_system_tools();
+            let out = std::process::Command::new("sw_vers")
+                .arg("-productName")
+                .output()
+                .unwrap();
+            assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "macOS");
+            return;
+        }
+        let home = crate::install::scratch_home::Home::new("system-tools");
+        let other = home.path().join("sw_vers");
+        std::fs::write(&other, "#!/bin/sh\necho another\n").unwrap();
+        std::fs::set_permissions(&other, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let name = "tests::a_tool_is_the_systems_once_main_has_begun";
+        let path = format!("{}:/usr/bin:/bin", home.path().display());
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([name, "--exact", "--nocapture", "--test-threads=1"])
+            .env(CHILD, "1")
+            .env("PATH", path)
+            .output()
+            .unwrap();
+        let out = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success() && out.contains("1 passed"),
+            "{output:?}"
+        );
     }
 
     /// #820 AC-4, the costly case: the installed app started with the app's own variable set in

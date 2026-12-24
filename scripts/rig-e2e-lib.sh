@@ -160,6 +160,9 @@ tests="$tests deep_draft_second_run_refused deep_draft_refuses_a_send deep_draft
 tests="$tests deep_draft_stop_saves_nothing deep_draft_no_object_offers_retry"
 # The last of its start, which it ends.
 tests="$tests deep_draft_quit_ends_the_run"
+# #1301: the tools the app starts are the system's, and still do their work; near the end, since
+# System Settings and a save panel come to the front.
+tests="$tests the_apps_tools_are_the_systems the_reopen_script_opens_a_bundle"
 tests="$tests the_google_stand_in_saw_nothing_forbidden restart_quits_a_test_copy"
 # The scenario's Google account (rig/google.rs) and the day answer's line when mail is not
 # updating (pill.rs, MAIL_OFF).
@@ -1257,6 +1260,71 @@ a_typed_task_starts_with_a_capital() {
 }
 a_spanish_typed_task_starts_with_a_capital() {
   typed_task a_spanish_typed_task_starts_with_a_capital "Hyper, añade una tarea: llamar al banco" "Llamar al banco"
+}
+
+# #1301: stand-ins for the tools HyperMe starts; each notes its name when it runs, and none may
+# (scripts/rig-e2e.sh, launch).
+other_tools() { # <folder> <file for the names>
+  local name
+  mkdir -p "$1"
+  for name in open osascript sysctl sw_vers date ps id sh; do
+    printf '#!/bin/sh\necho %s >> "%s"\n' "$name" "$2" > "$1/$name"
+    chmod +x "$1/$name"
+  done
+}
+# tools_verdict <report_build's answer> <macOS version> <file for the names>: what is wrong, one
+# line each; nothing when the report holds what the system's own tools say and no other tool ran.
+tools_verdict() {
+  local text
+  text=$(echo "$1" | jq -r '.ok.text // empty' 2> /dev/null)
+  case "$text" in *"macOS $2"*) ;; *) echo "the report does not name macOS $2" ;; esac
+  case "$text" in *"$(date +%Y)-"*) ;; *) echo "the report has no date" ;; esac
+  if [ -s "$3" ]; then echo "other tools ran: $(sort -u "$3" | tr '\n' ' ')"; fi
+}
+settings_shows() { rw list | awk -F'\t' '$3 == "System Settings" && $5 == 1 { found = 1 } END { exit !found }'; }
+save_panel_pid() { [ -n "$pid" ] && pgrep -P "$pid" -f '^/usr/bin/osascript -e POSIX path of' | head -1; }
+save_panel_up() { [ -n "$(save_panel_pid)" ]; }
+# AC-1 and AC-3: the report has the system's facts, a System Settings page opens, the report's save
+# panel waits for an answer (the program that shows it ends at once when it cannot), and in the
+# whole run none of the other tools ran.
+the_apps_tools_are_the_systems() {
+  local why="" saved panel
+  invoke report report_build '{"description":"","includeReports":false,"fromItem":null}'
+  why=$(tools_verdict "$(answer report)" "$(sw_vers -productVersion)" "$work/other-tools.txt")
+  invoke opened settings_open '{"what":"microphone"}'
+  if [ "$(answer opened | jq -c 'has("ok")' 2> /dev/null)" != true ] || ! until_n 20 settings_shows; then why="$why; no System Settings page"; fi
+  invoke saved report_save '{"text":"a report"}'
+  until_n 15 save_panel_up
+  panel=$(save_panel_pid)
+  sleep 3
+  if [ -z "$panel" ] || [ "$(save_panel_pid)" != "$panel" ]; then why="$why; no save panel"; fi
+  say "#   windows with the save panel up: $(rw list | awk -F'\t' '$5 == 1 { printf "%s (pid %s, %sx%s); ", $3, $2, $8, $9 }')"
+  # Its own process, by its number: the app then reads that nothing was chosen.
+  if save_panel_up; then kill "$(save_panel_pid)"; fi
+  saved=$(answer saved)
+  if [ "$(echo "$saved" | jq -c 'has("ok") and .ok == null' 2> /dev/null)" != true ]; then why="$why; the closed panel answered $saved"; fi
+  if [ -s "$work/other-tools.txt" ]; then why="$why; other tools ran: $(sort -u "$work/other-tools.txt" | tr '\n' ' ')"; fi
+  if [ -z "$why" ]; then ok "the_apps_tools_are_the_systems"; else not_ok "the_apps_tools_are_the_systems" "$why"; fi
+}
+# AC-3: a test copy never opens itself again (#750), so the script that does it for the installed
+# app is run here as the app runs it, on an app of the system's that is not running.
+reopen_script() { sed -n 's/^pub(crate) const REOPEN: &str = "\(.*\)";$/\1/p' "$root/app/src-tauri/src/walkthrough.rs" | sed 's/\\"/"/g'; }
+chess_pid() { pgrep -f '^/System/Applications/Chess.app/Contents/MacOS/Chess' | head -1; }
+chess_runs() { [ -n "$(chess_pid)" ]; }
+the_reopen_script_opens_a_bundle() {
+  local script
+  script=$(reopen_script)
+  if [ -z "$script" ] || [ -z "$pid" ] || chess_runs; then
+    not_ok "the_reopen_script_opens_a_bundle" "nothing to run it with: script \"$script\", app \"$pid\""
+    return
+  fi
+  /bin/sh -c "$script" /System/Applications/Chess.app
+  if until_n 20 chess_runs; then
+    ok "the_reopen_script_opens_a_bundle"
+    kill "$(chess_pid)" 2> /dev/null
+  else
+    not_ok "the_reopen_script_opens_a_bundle" "it opened nothing in 20 s"
+  fi
 }
 
 # M-14: a setting saved shows "Restart HyperMe"; its button quits a test copy, which does not
@@ -5600,6 +5668,7 @@ start_of() {
     a_dictation_through_assemblyai_reaches_history) echo assemblyai ;;
     chat_answers_in_the_language_of_the_question) echo lang ;;
     the_languages_switch_reaches_the_next_dictation) echo languages ;;
+    the_apps_tools_are_the_systems | the_reopen_script_opens_a_bundle) echo "" ;;
     the_google_stand_in_saw_nothing_forbidden | restart_quits_a_test_copy) echo "" ;;
     *) echo main ;;
   esac

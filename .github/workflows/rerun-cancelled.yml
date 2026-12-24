@@ -10,12 +10,12 @@ name: Re-run cancelled Mac jobs
 
 on:
   workflow_run:
-    workflows: [App start, CI, End to end, Live rig, Look, Rig build]
+    workflows: [App start, CI, End to end, Let go, Live rig, Look, Rig build]
     types: [completed]
   workflow_dispatch:
     inputs:
       run_id:
-        description: The id of a finished run of App start, CI, End to end, Live rig, Look or Rig build
+        description: The id of a finished run of App start, CI, End to end, Let go, Live rig, Look or Rig build
         required: true
 
 # Re-running a job needs actions: write; nothing else is held, and no secret is named.

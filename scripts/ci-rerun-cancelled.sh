@@ -1,6 +1,6 @@
 #!/bin/sh
-# Re-runs, once, the Mac jobs of a run of CI, End to end, Look, Rig build, App start or Live rig
-# (the last two nightly, issue 1008) that were cancelled
+# Re-runs, once, the Mac jobs of a run of CI, End to end, Look, Rig build, App start, Let go or Live rig
+# (the last three nightly, issue 1008) that were cancelled
 # before a runner took them (test system T-2, AC-7; issue 964, issue 977 AC-3; the list is
 # RERUN_WORKFLOWS in scripts/ci-runs-lib.sh). Hosted Mac runners are sometimes not given at all,
 # and the job is then cancelled with no runner and no step; that says nothing about the code. Run

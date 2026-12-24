@@ -392,13 +392,16 @@ async fn an_agent_that_ends_at_once_needs_no_note() {
         script: script.to_owned(),
         folder: folder.0.clone(),
     };
-    let mut ended = Process::start(&shell("echo last; exit 1").open().0).unwrap();
+    let mut ended = Process::start(&shell("echo last; exit 1").open().0)
+        .await
+        .unwrap();
+    ended.go();
     ended.child.wait().await.unwrap();
     ended.note(&note).unwrap();
     assert!(!note.exists());
     assert_eq!(ended.lines.recv().await.as_deref(), Some("last"));
 
-    let mut lives = Process::start(&shell("sleep 60").open().0).unwrap();
+    let mut lives = Process::start(&shell("sleep 60").open().0).await.unwrap();
     assert!(lives.note(&folder.0.join("no/folder")).is_err());
     lives.note(&note).unwrap();
     assert!(note.exists());
@@ -652,6 +655,45 @@ fn the_program_is_found_without_a_path_variable() {
         find_program(name, Some(Path::new("Cargo.toml")), home),
         None
     );
+}
+
+/// R-72: macOS asks the user before it opens a program with the mark of a download, until they
+/// have said yes to it. The file here is only read, never started.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_downloaded_program_is_known_by_its_mark() {
+    let folder = Folder::new();
+    let (program, link) = (folder.0.join("agent"), folder.0.join("link"));
+    std::fs::write(&program, "").unwrap();
+    std::os::unix::fs::symlink(&program, &link).unwrap();
+    assert!(!macos_will_ask(&link).unwrap());
+    for (mark, asks) in [
+        ("0381;6b2959ab;;E3273E4B", true),
+        ("0083;6b2959ab;Safari;", true),
+        ("03c1;6b2959ab;;E3273E4B", false),
+        ("nonsense", true),
+        ("", true),
+    ] {
+        xattr::set(&program, "com.apple.quarantine", mark.as_bytes()).unwrap();
+        assert_eq!(macos_will_ask(&link).unwrap(), asks, "{mark:?}");
+    }
+    assert!(macos_will_ask(&folder.0.join("none")).is_err());
+}
+
+/// AC-9, R-12: a change to any file of the runner voids the record.
+#[test]
+fn the_record_is_for_every_file_of_the_runner() {
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/agent");
+    let mut files = 0;
+    for file in std::fs::read_dir(folder).unwrap() {
+        let name = file.unwrap().file_name().into_string().unwrap();
+        if name != "tests.rs" {
+            let named = format!("include_bytes!(\"{name}\")");
+            assert!(include_str!("checked.rs").contains(&named), "{name}");
+            files += 1;
+        }
+    }
+    assert!(files > 2);
 }
 
 /// AC-9: a program that changed since the check, or a change of HyperMe's own side, is not
@@ -969,18 +1011,261 @@ fn no_allowed_path_opens_what_it_should_not() {
     assert!(opened.get() > 500, "{}", opened.get());
 }
 
-/// R-10, R-12: a short question is asked in the run's own environment, and one that hangs is left.
-#[tokio::test]
-async fn a_short_question_is_answered_or_left() {
-    let command = |script: &str| Command {
-        program: PathBuf::from("/bin/sh"),
-        args: vec!["-c".to_owned(), script.to_owned()],
-        env: [("ONLY".to_owned(), "this".to_owned())].into(),
-        folder: std::env::temp_dir(),
-    };
-    let limit = Duration::from_secs(5);
-    let answer = answer_of(&command("echo $ONLY-$HOME; exit 1"), limit).await;
-    assert_eq!(answer.as_deref(), Some("this-\n"));
-    let hangs = command("echo a; exec sleep 30");
-    assert_eq!(answer_of(&hangs, Duration::from_millis(200)).await, None);
+/// R-72: a run's program is let go when it starts, and what it starts with it.
+#[cfg(target_os = "macos")]
+mod letting_go {
+    use super::super::let_go::System;
+    use super::*;
+
+    fn command(folder: &Folder, program: &str, args: &[&str]) -> Command {
+        Command {
+            program: PathBuf::from(program),
+            args: args.iter().map(|arg| (*arg).to_owned()).collect(),
+            env: [("ONE", "1"), ("TWO", "a b=c")]
+                .map(|(name, value)| (name.to_owned(), value.to_owned()))
+                .into(),
+            folder: folder.0.clone(),
+        }
+    }
+
+    async fn asked(command: &Command) -> Result<Vec<String>, NotStarted> {
+        let record = command.folder.join("process");
+        let said = ask(command, LONG, &record).await;
+        assert!(!record.exists(), "a note of a process that is gone");
+        said
+    }
+
+    fn who(pid: libc::pid_t) -> libc::pid_t {
+        let system = System::find().unwrap();
+        // SAFETY: takes a number and gives one.
+        #[allow(unsafe_code)]
+        unsafe {
+            (system.responsible)(pid)
+        }
+    }
+
+    /// AC-87: the program answers for itself and so does what it starts, while one started the
+    /// ordinary way does not.
+    #[tokio::test]
+    async fn an_agent_and_its_programs_answer_for_themselves() {
+        let folder = Folder::new();
+        let seen = Mutex::new(Vec::new());
+        let script = "echo $$; sleep 60 >/dev/null 2>&1 & echo $!; wait";
+        play(&folder, LONG, script, |action| {
+            let Action::Step(_) = action else { return None };
+            let pid = number(action);
+            let mut seen = seen.lock().unwrap();
+            seen.push((pid, who(pid)));
+            (seen.len() == 2).then_some(Say::Stop)
+        })
+        .await;
+        let seen = seen.into_inner().unwrap();
+        let agent = seen[0].0;
+        assert_eq!(seen[0].1, agent);
+        assert_ne!(seen[1].0, agent);
+        assert_eq!(seen[1].1, agent);
+
+        let mut ordinary = std::process::Command::new("/bin/sleep")
+            .arg("60")
+            .spawn()
+            .unwrap();
+        let pid = libc::pid_t::try_from(ordinary.id()).unwrap();
+        let answers = who(pid);
+        ordinary.kill().unwrap();
+        ordinary.wait().unwrap();
+        assert_ne!(answers, pid);
+        assert_eq!(answers, who(std::process::id().cast_signed()));
+    }
+
+    /// AC-87, R-10: it gets the run's environment, arguments and folder, and nothing of HyperMe's.
+    #[tokio::test]
+    async fn it_starts_with_what_the_run_gives_it_and_no_more() {
+        let folder = Folder::new();
+        let said = asked(&command(&folder, "/usr/bin/env", &[])).await;
+        assert_eq!(said.unwrap(), ["ONE=1", "TWO=a b=c"]);
+        let script = "pwd; echo \"$#\" \"$1\" \"$2\"";
+        let said = asked(&command(
+            &folder,
+            "/bin/sh",
+            &["-c", script, "sh", "a b", ""],
+        ))
+        .await;
+        let place = folder.0.display().to_string();
+        assert_eq!(said.unwrap(), [place.as_str(), "2 a b "]);
+    }
+
+    /// AC-87, R-10: of HyperMe's open files it gets none, only its own three pipes. Some that
+    /// macOS opens for HyperMe are not marked to be closed.
+    #[tokio::test]
+    async fn it_gets_no_open_file_of_hypermes() {
+        use std::os::fd::AsRawFd as _;
+        let folder = Folder::new();
+        let open = std::fs::File::open("/dev/null").unwrap();
+        // SAFETY: both take numbers; the copy lives until the test's end.
+        #[allow(unsafe_code)]
+        let copy = unsafe {
+            let copy = libc::fcntl(open.as_raw_fd(), libc::F_DUPFD, 57);
+            assert_eq!(
+                libc::fcntl(copy, libc::F_GETFD),
+                0,
+                "a program would get it"
+            );
+            copy
+        };
+        let script = "for n in 0 1 2 $1; do [ -e /dev/fd/$n ] && echo $n; done; echo x >&2; cat";
+        let args = ["-c", script, "sh", &copy.to_string()];
+        let said = asked(&command(&folder, "/bin/sh", &args)).await;
+        assert_eq!(said.unwrap(), ["0", "1", "2"]);
+    }
+
+    /// AC-87, R-43: when HyperMe dies, macOS ends a program that is still held by a signal, which
+    /// must work also when HyperMe itself was started without it (`nohup`).
+    #[tokio::test]
+    async fn it_hears_the_signal_that_ends_a_held_program() {
+        let folder = Folder::new();
+        // SAFETY: nothing here is sent this signal meanwhile, and it is put back.
+        #[allow(unsafe_code)]
+        let before = unsafe { libc::signal(libc::SIGHUP, libc::SIG_IGN) };
+        let script = "kill -HUP $$; echo it went on";
+        let said = asked(&command(&folder, "/bin/sh", &["-c", script])).await;
+        #[allow(unsafe_code)]
+        unsafe {
+            libc::signal(libc::SIGHUP, before)
+        };
+        assert!(said.unwrap().is_empty());
+    }
+
+    /// AC-87: nothing of a program runs before `go`, and one that is dropped first never does.
+    #[tokio::test]
+    async fn it_runs_nothing_before_it_is_told_to() {
+        let folder = Folder::new();
+        let command = command(&folder, "/bin/sh", &["-c", "echo x > ran; sleep 60"]);
+        let held = Process::start(&command).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert!(!folder.0.join("ran").exists());
+        let group = held.group;
+        drop(held);
+        assert!(ends(group).await);
+        assert!(!folder.0.join("ran").exists());
+    }
+
+    /// AC-87, R-43: while it is written down it has not run. The note's temporary file is a pipe
+    /// here, so writing it takes until somebody reads.
+    #[tokio::test]
+    async fn it_is_written_down_before_it_runs() {
+        let folder = Folder::new();
+        let (note, ran) = (folder.0.join("process.json.tmp"), folder.0.join("ran"));
+        let made = std::process::Command::new("mkfifo").arg(&note).status();
+        assert!(made.unwrap().success());
+        let reader = std::thread::spawn({
+            let ran = ran.clone();
+            move || {
+                std::thread::sleep(Duration::from_millis(500));
+                let early = ran.exists();
+                (early, std::fs::read_to_string(note).unwrap())
+            }
+        });
+        let said = asked(&command(&folder, "/usr/bin/touch", &["ran"])).await;
+        assert!(said.unwrap().is_empty());
+        let (early, written) = reader.join().unwrap();
+        assert!(!early, "it ran first");
+        assert!(written.contains("group"), "{written}");
+        assert!(ran.exists());
+    }
+
+    async fn ends(group: libc::pid_t) -> bool {
+        for _ in 0..100 {
+            if gone(group) {
+                return true;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        false
+    }
+
+    // SAFETY (the three below): they touch nothing they are given.
+    #[allow(unsafe_code)]
+    unsafe extern "C" fn fails(_: *mut libc::posix_spawnattr_t, _: libc::c_int) -> libc::c_int {
+        libc::EINVAL
+    }
+    #[allow(unsafe_code)]
+    unsafe extern "C" fn does_nothing(
+        _: *mut libc::posix_spawnattr_t,
+        _: libc::c_int,
+    ) -> libc::c_int {
+        0
+    }
+    #[allow(unsafe_code)]
+    unsafe extern "C" fn nobody(_: libc::pid_t) -> libc::pid_t {
+        -1
+    }
+
+    /// AC-87: with the call failing, without effect, or its effect unknown, nothing runs. A call
+    /// that is missing is an error before anything starts.
+    #[tokio::test]
+    async fn one_that_is_not_let_go_never_runs() {
+        let real = System::find().unwrap();
+        for (name, system) in [
+            (
+                "fails",
+                System {
+                    disclaim: fails,
+                    ..real
+                },
+            ),
+            (
+                "without effect",
+                System {
+                    disclaim: does_nothing,
+                    ..real
+                },
+            ),
+            (
+                "unknown",
+                System {
+                    responsible: nobody,
+                    ..real
+                },
+            ),
+        ] {
+            let folder = Folder::new();
+            let command = command(&folder, "/bin/sh", &["-c", "echo x > ran"]);
+            let started = Process::start_on(system, &command).await.map(|_| ());
+            assert!(matches!(started, Err(NotStarted::NotLetGo(_))), "{name}");
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            assert!(!folder.0.join("ran").exists(), "{name}");
+        }
+        assert!(super::super::let_go::symbol(c"responsibility_no_such_call").is_err());
+    }
+
+    /// A program that is not there, and an argument that cannot be given whole, say so.
+    #[tokio::test]
+    async fn a_program_that_cannot_start_says_why() {
+        let folder = Folder::new();
+        let none = Process::start(&command(&folder, "/nowhere/agent", &[])).await;
+        let Err(NotStarted::Program(error)) = none.map(|_| ()) else {
+            panic!("started, or let go was blamed")
+        };
+        assert_eq!(error.kind(), io::ErrorKind::NotFound);
+        let cut = Process::start(&command(&folder, "/bin/echo", &["a\0b"])).await;
+        let Err(NotStarted::Program(error)) = cut.map(|_| ()) else {
+            panic!("started, or let go was blamed")
+        };
+        assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
+    }
+
+    /// A program without its whole path would be looked for in the project, which may hold one of
+    /// that name.
+    #[tokio::test]
+    async fn a_program_without_its_whole_path_never_starts() {
+        let folder = Folder::new();
+        std::fs::copy("/bin/echo", folder.0.join("agent")).unwrap();
+        for program in ["agent", "./agent", "echo"] {
+            let none = Process::start(&command(&folder, program, &[])).await;
+            assert!(
+                matches!(none.map(|_| ()), Err(NotStarted::Program(_))),
+                "{program}"
+            );
+        }
+    }
 }

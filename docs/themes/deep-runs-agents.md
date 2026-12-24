@@ -24,7 +24,7 @@ and how this repository's own agents work ([platform-build-tests.md](platform-bu
   [spec 507](../../specs/507-deep-runs-trial/spec.md)).
   Checked again against master and Claude Code on 22 December 2026 and cut into nine slices
   ([tasks](../../specs/507-deep-runs-trial/tasks.md)); he approved that refresh the same day. Slices 1 to
-  7 are written, and so is the half of 8 that needs no sign-in (invented mails that try to turn the agent); the contract check passed on the real Claude Code 2.1.352; their hosted checks have not run and none is merged yet; 0.3.4, which they waited for, came out on 23 December; the trial day waits for his word.
+  7 are written, and so is the half of 8 that needs no sign-in (invented mails that try to turn the agent); the contract check passed on the real Claude Code 2.1.352 on 23 December and did not pass with the runner that lets go (below); their hosted checks have not run and none is merged yet; 0.3.4, which they waited for, came out on 23 December; the trial day waits for his word.
 - A run may use the tool servers its project has configured, with no list to pick from (owner, 24 December 2026; he is not firm on the
   list). One yes per project on a card that shows each command, asked again only if the list changes; servers that need a key or a sign-in, and
   those added to Claude Code for one project, stay out of the trial (owner, by button, the same day; spec 507, section 12, slice 7b).
@@ -43,6 +43,8 @@ and how this repository's own agents work ([platform-build-tests.md](platform-bu
 - A run never drops `--restricted` or reads the user's own Claude Code settings: a permission stored
   there let a fake send go through unasked (spec 507, section 8, P-2). HyperMe decides every call
   before it runs, and only runs a Claude Code version that passed the contract check (R-12, R-13a).
+- The agent starts let go, so it gets none of HyperMe's microphone and Accessibility permissions, or it does not start (spec 507,
+  R-72). `let-go.yml` checks it every night on a hosted Mac, because Apple does not document the call.
 - Mail text goes to the agent marked `client_composed`: sent plainly, an `@file` in a mail is read with no
   tool call for HyperMe to refuse (spec 507, R-7a, P-7).
 - What cannot be enforced is listed in spec 507, section 6. Read it before widening what a run may use.
@@ -56,6 +58,9 @@ and how this repository's own agents work ([platform-build-tests.md](platform-bu
 - The trial's decision rule (spec 507, R-40) says whether 0.4 builds deep runs as the
   research's slices say; it has no result yet ([#507](https://github.com/AndresHG/hyperme/issues/507),
   moved to the 0.4 milestone on 8 December 2026: there is no Later milestone).
+- Seen once, on 24 December 2026: macOS asked before it opened a let-go Claude Code that Homebrew had downloaded, and held it unanswered for
+  the 6 minutes the run lasted. What the card does then is the owner's to decide; HyperMe never removes the mark
+  ([result](../results/2026-12-23-agent-contract.md)).
 - Sending a run to the project the task belongs to, proposed on the start card
   ([#625](https://github.com/AndresHG/hyperme/issues/625)).
 - Deep runs that extract knowledge for the knowledge base: research ([#508](https://github.com/AndresHG/hyperme/issues/508)).
