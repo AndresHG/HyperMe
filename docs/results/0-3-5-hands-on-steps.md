@@ -1,26 +1,33 @@
 # 0.3.5: every hands-on step, in one place
 
-No candidate yet, and the list of 0.3.5 is not complete here: its other steps are added when it is
-put together. This file starts with the three open faults of the native quick panel, so that
-`scripts/version-gate.sh` stops the release while one of them is open (the coordinator,
-24 December 2026, when #1232 was allowed to merge before they are fixed).
+No candidate yet, and most of 0.3.5's steps are still missing here. This file starts with three open
+faults of the native quick panel, so that `scripts/version-gate.sh` stops the release while one of
+them is open (the coordinator, 24 December 2026, when #1232 was allowed to merge before they are
+fixed). They are not everything that is open on the panel: spec 1049's slice table has the rest.
 
 How to read it: the format, columns and tags are those of
 [0.3.1's steps file](0-3-1-hands-on-steps.md).
 
-## Open faults of the native quick panel (spec 1049)
+## What stops the release
 
-The panel is off by default until 0.3.5 turns it on (`HYPERME_NATIVE_PANEL=1`), so nobody meets
-these faults before that. Each is a criterion that failed, not an accepted limit.
+Each row is red by itself until its test passes on the candidate, so an exception for one never
+lifts another. Each fault is a criterion that failed, not an accepted limit: whether one may stay in
+0.3.5 is the owner's decision, in the owner's own words in the candidate's record. The panel is off
+by default until 0.3.5 turns it on, so nobody meets these faults before that.
 
-The tag `[not automated: #n]` is used here because the gate's R-1 is red while one remains. When a
-fault is fixed on `master`, its row's tag becomes the test that proves it, or the row goes if a
-test outside this file's tags proves it, with a line here that names the test and its run. A row
-never goes while its fault is open. Whether a fault may stay in 0.3.5 is the owner's decision, in
-his own words in the candidate's record.
+Three tags name a test that does not exist yet, on purpose, because the gate is red for a name it
+cannot find: N-1, N-3 and N-4. Only these change them:
+
+- N-1: when the motion recording (`approve-images.yml` with `which=motions`, which comes with #1309)
+  shows the hop's second half in all of its takes with Reduce motion, on the code that will ship. The
+  row then names that run here and takes the tag of the test that keeps the fix. `testHopTimings`
+  alone is not enough: it passes today, with the fault.
+- N-3: when the fix is on `master`. The row takes the name of its test.
+- N-4: when every other step of 0.3.5 is in this file. The row is then removed.
 
 | # | Item (source) | Precondition | Action | Expected | Who | Where the text is |
 | --- | --- | --- | --- | --- | --- | --- |
-| N-1 | [#1243](https://github.com/AndresHG/hyperme/issues/1243), its criterion on the hop (spec 1049, AC-11) | Native panel on, Reduce motion on, the panel open | "Drag Hyper until the panel changes side." | The panel fades across within 100 ms. Today it is often gone and then simply there: 10 of 16 recordings, 220 to 388 ms after the command (run 51628691030) | MACHINE: the motion recording, `approve-images.yml` with `which=motions` [not automated: #1243] | `QuickPanel.swift` |
-| N-2 | [#1239](https://github.com/AndresHG/hyperme/issues/1239) (spec 1049, AC-5) | Native panel on, the panel open, also at a very tall and a very wide size | "Drag Hyper across the screen and let go." | The panel changes side before its own side is too small to use. Today it can shrink to a few points and end partly outside the usable area | MACHINE: the geometry tests that come with the fix [not automated: #1239] | `QuickPanel.swift` |
-| N-3 | [#1235](https://github.com/AndresHG/hyperme/issues/1235), only its point on a fast drag after a hop (spec 1049, AC-5) | Native panel on, the panel open | "Drag Hyper very fast past the point where the panel changes side." | The panel stays inside its margin. Today it can be outside for up to 400 ms after the change of side, until the drop corrects it | MACHINE: the simulated drags of the geometry tests [not automated: #1235] | `QuickPanel.swift` |
+| N-1 | [#1243](https://github.com/AndresHG/hyperme/issues/1243), its criterion on the hop (spec 1049, AC-11) | Native panel on, Reduce motion on, the panel open | "Drag Hyper until the panel changes side." | The panel fades across in 100 ms. In #1232's code it was gone and then simply there in 10 of 16 recordings, 220 to 388 ms after the command (run 51628691030, on a probe branch) | MACHINE: the motion recording [run: the_hop_with_reduce_motion_shows_in_every_recording] | — |
+| N-2 | [#1239](https://github.com/AndresHG/hyperme/issues/1239) (spec 1049, AC-5) | Native panel on, the panel open, also at a very tall and a very wide size | "Drag Hyper across the screen and let go." | When the panel's side has less room than 360 by 400 pt and the other side has enough, the panel changes side. In #1232's code it can shrink to a few points and end partly outside the usable area | MACHINE: a geometry test that comes with #1308 [run: panel_very_tall_or_very_wide_hops_when_its_side_is_unusable] | — |
+| N-3 | [#1235](https://github.com/AndresHG/hyperme/issues/1235), only its point on a fast drag after a hop (spec 1049, AC-5) | Native panel on, the panel open | "Throw Hyper across the screen and straight back in under half a second." | The panel stays inside its margin. In #1232's code it can slip past it when its side has no room at all, and stays there until Hyper moves after the 400 ms hold, or is let go | MACHINE: the simulated drags of the fix, not written yet [run: the_fix_of_1235_on_a_fast_drag] | — |
+| N-4 | This file | — | "Read the list of 0.3.5 against `CHANGELOG.md`." | Every change of 0.3.5 has its step here, or a line that says why not | MACHINE: the session that puts the release together [run: the_list_of_0_3_5_is_complete] | — |
