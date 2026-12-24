@@ -1268,6 +1268,18 @@ paste_case 3 "issue 561: no panel opened is not measured" 'rm opened.jsonl'
 paste_case 1 "issue 561: words only copied (the field empty) are red" ': > value.txt'
 paste_case 1 "issue 561: a dictation that ended copied is red" 'echo copied > outcome.txt'
 paste_case 1 "issue 561: the panel gone during the dictation proves nothing" ': > after.jsonl'
+# #1266 AC-6: the same verdict, and the main thread must have been held.
+busy_paste() { # <want> <name> <key-state.json> [setup]
+  local got=0 d="$scratch/s5-paste"
+  pastes "${4:-}" > /dev/null
+  echo "$3" > "$d/key-state.json"
+  panel_busy_paste_verdict "$d" "Remind me." > "$scratch/s5.out" 2>&1 || got=$?
+  if [ "$got" = "$1" ]; then pass "$2"; else fail "$2 (status $got; it said: $(tr '\n' ' ' < "$scratch/s5.out" | head -c 300))"; fi
+}
+busy_paste 0 "#1266: words pasted with the main thread held are green" '{"held_main":true}'
+busy_paste 1 "#1266: a main thread that was not held proves nothing" '{"held_main":false}'
+busy_paste 1 "#1266: words only copied with the main thread held are red" '{"held_main":true}' ': > value.txt; echo copied > outcome.txt'
+busy_paste 3 "#1266: no panel opened is not measured" '{"held_main":true}' 'rm opened.jsonl'
 paste_case 1 "issue 561: an unread field is red" 'rm value.txt'
 
 # Issue 561: with the rig saying the native panel is key, a dictation is only copied.
@@ -1450,6 +1462,7 @@ verdict_for() {
     panel_click_outside) echo panel_click_outside_verdict ;;
     panel_closes_and_opens_again) echo panel_again_verdict ;;
     panel_dictation_pastes) echo panel_dictation_pastes_verdict ;;
+    panel_dictation_pastes_while_busy) echo panel_busy_paste_verdict ;;
     panel_key_holds_the_paste) echo panel_key_holds_paste_verdict ;;
     history_flick_keeps_place) echo flick_verdict ;;
     calendar_flick_settles) echo calendar_flick_verdict ;;

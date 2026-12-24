@@ -1,8 +1,7 @@
 #!/bin/sh
-# Re-runs, once, the Mac jobs of a run of CI, End to end, Look, Rig build, App start or Live rig
-# (the last two nightly, issue 1008) that were cancelled
-# before a runner took them (test system T-2, AC-7; issue 964, issue 977 AC-3; the list is
-# RERUN_WORKFLOWS in scripts/ci-runs-lib.sh). Hosted Mac runners are sometimes not given at all,
+# Re-runs, once, the Mac jobs that were cancelled before a runner took them, in a run of one of the
+# workflows of RERUN_WORKFLOWS in scripts/ci-runs-lib.sh (test system T-2, AC-7; issue 964, issue
+# 977 AC-3, issue 1008). Hosted Mac runners are sometimes not given at all,
 # and the job is then cancelled with no runner and no step; that says nothing about the code. Run
 # by .github/workflows/rerun-cancelled.yml when such a run finishes, or by hand with a run id.
 #
@@ -12,6 +11,9 @@
 # - the run is a finished run of one of those workflows in this repository, from a head in this
 #   repository (never a fork's pull request), and the newest run of that workflow on its branch. The branch name, which a fork chooses, is only ever passed as an argument
 #   (encoded for the URL), never read by a shell;
+# - the run did not end `cancelled`. GitHub ends a run `failure` when it gave a job no runner, and
+#   `cancelled` when a person or a newer push cancelled the run; the jobs look the same in both, so
+#   this is what keeps a run someone stopped on purpose stopped;
 # - every job that did not pass or was not skipped is a Mac job (a `macos` label) that was
 #   cancelled with no runner and no step, or the CI gate, which fails on such a job. A real failure beside it is never re-run: `--failed`
 #   would re-run that too, and a second try could turn it green;
@@ -70,6 +72,12 @@ esac
 case "$attempt" in "" | *[!0-9]*) broken "run $id has no attempt number ('$attempt')" ;; esac
 if [ "$state" != completed ]; then
   echo "ci-rerun-cancelled: run $id has not finished ($state); nothing to do."
+  exit 0
+fi
+
+# Before the jobs are read: a run cancelled at once has none.
+if [ "$conclusion" = cancelled ]; then
+  echo "ci-rerun-cancelled: run $id was cancelled as a whole, by a person or by a newer run; it is not re-run."
   exit 0
 fi
 

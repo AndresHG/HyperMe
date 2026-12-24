@@ -3147,6 +3147,7 @@ pub fn card_draft_edit(app: AppHandle, serial: u64) {
         // instead of holding the keyboard on paper (review of PR 568); a click asks again.
         if PASTING.load(Ordering::SeqCst) {
             update_key_holder(|holder| holder.released(pill::KeyHolder::EditForm));
+            settle_on_main(&handle);
             return;
         }
         if let Ok(panel) = handle.get_webview_panel(PILL) {
@@ -3770,9 +3771,21 @@ fn key_holder() -> pill::KeyHolder {
     pill::KeyHolder::from_u8(KEY_HOLDER.load(Ordering::SeqCst))
 }
 
-/// Changes the holder; called only with the lock held, so read and store do not race.
+/// The claims on the keyboard, for a paste that need not ask the main thread (issue 1266).
+static KEY_CLAIMS: pill::KeyClaims = pill::KeyClaims::new();
+
+/// Changes the holder; called only with the lock held, so read and store do not race. A holder is
+/// a claim, counted on both sides of the store (issue 1266, [`pill::KeyClaims::claim`]).
 fn update_key_holder(change: impl FnOnce(pill::KeyHolder) -> pill::KeyHolder) {
-    KEY_HOLDER.store(change(key_holder()) as u8, Ordering::SeqCst);
+    let holder = change(key_holder());
+    let claims = holder != pill::KeyHolder::Nobody;
+    if claims {
+        KEY_CLAIMS.claim();
+    }
+    KEY_HOLDER.store(holder as u8, Ordering::SeqCst);
+    if claims {
+        KEY_CLAIMS.claim();
+    }
 }
 
 /// The pill panel's `canBecomeKeyWindow` (`main.rs`).
@@ -3983,6 +3996,8 @@ fn give_keyboard_back(app: &AppHandle) {
             }
         }
     });
+    // Queued last: the panels have let go by then.
+    settle_key_claims(app);
 }
 
 /// Main thread only (AppKit). The native quick panel ("Quick panel", spec 1049) still key after
@@ -4066,8 +4081,10 @@ fn release_stale_field(app: &AppHandle) {
     match key_holder() {
         pill::KeyHolder::AskBox => ask_release(app, false),
         pill::KeyHolder::EditForm => {
-            let _shared = lock(app);
+            let shared = lock(app);
             update_key_holder(|holder| holder.released(pill::KeyHolder::EditForm));
+            drop(shared);
+            settle_key_claims(app);
         }
         pill::KeyHolder::Nobody => {}
     }
@@ -4083,6 +4100,8 @@ pub fn card_draft_blur(app: AppHandle, serial: u64) {
     if shared.command.current() == Some(serial) {
         update_key_holder(|holder| holder.released(pill::KeyHolder::EditForm));
     }
+    drop(shared);
+    settle_key_claims(&app);
 }
 
 /// The field on the pill's panel that holds the keyboard now, as a dictation's target (`App` for
@@ -4107,6 +4126,35 @@ pub(crate) fn panel_may_take_key() -> bool {
     panel_may_become_key() && !PASTING.load(Ordering::SeqCst)
 }
 
+/// Whether the native panel's ask box may take the keyboard now (issue 1266 AC-4), checked on the
+/// main thread as it is about to: the native panel does not ask [`panel_may_take_key`].
+/// `key_already`: that panel is the key window.
+pub(crate) fn box_may_take_key(key_already: bool) -> bool {
+    pill::box_may_take_key(key_holder(), PASTING.load(Ordering::SeqCst), key_already)
+}
+
+/// The native box was refused the keyboard ([`box_may_take_key`]): it takes it once the paste is
+/// over, if it still holds it, so ⌥Space right after a dictation still puts the cursor in it. A
+/// claim let go meanwhile gets nothing.
+pub(crate) fn box_takes_key_later(app: AppHandle) {
+    tauri::async_runtime::spawn(async move {
+        if box_waits_out_the_paste(|| PASTING.load(Ordering::SeqCst), key_holder).await {
+            crate::quick_panel::mac::focus_box(&app, true);
+        }
+    });
+}
+
+/// Waits until nothing is `pasting`; whether the box still holds the keyboard then.
+async fn box_waits_out_the_paste(
+    pasting: impl Fn() -> bool,
+    holder: impl Fn() -> pill::KeyHolder,
+) -> bool {
+    while pasting() {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    holder() == pill::KeyHolder::AskBox
+}
+
 /// Counts the pastes, so the guard of an older one never ends a newer one's.
 static PASTES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
@@ -4120,10 +4168,15 @@ pub fn pasting(on: bool) {
     let count = PASTES.fetch_add(1, Ordering::SeqCst) + 1;
     if on {
         PASTING.store(true, Ordering::SeqCst);
+        #[cfg(feature = "rig")]
+        crate::rig::hold_main_now();
         return;
     }
+    let settle = PASTE_SETTLE;
+    #[cfg(feature = "rig")]
+    let settle = settle + crate::rig::keep_pasting();
     tauri::async_runtime::spawn(async move {
-        tokio::time::sleep(PASTE_SETTLE).await;
+        tokio::time::sleep(settle).await;
         if PASTES.load(Ordering::SeqCst) == count {
             PASTING.store(false, Ordering::SeqCst);
         }
@@ -4146,51 +4199,121 @@ impl PanelsKey {
 }
 
 /// Whether one of HyperMe's panels (the pill's, or the native quick panel) is the key window now
-/// (issue 561), so a paste would land in it: `false` at once when nothing is on them, so a
-/// dictation at rest never waits on the main thread; otherwise asked there. Not knowing (no
-/// answer in time) counts as key, so the words are only copied.
+/// (issue 561), so a paste would land in it: `false` at once while no field of HyperMe's can have
+/// made one key ([`KEY_CLAIMS`], issue 1266), so a dictation at rest never waits on the main
+/// thread; otherwise asked there. Not knowing (no answer in time) counts as key, so the words are
+/// only copied.
 async fn panel_key_now(app: AppHandle) -> bool {
     panels_key_now(app).await.any()
 }
 
-/// Each panel's key state, as [`panel_key_now`] asks it; not knowing counts as key for both.
+/// Each panel's key state, as [`panel_key_now`] asks it; not knowing counts as key for both. While
+/// a field holds the keyboard the claims are never settled, so the main thread is always asked,
+/// behind the call that makes its panel key.
 async fn panels_key_now(app: AppHandle) -> PanelsKey {
-    use tauri_nspanel::NSWindow;
-    const UNKNOWN: PanelsKey = PanelsKey {
-        pill: true,
-        native: true,
-    };
     // Issue 561: a rig build may say which panel is key (`POST /rig/panels-key`), so a test
     // reaches a key panel while no field of HyperMe's holds the keyboard.
     #[cfg(feature = "rig")]
     if let Some((pill, native)) = crate::rig::panels_key() {
         return PanelsKey { pill, native };
     }
-    if !PANEL_SHOWING.load(Ordering::SeqCst) {
+    panels_key_when(KEY_CLAIMS.settled(), async move {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let handle = app.clone();
+        app.run_on_main_thread(move || {
+            let _ = tx.send(settle_on_main(&handle));
+        })
+        .ok()?;
+        rx.await.ok()
+    })
+    .await
+}
+
+/// Main thread only (AppKit): which panels are key; the native one also while it waits for the drop
+/// of a drag to become key.
+fn panels_key_on_main(app: &AppHandle) -> PanelsKey {
+    use tauri_nspanel::NSWindow;
+    let pill = app
+        .get_webview_panel(PILL)
+        .map(|panel| {
+            let window: &NSWindow = panel.as_panel();
+            window.isKeyWindow()
+        })
+        .unwrap_or(false);
+    let native = crate::quick_panel::mac::key_on_main();
+    PanelsKey { pill, native }
+}
+
+/// Main thread only: which panels are key, and the claims so far settled when neither is and no
+/// field holds the keyboard (issue 1266). The count is read first, then the panels and the holder,
+/// so a claim made meanwhile stays open.
+fn settle_on_main(app: &AppHandle) -> PanelsKey {
+    let count = KEY_CLAIMS.count();
+    let keys = panels_key_on_main(app);
+    KEY_CLAIMS.settle(count, key_holder(), keys.any());
+    keys
+}
+
+/// Queues [`settle_on_main`], after a field let go of the keyboard. One that never runs costs the
+/// next paste a question to the main thread, no more.
+fn settle_key_claims(app: &AppHandle) {
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        settle_on_main(&handle);
+    });
+}
+
+/// The rig's `GET /rig/key-state` (#1266 AC-3, AC-4): whether the claims are settled, what
+/// [`panels_key_on_main`] says of the pill's panel and the native one, and whether a paste is on
+/// its way, all read in one turn of the main thread and settling nothing; `None` when it does not
+/// answer in 2 s.
+#[cfg(feature = "rig")]
+pub fn rig_key_state(app: &AppHandle) -> Option<(bool, bool, bool, bool)> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let handle = app.clone();
+    app.run_on_main_thread(move || {
+        let keys = panels_key_on_main(&handle);
+        let pasting = PASTING.load(Ordering::SeqCst);
+        let _ = tx.send((KEY_CLAIMS.settled(), keys.pill, keys.native, pasting));
+    })
+    .ok()?;
+    rx.recv_timeout(Duration::from_secs(2)).ok()
+}
+
+/// The rig's `GET /rig/paste-key` (#1266 AC-2): what a paste asks before its ⌘V
+/// ([`panel_key_now`]), true for copy only. As in a paste, asking may settle the claims. `None`
+/// with no answer in 2 s.
+#[cfg(feature = "rig")]
+pub fn rig_paste_key(app: &AppHandle) -> Option<bool> {
+    rig_answer(panel_key_now(app.clone()))
+}
+
+/// What `ask` says, waited for up to 2 s from the rig's server, which runs on a worker of the
+/// runtime.
+#[cfg(feature = "rig")]
+fn rig_answer<T: Send + 'static>(ask: impl Future<Output = T> + Send + 'static) -> Option<T> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    // On a thread of its own: spawned from here it would wait for this very worker.
+    std::thread::spawn(move || tx.send(tauri::async_runtime::block_on(ask)));
+    rx.recv_timeout(Duration::from_secs(2)).ok()
+}
+
+/// Each panel's key state for a paste: neither at once while the claims are `settled` (issue 1266),
+/// so it never waits for a busy main thread; otherwise what `ask` says. No answer within
+/// [`PANEL_KEY_WAIT`] counts as key.
+async fn panels_key_when(settled: bool, ask: impl Future<Output = Option<PanelsKey>>) -> PanelsKey {
+    if settled {
         return PanelsKey {
             pill: false,
             native: false,
         };
     }
-    let (tx, rx) = tokio::sync::oneshot::channel();
-    let handle = app.clone();
-    let asked = app.run_on_main_thread(move || {
-        let pill = handle
-            .get_webview_panel(PILL)
-            .map(|panel| {
-                let window: &NSWindow = panel.as_panel();
-                window.isKeyWindow()
-            })
-            .unwrap_or(false);
-        let native = crate::quick_panel::mac::key_on_main();
-        let _ = tx.send(PanelsKey { pill, native });
-    });
-    if asked.is_err() {
-        return UNKNOWN;
-    }
-    match tokio::time::timeout(PANEL_KEY_WAIT, rx).await {
-        Ok(Ok(keys)) => keys,
-        _ => UNKNOWN,
+    match tokio::time::timeout(PANEL_KEY_WAIT, ask).await {
+        Ok(Some(keys)) => keys,
+        _ => PanelsKey {
+            pill: true,
+            native: true,
+        },
     }
 }
 
@@ -4916,6 +5039,50 @@ mod tests {
         assert!(key(true, false));
         assert!(key(false, true));
         assert!(key(true, true));
+    }
+
+    /// #1266 AC-2: the rig's server asks from a worker of the runtime and blocks it; the answer comes
+    /// all the same.
+    #[cfg(feature = "rig")]
+    #[test]
+    fn the_rig_gets_an_answer_while_it_blocks_its_worker() {
+        let asked = tauri::async_runtime::spawn(async { rig_answer(async { 7 }) });
+        assert_eq!(tauri::async_runtime::block_on(asked).unwrap(), Some(7));
+    }
+
+    /// Issue 1266 AC-1, AC-2: with the claims settled a paste waits for nobody, even when the main
+    /// thread never answers; otherwise its answer counts, and none within 250 ms means key.
+    #[tokio::test(start_paused = true)]
+    async fn a_settled_paste_never_waits_for_the_main_thread() {
+        let start = tokio::time::Instant::now();
+        let never = std::future::pending::<Option<PanelsKey>>;
+        assert!(!panels_key_when(true, never()).await.any());
+        assert_eq!(start.elapsed(), Duration::ZERO);
+        assert!(panels_key_when(false, never()).await.any());
+        assert_eq!(start.elapsed(), PANEL_KEY_WAIT);
+        let says = |pill, native| async move { Some(PanelsKey { pill, native }) };
+        assert!(
+            panels_key_when(false, async { None }).await.any(),
+            "not asked"
+        );
+        assert!(!panels_key_when(false, says(false, false)).await.any());
+        assert!(panels_key_when(false, says(false, true)).await.any());
+    }
+
+    /// Issue 1266 AC-4: the native box refused during a paste takes the keyboard once the paste is
+    /// over, not before, and not at all when it let go meanwhile.
+    #[tokio::test(start_paused = true)]
+    async fn a_refused_box_waits_out_the_paste() {
+        let start = tokio::time::Instant::now();
+        let pasting = || start.elapsed() < Duration::from_millis(500);
+        assert!(box_waits_out_the_paste(pasting, || pill::KeyHolder::AskBox).await);
+        assert_eq!(start.elapsed(), Duration::from_millis(500));
+        let let_go = || match start.elapsed() < Duration::from_millis(600) {
+            true => pill::KeyHolder::AskBox,
+            false => pill::KeyHolder::Nobody,
+        };
+        let pasting = || start.elapsed() < Duration::from_millis(700);
+        assert!(!box_waits_out_the_paste(pasting, let_go).await);
     }
 
     /// Spec 1037, R-9 (the owner's Q-8): the command key's key-down is sent as a command and then
