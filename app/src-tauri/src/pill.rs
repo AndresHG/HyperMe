@@ -1574,17 +1574,31 @@ pub fn shows_command(card: Option<&Card>, serial: u64) -> bool {
     matches!(card, Some(Card::Command(view)) if view.serial == serial)
 }
 
-/// Whether the done card `serial` leaves now that its time is up (issue 1361, AC-6): only while it
-/// is the card on the panel and still has its step, so another card that took its place, or an
-/// Undo under way, is left alone; and never in the middle of a dictation.
+/// Where the done card `serial` is (issue 1361). Its clock follows the card and not the command, so
+/// no way of ending the command leaves the card up for ever.
 #[cfg(target_os = "macos")]
-pub fn done_card_leaves(
-    card: Option<&Card>,
-    current: Option<u64>,
-    dictating: bool,
-    serial: u64,
-) -> bool {
-    !dictating && current == Some(serial) && shows_command(card, serial)
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DoneCard {
+    /// On the panel, with its Undo.
+    Up,
+    /// On the panel, its command over: an Undo under way, or a next card that could not show.
+    LeftBehind,
+    /// Not on the panel, whatever is.
+    Gone,
+}
+
+#[cfg(target_os = "macos")]
+impl DoneCard {
+    /// `card` is what the panel shows, `current` the command that waits for an answer.
+    pub fn of(card: Option<&Card>, current: Option<u64>, serial: u64) -> Self {
+        if !shows_command(card, serial) {
+            Self::Gone
+        } else if current == Some(serial) {
+            Self::Up
+        } else {
+            Self::LeftBehind
+        }
+    }
 }
 
 /// What a key on a card does.
@@ -4457,31 +4471,22 @@ mod draft_card_tests {
         assert!(ticket().lingers());
     }
 
-    /// Issue 1361 AC-6: the end of a done card's time closes that card only. An alert that rose at
-    /// that moment, another command's card, an Undo under way and a dictation are left alone.
+    /// Issue 1361 AC-6 and AC-1: a done card's clock never takes another card for its own, one that
+    /// rose at that moment included, and still knows its card once the command is over.
     #[test]
-    fn ac6_1361_a_done_cards_time_closes_only_its_own_card() {
+    fn ac6_1361_a_done_cards_clock_follows_only_its_own_card() {
         let mut view = view_of(ticket());
         view.step = CommandStep::Done;
         view.serial = 7;
         let done = Card::Command(view.clone());
         assert!(!done.lingers(), "its own time, not the linger's");
-        assert!(done_card_leaves(Some(&done), Some(7), false, 7));
+        assert_eq!(DoneCard::of(Some(&done), Some(7), 7), DoneCard::Up);
+        for over in [None, Some(8)] {
+            assert_eq!(DoneCard::of(Some(&done), over, 7), DoneCard::LeftBehind);
+        }
 
-        assert!(
-            !done_card_leaves(Some(&done), Some(7), true, 7),
-            "a dictation"
-        );
-        assert!(
-            !done_card_leaves(Some(&done), None, false, 7),
-            "an Undo under way"
-        );
         view.serial = 8;
         let next = Card::Command(view);
-        assert!(
-            !done_card_leaves(Some(&next), Some(8), false, 7),
-            "another command"
-        );
         let alert = Card::Alert(AlertView {
             title: "Due now".to_owned(),
             detail: "Call Ana".to_owned(),
@@ -4489,11 +4494,11 @@ mod draft_card_tests {
             link: None,
             copy: None,
         });
-        assert!(
-            !done_card_leaves(Some(&alert), Some(7), false, 7),
-            "an alert"
-        );
-        assert!(!done_card_leaves(None, Some(7), false, 7), "no card");
+        for other in [Some(&next), Some(&alert), None] {
+            for current in [None, Some(7), Some(8)] {
+                assert_eq!(DoneCard::of(other, current, 7), DoneCard::Gone);
+            }
+        }
     }
 
     /// Spec 577 AC-6 (R-7c, R-7d, R-7e): a Draft that finishes during a dictation, or with

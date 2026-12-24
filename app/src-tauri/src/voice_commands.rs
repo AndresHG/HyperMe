@@ -230,8 +230,8 @@ pub fn discards_words(step: &Step) -> bool {
     matches!(step, Step::Done { .. })
 }
 
-/// A step the runtime let go of (Esc, the card went, a new dictation, the done card's five
-/// seconds ran out): a done step ends as done or confirmed, with its Undo value, and its words'
+/// A step the runtime let go of (Esc, the card went, a new dictation, the done card's time
+/// ran out): a done step ends as done or confirmed, with its Undo value, and its words'
 /// History row goes; an undone one ends undone and keeps the row; any other ends dropped and
 /// keeps it.
 pub fn dropped(app: &AppHandle, step: Step) {

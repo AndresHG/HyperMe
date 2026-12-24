@@ -2976,25 +2976,28 @@ fn arm_command_card(
 /// which moves nothing but tells the page's line when it stops or goes on, lets the keys go in
 /// their time, and closes the card at the end. What to do is [`TimeLeft`]'s to say.
 fn watch_done_card(app: &AppHandle, serial: u64) {
+    use pill::DoneCard;
     /// The panel as the card's time needs it, read under one lock.
     struct Seen {
-        up: bool,
+        card: DoneCard,
         dictating: bool,
         dictations: u64,
         awaited: bool,
     }
     let app = app.clone();
+    let card =
+        move |shared: &Shared| DoneCard::of(shared.card.card(), shared.command.current(), serial);
     let seen = move |app: &AppHandle| {
         let shared = lock(app);
         Seen {
-            up: pill::done_card_leaves(shared.card.card(), shared.command.current(), false, serial),
+            card: card(&shared),
             dictating: shared.busy,
             dictations: shared.dictations,
             awaited: shared.panel.card_message.is_some() || draft_parked(&shared),
         }
     };
     let first = seen(&app);
-    if !first.up {
+    if first.card == DoneCard::Gone {
         // A dictation began before it could show: what was done stays done, and what is on the
         // panel is not this card's to close.
         // Two statements, so the lock is let go before the command ends.
@@ -3022,29 +3025,43 @@ fn watch_done_card(app: &AppHandle, serial: u64) {
             }
             .emit_to(app, PILL);
         };
+        // Closes the card only as it was seen, under the lock that changes the panel (AC-6).
+        let close = |app: &AppHandle, as_seen: DoneCard| {
+            settle_when(app, |shared| !shared.busy && card(shared) == as_seen);
+        };
         let (mut time, line) = TimeLeft::new(UNDO_FOR, now(&app, false, false));
         tell(&app, line);
         let mut dictations = first.dictations;
+        let mut over_since = None;
         loop {
-            let Seen {
-                up,
-                dictating,
-                dictations: so_far,
-                awaited,
-            } = seen(&app);
-            if !up {
-                return;
+            let seen = seen(&app);
+            match seen.card {
+                DoneCard::Gone => return,
+                DoneCard::Up => {}
+                // Nothing left to offer: it stays only as long as an Undo may take.
+                DoneCard::LeftBehind => {
+                    if over_since.get_or_insert_with(Instant::now).elapsed() >= UNDO_FOR {
+                        close(&app, DoneCard::LeftBehind);
+                    }
+                    tokio::time::sleep(Duration::from_secs(1)).await;
+                    continue;
+                }
             }
             // A dictation shorter than a wait counts as one too.
-            let missed = !dictating && so_far != dictations;
-            dictations = so_far;
-            let before = missed.then(|| time.ask(now(&app, true, awaited)));
-            let answer = time.ask(now(&app, dictating, awaited));
+            let missed = !seen.dictating && seen.dictations != dictations;
+            dictations = seen.dictations;
+            let before = missed.then(|| time.ask(now(&app, true, seen.awaited)));
+            let answer = time.ask(now(&app, seen.dictating, seen.awaited));
+            if answer.next == Next::Leave {
+                close(&app, DoneCard::Up);
+                // Still up only when a dictation began just now: its end is waited for.
+                tokio::time::sleep(BUSY_POLL).await;
+                continue;
+            }
             if answer.let_keys_go || before.is_some_and(|b| b.let_keys_go) {
                 let released = {
                     let mut shared = lock(&app);
-                    let mine = pill::shows_command(shared.card.card(), serial)
-                        && shared.card.keys().holding();
+                    let mine = card(&shared) == DoneCard::Up && shared.card.keys().holding();
                     if mine {
                         shared.card.keys().let_go();
                     }
@@ -3057,20 +3074,8 @@ fn watch_done_card(app: &AppHandle, serial: u64) {
             if let Some(line) = answer.line {
                 tell(&app, line);
             }
-            match answer.next {
-                Next::Wait(wait) => tokio::time::sleep(wait).await,
-                Next::Leave => {
-                    settle_when(&app, |shared| {
-                        pill::done_card_leaves(
-                            shared.card.card(),
-                            shared.command.current(),
-                            shared.busy,
-                            serial,
-                        )
-                    });
-                    // Still up only when a dictation began just now: its end is waited for.
-                    tokio::time::sleep(BUSY_POLL).await;
-                }
+            if let Next::Wait(wait) = answer.next {
+                tokio::time::sleep(wait).await;
             }
         }
     });
