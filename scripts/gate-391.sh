@@ -57,12 +57,17 @@ export HYPERME_REQUIRE_TEST_COPY=1
 out=""
 only=""
 watch=""
+raw=""
 check_numbers=""
 app="target/release/hyperme"
 while [ $# -gt 0 ]; do
   case "$1" in
     --out) out="$2"; shift 2 ;;
     --only) only="$2"; shift 2 ;;
+    # Spec 1364, slice 0 (scripts/pill-spike.sh): the way the pill is shown, and a folder that
+    # keeps the run's raw files.
+    --pill) export HYPERME_PILL_WAY="$2"; shift 2 ;;
+    --raw) raw="$2"; shift 2 ;;
     --watch) watch=1; shift ;;
     --check-numbers) check_numbers=1; shift ;;
     *) app="$1"; shift ;;
@@ -101,6 +106,7 @@ cleanup() {
   trap '' INT TERM
   [ -n "$app_pid" ] && kill "$app_pid" 2>/dev/null
   cp "$work/config.backup" "$config.restore" && mv "$config.restore" "$config"
+  [ -n "$raw" ] && mkdir -p "$raw" && cp "$work"/*.marks "$work"/*.idle "$work"/pill.log "$raw"/ 2>/dev/null
   rm -rf "$work"
 }
 # Whether $app_pid still names the binary under test (a pid can be reused once it exits).
@@ -132,6 +138,16 @@ stop() {
 trap cleanup EXIT
 trap 'stop 130' INT
 trap 'stop 143' TERM
+
+# Spec 1364, slice 0: no dictation sound in any run, and the Mac's own sound is left alone.
+if [ -n "${HYPERME_PILL_WAY-}" ]; then
+  export HYPERME_PILL_LOG="$work/pill.log"
+  awk '/^\[/ { d = ($0 == "[dictation]") }
+    d && /^(sounds|mute_while_dictating)[ =]/ { next } { print }
+    $0 == "[dictation]" { print "sounds = false"; print "mute_while_dictating = false"; seen = 1 }
+    END { if (!seen) print "\n[dictation]\nsounds = false\nmute_while_dictating = false" }' \
+    "$work/config.backup" > "$config.restore" && mv "$config.restore" "$config"
+fi
 
 webkit() { pgrep -f 'com.apple.WebKit' | sort; }
 # Each pid with the process macOS holds responsible for it (Activity Monitor's "HyperMe Web
@@ -288,6 +304,17 @@ hyper() {
   kill "$app_pid" 2>/dev/null || { echo "hyper: the copy stopped before the end." >&2; app_pid=""; exit 1; }
   wait "$app_pid" 2>/dev/null || true; app_pid=""
   echo "All done, thank you. The test copy is gone." >&2
+}
+
+# Spec 1364, slice 0: 40 taps and nothing else, about 80 s.
+taps() {
+  env HYPERME_NO_WALKTHROUGH=1 HYPERME_PERF_LOG="$work/native.marks" HYPERME_PERF_TAPS=40 \
+    HYPERME_GATE_391="$work/native.gate" HYPERME_GATE_391_CENTRE=1 "$app" >/dev/null 2>&1 &
+  app_pid=$!
+  started=$(date +%s)
+  until_s 78
+  kill "$app_pid" 2>/dev/null || { echo "taps: the copy stopped before the end." >&2; app_pid=""; exit 1; }
+  wait "$app_pid" 2>/dev/null || true; app_pid=""
 }
 
 # Slice 3's quick sheet, by the owner (see the header).
@@ -549,6 +576,7 @@ case "$only" in
   sheet) sheet ;;
   gestures) gestures ;;
   hyper) hyper ;;
+  taps) taps; exit 0 ;;
   bead) echo "The bead run is gone with the 0.2 preview switch (#497): compare against docs/results/2026-12-04-hyper-gate-3.md." >&2; exit 1 ;;
   *) run native ;;
 esac

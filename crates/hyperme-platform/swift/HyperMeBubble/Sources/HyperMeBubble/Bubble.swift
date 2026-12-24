@@ -268,10 +268,16 @@ public final class BubbleController {
     #if HYPER_SPIKE
     /// The Hyper spike's driver: only in a gate391 build, with `HYPERME_HYPER_SPIKE`.
     private var spike: HyperSpike?
+    /// Spec 1364's timing run: only with `HYPERME_PILL_WAY`.
+    private(set) var pillSpike: PillSpike?
     #endif
 
     public convenience init(emit: @escaping (BubbleEvent) -> Void) {
+        #if HYPER_SPIKE
+        self.init(look: PillSpike.look, emit: emit)
+        #else
         self.init(look: dictationLook, emit: emit)
+        #endif
     }
 
     init(look: DictationLook, emit: @escaping (BubbleEvent) -> Void) {
@@ -302,6 +308,7 @@ public final class BubbleController {
         view.draw(state)
         if look == .black { pill = DictationPill(self) }
         #if HYPER_SPIKE
+        pillSpike = PillSpike(self)
         if let log = HyperSpike.logPath { spike = HyperSpike(view: view, log: log) }
         #endif
         screens = NotificationCenter.default.addObserver(
@@ -315,6 +322,15 @@ public final class BubbleController {
     // MARK: Commands
 
     public func apply(_ command: BubbleCommand) {
+        #if HYPER_SPIKE
+        if let pillSpike {
+            return pillSpike.around(command, was: state.activity) { follow(command) }
+        }
+        #endif
+        follow(command)
+    }
+
+    private func follow(_ command: BubbleCommand) {
         // The activity only recolours the bubble, so it is shown at once, even mid-drag: the
         // bubble never looks idle while a dictation records (review of PR 429).
         if dragging, !command.isActivity {
@@ -364,10 +380,17 @@ public final class BubbleController {
             state.pill = activity.listens ? offset : nil
         }
         let covered = state.covered
-        state.covered = pill != nil && state.shown && state.pill != nil
+        var black = pill != nil
+        #if HYPER_SPIKE
+        black = black || PillSpike.way == .wide
+        #endif
+        state.covered = black && state.shown && state.pill != nil
         view.draw(state)
         updateLabel()
         followPill(command, was: covered)
+        #if HYPER_SPIKE
+        pillSpike?.follow(command, was: covered)
+        #endif
     }
 
     /// The black pill after `command` (spec 1364): the same transaction as Hyper's own change, so
@@ -434,7 +457,12 @@ public final class BubbleController {
         emit(BubbleEvent(kind: .clickedOutside))
     }
 
-    private func move(to origin: NSPoint, glide: TimeInterval) {
+    private func move(to cellOrigin: NSPoint, glide: TimeInterval) {
+        #if HYPER_SPIKE
+        let origin = NSPoint(x: cellOrigin.x - PillSpike.side, y: cellOrigin.y)
+        #else
+        let origin = cellOrigin
+        #endif
         guard glide > 0, panel.isVisible else {
             panel.setFrameOrigin(origin)
             return
@@ -480,6 +508,10 @@ public final class BubbleController {
         guard token == glides else { return }
         gliding = false
         defer { placePill() }
+        #if HYPER_SPIKE
+        // The wide window's corner is not the cell's.
+        if PillSpike.side > 0 { return }
+        #endif
         let cell = NSRect(origin: state.origin, size: panel.frame.size)
         let off = hypot(
             panel.frame.origin.x - state.origin.x, panel.frame.origin.y - state.origin.y)

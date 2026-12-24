@@ -1643,6 +1643,12 @@ final class HyperSpike {
 
     private func enter(_ name: String, _ mode: HyperMode, fakeLevel: Bool) {
         view.blank = false
+        // Spec 1364: that phase measures the pill in use, by the commands of a real dictation.
+        if let pill = view.controller?.pillSpike {
+            pill.listen(name == "listening")
+            if name != "listening" { view.setWaiting(mode) }
+            return mark(name)
+        }
         view.fakeLevel = fakeLevel
         view.setWaiting(mode)
         mark(name)
