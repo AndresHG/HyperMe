@@ -7,7 +7,6 @@ use hyperme_core::knowledge::link::{Linked, Mentions};
 use hyperme_core::knowledge::page::Kind;
 use hyperme_core::knowledge::remember::Told;
 use hyperme_core::knowledge::who::Known;
-use hyperme_core::tasks::DayRules;
 use serde_json::json;
 use time::macros::datetime;
 
@@ -438,7 +437,7 @@ fn from_the_sentence_to_both_pages() {
     });
     let heard = "remember that Alex signs the Acme pilot contract on 15 January";
     let now = datetime!(2026-12-24 10:00);
-    let told = Told::read(&answer, heard, now, &DayRules::default()).unwrap();
+    let told = Told::read(&answer, heard, now).unwrap();
     let folder = folder();
     let linked = link_in(&folder, "alex", &told.fact.words, &["Acme"], &[]);
     let fact = Fact {

@@ -4,7 +4,6 @@ use hyperme_core::commands::tools::ToolRegistry;
 use hyperme_core::knowledge::fact::{Fact, FactKind};
 use hyperme_core::knowledge::page::Kind;
 use hyperme_core::knowledge::remember::{NAME, Told};
-use hyperme_core::tasks::DayRules;
 use serde_json::{Value, json};
 use time::macros::datetime;
 
@@ -14,7 +13,7 @@ fn told_of(heard: &str, arguments: Value) -> Option<Told> {
     let tools = ToolRegistry::built_in().with_remember();
     assert!(tools.get(NAME).unwrap().accepts(&arguments), "{arguments}");
     let now = datetime!(2026-12-24 10:00);
-    Told::read(&arguments, heard, now, &DayRules::default())
+    Told::read(&arguments, heard, now)
 }
 
 fn told(arguments: Value) -> Option<Told> {
@@ -115,7 +114,7 @@ fn since_when_and_by_when() {
             due("en enero", "2027-01"),
             "- signs, en enero 📅 2027-01 (2026-12-24) · told",
         ),
-        // A month said is a month, whatever day the model made of it, and no day is made up.
+        // Only a month said is a month, whatever day the model made of it.
         (
             "signs in January",
             due("in January", "2027-01-01"),
@@ -134,7 +133,7 @@ fn since_when_and_by_when() {
         (
             "signs at the end of January",
             due("end of January", "2027-01-31"),
-            "- signs, end of January 📅 2027-01 (2026-12-24) · told",
+            "- signs, end of January 📅 2027-01-31 (2026-12-24) · told",
         ),
         (
             "signs on the 30th of February",
@@ -151,28 +150,16 @@ fn since_when_and_by_when() {
             due("the", "2027-01-15"),
             "- signs (2026-12-24) · told",
         ),
-        // What was done on Monday is behind, and on another day than ours or the model's it is not
-        // sure.
+        // What was done on Monday is behind, and Tuesday is no Monday.
         (
             "met them on Monday",
             due("on Monday", "2026-12-21"),
             "- signs, on Monday 📅 2026-12-21 (2026-12-24) · told",
         ),
         (
-            "meets them on Monday",
-            due("on Monday", "2027-01-04"),
-            "- signs, on Monday (2026-12-24) · told",
-        ),
-        (
             "les vio el lunes",
             due("el lunes", "2026-12-22"),
             "- signs, el lunes (2026-12-24) · told",
-        ),
-        // The model's slip, or words of a longer phrase ("esta mañana"): not sure.
-        (
-            "firma mañana",
-            due("mañana", "2026-12-26"),
-            "- signs, mañana (2026-12-24) · told",
         ),
         // Nobody said it.
         (
@@ -278,178 +265,60 @@ fn who_owes_it() {
     }
 }
 
-/// A day is saved only when its words confirm it, and no finer than they do. The words stay.
+/// The model says which day it is, and its words must not plainly say another. They stay either way.
 #[test]
-fn a_day_is_as_sure_as_its_words() {
-    let event = Some("event");
-    let promise = Some("commitment");
-    for (kind, said, day, kept) in [
-        // Our own reader and the model agree.
-        (event, "tomorrow", "2026-12-25", "2026-12-25"),
-        (event, "next Monday", "2026-12-28", "2026-12-28"),
-        (event, "el lunes que viene", "2026-12-28", "2026-12-28"),
-        (promise, "on Monday", "2026-12-28", "2026-12-28"),
-        (promise, "by Friday", "2026-12-25", "2026-12-25"),
-        (promise, "para el viernes", "2026-12-25", "2026-12-25"),
-        (promise, "tomorrow morning", "2026-12-25", "2026-12-25"),
+fn a_day_stands_unless_its_words_say_another() {
+    for (said, day, kept) in [
+        ("tonight", "2026-12-24", "2026-12-24"),
+        ("el jueves a las cinco", "2026-12-31", "2026-12-31"),
+        ("in ten days", "2027-01-03", "2027-01-03"),
+        ("this coming Friday", "2026-12-25", "2026-12-25"),
+        ("on Monday", "2026-12-21", "2026-12-21"),
+        ("a week on Friday", "2027-01-01", "2027-01-01"),
         (
-            promise,
-            "Friday in the afternoon",
-            "2026-12-25",
-            "2026-12-25",
+            "el martes de la semana que viene",
+            "2026-12-29",
+            "2026-12-29",
         ),
-        (event, "the day after tomorrow", "2026-12-26", "2026-12-26"),
-        (event, "dentro de dos semanas", "2027-01-07", "2027-01-07"),
-        (event, "el viernes 25", "2026-12-25", "2026-12-25"),
-        (event, "on Monday at 10", "2026-12-21", "2026-12-21"),
-        (event, "ayer por la mañana", "2026-12-23", "2026-12-23"),
-        // They agree on a day that nobody said.
-        (event, "one day", "2026-12-25", ""),
-        (event, "a las 5", "2026-12-25", ""),
-        (event, "for two weeks", "2027-01-07", ""),
-        (event, "el viernes 25", "2027-01-01", ""),
-        (event, "el lunes 25", "2026-12-25", ""),
-        (event, "el viernes 25", "2026-09-25", ""),
-        (event, "Friday with 25 people", "2026-12-25", ""),
-        (promise, "el lunes 21", "2026-12-21", ""),
-        (event, "ayer a las 10", "2026-12-23", "2026-12-23"),
-        // They do not, and either may be right.
-        (event, "tomorrow", "2026-12-26", ""),
-        (event, "next Monday", "2026-12-21", ""),
-        (event, "este lunes", "2026-12-21", ""),
-        (event, "a las 5", "2026-12-24", ""),
-        (promise, "next Friday", "2027-01-01", ""),
-        (promise, "on Monday", "2026-12-21", ""),
-        (promise, "Monday", "2027-01-04", ""),
-        (event, "yesterday", "2026-12-22", ""),
-        // The day that was, when the model says so and it is that weekday.
-        (event, "on Monday", "2026-12-21", "2026-12-21"),
-        (None, "el lunes", "2026-12-21", "2026-12-21"),
-        (event, "on Monday", "2026-12-28", "2026-12-28"),
-        (event, "on Thursday", "2026-12-24", "2026-12-24"),
-        (promise, "last Friday", "2026-12-18", "2026-12-18"),
-        (event, "last Thursday", "2026-12-24", ""),
-        (event, "ayer", "2026-12-23", "2026-12-23"),
-        // With its month.
-        (event, "15 January", "2027-01-15", "2027-01-15"),
-        (event, "January 15th at 10", "2027-01-15", "2027-01-15"),
-        (
-            event,
-            "el lunes 21 de diciembre",
-            "2026-12-21",
-            "2026-12-21",
-        ),
-        (event, "el 15 de enero de 2028", "2028-01-15", "2028-01-15"),
-        (event, "2027-01-15", "2027-01-15", "2027-01-15"),
-        (event, "January 15 at 10:30", "2027-01-15", "2027-01-15"),
-        (
-            event,
-            "el 15 de enero a las 10 de la mañana",
-            "2027-01-15",
-            "2027-01-15",
-        ),
-        (
-            event,
-            "a las 10 del 15 de enero",
-            "2027-01-15",
-            "2027-01-15",
-        ),
-        (
-            event,
-            "para el próximo 15 de enero",
-            "2027-01-15",
-            "2027-01-15",
-        ),
-        (
-            event,
-            "el pasado 15 de diciembre",
-            "2026-12-15",
-            "2026-12-15",
-        ),
-        (event, "15 October", "2026-10-15", "2026-10-15"),
-        (event, "el 1º de enero", "2027-01-01", "2027-01-01"),
-        (event, "January 15, 10am", "2027-01-15", "2027-01-15"),
-        // No finer than a month.
-        (event, "in January", "2027-01-01", "2027-01"),
-        (event, "a mediados de enero", "2027-01-15", "2027-01"),
-        (event, "the end of January", "2027-01-31", "2027-01"),
-        (event, "enero del 27", "2027-01-01", "2027-01"),
-        (event, "15 or 16 January", "2027-01-15", "2027-01"),
-        (event, "15 January", "2027-01-16", "2027-01"),
-        (event, "el martes 21 de diciembre", "2026-12-21", "2026-12"),
-        (event, "the 1st week of January", "2027-01-01", "2027-01"),
-        (event, "3 contracts in January", "2027-01-03", "2027-01"),
-        (
-            event,
-            "the 2nd Saturday of January",
-            "2027-01-02",
-            "2027-01",
-        ),
-        (event, "el 2º sábado de enero", "2027-01-02", "2027-01"),
-        (event, "3pm in January", "2027-01-03", "2027-01"),
-        (event, "15 de enero de 27", "2027-01-27", "2027-01"),
-        (event, "enero del 27", "2027-01-27", "2027-01"),
-        (promise, "15 January 2026", "2026-01-15", "2026-01-15"),
-        (event, "last January", "2026-01", "2026-01"),
-        (event, "the last day of January", "2027-01-31", "2027-01"),
-        // Not sure of anything.
-        (event, "before 15 January", "2027-01-15", ""),
-        (event, "two days from yesterday", "2026-12-23", ""),
-        (event, "después del 15 de enero", "2027-01-15", ""),
-        (event, "not in January", "2027-01", ""),
-        (event, "last January", "2027-01", ""),
-        (event, "enero pasado", "2027-01", ""),
-        (event, "next January", "2026-01", ""),
-        (event, "el pasado 15 de enero", "2027-01-15", ""),
-        // Nearly a year back, or a slip in the year.
-        (event, "15 January", "2026-01-15", ""),
-        (event, "10 December", "2027-12-10", ""),
-        (event, "next 10 December", "2027-12-10", "2027-12-10"),
-        (promise, "15 January", "2026-01-15", ""),
-        (event, "on Monday", "2026-12-14", ""),
-        (event, "on Monday", "2027-01-04", ""),
-        (event, "el lunes", "2026-12-22", ""),
-        (promise, "this coming Friday", "2026-12-25", ""),
-        (promise, "el lunes próximo", "2026-12-28", ""),
-        (event, "Monday next week", "2026-12-28", ""),
-        (event, "next summer", "2027-06-21", ""),
-        (event, "15 January last year", "2027-01-15", ""),
-        (event, "in Q1", "2027-01-01", ""),
-        (event, "next month", "2027-01-01", ""),
-        (event, "15 January", "2027-02-15", ""),
-        (event, "January or February", "2027-01-01", ""),
-        (event, "15 January", "2029-01-15", ""),
-        (event, "15 January 2028", "2027-01-15", ""),
-        (event, "30 February", "2027-02-30", ""),
-        (event, "in 2027", "2027-01-01", ""),
+        ("el veinte de enero", "2027-01-20", "2027-01-20"),
+        ("January 15th at 10:30", "2027-01-15", "2027-01-15"),
+        ("a las 10 del 15 de enero", "2027-01-15", "2027-01-15"),
+        ("Monday 4 January 2027", "2027-01-04", "2027-01-04"),
+        ("mid January", "2027-01", "2027-01"),
+        // Another weekday, month, number or year than was said.
+        ("on Monday", "2026-12-29", ""),
+        ("15 January", "2027-02-15", ""),
+        ("in January", "2027-02", ""),
+        ("15 January", "2027-01-16", ""),
+        ("January 15th", "2027-01-16", ""),
+        ("el 15 de enero", "2027-01-16", ""),
+        ("el 15 de enero de 2028", "2027-01-15", ""),
+        ("30 February", "2027-02-30", ""),
+        // Two readers take different days.
+        ("next Friday", "2027-01-01", ""),
+        ("el próximo viernes", "2026-12-25", ""),
+        ("el viernes próximo", "2026-12-25", ""),
+        ("el viernes que viene por la tarde", "2026-12-25", ""),
+        // No finer than what was said.
+        ("in January", "2027-01-01", "2027-01"),
+        ("en enero de 2027", "2027-01-31", "2027-01"),
     ] {
-        let mut answer = json!({"sentence": "signs", "due": said, "due_iso": day});
-        if let Some(kind) = kind {
-            answer["kind"] = json!(kind);
-        }
+        let answer = json!({"sentence": "signs", "due": said, "due_iso": day});
         let fact = told_of(&format!("signs {said}"), answer).unwrap().fact;
         assert_eq!(fact.due.unwrap_or_default(), kept, "{said} {day}");
         assert_eq!(fact.words, format!("signs, {said}"));
     }
 }
 
-/// Since when it is true, by the same rule; not sure, it is the day it was said.
+/// Since when it is true, by the same rule; without a day, it is the one it was said.
 #[test]
-fn since_when_is_as_sure_as_its_words() {
+fn since_when_it_is_true() {
     for (said, day, kept) in [
         ("since Friday", "2026-12-18", "2026-12-18"),
         ("desde ayer", "2026-12-23", "2026-12-23"),
-        ("since March", "2026-03", "2026-03"),
-        ("since 2021", "2021-01-01", "2021"),
-        ("since the year 2021", "2021-01-01", "2021"),
-        ("desde el año 2021", "2021", "2021"),
         ("desde marzo de 2024", "2024-03-01", "2024-03"),
-        ("since last week", "2026-12-14", "2026-12-24"),
-        ("since Friday", "2026-12-17", "2026-12-24"),
+        ("since 2021", "2021-01-01", "2021"),
         ("since 2021", "2022", "2026-12-24"),
-        ("since March", "2027-03", "2026-12-24"),
-        ("since the summer of 2021", "2021-06", "2021"),
-        ("dos semanas", "2026-12-10", "2026-12-24"),
     ] {
         // The sentence has the words already.
         let sentence = format!("leads it {said}");
@@ -469,93 +338,5 @@ fn the_words_of_a_day_stay() {
         let answer = json!({"sentence": sentence, "due": "on 15 January", "due_iso": "2027-01-15"});
         let told = told_of("signs the contract on 15 January", answer);
         assert_eq!(told.unwrap().fact.words, words);
-    }
-}
-
-/// The model may leave out the word that says it is another day.
-#[test]
-fn what_was_said_before_the_day_counts() {
-    for (heard, due, day) in [
-        ("Ana calls not on Friday", "Friday", "2026-12-25"),
-        ("Ana calls every Friday", "Friday", "2026-12-25"),
-        ("Ana calls a week from Friday", "Friday", "2026-12-25"),
-        ("Ana calls the Friday after next", "Friday", "2026-12-25"),
-        ("Ana calls a month from Friday", "Friday", "2026-12-25"),
-        ("Ana calls Friday of next week", "Friday", "2026-12-25"),
-        ("Ana llama todos los viernes", "viernes", "2026-12-25"),
-        ("Ana calls each Friday", "Friday", "2026-12-25"),
-        ("Ana llamó el viernes pasado", "el viernes", "2026-12-25"),
-        ("Ana called last Friday", "Friday", "2026-12-25"),
-        ("la reunión es pasado mañana", "mañana", "2026-12-25"),
-        ("signs on 15 January 2028", "15 January", "2027-01-15"),
-        (
-            "firma el 15 de enero de 2028",
-            "el 15 de enero",
-            "2027-01-15",
-        ),
-        ("Ana calls a week on Friday", "on Friday", "2026-12-25"),
-        ("Ana calls a week from this Friday", "Friday", "2026-12-25"),
-        (
-            "llama el viernes por la tarde de la semana que viene",
-            "el viernes",
-            "2026-12-25",
-        ),
-        (
-            "Ana calls on Friday morning next week",
-            "on Friday",
-            "2026-12-25",
-        ),
-        (
-            "empieza dentro de un mes a partir de mañana",
-            "mañana",
-            "2026-12-25",
-        ),
-        (
-            "el viernes de dentro de dos semanas",
-            "el viernes",
-            "2026-12-25",
-        ),
-        ("lo cambió del viernes al lunes", "viernes", "2026-12-25"),
-        (
-            "firma la víspera del 15 de enero",
-            "15 de enero",
-            "2027-01-15",
-        ),
-        (
-            "viene el martes en vez del viernes",
-            "viernes",
-            "2026-12-25",
-        ),
-        ("calls Friday the 15th of January", "Friday", "2026-12-25"),
-        ("Ana llama los viernes", "viernes", "2026-12-25"),
-        ("Ana calls on Friday or Monday", "Friday", "2026-12-25"),
-        ("Ana calls every other Friday", "Friday", "2026-12-25"),
-        ("Ana calls every single Friday", "Friday", "2026-12-25"),
-        ("Ana calls every second Friday", "Friday", "2026-12-25"),
-        (
-            "llama tres días desde el viernes",
-            "el viernes",
-            "2026-12-25",
-        ),
-        ("firma mañana no, el lunes", "mañana", "2026-12-25"),
-        ("met Tom a year ago today", "today", "2026-12-24"),
-        ("nos vimos hoy hace un año", "hoy", "2026-12-24"),
-        ("llama el viernes que viene", "el viernes", "2026-12-25"),
-        ("firma antes del 15 de enero", "15 de enero", "2027-01-15"),
-    ] {
-        let answer = json!({"sentence": "calls", "due": due, "due_iso": day});
-        let fact = told_of(heard, answer).unwrap().fact;
-        assert_eq!((fact.due, fact.words), (None, format!("calls, {due}")));
-    }
-    for (heard, due) in [
-        ("Ana calls on Friday at 10", "Friday"),
-        ("Ana viene el viernes", "el viernes"),
-        ("llama el viernes por la mañana", "el viernes"),
-        ("they each call on Friday", "Friday"),
-        ("todos llaman el viernes", "el viernes"),
-    ] {
-        let answer = json!({"sentence": "calls", "due": due, "due_iso": "2026-12-25"});
-        let fact = told_of(heard, answer).unwrap().fact;
-        assert_eq!(fact.due.as_deref(), Some("2026-12-25"), "{heard}");
     }
 }

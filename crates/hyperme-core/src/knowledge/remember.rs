@@ -11,9 +11,8 @@ use super::copies::shown;
 use super::fact::{Fact, FactKind, is_date, one_line};
 use super::link::is_user;
 use super::who::words;
-use crate::commands::dates::{FILLER, Reading, resolve_on, said_in, weekday};
+use crate::commands::dates::{FILLER, said_in, weekday};
 use crate::commands::tools::{object, text, when};
-use crate::tasks::DayRules;
 
 pub const NAME: &str = "remember";
 pub const DESCRIPTION: &str =
@@ -58,8 +57,17 @@ pub fn schema() -> Value {
         "due_iso",
         json!({"pattern": r"^\d{4}-\d{2}(-\d{2})?$", "description": "The day it speaks of, a deadline or the day of an event, only if said. Not when something starts or ends. ISO 8601, a month alone when no day was said. The sentence keeps the day as said."}),
     ));
+    for (name, field) in &mut fields {
+        if matches!(name.as_str(), "date" | "due") {
+            field["description"] = json!(WHOLE);
+        }
+    }
     object(fields, &["sentence"])
 }
+
+/// What the words of a day are: with all of them the model does not take a day for another, and
+/// code can check them.
+const WHOLE: &str = "All the words the day rests on, copied whole and in order from what was said, with every word that says which day it is, or that it is not: \"el 15 de enero de 2028\", \"a week on Friday\", \"not before Monday\", \"los viernes\".";
 
 /// The most names and the most search words kept.
 const MOST: usize = 8;
@@ -80,12 +88,7 @@ impl Told {
     /// Reads the tool's arguments, already checked against [`schema`]. `heard` is what the user said
     /// at `now`, their local time: a day whose words are not in it is dropped. `None` when there is
     /// nothing to remember.
-    pub fn read(
-        arguments: &Value,
-        heard: &str,
-        now: PrimitiveDateTime,
-        rules: &DayRules,
-    ) -> Option<Self> {
+    pub fn read(arguments: &Value, heard: &str, now: PrimitiveDateTime) -> Option<Self> {
         #[derive(Deserialize)]
         struct Answer {
             sentence: String,
@@ -106,15 +109,14 @@ impl Told {
             |text: String| Some(one_line(&text)).filter(|t| t.contains(char::is_alphanumeric));
         let list = |all: Vec<String>| all.into_iter().filter_map(some).take(MOST).collect();
         let mut sentence = only_words(&some(answer.sentence)?)?;
-        let of = match answer.kind {
-            Some(FactKind::Commitment) => Of::Promise,
-            _ => Of::Event,
-        };
-        let mut sure = |said: Option<String>, model: Option<String>, of| {
+        let mut sure = |said: Option<String>, model: Option<String>| {
             let said = said.filter(|said| said_in(said, heard))?;
-            let day = model.and_then(|model| sure_day(&said, heard, &model, of, now, rules));
             let filler = |w: &String| FILLER.contains(&w.as_str());
-            if !said_in(&said, &sentence) && !words(&said).iter().all(filler) {
+            let named = !words(&said).iter().all(filler);
+            let day = model
+                .filter(|_| named)
+                .and_then(|model| day_said(&said, &model));
+            if named && !said_in(&said, &sentence) {
                 sentence.truncate(
                     sentence
                         .trim_end_matches(['.', ',', ';', ':', '!', '?', '…', ' '])
@@ -124,8 +126,8 @@ impl Told {
             }
             day
         };
-        let since = sure(answer.date, answer.date_iso, Of::Since);
-        let due = sure(answer.due, answer.due_iso, of);
+        let since = sure(answer.date, answer.date_iso);
+        let due = sure(answer.due, answer.due_iso);
         Some(Self {
             about: answer.about.map(|name| plain(&name)).and_then(some),
             names: list(answer.names.iter().map(|name| plain(name)).collect()),
@@ -180,265 +182,65 @@ const MONTHS: [[&str; 5]; 12] = [
     ["november", "nov", "noviembre", "", ""],
     ["december", "dec", "diciembre", "", ""],
 ];
-const SINCE: [&str; 3] = ["since", "from", "desde"];
-const PAST: [&str; 4] = ["last", "past", "pasado", "ultimo"];
-const AHEAD: [&str; 5] = ["next", "this", "este", "proximo", "viene"];
-/// Beside a day they change nothing.
-const BESIDE: [&str; 8] = ["para", "for", "dia", "del", "que", "of", "in", "en"];
-/// With one of these the day named is not the day meant.
-const OTHER: [&str; 20] = [
-    "not", "no", "nor", "never", "nunca", "ni", "before", "after", "until", "till", "than",
-    "except", "antes", "despues", "hasta", "salvo", "prior", "every", "cada", "menos",
-];
-
-/// What a day is said of.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Of {
-    Since,
-    Promise,
-    Event,
-}
-
-/// The day that `said`, part of `heard`, speaks of: the model's, and only as far as the words confirm
-/// it. They do when our own reader finds the same day, or when it is the weekday, the month or the
-/// year said. When the two differ either may be right, so there is none. No crate that is kept by
-/// more than one person reads Spanish, and a longer list of our own would always miss a way to say
-/// it.
-fn sure_day(
-    said: &str,
-    heard: &str,
-    model: &str,
-    of: Of,
-    now: PrimitiveDateTime,
-    rules: &DayRules,
-) -> Option<String> {
+/// The model's day for `said`, words the user said, unless they plainly say another: a weekday, a
+/// month, its number or a year that is not that day's. The model reads a day better than rules do
+/// (docs/results/2026-12-24-knowledge-days.md), so there are no more of them here. "Next Friday" is
+/// two days for two people, and gives none.
+fn day_said(said: &str, model: &str) -> Option<String> {
     let day = real_day(model)?;
-    let spoken = words(said);
-    if another_day(&words(heard), &spoken) {
-        return None;
-    }
-    if said.trim() == model {
-        return Some(model.to_owned());
-    }
-    let today = rules.day_of(now);
-    let behind = (today - day).whole_days();
-    let all = without_the_hour(&spoken);
-    let has = |list: &[&str]| all.iter().any(|w| list.contains(&w.as_str()));
-    let past = has(&PAST);
+    let all = words(said);
+    let month = |w: &str| MONTHS.iter().position(|names| names.contains(&w));
+    let next = |w: &str| matches!(w, "next" | "proximo");
+    let two_readings = all.windows(2).any(|w| {
+        (next(&w[0]) && weekday(&w[1]).is_some()) || (weekday(&w[0]).is_some() && w[1] == "proximo")
+    }) || all
+        .windows(3)
+        .any(|w| weekday(&w[0]).is_some() && w[1] == "que" && w[2] == "viene");
+
+    let year = |w: &str| w.parse().ok().filter(|year| (1900..2200).contains(year));
+    let years: Vec<i32> = all.iter().filter_map(|w| year(w)).collect();
+    let months: Vec<_> = all.iter().filter_map(|w| month(w)).collect();
     let weekdays: Vec<_> = all.iter().filter_map(|w| weekday(w)).collect();
-    let the_weekday = weekdays == [day.weekday()];
-
-    // Our own reader only looks forward: "since yesterday", and "met them on Monday", but for what
-    // was promised.
-    let yesterday = ["yesterday", "ayer"];
-    let bare = |w: &String| weekday(w).is_some() || among(&[&FILLER, &SINCE, &PAST], w);
-    let was = if has(&yesterday) {
-        behind == 1 && all.iter().all(|w| among(&[&yesterday, &SINCE, &FILLER], w))
-    } else {
-        the_weekday
-            && all.iter().all(bare)
-            && (past || of != Of::Promise)
-            && (i64::from(past)..=6 + i64::from(past)).contains(&behind)
-    };
-    if was {
-        return Some(day.to_string());
-    }
-    // Our reader knows "in the morning", and not "tomorrow morning" or "para el viernes".
-    let told: Vec<_> = said.split_whitespace().collect();
-    let loose = |n: usize| match told[n].to_lowercase().as_str() {
-        "para" | "for" | "dentro" => true,
-        "morning" | "afternoon" | "evening" => n == 0 || !told[n - 1].eq_ignore_ascii_case("the"),
-        _ => false,
-    };
-    let less: Vec<_> = (0..told.len())
-        .filter(|n| !loose(*n))
-        .map(|n| told[n])
-        .collect();
-    if let Some(ours) = resolve_on(&less.join(" "), now, rules, Reading::Task) {
-        // "One day" and "at 5" name none.
-        let named = ["today", "hoy", "tomorrow", "manana", "in", "en", "dentro"];
-        let named = !weekdays.is_empty() || has(&named);
-        return (named && ours.date == day).then(|| day.to_string());
-    }
-    let year = day.year().to_string();
-    let years: Vec<_> = all.iter().filter(|w| digits(w) == 4).collect();
-    // "Last year", and not "the year 2021".
-    let another_year = years.is_empty() && has(&["year", "ano"]);
-    if another_year || has(&OTHER) || has(&["each", "todos", "todas"]) {
-        return None;
-    }
-
-    if years.iter().any(|w| **w != year) {
-        return None;
-    }
-    let mut months = (1..).zip(MONTHS).filter(|(_, names)| has(names));
-    let month = months.next();
-    let names = month.map_or([""; 5], |(_, names)| names);
-    // The number of the day: not the year of "enero del 27", nor the order of "the 2nd Saturday".
+    // "15 January", "January 15th", "15 de enero".
     let number = |n: usize| {
-        let of_a_month =
-            n > 1 && among(&[&["de", "del"]], &all[n - 1]) && among(&[&names], &all[n - 2]);
-        let in_order = all.get(n + 1).is_some_and(|w| weekday(w).is_some());
-        (1..=2).contains(&digits(&all[n])) && !of_a_month && !in_order
-    };
-    let numbers: Vec<_> = (0..all.len()).filter(|n| number(*n)).collect();
-    let the_number =
-        matches!(numbers[..], [n] if all[n][..digits(&all[n])].parse() == Ok(day.day()));
-    let known = |n: usize| {
-        let w = &all[n];
-        number(n)
-            || digits(w) == 4
-            || weekday(w).is_some()
-            || among(&[&FILLER, &SINCE, &PAST, &AHEAD, &BESIDE, &names], w)
-    };
-    let known = (0..all.len()).all(known);
-    let Some((month, _)) = month else {
-        // "El viernes 25".
-        let near = (if of == Of::Promise { -31..=0 } else { -31..=31 }).contains(&behind);
-        if known && the_weekday && the_number && near {
-            return Some(day.to_string());
-        }
-        return (!years.is_empty()).then_some(year);
-    };
-    if months.next().is_some() || month != u8::from(day.month()) {
-        return None;
-    }
-    // Without a year, a day most of a year away may be a slip of the model's in the year.
-    let far = if past || of == Of::Since { 366 } else { 183 };
-    let ahead = if has(&AHEAD) { -366 } else { -300 };
-    if years.is_empty() && !(ahead..=far).contains(&behind) {
-        return None;
-    }
-    let exact = model.len() == 10 && the_number && (weekdays.is_empty() || the_weekday) && known;
-    let sure = model.get(..if exact { 10 } else { 7 })?;
-    // "Last January", and not "the last day of January".
-    let beside = |w: &[String]| {
-        let named = |n: usize| among(&[&names], &w[n]);
-        (among(&[&PAST], &w[0]) && named(1)) || (named(0) && w[1] == "pasado")
-    };
-    let today = &today.to_string()[..sure.len()];
-    let wrong = if past && (exact || all.windows(2).any(beside)) {
-        sure >= today
-    } else if has(&["since"]) {
-        sure > today
-    } else {
-        sure < today && years.is_empty() && (of == Of::Promise || has(&AHEAD))
-    };
-    (!wrong).then(|| sure.to_owned())
-}
-
-fn among(lists: &[&[&str]], word: &str) -> bool {
-    lists.iter().any(|list| list.contains(&word))
-}
-
-/// How many digits a word begins with.
-fn digits(word: &str) -> usize {
-    word.bytes().take_while(u8::is_ascii_digit).count()
-}
-
-/// Whether what was heard around `said` makes it another day, which the model may leave out: "not on
-/// Friday", "a week on Friday", "el 15 de enero de 2028". Past the small words on each side, the next
-/// one is about days too.
-fn another_day(heard: &[String], said: &[String]) -> bool {
-    let small = [
-        "single",
-        "second",
-        "third",
-        "segundo",
-        "tercer",
-        "un",
-        "una",
-        "one",
-        "two",
-        "dos",
-        "other",
-        "or",
-        "o",
-        "y",
-        "and",
-        "to",
-        "hace",
-        "al",
-        "this",
-        "este",
-        "por",
-        "dentro",
-        "partir",
-        "morning",
-        "noon",
-        "afternoon",
-        "evening",
-        "manana",
-        "tarde",
-        "noche",
-    ];
-    let small =
-        |w: &&String| among(&[&FILLER, &SINCE, &BESIDE, &small], w) || (1..=2).contains(&digits(w));
-    let units = [
-        "week", "weeks", "days", "dias", "month", "months", "year", "years", "semana", "semanas",
-        "mes", "meses", "ano", "anos",
-    ];
-    let more = [
-        "next",
-        "proximo",
-        "coming",
-        "siguiente",
-        "each",
-        "ago",
-        "following",
-        "fortnight",
-        "eve",
-        "vispera",
-        "instead",
-        "vez",
-        "apart",
-        "excepto",
-    ];
-    let of_days = |w: &String| {
-        weekday(w).is_some()
-            || digits(w) == 4
-            || among(&[&PAST, &OTHER, &units, &more], w)
-            || MONTHS.iter().any(|names| names.contains(&w.as_str()))
-    };
-    let around = |at: usize| {
-        let before = heard[..at].iter().rev().find(|w| !small(w));
-        let after = heard[at + said.len()..].iter().find(|w| !small(w));
-        // "Los viernes" are all of them, and "viene" is a verb before a day.
-        before.is_some_and(|w| of_days(w) || w == "los")
-            || after.is_some_and(|w| of_days(w) || w == "viene")
-    };
-    let mut places = heard.windows(said.len().max(1)).enumerate();
-    places.any(|(at, w)| w == said && around(at))
-}
-
-/// The words of a day without its hour or its part of the day: "at 10:30", "a las 10 de la mañana".
-fn without_the_hour(all: &[String]) -> Vec<String> {
-    let mut kept: Vec<String> = Vec::new();
-    let mut n = 0;
-    while let Some(w) = all.get(n) {
-        let after = |by: usize| all.get(n + by).map_or("", |w| w.as_str());
-        let part = matches!(
-            (w.as_str(), after(1), after(2)),
-            ("por" | "de", "la", "manana" | "tarde" | "noche")
-                | ("in", "the", "morning" | "afternoon" | "evening")
-        );
-        let hour = matches!(w.as_str(), "at" | "las" | "la") && digits(after(1)) > 0;
-        let alone = matches!(
-            w.as_str(),
-            "morning" | "afternoon" | "evening" | "am" | "pm"
-        ) || (digits(w) > 0 && matches!(&w[digits(w)..], "am" | "pm" | "h"));
-        n += if part {
-            3
-        } else if hour {
-            2 + usize::from(digits(after(2)) == 2)
-        } else {
-            1
+        let beside = |at: Option<usize>| {
+            at.and_then(|at| all.get(at))
+                .is_some_and(|w| month(w).is_some())
         };
-        if !(part || alone) {
-            kept.push(w.clone());
-        }
+        let of = matches!(all.get(n + 1).map(String::as_str), Some("de" | "of"));
+        let its = beside(n.checked_sub(1)) || beside(Some(n + 1 + usize::from(of)));
+        let digits = all[n].trim_end_matches(char::is_alphabetic);
+        digits
+            .parse::<u8>()
+            .ok()
+            .filter(|number| its && *number < 32)
+    };
+    let numbers: Vec<_> = (0..all.len()).filter_map(number).collect();
+    let other = |all_agree: bool, none: bool| !none && !all_agree;
+    let whole = model.len() == 10;
+    if two_readings
+        || other(years.contains(&day.year()), years.is_empty())
+        || (model.len() > 4
+            && other(
+                months.contains(&(u8::from(day.month()) as usize - 1)),
+                months.is_empty(),
+            ))
+        || (whole && other(weekdays.contains(&day.weekday()), weekdays.is_empty()))
+        || (whole && other(numbers.contains(&day.day()), numbers.is_empty()))
+    {
+        return None;
     }
-    kept
+    // Only a month or a year was said, whatever day the model made of it.
+    let small = |w: &str| {
+        FILLER.contains(&w) || matches!(w, "in" | "en" | "of" | "since" | "from" | "desde")
+    };
+    let only = |w: &String| small(w) || month(w).is_some() || year(w).is_some();
+    let len = match (all.iter().all(only), months.is_empty()) {
+        (true, true) => 4,
+        (true, false) => 7,
+        _ => 10,
+    };
+    Some(model[..model.len().min(len)].to_owned())
 }
 
 /// The day, or the first one of a month or a year. `None` when there is no such day.
