@@ -51,6 +51,14 @@ pub enum MeetingCleanup {
     Cloud,
 }
 
+/// An outside service, or a server on this Mac.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Service {
+    /// Its id in the catalogue.
+    pub provider: String,
+    pub endpoint: String,
+}
+
 /// What is known when the user says yes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NewMeeting {
@@ -63,6 +71,8 @@ pub struct NewMeeting {
     pub language: String,
     /// The setting it was recorded with, which a later change never loosens (R-29).
     pub cleanup: MeetingCleanup,
+    /// The service the card named as the one that would read the text. No other one does by itself.
+    pub named: Option<Service>,
 }
 
 /// The sound of a meeting.

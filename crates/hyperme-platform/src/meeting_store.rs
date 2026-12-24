@@ -13,8 +13,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use hyperme_core::meeting_store::{
-    Meeting, MeetingCleanup, MeetingId, MeetingStore, NewMeeting, NewTurn, Run, Saved, Sound,
-    StartedBy, Step, StepLine, StepState, Turn, TurnId, TurnSide,
+    Meeting, MeetingCleanup, MeetingId, MeetingStore, NewMeeting, NewTurn, Run, Saved, Service,
+    Sound, StartedBy, Step, StepLine, StepState, Turn, TurnId, TurnSide,
 };
 use hyperme_core::tasks::TaskId;
 use hyperme_core::traits::{Error, ErrorKind};
@@ -234,6 +234,14 @@ impl SqliteMeetingStore {
     }
 }
 
+fn service_in(row: &Row<'_>) -> rusqlite::Result<Option<Service>> {
+    let provider: Option<String> = row.get("named_provider")?;
+    let endpoint: Option<String> = row.get("named_endpoint")?;
+    Ok(provider
+        .zip(endpoint)
+        .map(|(provider, endpoint)| Service { provider, endpoint }))
+}
+
 impl MeetingStore for SqliteMeetingStore {
     fn create(&self, meeting: &NewMeeting) -> Result<MeetingId, Error> {
         self.write(|tx| {
@@ -241,8 +249,9 @@ impl MeetingStore for SqliteMeetingStore {
                 let id: String =
                     tx.query_row("SELECT lower(hex(randomblob(5)))", [], |r| r.get(0))?;
                 let new = tx.execute(
-                    "INSERT INTO meeting (id, started_ms, utc_offset_min, started_by, language, cleanup)
-                     SELECT ?1, ?2, ?3, ?4, ?5, ?6
+                    "INSERT INTO meeting (id, started_ms, utc_offset_min, started_by, language, cleanup,
+                                          named_provider, named_endpoint)
+                     SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8
                      WHERE NOT EXISTS (SELECT 1 FROM meeting WHERE id = ?1)
                        AND NOT EXISTS (SELECT 1 FROM meeting_gone WHERE id = ?1)",
                     params![
@@ -251,7 +260,9 @@ impl MeetingStore for SqliteMeetingStore {
                         meeting.utc_offset_min,
                         started_text(meeting.started_by),
                         meeting.language,
-                        cleanup_text(meeting.cleanup)
+                        cleanup_text(meeting.cleanup),
+                        meeting.named.as_ref().map(|s| &s.provider),
+                        meeting.named.as_ref().map(|s| &s.endpoint)
                     ],
                 )?;
                 if new == 1 {
@@ -276,7 +287,7 @@ impl MeetingStore for SqliteMeetingStore {
             .db()
             .query_row(
                 "SELECT started_ms, utc_offset_min, started_by, language, cleanup, ended_ms,
-                        sound, reading
+                        sound, reading, named_provider, named_endpoint
                  FROM meeting WHERE id = ?1",
                 [&id.0],
                 |r| {
@@ -288,6 +299,7 @@ impl MeetingStore for SqliteMeetingStore {
                             started_by: started_in(r, 2)?,
                             language: r.get(3)?,
                             cleanup: cleanup_in(r, 4)?,
+                            named: service_in(r)?,
                         },
                         ended_ms: r.get(5)?,
                         sound: sound_in(r, 6)?,
