@@ -150,7 +150,8 @@ fn without_code(line: &str, code: bool, account: bool) -> String {
             .map_or(all.len(), |at| n + at + 1);
         let after = all[n..last].iter().take_while(near);
         let run = run + after.map(|(_, w)| digits(w)).sum::<usize>();
-        if account && number(word) && run > 7 {
+        let long = digits(word) > 7 && !ordinary(word);
+        if account && (long || number(word) && run > 7) {
             return true;
         }
         if !code {
@@ -308,7 +309,10 @@ fn numbers(line: &str) -> String {
     };
     let block = |word: &str| {
         let word = word.trim_matches(edge);
-        (1..=4).contains(&word.len())
+        // "PIN" after an account says what comes next.
+        let names = has(word, &PASSWORD) || has(word, &CODE) || has(word, &ACCOUNT);
+        !names
+            && (1..=4).contains(&word.len())
             && word
                 .chars()
                 .all(|c| c.is_ascii_digit() || c.is_ascii_uppercase())

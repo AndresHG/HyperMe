@@ -40,6 +40,15 @@ fn cut_what_is_secret() {
         ("Your code is 123-456", "Your code is [removed]"),
         ("Your code is A7x", "Your code is [removed]"),
         ("PIN 482", "PIN [removed]"),
+        (
+            "ES91 2100 0418 4502 0005 1332\nPIN: 482913",
+            "[removed]\nPIN: [removed]",
+        ),
+        (
+            "ES91 2100 0418 4502 0005 1332\nPW: Hunter22",
+            "[removed]\n[removed]",
+        ),
+        ("Account AB12345678", "Account [removed]"),
         ("cvc: 123", "cvc: [removed]"),
         ("The code is TULIP-9043-XK", "The code is [removed]"),
         ("userPassword: Hunter22", "[removed]"),
