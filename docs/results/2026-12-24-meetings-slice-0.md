@@ -11,7 +11,7 @@ Three things change: the recognizer, and not a detector, is what hears that some
 | The same call or another | **It always asks**, in Chrome and Firefox: a page that lets go of the microphone at a mute looks the same as one that hung up | On a page of ours. Safari and a real Meet wait for 0.10, the other apps for O-3 |
 | File format | **AAC at 32 kbps** | Settled |
 | Who hears speech | **Apple's recognizer**, in either language: 3 words or more in 10 seconds, confidence 0.6 or more | Provisional: the written rule was changed (below), the voices are synthetic and no real song was tried |
-| The hour's budget | Not settled. The recognizers' part is about 5.4% of a core and 223 MB at most, in two runs, against 15% and 400 MB | Capture and window are to be added. The memory row at minute 60 fails; a new wording is the owner's |
+| The hour's budget | Not settled. The recognizers' part is about 5.4% of a core and a footprint of 45 to 50 MB, against 15% and 400 MB | Capture and window are to be added. Memory grows about 9 MB in the hour, just inside the rule's 10; to be confirmed at real speed |
 
 | Test | Answer |
 | --- | --- |
@@ -162,15 +162,26 @@ The same Spanish hour twice, both sides at real speed, Apple's service and our t
 | --- | --- | --- | --- |
 | Processor, mean of the hour | 5.1% of one core | **5.4%** | 15% |
 | Processor, worst 5 minutes, any start | 7.5% | **8.9%** | 15% |
-| Memory, highest | 223 MB | **203 MB** | 400 MB |
-| Memory at minute 5 and at minute 60 | 98 and 200 MB | **156 and 188 MB** | within 10 MB |
+| In RAM, highest (not the budget's measure, see below) | 223 MB | **203 MB** | none |
 | Final text after the words, middle and most | 6.5 s, 12.5 s | **0.7 s, 1.3 s** | none |
 
 The Mac was busy with other builds, more in the first hour than in the second; T-1 found that a busy Mac tends to show lower processor figures, so take them as a lower bound.
 
-**The memory row fails as written.** Apple's service takes and gives back 50 to 100 MB every few minutes, so two single readings say little. Our own tool does not grow: 13 MB in minutes 0 to 5 and 13 in the last five of the first hour, 18 and 16 in the second.
-We propose instead: together under 400 MB always, and **our own part** at minute 60 within 10 MB of minute 5, each the middle value of 5 minutes. Growth of ours would be a leak we can mend; Apple's service only has the ceiling.
-A first idea, comparing 10-minute pieces of the total, passed the first hour and failed the second by 2 MB, so it was dropped. Budgets are the owner's, so he is asked.
+### Memory: what was wrong, and what grows
+
+**The first reading failed the approved rule** (minute 60 within 10 MB of minute 5): 98 to 200 MB in the first hour, 156 to 188 in the second. We then wrote two other rules after seeing those results. **Both are withdrawn: the measure was wrong, not the rule.**
+We had counted what each process has in RAM. That includes the model files of Apple's recognizer, which macOS maps in and drops as it likes, and leaves out what it compresses. The project's budgets count the footprint, what macOS charges to the process. Measured again that way, from files, at 8 times real speed:
+
+| Process | In RAM | Footprint | It grows |
+| --- | --- | --- | --- |
+| Apple's recognizer service, both sides | 150 to 193 MB, up and down | **32 to 36 MB at the start, 48 after three hours** | About 4 MB for each hour of sound, steadily, in all three hours |
+| Our tool, with Apple's library inside it | 20 to 23 MB | **9 MB** (27 minutes of sound) | About 5 MB in the first hour and 6 an hour over three |
+
+- **Where the jumps were:** in Apple's service, in the model files mapped into it. They are not growth.
+- **Where the growth is:** about 4 MB an hour in the same service, and 5 to 6 in our own process. Our tool keeps no text and, in the last run, no sound either, so it is most likely Apple's library or our printing of the words; which of them is not known. The three-hour run used an older build that held all the sound (753 MB, fixed), so only its growth counts.
+- **Does it level off?** No, not in three hours. At this pace a meeting of three hours adds about 30 MB, against a limit of 400.
+- **Against the approved rule:** minute 60 is about 9 MB over the start. It passes, narrowly, so the owner has nothing to change here. The rule and the 400 MB stand.
+- **Left:** the same at real speed, since 8 times faster may not grow alike, and whether starting the recognizer again at a pause gives the memory back without losing words. A night's run, from files. With these numbers a restart is not needed; it would be kept in hand.
 
 ## The other side through the speakers (T-7, from files)
 
