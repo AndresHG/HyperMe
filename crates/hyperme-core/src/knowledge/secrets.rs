@@ -16,6 +16,9 @@ const MADE: usize = 20;
 /// A phone has at most twelve digits with its country; a card has more.
 const DIGITS: usize = 13;
 
+/// One that begins as "NL91" does has fewer in some countries.
+const ACCOUNT_DIGITS: usize = 12;
+
 /// How the keys of well-known services begin.
 const KEYS: [&str; 14] = [
     "sk-",
@@ -35,9 +38,8 @@ const KEYS: [&str; 14] = [
 ];
 
 /// A line with one of these is cut whole: which of its words is the password cannot be told.
-const PASSWORD: [&str; 12] = [
+const PASSWORD: [&str; 8] = [
     "password",
-    "passwords",
     "passwd",
     "passcode",
     "passphrase",
@@ -45,9 +47,6 @@ const PASSWORD: [&str; 12] = [
     "pw",
     "passwort",
     "contrasena",
-    "contraseña",
-    "contrasenas",
-    "contraseñas",
 ];
 
 /// These are ordinary words too: only what is given after a colon is cut, and what looks like a code.
@@ -77,9 +76,9 @@ pub fn cut(text: &str) -> String {
         let last = folded_words(line).pop().unwrap_or_default();
         let is = matches!(last.as_str(), "is" | "es");
         // "userPassword" too.
-        let of_password = has(line, &PASSWORD) || line.to_lowercase().contains("password");
+        let of_password = has(line, &PASSWORD) || folded_words(line).iter().any(|w| joined_to(w));
         if of_password || whole {
-            whole = of_password && (sign || is || PASSWORD.contains(&last.as_str()));
+            whole = of_password && (sign || is || is_one(&last, &PASSWORD));
             (code, account) = (false, false);
             out.push(CUT.to_owned());
             continue;
@@ -91,17 +90,30 @@ pub fn cut(text: &str) -> String {
             of_code || code,
             of_account || account,
         )));
-        account = of_account && sign;
+        account = of_account && (sign || is || is_one(&last, &ACCOUNT));
         whole = of_code && sign;
-        code = of_code && (is || CODE.contains(&last.as_str()));
+        code = of_code && (is || is_one(&last, &CODE));
     }
     out.join("\n")
 }
 
+/// Whether one of the words is one of the names, or more than one of it.
 fn has(text: &str, names: &[&str]) -> bool {
-    folded_words(text)
+    folded_words(text).iter().any(|w| is_one(w, names))
+}
+
+/// "userPassword", "wifiPwd".
+fn joined_to(word: &str) -> bool {
+    let word = word.replace('ñ', "n");
+    ["password", "contrasena", "pwd"]
         .iter()
-        .any(|w| names.contains(&w.as_str()))
+        .any(|name| word.contains(name))
+}
+
+fn is_one(word: &str, names: &[&str]) -> bool {
+    let word = word.replace('ñ', "n");
+    let one = |end: &str| word.strip_suffix(end).is_some_and(|w| names.contains(&w));
+    names.contains(&word.as_str()) || one("s") || one("es")
 }
 
 fn digits(word: &str) -> usize {
@@ -235,17 +247,17 @@ fn plain(word: &str) -> String {
     if inside.to_lowercase().starts_with("www.") {
         return link(inside, "");
     }
-    // A link without its beginning: "acme.test/reset/8f7a6b5c4d".
-    if let Some((site, path)) = inside.split_once(['/', '?'])
-        && !path.is_empty()
-        && site.contains('.')
-        && !site.contains('@')
-        && site
-            .rsplit('.')
-            .next()
-            .is_some_and(|end| end.len() > 1 && end.chars().all(|c| c.is_ascii_alphabetic()))
-    {
-        return link(inside, "");
+    // A link without its beginning: "acme.test/reset/8f7a6b5c4d", "localhost:3000/r/8f7a".
+    let bare = inside.trim_start_matches('/');
+    if let Some((site, path)) = bare.split_once(['/', '?', '#']) {
+        let host = site.split(':').next().unwrap_or(site);
+        let last = host.rsplit('.').next().unwrap_or(host);
+        let named =
+            host.contains('.') && last.len() > 1 && last.chars().all(|c| c.is_ascii_alphabetic());
+        let numbered = host.parse::<std::net::Ipv4Addr>().is_ok();
+        if !path.is_empty() && !host.contains('@') && (named || numbered || host == "localhost") {
+            return link(bare, "");
+        }
     }
     // "mailto:ana@acme.test?body=…"
     if let Some((address, _)) = inside.split_once('?')
@@ -336,7 +348,7 @@ fn numbers(line: &str) -> String {
         };
         let run = &all[at..at + len];
         let count: usize = run.iter().map(|(_, w)| digits(w)).sum();
-        if first && count >= DIGITS {
+        if first && count >= if iban { ACCOUNT_DIGITS } else { DIGITS } {
             out += &format!("{}{CUT}", run[0].0);
         } else {
             out.extend(run.iter().flat_map(|(space, word)| [*space, *word]));
@@ -352,6 +364,11 @@ fn ordinary(word: &str) -> bool {
     let parts: Vec<_> = word.split(['-', '/', '.', '\u{2013}']).collect();
     let lens: Vec<_> = parts.iter().map(|p| p.len()).collect();
     let day = matches!(lens[..], [4, 1 | 2, 1 | 2] | [1 | 2, 1 | 2, 2 | 4]);
+    // "77-31-90" is none.
+    let day = day
+        && parts
+            .iter()
+            .any(|p| p.len() < 3 && p.parse::<u8>().is_ok_and(|n| n < 13));
     let amount =
         parts.len() > 1 && word.contains('.') && lens[0] <= 3 && lens[1..].iter().all(|l| *l == 3);
     day || amount
