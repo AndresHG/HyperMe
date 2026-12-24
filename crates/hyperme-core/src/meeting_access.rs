@@ -18,9 +18,8 @@ pub enum MayRead {
 }
 
 /// **Make notes**, with the service and the model it names. The press is a yes for those, for one
-/// run: the page keeps the button it showed, and never asks for another one at the press.
+/// run of one meeting.
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[must_use]
 pub struct Button(ResolvedTask);
 
 impl Button {
@@ -28,8 +27,15 @@ impl Button {
         &self.0
     }
 
-    pub fn pressed(self) -> ResolvedTask {
-        self.0
+    /// The user pressed it on the meeting that began as `start`: who reads, or nobody when the
+    /// settings have changed since the page showed it. The page then shows the button of now.
+    pub fn pressed(&self, start: &NewMeeting, config: &Config) -> Option<ResolvedTask> {
+        match who_may_read(start, config) {
+            MayRead::ByItself(task) | MayRead::IfPressed(Button(task)) => {
+                (task == self.0).then_some(task)
+            }
+            MayRead::NoServerHere => None,
+        }
     }
 }
 
@@ -44,11 +50,12 @@ pub fn who_may_read(start: &NewMeeting, config: &Config) -> MayRead {
     let named = start.named.as_ref().is_some_and(|service| {
         service.provider == task.provider && address(&service.endpoint) == address(&task.endpoint)
     });
-    // The stricter of the two settings counts.
-    match then.min(now) {
-        MeetingCleanup::ThisMac => MayRead::ByItself(task),
-        MeetingCleanup::Cloud if named => MayRead::ByItself(task),
-        MeetingCleanup::Cloud | MeetingCleanup::Off => MayRead::IfPressed(Button(task)),
+    // Off, then or now, waits for the press; and so does a service the card did not name, one on
+    // this Mac too, since it may send the text on.
+    if named && then.min(now) != MeetingCleanup::Off {
+        MayRead::ByItself(task)
+    } else {
+        MayRead::IfPressed(Button(task))
     }
 }
 
@@ -91,7 +98,7 @@ mod tests {
     fn told(start: &NewMeeting, config: &Config) -> (&'static str, String) {
         match who_may_read(start, config) {
             MayRead::ByItself(task) => ("by itself", task.provider),
-            MayRead::IfPressed(button) => ("if pressed", button.pressed().provider),
+            MayRead::IfPressed(button) => ("if pressed", button.names().provider.clone()),
             MayRead::NoServerHere => ("nobody", String::new()),
         }
     }
@@ -138,9 +145,27 @@ mod tests {
         assert_eq!(told(&groq, &config(Cloud, haiku)).0, "if pressed");
         assert_eq!(told(&groq, &config(Cloud, moved)).0, "if pressed");
         assert_eq!(told(&groq, &config(Cloud, other_model)).0, "by itself");
+        assert_eq!(told(&groq, &config(ThisMac, LOCAL)).0, "if pressed");
+        let local = start(ThisMac, "local", "http://127.0.0.1:1234/v1");
+        assert_eq!(told(&local, &config(ThisMac, LOCAL)).0, "if pressed");
         let mut none = groq;
         none.named = None;
         assert_eq!(told(&none, &config(Cloud, "")).0, "if pressed");
+    }
+
+    /// AC-21: a press on a page that shows the service of before sends nothing.
+    #[test]
+    fn a_press_is_for_what_the_button_named() {
+        let groq = start(Off, "groq", "https://api.groq.com/openai/v1");
+        let MayRead::IfPressed(button) = who_may_read(&groq, &config(Off, "")) else {
+            panic!("it waits for the press")
+        };
+        let pressed = |now, more| button.pressed(&groq, &config(now, more));
+        assert_eq!(pressed(Off, "").as_ref(), Some(button.names()));
+        assert_eq!(pressed(ThisMac, ""), None);
+        assert_eq!(pressed(Off, LOCAL), None);
+        let other_model = "[models.meeting_notes]\nprovider = \"groq\"\nmodel = \"another\"\n";
+        assert_eq!(pressed(Off, other_model), None);
     }
 
     /// A file with no setting is Off: nothing goes out by itself until the card names who reads.
