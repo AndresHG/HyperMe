@@ -324,8 +324,6 @@ async fn answer_any(
     on_thread: impl FnOnce(TurnKept),
     on_text: impl FnMut(&str) + Send,
 ) -> Result<(i64, hyperme_core::chat::AnswerOutcome), String> {
-    // Spec 381 R-23a: every way to ask in a thread tied to a mail thread (typed, spoken,
-    // Regenerate, Switch model, Retry) re-reads the mail and offers no tools.
     let agent = match (&about, thread) {
         (Some(About::Agent), _) => true,
         // Spec 922 R-22: what is asked in the agent's thread goes to its model and no other.
@@ -338,6 +336,8 @@ async fn answer_any(
         }
         return crate::agent::answer(app, thread, except, question, from, on_thread, on_text).await;
     }
+    // Spec 381 R-23a: every way to ask in a thread tied to a mail thread (typed, spoken,
+    // Regenerate, Switch model, Retry) re-reads the mail and offers no tools.
     let mail = match (about, thread) {
         (Some(About::Mail(asked)), _) => Some(asked),
         (None, Some(id)) => crate::runtime::with_history(app, |h| h.mail_ref(id))?

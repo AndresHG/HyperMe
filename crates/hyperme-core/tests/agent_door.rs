@@ -3,7 +3,7 @@
 //! no network and no key.
 
 use std::path::Path;
-use std::sync::Mutex;
+use std::sync::{LazyLock, Mutex};
 use std::time::Duration;
 
 use hyperme_core::agent::door::{self, WORK_IT_OUT};
@@ -101,9 +101,8 @@ fn context() -> Context {
     }
 }
 
-fn table() -> KeywordTable {
-    KeywordTable::new(&Config::default().commands.keywords)
-}
+static TABLE: LazyLock<KeywordTable> =
+    LazyLock::new(|| KeywordTable::new(&Config::default().commands.keywords));
 
 /// The tools the app offers for `words` with a calendar that may be written and no tracker.
 fn tools_for(words: &str) -> ToolRegistry {
@@ -126,7 +125,7 @@ fn tools_for(words: &str) -> ToolRegistry {
     };
     let connectors = cs::registry(None, &accounts).unwrap();
     ToolRegistry::built_in()
-        .with_tickets_said(&connectors, &accounts, &accounts, &table().rows_said(words))
+        .with_tickets_said(&connectors, &accounts, &accounts, &TABLE.rows_said(words))
         .with_events(&connectors, &accounts)
         .with_mail()
 }
@@ -138,10 +137,9 @@ async fn understand<'a>(
     (cleanup, commands): (&'a Fake, &'a Fake),
     measured: bool,
 ) -> Understood<'a> {
-    let table = table();
     let stages = Stages {
         registry,
-        table: &table,
+        table: &TABLE,
         classifier: cleanup,
         fields: commands,
         fallback: Some(cleanup),
@@ -204,7 +202,7 @@ async fn stage1_table() {
             panic!("not a command: {text}");
         };
         let registry = tools_for(&text);
-        let (row, how, tools) = match table().stage1(&registry, &text) {
+        let (row, how, tools) = match TABLE.stage1(&registry, &text) {
             Stage1::Hit {
                 command,
                 confidence,
