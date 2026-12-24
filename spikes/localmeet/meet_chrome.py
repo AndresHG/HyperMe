@@ -1,7 +1,7 @@
 """Spec 1293, 0.10: a real call in Google Meet, made by a program in Chrome, with watch.py's witness beside it.
   meet_chrome.py OUT dry       a stand-in page, no window, a pretend microphone, no sound: only shows that this program works
   meet_chrome.py OUT signin    opens Chrome with the test's own profile; somebody signs the project's test account in, and quits Chrome
-  meet_chrome.py OUT real      about 6 minutes: opens a window, and uses the Mac's microphone with its volume at zero
+  meet_chrome.py OUT real      about 6 minutes: opens a window, and uses the Mac's microphone, muted and with its volume at zero
 Never the owner's profile. The camera is refused. Nobody else is in the call, and no sound is kept. If a button is not there it stops:
 it never tries to get past a page that asks who or what it is."""
 import ctypes, http.server, json, os, pathlib, re, select, signal, subprocess, sys, tempfile, threading, time
@@ -92,10 +92,9 @@ class Chrome:
             self.ask("Input.dispatchMouseEvent", tab, type=kind, x=x, y=y, button="none" if kind == "mouseMoved" else "left", clickCount=0 if kind == "mouseMoved" else 1)
 
     def close(self):
-        try: self.ask("Browser.close")
-        except (RuntimeError, OSError): pass
-        try: self.run.wait(10)
-        except subprocess.TimeoutExpired: self.run.kill(); self.run.wait()
+        try: self.ask("Browser.close"); self.run.wait(10)
+        except (RuntimeError, OSError, ValueError, subprocess.TimeoutExpired): pass
+        finally: self.run.kill(); self.run.wait()
 
 
 def flags(profile):
@@ -124,14 +123,16 @@ class Microphone:
     @classmethod
     def chosen(cls): return cls.read(1, "dIn ", "glob", ctypes.c_uint32)
 
-    def volume(self): return self.read(self.id, "volm", "inpt", ctypes.c_float)
+    def state(self):
+        """Its volume and whether it is muted. Volume zero is only the lowest gain (-12 dB on the Mac's own), so it is muted too."""
+        return self.read(self.id, "volm", "inpt", ctypes.c_float), self.read(self.id, "mute", "inpt", ctypes.c_uint32)
 
-    def set(self, to):
-        at, value = Address(self.code("volm"), self.code("inpt"), 0), ctypes.c_float(to)
-        self.lib.AudioObjectSetPropertyData(self.id, ctypes.byref(at), 0, None, 4, ctypes.byref(value))
-        return self.volume()
+    def set(self, volume, muted):
+        for what, value in (("volm", ctypes.c_float(volume)), ("mute", ctypes.c_uint32(muted))):
+            at = Address(self.code(what), self.code("inpt"), 0)
+            self.lib.AudioObjectSetPropertyData(self.id, ctypes.byref(at), 0, None, 4, ctypes.byref(value))
 
-    def silent(self): return self.chosen() == self.id and self.volume() == 0
+    def silent(self): return self.chosen() == self.id and self.state() == (0, 1)
 
 
 class Guard(threading.Thread):
@@ -142,12 +143,17 @@ class Guard(threading.Thread):
         self.chrome, self.mic, self.watch, self.why, self.over = chrome, mic, watch, None, threading.Event()
 
     def run(self):
-        while not self.over.wait(0.5):
-            if self.mic and not self.mic.silent():
-                self.why = "the microphone was turned up, or another one was chosen"
-                return self.chrome.run.kill()
-            children = subprocess.run(["pgrep", "-P", str(self.chrome.run.pid)], capture_output=True, text=True).stdout
-            self.watch.mine.update(map(int, children.split()))
+        try:
+            while not self.over.wait(0.5):
+                if self.mic and not self.mic.silent():
+                    self.why = "the microphone was unmuted or turned up, or another one was chosen"
+                    return
+                try: children = subprocess.run(["pgrep", "-P", str(self.chrome.run.pid)], capture_output=True, text=True, timeout=5).stdout
+                except (OSError, subprocess.SubprocessError): continue  # only the names in the table need it
+                self.watch.mine.update(map(int, children.split()))
+        except Exception as why: self.why = f"the guard failed: {why}"
+        finally:
+            if not self.over.is_set(): self.chrome.run.kill()  # no guard, no call
 
 
 def call(chrome, watch, site, music, dry):
@@ -204,29 +210,35 @@ def main():
     threading.Thread(target=server.serve_forever, daemon=True).start()
     here = f"http://localhost:{server.server_port}"
     mic = None if dry else Microphone()
-    before = mic and mic.volume()
-    if mic and before is None: sys.exit("This microphone's volume cannot be set to zero. Choose the Mac's own.")
-    if mic and before == 0: sys.exit("The microphone's volume is already at zero, maybe from a run that was cut off. Set it right first: System Settings, Sound, Input.")
+    before = mic and mic.state()
+    if mic and None in before: sys.exit("This microphone cannot be muted and turned down. Choose the Mac's own.")
+    if mic and (before[0] == 0 or before[1]): sys.exit("The microphone is already muted or at zero, maybe from a run that was cut off. Set it right first: System Settings, Sound, Input.")
     spare = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
     watch = chrome = guard = None
     bad = None
     try:
-        if mic and (mic.set(0) != 0 or not mic.silent()): raise RuntimeError("the microphone's volume did not go to zero")
+        if mic:
+            mic.set(0, 1)
+            if not mic.silent(): raise RuntimeError("the microphone could not be silenced")
         watch = Watch(out, f"meet-chrome-{mode}")
         more = ["--headless=new", "--use-fake-device-for-media-stream", "--mute-audio"] if dry else []
         chrome = Chrome(spare.name if dry else PROFILE, "--auto-select-tab-capture-source-by-title=hyperme music", *more)
         guard = Guard(chrome, mic, watch); guard.start()
         call(chrome, watch, here if dry else "https://meet.google.com", f"{here}/music", dry)
-    except (RuntimeError, OSError) as why: bad = str(why)
+    except (RuntimeError, OSError, ValueError) as why: bad = str(why)
     except (KeyboardInterrupt, SystemExit): bad = "by hand"
     finally:
-        for s in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP): signal.signal(s, signal.SIG_IGN)  # nothing cuts the tidying short
+        for s in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP, signal.SIGQUIT): signal.signal(s, signal.SIG_IGN)  # nothing cuts the tidying short
         try:
             if chrome: chrome.close()
         finally:
             try:
                 if guard: guard.over.set(); guard.join(5); bad = guard.why or bad
-                if mic: print(f"The microphone's volume was {before:.2f} and is now {mic.set(before)}.")
+                if mic:
+                    mic.set(*before); after = mic.state()
+                    if None in after or abs(after[0] - before[0]) > .01 or after[1] != before[1]:
+                        bad = f"THE MICROPHONE IS NOT AS IT WAS: set it right in System Settings, Sound, Input. Before that: {bad}"
+                    else: print("The microphone is as it was.")
             finally:
                 if bad: print(f"\nSTOPPED: {bad}")
                 if watch:

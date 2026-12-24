@@ -14,7 +14,7 @@ The owner approved the spec on 24 December 2026. The T numbers are the [research
 | O-4 | Closes the lid for a minute and opens it | A real lid | 2 |
 | O-5 | Unplugs the Mac, leaves it alone for the hour on battery, and plugs it back when he returns | A real battery | 1 |
 
-He also says yes, beforehand, to each use of his microphone: O-2 (4 minutes, with him there), 0.8 (two hours) and 0.9 (10 minutes), the last two with nobody there. All that sound is deleted when its numbers are written. In 0.10 the Mac's input volume is at zero, checked before Chrome opens and twice a second until it closes, so Meet gets no sound of the room.
+He also says yes, beforehand, to each use of his microphone: O-2 (4 minutes, with him there), 0.8 (two hours) and 0.9 (10 minutes), the last two with nobody there. All that sound is deleted when its numbers are written. In 0.10 the Mac's microphone is muted and its volume at zero, checked before Chrome opens and twice a second until it closes. If somebody undoes it, Meet can get up to about half a second of the room before Chrome is killed; nobody else is in that call.
 
 **For slice 1: about 8 minutes, once, when 1d is ready.** Nothing in 1a, 1b or 1c needs him.
 

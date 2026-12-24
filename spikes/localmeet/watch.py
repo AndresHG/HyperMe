@@ -31,7 +31,7 @@ class Watch:
         for l in map(json.loads, filter(None, self.raw.read().splitlines())):
             if l["ev"] in ("seen", "notice", "poll", "gone") and (l["ev"] != "seen" or l["mic"] or l["plays"]):
                 app = l.get("app", "")
-                who = f"{app} ({l['pid']}{', the test' if l['pid'] in self.mine else ''})" if app in KNOWN else \
+                who = f"{app} ({l['pid']}{', the test' if l['pid'] in self.mine else ''})" if app in KNOWN or l["pid"] in self.mine else \
                     "a web app installed from Chrome" if app.startswith("com.google.Chrome.app.") else "another app"
                 state = f": microphone {'on' if l['mic'] else 'off'}, sound {'on' if l['plays'] else 'off'}" if "mic" in l else ""
                 rows.append((l["t"], f"{l['ev']} {l.get('about', '')}".strip(), who + state))
@@ -42,7 +42,7 @@ class Watch:
 
 
 def end_on_signals():
-    for s in (signal.SIGTERM, signal.SIGHUP): signal.signal(s, lambda *_: sys.exit(1))
+    for s in (signal.SIGTERM, signal.SIGHUP, signal.SIGQUIT): signal.signal(s, lambda *_: sys.exit(1))
 
 
 if __name__ == "__main__":
