@@ -124,6 +124,8 @@
      its 20-point rows. */
   .cell :global(.task .line) { gap: var(--space-1); }
   .cell :global(.task .text) { height: auto; }
+  /* A cell may be narrower than the few letters a row keeps elsewhere: cut, never into the next day. */
+  .cell :global(.task :is(.text, .title)) { min-width: 0; }
   .cell :global(.task .check) { width: 14px; height: 14px; }
   .more { align-self: flex-start; border: 0; background: none; padding: 0 var(--space-2); color: var(--color-accent-text); font-size: var(--text-caption); }
 </style>

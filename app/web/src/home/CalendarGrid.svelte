@@ -304,9 +304,10 @@
   .block .text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
   .title { font-size: var(--text-callout); line-height: var(--leading-callout); font-weight: var(--weight-semibold); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .meta { font-size: var(--text-caption); line-height: var(--leading-caption); }
-  /* What does not fit whole wraps out of sight; the empty first item lets even the start time. */
+  /* What does not fit whole wraps out of sight; the empty first item, a
+     line high, lets even the start time. */
   .line-of { display: flex; flex: none; flex-flow: row wrap; height: var(--leading-caption); overflow: hidden; }
-  .line-of::before { content: ''; width: 0; }
+  .line-of::before { content: ''; width: 0; height: var(--leading-caption); }
   .line-of > span { flex: none; white-space: pre; }
   .own { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .block:not(.short) .title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: var(--lines); line-clamp: var(--lines); white-space: normal; overflow-wrap: break-word; }

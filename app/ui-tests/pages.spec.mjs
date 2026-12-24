@@ -6144,7 +6144,7 @@ test('calendar-look-titles', async ({ page }) => {
   const box = (l) => l.evaluate((el) => el.getBoundingClientRect().toJSON());
   const lines = await tall.locator('.title').evaluate((el) => Math.round(el.getBoundingClientRect().height / parseFloat(getComputedStyle(el).lineHeight)));
   expect(lines).toBeGreaterThan(1);
-  const [block, meta] = [await box(tall), await box(tall.locator('.meta'))];
+  const [block, meta] = [await box(tall), await box(tall.locator('.meta').last())];
   expect(meta.bottom).toBeLessThanOrEqual(block.bottom);
   // A short block: a long title takes the whole line, and the time is not half drawn beside it.
   const shown = (day) =>
