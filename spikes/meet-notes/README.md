@@ -46,3 +46,21 @@ Written on 24 December 2026, after the first answers on T4 and T8 and before any
 
 Synthetic voices in a clean file give Apple's recognizer an easy job (T5: 4.7% of words wrong), and real calls had 15 to 18%. So `voices.py` puts the voices in a room with an echo and a wordless murmur behind.
 Its level was set on 24 December 2026 on `T` meetings only, and is the same for every meeting of a language: **Spanish 11 dB under the voice, English 6 dB**.
+
+## The prompts, frozen on 24 December 2026, before any `J` meeting was run
+
+Chosen on the eight `T` meetings (67 items, 22 of them the user's own), on the recognizer's text. One run each, so differences of one or two items mean nothing.
+
+| Prompt and shape | Model | Items found | The user's own | Shown | Matches nothing in the key | Taken from a trap | Quote not in the text | Whose it is, wrong |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `one-b`, one request | Opus | 66 | 22 | 66 | 0 | 0 | 0 | 2 |
+| `one-b`, one request | Sonnet | 65 | 22 | 67 | 0 | 1 | 0 | 4 |
+| `one-b`, one request | Haiku | 61 | 22 | 67 | 5 | 1 | 1 | 5 |
+| `items-b`, first of two requests | Haiku | 63 | 22 | 71 | 7 | 1 | 1 | 6 |
+| **`one-c`, one request** | Haiku | 62 | 22 | 67 | 4 | 1 | 1 | 6 |
+| `part-c`, joined by code | Haiku | 63 | 22 | 75 | 6 | 3 | 1 | 8 |
+| **`part-c`, joined by a request (`merge`)** | Haiku | 61 | 22 | 69 | 5 | 1 | 1 | 8 |
+| `part-c`, joined by code | Qwen3 4B, on the Mac | 39 | 16 | 70 | 28 | 3 | 26 | 13 |
+
+The two in bold go on. The second request of `items` buys nothing. Joining by code keeps what was changed later in the meeting (a moving date, a budget date): the join has to be a request.
+Haiku stands in here for the cheap models; it picks prompts, never the winner.
