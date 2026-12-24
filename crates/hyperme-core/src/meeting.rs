@@ -25,7 +25,7 @@
 //! }
 //! ```
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -258,8 +258,8 @@ struct Hold {
     card: Option<Card>,
 }
 
-/// A listed app whose microphone was seen to start after the yes: another call, or the first one
-/// of a meeting bound to none.
+/// A listed app that took the microphone after the yes: another call, or the first one of a meeting
+/// bound to none.
 #[derive(Debug)]
 struct Run {
     first: At,
@@ -276,6 +276,9 @@ struct Recording {
     yes: At,
     bound: Option<Bound>,
     hold: Option<Hold>,
+    /// The apps that have held the microphone since the yes or before: none of them is a new call.
+    /// `None` until something could be read.
+    older: Option<BTreeSet<AppKey>>,
     runs: BTreeMap<AppKey, Run>,
     /// From when the last "Keep going" counts: the start of the hold it joined.
     kept: Option<At>,
@@ -551,6 +554,7 @@ impl Meeting {
                 seen: now,
             }),
             hold: None,
+            older: None,
             runs: BTreeMap::new(),
             kept: None,
             clicked: now,
@@ -594,8 +598,8 @@ impl Meeting {
             return;
         };
         let Reading::Apps(apps) = &*self.reading else {
-            // Nothing is known of the other apps: their seconds start again.
-            r.runs.clear();
+            // Nothing is known of the other apps: their seconds stop here.
+            r.stop_runs(now, |_| true);
             return;
         };
         r.other_calls(apps, now);
@@ -605,8 +609,7 @@ impl Meeting {
         let Some(microphone) = line.and_then(|a| a.microphone) else {
             if bound.since.take().is_some() {
                 let from = line.and_then(|a| a.released).unwrap_or(bound.seen);
-                let from = from.max(r.clicked).min(now);
-                self.release(from, out);
+                self.release(from.min(now), out);
             }
             return;
         };
@@ -619,8 +622,7 @@ impl Meeting {
             // than R-14's 2 seconds, nobody knows if it is the same call.
             Some(since) if since != microphone.at => {
                 if microphone.at > last + BACK {
-                    let from = last.max(r.clicked);
-                    self.release(from, out);
+                    self.release(last, out);
                 }
             }
             Some(_) => {}
@@ -640,17 +642,21 @@ impl Meeting {
         }
     }
 
-    /// The bound app let go at `from`.
-    fn release(&mut self, from: At, out: &mut Vec<Do>) {
+    /// The bound app let go at `end`. What a click kept stays: then nobody knows how long the app
+    /// has been gone, so the card does not wait for R-14's 2 seconds.
+    fn release(&mut self, end: At, out: &mut Vec<Do>) {
         let Phase::Recording(r) = &mut self.phase else {
             return;
         };
-        r.hold_from(from, out);
-        // A question that was up becomes this one, and ends when it was going to.
-        if let Some(card) = r.hold.as_ref().and_then(|h| h.card)
-            && card.kind == CardKind::StillThere
-        {
-            self.show(CardKind::CallEnded, card.until, out);
+        let before_click = end < r.clicked;
+        r.hold_from(end.max(r.clicked), out);
+        match r.hold.as_ref().and_then(|h| h.card) {
+            // A question that was up becomes this one, and ends when it was going to.
+            Some(card) if card.kind == CardKind::StillThere => {
+                self.show(CardKind::CallEnded, card.until, out);
+            }
+            None if before_click => self.show(CardKind::CallEnded, self.now + HOLD, out),
+            _ => {}
         }
     }
 }
@@ -666,24 +672,35 @@ impl Recording {
         out.push(Do::Hold { from });
     }
 
-    /// Follows the listed apps that took the microphone after the yes (R-12).
-    fn other_calls(&mut self, apps: &[AppUse], now: At) {
-        let bound = self.bound.as_ref().map(|b| &b.app);
-        let calls: BTreeMap<&AppKey, At> = apps
-            .iter()
-            .filter(|a| a.app.is_call_app() && Some(&a.app) != bound)
-            .filter_map(|a| {
-                let (microphone, sound) = (a.microphone?, a.sound?);
-                (microphone.seen && microphone.at > self.yes)
-                    .then_some((&a.app, microphone.at.max(sound.at)))
-            })
-            .collect();
+    /// Stops the seconds of these apps.
+    fn stop_runs(&mut self, now: At, stopped: impl Fn(&AppKey) -> bool) {
         for (app, run) in &mut self.runs {
-            if run.on && !calls.contains_key(app) {
+            if run.on && stopped(app) {
                 run.on = false;
                 run.off_at = now;
             }
         }
+    }
+
+    /// Follows the listed apps that took the microphone after the yes (R-12).
+    fn other_calls(&mut self, apps: &[AppUse], now: At) {
+        // An app is older until it is read without the microphone, or its new start is seen.
+        let yes = self.yes;
+        let holding = apps
+            .iter()
+            .filter(|a| a.microphone.is_some_and(|m| !(m.seen && m.at > yes)))
+            .map(|a| a.app.clone());
+        let older: BTreeSet<AppKey> = match &self.older {
+            None => holding.collect(),
+            Some(older) => holding.filter(|app| older.contains(app)).collect(),
+        };
+        let bound = self.bound.as_ref().map(|b| &b.app);
+        let calls: BTreeMap<&AppKey, At> = apps
+            .iter()
+            .filter(|a| a.app.is_call_app() && Some(&a.app) != bound && !older.contains(&a.app))
+            .filter_map(|a| Some((&a.app, a.microphone?.at.max(a.sound?.at))))
+            .collect();
+        self.stop_runs(now, |app| !calls.contains_key(app));
         for (app, from) in calls {
             let run = self.runs.entry(app.clone()).or_insert(Run {
                 first: from,
@@ -697,6 +714,7 @@ impl Recording {
                 run.on = true;
             }
         }
+        self.older = Some(older);
     }
 
     /// The last moment that answers a question about silence.

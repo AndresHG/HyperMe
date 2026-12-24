@@ -1194,6 +1194,56 @@ fn an_older_tab_after_a_failed_reading() {
     rig.assert_closed(Why::AnotherCall, s(3_701));
 }
 
+/// Another call is not forgotten because one reading failed, nor when it began while nothing could
+/// be read: whoever had no microphone at the yes is new. In a room too.
+#[test]
+fn another_call_across_a_failed_reading() {
+    for kind in [Kind::Call, Kind::Room] {
+        let mut rig = Rig::new();
+        rig.app(s(5), ZOOM, true, true);
+        rig.yes(s(10), Some(ZOOM), kind);
+        rig.read(s(98), Cause::Check);
+        rig.app(s(100), TEAMS, true, true);
+        rig.read(ms(101_500), Cause::Check);
+        rig.cannot_read(s(102));
+        rig.read(s(103), Cause::Check);
+        rig.at(s(106), Event::Tick);
+        rig.assert_closed(Why::AnotherCall, s(100));
+    }
+    let mut rig = Rig::new();
+    rig.yes(s(10), None, Kind::Room);
+    rig.cannot_read(s(80));
+    rig.apps.insert(TEAMS, (true, true));
+    rig.read(s(90), Cause::Check);
+    rig.at(s(95), Event::Tick);
+    rig.assert_closed(Why::AnotherCall, s(90));
+}
+
+/// The app was already gone at a click made with nothing to read: when it comes back, the 2 seconds
+/// of R-14 are not known, so the card is there at once.
+#[test]
+fn gone_before_a_blind_click_asks_at_once() {
+    let mut rig = Rig::in_zoom();
+    rig.talk(s(70));
+    rig.cannot_read(s(80));
+    rig.at(
+        s(600),
+        Event::Heard {
+            side: Side::Them,
+            until: s(600),
+        },
+    );
+    rig.keep_going(s(690));
+    rig.apps.insert(ZOOM, (false, false));
+    rig.read(ms(690_500), Cause::Check);
+    assert_eq!(
+        (rig.kind(), rig.held_from),
+        (Some(CardKind::CallEnded), Some(s(690)))
+    );
+    rig.app(ms(691_500), ZOOM, true, true);
+    assert_eq!(rig.kind(), Some(CardKind::CallEnded));
+}
+
 /// A reading is dated by when it was made, not by when it comes.
 #[test]
 fn a_reading_that_comes_late() {
