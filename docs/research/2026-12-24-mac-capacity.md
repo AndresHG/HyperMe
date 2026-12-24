@@ -14,10 +14,10 @@ page or document; **reported** means a search result or a third party, not confi
 3. **What shortens it is another Mac.** Best fit: a Mac mini kept for tests, as a runner for this
    repository's own branches only and on a network separated from everything else (sections 5 and 6).
    Confidence: high that it is allowed and can run the jobs that open no window. **Low to medium that
-   those alone get a pull request green sooner**: they are 18% of the minutes, and the jobs that open
+   those alone get a pull request green sooner**: they are 16% of the minutes, and the jobs that open
    the app would still wait for GitHub's Macs until the rig's guard changes. A pilot decides it.
 4. **Free, and worth asking first:** Namespace's open-source programme. Its Macs are not in anyone's
-   home. Whether it accepts the project, and whether its Macs are included, is unknown.
+   home. How its by-the-minute Macs meet Apple's leasing terms (section 2), whether it accepts the project, and whether its Macs are included, is unknown.
 
 ## 2. The licence
 
@@ -25,7 +25,7 @@ page or document; **reported** means a search result or a third party, not confi
 | --- | --- | --- |
 | macOS on a non-Apple computer | Not permitted: you agree not to "install, use or run the Apple Software on any non-Apple-branded computer", nor to enable others to | macOS 27, section 2J ([PDF](https://www.apple.com/legal/sla/docs/macOS27.pdf), EA2005); the same in macOS 26 ([PDF](https://www.apple.com/legal/sla/docs/macOSTahoe.pdf), EA1955). Read |
 | macOS virtual machines on a Mac | Up to **two** more copies per Mac you own or control that already runs macOS, for software development, testing during development, macOS Server or personal non-commercial use. macOS 27 adds "except as otherwise provided in writing" by Apple. Not for time-sharing or similar services | Section 2B(iii), both. Read |
-| Renting a Mac | Allowed for developer services, continuous integration named, for at least 24 hours in a row and with sole use of that Mac | Section 3A, both. Read |
+| Renting a Mac | Allowed for developer services, continuous integration named, for at least 24 hours in a row and with sole use of that Mac. macOS 27 adds "except as otherwise provided in writing" by Apple. **Services that sell Macs by the minute do not say on the pages read how they meet this: ask before signing up** | Section 3A, both. Read |
 | Xcode and Apple's SDKs elsewhere | Authorised only on an Apple-branded product running macOS; using the SDKs separately on other hardware is expressly prohibited | Xcode and Apple SDKs Agreement, opening note, 2.5 and 2.7 ([PDF](https://www.apple.com/legal/sla/docs/xcode.pdf)). Read |
 
 The last row also closes the side door of building the Mac app on Linux: Rust says linking for macOS
@@ -61,7 +61,7 @@ at least one Mac job waiting:
 | Minutes | 641 | 844 | 709 | 395 | 127 | 20 |
 | Share | 23% | 31% | 26% | 14% | 5% | 1% |
 
-So asking GitHub Support for a higher limit, or paying for a plan, would not fix the wait we see.
+So asking GitHub Support for a higher limit, or paying for a plan, would probably not fix the wait we see.
 Two things
 could blur this, and neither changes the answer: leaving out the live rig, which waits by our own
 rule, gives 21% with none running and 1% with five; counting the hosted Mac jobs of the account's
@@ -80,11 +80,14 @@ Where the Mac minutes go, and what a faster Mac would change (median of green jo
 | Swift tests and quick panel renders, hosted | 253 | 4.1 to 11.8 | Compiling and tests |
 | Everything else (updates, releases, idle, mutants, probes) | 687 | | |
 
-Jobs that open no window (Rust, Swift, quick panel renders) are 836 hosted minutes, **18%** of the
-total. The rest open the app, and `rig/probe/guard.sh` refuses any machine that is not GitHub's.
+Two kinds of job open no window and could move: Rust and the Swift tests, 713 hosted minutes, **16%** of
+the total. The quick panel's renders stay on GitHub's Macs, because fonts draw differently elsewhere;
+each Swift run on another Mac still needs that short hosted job. The rest open the app or are compared
+with images made there, and `rig/probe/guard.sh` refuses any machine that is not GitHub's.
 
 **Speed.** The only comparison with a job of our own is the Swift one, whole job, green runs: median
-2.4 min on the project's Mac runner (62 runs, 1.3 to 15.4, slow when that Mac is busy) and 11.4 min
+2.4 min on the project's Mac runner (62 runs, 1.3 to 15.4, slow when that Mac is busy; it leaves out the renders, and
+8 runs under a minute that handed the tests over are not counted) and 11.4 min
 on GitHub's Macs (11 runs, 9.0 to 15.0; 3-core M1, 7 GB,
 [reference](https://docs.github.com/en/actions/reference/runners/github-hosted-runners), read). No M4 or
 M6 was measured, and the Rust job has never been green off GitHub's Macs.
@@ -122,8 +125,9 @@ So, by risk:
    [RUNNER.md](../RUNNER.md) already do this: the picker, the workflow, and a root-owned hook that
    refuses forks. Approval for every outside contributor is on (`all_external_contributors`, read
    from the repository's settings). They leave one hole: whatever is pushed to a branch here
-   runs there, a bad dependency included. Dependabot's branches live in this repository, so those
-   guards let them through: a new runner must refuse them. It also needs:
+   runs there, a bad dependency included. Dependabot's branches live in this repository
+   too. Today its runs normally go to GitHub's Macs, because GitHub gives them no access to the
+   picker's token, but the guard itself would let them in: a new runner's guard must refuse them. It also needs:
    - a network of its own (a guest network or VLAN) that cannot reach the other devices, and no
      port opened: a runner only needs
      [outgoing HTTPS](https://docs.github.com/en/actions/reference/runners/self-hosted-runners);
@@ -143,8 +147,8 @@ faster machine. No speed-up was measured, so none is assumed.
 | **Today:** GitHub's free Macs, plus the project's runner for Swift | 0 | 26 (label `macos-26`); a 27 toolchain label exists | Virtual screen; our rig grants permissions and adds a virtual microphone. No real microphone | None; the queue is watched by hand | Rust 11.4 min, end to end 26.4, wait 16 to 63 | None for a home |
 | macOS on a non-Apple computer | n/a | n/a | n/a | n/a | n/a | **Forbidden by the licence** |
 | Windows or Linux computer | Its own price | None | None for Mac | Medium | 0 min off the queue | Low by SSH |
-| **New Mac mini M6**, 12 cores, 16 GB | From 1,069 € with VAT ([Apple Spain](https://www.apple.com/es/shop/buy-mac/mac-mini), read), plus a monitor or display adapter and a USB microphone | 26 not checked for the M6; 27 yes | Real screen (needs a monitor or an adapter, untested), a USB microphone, permissions granted once by hand | A day or so for a person, then updates, disk and a watch on it | Not measured. 12 cores against 3 | Home network: section 5 |
-| Mac mini M4, second-hand, 10 cores, 16 GB | About 740 to 750 € (Back Market Spain, reported) | 26 and 27 ([26](https://support.apple.com/en-us/122867), [27](https://support.apple.com/127255), read) | As above | As above | Not measured | As above |
+| **New Mac mini M6**, 12 cores, 16 GB | From 1,069 € with VAT (Apple's online store, read), plus a monitor or display adapter and a USB microphone | 26 not checked for the M6; 27 yes | Real screen (needs a monitor or an adapter, untested), a USB microphone, permissions granted once by hand | A day or so for a person, then updates, disk and a watch on it | Not measured. 12 cores against 3 | Home network: section 5 |
+| Mac mini M4, second-hand, 10 cores, 16 GB | About 740 to 750 € (Back Market, reported) | 26 and 27 ([26](https://support.apple.com/en-us/122867), [27](https://support.apple.com/127255), read) | As above | As above | Not measured | As above |
 | Mac mini M5 Pro, 15 cores, 24 GB | From 2,019 € (read) | As the M6 | As above | As above | Not measured; more than we need | As above |
 | Two macOS virtual machines on a Mac you own | No licence fee from Apple. The usual tool, [Tart](https://github.com/cirruslabs/tart/blob/main/LICENSE), allows internal use free | That of the Mac or earlier | Virtual screen; slow for frame rates (#1206); microphone unverified | More: images of 60 to 80 GB each (#1206) | Two jobs at once if memory allows: 24 GB or more advised (our estimate) | Best isolation on one's own machine |
 | Rented Mac mini, Green Mini (Netherlands) | From 85 € a month plus VAT for an M6, 74 € for an M4, no long commitment ([prices](https://www.greenmini.nl/products/), read) | Not stated | Full administrator access; screen access not stated; no microphone | As one's own, without the hardware | As the same model | None for a home |
@@ -153,48 +157,49 @@ faster machine. No speed-up was measured, so none is assumed.
 | GitHub's larger Macs (5-core M2, 14 GB; or 12-core Intel) | $0.102 or $0.077 a minute, also on public repositories ([prices](https://docs.github.com/en/billing/reference/actions-runner-pricing), read), plus an organisation on Team at $4 a user a month. Our three days: $464 or $350 | 26 | As today | Moving the repository to an organisation | Not measured | None. Shares the same limit of five |
 | **Namespace** | 6 cores: about $0.06 a minute prepaid, $0.09 otherwise. An [open-source programme](https://namespace.so/opensource) sponsors compute, on application; it does not say whether Macs are included, or how much. Our three days: $273 to $409 | 14, 15, 26, 27 | A virtual machine; whether our permission setup works there is unknown | Low: change a label. Its app gets access to the repository | Not measured | None for a home; a third party |
 | WarpBuild | $0.08 a minute. Our three days: $364 | 14, 15, 26 | Unknown | Low; personal accounts not stated | Not measured | As above |
-| Depot, Blacksmith, Cirrus Runners | $0.08 a minute; Cirrus $150 a month per runner | 15, 26, 27 (Cirrus: 26) | Unknown | **Organisations only**, not a repository of a personal account | Not measured | As above |
+| Depot, Blacksmith | $0.08 a minute | 15, 26, 27 | Unknown | **Organisations only**, not a repository of a personal account | Not measured | As above |
 
 Sources of the last three rows, all read: Namespace [prices](https://namespace.so/pricing),
 [macOS](https://namespace.so/docs/platform/compute/macos) and
 [personal accounts](https://namespace.so/docs/solutions/github-actions); WarpBuild
 [runners](https://www.warpbuild.com/docs/ci/cloud-runners); Depot
 [overview](https://depot.dev/docs/github-actions/overview); Blacksmith
-[quickstart](https://docs.blacksmith.sh/introduction/quickstart.md); Cirrus
-[setup](https://cirrus-runners.app/setup/) and [prices](https://cirrus-runners.app/pricing/).
+[quickstart](https://docs.blacksmith.sh/introduction/quickstart.md).
+Cirrus Runners [takes no new customers](https://cirruslabs.org/).
 Self-hosted runners cost nothing at GitHub; a fee of $0.002 a minute announced for March 2026 was
 [postponed](https://github.com/resources/insights/2026-pricing-changes-for-github-actions) and never
 covered public repositories. MacStadium shows no price without an account; MacinCloud's page refused us.
 
-**How much one Mac mini would take.** Two bounds, at GitHub's speed; a faster machine needs less. The
-lower one is the work that ran; the upper one adds every job cancelled while waiting, at its usual
-length, though many had been replaced by a newer push.
+**How much one Mac mini would take.** Two bounds, all at the speed of GitHub's Macs (the project's own
+Swift runs are counted at the hosted length); a faster machine needs less. The lower one is the work
+that ran; the upper one adds every job cancelled while waiting, at its usual length, though many had
+been replaced by a newer push.
 
 | | Work that ran | With every cancelled job |
 | --- | --- | --- |
-| All Mac jobs, the project's runner included | 1.2 Macs without a pause | 3.1 |
-| Only the jobs that open no window | 0.3 | 0.8 |
+| All Mac jobs | 1.3 Macs without a pause | 3.2 |
+| Only Rust and the Swift tests | 0.4 | 0.8 |
 
-So one mini can carry the jobs that open no window. It **cannot replace GitHub's Macs**: it adds to them.
+So one mini can carry those two. It **cannot replace GitHub's Macs**: it adds to them.
 
-A bought M6 costs about ten months of the rented one (1,069 € against 85 € plus 21% VAT).
+A bought M6 costs about ten months of the rented one (1,069 € with VAT against 85 € plus VAT).
 
 ## 7. Recommendation
 
 1. **A Mac mini kept for tests, instead of a Windows computer if only one is bought.** It is the only
    option that covers both needs: more Mac capacity, and a real screen and microphone for the
    checks a hosted machine cannot do. The second is the surer gain; the first is for the pilot to
-   show. Whoever wants proof before buying can rent one for a month (74 € or 85 € plus VAT). If macOS virtual machines are meant from the start, 24 GB of
-   memory and 512 GB of disk; Apple sells that M6, but we could not read its price.
-2. **Apply to Namespace's programme meanwhile.** Asking is free. If it takes us and
-   includes Macs, it could relieve the queue; not the microphone or the timing tests.
+   show. Whoever wants proof before buying can rent one for a month (74 € or 85 € plus VAT). If macOS
+   virtual machines are meant from the start, 24 GB of memory and 512 GB of disk; Apple sells that M6, but we could not read its price.
+2. **Apply to Namespace's programme meanwhile.** Asking is free; ask too how it meets
+   Apple's 24-hour leasing term. If it takes us and includes Macs, it could relieve the queue; not the microphone or the timing tests.
 3. **If the second computer is Windows anyway:** SSH only, Linux checks for threads now and HyperMe
    for Windows later. No GitHub runner on it.
 4. **Not worth it now:** GitHub's larger Macs, AWS, a paid GitHub plan for its own sake, sccache.
 
 Proposed rule for the pilot, written before any run. Two weeks with `rust-macos` and `swift-macos`
 on the mini (the picker, guard and setup script exist; its label and the guard's text need a
-small change). Keep it as a runner if both hold: at least 95% of its jobs end without a failure caused
+small change). Swift already runs off GitHub's Macs, so the pilot mainly tests Rust. Keep it as a runner if both hold: at least 95% of its jobs end without a failure caused
 by the machine, and the median time from a pull request being ready to **all its required checks green**
 falls by at least a quarter against the two weeks before. The Rust result alone does not count: it
 could come sooner while the pull request still waits for the rest. If only the first holds, the next
@@ -211,4 +216,5 @@ virtual machines there, and to measure again.
 - Whether a microphone works inside a macOS virtual machine.
 - Whether macOS 26 can be installed on an M6. The approved images are made on `macos-26`, so a
   runner on macOS 27 could not check them.
-- Whether Namespace would take the project.
+- Whether Namespace would take the project, and how the by-the-minute services meet Apple's leasing
+  terms.
