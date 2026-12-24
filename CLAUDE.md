@@ -49,7 +49,7 @@ the gates check them.
 
 ## Current phase
 
-0.3.3 is the last release (20 December 2026). What is in hand, what each version brought and what
+0.3.4 is the last release (23 December 2026). What is in hand, what each version brought and what
 comes next are in `docs/RELEASES.md`; the coordinator keeps it true. The owner's feedback list was
 started by him on 17 December 2026 and goes out in the 0.3.x versions.
 
@@ -127,8 +127,9 @@ passed. When a gate passes, record the evidence in `docs/results/`.
   (owner, 25 November 2026).
 - Code-of-conduct reports go through GitHub private reporting, like security reports; no
   personal email in the repository (owner, 25 November 2026).
-- Public positioning leads with the full copilot ("the open-source voice copilot for your
-  workday"), and says plainly that it starts with dictation. The name HyperMe stays for the
+- Public positioning leads with the personal assistant ("Tu asistente personal para el trabajo: lo
+  dices y está hecho"), with learning told right below as what comes (owner, 24 December 2026, V-15).
+  Proposed, not his yet: open source among the first things said. The name HyperMe stays for the
   public launch (owner, 25 November 2026). See `docs/PITCH.md`.
 - Notes and contexts (owner, 27 November 2026): when a call is detected HyperMe asks "Transcribe?"
   every time and never records without a yes; tags are two-level contexts (Customers > Amazon),

@@ -632,6 +632,16 @@ red, so the version gate's R-1 can read its live steps (issue 1156).
   does anything before `keep_to_system_tools`; that line and its own test hold it for libraries.
   `e2e::the_apps_tools_are_the_systems` checks HyperMe's own starts on the running
   app. A new tool is a new line in `Tool`.
+- **What those tools are for is checked by its effect** (#1318): `e2e::a_link_opens_in_the_browser`
+  (the link's address, on loopback, is asked for and the default browser is on screen),
+  `e2e::show_in_finder_opens_the_folder` and `e2e::a_saved_report_is_where_the_panel_says` (a name
+  typed in the save panel with real keys). A test copy never opens itself again (#750), so
+  `scripts/update-test.sh reopen`, the end to end job's last step, installs the same build at
+  /Applications on the runner and runs the command behind "Relaunch HyperMe", clicks a setting's
+  "Restart HyperMe" and chooses the menu's Install; each must leave one HyperMe running, in a new
+  process. The link, folder, report and relaunch checks call the command, not the button. Its update is signed with a key
+  made in the run: a rig build asks a loopback address for updates (`tauri.rig.json`), never the
+  release's, and the job puts that key's public half in place of the release's.
 - **What is on top comes from the on-screen window list only** (#1244): macOS gives that one front
   to back; `.optionAll` has no order. `rig-windows list` prints the on-screen windows first, and
   `window_at` passes over the Dock's full-screen window and the pointer's. A gesture check must hold
