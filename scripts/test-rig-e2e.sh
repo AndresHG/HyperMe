@@ -999,6 +999,20 @@ verdict_is 1 "AC-10a: no card after the panel closed is red" holds yes true none
 verdict_is 1 "AC-10a: a card without the task's words is red" holds yes true none card no
 verdict_is 1 "AC-10a: the panel not open when the nudge came proves nothing" holds no true none card yes
 
+# Spec 1291 slice 1a: the rig's clock and its failing task store.
+rig_clock() { setup s5 > /dev/null && rig_clock_verdict "$@"; }
+verdict_is 0 "1291: a clock moved past a nudge raises its card" rig_clock yes no yes 100 300
+verdict_is 1 "1291: a clock that did not move is red" rig_clock no no yes 100 300
+verdict_is 1 "1291: a card before the move is red" rig_clock yes yes yes 100 300
+verdict_is 1 "1291: no card after the move is red" rig_clock yes no no 100 300
+verdict_is 1 "1291: the nudge's real time come proves nothing" rig_clock yes no yes 300 300
+rig_store() { setup s5 > /dev/null && rig_store_verdict "$@"; }
+verdict_is 0 "1291: a failing store refuses both and comes back" rig_store failed failed no yes
+verdict_is 1 "1291: a read that works while it fails is red" rig_store worked failed no yes
+verdict_is 1 "1291: a write that works while it fails is red" rig_store failed worked no yes
+verdict_is 1 "1291: a refused task in the store is red" rig_store failed failed yes yes
+verdict_is 1 "1291: a store that stays broken is red" rig_store failed failed no no
+
 parked() { setup s5 > /dev/null && panel_parked_verdict "$@"; }
 verdict_is 0 "AC-10a: the Draft parked by the click comes back when the panel closes" parked yes yes yes yes
 verdict_is 1 "AC-10a: a Draft not parked by the click is red" parked no yes yes yes

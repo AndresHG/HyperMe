@@ -143,6 +143,9 @@ tests="$tests panel_box_takes_a_dictation panel_idle_close"
 # Spec 1049 AC-10a (slice 5): a nudge that comes while the panel is open is held, in a start of its
 # own (`cards`) with a task due a few minutes after it starts.
 tests="$tests panel_holds_cards"
+# Spec 1291 slice 1a: the clock a test moves and the task store that fails, which slice 1b's tests
+# need; the same start, last in it.
+tests="$tests the_rig_moves_the_clock the_rig_fails_the_task_store"
 # Spec 1049 AC-10b: ⌥Space with Hyper hidden opens the panel with the cursor in its box, in a
 # start of its own (`hidden`, "Show while idle" off). Slice 2 (both halves) makes it pass; it is
 # on no awaiting list.
@@ -4391,6 +4394,79 @@ panel_holds_cards() {
   report "$t" "$why"
 }
 
+# Spec 1291 slice 1a: the task the rig's two routes are checked with.
+CLOCK_TASK="Water the plants"
+# rig_clock_verdict <moved> <early> <rose> <real s when read> <the nudge's real s>: the clock moved
+# past a nudge raises its card, and not before; read before the real time came, else it proves
+# nothing. Says each fault.
+rig_clock_verdict() {
+  local bad=0
+  if [ "$1" != yes ]; then echo "the rig did not move the clock"; bad=1; fi
+  if [ "$2" != no ]; then echo "the nudge's card showed before the clock moved"; bad=1; fi
+  if [ "$3" != yes ]; then echo "no card of '$CLOCK_TASK' within 10 s of the clock passing its nudge"; bad=1; fi
+  if [ "$4" -ge "$5" ]; then echo "the nudge's real time came before the check ended, so the card proves nothing"; bad=1; fi
+  return "$bad"
+}
+clock_card() { card_view && page_has pill "$CLOCK_TASK"; }
+# `cards`, after panel_holds_cards: a task due on a whole minute 14 to 15 minutes from now, whose
+# nudge is ten minutes before; a task added by the app's own command plans it. The clock moved 5 s
+# past the nudge raises the card within 10 s, 4 to 5 minutes early.
+the_rig_moves_the_clock() {
+  local t=the_rig_moves_the_clock why due nudge moved=no early=no rose=no checked
+  panel_close
+  clear_pill
+  due=$((($(date +%s) + 900) / 60 * 60))
+  nudge=$((due - 600))
+  why=$(sqlite3 "$data_dir/hyperme.sqlite3" ".timeout 5000" "INSERT INTO task (title, due_date, due_time, created_at, arrived_day)
+    VALUES ('$CLOCK_TASK', '$(date -r "$due" +%F)', '$(date -r "$due" +%H:%M)', $(($(date +%s) * 1000)), '$(date +%F)')" 2>&1)
+  if [ -z "$why" ]; then
+    invoke plan tasks_add '{"title":"Buy oat milk"}'
+    why=$(answer plan | jq -r 'if has("ok") then empty else "tasks_add: \(.)" end' 2>&1)
+  fi
+  if [ -z "$why" ]; then
+    sleep 5
+    clock_card && early=yes
+    rig_post "/rig/clock/$(((nudge + 5) * 1000 - $(now_ms)))" | jq -e '.clock_ahead > 0' > /dev/null 2>&1 && moved=yes
+    until_n 10 clock_card && rose=yes
+    checked=$(date +%s)
+    why=$(rig_clock_verdict "$moved" "$early" "$rose" "$checked" "$nudge")
+  fi
+  rig_post /rig/clock/0 > /dev/null
+  clear_pill
+  report "$t" "$why"
+}
+# rig_store_verdict <read while on> <write while on> <refused task stored> <read once off>: the
+# task store fails for reads and writes, keeps nothing it refused, and works again. Says each fault.
+rig_store_verdict() {
+  local bad=0
+  if [ "$1" != failed ]; then echo "Home read Today with the store failing (${1:-unread})"; bad=1; fi
+  if [ "$2" != failed ]; then echo "a task was added with the store failing (${2:-unread})"; bad=1; fi
+  if [ "$3" != no ]; then echo "the task refused is in the store"; bad=1; fi
+  if [ "$4" != yes ]; then echo "Today did not come back with '$CLOCK_TASK' once the store worked again"; bad=1; fi
+  return "$bad"
+}
+# how_it_ended <slot>: `worked` or `failed`, once that command answered.
+how_it_ended() { answer "$1" | jq -r 'if has("ok") then "worked" elif has("err") then "failed" else empty end' 2> /dev/null; }
+# `cards`, after the test above, whose task it reads.
+the_rig_fails_the_task_store() {
+  local t=the_rig_fails_the_task_store why="" read_on write_on stored=no back=no
+  if ! rig_post /rig/task-store-fault/on | jq -e '.task_store_fails == true' > /dev/null 2>&1; then
+    why="the rig did not make the task store fail"
+  else
+    invoke read_on home_today '{}'
+    read_on=$(how_it_ended read_on)
+    invoke write_on tasks_add '{"title":"Never stored"}'
+    write_on=$(how_it_ended write_on)
+    rig_post /rig/task-store-fault/off > /dev/null
+    task_titled "Never stored" && stored=yes
+    invoke read_off home_today '{}'
+    answer read_off | jq -e --arg t "$CLOCK_TASK" '.ok | tostring | contains($t)' > /dev/null 2>&1 && back=yes
+    why=$(rig_store_verdict "$read_on" "$write_on" "$stored" "$back")
+  fi
+  rig_post /rig/task-store-fault/off > /dev/null
+  report "$t" "$why"
+}
+
 # parked_is <true|false>: /rig/marks says a Draft is parked, or not.
 parked_is() { [ "$(rig_get /rig/marks | jq -r '.parked | tostring' 2> /dev/null)" = "$1" ]; }
 # panel_parked_verdict <parked while open> <panel open> <Draft back> <parked after>: AC-10a (spec
@@ -5314,6 +5390,7 @@ start_of() {
     panel_chat_retry_reads_again | panel_box_waits_for_a_dictation) echo chat ;;
     panel_box_takes_a_dictation | panel_idle_close) echo idle ;;
     panel_holds_cards) echo cards ;;
+    the_rig_moves_the_clock | the_rig_fails_the_task_store) echo cards ;;
     panel_shortcut_hyper_hidden | an_old_length_limit_is_raised) echo hidden ;;
     a_dictation_at_its_limit_counts_down | a_hands_free_dictation_counts_down) echo countdown ;;
     a_near_form_of_the_name_routes) echo name ;;
