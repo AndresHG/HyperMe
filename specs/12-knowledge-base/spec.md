@@ -315,8 +315,9 @@ and the report bundle.
   Keeping such a run out of both by cheap means is an open idea, not a condition.
 - R-57. *Draft, waits for question A.* Once a thread of Hyper's own agent has read knowledge, for all the rest of that thread:
   no web and no tool that may reach it; a search in any connected service holds only words the user said or words of an item read there;
-  it may propose a to-do and nothing else: no draft, ticket or event, with or without guests. That to-do stays on the Mac, holds nothing from a private fact and keeps the ids of its
-  facts, so that Forget lists it (R-18). A hand-over to another agent carries none of it (R-50). The ids of all facts sent are kept, and pass the gate again (R-51).
+  it may propose a to-do and nothing else: no draft, ticket or event, with or without guests. That to-do stays on the Mac and keeps the ids of the facts
+  sent, so that Forget lists it (R-18). Once a private fact was sent, not even a to-do: what a model wrote cannot be checked for it. Reading a to-do that holds such ids counts as reading
+  the knowledge base, and its facts pass the gate again. A hand-over to another agent carries none of it (R-50). The ids of all facts sent are kept, and pass the gate again (R-51).
 - R-55. Text in a source or a fact shall reach a model inside the existing fence for outside text, as data.
 
 ## 6. Where each thing lives
@@ -607,8 +608,8 @@ so a process of its own for the rebuild gains nothing, and neither do `shrink_me
 [measured inside the app](../../docs/plans/2026-12-23-kb-idle-in-app.md), by a rule written first. Not one of the bars was loosened.
 
 **Agreed on 24 December 2026 with the spec of Hyper's own agent (#922), which points here.** Its first rule is R-57. The second is for the later spec on learning from Chat, mail and sessions: until then
-only "Hyper, remember …" teaches. In any thread, a "Hyper, remember …" that is complete in the user's own words is saved as told, and the call that reads it gets that sentence and never the thread. What a thread would teach by itself comes from the user's
-words, never from an answer or from what was read; when it has read mail or calendar, or its sources are not known, it goes through the accept card. "Remember that", said of an answer, opens the same card, and the fact is learned with its source, not told.
+only "Hyper, remember …" teaches. In any thread, a "Hyper, remember …" that is complete in the user's own words is saved as told, and the call that reads it gets that sentence and nothing of the thread. What a thread would teach by itself comes from the user's
+words, never from an answer or from what was read; when it has read mail or calendar, or its sources are not known, it goes through the accept card. "Remember that", said of an answer in any thread of the agent, opens the same card, and the fact is learned with its source, not told.
 
-Three questions of it wait for the owner. **A.** May Hyper's own agent read the knowledge base as Chat does, private facts by name included? **B.** V-8 says sessions of the user's own agents teach directly; should only the user's words in them teach? **C.** May "remember that" be said of an answer that
-came from a ticket, through the card? Recommended: yes to the three.
+Four questions of it wait for the owner. **A.** May Hyper's own agent read the knowledge base as Chat does, private facts by name included? **B.** V-8 says sessions of the user's own agents teach directly; should only the user's words in them teach? **C.** May "remember that" be said of an answer that
+came from a ticket, through the card? **D.** V-8 lets Chat teach without asking; may that be narrowed to the card in threads that read mail or calendar? Recommended: yes to the four.
