@@ -134,6 +134,8 @@ rules came out of specs 391 and 577 and the look reviews, and are not in it yet
   ([#587](https://github.com/AndresHG/hyperme/issues/587)).
 - The look of Hyper's dictation pill is the owner's pick and holds the first listening frame
   step ([#573](https://github.com/AndresHG/hyperme/issues/573)).
+  He chose to try the old black pill in Hyper's place (#1364, 24 December 2026); not built yet:
+  [note](../research/2026-12-24-black-dictation-pill.md), [prototype](../ux/hyper-black-pill.html).
 - On the [owner's feedback list](README.md#the-owners-feedback-list), started on 17 December 2026; an item gets its issue when its turn comes: tags
   for the kind of to-do, row buttons that move on hover, a stale "Show while idle" sentence,
   the amber mark's defaults.
