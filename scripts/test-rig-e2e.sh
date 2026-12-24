@@ -726,6 +726,14 @@ verdict_is 0 "#1333: a first page with more to scroll to, then the end, is ok" h
 verdict_is 1 "#1333: every failed dictation listed at once is red" history_pages_verdict "" ""
 verdict_is 1 "#1333: a list that never ends is red" history_pages_verdict "Scroll for more" "Scroll for more"
 verdict_is 1 "#1333: a page with no line under the list is red" history_pages_verdict nothing nothing
+list_is() { # <height now> <height before>: whether another page came in
+  history_height() { echo "$height"; }
+  local height=$1
+  history_grew "$2"
+}
+verdict_is 0 "#1333: a list twice as tall after a delete has another page" list_is 6000 3000
+verdict_is 1 "#1333: a list one row shorter after a delete has no other page" list_is 2940 3000
+verdict_is 1 "#1333: no height read is red" list_is "" 3000
 history_off_seed() { # the default config's sections, then the seed: what the store and config hold
   local dir="$scratch/historyoff" db="$scratch/historyoff/history/history.sqlite3"
   mkdir -p "$dir/history/audio"

@@ -5693,6 +5693,18 @@ history_end() {
   js home "const m = document.querySelector('main'); m.scrollTop = m.scrollHeight; return true" > /dev/null
   history_row 1
 }
+# The list's height, which holds every row loaded, drawn or not.
+history_height() { js home "return Math.round(document.querySelector('#list')?.offsetHeight ?? 0)"; }
+# Deletes the newest dictation as its keys do: ↓ selects it, ⌘⌫ asks, ↵ confirms.
+history_delete_newest() {
+  js home "for (const [key, metaKey] of [['ArrowDown', false], ['Backspace', true], ['Enter', false]])
+    document.body.dispatchEvent(new KeyboardEvent('keydown', { key, metaKey, bubbles: true, cancelable: true })); return true" > /dev/null
+}
+history_deleted() {
+  [ "$(sql "SELECT count(*) FROM dictations WHERE id = $FAILED_SEEDED")" = 0 ] && ! history_row "$FAILED_SEEDED"
+}
+# history_grew <height>: the list is half as tall again as it was, so another page is in it.
+history_grew() { [ "$(history_height)" -ge $(($1 * 3 / 2)) ] 2> /dev/null; }
 # history_pages_verdict <the line under the first page> <the line under the last>: says each fault.
 history_pages_verdict() {
   local bad=0
@@ -5701,7 +5713,7 @@ history_pages_verdict() {
   return "$bad"
 }
 history_off_loads_in_pages() {
-  local t=history_off_loads_in_pages why="" first last
+  local t=history_off_loads_in_pages why="" first last tall
   open_home history
   if ! until_n 15 history_row "$FAILED_SEEDED"; then
     why="the newest failed dictation is not listed: $(js home 'return location.hash + " " + document.body.innerText.slice(0, 300)')"
@@ -5710,7 +5722,14 @@ history_off_loads_in_pages() {
   else
     first=$(history_more)
     shot home history-off
-    if ! until_n 15 history_end; then
+    tall=$(history_height)
+    history_delete_newest
+    # Before any scroll: a delete that leaves less than a page loads the next one by itself.
+    if ! until_n 10 history_deleted; then
+      why="the newest failed dictation was not deleted: $(sql 'SELECT count(*) FROM dictations') in the store"
+    elif [ "$first" = "Scroll for more" ] && ! until_n 10 history_grew "$tall"; then
+      why="a delete that left less than a page loaded no other: the list is $(history_height) tall, $tall before it"
+    elif ! until_n 15 history_end; then
       why="under the first page: '$first'; scrolled to the end, the oldest of $FAILED_SEEDED is not listed; under the list: '$(history_more)'"
     else
       last=$(history_more)
