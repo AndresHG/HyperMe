@@ -71,6 +71,7 @@ Each has its tests first, leaves the app working, and gets a clean-context revie
 - 1c-2: the card (the steps, what was used with its links, "Didn't understand" with the setting's name) and the switch in Settings. Tests by name:
   `pages::agent_answer_is_plain` (AC-15; a step line and an answer with a URL, in a new thread too), `tauri_conf::csp_is_closed` (AC-15), and
   `agent_follow_up_refused_when_off` and `agent_switch_model_refused`, through the app's own commands.
+  The question before Disconnect (`ConnectorPage.svelte`) also says that chats where Hyper read this account go too.
 - 1c-3: the two rig pieces, the E2E tests, the page's image, the live check, and the `fullText` and `orderBy` lines of `test_account.rs`. Tests by name:
   `e2e::agent_whole_day_question_asks_no_model` (door open), `agent_slow_account_is_named` (8 s for each account, paused time) and
   `e2e::agent_first_answer_kept_when_replaced`. **No model gets the fit mark before 1c-3 is
@@ -84,4 +85,6 @@ Mail, to-dos, tickets, changes, handing over, the web, and the check on words be
 ## After it
 
 He cannot use it on his own Mac until a model has passed. With slice 1, slice C and a small bench, stages A and B of the paid run can start, if he has said yes to who
-is paid. Memory at rest does not change; what a command costs in time is measured in stage A.
+is paid. Memory at rest does not change; what a command costs in time is measured in stage A. That Hyper says in one sentence what it cannot
+do yet (mail, tickets, a change) is only text of its prompt, so stage A measures it: at least one of its requests also needs something Hyper cannot reach, and it passes
+only if the answer says so and offers nothing.
