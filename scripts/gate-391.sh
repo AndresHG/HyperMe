@@ -301,7 +301,7 @@ sheet_is_open() {
 }
 sheet() {
   webkit > "$work/before"
-  env HYPERME_NO_WALKTHROUGH=1 HYPERME_PERF_LOG="$work/sheet.marks" \
+  env HYPERME_NATIVE_PANEL=0 HYPERME_NO_WALKTHROUGH=1 HYPERME_PERF_LOG="$work/sheet.marks" \
     HYPERME_GATE_391="$work/native.gate" HYPERME_GATE_391_CENTRE=1 HYPERME_GATE_391_SHEET=1 \
     "$app" >/dev/null 2>&1 &
   app_pid=$!

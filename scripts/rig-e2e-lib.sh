@@ -183,6 +183,7 @@ tests="$tests the_google_stand_in_saw_nothing_forbidden restart_quits_a_test_cop
 # #1318 AC-4 and AC-5: a test copy never opens itself again (#750), so these run on the installed
 # kind, by `scripts/update-test.sh reopen` (its own report), never by scripts/rig-e2e.sh.
 reopen_tests="relaunch_opens_hyperme_again a_settings_restart_opens_hyperme_again"
+reopen_tests="$reopen_tests the_old_panel_opens_on_the_installed_app"
 reopen_tests="$reopen_tests the_install_button_updates_and_opens_hyperme_again"
 # The scenario's Google account (rig/google.rs) and the day answer's line when mail is not
 # updating (pill.rs, MAIL_OFF).
@@ -1496,6 +1497,53 @@ a_settings_restart_opens_hyperme_again() {
     return
   fi
   again a_settings_restart_opens_hyperme_again press_restart
+}
+# one_panel <native|web>: a click on Hyper opens that quick panel and not the other; closed after.
+# Prints why and fails otherwise.
+one_panel() {
+  local said=""
+  mkdir -p "$work/panel"
+  rig_post /rig/bubble-click > /dev/null
+  if [ "$1" = web ]; then
+    if ! until_n 10 web_sheet_shown; then said="no web panel 10 s after a click on Hyper"; fi
+    if panel_read; then said="${said:+$said; }the native panel shows"; fi
+  else
+    if ! until_n 10 panel_read; then said="no native panel 10 s after a click on Hyper"; fi
+    if ! web_sheet_gone; then said="${said:+$said; }the web panel shows, or the page did not answer"; fi
+  fi
+  rig_post /rig/bubble-click > /dev/null
+  sleep 1
+  [ -z "$said" ] || { echo "$said"; return 1; }
+}
+# Spec 1049 AC-16 (R-17a): the way back as a person takes it, on the installed app: opened with
+# `open --env HYPERME_NATIVE_PANEL=0` it has the old panel, still after it opens itself again, and
+# opened as usual it has the native one.
+the_old_panel_opens_on_the_installed_app() {
+  local t=the_old_panel_opens_on_the_installed_app why="" usual
+  if [ -z "${RIG_READER:-}" ]; then
+    not_ok "$t" "no accessibility reader (RIG_READER is not set)"
+    return
+  fi
+  usual=("${session_env[@]}")
+  session_env+=(HYPERME_NATIVE_PANEL=0)
+  if ! start_installed; then
+    why="the installed app did not start with the switch"
+  elif ! why=$(one_panel web); then
+    why="with the switch: $why"
+  elif ! opens_again press_relaunch || ! driver_up; then
+    why="with the switch, relaunched: ${again_why:-no driver}"
+  elif ! why=$(one_panel web); then
+    why="with the switch, relaunched: $why"
+  fi
+  session_env=("${usual[@]}")
+  if [ -z "$why" ]; then
+    if ! start_installed; then
+      why="the installed app did not start without the switch"
+    elif ! why=$(one_panel native); then
+      why="without the switch: $why"
+    fi
+  fi
+  if [ -z "$why" ]; then ok "$t"; else not_ok "$t" "$why"; fi
 }
 # #1318 AC-5: the menu's own check and Install, on an update signed with a key made for this run,
 # whose public half this build has in place of the release's (e2e.yml).
@@ -3457,6 +3505,7 @@ web_sheet_gone() { [ "$(sheet_drawn)" = false ]; }
 # it, and Chat is the tab selected (sheet_closed).
 web_sheet_keeps_its_tab_and_waiting() {
   local t=web_sheet_keeps_its_tab_and_waiting why rows="" shown=""
+  mkdir -p "$work/panel"
   if why=$(panel_seed_ready); then
     rig_post /rig/bubble-click > /dev/null
     if ! until_n 10 web_sheet_shown; then
