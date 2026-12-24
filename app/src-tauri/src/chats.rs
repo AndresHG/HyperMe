@@ -204,6 +204,21 @@ pub(crate) fn earlier_of(
     earlier.into_iter().skip(skip).collect()
 }
 
+/// [`earlier_of`] for the agent, whose answer goes on while the next question is said: one not
+/// answered yet goes too, so "and before that?" has what it refers to (spec 922, R-2).
+pub(crate) fn earlier_or_asking(
+    turns: Vec<Turn>,
+    except: Option<i64>,
+) -> Vec<hyperme_core::chat::Earlier> {
+    let turns = turns.into_iter().map(|mut t| {
+        if t.state == TurnState::Asking {
+            t.answer = Some(hyperme_core::agent::request::UNANSWERED.to_owned());
+        }
+        t
+    });
+    earlier_of(turns.collect(), except)
+}
+
 impl Threads for AppHandle {
     fn ask(
         &self,
@@ -755,6 +770,15 @@ impl Slot {
         self.goes_on = self.goes_on || (self.card && self.holds(mine));
     }
 
+    /// What the page says of its answer that was cancelled: another took the slot, or nothing did
+    /// (the page left, its chat was deleted, or an account was disconnected).
+    fn why_stopped(&self) -> &'static str {
+        match self.current {
+            Some(_) => "Stopped: another answer started",
+            None => "Stopped",
+        }
+    }
+
     /// Whether `mine` lost its card to another and ends in Chat.
     fn goes_on(&self, mine: &std::sync::Arc<tokio::sync::Notify>) -> bool {
         self.going_on
@@ -1151,6 +1175,9 @@ struct CardStream<'a, P: AnswerPanel + ?Sized> {
     /// has shown since (#707).
     on_card: std::sync::Mutex<crate::pill::CardAt>,
     text: std::sync::Mutex<String>,
+    /// The engine no longer waits for this answer (the agent's, once its turn is kept): only the
+    /// card can say that it failed.
+    alone: std::sync::atomic::AtomicBool,
 }
 
 impl<'a, P: AnswerPanel + ?Sized> CardStream<'a, P> {
@@ -1190,6 +1217,7 @@ impl<'a, P: AnswerPanel + ?Sized> CardStream<'a, P> {
             turn: std::sync::atomic::AtomicI64::new(0),
             on_card,
             text: std::sync::Mutex::new(String::new()),
+            alone: std::sync::atomic::AtomicBool::new(false),
         })
     }
 
@@ -1267,6 +1295,11 @@ impl<'a, P: AnswerPanel + ?Sized> CardStream<'a, P> {
                 let why = short_failure(&error.message);
                 (AnswerState::Failed(why.clone()), Spoken::Failed(why))
             }
+            // Once the turn is kept, only keeping its end can fail; the thread says the same.
+            Err(_) if self.alone.load(Ordering::Relaxed) => {
+                let why = "The answer could not be saved".to_owned();
+                (AnswerState::Failed(why.clone()), Spoken::Failed(why))
+            }
             Err(message) => {
                 self.free();
                 return Err(message);
@@ -1282,8 +1315,13 @@ impl<'a, P: AnswerPanel + ?Sized> CardStream<'a, P> {
         Ok((spoken, self.thread.load(Ordering::Relaxed)))
     }
 
-    /// The turn is kept, and the answer ends in Chat if another card takes this one's place.
-    fn let_go_on(&self) {
+    /// The turn is kept and the engine is free (spec 922, R-2). With `ends_in_chat`, the answer
+    /// goes on if another card takes this one's place.
+    fn alone(&self, ends_in_chat: bool) {
+        self.alone.store(true, std::sync::atomic::Ordering::Relaxed);
+        if !ends_in_chat {
+            return;
+        }
         self.slot
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -1347,8 +1385,8 @@ async fn stream_into_card(
                 false => kept_question.set(),
             }
             stream.kept(kept);
-            if ends_in_chat {
-                stream.let_go_on();
+            if agent {
+                stream.alone(ends_in_chat);
             }
         },
         |piece| stream.text(piece),
@@ -1496,7 +1534,7 @@ async fn ask_in_page(
     );
     let result = tokio::select! {
         result = answering => result,
-        () = cancel.notified() => return Err("Stopped: another answer started".to_owned()),
+        () = cancel.notified() => return Err(slot().why_stopped().to_owned()),
     };
     slot().done(&cancel);
     let (thread, outcome) = result?;
@@ -2679,7 +2717,7 @@ mod tests {
             let first = CardStream::begin(&panel, &slot, &made, None, "last lunch?", None).unwrap();
             let mut run = Box::pin(first.run(&threads, async {
                 first.kept(TurnKept { thread, turn });
-                first.let_go_on();
+                first.alone(true);
                 comes.await.unwrap();
                 threads.answered(turn, "On Tuesday", "m").unwrap();
                 answered("On Tuesday")
@@ -2710,6 +2748,57 @@ mod tests {
             slot.lock().unwrap().cancel_all();
         };
         assert_eq!(ended(&deleted).0, Spoken::Cancelled);
+    }
+
+    /// Spec 922 R-2 (review of PR 1413): the agent's answer that cannot be saved says so on its
+    /// card, since the engine has gone and nobody else can. Chat's own still tells the engine.
+    #[test]
+    fn spec922_an_answer_not_saved_is_told_on_its_card() {
+        use super::{CardStream, Spoken, TurnKept};
+        use crate::pill::{AnswerState, answer_card};
+        use std::task::Poll;
+        let slot = Mutex::new(super::Slot::default());
+        let made = Mutex::new(std::collections::BTreeSet::new());
+        let panel = FakePanel::new(&slot);
+        let threads = store("spec922-not-saved");
+        let end = |agent: bool| {
+            let (thread, turn) = threads.ask(None, "last lunch?", None).unwrap();
+            let stream = CardStream::begin(&panel, &slot, &made, None, "last lunch?", None);
+            let stream = stream.unwrap();
+            let mut run = Box::pin(stream.run(&threads, async {
+                stream.kept(TurnKept { thread, turn });
+                if agent {
+                    stream.alone(true);
+                }
+                // The store fails as the answer is written.
+                Err("index: disk full".to_owned())
+            }));
+            let Poll::Ready(ended) = poll(run.as_mut()) else {
+                panic!("the answer ended")
+            };
+            (ended.map(|(spoken, _)| spoken), thread)
+        };
+        let why = "The answer could not be saved".to_owned();
+        let (ended, thread) = end(true);
+        assert_eq!(ended, Ok(Spoken::Failed(why.clone())));
+        assert_eq!(
+            panel.shows(),
+            Some(answer_card(thread, "last lunch?", AnswerState::Failed(why)))
+        );
+        assert!(slot.lock().unwrap().current.is_none());
+        assert_eq!(end(false).0, Err("index: disk full".to_owned()));
+    }
+
+    /// Review of PR 1413: the page says another answer started only when one did.
+    #[test]
+    fn a_stopped_page_answer_says_why() {
+        let mut slot = super::Slot::default();
+        slot.take_page(None);
+        slot.cancel_all();
+        assert_eq!(slot.why_stopped(), "Stopped");
+        slot.take_page(None);
+        slot.take_card();
+        assert_eq!(slot.why_stopped(), "Stopped: another answer started");
     }
 
     /// Spec 922 R-2 (review of PR 1413): a request for the agent goes on in the open thread only
@@ -2886,6 +2975,20 @@ mod tests {
                 .collect::<Vec<_>>(),
             [("Q1", "A1"), ("Q2", "A2")]
         );
+        // The agent's thread sends one still being worked out too; a failed one stays out.
+        let still = |state| Turn {
+            answer: None,
+            state,
+            ..turn(2)
+        };
+        let earlier = |state| super::earlier_or_asking(vec![turn(1), still(state)], None);
+        let asking = earlier(TurnState::Asking);
+        assert_eq!(asking.len(), 2);
+        assert_eq!(
+            (asking[1].question.as_str(), asking[1].answer.as_str()),
+            ("Q2", hyperme_core::agent::request::UNANSWERED)
+        );
+        assert_eq!(earlier(TurnState::Failed).len(), 1);
         let many = super::earlier_of((1..=40).map(turn).collect(), None);
         assert_eq!(many.len(), super::MAX_TURNS - 1);
         assert_eq!(many[0].question, "Q22");

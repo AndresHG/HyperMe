@@ -4008,6 +4008,9 @@ mod tests {
         offered.push(WORK_IT_OUT.to_owned());
         assert_eq!(names(&open), offered, "only the door is new");
         host.config = Arc::new(open);
+        let models = Arc::get_mut(host.models.as_mut().unwrap());
+        models.unwrap().joined = false;
+        assert!(!door_open(&host), "no measured score");
         host.models = Err(no_commands_model(ErrorKind::Auth));
         assert!(!door_open(&host));
     }

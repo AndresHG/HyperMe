@@ -522,6 +522,8 @@ trait Disconnecting {
     fn forget_auth(&self, account: &str);
     /// Its mail threads in Chat go (spec 381 R-31), and the agent's that read it (spec 922, R-22).
     fn clear_mail(&self, account: &str);
+    /// The answers still being written stop: one may be reading the account.
+    fn stop_answers(&self);
     /// Every open Draft whose account `may` refuses ends (issue 639).
     fn end_drafts_of(&self, may: &dyn Fn(&str) -> bool);
 }
@@ -531,9 +533,11 @@ impl Disconnecting for AppHandle {
         crate::tasks::forget_auth(account);
     }
 
-    fn clear_mail(&self, account: &str) {
-        // One still being written would go on reading the account.
+    fn stop_answers(&self) {
         crate::chats::cancel_every_answer();
+    }
+
+    fn clear_mail(&self, account: &str) {
         if let Err(why) =
             crate::runtime::with_history_mut(self, |h| h.delete_account_threads(account))
         {
@@ -552,6 +556,7 @@ impl Disconnecting for AppHandle {
 /// that fails later and leaves the account in the settings (issue 639).
 fn let_go_at_once(app: &impl Disconnecting, account: &str) {
     app.forget_auth(account);
+    app.stop_answers();
     app.clear_mail(account);
     app.end_drafts_of(&|open| open != account);
 }
@@ -1512,6 +1517,9 @@ mod tests {
         fn forget_auth(&self, account: &str) {
             self.0.lock().unwrap().push(format!("forget {account}"));
         }
+        fn stop_answers(&self) {
+            self.0.lock().unwrap().push("answers stop".to_owned());
+        }
         fn clear_mail(&self, account: &str) {
             self.0.lock().unwrap().push(format!("clear {account}"));
         }
@@ -1537,6 +1545,7 @@ mod tests {
             *app.0.lock().unwrap(),
             [
                 "forget google:personal",
+                "answers stop",
                 "clear google:personal",
                 "drafts stay: google:work"
             ]

@@ -19,8 +19,8 @@ use hyperme_providers::llm::AnswersModel;
 use hyperme_providers::mcp::McpCaller;
 use tauri::AppHandle;
 
-use crate::chats::{Pending, Setup, Threads, TurnKept, setup, thread_message};
-use crate::runtime::with_history_mut;
+use crate::chats::{Pending, Setup, Threads, TurnKept, earlier_or_asking, setup, thread_message};
+use crate::runtime::{with_history, with_history_mut};
 
 /// A follow-up in the agent's thread with the switch off, or no fit model: nothing is sent, to
 /// the agent's provider or to Chat's (R-22, R-48).
@@ -70,7 +70,7 @@ pub(crate) async fn answer(
 
     let is_new = thread.is_none();
     let earlier = match thread {
-        Some(id) => app.earlier(id, except)?,
+        Some(id) => earlier_or_asking(with_history(app, |h| h.turns(id))?, except),
         None => Vec::new(),
     };
     let (thread, turn) = Threads::ask(app, thread, question, from)?;
