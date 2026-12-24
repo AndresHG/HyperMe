@@ -726,17 +726,26 @@ the newest was 2.1.355. Where this differs from the 6 December list above, this 
 - **macOS permissions [24 Dec, tested].** A program an app starts gets the app's microphone and Accessibility permissions, and so
   does what that program starts. One that is let go at its start gets neither ([result](../../docs/results/2026-12-24-child-permissions.md)). Hence:
 - **R-72 (accepted 24 December).** On macOS, HyperMe starts the agent **let go**: macOS then holds the agent, not HyperMe, to answer for itself and for
-  what it starts. The runner does it at the start and, before it writes anything of the task, asks macOS who answers for the agent. If the call is
-  missing, fails, or the answer is not the agent itself, the run ends there, nothing of the task was given, and the card says: "Deep tasks can't
-  start safely on this version of macOS, so nothing was started." There is no setting to go on without.
+  what it starts. The runner starts it held, so nothing of it has run, and asks macOS who answers for it. Only when the answer is the agent itself
+  is it written down (R-43), let run and given the task. If either call is missing, one fails, or the answer is anything else, it is ended without
+  having run, and the card says: "Deep tasks can't start safely on this version of macOS, so nothing was started." There is no setting to go on
+  without. Every start of the agent's program goes this way, the question for its version and, later, for its sign-in included. It gets the run's
+  own environment and nothing of HyperMe's (R-10). The answer says who is asked, not what macOS then allows: that is what AC-88 checks, on the
+  macOS the hosted Macs have. A new major version is checked only once the job's image is changed to it, so users may have it first.
   The call is `responsibility_spawnattrs_setdisclaim`, which Apple does not document; Chromium, Firefox and LLDB use it. Should Apple take it away, the
   way left is a launchd job, which was not tested and needs a file per run and other means to pass the pipes and stop the group.
 - **AC-87 (S, slice 4).** The runner's own start gives a program that answers for itself, and so does what that program starts, with its pipes, group,
-  folder, environment and exit as before. With the call missing, failing or without effect, the run does not start and says so. (R-72)
+  folder, environment and exit as before; a program started the ordinary way in the same test does not. With the call missing, failing or without
+  effect, nothing of the program runs and the run says so. (R-72)
 - **AC-88 (hosted Mac, slice 4; and every night).** The real runner, inside a bundle that holds the microphone and Accessibility permissions, starts an
-  agent that starts a server: neither has either permission, while the same two started the ordinary way have both, so the check can fail. The same
+  agent that starts a server: neither has either permission, while the same two started the ordinary way have both, so the check can fail. No answer
+  from a checker counts as a failure, never as "no permission". The agent's file is named by a version number, as an installed one may be. The same
   run records what the user would see: whether macOS asks for the microphone, in whose name, with a picture; and whether an agent
   that was let go can read a project in Documents and on the Desktop, or macOS asks first. (R-72)
+- **Its design's review (24 December 2026).** One short architect pass in a clean context: FIX FIRST, the decision not reopened. All taken: the
+  program is held before it is asked about, its environment is the run's, one start for every use, a cut argument is an error, the check's record
+  covers the new file, and the two criteria above. Open: an unanswered question of macOS can hold an agent until the time limit, and the card must
+  not call that the agent's failure (slice 6); whether the keychain sign-in is unaffected is seen in the first real run.
 - **`--bare`** "will become the default for `-p` in a future release" [headless] still stands, and reads only
   an API key.
 - **Sign-in on this Mac:** `claude auth status --json` says `loggedIn: false`. The desktop app's login is
