@@ -516,7 +516,7 @@ impl MeetingStore for SqliteMeetingStore {
             .prepare(
                 "SELECT id FROM meeting m WHERE ended_ms IS NOT NULL AND EXISTS
                     (SELECT 1 FROM meeting_step WHERE meeting = m.id AND by_itself
-                       AND state IN ('waiting', 'cut_off'))
+                       AND state IN ('waiting', 'running', 'cut_off'))
                  ORDER BY started_ms DESC, id",
             )
             .and_then(|mut found| found.query_map([], |r| r.get(0).map(MeetingId))?.collect())

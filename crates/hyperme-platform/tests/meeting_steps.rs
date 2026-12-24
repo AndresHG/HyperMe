@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use hyperme_core::config::{Config, DEFAULT_CONFIG, ResolvedTask};
 use hyperme_core::llm::{End, Event, LanguageModel, Message, Request};
@@ -13,8 +14,8 @@ use hyperme_core::meeting_steps::{
     Heard, MeetingReader, Pieces, Pressed, Steps, StepsHost, by_themselves,
 };
 use hyperme_core::meeting_store::{
-    MeetingCleanup, MeetingId, MeetingStore, NewMeeting, Service, StartedBy, Step, StepState,
-    TurnSide,
+    MeetingCleanup, MeetingId, MeetingStore, NewMeeting, NewTurn, Saved, Service, StartedBy, Step,
+    StepState, TurnSide,
 };
 use hyperme_core::traits::{Error, ErrorKind};
 use hyperme_platform::meeting_store::SqliteMeetingStore;
@@ -39,6 +40,9 @@ fn broken() -> Error {
         message: "gone".into(),
     }
 }
+
+/// A piece of sound that is an error of its source.
+const CUT: &str = "!";
 
 /// What one piece of fake sound says: its samples are the bytes of the words.
 fn piece(words: &str) -> Vec<i16> {
@@ -75,12 +79,15 @@ impl MeetingReader for Reader {
             if self.fails.load(Ordering::SeqCst) {
                 return Err(broken());
             }
-            let words = piece?.iter().map(|s| *s as u8 as char).collect();
-            on_heard(Heard {
-                start_ms: at,
-                end_ms: at + 1_000,
-                words,
-            });
+            let words: String = piece?.iter().map(|s| *s as u8 as char).collect();
+            for (settled, words) in [(false, "so far".to_owned()), (true, words)] {
+                on_heard(Heard {
+                    start_ms: at,
+                    end_ms: at + 1_000,
+                    words,
+                    settled,
+                });
+            }
             at += 1_000;
         }
         Ok(())
@@ -123,7 +130,12 @@ impl StepsHost for Host {
         Ok(self.0.sound.lock().unwrap().get(&side).map(|all| {
             let (to, pieces) = mpsc::channel(8);
             for words in all {
-                to.try_send(Ok(piece(words))).unwrap();
+                let next = if *words == CUT {
+                    Err(broken())
+                } else {
+                    Ok(piece(words))
+                };
+                to.try_send(next).unwrap();
             }
             pieces
         }))
@@ -242,6 +254,13 @@ impl Place {
 
     /// A closed meeting, whose card named Groq.
     fn meeting(&self, cleanup: MeetingCleanup, by_themselves: &[Step]) -> MeetingId {
+        let id = self.recorded(cleanup, by_themselves);
+        self.store.end(&id, 8_000).unwrap();
+        id
+    }
+
+    /// One that is still recorded.
+    fn recorded(&self, cleanup: MeetingCleanup, by_themselves: &[Step]) -> MeetingId {
         let start = NewMeeting {
             started_ms: 1_000,
             utc_offset_min: 60,
@@ -253,9 +272,7 @@ impl Place {
                 endpoint: GROQ.into(),
             }),
         };
-        let id = self.store.create(&start, by_themselves).unwrap();
-        self.store.end(&id, 8_000).unwrap();
-        id
+        self.store.create(&start, by_themselves).unwrap()
     }
 
     fn whole(&self) -> MeetingId {
@@ -347,8 +364,8 @@ async fn the_sound_waits_for_the_recognizer() {
     assert_eq!(place.state(&id, Step::Notes), Some(Done));
 }
 
-/// AC-16: a side with no file does not take the other's words; no file at all is a failure, and
-/// silence is not. With no words nobody is asked for notes.
+/// AC-16: a side with no file or no words does not take the other's; a sound that breaks off and no
+/// file at all are failures, and silence is not. With no words nobody is asked for notes.
 #[tokio::test]
 async fn a_side_missing_or_silent() {
     let place = Place::new("sides");
@@ -359,6 +376,18 @@ async fn a_side_missing_or_silent() {
     let one = place.meeting(Cloud, &[Step::Read]);
     place.steps.after(&one).await.unwrap();
     assert_eq!(place.words(&one), [(TurnSide::Them, "Hello".to_owned())]);
+
+    sound(&[(TurnSide::Me, vec![]), (TurnSide::Them, vec!["Hello"])]);
+    let quiet = place.meeting(Cloud, &[Step::Read]);
+    place.steps.after(&quiet).await.unwrap();
+    assert_eq!(place.words(&quiet), [(TurnSide::Them, "Hello".to_owned())]);
+    assert_eq!(place.state(&quiet, Step::Read), Some(Done));
+
+    sound(&[(TurnSide::Me, vec![REPORT, CUT])]);
+    let cut = place.whole();
+    assert_eq!(place.steps.after(&cut).await, Err(broken()));
+    assert_eq!(place.state(&cut, Step::Read), Some(Failed));
+    assert!(place.words(&cut).is_empty(), "half is not shown as whole");
 
     sound(&[]);
     let none = place.whole();
@@ -517,18 +546,32 @@ async fn one_run_at_a_time() {
 #[tokio::test]
 async fn with_the_switch_off_nothing_is_sent() {
     let mut place = Place::new("switch");
-    let off = place.meeting(Cloud, &by_themselves(|_| false));
-    place.steps.after(&off).await.unwrap();
+    let turned_off = place.recorded(Cloud, &by_themselves(|_| true));
+    let switch = |id: &MeetingId, on| place.store.set_by_itself(id, Step::Notes, on).unwrap();
+    assert!(switch(&turned_off, false));
+    let setting_off = place.recorded(Cloud, &by_themselves(|_| false));
+    let turned_on = place.recorded(Cloud, &by_themselves(|_| false));
+    assert!(switch(&turned_on, true));
+    let all = [&turned_off, &setting_off, &turned_on];
+    for id in all {
+        place.store.end(id, 8_000).unwrap();
+        place.steps.after(id).await.unwrap();
+    }
     place.relaunch();
     place.steps.left().await.unwrap();
-    assert_eq!(place.state(&off, Step::Read), Some(Done));
-    assert!(place.asked().is_empty());
-
-    let on = place.whole();
-    place.steps.left().await.unwrap();
-    assert_eq!(place.state(&on, Step::Notes), Some(Done));
-    assert_eq!(place.state(&off, Step::Notes), None);
+    for id in all {
+        assert_eq!(place.state(id, Step::Read), Some(Done));
+    }
+    assert_eq!(place.state(&turned_on, Step::Notes), Some(Done));
     assert_eq!(place.asked().len(), 1);
+
+    for (n, id) in [&turned_off, &setting_off].into_iter().enumerate() {
+        assert_eq!(place.state(id, Step::Notes), None);
+        let pressed = place.steps.make_notes(id, &place.button(id)).await;
+        assert_eq!(pressed, Ok(Pressed::Ran));
+        assert_eq!(place.state(id, Step::Notes), Some(Done));
+        assert_eq!(place.asked().len(), 2 + n);
+    }
 }
 
 /// AC-38: at the launch after a crash, what ran by itself goes on; what came from a press has
@@ -582,4 +625,106 @@ async fn a_correction_in_the_middle() {
     assert_eq!(place.state(&id, Step::Notes), Some(Failed));
     place.steps.left().await.unwrap();
     assert_eq!(place.asked().len(), 3);
+}
+
+/// AC-21: a service that never answers fails the notes, which can then be asked for again.
+#[tokio::test(start_paused = true)]
+async fn a_service_that_never_answers() {
+    let place = Place::new("no-answer");
+    let id = place.whole();
+    *place.app.gate.lock().unwrap() = Some(Arc::new(Notify::new()));
+    let hour = Duration::from_secs(3_600);
+    let ended = tokio::time::timeout(hour, place.steps.after(&id)).await;
+    assert!(ended.expect("it ends by itself").is_err());
+    assert_eq!(place.state(&id, Step::Notes), Some(Failed));
+
+    *place.app.gate.lock().unwrap() = None;
+    let pressed = place.steps.make_notes(&id, &place.button(&id)).await;
+    assert_eq!(pressed, Ok(Pressed::Ran));
+    assert_eq!(place.state(&id, Step::Notes), Some(Done));
+}
+
+/// AC-38: notes that ran by themselves and were cut, by a crash or because their run was dropped
+/// in a HyperMe that goes on, are made.
+#[tokio::test(start_paused = true)]
+async fn notes_that_were_cut_are_made() {
+    for crash in [true, false] {
+        let mut place = Place::new(&format!("cut-{crash}"));
+        let id = place.whole();
+        *place.app.gate.lock().unwrap() = Some(Arc::new(Notify::new()));
+        let second = Duration::from_secs(1);
+        let cut = tokio::time::timeout(second, place.steps.after(&id)).await;
+        assert!(cut.is_err(), "it was still running");
+        *place.app.gate.lock().unwrap() = None;
+        if crash {
+            place.relaunch();
+        }
+        place.steps.left().await.unwrap();
+        assert_eq!(place.state(&id, Step::Notes), Some(Done), "crash: {crash}");
+        assert_eq!(place.asked().len(), 2);
+    }
+}
+
+/// AC-21: a second reading that fails or is cut does not lock the notes out when the first one has
+/// the words. By themselves they wait while the sound is there to be read again; the press does not.
+#[tokio::test]
+async fn the_first_reading_is_enough_when_no_other_can_come() {
+    for cut in [false, true] {
+        let mut place = Place::new(&format!("first-{cut}"));
+        let by_itself = place.whole();
+        let pressed = place.meeting(Cloud, &[Step::Read]);
+        place.reader.fails.store(true, Ordering::SeqCst);
+        for id in [&by_itself, &pressed] {
+            let begin = || {
+                let run = place.store.begin(id, Step::Read, "s", "m", true, 1);
+                run.unwrap().unwrap()
+            };
+            let first = [NewTurn {
+                side: TurnSide::Me,
+                start_ms: 0,
+                end_ms: 1_000,
+                words: REPORT.into(),
+            }];
+            let saved = place.store.save_reading(&begin(), "en-US", &first);
+            assert_eq!(saved, Ok(Saved::Yes));
+            if cut {
+                let _cut = begin();
+            } else {
+                assert_eq!(place.steps.read_again(id).await, Err(broken()));
+            }
+        }
+        if cut {
+            place.relaunch();
+        }
+        let button = place.button(&pressed);
+        let press = place.steps.make_notes(&pressed, &button).await;
+        assert_eq!(press, Ok(Pressed::Ran), "cut: {cut}");
+        assert_eq!(place.asked().len(), 1);
+
+        if !cut {
+            place.steps.left().await.unwrap();
+            assert_eq!(place.asked().len(), 1, "a reading can still be done");
+        }
+        place.store.remove_sound(&by_itself).unwrap();
+        place.steps.left().await.unwrap();
+        let state = place.state(&by_itself, Step::Notes);
+        assert_eq!(state, Some(Done), "cut: {cut}");
+        assert_eq!(place.asked().len(), 2);
+    }
+}
+
+/// AC-21: a meeting deleted while its notes are written is in no other request, and nothing of it
+/// comes back.
+#[tokio::test]
+async fn a_deletion_in_the_middle() {
+    let place = Place::new("deleted");
+    *place.app.answer.lock().unwrap() = Ok(LOST);
+    let id = place.whole();
+    let (store, of) = (place.store.clone(), id.clone());
+    place.meanwhile(move || store.delete(&of, 9_000).unwrap());
+    place.steps.after(&id).await.unwrap();
+    assert_eq!(place.asked().len(), 1);
+    assert_eq!(place.store.meeting(&id), Ok(None));
+    assert!(place.store.items(&id).unwrap().is_empty());
+    assert!(place.store.steps(&id).unwrap().is_empty());
 }

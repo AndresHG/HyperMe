@@ -8,11 +8,16 @@
 //! with the settings and the words of that moment.
 //!
 //! Cleaning the text is not built: a [`Step::Clean`] that waits is passed over.
+//!
+//! Known, and left so:
+//! - An error on one side fails the whole reading: half a call is not shown as the whole one.
+//! - Whether a service may read by itself is asked only when the notes are about to run, so until
+//!   then they wait, also when no service may.
 
 use std::collections::HashSet;
 use std::future::Future;
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use time::{Date, OffsetDateTime, UtcOffset};
 use tokio::sync::mpsc;
@@ -26,6 +31,9 @@ use crate::meeting_store::{
     StepState, Turn, TurnSide,
 };
 use crate::traits::{Error, ErrorKind};
+
+/// How long a service may take to answer one request, before the notes end as failed.
+const LONGEST_ANSWER: Duration = Duration::from_secs(10 * 60);
 
 /// A step the user can choose (R-55).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -61,6 +69,9 @@ pub struct Heard {
     pub start_ms: i64,
     pub end_ms: i64,
     pub words: String,
+    /// `false` while the reader may still change them: the next ones for this stretch take their
+    /// place. Live text shows them; nothing keeps them.
+    pub settled: bool,
 }
 
 /// Turns sound into words on this Mac, never anywhere else (R-26).
@@ -72,7 +83,8 @@ pub trait MeetingReader: Send + Sync {
     /// Whether what it needs for this language (as in `es-ES`) is on the Mac.
     fn ready(&self, language: &str) -> impl Future<Output = Result<bool, Error>> + Send;
 
-    /// Reads one side to its end. `on_heard` gets each stretch once, when its words are final.
+    /// Reads one side to its end. `on_heard` gets each stretch once with its settled words, and
+    /// before that, from a reader for live text, as often as they change.
     fn read(
         &self,
         language: &str,
@@ -87,7 +99,8 @@ pub trait StepsHost: Send + Sync {
 
     /// The settings of this moment.
     fn config(&self) -> Result<Arc<Config>, Error>;
-    /// The model of exactly this service, with its key and no fallback.
+    /// The model of exactly this service, with its key and no fallback. No real one before issue
+    /// 1407: the HTTP client must not take a proxy from the environment for a server on this Mac.
     fn model(&self, task: &ResolvedTask) -> Result<Self::Model, Error>;
     /// The user's name.
     fn me(&self) -> String;
@@ -107,19 +120,33 @@ pub enum Pressed {
     /// Another service, or none, would read now. Nothing was sent; the page asks
     /// [`who_may_read`] for the button of now.
     OtherButton,
-    /// For the notes, a reading with words; for the reading, a closed meeting with its sound.
+    /// For the notes, no reading yet, or it is being done; for the reading, no closed meeting or
+    /// no sound.
     NothingToRead,
     /// The language's model is not on this Mac yet (R-26).
     NoRecognizer,
 }
 
 /// Runs the steps. One for the whole app, since it knows which are running.
+///
+/// Whoever calls [`Steps::after`] or [`Steps::make_notes`] spawns it, not tied to the page: a run
+/// that is dropped is cut off, and one that came from a press shows as running until the next
+/// launch.
 #[derive(Debug)]
 pub struct Steps<S, R, H> {
     store: Arc<S>,
     reader: Arc<R>,
     host: H,
     running: Mutex<HashSet<(MeetingId, Step)>>,
+}
+
+/// What the notes have to be made from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Words {
+    Some,
+    /// It was read and nobody spoke.
+    None,
+    NotYet,
 }
 
 /// While it lives, nobody else runs this step of this meeting.
@@ -179,7 +206,16 @@ impl<S: MeetingStore, R: MeetingReader, H: StepsHost> Steps<S, R, H> {
 
     /// The user pressed Make notes, on the page that showed `button` (R-28).
     pub async fn make_notes(&self, id: &MeetingId, button: &Button) -> Result<Pressed, Error> {
-        if self.state(id, Step::Read)? != Some(StepState::Done) {
+        // A reading that failed after one that did not leaves the words of the first.
+        let has_words = match self.state(id, Step::Read)? {
+            Some(StepState::Done) => true,
+            Some(StepState::Failed | StepState::CutOff) => self
+                .store
+                .meeting(id)?
+                .is_some_and(|meeting| meeting.reading.is_some()),
+            _ => false,
+        };
+        if !has_words {
             return Ok(Pressed::NothingToRead);
         }
         let Some(_claim) = self.claim(id, Step::Notes) else {
@@ -203,11 +239,11 @@ impl<S: MeetingStore, R: MeetingReader, H: StepsHost> Steps<S, R, H> {
             if !self.due(id, step)? {
                 return Ok(true);
             }
-            let done = match (step, self.state(id, Step::Read)?) {
+            let done = match (step, self.words_for_notes(id)?) {
                 (Step::Read, _) => self.read(id).await?,
-                (_, Some(StepState::Done)) => self.notes(id, None).await?,
-                (_, Some(StepState::Empty)) => self.no_notes(id)?,
-                _ => return Ok(true),
+                (_, Words::Some) => self.notes(id, None).await?,
+                (_, Words::None) => self.no_notes(id)?,
+                (_, Words::NotYet) => return Ok(true),
             };
             return Ok(done == Pressed::Ran);
         }
@@ -227,16 +263,43 @@ impl<S: MeetingStore, R: MeetingReader, H: StepsHost> Steps<S, R, H> {
         Ok(self.line(id, step)?.is_some_and(|line| line.by_itself))
     }
 
-    /// Whether it runs by itself, was not run, and has what it needs: the notes wait for a reading.
+    /// Whether it runs by itself, has not ended, and has what it needs. One written down as running
+    /// counts: if somebody does run it, they hold its [`Claim`]; if not, its run was dropped.
     fn due(&self, id: &MeetingId, step: Step) -> Result<bool, Error> {
         let left = self.line(id, step)?.is_some_and(|line| {
-            line.by_itself && matches!(line.state, StepState::Waiting | StepState::CutOff)
+            let ended = matches!(
+                line.state,
+                StepState::Done | StepState::Empty | StepState::Failed
+            );
+            line.by_itself && !ended
         });
-        let was_read = || {
-            let state = self.state(id, Step::Read)?;
-            Ok(matches!(state, Some(StepState::Done | StepState::Empty)))
-        };
-        Ok(left && (step == Step::Read || was_read()?))
+        if !left {
+            return Ok(false);
+        }
+        Ok(match step {
+            Step::Read => !self.last_reading(id)?,
+            _ => self.words_for_notes(id)? != Words::NotYet,
+        })
+    }
+
+    /// Whether the reading shown is the last one there can be: its sound is gone.
+    fn last_reading(&self, id: &MeetingId) -> Result<bool, Error> {
+        let meeting = self.store.meeting(id)?;
+        Ok(meeting.is_some_and(|m| m.sound == Sound::Gone && m.reading.is_some()))
+    }
+
+    /// The words that notes made by themselves would use. They wait while a reading can be done.
+    fn words_for_notes(&self, id: &MeetingId) -> Result<Words, Error> {
+        Ok(match self.state(id, Step::Read)? {
+            Some(StepState::Done) => Words::Some,
+            Some(StepState::Empty) => Words::None,
+            Some(StepState::Waiting | StepState::Failed | StepState::CutOff)
+                if self.last_reading(id)? =>
+            {
+                Words::Some
+            }
+            _ => Words::NotYet,
+        })
     }
 
     fn claim(&self, id: &MeetingId, step: Step) -> Option<Claim<'_>> {
@@ -250,13 +313,13 @@ impl<S: MeetingStore, R: MeetingReader, H: StepsHost> Steps<S, R, H> {
     }
 
     async fn read(&self, id: &MeetingId) -> Result<Pressed, Error> {
+        // The text of before stays good when its sound is gone.
+        if self.last_reading(id)? {
+            return Ok(Pressed::NothingToRead);
+        }
         let Some(meeting) = self.store.meeting(id)? else {
             return Ok(Pressed::NothingToRead);
         };
-        // The text of before stays good when its sound is gone.
-        if meeting.sound == Sound::Gone && meeting.reading.is_some() {
-            return Ok(Pressed::NothingToRead);
-        }
         let language = &meeting.start.language;
         if !self.reader.ready(language).await? {
             return Ok(Pressed::NoRecognizer);
@@ -289,6 +352,9 @@ impl<S: MeetingStore, R: MeetingReader, H: StepsHost> Steps<S, R, H> {
             };
             files += 1;
             let mut keep = |heard: Heard| {
+                if !heard.settled {
+                    return;
+                }
                 turns.push(NewTurn {
                     side,
                     start_ms: heard.start_ms,
@@ -439,7 +505,15 @@ impl<S: MeetingStore, R: MeetingReader, H: StepsHost> LanguageModel for Guarded<
         if self.steps.store.turns(self.id)? != self.turns {
             return Err(failed("the text has changed"));
         }
-        self.model.stream(request, on_event).await
+        let answer = self.model.stream(request, on_event);
+        tokio::time::timeout(LONGEST_ANSWER, answer)
+            .await
+            .unwrap_or_else(|_| {
+                Err(Error {
+                    kind: ErrorKind::Network,
+                    message: format!("{} did not answer in time", self.model.provider()),
+                })
+            })
     }
 
     fn forces_call(&self, request: &Request<'_>) -> bool {
