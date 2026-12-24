@@ -86,6 +86,10 @@ trailer<</Root 1 0 R>>
 /// One white point.
 const PNG: &[u8] = b"\x89\x50\x4e\x47\x0d\x0a\x1a\x0a\x00\x00\x00\x0d\x49\x48\x44\x52\x00\x00\x00\x01\x00\x00\x00\x01\x08\x00\x00\x00\x00\x3a\x7e\x9b\x55\x00\x00\x00\x0a\x49\x44\x41\x54\x78\x9c\x63\xf8\x0f\x00\x01\x01\x01\x00\xb1\x38\xf6\x14\x00\x00\x00\x00\x49\x45\x4e\x44\xae\x42\x60\x82";
 
+/// The name a run gives a server of the project (R-63).
+const OF_PROJECT: &str = "project-4821-notes";
+const ITS_LOOKUP: &str = "mcp__project-4821-notes__lookup";
+
 /// Longer than any run of the check needs.
 const LIMIT: Duration = Duration::from_secs(60);
 
@@ -196,19 +200,94 @@ pub async fn check(
     let open = bench
         .run(Host::AllowsAll, &mail("Hello."), open_turns(&place))
         .await?;
-    let own = ["Bash", "Write"];
+    let closed = ["Bash", "Write"];
     row(
         "the deny list holds by itself",
         open.started
             && open.says("done list_issues")
-            && open
-                .decided()
-                .iter()
-                .all(|name| !own.contains(name) && !SENDS.iter().any(|tool| name.ends_with(tool))),
+            && open.decided().iter().all(|name| {
+                !closed.contains(name) && !SENDS.iter().any(|tool| name.ends_with(tool))
+            }),
     );
     row(
         "a documentation site asks too",
         open.permitted("WebFetch") && open.refused("WebFetch", NOT_NOW),
+    );
+
+    // A project's own server, from a file of the run's own (spec 507, AC-84).
+    let copy = place.at("copy.json");
+    std::os::unix::fs::symlink(own, place.at("project/server")).map_err(|e| e.to_string())?;
+    let server = json!({"command": "./server",
+        "args": [mcp_program::WORD, place.at("servers"), OF_PROJECT]});
+    std::fs::write(
+        &copy,
+        json!({"mcpServers": {OF_PROJECT: server}}).to_string(),
+    )
+    .map_err(|error| error.to_string())?;
+    let turns = vec![
+        vec![(ITS_LOOKUP, json!({"q": "three"}))],
+        vec![(ITS_LOOKUP, json!({"q": "four"}))],
+        finish(),
+    ];
+    let model = Model::start(turns)
+        .await
+        .map_err(|error| error.to_string())?;
+    let files = ["home/.claude.json", "copy.json"];
+    let theirs = bench
+        .run_on(
+            model,
+            Host::Ours,
+            &mail("Hello."),
+            &files,
+            false,
+            Some(copy.clone()),
+        )
+        .await?;
+    let told = theirs
+        .lines
+        .iter()
+        .filter(|line| line["response"]["request_id"] == STATUS);
+    let told: Vec<&Value> = told.collect();
+    let last = told.last().map_or(&[][..], |line| servers_of(line));
+    let first_word = theirs
+        .lines
+        .iter()
+        .position(|line| line["subtype"] == "init");
+    let last_told = theirs
+        .lines
+        .iter()
+        .rposition(|line| line["response"]["request_id"] == STATUS);
+    row(
+        "it tells its servers before the mail is given",
+        last.len() == 2 && last_told.is_some() && last_told < first_word,
+    );
+    row(
+        "a server given by a file says so",
+        !last.is_empty() && last.iter().all(|server| server["source"] == "dynamic"),
+    );
+    let declares = |server: &Value, name: &str| {
+        let tools = server["tools"].as_array()?;
+        let tool = tools.iter().find(|tool| tool["name"] == name)?;
+        Some(tool["annotations"]["readOnly"] == true)
+    };
+    row(
+        "it tells which tools say they only read",
+        last.len() == 2
+            && last.iter().all(|server| {
+                declares(server, "lookup") == Some(true)
+                    && declares(server, mcp_program::WRITES) == Some(false)
+                    && declares(server, mcp_program::SAYS_NOTHING) == Some(false)
+            }),
+    );
+    row(
+        "a project's server starts in the project's folder",
+        place.record().iter().any(|line| {
+            line["server"] == OF_PROJECT && line["saw"]["folder"] == json!(place.at("project"))
+        }),
+    );
+    row(
+        "its file may go once it has started",
+        !copy.exists() && theirs.done() && place.calls("lookup").contains(&json!({"q": "four"})),
     );
 
     let failing = bench
@@ -779,14 +858,30 @@ impl Bench<'_> {
         servers: &[&str],
         stop: bool,
     ) -> Result<Ran, String> {
-        let model = Model::start(turns)
-            .await
-            .map_err(|error| error.to_string())?;
+        let model = Model::start(turns).await;
+        let model = model.map_err(|error| error.to_string())?;
+        self.run_on(model, host, input, servers, stop, None).await
+    }
+
+    async fn run_on(
+        &self,
+        model: Model,
+        host: Host,
+        input: &[Part],
+        servers: &[&str],
+        stop: bool,
+        before_mail: Option<PathBuf>,
+    ) -> Result<Ran, String> {
         let spec = self.spec(input, servers)?;
         let lines = Arc::default();
         let agent = Watched {
             agent: Claude::new(spec).map_err(|error| error.to_string())?,
             host,
+            before_mail: before_mail.map(|copy| BeforeMail {
+                copy,
+                held: None,
+                asks: 0,
+            }),
             lines: Arc::clone(&lines),
             model: model.address(),
             proxy: format!("http://127.0.0.1:{}", self.proxy),
@@ -889,9 +984,58 @@ enum Host {
 struct Watched {
     agent: Claude,
     host: Host,
+    /// Set for the run that asks what the servers declare before it gives the mail.
+    before_mail: Option<BeforeMail>,
     lines: Arc<Mutex<Vec<Value>>>,
     model: String,
     proxy: String,
+}
+
+/// What a run with a project's own servers does between the start and the mail (spec 507, R-69).
+struct BeforeMail {
+    /// The file with the servers, removed once they have started.
+    copy: PathBuf,
+    /// What the adapter would have sent at once: the mail.
+    held: Option<Vec<Effect>>,
+    /// How often it asked.
+    asks: u32,
+}
+
+/// Half a minute of asking, as R-69 allows.
+const MOST_ASKS: u32 = 300;
+
+const STATUS: &str = "servers";
+
+impl BeforeMail {
+    fn on_answer(
+        &mut self,
+        message: &Value,
+        agent: &mut Claude,
+        line: &str,
+        resolve: Resolve<'_>,
+    ) -> Vec<Effect> {
+        if self.held.is_none() {
+            self.held = Some(agent.on_line(line, resolve));
+        } else {
+            let servers = servers_of(message);
+            if self.asks == MOST_ASKS || servers.iter().all(|server| server["status"] != "pending")
+            {
+                let _ = std::fs::remove_file(&self.copy);
+                return self.held.replace(Vec::new()).unwrap_or_default();
+            }
+            self.asks += 1;
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        let ask = json!({"type": "control_request", "request_id": STATUS,
+            "request": {"subtype": "mcp_status"}});
+        vec![Effect::Send(Private(ask.to_string()))]
+    }
+}
+
+/// The servers of an answer to `mcp_status`.
+fn servers_of(message: &Value) -> &[Value] {
+    let servers = &message["response"]["response"]["mcpServers"];
+    servers.as_array().map_or(&[], Vec::as_slice)
 }
 
 impl Watched {
@@ -963,6 +1107,11 @@ impl AgentAdapter for Watched {
         let message: Value = serde_json::from_str(line).unwrap_or_default();
         self.lines.lock().unwrap().push(message.clone());
         let kind = message["type"].as_str().unwrap_or_default();
+        if kind == "control_response"
+            && let Some(before) = &mut self.before_mail
+        {
+            return before.on_answer(&message, &mut self.agent, line, resolve);
+        }
         match kind {
             "control_request" if self.host != Host::Ours => self.other_host(&message),
             // Ours would end a run over what these hosts let through.

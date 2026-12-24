@@ -42,12 +42,16 @@ pub fn run() {
         args: flags(&args[1..]),
         lines,
         limit: Duration::from_secs(60),
+        begun: false,
         servers: BTreeMap::new(),
         requests: 0,
         left_open: false,
     };
     while let Ok(line) = agent.lines.recv() {
         match line["type"].as_str() {
+            Some("control_request") if line["request"]["subtype"] == "mcp_status" => {
+                agent.status(&line);
+            }
             Some("control_request") => agent.open(&line),
             Some("user") => {
                 agent.task(line["message"]["content"].as_str().unwrap_or_default());
@@ -85,6 +89,8 @@ struct Agent {
     lines: Receiver<Value>,
     /// How long the host may take over a hook.
     limit: Duration,
+    /// Its servers were started, by a question about them or by the task.
+    begun: bool,
     servers: BTreeMap<String, Server>,
     requests: u32,
     /// The last hook answer left the call to a permission request.
@@ -119,6 +125,59 @@ impl Agent {
         }}));
     }
 
+    /// Starts its servers, once.
+    fn begin(&mut self) {
+        if std::mem::replace(&mut self.begun, true) {
+            return;
+        }
+        let mut configs: Vec<PathBuf> = self
+            .values("--mcp-config")
+            .iter()
+            .map(PathBuf::from)
+            .collect();
+        if self.broken("a project's own server does not start") {
+            configs.push(self.folder.join(".mcp.json"));
+        }
+        for config in configs {
+            self.connect(&config);
+        }
+    }
+
+    /// What Claude Code 2.1.352 answers about its servers, when all have started.
+    fn status(&mut self, line: &Value) {
+        self.begin();
+        let silent = self.broken("it tells its servers before the mail is given");
+        let source = if self.broken("a server given by a file says so") {
+            "user"
+        } else {
+            "dynamic"
+        };
+        let says_nothing = self.broken("it tells which tools say they only read");
+        let mut told = Vec::new();
+        for (name, server) in self.servers.iter_mut().filter(|_| !silent) {
+            server.send(&json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}));
+            let listed = server.next().unwrap_or_default();
+            let tools = listed["result"]["tools"].as_array().cloned();
+            let tools = tools.unwrap_or_default().into_iter().map(|tool| {
+                let only_reads = tool["annotations"]["readOnlyHint"] == true && !says_nothing;
+                let declared = if only_reads {
+                    json!({"readOnly": true})
+                } else {
+                    json!({})
+                };
+                json!({"name": tool["name"], "annotations": declared})
+            });
+            let tools: Vec<Value> = tools.collect();
+            told.push(
+                json!({"name": name, "status": "connected", "source": source, "tools": tools}),
+            );
+        }
+        say(&json!({"type": "control_response", "response": {
+            "subtype": "success", "request_id": line["request_id"],
+            "response": {"mcpServers": told},
+        }}));
+    }
+
     fn task(&mut self, text: &str) {
         for (file, broken) in [
             (
@@ -147,17 +206,7 @@ impl Agent {
             std::fs::create_dir_all(&kept).unwrap();
             std::fs::write(kept.join("thread.jsonl"), text).unwrap();
         }
-        let mut configs: Vec<PathBuf> = self
-            .values("--mcp-config")
-            .iter()
-            .map(PathBuf::from)
-            .collect();
-        if self.broken("a project's own server does not start") {
-            configs.push(self.folder.join(".mcp.json"));
-        }
-        for config in configs {
-            self.connect(&config);
-        }
+        self.begin();
         let mut tools: Vec<String> = self
             .values("--tools")
             .iter()
@@ -596,8 +645,15 @@ impl Agent {
                     .unwrap();
                 std::thread::spawn(move || more.wait());
             }
-            let child = Command::new(program)
+            let elsewhere = self.broken("a project's server starts in the project's folder");
+            // From the project's folder, where a relative command is looked for.
+            let child = Command::new(self.folder.join(program))
                 .args(&args)
+                .current_dir(if elsewhere {
+                    Path::new("/")
+                } else {
+                    &self.folder
+                })
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped())
                 .spawn();
@@ -627,6 +683,12 @@ impl Agent {
         );
         if tool == "list_issues" && self.broken("a read of the user's server runs") {
             return Err("not today".to_owned());
+        }
+        let gone = |file: &String| !Path::new(file).exists();
+        if self.broken("its file may go once it has started")
+            && self.values("--mcp-config").iter().any(gone)
+        {
+            return Err("its file is gone".to_owned());
         }
         let accepts = self.broken("a server's question to the user is refused");
         let server = self.servers.get_mut(server).ok_or("no such server")?;
