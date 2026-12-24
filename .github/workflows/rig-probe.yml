@@ -42,6 +42,9 @@ jobs:
       - uses: actions/checkout@v4
       - name: System sound, two devices, who uses the microphone, Apple's recognizer
         run: bash rig/probe/meet/run-meet.sh "$RUNNER_TEMP/meet"
+      - name: The permission after an update
+        if: always()
+        run: bash rig/probe/meet/run-updates.sh "$RUNNER_TEMP/meet"
       - name: Safari, Chrome and Firefox in a call
         if: always()
         run: bash rig/probe/meet/run-browsers.sh "$RUNNER_TEMP/meet"
