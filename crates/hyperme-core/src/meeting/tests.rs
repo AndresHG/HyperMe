@@ -299,6 +299,24 @@ fn a_late_yes_starts_nothing() {
     }
 }
 
+/// R-4: a yes meant for an old card is not a yes to the one that is up.
+#[test]
+fn a_yes_to_an_old_card() {
+    let mut rig = Rig::new();
+    rig.at(s(1), Event::Ask { app: None });
+    let card = rig.id();
+    rig.at(s(2), Event::No(card));
+    rig.at(s(3), Event::Ask { app: None });
+    rig.at(
+        s(4),
+        Event::Yes {
+            card,
+            kind: Kind::Call,
+        },
+    );
+    assert_eq!((rig.opened, rig.meeting.state()), (0, State::Asked));
+}
+
 /// R-6: a room opens the microphone only.
 #[test]
 fn a_room_is_the_microphone_only() {
@@ -348,6 +366,7 @@ fn closing_table() {
             until: s(18),
         },
     );
+    rig.read(s(600), Cause::Check);
     rig.at(s(617), Event::Tick);
     assert_eq!(rig.card, None);
     rig.at(s(618), Event::Tick);
@@ -358,6 +377,7 @@ fn closing_table() {
     // The other side has been silent for 15 minutes, although the user speaks.
     let mut rig = Rig::in_zoom();
     for at in (60..=900).step_by(60) {
+        rig.read(s(at), Cause::Check);
         rig.at(
             s(at),
             Event::Heard {
@@ -370,6 +390,21 @@ fn closing_table() {
     assert_eq!(rig.card, None);
     rig.at(s(910), Event::Tick);
     assert_eq!(rig.kind(), Some(CardKind::CallEnded));
+
+    rig.keep_going(s(920));
+    for at in (960..=1_800).step_by(60) {
+        rig.read(s(at), Cause::Check);
+        rig.at(
+            s(at),
+            Event::Heard {
+                side: Side::Me,
+                until: s(at),
+            },
+        );
+    }
+    assert_eq!(rig.card, None);
+    rig.at(s(1_841), Event::Tick);
+    rig.assert_closed(Why::Unanswered, s(1_810));
 
     // Started by hand and bound to no app: every 10 minutes.
     let mut rig = Rig::new();
@@ -777,6 +812,21 @@ fn two_calls_after_the_yes() {
     rig.assert_closed(Why::AnotherCall, s(61));
 }
 
+/// The same when both are told at once, late: the time counts, not the name.
+#[test]
+fn two_calls_told_at_once() {
+    let mut rig = Rig::new();
+    rig.yes(s(10), None, Kind::Call);
+    let mut senses = Senses::new(s(0));
+    senses.read(s(0), Cause::ListChanged, Some(&[]));
+    rig.apps.insert(ZOOM, (true, true));
+    senses.read(s(60), Cause::Check, Some(&rig.processes()));
+    rig.apps.insert(TEAMS, (true, true));
+    senses.read(s(63), Cause::Check, Some(&rig.processes()));
+    rig.raw(s(70), Event::Sense(Arc::new(senses.reading().clone())));
+    rig.assert_closed(Why::AnotherCall, s(63));
+}
+
 // --- Another call (R-12) --------------------------------------------------------------------
 
 /// AC-7: a voice note takes the microphone and plays nothing: it closes nothing, in a call or in
@@ -793,6 +843,29 @@ fn a_voice_note_closes_nothing() {
         rig.app(s(61), TEAMS, false, true);
         rig.at(s(90), Event::Tick);
         assert_eq!((rig.meeting.state(), rig.card), (State::Recording, None));
+    }
+}
+
+/// AC-7: in a room the question comes back each hour.
+#[test]
+fn a_room_asks_each_hour() {
+    let mut rig = Rig::new();
+    rig.yes(s(10), None, Kind::Room);
+    for hold in [7_210, 10_810] {
+        while rig.now + s(60) < s(hold) {
+            let until = rig.now + s(60);
+            rig.at(
+                until,
+                Event::Heard {
+                    side: Side::Room,
+                    until,
+                },
+            );
+            assert_eq!(rig.card, None, "{until:?}");
+        }
+        rig.at(s(hold), Event::Tick);
+        assert_eq!(rig.kind(), Some(CardKind::StillThere));
+        rig.keep_going(s(hold + 5));
     }
 }
 
@@ -895,6 +968,7 @@ fn pending_words_wait_two_minutes() {
             from: Some(s(495)),
         },
     );
+    rig.read(s(600), Cause::Check);
     rig.at(s(729), Event::Tick);
     assert_eq!(rig.card, None);
     rig.at(s(730), Event::Tick);
@@ -911,6 +985,7 @@ fn pending_words_wait_two_minutes() {
             from: Some(s(495)),
         },
     );
+    rig.read(s(600), Cause::Check);
     rig.at(
         s(640),
         Event::Heard {
@@ -937,6 +1012,7 @@ fn pending_words_wait_two_minutes() {
             from: Some(s(495)),
         },
     );
+    rig.read(s(600), Cause::Check);
     rig.at(
         s(640),
         Event::Pending {
@@ -1007,8 +1083,8 @@ fn what_a_room_asks() {
 
 // --- A sensor that cannot read (R-12, 6.5) ----------------------------------------------------
 
-/// It asks every 10 minutes; when it can read again, a call that is there goes on and one that is
-/// gone is held from the last moment it was known to be there.
+/// It asks every 10 minutes. When it can read again, nobody knows what came in between: it asks,
+/// from the last moment the call was known to be there, whether the app is there or not.
 #[test]
 fn a_sensor_that_cannot_read() {
     let gap = || {
@@ -1025,56 +1101,138 @@ fn a_sensor_that_cannot_read() {
             until: s(600),
         },
     );
-    rig.at(s(680), Event::Tick);
+    rig.at(s(669), Event::Tick);
+    assert_eq!(rig.card, None);
+    rig.at(s(670), Event::Tick);
     assert_eq!(rig.kind(), Some(CardKind::StillThere));
 
-    let mut rig = gap();
-    rig.read(s(200), Cause::Check);
-    rig.at(s(300), Event::Tick);
-    assert_eq!((rig.meeting.state(), rig.card), (State::Recording, None));
-
-    let mut rig = gap();
-    rig.apps.insert(ZOOM, (false, false));
-    rig.read(s(200), Cause::Check);
-    assert_eq!(
-        (rig.kind(), rig.held_from),
-        (Some(CardKind::CallEnded), Some(s(70)))
-    );
-    // He has time to answer, although the hold began long ago.
-    assert_eq!(rig.card.unwrap().until, s(228));
+    for there in [true, false] {
+        let mut rig = gap();
+        rig.apps.insert(ZOOM, (there, there));
+        rig.read(s(200), Cause::Check);
+        assert_eq!(
+            (rig.kind(), rig.held_from),
+            (Some(CardKind::CallEnded), Some(s(70)))
+        );
+        // He has time to answer, although the hold began long ago.
+        assert_eq!(rig.card.unwrap().until, s(228));
+    }
 }
 
-/// A listed call whose start nobody saw may be older than the yes: it asks, once, and closes
-/// nothing by itself.
+/// Readings that stop coming are the same as a sensor that cannot read.
 #[test]
-fn a_call_whose_start_nobody_saw_asks() {
+fn readings_that_stop() {
     let mut rig = Rig::in_zoom();
-    rig.cannot_read(s(80));
-    rig.apps.insert(TEAMS, (true, true));
-    rig.read(s(90), Cause::Check);
-    rig.at(s(94), Event::Tick);
-    assert_eq!(rig.card, None);
-    rig.at(s(95), Event::Tick);
-    assert_eq!(
-        (rig.kind(), rig.held_from),
-        (Some(CardKind::StillThere), Some(s(90)))
+    rig.talk(s(70));
+    rig.at(
+        s(600),
+        Event::Heard {
+            side: Side::Them,
+            until: s(600),
+        },
     );
-    rig.keep_going(s(100));
-    rig.at(s(400), Event::Tick);
+    rig.at(s(670), Event::Tick);
+    assert_eq!(rig.kind(), Some(CardKind::StillThere));
+}
+
+/// What a click kept is never deleted by an end that is found later, and one click is enough.
+#[test]
+fn a_click_is_never_undone() {
+    let mut rig = Rig::in_zoom();
+    rig.talk(s(70));
+    rig.cannot_read(s(80));
+    for hold in [670, 1_270, 1_870] {
+        rig.at(
+            s(hold - 1),
+            Event::Heard {
+                side: Side::Them,
+                until: s(hold - 1),
+            },
+        );
+        rig.at(s(hold), Event::Tick);
+        rig.keep_going(s(hold + 20));
+    }
+    rig.apps.insert(ZOOM, (false, false));
+    rig.read(s(1_900), Cause::Check);
+    assert_eq!(rig.held_from, Some(s(1_890)));
+
+    // The end is found while a question is up, 10 minutes later.
+    let mut rig = Rig::in_zoom();
+    rig.talk(s(70));
+    rig.cannot_read(s(80));
+    rig.at(
+        s(600),
+        Event::Heard {
+            side: Side::Them,
+            until: s(600),
+        },
+    );
+    rig.at(s(670), Event::Tick);
+    rig.apps.insert(ZOOM, (false, false));
+    rig.read(s(680), Cause::Check);
+    rig.keep_going(s(685));
+    rig.at(s(1_200), Event::Tick);
     assert_eq!((rig.meeting.state(), rig.card), (State::Recording, None));
+}
+
+/// AC-7: an older tab is no other call after a reading that failed either, also when it lets go
+/// and takes the microphone again: then the call is new, and only its own seconds go.
+#[test]
+fn an_older_tab_after_a_failed_reading() {
+    let mut rig = Rig::new();
+    rig.app(s(1), CHROME, true, true);
+    rig.app(s(5), ZOOM, true, true);
+    rig.yes(s(10), Some(ZOOM), Kind::Call);
+    rig.read(s(79), Cause::Check);
+    rig.cannot_read(s(80));
+    rig.read(s(81), Cause::Check);
+    rig.talk(s(3_681));
+    assert_eq!((rig.meeting.state(), rig.card), (State::Recording, None));
+    rig.app(s(3_700), CHROME, false, true);
+    rig.app(s(3_701), CHROME, true, true);
+    rig.at(s(3_706), Event::Tick);
+    rig.assert_closed(Why::AnotherCall, s(3_701));
+}
+
+/// A reading is dated by when it was made, not by when it comes.
+#[test]
+fn a_reading_that_comes_late() {
+    let mut rig = Rig::in_zoom();
+    rig.read(s(100), Cause::Check);
+    rig.raw(s(108), Event::Sense(Arc::new(rig.senses.reading().clone())));
+    rig.cannot_read(s(109));
+    rig.apps.insert(ZOOM, (false, false));
+    rig.read(s(111), Cause::Check);
+    assert_eq!(rig.held_from, Some(s(100)));
+}
+
+/// Speech cannot have been said later than now.
+#[test]
+fn speech_from_the_future() {
+    let mut rig = Rig::in_zoom();
+    rig.at(
+        s(20),
+        Event::Heard {
+            side: Side::Them,
+            until: s(5_000),
+        },
+    );
+    rig.read(s(600), Cause::Check);
+    rig.at(s(620), Event::Tick);
+    assert_eq!(rig.kind(), Some(CardKind::CallEnded));
 }
 
 // --- Every order ----------------------------------------------------------------------------
 
 /// R-15 over every order of five steps (six passed too, on 24 December 2026, in 18 s): what stays never goes more than 10 minutes past the end
-/// of the call, or past the last "Keep going". And a call that ends with nobody there is closed
+/// of the call, or past the last "Keep going", and never less than that click kept. And a call that ends with nobody there is closed
 /// within 10 minutes and a half.
 #[test]
 fn never_long_after_the_end() {
     const STEPS: u32 = 9;
     for n in 0..STEPS.pow(5) {
         let mut rig = Rig::in_zoom();
-        let (mut now, mut there_until) = (s(10), s(10));
+        let (mut now, mut there_until, mut clicked) = (s(10), s(10), s(10));
         for i in 0..5 {
             let step = n / STEPS.pow(i) % STEPS;
             now += match step {
@@ -1100,6 +1258,7 @@ fn never_long_after_the_end() {
                     if let Some(card) = rig.card {
                         rig.raw(now, Event::KeepGoing(card.id));
                         there_until = now;
+                        clicked = now;
                     }
                 }
                 7 => rig.at(
@@ -1135,5 +1294,6 @@ fn never_long_after_the_end() {
             kept <= there_until + minutes(10),
             "{n}: {kept:?} after {there_until:?}"
         );
+        assert!(kept >= clicked, "{n}: {kept:?} undoes {clicked:?}");
     }
 }

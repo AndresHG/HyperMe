@@ -25,7 +25,7 @@
 //! }
 //! ```
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -258,12 +258,11 @@ struct Hold {
     card: Option<Card>,
 }
 
-/// A listed app with a call that may not be this one.
+/// A listed app whose microphone was seen to start after the yes: another call, or the first one
+/// of a meeting bound to none.
 #[derive(Debug)]
 struct Run {
     first: At,
-    /// Whether its microphone was seen to start, after the yes.
-    seen: bool,
     /// The microphone and the sound are both on.
     on: bool,
     /// When they stopped being so.
@@ -278,12 +277,10 @@ struct Recording {
     bound: Option<Bound>,
     hold: Option<Hold>,
     runs: BTreeMap<AppKey, Run>,
-    /// Calls whose start nobody saw, already asked about.
-    answered: BTreeSet<AppKey>,
-    /// The start of the last hold that "Keep going" joined.
+    /// From when the last "Keep going" counts: the start of the hold it joined.
     kept: Option<At>,
-    /// The app is gone and "Keep going" was pressed: when it, or the last hold, began.
-    past_end: Option<At>,
+    /// When it was pressed. Nothing before it is deleted for an end that is found later.
+    clicked: At,
     /// The next question by the clock alone.
     long: At,
     heard: BTreeMap<Side, At>,
@@ -298,8 +295,6 @@ enum Row {
     /// The app did not come back: show the card.
     Released,
     Ask(CardKind),
-    /// A call whose start nobody saw.
-    AskFrom(AppKey),
 }
 
 #[derive(Debug)]
@@ -351,7 +346,7 @@ impl Meeting {
     pub fn next_at(&self) -> Option<At> {
         match &self.phase {
             Phase::Asked { card, .. } => Some(card.until),
-            Phase::Recording(r) => r.next(&self.reading, self.now).map(|(at, _)| at),
+            Phase::Recording(r) => r.next(self.now).map(|(at, _)| at),
             Phase::Idle | Phase::Closed(_) => None,
         }
     }
@@ -387,7 +382,7 @@ impl Meeting {
                     self.phase = Phase::Idle;
                 }
                 Phase::Recording(r) => {
-                    if let Some((_, row)) = r.next(&self.reading, self.now) {
+                    if let Some((_, row)) = r.next(self.now) {
                         self.fire(row, out);
                     }
                 }
@@ -421,11 +416,6 @@ impl Meeting {
             // Counted from when it is known: an end found late leaves the same time to answer.
             Row::Released => self.show(CardKind::CallEnded, now + (HOLD - BACK), out),
             Row::Ask(kind) => self.ask(now, kind, out),
-            Row::AskFrom(app) => {
-                let first = r.runs.get(&app).map_or(now, |run| run.first);
-                r.answered.insert(app);
-                self.ask(first, CardKind::StillThere, out);
-            }
         }
     }
 
@@ -486,8 +476,9 @@ impl Meeting {
             }
             Event::Heard { side, until } => {
                 if let Phase::Recording(r) = &mut self.phase {
+                    let until = until.min(self.now);
                     let last = r.heard.entry(side).or_insert(until);
-                    *last = until.min(self.now).max(*last);
+                    *last = until.max(*last);
                 }
             }
             Event::Pending { side, from } => {
@@ -561,9 +552,8 @@ impl Meeting {
             }),
             hold: None,
             runs: BTreeMap::new(),
-            answered: BTreeSet::new(),
             kept: None,
-            past_end: None,
+            clicked: now,
             long: now + LONG,
             heard: BTreeMap::new(),
             pending: BTreeMap::new(),
@@ -587,13 +577,10 @@ impl Meeting {
         {
             out.push(Do::Hide(id));
             out.push(Do::JoinHold);
-            // It answers every row that was due.
-            r.kept = Some(hold.from);
-            r.past_end = r
-                .bound
-                .as_ref()
-                .is_some_and(|b| b.since.is_none())
-                .then_some(hold.from);
+            // It answers every row that was due. A hold found late began long ago, and the next
+            // question is not due for that.
+            r.kept = Some(hold.from.max(self.now.saturating_sub(HOLD)));
+            r.clicked = self.now;
             while r.long <= self.now {
                 r.long += minutes(60);
             }
@@ -618,18 +605,22 @@ impl Meeting {
         let Some(microphone) = line.and_then(|a| a.microphone) else {
             if bound.since.take().is_some() {
                 let from = line.and_then(|a| a.released).unwrap_or(bound.seen);
-                let from = from.max(r.yes).min(now);
+                let from = from.max(r.clicked).min(now);
                 self.release(from, out);
             }
             return;
         };
         let (before, last) = (bound.since.replace(microphone.at), bound.seen);
-        bound.seen = now;
+        // The reading's own time, however late it comes.
+        let seen = line.and_then(|a| a.microphone_last_seen).unwrap_or(last);
+        bound.seen = seen.min(now).max(last);
         match before {
-            // It let go and took it again between two readings.
+            // It let go and took it again between two readings, or nothing could be read. Longer
+            // than R-14's 2 seconds, nobody knows if it is the same call.
             Some(since) if since != microphone.at => {
-                if microphone.seen && microphone.at > last + BACK {
-                    self.release(last, out);
+                if microphone.at > last + BACK {
+                    let from = last.max(r.clicked);
+                    self.release(from, out);
                 }
             }
             Some(_) => {}
@@ -642,8 +633,7 @@ impl Meeting {
                 Some(_) => {}
                 // Back after "Keep going": it may be another call (R-15).
                 None => {
-                    r.past_end = None;
-                    let from = microphone.at.min(now);
+                    let from = microphone.at.max(r.clicked).min(now);
                     self.ask(from, CardKind::CallEnded, out);
                 }
             },
@@ -679,13 +669,13 @@ impl Recording {
     /// Follows the listed apps that took the microphone after the yes (R-12).
     fn other_calls(&mut self, apps: &[AppUse], now: At) {
         let bound = self.bound.as_ref().map(|b| &b.app);
-        let calls: BTreeMap<&AppKey, (At, bool)> = apps
+        let calls: BTreeMap<&AppKey, At> = apps
             .iter()
             .filter(|a| a.app.is_call_app() && Some(&a.app) != bound)
             .filter_map(|a| {
                 let (microphone, sound) = (a.microphone?, a.sound?);
-                (microphone.at > self.yes)
-                    .then_some((&a.app, (microphone.at.max(sound.at), microphone.seen)))
+                (microphone.seen && microphone.at > self.yes)
+                    .then_some((&a.app, microphone.at.max(sound.at)))
             })
             .collect();
         for (app, run) in &mut self.runs {
@@ -694,10 +684,9 @@ impl Recording {
                 run.off_at = now;
             }
         }
-        for (app, (from, seen)) in calls {
+        for (app, from) in calls {
             let run = self.runs.entry(app.clone()).or_insert(Run {
                 first: from,
-                seen,
                 on: true,
                 off_at: from,
             });
@@ -705,7 +694,6 @@ impl Recording {
                 if from > run.off_at + SOUND_GAP {
                     run.first = from;
                 }
-                run.seen = seen;
                 run.on = true;
             }
         }
@@ -729,29 +717,23 @@ impl Recording {
     }
 
     /// The next thing due, never before `now`.
-    fn next(&self, reading: &Reading, now: At) -> Option<(At, Row)> {
+    fn next(&self, now: At) -> Option<(At, Row)> {
         let mut rows = Vec::new();
         for (app, run) in self.runs.iter().filter(|(_, run)| run.on) {
-            let due = run.first + ANOTHER_CALL;
-            if run.seen {
-                rows.push((due, Row::AnotherCall(app.clone())));
-            } else if self.hold.is_none() && self.kind == Kind::Call && !self.answered.contains(app)
-            {
-                rows.push((due, Row::AskFrom(app.clone())));
-            }
+            rows.push((run.first + ANOTHER_CALL, Row::AnotherCall(app.clone())));
         }
         match &self.hold {
             Some(Hold {
                 card: Some(card), ..
             }) => rows.push((card.until, Row::HoldEnds)),
             Some(hold) => rows.push((hold.from + BACK, Row::Released)),
-            None => self.questions(reading, &mut rows),
+            None => self.questions(&mut rows),
         }
-        rows.into_iter().map(|(at, row)| (at.max(now), row)).min()
+        rows.into_iter().min().map(|(at, row)| (at.max(now), row))
     }
 
     /// The rows of R-12 that ask, with no hold open.
-    fn questions(&self, reading: &Reading, rows: &mut Vec<(At, Row)>) {
+    fn questions(&self, rows: &mut Vec<(At, Row)>) {
         use CardKind::{CallEnded, StillThere};
         let everybody = [Side::Me, Side::Them, Side::Room];
         rows.push((self.silent_at(&everybody, TEN_MINUTES), Row::Ask(CallEnded)));
@@ -763,19 +745,15 @@ impl Recording {
             self.silent_at(&[Side::Them], THEM_SILENT),
             Row::Ask(CallEnded),
         ));
-        if let Some(from) = self.past_end {
-            rows.push((from + TEN_MINUTES, Row::Ask(CallEnded)));
-        }
-        // Nobody can tell whether a call is on: counted from when somebody could.
-        let known = match (&self.bound, reading) {
-            (None, _) => Some(self.yes),
-            (Some(bound), Reading::Unreadable { .. }) => Some(bound.seen),
-            (Some(_), Reading::Apps(_)) => None,
+        // Nobody can tell that a call is on: the app is gone, no app is bound, or no reading has
+        // come that saw it. The checks every 2 seconds keep putting this off.
+        let (known, kind) = match &self.bound {
+            None => (self.yes, StillThere),
+            Some(bound) if bound.since.is_some() => (bound.seen, StillThere),
+            Some(bound) => (bound.seen, CallEnded),
         };
-        if let Some(known) = known {
-            let from = self.kept.map_or(known, |kept| kept.max(known));
-            rows.push((from + TEN_MINUTES, Row::Ask(StillThere)));
-        }
+        let from = self.kept.map_or(known, |kept| kept.max(known));
+        rows.push((from + TEN_MINUTES, Row::Ask(kind)));
     }
 }
 
