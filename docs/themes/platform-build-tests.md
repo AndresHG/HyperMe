@@ -282,6 +282,13 @@ of a public release ([RELEASING.md](../RELEASING.md)); this file links to both.
   Swift job merges, `master` runs it. That run is now the only place where a new macOS runner
   image (Xcode, the Swift toolchain) that breaks the Swift tests is seen, apart from the next pull
   request that touches the package; a pull request that skipped the job does not see it.
+  A push to `master` skips the code jobs, the Mac ones included, when only documents changed since
+  the newest `master` commit whose push run of `ci.yml` passed (`scripts/ci-master-code.sh`).
+  It never compares with the previous push: a newer push replaces a waiting run, so code no run
+  checked is still in the difference and runs everything. While `master`'s last code has not
+  passed yet, a document merge therefore still takes Macs. Such a run keeps no test reports, so a
+  candidate on that commit needs `ci.yml` started by hand
+  ([#1422](https://github.com/AndresHG/hyperme/issues/1422)).
   Pull requests restore the Mac caches `master` saves, and `master` now runs its Mac jobs less
   often, so a pull request may start from an older Mac cache and build more. The Rust Mac job's
   time before the change is in `docs/results/2026-12-10-ci-mac-times.md`; compare against it

@@ -94,7 +94,7 @@ jobs:
       # Every test script below runs through the ledger's recorder, which keeps its output and
       # exit code as a report for this run (issue 764) and ends with the script's own exit code.
       - run: sh scripts/rig-ledger.sh --ci-folder scripts-linux
-      - run: shellcheck scripts/clean-builds.sh scripts/test-clean-builds.sh scripts/measure-commands.sh scripts/measure-questions.sh scripts/sample-lib.sh scripts/budget-nightly.sh scripts/test-budget-nightly.sh scripts/gate-391.sh scripts/test-gate-391.sh scripts/signing.sh scripts/test-signing.sh scripts/ci-docs-only.sh scripts/test-ci-docs-only.sh scripts/ci-gate.sh scripts/test-ci-gate.sh scripts/ci-swift.sh scripts/test-ci-swift.sh scripts/ci-app.sh scripts/test-ci-app.sh scripts/ci-mac-runner.sh scripts/test-ci-mac-runner.sh scripts/ci-display.sh scripts/test-ci-concurrency.sh scripts/runner-setup.sh scripts/runner-job-started.sh scripts/runner-job-completed.sh scripts/runner-clean-own-crates.sh scripts/test-runner-setup.sh scripts/ci-master-mac.sh scripts/test-ci-master-mac.sh scripts/ci-quarantine.sh scripts/test-ci-quarantine.sh scripts/ci-build-reads.sh scripts/test-ci-build-reads.sh scripts/test-ci-rerun-cancelled.sh scripts/test-master-checks.sh scripts/test-ci-wiring.sh scripts/test-e2e-workflow.sh scripts/check-structure.sh scripts/test-check-structure.sh rig/probe/run-permissions.sh rig/probe/run-driver.sh rig/probe/guard.sh rig/probe/test-guard.sh rig/probe/verdict.sh rig/probe/test-verdict.sh rig/probe/test-reader.sh
+      - run: shellcheck scripts/clean-builds.sh scripts/test-clean-builds.sh scripts/measure-commands.sh scripts/measure-questions.sh scripts/sample-lib.sh scripts/budget-nightly.sh scripts/test-budget-nightly.sh scripts/gate-391.sh scripts/test-gate-391.sh scripts/signing.sh scripts/test-signing.sh scripts/ci-docs-only.sh scripts/test-ci-docs-only.sh scripts/ci-gate.sh scripts/test-ci-gate.sh scripts/ci-swift.sh scripts/test-ci-swift.sh scripts/ci-app.sh scripts/test-ci-app.sh scripts/ci-mac-runner.sh scripts/test-ci-mac-runner.sh scripts/ci-display.sh scripts/test-ci-concurrency.sh scripts/runner-setup.sh scripts/runner-job-started.sh scripts/runner-job-completed.sh scripts/runner-clean-own-crates.sh scripts/test-runner-setup.sh scripts/ci-master-mac.sh scripts/test-ci-master-mac.sh scripts/ci-master-code.sh scripts/test-ci-master-code.sh scripts/ci-quarantine.sh scripts/test-ci-quarantine.sh scripts/ci-build-reads.sh scripts/test-ci-build-reads.sh scripts/test-ci-rerun-cancelled.sh scripts/test-master-checks.sh scripts/test-ci-wiring.sh scripts/test-e2e-workflow.sh scripts/check-structure.sh scripts/test-check-structure.sh rig/probe/run-permissions.sh rig/probe/run-driver.sh rig/probe/guard.sh rig/probe/test-guard.sh rig/probe/verdict.sh rig/probe/test-verdict.sh rig/probe/test-reader.sh
       - run: shellcheck -x scripts/rig-app-start.sh scripts/ci-runs-lib.sh scripts/ci-rerun-cancelled.sh scripts/master-checks.sh scripts/ci-wiring.sh
       - run: sh scripts/rig-ledger.sh --record-shell scripts/test-signing.sh --runner scripts-linux
       - run: sh scripts/rig-ledger.sh --record-shell rig/probe/test-guard.sh --runner scripts-linux
@@ -109,6 +109,7 @@ jobs:
       # Issue 1058 AC-10: the self-hosted runner's guard, clean-up and setup script, offline.
       - run: sh scripts/rig-ledger.sh --record-shell scripts/test-runner-setup.sh --runner scripts-linux
       - run: sh scripts/rig-ledger.sh --record-shell scripts/test-ci-master-mac.sh --runner scripts-linux
+      - run: sh scripts/rig-ledger.sh --record-shell scripts/test-ci-master-code.sh --runner scripts-linux
       - run: sh scripts/rig-ledger.sh --record-shell scripts/test-ci-quarantine.sh --runner scripts-linux
       - run: sh scripts/rig-ledger.sh --record-shell scripts/test-ci-build-reads.sh --runner scripts-linux
       # T-2 AC-7: the re-run of a Mac job cancelled before a runner took it (rerun-cancelled.yml).
@@ -222,8 +223,10 @@ jobs:
   #   code: `false` only when every changed path is documentation (scripts/ci-docs-only.sh), so
   #   the Rust, page and script jobs are skipped and the pull request is green in about a minute
   #   (issue 672). A pull request is read from its merge commit, the commit every job tests:
-  #   the diff against its first parent is exactly what the pull request adds to its base. Pushes
-  #   to master and manual runs always run everything.
+  #   the diff against its first parent is exactly what the pull request adds to its base. A push
+  #   to master is read against the newest master commit whose push run passed, so code that a
+  #   replaced or lost run never checked still counts (scripts/ci-master-code.sh, issue 1422).
+  #   Manual runs always run everything.
   #
   #   swift: `false` only when no changed path can affect the native bubble's Swift package
   #   (scripts/ci-swift.sh), so its Mac job is skipped (issue 708). Read from the same merge
@@ -231,7 +234,7 @@ jobs:
   #
   #   app: `false` only when no changed path can change the built app or its start check
   #   (scripts/ci-app.sh, issue 1058), so the App start's hosted Mac is skipped. Read from the same
-  #   merge commit. Pushes to master and manual runs always run it.
+  #   merge commit. Pushes to master with code and manual runs always run it.
   #
   #   rust_mac: `false` only on a push to master whose exact content the merged pull request's
   #   own run already passed the Rust Mac job on (scripts/ci-master-mac.sh, issue 721, card
@@ -287,10 +290,12 @@ jobs:
             read -r rust_mac swift <<EOF
           $(TREE=$(git rev-parse 'HEAD^{tree}') HEAD2=$(git rev-parse --verify --quiet 'HEAD^2' || true) sh scripts/ci-master-mac.sh)
           EOF
+            # Only documents since master last passed this workflow: no code job (issue 1422).
+            code=$(sh scripts/ci-master-code.sh)
           fi
           case "$code" in
             true | false) ;;
-            *) echo "scripts/ci-docs-only.sh printed '$code'" >&2; exit 1 ;;
+            *) echo "scripts/ci-docs-only.sh or scripts/ci-master-code.sh printed '$code'" >&2; exit 1 ;;
           esac
           case "$swift" in
             true | false) ;;
