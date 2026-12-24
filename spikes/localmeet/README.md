@@ -51,8 +51,20 @@ and no words, and checks that itself. `sitting.sh VOICES.wav OUT dry` opens no m
 It stops before asking for anything unless the Mac's own microphone and speakers are chosen, and closes within a second when
 Terminal does, however that ends. **Only the dry run has been made** (24 December 2026, to the end): what needs a stream is not proven yet.
 
-## Real call apps: 0.10 and O-3
+## Google Meet: 0.10 and O-3
 
 `uv run watch.py OUT NAME [STEP ...]` shows each step of a call and notes, second by second, which app uses the microphone or plays sound.
-It opens no stream, records nothing and needs no permission; an app that is not a call app is written as "another app". It was tried on
-24 December 2026 with no call on. **0.10 still lacks who drives Google Meet**: the test account signed in, in a browser profile of its own.
+It opens no stream, records nothing and needs no permission; an app that is not a call app is written as "another app". It is for the
+owner's own short call (O-3), in Chrome or in Safari: `watch.py OUT meet-safari`.
+
+`meet_chrome.py` makes the call of 0.10 by itself, in Chrome with a profile of its own (`~/.hyperme-private/meet-profile`), with the same notes:
+
+1. `uv run meet_chrome.py OUT dry` needs nobody: no window, no microphone, no sound. The page is a stand-in of ours, so it proves the program
+   and nothing about Meet. Tried on 24 December 2026: whole, with a button missing, and killed; nothing was left running.
+2. `uv run meet_chrome.py OUT signin`, once: somebody signs the project's test account in by hand, and quits that Chrome.
+3. `uv run meet_chrome.py OUT real`, about 6 minutes, in a turn at the Mac: a window opens, the microphone's volume goes to zero and comes back at the
+   end. macOS may ask for the microphone for Chrome the first time. **Never run yet:** the names of Meet's buttons are from memory. If one is
+   not there it stops, says which are, and leaves what it saw.
+
+If it is killed with no time to end (`kill -9`), the microphone's volume stays at zero: System Settings, Sound, Input.
+Safari is never driven: its automatic windows start signed out, and need "Allow Remote Automation", a setting of the owner's.

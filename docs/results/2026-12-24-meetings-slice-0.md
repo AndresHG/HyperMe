@@ -8,7 +8,7 @@ Three things change: the recognizer, and not a detector, is what hears that some
 | The choice | Answer | State |
 | --- | --- | --- |
 | Capture in the app or in a helper | **In the app.** Neither a refusal nor an unanswered question harmed the microphone of the same program | Waits for key-down with a meeting open, on his Mac |
-| The same call or another | **It always asks**, in Chrome and Firefox: a page that lets go of the microphone at a mute looks the same as one that hung up | On a page of ours. Safari and a real Meet wait for 0.10, the other apps for O-3 |
+| The same call or another | **It always asks**, in Chrome and Firefox: a page that lets go of the microphone at a mute looks the same as one that hung up | On a page of ours. A real Meet waits for 0.10 and the owner's short call (O-3); the other apps are not tried, since he calls only with Meet |
 | File format | **AAC at 32 kbps** | Settled |
 | Who hears speech | **Apple's recognizer**, in either language: 3 words or more in 10 seconds, confidence 0.6 or more | Provisional: the written rule was changed (below), the voices are synthetic and no real song was tried |
 | The hour's budget | Not settled. The recognizers' part is about 5.4% of a core and a footprint of 45 to 50 MB (estimated), against 15% and 400 MB | Capture, the window and a second language are to be added. That part alone grows about 9 MB in the hour, at 8 times real speed, against the rule's 10 for everything |
@@ -57,7 +57,7 @@ A program with no permission at all sees, for every app, whether it uses the mic
 | Hung up, with music in another tab | Microphone free in 0.1 s; still "plays sound" | The same |
 | Changed the microphone's state | Its sound stops for up to 0.2 s and comes back | The same, up to 2.4 s |
 
-Safari is not in the table: it asks inside its own window, and neither a click nor a key sent by a script pressed Allow, in three runs. Its call is left for the owner's Mac (0.10).
+Safari is not in the table: it asks inside its own window, and neither a click nor a key sent by a script pressed Allow, in three runs. Its call is left for the owner's own (O-3), if Safari is what he uses.
 
 So the end of a call in a browser is the microphone, never the sound; and a page that lets go of it at a mute cannot be told from one that hung up: R-14's question stays.
 
@@ -255,17 +255,17 @@ Groq's free plan takes 8,000 tokens a minute, 200,000 a day and 100 requests a d
 
 **On a hosted Mac:** another user's session (T-8) was not built. The spec closes a meeting then, as it does on a lock, and slice 1's live check has to prove it.
 
-**On the owner's Mac.** Slice 0 planned about 20 minutes of his and 3 hours of his Mac. **We propose** to bring the second down to under an hour. The three cuts below are proposals, and the owner's to accept; until then [tasks.md](../../specs/1293-meetings/tasks.md) stands as written.
+**On the owner's Mac.** Slice 0 planned about 20 minutes of his (now 11, or 12 with the battery) and 3 hours of his Mac. **We propose** to bring the second down to under an hour. The three cuts below are proposals, and the owner's to accept; until then [tasks.md](../../specs/1293-meetings/tasks.md) stands as written.
 
 | What | Before | Now | Why it cannot be done elsewhere |
 | --- | --- | --- | --- |
 | Key-down with a meeting open and without, and what capture costs (0.8) | 2 hours and a bit, Mac alone | 15 minutes, Mac alone, microphone open, no sound kept | Needs his Mac's real microphone and the recognizer together. What the cut loses: nobody measures a whole hour with capture until slice 1's nightly 20 minutes |
 | The battery for an hour (0.8, O-5) | 1 hour of those, and 1 minute of his | Proposed: leave it to slice 1's first real use | It has no limit in the spec, and is only reported |
 | How loud the echo of his speakers is (0.9) | 10 minutes, empty room | 3 minutes, empty room | One number is missing: the level. What each level does is above |
-| Google Meet in Chrome and Safari with the project's test account (0.10) | 30 minutes, Mac alone | The same. Somebody allows the microphone in Safari once, in O-1 | A real call page, and Safari's own question |
+| Google Meet in Chrome with the project's test account (0.10) | 30 minutes, Mac alone | 6 minutes, Mac alone, made by a program; somebody signs the account in once before | A real call page, and an account |
 | Allow the test tool (O-1) | 2 minutes of his | The same | A first permission on his Mac |
 | Bluetooth headset (O-2) | 4 minutes of his | The same | Real Bluetooth |
-| Teams, Slack, FaceTime and WhatsApp, those he uses (O-3) | 12 minutes of his at most | The same, and 3 more for Zoom | His accounts. Zoom has a page for a test call; whether it needs an account or asks to accept terms could not be read from outside |
+| One short Google Meet call with a second device (O-3) | 12 minutes of his at most, in four other apps | 3 minutes of his. He calls only with Meet (his answer, 24 December); the other apps are known by id only, not tried | His account and his browser |
 | Lid closed and opened (O-4) | 2 minutes of his | The same | A real lid |
 
 ## Where the numbers are
