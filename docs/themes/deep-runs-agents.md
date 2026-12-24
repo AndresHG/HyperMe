@@ -58,8 +58,8 @@ and how this repository's own agents work ([platform-build-tests.md](platform-bu
 - The trial's decision rule (spec 507, R-40) says whether 0.4 builds deep runs as the
   research's slices say; it has no result yet ([#507](https://github.com/AndresHG/hyperme/issues/507),
   moved to the 0.4 milestone on 8 December 2026: there is no Later milestone).
-- macOS asks the user before it opens a let-go agent that was downloaded and never approved, as a Homebrew copy is, and holds it until
-  the answer. What the card does then is the owner's to decide; HyperMe never removes the mark
+- Seen once, on 24 December 2026: macOS asked before it opened a let-go Claude Code that Homebrew had downloaded, and held it unanswered for
+  the 6 minutes the run lasted. What the card does then is the owner's to decide; HyperMe never removes the mark
   ([result](../results/2026-12-23-agent-contract.md)).
 - Sending a run to the project the task belongs to, proposed on the start card
   ([#625](https://github.com/AndresHG/hyperme/issues/625)).

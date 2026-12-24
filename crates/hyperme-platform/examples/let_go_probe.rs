@@ -50,7 +50,7 @@ mod probe {
         }
     }
 
-    /// Whether it said anything.
+    /// Whether it said anything, in words.
     fn let_go(program: &str, args: &[String], record: &Path) -> Result<String, String> {
         let command = hyperme_core::deep::run::Command {
             program: PathBuf::from(program),

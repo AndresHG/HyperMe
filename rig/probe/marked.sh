@@ -32,7 +32,9 @@ marked_start() {
   wait "$app"
   # All of this before the question is taken away, which may count as an answer to it. An app that
   # has not come back by now is held itself, and what it would say later is not of this row.
-  [ -s "$dir/app.json" ] || echo '{"held":true}' > "$dir/app.json"
+  if [ ! -s "$dir/app.json" ]; then
+    if pgrep -f "^$bin/Granted.app/" > /dev/null; then echo '{"held":true}'; else echo '{"lost":true}'; fi > "$dir/app.json"
+  fi
   cp "$dir/app.json" "$dir/result.json"
   after="$(mark_of "$program")"
   # Its first word is the program: the app that started it names it too, further on.
@@ -50,7 +52,7 @@ marked_start() {
     jq -erj 'if .will_ask == null then "?" else .will_ask end | "\(.) | "' "$dir/result.json" 2> /dev/null || printf '? | '
     jq -ersj '.[-1] | if (.texts | length) > 0 then (.texts[0] + " [" + (.buttons | join(", ")) + "]") elif .found and .ax_trusted then "nothing" else empty end' "$dir/asked/prompt.json" 2> /dev/null || printf '?'
     printf ' | %s (%s) | ' "${button:-none}" "$(jq -rs '.[-1].pressed' "$dir/asked/prompt.json" 2> /dev/null)"
-    jq -erj 'if .held then "the app is held with it" elif .started | not then "did not start: \(.why_not)" elif .waited then "waits until its time is up" else "ends: \(.ended)" end' "$dir/result.json" 2> /dev/null || printf '?'
+    jq -erj 'if .held then "the app is held with it" elif .lost then "no answer from the app" elif .started | not then "did not start: \(.why_not)" elif .waited then "waits until its time is up" else "ends: \(.ended)" end' "$dir/result.json" 2> /dev/null || printf '?'
     printf ' | %s |\n' "$([ -s "$dir/left.txt" ] && echo "still there" || echo gone)"
   } >> "$summary"
 }
