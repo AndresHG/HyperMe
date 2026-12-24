@@ -1888,7 +1888,7 @@ async fn ask_question<H: History>(
         emit,
     )
     .await;
-    let asked = match asked {
+    let ended = match asked {
         Waited::Done(None) => {
             tokio::spawn(asking);
             if let Some(id) = id {
@@ -1898,14 +1898,20 @@ async fn ask_question<H: History>(
             emit(Status::Acted);
             return Flow::Ended;
         }
-        Waited::Done(Some(Ok(asked))) => asked,
-        // The handler's future is dropped: what it holds is what it said it holds.
-        Waited::Done(Some(Err(_))) => Asked::Failed {
+        Waited::Done(Some(asked)) => Some(asked),
+        Waited::Cancelled => None,
+        Waited::Closed => return Flow::Closed,
+    };
+    // The handler's future goes before anything is said, since it closes its own card as it is
+    // dropped: what it holds is what it said it holds.
+    drop(asking);
+    let asked = match ended {
+        Some(Ok(asked)) => asked,
+        Some(Err(_)) => Asked::Failed {
             message: "Took too long".to_owned(),
             kept: kept.get(),
         },
-        Waited::Cancelled => Asked::Cancelled { kept: kept.get() },
-        Waited::Closed => return Flow::Closed,
+        None => Asked::Cancelled { kept: kept.get() },
     };
     let kept_here = if asked.kept() {
         if let Some(id) = id {

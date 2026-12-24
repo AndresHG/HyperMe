@@ -777,14 +777,27 @@ impl hyperme_core::commands::questions::QuestionHandler for FakeQuestions {
                 false => question.kept.set(),
             }
         }
+        /// Says when the handler's future is dropped with no answer given.
+        struct Dropped<'a>(&'a Log, bool);
+        impl Drop for Dropped<'_> {
+            fn drop(&mut self) {
+                if self.1 {
+                    self.0.push("question dropped");
+                }
+            }
+        }
         let answer = self.answer.clone();
         Box::pin(async move {
+            let mut dropped = Dropped(&self.log, true);
             if !self.takes.is_zero() {
                 sleep(self.takes).await;
                 self.log.push("question answered");
             }
             match answer {
-                Some(answer) => answer,
+                Some(answer) => {
+                    dropped.1 = false;
+                    answer
+                }
                 None => std::future::pending().await,
             }
         })

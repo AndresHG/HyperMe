@@ -1037,7 +1037,15 @@ async fn a_dropped_handler_that_holds_the_question_discards_the_entry() {
     h.send(Event::Esc).await;
     h.until(&Status::Cancelled).await;
     h.settle().await;
-    assert!(log.has("history discard 1"), "{:?}", log.entries());
+    let gone_first = |log: &Log| {
+        // Review of PR 1413: the handler goes, and closes its card, before the end is told.
+        let (dropped, told) = (
+            position(log, "question dropped"),
+            position(log, "history discard 1"),
+        );
+        assert!(dropped.is_some() && dropped < told, "{:?}", log.entries());
+    };
+    gone_first(&log);
     assert!(!log.has("history failed 1"));
 
     let log = Log::new();
@@ -1049,7 +1057,7 @@ async fn a_dropped_handler_that_holds_the_question_discards_the_entry() {
     })
     .await;
     h.settle().await;
-    assert!(log.has("history discard 1"));
+    gone_first(&log);
 }
 
 /// Spec 27 R-23: with no handler, a question is pasted; a command that is not a question is
