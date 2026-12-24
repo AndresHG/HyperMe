@@ -79,7 +79,7 @@ def formats():
 
 def clips():
     """40 of each kind, 10 s, at the levels a quiet or a near voice has. Room noise under all of them."""
-    rng, d, made = random.Random(1293), out / "clips", []
+    rng, d, made = random.Random(int(os.environ.get("SEED", "1293"))), out / "clips", []
     d.mkdir(parents=True, exist_ok=True)
     n = RATE * 10
     room = lambda: at([rng.gauss(0, 1) for _ in range(n)], rng.uniform(-68, -55))
@@ -125,6 +125,18 @@ def clips():
         else:
             save(d / f"music-{k:02}-{lang}.wav", add(song, room()))
     tmp.unlink(missing_ok=True)
+    # Harder speech, when the invented meetings' voices are here (voices.py): 10 s of one side with an echo and a murmur.
+    if os.environ.get("MEETINGS"):
+        import numpy as np
+        sys.path.insert(0, str(here.parents[2] / "spikes" / "meet-notes"))
+        from voices import room as murmur
+        for k in range(40):
+            lang, work = ("es", "en")[k % 2], pathlib.Path(os.environ["MEETINGS"])
+            id = {"es": ["T1", "T2", "T3", "T4"], "en": ["T5", "T6", "T7", "T8"]}[lang][k // 2 % 4]
+            a, b, who = rng.choice([t for t in json.loads((work / f"{id}.json").read_text()) if t[1] - t[0] > 6])
+            with wave.open(str(work / f"{id}-{who}.wav")) as w:
+                w.setpos(int(a * RATE)); s = np.frombuffer(w.readframes(n), np.int16).astype(np.float64)
+            save(d / f"hard-{k:02}-{lang}.wav", (murmur(s, {"es": 11, "en": 6}[lang], k) / 32768).tolist())
     return sorted(d.glob("*.wav"))
 
 
@@ -135,19 +147,19 @@ def hearing():
         got += [json.loads(l) for l in o.stdout.splitlines()]
     (out / "heard.jsonl").write_text("\n".join(json.dumps(g) for g in got))
     kind = lambda f: pathlib.Path(f).stem.split("-")[0]
-    total = {k: sum(kind(f) == k for f in files) for k in ("speech", "quiet", "music")}
+    total = {k: sum(kind(f) == k for f in files) for k in ("speech", "hard", "quiet", "music")}
     # The level, in plain code: how many tenths of a second are over a line, and how much they go up and down.
     share = {}
     for f in files:
         s = load(f)
         share[str(f)] = [db(s[i:i + RATE // 10]) for i in range(0, len(s), RATE // 10)]
     print(f"\n## What hears that somebody speaks\n\nClips: {total}. Marks: speech heard in 39 of 40; quiet and music taken for speech in at most 2 of 40 each.\n")
-    print("| Way | Speech heard | Quiet with keys taken for speech | Music taken for speech | Of it, sung |\n| --- | --- | --- | --- | --- |")
+    print("| Way | Speech heard | Speech with an echo and a murmur | Quiet with keys taken for speech | Music taken for speech | Of it, sung |\n| --- | --- | --- | --- | --- | --- |")
 
     def row(name, hears):
         c = {k: sum(hears(str(f)) for f in files if kind(f) == k) for k in total}
         sung = [f for f in files if "sung" in f.stem]
-        print(f"| {name} | {c['speech']} of {total['speech']} | {c['quiet']} of {total['quiet']} | {c['music']} of {total['music']} | {sum(hears(str(f)) for f in sung)} of {len(sung)} |")
+        print(f"| {name} | {c['speech']} of {total['speech']} | {c['hard']} of {total['hard']} | {c['quiet']} of {total['quiet']} | {c['music']} of {total['music']} | {sum(hears(str(f)) for f in sung)} of {len(sung)} |")
 
     for line in (-50, -45, -40, -35):
         for need in (10, 30):
@@ -160,9 +172,11 @@ def hearing():
         if level == 1:
             for need in (1, 3):
                 row(f"Apple's recognizer, {need} words or more", lambda f: by.get(f, {}).get("words", 0) >= need)
-            row("Recognizer, 3 words or more, confidence 0.5", lambda f: by.get(f, {}).get("words", 0) >= 3 and by[f]["confidence"] >= .5)
-    errors = [g for g in got if g["ev"] == "error"]
-    heard = sum(g["ev"] == "heard" for g in got)
+            for sure in (.5, .6, .7, .8):
+                row(f"Recognizer, 3 words or more, confidence {sure}", lambda f: by.get(f, {}).get("words", 0) >= 3 and by[f]["confidence"] >= sure)
+    # With the detector beside it, the recognizer refuses a file that has no speech: an answer, not a fault.
+    errors = [g for g in got if g["ev"] == "error" and "RecogRejected" not in g["msg"]]
+    heard = sum(g["ev"] == "heard" or "RecogRejected" in g.get("msg", "") for g in got)
     print(f"\nApple's side read {heard} of {3 * len(files)}{'' if heard == 3 * len(files) else ': ITS ROWS ABOVE ARE NOT AN ANSWER'}.")
     print(f"\nErrors: {len(errors)} {errors[:2]}")
 
