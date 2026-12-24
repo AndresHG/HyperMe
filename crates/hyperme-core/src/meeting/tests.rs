@@ -213,6 +213,23 @@ impl Rig {
     }
 }
 
+impl Rig {
+    /// Five minutes more after the close, with everybody speaking and the apps as they are.
+    fn assert_nothing_opens(&mut self) {
+        let (opened, state) = (self.opened, self.meeting.state());
+        assert!(matches!(state, State::Closed(_)));
+        for _ in 0..5 {
+            let until = self.now + s(60);
+            self.read(until, Cause::Check);
+            for side in [Side::Me, Side::Them, Side::Room] {
+                self.raw(until, Event::Heard { side, until });
+            }
+            assert_eq!((self.opened, self.meeting.state()), (opened, state));
+            assert_eq!(self.card, None);
+        }
+    }
+}
+
 fn pid(id: &str) -> u32 {
     match id {
         ZOOM => 1,
@@ -434,13 +451,19 @@ fn closing_table() {
     rig.at(s(641), Event::Tick);
     rig.assert_closed(Why::Unanswered, s(610));
 
-    // Any meeting, after 2 hours and each hour after.
-    let mut rig = Rig::in_zoom();
-    for at in [7_210, 10_810, 14_410] {
-        rig.talk(s(at));
-        rig.at(s(at), Event::Tick);
-        assert_eq!(rig.kind(), Some(CardKind::StillThere), "{at}");
-        rig.keep_going(s(at + 20));
+    // Any meeting, after 2 hours and each hour after: the first with no answer closes it.
+    for last in [7_210, 10_810, 14_410] {
+        let mut rig = Rig::in_zoom();
+        for at in (7_210..=last).step_by(3_600) {
+            rig.talk(s(at));
+            rig.at(s(at), Event::Tick);
+            assert_eq!(rig.kind(), Some(CardKind::StillThere), "{at}");
+            if at < last {
+                rig.keep_going(s(at + 20));
+            }
+        }
+        rig.at(s(last + 31), Event::Tick);
+        rig.assert_closed(Why::Unanswered, s(last));
     }
 
     // Another call: at once, and only its own seconds go.
@@ -859,7 +882,7 @@ fn a_voice_note_closes_nothing() {
     }
 }
 
-/// AC-7: in a room the question comes back each hour.
+/// AC-7: in a room the question comes back each hour, and closes it when nobody answers.
 #[test]
 fn a_room_asks_each_hour() {
     let mut rig = Rig::new();
@@ -878,12 +901,16 @@ fn a_room_asks_each_hour() {
         }
         rig.at(s(hold), Event::Tick);
         assert_eq!(rig.kind(), Some(CardKind::StillThere));
-        rig.keep_going(s(hold + 5));
+        if hold == 7_210 {
+            rig.keep_going(s(hold + 5));
+        }
     }
+    rig.at(s(10_841), Event::Tick);
+    rig.assert_closed(Why::Unanswered, s(10_810));
 }
 
 /// AC-7: a listed app's call closes a meeting bound to an app off the list, and a room's; an app
-/// off the list closes nothing.
+/// off the list closes nothing. The new call is not recorded without a new yes.
 #[test]
 fn another_listed_call_closes_any_meeting() {
     for (kind, app) in [(Kind::Call, Some(OFF_LIST)), (Kind::Room, None)] {
@@ -893,6 +920,15 @@ fn another_listed_call_closes_any_meeting() {
         rig.app(s(20), ZOOM, true, true);
         rig.at(s(26), Event::Tick);
         rig.assert_closed(Why::AnotherCall, s(20));
+        rig.assert_nothing_opens();
+        // It asks for itself, and a question with no answer opens nothing.
+        let asked = rig.now + s(1);
+        let app = Some(bundle(ZOOM));
+        rig.at(asked, Event::Ask { app });
+        rig.at(asked + ASKED, Event::Tick);
+        assert_eq!((rig.opened, rig.meeting.state()), (1, State::Idle));
+        rig.yes(rig.now + s(2), Some(ZOOM), Kind::Call);
+        assert_eq!((rig.opened, rig.meeting.state()), (2, State::Recording));
     }
     let mut rig = Rig::in_zoom();
     rig.app(s(20), OFF_LIST, true, true);
@@ -1118,6 +1154,8 @@ fn a_sensor_that_cannot_read() {
     assert_eq!(rig.card, None);
     rig.at(s(670), Event::Tick);
     assert_eq!(rig.kind(), Some(CardKind::StillThere));
+    rig.at(s(701), Event::Tick);
+    rig.assert_closed(Why::Unanswered, s(670));
 
     for there in [true, false] {
         let mut rig = gap();
@@ -1623,7 +1661,8 @@ impl Rig {
     }
 }
 
-/// AC-37: the notice at 2 minutes, the end at 5, and nothing is cut.
+/// AC-37: the notice at 2 minutes, the end at 5, and nothing is cut. Whoever speaks after it opens
+/// nothing, also with the app still on the microphone.
 #[test]
 fn a_start_with_nobody() {
     for kind in [Kind::Call, Kind::Room] {
@@ -1645,6 +1684,7 @@ fn a_start_with_nobody() {
         rig.quiet(s(310));
         rig.assert_closed(Why::NobodyHeard, s(310));
         assert_eq!(rig.opened, 1);
+        rig.assert_nothing_opens();
     }
 
     let mut rig = Rig::nobody(Kind::Call);
@@ -1921,8 +1961,8 @@ fn the_notice_does_not_wait_for_pending_words() {
 }
 
 /// Spec 12.1: with no recognizer during the call, nobody can tell a silence. A call that is seen
-/// is asked about at 2 hours and never before; one that is not seen, every 10 minutes; and the
-/// hang-up ends it as always.
+/// is asked about at 2 hours and never before; one that is not seen, or whose sensor cannot read,
+/// every 10 minutes; a room at 2 hours; and the hang-up ends it as always.
 #[test]
 fn with_nobody_listening_only_the_clock_and_the_call_ask() {
     let mut rig = Rig::with(Meeting::new(Hearing::Nothing));
@@ -1953,6 +1993,31 @@ fn with_nobody_listening_only_the_clock_and_the_call_ask() {
     let yes = rig.now;
     rig.quiet(yes + LONG - s(1));
     assert_eq!((rig.card, rig.meeting.state()), (None, State::Recording));
+    rig.quiet(yes + LONG);
+    assert_eq!(rig.kind(), Some(CardKind::StillThere));
+    rig.quiet(yes + LONG + HOLD);
+    rig.assert_closed(Why::Unanswered, yes + LONG);
+
+    // The sensor cannot read any more after the yes.
+    let mut rig = Rig::with(Meeting::new(Hearing::Nothing));
+    rig.app(s(5), CHROME, true, true);
+    rig.yes_in_silence(s(10), Some(CHROME), Kind::Call);
+    let blind = |rig: &mut Rig, until: At| {
+        while rig.now + s(2) <= until {
+            rig.cannot_read(rig.now + s(2));
+        }
+    };
+    blind(&mut rig, s(608));
+    assert_eq!((rig.card, rig.meeting.state()), (None, State::Recording));
+    blind(&mut rig, s(610));
+    assert_eq!(rig.kind(), Some(CardKind::StillThere));
+    rig.keep_going(s(620));
+    blind(&mut rig, s(1_208));
+    assert_eq!((rig.card, rig.meeting.state()), (None, State::Recording));
+    blind(&mut rig, s(1_210));
+    assert_eq!(rig.kind(), Some(CardKind::StillThere));
+    blind(&mut rig, s(1_240));
+    rig.assert_closed(Why::Unanswered, s(1_210));
 }
 
 // --- Voices without words (R-53 with no recognizer) ---------------------------------------
