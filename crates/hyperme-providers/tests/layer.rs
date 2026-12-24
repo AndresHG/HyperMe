@@ -528,3 +528,195 @@ async fn i3_every_documented_end_reason_on_each_client() {
         }
     }
 }
+
+/// A form whose fields are not in the order of the alphabet, as the notes' are not.
+const FORM: &str = r#"{"type":"object","properties":{"what":{"type":"string"},"at":{"type":"string"}},"required":["what","at"],"additionalProperties":false}"#;
+
+/// A request held to [`FORM`], read whole, at the effort `reasoning` sends.
+fn form_request(reasoning: ReasoningWire) -> Request<'static> {
+    Request {
+        output: Output::Json {
+            name: "notes",
+            schema: FORM,
+        },
+        reasoning,
+        stream: false,
+        ..request()
+    }
+}
+
+/// What `model` posts for `request`, as it was sent.
+async fn posted(kind: Kind, provider: &str, request: &Request<'_>) -> String {
+    let (base, seen) = serve(models(), whole(kind, "stop")).await;
+    let model = match kind {
+        Kind::Chat => AnyModel::Chat(OpenAiChat::new(provider, &base, "a-model", KEY).unwrap()),
+        _ => client(kind, &base),
+    };
+    model.stream(request, &mut |_| {}).await.unwrap();
+    let seen = seen.lock().unwrap();
+    seen[0].split_once("\r\n\r\n").unwrap().1.to_owned()
+}
+
+/// A whole answer with the text "{}", ended the way `how` says in the words of each API.
+fn whole(kind: Kind, how: &str) -> Answer {
+    let body = match kind {
+        Kind::Chat => {
+            let refusal = (how == "refusal").then_some("I cannot help with that.");
+            let reason = if refusal.is_some() { "stop" } else { how };
+            json!({"choices": [{"message": {"content": "{}", "refusal": refusal},
+                "finish_reason": reason}]})
+        }
+        Kind::Responses if how == "refusal" => json!({"status": "completed",
+            "output": [{"type": "message", "content": [
+                {"type": "refusal", "refusal": "I cannot help with that."}]}]}),
+        Kind::Responses => json!({"status": "completed", "output": [{"type": "message",
+            "content": [{"type": "output_text", "text": "{}"}]}]}),
+        Kind::Messages => json!({"content": [{"type": "text", "text": "{}"}],
+            "stop_reason": how}),
+    };
+    answer("200 OK", "application/json", &body.to_string())
+}
+
+/// Spec 1293, 2-1b: each client asks for the form in its API's own field, with the schema in the
+/// order it is written, and changes nothing else of the request.
+#[tokio::test]
+async fn a_form_goes_out_as_each_api_wants_it() {
+    let low = || ReasoningWire::Effort("low".to_owned());
+    let chat = json!({"type": "json_schema", "json_schema": {"name": "notes", "strict": true,
+        "schema": serde_json::from_str::<Value>(FORM).unwrap()}});
+    let cases = [
+        (
+            Kind::Chat,
+            "groq",
+            low(),
+            json!({"response_format": chat.clone()}),
+        ),
+        // OpenRouter would drop the field in silence for a model that cannot do it.
+        (
+            Kind::Chat,
+            "openrouter",
+            low(),
+            json!({"response_format": chat, "provider": {"require_parameters": true}}),
+        ),
+        (
+            Kind::Responses,
+            "openai",
+            low(),
+            json!({"text": {"format": {"type": "json_schema", "name": "notes", "strict": true,
+                "schema": serde_json::from_str::<Value>(FORM).unwrap()}}}),
+        ),
+        (
+            Kind::Messages,
+            "anthropic",
+            ReasoningWire::Adaptive("medium".to_owned()),
+            json!({"output_config": {"effort": "medium", "format": {"type": "json_schema",
+                "schema": serde_json::from_str::<Value>(FORM).unwrap()}}}),
+        ),
+        (
+            Kind::Messages,
+            "anthropic",
+            ReasoningWire::Omit,
+            json!({"output_config": {"format": {"type": "json_schema",
+                "schema": serde_json::from_str::<Value>(FORM).unwrap()}}}),
+        ),
+    ];
+    for (kind, provider, reasoning, form) in cases {
+        let with = form_request(reasoning);
+        let sent = posted(kind, provider, &with).await;
+        assert!(sent.contains(FORM), "{provider}: {sent}");
+        let text = Request {
+            output: Output::Text,
+            ..with
+        };
+        let mut want: Value = serde_json::from_str(&posted(kind, provider, &text).await).unwrap();
+        for (key, value) in form.as_object().unwrap() {
+            want[key] = value.clone();
+        }
+        let sent: Value = serde_json::from_str(&sent).unwrap();
+        assert_eq!(sent, want, "{provider}");
+    }
+}
+
+/// Spec 1293, 2-1b: an answer the model refused, or that did not keep the form, ends with that
+/// reason and not as a good one, in the way each API tells it, whole and streamed.
+#[tokio::test]
+async fn an_answer_refused_or_out_of_the_form_does_not_end_as_a_good_one() {
+    let streamed = [
+        (
+            Kind::Chat,
+            chat_sse(&[
+                json!({"choices": [{"index": 0, "delta": {"refusal": "I cannot"}}]}),
+                json!({"choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]}),
+            ]),
+        ),
+        (
+            Kind::Responses,
+            sse(&[
+                json!({"type": "response.refusal.delta", "delta": "I cannot"}),
+                json!({"type": "response.completed", "response": {"status": "completed"}}),
+            ]),
+        ),
+    ];
+    let cases = KINDS
+        .map(|kind| (kind, whole(kind, "refusal"), false, "refusal"))
+        .into_iter()
+        .chain(streamed.map(|(kind, answer)| (kind, answer, true, "refusal")))
+        .chain([
+            (
+                Kind::Messages,
+                whole(Kind::Messages, "schema_enforcement_failed"),
+                false,
+                "schema_enforcement_failed",
+            ),
+            (
+                Kind::Chat,
+                whole(Kind::Chat, "content_filter"),
+                false,
+                "content_filter",
+            ),
+        ]);
+    for (kind, answer, stream, reason) in cases {
+        let (base, _) = serve(models(), answer).await;
+        let request = Request {
+            stream,
+            ..form_request(ReasoningWire::Omit)
+        };
+        let mut ends = Vec::new();
+        client(kind, &base)
+            .stream(&request, &mut |e| {
+                if let Event::End(end) = e {
+                    ends.push(end);
+                }
+            })
+            .await
+            .unwrap();
+        assert_eq!(ends, [End::Other(reason.to_owned())], "{kind:?}");
+    }
+}
+
+/// Spec 1293, 2-1b: a whole answer in a form that the token limit cut is an error, as a streamed
+/// one is (AC-14).
+#[tokio::test]
+async fn a_form_cut_at_the_token_limit_is_an_error() {
+    let cut = [
+        (Kind::Chat, whole(Kind::Chat, "length")),
+        (
+            Kind::Responses,
+            answer(
+                "200 OK",
+                "application/json",
+                &json!({"status": "incomplete",
+                    "incomplete_details": {"reason": "max_output_tokens"}})
+                .to_string(),
+            ),
+        ),
+        (Kind::Messages, whole(Kind::Messages, "max_tokens")),
+    ];
+    for (kind, answer) in cut {
+        let (base, _) = serve(models(), answer).await;
+        let result = client(kind, &base)
+            .stream(&form_request(ReasoningWire::Omit), &mut |_| {})
+            .await;
+        assert!(result.unwrap_err().message.contains("cut off"), "{kind:?}");
+    }
+}
