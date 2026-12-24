@@ -1053,7 +1053,7 @@ features = [\"gmail\", \"calendar\"]"; then
     say "#   run 2d: no bubble window of the app on screen in 30 s"
   else
     # #1221: the wait below must not hide the fault, so one click on the fixture's field looks for
-    # it at that moment, in every run, and the report says how it ended.
+    # it at that moment, in every run, as a check of its own (click_at_start_lets_go).
     # shellcheck disable=SC2046 # the field's "x y"
     start_click $(field_centre) "$stuck_clicks" "$work/start-click.txt"
     # The mail row's check is about the mail row, so it clicks a settled app.
@@ -1173,7 +1173,7 @@ elif [ -n "${RIG_READER:-}" ]; then
   say "#   run 2d: the rig build's driver did not answer in 60 s"
 fi
 data_dir=""
-say "#   $(start_click_verdict "$work/start-click.txt")"
+report_check click_at_start_lets_go start_click_verdict "$work/start-click.txt"
 report_check panel_mail_row_hover hover_verdict "$hover"
 report_check panel_menu_keys menu_keys_verdict "${menu_keys:-$work/menu-keys}"
 

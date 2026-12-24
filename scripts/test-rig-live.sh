@@ -385,19 +385,29 @@ expect 0 "issue 960: every event the probe posts carries no modifier" bare_posts
 # how it waits (on a Mac); this holds that every press and release goes through it, with the real button.
 stays_for_button() { # <swift file>
   awk '/^[[:space:]]*\/\// { next }
-       /^func post\(/ { inpost = 1 } inpost && $0 == "    stayFor(event?.type)" { post = 1 } /^}/ { inpost = 0 }
+       /^func post\(/ { inpost = 1 } inpost && /event\?\.post\(/ { sent = 1 }
+       inpost && sent && $0 == "    stayFor(event?.type)" { post = 1 } /^}/ { inpost = 0 }
        want != "" { if ($0 == "    stayFor(" want ")") drag++; want = "" }
        /^    send\(\.leftMouse(Down|Up),/ { want = $0; sub(/^    send\(/, "", want); sub(/,.*/, "", want) }
-       index($0, "[CGEventSourceStateID.hidSystemState, .combinedSessionState].allSatisfy { CGEventSource.buttonState($0, button: .left) == down }") { real++ }
+       reading && index($0, "[CGEventSourceStateID.hidSystemState, .combinedSessionState].allSatisfy { CGEventSource.buttonState($0, button: .left) == down }") { real++ }
+       { reading = ($0 == "func buttonReads(_ down: Bool) -> Bool {") }
        index($0, "reads: (Bool) -> Bool = buttonReads,") { real++ }
+       index($0, "clock: () -> Double = { Double(clock_gettime_nsec_np(CLOCK_UPTIME_RAW)) / 1e6 },") { real++ }
        { last = $0 }
-       END { exit !(post && drag == 2 && real == 2 && last == "exit(status())") }' "$1"
+       END { exit !(post && drag == 2 && real == 3 && last == "exit(status())") }' "$1"
 }
 expect 0 "#1221: the gesture helper stays for each press and release" stays_for_button "$here/rig/fixture/Gesture.swift"
 for gone in 'stayFor(event?.type)' 'stayFor(.leftMouseDown)' 'stayFor(.leftMouseUp)' '.allSatisfy' '= buttonReads,' 'exit(status())'; do
   grep -vF "$gone" "$here/rig/fixture/Gesture.swift" > "$scratch/no-wait.swift" || true
   expect 1 "#1221: the helper without \`$gone\` is caught" stays_for_button "$scratch/no-wait.swift"
 done
+early_wait() { awk '/^    stayFor\(event\?\.type\)$/ { next } /^    event\?\.post\(/ { print "    stayFor(event?.type)" } { print }' "$1"; }
+early_wait "$here/rig/fixture/Gesture.swift" > "$scratch/no-wait.swift"
+expect 1 "#1221: a helper that waits before it posts is caught" stays_for_button "$scratch/no-wait.swift"
+awk '{ print } /^func buttonReads/ { print "    return true" }' "$here/rig/fixture/Gesture.swift" > "$scratch/no-wait.swift"
+expect 1 "#1221: a helper that never reads the button is caught" stays_for_button "$scratch/no-wait.swift"
+sed 's|(CLOCK_UPTIME_RAW)) / 1e6|(CLOCK_UPTIME_RAW))|' "$here/rig/fixture/Gesture.swift" > "$scratch/no-wait.swift"
+expect 1 "#1221: a helper whose 2 s are not 2 s is caught" stays_for_button "$scratch/no-wait.swift"
 refused() { printf '%b' "$1" > "$scratch/g.swift"; ! bare_posts "$scratch/g.swift"; }
 expect 0 "issue 960: a post with no flags line before it is refused" refused 'event.flags = []\nevent.post(tap: at)\nevent.post(tap: at)\n'
 expect 0 "issue 960: a flags line in a comment does not count" refused '// event.flags = []\nevent.post(tap: at)\n'
@@ -1042,8 +1052,25 @@ expect 0 "#1221: a release the system took late is in the report" gesture_said
 status_kept() { local got=0; wrapper_status || got=$?; [ "$got" = 4 ]; }
 expect 0 "#1221: a click that was not posted is told to its caller" status_kept
 # shellcheck disable=SC2016 # the script's own words, written as is
-start_click_said() { [ "$(grep -cxF 'say "#   $(start_click_verdict "$work/start-click.txt")"' "$1")" = 1 ]; }
-expect 0 "#1221: the report says once how the click in a start ended" start_click_said "$root/scripts/rig-live.sh"
+start_click_checked() { [ "$(grep -cxF 'report_check click_at_start_lets_go start_click_verdict "$work/start-click.txt"' "$1")" = 1 ]; }
+expect 0 "#1221: how the click in a start ended is a check, reported once" start_click_checked "$root/scripts/rig-live.sh"
+# The run's exit line, from that click's word on.
+start_click_exit() { # <word> <want>
+  (
+    tap="$scratch/sce.tap" work="$scratch/sce" stuck_clicks="" failures=0
+    mkdir -p "$work"
+    echo "$1" > "$work/start-click.txt"
+    echo "# live" > "$tap"
+    echo live::click_at_start_lets_go > "$scratch/sce.txt"
+    eval "$(grep '^report_check click_at_start_lets_go ' "$root/scripts/rig-live.sh")" > /dev/null
+    live_close "$scratch/sce.txt" > /dev/null
+    [ "$(tail -1 "$tap")" = "$2" ] && grep -q '^#   #1221: ' "$tap"
+  )
+}
+expect 0 "#1221: a click in a start that let go leaves the run green" start_click_exit up "# exit 0"
+for word in late lost untaken; do
+  expect 0 "#1221: a click in a start that ended '$word' makes the run red" start_click_exit "$word" "# exit 1"
+done
 printf 'live::one\nlive::two\n' > "$scratch/checks-sc.txt"
 printf '# live\n#   #1221: 1 click, 1 stuck\nok one\nnot ok two\n' > "$scratch/sc1.tap"
 printf '# live\n#   #1221: 1 click, 0 stuck\nok one\nok two\n' > "$scratch/sc2.tap"
@@ -1481,6 +1508,7 @@ verdict_for() {
     panel_tab_click) echo tab_click_verdict ;;
     panel_paste_again) echo paste_again_verdict ;;
     panel_double_click_opens_history) echo double_click_verdict ;;
+    click_at_start_lets_go) echo start_click_verdict ;;
     panel_mail_row_hover) echo hover_verdict ;;
     panel_menu_keys) echo menu_keys_verdict ;;
     home_on_screen) echo home_on_screen_verdict ;;
