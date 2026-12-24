@@ -305,7 +305,7 @@ and the report bundle.
 | What | Its one owner | Index rebuilt | Forget |
 | --- | --- | --- | --- |
 | Facts, links, summaries, `me.md` | The pages | Read again | Erased |
-| Sources, changes before and after, exact words, search words, struck fingerprints | The log, `.hyperme/` in the folder | Read again | Erased, but for the fingerprint |
+| Sources, changes before and after, exact words, search words, struck fingerprints, fingerprints of the lines a page had before a merge | The log, `.hyperme/` in the folder | Read again | Erased, but for the fingerprints |
 | Search, names, open promises | The index | Made again | Erased |
 | What waits for a yes; facts not yet in the folder; prepared cards | The app's database | Not touched | Erased |
 | Links from tasks, tickets and threads to pages | The tasks' database | Not touched | Link removed |

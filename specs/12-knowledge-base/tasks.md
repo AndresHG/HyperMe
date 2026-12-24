@@ -70,7 +70,7 @@ wired to the app: these are the core and the store by themselves.
 | AC-6 | What is done to lines, and the private mark | Asking in Learned, asking once about a deleted page, and the suggestion about sick leave. A line deleted on another page is slice 2 |
 | AC-7 | Replace, undo, strike | From Commands and Learned; learning refuses the struck words |
 | AC-9 | All | |
-| AC-10 | The merge, and its undo to the byte when nobody wrote on the page since. After edits no line of the user's is lost or joined to another, and every line that was not there before the merge is named | The card that shows which lines stayed. Whoever wires it asks for the yes: the store writes any new page it is given |
+| AC-10 | The merge, and its undo to the byte when nobody wrote on the page since. After edits no line of the user's is lost or joined to another, and every line of words that was not there before the merge is named | The card that shows which lines stayed. Whoever wires it asks for the yes: the store writes any new page it is given |
 | AC-11 | The dictionary's list | A Chat and a cleanup request with names; Forget |
 | AC-14, first half | The mark on the line | The card |
 | AC-2, 8, 12, 13, 22, 33 | | All of it |
@@ -114,14 +114,16 @@ shared address, a company put before a person. Left for the steps that meet them
   (done since). A lone `^` at the end of a new line is dropped. A comment after
   `- Lexi, 'n co # keep` is lost in a merge, though Undo has it. A copy of a private line without its id under History has no mark:
   whatever sends the text of a page, and not its facts, has to check that.
-- **For the card that undoes a merge** (steps 6 and 7). **The card shows what stayed** (`Done::stayed`). A merge logs a mark of each line
-  the kept page had. After the undo the page as it is now is compared with those marks, and every line that is not among them is named,
-  whatever was done to it: moved, copied, its id rubbed out, its words changed. Each says whether it came with the merge or was written or
-  changed since; a merged line whose words were changed is among the second, since it cannot be told from one the user typed. So the
-  user's own new lines are named too, and the card should show the two apart. Not named: facts with an id of their own that is not a
-  merged one, which are the ones learned since, and the headings Now and History. `stayed` only reads, so the card can ask again after a stop.
-  Editing the words of a merged line under Now or History, or typing `## History` above one of Now, still refuses the whole undo, and the
-  store's answer names only the page: the card has to show the line. The marks stay in the log after Forget, as the struck ones do.
+- **For the card that undoes a merge** (steps 6 and 7). **The card shows what stayed** (`Done::stayed`). A merge logs a mark of the words
+  of each line the kept page had. After the undo the page as it is now is compared with those marks, and every line of words that is not
+  among them is named, whatever was done to it. Each says whether it is known to have come with the merge. The others were typed, learned
+  or changed since, by the user or by another change, a second merge included; a merged line whose words were changed is among them, since
+  it cannot be told from one the user typed. So the card shows the two apart. Not named: a line of signs only (`---`), a line that differs
+  from one the page had only in capitals, accents or punctuation, and the headings Now and History. `stayed` only reads, so the card can ask again
+  after a stop; when the page cannot be read it says so, and not that nothing stayed.
+  **The whole undo is refused** when the words of a merged line under Now or History were edited, when `## History` was typed above one of
+  Now, and when the page's aliases changed since: of two merges into one page, the second is undone first. The store's answer names only
+  the page, so the card has to say why. The marks stay in the log after Forget, as the struck ones do.
   A line typed below the other page's text ("From …") falls under Now or History when that
   text goes: no word is lost, but under Now a plain note would then become a fact. Leaving the "From …" heading when something of the user's
   follows it would avoid that; it is a choice about behaviour, still to be made. An empty heading can stay when the user typed the same one.
