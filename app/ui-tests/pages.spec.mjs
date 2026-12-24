@@ -6162,7 +6162,8 @@ test('calendar-look-titles', async ({ page }) => {
 });
 
 // #1363 AC-4: whatever a block's height and width, its time and its account are drawn whole or not
-// at all: a time cut through a digit reads as another time. Events of 45 minutes, and two at once.
+// at all: a time cut through a digit reads as another time. Events of 45 minutes, two and three at
+// once, and one with room for its start even in the smallest window.
 for (const view of ['week', 'day']) {
   test(`calendar-look-whole-words-${view}`, async ({ page }) => {
     await page.addInitScript((overrides) => {
@@ -6176,7 +6177,7 @@ for (const view of ['week', 'day']) {
             const event = { ...like.event, key: `google:personal/${d.day}-${id}`, title: id, account: 'personal', colour: 1, time: `${hhmm(start)}–${hhmm(start + minutes)}` };
             return { ...like, event, start, end: start + minutes, column, columns, past: false };
           };
-          d.timed = [at('Review', 510, 45, 0, 1), at('Plan', 570, 60, 0, 2), at('Call', 570, 60, 1, 2), at('One', 660, 90, 0, 3), at('Two', 660, 90, 1, 3), at('Three', 660, 90, 2, 3)];
+          d.timed = [at('Review', 510, 45, 0, 1), at('Plan', 570, 60, 0, 2), at('Call', 570, 60, 1, 2), at('One', 660, 90, 0, 3), at('Two', 660, 90, 1, 3), at('Three', 660, 90, 2, 3), at('Workshop', 780, 120, 0, 1)];
         }
         return range;
       };
