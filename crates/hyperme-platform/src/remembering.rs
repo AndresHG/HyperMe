@@ -114,10 +114,17 @@ impl Asked {
         let label = |page: &Known| {
             let same = |other: &&&Known| other.name == page.name && other.kind == page.kind;
             let twins = pages.iter().filter(same).count() > 1;
-            // Two of one name are told apart by their files.
-            let path = folder.pages.iter().find(|p| twins && p.id == page.id);
-            let name = path.map_or(page.name.clone(), |p| file(p.path));
-            format!("{name} · {}", kind_name(page.kind))
+            if !twins {
+                return format!("{} · {}", page.name, kind_name(page.kind));
+            }
+            // Two of one name are told apart by what was last known of each, never by the number of
+            // their files (R-22).
+            let text = folder.pages.iter().find(|p| p.id == page.id);
+            let facts = text.map(|p| p.current()).unwrap_or_default();
+            let last = facts.iter().rev().find(|fact| !fact.private);
+            let last = last.map(|fact| shown(&fact.words));
+            let last = last.as_deref().unwrap_or("nothing to tell them by yet");
+            format!("{} · {}", page.name, short(last))
         };
         let to = |page: &Known| {
             let id = page.id.clone();
@@ -407,6 +414,16 @@ pub(crate) fn with<D: Disk, T>(
 }
 
 /// A page's name as its file has it.
+/// As much of a fact as an option of a card has room for.
+fn short(words: &str) -> String {
+    const ROOM: usize = 48;
+    if words.chars().count() <= ROOM {
+        return words.to_owned();
+    }
+    let cut: String = words.chars().take(ROOM).collect();
+    format!("{}…", cut.trim_end())
+}
+
 pub(crate) fn file(path: &str) -> String {
     let file = Path::new(path).file_stem().unwrap_or_default();
     file.to_string_lossy().into_owned()

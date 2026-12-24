@@ -866,6 +866,68 @@ fn learned_changes_one_link() {
     assert!(home.page("organisations/Acme.md").contains("signs"));
 }
 
+/// R-11, R-12 and R-21: a fact shows the current one it does not agree with, and a name that is still
+/// nobody's; one that was replaced is past. The later read comes first.
+#[test]
+fn learned_shows_what_is_left_to_settle() {
+    let home = home();
+    let (asked, mut facts) = home.read(TEXT, &MIXED[..1]);
+    facts[0].1.against = Some("old0000ana".to_owned());
+    home.store().keep(&asked, &facts, "c1", AT).unwrap();
+    home.store().finish(&mut home.folder(), AT).unwrap();
+    let row = learned::list(&home.folder()).unwrap().remove(0);
+    let old = ("old0000ana".to_owned(), "is there".to_owned());
+    assert_eq!(row.against, Some(old));
+
+    // Two pages may be the Acme of the next mail.
+    let other = home.0.join("kb/organisations/Acme Sur.md");
+    let page = "---\nid: sur\ntype: organisation\naliases: [Acme]\n---\n# Acme Sur\n\n## Now\n";
+    std::fs::write(other, page).unwrap();
+    let acme = home.0.join("kb/organisations/Acme.md");
+    std::fs::rename(&acme, home.0.join("kb/organisations/Acme Norte.md")).unwrap();
+    let norte = home.0.join("kb/organisations/Acme Norte.md");
+    let text = std::fs::read_to_string(&norte).unwrap();
+    let text = text.replace(
+        "type: organisation\n",
+        "type: organisation\naliases: [Acme]\n",
+    );
+    std::fs::write(&norte, text).unwrap();
+    let next = "m2 Ana Ruiz leaves Acme";
+    let (asked, mut facts) = home.read(next, &[("Ana Ruiz", "leaves Acme", false)]);
+    facts[0].1.ends = Some(row.fact.clone());
+    home.store().keep(&asked, &facts, "c2", LATER.at).unwrap();
+    home.store().finish(&mut home.folder(), LATER.at).unwrap();
+
+    let rows = learned::list(&home.folder()).unwrap();
+    let seen: Vec<_> = rows.iter().map(|r| (&*r.words, r.state)).collect();
+    assert_eq!(
+        seen,
+        [
+            ("leaves Acme", State::Current),
+            ("signs the Acme offer", State::Past)
+        ]
+    );
+    assert_eq!(rows[1].against, None);
+    assert_eq!(rows[0].links, []);
+    assert_eq!((rows[0].open.len(), &*rows[0].open[0].said), (1, "Acme"));
+    let after = Moment {
+        at: "2026-03-04T10:00:03.5Z",
+        ..LATER
+    };
+    learned::relink(
+        &mut home.folder(),
+        &rows[0],
+        "Acme",
+        None,
+        Some("sur"),
+        after,
+    )
+    .unwrap();
+    let row = learned::list(&home.folder()).unwrap().remove(0);
+    assert_eq!(row.links[0].page.1, "sur");
+    assert_eq!(row.open, []);
+}
+
 /// What a page says under Now.
 fn page_now(text: &str) -> &str {
     let now = text.split("## Now").nth(1).unwrap();
