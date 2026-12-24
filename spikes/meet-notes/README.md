@@ -64,3 +64,16 @@ Chosen on the eight `T` meetings (67 items, 22 of them the user's own), on the r
 
 The two in bold go on. The second request of `items` buys nothing. Joining by code keeps what was changed later in the meeting (a moving date, a budget date): the join has to be a request.
 Haiku stands in here for the cheap models; it picks prompts, never the winner.
+
+## Cleaning the text first
+
+The model lists corrections and code makes them (`clean.py`), so no word changes that is not on the list, and code refuses a correction that touches a number, a weekday or a "no". Haiku and Opus sessions, `T` meetings; one run each.
+
+| Prompt | Model | T1 | T5 | T8 | Turns made better / worse |
+| --- | --- | --- | --- | --- | --- |
+| Words wrong before | | 13.2% | 12.3% | 17.0% | |
+| `clean`: only what is sure | Haiku | 12.7% | 12.0% | 17.0% | 36 / 0 |
+| `clean-b`: every word that does not fit | Haiku | 12.0% | 11.5% | 16.4% | 120 / 0 |
+| `clean-b` | Opus | 8.2% | 7.9% | 11.4% | 442 / 7 |
+
+`clean-b` goes on. A cheap model mends the names on the invitation and little else; whether that is worth a request is a question for the paid part.
