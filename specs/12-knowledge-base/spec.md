@@ -351,10 +351,10 @@ place that holds words, or a request.**
   [check: kb_store::missing_is_not_deleted, kb_store::a_deleted_page_is_not_written_back, kb_store::second_mac_reads_only; to be written with the wiring: a told fact kept when the disk is full, a deleted page asked about once]
 - AC-5. A fact about a person, a company and a project shows on the three pages with one id, and a slice 1
   folder gains its copies in one change that can be undone. (R-10, R-17) Slice 2
-  [check: kb_facts::one_fact_three_pages, kb_facts::old_folder_gains_copies]
+  [check: kb_facts::one_fact_three_pages, kb_store::old_folder_gains_copies]
 - AC-6. Each row of R-16's table has its own test; an edited summary is never overwritten; a typed line is
   ordinary, one about sick leave only gets the suggestion, the user's own `#private` counts, and a mark survives an edit. (R-16, R-26) Slices 1 and 2
-  [check: kb_facts::deleted_line, kb_facts::moved_line, kb_facts::any_edit_by_hand and the others in kb_facts that name AC-6]
+  [check: kb_facts::deleted_line, kb_facts::moved_line, kb_facts::any_edit_by_hand, kb_facts::a_line_from_another_page_by_hand, kb_facts::any_rounds_of_three_pages and the others in kb_facts that name AC-6]
 - AC-7. A told fact offers to replace one of the same kind on its page; Undo restores what was replaced, from
   Commands and from Learned alike; Wrong stops the same words. (R-13, R-14) Slice 1
   [check: kb_facts::told_offers_to_replace, kb_facts::one_undo_two_places, kb_facts::wrong_is_not_learned_again]
