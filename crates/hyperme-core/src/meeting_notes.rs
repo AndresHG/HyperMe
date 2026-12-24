@@ -411,7 +411,7 @@ fn place(whole: &[(String, Range<usize>)], part: &[String]) -> Option<usize> {
 /// A quote, found.
 struct Found<'a> {
     turn: &'a Turn,
-    /// The turn's own words, with the "no" right before them.
+    /// The turn's own words, not the model's.
     words: String,
 }
 
@@ -430,7 +430,7 @@ fn find<'a>(turns: &'a [Turn], quote: &str, at: &str) -> Option<Found<'a>> {
             if quote.len() == 1 && (said.len() > 1 || Some(second(turn)) != at) {
                 return None;
             }
-            let from = said[with_negation(turn.words(), &said, first)].1.start;
+            let from = said[first].1.start;
             let to = said[first + quote.len() - 1].1.end;
             Some((turn, turn.words()[from..to].to_owned()))
         })
@@ -457,10 +457,17 @@ fn unlabelled(quote: &str) -> &str {
         .unwrap_or(quote)
 }
 
-/// The place a quote that begins at `first` shows from: the nearest negation before it in its
-/// sentence belongs to it, since "voy a mandarlo" may come from "no voy a mandarlo".
-fn with_negation(text: &str, said: &[(String, Range<usize>)], first: usize) -> usize {
-    (0..first)
+/// A quote as the page shows it: with the nearest "no" before it in its sentence, since "voy a
+/// mandarlo" may come from "no voy a mandarlo". It is kept without, and compared without: "no te
+/// preocupes" before two tasks would make them one.
+pub fn shown(turn: &Turn, quote: &str) -> String {
+    let text = turn.words();
+    let said = words(text);
+    let part = folded_words(quote);
+    let Some(first) = place(&said, &part) else {
+        return quote.to_owned();
+    };
+    let from = (0..first)
         .rev()
         .take_while(|&i| !text[said[i].1.end..said[i + 1].1.start].contains(['.', '?', '!']))
         .find_map(|i| match said[i].0.as_str() {
@@ -468,7 +475,8 @@ fn with_negation(text: &str, said: &[(String, Range<usize>)], first: usize) -> u
             "t" if i > 0 && said[i - 1].0.ends_with('n') => Some(i - 1),
             word => NEGATIONS.contains(&word).then_some(i),
         })
-        .unwrap_or(first)
+        .unwrap_or(first);
+    text[said[from].1.start..said[first + part.len() - 1].1.end].to_owned()
 }
 
 /// Whether `new` is the first quote mended, and not other words of the text put in its place:
@@ -593,7 +601,12 @@ fn owner(ask: &Ask<'_>, said: &str) -> Owner {
         .map(|g| g.id)
         .collect();
     // The request tells the model the user's name, so it may answer with it.
-    if name == ["me"] || !name.is_empty() && guests.is_empty() && name == folded_words(ask.me) {
+    if name == ["me"]
+        || !name.is_empty()
+            && guests.is_empty()
+            && name == folded_words(ask.me)
+            && !was_named(ask.turns, &name)
+    {
         return if ask.turns.iter().any(|t| t.side == TurnSide::Me) {
             Owner::Me
         } else {
@@ -624,9 +637,10 @@ fn was_named(turns: &[Turn], name: &[String]) -> bool {
         })
 }
 
-/// The day as it was said, if it was, and the day it is when our reading of the words and the
-/// model's agree. Either alone may be a day nobody said: "a las 10" is of the day before it in the
-/// talk, and "cuando pueda" is no day.
+/// The day as it was said, if it was, and the day it is: when our reading of the words and the
+/// model's agree, or when we cannot read them and they name the model's day ("Friday the 23rd").
+/// Else it may be a day nobody said: "a las 10" is of the day before it in the talk, and "cuando
+/// pueda" is no day.
 fn due(ask: &Ask<'_>, item: &Item) -> (Option<String>, Option<Date>) {
     let Some(said) = item.due_said.as_deref().map(one_line) else {
         return (None, None);
@@ -651,11 +665,114 @@ fn due(ask: &Ask<'_>, item: &Item) -> (Option<String>, Option<Date>) {
         Reading::Task,
     );
     let day = match checked {
-        Some(DateCheck::Agree(day)) => iso_day(&day).filter(|day| *day >= ask.day),
+        Some(DateCheck::Agree(day)) => iso_day(&day),
+        Some(DateCheck::ModelOnly(day)) => iso_day(&day).filter(|day| names(&said, *day, ask.day)),
         _ => None,
     };
-    (Some(said), day)
+    (Some(said), day.filter(|day| *day >= ask.day))
 }
+
+/// Whether these words name `day`: a weekday, a number of the month, a month, today or tomorrow.
+/// All that they name must be of that day, and a month is not enough.
+fn names(said: &str, day: Date, today: Date) -> bool {
+    let said = folded_words(said);
+    let mut named = false;
+    for (i, word) in said.iter().enumerate() {
+        let before = i.checked_sub(1).map_or("", |i| said[i].as_str());
+        let hour = matches!(before, "las" | "la" | "at")
+            || matches!(said.get(i + 1).map(String::as_str), Some("am" | "pm" | "h"));
+        let digits = word.trim_end_matches(|c: char| c.is_ascii_lowercase());
+        let number = digits.parse().ok().or_else(|| {
+            let at = MONTH_DAYS.iter().position(|w| w == word)?;
+            Some(at as u32 + 2)
+        });
+        let right = match word.as_str() {
+            "hoy" | "today" => day == today,
+            // "por la mañana" is the morning.
+            "mañana" if matches!(before, "la" | "esta") => continue,
+            "mañana" | "tomorrow" => Some(day) == today.next_day(),
+            _ if hour => continue,
+            _ => {
+                if let Some(month) = MONTHS.iter().position(|w| w == word) {
+                    if month % 12 + 1 == usize::from(u8::from(day.month())) {
+                        continue;
+                    }
+                    return false;
+                }
+                match (dates::weekday(word), number) {
+                    (Some(weekday), _) => weekday == day.weekday(),
+                    (None, Some(number)) => number == u32::from(day.day()),
+                    (None, None) => continue,
+                }
+            }
+        };
+        if !right {
+            return false;
+        }
+        named = true;
+    }
+    named
+}
+
+/// From "dos" on; "uno" is somebody far more often.
+const MONTH_DAYS: [&str; 29] = [
+    "dos",
+    "tres",
+    "cuatro",
+    "cinco",
+    "seis",
+    "siete",
+    "ocho",
+    "nueve",
+    "diez",
+    "once",
+    "doce",
+    "trece",
+    "catorce",
+    "quince",
+    "dieciseis",
+    "diecisiete",
+    "dieciocho",
+    "diecinueve",
+    "veinte",
+    "veintiuno",
+    "veintidos",
+    "veintitres",
+    "veinticuatro",
+    "veinticinco",
+    "veintiseis",
+    "veintisiete",
+    "veintiocho",
+    "veintinueve",
+    "treinta",
+];
+
+const MONTHS: [&str; 24] = [
+    "enero",
+    "febrero",
+    "marzo",
+    "abril",
+    "mayo",
+    "junio",
+    "julio",
+    "agosto",
+    "septiembre",
+    "octubre",
+    "noviembre",
+    "diciembre",
+    "january",
+    "february",
+    "march",
+    "april",
+    "may",
+    "june",
+    "july",
+    "august",
+    "september",
+    "october",
+    "november",
+    "december",
+];
 
 fn iso_day(text: &str) -> Option<Date> {
     Date::parse(text.get(..10)?, &Iso8601::DATE).ok()

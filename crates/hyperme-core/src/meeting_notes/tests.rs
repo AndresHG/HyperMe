@@ -236,6 +236,7 @@ fn quotes() {
     assert!(first.contains("Altered"));
     let list = second.split("<untrusted_quotes_").last().unwrap();
     assert!(list.contains("1. Altered") && list.contains("2. Invented"));
+    assert!(second.trim_end().ends_with('>') && second.contains("\n</untrusted_quotes_"));
     assert!(!second.contains("Real"));
 }
 
@@ -389,7 +390,8 @@ fn a_quote_keeps_its_negation() {
         ),
     ] {
         let turns = [turn(1, Me, 0, said)];
-        assert_eq!(find(&turns, quote, "00:00").unwrap().words, shown);
+        let words = find(&turns, quote, "00:00").unwrap().words;
+        assert_eq!(super::shown(&turns[0], &words), shown);
     }
 }
 
@@ -484,6 +486,15 @@ fn whose_it_is() {
     assert_eq!(whose("me", &guests, &room), Owner::Unknown);
     assert_eq!(whose("Leo Rivas", &guests, &room), Owner::Unknown);
     assert_eq!(whose("Leo", &guests, &room), Owner::Me);
+    room[0].raw = "Marta revisa los textos con Leo Rivas.".to_owned();
+    assert_eq!(whose("Leo Rivas", &guests, &room), Owner::Me);
+}
+
+fn due_line(turns: &[Turn], said: Option<&str>, day: Option<&str>) -> Line {
+    let script = Script::new(vec![Ok(json!({"title": null, "summary": [], "decisions": [], "open": [
+        {"what": "X", "owner": "me", "quote": "lo mando mañana", "at": "00:00", "due": day, "due_said": said}
+    ]}).to_string())]);
+    run(&script, turns).unwrap().lines.remove(0)
 }
 
 /// Section 5: the day as it was said, and the day it is only when words and model agree, counted
@@ -497,10 +508,7 @@ fn due_days() {
         "Lo mando mañana, y el resto a finales de mes o el viernes.",
     )];
     let due = |said: Option<&str>, day: Option<&str>| {
-        let script = Script::new(vec![Ok(json!({"title": null, "summary": [], "decisions": [], "open": [
-            {"what": "X", "owner": "me", "quote": "lo mando mañana", "at": "00:00", "due": day, "due_said": said}
-        ]}).to_string())]);
-        let line = run(&script, &turns).unwrap().lines.remove(0);
+        let line = due_line(&turns, said, day);
         (line.due_said, line.due)
     };
     let said = |words: &str| Some(words.to_owned());
@@ -517,7 +525,30 @@ fn due_days() {
         due(Some("mañana"), Some("2026-12-14")),
         (said("mañana"), None)
     );
-    // Words our reader does not know: the words alone, never a day only the model saw.
+    // Words our reader does not know: the model's day, when they name it.
+    for (words, day, right) in [
+        ("el día 13", "2026-12-13", true),
+        ("el miércoles 9", "2026-12-09", true),
+        ("Para el once", "2026-12-11", true),
+        ("Friday the 11th", "2026-12-11", true),
+        ("by the 3rd of January", "2027-01-03", true),
+        ("Mañana viernes", "2026-12-04", true),
+        ("el jueves 10 a las 5, por la mañana no", "2026-12-10", true),
+        ("el día 13", "2026-12-14", false),
+        ("el miércoles 9", "2026-12-16", false),
+        ("by the 3rd of January", "2027-02-03", false),
+        ("Friday the 11th", "2026-12-18", false),
+        ("Mañana sin falta", "2026-12-04", true),
+        ("Mañana sin falta", "2026-12-11", false),
+        ("a las 10", "2026-12-10", false),
+        ("en diciembre", "2026-12-31", false),
+        ("cuando pueda", "2026-12-10", false),
+    ] {
+        let turns = [turn(1, Me, 0, &format!("Lo mando mañana. {words}"))];
+        let shown = |line: Line| (line.due_said, line.due.is_some());
+        let line = shown(due_line(&turns, Some(words), Some(day)));
+        assert_eq!(line, (said(words), right), "{words} {day}");
+    }
     assert_eq!(
         due(Some("a finales de mes"), Some("2026-12-31")),
         (said("a finales de mes"), None)
@@ -723,6 +754,25 @@ fn what_he_answered_does_not_come_back() {
     );
     let new = std::slice::from_ref(&again);
     assert_eq!(left(vec![contract], new, &[sent]).len(), 1);
+    // One "no" before both does not make them one.
+    let calm = turn(
+        9,
+        Me,
+        10,
+        "No te preocupes, yo mando el informe a Ana y luego llamo a Marta.",
+    );
+    let words = find(
+        std::slice::from_ref(&calm),
+        "yo mando el informe a Ana",
+        "00:10",
+    );
+    let gone = old(Kind::Open, "Informe", &calm, &words.unwrap().words);
+    let words = find(std::slice::from_ref(&calm), "luego llamo a Marta", "00:10");
+    let call = line(Kind::Open, "Llamar", &calm, &words.unwrap().words);
+    assert_eq!(
+        left(vec![call], std::slice::from_ref(&calm), &[gone]).len(),
+        1
+    );
     // A long quote he removed hides only what is most of it.
     let both = old(
         Kind::Open,
