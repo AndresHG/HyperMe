@@ -789,6 +789,12 @@ fn an_unknown_line_is_skipped_and_a_broken_one_is_not() {
         []
     );
     assert_eq!(agent.unknown_lines(), 2, "a kind it knows");
+    // Nor does one end a run that has not started yet.
+    let mut opening = Claude::new(spec()).unwrap();
+    assert_eq!(
+        feed(&mut opening, &json!({"type": "system", "subtype": "new"})),
+        []
+    );
     for line in ["", "Debugger attached.", "{\"type\":", "[]", "7"] {
         assert_eq!(
             running().on_line(line, &resolve),
