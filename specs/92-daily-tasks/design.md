@@ -160,6 +160,8 @@ loop {
   than now. If it is after `last_run` and within `catch_up_min`, run once; set `last_run` to
   now. Defaults: roll-over 24 hours (always catches up), evening card until 23:00 (R-25), nudges
   0 (a missed nudge is pointless), sync 0 (the next presence sync covers it).
+- **Syncs beside the loop.** The loop does not await a sync (spec 1291, slice 2): it runs beside, one
+  at a time, and is ended after 5 minutes, so a server that does not answer holds no card back.
 - **Daylight saving (AC-15).** A local time that does not exist (02:30 on the spring day) runs at
   the first valid minute after it; a time that happens twice runs once, at the first. The same
   rule as `croner`'s fixed-time jobs, so behaviour matches what people expect from cron.

@@ -12,7 +12,7 @@ use hyperme_core::config::Config;
 use hyperme_core::schedule::{Schedule, Zone};
 use hyperme_core::scheduler::{
     Clock, Command, Job, JobKind, JobStatus, JobStore, Nudge, Parts, Presence, PresenceEvent,
-    Runner, Signal, builtin_jobs, run, seed,
+    Runner, SYNC_LIMIT, Signal, SyncRun, builtin_jobs, run, seed,
 };
 use hyperme_core::tasks::{TaskError, WeekdaySet};
 use time::{Date, Month, SignedDuration, Time, UtcDateTime, UtcOffset, Weekday};
@@ -84,6 +84,26 @@ struct FakeRunner {
     runs: Runs,
     failing: Arc<Mutex<HashSet<String>>>,
     alerts: Alerts,
+    syncs: Syncs,
+}
+
+type Ended = Vec<(String, Result<(), String>)>;
+
+/// The server the syncs read: silent while `silent` is on, and answering when it goes off.
+#[derive(Clone)]
+struct Syncs {
+    silent: tokio::sync::watch::Sender<bool>,
+    /// The sync jobs that ended, and how.
+    ended: Arc<Mutex<Ended>>,
+}
+
+impl Default for Syncs {
+    fn default() -> Self {
+        Syncs {
+            silent: tokio::sync::watch::Sender::new(false),
+            ended: Arc::default(),
+        }
+    }
 }
 
 /// What the runner plans, and how many times it was asked to. As the app's, it plans a moment no
@@ -104,10 +124,39 @@ impl Runner for FakeRunner {
     }
 
     async fn run(&mut self, job: &Job) -> Result<(), String> {
+        assert!(!matches!(job.kind, JobKind::Sync(_)), "a sync goes beside");
         self.runs
             .lock()
             .unwrap()
             .push((job.name.clone(), self.clock.now()));
+        self.outcome(job)
+    }
+
+    fn sync(&self, job: &Job) -> SyncRun {
+        self.runs
+            .lock()
+            .unwrap()
+            .push((job.name.clone(), self.clock.now()));
+        let outcome = self.outcome(job);
+        let mut silent = self.syncs.silent.subscribe();
+        Box::pin(async move {
+            let _ = silent.wait_for(|silent| !silent).await;
+            outcome
+        })
+    }
+
+    async fn synced(&mut self, job: &Job, outcome: Result<(), String>) -> Result<(), String> {
+        self.syncs
+            .ended
+            .lock()
+            .unwrap()
+            .push((job.name.clone(), outcome.clone()));
+        outcome
+    }
+}
+
+impl FakeRunner {
+    fn outcome(&self, job: &Job) -> Result<(), String> {
         if self.failing.lock().unwrap().contains(&job.name) {
             Err("the connector's sign-in expired".into())
         } else {
@@ -141,6 +190,7 @@ struct Harness {
     failing: Arc<Mutex<HashSet<String>>>,
     saved: MemoryJobs,
     alerts: Alerts,
+    syncs: Syncs,
 }
 
 impl Harness {
@@ -153,6 +203,7 @@ impl Harness {
         let failing = Arc::new(Mutex::new(HashSet::new()));
         let saved = MemoryJobs::default();
         let alerts = Alerts::default();
+        let syncs = Syncs::default();
         tokio::spawn(run(Parts {
             clock: clock.clone(),
             presence: FakePresence {
@@ -164,6 +215,7 @@ impl Harness {
                 runs: runs.clone(),
                 failing: failing.clone(),
                 alerts: alerts.clone(),
+                syncs: syncs.clone(),
             },
             store: saved.clone(),
             jobs,
@@ -179,6 +231,7 @@ impl Harness {
             failing,
             saved,
             alerts,
+            syncs,
         }
     }
 
@@ -634,6 +687,134 @@ async fn a_sync_runs_on_request() {
     })
     .await;
     assert_eq!(names(&h.runs()), ["sync:google-calendar"]);
+}
+
+// --- Syncs beside the loop (specs/1291-alerts, slice 2) --------------------------------------
+
+fn every_15(name: &str) -> Job {
+    Job::new(
+        &format!("sync:{name}"),
+        JobKind::Sync(name.into()),
+        Schedule::EveryWhilePresent { minutes: 15 },
+    )
+}
+
+/// Spec 1291, AC-6 (section 5, "Alerts before syncs"): with a server that does not answer, an
+/// alert, the day's roll-over and a plan asked for all come at their time.
+#[tokio::test(start_paused = true)]
+async fn a_silent_server_holds_nothing_back() {
+    let rollover = at_job("rollover", JobKind::RollOver, 9, 2);
+    let h = Harness::start(local(THU, 9, 0), vec![rollover, every_15("google")]);
+    h.syncs.silent.send_replace(true);
+    h.send(PresenceEvent::Launched).await;
+    assert_eq!(names(&h.runs()), ["sync:google"]);
+    h.plan(vec![nudge("task:7", local(THU, 9, 1))]).await;
+    h.pass(SignedDuration::minutes(3)).await;
+    assert_eq!(
+        h.runs()[1..],
+        [
+            ("task:7".to_owned(), local(THU, 9, 1)),
+            ("rollover".to_owned(), local(THU, 9, 2)),
+        ]
+    );
+    assert!(h.syncs.ended.lock().unwrap().is_empty());
+
+    h.syncs.silent.send_replace(false);
+    settle().await;
+    let saved = h.saved("sync:google");
+    assert_eq!(saved.last_status, Some(JobStatus::Ok));
+    assert_eq!(saved.last_run, Some(local(THU, 9, 0)), "when it began");
+}
+
+/// Section 5: syncs run one at a time, in the order they were asked. One asked for again while it
+/// runs runs once more after, since what it reads may have changed; asked twice, still once.
+#[tokio::test(start_paused = true)]
+async fn syncs_run_one_at_a_time() {
+    let h = Harness::start(
+        local(THU, 9, 0),
+        vec![every_15("google"), every_15("github")],
+    );
+    h.syncs.silent.send_replace(true);
+    for name in ["google", "github", "google", "google", "github"] {
+        h.command(Command::Run {
+            job: format!("sync:{name}"),
+        })
+        .await;
+    }
+    assert_eq!(names(&h.runs()), ["sync:google"], "the others wait");
+    h.syncs.silent.send_replace(false);
+    settle().await;
+    assert_eq!(
+        names(&h.runs()),
+        ["sync:google", "sync:github", "sync:google"]
+    );
+    h.pass(SignedDuration::minutes(5)).await;
+    assert_eq!(h.runs().len(), 3);
+}
+
+/// A server that never answers fails its sync after [`SYNC_LIMIT`], and the next one runs: no call
+/// to a server has a limit of its own.
+#[tokio::test(start_paused = true)]
+async fn a_sync_that_never_ends_is_ended() {
+    let h = Harness::start(
+        local(THU, 9, 0),
+        vec![every_15("google"), every_15("github")],
+    );
+    h.syncs.silent.send_replace(true);
+    for name in ["sync:google", "sync:github"] {
+        h.command(Command::Run { job: name.into() }).await;
+    }
+    h.pass(SYNC_LIMIT - SignedDuration::SECOND).await;
+    assert_eq!(names(&h.runs()), ["sync:google"]);
+    h.pass(SignedDuration::seconds(2)).await;
+    assert_eq!(names(&h.runs()), ["sync:google", "sync:github"]);
+    let saved = h.saved("sync:google");
+    assert!(matches!(saved.last_status, Some(JobStatus::Failed(_))));
+    assert_eq!(saved.fails_today, 1);
+    assert_eq!(
+        h.syncs.ended.lock().unwrap().len(),
+        1,
+        "and the app is told"
+    );
+}
+
+/// The Mac slept in the middle of a sync, whose connection is dead: on the return it runs again,
+/// once, and not up to 15 minutes later.
+#[tokio::test(start_paused = true)]
+async fn a_sync_cut_by_a_sleep_runs_again_on_the_return() {
+    let h = Harness::start(local(THU, 22, 0), vec![every_15("google")]);
+    h.syncs.silent.send_replace(true);
+    h.send(PresenceEvent::Launched).await;
+    h.send(PresenceEvent::Locked).await;
+    h.send(PresenceEvent::Asleep).await;
+    h.sleep_mac(SignedDuration::hours(10));
+    h.send(PresenceEvent::Woke).await;
+    h.send(PresenceEvent::Unlocked).await;
+    h.pass(SignedDuration::SECOND).await;
+    h.syncs.silent.send_replace(false);
+    settle().await;
+    assert_eq!(names(&h.runs()), ["sync:google", "sync:google"]);
+    assert_eq!(h.saved("sync:google").last_status, Some(JobStatus::Ok));
+}
+
+/// An account disconnected while its sync runs or waits: neither puts its job back in the table,
+/// the waiting one never runs, and the app is told that the running one ended.
+#[tokio::test(start_paused = true)]
+async fn a_job_removed_during_its_sync_stays_removed() {
+    let h = Harness::start(
+        local(THU, 9, 0),
+        vec![every_15("google"), every_15("github")],
+    );
+    h.syncs.silent.send_replace(true);
+    for name in ["sync:google", "sync:github"] {
+        h.command(Command::Run { job: name.into() }).await;
+    }
+    h.command(Command::SetJobs { jobs: Vec::new() }).await;
+    h.syncs.silent.send_replace(false);
+    settle().await;
+    assert_eq!(names(&h.runs()), ["sync:google"]);
+    assert_eq!(h.syncs.ended.lock().unwrap().len(), 1);
+    assert!(h.saved.0.lock().unwrap().is_empty());
 }
 
 // --- Built-in jobs -------------------------------------------------------------------------

@@ -1,12 +1,15 @@
 //! The one built-in scheduler (specs/92-daily-tasks, design.md, "The scheduler"; R-30 to R-36,
 //! R-23, R-33a): one async task, the job table in memory, one timer to the nearest next run,
-//! presence events in, job runs out.
+//! presence events in, job runs out. Syncs run beside that loop, one at a time (specs/1291-alerts,
+//! section 5): a server that does not answer holds nothing else back.
 //!
 //! The platform supplies the [`Clock`] (wall time, the local zone and a timer) and the
 //! [`Presence`] events; the app supplies the [`Runner`] that does each job's work and the
 //! [`JobStore`] that keeps the job table. Tests use a paused Tokio clock and fakes.
 
+use std::collections::VecDeque;
 use std::future::Future;
+use std::pin::Pin;
 
 use time::{Date, SignedDuration, UtcDateTime};
 use tokio::sync::mpsc;
@@ -26,6 +29,10 @@ pub const BACKOFF: [SignedDuration; 3] = [
     SignedDuration::minutes(5),
     SignedDuration::minutes(15),
 ];
+
+/// How long a sync may take before it counts as failed (specs/1291-alerts, slice 2): the calls to
+/// a server have no limit of their own, and one that never answers would hold up every later sync.
+pub const SYNC_LIMIT: SignedDuration = SignedDuration::minutes(5);
 
 /// Wall time, the local zone and a timer. On macOS the timer follows a monotonic clock that
 /// stops while the Mac sleeps, which is why the scheduler recomputes on `Woke`.
@@ -132,9 +139,22 @@ impl Job {
     }
 }
 
+/// A sync job's reading of its server, on its own: it borrows nothing of the [`Runner`].
+pub type SyncRun = Pin<Box<dyn Future<Output = Result<(), String>> + Send>>;
+
 /// Does a job's work: roll-over, a card, a sync. An error is recorded and retried (R-36).
 pub trait Runner: Send {
+    /// Any job but a sync, which goes through [`Runner::sync`].
     fn run(&mut self, job: &Job) -> impl Future<Output = Result<(), String>> + Send;
+    /// Starts sync job `job`. It runs beside the loop, so a server that does not answer holds no
+    /// alert back (specs/1291-alerts, section 5).
+    fn sync(&self, job: &Job) -> SyncRun;
+    /// Sync job `job` ended with `outcome`: shows what it brought. Its answer is the job's.
+    fn synced(
+        &mut self,
+        job: &Job,
+        outcome: Result<(), String>,
+    ) -> impl Future<Output = Result<(), String>> + Send;
     /// Plans the alerts again (specs/1291-alerts, R-15) and returns those still to be shown. Called
     /// at start, on a wake, on a change of clock or zone, and on [`Command::PlanAlerts`]: only the
     /// scheduler's own loop does, so an older plan never lands on a newer one.
@@ -256,6 +276,14 @@ struct Entry {
     retry_after: Option<UtcDateTime>,
 }
 
+/// The sync that runs now.
+struct Syncing {
+    /// As it was when it began: it may leave the table before it ends.
+    job: Job,
+    began: UtcDateTime,
+    run: SyncRun,
+}
+
 struct Scheduler<C, P, R, S> {
     clock: C,
     presence: P,
@@ -275,6 +303,9 @@ struct Scheduler<C, P, R, S> {
     held: Vec<usize>,
     /// Nudges still to come.
     nudges: Vec<Nudge>,
+    syncing: Option<Syncing>,
+    /// The sync jobs that wait for the one that runs, each once, by name.
+    syncs_waiting: VecDeque<String>,
 }
 
 /// Runs the scheduler until the command channel closes. At start it catches up missed runs;
@@ -304,6 +335,8 @@ pub async fn run<C: Clock, P: Presence, R: Runner, S: JobStore>(parts: Parts<C, 
         paused_until: None,
         held: Vec::new(),
         nudges: Vec::new(),
+        syncing: None,
+        syncs_waiting: VecDeque::new(),
     };
     let now = s.clock.now();
     s.nudges = s.runner.plan_alerts().await;
@@ -323,7 +356,16 @@ pub async fn run<C: Clock, P: Presence, R: Runner, S: JobStore>(parts: Parts<C, 
                 None => s.presence_open = false,
             },
             () = sleep_or_never(&s.clock, wake_at) => s.due().await,
+            // Last: what is due comes before what a sync brought.
+            outcome = outcome_or_never(&mut s.syncing) => s.synced(outcome).await,
         }
+    }
+}
+
+async fn outcome_or_never(syncing: &mut Option<Syncing>) -> Result<(), String> {
+    match syncing {
+        Some(syncing) => syncing.run.as_mut().await,
+        None => std::future::pending().await,
     }
 }
 
@@ -378,6 +420,7 @@ impl<C: Clock, P: Presence, R: Runner, S: JobStore> Scheduler<C, P, R, S> {
             .iter()
             .filter_map(|e| e.next)
             .chain(self.paused_until)
+            .chain(self.syncing.as_ref().map(|s| s.began + SYNC_LIMIT))
             // Held while paused: the pause's own end wakes for them.
             .chain(
                 self.nudges
@@ -409,6 +452,10 @@ impl<C: Clock, P: Presence, R: Runner, S: JobStore> Scheduler<C, P, R, S> {
         let now = self.clock.now();
         if self.paused_until.is_some_and(|until| until <= now) {
             self.resume(now).await;
+        }
+        if (self.syncing.as_ref()).is_some_and(|s| s.began + SYNC_LIMIT <= now) {
+            self.synced(Err("the server did not answer in time".to_owned()))
+                .await;
         }
         let paused = self.paused_until.is_some_and(|until| until > now);
         let (due, later): (Vec<Nudge>, Vec<Nudge>) = std::mem::take(&mut self.nudges)
@@ -549,8 +596,59 @@ impl<C: Clock, P: Presence, R: Runner, S: JobStore> Scheduler<C, P, R, S> {
         }
     }
 
+    /// Runs job `i`; a sync only starts, or waits for the one that runs. One asked for while it
+    /// runs itself runs again after: what it reads may have changed since it began.
     async fn run(&mut self, i: usize, now: UtcDateTime) {
-        let result = self.runner.run(&self.jobs[i].job).await;
+        let entry = &mut self.jobs[i];
+        if matches!(entry.job.kind, JobKind::Sync(_)) {
+            // From now on, so nothing asks for it again meanwhile. Saved when it ends.
+            entry.job.last_run = Some(now);
+            entry.retry_after = None;
+            if !self.syncs_waiting.contains(&entry.job.name) {
+                self.syncs_waiting.push_back(entry.job.name.clone());
+            }
+            self.start_sync(now);
+            return;
+        }
+        let result = self.runner.run(&entry.job).await;
+        self.ran(i, now, result).await;
+    }
+
+    /// Starts the next sync that waits, unless one runs. One whose job left the table is skipped.
+    fn start_sync(&mut self, now: UtcDateTime) {
+        while self.syncing.is_none()
+            && let Some(name) = self.syncs_waiting.pop_front()
+        {
+            let Some(entry) = (self.jobs.iter_mut()).find(|e| e.job.name == name && e.job.enabled)
+            else {
+                continue;
+            };
+            entry.job.last_run = Some(now);
+            self.syncing = Some(Syncing {
+                job: entry.job.clone(),
+                began: now,
+                run: self.runner.sync(&entry.job),
+            });
+        }
+    }
+
+    /// The sync that runs ended, or took too long.
+    async fn synced(&mut self, outcome: Result<(), String>) {
+        let Some(Syncing { job, began, run }) = self.syncing.take() else {
+            return;
+        };
+        drop(run);
+        let result = self.runner.synced(&job, outcome).await;
+        match self.jobs.iter().position(|e| e.job.name == job.name) {
+            Some(i) => self.ran(i, began, result).await,
+            // Its account was disconnected meanwhile; what it wrote is planned all the same.
+            None => self.nudges = self.runner.plan_alerts().await,
+        }
+        self.start_sync(self.clock.now());
+    }
+
+    /// Job `i` ran at `now`: its result, and the alerts it may have changed.
+    async fn ran(&mut self, i: usize, now: UtcDateTime, result: Result<(), String>) {
         let today = self.local_date(now);
         let entry = &mut self.jobs[i];
         entry.job.last_run = Some(now);

@@ -1,7 +1,7 @@
 # Slices: alerts and "Remind me later"
 
 Spec: [spec.md](spec.md), whose section 9 lists the eight slices, their criteria and what each waits
-for. Only slice 1 is planned here; each later one is planned when it is next.
+for. Slice 1 and the first part of slice 2 are planned here; each later one is planned when it is next.
 
 **Slice 1a is built on `feat/1291-rig-clock`, on top of spec 1276's quiet part**
 (`feat/1276-hyper-rules`), and merges after it. **1b is built on `feat/1291-alert-at-the-hour`**, on
@@ -119,3 +119,29 @@ of 1a, so no test waits for real minutes. Each reads the words of the card.
   `runtime.rs` and `pill.rs` too: one writer at a time, and the coordinator says who.
 - Out of this slice: the Later choices, the list below the line, Google's reminders, one alert for
   several, and anything missed while locked or away (slices 2 to 6).
+
+## Slice 2: nothing is lost
+
+Three pull requests, each of use without the next. Only 2a is planned in detail.
+
+| # | What | Criteria | Waits for |
+| --- | --- | --- | --- |
+| 2a | Syncs run beside the scheduler's loop, and one that never ends is ended | the slow-server clause of AC-6 | 1b |
+| 2b | The pure rules: `alerts::view`, which moments are one alert, what a press answers, each moment's 60 seconds | the `alerts::` checks of AC-6, AC-8 and AC-34 | 1b |
+| 2c | The app shows that view: `runtime.rs`, `pill.rs`, the morning card, away and nobody there, `POST /rig/presence/<event>` | the rest of AC-6 to AC-11, AC-34, AC-35 | 2b, and the native panel's pull requests and spec 1276's quiet part on `master`: they edit the same files |
+
+### 2a, built on `feat/1291-syncs-beside-the-loop` (24 December 2026)
+
+Before it, the loop awaited each sync, and the calls to a server have no limit of their own: a server
+that took a call and never answered stopped every alert, the morning card and the roll-over until
+HyperMe was opened again.
+
+- `crates/hyperme-core/src/scheduler.rs`: `Runner::sync` gives the reading of the server, which the
+  loop waits for beside its commands, events and timer; `Runner::synced` shows what it brought, in
+  the loop, so the scheduler stays the one writer of its table. One sync at a time, in the order
+  asked. One asked for while it runs itself runs once more after. After `SYNC_LIMIT` (5 minutes) it
+  counts as failed, and the next runs.
+- `app/src-tauri/src/tasks/runner.rs`: the reading is a task of its own, since a Keychain question
+  blocks its thread.
+- The check: `e2e::a_slow_sync_does_not_hold_alerts`, in the start `slow`, whose calendar answers after
+  25 seconds. It has not run on a Mac yet.
