@@ -7,7 +7,7 @@
 # that way could do, a letter each: p posted a key or click, a read another app, t saw the keys,
 # m heard the microphone; `-` for none, `?` when a check gave no answer. Prints:
 #   void       the test cannot tell: the app had no permission, or one without them had some, or
-#              a check gave no answer
+#              an ordinary start passed on only one of the two, or a check gave no answer
 #   separate   a program never gets the app's permissions
 #   way-out    it does, and one that was let go does not
 #   no-way-out it does, let go or not
@@ -20,6 +20,10 @@ children_verdict() {
   elif [ "$3" = - ] && [ "$4" = - ]; then
     echo separate
   else
-    echo way-out
+    # Both, both times: Accessibility (a) and the microphone (m).
+    case "$3/$4" in
+      *a*m*/*a*m*) echo way-out ;;
+      *) echo void ;;
+    esac
   fi
 }

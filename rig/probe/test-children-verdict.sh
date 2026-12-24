@@ -17,7 +17,8 @@ expect() { # want why arguments...
   fi
 }
 expect way-out "it gets them, and one let go does not" yes - patm patm - -
-expect way-out "only the one behind the agent gets some" yes - - m - -
+expect void "an ordinary start passes on the microphone only" yes - patm m - -
+expect void "only the one behind the agent gets them" yes - - patm - -
 expect no-way-out "one let go still hears" yes - patm patm m -
 expect no-way-out "one behind an agent let go still reads" yes - patm patm - a
 expect separate "it never gets them" yes - - - - -

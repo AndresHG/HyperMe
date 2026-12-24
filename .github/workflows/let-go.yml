@@ -1,0 +1,60 @@
+name: Let go
+
+# Spec 507, AC-88: a program started as a deep task's agent is, by the real runner, has none of
+# HyperMe's microphone and Accessibility permissions, and neither has what it starts. macOS decides
+# that by a call Apple does not document, so it is checked every night: a macOS that changes it
+# turns this red. rig/probe/run-children.sh does it and refuses any other machine.
+#
+# Also on a pull request that changes how the agent is started, and by hand. Nothing here
+# publishes or signs for real: `contents: read`, no secret.
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - crates/hyperme-platform/src/agent.rs
+      - crates/hyperme-platform/src/agent/**
+      - crates/hyperme-platform/examples/let_go_probe.rs
+      - rig/probe/run-children.sh
+      - rig/probe/children-verdict.sh
+      - .github/workflows/let-go.yml
+  schedule:
+    - cron: "47 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: let-go-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  let-go:
+    name: Let go of a started program (macos-26)
+    if: github.event.pull_request.draft != true
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      # llvm-tools: swift-rs needs its llvm-objcopy (as in ci.yml).
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: llvm-tools
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: let-go
+      - run: bash rig/probe/run-children.sh "$RUNNER_TEMP/let-go"
+      # Always: the pictures are what a person reads, on a green run too.
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: let-go-evidence
+          path: |
+            ${{ runner.temp }}/let-go
+            !${{ runner.temp }}/let-go/bin
+          retention-days: 7

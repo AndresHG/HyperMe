@@ -10,12 +10,6 @@ name: Rig probe
 
 on:
   workflow_dispatch:
-    inputs:
-      only:
-        description: "Which probe: all of slice 5's, or a started program's permissions (issue 507)"
-        type: choice
-        options: [slice-5, children]
-        default: slice-5
 
 permissions:
   contents: read
@@ -32,28 +26,8 @@ env:
   DRIVER_BRANCH: rig/756-wdio-plugins
 
 jobs:
-  # Issue 507: does a program the app starts get the app's microphone and Accessibility?
-  children:
-    name: Probe a started program's permissions (macos-26)
-    if: inputs.only == 'children'
-    runs-on: macos-26
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - run: bash rig/probe/run-children.sh "$RUNNER_TEMP/children"
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: rig-probe-children
-          path: |
-            ${{ runner.temp }}/children
-            !${{ runner.temp }}/children/bin
-          retention-days: 7
-
   permissions:
     name: Probe permissions (macos-26)
-    if: inputs.only != 'children'
     runs-on: macos-26
     timeout-minutes: 30
     steps:
@@ -72,7 +46,6 @@ jobs:
 
   driver:
     name: Probe driver and footprint (macos-26)
-    if: inputs.only != 'children'
     runs-on: macos-26
     timeout-minutes: 75
     steps:
@@ -115,7 +88,6 @@ jobs:
 
   licences:
     name: Driver's plugins under cargo deny
-    if: inputs.only != 'children'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:

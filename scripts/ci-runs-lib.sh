@@ -7,7 +7,7 @@
 # issue 964). scripts/test-ci-wiring.sh holds this list against every workflow that runs on push
 # to master or on a schedule (a nightly runs on master too; issue 1008) and has a macOS job.
 # shellcheck disable=SC2034 # read by the scripts that source this file
-RERUN_WORKFLOWS="app-start.yml ci.yml e2e.yml live.yml pages-look.yml rig-build.yml"
+RERUN_WORKFLOWS="app-start.yml ci.yml e2e.yml let-go.yml live.yml pages-look.yml rig-build.yml"
 
 # job_kinds: reads a run attempt's jobs as GitHub lists them (pages as separate objects) on
 # stdin and prints one line per job: its kind, a tab, its name. Kinds: `unrun` (a Mac job, a

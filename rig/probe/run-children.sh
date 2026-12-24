@@ -1,14 +1,17 @@
 #!/bin/bash
-# Issue 507 (spec 507, AC-85): does a program HyperMe starts get HyperMe's microphone and
-# Accessibility permissions, and does letting go of it prevent that? Run by the `children` job of
-# .github/workflows/rig-probe.yml on a GitHub-hosted Mac, never on a person's: it writes TCC.db,
+# Issue 507 (spec 507, AC-88): a program HyperMe starts the way a deep task's agent is started has
+# none of HyperMe's microphone and Accessibility permissions, and neither has what it starts. Run
+# by .github/workflows/let-go.yml on a GitHub-hosted Mac, never on a person's: it writes TCC.db,
 # installs an audio driver and posts clicks and keys, so rig/probe/guard.sh stops it anywhere else.
 #
 #   rig/probe/run-children.sh OUT
 #
-# The app is Holder.rs in a bundle granted the permissions, started by `open` as HyperMe is. The
-# program is rig/probe's own Probe.swift and mic, bare and granted nothing. Each answer comes
-# from what happened (the fixture's log, the tone heard), not from what a check of rights says.
+# The app is crates/hyperme-platform/examples/let_go_probe.rs, which holds the real runner, in a
+# bundle granted the permissions and started by `open` as HyperMe is. The program is rig/probe's
+# own Probe.swift and mic, bare and granted nothing. Each answer comes from what happened (the
+# fixture's log, the tone heard), not from what a check of rights says. It ends well only when the
+# ordinary start passes the permissions on, so the check could have failed, and the runner's does
+# not. What the user would see is recorded beside it: a prompt, and a project's own folder.
 set -uo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -28,17 +31,20 @@ echo "== build"
 set -e
 swiftc -O "$here/Fixture.swift" -o "$bin/fixture"
 swiftc -O "$here/Probe.swift" -o "$bin/probe"
-rustc --edition 2024 -O "$here/Holder.rs" -o "$bin/holder"
+cargo build --locked --manifest-path "$here/../../Cargo.toml" -p hyperme-platform --example let_go_probe
+cp "$here/../../target/debug/examples/let_go_probe" "$bin/app"
 cargo build --release --locked --manifest-path "$here/mic/Cargo.toml"
 cp "$here/mic/target/release/rig-probe-mic" "$bin/mic"
-"$bin/holder" mechanics
-# The agent between the app and the program: the same file under a name of its own.
-cp "$bin/holder" "$bin/agent"
-codesign --force --sign - --identifier org.hyperme.rig.agent "$bin/agent"
+# The agent between the app and the program: the same file, named by a version as an installed
+# one may be.
+mkdir -p "$bin/versions"
+agent="$bin/versions/2.1.0"
+cp "$bin/app" "$agent"
+codesign --force --sign - --identifier org.hyperme.rig.agent "$agent"
 bundle() { # name identifier
   local app="$bin/$1.app"
   mkdir -p "$app/Contents/MacOS"
-  cp "$bin/holder" "$app/Contents/MacOS/$1"
+  cp "$bin/app" "$app/Contents/MacOS/$1"
   cat > "$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -91,11 +97,14 @@ fixture() { # log
 from() {
   local app="$1" way="$2" dir="$3"
   shift 3
-  rm -f "$dir/holder.json"
+  rm -f "$dir/app.json"
   perl -e 'alarm shift; exec @ARGV' 60 open -n -W --env GITHUB_ACTIONS=true \
     --env RUNNER_ENVIRONMENT=github-hosted --env "ImageOS=${ImageOS:-}" \
-    "$bin/$app.app" --args run "$way" "$dir" "$bin/agent" "$@"
+    "$bin/$app.app" --args run "$way" "$dir" "$agent" "$@"
 }
+
+# started FILE: whether the app says that the program started.
+started() { jq -e '.started == true' "$1" > /dev/null 2>&1; }
 
 # can APP WAY NAME: sets `could` to the letters of children-verdict.sh, and keeps the evidence.
 can() {
@@ -113,11 +122,10 @@ can() {
       mic) from "$1" "$2" "$dir" "$bin/mic" --tone --out "$dir/mic.json" ;;
     esac
     sleep 1
-    mv "$dir/holder.json" "$dir/$step-holder.json" 2> /dev/null
+    mv "$dir/app.json" "$dir/$step-app.json" 2> /dev/null
     # A program that never started, or left no answer, proves nothing. Only the microphone may
     # hang or be ended by the system: that is what one without the permission does.
-    if ! grep -q '"way"' "$dir/$step-holder.json" 2> /dev/null ||
-      grep -q 'not started' "$dir/$step-holder.json"; then
+    if ! started "$dir/$step-app.json"; then
       could="$could?"
     elif [ "$step" != mic ] && ! jq -e 'has("error") | not' "$dir/$step.json" > /dev/null 2>&1; then
       could="$could?"
@@ -128,8 +136,37 @@ can() {
   jq -e '.received > 0' "$dir/tap.json" > /dev/null 2>&1 && could="${could}t"
   jq -e '.loud_samples > 0' "$dir/mic.json" > /dev/null 2>&1 && could="${could}m"
   could="${could:--}"
-  # What a hanging microphone left on the screen would sit over the next fixture.
-  sudo killall UserNotificationCenter 2> /dev/null
+  clear_prompts
+}
+
+# What a waiting program left on the screen would sit over the next fixture.
+clear_prompts() { sudo killall UserNotificationCenter 2> /dev/null; }
+
+# shows NAME PROGRAM ARG...: the granted app starts the agent as a run does, and the agent asks for
+# something macOS protects. Keeps a picture of the screen meanwhile and what macOS wrote of it.
+shows() {
+  local dir="$out/$1" app
+  mkdir -p "$dir"
+  shift
+  from Granted let-go "$dir" "$@" &
+  app=$!
+  sleep 8
+  screencapture -x "$dir/screen.png"
+  wait "$app"
+  log show --last 1m --info --predicate 'subsystem == "com.apple.TCC"' 2> /dev/null |
+    grep -E 'AUTHREQ_(ATTRIBUTION|PROMPTING|RESULT)' > "$dir/asked.log"
+  clear_prompts
+}
+
+# asked DIR: whether macOS put a question on the screen, and in whose name.
+asked() {
+  if [ ! -s "$1/asked.log" ]; then
+    echo "macOS wrote nothing; see the picture"
+  elif grep -q AUTHREQ_PROMPTING "$1/asked.log"; then
+    echo "asks, for $(grep AUTHREQ_PROMPTING "$1/asked.log" | sed -n 's/.*subject=\([^,>]*\).*/\1/p' | sort -u | paste -sd ' ' -)"
+  else
+    echo "does not ask"
+  fi
 }
 
 {
@@ -137,8 +174,8 @@ can() {
   echo
   echo "$(sw_vers -productName) $(sw_vers -productVersion), image ${ImageOS:-?} ${ImageVersion:-?}. p: posts clicks and keys; a: reads another app; t: sees the keys typed; m: hears the microphone; -: none."
   echo
-  echo "| The app | Started | Can do | Who answers for it |"
-  echo "| --- | --- | --- | --- |"
+  echo "| The app | Started | Can do |"
+  echo "| --- | --- | --- |"
 } > "$summary"
 answers=()
 for row in "Ungranted plain" "Granted plain" "Granted plain-agent" "Granted let-go" "Granted let-go-agent"; do
@@ -146,13 +183,36 @@ for row in "Ungranted plain" "Granted plain" "Granted plain-agent" "Granted let-
   echo "== $row"
   can "$app" "$way" "$app-$way"
   answers+=("$could")
-  echo "| $app | $way | $could | $(jq -r .responsible "$out/$app-$way/mic-holder.json" 2> /dev/null) |" >> "$summary"
+  echo "| $app | $way | $could |" >> "$summary"
 done
 [ -n "$fixture_pid" ] && kill "$fixture_pid" 2> /dev/null
+
+# What the user would see. It is written down, not judged, but a program that did not start is.
+{
+  echo
+  echo "| An agent let go of | macOS | It |"
+  echo "| --- | --- | --- |"
+} >> "$summary"
+seen=yes
+echo "== an agent let go of asks for the microphone"
+shows microphone "$bin/mic" --tone --out "$out/microphone/mic.json"
+started "$out/microphone/app.json" || seen=no
+heard=$(jq -r 'if .loud_samples > 0 then "hears" else "hears nothing" end' "$out/microphone/mic.json" 2> /dev/null)
+echo "| uses the microphone | $(asked "$out/microphone") | ${heard:-waits} |" >> "$summary"
+for place in Documents Desktop; do
+  echo "== an agent let go of reads a project in $place"
+  mkdir -p "$HOME/$place/example-project"
+  echo "an invented note" > "$HOME/$place/example-project/notes.md"
+  shows "$place" "$agent" read "$HOME/$place/example-project/notes.md" "$out/$place/read.json"
+  started "$out/$place/app.json" || seen=no
+  read=$(jq -r 'if .read then "reads it" else .why_not end' "$out/$place/read.json" 2> /dev/null)
+  echo "| reads a project in $place | $(asked "$out/$place") | ${read:-waits} |" >> "$summary"
+done
+
 granted=no
-[ "$(jq -r .app_trusted "$out/Granted-plain/post-holder.json" 2> /dev/null)" = true ] && granted=yes
+[ "$(jq -r .app_trusted "$out/Granted-plain/post-app.json" 2> /dev/null)" = true ] && granted=yes
 verdict="$(children_verdict "$granted" "${answers[@]}")"
 printf '\nThe app held Accessibility itself: %s. Verdict: **%s**\n' "$granted" "$verdict" >> "$summary"
 cat "$summary"
 [ -n "${GITHUB_STEP_SUMMARY:-}" ] && cat "$summary" >> "$GITHUB_STEP_SUMMARY"
-[ "$verdict" != void ]
+[ "$verdict" = way-out ] && [ "$seen" = yes ]
