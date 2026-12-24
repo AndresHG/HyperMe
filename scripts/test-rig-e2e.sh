@@ -734,6 +734,7 @@ list_is() { # <height now> <height before>: whether another page came in
 verdict_is 0 "#1333: a list twice as tall after a delete has another page" list_is 6000 3000
 verdict_is 1 "#1333: a list one row shorter after a delete has no other page" list_is 2940 3000
 verdict_is 1 "#1333: no height read is red" list_is "" 3000
+verdict_is 1 "#1333: no height read before the delete is red, and does not end the run" list_is 6000 null
 history_off_seed() { # the default config's sections, then the seed: what the store and config hold
   local dir="$scratch/historyoff" db="$scratch/historyoff/history/history.sqlite3"
   mkdir -p "$dir/history/audio"

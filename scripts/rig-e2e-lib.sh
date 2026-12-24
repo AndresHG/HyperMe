@@ -5703,8 +5703,9 @@ history_delete_newest() {
 history_deleted() {
   [ "$(sql "SELECT count(*) FROM dictations WHERE id = $FAILED_SEEDED")" = 0 ] && ! history_row "$FAILED_SEEDED"
 }
-# history_grew <height>: the list is half as tall again as it was, so another page is in it.
-history_grew() { [ "$(history_height)" -ge $(($1 * 3 / 2)) ] 2> /dev/null; }
+# history_grew <height>: the list is half as tall again as it was, so another page is in it; fails
+# when the first height was not read.
+history_grew() { [ "$1" -gt 0 ] 2> /dev/null && [ "$(history_height)" -ge $(($1 * 3 / 2)) ] 2> /dev/null; }
 # history_pages_verdict <the line under the first page> <the line under the last>: says each fault.
 history_pages_verdict() {
   local bad=0
