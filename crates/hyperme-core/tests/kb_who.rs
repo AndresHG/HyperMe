@@ -152,6 +152,9 @@ fn two_fit_waits() {
         ("ask", both()),
         "too few uses to be the usual one"
     );
+    // Four times as many uses, not two or three.
+    assert_eq!(alex(&[], [11, 3]), ("ask", both()));
+    assert_eq!(alex(&[], [12, 3]), ("one", vec!["a".to_owned()]));
     assert_eq!(alex(&both(), [6, 5]), ("ask", both()));
     assert_eq!(alex(&["b".to_owned()], [40, 1]), ("one", vec!["b".into()]));
     assert_eq!(alex(&[], [40, 1]), ("one", vec!["a".into()]));

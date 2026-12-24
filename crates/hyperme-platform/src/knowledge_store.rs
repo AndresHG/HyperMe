@@ -113,12 +113,7 @@ impl Disk for OnDisk {
         if let (true, Some(folder)) = (new, path.parent()) {
             safe_write::sync_folder(folder)?;
         }
-        let was = file.metadata()?.len();
-        let written = file.write_all(bytes).and_then(|()| file.sync_all());
-        if written.is_err() {
-            let _ = file.set_len(was);
-        }
-        written
+        append_whole(&mut file, bytes, std::fs::File::sync_all)
     }
 
     fn replace(
@@ -733,6 +728,37 @@ impl<'a> Edit<'a> {
     }
 }
 
+/// All of it on the disk, or none of it in the file: what was not saved is not finished later.
+fn append_whole(
+    file: &mut std::fs::File,
+    bytes: &[u8],
+    sync: impl Fn(&std::fs::File) -> std::io::Result<()>,
+) -> std::io::Result<()> {
+    let was = file.metadata()?.len();
+    let written = file.write_all(bytes).and_then(|()| sync(file));
+    if written.is_err() {
+        let _ = file.set_len(was);
+    }
+    written
+}
+
 fn is_real_dir(path: &Path) -> bool {
     std::fs::symlink_metadata(path).is_ok_and(|m| m.is_dir())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::append_whole;
+
+    /// AC-1, R-3: a log line the disk did not take is not in the log, so nothing finishes it later.
+    #[test]
+    fn a_line_not_synced_is_not_there() {
+        let path = std::env::temp_dir().join(format!("hyperme-kb-log-{}", std::process::id()));
+        let mut file = std::fs::File::create(&path).unwrap();
+        append_whole(&mut file, b"one\n", |_| Ok(())).unwrap();
+        let full = |_: &std::fs::File| Err(std::io::ErrorKind::StorageFull.into());
+        append_whole(&mut file, b"two\n", full).unwrap_err();
+        assert_eq!(std::fs::read(&path).unwrap(), b"one\n");
+        std::fs::remove_file(&path).unwrap();
+    }
 }

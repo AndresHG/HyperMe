@@ -635,13 +635,36 @@ fn a_full_disk_is_finished_later() {
     // The user's own files are not the store's to clean up.
     let own = root.join(".notes.txt.a1B2c3D4e5.tmp");
     std::fs::write(&own, "theirs").unwrap();
+    // A crash's copy of the user's own page is.
+    let ours = root.join(".me.md.a1B2c3D4e5.tmp");
+    std::fs::write(&ours, "- a fact").unwrap();
     let done = KnowledgeStore::new(&root, "this-mac")
         .recover()
         .unwrap()
         .unwrap();
     assert!(done.left.is_empty());
     assert_eq!(done.written.len(), 3);
-    assert!(own.exists());
+    assert!(own.exists() && !ours.exists());
+}
+
+/// AC-4: a page the user deleted is not written back by a change to it.
+#[test]
+fn a_deleted_page_is_not_written_back() {
+    let root = folder("deleted");
+    std::fs::remove_file(root.join(ALEX)).unwrap();
+    let before = texts(&root);
+    let mut store = KnowledgeStore::new(&root, "this-mac");
+    let mut one = change("c1");
+    one.new_pages.clear();
+    let ended = store.commit(&one);
+    assert!(matches!(ended, Err(StoreError::Missing(_))), "{ended:?}");
+    assert!(!root.join(ALEX).exists());
+    let now = texts(&root);
+    let pages = |all: &BTreeMap<String, String>| -> Vec<_> {
+        let pages = all.clone().into_iter();
+        pages.filter(|(path, _)| path.ends_with(".md")).collect()
+    };
+    assert_eq!(pages(&now), pages(&before));
 }
 
 /// AC-7, R-14: a change is undone by its id alone, once however often it is asked; one edited since

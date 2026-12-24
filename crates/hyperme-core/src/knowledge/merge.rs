@@ -3,7 +3,7 @@
 
 use super::change::{Change, NewPage, PageEdit, PagePart};
 use super::fact::Page;
-use super::page::{self, Header, Kind, LineEdit, Part, PartEdit};
+use super::page::{self, Applied, Header, Kind, LineEdit, Part, PartEdit};
 use super::who::{PARTICLES, words};
 
 /// One of the lists in a page's header.
@@ -83,6 +83,19 @@ pub fn merge(keep: Page<'_>, gone: Page<'_>, id: &str, at: &str) -> Option<Chang
                     },
                 });
             }
+        }
+    }
+    let mut text = keep.text.to_owned();
+    for edit in &change.edits {
+        if let Some(edit) = page::made_heading(&text, &edit.edit) {
+            change.parts.push(PagePart {
+                page: keep.id.into(),
+                path: keep.path.into(),
+                edit,
+            });
+        }
+        if let Ok(Applied::Changed(now)) = page::apply(&text, &edit.edit) {
+            text = now;
         }
     }
     let ending = page::ending(keep.text);

@@ -36,6 +36,7 @@ fn one_answer_is_a_fact() {
         (detail.fact.as_str(), detail.search),
         ("f0q7r4c9ze", vec!["llamada".to_owned()])
     );
+    assert_eq!(detail.said, "Hyper, recuerda que Alex prefiere una llamada");
 }
 
 /// AC-14, R-25, R-26: with nobody named a card asks; without its mark the fact is private; without

@@ -5,7 +5,7 @@ use hyperme_core::knowledge::change::{Change, PageEdit};
 use hyperme_core::knowledge::fact::{
     Before, ByHand, Fact, FactKind, Now, Page, fingerprint, may_replace, strike, tell, undo,
 };
-use hyperme_core::knowledge::page::{Applied, Placed, Section, apply, facts};
+use hyperme_core::knowledge::page::{Applied, Placed, Section, apply, facts, lines_of_facts};
 use hyperme_core::knowledge::private::is_sensitive;
 
 const TODAY: &str = "2026-12-23";
@@ -512,6 +512,21 @@ fn deleted_line() {
     assert_eq!(done.struck, [fingerprint("prefers a call to email")]);
     assert!(done.held.is_empty() && done.differ.is_empty());
 
+    // The same with something else typed on the page, lower down or in its place.
+    let red = "- owns a red bicycle";
+    for now in [
+        without.replace("## Now\n", &format!("## Now\n{red}\n")),
+        text.replace(CALLS, red),
+    ] {
+        let (done, [page, _]) = both([&text, &acme], [Some(&now), Some(&acme)]);
+        assert_eq!(
+            done.struck,
+            [fingerprint("prefers a call to email")],
+            "{page}"
+        );
+        assert!(page.contains("- owns a red bicycle · told ^"), "{page}");
+    }
+
     // Its words rubbed out.
     let cleared = text.replace(CALLS, "- ^f8d1x0m4rt");
     let (done, _) = both([&text, &acme], [Some(&cleared), Some(&acme)]);
@@ -630,7 +645,8 @@ fn still_in_the_file_is_not_deleted() {
 }
 
 /// AC-6, R-26: a line whose end was typed again is the same fact, by what is left of its id or by
-/// its place, and keeps its mark; nothing is struck.
+/// its place, and keeps its mark. Known by its place only, its old words are struck: it may be
+/// another fact in the place of one deleted.
 #[test]
 fn end_typed_again() {
     let line = "- is on leave (2026-12-01) · told #private ^f8d1x0m4rt";
@@ -657,7 +673,11 @@ fn end_typed_again() {
             [Some(&was.replace(line, typed)), Some(&acme)],
         );
         assert_eq!(page, was.replace(line, want), "{typed}");
-        assert!(done.struck.is_empty(), "{typed}");
+        assert_eq!(
+            done.struck.len(),
+            usize::from(typed.ends_with("May")),
+            "{typed}"
+        );
     }
     // Which of two new lines it was cannot be told: both are kept from others.
     let two = was.replace(line, "- one thing\n- another");
@@ -702,8 +722,8 @@ fn an_end_already_there_stays() {
     }
 }
 
-/// AC-6, R-26: in doubt about which fact a line was, no id goes to the wrong one, no mark is lost and
-/// nothing is struck; what is still in the file is nobody else's id.
+/// AC-6, R-16, R-26: in doubt about which fact a line was, no id goes to the wrong one, no mark is lost
+/// and the words nobody says any more are struck; what is still in the file is nobody else's id.
 #[test]
 fn in_doubt_nothing_is_taken() {
     const CHESS: &str = "- plays chess ^f8d1x0m4rt";
@@ -719,7 +739,7 @@ fn in_doubt_nothing_is_taken() {
     // One deleted, and of the other's id only what both have.
     let (done, page) = by(&was, &now("- is away till May · told ^f"));
     assert!(
-        done.struck.is_empty() && !page.contains("^f8d1x0m4rt"),
+        done.struck.len() == 2 && !page.contains("^f8d1x0m4rt"),
         "{page}"
     );
     assert!(
@@ -730,13 +750,13 @@ fn in_doubt_nothing_is_taken() {
     // Two lines typed again at once are the two that were there, in their order. They may have
     // changed places, so both keep the mark.
     let (done, page) = by(&was, &now("- plays chess weekly\n- is away until May"));
-    assert!(done.struck.is_empty());
+    assert_eq!(done.struck.len(), 2);
     let both_again = "- plays chess weekly · told #private ^f8d1x0m4rt\n- is away until May · told #private ^f7bbbbbbbb\n";
     assert!(page.contains(both_again), "{page}");
     // Three in the place of two: which are they?
     let (done, page) = by(&was, &now("- chess\n- boats\n- away"));
     assert!(
-        done.struck.is_empty() && !page.contains("^f8d1x0m4rt"),
+        done.struck.len() == 2 && !page.contains("^f8d1x0m4rt"),
         "{page}"
     );
 
@@ -783,7 +803,7 @@ fn in_doubt_nothing_is_taken() {
 }
 
 /// R-26: a line without its id that says what a private fact says is private, whichever fact it is
-/// taken for; and a line typed again under History strikes nothing.
+/// taken for. Under History a line of the user's own is no fact, whatever goes beside it.
 #[test]
 fn private_words_stay_private() {
     let two = "- is on leave · told ^faaaaaaaaa\n- is on leave · told #private ^fbbbbbbbbb";
@@ -843,13 +863,14 @@ fn private_words_stay_private() {
         "- worked at Globex, in sales",
     );
     let (done, _) = both([&was, &mine], [Some(&now), Some(&mine)]);
-    assert!(done.struck.is_empty(), "{done:?}");
+    assert_eq!(done.struck.len(), 2, "{done:?}");
+    assert!(done.edits.iter().all(|e| e.page != "alex"), "{done:?}");
 }
 
 /// AC-6, R-16, R-26: whatever the user does to the lines of two pages, in thousands of ways nobody
 /// thought of (40,000 were run once, on 24 December 2026): their words stay, a line that keeps its
-/// id or its words keeps its mark, no id is on two lines, only what was deleted is struck, and a
-/// second look finds nothing to do.
+/// id or its words keeps its mark, no id goes to a second line, what was deleted is struck and nothing
+/// that is still said, and a second look finds nothing to do.
 #[test]
 fn any_edit_by_hand() {
     let mut seed = 20_261_224_u64;
@@ -913,7 +934,7 @@ fn any_edit_by_hand() {
             before[page][part].push(whole.clone());
             let said = format!("- w{} says so", f.says);
             let mut put = |page: usize, part: usize, line: String| after_all[page][part].push(line);
-            match roll(15) {
+            match roll(18) {
                 0 | 1 => deleted.push(fingerprint(&format!("w{} says so", f.says))),
                 2 => put(page, part, format!("- r{} now says more", f.n)),
                 3 => put(page, part, said),
@@ -929,7 +950,13 @@ fn any_edit_by_hand() {
                 9 => put(page, part, format!("- r{} ^ref{}", f.n, f.n)),
                 10 => put(1 - page, part, whole),
                 11 => put(page, 1 - part, whole),
-                12 => {
+                // Moved to the other page in other words, and a copy that keeps the id and says more.
+                12 => put(1 - page, part, format!("{said} and r{} ^{}", f.n, id(f.n))),
+                13 => {
+                    put(roll(2), part, format!("{said} and r{} ^{}", f.n, id(f.n)));
+                    put(page, part, if roll(2) == 0 { said } else { whole });
+                }
+                14 => {
                     put(page, part, said);
                     put(page, part, whole);
                 }
@@ -1026,14 +1053,17 @@ fn any_edit_by_hand() {
         }
         for f in &was {
             let ends = |l: &&str| l.trim_end().ends_with(&format!("^{}", id(f.n)));
-            let count = one.iter().flat_map(|t| t.lines()).filter(ends).count();
-            assert!(count <= 1, "{}", show());
+            let count = |all: &[String]| all.iter().flat_map(|t| t.lines()).filter(ends).count();
+            // Two only where the user put two: both stay, and are asked about when they differ.
+            assert!(count(&one) <= count(&now[..read]).max(1), "{}", show());
         }
-        assert!(
-            done.struck.iter().all(|s| deleted.contains(s)),
-            "{}",
-            show()
-        );
+        let said = one.iter().flat_map(|t| lines_of_facts(t));
+        let said: Vec<_> = said
+            .filter_map(|(_, p)| Some(fingerprint(&Fact::read(&p.line)?.words)))
+            .collect();
+        assert!(!done.struck.iter().any(|s| said.contains(s)), "{}", show());
+        let all = |s: &String| said.contains(s) || done.struck.contains(s);
+        assert!(read < 2 || deleted.iter().all(all), "{}", show());
         struck += done.struck.len();
         // What is held stays known.
         let next: Vec<Vec<_>> = (0..2)

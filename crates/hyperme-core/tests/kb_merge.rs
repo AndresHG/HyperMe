@@ -3,7 +3,9 @@
 use hyperme_core::knowledge::change::Change;
 use hyperme_core::knowledge::fact::{Fact, FactKind, Page, tell, undo};
 use hyperme_core::knowledge::merge::{merge, new_page};
-use hyperme_core::knowledge::page::{Applied, Kind, apply, apply_part, facts, header};
+use hyperme_core::knowledge::page::{
+    Applied, Kind, Part, PartEdit, apply, apply_part, facts, header,
+};
 
 const ALEX: &str = "---\nid: alex\ntype: person\naliases: [Lexi]\nemail:\n  - alex@acme.example\ncolour: blue\n---\n# Alex Example\n\n*mine*\n\n## Now\n- plays chess ^faaaaaaaaa\n\n## History\n- worked at [[Globex]] ^fbbbbbbbbb\n";
 const A: &str = "---\nid: a\ntype: person\naliases: Lexi\nemail: ALEX@acme.example\n---\n# A. Example\n\nMet in Lisbon.\n\n## Now\n- prefers calls · told ^fccccccccc\n- typed in a hurry\n### Work\n- [ ] sends it ^fddddddddd\n\n## History\n- was away ^feeeeeeeee\n\n## Notes\n- likes tea\n";
@@ -19,14 +21,16 @@ fn after(text: &str, change: &Change) -> String {
         Ok(Applied::Changed(new)) => new,
         other => panic!("{other:?}"),
     };
+    // The heading is there with its first line, and stays with lines of the user's.
+    let part = |text: String, part: &PartEdit| match (apply_part(&text, part), &part.part) {
+        (Ok(Applied::Already), Part::Heading(_)) => text,
+        (done, _) => changed(done),
+    };
     let text = change
         .edits
         .iter()
         .fold(text.to_owned(), |t, e| changed(apply(&t, &e.edit)));
-    let text = change
-        .parts
-        .iter()
-        .fold(text, |t, e| changed(apply_part(&t, &e.edit)));
+    let text = change.parts.iter().fold(text, |t, e| part(t, &e.edit));
     for part in &change.parts {
         assert_eq!(apply_part(&text, &part.edit), Ok(Applied::Already));
     }
@@ -85,6 +89,44 @@ fn merge_undone() {
             (&change.gone_pages, 0)
         );
     }
+}
+
+/// AC-10: the headings a merge makes go with it, unless the user wrote under them since.
+#[test]
+fn a_merge_undone_leaves_no_heading() {
+    let bare = "---\nid: alex\ntype: person\n---\n# Alex Example";
+    let past = "\n\n## History\n- was here ^faaaaaaaaa\n";
+    let other = "---\nid: a\ntype: person\n---\n## Now\n- likes tea ^fbbbbbbbbb\n\n## History\n- lived abroad ^fccccccccc\n\n## Notes\nmine\n";
+    for keep in [
+        bare.to_owned(),
+        format!("{bare}\n"),
+        format!("{bare}{past}"),
+        format!("{bare}\n\n"),
+    ] {
+        for keep in [keep.clone(), keep.replace('\n', "\r\n")] {
+            let on = page("alex", "people/Alex Example.md", &keep);
+            let change = merge(on, page("a", "people/A.md", other), "c1", "").unwrap();
+            let one = after(&keep, &change);
+            assert_eq!(after(&one, &undo(&change, "c2", "")), keep, "{one:?}");
+            let theirs = one.replace("- likes tea", "- typed since\n- likes tea");
+            let back = after(&theirs, &undo(&change, "c2", ""));
+            assert!(
+                back.contains("## Now") && back.contains("- typed since"),
+                "{back:?}"
+            );
+        }
+    }
+}
+
+/// AC-10: nothing is added inside a block of code the user left open.
+#[test]
+fn nothing_goes_into_open_code() {
+    let keep = format!("{ALEX}\n```\nopen\n");
+    let other = "---\nid: a\ntype: person\n---\nMet in Lisbon\n";
+    let on = page("alex", "people/Alex Example.md", &keep);
+    let change = merge(on, page("a", "people/A.md", other), "c1", "").unwrap();
+    let end = change.parts.last().unwrap();
+    assert_eq!(apply_part(&keep, &end.edit), Ok(Applied::Hidden));
 }
 
 /// AC-10: what is not two people or two companies is not merged, nor a page with itself, nor two

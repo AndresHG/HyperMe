@@ -117,6 +117,9 @@ pub enum Part {
     Key(String),
     /// Text of its own after everything else.
     End,
+    /// The heading a page did not have, with the empty lines round it. It is made with the first
+    /// line under it, and here only to be taken away with the last (R-22).
+    Heading(Section),
 }
 
 /// As [`LineEdit`], for a [`Part`]: its exact text, line endings included.
@@ -416,6 +419,11 @@ fn key_at(inside: &str, name: &str) -> Option<std::ops::Range<usize>> {
 pub fn apply_part(text: &str, edit: &PartEdit) -> Result<Applied, BrokenHeader> {
     header(text)?;
     let (_, rest) = split_header(text).ok_or(BrokenHeader)?;
+    if let Part::Heading(section) = edit.part {
+        let empty = edit.from.as_deref().filter(|_| edit.to.is_none());
+        let without = empty.and_then(|made| without_heading(text, section, made));
+        return Ok(without.map_or(Applied::Already, Applied::Changed));
+    }
     let now = match (&edit.part, &edit.from, &edit.to) {
         (Part::Key(name), ..) => key(text, name),
         (Part::End, from, to) => {
@@ -423,6 +431,7 @@ pub fn apply_part(text: &str, edit: &PartEdit) -> Result<Applied, BrokenHeader> 
             let found = to.as_ref().filter(there);
             found.or(from.as_ref().filter(there)).map(String::as_str)
         }
+        (Part::Heading(_), ..) => None,
     };
     if now == edit.to.as_deref() {
         return Ok(Applied::Already);
@@ -436,6 +445,7 @@ pub fn apply_part(text: &str, edit: &PartEdit) -> Result<Applied, BrokenHeader> 
         (Some(now), Part::Key(_)) => Some(now.as_ptr() as usize - text.as_ptr() as usize),
         (None, Part::End) => Some(text.len()),
         (None, Part::Key(_)) => text[..rest].trim_end().rfind("---"),
+        (_, Part::Heading(_)) => None,
     };
     let new = edit.to.as_deref().unwrap_or_default();
     let new = splice(text, at.unwrap_or(rest), now.map_or(0, str::len), new);
@@ -524,6 +534,49 @@ pub fn own_text(text: &str) -> String {
 
 fn splice(text: &str, at: usize, len: usize, new: &str) -> String {
     [&text[..at], new, &text[at + len..]].concat()
+}
+
+/// The page without a heading that was `made`, when nothing is under it.
+fn without_heading(text: &str, section: Section, made: &str) -> Option<String> {
+    let all = lines(text);
+    let at = all
+        .iter()
+        .position(|l| l.heading && l.section == Some(section))?;
+    let below = all[at + 1..].iter().take_while(|l| !l.heading);
+    let start = all[at].start.checked_sub(made.find("##")?)?;
+    let empty = below.into_iter().all(|l| bare(l.text).is_empty());
+    (empty && text.get(start..)?.starts_with(made)).then(|| splice(text, start, made.len(), ""))
+}
+
+/// The heading that `edit` makes on this page, if it makes one, as [`Part::Heading`] keeps it.
+pub fn made_heading(text: &str, edit: &LineEdit) -> Option<PartEdit> {
+    let section = edit.to.as_ref()?.section;
+    let is = |l: &Line<'_>| l.heading && l.section == Some(section);
+    if lines(text).iter().any(is) {
+        return None;
+    }
+    let back = LineEdit {
+        from: edit.to.clone(),
+        to: None,
+        ..edit.clone()
+    };
+    let Ok(Applied::Changed(with)) = apply(text, edit) else {
+        return None;
+    };
+    let Ok(Applied::Changed(with)) = apply(&with, &back) else {
+        return None;
+    };
+    let heading = lines(&with).iter().find(|l| is(l))?.start;
+    let more = with.len().checked_sub(text.len())?;
+    // Where taking that much out gives the page as it was.
+    let start = (0..=heading).rev().find(|at| {
+        with.get(..*at) == text.get(..*at) && with.get(at + more..) == text.get(*at..)
+    })?;
+    Some(PartEdit {
+        part: Part::Heading(section),
+        from: None,
+        to: with.get(start..start + more).map(str::to_owned),
+    })
 }
 
 /// Puts a line after the last one of its part; a part that is not there yet is made, Now before
