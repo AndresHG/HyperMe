@@ -512,13 +512,22 @@ if no_list; then fail "AC-10b: no window list is red"; else pass "AC-10b: no win
 
 # Spec 1049 slice 3: To do's verdicts, each on recorded lines (the reader's, the window list's, the
 # rig's answers), green on what the AC says and red on each way it can be wrong.
-# verdict_is <want 0|1> <case> <command...>: the command's status is the one wanted.
+# verdict_is <want 0|1> <case> <command...>: the command's status is the one wanted. A command that
+# does not exist (127) is never the wanted red: it says nothing about the case (#1333).
 verdict_is() {
-  local want=$1 name=$2 got=0
+  local want=$1 name=$2 got
   shift 2
-  ("$@") > "$scratch/v.out" 2>&1 || got=1
+  ("$@") > "$scratch/v.out" 2>&1
+  got=$?
+  case "$got" in 0 | 127) ;; *) got=1 ;; esac
   if [ "$got" = "$want" ]; then pass "$name"; else fail "$name (said: $(tr '\n' ' ' < "$scratch/v.out"))"; fi
 }
+said=$(verdict_is 1 missing no_such_command_1333)
+if [[ "$said" == "not ok missing"* ]]; then
+  pass "a command that does not exist is not the wanted red"
+else
+  fail "a command that does not exist is not the wanted red"
+fi
 # on_tree <lines> <verdict> [args...]: the verdict on a tree file holding those lines.
 on_tree() {
   local lines=$1
@@ -722,11 +731,16 @@ verdict_is 1 "AC-7: a dictation row with the empty line is red" on_tree "$no_dic
 verdict_is 1 "AC-7: a start whose history is not empty proves nothing" on_tree "$no_dictations" panel_dictations_empty_verdict 2
 verdict_is 1 "AC-7: no answer from the store proves nothing" on_tree "$no_dictations" panel_dictations_empty_verdict ""
 # #1333: History with history off (history_off_loads_in_pages, start `historyoff`).
-verdict_is 0 "#1333: a first page with more to scroll to, then the end, is ok" history_pages_verdict "Scroll for more" ""
-verdict_is 1 "#1333: every failed dictation listed at once is red" history_pages_verdict "" ""
-verdict_is 1 "#1333: a list that never ends is red" history_pages_verdict "Scroll for more" "Scroll for more"
-verdict_is 1 "#1333: a page with no line under the list is red" history_pages_verdict nothing nothing
+pages_say() { # <the line under the first page> <the line under the last>
+  setup failedpages > /dev/null
+  history_pages_verdict "$@"
+}
+verdict_is 0 "#1333: a first page with more to scroll to, then the end, is ok" pages_say "Scroll for more" ""
+verdict_is 1 "#1333: every failed dictation listed at once is red" pages_say "" ""
+verdict_is 1 "#1333: a list that never ends is red" pages_say "Scroll for more" "Scroll for more"
+verdict_is 1 "#1333: a page with no line under the list is red" pages_say nothing nothing
 list_is() { # <height now> <height before>: whether another page came in
+  setup failedpages > /dev/null
   history_height() { echo "$height"; }
   local height=$1
   history_grew "$2"
@@ -739,6 +753,7 @@ goes_on() { list_is 6000 null || true; }
 verdict_is 0 "#1333: no height read before the delete does not end the run" goes_on
 history_off_seed() { # the default config's sections, then the seed: what the store and config hold
   local dir="$scratch/historyoff" db="$scratch/historyoff/history/history.sqlite3"
+  setup failedpages > /dev/null
   mkdir -p "$dir/history/audio"
   printf '[dictation]\nenabled = true\n[history]\n# Kept.\nenabled = true\nretention_days = 30\n[other]\nenabled = true\n' > "$dir/config.toml"
   sqlite3 "$db" "CREATE TABLE dictations (id INTEGER PRIMARY KEY, started_ms INTEGER NOT NULL, finished_ms INTEGER, app TEXT, language TEXT, text TEXT, state TEXT NOT NULL, message TEXT, audio_bytes INTEGER NOT NULL DEFAULT 0)"
@@ -755,7 +770,7 @@ if [ "$got" = "1 enabled = false 120|120|120|120|120 120 " ]; then
 else
   fail "#1333: the start has history off and 120 failed dictations of the last hour, with audio (got '$got')"
 fi
-if (printf '[other]\nenabled = true\n' > "$scratch/no-history.toml" && ! history_off_config "$scratch/no-history.toml"); then
+if (setup failedpages > /dev/null && printf '[other]\nenabled = true\n' > "$scratch/no-history.toml" && ! history_off_config "$scratch/no-history.toml"); then
   pass "#1333: a config with no history setting fails the start"
 else
   fail "#1333: a config with no history setting fails the start"
