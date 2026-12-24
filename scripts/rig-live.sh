@@ -190,7 +190,7 @@ outcome_of_newest() {
 }
 # shellcheck disable=SC2329 # called through until_n
 newest_traced() { [ -n "$(outcome_of_newest)" ]; }
-# The quick sheet: the web sheet in the pill's page, or (spec 1049, R-17a, HYPERME_NATIVE_PANEL=1)
+# The quick sheet: the web sheet in the pill's page, or (spec 1049, R-17a, the default)
 # the app's window named "Quick panel" on screen, as the window server lists it.
 # shellcheck disable=SC2329 # called by sheet_open
 # native_panel_window <window list>: that window's number; empty when it is not on screen.
@@ -282,9 +282,11 @@ start_app() {
   echo "$2" > "$work/$1.toml"
   # HYPERME_DEV_KEYS=1: a test copy holds the card and sheet keys (Escape) only with it (#845);
   # this script runs only on a hosted runner, where no other HyperMe listens (review 2 of PR 959).
-  # Spec 1049 R-17a: the native quick panel in place of the web sheet, until slice 7; the web
-  # sheet when `native_panel` is 0 (run 2g).
-  HYPERME_NATIVE_PANEL=${native_panel:-1} HYPERME_DEV_KEYS=1 HYPERME_RIG="$work/$1.toml" TAURI_WEBDRIVER_PORT=$port "$binary" > "$work/app-$1.out" 2>&1 &
+  # Spec 1049 R-17a: the quick panel users have, with nothing set; the web sheet, the way back, when
+  # `native_panel` is 0 (run 2g).
+  unset HYPERME_NATIVE_PANEL
+  if [ "${native_panel:-1}" = 0 ]; then export HYPERME_NATIVE_PANEL=0; fi
+  HYPERME_DEV_KEYS=1 HYPERME_RIG="$work/$1.toml" TAURI_WEBDRIVER_PORT=$port "$binary" > "$work/app-$1.out" 2>&1 &
   pid=$!
   # shellcheck disable=SC2329 # called through until_n
   ready() { wd GET /status | jq -e '.value.ready == true' > /dev/null 2>&1; }

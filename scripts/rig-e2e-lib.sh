@@ -109,7 +109,8 @@ tests="$tests panel_date_turns"
 tests="$tests panel_opens_on_the_right_tab"
 # Spec 1049 AC-7 (twelve rows): ten, the event line and "2 more in HyperMe" (`panel-twelve`).
 tests="$tests panel_todo_ten_rows"
-# Spec 391 R-14 and R-17 on the web sheet (`websheet`, no native panel): its tab kept, its Waiting.
+# Spec 391 R-14 and R-17 on the web sheet (`websheet`, the way back): its tab kept, its Waiting,
+# and no native panel beside it.
 tests="$tests web_sheet_keeps_its_tab_and_waiting"
 # Spec 1049 AC-7 (7.6): a failed action's red line, Join refused on a plain http:// link (`panel-http`).
 tests="$tests panel_join_refused_says_why"
@@ -149,6 +150,9 @@ tests="$tests panel_box_takes_a_dictation panel_idle_close"
 tests="$tests panel_opens_at_the_remembered_size"
 # #1235 (R-41), in the same start: lack of room does not change the size remembered.
 tests="$tests panel_keeps_the_size_short_of_room"
+# Spec 1049 AC-16 (R-17a), in a start of its own (`update`): after an update from 0.3.4 the panel is
+# the native one, and Hyper's place and the panel's size survive the way back and the return.
+tests="$tests panel_after_an_update_from_0_3_4"
 # Spec 1049 AC-10a (slice 5): a nudge that comes while the panel is open is held, in a start of its
 # own (`cards`) with a task due a few minutes after it starts.
 tests="$tests panel_holds_cards"
@@ -3446,8 +3450,8 @@ web_tab_shown() {
 }
 web_sheet_shown() { [ "$(sheet_drawn)" = true ]; }
 web_sheet_gone() { [ "$(sheet_drawn)" = false ]; }
-# Spec 391 R-14, R-17 (start `websheet`: the panel seed with the web sheet, as the owner uses it
-# until slice 7): a click on Hyper opens the web sheet; Today shown (its new items seen), then
+# Spec 391 R-14, R-17 (start `websheet`: the panel seed with the web sheet, the way back): a click on
+# Hyper opens the web sheet, and no native panel (spec 1049 R-17a); Today shown (its new items seen), then
 # Waiting shown again lists `work`'s calendar OK (home_waiting; read 1.5 s after the click, past
 # the reply that replaces what the opening read); Chat shown, two clicks on Hyper close and open
 # it, and Chat is the tab selected (sheet_closed).
@@ -3457,6 +3461,10 @@ web_sheet_keeps_its_tab_and_waiting() {
     rig_post /rig/bubble-click > /dev/null
     if ! until_n 10 web_sheet_shown; then
       why="no web sheet 10 s after a click on Hyper"
+    elif [ -z "${RIG_READER:-}" ]; then
+      why="no accessibility reader (RIG_READER is not set), so a second panel would not be seen"
+    elif panel_read; then
+      why="the native panel shows beside the web sheet"
     elif ! web_tab Today || ! web_tab Waiting; then
       why="the web sheet has no Today or Waiting tab"
     else
@@ -4936,6 +4944,105 @@ panel_keeps_the_size_short_of_room() {
   report "$t" "$why"
 }
 
+# hyper_at: Hyper's place on screen, `x y` of the app's square window (panel_hidden_verdict's rule);
+# fails when it is not on screen.
+hyper_at() {
+  rw list 2> /dev/null | awk -F'\t' -v pid="$pid" \
+    '$2 == pid && $5 == 1 && $4 > 0 && $8 == $9 && $8 >= 64 && $8 <= 128 { print $6, $7; exit }' | grep .
+}
+# hyper_is_at <x y>: Hyper is there, within 1 pt.
+hyper_is_at() { hyper_at | awk -v at="$1" '{ split(at, a, " "); d = $1 - a[1]; e = $2 - a[2]; exit !(d * d <= 1 && e * e <= 1) }'; }
+# panel_update_verdict <saved x y> <Hyper after the update> <with 0> <again> <web sheet after the
+# update> <web sheet with 0> <native panel with 0>: AC-16: Hyper stays where 0.3.4 left it in all
+# three starts; the update draws no web sheet; with HYPERME_NATIVE_PANEL=0 the web sheet shows, and
+# no native panel. Each place is `x y`, or empty when Hyper was not seen. Says each fault.
+panel_update_verdict() {
+  local bad=0 when at
+  for when in "after the update" "with the web panel" "back on the native panel"; do
+    case "$when" in after*) at=$2 ;; with*) at=$3 ;; *) at=$4 ;; esac
+    if ! echo "$at" | awk -v s="$1" '{ split(s, a, " "); d = $1 - a[1]; e = $2 - a[2]; exit !(NF == 2 && d * d <= 1 && e * e <= 1) }'; then
+      echo "$when Hyper is at '${at}', not at the saved '$1'"
+      bad=1
+    fi
+  done
+  if [ "$5" != false ]; then echo "the pill's page drew a web sheet after the update (${5:-unread})"; bad=1; fi
+  if [ "$6" != true ]; then echo "HYPERME_NATIVE_PANEL=0 showed no web sheet (${6:-unread})"; bad=1; fi
+  if [ "$7" != no ]; then echo "HYPERME_NATIVE_PANEL=0 showed the native panel too"; bad=1; fi
+  return "$bad"
+}
+# AC-16 (R-17a; `update`): the data folder as 0.3.4 leaves it, Hyper's place in its file's format
+# and no panel size (0.3.4 kept none), then the app started with nothing set, as an update starts
+# it: Hyper where it was, the native panel at 420 by 520. The grip saves a size; a start on the web
+# panel and one back on the native panel keep both. Hyper's saved row is where it rests here, so
+# the panel has room.
+panel_after_an_update_from_0_3_4() {
+  # shellcheck disable=SC2034 # web_panel is read by scripts/rig-e2e.sh (launch)
+  local t=panel_after_an_update_from_0_3_4 why="" web_panel="" folder="$work/update/data" file="$work/update/scenario.toml"
+  local screens rest saved after="" back="" again="" drawn="" web="" native=no
+  mkdir -p "$work/panel"
+  until_n 30 hyper_at > /dev/null
+  rest=$(hyper_at)
+  screens=$(rw screens | paste -sd ';' -)
+  saved="150 ${rest#* }"
+  keep_keychain update
+  stop
+  rm -f "$folder/quick-panel.json"
+  printf '{"%s":{"screen":0,"edge":"bottom","x":%s.0,"y":%s.0}}' "$screens" 150 "${rest#* }" > "$folder/bubble-place.json"
+  if [ -z "$rest" ] || [ -z "$screens" ]; then
+    why="Hyper or the screens could not be read before the update"
+  elif ! launch "$file"; then
+    why="the app did not start on 0.3.4's folder"
+  else
+    until_n 30 hyper_is_at "$saved"
+    after=$(hyper_at)
+    if why=$(panel_open); then
+      panel_keep "$t-first"
+      drawn=$(sheet_drawn)
+      if ! panel_event 8 "{\"w\":$PANEL_SIZE_W,\"h\":$PANEL_SIZE_H,\"done\":true}"; then
+        why="the grip's resized event (done) reached no panel"
+      else
+        sleep 1
+        panel_close
+        keep_keychain update
+        stop
+        web_panel=1
+        if ! launch "$file"; then
+          why="the app did not start with the web panel"
+        else
+          until_n 30 hyper_is_at "$saved"
+          back=$(hyper_at)
+          rig_post /rig/bubble-click > /dev/null
+          until_n 10 web_sheet_shown
+          web=$(sheet_drawn)
+          if panel_read; then native=yes; fi
+          shot pill "$t-web"
+          rig_post /rig/bubble-click > /dev/null
+          until_n 5 web_sheet_gone
+          keep_keychain update
+          stop
+          # shellcheck disable=SC2034 # as above
+          web_panel=""
+          if ! launch "$file"; then
+            why="the app did not start again on the native panel"
+          else
+            until_n 30 hyper_is_at "$saved"
+            again=$(hyper_at)
+            if why=$(panel_open); then
+              panel_keep "$t-again"
+              why=$(
+                panel_update_verdict "$saved" "$after" "$back" "$again" "$drawn" "$web" "$native"
+                panel_size_verdict "$work/panel/$t-first.jsonl" "$work/panel/$t-again.jsonl" "$PANEL_SIZE_W" "$PANEL_SIZE_H"
+              )
+            fi
+          fi
+        fi
+      fi
+    fi
+  fi
+  panel_close
+  report "$t" "$why"
+}
+
 # panel_holds_verdict <open> <lit> <card while open> <card after> <its words>: AC-10a (R-53): a
 # card that rose on its own while the panel was open (the task's nudge) did not show, rang Hyper
 # (the mark lit), and rose with its words once the panel closed. Says each fault.
@@ -5906,6 +6013,7 @@ start_of() {
     panel_chat_retry_reads_again | panel_box_waits_for_a_dictation) echo chat ;;
     panel_box_takes_a_dictation | panel_idle_close) echo idle ;;
     panel_opens_at_the_remembered_size | panel_keeps_the_size_short_of_room) echo size ;;
+    panel_after_an_update_from_0_3_4) echo update ;;
     panel_holds_cards) echo cards ;;
     panel_shortcut_hyper_hidden | an_old_length_limit_is_raised) echo hidden ;;
     the_first_dictation_pastes_while_the_app_is_busy | the_keyboard_claims_follow_the_panel) echo hidden ;;

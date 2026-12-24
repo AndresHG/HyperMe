@@ -110,7 +110,7 @@ transcript = \"unused\"
 [cleanup]
 text = \"Unused.\"" > "$work/web.toml"
 # HYPERME_DEV_KEYS=1: a test copy closes the panel on Escape only with it (#845).
-HYPERME_DEV_KEYS=1 HYPERME_PERF_LOG="$marks" HYPERME_RIG="$work/web.toml" TAURI_WEBDRIVER_PORT=$port "$binary" > "$work/app-web.out" 2>&1 &
+HYPERME_NATIVE_PANEL=0 HYPERME_DEV_KEYS=1 HYPERME_PERF_LOG="$marks" HYPERME_RIG="$work/web.toml" TAURI_WEBDRIVER_PORT=$port "$binary" > "$work/app-web.out" 2>&1 &
 pid=$!
 # shellcheck disable=SC2329
 ready() { wd GET /status | jq -e '.value.ready == true' > /dev/null 2>&1; }

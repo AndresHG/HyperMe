@@ -579,6 +579,15 @@ verdict_is 1 "R-17 (web sheet): a Waiting row of another account is red" web "Go
 verdict_is 1 "R-14 (web sheet): reopening on Today after closing on Chat is red (sheet_closed kept nothing)" web "$ok_row" Today
 verdict_is 1 "R-14 (web sheet): no tab read on reopening is red" web "$ok_row" ""
 
+update() { setup s3 > /dev/null && panel_update_verdict "$@"; }
+verdict_is 0 "AC-16: Hyper kept in all three starts, one panel in each" update "150 590" "150 590" "150 591" "150 590" false true no
+verdict_is 1 "AC-16: Hyper back at the bottom centre after the update is red" update "150 590" "464 590" "150 590" "150 590" false true no
+verdict_is 1 "AC-16: Hyper moved by the way back is red" update "150 590" "150 590" "464 590" "150 590" false true no
+verdict_is 1 "AC-16: Hyper not seen on the return is red" update "150 590" "150 590" "150 590" "" false true no
+verdict_is 1 "AC-16: a web sheet drawn after the update is red (two panels, or the old one)" update "150 590" "150 590" "150 590" "150 590" true true no
+verdict_is 1 "AC-16: no web sheet on the way back is red (no panel)" update "150 590" "150 590" "150 590" "150 590" false false no
+verdict_is 1 "AC-16: the native panel beside the web sheet is red (two panels)" update "150 590" "150 590" "150 590" "150 590" false true yes
+
 no_sheet() { setup s3 > /dev/null && no_web_sheet_verdict "$@"; }
 views='[{"kind":"hidden","label":null},{"kind":"card","label":"x"}]'
 verdict_is 0 "#1107: no sheet or ask view, no sheet drawn, pill_view gives none" no_sheet "$views" false false '{"ok":null}' '{"ok":{"kind":"card"}}'
