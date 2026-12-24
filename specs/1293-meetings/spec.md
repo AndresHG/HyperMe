@@ -60,7 +60,7 @@ learn from a meeting (that is 0.6, with a switch that starts off).
 - R-7. For as long as a stream is open, a red sign with the elapsed time shall show beside Hyper, and the menu-bar icon shall be red, also when
   Hyper is hidden and over an app in full screen. The sign shall come from the state of the streams, not from a flag of its own. If neither the sign nor
   the red icon can be shown, the recording shall stop.
-- R-8. A click on the sign shall open a small window with **Stop**, **Stop and delete** and, from slice 4, the live text. It shall never take the
+- R-8. A click on the sign shall open a small window with **Stop**, **Stop and delete**, **Open the page** and, from slice 4, the live text. It shall never take the
   keyboard from the app in front, never open by itself, and open the next time as it was left. Esc shall never stop a meeting.
 - R-9. The sound shall go to disk as it arrives, one file per side. HyperMe shall not start with less than 1 GB free, and shall stop, keeping what it has,
   under 300 MB.
@@ -106,7 +106,7 @@ learn from a meeting (that is 0.6, with a switch that starts off).
 - R-18. The card shall show one language, Spanish or English: the one of the last meeting with those people (from slice 3 on, which knows the guests), else of the last meeting, else the Mac's. One key changes it.
 - R-19. After 30 seconds of speech, HyperMe shall read that piece in both languages on the Mac. When the other one fits better by the bar of section 6.3, a card shall
   ask "This sounds like English. Change?". It shall change only on a yes, and then read again from the start. It asks once in a meeting. An unanswered question stays on the meeting's page, where **Change
-  language** is always there while the sound is kept; it redoes the text and the notes, and keeps the to-dos already accepted.
+  language** is always there while the sound is kept; it redoes the text, and the notes too if this meeting's run by themselves (R-55), else the page offers the button. It keeps the to-dos already accepted.
 
 ### Telling the others
 
@@ -125,13 +125,19 @@ learn from a meeting (that is 0.6, with a switch that starts off).
 ### After the call
 
 - R-25. HyperMe shall do three steps, each written down as waiting, running, done, empty, failed or cut off, with the service and model used: **read** the sound again with Apple's most accurate option, **clean** the
-  text, **make the notes**. A step that fails can be run again alone. After a crash, the steps left run at the next launch.
+  text, **make the notes**, in that order. The notes need a reading with words: while the reading has failed they wait, and with an empty one they are not made. A cleaning that failed or is not built does not stop them. Cleaning has no switch of its own: it runs by itself only when the notes do. A step that fails can be run again alone. After a crash, the steps left that run by themselves (R-55) run at the next launch.
 - R-26. Reading shall always happen on the Mac. When the language's model is missing, the card shall say so before the call and offer to get it. The call is
   still recorded, and read when the model arrives.
 - R-27. Cleanup for meetings is a setting of its own: **Cloud** (the user's cleanup provider; Groq unless he changed it), **On this Mac**, or **Off**. It cleans the text and writes the notes. The model for the notes can be set apart (section 7).
 - R-28. With cleanup off, nothing shall be sent. The page shall show the text and a **Make notes** button that names the service and the model that would read it. The press is a yes for that meeting, that job and
   that service only.
 - R-29. The setting that counts is the one of when the meeting was recorded. A later change shall never send an older meeting. A meeting recorded before slice 2 is stored as Off, and no update sends it.
+- R-54. **The page is there from the start.** A meeting has its page from the moment its recording starts. Until it closes, the page shows that it is recording, the time, **Stop**, **Stop and delete**, the switches of R-55 and, from slice 4, the live text.
+  Then the same page shows each step as it goes, and the text and the notes as they arrive. It shall never open by itself: the red sign stays the only thing that shows by itself while a meeting is recorded, beside the cards of R-12, R-13, R-19 and R-53.
+- R-55. **What is done after a meeting is a list of steps**, and each step that can be chosen has the same three things: a setting that says whether it runs by itself when a meeting ends, a switch on the page for that meeting alone, and a button that runs it when it did not run by itself. In 0.4 there is one: **make the notes** (setting "Make the notes when a meeting ends", on by default). A step that is not built is not on the list, so nothing of 0.6 shows (R-45).
+  The switch starts as the setting is at the yes and can be changed until the meeting closes. A later change of the setting moves no switch of a meeting that exists. **With the switch off, nothing leaves the Mac by itself**, so the text is not cleaned by an outside service either; reading on the Mac goes on. The page then proposes the step first, above the text, with its button.
+  The switch never allows more than R-27 to R-29 do: it can be turned on only when a service may read by itself (cleanup not Off, and the service is the one the card named), and otherwise the page says why and shows Make notes. So the card names the service whenever cleanup is Cloud, also with the setting off.
+  **By itself needs both**: the step was asked for by the yes or the switch, and the service may read by itself at that moment. If it may not, the step is no longer one that runs by itself, so putting the setting back later sends nothing old. A run that came from a press and is cut by a crash or interrupted by a correction ends as failed, with its button, and never starts again by itself.
 - R-30. When the sound of one side was lost for a while, the page shall say when. HyperMe shall never show "recording both sides" before it has heard the other side.
 
 ### The notes
@@ -168,8 +174,8 @@ learn from a meeting (that is 0.6, with a switch that starts off).
 - R-46. The first seconds of a call are not recorded, and he knows it. HyperMe shall show "In a call. Transcribe?" when a call app uses the microphone and plays sound for 5 seconds, or when a calendar event with other people starts. ↵ starts, Esc or 20 seconds closes, and a third choice
   stops asking for that app. It asks once for a call. After it closes, Start meeting in the menu still works, from then on.
 - R-47. When an alert for the same event is up (spec 1291's *join*), the card shall take its place, since the user has joined. For any other card in the place, it waits its turn, up to 2 minutes.
-- R-48. A meeting shall take the event whose time overlaps it, within 15 minutes, with a copy of who was invited. With two that fit it takes none and offers both. The user can change it. Without one, the notes step gives a title.
-- R-49. **Meetings** shall be a section of Home: a list by day, search over titles and text, and one page per meeting. An event in Calendar that has a meeting shall open it.
+- R-48. A meeting shall take the event whose time overlaps it, within 15 minutes, with a copy of who was invited. With two that fit it takes none and offers both. The user can change it. Without one, the notes step gives a title, and until there is one it is called by its time ("Call, 10:30"). From slice 3 on, a meeting with no event shows in HyperMe's own Calendar at its time, told apart from an event; not before, since until meetings take their event each call would show twice. It is never stored as an event, since that table is a copy of Google's, and HyperMe shall never write it to the user's Google Calendar by itself.
+- R-49. **Meetings** shall be a section of Home: a list by day, search over titles and text, and one page per meeting. An event in Calendar that has a meeting shall open it, and so shall a meeting with no event.
 - R-50. The feature shall need macOS 26. On an older one it shall not show, and Settings shall say why in one line.
 
 ## 4. What leaves the Mac, and to whom
@@ -177,10 +183,10 @@ learn from a meeting (that is 0.6, with a switch that starts off).
 | What | When | Goes to |
 | --- | --- | --- |
 | **The sound** | Never | – |
-| The text of a meeting, both sides, with the dictionary's words | Cleanup is Cloud: after the call | The user's cleanup provider |
-| The cleaned text and the user's own name. Never who was invited: code matches the names afterwards, so the model cannot take an owner from the invitation (R-34; narrowed on 24 December) | Cleanup is Cloud, or the user pressed Make notes: one request, and a second to the same service only for quotes that were not in the text (R-33) | The notes' provider |
-| The same two | Cleanup is On this Mac | The user's own server on this Mac |
-| Anything of it | Cleanup is Off, and no press | Nobody |
+| The text of a meeting, both sides, with the dictionary's words | Cleanup is Cloud and the meeting's switch is on (R-55): after the call | The user's cleanup provider |
+| The cleaned text and the user's own name. Never who was invited: code matches the names afterwards, so the model cannot take an owner from the invitation (R-34; narrowed on 24 December) | Cleanup is Cloud and the meeting's switch is on, or the user pressed Make notes: one request, and a second to the same service only for quotes that were not in the text (R-33) | The notes' provider |
+| The same two | Cleanup is On this Mac, and the switch or a press as above | The user's own server on this Mac |
+| Anything of it | Cleanup is Off or the switch is off, and no press | Nobody |
 | One open item, as the user edited it | ↵ on a ticket preview | GitHub or Linear |
 
 Traces, logs, crash files and the report bundle shall carry counts, times and step names only.
@@ -201,7 +207,7 @@ transaction. Sound in `meetings/<id>/`, outside the knowledge folder.
 | `meeting_turn` | Id, reading, position, side (me, them, room), speaker (empty in 0.4), start and end in ms, language, the raw words, the cleaned words, and the words as the user corrected them, which win |
 | `meeting_item` | One line of the notes: kind (a **sentence of the summary**, decision, open item), text, language, whose and to whom, as someone on the list or as a name that was said, unknown allowed, the date as said and as a day, the run of the notes that made it, and its state: proposed, accepted, removed; the to-do or ticket made from it. **This origin is stored here only, never on the to-do, and nothing shows it.** It is kept because R-37 needs it so as not to add a to-do twice, `erase` to name the to-dos that came from forgotten words, and 0.6 to link through contexts without a migration |
 | `meeting_quote` | Item, turn, exact words, and which words of the turn they come from: raw, cleaned or corrected. Each sentence of the summary has at least one; a row with no words only says that the line rests on that turn |
-| `meeting_step` | Read, clean, notes, and one row for 0.6's *facts* (which keeps the state of its parts on its side): its state (R-25), service, model, when, and the reading it used |
+| `meeting_step` | Read, clean, notes, and one row for 0.6's *facts* (which keeps the state of its parts on its side): its state (R-25), service, model, when, and the reading it used. **It also says if the step runs by itself**, which is the switch of R-55: true from the yes or the switch, false from a press. The first rows are written with the meeting, in one transaction; the switch is one call that works only while the meeting is open; and only closed meetings are run |
 | `meeting_gone` | Id and date of a deleted meeting. No words |
 
 - **Ids do not change.** A new reading makes new turns; the old ones stay, unseen, until the meeting is deleted, so a quote always finds its turn.
@@ -227,6 +233,7 @@ transaction. Sound in `meetings/<id>/`, outside the knowledge folder.
 | `MeetingReader` | trait in core; a Swift piece built by `build.rs`, as the bubble is | Apple's `SpeechAnalyzer`, one per side. `SpeechProvider` gives one text at the end, with no times, so it is not reused |
 | `MeetingStore` | trait in core; `task_store.rs`'s database | Section 5 |
 | `MeetingNotes` | core, over `LanguageModel` | One request with a fixed form for the answer, then R-33's check |
+| `AFTER`, the steps after a meeting (R-55) | core: a constant list, each with its step and its setting's key | The one place that Settings, the page's switches and the runner read. The words are the page's, and what a step needs is the runner's. 0.6 adds a line |
 | Meetings page, group on To do | `app/web` | Existing list, card and preview pieces |
 
 **System sound** comes from a Core Audio tap of everything but HyperMe, not from ScreenCaptureKit, which asks for the screen (research, 4.2).
@@ -310,7 +317,7 @@ Weight: **full** ([HOW_WE_DECIDE](../../docs/HOW_WE_DECIDE.md)). This is the pla
   4. Candidate 1 in plain code, and candidates 7 and 8 on the Mac. These three are the real thing, speed included.
   5. Judging the wording, with names hidden.
 - **What a session cannot say:** how long the app waits, what it costs, what a reasoning level does (a session does not say which it used), whether the provider keeps to the form or cuts the answer, and anything about Groq's models or GPT-6 Luna. **So a session may drop a prompt or a shape, and never picks the model.**
-- **Changed on 24 December:** most of the next point goes through OpenRouter for Groq's models and Luna, with a small direct check before a model is dropped or a time is quoted ([why](../../docs/results/2026-12-24-meetings-slice-0.md)).
+- **Changed on 24 December:** most of the next point goes through OpenRouter for Groq's two models, with a small direct check before a model is dropped or a time is quoted ([why](../../docs/results/2026-12-24-meetings-slice-0.md)).
 - **What needs keys:** the five models, by the plan in 7.1.
 - **Cost of that part:** up to USD 10, by the sums in 7.1. In the knowledge base's test GPT-6 Luna cost about six times what the simple sum gave, because of hidden reasoning.
 - **One more bias:** Claude writes the meetings and is also a candidate. The key comes from the list of items and not from a Claude reading, and the note gives the results for Claude's models and the others side by side, with this said beside them.
@@ -318,7 +325,7 @@ Weight: **full** ([HOW_WE_DECIDE](../../docs/HOW_WE_DECIDE.md)). This is the pla
 
 ### 7.1 The paid run
 
-The owner said yes on 24 December to **up to USD 10**, with these five models over two keys (Anthropic; OpenRouter for Groq's two models and Luna). He pastes the keys and starts it. This was written before the run; a later change is said to be one.
+The owner said yes on 24 December to **up to USD 10**, with these five models over three keys: Anthropic for Claude, OpenAI for Luna, OpenRouter for Groq's two models. **His rule of the same day:** Claude always on his Anthropic key, OpenAI's own models on OpenAI's API, OpenRouter only for open models; the program refuses anything else. He pastes the keys and starts it. This was written before the run; a later change is said to be one.
 
 **The design**, changed on 24 December before any paid request, because the first one (16 meetings read three times, two shapes, cleaning, three levels of reasoning) would have spent nearly all the 10 and often ended in "cannot tell". What a model misses, it tends to miss each time, so a new meeting says more than a second reading of an old one. Now: **40 meetings, each read once**, and only what the choice needs.
 
@@ -364,14 +371,14 @@ The owner said yes on 24 December to **up to USD 10**, with these five models ov
   7. **The winner** is the cheapest good enough one; among those that cost the same, the one with more own items, then the faster. A cheaper one that is behind by no more than the margin, but whose interval ends past it, is **unsure**: it is named beside the winner. One behind by more than the margin is dropped. Only when **no** cheaper one is good enough and one is unsure is the answer **"cannot tell"**, and the owner gets the table. With no cheaper one in play, the best wins.
   8. **The two sets have to agree:** if the winner is more than the margin behind on the older meetings alone, which hold all the hours, the page says so and the owner decides.
 - **Unfinished:** a model with fewer than 3 whole blocks is not compared, and the result reads "the best of those that finished". It is never called a loser, and more money needs a new yes.
-- **Money.** Stops of 8 for Anthropic, of which Sonnet may use 7, and 2 for OpenRouter, held by the program. Our sums, at 3.3 letters a token and 2.5 for Claude's:
+- **Money.** Stops of 7.8 for Anthropic, of which Sonnet may use 6.8, 1.65 for OpenRouter and 0.55 for OpenAI, where Luna's hidden reasoning was more than the sum in an earlier test, held by the program. Our sums, at 3.3 letters a token and 2.5 for Claude's:
 
-  | Models write, hidden reasoning included | Anthropic | OpenRouter | Both |
-  | --- | --- | --- | --- |
-  | only what the notes need | 2.1 | 0.5 | 2.6 |
-  | three times that | 3.9 | 0.9 | 4.8 |
-  | six times that | 6.6 | 1.5 | 8.1 |
-  | *what may be spent with 20% spare* | *6.4* | *1.6* | *8.0* |
+  | Models write, hidden reasoning included | Anthropic | OpenRouter | OpenAI | All |
+  | --- | --- | --- | --- | --- |
+  | only what the notes need | 2.1 | 0.46 | 0.08 | 2.6 |
+  | three times that | 3.9 | 0.79 | 0.14 | 4.8 |
+  | six times that | 6.6 | 1.29 | 0.24 | 8.1 |
+  | *what may be spent with 20% spare* | *6.24* | *1.32* | *0.44* | *8.0* |
 
 - **What it can tell.** A simulation, not a measure: the dearer model finds 95% of the own items, the margin is 10. In the first number most misses change between readings; in the second they nearly always repeat. "Cannot tell", in 100 runs:
 
@@ -388,7 +395,7 @@ The owner said yes on 24 December to **up to USD 10**, with these five models ov
   On the same eight, Haiku then found **32 of 37 (86%)**, with 4 owners and 4 dates wrong, where before there were none. One reading each, on clean text: the run uses the recognizer's.
   The prompts and the rule did not change for this, and no text was changed after its second reading. These marks are **not part of the comparison**. The lean to remember: it was Haiku that showed the first version was easy.
 - **More lean to say on the page:** the prompts were tuned on Claude sessions only, and the new meetings were written by a Claude model, as the first were.
-- **What it cannot say.** The times go through OpenRouter for three of the five. Before one of them is dropped, or a time is quoted for the app, a small check runs on the provider's own API.
+- **What it cannot say.** The times go through OpenRouter for Groq's two models. Before one of them is dropped, or a time is quoted for the app, a small check runs on the provider's own API.
 - **Frozen before the run:** the prompts, the meetings and their lists have fingerprints that the program checks before it sends. It keeps the commit it ran from beside the results.
 
 ### 7.2 A second reading, on real meetings
@@ -472,6 +479,7 @@ Test names are the ones to write; none exists yet. All voices and meetings are i
 **Slice 2**
 
 - AC-21 (R-5, R-20, R-25, R-27 to R-29): the three steps run in order and one that failed runs again alone; the card and the copied message say who will read the text, and name an outside service only when cleanup is Cloud; Cloud sends text to the chosen provider only; On this Mac to the local server only; Off to nobody until the press, which sends that meeting once to the service on the button; a later change of setting sends no older meeting. [check: e2e::meeting_text_goes_only_where_chosen]
+- AC-38 (R-54, R-55, R-8): the page of a meeting is there while it is recorded, with its time and Stop, and never opens by itself; with the switch turned off before the end, or the setting off, nothing is sent when it closes and the page proposes Make notes; turned on for one meeting with the setting off, only that one's notes are made; a change of the setting after the yes moves nothing; with cleanup Off it cannot be turned on; the same after a crash and the next launch, and after a correction in the middle of a run that was pressed. [check: e2e::meeting_steps_by_themselves_or_not, pages::meeting_recording]
 - AC-22 (R-31, R-32): the page shows summary, decisions, open items with whose, and text, in the meeting's language; each line opens its turn; a summary line with no source is not shown. [check: e2e::meeting_notes_page, pages::meeting_notes]
 - AC-34 (R-51): a corrected turn shows and is quoted as corrected; the notes stay as they were until Make the notes again, which reads the corrected words. [check: e2e::correct_a_turn]
 - AC-23 (R-33): with a stand-in that returns real, altered and invented quotes, only the real ones show, after one more try; a changed number or negation shows the raw words. [check: meeting_notes::tests::quotes, e2e::invented_quote_is_dropped]
@@ -483,11 +491,11 @@ Test names are the ones to write; none exists yet. All voices and meetings are i
 **Slice 3**
 
 - AC-28 (R-46, R-47): 5 s of a call app with microphone and sound bring one card; a voice note does not; Esc, 20 s and "not for this app" do as written; it takes the place of the same event's alert and waits for any other card, 2 minutes at most. [check: live::transcribe_card_by_itself, e2e::transcribe_card_and_alerts]
-- AC-29 (R-18, R-48): the card proposes the language of the last meeting with the same guests; one event that fits is copied with its guests and stays after the calendar forgets it; two that fit are offered and none is taken; the user can change it; an event with a meeting opens it. [check: e2e::meeting_takes_its_event]
+- AC-29 (R-18, R-48): the card proposes the language of the last meeting with the same guests; one event that fits is copied with its guests and stays after the calendar forgets it; two that fit are offered and none is taken; the user can change it; an event with a meeting opens it; a meeting with no event shows in Calendar at its time and opens, and the stand-in calendar receives nothing. [check: e2e::meeting_takes_its_event]
 
 **Slice 4**
 
-- AC-30 (R-8, 6.2): the live words show within 2 s of being said, both sides, none after the hold begins, and none is stored as the text; the window never takes the focus; if a second recognizer is refused it says which side it shows; Hyper wears the headphones of spec 1276 while a meeting is open, and makes no rare move. [check: live::live_text_window, e2e::hyper_wears_headphones, e2e::live_text_is_not_stored]
+- AC-30 (R-8, R-54, 6.2): the live words show, in the window and on the page, within 2 s of being said, both sides, none after the hold begins, and none is stored as the text; the window never takes the focus; if a second recognizer is refused it says which side it shows; Hyper wears the headphones of spec 1276 while a meeting is open, and makes no rare move. [check: live::live_text_window, e2e::hyper_wears_headphones, e2e::live_text_is_not_stored]
 
 **Before any real meeting**
 
@@ -525,10 +533,10 @@ Each stays behind a switch that is off until 0.4 is complete. **No slice that re
 | 1a | **Knowing a call is on:** `CallSense`, the small call app, the witness. Serves 1291 too, and lands with no switch | AC-10 | 0.2 and 0.10 of slice 0, and his Meet call (O-3) |
 | 1b | **Keeping and reading:** the store, the files taken out of history, Apple's reader, all on invented tracks. Nothing opens a stream yet | AC-16, AC-18, AC-20 | 0 |
 | 1c | **Recording:** the yes, the streams, the hold, every way to stop, who hears speech (6.2), the sign, dictation beside it. The switch only opens in tests | AC-2 to AC-9, AC-14, AC-15, AC-35, AC-36 | 1a, 1b |
-| 1d | **By hand, whole:** the page, the language, the message, delete. The first one anybody can use | AC-11 to AC-13, AC-17, AC-19 | 1c |
-| 2 | **Notes, to-dos and tickets** | AC-21 to AC-27, AC-31, AC-32, AC-34 | 1d; the study for the default |
+| 1d | **By hand, whole:** the page, the language, the message, delete. The first one anybody can use | AC-11 to AC-13, AC-17, AC-19, and AC-38 up to the switch | 1c |
+| 2 | **Notes, to-dos and tickets** | AC-21 to AC-27, AC-31, AC-32, AC-34, AC-38 | 1d; the study for the default |
 | 3 | **"Transcribe?" by itself**, the event and who was invited | AC-28, AC-29 | 1d; 1291's alerts for R-47 |
-| 4 | **Live text** in the window, and Hyper's headphones (spec 1276, D-4) | AC-30 | 1d |
+| 4 | **Live text** in the window and on the page, and Hyper's headphones (spec 1276, D-4) | AC-30 | 1d |
 | 5 | **Hard conditions:** laptop speakers with no line twice, and headset changes | AC-33 | 1d; T-4 and T-7 |
 
 Slices 1b, 1c and 3 touch sound that dictation uses, or keys: two critics each. Then the gate of section 11.
@@ -543,9 +551,9 @@ Slices 1b, 1c and 3 touch sound that dictation uses, or keys: two critics each. 
 | 2 | **The sound file and the reading**: dictation's file writer and its repair, shared; Apple's recognizer after the call; the fakes for the tests. The reader takes sound in pieces and gives timed text, a file being one source, so that live text can use it as it is | 1b | The store (1b-2) | A recording becomes text, on the Mac |
 | 3 | **The card and the red sign**, on fake sound: "Transcribe?" by itself, with the language and the reminder; Stop; Stop and delete; "Call ended" | 1c, 1d, and R-46 without the calendar from 3 | The rules (1c-1, 1c-1b), told that nothing listens during the call | It asks, and it always shows when it records |
 | 4 | **The recording**: both sides to disk as they arrive; closed on hang-up, sleep, quit or crash, and by its own 5-second deadline (R-16); the disk's limits (R-9); the Mac kept awake and an update that waits (R-17); a side that is lost is opened again, the sign says so and the gap is written down (6.5, R-30, AC-36), "I can't hear the others yet" among them; dictation beside it. The capture hands on each side's sound once dictation is silenced and the hold applied, and the file is its first receiver | 1c | 0.8 (app or helper) and O-2 | No lost recording, and none without a yes |
-| 5 | **The meeting's page**: the list, the text, the state of each step, try again, **Change language**, delete | 1d | 2, 4 | He reads his call |
-| 6 | **The notes and his to-dos**: who may read the text; the card and Copy message name the outside service once cleanup can be Cloud (R-5, R-20); the notes on the page; accept, edit, remove | 2 | 2-1 to 2-3 and 2-5, and the study with the default he chose. Without it, the first call runs with cleanup Off and Make notes | The whole path. **The first real call** |
-| 7 | **Live text** when he clicks the sign | 4 | 6 | First after that call, and still in 0.4: he asked for it |
+| 5 | **The meeting's page**, from the moment recording starts (R-54): the state, the time and Stop; then the list, the text, the state of each step, try again, **Change language**, delete | 1d | 2, 4 | He reads his call |
+| 6 | **The notes and his to-dos**: who may read the text; the card and Copy message name the outside service once cleanup can be Cloud (R-5, R-20); the setting "Make the notes when a meeting ends" and the switch for one meeting (R-55); the notes on the page; accept, edit, remove | 2 | 2-1 to 2-3 and 2-5, and the study with the default he chose. Without it, the first call runs with cleanup Off and Make notes | The whole path. **The first real call** |
+| 7 | **Live text** when he clicks the sign, and on the meeting's page | 4 | 6 | First after that call, and still in 0.4: he asked for it |
 
 **What never waits:** no recording without a yes (R-1), the sound never leaves the Mac, the red sign or the red icon for as long as a stream is open (R-7), and a recording closed properly on hang-up, sleep or a crash (R-12, R-16).
 
@@ -558,7 +566,7 @@ Slices 1b, 1c and 3 touch sound that dictation uses, or keys: two critics each. 
 - What that can cost: a call left open with nobody in it is recorded until he presses Stop, until the 2-hour question, or until Meet lets go of the microphone. The red sign shows it all that time. **He asked for the notice at 2 minutes and the close at 5 (R-53), so whether the first calls may go without them is his answer, not ours. OPEN 4.**
 - The first call is a short one, with headphones that are connected before it starts. It is an ordinary use of his own app, as O-7: not of his work, with somebody who has agreed, and no session reads it. A test that a session reads waits for the private copy (AC-31).
 
-The architect read this order on 24 December 2026 and asked for nine changes, all of them made here.
+The architect read this order on 24 December 2026 and asked for nine changes, all of them made here. The page and the steps he asked for after reading it (R-54, R-55) had a pass of their own the same day: nine points, all of them answered in the text.
 
 ## 13. Decisions
 
@@ -587,6 +595,16 @@ The architect read this order on 24 December 2026 and asked for nine changes, al
 | Q-2 | The text of a meeting, other people's words included, may go to his own cleanup and notes services, only with cleanup in the cloud or after Make notes | "Sí" | Section 4 |
 | Q-3 | When HyperMe cannot see that the call ended, it goes on and asks "Still in the meeting?": after 10 minutes of silence, 15 with only the user speaking, 2 hours, and every 10 minutes when it sees no call. With no answer it stops in 30 seconds. Until one of those, it can go on recording after such a call | "Sigue y pregunta". Changed by him the same day for a start where nobody is heard | R-12, R-53 |
 | Q-4 | An accepted to-do links to its meeting, before contexts exist | "No, esperar a los contextos". His decision of 27 November stands | R-37, section 5 |
+
+**After he read the order of 12.1, 24 December 2026** ("me parece bien"), dictated by him and relayed by the coordinator.
+
+| What he asked for | Where |
+| --- | --- |
+| A view of the meeting where he can act, "una vista parecida a la que tiene Wispr Flow". He may send screenshots; the design pass of the page waits for them or starts from Wispr Flow's public pages | R-54, step 5 |
+| Two things done after a meeting, the notes and later the knowledge base, each by button or by itself: "que se pueda elegir si queremos que se haga por defecto o no. Y que sea algo que te proponga hacer" | R-55; the second in 0.6 |
+| The page already open during the meeting, with a small configuration for that one: "por defecto esté activo, pero que le pueda decir: en esta no lo hagas", until it ends | R-54, R-55 |
+| The live text also on that page | R-54, step 7 |
+| Whether a call with no event should make one: he is not sure. **Default, for his veto:** it shows in HyperMe's own Calendar, and nothing is written to Google | R-48, R-49 |
 
 **Defaults taken here, his to overrule:** a second call closes the first meeting; locking the Mac closes it too, since nobody can see the red sign; an app that lets go of the microphone when you mute asks each time, unless slice 0 finds a way to tell; 5 GB for meetings' sound; browsers count as call apps; to-dos wait during a room meeting too; Stop and delete has no Undo; one language for a meeting; a removed item never comes back.
 
@@ -635,6 +653,8 @@ The architect read this order on 24 December 2026 and asked for nine changes, al
 `NOTICE.md`. `cidre` was set aside: one main author, and `objc2-core-audio` is already in the tree. FluidAudio and voice separation are out of this version.
 
 ## 15. Not in this version
+
+**Asked for by the owner on 24 December, for later:** sending the notes to the people who were in the call by Gmail, which starts as a draft, since email is draft-only ([1369](https://github.com/AndresHG/HyperMe/issues/1369)); and the people named in a summary leading to their page in the knowledge base, in 0.6 ([1370](https://github.com/AndresHG/HyperMe/issues/1370)).
 
 Telling voices apart in a room or a group; the user's own notes beside the call; templates for notes; starting by itself; sending the message for the user; voice prints; two languages mixed by one person; Windows and Linux; learning (0.6); a summary by the user's own agent, which is
 [spec 507](../507-deep-runs-trial/spec.md)'s and can read a meeting's text once slice 1 exists.
