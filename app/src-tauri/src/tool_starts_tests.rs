@@ -13,13 +13,22 @@ const SOURCES: [&str; 6] = [
     "crates/hyperme-providers/src",
 ];
 
-/// The one place that starts the system's tools, and the runner of a deep task, which starts the
-/// user's own agent and refuses one without its whole path (issue 507).
-const PLACES: [&str; 3] = [
-    "crates/hyperme-core/src/tools.rs",
-    "crates/hyperme-platform/src/agent.rs",
-    "crates/hyperme-platform/src/agent/let_go.rs",
+/// The one place that starts the system's tools.
+const THE_PLACE: &str = "crates/hyperme-core/src/tools.rs";
+
+/// The runner of a deep task, which starts the user's own agent, let go, and refuses one without
+/// its whole path (issue 507). Each of these lines once and no other: any other start there would
+/// be one with HyperMe's own permissions.
+const RUNNER: [&str; 5] = [
+    "agent.rs: use tokio::process::{Child, ChildStdin, ChildStdout};",
+    "agent.rs: fn let_go(&self, _: &Command, _: &mut tokio::process::Command) -> Result<(), NotStarted> {",
+    "agent.rs: let mut start = tokio::process::Command::new(&command.program);",
+    "agent/let_go.rs: start: &mut tokio::process::Command,",
+    "agent/let_go.rs: libc::posix_spawn(",
 ];
+
+/// Names that hold a start's and start nothing.
+const NO_STARTS: [&str; 2] = ["posix_spawnattr_", "posix_spawn_file_actions_"];
 
 /// Starts that are not built for macOS: the browser on Windows and Linux.
 const ELSEWHERE: [&str; 2] = [r#"Command::new("rundll32")"#, r#"Command::new("xdg-open")"#];
@@ -96,6 +105,9 @@ fn shipped(text: &str) -> Vec<(usize, &str)> {
 fn starts(text: &str) -> Vec<(usize, &str)> {
     let mut found = shipped(text);
     found.retain(|(_, line)| {
+        let line = NO_STARTS
+            .iter()
+            .fold((*line).to_owned(), |l, no| l.replace(no, ""));
         STARTS.iter().any(|s| line.contains(s)) && !ELSEWHERE.iter().any(|s| line.contains(s))
     });
     found
@@ -105,17 +117,24 @@ fn starts(text: &str) -> Vec<(usize, &str)> {
 fn every_start_goes_through_the_one_place() {
     let root = root();
     let mut found = Vec::new();
+    let mut runner = RUNNER.to_vec();
     for folder in SOURCES {
         let mut all = Vec::new();
         files(&root.join(folder), &mut all);
         assert!(!all.is_empty(), "{folder} has no sources");
         for file in all {
             let name = file.strip_prefix(&root).unwrap().display().to_string();
-            if PLACES.contains(&name.as_str()) {
+            if name == THE_PLACE {
                 continue;
             }
             let text = std::fs::read_to_string(&file).unwrap();
+            let short = name.strip_prefix("crates/hyperme-platform/src/");
             for (line, what) in starts(&text) {
+                let known = format!("{}: {}", short.unwrap_or(&name), what.trim());
+                if let Some(at) = runner.iter().position(|line| *line == known) {
+                    runner.remove(at);
+                    continue;
+                }
                 found.push(format!("{name}:{line}: {}", what.trim()));
             }
         }
@@ -125,6 +144,7 @@ fn every_start_goes_through_the_one_place() {
         "start these through hyperme_core::tools::command:\n{}",
         found.join("\n")
     );
+    assert!(runner.is_empty(), "no longer in the runner: {runner:?}");
 }
 
 /// Whatever shape a test item has, what follows it is still read.
