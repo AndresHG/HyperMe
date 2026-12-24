@@ -464,6 +464,10 @@ fn what_the_run_read_stays_in() {
         (json!(words), true),
         (json!([{"type": "text", "text": words}]), false),
         (
+            json!([{"type": "text", "text": words.replace(' ', "\n")}]),
+            false,
+        ),
+        (
             json!([{"type": "resource", "resource": {"text": words}}]),
             false,
         ),
@@ -533,9 +537,11 @@ fn a_permission_request_is_for_the_call_that_was_decided() {
         permission("p", "c", "WebFetch", &more),
         permission("p", "", "WebFetch", &input),
     ] {
-        let effects = feed(&mut decided(), &line);
+        let mut agent = decided();
+        let effects = feed(&mut agent, &line);
         assert_eq!(answered(&effects), "deny", "{line}");
         assert!(matches!(effects[1], Effect::Step(Step::Refused { .. })));
+        assert_eq!(agent.unreadable(), 1, "{line}");
     }
     // One that was refused stays refused.
     let mut agent = running();
@@ -704,6 +710,21 @@ fn an_answer_that_does_not_fit_refuses() {
     }
 }
 
+/// R-23: the agent hears whether a question got no answer or a call got a no.
+#[test]
+fn a_no_says_what_it_is() {
+    for (name, input, words) in [
+        ("AskUserQuestion", question(), "did not answer"),
+        ("mcp__fake__lookup", json!({"q": "1"}), "did not allow"),
+    ] {
+        let mut agent = running();
+        feed(&mut agent, &hook("r", "c", name, &input));
+        feed(&mut agent, &permission("p", "c", name, &input));
+        let line = agent.answer("p", &Reply::Refuse).concat();
+        assert!(line.contains(words), "{line}");
+    }
+}
+
 /// AC-68: an answer the user typed goes to the agent, and not on to the web.
 #[test]
 fn a_typed_answer_does_not_leave() {
@@ -767,6 +788,7 @@ fn an_unknown_line_is_skipped_and_a_broken_one_is_not() {
         feed(&mut agent, &json!({"type": "system", "subtype": "new"})),
         []
     );
+    assert_eq!(agent.unknown_lines(), 2, "a kind it knows");
     for line in ["", "Debugger attached.", "{\"type\":", "[]", "7"] {
         assert_eq!(
             running().on_line(line, &resolve),
