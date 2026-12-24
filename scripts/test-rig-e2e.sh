@@ -52,7 +52,7 @@ else
 fi
 
 # shellcheck disable=SC2154 # tests and failures are set by the sourced library
-for t in $(setup list > /dev/null && echo "$tests"); do
+for t in $(setup list > /dev/null && echo "$tests $reopen_tests"); do
   out=$(
     setup "$t" > /dev/null
     "$t" > /dev/null 2>&1
@@ -100,6 +100,92 @@ if [ "$tools" = ynsr ]; then
 else
   fail "a tool that is not the system's is seen, and the reopen script is read (got $tools, expected ynsr)"
 fi
+
+# #1318: a link, a folder, a saved report and a copy that opens itself again: `ok` only when the
+# thing arrived, and `not ok` with each part of it broken. reached <test> <stand-ins to change>.
+# shellcheck disable=SC2032,SC2086 # `kill` is a stand-in here; one word per pid
+reached() {
+  (
+    setup "reached-$RANDOM" > /dev/null
+    HOME="$work/home"
+    mkdir -p "$HOME/Downloads" "$work/panel"
+    command sleep 60 &
+    pid=$!
+    printf '[providers.rig-speech]\n' > "$work/data/config.toml"
+    default_browser() { echo Browser; }
+    listen() { :; }
+    invoke() {
+      case "$2" in
+        provider_key_page) grep -q '^key_url = "https://127.0.0.1:4' "$work/data/config.toml" && opened=1 && echo hello > "$work/link.bin" ;;
+        samples_reveal) opened=1 ;;
+        report_save) panel=1 ;;
+      esac
+    }
+    opened="" panel="" typed=""
+    rw() {
+      [ -z "$opened" ] || printf '1\t0\tBrowser\t0\t1\t0\t0\t9\t9\tStart\n2\t0\tFinder\t0\t1\t0\t0\t9\t9\tsamples\n'
+      [ -z "$panel" ] || printf '3\t0\tosascript\t0\t1\t5\t6\t370\t232\t\n'
+    }
+    save_panel_pid() { [ -z "$panel" ] || echo 0; }
+    real_gesture() {
+      if [ "$1" = type ]; then typed=$2; fi
+      if [ "$1 $2" = "key return" ]; then
+        panel=""
+        printf 'a report saved by the rig' > "$HOME/Downloads/$typed"
+      fi
+    }
+    answer() { if [ "$1" = kept ]; then jq -cn --arg p "$HOME/Downloads/$typed" '{ok: $p}'; else echo '{"ok":null}'; fi; }
+    kill() { if [ "$1" = 0 ]; then :; else command kill "$@"; fi; }
+    # The installed app: `ends` stops the old process, `opens` starts the next one.
+    data_dir="$work/data"
+    start_installed() { :; }
+    restart_offered() { true; }
+    next=""
+    scenario() { printf "[providers.rig-speech]\n" > "$data_dir/config.toml"; }
+    ends() { command kill "$pid"; wait "$pid" 2> /dev/null; }
+    opens() { command sleep 60 & next=$!; scenario; }
+    installed_pids() { echo "$pid"; [ -z "$next" ] || echo "$next"; }
+    installed_version() { echo 99.0.0; }
+    press_relaunch() { ends; opens; }
+    press_restart() { ends; opens; }
+    menu_line() { case "$1" in Install*) ends; opens ;; esac; }
+    eval "$2"
+    "$1" > /dev/null 2>&1
+    command kill "$pid" $next 2> /dev/null
+    grep -cE "^ok $1\$" "$tap"
+  ) 2> /dev/null
+}
+reads() { # <1 ok, 0 not ok> <what> <test> <stand-ins to change>
+  local got
+  got=$(reached "$3" "$4")
+  if [ "$got" = "$1" ]; then pass "#1318: $2"; else fail "#1318: $2 (ok lines: $got, expected $1)"; fi
+}
+link=a_link_opens_in_the_browser folder=show_in_finder_opens_the_folder
+report=a_saved_report_is_where_the_panel_says relaunch=relaunch_opens_hyperme_again
+setting=a_settings_restart_opens_hyperme_again update=the_install_button_updates_and_opens_hyperme_again
+# Each stand-in is run inside `reached`.
+# shellcheck disable=SC2016
+{
+for t in $link $folder $report $relaunch $setting $update; do reads 1 "$t is ok when it arrives" "$t" :; done
+reads 0 "a link that starts nothing is red" $link 'invoke() { :; }'
+reads 0 "a browser that opens without the link's address is red" $link 'invoke() { opened=1; }'
+reads 0 "an address asked for with no browser on screen is red" $link 'default_browser() { echo Other; }'
+reads 0 "a folder that does not open is red" $folder 'invoke() { :; }'
+reads 0 "a samples window from before proves nothing" $folder 'opened=1'
+reads 0 "no save panel is red" $report 'invoke() { :; }'
+reads 0 "a report saved nowhere is red" $report 'real_gesture() { [ "$1" != type ] || typed=$2; [ "$1 $2" != "key return" ] || panel=""; }'
+reads 0 "a report cut short is red" $report 'real_gesture() { [ "$1" != type ] || typed=$2; [ "$1 $2" != "key return" ] || { panel=""; printf a > "$HOME/Downloads/$typed"; }; }'
+reads 1 "a report whose name kept its .txt is ok" $report 'real_gesture() { [ "$1" != type ] || typed="$2.txt"; [ "$1 $2" != "key return" ] || { panel=""; printf "a report saved by the rig" > "$HOME/Downloads/$typed"; }; }'
+reads 0 "a report the app places elsewhere is red" $report 'answer() { echo "{\"ok\":\"/elsewhere.txt\"}"; }'
+for t in $relaunch $setting $update; do
+  reads 0 "$t: nothing opens it again" "$t" 'opens() { :; }'
+  reads 0 "$t: it never ended" "$t" 'ends() { :; }'
+  reads 0 "$t: two copies opened" "$t" 'installed_pids() { echo "$pid"; [ -z "$next" ] || { echo "$next"; echo 1; }; }'
+  reads 0 "$t: the copy that opened is outside the scenario" "$t" 'scenario() { :; }'
+  reads 0 "$t: the copy that opened ended at once" "$t" 'opens() { command sleep 60 & next=$!; scenario; }; sleep() { [ "$1" != 5 ] || { command kill "$next"; wait "$next"; }; }'
+done
+reads 0 "a restart into the old version is no update" $update 'installed_version() { echo 0.3.4; }'
+}
 
 # A test that reads two things fails when only one of them is there.
 half() { # <check that holds> -> the history test's line
@@ -470,6 +556,15 @@ undo_gone() { setup s3 > /dev/null && panel_undo_gone_verdict "$@"; }
 verdict_is 0 "AC-8 (7.6): ⌘Z on a reopened task says so, and a second ⌘Z leaves it done" undo_gone "Only a done task can be undone" "done"
 verdict_is 1 "AC-8 (7.6): no note after the failed ⌘Z is red" undo_gone "" "done"
 verdict_is 1 "AC-8 (7.6): a second ⌘Z that undid the tick again is red (the entry stayed)" undo_gone "Only a done task can be undone" open
+
+undo_page() { setup s3 > /dev/null && undo_page_verdict "$@"; }
+given="2026-11-27 2026-11-27 10:00"
+verdict_is 0 "#1345: Undo on the Commands page that leaves no day and no due time is green" undo_page "$given" undone "none none none"
+verdict_is 1 "#1345: a due time left after Undo is red" undo_page "$given" undone "$given"
+verdict_is 1 "#1345: a day left after Undo is red" undo_page "$given" undone "2026-11-27 none none"
+verdict_is 1 "#1345: a command that gave nothing is red (nothing measured)" undo_page "none none none" undone "none none none"
+verdict_is 1 "#1345: a command not undone is red" undo_page "$given" "done" "none none none"
+verdict_is 1 "#1345: a task not read is red" undo_page "" "" ""
 
 yesclick() { setup s3 > /dev/null && panel_yes_click_verdict "$@"; }
 verdict_is 0 "AC-8: a click on the offer's Yes that closed the issue once more is green" yesclick 1 2
@@ -1590,5 +1685,19 @@ if [ "$inserts" = "pasted 4,copied 251" ]; then
   pass "#1233: each dictation's outcome and insert time are read from its trace"
 else
   fail "#1233: each dictation's outcome and insert time are read from its trace (read: $inserts)"
+fi
+# #1266 AC-5: a dictation counts only pasted; copied, and no trace at all, both fail.
+ends=""
+for n in 1 2 3; do
+  if (setup inserts > /dev/null; insert_verdict "$n" > /dev/null); then ends="${ends}y"; else ends="${ends}n"; fi
+done
+# AC-1: an insert that took as long as the limit waited for something.
+for limit in 5 4; do
+  if (setup inserts > /dev/null; insert_verdict 1 "$limit" > /dev/null); then ends="${ends}y"; else ends="${ends}n"; fi
+done
+if [ "$ends" = ynnyn ]; then
+  pass "#1266: a dictation passes only pasted and in time, not copied and not without a trace"
+else
+  fail "#1266: a dictation passes only pasted and in time, not copied and not without a trace ($ends, not ynnyn)"
 fi
 exit "$total_failures"

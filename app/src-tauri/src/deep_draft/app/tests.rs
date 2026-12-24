@@ -90,12 +90,16 @@ fn spec(folder: &Path, program: PathBuf) -> RunSpec {
 }
 
 fn hook(id: &str, name: &str, input: &Value) -> Value {
-    json!({"type": "control_request", "request_id": format!("hook-{id}"), "request": {
+    let mut line = json!({"type": "control_request", "request_id": format!("hook-{id}"), "request": {
         "subtype": "hook_callback", "callback_id": "pre", "input": {
             "hook_event_name": "PreToolUse", "tool_name": name, "tool_input": input,
             "tool_use_id": id,
         },
-    }})
+    }});
+    if name.starts_with("mcp__") {
+        line["request"]["input"]["mcp_server"] = json!({"name": "fake", "source": "dynamic"});
+    }
+    line
 }
 
 fn permission(id: &str, name: &str, input: &Value) -> Value {
