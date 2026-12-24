@@ -2,7 +2,7 @@
 
 Spec [1293](../../specs/1293-meetings/spec.md), AC-1. Tasks 0.1 to 0.11 in [tasks.md](../../specs/1293-meetings/tasks.md). Everything heard here is invented speech by macOS voices.
 
-**In short.** Nothing found so far stops meetings from being built as the spec says. **AC-1 is not met yet**: the rows marked "left" wait for the owner's Mac, so of slice 1 only 1a can start, once 0.10 is done.
+**In short.** Nothing found so far stops meetings from being built as the spec says. **AC-1 is not met yet**: the rows marked "left" wait for the owner's Mac, so of slice 1 only the plain parts and 1a can start; the last piece of 1a waits for Google Meet in Chrome (0.10 and O-3).
 Three things change: the recognizer, and not a detector, is what hears that somebody speaks, and it needs both languages; a refusal of system sound shows only as silence; and the notes cannot be made on this Mac with the model tried.
 
 | The choice | Answer | State |
@@ -57,7 +57,7 @@ A program with no permission at all sees, for every app, whether it uses the mic
 | Hung up, with music in another tab | Microphone free in 0.1 s; still "plays sound" | The same |
 | Changed the microphone's state | Its sound stops for up to 0.2 s and comes back | The same, up to 2.4 s |
 
-Safari is not in the table: it asks inside its own window, and neither a click nor a key sent by a script pressed Allow, in three runs. Its call is left for the owner's own (O-3), if Safari is what he uses.
+Safari is not in the table: it asks inside its own window, and neither a click nor a key sent by a script pressed Allow, in three runs. It is not tried in slice 0: the owner calls in Chrome.
 
 So the end of a call in a browser is the microphone, never the sound; and a page that lets go of it at a mute cannot be told from one that hung up: R-14's question stays.
 
@@ -265,7 +265,7 @@ Groq's free plan takes 8,000 tokens a minute, 200,000 a day and 100 requests a d
 | Google Meet in Chrome with the project's test account (0.10) | 30 minutes, Mac alone | 6 minutes, Mac alone, made by a program; somebody signs the account in once before | A real call page, and an account |
 | Allow the test tool (O-1) | 2 minutes of his | The same | A first permission on his Mac |
 | Bluetooth headset (O-2) | 4 minutes of his | The same | Real Bluetooth |
-| One short Google Meet call with a second device (O-3) | 12 minutes of his at most, in four other apps | 3 minutes of his. He calls only with Meet (his answer, 24 December); the other apps are known by id only, not tried | His account and his browser |
+| One short Google Meet call with a second device (O-3) | 12 minutes of his at most, in four other apps | 3 minutes of his. He calls only with Meet (his answer, 24 December); the other apps are known by id only, not tried | His account, in Chrome |
 | Lid closed and opened (O-4) | 2 minutes of his | The same | A real lid |
 
 ## Where the numbers are

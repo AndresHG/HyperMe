@@ -4,10 +4,10 @@ Opens no stream, records nothing, needs no permission. Of any app not in KNOWN i
 With no steps, those of a call in Google Meet. Ends by itself after 30 minutes."""
 import json, pathlib, signal, subprocess, sys, tempfile, time
 
-KNOWN = ("com.google.Chrome", "com.apple.Safari", "com.apple.WebKit", "org.mozilla.firefox", "com.microsoft.teams", "com.tinyspeck.slackmacgap",
-         "com.apple.FaceTime", "com.apple.avconferenced", "com.apple.facetime", "net.whatsapp.WhatsApp", "us.zoom", "com.microsoft.edgemac", "company.thebrowser")
+KNOWN = ("com.google.Chrome", "com.google.Chrome.helper", "com.apple.Safari", "com.apple.WebKit.GPU", "org.mozilla.firefox")
 CALL = ["Open the Meet link and stay for 5 seconds on the page before the call", "Join, and let the second device in", "Talk for 10 seconds",
-        "Say nothing on either side for 10 seconds", "Mute yourself, wait 10 seconds, and unmute", "Hang up", "Join again at once", "Hang up"]
+        "Say nothing on either side for 10 seconds", "Mute yourself", "Wait 10 seconds and unmute",
+        "Hang up and join again as fast as you can, before you come back here", "Hang up"]
 now = lambda: time.clock_gettime(time.CLOCK_UPTIME_RAW)
 
 
@@ -20,7 +20,7 @@ class Watch:
                             str(pathlib.Path(__file__).resolve().parents[2] / "rig/probe/meet/Meet.swift"), "-o", str(tool)], check=True)
         self.raw = tempfile.TemporaryFile("w+")  # with every app's name, so it is never kept
         self.seen = subprocess.Popen([str(tool), "witness", "--secs", "1800"], stdout=self.raw)
-        self.marks = [(now(), "begins")]
+        self.marks, self.mine = [(now(), "begins")], set()  # mine: processes the test started itself
 
     def mark(self, what):
         self.marks.append((now(), what))
@@ -30,8 +30,9 @@ class Watch:
         rows = [(t, f"**{m}**", "") for t, m in self.marks]
         for l in map(json.loads, filter(None, self.raw.read().splitlines())):
             if l["ev"] in ("seen", "notice", "poll", "gone") and (l["ev"] != "seen" or l["mic"] or l["plays"]):
-                known = any(l.get("app", "").startswith(k) for k in KNOWN)
-                who = f"{l['app']} ({l['pid']})" if known else "another app"
+                app = l.get("app", "")
+                who = f"{app} ({l['pid']}{', the test' if l['pid'] in self.mine else ''})" if app in KNOWN else \
+                    "a web app installed from Chrome" if app.startswith("com.google.Chrome.app.") else "another app"
                 state = f": microphone {'on' if l['mic'] else 'off'}, sound {'on' if l['plays'] else 'off'}" if "mic" in l else ""
                 rows.append((l["t"], f"{l['ev']} {l.get('about', '')}".strip(), who + state))
         start = self.marks[0][0]

@@ -55,16 +55,17 @@ Terminal does, however that ends. **Only the dry run has been made** (24 Decembe
 
 `uv run watch.py OUT NAME [STEP ...]` shows each step of a call and notes, second by second, which app uses the microphone or plays sound.
 It opens no stream, records nothing and needs no permission; an app that is not a call app is written as "another app". It is for the
-owner's own short call (O-3), in Chrome or in Safari: `watch.py OUT meet-safari`.
+owner's own short call (O-3), in Chrome: `watch.py OUT meet-his-chrome`.
 
 `meet_chrome.py` makes the call of 0.10 by itself, in Chrome with a profile of its own (`~/.hyperme-private/meet-profile`), with the same notes:
 
 1. `uv run meet_chrome.py OUT dry` needs nobody: no window, no microphone, no sound. The page is a stand-in of ours, so it proves the program
-   and nothing about Meet. Tried on 24 December 2026: whole, with a button missing, and killed; nothing was left running.
+   and nothing about Meet. Tried on 24 December 2026, whole; and `real`'s early endings with a pretend microphone: turned up in the middle, not going
+   to zero, a button missing, stopped twice while tidying. Each put the volume back and left nothing running.
 2. `uv run meet_chrome.py OUT signin`, once: somebody signs the project's test account in by hand, and quits that Chrome.
 3. `uv run meet_chrome.py OUT real`, about 6 minutes, in a turn at the Mac: a window opens, the microphone's volume goes to zero and comes back at the
-   end. macOS may ask for the microphone for Chrome the first time. **Never run yet:** the names of Meet's buttons are from memory. If one is
-   not there it stops, says which are, and leaves what it saw.
+   end. Twice a second it checks that the volume is still zero and the microphone the same; if not, it kills that Chrome. macOS may ask for the microphone for Chrome the first time. **Never run yet:** the names of Meet's buttons are from memory. If one is
+   not there it stops and says which are, writing only words from its own list, never a name or the call's address.
 
-If it is killed with no time to end (`kill -9`), the microphone's volume stays at zero: System Settings, Sound, Input.
+If it is killed with no time to end (`kill -9`), the microphone's volume stays at zero: System Settings, Sound, Input. The next run refuses to start until it is put right.
 Safari is never driven: its automatic windows start signed out, and need "Allow Remote Automation", a setting of the owner's.
