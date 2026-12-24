@@ -1573,8 +1573,10 @@ fn show_when(app: &AppHandle, view: View, may: impl FnOnce(&Shared) -> bool) -> 
     own_left(app, own.as_ref());
     if sheet_ended {
         // Spec 1049 R-14b: the native panel goes before what replaces it shows.
-        crate::quick_panel::mac::close(app);
+        crate::quick_panel::mac::close(app, generation, true);
         crate::native_bubble::mac::sync_sheet(app);
+    } else if view.kind != crate::sheet_panel::KIND {
+        crate::quick_panel::mac::make_way(app);
     }
     if keyboard_back {
         give_keyboard_back(app);
@@ -2049,15 +2051,17 @@ fn show_card_as(
     own_left(app, replaced_own.as_ref());
     // Spec 1049 R-11: a Draft in the native panel's place opens at the panel's frame, and the
     // panel leaves once the Draft is drawn; any other card shows after the panel went (R-14b).
-    let mut draft_frame = None;
+    let mut draft_from = None;
     if sheet_ended {
         if card.sheet_frame() {
-            draft_frame = crate::quick_panel::mac::close_for_draft(app);
+            draft_from = crate::quick_panel::mac::close_for_draft(app, generation);
         }
-        if draft_frame.is_none() {
-            crate::quick_panel::mac::close(app);
+        if draft_from.is_none() {
+            crate::quick_panel::mac::close(app, generation, true);
         }
         crate::native_bubble::mac::sync_sheet(app);
+    } else {
+        crate::quick_panel::mac::make_way(app);
     }
     // A command card from the ask box (R-53) took the sheet's place, or a draft's card changed
     // under its Edit form: the keyboard goes back.
@@ -2078,7 +2082,21 @@ fn show_card_as(
     }
     // Painted only if no later show has painted yet, in the order the shows took the lock
     // (#707): a show that lost the race to the page paints nothing, the later one being there.
-    let frame = draft_frame.or_else(|| card_frame_for(app, &card));
+    let frame = draft_from
+        .and_then(|panel| {
+            let hyper = screen(app).and_then(|(place, _)| place);
+            crate::quick_panel::draft_frame(&panel, hyper.map(|place| place.cell()))
+        })
+        .or_else(|| card_frame_for(app, &card));
+    #[cfg(feature = "rig")]
+    if let Some(f) = frame.filter(|_| sheet_ended && card.sheet_frame()) {
+        crate::rig::note_panel(crate::rig::PanelNote::Draft {
+            x: f.x,
+            y: f.y,
+            w: f.width,
+            h: f.height,
+        });
+    }
     paint_in_order(generation, || {
         if let Some(frame) = frame {
             set_card_frame(app, frame);
@@ -3425,8 +3443,9 @@ fn hide_as(app: &AppHandle, replaced: bool, may: impl FnOnce(&Shared) -> bool) -
     // A card that rose on its own and left without an answer: its mark (spec 391, R-31).
     own_left(app, own.as_ref());
     if sheet_ended {
-        // Spec 1049 R-14b: the native panel goes before what replaces it shows.
-        crate::quick_panel::mac::close(app);
+        // Spec 1049, 5.1: nothing takes the native panel's place, so it fades out; a card that
+        // rises below ends the fade first (`make_way`).
+        crate::quick_panel::mac::close(app, generation, false);
         crate::native_bubble::mac::sync_sheet(app);
     }
     // The sheet closed while its box had the cursor (review of PR 461), or the card under an
@@ -3434,6 +3453,10 @@ fn hide_as(app: &AppHandle, replaced: bool, may: impl FnOnce(&Shared) -> bool) -
     // up key status itself.
     if keyboard_back {
         give_keyboard_back(app);
+    } else if sheet_ended && crate::quick_panel::mac::enabled() {
+        // The native panel stays on screen while it fades, so a keyboard it still had, with no
+        // holder left, would go to it: passed on now, as hiding it did.
+        let _ = app.run_on_main_thread(native_key_back);
     }
     if let Some(step) = dropped {
         crate::voice_commands::dropped(app, step);
@@ -3688,6 +3711,16 @@ pub(crate) fn sheet_showing() -> bool {
     SHEET_SHOWING.load(Ordering::SeqCst)
 }
 
+/// Whether a card or a pill state shows, in the native quick panel's place
+/// ([`crate::quick_panel::takes_place`]): changed with `Shared::view` and read by the panel's
+/// close on the main thread, without the lock.
+static PLACE_TAKEN: AtomicBool = AtomicBool::new(false);
+
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub(crate) fn place_taken() -> bool {
+    PLACE_TAKEN.load(Ordering::SeqCst)
+}
+
 /// Returns whether the quick sheet ended: it was on the panel and another view (or nothing)
 /// takes its place. Its keys go at once; the caller tells the bubble once the lock is released.
 fn set_view(shared: &mut Shared, view: Option<View>) -> bool {
@@ -3717,6 +3750,10 @@ fn set_view(shared: &mut Shared, view: Option<View>) -> bool {
     }
     SHEET_SHOWING.store(
         crate::sheet_panel::closes(view.as_ref().map(|v| v.kind)),
+        Ordering::SeqCst,
+    );
+    PLACE_TAKEN.store(
+        crate::quick_panel::takes_place(view.as_ref().map(|v| v.kind)),
         Ordering::SeqCst,
     );
     let ended = crate::sheet_panel::ended(
@@ -3771,6 +3808,12 @@ fn update_key_holder(change: impl FnOnce(pill::KeyHolder) -> pill::KeyHolder) {
 /// The pill panel's `canBecomeKeyWindow` (`main.rs`).
 fn panel_may_become_key() -> bool {
     key_holder() != pill::KeyHolder::Nobody
+}
+
+/// Whether the quick panel's ask box holds the cursor (`on`) or not, now: read on the main thread
+/// without the lock.
+pub(crate) fn ask_box_is(on: bool) -> bool {
+    key_holder().ask_box_is(on)
 }
 
 fn set_ask_cursor(shared: &mut Shared, on: bool) {
@@ -3976,7 +4019,7 @@ fn give_keyboard_back(app: &AppHandle) {
 
 /// Main thread only (AppKit). The native quick panel ("Quick panel", spec 1049) still key after
 /// its box let go: the keyboard goes back to the app in front (`pass_key_on`). Nothing when
-/// another of HyperMe's windows, or none, is key.
+/// another of HyperMe's windows, or none, is key, or the box took the cursor again meanwhile.
 fn native_key_back() {
     use tauri_nspanel::objc2::MainThreadMarker;
     use tauri_nspanel::objc2_app_kit::NSApplication;
@@ -3984,7 +4027,8 @@ fn native_key_back() {
         return;
     };
     let key = NSApplication::sharedApplication(mtm).keyWindow();
-    if key.is_some_and(|w| w.title().to_string() == crate::quick_panel::TITLE) {
+    let native = key.is_some_and(|w| w.title().to_string() == crate::quick_panel::TITLE);
+    if pill::native_key_back(key_holder(), native) == pill::KeyBack::PassOn {
         pass_key_on();
     }
 }

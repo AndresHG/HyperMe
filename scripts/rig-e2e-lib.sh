@@ -136,10 +136,17 @@ tests="$tests panel_chat_shows_the_thread panel_chat_click_copies panel_chat_ret
 tests="$tests panel_ask_reaches_chat panel_ask_command_card panel_dictation_into_box panel_pop_out"
 # Spec 1049 AC-10a, Q-8: ⌘↑ with a task, then a dictation selected opens that row (`chat`).
 tests="$tests panel_pop_out_opens_the_row"
+# #1176: a letter typed right after ↵ (`chat`).
+tests="$tests panel_letter_after_return"
 tests="$tests panel_box_waits_for_a_dictation"
 # The box's claim and the idle close, in a start of their own (`idle`) whose quiet time is
 # PANEL_IDLE_S, not two minutes (HYPERME_RIG_SHEET_IDLE_MS, rig builds only).
 tests="$tests panel_box_takes_a_dictation panel_idle_close"
+# Spec 1049 slice 6 (R-15, R-40): the panel opens at the size the grip left, after the app starts
+# again on the same data folder, in a start of its own (`size`). Added red; slice 6 makes it pass.
+tests="$tests panel_opens_at_the_remembered_size"
+# #1235 (R-41), in the same start: lack of room does not change the size remembered.
+tests="$tests panel_keeps_the_size_short_of_room"
 # Spec 1049 AC-10a (slice 5): a nudge that comes while the panel is open is held, in a start of its
 # own (`cards`) with a task due a few minutes after it starts.
 tests="$tests panel_holds_cards"
@@ -2194,6 +2201,12 @@ panel_point() {
   jq -er --arg id "$2" 'select(.id == $id) | .frame | select(type == "array" and length == 4)
     | "\((.[0] + .[2] / 2) | round) \((.[1] + .[3] / 2) | round)"' "$1" 2> /dev/null | head -1 | grep .
 }
+# panel_window_frame <tree>: the panel window's frame from the reader's lines, "x y w h"; fails
+# when the tree has no window with a frame.
+panel_window_frame() {
+  jq -er 'select(.role == "AXWindow") | .frame | select(type == "array" and length == 4) | map(tostring) | join(" ")' \
+    "$1" 2> /dev/null | head -1 | grep .
+}
 # panel_shown_tab <tree>: the id of the tab shown (value 1 or selected), as panel_tabs_verdict reads it.
 panel_shown_tab() {
   jq -rs '[.[] | select((.id // "") | startswith("tab:")) | select(.value == 1 or .selected == true) | .id] | join(" ")' "$1" 2> /dev/null
@@ -4000,6 +4013,8 @@ panel_chat() {
 chat_turn_of() { sql "SELECT max(id) FROM chat_turns WHERE question = '$1'"; }
 chat_turns_now() { sql "SELECT count(*) FROM chat_turns"; }
 turn_answered() { [ "$(sql "SELECT count(*) FROM chat_turns WHERE thread_id = $1 AND question = '$2' AND state = 'answered'")" -ge 1 ] 2> /dev/null; }
+answered_count() { sql "SELECT count(*) FROM chat_turns WHERE question = '$1' AND state = 'answered'"; }
+answered_since() { [ "$(answered_count "$1")" -gt "$2" ] 2> /dev/null; }
 # asked_count <words>: how many model requests, on any of the stand-in's ports, carried those words;
 # empty when the rig gave no JSON answer.
 asked_count() {
@@ -4297,6 +4312,45 @@ panel_ask_command_card() {
   fi
   clear_pill
   panel_close
+  report "$t" "$why"
+}
+
+# panel_letter_verdict <text> <letter> <asked before> <asked after>: #1176: the box holds only the
+# <letter> typed right after ↵, and the question went once. Says each fault.
+panel_letter_verdict() {
+  local bad=0
+  if [ "$1" != "$2" ]; then echo "after ↵ and '$2' at once the box says '${1}'"; bad=1; fi
+  if [ -z "$3" ] || [ "$4" != "$(($3 + 1))" ]; then echo "the question was asked ${3:-?} times before ↵ and ${4:-?} after"; bad=1; fi
+  return "$bad"
+}
+# #1176 (`chat`): a question typed with real keys, then ↵ and a letter posted together, so the
+# letter reaches the box before Rust has emptied it: it stays there alone, without the question,
+# also once the answer is in the store, and the question is asked once. Rust notes the edit it left
+# out (`ask_edit_left_out`); up to three questions, each checked, until one crossed so, else not
+# measured. Each answer is waited for: one still coming would hold the next test's ↵ back.
+panel_letter_after_return() {
+  local t=panel_letter_after_return why at before answered from round crossed=no
+  for round in 1 2 3; do
+    why=$(panel_open) || break
+    before=$(asked_count "$CHAT_STREAM_Q")
+    answered=$(answered_count "$CHAT_STREAM_Q")
+    from=$(perf_lines)
+    if ! at=$(panel_point "$work/panel/tree.jsonl" ask) || ! real_gesture click "${at% *}" "${at#* }" || ! until_n 5 box_focused; then
+      why="a real click on the ask box did not give it the cursor"
+    elif ! real_gesture type "$CHAT_STREAM_Q"$'\nx' hid; then
+      why="no real keys typed into the box (RIG_GESTURE: ${RIG_GESTURE:-not set})"
+    else
+      until_n 30 answered_since "$CHAT_STREAM_Q" "${answered:-0}" || why="the question was not answered in the store in 30 s; "
+      panel_read
+      panel_keep "$t-$round"
+      why="$why$(panel_letter_verdict "$(box_text)" x "$before" "$(asked_count "$CHAT_STREAM_Q")")"
+      tail -n +$((from + 1)) "$work/perf.log" 2> /dev/null | grep -q '^ask_edit_left_out' && crossed=yes
+    fi
+    panel_close
+    if [ -n "$why" ] || [ "$crossed" = yes ]; then break; fi
+  done
+  panel_close
+  if [ -z "$why" ] && [ "$crossed" = no ]; then why="not measured: in three questions the letter never reached the box before Rust had emptied it"; fi
   report "$t" "$why"
 }
 
@@ -4717,6 +4771,91 @@ panel_idle_close() {
     fi
   fi
   real_gesture move 5 5
+  panel_close
+  report "$t" "$why"
+}
+
+# Spec 1049 slice 6 (R-15, R-40): the size the grip leaves is the one the panel opens at, after
+# the app starts again. <first> is the reader's tree of the first opening in a fresh data folder,
+# <again> the tree after the size <w> <h> was saved and the app started again on the same folder.
+# Green when the first opened at 420 by 520 and the second at <w> by <h>, each within 1 pt. Says
+# each fault.
+panel_size_verdict() { # <first> <again> <w> <h>
+  local first again bad=0
+  if ! first=$(panel_window_frame "$1"); then
+    echo "no window frame in the first opening's tree"
+    bad=1
+  elif ! awk -v f="$first" 'BEGIN { split(f, a, " "); d = a[3] - 420; e = a[4] - 520; exit !(d * d <= 1 && e * e <= 1) }'; then
+    echo "the first opening in a fresh data folder was ${first#* * } (w h), not 420 520"
+    bad=1
+  fi
+  if ! again=$(panel_window_frame "$2"); then
+    echo "no window frame in the tree read after the restart"
+    bad=1
+  elif ! awk -v f="$again" -v w="$3" -v h="$4" 'BEGIN { split(f, a, " "); d = a[3] - w; e = a[4] - h; exit !(d * d <= 1 && e * e <= 1) }'; then
+    echo "after a restart the panel opened at ${again#* * } (w h), not at the remembered $3 $4"
+    bad=1
+  fi
+  return "$bad"
+}
+PANEL_SIZE_W=380
+PANEL_SIZE_H=460
+# R-15, R-40 (`size`): the panel opened by the rig's click on Hyper; the size saved through the
+# grip's own event, `resized` with `done` (7.2, kind 8: Swift's mouse-up, the one Rust saves on);
+# the app stopped and started again on the same data folder (as `auto`'s restart is); the panel
+# opened again, its frame read by the accessibility reader.
+panel_opens_at_the_remembered_size() {
+  local t=panel_opens_at_the_remembered_size why
+  if why=$(panel_open); then
+    panel_keep "$t-first"
+    if ! panel_event 8 "{\"w\":$PANEL_SIZE_W,\"h\":$PANEL_SIZE_H,\"done\":true}"; then
+      why="the grip's resized event (done) reached no panel"
+    else
+      sleep 1
+      panel_close
+      keep_keychain size
+      stop
+      if ! launch "$work/size/scenario.toml"; then
+        why="the app did not start again on the size start's folder"
+      elif why=$(panel_open); then
+        panel_keep "$t-again"
+        why=$(panel_size_verdict "$work/panel/$t-first.jsonl" "$work/panel/$t-again.jsonl" "$PANEL_SIZE_W" "$PANEL_SIZE_H")
+      fi
+    fi
+  fi
+  panel_close
+  report "$t" "$why"
+}
+
+# #1235 (R-41): panel_room_verdict <tree> <file> <w> <h>: the panel, remembered <h> high, opened
+# shorter for lack of room (<tree>); after the grip changed only its width to <w>, quick-panel.json
+# (<file>) holds <w> by <h>. Says the fault.
+panel_room_verdict() {
+  local shown saved
+  if ! shown=$(panel_window_frame "$1"); then echo "no window frame in the panel's tree"; return 1; fi
+  if ! awk -v f="$shown" -v h="$4" 'BEGIN { split(f, a, " "); exit !(a[4] < h - 1) }'; then
+    echo "the panel opened ${shown##* } high, so it was not short of room"
+    return 1
+  fi
+  saved=$(jq -r '.quick_panel_size | "\(.w | round) \(.h | round)"' "$2" 2> /dev/null)
+  if [ "$saved" != "$3 $4" ]; then echo "the size remembered is ${saved:-unread} (w h), not $3 $4"; return 1; fi
+}
+# (`size`, after the one above): a height no screen has is remembered; the panel opens as high as
+# there is room for; the grip's own event then changes only the width.
+panel_keeps_the_size_short_of_room() {
+  local t=panel_keeps_the_size_short_of_room why shown file="$work/size/data/quick-panel.json"
+  panel_close
+  echo '{"quick_panel_size":{"w":420.0,"h":5000.0}}' > "$file"
+  if why=$(panel_open); then
+    panel_keep "$t"
+    shown=$(panel_window_frame "$work/panel/$t.jsonl")
+    if ! panel_event 8 "{\"w\":$PANEL_SIZE_W,\"h\":${shown##* },\"done\":true}"; then
+      why="the grip's resized event (done) reached no panel"
+    else
+      sleep 1
+      why=$(panel_room_verdict "$work/panel/$t.jsonl" "$file" "$PANEL_SIZE_W" 5000)
+    fi
+  fi
   panel_close
   report "$t" "$why"
 }
@@ -5687,9 +5826,10 @@ start_of() {
     panel_chat_shows_the_thread | panel_chat_click_copies | panel_ask_reaches_chat) echo chat ;;
     panel_ask_command_card | panel_dictation_into_box | panel_pop_out) echo chat ;;
     # Spec 1049 AC-10a, Q-8: ⌘↑ on a selected row, after panel_pop_out.
-    panel_pop_out_opens_the_row) echo chat ;;
+    panel_pop_out_opens_the_row | panel_letter_after_return) echo chat ;;
     panel_chat_retry_reads_again | panel_box_waits_for_a_dictation) echo chat ;;
     panel_box_takes_a_dictation | panel_idle_close) echo idle ;;
+    panel_opens_at_the_remembered_size | panel_keeps_the_size_short_of_room) echo size ;;
     panel_holds_cards) echo cards ;;
     panel_shortcut_hyper_hidden | an_old_length_limit_is_raised) echo hidden ;;
     the_first_dictation_pastes_while_the_app_is_busy | the_keyboard_claims_follow_the_panel) echo hidden ;;

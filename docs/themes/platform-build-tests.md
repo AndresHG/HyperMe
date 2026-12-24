@@ -178,7 +178,9 @@ of a public release ([RELEASING.md](../RELEASING.md)); this file links to both.
   can change them and each push to master. The approved images and the bubble's references are
   made on that runner by "Approve images" (`approve-images.yml`, by hand or by the label
   "approve images"), never on a developer's Mac, and committed by the thread; it has read
-  permission only. Both keep a side-by-side sheet as an artifact (`app/ui-tests/sheet.mjs`, no
+  permission only. Its choice `motions` (#1243) makes no approved image: it records the native quick
+  panel opening, switching tab and closing from the runner's own screen, the window's shadow
+  included, for the design gate (`QuickPanelMotionFrames.swift`; artifact `quick-panel-motions`). Both keep a side-by-side sheet as an artifact (`app/ui-tests/sheet.mjs`, no
   package). The page comparison is Playwright's `ssim-cie94` at 0 differing pixels: pixelmatch
   at 0.2% let a 2-point change of a card's corner radius through on every image (it skips
   anti-aliased pixels), while one machine renders byte for byte the same run to run
@@ -622,7 +624,7 @@ run" even when it passes (tried on 23 December 2026). Cost cap 0
 USD still. See [design.md 9.2](../../specs/671-test-rig/design.md), with the fixed waits.
 In the first seconds of a start the left button can stay down after a posted click (#1221, cause
 not known): run 2d clicks the fixture once at that moment and the report says how it ended, and
-runs 2b to 2f wait 20 s before their first click of a check. A check that is not green after
+runs 2b to 2h wait 20 s before their first click of a check. A check that is not green after
 a click that left the button down says `#1221`; the click is not sent again.
 A hand start without the soak (`--no-soak`) ends its report `# exit 0` when every check it ran
 is ok: soak, idle and budgets stay `# SKIP` (not run, never passed) and do not turn the exit line

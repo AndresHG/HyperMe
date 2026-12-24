@@ -180,6 +180,9 @@ rest follows spec 391 as cited.
   Hyper turns to the panel and presents it (R-54).
 - **Close** *(new numbers inside spec 391's 180 ms family)*: 140 ms ease-in, scaling to 0.96, with
   a fade. It closes on everything R-26 lists **except the start of a drag** (section 5.2).
+  *(#1243)* While it fades it is already closed for the keyboard, the pointer and every command.
+  When a card, a Draft or a dictation's pill takes its place it goes at once, with no fade (R-14b),
+  and opened again during the fade it opens from how it looks then.
 - **Reduce motion:** every movement becomes a 100 ms fade.
 
 ### 5.2 Dragging Hyper with the panel open (feedback item 3)
@@ -196,15 +199,24 @@ rest follows spec 391 as cited.
   new side, sliding in 16 pt and fading in (80 to 200 ms). It never crosses over Hyper. It cannot
   hop back for 400 ms. Hyper turns to the new side (R-54). With Reduce motion it is a 100 ms
   cross-fade.
-- **Neither side fits:** it keeps its side and shrinks to the room there is, live, never below
-  what fits (R-39: "the minimum gives way"). The remembered size does not change.
+- **It also hops when its side is too small to use** *(owner, 22 December 2026, D-10, #1239)*: on
+  an axis where its side has less than the smallest usable size (360 wide, 400 high) and the other
+  side has at least that, it hops there, at the remembered size or the room there is.
+- **Either hop needs the other side to be 24 pt better** *(#1239)* than the panel's own, so moving
+  Hyper a few points back and forth never flips the panel; until then it shrinks by those points.
+  The 400 ms hold stays too.
+- **Neither side is usable:** it keeps its side and shrinks to the room there is, live, never below
+  what fits (R-39: "the minimum gives way"). The remembered size does not change by a hop or a
+  shrink. A side that is usable but holds less than the remembered size also shrinks the panel,
+  when the other side does not hold that size either.
 - **Across screens:** the panel belongs to the screen that holds the middle of Hyper's cell. It
   stays fully inside that screen's usable area, never across the seam, and on crossing it applies
   the rules above against the new screen.
 - **Along the edge:** on the axis along the edge it slides to stay 12 pt inside, as R-10 already
   does.
 - **Drop** *(new, Q-3)*: nothing moves. The panel keeps the side it has until it closes; the next
-  open applies R-10 again.
+  open applies R-10 again. One exception (D-10): let go inside the 400 ms hold on a side too small
+  to use, it makes the hop that was due.
 - **Where Hyper is during a drag.** AppKit's own `panel.frame` lags the window server during
   `performDrag(with:)` (the 5 December bug recorded at `windowServerDragEnded`, `Bubble.swift`),
   by up to 12 pt on the runner. The press frame plus the pointer's move since then (as
@@ -234,8 +246,9 @@ As spec 391 R-38 to R-42, now drawn natively: the grip is always drawn in the co
 Hyper, and it moves to the new far corner after a hop. The far edge and the side edge at the grip
 also resize, if the slice 0 spike shows the resize cursor works while another app is in front.
 The edge follows the pointer at the display's frame rate, with no animation. The minimum is
-360 by 400 pt. One size is remembered. A double-click on the grip returns to 420 by 520 with a
-180 ms spring. Resizing never activates the app.
+360 by 400 pt. One size is remembered; a side shown shorter than it for lack of room keeps its
+remembered length, unless the drag shortens it by 12 pt or more, or to the minimum (#1235). A double-click on the grip
+returns to 420 by 520 with a 180 ms spring. Resizing never activates the app.
 
 ### 5.4 Focus and keys
 
@@ -272,7 +285,8 @@ command only when `ask_take_cursor`'s checks pass (the panel is the view, `panel
 allows it, issue 561); the panel's `canBecomeKey` is false until then. So Swift never takes the
 keyboard by itself, and `KeyHolder` and `FieldInserter::field_has_keyboard` (`ask_box.rs`) count
 the native box as they count the web one. The text field holds the box's text, and Swift reports
-every edit to Rust (`ask_edited`), so Rust's copy never drifts from the screen; Rust inserts
+every edit to Rust (`ask_edited`), so Rust's copy never drifts from the screen, an edit and a
+change of Rust's that cross on the way both kept (#1176); Rust inserts
 dictated words at the caret (`ask_text`), the text stays across an Esc that lets the keyboard go,
 and Rust clears it when the panel closes. The ↵ phases of spec 391 R-23 (↵ waits while "Writing…" or a
 question runs, a held ↵ counts once, ↵ while listening ends the dictation) are Rust rules
@@ -318,7 +332,7 @@ on PR #1056: "creo que es mejor tener solo una pestaña, que es el todo, y así 
 poder añadir quizá otra pestaña más adelante"). This replaces spec 391 R-16's four tabs: Today and
 Waiting become one tab, which answers feedback item 4. ⌘4 does nothing until a fourth tab exists.
 The selected segment moves in a 180 ms spring, and the content cross-fades in 120 ms with no slide
-(none with Reduce motion). Counts show only when there is a number and change without animation.
+(none with Reduce motion, where the segment fades in at its new place in 100 ms). Counts show only when there is a number and change without animation.
 
 - **To do** is everything that needs doing, in one list with icons for the source, in this order:
   the next event today (time, Join); what waits for the owner's yes (a connector's OK, a draft to
@@ -389,9 +403,10 @@ unless replaced here (section 12).
   bubble" as a cause to close, for the panel only: while a card or the Draft panel is the view, a
   drag of Hyper still closes it as today (Q-11).
 - R-7. While Hyper is dragged, the panel shall keep its side while the side fits, hop to the other
-  side on an axis only when it would pass the 12 pt margin and the other side fits, not hop back
-  within 400 ms, shrink to the room there is when neither side fits, and stay fully inside the
-  usable area of the screen that holds the middle of Hyper's cell (section 5.2).
+  side on an axis only when it would pass the 12 pt margin and the other side fits, or when its
+  side is smaller than 360 by 400 on that axis and the other side is not (D-10), either only when
+  the other side is 24 pt better (#1239), not hop back within 400 ms, shrink to the room there is otherwise, and stay fully inside the usable area of
+  the screen that holds the middle of Hyper's cell (section 5.2).
 - R-8. When the drag ends, the panel shall stay where it is, on its side, open. The two-minute idle
   close counts from the drop.
 
@@ -406,7 +421,8 @@ unless replaced here (section 12).
   the pointer leaves or the selection moves (section 5.6).
 - R-11. Reply shall open the thread in Gmail; ⋯ shall offer the items Q-5 decides. When the user
   picks Draft, the native panel shall close and the web Draft panel (spec 577) shall open in the
-  same frame Rust computed for the panel; the native panel is ordered out only once the web view
+  same frame Rust computed for the panel, or beside Hyper when Hyper has just moved and the panel
+  not yet (#1251); the native panel is ordered out only once the web view
   reports its first frame drawn (`pill_drawn`), so neither shows for at most one frame. None of these
   sends, saves or creates anything outside the Mac; Draft and Summarise in Chat send the thread's
   text to the user's own model provider only after he picks them.
@@ -426,7 +442,10 @@ unless replaced here (section 12).
   (`runtime::set_view`), so that the panel, the cards, the Draft panel and the dictation pill stay
   one at a time as today: a command card from the ask box replaces it (spec 391 R-53), a Draft
   parked by a click on Hyper comes back when it closes (spec 577 R-8), and cards that would rise
-  on their own wait while it is open and rise after (spec 391 R-53).
+  on their own wait while it is open and rise after (spec 391 R-53). *(#1271)* An opening of the
+  panel is known by its view's generation: a close ends only an opening older than the view change
+  it is for, so closing and opening at the same moment always end with the window, Rust and Hyper
+  agreeing.
 - R-14c. When the panel opens with ⌥Space while Hyper is hidden ("Show while idle" off), the panel
   shall open on its own, with no parent window, beside the place Hyper would be (Q-12), and Hyper
   shall stay hidden.
@@ -508,8 +527,9 @@ Commands from Rust to Swift (`hm_panel_*`, each on the main thread like `hm_bubb
 Events from Swift to Rust (one callback, kind byte plus UTF-8 JSON for those that need it):
 
 - `intent{row_id, action}`, `tab{n}`, `ask_edited{text}`, `ask_submit{text}`, `ask_focus` (a request: Rust answers
-  with `focus_box`), `ask_release`, `pointer_over{bool}`, `resized{w, h}`, `grip_reset`,
-  and `placed{frame, side}` after every placement Swift applied (a hop included). A click in another
+  with `focus_box`), `ask_release`, `pointer_over{bool}`, `resized{w, h, done}`, `grip_reset`,
+  and `placed{frame, side, hyper}` after every placement Swift applied (a hop included) and at the drop of a
+  drag of Hyper. A click in another
   app has no event of the panel's: Hyper's own monitor, on while the panel is open, reports it, and
   the module installs no second one (issue 1213: two global monitors with different event masks hear
   nothing once both were removed and added again after a click on a window of the app's own, as seen
@@ -684,8 +704,9 @@ own pull request, so no check turns green unseen and none stays red by mistake. 
 `e2e::panel_tabs_show_the_seed` (awaiting slice 3) and `live::panel_follows_drag` (awaiting
 slice 6, the hop). Slice 1's `drag_verdict` checks the offset, the hop and the usable area in
 every frame; before slice 6 takes the drag check off the list it adds the rest of AC-6 and R-19:
-Rust received one `placed` per hop with the new side, Hyper's `set_sheet_open` side followed it,
-and while the panel shrinks the offset is the one geometry gives for that frame.
+Rust received one `placed` per hop with the new side, and Hyper's `set_sheet_open` side followed
+it. The live drag never shrinks the panel, so its place while it shrinks is held by
+`geometry::tests`, not by this check (slice 6).
 
 ### The panel and its interface
 
@@ -709,9 +730,14 @@ and while the panel shrinks the offset is the one geometry gives for that frame.
   pt, two screens), through the `extern "C"` function with its context: a drag from the bottom
   right to the left edge keeps the side until the margin, hops once, never hops back within 400 ms,
   never leaves the usable area of the screen under Hyper's middle, shrinks when neither side fits
-  and keeps the remembered size; a drop changes nothing; a panic inside returns "no change"; frames
+  and keeps the remembered size; at any size the grip can give, it hops when its side is under 360
+  by 400 and the other side is usable and 24 pt better (D-10), so a panel left on its side is at
+  most 24 pt under that; a drop changes nothing, except inside the 400 ms hold on such a side, where
+  the hop that was due is made; a panic inside returns "no change"; frames
   cross in bottom-left points and match the top-left geometry. [check: geometry::tests::panel_*,
-  quick_panel::tests::geometry_fn_*]
+  quick_panel::tests::geometry_fn_*,
+  quick_panel::tests::a_very_wide_or_tall_panel_let_go_on_an_unusable_side_hops,
+  live::panel_hops_when_unusable]
 - AC-6 (R-6, R-8, R-19): live: with the panel open, Hyper is dragged across the screen for 10 s,
   through a hop; the panel is still open after the drop; in every sampled frame the offset follows
   R-19 within 1 pt and the panel is inside the usable area; Rust received one `placed` per hop with
@@ -767,7 +793,9 @@ and while the panel shrinks the offset is the one geometry gives for that frame.
   and shows the task card beside Hyper; a scripted dictation while the box has the cursor puts its
   words in the box at the caret, with "Listening…" then "Writing…" under it, and ↵ during "Writing…"
   sends nothing; Esc while listening cancels it and nothing lands; a link in an answer opens
-  through `chat_open_link` (the rig records the URL). [check:
+  through `chat_open_link` (the rig records the URL); a letter typed right after ↵ stays alone in
+  the box, and no letter or dictated word is lost when they cross (#1176). [check:
+  e2e::panel_letter_after_return, QuickPanelTests::testNoWordIsLostOrDoubledWhateverArrivesLate,
   e2e::panel_ask_reaches_chat, e2e::panel_ask_command_card, e2e::panel_dictation_into_box,
   e2e::panel_box_waits_for_a_dictation, quick_panel::tests::ask_enter_phases,
   quick_panel::tests::a_stream_is_drawn_at_most_once_a_frame, live::panel_key_holds_the_paste]
@@ -778,7 +806,8 @@ and while the panel shrinks the offset is the one geometry gives for that frame.
   ⌘↑ opens Home on the tab's place, and with a task, a mail thread or a dictation selected on that
   row's place, as its Open in HyperMe or its double-click does, and with a waiting item selected
   on that item's own place, as its Review does (Q-8: yes; 4.3's table). [check:
-  e2e::panel_idle_close, live::panel_click_outside, e2e::panel_holds_cards,
+  e2e::panel_idle_close, live::panel_click_outside, live::panel_click_outside_every_way, live::panel_closes_and_opens_again,
+  quick_panel::tests::a_late_close_leaves_a_newer_opening_alone, e2e::panel_holds_cards,
   e2e::panel_parked_draft_returns, e2e::panel_pop_out, e2e::panel_pop_out_opens_the_row,
   e2e::panel_pop_out_opens_waiting_and_mail, quick_panel::tests::pop_out_opens_the_selected_row,
   quick_panel::tests::the_pop_out_key_opens_the_selected_row,
@@ -797,13 +826,23 @@ and while the panel shrinks the offset is the one geometry gives for that frame.
   160 ms after 250 ms of hover and collapse 120 ms after 120 ms, tick fill 120 ms then 600 ms then
   fold 180 ms, panel-key highlight fade 120 ms, grip reset 180 ms spring; and
   after a change no animation or transaction remains running. [check: QuickPanelRenderTests::*,
-  QuickPanelTests::testTimingsMatch, QuickPanelTests::testNoAnimationAtRest]
+  QuickPanelTests::testTimingsMatch, QuickPanelTests::testOpenAndCloseMotions,
+  QuickPanelTests::testTabMotions, QuickPanelTests::testOpenAndCloseTakeOverFromEachOther,
+  QuickPanelTests::testNoAnimationAtRest,
+  live::panel_fades_out]
+- AC-11a (R-11, 5.3; #1251, #1235): a Draft picked while Hyper glides home, before the panel has
+  followed, opens beside Hyper; a height remembered but not shown for lack of room stays remembered
+  when the grip changes only the width. [check: live::panel_draft_follows_hyper,
+  e2e::panel_keeps_the_size_short_of_room, quick_panel::tests::a_draft_opens_beside_hyper_when_the_panel_lags_behind,
+  quick_panel::tests::a_side_short_of_room_keeps_its_remembered_length]
 - AC-12 (look): live: captures of the open panel and a grown row match their approved images in
-  `rig/look/`, and the design pass judged them against the web Draft panel's frame. [check:
+  `rig/look/`, and the design pass judged them against the web Draft panel's frame. The words that
+  change with the day are left out: the date, the event's time and words, the mail's age. [check:
   live::panel_look]
 - AC-13 (R-18): live: 20 clicks on Hyper with the web panel (slice 0) and with the native panel, on
-  the same runner, click to the first frame with content by the perf marks; first opens timed
-  apart. [check: live::panel_open_ms] [record: docs/results/<date>-quick-panel-native.md]
+  the same runner, click to the first frame with content by the perf marks, both taken two
+  display refreshes after the content is drawn (the web panel's also counts its page's call to
+  Rust, a few ms); first opens timed apart. [check: live::panel_open_ms] [record: docs/results/<date>-quick-panel-native.md]
 - AC-14 (R-18 to R-21, the owner's display): in the coordinator's M slot on the owner's Mac,
   unattended, a test copy from `target/` (`CLAUDE.md`'s test-copy rule: its own data folder, no
   window but Hyper and the panel, stopped by its pid): idle memory and CPU with Hyper alone, with
@@ -853,8 +892,8 @@ checks are green.
 | 3 | **To do.** Event line and Join, waiting items with Review, task rows with icons, tick and ⌘Z, the GitHub offer's rules, selection, the grown mail row (#1048), Reply and Draft, panel keys | AC-7, AC-8, part of AC-11 |
 | 4 | **Dictations**, with item 20 | AC-7, part of AC-11 |
 | 5 | **Chat and the ask box**: the Chat tab (thread, New, "Older chats in HyperMe"), focus, Esc in the box told apart from ⌘Tab (a second Esc closes the panel), dictation into the box, ↵ phases, streaming, command cards, links, the opening tab | AC-7 (Chat, `e2e::panel_opens_on_the_right_tab`), AC-9, AC-10, AC-10a |
-| 6 | **Resize, hop and shrink, screens** | AC-5, AC-6 in full, AC-11 |
-| 7 | **The switch**: the web sheet and `HYPERME_NATIVE_PANEL` removed (R-17, R-17a), budgets recorded, the look approved, the theme file and DESIGN.md updated (hover growth as the owner's exception, #683) | AC-12 to AC-17 |
+| 6 | **Resize, hop and shrink, screens**. Right after it, each in its own pull request: the hop of a panel whose side is too small to use ([#1239](https://github.com/AndresHG/hyperme/issues/1239)), and the open, close, tab segment and tab content motions with the Chat tab's approved image while it is listening ([#1243](https://github.com/AndresHG/hyperme/issues/1243)) | AC-5, AC-6 and AC-11 in full |
+| 7 | **The switch**, not before the Chat tab's listening image is approved and merged (#1243): the web sheet and `HYPERME_NATIVE_PANEL` removed (R-17, R-17a), budgets recorded, the look approved, the theme file and DESIGN.md updated (hover growth as the owner's exception, #683) | AC-12 to AC-17 |
 
 Slice 2's Mac mutants runs left mutants alive in code only the running app reaches (issue 1107).
 Each row there names the slice, 3 to 6, whose check catches it; each slice closes its rows in its
@@ -863,7 +902,8 @@ own pull request, and every row is closed before slice 7 turns the native panel 
 Until slice 7, the native panel is used only when the app starts with `HYPERME_NATIVE_PANEL=1`
 (R-17a), which the rig, the end to end job and the live job set; otherwise a click and ⌥Space open
 the web sheet as before, so no slice ships an unfinished panel to the owner. Slice 7 removes the
-variable and the web sheet (AC-16).
+variable and the web sheet (AC-16), with no value left that brings the web sheet back: spec 1192
+takes its measurement over the web sheet before slice 7 (coordinator, 23 December 2026).
 The exact interface slice 2 builds is `interface.md` beside this file.
 
 Slices 3 to 5 can run in parallel once slice 2 has merged; each touches its own tab's files, and
@@ -961,6 +1001,7 @@ It is three months later and this failed. Why?
 | D-6 | AppKit and Core Animation, as Hyper is drawn; SwiftUI only if slice 0 shows linking it costs under 1 MB at rest | This spec, section 7.3, after the architect's finding 8 |
 | D-8 | Focus stays Rust's: the box asks, Rust answers with `focus_box` | This spec, section 5.5, after the architect's finding 4 |
 | D-9 | The native panel is the `sheet` value of the pill's one view slot; Draft and cards replace it in the same frame | This spec, R-14b, after the architect's finding 3 |
+| D-10 | During a drag the panel hops to Hyper's other side as soon as its own side is too small to use, if the other side has usable room; the remembered size is kept | Owner, 22 December 2026, by button, [#1236](https://github.com/AndresHG/hyperme/issues/1236); built after slice 6 in [#1239](https://github.com/AndresHG/hyperme/issues/1239) |
 | D-7 | No floating-panel library | Prior art notes: no widely used one; the subclass is short |
 
 ## 16. Design review

@@ -1019,8 +1019,9 @@ Master never breaks between slices [H-C2, I-A6, I-C5, J-A5, J-C9]:
     (`POST /rig/bubble-drop/<place>`), opens the sheet (`/rig/shortcut`), and presses the dictation key
     through the rig's input seam (spec 671), where the recording pill is a `Switch`. The run leaves
     `HYPERME_NATIVE_PANEL` unset, so the web sheet opens: with the native quick panel there is no sheet
-    switch to measure. Once spec 1049's slice 7 makes the native panel the default, the run sets
-    `HYPERME_NATIVE_PANEL=0`, the value that slice must honour to force the web sheet [M-A8, follow-up]. The same presses run
+    switch to measure. This case is therefore run and recorded before spec 1049's slice 7, which removes
+    both the web sheet and `HYPERME_NATIVE_PANEL` (its AC-16) and this case with them (coordinator,
+    23 December 2026; this replaces the value `0` that slice was to honour [M-A8]). The same presses run
     from rest. It records key-down to `pill_drawn` in ms, at least 10 pairs, and fails when the median over
     the sheet is more than 33 ms (two frames) over the median from rest. When the median from rest is over
     200 ms, the VM stalled and the run is inconclusive, never green. It is e2e, not live: no real gesture or

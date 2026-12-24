@@ -36,7 +36,8 @@ final class QuickPanel: NSPanel {
         hasShadow = true
         // A child of Hyper's panel: the window server moves it; it never moves on its own.
         isMovable = false
-        // Section 5's motion is slices 6 and 7; until then AppKit's own, none.
+        // Section 5's motion is the controller's own (the open, the hop, the reset's
+        // spring, the close); AppKit's none.
         animationBehavior = .none
         contentView = panelView
     }
@@ -97,25 +98,32 @@ final class QuickPanelAskField: NSTextField, NSTextFieldDelegate {
     /// Esc in the box with the cursor (R-24): `ask_escape`; Rust cancels a dictation or gives the
     /// keyboard back, and a second Esc, with the box let go, is the panel keys' (5.4).
     var onEscape: (() -> Void)?
-    /// ↵ in the box: its text, and whether the key is held down (a repeat). Rust owns the ↵
-    /// phases (7.6); Swift sends every ↵.
-    var onSubmit: ((String, Bool) -> Void)?
-    /// Every edit and caret move: the text and the caret, a UTF-16 offset (`ask_edited`).
-    var onEdited: ((String, Int) -> Void)?
+    /// ↵ in the box: its text, whether the key is held down (a repeat), and the `rev` it was pressed
+    /// on. Rust owns the ↵ phases (7.6); Swift sends every ↵.
+    var onSubmit: ((String, Bool, Int) -> Void)?
+    /// Every edit and caret move: the text, the caret (a UTF-16 offset), the `rev` it was made on
+    /// and its number (`ask_edited`).
+    var onEdited: ((String, Int, Int, Int) -> Void)?
     /// The text changed: the box may grow or shrink.
     var onTextChange: (() -> Void)?
     /// The key event being handled; tests replace it.
     var currentEvent: () -> NSEvent? = { NSApp.currentEvent }
     /// What was last reported, so a caret move that changed nothing is not sent twice.
     private var reported: (text: String, caret: Int)?
-    /// Texts sent and not yet seen back in a model, oldest first: a model that brings one back is
-    /// late, and drawing it would undo what was typed since.
-    private(set) var unseen: [String] = []
-    /// Rust's text and `rev` as last taken into the box. A model with a new `rev` is a change Rust
-    /// made on its own and is drawn. One with the same `rev` that brings that text again while
-    /// texts are unseen is late: Rust has not read them yet (a frame of the answer streaming after
-    /// ↵ carries the cleared box again), so the letters typed since are kept (#1163).
+    /// The number of the last edit sent; they count up, past Rust's `seen` in a new window too.
+    private(set) var sent = 0
+    /// The texts and carets sent since Rust's text was last taken, by number: what Rust changed
+    /// may have been made on any of them (`ask.seen`). Rust is a few behind, more only while
+    /// Hyper is dragged, which holds its models back; the last thousand are kept.
+    private var texts: [(n: Int, text: String, caret: Int)] = []
+    /// Rust's text and `rev` as last taken into the box; none before
+    /// an opening's first model. The same `rev` again brings nothing new: Rust's text is what the
+    /// box sent, or was before Rust read what was typed since (#1163). A new one is a change Rust
+    /// made on its own, and what Rust had not read by then goes on it (#1176).
     private var taken: (text: String, rev: Int)?
+    /// Rust's change, held while an accent or an input method's text is unfinished in the box:
+    /// putting text in then would make it real text, and the finished letter come after it.
+    private var held: PanelAsk?
     /// Set while Rust's text is put in the box, so that is not reported back.
     private var applying = false
 
@@ -133,10 +141,9 @@ final class QuickPanelAskField: NSTextField, NSTextFieldDelegate {
             textView.insertNewlineIgnoringFieldEditor(nil)
             return true
         case #selector(NSResponder.insertNewline(_:)):
-            // `unseen` is kept: a late model with the text from before ↵ must not undo what is
-            // typed after it; Rust's clear was never sent, so it is drawn (review of PR 1160).
             let event = currentEvent()
-            onSubmit?(textView.string, event?.type == .keyDown && event?.isARepeat == true)
+            onSubmit?(textView.string, event?.type == .keyDown && event?.isARepeat == true, taken?.rev ?? 0)
+            takeHeld()
             return true
         case #selector(NSResponder.insertTab(_:)), #selector(NSResponder.insertBacktab(_:)):
             // #1212, AC-9: Tab does nothing in the box. Left to AppKit it ends editing and moves
@@ -150,6 +157,17 @@ final class QuickPanelAskField: NSTextField, NSTextFieldDelegate {
     func controlTextDidChange(_ obj: Notification) {
         onTextChange?()
         report()
+        takeHeld()
+    }
+
+    /// The cursor left the box: nothing in it is unfinished any more.
+    override func textDidEndEditing(_ notification: Notification) {
+        super.textDidEndEditing(notification)
+        takeHeld()
+    }
+
+    private func takeHeld() {
+        if let held { apply(held) }
     }
 
     /// The field editor's caret moved.
@@ -162,44 +180,72 @@ final class QuickPanelAskField: NSTextField, NSTextFieldDelegate {
         let now = (text: editor.string, caret: range.location + range.length)
         guard reported.map({ $0.text != now.text || $0.caret != now.caret }) ?? true else { return }
         reported = now
-        if unseen.last != now.text {
-            unseen.append(now.text)
-            if unseen.count > 64 { unseen.removeFirst() }
-        }
-        onEdited?(now.text, now.caret)
+        send(now.text, now.caret)
     }
 
-    /// Rust's text and caret (5.5): drawn unless the model is late (it brings back a text this box
-    /// sent, typed over since, or Rust's own text again before Rust read what was typed); a change
-    /// Rust made on its own (a new `rev`) is always drawn. With the cursor in the box the caret moves there; the cursor stays.
-    func apply(text: String, caret: Int, rev: Int) {
-        guard let editor = currentEditor() else {
-            unseen = []
-            taken = (text, rev)
-            reported = nil
-            if stringValue != text { stringValue = text }
-            return
-        }
-        if editor.string == text {
-            unseen = []
-            taken = (text, rev)
-            return
-        }
-        if rev == taken?.rev {
-            if let k = unseen.firstIndex(of: text) {
-                unseen.removeFirst(k + 1)
+    private func send(_ text: String, _ caret: Int) {
+        sent += 1
+        texts.append((sent, text, caret))
+        if texts.count > 1000 { texts.removeFirst() }
+        onEdited?(text, caret, taken?.rev ?? 0, sent)
+    }
+
+    /// A close or an opening: the next model is drawn as it is.
+    func forget() {
+        taken = nil
+        held = nil
+        texts = []
+    }
+
+    /// Rust's text and caret (5.5): drawn when Rust changed the text on its own (a new `rev`), with
+    /// what was typed since the edit Rust had last read (`seen`) put on it and sent back, so
+    /// neither side's words are lost and a sent question does not come back. With the cursor in
+    /// the box the caret moves there; the cursor stays.
+    func apply(_ ask: PanelAsk) {
+        if let taken {
+            // Made before the text the box has.
+            if ask.rev < taken.rev { return }
+            if ask.rev == taken.rev, !texts.isEmpty {
+                texts.removeAll { $0.n < ask.seen }
                 return
             }
-            if !unseen.isEmpty, text == taken?.text { return }
         }
-        applying = true
-        editor.string = text
-        editor.selectedRange = NSRange(location: min(max(caret, 0), (text as NSString).length), length: 0)
-        applying = false
-        unseen = []
-        taken = (text, rev)
-        reported = (text, editor.selectedRange.location)
-        onTextChange?()
+        let editor = currentEditor()
+        if taken != nil, (editor as? NSTextView)?.hasMarkedText() == true {
+            held = ask
+            return
+        }
+        held = nil
+        var now = (text: ask.text, caret: ask.caret)
+        if let taken {
+            let unread = texts.drop { $0.n <= ask.seen }
+            let base = texts.last { $0.n <= ask.seen }?.text ?? taken.text
+            if unread.contains(where: { $0.text != base }) {
+                var carry = AskCarry(base: base, rust: ask.text, caret: ask.caret)
+                unread.forEach { carry.edit($0.text, caret: $0.caret) }
+                now = carry.result
+            }
+        }
+        sent = max(sent, ask.seen)
+        taken = (ask.text, ask.rev)
+        texts = []
+        let caret = min(max(now.caret, 0), (now.text as NSString).length)
+        if let editor {
+            if editor.string != now.text {
+                applying = true
+                editor.string = now.text
+                editor.selectedRange = NSRange(location: caret, length: 0)
+                applying = false
+                onTextChange?()
+            }
+            let range = editor.selectedRange
+            reported = (now.text, range.location + range.length)
+        } else {
+            reported = nil
+            if stringValue != now.text { stringValue = now.text }
+        }
+        let shown = reported?.caret ?? caret
+        if now.text != ask.text || shown != ask.caret { send(now.text, shown) }
     }
 
     /// Takes the cursor in `window` at Rust's caret. Nothing is reported on the way: AppKit
@@ -238,8 +284,18 @@ final class QuickPanelView: NSView {
     private(set) var tabButtons: [QuickPanelTab] = []
     /// A count inside each tab's segment whose model has one (`count:<tab>`); To do's in v1.
     private(set) var countLabels: [NSTextField] = []
-    /// Each tab's segment in the track: the shown one is filled.
+    /// Each tab's segment in the track.
     private(set) var segments: [NSView] = []
+    /// The fill behind the shown tab's segment; it moves there on a switch (5.7).
+    let tabFill = NSView()
+    private var fillEdges: [NSLayoutConstraint] = []
+    /// What a tab shows, between the tabs and the ask box: the empty line, the rows or Chat's
+    /// thread, the red line and the quiet line. It cross-fades on a switch (5.7).
+    let content = NSStackView()
+    /// The key of the segment's motion on `tabFill`.
+    static let segmentKey = "quickPanel.segment"
+    /// The motions of a switch of tab under way: cancels each one's timer.
+    private var tabEnds: [() -> Void] = []
     /// Today's date, as Rust wrote it.
     let dateLabel = NSTextField(labelWithString: "")
     /// "Open in HyperMe ⌘↑": what ⌘↑ does (`home` / `open`).
@@ -277,6 +333,8 @@ final class QuickPanelView: NSView {
     let askLine = NSTextField(wrappingLabelWithString: "")
     /// Chat's thread (slice 5), in the list's place on tab 1.
     let chatView = QuickPanelChatView()
+    /// The grip, in the corner farthest from Hyper (slice 6, 5.3), over the rest.
+    let grip = QuickPanelGrip()
     /// The tab last drawn: an ask failure's Retry is the ask's on Chat.
     private var shownTab = -1
     private let tabBar = NSStackView()
@@ -320,6 +378,12 @@ final class QuickPanelView: NSView {
         tabBar.layer?.cornerRadius = Tokens.Radius.control
         let inset = Tokens.Size.segmentInset
         tabBar.edgeInsets = NSEdgeInsets(top: inset, left: inset, bottom: inset, right: inset)
+        tabFill.wantsLayer = true
+        tabFill.layer?.backgroundColor = Tokens.Color.pillHover.cgColor
+        tabFill.layer?.cornerRadius = Tokens.Radius.small
+        tabFill.translatesAutoresizingMaskIntoConstraints = false
+        // Before any segment, so it is behind them.
+        tabBar.addSubview(tabFill)
         let tabRow = NSStackView(views: [tabBar, NSView()])
         tabRow.orientation = .horizontal
 
@@ -383,9 +447,15 @@ final class QuickPanelView: NSView {
         infoLabel.isHidden = true
 
         let separators = [separator(), separator()]
+        for view in [emptyLabel, rowList, chatView, noteLine, infoLabel] { content.addArrangedSubview(view) }
+        content.orientation = .vertical
+        content.alignment = .centerX
+        content.distribution = .fill
+        content.spacing = Tokens.Space.n3
+        content.setHuggingPriority(.defaultLow, for: .vertical)
+        content.wantsLayer = true
         let column = NSStackView(views: [
-            header, tabRow, separators[0], emptyLabel, rowList, chatView, noteLine, infoLabel, separators[1],
-            askField, askLine,
+            header, tabRow, separators[0], content, separators[1], askField, askLine,
         ])
         column.orientation = .vertical
         // Centred: the separators run edge to edge, the rest sits inside the panel's inset.
@@ -421,6 +491,7 @@ final class QuickPanelView: NSView {
         ]
         askHeight = askField.heightAnchor.constraint(equalToConstant: Tokens.Size.controlHeightLarge)
         constraints.append(askHeight)
+        constraints.append(content.widthAnchor.constraint(equalTo: column.widthAnchor))
         for v in [header, tabRow, rowList, chatView, noteLine, askField] as [NSView] {
             constraints.append(v.widthAnchor.constraint(equalTo: column.widthAnchor, constant: inner))
         }
@@ -431,6 +502,8 @@ final class QuickPanelView: NSView {
         // (BubbleTests.testTheSourcesNeverTakeFocus).
         for constraint in constraints { constraint.isActive = true }
 
+        addSubview(grip)
+
         // `.activeAlways`: hover is reported while another app is active (7.3).
         addTrackingArea(NSTrackingArea(
             rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
@@ -439,6 +512,11 @@ final class QuickPanelView: NSView {
 
     required init?(coder: NSCoder) { fatalError("not used") }
 
+    /// Off while the panel fades out: a press on it does nothing. Not the window's
+    /// `ignoresMouseEvents`, which once set also takes the presses on its clear corners.
+    var takesPointer = true
+
+    override func hitTest(_ point: NSPoint) -> NSView? { takesPointer ? super.hitTest(point) : nil }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func mouseEntered(with event: NSEvent) { onPointer?(true) }
     override func mouseExited(with event: NSEvent) { onPointer?(false) }
@@ -452,18 +530,27 @@ final class QuickPanelView: NSView {
         return line
     }
 
-    /// Draws `model`. The tab buttons are built again only when the tabs themselves change.
-    func draw(_ model: PanelModel) {
+    /// Draws `model`. The tab buttons are built again only when the tabs themselves change. With
+    /// `moves` (the panel is open), a switch of tab moves (5.7).
+    func draw(_ model: PanelModel, moves: Bool = false) {
+        var switches = moves && model.tab != shownTab
         if model.tabs.map(\.id) != drawnTabs.map(\.id) || model.tabs.map(\.title) != drawnTabs.map(\.title)
             || model.tabs.map({ $0.count == nil }) != drawnTabs.map({ $0.count == nil })
         {
             buildTabs(model.tabs)
+            switches = false
         }
+        // Where the fill is on screen: on its way, when the last switch still moves it.
+        let fill = tabFill.layer.map { layer in
+            let shown = layer.animation(forKey: Self.segmentKey) == nil ? layer : layer.presentation() ?? layer
+            return (shown.position, shown.bounds.size)
+        }
+        if switches { fadeContent() }
         drawnTabs = model.tabs
         for (n, button) in tabButtons.enumerated() {
             button.shown = n == model.tab
-            segments[n].layer?.backgroundColor = (n == model.tab ? Tokens.Color.pillHover : NSColor.clear).cgColor
         }
+        if model.tab != shownTab || fillEdges.isEmpty { fillSegment(model.tab, from: switches ? fill : nil) }
         var labels = countLabels.makeIterator()
         for tab in model.tabs {
             if let count = tab.count { labels.next()?.stringValue = String(count) }
@@ -502,7 +589,7 @@ final class QuickPanelView: NSView {
                 .font: NSFont.systemFont(ofSize: Tokens.Text.body),
             ])
         // Rust's text and caret, without taking the cursor (5.5).
-        askField.apply(text: model.ask.text, caret: model.ask.caret, rev: model.ask.rev)
+        askField.apply(model.ask)
         askLine.stringValue = model.ask.line
         askLine.toolTip = model.ask.line.isEmpty ? nil : model.ask.line
         askLine.isHidden = model.ask.line.isEmpty
@@ -532,9 +619,77 @@ final class QuickPanelView: NSView {
         let wider = newSize.width != frame.width
         super.setFrameSize(newSize)
         if wider { fitAsk() }
+        grip.place()
+    }
+
+    /// A switch of tab cross-fades the content (5.7); with Reduce motion it changes at once.
+    private func fadeContent() {
+        settleTabs()
+        guard !rowList.reduceMotion() else { return }
+        let fade = CATransition()
+        fade.type = .fade
+        fade.timingFunction = QuickPanelMotion.easing
+        // Core Animation keeps a transition under this key whatever key it is given.
+        run(fade, on: content.layer, key: kCATransition, for: QuickPanelMotion.tabContent)
+    }
+
+    /// Puts the fill behind segment `n`, moving there in a spring from the place and size `from`,
+    /// if any (5.7); with Reduce motion it fades in there.
+    private func fillSegment(_ n: Int, from: (NSPoint, CGSize)?) {
+        fillEdges.forEach { $0.isActive = false }
+        fillEdges = []
+        tabFill.isHidden = !segments.indices.contains(n)
+        guard !tabFill.isHidden else { return }
+        let segment = segments[n]
+        fillEdges = [
+            tabFill.leadingAnchor.constraint(equalTo: segment.leadingAnchor),
+            tabFill.trailingAnchor.constraint(equalTo: segment.trailingAnchor),
+            tabFill.topAnchor.constraint(equalTo: segment.topAnchor),
+            tabFill.bottomAnchor.constraint(equalTo: segment.bottomAnchor),
+        ]
+        fillEdges.forEach { $0.isActive = true }
+        guard let (from, size) = from, let layer = tabFill.layer else { return }
+        tabBar.layoutSubtreeIfNeeded()
+        if rowList.reduceMotion() {
+            let fade = CABasicAnimation(keyPath: "opacity")
+            fade.fromValue = 0
+            fade.toValue = 1
+            run(fade, on: layer, key: Self.segmentKey, for: QuickPanelMotion.reducedFade)
+            return
+        }
+        let (to, bounds) = (layer.position, layer.bounds)
+        let move = CAKeyframeAnimation(keyPath: "position")
+        move.values = QuickPanelHop.springValues {
+            NSValue(point: NSPoint(x: from.x + (to.x - from.x) * $0, y: from.y + (to.y - from.y) * $0))
+        }
+        let resize = CAKeyframeAnimation(keyPath: "bounds")
+        resize.values = QuickPanelHop.springValues {
+            NSValue(rect: NSRect(
+                x: 0, y: 0, width: size.width + (bounds.width - size.width) * $0,
+                height: size.height + (bounds.height - size.height) * $0))
+        }
+        let group = CAAnimationGroup()
+        group.animations = [move, resize]
+        run(group, on: layer, key: Self.segmentKey, for: QuickPanelMotion.segment)
+    }
+
+    /// Runs `motion` on `layer` for `time` on the rows' clock, then takes it off (5.8).
+    private func run(_ motion: CAAnimation, on layer: CALayer?, key: String, for time: TimeInterval) {
+        motion.duration = time
+        layer?.add(motion, forKey: key)
+        tabEnds.append(rowList.schedule(time) { [weak layer] in layer?.removeAnimation(forKey: key) })
+    }
+
+    /// Ends a switch's motions at once: before another switch, and when the panel closes.
+    func settleTabs() {
+        tabEnds.forEach { $0() }
+        tabEnds = []
+        tabFill.layer?.removeAnimation(forKey: Self.segmentKey)
+        content.layer?.removeAnimation(forKey: kCATransition)
     }
 
     private func buildTabs(_ tabs: [PanelTab]) {
+        fillEdges = []
         tabBar.arrangedSubviews.forEach { $0.removeFromSuperview() }
         tabButtons = []
         countLabels = []
@@ -561,8 +716,6 @@ final class QuickPanelView: NSView {
             ).isActive = true
             segment.spacing = Tokens.Space.n1
             segment.edgeInsets = NSEdgeInsets(top: 0, left: Tokens.Space.n3, bottom: 0, right: Tokens.Space.n3)
-            segment.wantsLayer = true
-            segment.layer?.cornerRadius = Tokens.Radius.small
             segment.heightAnchor.constraint(equalToConstant: Tokens.Size.controlHeight).isActive = true
             if tab.count != nil {
                 let label = NSTextField(labelWithString: "")

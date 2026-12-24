@@ -163,9 +163,7 @@ fi
 stop
 
 # Click to the first frame with content, per open, in ms.
-times=$( [ -f "$marks" ] && sort -t "$(printf '\t')" -k2,2n "$marks" | awk -F '\t' '
-  $1 == "click" { click = $2; open = 1 }
-  $1 == "drawn sheet" && open { printf "%.1f\n", ($2 - click) / 1e6; open = 0 }')
+times=$(open_times "$marks" "drawn sheet")
 first=$(echo "$times" | sed -n 1p)
 rest=$(echo "$times" | sed 1d | sort -n)
 n_rest=$(echo "$rest" | grep -c . || true)

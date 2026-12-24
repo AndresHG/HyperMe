@@ -948,6 +948,12 @@ verdict_is 1 "AC-10: the words at the end, not at the caret, are red" box "Note:
 verdict_is 1 "AC-10: the words replacing the box's text are red" box "The meeting moved to Friday." "Note: " " end" "The meeting moved to Friday." 3 3
 verdict_is 1 "AC-10: ↵ during Writing… that asked Chat is red" box "Note: The meeting moved to Friday. end" "Note: " " end" "The meeting moved to Friday." 3 4
 verdict_is 1 "AC-10: an unread store proves nothing" box "Note: The meeting moved to Friday. end" "Note: " " end" "The meeting moved to Friday." "" ""
+letter() { setup s5 > /dev/null && panel_letter_verdict "$@"; }
+verdict_is 0 "#1176: the letter after ↵ alone in the box, the question asked once" letter x x 1 2
+verdict_is 1 "#1176: the sent question back in the box is red" letter "how many daysx" x 1 2
+verdict_is 1 "#1176: the letter lost is red" letter "" x 1 2
+verdict_is 1 "#1176: a question asked twice is red" letter x x 1 3
+verdict_is 1 "#1176: an unread count proves nothing" letter x x "" ""
 cancel() { setup s5 > /dev/null && panel_box_cancel_verdict "$@"; }
 verdict_is 0 "AC-10: Esc while listening keeps the box's text and does no dictation" cancel "Keep this" "Keep this" "" 7 7
 verdict_is 1 "AC-10: words landed after Esc while listening are red" cancel "Keep this The meeting moved to Friday." "Keep this" "" 7 7
@@ -1613,6 +1619,44 @@ for stored in laid block; do
     fail "the paragraphs test says $want for the $stored text (it printed: $(echo "$out" | tr '\n' ' '))"
   fi
 done
+# Spec 1049 slice 6 (R-15, R-40): the panel opens at the remembered size. <first> is the tree of
+# the first opening in a fresh data folder, <again> the tree after the size was saved through the
+# grip's own `resized` (`done`) and the app started again on the same folder.
+size_tree() { printf '{"depth":0,"role":"AXWindow","title":"Quick panel","frame":[100,200,%s,%s]}\n' "$2" "$3" > "$1"; }
+size_case() { # <want status> <first w h> <again w h | none>
+  local got=0
+  (
+    setup size > /dev/null
+    size_tree "$work/first.jsonl" "$2" "$3"
+    if [ "$4" = none ]; then : > "$work/again.jsonl"; else size_tree "$work/again.jsonl" "$4" "$5"; fi
+    panel_size_verdict "$work/first.jsonl" "$work/again.jsonl" 380 460
+  ) > /dev/null 2>&1 || got=$?
+  [ "$got" = "$1" ]
+}
+size_expect() { # <case> <size_case args...>
+  local name=$1
+  shift
+  if size_case "$@"; then pass "R-40: $name"; else fail "R-40: $name"; fi
+}
+size_expect "the remembered size after a restart is green" 0 420 520 380 460
+room_case() { # <want status> <shown h> <saved w> <saved h>
+  local got=0
+  (
+    setup size > /dev/null
+    size_tree "$work/opened.jsonl" 420 "$2"
+    echo "{\"quick_panel_size\":{\"w\":$3,\"h\":$4}}" > "$work/size.json"
+    panel_room_verdict "$work/opened.jsonl" "$work/size.json" 380 5000
+  ) > /dev/null 2>&1 || got=$?
+  [ "$got" = "$1" ]
+}
+room_expect() { local name=$1; shift; if room_case "$@"; then pass "#1235: $name"; else fail "#1235: $name"; fi; }
+room_expect "the height kept when only the width changed is green" 0 545 380.0 5000.0
+room_expect "the height shown for lack of room remembered is red" 1 545 380 545
+room_expect "a panel that was not short of room is red" 1 5000 380 5000
+size_expect "the default size after a restart (today's app) is red" 1 420 520 420 520
+size_expect "a size 2 pt off the remembered one is red" 1 420 520 382 458
+size_expect "a first opening at another size than 420 by 520 is red" 1 380 460 380 460
+size_expect "no window read after the restart is red" 1 420 520 none
 # #1233 AC-3: the countdown is ok only complete, in order, without bars and at one width.
 count_looks() { # <jq change to the ten looks> <what follows them>
   jq -nc "[{kind:\"recording\",label:\"\",width:120,bars:true}]
