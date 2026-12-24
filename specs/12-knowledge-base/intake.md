@@ -102,7 +102,7 @@ never a piece. `who` is empty when the source does not know: a meeting of 0.4 kn
 for saved when its page was locked, and an undo could fail for ever once a page of it was deleted. A second review found five more, two of them opened by those fixes, and a verifier found that "Dr Alex" linked in silence to the only Alex known and that several ways of
 writing a password were not cut. All are put right, each with a test.
 
-**Not built, for whoever wires a source:** when a source is quiet enough to be read (R-69); reading a source again when the user asks (R-60): today the store refuses the same read twice; and, for the mail adapter,
+**Not built, for whoever wires a source:** when a source is quiet enough to be read (R-69); saying that it is busy when there is no connection, since a call that finds none counts as a try; reading a source again when the user asks (R-60): today the store refuses the same read twice; and, for the mail adapter,
 a message the user forwards: what is under it was written by somebody else, so it must not count as his (R-77).
 
 **To do first, in what is there:** #1344 merged. A struck fact now counts only for its page (K-13). When two pages of one person are merged, what was struck on the page that goes is struck on the one that stays.
