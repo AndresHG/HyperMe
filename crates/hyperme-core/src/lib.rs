@@ -28,6 +28,7 @@ pub mod lang;
 pub mod learning;
 pub mod llm;
 pub mod mail;
+pub mod meeting;
 pub mod microphones;
 pub mod people;
 pub mod registry;

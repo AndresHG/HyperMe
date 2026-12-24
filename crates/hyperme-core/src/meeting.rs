@@ -1,0 +1,805 @@
+//! When a meeting may be recorded, and every way its recording ends (specs/1293-meetings, R-1 to
+//! R-4, R-12 to R-15 and R-52). These rules live here and nowhere else.
+//!
+//! [`Meeting`] is given events and the time, and answers with what to do and when to call it
+//! again. It opens nothing: no stream, no file, no thread, no clock. Where the spec leaves room,
+//! the more careful reading is taken (specs/1293-meetings/tasks.md, "How the rules are read").
+//!
+//! **The costly failure is recording without a yes, or going on after the call.** So a
+//! [`Consent`] is made in one place, by the card's own ↵ or button, and starting uses it up.
+//! Nobody else can make one:
+//!
+//! ```compile_fail
+//! use hyperme_core::meeting::{Consent, MeetingNo, Sides};
+//! fn forged(meeting: MeetingNo, sides: Sides) -> Consent {
+//!     Consent { meeting, sides }
+//! }
+//! ```
+//!
+//! and one cannot be used twice:
+//!
+//! ```compile_fail
+//! fn twice(consent: hyperme_core::meeting::Consent) {
+//!     consent.into_session();
+//!     consent.into_session();
+//! }
+//! ```
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
+use std::time::Duration;
+
+use crate::call_sense::{AppKey, AppUse, At, Reading};
+
+const fn minutes(n: u64) -> Duration {
+    Duration::from_secs(n * 60)
+}
+
+/// "Transcribe?" closes by itself after this (R-2).
+pub const ASKED: Duration = Duration::from_secs(20);
+/// From the end of the call to the end of the recording (R-12).
+pub const HOLD: Duration = Duration::from_secs(30);
+/// An app back within this is in the same call, with no question (R-14).
+pub const BACK: Duration = Duration::from_secs(2);
+/// Nobody has spoken for this long (R-12). Also what a meeting may go on after its app's end
+/// with one "Keep going" (R-15), and between two questions when nobody can tell if a call is on.
+pub const TEN_MINUTES: Duration = minutes(10);
+/// The other side has been silent for this long (R-12).
+pub const THEM_SILENT: Duration = minutes(15);
+/// Any meeting is asked about after this, and then each hour (R-12).
+pub const LONG: Duration = minutes(120);
+/// Another app's microphone and sound together for this long are another call (R-12).
+pub const ANOTHER_CALL: Duration = Duration::from_secs(5);
+/// A gap in its sound up to this does not start those seconds again: Firefox's stops for up to
+/// 2.4 s when its microphone changes.
+pub const SOUND_GAP: Duration = Duration::from_secs(3);
+/// Words still being recognized hold back a question about silence at most this long (6.2).
+pub const PENDING: Duration = minutes(2);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct MeetingNo(u64);
+
+/// A card on the screen. A click carries the id of the card it was meant for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct CardId(u64);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Call,
+    /// One microphone for everybody (R-6).
+    Room,
+}
+
+/// What may be opened.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Sides {
+    Both,
+    Microphone,
+}
+
+/// Who spoke.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Side {
+    Me,
+    Them,
+    Room,
+}
+
+/// The user's yes to one meeting. Only [`Meeting`] makes it, and it cannot be copied.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Consent {
+    meeting: MeetingNo,
+    sides: Sides,
+}
+
+/// A recording that was started with a yes. Only its owner can open a lost side again.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Session {
+    meeting: MeetingNo,
+    sides: Sides,
+}
+
+impl Consent {
+    /// Starting uses the yes up.
+    pub fn into_session(self) -> Session {
+        Session {
+            meeting: self.meeting,
+            sides: self.sides,
+        }
+    }
+}
+
+impl Session {
+    pub fn meeting(&self) -> MeetingNo {
+        self.meeting
+    }
+
+    pub fn sides(&self) -> Sides {
+        self.sides
+    }
+}
+
+/// The Mac was left (R-12): the recording closes at once.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Left {
+    Asleep,
+    Locked,
+    LoggedOut,
+    OtherUser,
+    Quit,
+}
+
+/// The recording cannot go on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Fault {
+    /// Neither the sign nor the red icon can be shown (R-7).
+    NoSign,
+    DiskFull,
+    StreamsRefused,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Why {
+    Stopped,
+    /// The question had no answer in time.
+    Unanswered,
+    AnotherCall,
+    MacLeft(Left),
+    Fault(Fault),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum CardKind {
+    /// "Transcribe?"
+    Transcribe,
+    /// "Call ended. Stopping in 30 s"
+    CallEnded,
+    /// "Still in the meeting?"
+    StillThere,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Card {
+    pub id: CardId,
+    pub kind: CardKind,
+    /// When it goes by itself: "Transcribe?" starts nothing, the others stop the recording.
+    pub until: At,
+}
+
+impl Card {
+    /// Only "Transcribe?" may take ↵ and Esc (R-52); R-3 says when.
+    pub fn takes_keys(&self) -> bool {
+        self.kind == CardKind::Transcribe
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum State {
+    Idle,
+    Asked,
+    Recording,
+    /// Still recording, in separate files that only "Keep going" joins to the meeting (R-13).
+    Closing,
+    Closed(Why),
+}
+
+#[derive(Debug, Clone)]
+pub enum Event {
+    /// Show "Transcribe?". `app`: the one the card names, if a call brought it.
+    Ask {
+        app: Option<AppKey>,
+    },
+    Yes {
+        card: CardId,
+        kind: Kind,
+    },
+    /// Esc on "Transcribe?".
+    No(CardId),
+    Sense(Arc<Reading>),
+    /// Speech, up to the moment it was said, however late its text came.
+    Heard {
+        side: Side,
+        until: At,
+    },
+    /// The start of the words that are still being recognized; `None`: there are none.
+    Pending {
+        side: Side,
+        from: Option<At>,
+    },
+    KeepGoing(CardId),
+    StopNow(CardId),
+    Stop,
+    StopAndDelete,
+    MacLeft(Left),
+    MustStop(Fault),
+    /// The time [`Meeting::next_at`] gave has come.
+    Tick,
+}
+
+/// What to do, in the order given.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Do {
+    Show(Card),
+    Hide(CardId),
+    /// Open the streams. The only place a [`Consent`] comes out of.
+    Open(Consent),
+    /// From `from` on, a moment that may have passed, the sound goes to files marked as held. A
+    /// second one before the end of the first has an earlier `from` and takes more.
+    Hold {
+        from: At,
+    },
+    /// The held files join the meeting.
+    JoinHold,
+    /// Close the streams, delete the held files and everything from `cut_from` on.
+    Close {
+        meeting: MeetingNo,
+        cut_from: Option<At>,
+        why: Why,
+    },
+    /// Ask whether to delete the meeting, now that its streams are closed (R-21).
+    ConfirmDelete(MeetingNo),
+}
+
+/// The app a meeting belongs to (R-12).
+#[derive(Debug)]
+struct Bound {
+    app: AppKey,
+    /// Since when it uses the microphone; `None`: it let go.
+    since: Option<At>,
+    /// The last moment it was known to use it.
+    seen: At,
+}
+
+/// What came after the end, or after a question, until somebody answers (R-13).
+#[derive(Debug)]
+struct Hold {
+    from: At,
+    /// None in the first 2 seconds after a release (R-14).
+    card: Option<Card>,
+}
+
+/// A listed app with a call that may not be this one.
+#[derive(Debug)]
+struct Run {
+    first: At,
+    /// Whether its microphone was seen to start, after the yes.
+    seen: bool,
+    /// The microphone and the sound are both on.
+    on: bool,
+    /// When they stopped being so.
+    off_at: At,
+}
+
+#[derive(Debug)]
+struct Recording {
+    meeting: MeetingNo,
+    kind: Kind,
+    yes: At,
+    bound: Option<Bound>,
+    hold: Option<Hold>,
+    runs: BTreeMap<AppKey, Run>,
+    /// Calls whose start nobody saw, already asked about.
+    answered: BTreeSet<AppKey>,
+    /// The start of the last hold that "Keep going" joined.
+    kept: Option<At>,
+    /// The app is gone and "Keep going" was pressed: when it, or the last hold, began.
+    past_end: Option<At>,
+    /// The next question by the clock alone.
+    long: At,
+    heard: BTreeMap<Side, At>,
+    pending: BTreeMap<Side, At>,
+}
+
+/// What comes due, the first first when several do at once.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+enum Row {
+    AnotherCall(AppKey),
+    HoldEnds,
+    /// The app did not come back: show the card.
+    Released,
+    Ask(CardKind),
+    /// A call whose start nobody saw.
+    AskFrom(AppKey),
+}
+
+#[derive(Debug)]
+enum Phase {
+    Idle,
+    Asked { card: Card, app: Option<AppKey> },
+    Recording(Box<Recording>),
+    Closed(Why),
+}
+
+/// The rules of one user's meetings, one at a time.
+#[derive(Debug)]
+pub struct Meeting {
+    now: At,
+    reading: Arc<Reading>,
+    phase: Phase,
+    cards: u64,
+    meetings: u64,
+}
+
+impl Default for Meeting {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Meeting {
+    pub fn new() -> Self {
+        Meeting {
+            now: At::ZERO,
+            reading: Arc::new(Reading::Unreadable { since: At::ZERO }),
+            phase: Phase::Idle,
+            cards: 0,
+            meetings: 0,
+        }
+    }
+
+    pub fn state(&self) -> State {
+        match &self.phase {
+            Phase::Idle => State::Idle,
+            Phase::Asked { .. } => State::Asked,
+            Phase::Recording(r) if r.hold.is_some() => State::Closing,
+            Phase::Recording(_) => State::Recording,
+            Phase::Closed(why) => State::Closed(*why),
+        }
+    }
+
+    /// When to send [`Event::Tick`], if nothing comes before.
+    pub fn next_at(&self) -> Option<At> {
+        match &self.phase {
+            Phase::Asked { card, .. } => Some(card.until),
+            Phase::Recording(r) => r.next(&self.reading, self.now).map(|(at, _)| at),
+            Phase::Idle | Phase::Closed(_) => None,
+        }
+    }
+
+    /// Takes an event at `now`. What was due by then happens first, so a click that comes when
+    /// the time is up is late.
+    pub fn handle(&mut self, now: At, event: Event) -> Vec<Do> {
+        let now = now.max(self.now);
+        let mut out = Vec::new();
+        self.run_due(now, &mut out);
+        self.now = now;
+        self.take(event, &mut out);
+        self.run_due(now, &mut out);
+        out
+    }
+
+    fn card(&mut self, kind: CardKind, until: At) -> Card {
+        self.cards += 1;
+        Card {
+            id: CardId(self.cards),
+            kind,
+            until,
+        }
+    }
+
+    /// Everything due by `now`, each thing at its own time, also when this comes late.
+    fn run_due(&mut self, now: At, out: &mut Vec<Do>) {
+        while let Some(at) = self.next_at().filter(|at| *at <= now) {
+            self.now = self.now.max(at);
+            match &self.phase {
+                Phase::Asked { card, .. } => {
+                    out.push(Do::Hide(card.id));
+                    self.phase = Phase::Idle;
+                }
+                Phase::Recording(r) => {
+                    if let Some((_, row)) = r.next(&self.reading, self.now) {
+                        self.fire(row, out);
+                    }
+                }
+                Phase::Idle | Phase::Closed(_) => {}
+            }
+        }
+    }
+
+    fn fire(&mut self, row: Row, out: &mut Vec<Do>) {
+        let now = self.now;
+        let Phase::Recording(r) = &mut self.phase else {
+            return;
+        };
+        match row {
+            Row::AnotherCall(app) => {
+                // The first call joined after a yes given with no call is this meeting's (R-12).
+                let microphone = self.reading.app(&app).and_then(|a| a.microphone);
+                if r.kind == Kind::Call && r.bound.is_none() && r.kept.is_none() {
+                    r.runs.remove(&app);
+                    r.bound = Some(Bound {
+                        app,
+                        since: microphone.map(|m| m.at),
+                        seen: now,
+                    });
+                } else {
+                    let first = r.runs.get(&app).map(|run| run.first);
+                    self.close(Why::AnotherCall, first, out);
+                }
+            }
+            Row::HoldEnds => self.close(Why::Unanswered, None, out),
+            // Counted from when it is known: an end found late leaves the same time to answer.
+            Row::Released => self.show(CardKind::CallEnded, now + (HOLD - BACK), out),
+            Row::Ask(kind) => self.ask(now, kind, out),
+            Row::AskFrom(app) => {
+                let first = r.runs.get(&app).map_or(now, |run| run.first);
+                r.answered.insert(app);
+                self.ask(first, CardKind::StillThere, out);
+            }
+        }
+    }
+
+    /// Opens a hold with its card.
+    fn ask(&mut self, from: At, kind: CardKind, out: &mut Vec<Do>) {
+        if let Phase::Recording(r) = &mut self.phase {
+            r.hold_from(from, out);
+        }
+        self.show(kind, self.now + HOLD, out);
+    }
+
+    /// Shows the hold's card, in the place of the one it has.
+    fn show(&mut self, kind: CardKind, until: At, out: &mut Vec<Do>) {
+        let card = self.card(kind, until);
+        if let Phase::Recording(r) = &mut self.phase
+            && let Some(hold) = &mut r.hold
+        {
+            out.extend(hold.card.replace(card).map(|old| Do::Hide(old.id)));
+            out.push(Do::Show(card));
+        }
+    }
+
+    /// Every end of a recording comes through here. The hold is never kept.
+    fn close(&mut self, why: Why, from: Option<At>, out: &mut Vec<Do>) {
+        let Phase::Recording(r) = &self.phase else {
+            return;
+        };
+        let held = r.hold.as_ref().map(|h| h.from);
+        if let Some(card) = r.hold.as_ref().and_then(|h| h.card) {
+            out.push(Do::Hide(card.id));
+        }
+        out.push(Do::Close {
+            meeting: r.meeting,
+            cut_from: held.into_iter().chain(from).min(),
+            why,
+        });
+        self.phase = Phase::Closed(why);
+    }
+
+    fn take(&mut self, event: Event, out: &mut Vec<Do>) {
+        match event {
+            Event::Ask { app } => {
+                if matches!(self.phase, Phase::Idle | Phase::Closed(_)) {
+                    let card = self.card(CardKind::Transcribe, self.now + ASKED);
+                    out.push(Do::Show(card));
+                    self.phase = Phase::Asked { card, app };
+                }
+            }
+            Event::Yes { card: id, kind } => self.yes(id, kind, out),
+            Event::No(id) => {
+                if matches!(&self.phase, Phase::Asked { card, .. } if card.id == id) {
+                    self.leave(None, out);
+                }
+            }
+            Event::Sense(reading) => {
+                self.reading = reading;
+                self.sense(out);
+            }
+            Event::Heard { side, until } => {
+                if let Phase::Recording(r) = &mut self.phase {
+                    let last = r.heard.entry(side).or_insert(until);
+                    *last = until.min(self.now).max(*last);
+                }
+            }
+            Event::Pending { side, from } => {
+                if let Phase::Recording(r) = &mut self.phase {
+                    match from {
+                        Some(from) => r.pending.insert(side, from),
+                        None => r.pending.remove(&side),
+                    };
+                }
+            }
+            Event::KeepGoing(id) => self.keep_going(id, out),
+            Event::StopNow(id) => {
+                if self.hold_card() == Some(id) {
+                    self.close(Why::Stopped, None, out);
+                }
+            }
+            Event::Stop => self.close(Why::Stopped, None, out),
+            Event::StopAndDelete => {
+                if let Phase::Recording(r) = &self.phase {
+                    let meeting = r.meeting;
+                    self.close(Why::Stopped, None, out);
+                    out.push(Do::ConfirmDelete(meeting));
+                }
+            }
+            Event::MacLeft(left) => self.leave(Some(Why::MacLeft(left)), out),
+            Event::MustStop(fault) => self.leave(Some(Why::Fault(fault)), out),
+            Event::Tick => {}
+        }
+    }
+
+    /// Ends what is there: the question, or the recording for this reason.
+    fn leave(&mut self, why: Option<Why>, out: &mut Vec<Do>) {
+        if let Phase::Asked { card, .. } = &self.phase {
+            out.push(Do::Hide(card.id));
+            self.phase = Phase::Idle;
+        } else if let Some(why) = why {
+            self.close(why, None, out);
+        }
+    }
+
+    /// The one place where a [`Consent`] is made (R-1).
+    fn yes(&mut self, id: CardId, kind: Kind, out: &mut Vec<Do>) {
+        let app = match &mut self.phase {
+            Phase::Asked { card, app } if card.id == id => app.take(),
+            _ => return,
+        };
+        let now = self.now;
+        self.meetings += 1;
+        let meeting = MeetingNo(self.meetings);
+        let app = match kind {
+            Kind::Room => None,
+            Kind::Call => app.or_else(|| only_app(&self.reading)),
+        };
+        out.push(Do::Hide(id));
+        out.push(Do::Open(Consent {
+            meeting,
+            sides: match kind {
+                Kind::Call => Sides::Both,
+                Kind::Room => Sides::Microphone,
+            },
+        }));
+        self.phase = Phase::Recording(Box::new(Recording {
+            meeting,
+            kind,
+            yes: now,
+            // As if it were in use at the yes: if it is not, its end is the yes.
+            bound: app.map(|app| Bound {
+                app,
+                since: Some(now),
+                seen: now,
+            }),
+            hold: None,
+            runs: BTreeMap::new(),
+            answered: BTreeSet::new(),
+            kept: None,
+            past_end: None,
+            long: now + LONG,
+            heard: BTreeMap::new(),
+            pending: BTreeMap::new(),
+        }));
+        self.sense(out);
+    }
+
+    fn hold_card(&self) -> Option<CardId> {
+        match &self.phase {
+            Phase::Recording(r) => r.hold.as_ref()?.card.map(|c| c.id),
+            _ => None,
+        }
+    }
+
+    fn keep_going(&mut self, id: CardId, out: &mut Vec<Do>) {
+        if self.hold_card() != Some(id) {
+            return;
+        }
+        if let Phase::Recording(r) = &mut self.phase
+            && let Some(hold) = r.hold.take()
+        {
+            out.push(Do::Hide(id));
+            out.push(Do::JoinHold);
+            // It answers every row that was due.
+            r.kept = Some(hold.from);
+            r.past_end = r
+                .bound
+                .as_ref()
+                .is_some_and(|b| b.since.is_none())
+                .then_some(hold.from);
+            while r.long <= self.now {
+                r.long += minutes(60);
+            }
+        }
+    }
+
+    /// Compares the meeting with what the sensor says now: the state counts, not the notice.
+    fn sense(&mut self, out: &mut Vec<Do>) {
+        let now = self.now;
+        let Phase::Recording(r) = &mut self.phase else {
+            return;
+        };
+        let Reading::Apps(apps) = &*self.reading else {
+            // Nothing is known of the other apps: their seconds start again.
+            r.runs.clear();
+            return;
+        };
+        r.other_calls(apps, now);
+
+        let Some(bound) = &mut r.bound else { return };
+        let line = apps.iter().find(|a| a.app == bound.app);
+        let Some(microphone) = line.and_then(|a| a.microphone) else {
+            if bound.since.take().is_some() {
+                let from = line.and_then(|a| a.released).unwrap_or(bound.seen);
+                let from = from.max(r.yes).min(now);
+                self.release(from, out);
+            }
+            return;
+        };
+        let (before, last) = (bound.since.replace(microphone.at), bound.seen);
+        bound.seen = now;
+        match before {
+            // It let go and took it again between two readings.
+            Some(since) if since != microphone.at => {
+                if microphone.seen && microphone.at > last + BACK {
+                    self.release(last, out);
+                }
+            }
+            Some(_) => {}
+            None => match &r.hold {
+                // The same call (R-14): the card had not come yet.
+                Some(Hold { card: None, .. }) => {
+                    r.hold = None;
+                    out.push(Do::JoinHold);
+                }
+                Some(_) => {}
+                // Back after "Keep going": it may be another call (R-15).
+                None => {
+                    r.past_end = None;
+                    let from = microphone.at.min(now);
+                    self.ask(from, CardKind::CallEnded, out);
+                }
+            },
+        }
+    }
+
+    /// The bound app let go at `from`.
+    fn release(&mut self, from: At, out: &mut Vec<Do>) {
+        let Phase::Recording(r) = &mut self.phase else {
+            return;
+        };
+        r.hold_from(from, out);
+        // A question that was up becomes this one, and ends when it was going to.
+        if let Some(card) = r.hold.as_ref().and_then(|h| h.card)
+            && card.kind == CardKind::StillThere
+        {
+            self.show(CardKind::CallEnded, card.until, out);
+        }
+    }
+}
+
+impl Recording {
+    /// Opens the hold, or makes the open one begin earlier.
+    fn hold_from(&mut self, from: At, out: &mut Vec<Do>) {
+        match &mut self.hold {
+            Some(hold) if hold.from <= from => return,
+            Some(hold) => hold.from = from,
+            None => self.hold = Some(Hold { from, card: None }),
+        }
+        out.push(Do::Hold { from });
+    }
+
+    /// Follows the listed apps that took the microphone after the yes (R-12).
+    fn other_calls(&mut self, apps: &[AppUse], now: At) {
+        let bound = self.bound.as_ref().map(|b| &b.app);
+        let calls: BTreeMap<&AppKey, (At, bool)> = apps
+            .iter()
+            .filter(|a| a.app.is_call_app() && Some(&a.app) != bound)
+            .filter_map(|a| {
+                let (microphone, sound) = (a.microphone?, a.sound?);
+                (microphone.at > self.yes)
+                    .then_some((&a.app, (microphone.at.max(sound.at), microphone.seen)))
+            })
+            .collect();
+        for (app, run) in &mut self.runs {
+            if run.on && !calls.contains_key(app) {
+                run.on = false;
+                run.off_at = now;
+            }
+        }
+        for (app, (from, seen)) in calls {
+            let run = self.runs.entry(app.clone()).or_insert(Run {
+                first: from,
+                seen,
+                on: true,
+                off_at: from,
+            });
+            if !run.on {
+                if from > run.off_at + SOUND_GAP {
+                    run.first = from;
+                }
+                run.seen = seen;
+                run.on = true;
+            }
+        }
+    }
+
+    /// The last moment that answers a question about silence.
+    fn quiet_since(&self, sides: &[Side]) -> At {
+        let heard = sides.iter().filter_map(|side| self.heard.get(side));
+        let last = heard.copied().chain(self.kept).max();
+        last.unwrap_or(self.yes).max(self.yes)
+    }
+
+    /// When a silence of this length is a question. Words said within it that are still being
+    /// recognized put it off, for 2 minutes at most.
+    fn silent_at(&self, sides: &[Side], length: Duration) -> At {
+        let due = self.quiet_since(sides) + length;
+        let waits = sides
+            .iter()
+            .any(|side| self.pending.get(side).is_some_and(|from| *from < due));
+        if waits { due + PENDING } else { due }
+    }
+
+    /// The next thing due, never before `now`.
+    fn next(&self, reading: &Reading, now: At) -> Option<(At, Row)> {
+        let mut rows = Vec::new();
+        for (app, run) in self.runs.iter().filter(|(_, run)| run.on) {
+            let due = run.first + ANOTHER_CALL;
+            if run.seen {
+                rows.push((due, Row::AnotherCall(app.clone())));
+            } else if self.hold.is_none() && self.kind == Kind::Call && !self.answered.contains(app)
+            {
+                rows.push((due, Row::AskFrom(app.clone())));
+            }
+        }
+        match &self.hold {
+            Some(Hold {
+                card: Some(card), ..
+            }) => rows.push((card.until, Row::HoldEnds)),
+            Some(hold) => rows.push((hold.from + BACK, Row::Released)),
+            None => self.questions(reading, &mut rows),
+        }
+        rows.into_iter().map(|(at, row)| (at.max(now), row)).min()
+    }
+
+    /// The rows of R-12 that ask, with no hold open.
+    fn questions(&self, reading: &Reading, rows: &mut Vec<(At, Row)>) {
+        use CardKind::{CallEnded, StillThere};
+        let everybody = [Side::Me, Side::Them, Side::Room];
+        rows.push((self.silent_at(&everybody, TEN_MINUTES), Row::Ask(CallEnded)));
+        rows.push((self.long, Row::Ask(StillThere)));
+        if self.kind == Kind::Room {
+            return;
+        }
+        rows.push((
+            self.silent_at(&[Side::Them], THEM_SILENT),
+            Row::Ask(CallEnded),
+        ));
+        if let Some(from) = self.past_end {
+            rows.push((from + TEN_MINUTES, Row::Ask(CallEnded)));
+        }
+        // Nobody can tell whether a call is on: counted from when somebody could.
+        let known = match (&self.bound, reading) {
+            (None, _) => Some(self.yes),
+            (Some(bound), Reading::Unreadable { .. }) => Some(bound.seen),
+            (Some(_), Reading::Apps(_)) => None,
+        };
+        if let Some(known) = known {
+            let from = self.kept.map_or(known, |kept| kept.max(known));
+            rows.push((from + TEN_MINUTES, Row::Ask(StillThere)));
+        }
+    }
+}
+
+/// The app a meeting is bound to when its card named none: the first of these that is exactly one
+/// app (R-12).
+fn only_app(reading: &Reading) -> Option<AppKey> {
+    let Reading::Apps(apps) = reading else {
+        return None;
+    };
+    let using = |listed: bool, sound: bool| {
+        apps.iter().filter(move |a| {
+            a.microphone.is_some() && a.app.is_call_app() == listed && a.sound.is_some() == sound
+        })
+    };
+    let only = |apps: Vec<&AppUse>| match apps.as_slice() {
+        [app] => Some(app.app.clone()),
+        _ => None,
+    };
+    let any_sound = using(true, true).chain(using(false, true)).next().is_some();
+    let any_listed = using(true, true).chain(using(true, false)).next().is_some();
+    only(using(true, true).collect())
+        .or_else(|| only(using(true, false).collect()).filter(|_| !any_sound))
+        .or_else(|| only(using(false, true).collect()).filter(|_| !any_listed))
+}
+
+#[cfg(test)]
+mod tests;
