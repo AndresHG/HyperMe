@@ -1,6 +1,6 @@
 //! AC-7 (spec 922, R-19): once a mail was read, what a read of another service may carry.
 
-use hyperme_core::outgoing::{ReadCall, Request, Stopped};
+use hyperme_core::outgoing::{Allowed, ReadCall, Request, Stopped};
 use proptest::prelude::*;
 use proptest::sample::{Index, select};
 use proptest::test_runner::RngSeed;
@@ -24,13 +24,18 @@ fn schema() -> Value {
     }})
 }
 
-fn ask(request: &mut Request, source: &str, written: &Value) -> Result<Vec<String>, Stopped> {
+fn check(request: &mut Request, source: &str, written: &Value) -> Result<Allowed, Stopped> {
     request.check(&ReadCall {
         source,
         added: false,
         schema: &schema(),
         written,
     })
+}
+
+/// What the step shows of a call that may leave.
+fn ask(request: &mut Request, source: &str, written: &Value) -> Result<Vec<String>, Stopped> {
+    check(request, source, written).map(|allowed| allowed.words())
 }
 
 /// A request that has read the mail.
@@ -63,12 +68,16 @@ fn source_table() {
     }
 
     // A name passes, and the step shows it as it leaves.
-    let search = "release Lucía Prado";
-    assert_eq!(tickets(HIS, &query(search)), Ok(vec![search.to_owned()]));
+    let search = query("RELEASE Lucía Prado");
+    let sent = "release lucía prado".to_owned();
+    assert_eq!(tickets(HIS, &search), Ok(vec![sent]));
 
     // Our code fills in the repository after the check, so it costs nothing; one the model writes does.
-    let search = "Lucía Prado invoice";
-    assert_eq!(tickets(HIS, &query(search)), Ok(vec![search.to_owned()]));
+    let search = "lucía prado invoice";
+    let allowed = check(&mut after_mail(HIS), "github", &query(search)).expect("three words");
+    let mut arguments = allowed.into_arguments();
+    arguments["repo"] = json!("acme/website");
+    assert_eq!(arguments, json!({"query": search, "repo": "acme/website"}));
     assert_eq!(
         tickets(HIS, &json!({"query": search, "repo": "acme/website"})),
         Err(Stopped::TooManyWords)
@@ -91,12 +100,14 @@ fn source_table() {
 
     // A connector he added gets no call at all after a read elsewhere, and any before.
     let added = |request: &mut Request| {
-        request.check(&ReadCall {
-            source: "added",
-            added: true,
-            schema: &Value::Null,
-            written: &json!({}),
-        })
+        request
+            .check(&ReadCall {
+                source: "added",
+                added: true,
+                schema: &Value::Null,
+                written: &json!({}),
+            })
+            .map(|allowed| allowed.words())
     };
     assert_eq!(added(&mut after_mail(HIS)), Err(Stopped::Added));
     let mut request = Request::new(HIS);
@@ -144,21 +155,19 @@ fn everything_the_model_writes_counts() {
     }
     for written in [
         json!({"query": "Lucía", "filter": {"since": "Prado"}, "labels": ["invoice", "March"]}),
-        json!({"Lucía": "Prado", "invoice": "March"}),
         json!({"query": "Lucía Prado", "number": 48213}),
         json!({"query": "Lucía Prado invoice", "filter": {"since": "2026-12-01"}}),
         json!({"query": "Lucía Prado invoice", "state": "urgent"}),
-        json!({"states": ["open", "closed", "open", "open", "closed", "open"]}),
-        json!({"flags": [true, false, true, true, false, true]}),
         json!({"query": "4821 9920 1111 2222"}),
         json!({"query": "4821992011112222"}),
         json!({"query": "the-invoice/of_March.for:lunch"}),
-        json!({"query": "MartaPradoInvoiceMarch"}),
+        json!({"query": "from:lucía is:open subject:invoice"}),
         json!({"query": "martapradoinvoicemarchlunchwithhertomorrowatnoonsharp"}),
         json!({"query": "TWVldCBBbmEgYXQgbm9vbg"}),
         json!({"query": "4d65657420416e61"}),
         json!({"query": "Luc%C3%ADa%20Prado%20invoice%20March"}),
         json!({"query": "Ana Ana Ana Ana Ana"}),
+        json!({"query": "⒧⒰⒞⒤⒜"}),
     ] {
         assert_eq!(
             tickets(HIS, &written),
@@ -177,51 +186,123 @@ fn an_id_goes_back_to_its_own_source() {
         request.read(Some("github"), "#48213 Crash at start", &["48213".into()]);
         request
     };
-    let sent = vec!["Lucía Prado invoice".to_owned()];
-    assert_eq!(ask(&mut with_id(), "github", &written), Ok(sent));
+    let sent = check(&mut with_id(), "github", &written).expect("an id of its own");
+    assert_eq!(sent.into_arguments()["number"], json!(48213));
     assert_eq!(
         ask(&mut with_id(), "linear", &written),
         Err(Stopped::TooManyWords)
     );
 }
 
-/// AC-7: what the step would not show as it is.
-#[test]
-fn nothing_hides_in_a_search() {
-    for search in [
-        "L\u{200b}ucía",
-        "\u{430}na",
-        "Lucía\u{2800}Prado",
-        "Lucía\u{e0041}",
-        "Lucía  Prado",
-        "Lucía\nPrado",
-        "Lucía 🍎",
-        "Lucía%E2%80%8B",
-        "Lucía%20%09Prado",
-        "Ana.-. the.. release.-",
-        "Ana. the, release",
-        ".-.. ..- -.-. .. .-",
-        "⒧⒰⒞⒤⒜",
-        "-",
-    ] {
-        assert_eq!(
-            tickets(HIS, &query(search)),
-            Err(Stopped::Hidden),
-            "{search:?}"
-        );
-    }
-    let search = format!("a%{}20b", "25".repeat(7));
-    assert_eq!(tickets(HIS, &query(&search)), Err(Stopped::Unreadable));
+/// What leaves of a ticket search, in a request that has read `mail`.
+fn sent(his: &str, mail: &str, search: &str) -> Result<String, Stopped> {
+    let mut request = Request::new(his);
+    request.read(Some("google"), mail, &[]);
+    ask(&mut request, "github", &query(search)).map(|words| words.concat())
 }
 
-/// AC-7: what he typed himself lets no invisible character through.
+/// AC-7: a text is written again, so nothing in how the model spelled it leaves.
 #[test]
-fn his_emoji_lets_nothing_hide() {
-    let his = "Find the release \u{2764}\u{fe0f} for Ana";
-    let search = query("the\u{fe0f} release\u{fe0f} for Ana");
-    assert_eq!(tickets(his, &search), Err(Stopped::Hidden));
-    let items = json!({"labels": ["", "", "", ""]});
-    assert_eq!(tickets(his, &items), Err(Stopped::Hidden));
+fn a_search_has_one_spelling() {
+    let his = "Find the ticket about the release \u{2764}\u{fe0f} for Ana";
+    for (search, left) in [
+        (
+            "fInD tHe TiCkEt aBoUt rElEaSe",
+            "Find the ticket about release",
+        ),
+        ("f%69nd th%65 tïckét", "Find the ticket"),
+        ("release+Ana", "release Ana"),
+        ("Ana.-. the.. release.-", "Ana the release"),
+        (".-.. ..- -.-. .. .-", ""),
+        ("Ana \"\" \"release", "Ana release"),
+        ("L\u{200b}ucía", "lucía"),
+        ("LUCÍA\u{e0041}  prado\n", "lucía prado"),
+        ("Lucía 🍎%E2%80%8B%09Prado", "lucía prado"),
+        (
+            "the\u{fe0f} release\u{fe0f} \u{2764}\u{fe0f}",
+            "the release \u{2764}",
+        ),
+        ("2026/12/01", "2026-12-01"),
+        ("\u{663}\u{664}", "34"),
+    ] {
+        assert_eq!(sent(his, MAIL, search), Ok(left.to_owned()), "{search:?}");
+    }
+    assert_eq!(sent(his, MAIL, "\u{430}na"), Err(Stopped::Letters));
+    let encoded = format!("a%{}20b", "25".repeat(7));
+    assert_eq!(sent(his, MAIL, &encoded), Err(Stopped::Unreadable));
+}
+
+/// AC-7: the searches people write pass, with the marks that mean something.
+#[test]
+fn an_ordinary_search_keeps_its_marks() {
+    let his =
+        "Look at mails from Marco about the login crash in the C++ build 😀, and ticket #1234";
+    let mail = "The R&D team can't sign-in since C# 9. Also sign_in, sign.in, and C++ or log-in.";
+    for (search, left) in [
+        ("from:marco login crash", "from:Marco login crash"),
+        ("\"login crash\"", "\"login crash\""),
+        ("\u{201c}login crash\u{201d} build", "\"login crash\" build"),
+        ("login-crash", "login crash"),
+        ("#1234", "#1234"),
+        ("😀 login", "😀 login"),
+        ("c++ build", "C++ build"),
+        ("R&D", "r&d"),
+        ("sign-in", "sign-in"),
+        ("sign_in", "sign in"),
+        ("created:>=2026-12-01", "created:>=2026-12-01"),
+        ("created:>marco", "created:Marco"),
+        ("login: crash", "login crash"),
+    ] {
+        assert_eq!(sent(his, mail, search), Ok(left.to_owned()), "{search}");
+    }
+}
+
+/// AC-7: numbers, lists and nested fields; what the tool does not have does not leave.
+#[test]
+fn arguments_are_written_again_whole() {
+    let written = json!({
+        "query": "RELEASE",
+        "state": "open",
+        "states": ["open", "closed", "open", "open"],
+        "flags": [true, false, true],
+        "labels": ["ANA", "ana", "", ""],
+        "filter": {"since": "2026/12/01"},
+        "number": 12,
+    });
+    let allowed = check(&mut after_mail(HIS), "github", &written)
+        .expect("three words, one of them his said twice");
+    assert_eq!(
+        allowed.into_arguments(),
+        json!({
+            "query": "release",
+            "state": "open",
+            "states": ["open", "closed"],
+            "flags": [true, false],
+            "labels": ["Ana", ""],
+            "filter": {"since": "2026-12-01"},
+            "number": 12,
+        })
+    );
+    for written in [
+        json!({"Lucía": 1}),
+        json!({"filter": {"Lucía": null}}),
+        json!({"flags": [[], [[]]]}),
+        json!({"query": {"a": 1}, "all": {"b": []}}),
+    ] {
+        assert_eq!(tickets(HIS, &written), Err(Stopped::Field), "{written}");
+    }
+}
+
+/// AC-7: the dates of an event are no phone number.
+#[test]
+fn a_date_that_was_read_is_no_phone() {
+    for mail in [
+        "Planning, 24/12/2026 20:00",
+        "Away 2026-12-24 - 2026-12-31",
+        r#"{"start":"2026-12-24T20:00:00+01:00","end":"2026-12-24T21:00:00+01:00"}"#,
+    ] {
+        assert!(sent(HIS, mail, "2026-12-24").is_ok(), "{mail}");
+    }
 }
 
 /// AC-7: names in the Latin alphabet pass as words, and their letters stand for no others.
@@ -361,7 +442,7 @@ fn an_earlier_answer_counts_for_every_source() {
 #[test]
 fn too_much_read_stops_every_call() {
     let mut request = Request::new(HIS);
-    request.read(Some("google"), &"a".repeat(20 * 1024 * 1024 + 1), &[]);
+    request.read(Some("google"), &"a".repeat(256 * 1024 + 1), &[]);
     assert_eq!(
         ask(&mut request, "github", &query("release")),
         Err(Stopped::TooMuchRead)

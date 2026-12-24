@@ -12,7 +12,7 @@ use unicode_normalization::UnicodeNormalization;
 
 mod request;
 
-pub use request::{ReadCall, Request, Stopped};
+pub use request::{Allowed, ReadCall, Request, Stopped};
 
 /// Copied text is this many characters of it, or more.
 const COPIED: usize = 20;
@@ -26,9 +26,6 @@ pub(crate) const KEPT: usize = 20 * 1024 * 1024;
 /// How many digits a phone number has, and how many of its last ones tell it apart.
 const PHONE: std::ops::RangeInclusive<usize> = 7..=15;
 const PHONE_END: usize = 8;
-
-/// The most characters of a call that the card shows whole.
-const SHOWN: usize = 3500;
 
 /// The start of keys and tokens whose maker marks them (R-14a).
 const KEY_STARTS: &[&str] = &[
@@ -173,20 +170,16 @@ fn shows_by_itself(c: char) -> bool {
     c.is_whitespace() || (known && !mark)
 }
 
-/// Whether the card shows these texts as they leave: one short line, each space a single one.
-pub(crate) fn shown(texts: &[String]) -> bool {
-    let as_shown = |text: &String| {
-        !text.contains("  ")
-            && text.trim() == text
-            && !text.chars().any(|c| c.is_whitespace() && c != ' ')
-    };
-    let length: usize = texts.iter().map(|text| text.chars().count() + 2).sum();
-    length <= SHOWN && texts.iter().all(as_shown)
-}
-
 /// Every string and number of a call's arguments, then the names of its fields: a text split
 /// over two arguments stays in one piece, if their names stand in its order.
 pub(crate) fn strings(value: &Value) -> Vec<String> {
+    let (mut out, mut names) = parts(value);
+    out.append(&mut names);
+    out
+}
+
+/// The strings and numbers, and the names.
+fn parts(value: &Value) -> (Vec<String>, Vec<String>) {
     fn walk(value: &Value, out: &mut Vec<String>, names: &mut Vec<String>) {
         match value {
             Value::String(text) => out.push(text.clone()),
@@ -203,8 +196,7 @@ pub(crate) fn strings(value: &Value) -> Vec<String> {
     }
     let (mut out, mut names) = (Vec::new(), Vec::new());
     walk(value, &mut out, &mut names);
-    out.append(&mut names);
-    out
+    (out, names)
 }
 
 /// The same, each also percent-decoded when that changes it, since a tool may do so.

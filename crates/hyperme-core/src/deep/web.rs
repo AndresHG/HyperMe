@@ -11,7 +11,10 @@ use super::policy::{Refusal, fold, own_server};
 #[cfg(test)]
 use crate::outgoing::KEPT;
 pub use crate::outgoing::unseen;
-use crate::outgoing::{Kept, Outgoing, plain, shown, strings, unescaped};
+use crate::outgoing::{Kept, Outgoing, plain, strings, unescaped};
+
+/// The most characters of a web call, which the card shows whole.
+const SHOWN: usize = 3500;
 
 /// The last part of names that lead to this Mac or a private network.
 const PRIVATE: &[&str] = &[
@@ -262,7 +265,14 @@ pub(super) fn check(outgoing: &Outgoing, seen: &Seen, own: Own) -> Result<(), Re
 
 /// Whether the card shows a web call as it leaves (R-19): one short line, each space a single one.
 pub(super) fn shows(input: &Value) -> Result<(), Refusal> {
-    if !shown(&strings(input)) {
+    let texts = strings(input);
+    let as_shown = |text: &String| {
+        !text.contains("  ")
+            && text.trim() == text
+            && !text.chars().any(|c| c.is_whitespace() && c != ' ')
+    };
+    let length: usize = texts.iter().map(|text| text.chars().count() + 2).sum();
+    if length > SHOWN || !texts.iter().all(as_shown) {
         return Err(Refusal::Hidden);
     }
     outgoing(input)?.seen_whole()
