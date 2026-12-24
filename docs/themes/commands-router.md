@@ -68,6 +68,9 @@ Not here: the tools a command calls on a connector
   the card. A config that cannot be read counts every typed text as an action. When the model for commands has no key, the cleanup fallback, if one
   is set, fills commands in, as Settings says ("If this model fails, the language model's
   fallback answers").
+- An undo kept for the Commands page says which fields the command left alone (`null`) and which had
+  nothing before (`false`), so Undo takes a first note, day or due time away again; undos kept by an
+  older version still read as they were ([#1345](https://github.com/AndresHG/hyperme/issues/1345)).
 - A dictation that begins with "HyperMe" is said to Hyper, comma or not, as one that begins with
   "Hyper" always was ("HyperMe is ready to ship" too). When no command is found in the words
   after it, the "didn't understand" card offers Paste as text, and the dictation stays in
