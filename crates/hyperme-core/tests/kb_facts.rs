@@ -2235,9 +2235,11 @@ fn any_rounds_of_three_pages() {
             // Deleted, it is no fact any more: a line they type later with its id is a new one, and a
             // copy that stayed for its note makes it ask.
             for (f, id) in ids.iter().enumerate().filter(|_| away.is_none()) {
-                let home = |(i, p): &(String, Placed)| i == id && p.section != Section::Others;
-                let at_home = after.iter().any(|t| known(t).iter().any(home));
-                secret[f] &= at_home || done.held.iter().any(|held| held == id);
+                let stands = |(i, p): &(String, Placed)| {
+                    i == id && (p.section != Section::Others || p.line.contains("#private"))
+                };
+                let stands = after.iter().any(|t| known(t).iter().any(stands));
+                secret[f] &= stands || done.held.iter().any(|held| held == id);
             }
             for f in (0..3).filter(|f| !deleted[*f] && !doubled[*f]) {
                 for t in &after {
