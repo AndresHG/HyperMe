@@ -50,12 +50,12 @@ pub fn schema() -> Value {
     fields.extend(when(
         "date",
         "date_iso",
-        json!({"pattern": r"^\d{4}(-\d{2}){0,2}$", "description": "Since when it is true, only if said: \"since March\". ISO 8601, a month or a year alone when no day was said."}),
+        json!({"pattern": r"^\d{4}(-\d{2}){0,2}$", "description": "Since when it is true, only if said: \"since March\". One sure day only: leave it out for a range, a weekend, a time before or after a day, or a maybe. ISO 8601, a month or a year alone when no day was said."}),
     ));
     fields.extend(when(
         "due",
         "due_iso",
-        json!({"pattern": r"^\d{4}-\d{2}(-\d{2})?$", "description": "The day it speaks of, a deadline or the day of an event, only if said. Not when something starts or ends. ISO 8601, a month alone when no day was said. The sentence keeps the day as said."}),
+        json!({"pattern": r"^\d{4}-\d{2}(-\d{2})?$", "description": "The day it speaks of, a deadline or the day of an event, only if said. Not when something starts or ends. One sure day only: leave it out for a range, a weekend, a time before or after a day, or a maybe. ISO 8601, a month alone when no day was said. The sentence keeps the day as said."}),
     ));
     for (name, field) in &mut fields {
         if matches!(name.as_str(), "date" | "due") {
