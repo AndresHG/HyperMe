@@ -344,13 +344,13 @@ The owner said yes on 24 December to **up to USD 10**, with these five models ov
 
   | The cheaper one is behind by | 40 meetings once | 24 once (3 blocks) | 16 three times (before) |
   | --- | --- | --- | --- |
-  | 0 points | 1 / 1 | 10 / 6 | 4 / 12 |
-  | 3 points | 23 / 11 | 38 / 27 | 27 / 37 |
-  | 10 points | 46 / 53 | 48 / 52 | 43 / 43 |
-  | 15 points | 8 / 5 | 16 / 14 | 9 / 15 |
+  | 0 points | 1 / 0 | 10 / 5 | 4 / 10 |
+  | 3 points | 19 / 16 | 42 / 36 | 26 / 38 |
+  | 10 points | 48 / 49 | 50 / 50 | 45 / 39 |
+  | 15 points | 5 / 3 | 12 / 10 | 8 / 11 |
 
-  The 80% limit is in it; what is invented, and to-dos of others, are not. 600 runs a cell, so a figure may move by 4. Ten points is the margin itself, where about half is what an honest rule should say; the owner then gets the table with the best estimate. With 40 and a model 3 points behind, the cheaper one is taken 77 to 89 times, and never the dearer; with one 15 points behind, the dearer is taken 92 to 95 times.
-  With five models, the four cheap ones 3 points behind and most misses changing: "cannot tell" 1 time in 100 or fewer; 27 if they also lose 3% of the meetings; 14 if all find only 82 to 85%. With a margin of 5 and two models it is 57 to 66 at 3 points; with 15, about 1.
+  From [`design.py`](../../spikes/meet-notes/design.py), 600 runs a cell, so a figure may move by 4. The 80% limit is in it; what is invented, and to-dos of others, are not. Ten points is the margin itself, where about half is what an honest rule should say; the owner then gets the table with the best estimate. With 40 and a model 3 points behind, the cheaper one is taken 81 to 84 times, and the dearer in fewer than 1; with one 15 points behind, the dearer is taken 95 or 96 times.
+  With five models, the four cheap ones 3 points behind: "cannot tell" 1 or 2 times; 23 or 24 if they also lose 3% of the meetings; 12 to 19 if all find only 82 to 85%. With a margin of 5 and two models it is 66 at 3 points; with 15, 1 or fewer.
 - **More lean to say on the page:** the prompts were tuned on Claude sessions only, and the new meetings were written by a Claude model, as the first were.
 - **What it cannot say.** The times go through OpenRouter for three of the five. Before one of them is dropped, or a time is quoted for the app, a small check runs on the provider's own API.
 - **Frozen before the run:** the prompts, the meetings and their lists have fingerprints that the program checks before it sends. It keeps the commit it ran from beside the results.
