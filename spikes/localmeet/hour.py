@@ -1,4 +1,4 @@
-"""An hour of a call from files, at real speed, both sides at once: does memory grow, and what does it cost?
+"""An hour of a call from files, at real speed, both sides at once, with the fast option: does memory grow, and what does it cost?
   usage: hour.py APPLELIVE OUT LOCALE ME.wav,ME2.wav THEM.wav,THEM2.wav     no microphone, no sound played, no permission"""
 import json, pathlib, subprocess, sys, time, wave
 from live_bench import ps
@@ -14,7 +14,7 @@ for name, files in zip(("me", "them"), sides):
 OURS = ("applelive", "localspeechrecognition", "aned")
 before = {p: t for p, t, _, c in ps() if c in OURS}
 start = time.time()
-run = subprocess.Popen(["caffeinate", "-i", live, "--limit", "3600", *[f"{locale}={out / n}.wav" for n in ("me", "them")]], stdout=open(out / "words.jsonl", "w"))
+run = subprocess.Popen(["caffeinate", "-i", live, "--fast", "--limit", "3600", *[f"{locale}={out / n}.wav" for n in ("me", "them")]], stdout=open(out / "words.jsonl", "w"))
 with open(out / "load.jsonl", "w") as log:
     while run.poll() is None:
         row = {}

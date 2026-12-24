@@ -11,7 +11,7 @@ Three things change: the recognizer, and not a detector, is what hears that some
 | The same call or another | **It always asks**, in Chrome and Firefox: a page that lets go of the microphone at a mute looks the same as one that hung up | On a page of ours. Safari and a real Meet wait for 0.10, the other apps for O-3 |
 | File format | **AAC at 32 kbps** | Settled |
 | Who hears speech | **Apple's recognizer**, in either language: 3 words or more in 10 seconds, confidence 0.6 or more | Provisional: the written rule was changed (below), the voices are synthetic and no real song was tried |
-| The hour's budget | Not settled. The recognizers' part is 5.1% of a core and 223 MB at most, in one run, against 15% and 400 MB | Capture and window are to be added. The memory row at minute 60 fails; a new wording is the owner's |
+| The hour's budget | Not settled. The recognizers' part is about 5.4% of a core and 223 MB at most, in two runs, against 15% and 400 MB | Capture and window are to be added. The memory row at minute 60 fails; a new wording is the owner's |
 
 | Test | Answer |
 | --- | --- |
@@ -148,26 +148,29 @@ Five sets of clips, each with its own random numbers; the voices repeat. "Harder
 - **Apple's recognizer passes** with 3 words or more in 10 seconds and a mean confidence of 0.6 or more, **if it reads in the language spoken**.
 - **With the wrong language chosen it fails completely one way.** Spanish read as English: speech heard in 0 of 120 clips. English read as Spanish: 120 of 120. Then R-19's question would never come, and the 10-minute row would close a call in full swing.
 - **Asking in both languages mends it.** When the chosen one hears nothing in a stretch, that stretch is read in the other. Speech in either counts: 240 of 240 with either choice, and quiet and music still 2 of 240 (three sets).
-- **Live**, on the hour below (without the fast option), 10 seconds at a time: 500 of 501 stretches with a voice were heard, and none of 91 without one. Only final text carries a confidence. In this hour, where people take turns, it came about 6 s after the words and 12.5 s at most; when somebody talks without a pause, T-1 saw it [28 to 59 s late](2026-12-23-two-recognizers.md). So text counts for the stretch it was said in, and a stretch whose text is pending is not silence.
+- **Live**, on the two hours below, 10 seconds at a time: with the fast option 497 of 501 stretches with a voice were heard, without it 500, and none of 91 without a voice in either. Only final text carries a confidence. Where people take turns it came 0.7 s after the words with the fast option, and 6 s without; but not when somebody talks without a pause.
+- **Ten minutes without a pause** (one voice in each language, every silence over 0.12 s cut out, fast option): Spanish final text came in blocks of a minute, 63 s after its first word; English after 11 s at most. All 60 stretches of each were heard in the end, and live text never stopped for more than 1.2 s. So text counts for the stretch it was said in, and a stretch whose text is pending is not silence.
 - The music is chords, a quarter of it with macOS's singing voices. Real songs with a singer were not tried. If one is taken for speech, the 2-hour row still asks.
 - All the music taken for speech was read as Spanish (4 of 100 clips; none of 100 as English), so the check with real songs has to run in Spanish.
 - The cost is the recognizer running during the call: in the hour below, with one language. **The second language is not in it.** Most stretches of a call have one side silent, so most would be read twice; slice 1c measures that before anything else.
 
 ## An hour of a call (T-2, from files)
 
-Spanish, both sides at real speed, live results on, Apple's service and our tool together. Capture, the window and the battery are not in it.
+The same Spanish hour twice, both sides at real speed, Apple's service and our tool together. Capture, the window, the battery and a second language are not in it. Slice 1 uses the fast option.
 
-| Measure | Result | Limit in the spec |
-| --- | --- | --- |
-| Processor, mean of the hour | 5.1% of one core | 15% |
-| Processor, worst 5 minutes, any start | 7.5% | 15% |
-| Memory, highest | 223 MB | 400 MB |
-| Memory, minute 5 to minute 60 | 98 to 200 MB | within 10 MB |
+| Measure | Default option | **Fast option** | Limit in the spec |
+| --- | --- | --- | --- |
+| Processor, mean of the hour | 5.1% of one core | **5.4%** | 15% |
+| Processor, worst 5 minutes, any start | 7.5% | **8.9%** | 15% |
+| Memory, highest | 223 MB | **203 MB** | 400 MB |
+| Memory at minute 5 and at minute 60 | 98 and 200 MB | **156 and 188 MB** | within 10 MB |
+| Final text after the words, middle and most | 6.5 s, 12.5 s | **0.7 s, 1.3 s** | none |
 
-One run, on a Mac busy with other builds; T-1 found that a busy Mac tends to show lower processor figures, so take them as a lower bound.
+The Mac was busy with other builds, more in the first hour than in the second; T-1 found that a busy Mac tends to show lower processor figures, so take them as a lower bound.
 
-**The last row fails as written.** Apple's service takes and gives back 50 to 100 MB every few minutes, so two single readings say little. Middle value of each 5 minutes: 97, 95, 95, 155, 161, 177, 181, 203, 194, 159, 165, 138 MB.
-In this run it stops rising after minute 40. Our own tool stayed between 10 and 21 MB, but for a last reading of 57 MB as it ended. We propose instead, having seen this run: under 400 MB always, and the middle value of the last 10 minutes not above the highest of the 10-minute pieces before it. Budgets are the owner's, so he is asked.
+**The memory row fails as written.** Apple's service takes and gives back 50 to 100 MB every few minutes, so two single readings say little. Our own tool does not grow: 13 MB in minutes 0 to 5 and 13 in the last five of the first hour, 18 and 16 in the second.
+We propose instead: together under 400 MB always, and **our own part** at minute 60 within 10 MB of minute 5, each the middle value of 5 minutes. Growth of ours would be a leak we can mend; Apple's service only has the ceiling.
+A first idea, comparing 10-minute pieces of the total, passed the first hour and failed the second by 2 MB, so it was dropped. Budgets are the owner's, so he is asked.
 
 ## The other side through the speakers (T-7, from files)
 

@@ -39,7 +39,7 @@ and a summary made by the user's own agent ([deep-runs-agents.md](deep-runs-agen
 
 ## Budgets
 
-Section 8 of the spec: nothing added at rest, a measured hour of a call, and key-down unchanged with a meeting open. From files, the hour costs 5.1% of a core and at most 223 MB; capture and window are still to be added.
+Section 8 of the spec: nothing added at rest, a measured hour of a call, and key-down unchanged with a meeting open. From files, the hour costs about 5.4% of a core and at most 223 MB; capture and window are still to be added.
 
 ## Links
 
