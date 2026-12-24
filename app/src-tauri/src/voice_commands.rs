@@ -2087,7 +2087,7 @@ pub fn card_similar_open(app: AppHandle, serial: u64, index: u32) -> Result<(), 
         .filter(|url| url.starts_with("https://"))
         .ok_or("that issue has no link")?;
     // Not waited for: the browser opens on its own (review of PR 437).
-    std::process::Command::new("open")
+    hyperme_core::tools::command(hyperme_core::tools::Tool::Open)
         .arg(url)
         .spawn()
         .map(drop)

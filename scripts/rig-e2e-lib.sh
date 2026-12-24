@@ -153,13 +153,31 @@ tests="$tests alert_without_the_store"
 # Spec 1049 AC-10b: ⌥Space with Hyper hidden opens the panel with the cursor in its box, in a
 # start of its own (`hidden`, "Show while idle" off). Slice 2 (both halves) makes it pass; it is
 # on no awaiting list.
+# #1266 AC-1: first in that start, before any field of HyperMe's is used, the first dictation with
+# the main thread held across its paste.
+tests="$tests the_first_dictation_pastes_while_the_app_is_busy"
 tests="$tests panel_shortcut_hyper_hidden"
+# #1266 AC-3: in the same start, a paste's shortcut is never open while a panel is key.
+tests="$tests the_keyboard_claims_follow_the_panel"
+# #1266 AC-4: in the same start, the box opened right after a dictation has no keyboard until the
+# paste is over, and then takes it.
+tests="$tests the_ask_box_waits_out_a_paste"
 # #1233 AC-7: in the same start, whose first config has the length limit as 0.3.2 wrote it.
 tests="$tests an_old_length_limit_is_raised"
 # #1233 AC-2, AC-3: the pill counts the last ten seconds of a dictation at its limit, in a start of
 # its own (`countdown`): one held, then one hands-free.
 tests="$tests a_dictation_at_its_limit_counts_down a_hands_free_dictation_counts_down"
+# #1301: the tools the app starts are the system's, and still do their work; near the end, since
+# System Settings and a save panel come to the front.
+tests="$tests the_apps_tools_are_the_systems the_reopen_script_opens_a_bundle"
+# #1318 AC-1 to AC-3: what those tools are for: a link, a folder and a saved report arrive.
+tests="$tests a_link_opens_in_the_browser show_in_finder_opens_the_folder"
+tests="$tests a_saved_report_is_where_the_panel_says"
 tests="$tests the_google_stand_in_saw_nothing_forbidden restart_quits_a_test_copy"
+# #1318 AC-4 and AC-5: a test copy never opens itself again (#750), so these run on the installed
+# kind, by `scripts/update-test.sh reopen` (its own report), never by scripts/rig-e2e.sh.
+reopen_tests="relaunch_opens_hyperme_again a_settings_restart_opens_hyperme_again"
+reopen_tests="$reopen_tests the_install_button_updates_and_opens_hyperme_again"
 # The scenario's Google account (rig/google.rs) and the day answer's line when mail is not
 # updating (pill.rs, MAIL_OFF).
 account="google:rig"
@@ -512,13 +530,29 @@ countdown_verdict() {
   ' > /dev/null 2>&1
 }
 # insert_times: one line per dictation, `<outcome> <ms the insert step took>`. A dictation is
-# `copied` when a panel of HyperMe's is key or the main thread did not say within 250 ms
-# (runtime.rs, PANEL_KEY_WAIT): 250 or more is the second, a few ms the first.
+# `copied` when a panel of HyperMe's is key or, once one of its fields was used, the main thread did
+# not say within 250 ms (runtime.rs, PANEL_KEY_WAIT): 250 or more is the second, a few ms the first.
 insert_times() {
   sql "SELECT t.outcome || ' ' || (s.duration_us / 1000) FROM trace t
        JOIN span s ON s.trace_id = t.id AND s.name = 'insert' ORDER BY t.id"
 }
 inserts_kept() { [ "$(insert_times | grep -c .)" -ge "$1" ]; }
+# insert_verdict <n> [ms]: #1266 AC-5: the start's nth dictation was pasted, by its trace; a missing
+# trace fails too, and so does an insert of that many ms or more.
+insert_verdict() {
+  local got
+  got=$(insert_times | sed -n "$1p")
+  case "$got" in
+    "pasted "*)
+      if [ -n "${2:-}" ] && [ "${got#pasted }" -ge "$2" ]; then
+        echo "dictation $1 was pasted only after ${got#pasted } ms, not under $2"
+        return 1
+      fi
+      ;;
+    "") echo "dictation $1 left no trace of its insert"; return 1 ;;
+    *) echo "dictation $1 ended '$got' (outcome and ms), not pasted"; return 1 ;;
+  esac
+}
 # counts_down <test> <kind> <shot> <dictations done after it>
 counts_down() {
   local why="" looks done_after=$4
@@ -541,6 +575,7 @@ counts_down() {
   if [ -z "$why" ] && ! countdown_verdict "$looks" "$2"; then why="the countdown is not as asked"; fi
   until_n 10 inserts_kept "$done_after" || true
   say "#   inserts, outcome and ms: $(insert_times | command paste -sd ',' -)"
+  if [ -z "$why" ]; then why=$(insert_verdict "$done_after") || true; fi
   mkdir -p "$work/panel"
   cp "$work/perf.log" "$work/panel/$1-perf.log" 2> /dev/null
   # The next test sees only its own dictation.
@@ -1258,19 +1293,252 @@ a_spanish_typed_task_starts_with_a_capital() {
   typed_task a_spanish_typed_task_starts_with_a_capital "Hyper, añade una tarea: llamar al banco" "Llamar al banco"
 }
 
-# M-14: a setting saved shows "Restart HyperMe"; its button quits a test copy, which does not
-# start again (#750). Last, since it ends the app.
-restart_quits_a_test_copy() {
-  local code again
+# #1301: stand-ins for the tools HyperMe starts; each notes its name when it runs, and none may
+# (scripts/rig-e2e.sh, launch).
+other_tools() { # <folder> <file for the names>
+  local name
+  mkdir -p "$1"
+  for name in open osascript sysctl sw_vers date ps id sh; do
+    printf '#!/bin/sh\necho %s >> "%s"\n' "$name" "$2" > "$1/$name"
+    chmod +x "$1/$name"
+  done
+}
+# tools_verdict <report_build's answer> <macOS version> <file for the names>: what is wrong, one
+# line each; nothing when the report holds what the system's own tools say and no other tool ran.
+tools_verdict() {
+  local text
+  text=$(echo "$1" | jq -r '.ok.text // empty' 2> /dev/null)
+  case "$text" in *"macOS $2"*) ;; *) echo "the report does not name macOS $2" ;; esac
+  case "$text" in *"$(date +%Y)-"*) ;; *) echo "the report has no date" ;; esac
+  if [ -s "$3" ]; then echo "other tools ran: $(sort -u "$3" | tr '\n' ' ')"; fi
+}
+# window_of <app> [<window>]: `pid x y width height` of that app's first window on screen, or of its
+# window of that name; fails with none.
+window_of() {
+  rw list | awk -F'\t' -v app="$1" -v name="${2:-}" \
+    '$3 == app && $5 == 1 && (name == "" || $10 == name) { print $2, $6, $7, $8, $9; found = 1; exit } END { exit !found }'
+}
+shows() { window_of "$@" > /dev/null; }
+save_panel_pid() { [ -n "$pid" ] && pgrep -P "$pid" -f '^/usr/bin/osascript -e POSIX path of' | head -1; }
+save_panel_up() { [ -n "$(save_panel_pid)" ]; }
+save_panel_gone() { ! save_panel_up; }
+# AC-1 and AC-3: the report has the system's facts, a System Settings page opens, the report's save
+# panel waits for an answer (the program that shows it ends at once when it cannot), and in the
+# whole run none of the other tools ran.
+the_apps_tools_are_the_systems() {
+  local why="" saved panel
+  invoke report report_build '{"description":"","includeReports":false,"fromItem":null}'
+  why=$(tools_verdict "$(answer report)" "$(sw_vers -productVersion)" "$work/other-tools.txt")
+  invoke opened settings_open '{"what":"microphone"}'
+  if [ "$(answer opened | jq -c 'has("ok")' 2> /dev/null)" != true ] || ! until_n 20 shows "System Settings"; then why="$why; no System Settings page"; fi
+  invoke saved report_save '{"text":"a report"}'
+  until_n 15 save_panel_up
+  panel=$(save_panel_pid)
+  sleep 3
+  if [ -z "$panel" ] || [ "$(save_panel_pid)" != "$panel" ]; then why="$why; no save panel"; fi
+  say "#   windows with the save panel up: $(rw list | awk -F'\t' '$5 == 1 { printf "%s (pid %s, %sx%s); ", $3, $2, $8, $9 }')"
+  # Its own process, by its number: the app then reads that nothing was chosen.
+  if save_panel_up; then kill "$(save_panel_pid)"; fi
+  saved=$(answer saved)
+  if [ "$(echo "$saved" | jq -c 'has("ok") and .ok == null' 2> /dev/null)" != true ]; then why="$why; the closed panel answered $saved"; fi
+  if [ -s "$work/other-tools.txt" ]; then why="$why; other tools ran: $(sort -u "$work/other-tools.txt" | tr '\n' ' ')"; fi
+  if [ -z "$why" ]; then ok "the_apps_tools_are_the_systems"; else not_ok "the_apps_tools_are_the_systems" "$why"; fi
+}
+# AC-3: a test copy never opens itself again (#750), so the script that does it for the installed
+# app is run here as the app runs it, on an app of the system's that is not running.
+reopen_script() { sed -n 's/^pub(crate) const REOPEN: &str = "\(.*\)";$/\1/p' "$root/app/src-tauri/src/walkthrough.rs" | sed 's/\\"/"/g'; }
+chess_pid() { pgrep -f '^/System/Applications/Chess.app/Contents/MacOS/Chess' | head -1; }
+chess_runs() { [ -n "$(chess_pid)" ]; }
+the_reopen_script_opens_a_bundle() {
+  local script
+  script=$(reopen_script)
+  if [ -z "$script" ] || [ -z "$pid" ] || chess_runs; then
+    not_ok "the_reopen_script_opens_a_bundle" "nothing to run it with: script \"$script\", app \"$pid\""
+    return
+  fi
+  /bin/sh -c "$script" /System/Applications/Chess.app
+  if until_n 20 chess_runs; then
+    ok "the_reopen_script_opens_a_bundle"
+    kill "$(chess_pid)" 2> /dev/null
+  else
+    not_ok "the_reopen_script_opens_a_bundle" "it opened nothing in 20 s"
+  fi
+}
+
+# #1318 AC-1: "Get a key" on a provider whose key page is an address only this test has, on this
+# machine: the address is asked for there, and the default browser has a window on screen. No page
+# is served, and nothing leaves the runner for it.
+default_browser() {
+  osascript -l JavaScript -e 'ObjC.import("AppKit"); $.NSWorkspace.sharedWorkspace.URLForApplicationToOpenURL($.NSURL.URLWithString("https://example.com")).path.js' 2> /dev/null \
+    | sed -n 's|.*/\(.*\)\.app$|\1|p'
+}
+listen() { nc -d -l 127.0.0.1 "$1" > "$2" & listener=$!; }
+asked_for() { [ -s "$work/link.bin" ]; }
+key_page() { # <address>: the rig's speech provider gets that key page in the config
+  local config="${data_dir:-$work/data}/config.toml"
+  awk -v url="$1" '{ print } $0 == "[providers.rig-speech]" { print "key_url = \"" url "\"" }' "$config" > "$work/config.new" \
+    && cp "$work/config.new" "$config"
+}
+a_link_opens_in_the_browser() {
+  local t=a_link_opens_in_the_browser why="" at browser before said listener=""
+  if [ -z "$pid" ]; then not_ok "$t" "no app runs"; return; fi
+  browser=$(default_browser)
+  before=$(window_of "$browser")
+  at=$((40000 + RANDOM % 9000))
+  key_page "https://127.0.0.1:$at/"
+  : > "$work/link.bin"
+  listen "$at" "$work/link.bin"
+  invoke link provider_key_page '{"provider":"rig-speech"}'
+  said=$(answer link)
+  until_n 30 asked_for || why="the link's address was never asked for (the app answered $said)"
+  if [ -z "$browser" ] || ! until_n 20 shows "$browser"; then why="${why:+$why; }no window of the default browser ('$browser')"; fi
+  if [ -n "$listener" ]; then kill "$listener" 2> /dev/null; fi
+  # Only a browser this test started.
+  if [ -z "$before" ] && [ -n "$browser" ] && shows "$browser"; then kill "$(window_of "$browser" | cut -d' ' -f1)"; fi
+  if [ -z "$why" ]; then ok "$t"; else not_ok "$t" "$why"; fi
+}
+# #1318 AC-2: Settings' "Show in Finder" opens the samples folder: a Finder window of that name,
+# which was not there before.
+show_in_finder_opens_the_folder() {
+  local t=show_in_finder_opens_the_folder why="" said
+  if shows Finder samples; then
+    why="Finder showed a window named samples before"
+  else
+    invoke folder samples_reveal '{}'
+    said=$(answer folder)
+    until_n 20 shows Finder samples || why="no Finder window named samples (the app answered $said)"
+  fi
+  if [ -z "$why" ]; then ok "$t"; else not_ok "$t" "$why"; fi
+}
+# #1318 AC-3: a name typed in the save panel, then ↵, with real keys: the report is in Downloads
+# under that name, whole, and the app says that place. The panel opens with the name selected but
+# not its .txt, which it may keep or not: the name typed is one only this run has, without it.
+a_saved_report_is_where_the_panel_says() {
+  local t=a_saved_report_is_where_the_panel_says why="" said at x y w name="rig report $RANDOM$RANDOM" text="a report saved by the rig" file
+  invoke kept report_save "{\"text\":\"$text\"}"
+  if ! until_n 15 save_panel_up || ! until_n 15 shows osascript; then
+    why="no save panel"
+  else
+    at=$(window_of osascript)
+    read -r _ x y w _ <<< "$at"
+    # Its top edge, where it has no control: the panel then has the keys.
+    real_gesture click $((x + w / 2)) $((y + 8))
+    real_gesture type "$name" hid
+    mkdir -p "$work/shots"
+    screencapture -x "$work/shots/$t.png" 2> /dev/null
+    real_gesture key return hid
+    until_n 15 save_panel_gone || why="the panel stayed after ↵"
+    if save_panel_up; then kill "$(save_panel_pid)"; fi
+    said=$(answer kept)
+    file=$(echo "$said" | jq -r '.ok // empty' 2> /dev/null)
+    case "$file" in
+      "$HOME/Downloads/"*/*) why="${why:+$why; }the app answered $said, a folder below Downloads" ;;
+      "$HOME/Downloads/"*"$name"*)
+        if [ "$(cat "$file" 2> /dev/null)" != "$text" ]; then why="${why:+$why; }no whole report at $file"; fi
+        rm -f "$file"
+        ;;
+      *) why="${why:+$why; }the app answered $said, not $name in Downloads" ;;
+    esac
+  fi
+  if [ -z "$why" ]; then ok "$t"; else not_ok "$t" "$why"; fi
+}
+
+# #1318 AC-4: HyperMe opens itself again. `installed_pids` and `installed_version` (the running
+# processes of /Applications/HyperMe.app and its version) and `start_installed` (starts it under a
+# scenario; sets pid and session) are scripts/update-test.sh's, whose `reopen` runs these.
+#
+# came_back <old pid>: that process is gone and the installed app runs in another.
+came_back() { ! kill -0 "$1" 2> /dev/null && installed_pids | grep -qvx "$1"; }
+# opens_again <command…>: runs the command that restarts the app; again_why says why when HyperMe
+# did not end, did not come back once, or did not stay for 5 s. pid is then the new process.
+again_why=""
+# The copy that came back runs under the scenario: it wrote the scenario's config anew.
+in_the_scenario() { grep -qx '\[providers.rig-speech\]' "$data_dir/config.toml" 2> /dev/null; }
+opens_again() {
+  local old=$pid
+  again_why=""
+  if [ -z "$old" ]; then again_why="no app runs"; return 1; fi
+  # The copy that comes back starts under the same scenario while this one may still hold its
+  # stand-ins' ports; without a config it takes ports of its own (rig.rs, prepare).
+  rm -f "$data_dir/config.toml"
+  "$@"
+  session=""
+  if ! until_n 120 came_back "$old"; then
+    if kill -0 "$old" 2> /dev/null; then again_why="it never ended"; else again_why="it ended and nothing opened it again in 120 s"; fi
+    return 1
+  fi
+  pid=$(installed_pids | grep -vx "$old" | head -1)
+  sleep 5
+  if ! kill -0 "$pid" 2> /dev/null; then again_why="it opened again (pid $pid) and ended within 5 s"; return 1; fi
+  if [ "$(installed_pids | sort -u | grep -c .)" != 1 ]; then again_why="more than one copy runs: $(installed_pids | xargs)"; return 1; fi
+  if ! until_n 20 in_the_scenario; then again_why="it opened again (pid $pid) outside the scenario"; return 1; fi
+}
+again() { # <test> <command…>
+  local t=$1
+  shift
+  if opens_again "$@"; then ok "$t"; else not_ok "$t" "$again_why"; fi
+}
+press_relaunch() { invoke relaunch onboarding_relaunch '{"step":"permissions"}'; }
+relaunch_opens_hyperme_again() {
+  start_installed || { not_ok relaunch_opens_hyperme_again "the installed app did not start"; return; }
+  again relaunch_opens_hyperme_again press_relaunch
+}
+a_settings_restart_opens_hyperme_again() {
+  start_installed || { not_ok a_settings_restart_opens_hyperme_again "the installed app did not start"; return; }
+  if ! restart_offered; then
+    not_ok a_settings_restart_opens_hyperme_again "no Restart HyperMe after a setting was saved"
+    return
+  fi
+  again a_settings_restart_opens_hyperme_again press_restart
+}
+# #1318 AC-5: the menu's own check and Install, on an update signed with a key made for this run,
+# whose public half this build has in place of the release's (e2e.yml).
+UPDATE_TO=99.0.0
+menu_line() { # <line>: opens the menu and presses it; the menu may still say something else
+  local n
+  for n in 1 2 3 4 5; do
+    if tray_open "update-$n" > "$work/panel/update.txt" && tray_choose "$1"; then return 0; fi
+    real_gesture key escape hid
+    sleep 2
+  done
+  return 1
+}
+press_install() { menu_line "Install HyperMe $UPDATE_TO and restart"; }
+the_install_button_updates_and_opens_hyperme_again() {
+  local t=the_install_button_updates_and_opens_hyperme_again
+  start_installed || { not_ok "$t" "the installed app did not start"; return; }
+  mkdir -p "$work/panel"
+  if ! menu_line "Check for updates…"; then
+    not_ok "$t" "no Check for updates… in the menu: $(cat "$work/panel/update.txt" "$work/panel/chose.json" 2> /dev/null)"
+  elif ! opens_again press_install; then
+    # The menu's line says what stopped an update ("Update failed: …").
+    tray_open update-after > "$work/panel/after.txt" 2>&1
+    not_ok "$t" "$again_why; the menu: $(cat "$work/panel/after.txt" "$work/panel/chose.json" 2> /dev/null)"
+  elif [ "$(installed_version)" != "$UPDATE_TO" ]; then
+    not_ok "$t" "it opened again as $(installed_version), not $UPDATE_TO"
+  else
+    ok "$t"
+  fi
+}
+
+# restart_offered: a setting changed in Settings shows "Restart HyperMe"; press_restart clicks it.
+restart_offered() {
   open_home home
   until_n 10 privacy_selects
   js home "const s = document.querySelectorAll('#privacy select')[1]; s.value = 'unlimited';
     s.dispatchEvent(new Event('change', {bubbles: true})); return s.value" > /dev/null
-  if ! until_n 10 banner; then
+  until_n 10 banner
+}
+press_restart() { js home "document.querySelector('#banner button.main').click(); return true" > /dev/null; }
+# M-14: a setting saved shows "Restart HyperMe"; its button quits a test copy, which does not
+# start again (#750). Last, since it ends the app.
+restart_quits_a_test_copy() {
+  local code again
+  if ! restart_offered; then
     not_ok "restart_quits_a_test_copy" "no Restart HyperMe after a setting was saved"
     return
   fi
-  js home "document.querySelector('#banner button.main').click(); return true" > /dev/null
+  press_restart
   if ! until_n 15 gone; then
     not_ok "restart_quits_a_test_copy" "still running 15 s after Restart HyperMe"
     return
@@ -1712,6 +1980,115 @@ panel_shortcut_hyper_hidden() {
   if ! until_n 5 panel_gone; then
     why="${why:+$why; }the panel is still on screen 5 s after a second press"
   fi
+  report "$t" "$why"
+}
+
+# --- Issue 1266: a paste that never waits for a busy app -----------------------------------------
+#
+# key_state: `GET /rig/key-state`: `settled`, whether a paste goes without asking the main thread;
+# `pill` and `native`, whether each panel is key (AppKit's answer); `pasting`, whether a paste is on
+# its way (`POST /rig/keep-pasting/<ms>` makes the next one last); `held_main`, whether the main
+# thread was held across a paste (`POST /rig/hold-main/<ms>`).
+key_state() { rig_get /rig/key-state; }
+# key_state_is <settled> <native>: both, and the pill's panel not key.
+key_state_is() {
+  key_state | jq -e --argjson s "$1" --argjson n "$2" \
+    '.settled == $s and .native == $n and .pill == false' > /dev/null 2>&1
+}
+held_main() { key_state | jq -e '.held_main == true' > /dev/null 2>&1; }
+not_busy() { rig_get /rig/marks | jq -e '.busy == false' > /dev/null 2>&1; }
+# AC-1: with Hyper hidden and no field of HyperMe's used yet, the main thread is held for 2 s from
+# the moment the paste begins. The first dictation ends as pasted all the same, well before the
+# hold is over. Before the fix the paste asked the main thread, had no answer in 250 ms, and only
+# copied.
+the_first_dictation_pastes_while_the_app_is_busy() {
+  local t=the_first_dictation_pastes_while_the_app_is_busy why=""
+  if [ "$(rig_post /rig/hold-main/2000 | jq -r '.hold_main_ms // empty' 2> /dev/null)" != 2000 ]; then
+    why="the rig did not take the hold of the main thread"
+  elif [ "$(rig_post /rig/press | jq -r '.sent // empty' 2> /dev/null)" != press ]; then
+    why="the rig sent no press"
+  elif ! until_n 30 inserts_kept 1; then
+    why="no dictation left a trace of its insert 30 s after the press"
+  else
+    why=$(insert_verdict 1 1500) || true
+    # The trace is there before the hold ends, and the answer needs the main thread: asked until it
+    # comes.
+    if ! until_n 10 held_main; then
+      why="${why:+$why; }the main thread was not held across the paste, so this proves nothing: $(key_state)"
+    fi
+    # The next test's ⌥Space does nothing until the dictation is over.
+    if ! until_n 15 not_busy; then why="${why:+$why; }the dictation is not over: $(marks_now)"; fi
+  fi
+  rig_post /rig/hold-main/0 > /dev/null
+  say "#   inserts, outcome and ms: $(insert_times | command paste -sd ',' -)"
+  report "$t" "$why"
+}
+# AC-2, AC-3: ⌥Space gives the panel's box the cursor: AppKit says the native panel is key, the claims
+# are not settled, and a paste would be told to copy only (`GET /rig/paste-key`, the paste's own call). Esc in the box, then a press that opens it again and one that closes it with the
+# cursor in it: each time no panel is key and the claims settle.
+the_keyboard_claims_follow_the_panel() {
+  local t=the_keyboard_claims_follow_the_panel why=""
+  if [ -z "${RIG_READER:-}" ]; then
+    not_ok "$t" "no accessibility reader (RIG_READER is not set)"
+    return
+  fi
+  rig_post /rig/shortcut > /dev/null
+  if ! until_n 10 key_state_is false true; then
+    why="with the cursor in the box: $(key_state)"
+  elif ! rig_get /rig/paste-key | jq -e '.copy_only == true' > /dev/null 2>&1; then
+    why="with the cursor in the box a paste would go ahead: $(rig_get /rig/paste-key)"
+  else
+    rig_post /rig/panel/12 > /dev/null
+    if ! until_n 5 key_state_is true false; then why="after Esc in the box: $(key_state)"; fi
+  fi
+  if ! panel_gone; then rig_post /rig/shortcut > /dev/null; fi
+  if ! until_n 5 panel_gone; then
+    # The press gave the box the cursor again instead of closing the panel: one more closes it.
+    rig_post /rig/shortcut > /dev/null
+    until_n 5 panel_gone || why="${why:+$why; }the panel is still on screen"
+  fi
+  if [ -z "$why" ]; then
+    rig_post /rig/shortcut > /dev/null
+    if ! until_n 10 key_state_is false true; then why="opened again: $(key_state)"; fi
+    rig_post /rig/shortcut > /dev/null
+    if ! until_n 5 panel_gone; then why="${why:+$why; }the panel is still on screen after a second press"; fi
+    if ! until_n 5 key_state_is true false; then why="${why:+$why; }after it closed with the cursor in its box: $(key_state)"; fi
+  fi
+  report "$t" "$why"
+}
+# AC-4: a dictation whose paste counts as on its way for 8 s more, and ⌥Space meanwhile. The box
+# claims the keyboard and has not got it, so a ⌘V still on its way cannot land in it; once the paste
+# is over the box takes it, with nothing pressed again.
+box_waits() {
+  key_state | jq -e '.pasting and (.settled | not) and (.native | not) and (.pill | not)' > /dev/null 2>&1
+}
+box_has_it() { key_state | jq -e '(.pasting | not) and .native' > /dev/null 2>&1; }
+the_ask_box_waits_out_a_paste() {
+  local t=the_ask_box_waits_out_a_paste why="" before
+  if [ -z "${RIG_READER:-}" ]; then
+    not_ok "$t" "no accessibility reader (RIG_READER is not set)"
+    return
+  fi
+  before=$(insert_times | grep -c .)
+  if [ "$(rig_post /rig/keep-pasting/8000 | jq -r '.keep_pasting_ms // empty' 2> /dev/null)" != 8000 ]; then
+    why="the rig did not keep the paste on its way"
+  elif [ "$(rig_post /rig/press | jq -r '.sent // empty' 2> /dev/null)" != press ]; then
+    why="the rig sent no press"
+  elif ! until_n 30 inserts_kept $((before + 1)); then
+    why="no dictation left a trace of its insert 30 s after the press"
+  elif ! until_n 5 not_busy; then
+    why="the dictation is not over: $(marks_now)"
+  else
+    rig_post /rig/shortcut > /dev/null
+    if ! until_n 5 box_waits; then
+      why="opened while the paste was on its way: $(key_state)"
+    elif ! until_n 15 box_has_it; then
+      why="the paste over, the box did not take the keyboard: $(key_state)"
+    fi
+  fi
+  rig_post /rig/keep-pasting/0 > /dev/null
+  if ! panel_gone; then rig_post /rig/shortcut > /dev/null; fi
+  if ! until_n 5 panel_gone; then why="${why:+$why; }the panel is still on screen"; fi
   report "$t" "$why"
 }
 # The reader finds no window titled $PANEL_TITLE (it exits 1 then; rig/probe/Reader.swift).
@@ -5569,11 +5946,16 @@ start_of() {
     todo_alerts_ahead_and_on_time | todo_set_late_alerts_on_time) echo cards ;;
     closed_todo_takes_its_alert | alert_without_the_store) echo cards ;;
     panel_shortcut_hyper_hidden | an_old_length_limit_is_raised) echo hidden ;;
+    the_first_dictation_pastes_while_the_app_is_busy | the_keyboard_claims_follow_the_panel) echo hidden ;;
+    the_ask_box_waits_out_a_paste) echo hidden ;;
     a_dictation_at_its_limit_counts_down | a_hands_free_dictation_counts_down) echo countdown ;;
     a_near_form_of_the_name_routes) echo name ;;
     a_dictation_through_assemblyai_reaches_history) echo assemblyai ;;
     chat_answers_in_the_language_of_the_question) echo lang ;;
     the_languages_switch_reaches_the_next_dictation) echo languages ;;
+    the_apps_tools_are_the_systems | the_reopen_script_opens_a_bundle) echo "" ;;
+    a_link_opens_in_the_browser | show_in_finder_opens_the_folder) echo "" ;;
+    a_saved_report_is_where_the_panel_says) echo "" ;;
     the_google_stand_in_saw_nothing_forbidden | restart_quits_a_test_copy) echo "" ;;
     *) echo main ;;
   esac
@@ -5664,6 +6046,16 @@ the_google_stand_in_saw_nothing_forbidden() {
   else
     ok the_google_stand_in_saw_nothing_forbidden
   fi
+}
+
+# driver_up: waits for the driver of the app just started and opens its session; fails when it did
+# not answer in 60 s.
+ready() { wd GET /status | jq -e '.value.ready == true' > /dev/null 2>&1; }
+pill_up() { [ "$(js pill "return document.readyState")" = '"complete"' ]; }
+driver_up() {
+  until_n 60 ready || return 1
+  session=$(wd POST /session '{"capabilities":{}}' | jq -r '.value.sessionId // empty')
+  until_n 30 pill_up || say "#   the pill's page did not say complete in 30 s"
 }
 
 # tally: each listed test reported exactly once, as `ok` or `not ok`; one missing or reported

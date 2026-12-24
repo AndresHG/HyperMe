@@ -5,14 +5,15 @@
 //! cargo run -p hyperme-providers --example google_live_check
 //! ```
 //!
-//! It reads the user's OAuth client from the Keychain (service `ai.hyperme.connector`, key
-//! `google-client`, in its own item or in the app's shared item `HyperMe keys`), signs in through the system browser with the read scopes only, lists each
+//! It reads the user's OAuth client (`google-client`) from the installed app's connector entry in
+//! the Keychain, read-only and through the app's own store, never through macOS's `security` tool
+//! (issue 1277), signs in through the system browser with the read scopes only, lists each
 //! Google MCP server's tools on `/mcp/v1` and `/mcp/v1self`, runs the preset's two pulls, and
 //! removes its sign-in. It prints names, argument names, shapes (keys), counts, yes/no and timings only:
 //! never a token, an event, a mail, an address or any other content.
 //!
-//! Removing the sign-in deletes only the check's own Keychain entry (`google:livecheck`) and
-//! does not revoke it at Google: Google's revoke ends the whole grant for the user and OAuth
+//! Removing the sign-in deletes only the check's own Keychain entry (service
+//! `ai.hyperme.livecheck.google`) and does not revoke it at Google: Google's revoke ends the whole grant for the user and OAuth
 //! client, not one token, so with the owner's own client and account it would also sign out his
 //! installed HyperMe. `REVOKE=1` revokes as well.
 //!
@@ -21,8 +22,8 @@
 //! reading no mail and no event (specs/381-mail-triage, slice 1).
 //!
 //! `PROBE=1` prints the key names, never a value, of `search_threads` in each of Gmail's views
-//! and of `list_events`. With `APP_ACCOUNT=` (or `APP_ACCOUNT=google:<label>`) it reuses the
-//! installed app's own grant read-only instead of signing in: one Keychain read, nothing written
+//! and of `list_events`. With `APP_ACCOUNT=google:<label>` it reuses the
+//! installed app's own grant read-only instead of signing in: nothing written
 //! or deleted, no browser, never a revoke; it refuses every other mode.
 //!
 //! `VIEW_URL=1` (specs/381-mail-triage, slice 3) lists the mail pull once, reads its first thread
@@ -53,8 +54,8 @@
 //! - `DELETE_EVENT=<id>` with it calls `delete_event` on `/mcp/v1`, answering Google's approval
 //!   in the terminal.
 
-use std::process::Command;
-use std::sync::Arc;
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use hyperme_core::approval::{Approval, ApprovalAsk, ApprovalFuture, Approver, Unattended};
@@ -70,7 +71,6 @@ use hyperme_providers::setup;
 use serde_json::Value;
 use time::{UtcDateTime, UtcOffset};
 
-const SERVICE: &str = "ai.hyperme.connector";
 /// The calendar write scopes slice B1 may ask, narrowest first; the full `calendar` scope never.
 const WRITE_SCOPES: [(&str, &str); 2] = [
     (
@@ -81,134 +81,103 @@ const WRITE_SCOPES: [(&str, &str); 2] = [
 ];
 const ACCOUNT: &str = "google:livecheck";
 
-/// The macOS Keychain through the `security` tool; values never reach the output.
-#[derive(Debug)]
-struct Keychain;
-
 /// `APP_ACCOUNT=<key>` (for example `google:personal`): the check's account reads the installed
-/// app's own grant from the shared item, read-only. Nothing is written to or deleted from the
-/// Keychain: a refreshed token stays in this process, and the grant is never revoked, so the
-/// installed app stays signed in. Without a value, the key names (never values) are listed.
+/// app's own grant, read-only. Nothing is written to or deleted from the Keychain: a refreshed
+/// token stays in this process, and the grant is never revoked, so the installed app stays signed
+/// in.
 fn app_account() -> Option<String> {
     std::env::var("APP_ACCOUNT").ok()
 }
 
-static IN_MEMORY: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
-
-/// The shared item, read from the Keychain once per run, so macOS asks at most once.
-static SHARED: std::sync::OnceLock<Option<Value>> = std::sync::OnceLock::new();
-
-fn shared_item() -> Result<Option<Value>, SecretError> {
-    if let Some(cached) = SHARED.get() {
-        return Ok(cached.clone());
-    }
-    let read = read_shared_item()?;
-    let _ = SHARED.set(read.clone());
-    Ok(read)
+/// The check's keys (issue 1277): the installed app's entry, which it only ever reads, and its own
+/// sign-in ([`ACCOUNT`]). Never through macOS's `security` tool: one "Always Allow" there lets
+/// every program of the user read the entry. Values never reach the output.
+struct Keys {
+    app: Box<dyn SecretStore + Send + Sync>,
+    own: Box<dyn SecretStore + Send + Sync>,
+    /// `APP_ACCOUNT`: what [`ACCOUNT`] reads in the app's entry instead of `own`.
+    app_account: Option<String>,
+    /// What the app's entry answered, so macOS asks at most once for each key; with
+    /// `app_account`, also the token that account was given since.
+    read: Mutex<BTreeMap<String, Option<String>>>,
 }
 
-fn read_shared_item() -> Result<Option<Value>, SecretError> {
-    let out = Command::new("security")
-        .args([
-            "find-generic-password",
-            "-s",
-            SERVICE,
-            "-a",
-            "HyperMe keys",
-            "-w",
-        ])
-        .output()
-        .map_err(|e| SecretError(e.to_string()))?;
-    if !out.status.success() {
-        return Ok(None);
+impl Keys {
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    fn new(
+        app: impl SecretStore + Send + Sync + 'static,
+        own: impl SecretStore + Send + Sync + 'static,
+        app_account: Option<String>,
+    ) -> Self {
+        Keys {
+            app: Box::new(app),
+            own: Box::new(own),
+            app_account,
+            read: Mutex::default(),
+        }
     }
-    serde_json::from_slice(&out.stdout)
-        .map(Some)
-        .map_err(|_| SecretError("the shared keychain item is not readable".into()))
+
+    fn read_app(&self, key: &str) -> Result<Option<String>, SecretError> {
+        let mut read = self.read.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(known) = read.get(key) {
+            return Ok(known.clone());
+        }
+        let value = self.app.get(key)?;
+        read.insert(key.to_owned(), value.clone());
+        Ok(value)
+    }
+
+    /// Saves (`Some`) or removes the check's own sign-in: in this process only with
+    /// `app_account`, and never any other key.
+    fn change(&self, account: &str, value: Option<&str>) -> Result<(), SecretError> {
+        if account != ACCOUNT {
+            return Err(SecretError("the check changes only its own sign-in".into()));
+        }
+        match (&self.app_account, value) {
+            (Some(app), _) => {
+                let mut read = self.read.lock().unwrap_or_else(|p| p.into_inner());
+                read.insert(app.clone(), value.map(str::to_owned));
+                Ok(())
+            }
+            (None, Some(value)) => self.own.set(account, value),
+            (None, None) => self.own.delete(account),
+        }
+    }
 }
 
-impl SecretStore for Keychain {
+impl SecretStore for Keys {
     fn get(&self, account: &str) -> Result<Option<String>, SecretError> {
-        if let (true, Some(app)) = (account == ACCOUNT, app_account()) {
-            if let Some(token) = IN_MEMORY.lock().unwrap_or_else(|p| p.into_inner()).clone() {
-                return Ok(Some(token));
-            }
-            let keys = shared_item()?.unwrap_or(Value::Null);
-            if app.is_empty() {
-                let names: Vec<&String> = keys
-                    .as_object()
-                    .map(|m| m.keys().filter(|k| k.starts_with("google:")).collect())
-                    .unwrap_or_default();
-                println!("app Google accounts in the shared item: {}", names.len());
-                // One Google account: use it, so the Keychain is asked only once.
-                return Ok(match names.as_slice() {
-                    [only] => keys[only.as_str()].as_str().map(str::to_owned),
-                    _ => None,
-                });
-            }
-            if !app.starts_with("google:") {
-                return Ok(None);
-            }
-            return Ok(keys[app.as_str()].as_str().map(str::to_owned));
+        match &self.app_account {
+            Some(app) if account == ACCOUNT => self.read_app(app),
+            None if account == ACCOUNT => self.own.get(account),
+            _ => self.read_app(account),
         }
-        let out = Command::new("security")
-            .args(["find-generic-password", "-s", SERVICE, "-a", account, "-w"])
-            .output()
-            .map_err(|e| SecretError(e.to_string()))?;
-        if out.status.success() {
-            return Ok(Some(
-                String::from_utf8_lossy(&out.stdout).trim_end().to_owned(),
-            ));
-        }
-        // The app keeps all of a service's keys in one item (hyperme-platform's keychain.rs);
-        // macOS may ask once before this tool may read it.
-        let Some(keys) = shared_item()? else {
-            return Ok(None);
-        };
-        Ok(keys[account].as_str().map(str::to_owned))
     }
 
     fn set(&self, account: &str, value: &str) -> Result<(), SecretError> {
-        // With APP_ACCOUNT nothing is ever written to the Keychain.
-        if app_account().is_some() {
-            if account == ACCOUNT {
-                *IN_MEMORY.lock().unwrap_or_else(|p| p.into_inner()) = Some(value.to_owned());
-            }
-            return Ok(());
-        }
-        let status = Command::new("security")
-            .args([
-                "add-generic-password",
-                "-U",
-                "-s",
-                SERVICE,
-                "-a",
-                account,
-                "-w",
-                value,
-            ])
-            .output()
-            .map_err(|e| SecretError(e.to_string()))?
-            .status;
-        status
-            .success()
-            .then_some(())
-            .ok_or_else(|| SecretError("could not save to the keychain".to_owned()))
+        self.change(account, Some(value))
     }
 
     fn delete(&self, account: &str) -> Result<(), SecretError> {
-        // With APP_ACCOUNT nothing is ever deleted from the Keychain.
-        if app_account().is_some() {
-            if account == ACCOUNT {
-                *IN_MEMORY.lock().unwrap_or_else(|p| p.into_inner()) = None;
-            }
-            return Ok(());
-        }
-        let _ = Command::new("security")
-            .args(["delete-generic-password", "-s", SERVICE, "-a", account])
-            .output();
-        Ok(())
+        self.change(account, None)
     }
+}
+
+/// The keys on a Mac, through the app's own [`KeychainStore`]; none elsewhere.
+///
+/// [`KeychainStore`]: hyperme_platform::keychain::KeychainStore
+fn main_keys() -> Option<Keys> {
+    #[cfg(target_os = "macos")]
+    {
+        use hyperme_platform::keychain::KeychainStore;
+        Some(Keys::new(
+            KeychainStore::with_service("ai.hyperme.connector").read_only(),
+            KeychainStore::with_service("ai.hyperme.livecheck.google"),
+            app_account(),
+        ))
+    }
+    #[cfg(not(target_os = "macos"))]
+    None
 }
 
 /// The Mac's zone for the pull window; Madrid in winter.
@@ -592,7 +561,7 @@ async fn view_url(
     println!("  B: https://mail.google.com/mail/u/<n>/#all/{id}");
 }
 
-async fn finish(oauth: &OAuthClient, store: &Keychain, mail: &MemoryMail) {
+async fn finish(oauth: &OAuthClient, store: &Keys, mail: &MemoryMail) {
     if std::env::var("REVOKE").is_ok_and(|v| v == "1") {
         match setup::disconnect(oauth, store, mail, ACCOUNT).await {
             Ok(()) => println!("\ndisconnect (revoke + keychain): yes"),
@@ -717,7 +686,7 @@ fn test_event_args(raw: &str) -> Result<Value, String> {
 async fn calendar_write(
     which: &str,
     google: &hyperme_core::registry::Connector,
-    store: Arc<Keychain>,
+    store: Arc<Keys>,
     oauth: Arc<OAuthClient>,
     keep: bool,
 ) {
@@ -949,15 +918,19 @@ async fn main() {
         ];
         let other = OTHER_MODES.iter().any(|v| std::env::var(v).is_ok());
         let app = app_account().unwrap_or_default();
-        if std::env::var("PROBE").as_deref() != Ok("1")
-            || other
-            || !(app.is_empty() || app.starts_with("google:"))
-        {
-            println!("APP_ACCOUNT runs only with PROBE=1, alone, for a google: account");
+        if std::env::var("PROBE").as_deref() != Ok("1") || other || !app.starts_with("google:") {
+            println!("APP_ACCOUNT runs only with PROBE=1, alone, and names a google: account");
             return;
         }
     }
-    let store = Arc::new(Keychain);
+    let Some(keys) = main_keys() else {
+        println!("this check reads the macOS Keychain: run it on a Mac");
+        return;
+    };
+    println!(
+        "reading the app's sign-ins (read-only); macOS may ask to allow it: answer its dialog"
+    );
+    let store = Arc::new(keys);
     let oauth = Arc::new(setup::oauth_client(&google, &*store).expect("client in the keychain"));
     println!("client in keychain: yes");
 
@@ -1354,7 +1327,95 @@ impl hyperme_core::tasks::TaskStore for NoTasks {
 
 #[cfg(test)]
 mod tests {
-    use super::test_event_args;
+    use std::sync::Arc;
+
+    use super::*;
+
+    /// A store that keeps every call; its values are invented.
+    #[derive(Default)]
+    struct Fake {
+        items: Mutex<BTreeMap<String, String>>,
+        calls: Mutex<Vec<String>>,
+    }
+
+    impl Fake {
+        fn with(items: &[(&str, &str)]) -> Arc<Self> {
+            let fake = Fake::default();
+            *fake.items.lock().unwrap() = items
+                .iter()
+                .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+                .collect();
+            Arc::new(fake)
+        }
+
+        fn calls(&self) -> Vec<String> {
+            self.calls.lock().unwrap().clone()
+        }
+    }
+
+    struct Shared(Arc<Fake>);
+
+    impl SecretStore for Shared {
+        fn get(&self, account: &str) -> Result<Option<String>, SecretError> {
+            self.0.calls.lock().unwrap().push(format!("get {account}"));
+            Ok(self.0.items.lock().unwrap().get(account).cloned())
+        }
+
+        fn set(&self, account: &str, value: &str) -> Result<(), SecretError> {
+            self.0.calls.lock().unwrap().push(format!("set {account}"));
+            let mut items = self.0.items.lock().unwrap();
+            items.insert(account.to_owned(), value.to_owned());
+            Ok(())
+        }
+
+        fn delete(&self, account: &str) -> Result<(), SecretError> {
+            let mut calls = self.0.calls.lock().unwrap();
+            calls.push(format!("delete {account}"));
+            self.0.items.lock().unwrap().remove(account);
+            Ok(())
+        }
+    }
+
+    /// Issue 1277: the check reads the app's entry, once for each key, and keeps its own sign-in
+    /// in its own entry.
+    #[test]
+    fn the_apps_entry_is_only_read() {
+        let app = Fake::with(&[("google-client", "client"), (ACCOUNT, "not this one")]);
+        let own = Fake::default().into();
+        let keys = Keys::new(Shared(Arc::clone(&app)), Shared(Arc::clone(&own)), None);
+        for _ in 0..2 {
+            let client = keys.get("google-client").unwrap();
+            assert_eq!(client.as_deref(), Some("client"));
+        }
+        assert_eq!(keys.get(ACCOUNT).unwrap(), None);
+        keys.set(ACCOUNT, "token").unwrap();
+        assert_eq!(keys.get(ACCOUNT).unwrap().as_deref(), Some("token"));
+        keys.delete(ACCOUNT).unwrap();
+        assert!(keys.set("google-client", "x").is_err());
+        assert!(keys.delete("google-client").is_err());
+        assert_eq!(app.calls(), ["get google-client"]);
+        assert!(own.items.lock().unwrap().is_empty());
+        assert_eq!(own.calls().len(), 4, "{:?}", own.calls());
+    }
+
+    /// With `APP_ACCOUNT` the app's own grant is used, and nothing is written or deleted anywhere.
+    #[test]
+    fn an_app_account_changes_nothing() {
+        let app = Fake::with(&[("google:personal", "grant")]);
+        let own = Fake::default().into();
+        let keys = Keys::new(
+            Shared(Arc::clone(&app)),
+            Shared(Arc::clone(&own)),
+            Some("google:personal".to_owned()),
+        );
+        assert_eq!(keys.get(ACCOUNT).unwrap().as_deref(), Some("grant"));
+        keys.set(ACCOUNT, "rotated").unwrap();
+        assert_eq!(keys.get(ACCOUNT).unwrap().as_deref(), Some("rotated"));
+        keys.delete(ACCOUNT).unwrap();
+        assert_eq!(keys.get(ACCOUNT).unwrap(), None);
+        assert_eq!(app.calls(), ["get google:personal"]);
+        assert!(own.calls().is_empty());
+    }
 
     #[test]
     fn test_event_args_refuse_guests() {
