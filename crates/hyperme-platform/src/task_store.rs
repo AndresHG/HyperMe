@@ -232,7 +232,7 @@ const MIGRATIONS: &[&str] = &[
         ended_ms       INTEGER,
         started_by     TEXT    NOT NULL,
         language       TEXT    NOT NULL,
-        stays_on_mac   INTEGER NOT NULL,
+        cleanup        TEXT    NOT NULL,
         title          TEXT,
         title_by       TEXT,
         reading        INTEGER,
