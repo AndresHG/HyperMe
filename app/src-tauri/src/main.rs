@@ -1456,4 +1456,13 @@ mod tests {
         assert!(close.contains("dismiss_card_when("));
         assert!(close.contains("pill::shows_command(shared.card.card(), serial)"));
     }
+
+    /// #1361 AC-6: the done card's clock closes only the card it saw, under the lock that changes
+    /// the panel, so never an alert or another command's card.
+    #[test]
+    fn ac6_1361_the_clock_closes_only_what_it_saw() {
+        let watch = body(include_str!("runtime.rs"), "fn watch_done_card(");
+        assert!(watch.contains("settle_when(app, |shared| !shared.busy && card(shared) =="));
+        assert!(!watch.contains("settle(&app)") && !watch.contains("settle(app)"));
+    }
 }

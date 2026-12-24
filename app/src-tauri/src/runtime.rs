@@ -3029,6 +3029,15 @@ fn watch_done_card(app: &AppHandle, serial: u64) {
         let close = |app: &AppHandle, as_seen: DoneCard| {
             settle_when(app, |shared| !shared.busy && card(shared) == as_seen);
         };
+        // Lets the keys go while this card is on the panel; whether it held them.
+        let release = |app: &AppHandle| {
+            let mut shared = lock(app);
+            let mine = card(&shared) != DoneCard::Gone && shared.card.keys().holding();
+            if mine {
+                shared.card.keys().let_go();
+            }
+            mine
+        };
         let (mut time, line) = TimeLeft::new(UNDO_FOR, now(&app, false, false));
         tell(&app, line);
         let mut dictations = first.dictations;
@@ -3040,6 +3049,7 @@ fn watch_done_card(app: &AppHandle, serial: u64) {
                 DoneCard::Up => {}
                 // Nothing left to offer: it stays only as long as an Undo may take.
                 DoneCard::LeftBehind => {
+                    release(&app);
                     if over_since.get_or_insert_with(Instant::now).elapsed() >= UNDO_FOR {
                         close(&app, DoneCard::LeftBehind);
                     }
@@ -3053,23 +3063,14 @@ fn watch_done_card(app: &AppHandle, serial: u64) {
             let before = missed.then(|| time.ask(now(&app, true, seen.awaited)));
             let answer = time.ask(now(&app, seen.dictating, seen.awaited));
             if answer.next == Next::Leave {
+                release(&app);
                 close(&app, DoneCard::Up);
                 // Still up only when a dictation began just now: its end is waited for.
                 tokio::time::sleep(BUSY_POLL).await;
                 continue;
             }
-            if answer.let_keys_go || before.is_some_and(|b| b.let_keys_go) {
-                let released = {
-                    let mut shared = lock(&app);
-                    let mine = card(&shared) == DoneCard::Up && shared.card.keys().holding();
-                    if mine {
-                        shared.card.keys().let_go();
-                    }
-                    mine
-                };
-                if released {
-                    let _ = events::CardKeys("click".to_owned()).emit_to(&app, PILL);
-                }
+            if (answer.let_keys_go || before.is_some_and(|b| b.let_keys_go)) && release(&app) {
+                let _ = events::CardKeys("click".to_owned()).emit_to(&app, PILL);
             }
             if let Some(line) = answer.line {
                 tell(&app, line);
