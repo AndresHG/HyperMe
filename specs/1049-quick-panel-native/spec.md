@@ -480,7 +480,7 @@ unless replaced here (section 12).
   renderer there reuses them (section 7.5).
 - R-17. The web quick sheet (`QuickSheet.svelte`, its `sheet-key`, `ask-*` events and its own
   styles) shall be removed one version after the native panel is on for everyone: 0.3.5 turns it on
-  and keeps the web sheet's code as the way back, 0.3.6 removes it
+  and keeps the web sheet's code as the way back, 0.4 removes it
   ([#1379](https://github.com/AndresHG/hyperme/issues/1379)). *(Coordinator, 24 December 2026;
   before, both were in one release.)* Until then it stays as it is, with no new work, and is never
   drawn while the native panel is on. Kept after it: the pill, the cards and the Draft panel in the
@@ -494,7 +494,7 @@ unless replaced here (section 12).
   For the installed app: quit it, then `open --env HYPERME_NATIVE_PANEL=0 -a HyperMe`; it lasts until
   you quit and open the app yourself; a restart by the app itself keeps it. Hyper's place and the
   panel's remembered size are kept either way. Where the native bubble could not be built the web
-  sheet opens, so nobody is left with no panel. The switch goes with the web sheet in 0.3.6 (R-17). *(Coordinator, 24 December 2026; until 0.3.5 the panel was
+  sheet opens, so nobody is left with no panel. The switch goes with the web sheet in 0.4 (R-17). *(Coordinator, 24 December 2026; until 0.3.5 the panel was
   on only with the value `1`.)*
 
 ### Budgets
@@ -895,7 +895,7 @@ it. The live drag never shrinks the panel, so its place while it shrinks is held
   e2e::no_web_sheet_with_the_native_panel, e2e::web_sheet_keeps_its_tab_and_waiting,
   e2e::panel_after_an_update_from_0_3_4, e2e::the_old_panel_opens_on_the_installed_app,
   live::budgets]
-- AC-16a (R-17; 0.3.6, #1379): no `QuickSheet.svelte`, `sheet-key` or `ask-*` event remains in the
+- AC-16a (R-17; 0.4, #1379): no `QuickSheet.svelte`, `sheet-key` or `ask-*` event remains in the
   web page and no `HYPERME_NATIVE_PANEL` in the code, the rig or the workflows, while `.sheet-frame`
   and the Draft panel's tests still pass. [job: web sheet removed]
 - AC-17 (taste, P3): the owner judges the motion (open, hop, grown row) in one batch, from the
@@ -932,7 +932,7 @@ checks are green.
 | 5 | **Chat and the ask box**: the Chat tab (thread, New, "Older chats in HyperMe"), focus, Esc in the box told apart from ⌘Tab (a second Esc closes the panel), dictation into the box, ↵ phases, streaming, command cards, links, the opening tab | AC-7 (Chat, `e2e::panel_opens_on_the_right_tab`), AC-9, AC-10, AC-10a |
 | 6 | **Resize, hop and shrink, screens**. Right after it, each in its own pull request: the hop of a panel whose side is too small to use ([#1239](https://github.com/AndresHG/hyperme/issues/1239)), and the open, close, tab segment and tab content motions with the Chat tab's approved image while it is listening ([#1243](https://github.com/AndresHG/hyperme/issues/1243)). Open fault: the hop with Reduce motion is often not drawn, until a recording shows it cured (#1243) | AC-5, AC-6 and AC-11 in full |
 | 7 | **The switch**, not before the Chat tab's listening image is approved and merged (#1243): the native panel on for everyone in 0.3.5, the web sheet's code kept as the way back (R-17a), budgets recorded, the look approved, the theme file and DESIGN.md updated (hover growth as the owner's exception, #683) | AC-12 to AC-17 |
-| 8 | **The removal**, in 0.3.6 (#1379): the web sheet and `HYPERME_NATIVE_PANEL` gone (R-17) | AC-16a |
+| 8 | **The removal**, in 0.4 (#1379): the web sheet and `HYPERME_NATIVE_PANEL` gone (R-17) | AC-16a |
 
 Slice 2's Mac mutants runs left mutants alive in code only the running app reaches (issue 1107).
 Each row there names the slice, 3 to 6, whose check catches it; each slice closes its rows in its
@@ -1015,7 +1015,7 @@ It is three months later and this failed. Why?
 | The panel lagged behind Hyper or jumped during a drag on his Mac | Child window, measured per frame on the runner before any rows are built (slice 0), AC-6; a fallback path |
 | It flickered from side to side as Hyper crossed the middle | Keeps its side while it fits; hops only when forced; 400 ms before it may hop back (R-7), AC-5 |
 | The native panel drifted from Home's look | Generated tokens (R-3), the design pass on machine captures (AC-12), the same data structs |
-| Two panels lived on: the web sheet kept for safety and both went stale | It is kept for one version only, with no new work on it, and never drawn beside the native one (R-17, R-17a); 0.3.6 removes it (#1379, AC-16a) |
+| Two panels lived on: the web sheet kept for safety and both went stale | It is kept for one version only, with no new work on it, and never drawn beside the native one (R-17, R-17a); 0.4 removes it (#1379, AC-16a) |
 | The panel grew into a second Home | The five tests of section 4.2; ten rows, then "n more in HyperMe" |
 | Swift started deciding things and Rust and Swift disagreed | Swift draws and reports only (R-2); geometry from Rust even mid-drag (R-4); golden model files on both sides (AC-3) |
 | The ask box stole focus, or lost its cursor after a few opens | R-1, AC-9 |

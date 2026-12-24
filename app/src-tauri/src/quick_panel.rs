@@ -273,7 +273,7 @@ pub fn decode(kind: u8, bytes: &[u8]) -> Result<PanelEvent, Refused> {
 #[cfg(target_os = "macos")]
 pub const TITLE: &str = "Quick panel";
 
-/// R-17a: the environment variable whose `0` brings the web sheet back, until 0.3.6 removes both.
+/// R-17a: the environment variable whose `0` brings the web sheet back, until 0.4 removes both.
 #[cfg(target_os = "macos")]
 pub const SWITCH: &str = "HYPERME_NATIVE_PANEL";
 

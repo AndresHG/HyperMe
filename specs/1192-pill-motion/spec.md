@@ -1019,7 +1019,7 @@ Master never breaks between slices [H-C2, I-A6, I-C5, J-A5, J-C9]:
     (`POST /rig/bubble-drop/<place>`), opens the sheet (`/rig/shortcut`), and presses the dictation key
     through the rig's input seam (spec 671), where the recording pill is a `Switch`. The run sets
     `HYPERME_NATIVE_PANEL=0`, so the web sheet opens: with the native quick panel, the default from 0.3.5,
-    there is no sheet switch to measure. This case is therefore run and recorded before 0.3.6 removes the
+    there is no sheet switch to measure. This case is therefore run and recorded before 0.4 removes the
     web sheet, `HYPERME_NATIVE_PANEL` and this case with them (spec 1049's slice 8, #1379; coordinator,
     24 December 2026 [M-A8]). The same presses run
     from rest. It records key-down to `pill_drawn` in ms, at least 10 pairs, and fails when the median over

@@ -113,7 +113,7 @@ finish() {
 # with eight more tasks for today: twelve rows. `panel-http` is `panel` with the event's meeting
 # link on plain http:// (rig/google/panel-http.toml), which Join refuses (7.6's red line).
 # `websheet` is `panel` launched with HYPERME_NATIVE_PANEL=0: the web quick sheet, the way back
-# until 0.3.6 removes it. `update`, no press and no Google account: its test leaves the folder as
+# until 0.4 removes it. `update`, no press and no Google account: its test leaves the folder as
 # 0.3.4 did and starts the app again, as an update does. `empty`, no press and no Google account: To do has
 # nothing (AC-7's empty line). `dayturn`, no press, no Google account and one overdue task, with
 # the day starting 3 to 4 minutes after the scenario is written (the header's date turn).

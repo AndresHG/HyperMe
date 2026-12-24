@@ -9,7 +9,7 @@ pull request.
 The native panel is the quick panel on macOS whenever the native bubble is active, unless the app
 starts with `HYPERME_NATIVE_PANEL=0` (`quick_panel::enabled()`, read once). Then, or with no native
 bubble, everything is as before slice 2: a click on Hyper and ⌥Space open the web sheet, and a drag
-closes it. The end to end and live jobs set nothing, but where they check the web sheet. 0.3.6
+closes it. The end to end and live jobs set nothing, but where they check the web sheet. 0.4
 removes the web sheet and the variable (R-17).
 
 ## Coordinates and sides
