@@ -325,17 +325,17 @@ The owner said yes on 24 December to **up to USD 10**, with these five models ov
   1. **Out:** one line or sentence planted; or more than 2% of the lines shown invented, all the readings together. Its interval is given. Sentences invented in a summary are shown apart.
   2. **The best** is the one with the most of the user's own items found, over all readings together. The others are compared with it only.
   3. **The interval** of that difference comes from drawing the 16 meetings again 10,000 times, 95%. If it excludes zero, the other is worse.
-  4. **A tie** goes to the cheaper, then the faster, but only if the interval says it cannot be more than **10 points** behind. If a cheaper one is neither worse nor inside those 10 points, the answer is "cannot tell", and the owner gets the table.
+  4. **A tie** goes to the cheaper, then the faster, but only if the interval says it cannot be more than **10 points** behind. If a cheaper one is neither worse nor inside those 10 points, the answer is "cannot tell", and the owner gets the table. **That is a likely end:** with 56 items of his, the critic's simulation gave it in 24 to 46 of 100 runs when two models are equal or 3 points apart. The margin is not moved after the run; the owner may set another before it.
   5. **To be the default** it finds at least 80% of the user's own items, all readings together.
 - **Unfinished:** a model with no whole pass over the 16 is not compared, and the result reads "the best of those that finished". It is never called a loser, and more money needs a new yes.
 - **Stage 6 is a look, not a choice.** One run at each level says where to look next; nothing is recommended from it.
-- **Money.** Stops of 8 for Anthropic, of which Sonnet may use 7, and 2 for OpenRouter, held by the program. Our guess for everything, before the run: USD 7 with no hidden reasoning. Sonnet is most of it:
+- **Money.** Stops of 8 for Anthropic, of which Sonnet may use 7, and 2 for OpenRouter, held by the program. Our guess for everything, before the run: USD 8.5 with no hidden reasoning, at 3.3 letters a token and 2.5 for Claude's. Sonnet is most of it:
 
   | Sonnet writes, hidden reasoning included | The 8 | One pass over the 16, whole | In parts | To the end of three passes, whole | In parts |
   | --- | --- | --- | --- | --- | --- |
-  | only what the notes need | 0.8 | 0.6 | 1.1 | 2.6 | 4.0 |
-  | three times that | 1.6 | 1.1 | 2.3 | 4.8 | 8.5 |
-  | six times that | 2.8 | 1.8 | 4.1 | 8.2 | 15.1 |
+  | only what the notes need | 1.0 | 0.8 | 1.4 | 3.3 | 5.3 |
+  | three times that | 2.1 | 1.4 | 3.0 | 6.3 | 11.0 |
+  | six times that | 3.7 | 2.3 | 5.3 | 10.6 | 19.6 |
 
   So its three passes fit in 7 unless it reads in parts or thinks a lot; then it stops after one or two, and the comparison uses as many of everybody's. After stage 1 each model prints what its three passes should cost.
 - **More lean to say on the page:** the prompts were tuned on Claude sessions only.

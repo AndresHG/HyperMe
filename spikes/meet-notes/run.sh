@@ -5,7 +5,7 @@
 #   run.sh report the numbers of what there is
 # The keys are typed into the program and stay in its memory: in no argument, variable, file or keychain.
 set +x +a -u
-unset CDPATH PYTHONPATH PYTHONHOME PYTHONSTARTUP
+unset CDPATH PYTHONPATH PYTHONHOME PYTHONSTARTUP SSLKEYLOGFILE
 cd "$(dirname "$0")" || exit 1
 what=${1-run}
 [ "$what" = run ] && caffeinate -i -w $$ &   # keeps the Mac from sleeping until this ends

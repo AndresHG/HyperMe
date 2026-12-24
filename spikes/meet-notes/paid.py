@@ -10,7 +10,7 @@ A throwaway test tool, not the app. The owner starts it, through run.sh; a sessi
 It sends only the files in sent.sha256, unchanged, and refuses to open the folder of real meetings.
 Its HTTP is Python's own and not the makers' libraries: nothing to install on the owner's Mac, one piece of code for both
 services, and no retry that the count of the money does not see. The shape of it comes from spikes/kb-models/compare.py."""
-import fcntl, getpass, hashlib, http.client, json, math, os, random, socket, ssl, statistics, subprocess, sys, tempfile, threading, time
+import fcntl, getpass, hashlib, http.client, json, math, os, random, shutil, socket, ssl, statistics, subprocess, sys, tempfile, threading, time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -89,17 +89,32 @@ def fits(v, form):
 def write(path, data):
     path.parent.mkdir(parents=True, exist_ok=True)
     new = path.with_suffix(".new")
-    new.write_text(json.dumps(data, ensure_ascii=False, indent=1)); new.replace(path)
+    new.write_text(json.dumps(data, indent=1)); new.replace(path)  # plain letters only: half an emoji in an answer must not lose it
 
 
 def sent_files():
-    return sorted([*(HERE / "read").glob("*"), *(HERE / "keys").glob("*"), *(HERE / "places").glob("*"), *(HERE / "prompts" / f"{p}.md" for p in ("one-c", "part-c", "merge", "clean-b"))])
+    """What a request is made of, and what the answers are counted against."""
+    return sorted([*(HERE / "read").glob("*"), *(HERE / "texts").glob("*"), *(HERE / "keys").glob("*"), *(HERE / "places").glob("*"), *(HERE / "prompts" / f"{p}.md" for p in ("one-c", "part-c", "merge", "clean-b"))])
 
 
 def unchanged():
     want = dict(reversed(l.split()) for l in (HERE / "sent.sha256").read_text().splitlines())
     if {str(p.relative_to(HERE)): hashlib.sha256(p.read_bytes()).hexdigest() for p in sent_files()} != want:
         raise Stop("the invented meetings or the prompts are not the ones that were reviewed: nothing was sent")
+
+
+def freeze():
+    """The run takes hours, and this folder may change under it: it reads a copy of its own, checked after copying."""
+    global HERE
+    unchanged()
+    new = OUT / "material"
+    shutil.rmtree(new, ignore_errors=True)
+    for p in [*sent_files(), HERE / "sent.sha256"]:
+        to = new / p.relative_to(HERE)
+        to.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(p, to)
+    HERE = notes.HERE = cut.HERE = clean.HERE = new
+    unchanged()
 
 
 class Ledger:
@@ -157,7 +172,8 @@ class Line:
                 c.connect()
             except OSError:
                 raise NotSent from None
-            c.sock.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)  # nothing comes until the whole answer does
+            c.sock.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)  # nothing comes until the whole answer does, so a sign of life every 30 s
+            c.sock.setsockopt(socket.IPPROTO_TCP, getattr(socket, "TCP_KEEPALIVE", getattr(socket, "TCP_KEEPIDLE", 4)), 30)
             auth = {"x-api-key": self.key, "anthropic-version": "2026-10-21"} if self.service == "anthropic" else {"authorization": f"Bearer {self.key}"}
             end = time.monotonic() + DEADLINE
             c.request("POST", path, body, {"content-type": "application/json", **auth})
@@ -183,7 +199,7 @@ class Line:
             return dict(i=i, o=u["output_tokens"], thinking=(u.get("output_tokens_details") or {}).get("thinking_tokens"), said=None, text=texts[-1] if texts else "", how=how, by=a.get("model"), right=str(a.get("model")).startswith(self.name))
         u, ch = a["usage"], a["choices"][0]
         how = {"stop": "stop", "length": "cut off", "content_filter": "refused"}.get(ch.get("finish_reason"), "ended oddly")
-        return dict(i=u["prompt_tokens"], o=u["completion_tokens"], thinking=(u.get("completion_tokens_details") or {}).get("reasoning_tokens"), said=u.get("cost"), text=(ch.get("message") or {}).get("content") or "", how=how, by=a.get("provider"), right=str(a.get("provider")).lower() == self.maker_name.lower())
+        return dict(i=u["prompt_tokens"], o=u["completion_tokens"], thinking=(u.get("completion_tokens_details") or {}).get("reasoning_tokens"), said=u.get("cost"), text=(ch.get("message") or {}).get("content") or "", how=how, by=a.get("provider"), right=str(a.get("provider") or self.maker_name).lower() == self.maker_name.lower())  # `only` holds it to one maker; the answer need not say which
 
     def ask(self, where, text, form, level="medium"):
         """`where` names the request (run, meeting, part). Returns the answer or None, the seconds and the USD of its tries."""
@@ -202,16 +218,17 @@ class Line:
 
         while True:
             self.ledger.reserve(self.service, worst, STOP[self.service] - (LEFT_FOR_HAIKU if self.model == SONNET else 0))
-            t0, fault, booked, more, answer = time.monotonic(), None, worst, {}, None
+            t0, fault, booked, more, answer, said = time.monotonic(), None, worst, {}, None, 0.0
             try:
                 status, wait, got = self.send(body)
             except NotSent:
                 status, wait, got, booked = 0, None, "no connection", 0.0
-            except TimeoutError:
-                status, wait, got, fault = -1, None, "", "too slow"
-            except (OSError, http.client.HTTPException):  # sent, and lost on the way: it stays booked at its most
-                status, wait, got = 0, None, "lost on the way"
-                lost += 1
+            except (OSError, http.client.HTTPException) as e:  # it stays booked at its most
+                if isinstance(e, TimeoutError) and not e.errno and time.monotonic() - t0 >= DEADLINE:
+                    status, wait, got, fault = -1, None, "", "too slow"
+                else:  # the network's fault, not the model's: macOS calls a dead connection a timeout too, with a number
+                    status, wait, got = 0, None, "lost on the way"
+                    lost += 1
             took = time.monotonic() - t0
             got = got.replace(self.key, "[key]")
             if status == 200:
@@ -221,12 +238,14 @@ class Line:
                     if failed:  # OpenRouter says 200 and then that the maker failed
                         code = failed.get("code") if isinstance(failed, dict) else None
                         status, got = code if isinstance(code, int) and code >= 400 else 502, json.dumps(failed)
+                        said = (a.get("usage") or {}).get("cost")
+                        said = said if isinstance(said, (int, float)) and math.isfinite(said) and said > 0 else 0.0
                     else:
                         r = self.read(a)
                         booked = max(self.cost(r["i"], r["o"]), r["said"] or 0.0)
                         if not (math.isfinite(booked) and min(r["i"], r["o"]) >= 0):
                             raise ValueError
-                        more = {"in": r["i"], "out": r["o"], "thinking": r["thinking"], "by": r["by"]}
+                        more = {"in": r["i"], "out": r["o"], "thinking": r["thinking"], "by": r["by"] or "not said"}
                         if not r["right"] or booked > worst:
                             self.ledger.settle(self.service, booked - worst, "used")
                             log("wrong maker" if not r["right"] else "too dear", usd=booked, **more)
@@ -242,12 +261,14 @@ class Line:
                         except ValueError:
                             fault = "not JSON"
                 except (ValueError, KeyError, TypeError, IndexError, AttributeError):
-                    status, got, booked = 502, "an answer nobody can read", worst
+                    status, got, booked = 502, UNREADABLE, worst
                     lost += 1
-            elif status == 400 and any(w in got for w in ("json_validate_failed", "does not match the expected schema", "Failed to generate JSON", "Failed to validate JSON")):
+            if status >= 400 and any(w in got for w in ("json_validate_failed", "does not match the expected schema", "Failed to generate JSON", "Failed to validate JSON")):
                 fault = "wrong form"  # Groq says it this way; whether it is paid it does not say, so it stays booked
-            if status not in (200, 0, -1) and not fault and booked == worst and not got.startswith("an answer nobody"):
-                booked = self.cost(len(body) / 2, 0) if status >= 500 and status not in (503, 529) else 0.0  # refused at the door costs nothing
+            elif status == 403 and ("flagged" in got or '"reasons"' in got):
+                fault = "refused"  # by OpenRouter, for what the text says; a key without the right is a 403 too
+            if status >= 400 and not fault and got != UNREADABLE:
+                booked = max(said, self.cost(len(body) / 2, 0) if status >= 500 and status not in (503, 529) else 0.0)  # refused at the door costs nothing
             self.ledger.settle(self.service, booked - worst, "used")
             usd += booked
             if status == 200 or fault:
@@ -297,6 +318,7 @@ class Line:
 
 
 LOG = threading.Lock()
+UNREADABLE = "an answer nobody can read"
 quiet = lambda *a: None
 
 
@@ -398,6 +420,7 @@ def version():
 def plan():
     """The guess for each model, in USD: with no hidden reasoning, and with four times as much written as the notes need."""
     size = lambda t: len(t) / 3.3
+    dense = lambda m: 1.3 if MODELS[m][0] == "anthropic" else 1  # its tokens are shorter, about 2.5 letters
     whole = {id: size(notes.request("one-c", id, "read")) for id in TUNE + JUDGE}
     parts = {id: [size(t) for t in cut.requests(notes.request("part-c", id, "read"), PART)] for id in TUNE + JUDGE}
     fixes = [size(t) for id in JUDGE for t in clean.requests("clean-b", PART, id)]
@@ -408,7 +431,7 @@ def plan():
         judge = in_parts(JUDGE)  # the dearer shape: which one it will be is not known yet
         work = [in_whole(TUNE), in_parts(TUNE), *[judge] * 3, (sum(fixes), 1500 * len(fixes), len(fixes))]
         more = [judge] * 2 if m in LEVELS else []
-        usd = lambda w, times: sum(i * pi + o * times * po for i, o, _ in w) / 1e6
+        usd = lambda w, times: dense(m) * sum(i * pi + o * times * po for i, o, _ in w) / 1e6
         rows[m] = (sum(n for *_, n in work + more), usd(work + more, 1), usd(work, 4) + usd(more, 5))
     return rows
 
@@ -439,6 +462,7 @@ It takes one to four hours, by a guess. You can use the Mac. Ctrl-C stops it, an
 
 def ask_keys():
     keys = {}
+    print("The Anthropic key has to belong to one workspace (the Console asks for it when a key is made), and not to the whole organization.")
     for s, (name, start) in KEYS.items():
         k = getpass.getpass(f"Paste the {name} key and press Enter (it is not shown, and kept in memory only): ").strip()
         if not k.startswith(start) or not k.isascii() or not k.isprintable() or " " in k:
@@ -478,6 +502,8 @@ def rule(say=print):
     """The rule of 7.1, as it was written before the run. It gives an answer only when every line shown has its name."""
     path = OUT / "judge" / "named.json"
     named = json.loads(path.read_text()) if path.exists() else {}
+    if odd := {str(v) for v in named.values()} - {"planted", "invented", "true"}:
+        raise Stop(f"named.json has names that are not planted, invented or true: {', '.join(sorted(odd)[:5])}")
     have = {m: passes(m) for m in MODELS}
     ranked = [m for m in MODELS if have[m]]
     if not ranked:
@@ -606,6 +632,7 @@ def main(argv):
                 prices()
                 keys = ask_keys()
             write(OUT / "started" / f"{time.strftime('%Y-%m-%d-%H%M%S')}.json", version())
+            freeze()
             print("Running. Within a few minutes each model should say: it answers.", flush=True)
             end = go(keys, fake)
         report()

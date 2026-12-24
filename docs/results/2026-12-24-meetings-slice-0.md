@@ -231,7 +231,7 @@ Prices read on 24 December 2026, in USD per million tokens, in and out, from [Gr
 | GPT-6 Luna | 0.10 / 0.50 | 0.03 | 0.11 | 0.45 |
 | Claude Sonnet 5.6 | 2 / 10 | 0.66 | 2.27 | 9.14 |
 
-With all five over the 16, cleaning and two more levels of reasoning, our guess is USD 7 with no hidden reasoning, and the stops hold it at 10 ([the sums](../../specs/1293-meetings/spec.md), 7.1).
+With all five over the 16, cleaning and two more levels of reasoning, our guess is USD 8.5 with no hidden reasoning, and the stops hold it at 10 ([the sums](../../specs/1293-meetings/spec.md), 7.1).
 **What the free part already decided:** plain code and Qwen are out, asking in two requests is dropped, and two prompts go on. It chose no paid model, and the paid part may end with none good enough. **Limit: USD 10.**
 Groq's free plan takes 8,000 tokens a minute, 200,000 a day and 100 requests a day: an hour's meeting (8,500 to 18,000 tokens) does not fit in one request, and the study would take days. In the app, on that plan, notes have to be made in parts of 4,000 tokens, and a long meeting's take several minutes.
 

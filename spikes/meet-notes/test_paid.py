@@ -1,5 +1,5 @@
 """python3 -B -m unittest test_paid   No key, no money: both services are played on this Mac (stand_in.py)."""
-import json, tempfile, unittest
+import contextlib, io, json, tempfile, unittest
 from pathlib import Path
 import paid, stand_in
 
@@ -11,6 +11,7 @@ said = lambda t: None
 class Paid(unittest.TestCase):
     def setUp(self):
         self.old = {k: getattr(paid, k) for k in ("OUT", "TUNE", "JUDGE", "STOP", "DEADLINE", "MODELS", "HERE")}
+        self.here = paid.notes.HERE
         paid.OUT, paid.TUNE, paid.JUDGE = Path(tempfile.mkdtemp()), ["T1", "T3"], ["T2", "T7"]  # T meetings stand for the 16: nobody reads those here
         stand_in.Service.hook, stand_in.Service.seen = None, []
         self.port = stand_in.start()
@@ -18,6 +19,7 @@ class Paid(unittest.TestCase):
 
     def tearDown(self):
         [setattr(paid, k, v) for k, v in self.old.items()]
+        paid.notes.HERE = paid.cut.HERE = paid.clean.HERE = self.here
 
     def line(self, model="claude-haiku-5-5"):
         return paid.Line(model, KEYS[paid.MODELS[model][0]], self.ledger, self.port)
@@ -79,8 +81,59 @@ class Paid(unittest.TestCase):
         self.assertIsNone(self.ask(part="2")[0]); self.assertEqual(len(stand_in.Service.seen), 4)
 
     def test_a_form_that_groq_refuses_is_a_failure_and_not_the_end(self):
-        self.hook(lambda s, b: (400, {}, {"error": {"code": 400, "message": "json_validate_failed"}}), None)
-        self.assertIsNotNone(self.ask("gpt-oss-20b")[0])
+        for n, (status, code) in enumerate(((400, 400), (200, 400), (200, 502), (502, 502))):
+            self.hook(lambda s, b: (status, {}, {"error": {"code": code, "message": "Generated JSON does not match the expected schema."}}), None)
+            self.assertIsNotNone(self.ask("gpt-oss-20b", str(n))[0])
+            self.assertEqual(len(stand_in.Service.seen), 2 * (n + 1))
+
+    def test_a_flagged_text_is_a_refusal_and_a_key_without_rights_is_the_end(self):
+        flagged = lambda s, b: (403, {}, {"error": {"code": 403, "message": "input was flagged", "metadata": {"reasons": ["x"]}}})
+        self.hook(flagged, flagged)
+        self.assertIsNone(self.ask("gpt-6-luna")[0])
+        self.hook(lambda s, b: (403, {}, {"error": {"code": 403, "message": "no permission"}}))
+        self.assertRaises(paid.Stop, self.ask, "gpt-6-luna", "2")
+
+    def test_an_answer_that_does_not_say_its_maker_is_kept(self):
+        self.hook(lambda s, b: (200, {}, {k: v for k, v in stand_in.good(s, b).items() if k != "provider"}))
+        self.assertIsNotNone(self.ask("gpt-6-luna")[0])
+
+    def test_half_an_emoji_loses_nothing(self):
+        text = json.dumps({"decisions": [{"what": "\ud83d", "quote": "a", "at": "00:01"}], "open": []})
+        self.hook(lambda s, b: (200, {}, stand_in.good(s, b, content=[{"type": "text", "text": text}])))
+        first = self.ask()
+        self.assertEqual(self.ask(), first); self.assertEqual(len(stand_in.Service.seen), 1)
+
+    def test_a_cost_said_beside_an_error_is_counted(self):
+        self.hook(lambda s, b: (200, {}, {"error": {"code": 502, "message": "x"}, "usage": {"cost": .01}}), None)
+        self.ask("gpt-6-luna")
+        self.assertGreater(self.ledger.total("openrouter"), .01)
+
+    def test_a_dead_connection_is_not_a_slow_model(self):
+        import errno
+        line, real = self.line(), paid.Line.send
+        left = [TimeoutError(errno.ETIMEDOUT, "x"), TimeoutError("x")]
+        def send(me, body):
+            if left:
+                raise left.pop()
+            return real(me, body)
+        paid.Line.send = send
+        try:
+            self.assertIsNotNone(line.ask(("J-1", "T2", "1"), "[00:01] Me: x", FORM)[0])
+        finally:
+            paid.Line.send = real
+        self.assertNotIn("too slow", (paid.OUT / "calls.jsonl").read_text())
+
+    def test_a_run_reads_its_own_copy(self):
+        before = paid.notes.request("one-c", "T1", "read")
+        paid.freeze()
+        self.assertEqual(paid.notes.HERE, paid.OUT / "material")
+        self.assertEqual(paid.notes.request("one-c", "T1", "read"), before)
+        self.assertEqual(set(paid.go(KEYS, self.port, said).values()), {"done"})
+        with contextlib.redirect_stdout(io.StringIO()):
+            paid.report()
+        (paid.OUT / "material" / "read" / "T1.txt").write_text("other")
+        paid.HERE = self.old["HERE"]; paid.freeze()  # a second start copies again
+        self.assertEqual(paid.notes.request("one-c", "T1", "read"), before)
 
     def test_an_answer_by_another_maker_or_model_stops(self):
         self.hook(lambda s, b: (200, {}, stand_in.good(s, b, provider="Other")))
@@ -111,6 +164,7 @@ class Paid(unittest.TestCase):
         paid.DEADLINE = .2
         self.hook(*[lambda s, b: time.sleep(.5)] * 2)
         self.assertIsNone(self.ask()[0])
+        self.assertIn("too slow", (paid.OUT / "calls.jsonl").read_text())
 
     def test_only_the_reviewed_files_are_sent(self):
         paid.unchanged()
@@ -156,6 +210,10 @@ class Paid(unittest.TestCase):
         for name in ("invented", "planted"):
             self.answers({"gpt-oss-20b": (9, .1), "claude-sonnet-5-6": (9, 1.)}, lambda c, l: name if l["what"].startswith("gpt-oss") else "true")
             self.assertEqual(paid.rule(said), "claude-sonnet-5-6")
+
+    def test_a_name_nobody_knows_gives_no_answer(self):
+        self.answers({"gpt-oss-20b": (9, .1)}, lambda c, l: "Invented")
+        self.assertRaises(paid.Stop, paid.rule, said)
 
     def test_an_altered_quote_is_not_shown(self):
         at, _, words = max(paid.notes.turns("T2", "read"), key=lambda t: len(t[2])); w = words.split()
