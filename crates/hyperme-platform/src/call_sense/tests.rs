@@ -1,7 +1,5 @@
 //! AC-10 of specs/1293-meetings, the platform's side, on a scripted Mac.
 
-use std::sync::MutexGuard;
-
 use hyperme_core::call_sense::{AppKey, Since};
 
 use super::*;
@@ -47,7 +45,8 @@ struct Listening(Mac, Option<ObjectId>);
 
 impl Drop for Listening {
     fn drop(&mut self) {
-        self.0.state().listeners.remove(&self.1);
+        let old = self.0.with(|state| state.listeners.remove(&self.1));
+        drop(old);
     }
 }
 
@@ -55,44 +54,40 @@ impl AudioProcesses for Mac {
     type Listener = Listening;
 
     fn now(&self) -> At {
-        self.state().now
+        self.with(|state| state.now)
     }
 
     fn list(&self) -> Result<Vec<ObjectId>, Refusal> {
-        let ids = {
-            let mut state = self.state();
+        let ids = self.with(|state| {
             state.lists += 1;
             if state.list_fails > 0 {
                 state.list_fails -= 1;
                 return Err(Refusal::Failed);
             }
-            state.processes.keys().copied().collect()
-        };
+            Ok(state.processes.keys().copied().collect())
+        })?;
         drop(self.gate.lock().unwrap());
         Ok(ids)
     }
 
     fn who(&self, process: ObjectId) -> Result<Who, Refusal> {
-        let state = self.state();
-        let process = state.processes.get(&process).ok_or(Refusal::Gone)?;
-        Ok(process.who.clone())
+        self.with(|state| {
+            let process = state.processes.get(&process).ok_or(Refusal::Gone)?;
+            Ok(process.who.clone())
+        })
     }
 
     fn uses(&self, process: ObjectId) -> Result<Use, Refusal> {
-        self.state()
-            .processes
-            .get(&process)
-            .ok_or(Refusal::Gone)?
-            .uses
+        self.with(|state| state.processes.get(&process).ok_or(Refusal::Gone)?.uses)
     }
 
     fn listen_to_list(&self, tell: Tell) -> Result<Listening, Refusal> {
-        self.state().listeners.insert(None, tell);
+        self.with(|state| state.listeners.insert(None, tell));
         Ok(Listening(self.clone(), None))
     }
 
     fn listen_to(&self, process: ObjectId, tell: Tell) -> Result<Listening, Refusal> {
-        self.state().listeners.insert(Some(process), tell);
+        self.with(|state| state.listeners.insert(Some(process), tell));
         Ok(Listening(self.clone(), Some(process)))
     }
 }
@@ -107,8 +102,22 @@ impl Mac {
         mac
     }
 
-    fn state(&self) -> MutexGuard<'_, State> {
-        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    /// The only way to the script: it never gives the lock away, so no line can hold it twice.
+    fn with<T>(&self, f: impl FnOnce(&mut State) -> T) -> T {
+        f(&mut self.state.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+
+    fn lists(&self) -> usize {
+        self.with(|state| state.lists)
+    }
+
+    /// Waits until the sensor has read the list once more than `lists` times.
+    fn is_read_after(&self, lists: usize) {
+        let end = Instant::now() + Duration::from_secs(5);
+        while self.lists() == lists {
+            assert!(Instant::now() < end, "the sensor reads");
+            std::thread::yield_now();
+        }
     }
 
     fn add(&self, id: ObjectId, bundle_id: &str) {
@@ -118,11 +127,11 @@ impl Mac {
             ours: id == 1,
         };
         let uses = Ok(Use::default());
-        self.state().processes.insert(id, Process { who, uses });
+        self.with(|state| state.processes.insert(id, Process { who, uses }));
     }
 
     fn set(&self, id: ObjectId, uses: Result<Use, Refusal>) {
-        self.state().processes.get_mut(&id).unwrap().uses = uses;
+        self.with(|state| state.processes.get_mut(&id).unwrap().uses = uses);
     }
 
     /// Sends the notice as macOS would, unless this Mac is deaf.
@@ -131,9 +140,7 @@ impl Mac {
             Notice::Process(id) => Some(id),
             _ => None,
         };
-        let state = self.state();
-        let tell = state.listeners.get(&to).filter(|_| !state.deaf).cloned();
-        drop(state);
+        let tell = self.with(|state| state.listeners.get(&to).filter(|_| !state.deaf).cloned());
         if let Some(tell) = tell {
             tell(notice);
         }
@@ -193,7 +200,7 @@ fn chrome_calls(reading: &Reading) -> bool {
 #[tokio::test]
 async fn the_reading_by_hand_is_the_one_by_notice() {
     let (hears, deaf) = (Mac::quiet(), Mac::quiet());
-    deaf.state().deaf = true;
+    deaf.with(|state| state.deaf = true);
     let (by_notice, by_hand) = (hears.sense(), deaf.sense());
     let (mut noticed, mut checked) = (by_notice.subscribe(), by_hand.subscribe());
     let _meeting = by_hand.check_often();
@@ -217,14 +224,14 @@ async fn the_reading_by_hand_is_the_one_by_notice() {
             mac.notice(Notice::List);
         },
         &|mac| {
-            mac.state().processes.remove(&4);
+            mac.with(|state| state.processes.remove(&4));
             mac.notice(Notice::List);
         },
     ];
     for (step, change) in steps.iter().enumerate() {
         let before = in_use(&noticed.borrow());
         for mac in [&hears, &deaf] {
-            mac.state().now = s(10 * (step as u64 + 1));
+            mac.with(|state| state.now = s(10 * (step as u64 + 1)));
             change(mac);
         }
         let said = until(&mut noticed, |r| in_use(r) != before).await;
@@ -249,7 +256,7 @@ fn letting_go_is_told_by_the_apps_own_notice() {
     watcher.read(&Heard::default(), false);
     assert!(chrome_calls(watcher.senses.reading()));
 
-    mac.state().now = s(60);
+    mac.with(|state| state.now = s(60));
     mac.set(2, Ok(Use::default()));
     let mut heard = Heard::default();
     for notice in [Notice::Process(3), Notice::List, Notice::Process(2)] {
@@ -279,7 +286,7 @@ async fn a_process_that_goes_away_has_let_go() {
     let left = in_use(&said).expect("it can read");
     assert_eq!(left.len(), 1);
     assert_eq!(left[0].0, AppKey::Bundle(PLAYER.to_owned()));
-    assert!(!mac.state().listeners.contains_key(&Some(2)));
+    assert!(!mac.with(|state| state.listeners.contains_key(&Some(2))));
 }
 
 /// AC-10 and rule 4 of tasks.md: one call that fails changes nothing for whoever reads; one that
@@ -292,7 +299,7 @@ async fn one_failure_is_not_told_and_a_lasting_one_is() {
     mac.uses(2, true, false);
     let call = until(&mut readings, chrome_calls).await;
 
-    mac.state().list_fails = 1;
+    mac.with(|state| state.list_fails = 1);
     mac.uses(3, false, true);
     let next = tokio::time::timeout(Duration::from_secs(5), readings.changed()).await;
     next.expect("a reading").expect("the sensor runs");
@@ -322,7 +329,7 @@ async fn an_empty_list_is_not_nobody() {
     let sense = mac.sense();
     let mut readings = sense.subscribe();
     until(&mut readings, nobody).await;
-    mac.state().processes.clear();
+    mac.with(|state| state.processes.clear());
     mac.notice(Notice::List);
     until(&mut readings, |r| matches!(r, Reading::Unreadable { .. })).await;
 }
@@ -364,13 +371,14 @@ async fn it_reads_by_itself_only_during_a_meeting() {
     let mac = Mac::quiet();
     let sense = mac.sense();
     tokio::time::sleep(QUIET).await;
-    assert_eq!((mac.state().lists, mac.state().listeners.len()), (0, 0));
+    assert_eq!(mac.lists(), 0);
+    assert!(mac.with(|state| state.listeners.is_empty()));
 
     let mut readings = sense.subscribe();
     until(&mut readings, nobody).await;
     mac.uses(1, true, true);
     tokio::time::sleep(QUIET).await;
-    assert_eq!(mac.state().lists, 1, "at rest");
+    assert_eq!(mac.lists(), 1, "at rest");
 
     let meeting = sense.check_often();
     let second = sense.check_often();
@@ -383,9 +391,9 @@ async fn it_reads_by_itself_only_during_a_meeting() {
     }
     drop(meeting);
     tokio::time::sleep(QUIET).await;
-    let lists = mac.state().lists;
+    let lists = mac.lists();
     tokio::time::sleep(QUIET).await;
-    assert_eq!(mac.state().lists, lists, "after the meeting");
+    assert_eq!(mac.lists(), lists, "after the meeting");
 }
 
 /// AC-10: dropped in the middle of a notice, it lets go of every listener, leaves its readers
@@ -397,15 +405,14 @@ async fn dropped_in_the_middle_of_a_notice() {
     let mut readings = sense.subscribe();
     mac.uses(2, true, true);
     until(&mut readings, chrome_calls).await;
-    let late: Vec<(Option<ObjectId>, Tell)> = mac.state().listeners.clone().into_iter().collect();
+    let late: Vec<(Option<ObjectId>, Tell)> =
+        mac.with(|state| state.listeners.clone().into_iter().collect());
     assert_eq!(late.len(), 3, "the list, Chrome and the player");
 
     let gate = mac.gate.lock().unwrap();
-    let lists = mac.state().lists;
+    let lists = mac.lists();
     mac.notice(Notice::Process(2));
-    while mac.state().lists == lists {
-        std::thread::yield_now();
-    }
+    mac.is_read_after(lists);
     // It does not wait for the reading that hangs.
     drop(sense);
     drop(gate);
@@ -414,11 +421,11 @@ async fn dropped_in_the_middle_of_a_notice() {
         .await
         .expect("it ends");
     assert!(matches!(**readings.borrow(), Reading::Unreadable { .. }));
-    assert!(mac.state().listeners.is_empty());
+    assert!(mac.with(|state| state.listeners.is_empty()));
 
-    let lists = mac.state().lists;
+    let lists = mac.lists();
     for (id, tell) in late {
         tell(id.map_or(Notice::List, Notice::Process));
     }
-    assert_eq!(mac.state().lists, lists);
+    assert_eq!(mac.lists(), lists);
 }
