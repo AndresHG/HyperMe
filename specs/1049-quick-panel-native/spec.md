@@ -185,6 +185,12 @@ rest follows spec 391 as cited.
   *(#1243)* While it fades it is already closed for the keyboard, the pointer and every command.
   When a card, a Draft or a dictation's pill takes its place it goes at once, with no fade (R-14b),
   and opened again during the fade it opens from how it looks then.
+- **The window's shadow** *(#1243, a default, not yet the owner's answer)*: off while the panel opens
+  or closes, as macOS keeps it at the panel's full size while the content scales. It goes in the
+  close's first frame and comes back, with the panel's rim, in one frame after the opening. That
+  was 83 to 84 ms after the last frame without it, in three openings on GitHub's hosted Mac (screen
+  recording at 1x, about 17 ms a frame, light backdrop, run 51622268676). Not measured on a real
+  Mac yet; the owner sees it at real speed before the panel is on by default.
 - **Reduce motion:** every movement becomes a 100 ms fade.
 
 ### 5.2 Dragging Hyper with the panel open (feedback item 3)
@@ -333,6 +339,8 @@ poder añadir quizá otra pestaña más adelante"). This replaces spec 391 R-16'
 Waiting become one tab, which answers feedback item 4. ⌘4 does nothing until a fourth tab exists.
 The selected segment moves in a 180 ms spring, and the content cross-fades in 120 ms with no slide
 (none with Reduce motion, where the segment fades in at its new place in 100 ms). Counts show only when there is a number and change without animation.
+*(#1243, a default, not yet the owner's answer)* When a count appears or goes, or a tab's title
+changes, in the same update as a switch, that switch has no motion: the new tab shows at once.
 
 - **To do** is everything that needs doing, in one list with icons for the source, in this order:
   the next event today (time, Join); what waits for the owner's yes (a connector's OK, a draft to
