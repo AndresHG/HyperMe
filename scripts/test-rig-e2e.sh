@@ -82,6 +82,25 @@ else
   fail "a test prints ok when what it reads is there (it printed: $(echo "$out" | tr '\n' ' '))"
 fi
 
+# #1301: the report must hold the system's own answers, and no other tool may have run. The other
+# tools are run once here, so a stand-in that could not note its name would be seen.
+tools=$(
+  setup tools > /dev/null
+  other_tools "$work/other" "$work/names"
+  good=$(jq -cn --arg t "macOS 26.7 $(date +%Y)-01-02" '{ok: {text: $t}}')
+  [ -z "$(tools_verdict "$good" 26.7 "$work/names")" ] && printf y
+  [ -z "$(tools_verdict '{"ok":{"text":"macOS  "}}' 26.7 "$work/names")" ] || printf n
+  "$work/other/sw_vers"
+  case "$(tools_verdict "$good" 26.7 "$work/names")" in (*"other tools ran: sw_vers"*) printf s ;; esac
+  # shellcheck disable=SC2016 # the script's own $0
+  [ "$(reopen_script)" = '/bin/sleep 1; /usr/bin/open -n "$0"' ] && printf r
+)
+if [ "$tools" = ynsr ]; then
+  pass "a tool that is not the system's is seen, and the reopen script is read"
+else
+  fail "a tool that is not the system's is seen, and the reopen script is read (got $tools, expected ynsr)"
+fi
+
 # A test that reads two things fails when only one of them is there.
 half() { # <check that holds> -> the history test's line
   (

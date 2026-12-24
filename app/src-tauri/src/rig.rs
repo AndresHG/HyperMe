@@ -917,7 +917,7 @@ pub fn on_hosted_runner(var: impl Fn(&str) -> Option<String>, user: &str) -> boo
 
 /// The login user, from the system (`id -un`), not from `USER`.
 fn login_user() -> String {
-    std::process::Command::new("/usr/bin/id")
+    hyperme_core::tools::command(hyperme_core::tools::Tool::Id)
         .arg("-un")
         .output()
         .ok()
