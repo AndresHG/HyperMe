@@ -2189,7 +2189,14 @@ fn any_rounds_of_three_pages() {
                         .collect::<Vec<_>>()
                 };
                 let current = |id: &str| {
-                    let mut all = everywhere.iter();
+                    // Also one that is hidden, or on a page that is away.
+                    let hidden = done.keep.iter().map(|(_, i, p)| (i, p));
+                    let away = away.iter().flat_map(|n| &lines[*n]).map(|(i, p)| (i, p));
+                    let mut all = everywhere
+                        .iter()
+                        .map(|(i, p)| (i, p))
+                        .chain(hidden)
+                        .chain(away);
                     all.any(|(i, p)| i == id && p.section == Section::Now)
                 };
                 let kept = past(after);
@@ -2245,11 +2252,9 @@ fn any_rounds_of_three_pages() {
                 if away == Some(n) {
                     return lines[n].clone();
                 }
-                // All the lines of a held fact there, also when it has two.
                 let mut all = known(&after[n]);
-                let there: Vec<_> = all.iter().map(|(id, _)| id.clone()).collect();
-                let gone = lines[n].iter().filter(|(id, _)| !there.contains(id));
-                all.extend(gone.filter(|(id, _)| done.held.contains(id)).cloned());
+                let keep = done.keep.iter().filter(|(page, _, _)| page == IDS[n].0);
+                all.extend(keep.map(|(_, id, placed)| (id.clone(), placed.clone())));
                 all
             });
             was_held += done.held.len();
@@ -2315,6 +2320,72 @@ fn the_past_on_another_page_changes_nothing() {
     now[1] = now[1].replace(&format!("{RUNS}\n"), "");
     let (done, all) = three(&was, &now);
     assert_eq!((done.differ, all), (vec!["f8d1x0m4rt".to_owned()], now));
+}
+
+/// R-16: a fact's line hidden while an old wording of it is under History is held, and known until it is
+/// back: rounds later an edit elsewhere still gives the past no new words and takes no line away.
+#[test]
+fn a_hidden_line_is_known_beside_the_past() {
+    let mut was = shared();
+    was[0] += &format!("\n## History\n{RUNS}\n");
+    let mut hidden = was.clone();
+    hidden[0] = hidden[0].replace("## Now", "## Current");
+    let (done, all) = three(&was, &hidden);
+    assert_eq!((done.held, &all), (vec!["f8d1x0m4rt".to_owned()], &hidden));
+    let line = Placed {
+        section: Section::Now,
+        line: RUNS.to_owned(),
+    };
+    assert_eq!(
+        done.keep,
+        [("alex".to_owned(), "f8d1x0m4rt".to_owned(), line)]
+    );
+
+    for (from, to) in [("- runs", "- leads"), (&*format!("{RUNS}\n"), "")] {
+        let mut lines = hidden.each_ref().map(|t| known(t));
+        lines[0].extend(done.keep.iter().map(|(_, id, p)| (id.clone(), p.clone())));
+        let mut now = hidden.clone();
+        now[1] = now[1].replace(from, to);
+        let before: [Before<'_>; 3] = std::array::from_fn(|n| Before {
+            page: IDS[n].0,
+            path: IDS[n].1,
+            facts: &lines[n],
+            now: Now::Read,
+        });
+        let all = pages(&now);
+        let next = copies::by_hand(&before, &all, &Names::of(&all), || unreachable!());
+        assert_eq!(all_after(&now, &next.edits), now);
+        assert_eq!(next.differ, ["f8d1x0m4rt"]);
+        assert!(next.keep.contains(&done.keep[0]), "{next:?}");
+        // The copy they deleted is known too, so that its link goes once the line is back.
+        assert_eq!(next.keep.len(), if to.is_empty() { 2 } else { 1 });
+    }
+
+    // The line under Now is deleted and a copy reworded in the same go: the past keeps its words.
+    let mut now = was.clone();
+    now[0] = now[0].replacen(&format!("{RUNS}\n"), "", 1);
+    now[1] = now[1].replace("- runs", "- leads");
+    let (done, all) = three(&was, &now);
+    assert_eq!((done.differ, all), (vec!["f8d1x0m4rt".to_owned()], now));
+
+    // The same when they put the old wording under History in that go, on the copy's page.
+    let was = shared();
+    let mut now = was.clone();
+    now[0] = now[0].replacen(&format!("{RUNS}\n"), "", 1);
+    now[1] = now[1].replace("- runs", "- leads") + &format!("\n## History\n{RUNS}\n");
+    let (done, all) = three(&was, &now);
+    assert_eq!((done.differ, all), (vec!["f8d1x0m4rt".to_owned()], now));
+
+    // Moved to History by hand, with the line quoted in a note: it was moved, not hidden.
+    let was = shared();
+    let mut now = was.clone();
+    now[0] =
+        now[0].replace(&format!("{RUNS}\n"), "") + &format!("\n> {RUNS}\n\n## History\n{RUNS}\n");
+    let (done, all) = three(&was, &now);
+    assert!(
+        done.held.is_empty() && !all[1].contains(RUNS) && !all[2].contains(RUNS),
+        "{all:?}"
+    );
 }
 
 /// R-16: the same beside the line that was there, marked private in the same go: it is still that one.

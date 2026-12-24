@@ -534,16 +534,20 @@ pub fn by_hand(
         // With a line under Now, one under History is the past: neither gives words to the other.
         let current = lines.iter().any(|l| l.placed.section == Section::Now);
         // Also when the one under Now is on a page that is away, or in its file where no fact is read.
-        let out_of_reach = !current
-            && was.iter().any(|(b, _, p)| {
+        let was_now = || was.iter().filter(|(_, _, p)| p.section == Section::Now);
+        let buried = !current
+            && was_now().any(|(b, _, p)| {
                 let page = pages.iter().find(|page| page.id == b.page);
-                let hidden = page.is_some_and(|page| {
-                    let all = page.text.lines().filter(|l| page::names_fact(l, id));
-                    all.count() > lines.iter().filter(|l| l.page == page.id).count()
-                });
-                p.section == Section::Now && (b.now == Now::Unsure || hidden)
+                let there = lines.iter().filter(|l| l.page == b.page);
+                let there: Vec<_> = there.map(|l| &l.placed).collect();
+                page.is_some_and(|page| !unread(page.text, id, &[p], &there).is_empty())
             });
-        let past = |l: &Here<'_>| (current || out_of_reach) && l.placed.section == Section::History;
+        let out_of_reach = buried || !current && was_now().any(|(b, _, _)| b.now == Now::Unsure);
+        // And once the one under Now is gone, moved there or deleted.
+        let left = was_now().next().is_some();
+        let past = |l: &Here<'_>| {
+            l.placed.section == Section::History && (current || out_of_reach || left)
+        };
         let changed: Vec<_> = lines
             .iter()
             .filter(|l| l.read && !past(l) && !in_step(&l.fact))
@@ -577,7 +581,7 @@ pub fn by_hand(
             .map(|p| p.id)
             .collect();
         let held = done.held.iter().any(|held| held == id);
-        if !hidden.is_empty() && !held {
+        if (!hidden.is_empty() || buried) && !held {
             done.held.push(id.to_owned());
         }
         // A line from another page, and its fact at home nowhere.
@@ -757,6 +761,28 @@ pub fn by_hand(
     }
     done.differ.sort();
     done.differ.dedup();
+    for (b, page) in before.iter().filter_map(|b| {
+        let page = pages.iter().find(|p| p.id == b.page);
+        page.filter(|_| b.now == Now::Read).map(|page| (b, page))
+    }) {
+        let text = after(page, &done.edits);
+        let there = page::known(&text);
+        for id in &done.held {
+            let of = |all: &'_ [(String, Placed)]| -> Vec<Placed> {
+                let all = all.iter().filter(|(fact, _)| fact == id);
+                all.map(|(_, placed)| placed.clone()).collect()
+            };
+            let (was, now) = (of(b.facts), of(&there));
+            let (was, now): (Vec<_>, Vec<_>) = (was.iter().collect(), now.iter().collect());
+            let lines = if now.is_empty() {
+                was
+            } else {
+                unread(&text, id, &was, &now)
+            };
+            let keep = |placed: &Placed| (b.page.to_owned(), id.clone(), placed.clone());
+            done.keep.extend(lines.into_iter().map(keep));
+        }
+    }
 
     // What is still on a line of some page was not said to be wrong.
     let mut said = HashSet::new();
@@ -771,6 +797,24 @@ pub fn by_hand(
     }
     done.struck.retain(|words| !said.contains(words));
     done
+}
+
+/// Of the lines a fact had on a page (`was`), those still in its text where no fact is read, when
+/// `now` are the ones that are read. A line quoted in a note is not one of them.
+fn unread<'a>(text: &str, id: &str, was: &[&'a Placed], now: &[&Placed]) -> Vec<&'a Placed> {
+    let all = text.lines().filter(|l| !l.trim_start().starts_with('>'));
+    let all = all.filter(|l| page::names_fact(l, id)).count();
+    let read = now.iter().filter(|p| page::names_fact(&p.line, id)).count();
+    let says = |p: &Placed| Fact::read(&p.line);
+    let there = |p: &Placed| {
+        let mut now = now.iter().filter(|n| n.section == p.section);
+        now.any(|n| says(n).zip(says(p)).is_some_and(|(n, p)| same(&n, &p)))
+    };
+    let mut gone: Vec<_> = was.iter().copied().filter(|p| !there(p)).collect();
+    // Which of them it is cannot be told: the one that says what is so now matters most.
+    gone.sort_by_key(|p| p.section != Section::Now);
+    gone.truncate(all.saturating_sub(read));
+    gone
 }
 
 /// A page after the edits that are of it.
