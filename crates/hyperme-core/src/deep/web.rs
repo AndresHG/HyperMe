@@ -320,15 +320,35 @@ impl Seen {
     }
 
     /// Whether `outgoing` holds an email address or phone number of the material or of what the
-    /// user gave (R-14b).
+    /// user gave (R-14b): as it is written, or as whole words with other marks between them
+    /// (`ana@acme,com`). A fetch may open the site that is a whole address with a dot for its `@`
+    /// (`help.stripe.com`, `help@stripe.com`): only that address's own site learns it. A longer
+    /// one is a copy already ([`COPIED`]).
     fn contact(&self, outgoing: &Outgoing) -> bool {
         let text: String = outgoing.plain.iter().collect();
+        let words: Vec<String> = outgoing
+            .texts
+            .iter()
+            .flat_map(|text| self::words(text))
+            .collect();
         let digits: String = text.chars().filter(char::is_ascii_digit).collect();
         self.material.iter().chain(&self.given).any(|given| {
             // Without what no one sees, which could cut an address in two.
-            let given: String = decoded(given).0.chars().flat_map(plain).collect();
-            emails(&given).iter().any(|email| text.contains(email))
-                || phones(&given).iter().any(|phone| digits.contains(phone))
+            let written = decoded(given).0;
+            let given: String = written.chars().flat_map(plain).collect();
+            // With its accents: `ácme.com` is not `acme.com`.
+            let written = written.to_lowercase();
+            emails(&given).iter().any(|email| {
+                let letters: String = email.chars().filter(|c| c.is_alphanumeric()).collect();
+                let name = email.split('@').next().unwrap_or_default();
+                // After `https` and the site's own words.
+                let from = if is_site(&written, name, &outgoing.site) {
+                    1 + self::words(&outgoing.site).len()
+                } else {
+                    0
+                };
+                text.contains(email) || spells(words.get(from..).unwrap_or_default(), &letters)
+            }) || phones(&given).iter().any(|phone| digits.contains(phone))
         })
     }
 }
@@ -355,7 +375,11 @@ pub(super) fn check_link(address: &str, seen: &Seen) -> Result<(), Refusal> {
     } else {
         Own::Nothing
     };
-    check(&Outgoing::new(&Value::from(address))?, seen, own)
+    let mut outgoing = Outgoing::new(&Value::from(address))?;
+    let site = address.get("https://".len()..).unwrap_or_default();
+    let site = site.split(['/', '\\', '?', '#']).next().unwrap_or_default();
+    outgoing.site = site.trim_end_matches('.').to_ascii_lowercase();
+    check(&outgoing, seen, own)
 }
 
 /// The checks of a call that reaches the web (R-14a, R-14b).
@@ -516,6 +540,8 @@ pub(super) fn texts(value: &Value) -> Vec<String> {
 pub(super) struct Outgoing {
     /// Each string, percent-decoded.
     texts: Vec<String>,
+    /// The site a fetch opens, or nothing.
+    site: String,
     /// All of them joined, so text split over two arguments in this order is still found: without case or
     /// spacing.
     plain: Vec<char>,
@@ -545,6 +571,7 @@ impl Outgoing {
             .collect();
         Ok(Outgoing {
             texts,
+            site: String::new(),
             plain,
             hidden,
         })
@@ -909,6 +936,45 @@ fn emails(text: &str) -> Vec<String> {
         })
         .flatten()
         .collect()
+}
+
+/// The words of a text, as [`plain`] compares them.
+fn words(text: &str) -> Vec<String> {
+    let text: String = text.chars().flat_map(plain).collect();
+    text.split(|c: char| !c.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
+/// Whether `site` is `name.host` of an address `name@host` that stands whole in `text`.
+fn is_site(text: &str, name: &str, site: &str) -> bool {
+    let host = site
+        .strip_prefix(name)
+        .and_then(|rest| rest.strip_prefix('.'));
+    host.filter(|host| !host.is_empty()).is_some_and(|host| {
+        let address = format!("{name}@{host}");
+        text.match_indices(&address).any(|(at, _)| {
+            // The end of a sentence is not more of the host.
+            let mut rest = text[at + address.len()..].chars();
+            let next = rest.next().filter(|c| *c != '.').or_else(|| rest.next());
+            next.is_none_or(|c| {
+                c.is_whitespace() || c.is_ascii() && !c.is_ascii_alphanumeric() && c != '-'
+            })
+        })
+    })
+}
+
+/// Whether some of `words` in a row, whole, spell `letters`.
+fn spells(words: &[String], letters: &str) -> bool {
+    (0..words.len()).any(|from| {
+        let mut rest = letters;
+        words[from..].iter().any(|word| {
+            // Nothing is left to match once a word does not fit.
+            rest = rest.strip_prefix(word.as_str()).unwrap_or("\0");
+            rest.is_empty()
+        })
+    })
 }
 
 /// The digits that tell apart each number of a text that could be a phone's: every row of
