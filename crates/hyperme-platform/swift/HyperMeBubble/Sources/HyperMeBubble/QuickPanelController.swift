@@ -169,12 +169,24 @@ final class QuickPanelController {
         contextStale = false
     }
 
+    /// Whether the panel is the key window, or becomes it when Hyper, now dragged, is dropped
+    /// (`hm_panel_is_key`, issue 1266); not while it fades out.
+    var keyOrWaiting: Bool { (shows && panel?.isKeyWindow == true) || pending.contains(where: claimsKey) }
+
+    private func claimsKey(_ command: PanelCommand) -> Bool {
+        if case .focusBox(true) = command { return true }
+        return false
+    }
+
     // MARK: Commands
 
     func apply(_ command: PanelCommand) {
         if let bubble = bubble(), bubble.dragging {
             // A place during a drag is dropped, as Hyper's own are (#518); the rest waits.
             if case .place = command { return }
+            // Letting go cancels a claim that still waits: run at the drop, it would make the
+            // panel key after Rust passed the keyboard on (issue 1266).
+            if case .focusBox(false) = command { pending.removeAll(where: claimsKey) }
             pending.append(command)
             bubble.onDrop = { [weak self] in self?.dropped() }
             return
