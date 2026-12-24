@@ -271,7 +271,9 @@ installed_version() { bundle_version "$INSTALLED"; }
 # shellcheck disable=SC2329
 start_installed() {
   stop
-  open -n --stdout "$work/app.out" --stderr "$work/app.out" /Applications/HyperMe.app
+  _envs=()
+  for _set in "${session_env[@]}"; do _envs+=(--env "$_set"); done
+  open -n --stdout "$work/app.out" --stderr "$work/app.out" "${_envs[@]}" /Applications/HyperMe.app
   for _ in $(seq 1 40); do
     pid=$(installed_pid)
     [ -n "$pid" ] && break
@@ -325,6 +327,7 @@ reopen() {
     GITHUB_ACTIONS=true "RUNNER_ENVIRONMENT=$RUNNER_ENVIRONMENT" "ImageOS=$ImageOS")
   trap finish_reopen EXIT
   for _set in "${session_env[@]}"; do launchctl setenv "${_set%%=*}" "${_set#*=}"; done
+  say "# login session: $(launchctl managername), scenario: $(launchctl getenv HYPERME_RIG)"
 
   cat > "$work/scenario.toml" <<TOML
 data_dir = "$work/data"
