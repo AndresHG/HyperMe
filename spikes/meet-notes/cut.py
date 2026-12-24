@@ -1,11 +1,12 @@
 """Cuts a meeting into parts for the shape "parts against whole" (spec 1293, section 7), and joins what came back.
-  usage: cut.py ask FOLDER TOKENS ID...     writes asks/part-b-<ID>-<n>.md
+  usage: cut.py ask FOLDER TOKENS ID...     writes asks/part-c-<ID>-<n>.md
+         cut.py glue RUN ID...              the parts one after another, by code: answers/<RUN>/<ID>.json
          cut.py join RUN ID...              answers/<RUN>-parts/<ID>-<n>.json into asks/merge-<ID>.md"""
 import json, sys
 from notes import HERE, turns
 
 what, name, *rest = sys.argv[1:]
-PROMPT = "part-b"
+PROMPT = "part-c"
 if what == "ask":
     size, ids = int(rest[0]), rest[1:]
     for id in ids:
@@ -21,6 +22,18 @@ if what == "ask":
         for i, p in enumerate(parts, 1):
             (HERE / "asks" / f"{PROMPT}-{id}-{i}.md").write_text(f"{head}(Part {i} of {len(parts)}.)\n<transcript>\n" + "\n".join(p) + "\n</transcript>\n")
         print(id, len(parts), "parts")
+elif what == "glue":
+    for id in rest:
+        whole = {"decisions": [], "open": []}
+        for p in sorted((HERE / "answers" / f"{name}-parts").glob(f"{id}-*.json")):
+            try:
+                part = json.loads(p.read_text())
+            except ValueError:
+                print(p.name, "is not in the form"); continue
+            for k in whole:
+                whole[k] += part.get(k, [])
+        (HERE / "answers" / name).mkdir(exist_ok=True)
+        (HERE / "answers" / name / f"{id}.json").write_text(json.dumps(whole, ensure_ascii=False, indent=1))
 else:
     for id in rest:
         parts = sorted((HERE / "answers" / f"{name}-parts").glob(f"{id}-*.json"))

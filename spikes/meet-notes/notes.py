@@ -35,7 +35,7 @@ def ask(prompt, id, where="texts"):
 
 def quoted(item, said):
     """The turn whose words hold the quote: the one it names, else the nearest one that does. None: not in the text."""
-    q = plain(item.get("quote") or "")
+    q = plain(re.sub(r"^\W*(\[?\d+:\d\d\]? *)?(Me|Them): *", "", item.get("quote") or ""))  # a model that copies the label too
     if len(q.split()) < 2:
         return None
     secs = lambda t: int(t.split(":")[0]) * 60 + int(t.split(":")[1])
