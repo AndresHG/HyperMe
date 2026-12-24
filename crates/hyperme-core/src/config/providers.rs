@@ -126,15 +126,11 @@ fn later_in_menus() -> u32 {
 }
 
 /// Whether `endpoint` is a server on this Mac: its host is `127.0.0.1`, `localhost` or `[::1]`
-/// (R-23). Read as the client that connects reads it, and never with a user name before the host:
-/// `http://localhost:x@example.com` goes to example.com.
+/// (R-23). The host is read as the HTTP client reads it, so this says where a request really goes;
+/// an address that cannot be read is not on this Mac.
 pub fn on_this_mac(endpoint: &str) -> bool {
-    let Ok(url) = url::Url::parse(endpoint) else {
-        return false;
-    };
-    url.username().is_empty()
-        && url.password().is_none()
-        && matches!(url.host_str(), Some("127.0.0.1" | "localhost" | "[::1]"))
+    url::Url::parse(endpoint)
+        .is_ok_and(|url| matches!(url.host_str(), Some("127.0.0.1" | "localhost" | "[::1]")))
 }
 
 /// What a provider is (R-1).
