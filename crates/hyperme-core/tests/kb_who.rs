@@ -64,6 +64,7 @@ fn at_most_three_wrong() {
     // KB_NAMES=odd or even shows one half, with each case that differs.
     let half = std::env::var("KB_NAMES").ok();
     let (mut wrong, mut right, mut links, mut seen) = (Vec::new(), 0, (0, 0), 0);
+    let (mut unlinked, mut offers) = (Vec::new(), Vec::new());
     for case in cases {
         let n = case["n"].as_u64().unwrap();
         if half
@@ -83,8 +84,13 @@ fn at_most_three_wrong() {
         right += usize::from(want == got);
         links.1 += usize::from(want.0 == "one");
         links.0 += usize::from(want.0 == "one" && want == got);
-        if got.0 == "one" && want != got {
-            wrong.push(n);
+        if want != got {
+            let list = match (want.0, got.0) {
+                (_, "one") => &mut wrong,
+                ("one", _) => &mut unlinked,
+                _ => &mut offers,
+            };
+            list.push(n);
         }
         if want != got && half.is_some() {
             println!("{n}: {asked:?} want {want:?} got {got:?}: {}", case["why"]);
@@ -94,13 +100,18 @@ fn at_most_three_wrong() {
         "{right} of {seen} as labelled; {} of {} links made; wrong links {wrong:?}",
         links.0, links.1
     );
-    assert!(wrong.len() <= 3, "linked wrongly: {wrong:?}");
-    // Not AC-9's rule, which is the line above: a floor, so that asking about everything does not
-    // pass unseen. It was set after the runs, and lowered from 95 to 94 after one, on 24 December
-    // 2026: docs/results/2026-12-24-knowledge-names.md. A half is for looking at, not a bar.
+    // AC-9 allows 3.
+    assert!(wrong.is_empty(), "linked wrongly: {wrong:?}");
+    // Each answer that is not as labelled, so that none hides behind another: a link not made, and
+    // an offer with too few or too many. A change here is made one case at a time, with its reason
+    // in docs/results/2026-12-24-knowledge-names.md.
     if half.is_none() {
-        assert!(links.0 * 100 >= links.1 * 94, "links made: {links:?}");
-        assert!(right * 100 >= seen * 94, "as labelled: {right} of {seen}");
+        assert_eq!(unlinked, [24, 36, 60, 174, 198, 246, 286], "links not made");
+        assert_eq!(
+            offers,
+            [20, 63, 104, 164, 250, 280, 281, 290, 299],
+            "offers"
+        );
     }
 }
 
@@ -613,6 +624,165 @@ fn words_round_a_name() {
     // Names in a mail come from strangers: a page of text is no name.
     let long = "alex ".repeat(5_000);
     assert_eq!(who(asked(&long), &alex), Who::Nobody);
+}
+
+/// AC-9: what the second look at those found: the same faults by another way of writing the name.
+#[test]
+fn the_same_by_another_way() {
+    let one = |id: &str, name: &str, uses| person(id, name, uses);
+    let firm = |id: &str, name: &str, domain: &str| Known {
+        kind: Kind::Organisation,
+        domains: vec![domain.to_owned()],
+        ..person(id, name, 0)
+    };
+    let veras = [
+        one("here", "Vera Carmen de la Fuente", 40),
+        one("gil", "Vera de la Fuente Gil", 1),
+    ];
+    let juans = [
+        one("here", "Juan Carlos Pérez", 40),
+        one("gil", "Juan Pérez Gil", 1),
+    ];
+    let tina = [Known {
+        email: vec!["casa@home.example".into()],
+        ..one("tina", "Tina Vega", 1)
+    }];
+    let fuente = [Known {
+        email: vec!["casa@home.example".into()],
+        ..one("fuente", "Vera de la Fuente Gil", 1)
+    }];
+    let home = Some("casa@home.example");
+    let acme = [firm("acme", "Acme", "acme.example")];
+    let foods = [
+        firm("here", "Tina Foods", "tina.example"),
+        firm("drinks", "Tina Drinks", "tina.example"),
+    ];
+    let brackets = [
+        firm("here", "Acme (Labs)", "none.example"),
+        firm("iberia", "Acme (Iberia)", "none.example"),
+    ];
+    let sales = [one("sales", "Alex (Sales)", 1)];
+    let hale = [one("hale", "Oliver Grantham-Hale", 1)];
+    let paul = [one("paul", "Jean-Paul Martin", 1)];
+    let cases: Vec<Case<'_>> = vec![
+        (&veras, "Vera de la Fuente", None, "ask", "gil here"),
+        (&veras, "Vera Fuente", None, "ask", "gil here"),
+        (&juans, "J. Pérez", None, "ask", "gil here"),
+        (&juans, "Juan P.", None, "ask", "gil here"),
+        // At an address too, a word that may be another first name is one.
+        (&tina, "Don Vega", home, "suggest", "tina"),
+        (&tina, "Van Vega", home, "suggest", "tina"),
+        (&tina, "Del Vega", home, "suggest", "tina"),
+        (&tina, "Van", home, "suggest", "tina"),
+        (&tina, "Vega", home, "one", "tina"),
+        (&tina, "Mrs. Vega", home, "one", "tina"),
+        (&fuente, "De la Fuente", home, "one", "fuente"),
+        (&acme, "Van", Some("van@acme.example"), "suggest", "acme"),
+        (&acme, "", Some("van@acme.example"), "one", "acme"),
+        // Half the name two companies share says neither, though one is there.
+        (
+            &foods,
+            "Tina",
+            Some("tina@tina.example"),
+            "ask",
+            "drinks here",
+        ),
+        // Only the brackets tell them apart.
+        (&brackets, "Acme (Iberia)", None, "one", "iberia"),
+        (&sales, "Alex (Sales)", None, "one", "sales"),
+        (&sales, "Alex (Sample)", None, "suggest", "sales"),
+        // A surname of two words with a hyphen is one; a first name is not.
+        (&hale, "Grantham-Hale", None, "one", "hale"),
+        (&paul, "Paul", None, "suggest", "paul"),
+        (&paul, "Paul Martin", None, "suggest", "paul"),
+    ];
+    for (known, said, address, want, ids) in cases {
+        let asked = Asked {
+            said: Some(said),
+            address,
+            present: &["here".to_owned()],
+        };
+        let ids: Vec<_> = ids.split_whitespace().map(str::to_owned).collect();
+        assert_eq!(given(who(asked, known)), (want, ids), "{said} {address:?}");
+    }
+}
+
+/// AC-9: of two people, however alike, a way of saying one is never a link to the other, unless it
+/// is the other's whole name.
+#[test]
+fn never_the_other_one() {
+    let mut people: Vec<(Vec<&str>, Vec<&str>)> = Vec::new();
+    let two = |all: [&'static str; 3]| -> Vec<Vec<&str>> {
+        let one = all.iter().map(|a| vec![*a]);
+        let pairs = all.iter().flat_map(|a| all.iter().map(|b| vec![*a, *b]));
+        one.chain(pairs.filter(|p| p[0] != p[1])).collect()
+    };
+    for given in two(["Juan", "Carlos", "Rosa"]) {
+        for surnames in two(["Pérez", "de la Fuente", "Grantham-Hale"]) {
+            people.push((given.clone(), surnames));
+        }
+    }
+    let name =
+        |(given, surnames): &(Vec<&str>, Vec<&str>)| [&given[..], &surnames[..]].concat().join(" ");
+    let initial = |word: &str| word.trim_start_matches("de la ").chars().next().unwrap();
+    let every = std::env::var("KB_NAMES").is_ok_and(|v| v == "all");
+    let (mut links, mut wrong) = (0, Vec::new());
+    for (n, a) in people.iter().enumerate() {
+        let (given, surnames) = a;
+        let (first, last) = (given[0], surnames[0]);
+        let ways = [
+            name(a),
+            first.to_owned(),
+            given.join(" "),
+            last.to_owned(),
+            surnames.join(" "),
+            format!("{first} {last}"),
+            format!("{first} {}", surnames.join(" ")),
+            format!("{first} {}.", initial(last)),
+            format!("{}. {last}", initial(first)),
+            format!("{} {last}", given.join(" ")),
+            format!("Don {first}"),
+            format!("Sra. {last}"),
+            format!("{} (Acme)", name(a)),
+            format!("{first} (Nick) {last}"),
+            format!("{}, {}", surnames.join(" "), given.join(" ")),
+            format!("{last}, {first}"),
+        ];
+        // One pair in seven: KB_NAMES=all takes them all, which is slow.
+        let step = if every { 1 } else { 7 };
+        for b in people
+            .iter()
+            .skip(n % step)
+            .step_by(step)
+            .filter(|b| *b != a)
+        {
+            let known = [person("a", &name(a), 1), person("b", &name(b), 1)];
+            for said in &ways {
+                let asked = Asked {
+                    said: Some(said),
+                    ..Asked::default()
+                };
+                match who(asked, &known) {
+                    Who::One(id) if id == "b" => {
+                        // Also as mail names and lists have it.
+                        let plain = said.replace(" (Acme)", "").replace(" (Nick)", "");
+                        let plain = match plain.split_once(", ") {
+                            Some((last, first)) => format!("{first} {last}"),
+                            None => plain,
+                        };
+                        if plain != name(b) {
+                            wrong.push(format!("{said}: {} is taken for {}", name(a), name(b)));
+                        }
+                    }
+                    Who::One(_) => links += 1,
+                    _ => {}
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{} wrong: {wrong:#?}", wrong.len());
+    // Asking about everything would pass.
+    assert!(links > 3_000, "{links}");
 }
 
 fn own(count: usize) -> Dictionary {

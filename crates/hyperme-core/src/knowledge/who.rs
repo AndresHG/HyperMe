@@ -77,14 +77,16 @@ pub fn who(asked: Asked<'_>, known: &[Known]) -> Who {
             .copied()
             .filter(|k| fits.contains(k))
             .collect();
-        let alike = |k: &&Known| said.words.first().is_none_or(|first| is_called(first, k));
+        // "Van" is a name too, though it is not one to look for.
+        let first = said.words.first().or(said.all.first());
+        let alike = |k: &&Known| first.is_none_or(|first| is_called(first, k));
         let alike: Vec<_> = owners.iter().copied().filter(alike).collect();
         // The first name and the address agree, or there is no name: however the rest is written.
         let by_address = both.is_empty() && fits.is_empty();
         let meant = if by_address { alike } else { both };
         return if meant.is_empty() {
             offer([by_use(owners), by_use(fits)].concat())
-        } else if by_address || (owners.len() == 1 && !said.family) {
+        } else if by_address || (owners.len() == 1 && !meant.iter().any(|k| led(&said, k))) {
             settle(meant, asked.present)
         } else {
             sure(&said, meant, asked.present)
@@ -103,13 +105,19 @@ pub fn who(asked: Asked<'_>, known: &[Known]) -> Who {
     let person = fits
         .iter()
         .any(|k| k.kind != Kind::Organisation && k.kind != Kind::Context);
-    if !person && (there.len() > 1 || there.iter().any(whole)) {
-        return settle(there, asked.present);
+    if !person {
+        let named: Vec<_> = there.iter().copied().filter(whole).collect();
+        if !named.is_empty() {
+            return settle(named, asked.present);
+        }
+        if there.len() > 1 {
+            return ask(there);
+        }
     }
     if !fits.is_empty() {
         return offer(by_use(fits));
     }
-    match (company.is_empty(), said.words.is_empty()) {
+    match (company.is_empty(), said.all.is_empty()) {
         (true, _) => close_to(&said, &known),
         // Someone new at a known company: the company is all that is known, and it is not them.
         (false, false) => match close_to(&said, &known) {
@@ -126,10 +134,14 @@ fn sure(said: &Said, fits: Vec<&Known>, present: &[String]) -> Who {
     match settle(fits.clone(), present) {
         Who::One(id) if fits.iter().any(|k| k.id == id && unsure(said, k)) => match fits.len() {
             1 => offer(fits),
-            _ => Who::Ask(by_use(fits).into_iter().map(|k| k.id.clone()).collect()),
+            _ => ask(fits),
         },
         found => found,
     }
+}
+
+fn ask(fits: Vec<&Known>) -> Who {
+    Who::Ask(by_use(fits).into_iter().map(|k| k.id.clone()).collect())
 }
 
 /// `mail.acme.example` is of `acme.example`; `notacme.example` is not.
@@ -144,11 +156,16 @@ fn within(domain: &str, of: &str) -> bool {
 pub(super) fn words(text: &str) -> Vec<String> {
     // An accent may be a character of its own after its letter, as in names of files on a Mac.
     let joined = |c: &char| !('\u{300}'..='\u{36f}').contains(c);
-    // "O'Brien" is one word, and its O no initial.
-    let text: String = text
-        .chars()
-        .filter(|c| joined(c) && !matches!(c, '\'' | '\u{2019}'))
-        .collect();
+    // "O'Brien" is one word, and its O no initial; "Alex's" is two.
+    let (mut joined_up, mut letters) = (String::new(), 0);
+    for c in text.chars().filter(joined) {
+        if letters == 1 && matches!(c, '\'' | '\u{2019}') {
+            continue;
+        }
+        letters = if c.is_alphanumeric() { letters + 1 } else { 0 };
+        joined_up.push(c);
+    }
+    let text = joined_up;
     let plain = |w: String| w.replace('ñ', "n").replace('ç', "c");
     folded_words(&text).into_iter().map(plain).collect()
 }
@@ -165,6 +182,8 @@ struct Said {
     don: bool,
     /// "Los Vega" are several people.
     family: bool,
+    /// Every word, those in brackets too, when there are any.
+    full: Vec<String>,
     /// Something in brackets was all that followed the first name: "Alex (Sample)".
     cut: bool,
 }
@@ -204,6 +223,7 @@ impl Said {
     fn read(said: &str) -> Self {
         // "Alex's", and "Alex Example (Acme)" as mail names have it.
         let said = said.replace('\u{2019}', "'");
+        let full = words(&said);
         let (said, brackets) = without_brackets(&said);
         let said = said.trim();
         let said = said.strip_suffix("'s").unwrap_or(said);
@@ -214,6 +234,7 @@ impl Said {
         let mut said = Self {
             words: all.clone(),
             all,
+            full: if brackets { full } else { Vec::new() },
             ..Self::default()
         };
         while said.words.len() > 1 && BEFORE.contains(&said.words[0].as_str()) {
@@ -268,14 +289,27 @@ struct Parts {
 
 impl Parts {
     fn of(name: &str) -> Self {
-        let mut given = core(&words(name));
+        let mut given = parts(name);
         let surnames = given.split_off(if given.len() > 3 {
             2
         } else {
             given.len().min(1)
         });
-        Self { given, surnames }
+        Self {
+            given: given.concat(),
+            surnames: surnames.concat(),
+        }
     }
+}
+
+/// The parts of a name without particles, each with its words: what a hyphen joins is one, as
+/// "Grantham-Hale" and "Jean-Paul" are.
+fn parts(name: &str) -> Vec<Vec<String>> {
+    let all = name.split_whitespace().map(words);
+    let all = all.filter(|w| !w.is_empty()).enumerate();
+    all.filter(|(n, w)| *n == 0 || !without_particles(w).is_empty())
+        .map(|(_, w)| w)
+        .collect()
 }
 
 /// A page's name without particles, but with its first word: Van Nguyen is called Van.
@@ -345,18 +379,29 @@ fn unsure(said: &Said, known: &Known) -> bool {
         return false;
     }
     if said.cut {
-        return true;
+        return !in_full(said, known);
     }
     if names(known).any(|n| n == said.all || turned(&n, &said.words)) {
         return false;
     }
-    // With its particle, or another: "Van Example" may be someone called Van.
-    let led = PARTICLES.contains(&said.words[0].as_str())
-        && !names(known).any(|n| n.windows(said.words.len()).any(|part| part == said.words));
-    let three = core(&words(&known.name)).len() == 3;
-    said.family
+    led(said, known)
         || !calls(&said.words, known)
-        || (starts_elsewhere(said, known) && (three || led || said.don))
+        || (starts_elsewhere(said, known) && parts(&known.name).len() == 3)
+}
+
+/// Whether the word before a surname may be somebody's first name, or makes it a family's: "Don
+/// Example", "Van Example", "los Vega".
+fn led(said: &Said, known: &Known) -> bool {
+    let first = said.words.first();
+    let particle = first.is_some_and(|w| PARTICLES.contains(&w.as_str()))
+        && !names(known).any(|n| n.windows(said.words.len()).any(|part| part == said.words));
+    said.family || ((said.don || particle) && starts_elsewhere(said, known))
+}
+
+/// Whether this is the name with what is in its brackets: "Acme (Iberia)" and not "Acme (Labs)".
+fn in_full(said: &Said, known: &Known) -> bool {
+    let mut names = std::iter::once(&known.name).chain(&known.aliases);
+    !said.full.is_empty() && names.any(|n| words(n) == said.full)
 }
 
 /// A name as lists have it, the surnames first. With two words only, that may be someone else:
@@ -388,6 +433,10 @@ fn by_name<'a>(said: &Said, known: &[&'a Known]) -> Named<'a> {
     let find = |fits: &dyn Fn(&Known) -> bool| -> Vec<&'a Known> {
         known.iter().copied().filter(|k| fits(k)).collect()
     };
+    let full = find(&|k| in_full(said, k));
+    if !full.is_empty() {
+        return Named::Fit(full);
+    }
     let words = &said.words;
     if words.is_empty() {
         return Named::No;
@@ -422,12 +471,17 @@ fn by_name<'a>(said: &Said, known: &[&'a Known]) -> Named<'a> {
         let elsewhere = fits.iter().all(|k| starts_elsewhere(said, k));
         // Of a name of three words the middle one is often left out, a given name as it may be:
         // "Juan Pérez" is Juan Carlos Pérez as well as Juan Pérez Gil.
+        let short = core(words);
+        let is = |said: &String, name: &String| {
+            said == name || (said.chars().count() == 1 && name.starts_with(said))
+        };
         let middle_out = |k: &Known| {
-            let name = core(&self::words(&k.name));
-            name.len() == 3
-                && words.len() == 2
-                && words[1] == name[2]
-                && names(k).any(|n| n.first() == words.first())
+            let name = parts(&k.name);
+            let Some((first, last)) = short.split_first().filter(|_| name.len() == 3) else {
+                return false;
+            };
+            let ends = *last == name[2][..] || matches!(last, [one] if is(one, &name[2][0]));
+            ends && names(k).any(|n| n.first().is_some_and(|n| is(first, n)))
         };
         let more = |k: &Known| {
             (exact.is_empty() && begins(k))

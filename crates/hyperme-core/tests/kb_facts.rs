@@ -250,6 +250,17 @@ fn private_marks_stay() {
     assert!(done.contains("- is back in May · told #private ^fnew000001\n"));
 }
 
+/// R-26: a private word with a possessive is still one.
+#[test]
+fn possessives_are_private() {
+    for said in ["He has HIV's symptoms", "his stroke\u{2019}s effects"] {
+        assert!(
+            hyperme_core::knowledge::private::is_sensitive(said),
+            "{said}"
+        );
+    }
+}
+
 /// R-26: words of one's work that begin like a private one are not marked.
 #[test]
 fn ordinary_work_is_not_private() {
