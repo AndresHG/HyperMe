@@ -2,6 +2,7 @@
 
 use hyperme_core::commands::tools::ToolRegistry;
 use hyperme_core::knowledge::fact::{Fact, FactKind};
+use hyperme_core::knowledge::link::{Linked, Name};
 use hyperme_core::knowledge::page::Kind;
 use hyperme_core::knowledge::remember::{NAME, Told};
 use serde_json::{Value, json};
@@ -24,13 +25,18 @@ fn told(arguments: Value) -> Option<Told> {
 #[test]
 fn one_answer_is_a_fact() {
     let answer = json!({
-        "sentence": " prefers a call\n to email ", "about": "Alex", "kind": "preference",
+        "sentence": " prefers a call\n to email ", "about": {"said": "Alex", "whole": "[[Alex]]"}, "kind": "preference",
         "sensitive": false, "search": ["llamada", " "], "date": "ayer", "date_iso": "2026-12-23",
-        "names": ["Acme", " "],
+        "names": [{"said": "Acme", "whole": "Acme", "other": " "}, {"said": " "}],
     });
     let read = told_of("Alex prefiere desde ayer una llamada", answer).unwrap();
-    assert_eq!(read.names, ["Acme"]);
-    assert_eq!(read.about.as_deref(), Some("Alex"));
+    let name = |said: &str, other: Option<&str>| Name {
+        said: said.into(),
+        whole: Some(said.into()),
+        other: other.map(Into::into),
+    };
+    assert_eq!(read.names, [name("Acme", Some(""))]);
+    assert_eq!(read.about, Some(name("Alex", None)));
     assert_eq!(
         read.fact.line(),
         "- prefers a call to email, ayer #preference (2026-12-23) · told"
@@ -38,7 +44,7 @@ fn one_answer_is_a_fact() {
     let detail = read.detail(
         "f0q7r4c9ze",
         "Hyper, recuerda que Alex prefiere una llamada",
-        Vec::new(),
+        Linked::default(),
     );
     assert_eq!(
         (detail.fact.as_str(), detail.search),
@@ -51,7 +57,7 @@ fn one_answer_is_a_fact() {
 /// a date it is today's; with no words there is nothing to save.
 #[test]
 fn what_the_model_left_out() {
-    let read = told(json!({"sentence": "is away", "about": " "})).unwrap();
+    let read = told(json!({"sentence": "is away", "about": {"said": " "}})).unwrap();
     assert_eq!(read.about, None);
     assert_eq!(read.fact.line(), "- is away (2026-12-24) · told #private");
     assert_eq!(told(json!({"sentence": " . "})), None);
@@ -228,18 +234,19 @@ fn the_sentence_is_only_words() {
 #[test]
 fn on_another_page_it_keeps_its_name() {
     let read = told(json!({
-        "sentence": "delivers the report", "about": "the Apollo pilot", "names": ["Acme"],
+        "sentence": "delivers the report", "about": {"said": "the Apollo pilot"}, "names": [{"said": "Acme"}],
     }))
     .unwrap();
     let moved = read.clone().on_another_page();
     assert_eq!(moved.fact.words, "the Apollo pilot: delivers the report");
-    assert_eq!(moved.names, ["the Apollo pilot", "Acme"]);
-    let named = json!({"sentence": "reports to Ana García", "about": "[[Ana]]"});
+    let names: Vec<_> = moved.names.iter().map(|n| n.said.as_str()).collect();
+    assert_eq!(names, ["the Apollo pilot", "Acme"]);
+    let named = json!({"sentence": "reports to Ana García", "about": {"said": "[[Ana]]"}});
     let named = told(named).unwrap().on_another_page();
     assert_eq!(named.fact.words, "Ana: reports to Ana García");
-    let mine = told(json!({"sentence": "delivers it", "about": "me"})).unwrap();
+    let mine = told(json!({"sentence": "delivers it", "about": {"said": "me"}})).unwrap();
     assert_eq!(mine.clone().on_another_page(), mine);
-    let mine = told(json!({"sentence": "delivers it", "about": "mí"})).unwrap();
+    let mine = told(json!({"sentence": "delivers it", "about": {"said": "mí"}})).unwrap();
     assert_eq!(mine.clone().on_another_page(), mine);
     let nobody = told(json!({"sentence": "is away"})).unwrap();
     assert_eq!(nobody.clone().on_another_page(), nobody);

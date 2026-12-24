@@ -48,6 +48,13 @@ fn given(who: Who) -> (&'static str, Vec<String>) {
     (kind, ids)
 }
 
+/// Labelled when the one present, or the usual one, was still a link. The owner decided on 24 December
+/// 2026 that neither is: they are asked, with that page among the rest (R-20).
+const BY_PRESENCE_OR_USE: [u64; 30] = [
+    2, 17, 27, 80, 83, 84, 88, 101, 110, 116, 120, 128, 129, 133, 163, 168, 208, 212, 220, 225,
+    227, 239, 243, 258, 259, 268, 283, 293, 296, 298,
+];
+
 /// AC-9: at most 3 of the 300 link wrongly by themselves.
 #[test]
 fn at_most_three_wrong() {
@@ -74,17 +81,20 @@ fn at_most_three_wrong() {
             continue;
         }
         seen += 1;
-        let present = strings(&case["present"]);
         let asked = Asked {
             said: case["said"].as_str(),
             address: case["address"].as_str(),
-            present: &present,
         };
         let (want, got) = (wanted(&case["expect"]), given(who(asked, &pages)));
         right += usize::from(want == got);
         links.1 += usize::from(want.0 == "one");
         links.0 += usize::from(want.0 == "one" && want == got);
-        if want != got {
+        if BY_PRESENCE_OR_USE.contains(&n) {
+            assert!(
+                got.0 == "ask" && want.1.iter().all(|id| got.1.contains(id)),
+                "{n}: {got:?}"
+            );
+        } else if want != got {
             let list = match (want.0, got.0) {
                 (_, "one") => &mut wrong,
                 ("one", _) => &mut unlinked,
@@ -127,49 +137,36 @@ fn person(id: &str, name: &str, uses: u32) -> Known {
     }
 }
 
-/// AC-9, E-3: two that fit are asked about, unless one is present or clearly the usual one.
+/// AC-9, R-20: two that fit are asked about, however usual one of them is; that only puts it first.
 #[test]
-fn two_fit_waits() {
-    let alex = |present: &[String], uses: [u32; 2]| {
+fn being_there_does_not_link() {
+    for (uses, first) in [([6, 5], "a"), ([1, 40], "b")] {
         let known = [
             person("a", "Alex Example", uses[0]),
             person("b", "Alex Sample", uses[1]),
         ];
         let said = Some("Alex");
-        given(who(
+        let Who::Ask(pages) = who(
             Asked {
                 said,
                 address: None,
-                present,
             },
             &known,
-        ))
-    };
-    let both = || vec!["a".to_owned(), "b".to_owned()];
-    assert_eq!(alex(&[], [6, 5]), ("ask", both()));
-    assert_eq!(
-        alex(&[], [4, 0]),
-        ("ask", both()),
-        "too few uses to be the usual one"
-    );
-    // Four times as many uses, not two or three.
-    assert_eq!(alex(&[], [11, 3]), ("ask", both()));
-    assert_eq!(alex(&[], [12, 3]), ("one", vec!["a".to_owned()]));
-    assert_eq!(alex(&both(), [6, 5]), ("ask", both()));
-    assert_eq!(alex(&["b".to_owned()], [40, 1]), ("one", vec!["b".into()]));
-    assert_eq!(alex(&[], [40, 1]), ("one", vec!["a".into()]));
+        ) else {
+            panic!("{uses:?}");
+        };
+        assert_eq!((pages[0].as_str(), pages.len()), (first, 2));
+    }
 }
 
-/// AC-9, R-21: a name that only sounds alike is offered and never linked, however usual or present.
+/// AC-9, R-21: a name that only sounds alike is offered and never linked, however usual.
 #[test]
 fn sound_alike_suggests() {
     let known = [person("a", "Víctor Quintero", 50)];
-    let present = ["a".to_owned()];
     for said in ["Bictor Kintero", "Victor Quinteiro"] {
         let asked = Asked {
             said: Some(said),
             address: None,
-            present: &present,
         };
         assert_eq!(who(asked, &known), Who::Suggest(vec!["a".into()]), "{said}");
     }
@@ -237,7 +234,6 @@ fn shapes_that_linked_wrongly() {
         page("taller", Kind::Organisation, "Taller Olmedo", 9, ""),
         page("apolo", Kind::Context, "Proyecto Apolo", 1, ""),
     ];
-    let me = ["me".to_owned()];
     for (said, address, want, ids) in [
         // Two given names in a name of three words.
         ("Carlos", None, "suggest", "juan"),
@@ -249,9 +245,10 @@ fn shapes_that_linked_wrongly() {
         ("Amaro", None, "suggest", "jose"),
         ("Amaro Pinto", None, "suggest", "jose"),
         ("José Amaro", None, "one", "jose"),
-        // A meeting with a person's name; the user, who is in every meeting.
+        // A meeting with a person's name.
         ("Tina Ruiz", None, "one", "tina"),
-        ("Rosa", None, "one", "rosa"),
+        // The user too may be who is meant.
+        ("Rosa", None, "ask", "me rosa"),
         // An address two people share, and one with a name that is not its owner's.
         ("Luis Vega", Some("casa@home.example"), "one", "luis"),
         (
@@ -284,20 +281,19 @@ fn shapes_that_linked_wrongly() {
         ("Apolo", None, "one", "apolo"),
         ("el taller", None, "suggest", "taller"),
         // As people say and write them.
-        ("Tina's", None, "one", "tina"),
-        ("Tina\u{2019}s", None, "one", "tina"),
+        ("Tina's", None, "ask", "tina tina2"),
+        ("Tina\u{2019}s", None, "ask", "tina tina2"),
         ("De la Fuente", None, "suggest", "fuente"),
         ("Vega", None, "one", "luis"),
         ("Vera Fuente", None, "one", "fuente"),
         ("Prof. Vidal", None, "one", "rosa"),
-        ("Prof. Rosa", None, "one", "rosa"),
+        ("Prof. Rosa", None, "ask", "me rosa"),
         ("de la", None, "nobody", ""),
         ("", None, "nobody", ""),
     ] {
         let asked = Asked {
             said: Some(said),
             address,
-            present: &me,
         };
         let ids: Vec<_> = ids.split_whitespace().map(str::to_owned).collect();
         assert_eq!(given(who(asked, &known)), (want, ids), "{said}");
@@ -323,7 +319,6 @@ fn nobody_drops_out_of_a_tie() {
         page("diego", Kind::Person, "Diego Alejandro Prats", 5),
         page("emma", Kind::Person, "Emma Louise Clark", 5),
     ];
-    let present = ["juan".to_owned()];
     for (said, address, want, ids) in [
         ("Soler", None, "ask", "juan pedro"),
         ("Tina I.", None, "one", "tina-i"),
@@ -339,7 +334,6 @@ fn nobody_drops_out_of_a_tie() {
         let asked = Asked {
             said: Some(said),
             address,
-            present: &present,
         };
         let ids: Vec<_> = ids.split_whitespace().map(str::to_owned).collect();
         assert_eq!(given(who(asked, &known)), (want, ids), "{said}");
@@ -470,7 +464,6 @@ fn ways_round_the_rule() {
         let asked = Asked {
             said: Some(said),
             address,
-            present: &["juan".to_owned()],
         };
         let ids: Vec<_> = ids.split_whitespace().map(str::to_owned).collect();
         assert_eq!(given(who(asked, known)), (want, ids), "{said} {address:?}");
@@ -533,7 +526,7 @@ fn words_round_a_name() {
         // A surname with its particle is nobody's first name.
         (&rosas[1..], "De la Rosa", None, "nobody", ""),
         (&rosas, "De la Rosa", None, "one", "oscar"),
-        (&rosas, "Rosa", None, "one", "rosa"),
+        (&rosas, "Rosa", None, "ask", "oscar rosa"),
         // Words that are also first names, and a family.
         (&alex, "Don Example", None, "suggest", "alex"),
         (&alex, "Example, Don", None, "suggest", "alex"),
@@ -589,7 +582,6 @@ fn words_round_a_name() {
         let asked = Asked {
             said: Some(said),
             address,
-            present: &["carlos".to_owned()],
         };
         let ids: Vec<_> = ids.split_whitespace().map(str::to_owned).collect();
         assert_eq!(given(who(asked, known)), (want, ids), "{said} {address:?}");
@@ -610,7 +602,6 @@ fn words_round_a_name() {
         let asked = Asked {
             said: Some(said),
             address: Some(home),
-            present: &[],
         };
         let want = if same { "one" } else { "suggest" };
         assert_eq!(given(who(asked, &known)).0, want, "{said}");
@@ -703,7 +694,6 @@ fn the_same_by_another_way() {
         let asked = Asked {
             said: Some(said),
             address,
-            present: &["here".to_owned()],
         };
         let ids: Vec<_> = ids.split_whitespace().map(str::to_owned).collect();
         assert_eq!(given(who(asked, known)), (want, ids), "{said} {address:?}");
@@ -776,7 +766,6 @@ fn surnames_that_are_first_names() {
         let asked = Asked {
             said: Some(said),
             address,
-            present: &["here".to_owned()],
         };
         let ids: Vec<_> = ids.split_whitespace().map(str::to_owned).collect();
         assert_eq!(given(who(asked, known)), (want, ids), "{said} {address:?}");
@@ -784,8 +773,7 @@ fn surnames_that_are_first_names() {
 }
 
 /// AC-9: of two people, however alike, a way of saying one is never a link to the other, unless it
-/// is the other's whole name. With the other in the meeting or the usual one it may be (E-3), but
-/// not when it says a first name the other does not have.
+/// is the other's whole name.
 #[test]
 fn never_the_other_one() {
     let mut people: Vec<(Vec<&str>, Vec<&str>)> = Vec::new();
@@ -813,42 +801,36 @@ fn never_the_other_one() {
         let (given, surnames) = a;
         let (first, last) = (given[0], surnames[0]);
         let half = first.split('-').next().unwrap();
-        // Each with the first name it says, if any.
         let ways = [
-            (name(a), first),
-            (first.to_owned(), first),
-            (given.join(" "), first),
-            (last.to_owned(), ""),
-            (surnames.join(" "), ""),
-            (format!("{first} {last}"), first),
-            (format!("{half} {last}"), half),
-            (format!("{first} {}", surnames.join(" ")), first),
-            (format!("{first} {}.", initial(last)), first),
-            (format!("{}. {last}", initial(first)), &first[..1]),
-            (format!("{} {last}", given.join(" ")), first),
-            (format!("Don {first}"), first),
-            (format!("Sra. {last}"), ""),
-            (format!("{} (Acme)", name(a)), first),
-            (format!("{first} (Nick) {last}"), first),
-            (format!("{last} ({first})"), first),
-            (
-                format!("{}, {}", surnames.join(" "), given.join(" ")),
-                first,
-            ),
-            (format!("{last}, {first}"), first),
+            name(a),
+            first.to_owned(),
+            given.join(" "),
+            last.to_owned(),
+            surnames.join(" "),
+            format!("{first} {last}"),
+            format!("{half} {last}"),
+            format!("{first} {}", surnames.join(" ")),
+            format!("{first} {}.", initial(last)),
+            format!("{}. {last}", initial(first)),
+            format!("{} {last}", given.join(" ")),
+            format!("Don {first}"),
+            format!("Sra. {last}"),
+            format!("{} (Acme)", name(a)),
+            format!("{first} (Nick) {last}"),
+            format!("{last} ({first})"),
+            format!("{}, {}", surnames.join(" "), given.join(" ")),
+            format!("{last}, {first}"),
         ];
         for b in people.iter().skip((n + from) % step).step_by(step) {
             if name(a) == name(b) {
                 continue;
             }
             pairs += 1;
-            for (uses, present) in [(1, false), (1, true), (40, false)] {
+            for uses in [1, 40] {
                 let known = [person("a", &name(a), 1), person("b", &name(b), uses)];
-                for (said, first) in &ways {
-                    let here = ["b".to_owned()];
+                for said in &ways {
                     let asked = Asked {
                         said: Some(said),
-                        present: if present { &here } else { &[] },
                         ..Asked::default()
                     };
                     match who(asked, &known) {
@@ -861,16 +843,8 @@ fn never_the_other_one() {
                                 None => plain,
                             };
                             let b_name = name(b);
-                            let mut words = b_name.split([' ', '-']);
-                            let has = first.is_empty()
-                                || first.split('-').all(|f| {
-                                    words.any(|w| w == f || (f.len() == 1 && w.starts_with(f)))
-                                });
-                            let usual = present || uses > 1;
-                            if plain != b_name && !(usual && has) {
-                                let how = if present { "present" } else { "" };
-                                wrong
-                                    .push(format!("{said}: {} for {b_name} {uses} {how}", name(a)));
+                            if plain != b_name {
+                                wrong.push(format!("{said}: {} for {b_name} {uses}", name(a)));
                             }
                         }
                         Who::One(_) => links += 1,

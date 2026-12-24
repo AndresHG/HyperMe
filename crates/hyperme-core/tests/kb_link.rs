@@ -1,9 +1,9 @@
 //! The other names of a fact become links when it is saved (spec 12, R-9 and R-20 to R-22).
 
-use hyperme_core::knowledge::change::{Change, Open};
+use hyperme_core::knowledge::change::{Change, How, Open, Settled};
 use hyperme_core::knowledge::copies::{Names, spread};
 use hyperme_core::knowledge::fact::{Fact, Page, tell};
-use hyperme_core::knowledge::link::{Linked, Mentions};
+use hyperme_core::knowledge::link::{Linked, Means, Mentions, Name, plain};
 use hyperme_core::knowledge::page::Kind;
 use hyperme_core::knowledge::remember::Told;
 use hyperme_core::knowledge::who::Known;
@@ -40,11 +40,22 @@ fn folder() -> Folder {
     ]
 }
 
-fn link_in(
+/// A name that is whole as it was said, with nothing to say that it is somebody else.
+fn name(said: &str) -> Name {
+    Name {
+        said: said.into(),
+        whole: Some(said.into()),
+        other: Some(String::new()),
+    }
+}
+
+/// What a command does; `chosen` is what the user answered: the name and the page.
+fn link_all(
     folder: &Folder,
     own: &str,
+    source: &str,
     words: &str,
-    said: &[&str],
+    names: &[Name],
     chosen: &[(&str, &str)],
 ) -> Linked {
     let mut files = Names::default();
@@ -53,24 +64,39 @@ fn link_in(
         files.add(path, text.as_deref());
         known.extend(Known::of(path, text.as_deref()));
     }
-    let names: Vec<_> = said.iter().map(|&n| n.to_owned()).collect();
-    let chosen: Vec<_> = chosen
-        .iter()
-        .map(|&(said, id)| (said.to_owned(), id.to_owned()))
-        .collect();
     let all = Mentions {
-        names: &names,
+        names,
+        source,
         known: &known,
         files: &files,
         own,
-        present: &[],
-        chosen: &chosen,
     };
-    let linked = all.link(words);
+    let link = |words: &str| {
+        let found = all.find(words);
+        let means = found
+            .iter()
+            .map(|f| match chosen.iter().find(|(said, _)| *said == f.said) {
+                Some((_, page)) => (Means::Page((*page).to_owned()), How::User),
+                None => (plain(&f.fits), How::Plain),
+            });
+        all.write(words, &found, &means.collect::<Vec<_>>())
+    };
+    let linked = link(words);
     // Whatever is linked, the user reads the words as they were, and a second time changes nothing.
     assert_eq!(shown(&linked.words), shown(words));
-    assert_eq!(all.link(&linked.words).words, linked.words);
+    assert_eq!(link(&linked.words).words, linked.words);
     linked
+}
+
+fn link_in(
+    folder: &Folder,
+    own: &str,
+    words: &str,
+    said: &[&str],
+    chosen: &[(&str, &str)],
+) -> Linked {
+    let names: Vec<_> = said.iter().map(|said| name(said)).collect();
+    link_all(folder, own, words, words, &names, chosen)
 }
 
 fn shown(words: &str) -> String {
@@ -151,24 +177,6 @@ fn never_inside_a_longer_name() {
         &[],
     );
     check(
-        "Ana García met Ana",
-        &["Ana"],
-        "Ana García met [[Ana Ruiz|Ana]]",
-        &[],
-    );
-    check(
-        "met Ana García",
-        &["Ana"],
-        "met Ana García",
-        &[open("Ana", &["ana"])],
-    );
-    check(
-        "met Inés Ana",
-        &["Ana"],
-        "met Inés Ana",
-        &[open("Ana", &["ana"])],
-    );
-    check(
         "writes to ana@acme.example, Ana-Belén and Anabel",
         &["Ana", "Acme"],
         "writes to ana@acme.example, Ana-Belén and Anabel",
@@ -200,95 +208,97 @@ fn once_each() {
     );
 }
 
-/// A name with more of a name beside it may be somebody else's, whatever is between them and
-/// whichever name the model gave first.
+/// R-20, the costly failure: the page of that name is somebody else's. The model says so in the name
+/// whole or in what tells them apart, and with neither it is not sure.
 #[test]
-fn what_may_be_a_longer_name_is_asked() {
-    for (words, names, said, page) in [
-        ("met Ana de la Fuente", &["Ana"][..], "Ana", "ana"),
-        ("met Ana van Dijk", &["Ana"], "Ana", "ana"),
-        ("met Diego del Valle", &["Diego"], "Diego", "diego"),
-        ("met Ana García", &["García", "Ana"], "Ana", "ana"),
-        ("met Ana GARCÍA", &["Ana"], "Ana", "ana"),
-        ("met Ana (García)", &["Ana"], "Ana", "ana"),
-        ("met Juan Vega", &["Juan", "Vega"], "Vega", "diego"),
-        ("met Juan de Vega", &["Vega"], "Vega", "diego"),
-        ("met Juan de Vega", &["Juan", "Vega"], "Vega", "diego"),
-        ("met Ana de la Fuente", &["Ana", "Fuente"], "Ana", "ana"),
-        ("met J. Vega", &["Vega"], "Vega", "diego"),
-        ("met Ana ten Hag", &["Ana"], "Ana", "ana"),
-        ("met Ana el Fassi", &["Ana"], "Ana", "ana"),
-        ("met Ana DIAZ", &["Ana"], "Ana", "ana"),
-        ("met Á. Vega", &["Vega"], "Vega", "diego"),
-        ("met J.M. Vega", &["Vega"], "Vega", "diego"),
-        ("met Ana d'Angelo", &["Ana"], "Ana", "ana"),
-        ("met Ana al-Farsi", &["Ana"], "Ana", "ana"),
-        ("met Ana 'Pili' García", &["Ana"], "Ana", "ana"),
-        ("met **Ana** García", &["Ana"], "Ana", "ana"),
-        ("Juan Vega owes it", &["Vega"], "Vega", "diego"),
-        // An abbreviation, three capitals, and a word that may be a surname in small letters.
-        ("met Fco. Vega", &["Vega"], "Vega", "diego"),
-        ("met fco. Vega", &["Vega"], "Vega", "diego"),
-        ("met Mª Vega", &["Vega"], "Vega", "diego"),
-        ("met Ana GIL", &["Ana"], "Ana", "ana"),
-        ("met Ana garcía", &["Ana"], "Ana", "ana"),
-        ("met Ana de la fuente", &["Ana"], "Ana", "ana"),
-        ("met ana garcía", &["ana"], "ana", "ana"),
-        ("visto con juan vega", &["vega"], "vega", "diego"),
-        ("met mª Vega", &["Vega"], "Vega", "diego"),
-        ("met Guill. Vega", &["Vega"], "Vega", "diego"),
+fn somebody_else_of_that_name() {
+    let heard = "my cousin Ana called, Ana García I mean, and Juan de la Vega";
+    let of = |said: &str, whole: Option<&str>, other: Option<&str>| Name {
+        said: said.into(),
+        whole: whole.map(Into::into),
+        other: other.map(Into::into),
+    };
+    let ask = |said: &str, page: &str| vec![open(said, &[page])];
+    for (words, name, asks) in [
+        // Nobody has that name: no question either.
+        ("Ana calls", of("Ana", Some("Ana García"), Some("")), vec![]),
         (
-            "met juan diego vega",
-            &["diego vega"],
-            "diego vega",
-            "diego",
+            "Ana calls",
+            of("Ana", Some("Ana"), Some("my cousin")),
+            ask("Ana", "ana"),
         ),
-        ("met ana ruiz garcía", &["ana ruiz"], "ana ruiz", "ana"),
-        ("met Ana 陳", &["Ana"], "Ana", "ana"),
-        ("met guill. Vega", &["Vega"], "Vega", "diego"),
-        ("vio a a. Vega", &["Vega"], "Vega", "diego"),
-        ("vio a fco Vega", &["Vega"], "Vega", "diego"),
-        ("met Ana e. garcía", &["Ana"], "Ana", "ana"),
-        ("met Ana Ruiz garcía", &["Ana Ruiz"], "Ana Ruiz", "ana"),
-        // Ordinary words that are names as well.
-        ("met Ana domingo", &["Ana"], "Ana", "ana"),
-        ("met Ana mas", &["Ana"], "Ana", "ana"),
-        ("met Ana may", &["Ana"], "Ana", "ana"),
-        ("met Ana still", &["Ana"], "Ana", "ana"),
-        ("cenó con los Vega", &["Vega"], "Vega", "diego"),
-        ("met will vega", &["vega"], "vega", "diego"),
-        ("met ella vega", &["vega"], "vega", "diego"),
-        // A needless question, and the price of the line above.
-        ("Ayer Ana firmó", &["Ana"], "Ana", "ana"),
+        // Words that nobody said settle nothing, and nor does silence.
+        (
+            "Ana calls",
+            of("Ana", Some("Ana Ruiz"), Some("")),
+            ask("Ana", "ana"),
+        ),
+        (
+            "Ana calls",
+            of("Ana", Some("Ana"), Some("the plumber")),
+            ask("Ana", "ana"),
+        ),
+        ("Ana calls", of("Ana", None, Some("")), ask("Ana", "ana")),
+        ("Ana calls", of("Ana", Some("Ana"), None), ask("Ana", "ana")),
+        // Somebody else's name is not this one whole.
+        (
+            "Ana calls",
+            of("Ana", Some("Juan"), Some("")),
+            ask("Ana", "ana"),
+        ),
     ] {
-        check(words, names, words, &[open(said, &[page])]);
+        let linked = link_all(
+            &folder(),
+            "own",
+            heard,
+            words,
+            std::slice::from_ref(&name),
+            &[],
+        );
+        assert_eq!(
+            (linked.words.as_str(), linked.open),
+            (words, asks),
+            "{name:?}"
+        );
+        assert_eq!(linked.links, []);
     }
-    check(
-        "met Ana [[Acme|García]]",
-        &["Ana"],
-        "met Ana [[Acme|García]]",
-        &[open("Ana", &["ana"])],
-    );
-    // What a link shows is beside it, not where it leads.
-    let words = "met Ana [[people/garcía|García]]";
-    check(words, &["Ana"], words, &[open("Ana", &["ana"])]);
-    check(
-        "knows Diego de Acme",
-        &["Diego", "Acme"],
-        "knows [[Diego Vega|Diego]] de [[Acme]]",
+    // Said whole somewhere, it is the one it says.
+    let whole = of("Sam", Some("Sam Ortiz"), Some(""));
+    let linked = link_all(
+        &folder(),
+        "own",
+        "Sam Ortiz, so Sam",
+        "met Sam",
+        &[whole],
         &[],
     );
-    check(
-        "met Ana\u{2011}Belén and Ana\u{2013}Belén",
-        &["Ana"],
-        "met Ana\u{2011}Belén and Ana\u{2013}Belén",
-        &[],
+    assert_eq!(linked.words, "met [[Sam Ortiz|Sam]]");
+}
+
+/// R-21: where each link leads and why is kept, to be shown and changed.
+#[test]
+fn why_it_is_a_link() {
+    let linked = link_in(
+        &folder(),
+        "own",
+        "Sam met Alex",
+        &["Sam", "Alex"],
+        &[("Sam", "ortiz")],
     );
-    check(
-        "the CEO Ana asked",
-        &["Ana"],
-        "the CEO [[Ana Ruiz|Ana]] asked",
-        &[],
+    let link = |said: &str, page: &str, how| Settled {
+        said: said.into(),
+        page: page.into(),
+        how,
+        why: said.into(),
+    };
+    let mut links = linked.links;
+    links.sort_by(|a, b| a.said.cmp(&b.said));
+    assert_eq!(
+        links,
+        [
+            link("Alex", "alex", How::Plain),
+            link("Sam", "ortiz", How::User)
+        ]
     );
 }
 
@@ -329,10 +339,6 @@ fn the_answer_is_a_link() {
     assert_eq!(
         with("works with Sam", "Sam", "ortiz"),
         "works with [[Sam Ortiz|Sam]]"
-    );
-    assert_eq!(
-        with("met Ana García", "Ana", "ana"),
-        "met [[Ana Ruiz|Ana]] García"
     );
     // Two folders have a file of that name.
     check(
@@ -431,15 +437,15 @@ fn what_a_page_is_called() {
 #[test]
 fn from_the_sentence_to_both_pages() {
     let answer = json!({
-        "sentence": "signs the Acme pilot contract on 15 January", "about": "Alex",
-        "names": ["Acme"], "kind": "commitment", "sensitive": false,
+        "sentence": "signs the Acme pilot contract on 15 January", "about": {"said": "Alex"},
+        "names": [{"said": "Acme", "whole": "Acme pilot", "other": ""}], "kind": "commitment", "sensitive": false,
         "due": "15 January", "due_iso": "2027-01-15",
     });
     let heard = "remember that Alex signs the Acme pilot contract on 15 January";
     let now = datetime!(2026-12-24 10:00);
     let told = Told::read(&answer, heard, now).unwrap();
     let folder = folder();
-    let linked = link_in(&folder, "alex", &told.fact.words, &["Acme"], &[]);
+    let linked = link_all(&folder, "alex", heard, &told.fact.words, &told.names, &[]);
     let fact = Fact {
         id: "f0q7r4c9ze".into(),
         words: linked.words,
@@ -482,35 +488,4 @@ fn a_path_of_two_pages() {
         linked.words,
         "asked [[organisations/Sam|Sam]] with [[contexts/Sam|Globex]]"
     );
-}
-
-/// Only a company or a project is a name of its own past a "de": not a meeting called so.
-#[test]
-fn a_meeting_is_no_company() {
-    let mut folder = folder();
-    folder.push(("meetings/Fuente.md", page("call", "meeting", "Fuente")));
-    let words = "met Ana de la Fuente";
-    let linked = link_in(&folder, "own", words, &["Ana", "Fuente"], &[]);
-    assert!(linked.open.contains(&open("Ana", &["ana"])), "{linked:?}");
-}
-
-/// A word that is no surname leaves no doubt: small words, a role, and what follows a company.
-#[test]
-fn ordinary_words_beside_a_name() {
-    for (words, name, link) in [
-        ("met Ana at the office", "Ana", "[[Ana Ruiz|Ana]]"),
-        ("vio a Ana en la oficina", "Ana", "[[Ana Ruiz|Ana]]"),
-        ("quiere que Ana lo firme", "Ana", "[[Ana Ruiz|Ana]]"),
-        ("met the CTO Ana", "Ana", "[[Ana Ruiz|Ana]]"),
-        ("Ana will sign", "Ana", "[[Ana Ruiz|Ana]]"),
-        ("met ana at the office", "ana", "[[Ana Ruiz|ana]]"),
-        ("met Ana, garcía too", "Ana", "[[Ana Ruiz|Ana]]"),
-        ("signs the Acme contract", "Acme", "[[Acme]]"),
-        ("saw Ana Ruiz last week", "Ana Ruiz", "[[Ana Ruiz]]"),
-        ("Ana moved to Leeds", "Ana", "[[Ana Ruiz|Ana]]"),
-        ("Ana vive en León", "Ana", "[[Ana Ruiz|Ana]]"),
-    ] {
-        let wanted = words.replacen(name, link, 1);
-        assert_eq!(link_in(&folder(), "own", words, &[name], &[]).words, wanted);
-    }
 }

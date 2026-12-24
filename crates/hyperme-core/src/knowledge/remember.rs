@@ -6,10 +6,10 @@ use serde_json::{Value, json};
 
 use time::{Date, Month, PrimitiveDateTime};
 
-use super::change::{Detail, Open};
+use super::change::Detail;
 use super::copies::shown;
 use super::fact::{Fact, FactKind, is_date, one_line};
-use super::link::is_user;
+use super::link::{Linked, Name, is_user};
 use super::who::words;
 use crate::commands::dates::{FILLER, said_in, weekday};
 use crate::commands::tools::{object, text, when};
@@ -26,13 +26,15 @@ pub fn schema() -> Value {
             "sentence",
             "The fact as one short sentence, without the name when it starts with it, and in lower case unless it starts with another name: \"prefers a call to email\".",
         ),
-        text(
-            "about",
-            "Whom or what it is about, as said; \"me\" for the user. A commitment is about whoever owes it: \"we\" is the user. Leave it out when nobody is named.",
+        (
+            "about".to_owned(),
+            name(
+                "Whom or what it is about; \"me\" for the user. A commitment is about whoever owes it: \"we\" is the user. Leave it out when nobody is named.",
+            ),
         ),
         (
             "names".to_owned(),
-            json!({"type": "array", "maxItems": MOST, "items": {"type": "string"}, "description": "The other people, companies and projects named in the sentence, each whole and as written there. No pronouns."}),
+            json!({"type": "array", "maxItems": MOST, "items": name("One of the other people, companies and projects named in the sentence. No pronouns.")}),
         ),
         (
             "kind".to_owned(),
@@ -69,6 +71,27 @@ pub fn schema() -> Value {
 /// code can check them.
 const WHOLE: &str = "All the words the day rests on, copied whole and in order from what was said, with every word that says which day it is, or that it is not: \"el 15 de enero de 2028\", \"a week on Friday\", \"not before Monday\", \"los viernes\".";
 
+/// One name, as [`Name`] has it.
+fn name(what: &str) -> Value {
+    let fields = vec![
+        text(
+            "said",
+            "The name, copied as it stands in the sentence, or as it was said.",
+        ),
+        text(
+            "whole",
+            "The longest name given to this same one, copied from what was said; the same as said when there is no longer one.",
+        ),
+        text(
+            "other",
+            "Words copied in one piece from what was said that say this is another one than one might think: another, new, a relation, a trade or place that tells them apart from someone of the same name. Empty when nothing of the kind is said.",
+        ),
+    ];
+    let mut name = object(fields, &["said"]);
+    name["description"] = json!(what);
+    name
+}
+
 /// The most names and the most search words kept.
 const MOST: usize = 8;
 
@@ -76,10 +99,10 @@ const MOST: usize = 8;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Told {
     /// `None`: a card asks whose it is (R-25).
-    pub about: Option<String>,
+    pub about: Option<Name>,
     /// Who and what else is named in the words, for [`super::link`]. The model's word for it: only
     /// what is in the words counts.
-    pub names: Vec<String>,
+    pub names: Vec<Name>,
     pub fact: Fact,
     pub search: Vec<String>,
 }
@@ -92,13 +115,13 @@ impl Told {
         #[derive(Deserialize)]
         struct Answer {
             sentence: String,
-            about: Option<String>,
+            about: Option<Name>,
             kind: Option<FactKind>,
             sensitive: Option<bool>,
             #[serde(default)]
             search: Vec<String>,
             #[serde(default)]
-            names: Vec<String>,
+            names: Vec<Name>,
             date: Option<String>,
             date_iso: Option<String>,
             due: Option<String>,
@@ -108,6 +131,14 @@ impl Told {
         let some =
             |text: String| Some(one_line(&text)).filter(|t| t.contains(char::is_alphanumeric));
         let list = |all: Vec<String>| all.into_iter().filter_map(some).take(MOST).collect();
+        let clean = |name: Name| {
+            let line = |text: String| one_line(&plain(&text));
+            Some(Name {
+                said: some(plain(&name.said))?,
+                whole: name.whole.map(line),
+                other: name.other.map(line),
+            })
+        };
         let mut sentence = only_words(&some(answer.sentence)?)?;
         let mut sure = |said: Option<String>, model: Option<String>| {
             let said = said.filter(|said| said_in(said, heard))?;
@@ -129,8 +160,13 @@ impl Told {
         let since = sure(answer.date, answer.date_iso);
         let due = sure(answer.due, answer.due_iso);
         Some(Self {
-            about: answer.about.map(|name| plain(&name)).and_then(some),
-            names: list(answer.names.iter().map(|name| plain(name)).collect()),
+            about: answer.about.and_then(clean),
+            names: answer
+                .names
+                .into_iter()
+                .filter_map(clean)
+                .take(MOST)
+                .collect(),
             fact: Fact {
                 words: sentence,
                 kind: answer.kind,
@@ -148,22 +184,23 @@ impl Told {
     /// it. The sentence was told without the name, which goes back in front, also when it is in it
     /// already: "Ana" may be there as part of somebody else's.
     pub fn on_another_page(mut self) -> Self {
-        let Some(about) = self.about.clone().filter(|name| !is_user(name)) else {
+        let Some(about) = self.about.clone().filter(|name| !is_user(&name.said)) else {
             return self;
         };
-        self.fact.words = format!("{about}: {}", self.fact.words);
+        self.fact.words = format!("{}: {}", about.said, self.fact.words);
         self.names.insert(0, about);
         self
     }
 
-    /// What the log keeps beside the line; `heard` is what the user said, and `open` the names that
+    /// What the log keeps beside the line; `heard` is what the user said, and `linked` what
     /// [`super::link`] gave back.
-    pub fn detail(&self, id: &str, heard: &str, open: Vec<Open>) -> Detail {
+    pub fn detail(&self, id: &str, heard: &str, linked: Linked) -> Detail {
         Detail {
             fact: id.to_owned(),
             said: heard.to_owned(),
             search: self.search.clone(),
-            open,
+            open: linked.open,
+            links: linked.links,
         }
     }
 }
