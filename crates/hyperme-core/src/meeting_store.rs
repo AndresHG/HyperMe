@@ -25,6 +25,10 @@ impl fmt::Display for MeetingId {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct TurnId(pub i64);
 
+/// Somebody of a meeting: invited, or added later. It never changes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct PersonId(pub i64);
+
 /// How a meeting started.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StartedBy {
@@ -123,13 +127,27 @@ pub struct Turn {
     pub erased: bool,
 }
 
+/// Which words of a turn a quote comes from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WordsFrom {
+    Raw,
+    Cleaned,
+    Corrected,
+}
+
 impl Turn {
     /// The words to show and to send: the user's own, else the cleaned ones, else the raw ones.
     pub fn words(&self) -> &str {
-        self.corrected
-            .as_deref()
-            .or(self.cleaned.as_deref())
-            .unwrap_or(&self.raw)
+        self.words_from().0
+    }
+
+    /// [`Turn::words`], and which they are.
+    pub fn words_from(&self) -> (&str, WordsFrom) {
+        match (&self.corrected, &self.cleaned) {
+            (Some(words), _) => (words, WordsFrom::Corrected),
+            (None, Some(words)) => (words, WordsFrom::Cleaned),
+            (None, None) => (&self.raw, WordsFrom::Raw),
+        }
     }
 }
 
