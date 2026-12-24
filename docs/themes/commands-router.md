@@ -232,6 +232,9 @@ Not here: the tools a command calls on a connector
       The note gives each row with the day not counted.
     - Every other model is clearly below Haiku.
     - Haiku through OpenRouter ran without thinking, so it does not measure what OpenRouter adds.
+- An undo kept for the Commands page says which fields the command left alone (`null`) and which had
+  nothing before (`false`), so Undo takes a first note, day or due time away again; undos kept by an
+  older version still read as they were ([#1345](https://github.com/AndresHG/hyperme/issues/1345)).
 
 ## Open questions
 
