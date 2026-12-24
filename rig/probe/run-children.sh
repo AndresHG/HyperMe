@@ -133,7 +133,7 @@ can() {
     fi
   done
   could="$could$(post_letter "$dir/post.json" "$log")$(ax_letter "$dir/ax.json")"
-  could="$could$(tap_letter "$dir/tap.json")$(mic_letter "$dir/mic.json" "$dir/mic-began")"
+  could="$could$(tap_letter "$dir/tap.json")$(mic_letter "$dir/mic.json" "$dir/mic-began" "$dir/mic-app.json")"
   could="${could:--}"
   clear_prompts
 }

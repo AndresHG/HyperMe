@@ -31,11 +31,11 @@ expect void "the check at the end gave no answer" yes - patm patm - - '?'
 # The letters: each answer below was seen on a hosted Mac, or is one that proves nothing.
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-letter() { # want why function answer second-file
+letter() { # want why function answer second-file third-file
   want="$1" why="$2" of="$3"
   rm -f "$work/answer"
   [ "$4" = none ] || echo "$4" > "$work/answer"
-  got=$("$of" "$work/answer" "${5:-}")
+  got=$("$of" "$work/answer" "${5:-}" "${6:-}")
   if [ "$got" = "$want" ]; then echo "ok $why"; else
     echo "not ok $why (wanted '$want', got '$got')"
     failures=$((failures + 1))
@@ -56,7 +56,11 @@ letter "" "it may not see the keys" tap_letter '{"created":true,"enabled":false,
 letter '?' "it may, and saw none" tap_letter '{"created":true,"enabled":true,"received":0}'
 letter '?' "no answer on the keys" tap_letter none
 letter m "it hears" mic_letter '{"error":"","callbacks":283,"loud_samples":9}' "$work/typed"
-letter "" "it waits for the microphone" mic_letter none "$work/typed"
+echo '{"started":true,"waited":true}' > "$work/waited"
+echo '{"started":true,"waited":false}' > "$work/ended"
+letter "" "it waits for the microphone" mic_letter none "$work/typed" "$work/waited"
+letter '?' "it failed on the microphone" mic_letter none "$work/typed" "$work/ended"
+letter '?' "nobody says how it went" mic_letter none "$work/typed" "$work/nothing"
 letter "" "it hears silence" mic_letter '{"error":"","callbacks":283,"loud_samples":0}' "$work/typed"
 letter '?' "it never came to the microphone" mic_letter none "$work/nothing"
 letter '?' "no sound could be played" mic_letter '{"error":"open output: x","callbacks":0,"loud_samples":0}' "$work/typed"

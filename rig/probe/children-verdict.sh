@@ -21,11 +21,12 @@ tap_letter() { # its answer
   jq -er 'if has("error") then "?" elif .received > 0 then "t"
     elif .created == false or .enabled == false then "" else "?" end' "$1" 2> /dev/null || echo '?'
 }
-mic_letter() { # its answer, the file it makes just before it opens the microphone
+mic_letter() { # its answer, the file it makes just before it opens the microphone, how it went
   if [ ! -e "$2" ]; then
     echo '?'
   elif [ ! -e "$1" ]; then
-    : # It waits for ever: what one without the permission does.
+    # One without the permission waits for ever; one that failed says nothing either.
+    jq -e '.waited == true' "$3" > /dev/null 2>&1 || echo '?'
   else
     jq -er 'if .error != "" then "?" elif .loud_samples > 0 then "m"
       elif .callbacks > 0 then "" else "?" end' "$1" 2> /dev/null || echo '?'

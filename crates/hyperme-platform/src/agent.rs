@@ -84,7 +84,8 @@ where
 }
 
 /// What a program says when it is asked one thing about itself, such as its version: its lines,
-/// until it ends or `limit` has passed. It starts as a run's does, and `record` is as a run's.
+/// until it ends or `limit` has passed. It starts as a run's does, and `record` is as a run's:
+/// never the file of one that lives, whose note would be lost.
 pub async fn ask(
     command: &Command,
     limit: Duration,

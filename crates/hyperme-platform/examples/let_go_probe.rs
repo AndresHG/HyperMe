@@ -76,6 +76,7 @@ mod probe {
         } else {
             args.remove(0)
         };
+        let since = Instant::now();
         let went = match way {
             "plain" => plain(&program, &args),
             "let-go" => let_go(&program, &args, &dir.join("process")),
@@ -85,6 +86,8 @@ mod probe {
             "app_trusted": AXIsProcessTrusted() != 0,
             "started": went.is_ok(),
             "why_not": went.err(),
+            // It was still there at the end: it waits, rather than failed.
+            "waited": since.elapsed() >= LIMIT,
         });
         match std::fs::write(dir.join("app.json"), answer.to_string()) {
             Ok(()) => ExitCode::SUCCESS,
