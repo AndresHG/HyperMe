@@ -302,7 +302,8 @@ screen. And without exception:
   OpenRouter only when the owner has said yes for that one run. Google's closed models run on
   Google's own API. A model whose own key is missing is left out of the run, never moved to
   OpenRouter. What a user picks in Settings is not restricted (owner, 24 December 2026).
-  `crates/hyperme-core/src/own_runs.rs` holds the allow-list our tools check.
+  Our tools refuse any OpenRouter model not listed by exact id in
+  `crates/hyperme-core/src/own_runs.rs`; add one only after checking that its weights are public.
 - Measure before optimising. Write numbers to `docs/results/` with date, machine and
   network.
 - Reuse before building (owner, 3 December 2026). Before writing new code, look in this

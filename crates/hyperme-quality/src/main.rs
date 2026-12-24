@@ -286,6 +286,13 @@ fn check_cleanup(config: &Config) -> Result<(), String> {
     )
 }
 
+/// [`check_models`] for the email task's model and the judge, a provider and a model.
+fn check_mail(config: &Config, judge: Option<(&str, &str)>) -> Result<(), String> {
+    let email = config.task(hyperme_core::config::Task::Email);
+    let judge = judge.and_then(|(id, model)| Some((config.provider(id)?.endpoint.as_str(), model)));
+    check_models(std::iter::once((email.endpoint.as_str(), email.model.as_str())).chain(judge))
+}
+
 /// A provider's key from the environment, or from the app's keychain entry. Never printed.
 fn key(provider: &str) -> Result<String, String> {
     let var = format!("{}_API_KEY", provider.to_uppercase().replace('-', "_"));
@@ -471,14 +478,11 @@ fn mail(o: &Options) -> Result<(), String> {
     if let Some(m) = &o.judge_model {
         eprintln!("Judge: {judge_provider} `{m}`");
     }
-    let judge_entry = config.provider(&judge_provider);
-    check_models(
-        std::iter::once((a.endpoint.as_str(), a.model.as_str())).chain(
-            o.judge_model
-                .as_deref()
-                .and_then(|m| Some((judge_entry?.endpoint.as_str(), m))),
-        ),
-    )?;
+    let judge = o
+        .judge_model
+        .as_deref()
+        .map(|m| (judge_provider.as_str(), m));
+    check_mail(&config, judge)?;
     if o.dry_run {
         return Ok(());
     }
@@ -1044,6 +1048,26 @@ mod tests {
         let fallback = Some(("openrouter", "openai/gpt-6-luna"));
         let text = set_fallback(DEFAULT_CONFIG, Role::Cleanup, fallback).unwrap();
         assert!(check_cleanup(&Config::parse(&text, path).unwrap()).is_err());
+    }
+
+    /// The same rule for `mail`: a closed email model or a closed judge on OpenRouter is refused;
+    /// open ones, and a closed judge on its own API, are not.
+    #[test]
+    fn a_closed_email_model_or_judge_on_openrouter_is_refused() {
+        use hyperme_core::config::{DEFAULT_CONFIG, Task, choose_task_model};
+        let (closed, open) = ("openai/gpt-6-luna", "openai/gpt-oss-20b");
+        let email = |model: &str| {
+            let text =
+                choose_task_model(DEFAULT_CONFIG, Task::Email, "openrouter", model, None).unwrap();
+            Config::parse(&text, Path::new("config.toml")).unwrap()
+        };
+        assert!(check_mail(&email(closed), None).is_err());
+        assert!(check_mail(&email(open), Some(("openrouter", closed))).is_err());
+        assert_eq!(check_mail(&email(open), Some(("openrouter", open))), Ok(()));
+        assert_eq!(
+            check_mail(&email(open), Some(("openai", "gpt-6-luna"))),
+            Ok(())
+        );
     }
 
     /// Spec 671 AC-10 (issue 753): `--input-delay-ms N` is read as N ms; without the replay
