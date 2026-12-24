@@ -4659,8 +4659,9 @@ a_slow_sync_does_not_hold_alerts() {
     # The app has the plan, before the sync asks for the server.
     alert_at $((due - 660)) "Water the garden"
     # The second start says a calendar sync ran and ended, so there is one, and that the one now
-    # asked for has not ended: an older one's end also says "ended" (calendar.rs, Refresh).
-    if ! until_n 90 refresh_says true || ! until_n 90 refresh_says true; then
+    # asked for has not ended: an older one's end also says "ended" (calendar.rs, Refresh). It must come
+    # before 120 s, when the app forgets the first.
+    if ! until_n 90 refresh_says true || ! until_n 40 refresh_says true; then
       why="the calendar's sync did not start: $(answer refresh)"
     else
       alert_at $((due - 598)) "Water the garden"; up=$saw
