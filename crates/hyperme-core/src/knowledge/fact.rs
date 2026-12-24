@@ -491,7 +491,8 @@ pub fn by_hand(
     for n in &lost {
         let part = cut_id(&lines[*n].placed.line).map_or("", |(_, part)| part);
         let fits = |g: &&Gone<'_>| !part.is_empty() && g.id.starts_with(part);
-        if gone.iter().filter(fits).count() == 1 {
+        // Of all that are known: it may be a copy of one still there.
+        if known.keys().filter(|id| id.starts_with(part)).count() == 1 {
             gone.retain(|g| {
                 let it = fits(&g);
                 if it {
@@ -508,7 +509,10 @@ pub fn by_hand(
             now.is_some() && now.map(words) == g.says().map(words)
         };
         if !again.contains_key(n)
-            && let Some(at) = gone.iter().position(same)
+            && let Some(at) = gone
+                .iter()
+                .position(|g| g.page == lines[*n].page.id && same(g))
+                .or_else(|| gone.iter().position(same))
         {
             again.insert(*n, gone.remove(at));
         }
@@ -518,6 +522,13 @@ pub fn by_hand(
     // well; with a page that cannot be read, a fact may be there. Lines may have changed places too,
     // so with a private one among them all are.
     let mut kept: HashSet<usize> = HashSet::new();
+    // What private facts say, wherever they are: a line without its id may be any of them.
+    let secret: HashSet<String> = known
+        .values()
+        .flatten()
+        .filter_map(|old| Fact::read(&old.line).filter(|f| f.private))
+        .map(|f| fingerprint(&f.words))
+        .collect();
     for b in before.iter().filter(|b| b.now == Now::Read && !unsure) {
         let mut found = Vec::new();
         for section in [Section::Now, Section::History] {
@@ -573,7 +584,9 @@ pub fn by_hand(
         }
         gone.retain(|g| !found.iter().any(|(n, _)| again[n].id == g.id));
     }
-    let mut anew: HashSet<&str> = HashSet::new();
+    // Pages with a line that is none of the known ones: under Now, where it is new, and under
+    // History, where it may have been for long.
+    let (mut anew, mut past) = (HashSet::new(), HashSet::new());
     for (n, line) in lines.iter().enumerate() {
         let (placed, mut fact) = (line.placed, line.fact.clone());
         let old = match (&line.id, again.get(&n)) {
@@ -588,6 +601,7 @@ pub fn by_hand(
             }
             // Only what is typed under Now is a new fact.
             (None, None) if placed.section != Section::Now => {
+                past.insert(line.page.id);
                 said.insert(fingerprint(&fact.words));
                 continue;
             }
@@ -595,18 +609,23 @@ pub fn by_hand(
                 // It may be one of those gone, written anew. Which cannot be told: what is left of
                 // an id is none, and with a private one among them it is private.
                 anew.insert(line.page.id);
-                let here = || gone.iter().filter(|g| g.page == line.page.id);
-                let of =
-                    |g: &&Gone<'_>| cut_id(&placed.line).is_some_and(|c| g.id.starts_with(c.1));
-                if let Some(whole) = here().find(of).and_then(|g| says_as(&placed.line, g.id)) {
+                let of = |id: &&&str| cut_id(&placed.line).is_some_and(|c| id.starts_with(c.1));
+                if let Some(whole) = known
+                    .keys()
+                    .find(of)
+                    .and_then(|id| says_as(&placed.line, id))
+                {
                     fact = whole;
                 }
                 fact.id = new_id();
-                fact.private |= here().any(|g| g.says().is_some_and(|f| f.private));
+                let mut here = gone.iter().filter(|g| g.page == line.page.id);
+                fact.private |= here.any(|g| g.says().is_some_and(|f| f.private));
                 None
             }
         };
-        said.insert(fingerprint(&fact.words));
+        let words = fingerprint(&fact.words);
+        fact.private |= line.id.is_none() && secret.contains(&words);
+        said.insert(words);
         let is_old = |line: &str| old.is_some_and(|old| old.iter().any(|old| old.line == line));
         // An id nobody knows is a line HyperMe wrote and has not read back yet.
         if !is_old(&placed.line) && (line.id.is_none() || old.is_some()) {
@@ -639,13 +658,15 @@ pub fn by_hand(
         .filter(|(_, all)| all.iter().any(|f| says(f) != says(&all[0])));
     done.differ = differ.map(|(id, _)| id.clone()).collect();
     done.differ.sort();
-    for gone in gone.iter().filter(|g| unsure || !anew.contains(g.page)) {
+    for gone in &gone {
+        let rewritten = anew.contains(gone.page)
+            || (gone.old.section == Section::History && past.contains(gone.page));
         if unsure {
             done.held.push(gone.id.to_owned());
         } else if let Some(fact) = gone.says() {
             // Of two lines that said the same, the user kept one: those words are not wrong.
             let words = fingerprint(&fact.words);
-            if !said.contains(&words) {
+            if !rewritten && !said.contains(&words) {
                 done.struck.push(words);
             }
         }

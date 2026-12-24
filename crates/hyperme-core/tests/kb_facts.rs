@@ -782,10 +782,74 @@ fn in_doubt_nothing_is_taken() {
     assert!(done.held.contains(&"f7bbbbbbbb".to_owned()) && done.struck.is_empty());
 }
 
-/// AC-6, R-16, R-26: whatever the user does to the lines, in thousands of ways nobody thought of
-/// (20,000 were run once, on 24 December 2026):
-/// their words stay, a line that keeps its id or its words keeps its mark, no id is on two lines,
-/// only what was deleted is struck, and a second look finds nothing to do.
+/// R-26: a line without its id that says what a private fact says is private, whichever fact it is
+/// taken for; and a line typed again under History strikes nothing.
+#[test]
+fn private_words_stay_private() {
+    let two = "- is on leave · told ^faaaaaaaaa\n- is on leave · told #private ^fbbbbbbbbb";
+    let was = text().replace(CALLS, two);
+    let other = acme("- is on leave · told #private ^fdddddddd1");
+    let bare = was.replace(two, "- is on leave");
+    let (_, [page, _]) = both([&was, &other], [Some(&bare), Some(&other)]);
+    assert!(page.contains("- is on leave · told #private ^"), "{page}");
+    // A copy without its id beside the line itself, with or without a piece of it.
+    let one = text().replace(CALLS, "- is on leave · told #private ^faaaaaaaaa");
+    for copy in ["- is on leave", "- is on leave · told ^faa"] {
+        let copied = one.replace("- is on leave", &format!("{copy}\n- is on leave"));
+        let done = settled(&facts(&one), &copied);
+        assert_eq!(done.matches("#private").count(), 2, "{done}");
+        assert_eq!(done.matches("^faa").count(), 1, "{done}");
+    }
+    // Of two facts with the same words, a line is its own page's.
+    let same = text().replace(CALLS, "- buys in March ^faaaaaaaaa");
+    let other = acme("");
+    let gone = other.replace("- buys in March ^fbbbbbbbbb", "- buys in March");
+    let without = same.replace("- buys in March ^faaaaaaaaa\n", "");
+    let (_, [_, page]) = both([&same, &other], [Some(&without), Some(&gone)]);
+    assert!(
+        page.contains("- buys in March · told ^fbbbbbbbbb")
+            || page.contains("- buys in March ^fbbbbbbbbb"),
+        "{page}"
+    );
+    // What is left of an id is of nobody when it also fits a fact still there.
+    let copied = same.replace(
+        "- buys in March ^faaaaaaaaa",
+        "- buys in March ^faaaaaaaaa\n- buys in May ^f",
+    );
+    let empty = other.replace("- buys in March ^fbbbbbbbbb\n", "");
+    let (_, [page, _]) = both([&same, &other], [Some(&copied), Some(&empty)]);
+    assert!(page.contains("- buys in May · told ^fnew000001"), "{page}");
+    // Pasted without it on another page, while its own cannot be read.
+    let mine = acme("- mine ^fddddddddd");
+    let pasted = mine.clone() + "- is on leave\n";
+    let known = [facts(&mine), facts(&one)];
+    let before = [("acme", 0, Now::Read), ("alex", 1, Now::Unsure)].map(|(page, n, now)| Before {
+        page,
+        facts: &known[n],
+        now,
+    });
+    let on = Page {
+        id: "acme",
+        path: ACME,
+        text: &pasted,
+    };
+    let done = hyperme_core::knowledge::fact::by_hand(&before, &[on], || "fnew000001".into());
+    assert!(after(&pasted, &done.edits).contains("- is on leave · told #private ^fnew000001"));
+
+    let past = "- worked at [[Globex]] (2021 → 2024-02) ^f1a4c6h3vy";
+    let was = text().replace(past, &format!("{past}\n- lived abroad ^fccccccccc"));
+    let now = was.replace(
+        &format!("{past}\n- lived abroad ^fccccccccc"),
+        "- worked at Globex, in sales",
+    );
+    let (done, _) = both([&was, &mine], [Some(&now), Some(&mine)]);
+    assert!(done.struck.is_empty(), "{done:?}");
+}
+
+/// AC-6, R-16, R-26: whatever the user does to the lines of two pages, in thousands of ways nobody
+/// thought of (40,000 were run once, on 24 December 2026): their words stay, a line that keeps its
+/// id or its words keeps its mark, no id is on two lines, only what was deleted is struck, and a
+/// second look finds nothing to do.
 #[test]
 fn any_edit_by_hand() {
     let mut seed = 20_261_224_u64;
@@ -795,97 +859,199 @@ fn any_edit_by_hand() {
             .wrapping_add(1_442_695_040_888_963_407);
         usize::try_from(seed >> 33).unwrap() % n
     };
+    struct Was {
+        n: usize,
+        /// Which words it says: two facts may say the same.
+        says: usize,
+        private: bool,
+        /// Its page, and whether it is under History.
+        at: (usize, usize),
+    }
+    let names = [("alex", ALEX), ("acme", ACME)];
+    let cases = std::env::var("KB_EDITS").map_or(2_000, |n| n.parse().unwrap());
     let mut struck = 0;
-    for case in 0..3_000 {
-        // Words that say which fact each is, so that what happens to it can be followed.
-        let ids: Vec<_> = (0..1 + roll(5)).map(|n| format!("f{n}aaaaaaaa")).collect();
-        let line = |n: usize, private: bool| {
-            let mark = if private { " #private" } else { "" };
-            format!("- w{n} says so · told{mark} ^{}", ids[n])
+    for case in 0..cases {
+        let line_end = if roll(5) == 0 { "\r\n" } else { "\n" };
+        let id = |n: usize| format!("f{n}aaaaaaaa");
+        let mut was: Vec<Was> = Vec::new();
+        for n in 0..1 + roll(6) {
+            let says = if roll(5) == 0 && n > 0 {
+                was[roll(n)].says
+            } else {
+                n
+            };
+            let at = (usize::from(roll(3) == 0), usize::from(roll(3) == 0));
+            was.push(Was {
+                n,
+                says,
+                private: roll(2) == 0,
+                at,
+            });
+        }
+        let twin = |f: &Was| was.iter().any(|g| g.n != f.n && g.says == f.says);
+        let line = |f: &Was| {
+            let mark = if f.private { " #private" } else { "" };
+            format!("- w{} says so · told{mark} ^{}", f.says, id(f.n))
         };
-        let was: Vec<_> = (0..ids.len()).map(|n| (n, roll(2) == 0)).collect();
-        let page_of = |lines: &[String], notes: &[String]| {
-            let (lines, notes) = (lines.join("\n"), notes.join("\n"));
-            format!("---\nid: alex\ntype: person\n---\n\n## Now\n{lines}\n\n## Notes\n{notes}\n")
+        // The lines of each page: Now, History, Notes.
+        type Lines = [[Vec<String>; 3]; 2];
+        let texts = |all: &Lines| -> Vec<String> {
+            let page = |(lines, (id, _)): (&[Vec<String>; 3], (&str, &str))| {
+                let [now, past, notes] = lines.each_ref().map(|l| l.join("\n"));
+                let text = format!(
+                    "---\nid: {id}\ntype: person\n---\n\n## Now\n{now}\n\n## History\n{past}\n\n## Notes\n{notes}\n"
+                );
+                text.replace('\n', line_end)
+            };
+            all.iter().zip(names).map(page).collect()
         };
-        let text = page_of(
-            &was.iter().map(|(n, p)| line(*n, *p)).collect::<Vec<_>>(),
-            &[],
-        );
-        let (mut now, mut notes, mut deleted) = (Vec::new(), Vec::new(), Vec::new());
-        for (n, private) in &was {
-            let whole = line(*n, *private);
-            let (said, id) = whole.split_once(" · told").unwrap();
-            let id = id.rsplit_once('^').unwrap().1;
-            match roll(11) {
-                0 => deleted.push(*n),
-                1 => now.push(format!("- w{n} now says more")),
-                2 => now.push(said.to_owned()),
-                3 => now.push(format!("{said} · told ^{}", &id[..roll(10)])),
-                4 => now.push(format!("{said} and more ^{id}")),
-                5 => now.push(format!("  {whole}")),
-                6 => now.push(whole.replacen('-', "*", 1)),
-                7 => notes.push(whole),
-                8 => now.push(format!("- w{n} ^ref{n}")),
-                _ => now.push(whole),
+        let (mut before, mut after_all) = (Lines::default(), Lines::default());
+        let mut deleted = Vec::new();
+        for f in &was {
+            let (page, part) = f.at;
+            let whole = line(f);
+            before[page][part].push(whole.clone());
+            let said = format!("- w{} says so", f.says);
+            let mut put = |page: usize, part: usize, line: String| after_all[page][part].push(line);
+            match roll(15) {
+                0 | 1 => deleted.push(fingerprint(&format!("w{} says so", f.says))),
+                2 => put(page, part, format!("- r{} now says more", f.n)),
+                3 => put(page, part, said),
+                4 => put(
+                    page,
+                    part,
+                    format!("{said} · told ^{}", &id(f.n)[..roll(10)]),
+                ),
+                5 => put(page, part, format!("{said} and r{} ^{}", f.n, id(f.n))),
+                6 => put(page, part, format!("  {whole}")),
+                7 => put(page, part, whole.replacen('-', "*", 1)),
+                8 => put(page, 2, whole),
+                9 => put(page, part, format!("- r{} ^ref{}", f.n, f.n)),
+                10 => put(1 - page, part, whole),
+                11 => put(page, 1 - part, whole),
+                12 => {
+                    put(page, part, said);
+                    put(page, part, whole);
+                }
+                _ => put(page, part, whole),
             }
-            if roll(5) == 0 {
-                now.push(format!("- x{n} is new"));
+            if roll(6) == 0 {
+                put(roll(2), 0, format!("- x{} is new", f.n));
             }
         }
-        if roll(4) == 0 && now.len() > 1 {
-            let (a, b) = (roll(now.len()), roll(now.len()));
-            now.swap(a, b);
+        let some = &mut after_all[0][0];
+        if roll(4) == 0 && some.len() > 1 {
+            let (a, b) = (roll(some.len()), roll(some.len()));
+            some.swap(a, b);
         }
-        let now = page_of(&now, &notes);
-        let known = facts(&text);
+        let known: Vec<_> = texts(&before).iter().map(|t| facts(t)).collect();
+        let now = texts(&after_all);
+        let read = if roll(5) == 0 { 1 } else { 2 };
         let mut made = 0;
-        let mut step = |known: &[(String, Placed)], text: &str| {
-            let before = [Before {
-                page: "alex",
-                facts: known,
-                now: Now::Read,
-            }];
-            let done = hyperme_core::knowledge::fact::by_hand(&before, &[page(text)], || {
+        let mut step = |known: &[Vec<(String, Placed)>], texts: &[String]| {
+            let before: Vec<_> = (0..2)
+                .map(|n| Before {
+                    page: names[n].0,
+                    facts: &known[n],
+                    now: if n < read { Now::Read } else { Now::Unsure },
+                })
+                .collect();
+            let pages: Vec<_> = (0..read)
+                .map(|n| Page {
+                    id: names[n].0,
+                    path: names[n].1,
+                    text: &texts[n],
+                })
+                .collect();
+            let done = hyperme_core::knowledge::fact::by_hand(&before, &pages, || {
                 made += 1;
                 format!("g{case:05}{made:04}")
             });
-            let text = after(text, &done.edits);
-            (done, text)
+            let on = |n: usize| {
+                let edits = done.edits.iter().filter(|e| e.page == names[n].0);
+                after(&texts[n], &edits.cloned().collect::<Vec<_>>())
+            };
+            let texts: Vec<_> = (0..read).map(on).collect();
+            (done, texts)
         };
         let (done, one) = step(&known, &now);
-        let show = format!("case {case}\n{text}\n{now}\n{one}\n{done:?}");
-        for word in now.split_whitespace().filter(|w| !w.starts_with('^')) {
-            let count = |text: &str| text.split_whitespace().filter(|w| *w == word).count();
-            assert!(
-                ["-", "·", "told"].contains(&word) || count(&one) >= count(&now),
-                "{word} {show}"
+        let show = || {
+            format!(
+                "case {case}\n{known:#?}\n{}\n=>\n{}\n{done:?}",
+                now.join("\n"),
+                one.join("\n")
+            )
+        };
+        for (now, one) in now.iter().zip(&one) {
+            for word in now.split_whitespace() {
+                let ours = ["-", "·", "told"].contains(&word);
+                let ours = ours || (word.starts_with('^') && !word.starts_with("^ref"));
+                let count = |text: &str| text.split_whitespace().filter(|w| *w == word).count();
+                assert!(ours || count(one) >= count(now), "{word} {}", show());
+            }
+            assert_eq!(
+                one.matches('\r').count() == 0,
+                line_end == "\n",
+                "{}",
+                show()
             );
         }
-        assert!(
-            (0..5).all(|n| one.contains(&format!("^ref{n}")) == now.contains(&format!("^ref{n}"))),
-            "{show}"
-        );
-        for (n, private) in &was {
-            let own = |l: &&str| l.split_whitespace().any(|w| w == format!("w{n}"));
-            if *private && let Some(line) = one.lines().find(own) {
-                assert!(line.contains("#private"), "w{n} {show}");
+        let secret = |f: &&Was| f.private;
+        for (fact_id, placed) in one.iter().flat_map(|t| facts(t)) {
+            let words = Fact::read(&placed.line).unwrap().words;
+            let same = |f: &Was| words == format!("w{} says so", f.says);
+            // One of two that say the same may be the ordinary one, with its own id all along.
+            let own = was.iter().any(|f| {
+                !f.private && id(f.n) == fact_id && now.iter().any(|t| t.contains(&line(f)))
+            });
+            if was.iter().filter(secret).any(same) && !own {
+                assert!(
+                    placed.line.contains("#private"),
+                    "{} {}",
+                    placed.line,
+                    show()
+                );
             }
-            let ends = |l: &&str| l.ends_with(&format!("^{}", ids[*n]));
-            assert!(one.lines().filter(ends).count() <= 1, "{show}");
         }
-        let gone: Vec<_> = deleted
-            .iter()
-            .map(|n| fingerprint(&format!("w{n} says so")))
-            .collect();
-        assert!(done.struck.iter().all(|s| gone.contains(s)), "{show}");
+        for f in was.iter().filter(|f| f.private && !twin(f)) {
+            let own = |l: &&str| l.split_whitespace().any(|w| w == format!("r{}", f.n));
+            let lines: Vec<_> = one
+                .iter()
+                .flat_map(|t| facts(t))
+                .map(|(_, p)| p.line)
+                .collect();
+            if let Some(line) = lines.iter().map(String::as_str).find(own) {
+                assert!(line.contains("#private"), "r{} {}", f.n, show());
+            }
+        }
+        for f in &was {
+            let ends = |l: &&str| l.trim_end().ends_with(&format!("^{}", id(f.n)));
+            let count = one.iter().flat_map(|t| t.lines()).filter(ends).count();
+            assert!(count <= 1, "{}", show());
+        }
+        assert!(
+            done.struck.iter().all(|s| deleted.contains(s)),
+            "{}",
+            show()
+        );
         struck += done.struck.len();
         // What is held stays known.
-        let held = known.into_iter().filter(|(id, _)| done.held.contains(id));
-        let next: Vec<_> = facts(&one).into_iter().chain(held).collect();
+        let next: Vec<Vec<_>> = (0..2)
+            .map(|n| {
+                let held = known[n]
+                    .iter()
+                    .filter(|(id, _)| done.held.contains(id) || n >= read);
+                let there = one.get(n).map(|t| facts(t)).unwrap_or_default();
+                there.into_iter().chain(held.cloned()).collect()
+            })
+            .collect();
         let (again, two) = step(&next, &one);
-        assert!(again.edits.is_empty() && two == one, "again {two}\n{show}");
+        assert!(
+            again.edits.is_empty() && two == one,
+            "again {again:?} {}",
+            show()
+        );
     }
     // Never striking would pass all of this.
-    assert!(struck > 100, "{struck}");
+    assert!(struck > 50, "{struck}");
 }

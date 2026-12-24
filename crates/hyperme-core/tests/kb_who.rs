@@ -707,82 +707,181 @@ fn the_same_by_another_way() {
     }
 }
 
+/// AC-9: what the third look found: a surname that is a first name too, half a first name, and
+/// titles and brackets on either side.
+#[test]
+fn surnames_that_are_first_names() {
+    let one = person;
+    let alonsos = [
+        one("here", "Juan Carlos Alonso", 40),
+        one("vega", "Alonso Vega", 1),
+    ];
+    let paul = [one("paul", "Jean-Paul Martin", 40)];
+    let jeans = [
+        one("paul", "Jean-Paul Martin", 40),
+        one("gil", "Jean Martin Gil", 1),
+    ];
+    let annes = [
+        one("here", "Anne-Marie Louise Vega", 40),
+        one("gil", "Anne-Marie Vega Gil", 1),
+    ];
+    let vera = [one("vera", "Vera de la Fuente", 1)];
+    let hale = [one("hale", "Vera Grantham-Hale", 1)];
+    let doctor = [one("juan", "Dr. Juan Carlos Pérez", 1)];
+    let firm = [one("juan", "Juan Pérez Gil (Acme)", 1)];
+    let don = [one("don", "Don Vega", 1)];
+    let tina = [Known {
+        email: vec!["casa@home.example".into()],
+        ..one("tina", "Tina Vega", 1)
+    }];
+    let turned = [
+        one("here", "Alonso Vega Gil", 40),
+        one("gil", "Gil Alonso Vega", 1),
+    ];
+    let order = [
+        one("four", "Carlos Juan Pérez Gil", 1),
+        one("three", "Juan Pérez Carlos", 1),
+    ];
+    let rosa = [one("rosa", "Carlos de la Rosa", 1)];
+    let long = [one("juan", "Don Juan Carlos Pérez", 1)];
+    let home = Some("casa@home.example");
+    let cases: Vec<Case<'_>> = vec![
+        (&alonsos, "Alonso", None, "ask", "here vega"),
+        (&alonsos, "Sr. Alonso", None, "ask", "here vega"),
+        (&alonsos, "Alonso Vega", None, "one", "vega"),
+        (&paul, "Jean Martin", None, "suggest", "paul"),
+        (&paul, "Jean", None, "one", "paul"),
+        (&paul, "Jean-Paul", None, "one", "paul"),
+        (&jeans, "Jean Martin", None, "one", "gil"),
+        (&annes, "Anne-Marie Vega", None, "ask", "gil here"),
+        (&vera, "de la Fuente (Juan)", None, "suggest", "vera"),
+        (&hale, "Grantham-Hale (Juan)", None, "suggest", "hale"),
+        (&doctor, "Carlos", None, "suggest", "juan"),
+        (&doctor, "Juan", None, "one", "juan"),
+        (&firm, "Gil", None, "suggest", "juan"),
+        (&firm, "Juan Pérez", None, "one", "juan"),
+        (&don, "Don", None, "one", "don"),
+        (&tina, "Vega (Alex)", home, "suggest", "tina"),
+        (&tina, "Tina (Acme)", home, "one", "tina"),
+        (&turned, "Gil Alonso Vega", None, "one", "gil"),
+        // Said in another order it may be somebody else's name, when somebody else fits.
+        (&order, "Carlos Juan Pérez", None, "ask", "four three"),
+        (&rosa, "de la Rosa Carlos", None, "suggest", "rosa"),
+        (&long, "Carlos", None, "suggest", "juan"),
+    ];
+    for (known, said, address, want, ids) in cases {
+        let asked = Asked {
+            said: Some(said),
+            address,
+            present: &["here".to_owned()],
+        };
+        let ids: Vec<_> = ids.split_whitespace().map(str::to_owned).collect();
+        assert_eq!(given(who(asked, known)), (want, ids), "{said} {address:?}");
+    }
+}
+
 /// AC-9: of two people, however alike, a way of saying one is never a link to the other, unless it
-/// is the other's whole name.
+/// is the other's whole name. With the other in the meeting or the usual one it may be (E-3), but
+/// not when it says a first name the other does not have.
 #[test]
 fn never_the_other_one() {
     let mut people: Vec<(Vec<&str>, Vec<&str>)> = Vec::new();
-    let two = |all: [&'static str; 3]| -> Vec<Vec<&str>> {
+    let two = |all: [&'static str; 4]| -> Vec<Vec<&str>> {
         let one = all.iter().map(|a| vec![*a]);
         let pairs = all.iter().flat_map(|a| all.iter().map(|b| vec![*a, *b]));
         one.chain(pairs.filter(|p| p[0] != p[1])).collect()
     };
-    for given in two(["Juan", "Carlos", "Rosa"]) {
-        for surnames in two(["Pérez", "de la Fuente", "Grantham-Hale"]) {
+    // Rosa and Carlos are surnames as well.
+    for given in two(["Juan", "Carlos", "Rosa", "Jean-Paul"]) {
+        for surnames in two(["Pérez", "de la Rosa", "Grantham-Hale", "Carlos"]) {
             people.push((given.clone(), surnames));
         }
     }
     let name =
         |(given, surnames): &(Vec<&str>, Vec<&str>)| [&given[..], &surnames[..]].concat().join(" ");
     let initial = |word: &str| word.trim_start_matches("de la ").chars().next().unwrap();
-    let every = std::env::var("KB_NAMES").is_ok_and(|v| v == "all");
-    let (mut links, mut wrong) = (0, Vec::new());
+    // One pair in 211; KB_NAMES=1/4 takes a quarter of them all, which is slow.
+    let part = std::env::var("KB_NAMES").ok();
+    let part = part.as_deref().and_then(|p| p.split_once('/'));
+    let part = part.map(|(n, of)| (n.parse().unwrap(), of.parse().unwrap()));
+    let (from, step): (usize, usize) = part.unwrap_or((0, 211));
+    let (mut pairs, mut links, mut wrong) = (0, 0, Vec::new());
     for (n, a) in people.iter().enumerate() {
         let (given, surnames) = a;
         let (first, last) = (given[0], surnames[0]);
+        let half = first.split('-').next().unwrap();
+        // Each with the first name it says, if any.
         let ways = [
-            name(a),
-            first.to_owned(),
-            given.join(" "),
-            last.to_owned(),
-            surnames.join(" "),
-            format!("{first} {last}"),
-            format!("{first} {}", surnames.join(" ")),
-            format!("{first} {}.", initial(last)),
-            format!("{}. {last}", initial(first)),
-            format!("{} {last}", given.join(" ")),
-            format!("Don {first}"),
-            format!("Sra. {last}"),
-            format!("{} (Acme)", name(a)),
-            format!("{first} (Nick) {last}"),
-            format!("{}, {}", surnames.join(" "), given.join(" ")),
-            format!("{last}, {first}"),
+            (name(a), first),
+            (first.to_owned(), first),
+            (given.join(" "), first),
+            (last.to_owned(), ""),
+            (surnames.join(" "), ""),
+            (format!("{first} {last}"), first),
+            (format!("{half} {last}"), half),
+            (format!("{first} {}", surnames.join(" ")), first),
+            (format!("{first} {}.", initial(last)), first),
+            (format!("{}. {last}", initial(first)), &first[..1]),
+            (format!("{} {last}", given.join(" ")), first),
+            (format!("Don {first}"), first),
+            (format!("Sra. {last}"), ""),
+            (format!("{} (Acme)", name(a)), first),
+            (format!("{first} (Nick) {last}"), first),
+            (format!("{last} ({first})"), first),
+            (
+                format!("{}, {}", surnames.join(" "), given.join(" ")),
+                first,
+            ),
+            (format!("{last}, {first}"), first),
         ];
-        // One pair in seven: KB_NAMES=all takes them all, which is slow.
-        let step = if every { 1 } else { 7 };
-        for b in people
-            .iter()
-            .skip(n % step)
-            .step_by(step)
-            .filter(|b| *b != a)
-        {
-            let known = [person("a", &name(a), 1), person("b", &name(b), 1)];
-            for said in &ways {
-                let asked = Asked {
-                    said: Some(said),
-                    ..Asked::default()
-                };
-                match who(asked, &known) {
-                    Who::One(id) if id == "b" => {
-                        // Also as mail names and lists have it.
-                        let plain = said.replace(" (Acme)", "").replace(" (Nick)", "");
-                        let plain = match plain.split_once(", ") {
-                            Some((last, first)) => format!("{first} {last}"),
-                            None => plain,
-                        };
-                        if plain != name(b) {
-                            wrong.push(format!("{said}: {} is taken for {}", name(a), name(b)));
+        for b in people.iter().skip((n + from) % step).step_by(step) {
+            if name(a) == name(b) {
+                continue;
+            }
+            pairs += 1;
+            for (uses, present) in [(1, false), (1, true), (40, false)] {
+                let known = [person("a", &name(a), 1), person("b", &name(b), uses)];
+                for (said, first) in &ways {
+                    let here = ["b".to_owned()];
+                    let asked = Asked {
+                        said: Some(said),
+                        present: if present { &here } else { &[] },
+                        ..Asked::default()
+                    };
+                    match who(asked, &known) {
+                        Who::One(id) if id == "b" => {
+                            // Also as mail names and lists have it.
+                            let plain = said.replace(" (Acme)", "").replace(" (Nick)", "");
+                            let plain = plain.replace(['(', ')'], "");
+                            let plain = match plain.split_once(", ") {
+                                Some((last, first)) => format!("{first} {last}"),
+                                None => plain,
+                            };
+                            let b_name = name(b);
+                            let mut words = b_name.split([' ', '-']);
+                            let has = first.is_empty()
+                                || first.split('-').all(|f| {
+                                    words.any(|w| w == f || (f.len() == 1 && w.starts_with(f)))
+                                });
+                            let usual = present || uses > 1;
+                            if plain != b_name && !(usual && has) {
+                                let how = if present { "present" } else { "" };
+                                wrong
+                                    .push(format!("{said}: {} for {b_name} {uses} {how}", name(a)));
+                            }
                         }
+                        Who::One(_) => links += 1,
+                        _ => {}
                     }
-                    Who::One(_) => links += 1,
-                    _ => {}
                 }
             }
         }
     }
-    assert!(wrong.is_empty(), "{} wrong: {wrong:#?}", wrong.len());
+    println!("{pairs} pairs, {links} links, {} wrong", wrong.len());
+    wrong.truncate(200);
+    assert!(wrong.is_empty(), "{wrong:#?}");
     // Asking about everything would pass.
-    assert!(links > 3_000, "{links}");
+    assert!(links > pairs * 5, "{links} of {pairs}");
 }
 
 fn own(count: usize) -> Dictionary {

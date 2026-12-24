@@ -473,16 +473,19 @@ pub fn own_keys(text: &str, known: &[&str]) -> String {
 /// The user's comments in the lines of a header: from a # after a space, outside quotes.
 pub fn comments(lines: &str) -> Vec<&str> {
     let comment = |line: &'_ str| {
-        let (mut quote, mut last) = (None, ' ');
+        let (mut quote, mut last, mut before) = (None, ' ', ':');
         for (at, c) in line.char_indices() {
             match (quote, c) {
                 (None, '#') if last.is_whitespace() => return Some(at + 1),
-                // An apostrophe inside a word opens nothing.
-                (None, '"' | '\'') if !last.is_alphanumeric() => quote = Some(c),
+                // Only where a value begins: the apostrophe of "Rock 'n Roll" opens nothing.
+                (None, '"' | '\'') if matches!(before, ':' | '[' | ',' | '-') => quote = Some(c),
                 (Some(q), c) if c == q => quote = None,
                 _ => {}
             }
             last = c;
+            if !c.is_whitespace() {
+                before = c;
+            }
         }
         None
     };

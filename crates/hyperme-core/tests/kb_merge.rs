@@ -250,7 +250,10 @@ fn merge_keeps_what_is_beside() {
 fn merge_reads_a_header_by_its_lines() {
     let own = "subtype: person\nnote: |\n  type: person\n  ```\nwork_email: x@a.example\n";
     let a = A.replacen("type: person\n", &format!("{own}type: person\n"), 1);
-    let alex = ALEX.replace("aliases: [Lexi]", "aliases: [\"C# guru\", F#, Lexi]");
+    let alex = ALEX.replace(
+        "aliases: [Lexi]",
+        "aliases: [\"C# guru\", F#, Lexi, Rock 'n Roll] # note",
+    );
     let on = |id, path, text| Page { id, path, text };
     let keep = on("alex", "people/Alex Example.md", alex.as_str());
     let change = merge(keep, on("a", "people/A. Example.md", &a), "c1", "").unwrap();
@@ -258,10 +261,11 @@ fn merge_reads_a_header_by_its_lines() {
     assert!(one.contains(own.trim_end()), "{one}");
     assert_eq!(
         header(&one).unwrap().aliases.as_slice(),
-        ["C# guru", "F#", "Lexi", "A. Example"]
+        ["C# guru", "F#", "Lexi", "Rock 'n Roll", "A. Example"]
     );
     assert_eq!(one.matches("guru").count(), 1, "{one}");
     assert_eq!(one.matches("Lexi").count(), 1, "{one}");
+    assert!(one.contains("] # note\n"), "{one}");
     assert_eq!(one.matches("```").count() % 2, 0, "{one}");
 
     let said = A.replace("# A. Example", "# Met in Lisbon");
