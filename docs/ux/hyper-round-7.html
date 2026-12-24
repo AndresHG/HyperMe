@@ -1,0 +1,798 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hyper, round seven: ideas in motion</title>
+<meta name="claude:search" content="Moving prototypes of Hyper, a small desktop companion character, each beside how it moves today. Press play, drag it, and mark each idea love, maybe or no. Light and dark desktops, with a Reduce motion switch.">
+<style>
+  /* Tokens from app/web/src/lib/ui/tokens.css and docs/brand. One CSS pixel is one point at 100% zoom.
+     Everything is inline: no network, no fonts, no libraries. */
+  :root { color-scheme: light dark;
+    --accent: #7c5cff; --bg: light-dark(#f5f5f7, #161618); --card: light-dark(#fff, #232327); --ink: light-dark(#1d1d1f, #f2f2f7);
+    --ink-2: light-dark(#62626a, #a9a9b4); --line: light-dark(rgba(0,0,0,.1), rgba(255,255,255,.12)); --seg: light-dark(#e3e3e8, #2e2e34);
+    --seg-on: light-dark(#fff, #5a5a66); --violet-ink: light-dark(#5b3fe0, #b5a3ff); --soft: light-dark(#efeaff, #2a2548);
+    font: 16px/1.5 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif; }
+  :root[data-theme=light] { color-scheme: light; } :root[data-theme=dark] { color-scheme: dark; }
+  * { box-sizing: border-box; min-width: 0; }
+  body { margin: 0; background: var(--bg); color: var(--ink); overflow-x: clip; }
+  main { max-width: 1240px; margin: 0 auto; padding: 28px 16px 72px; }
+  h1 { font-size: clamp(28px, 5vw, 40px); line-height: 1.08; margin: 0 0 8px; letter-spacing: -.02em; text-wrap: balance; }
+  h2 { font-size: 24px; margin: 44px 0 4px; letter-spacing: -.01em; }
+  h3 { font-size: 17px; margin: 0; }
+  p { margin: 6px 0; max-width: 70ch; }
+  .muted { color: var(--ink-2); }
+  .bar { position: sticky; top: 0; z-index: 30; background: var(--bg); border-bottom: 1px solid var(--line); }
+  .bar > div { max-width: 1240px; margin: 0 auto; padding: 8px 16px; display: flex; flex-wrap: wrap; gap: 8px 16px; }
+  .seg { display: inline-flex; background: var(--seg); border-radius: 10px; padding: 3px; }
+  .seg button, .btn { font: inherit; font-size: 14px; border: 0; border-radius: 8px; min-height: 38px; padding: 0 13px; color: var(--ink); background: transparent; cursor: pointer; }
+  .seg button[aria-pressed=true] { background: var(--seg-on); box-shadow: 0 1px 3px rgba(0,0,0,.2); font-weight: 600; }
+  .btn { background: var(--accent); color: #fff; font-weight: 600; } .btn.plain { background: var(--seg); color: var(--ink); }
+  button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .desk { position: relative; overflow: hidden; isolation: isolate; }
+  .desk.dark { background: radial-gradient(120% 90% at 25% 0%, #3b3560 0%, #1c1b2b 50%, #0d0d14 100%); color: #ececf2; }
+  .desk.light { background: radial-gradient(120% 90% at 25% 0%, #fff 0%, #e4e8f2 52%, #cfd6e4 100%); color: #1d1d1f; }
+  #hero { height: 330px; border-radius: 16px; margin-top: 14px; touch-action: none; }
+  #hero .doc { position: absolute; left: 5%; top: 32px; width: min(56%, 560px); height: 236px; border-radius: 10px; padding: 34px 20px; font-size: 14px; background: #fff; color: #1d1d1f; box-shadow: 0 10px 30px rgba(0,0,0,.25); }
+  .dark #hero .doc, #hero.dark .doc { background: #1f1f24; color: #ececf2; }
+  #hero .doc::before { content: ""; position: absolute; left: 12px; top: 11px; width: 10px; height: 10px; border-radius: 50%; background: #ff5f57; box-shadow: 16px 0 #febc2e, 32px 0 #28c840; }
+  #cap { position: absolute; left: 0; right: 0; bottom: 10px; text-align: center; font-size: 14px; padding: 0 16px; pointer-events: none; }
+  .row { display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: center; margin-top: 12px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 390px), 1fr)); gap: 16px; margin-top: 14px; }
+  .idea { background: var(--card); border-radius: 14px; overflow: hidden; display: flex; flex-direction: column; box-shadow: 0 1px 2px rgba(0,0,0,.08); }
+  .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 2px; }
+  .cell { height: 200px; }
+  .cell .tag { position: absolute; left: 0; right: 0; top: 8px; text-align: center; font-size: 13px; opacity: .85; }
+  .body { padding: 12px 16px 14px; display: flex; flex-direction: column; gap: 6px; flex: 1; font-size: 15px; }
+  .body p { margin: 0; } .facts { font-size: 13px; color: var(--ink-2); }
+  .foot { display: flex; flex-wrap: wrap; gap: 8px; margin-top: auto; padding-top: 8px; justify-content: space-between; }
+  .av { position: absolute; width: var(--s); height: var(--s); }
+  .av svg { width: 100%; height: 100%; display: block; overflow: hidden; }   /* Hyper's real window: nothing may be drawn outside it */
+  .edge .av { outline: 1px dashed rgba(143,116,255,.8); }
+  #hero .av { cursor: grab; } #hero .av.held { cursor: grabbing; }
+  .mini { position: absolute; border-radius: 10px; background: #111113; border: 1px solid #3a3a40; transform-origin: 100% 70%; }
+  .mini i { display: block; height: 6px; border-radius: 3px; background: #3a3a40; margin: 9px 9px 0; }
+  textarea { width: 100%; font: 14px/1.5 ui-monospace, Menlo, monospace; border: 1px solid var(--line); border-radius: 10px; background: var(--card); color: var(--ink); padding: 10px 12px; }
+  .note { background: var(--soft); border-radius: 12px; padding: 12px 16px; margin-top: 14px; font-size: 15px; } .note p { max-width: 90ch; }
+  /* The bubble: the words keep one size, the bubble takes the size of its words, up to a limit. */
+  /* the app's tokens: pill-bg, pill-label-secondary, pill-border-strong, pill-hover, pill-pressed, pill-accent-text, accent-strong; title3, body, footnote; space 2 and 3; radius sheet */
+  .says { position: absolute; z-index: 4; box-sizing: border-box; width: max-content; max-width: min(300px, calc(100% - 128px)); min-width: 184px; padding: 12px; border-radius: 12px; background: #111113; color: #fff; font-size: 13px; line-height: 16px; border: 1px solid #3a3a40; filter: drop-shadow(0 4px 10px rgba(0,0,0,.35)); opacity: 0; visibility: hidden; transform: scale(.96); transform-origin: 100% 60%; transition: opacity .12s, transform .18s cubic-bezier(.2,0,0,1), visibility 0s .12s; }
+  .says.on { opacity: 1; visibility: visible; transform: none; transition-delay: 0s; }
+  .reduce .says { transform: none; transition: opacity .2s; }
+  .says b, .says span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; text-wrap: pretty; }
+  .says b { font-size: 15px; line-height: 20px; font-weight: 600; } .says.timed b { padding-right: 24px; } .says span { color: #a1a1aa; } .says em { font-style: normal; color: #ff453a; margin-right: 6px; }
+  .says small { display: block; margin-top: 8px; font-size: 10px; line-height: 13px; color: #a1a1aa; }
+  .says .acts { display: flex; gap: 8px; margin-top: 8px; } .says u { white-space: nowrap; text-decoration: none; background: #6a48f5; border-radius: 6px; padding: 4px 12px; font-size: 12px; line-height: 16px; font-weight: 500; } .says u + u { background: #1b1b1f; } .says u:hover { background: #5a3ae0; } .says u + u:hover { background: #26262b; }
+  .says .tip { display: none; position: absolute; right: -9px; bottom: 26px; width: 9px; height: 16px; overflow: visible; } .says.tail .tip { display: block; } .tip path { fill: #111113; stroke: #3a3a40; stroke-width: 1; stroke-linejoin: round; }
+  .says .ring { position: absolute; right: 11px; top: 14px; width: 16px; height: 16px; transform: rotate(-90deg); } .ring circle { fill: none; stroke-width: 2.4; }
+  .says.lined { padding-bottom: 18px; } .says .strip { position: absolute; left: 12px; right: 12px; bottom: 8px; height: 2px; border-radius: 1px; background: #33333a; overflow: hidden; } .says .strip i { display: block; height: 100%; width: 100%; background: #a08cff; transform-origin: 0 50%; }
+  .fit { height: 236px; } .fit .says { opacity: 1; visibility: visible; transform: none; right: 116px; bottom: 34px; } .fit .tag, .wide .tag { position: absolute; left: 14px; top: 10px; font-size: 13px; opacity: .85; }
+  .says.card { width: 250px; max-width: none; padding: 16px; border-radius: 12px; }
+  .wide { height: 230px; }
+  .when { font-size: 13px; font-weight: 600; align-self: center; color: var(--ink-2); }
+  .chosen { font-size: 13px; font-weight: 600; color: var(--violet-ink); align-self: center; } .chosen.no { color: var(--ink-2); font-weight: 400; }
+  @media (max-width: 700px) { .bar { position: static; } #hero .doc { width: 90%; height: 150px; } }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <!-- Hyper as built (round five's "vol" look, chosen 4 December 2026): the same gradients the Swift layers use. -->
+    <radialGradient id="glassV" cx=".34" cy=".2" r=".98"><stop offset="0" stop-color="#ffffff"/><stop offset=".34" stop-color="#f5f2ff"/><stop offset=".7" stop-color="#d3c8ff"/><stop offset="1" stop-color="#a391f5"/></radialGradient>
+    <radialGradient id="shadeV" cx=".3" cy=".16" r="1.1"><stop offset=".42" stop-color="#4f33d6" stop-opacity="0"/><stop offset=".8" stop-color="#4f33d6" stop-opacity=".3"/><stop offset="1" stop-color="#2c1a8f" stop-opacity=".58"/></radialGradient>
+    <linearGradient id="rimV" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fff" stop-opacity="1"/><stop offset=".4" stop-color="#fff" stop-opacity=".05"/><stop offset=".78" stop-color="#b8a6ff" stop-opacity=".45"/><stop offset="1" stop-color="#efeaff" stop-opacity="1"/></linearGradient>
+    <linearGradient id="rim" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fff" stop-opacity="1"/><stop offset=".45" stop-color="#fff" stop-opacity=".08"/><stop offset="1" stop-color="#9c86ff" stop-opacity=".85"/></linearGradient>
+    <radialGradient id="ball" cx=".36" cy=".3" r=".8"><stop offset="0" stop-color="#ffffff"/><stop offset=".4" stop-color="#ece7ff"/><stop offset=".8" stop-color="#b9a8ff"/><stop offset="1" stop-color="#8e78ee"/></radialGradient>
+    <linearGradient id="visor" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2c2c36"/><stop offset="1" stop-color="#08080b"/></linearGradient>
+    <linearGradient id="visorGloss" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".2"/><stop offset=".55" stop-color="#fff" stop-opacity="0"/></linearGradient>
+    <linearGradient id="visorRim" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#000" stop-opacity=".7"/><stop offset=".6" stop-color="#000" stop-opacity="0"/><stop offset="1" stop-color="#fff" stop-opacity=".45"/></linearGradient>
+    <linearGradient id="iris" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ece6ff"/><stop offset=".5" stop-color="#ad96ff"/><stop offset="1" stop-color="#7c5cff"/></linearGradient>
+    <radialGradient id="dot" cx=".35" cy=".3" r=".75"><stop offset="0" stop-color="#fff"/><stop offset=".22" stop-color="#cdbfff"/><stop offset=".68" stop-color="#8f74ff"/><stop offset="1" stop-color="#5b3fe0"/></radialGradient>
+    <radialGradient id="dotGlow" cx=".5" cy=".5" r=".5"><stop offset="0" stop-color="#a08cff" stop-opacity=".75"/><stop offset="1" stop-color="#a08cff" stop-opacity="0"/></radialGradient>
+    <radialGradient id="dotR" cx=".35" cy=".3" r=".75"><stop offset="0" stop-color="#fff"/><stop offset=".22" stop-color="#ffc4c5"/><stop offset=".68" stop-color="#ff4d4f"/><stop offset="1" stop-color="#c8282b"/></radialGradient>
+    <radialGradient id="dotGlowR" cx=".5" cy=".5" r=".5"><stop offset="0" stop-color="#ff6b6d" stop-opacity=".75"/><stop offset="1" stop-color="#ff6b6d" stop-opacity="0"/></radialGradient>
+    <radialGradient id="ground" cx=".5" cy=".5" r=".5"><stop offset="0" stop-color="#000" stop-opacity=".38"/><stop offset="1" stop-color="#000" stop-opacity="0"/></radialGradient>
+    <radialGradient id="contact" cx=".5" cy=".5" r=".5"><stop offset="0" stop-color="#05030f" stop-opacity=".62"/><stop offset=".6" stop-color="#05030f" stop-opacity=".28"/><stop offset="1" stop-color="#05030f" stop-opacity="0"/></radialGradient>
+    <radialGradient id="markRed" cx=".35" cy=".3" r=".8"><stop offset="0" stop-color="#ff8a8c"/><stop offset=".6" stop-color="#ff4d4f"/><stop offset="1" stop-color="#d42a2d"/></radialGradient>
+    <radialGradient id="markAmber-bright" cx=".35" cy=".3" r=".8"><stop offset="0" stop-color="#ffb46e"/><stop offset=".6" stop-color="#ff8d28"/><stop offset="1" stop-color="#e5741a"/></radialGradient>
+    <radialGradient id="markAmber-deep" cx=".35" cy=".3" r=".8"><stop offset="0" stop-color="#f0a040"/><stop offset=".6" stop-color="#d97706"/><stop offset="1" stop-color="#b86204"/></radialGradient>
+    <radialGradient id="markAmber-burnt" cx=".35" cy=".3" r=".8"><stop offset="0" stop-color="#d77a2c"/><stop offset=".6" stop-color="#b45309"/><stop offset="1" stop-color="#924306"/></radialGradient>
+    <radialGradient id="markViolet" cx=".35" cy=".3" r=".8"><stop offset="0" stop-color="#c9bbff"/><stop offset=".55" stop-color="#8f74ff"/><stop offset="1" stop-color="#5b3fe0"/></radialGradient>
+    <filter id="soft" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="1.5"/></filter>
+    <filter id="glow" x="-80%" y="-80%" width="260%" height="260%"><feGaussianBlur stdDeviation="2" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+    <filter id="drop" x="-30%" y="-30%" width="160%" height="170%"><feDropShadow dx="0" dy="3" stdDeviation="3" flood-color="#1a0f4d" flood-opacity=".38"/></filter>
+  </defs>
+</svg>
+<div class="bar"><div>
+  <span class="seg" data-opt="desk"><button data-v="dark">Dark desktop</button><button data-v="light">Light desktop</button></span>
+  <span class="seg" data-opt="size"><button data-v="96">Real size</button><button data-v="168">Larger</button></span>
+  <span class="seg" data-opt="motion"><button data-v="full">Full motion</button><button data-v="reduce">Reduce motion</button></span>
+  <span class="seg" data-opt="edge"><button data-v="off">No outline</button><button data-v="on">Show its window</button></span>
+</div></div>
+<main>
+  <h1>Hyper, round seven: ideas in motion</h1>
+  <p class="muted">Drawings in a browser, not the app. "Today" redraws what the app does now; "Idea" is new and not built. The ones chosen on 23 December 2026 are marked.</p>
+
+  <div class="desk" id="hero"><div class="doc">Notes for the week<br><br><span id="typed"></span></div><div id="cap"></div></div>
+  <div class="row">
+    <button class="btn" id="day">Play a sample hour, in 45 seconds</button>
+    <span class="seg" data-opt="who"><button data-v="new">With the ideas</button><button data-v="today">As it is today</button></span>
+    <span class="muted">You can also pick Hyper up and drop it.</span>
+  </div>
+
+  <h2>How long the bubble stays</h2>
+  <p class="muted">Three ways to show the time left. Here it takes 8 seconds; in the app a bubble stays one minute. Put the pointer on a bubble and the time stops.</p>
+  <div class="row"><button class="btn plain" id="left">Play the three</button></div>
+  <div class="grid" id="leftgrid"></div>
+
+  <h2>The bubble takes the size of its words</h2>
+  <p class="muted">The words never change size: 15 for the title, 13 for the rest. The bubble grows with them up to 300 points wide and two lines each, then ends in "…". The time goes first, so it is never cut; rest the pointer on cut words to read them whole.</p>
+  <div class="grid" id="fitgrid"></div>
+
+  <div id="fresh"></div>
+
+  <h2>Chosen: Hyper says it in words</h2>
+  <p class="muted">When an alert fires, one speech bubble takes the place of today's card, and the words come with the move.</p>
+  <div class="row"><button class="btn plain" id="say">Play both</button><span class="seg" data-opt="alert"><button data-v="meeting">Meeting</button><button data-v="task">Reminder</button></span></div>
+  <div class="grid" id="saygrid"></div>
+
+  <div id="groups"></div>
+
+  <h2>What stays out of the way</h2>
+  <div class="note">
+    <p><b>Dictation comes first.</b> Pressing the key stops any of these at once and Hyper becomes the recording pill, exactly as today.</p>
+    <p><b>The more often it happens, the smaller it is.</b> After each dictation Hyper keeps today's small hop. The big moves are for rare things.</p>
+    <p><b>Everything fits in the window Hyper already has.</b> Turn on "Show its window" to see it.</p>
+    <p><b>Idle cost is a limit, not a hope.</b> A single move ends and leaves nothing running. The two working loops and the nap would be measured in the native app before being accepted.</p>
+  </div>
+
+</main>
+<script>
+(() => {
+  'use strict';
+  const NS = 'http://www.w3.org/2000/svg';
+  const $ = (id) => document.getElementById(id);
+  const lerp = (a, b, t) => a + (b - a) * t;
+  const clamp = (x, a = 0, b = 1) => Math.max(a, Math.min(b, x));
+  const smooth = (t) => t * t * (3 - 2 * t);
+  const plateau = (u) => (u < .3 ? smooth(u / .3) : u > .7 ? smooth((1 - u) / .3) : 1);
+  const rr = (n, a) => { for (const k in a) n.setAttribute(k, typeof a[k] === 'number' ? a[k].toFixed(2) : a[k]); };
+  const el = (tag, a, parent) => { const n = document.createElementNS(NS, tag); rr(n, a || {}); if (parent) parent.appendChild(n); return n; };
+  const tf = (x0, y0, x, y, sx = 1, sy = 1) => `translate(${x.toFixed(2)} ${y.toFixed(2)}) scale(${sx.toFixed(3)} ${sy.toFixed(3)}) translate(${-x0} ${-y0})`;
+  const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;');
+  const pick = { mark: 'badge', mwork: 'fade', rm: 'side', tell: 'yes' };
+  const opts = { desk: 'dark', size: '168', edge: 'off', who: 'new', alert: 'meeting', what: 'task', amber: 'deep', waits: 'on', motion: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'reduce' : 'full' };
+  const reduce = () => opts.motion === 'reduce';
+  // ---------- Hyper as built (Hyper.swift, HyperPose.swift, HyperEffects.swift) ----------
+  // Poses: the numbers round five's rig used. Waiting: a 3.6 s breath, a blink every 5.2 s, the dot floating, the scarf
+  // swaying and the hands floating; one small movement every 20 to 60 s. Dictating: the recording pill, red dot, 11 bars.
+  const BASE = { lie: 0, tilt: 0, dy: 0, eyeS: 1, happy: 0, wide: 1, lx: 0, ly: 0, turn: 0, pitch: 0, worry: 0, browUp: 0,
+    mSmile: 1, mFlat: 0, mO: 0, mOpen: 0, dim: 0, orbit: 0 };
+  const POSE = {
+    idle: {},
+    listening: { lie: 1, mSmile: 0 },
+    working: { tilt: -5, lx: 2.6, ly: -2.6, pitch: .35, browUp: 1, mSmile: 0, mFlat: 1, orbit: 1 },
+    done: { happy: 1, tilt: 4, dy: -1.5 },
+    error: { eyeS: .62, worry: 1, mSmile: 0, mFlat: 1, dy: 3, dim: 1, ly: 2 },
+    // Not built: round four's two states, redrawn in the built look (section 5). `side` is +1 when the card is right.
+    new: (s) => ({ wide: 1.16, browUp: 1, mSmile: 0, mO: 1, lx: 2.4 * s, ly: -1.2, turn: .45 * s, tilt: 3 * s }),
+    telling: (s) => ({ mSmile: 0, mOpen: 1, tilt: 4 * s, lx: 2 * s, turn: .55 * s, browUp: .4 }),
+    look: (s) => ({ lx: 2.4 * s, turn: .5 * s }),
+  };
+  const GEST = {
+    shake: { dur: .7, f: (u, g) => { g.rot = Math.sin(u * Math.PI * 5) * 4 * (1 - u); } },
+    hop: { dur: .65, f: (u, g) => { g.y = -Math.abs(Math.sin(u * Math.PI * 2)) * (u < .5 ? 6 : 2.5); } },
+    leanLeft: { dur: 1.4, f: (u, g) => { g.rot = -7.5 * plateau(u); } },
+    leanRight: { dur: 1.4, f: (u, g) => { g.rot = 7.5 * plateau(u); } },
+  };
+  const KINDS = Object.keys(GEST);
+  const G = {
+    body: [{ x: 32, y: 28, width: 56, height: 74, rx: 28 }, { x: 8, y: 40, width: 104, height: 40, rx: 20 }],
+    dot: [{ cx: 60, cy: 13, r: 6 }, { cx: 27, cy: 60, r: 7.5 }],
+    t1: [{ x: 7, y: 52, width: 23, height: 9, rx: 4.5 }, { x: 14, y: 55.5, width: 12, height: 9, rx: 4.5 }],
+    t2: [{ x: 15, y: 66, width: 16, height: 9, rx: 4.5 }, { x: 16, y: 55.5, width: 10, height: 9, rx: 4.5 }],
+    gloss: [{ cx: 49, cy: 38, rx: 11, ry: 5 }, { cx: 52, cy: 45.5, rx: 26, ry: 3.2 }],
+    spec: [{ cx: 45.5, cy: 36, rx: 5.4, ry: 2.3 }, { cx: 32, cy: 45, rx: 10, ry: 1.5 }],
+    ground: [{ cx: 60, cy: 109, rx: 30, ry: 4.5 }, { cx: 60, cy: 88, rx: 50, ry: 4 }],
+    contact: [{ cx: 60, cy: 106.5, rx: 24, ry: 3 }, { cx: 60, cy: 84, rx: 46, ry: 2.6 }],
+  };
+  const mix = (pair, t) => { const o = {}; for (const k in pair[0]) o[k] = lerp(pair[0][k], pair[1][k], t); return o; };
+  // Tiny icons for what waits, in a box of about 8 units round (0, 0).
+  const ICON = {
+    task: '<path d="M-3 .2L-1 2.4L3.2-2.3" fill="none" stroke="#fff" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>',
+    meeting: '<rect x="-3.4" y="-2.8" width="6.8" height="6.2" rx="1.2" fill="none" stroke="#fff" stroke-width="1.3"/><path d="M-3.4-.6H3.4M-1.7-4V-1.9M1.7-4V-1.9" stroke="#fff" stroke-width="1.3" stroke-linecap="round"/>',
+    other: '<circle r="2.3" fill="#fff"/>',   // something else waits: a plain dot, no meaning claimed
+    connector: '<path d="M-1.6-4V-1.6M1.6-4V-1.6M-3.1-1.6H3.1V.4A3.1 3.1 0 0 1-3.1.4Z M0 3.4V4.6" fill="none" stroke="#fff" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>',
+  };
+  const BREATH = 3.2;   // R-12: three breaths of 3.2 s
+
+  let tNow = 0, lvl = 0, lvlTick = 0;
+  const all = [];
+  const io = 'IntersectionObserver' in window ? new IntersectionObserver((es) => es.forEach((e) => { if (e.target._h) e.target._h.vis = e.isIntersecting; }), { rootMargin: '120px' }) : null;
+
+  class Hyper {
+    constructor(host, size, o = {}) {
+      this.host = host; this.size = size; this.o = o; this.state = 'idle'; this.prev = 'idle'; this.side = 1;
+      this.p = { ...BASE }; this.fadeT = 1; this.vis = true;
+      this.seed = Math.random() * 6; this.blinkAt = 1 + Math.random() * 4; this.blink = 0;
+      this.hop = 0; this.shake = 0; this.spark = 0; this.orbit = -Math.PI / 2; this.wave = 0; this.talk = 0;
+      this.gest = null; this.autoAt = 20 + Math.random() * 40;
+      this.mark = o.mark || null; this.arriveT = 1e9; this.markShown = 0; this.speaking = false; this.phase = 0; this.lastLvl = -1; this.hf = false; this.hfPressed = false; this.hfShown = 0;
+      this.build(); all.push(this); if (io) io.observe(this.div);
+    }
+    get markKind() { return this.o.markKind || pick.mark; }
+    get still() { return reduce() || !!this.o.still; }
+    get rmStyle() { return this.o.rm || pick.rm; }
+    get markOn() { return this.o.markOn ? this.o.markOn() : opts.waits === 'on'; }
+    build() {
+      const d = (this.div = document.createElement('div'));
+      d.className = 'av' + (this.size === 96 ? ' real' : ''); d.style.setProperty('--s', this.size + 'px'); d._h = this;
+      const s = el('svg', { viewBox: '0 0 120 120' }); d.appendChild(s);
+      const r = (this.r = {});
+      r.ring = el('circle', { cx: 60, cy: 60, r: 58.4, fill: 'none', stroke: '#8f74ff', 'stroke-width': 2.5, opacity: 0 }, s);   // today's stand-in: round the whole cell
+      r.ground = el('ellipse', { fill: 'url(#ground)' }, s);
+      r.contact = el('ellipse', { fill: 'url(#contact)' }, s);
+      r.pose = el('g', {}, s);
+      r.trails = el('g', {}, r.pose);
+      r.t1 = el('rect', { fill: '#fff', 'fill-opacity': .5, stroke: '#8f74ff', 'stroke-opacity': .6, 'stroke-width': .7 }, r.trails);
+      r.t2 = el('rect', { fill: '#fff', 'fill-opacity': .3, stroke: '#8f74ff', 'stroke-opacity': .6, 'stroke-width': .7 }, r.trails);
+      r.hands = el('g', {}, r.pose);
+      r.hl = el('circle', { fill: 'url(#ball)', stroke: 'url(#rim)', 'stroke-width': 1, filter: 'url(#drop)' }, r.hands);
+      r.hr = el('circle', { fill: 'url(#ball)', stroke: 'url(#rim)', 'stroke-width': 1, filter: 'url(#drop)' }, r.hands);
+      r.body = el('rect', { fill: 'url(#glassV)', filter: 'url(#drop)' }, r.pose);
+      r.shade = el('rect', { fill: 'url(#shadeV)' }, r.pose);
+      r.rim = el('rect', { fill: 'none', stroke: 'url(#rimV)', 'stroke-width': 1.6 }, r.pose);
+      r.gloss = el('ellipse', { fill: '#fff', filter: 'url(#soft)', opacity: .7 }, r.pose);
+      r.spec = el('ellipse', { fill: '#fff', opacity: .95 }, r.pose);
+      r.dotLight = el('ellipse', { fill: 'url(#dotGlow)' }, r.pose);
+      r.face = el('g', {}, r.pose);
+      r.visor = el('rect', { height: 30, fill: 'url(#visor)' }, r.face);
+      r.visorGloss = el('rect', { height: 15, fill: 'url(#visorGloss)' }, r.face);
+      r.visorRim = el('rect', { height: 29, fill: 'none', stroke: 'url(#visorRim)', 'stroke-width': 1 }, r.face);
+      r.cheek = [39.5, 80.5].map((x) => el('circle', { cx: x, cy: 81, r: 3.3, fill: '#c9bbff', opacity: .5 }, r.face));
+      const clip = el('clipPath', { id: 'v' + all.length + '_' + Math.floor(Math.random() * 1e6) }, s);
+      r.clip = el('rect', { height: 30 }, clip);
+      r.look = el('g', { 'clip-path': `url(#${clip.id})` }, r.face);
+      r.eyes = el('g', { filter: 'url(#glow)' }, r.look);
+      r.eye = [51, 69].map((x) => { const g = el('g', {}, r.eyes);
+        el('rect', { x: x - 3.5, y: 52.5, width: 7, height: 11, rx: 3.5, fill: 'url(#iris)' }, g);
+        el('circle', { cx: x - 1.3, cy: 55.6, r: 1.45, fill: '#fff', opacity: .95 }, g);
+        el('circle', { cx: x + 1.1, cy: 60, r: .65, fill: '#fff', opacity: .6 }, g); g._x = x; return g; });
+      r.happy = el('g', {}, r.look);
+      r.arc = [51, 69].map((x) => { const p = el('path', { d: `M${x - 5} 59.5 Q${x} 52.5 ${x + 5} 59.5`, stroke: 'url(#iris)', 'stroke-width': 3, fill: 'none', 'stroke-linecap': 'round' }, r.happy); p._x = x; return p; });
+      r.brow = [['M46 49.5 Q51 47 56 49.5', 51], ['M64 49.5 Q69 47 74 49.5', 69]].map(([dd, x]) => { const p = el('path', { d: dd, stroke: '#c9bbff', 'stroke-width': 1.8, fill: 'none', 'stroke-linecap': 'round' }, r.look); p._x = x; return p; });
+      r.mouth = el('g', {}, r.look);
+      r.mSmile = el('path', { d: 'M55 66.5 Q60 71 65 66.5', stroke: '#c9bbff', 'stroke-width': 2.2, fill: 'none', 'stroke-linecap': 'round' }, r.mouth);
+      r.mFlat = el('path', { d: 'M56 68 Q60 67 64 68', stroke: '#c9bbff', 'stroke-width': 2.2, fill: 'none', 'stroke-linecap': 'round' }, r.mouth);
+      r.mO = el('ellipse', { cx: 60, cy: 67.5, rx: 2.2, ry: 2.7, fill: '#c9bbff' }, r.mouth);
+      r.mOpen = el('path', { d: 'M56 66 Q60 73 64 66 Z', fill: '#c9bbff' }, r.mouth);
+      r.bars = el('g', {}, r.pose);
+      r.b = Array.from({ length: 11 }, (_, i) => el('rect', { width: 3.6, rx: 1.8, fill: i % 2 ? '#c9bbff' : '#8f74ff' }, r.bars));
+      r.dotg = el('g', {}, r.pose);
+      r.glow = el('circle', { fill: 'url(#dotGlow)' }, r.dotg);
+      r.glowR = el('circle', { fill: 'url(#dotGlowR)' }, r.dotg);
+      r.dot = el('circle', { fill: 'url(#dot)' }, r.dotg);
+      r.dotR = el('circle', { fill: 'url(#dotR)' }, r.dotg);
+      // Option A: a small ring round the dot. Option C: the dot grows into a disc with the icon.
+      r.dring = el('circle', { fill: 'none', stroke: '#8f74ff', 'stroke-width': 1.6 }, r.dotg);
+      r.dicon = el('g', {}, r.dotg);
+      r.diconDisc = el('circle', { r: 8.6, fill: 'url(#markViolet)', stroke: '#fff', 'stroke-opacity': .7, 'stroke-width': .9 }, r.dicon);
+      r.diconG = el('g', {}, r.dicon);
+      // Option B (picked 5 December 2026, in amber): a mark by the head, top right, clear of the body, the dot and the hands.
+      r.badge = el('g', {}, r.pose);
+      r.badgeDisc = el('circle', { r: 8.2, fill: 'url(#markAmber-deep)', stroke: '#fff', 'stroke-width': 1.2, filter: 'url(#drop)' }, r.badge);
+      r.badgeG = el('g', {}, r.badge);
+      // Hands-free on Hyper's own pill (decided 5 December 2026), drawn from PR 515 (merged 5 December 2026): the ✕ where the red dot was,
+      // the ✓ mirroring it, both dark circles (#26262b) about 19 pt across at 96 pt; the seven middle bars between them.
+      r.hf = el('g', { opacity: 0 }, r.pose);
+      el('circle', { cx: 27, cy: 60, r: 11.9, fill: '#26262b' }, r.hf);
+      el('path', { d: 'M23.6 56.6L30.4 63.4M30.4 56.6L23.6 63.4', stroke: '#a1a1aa', 'stroke-width': 2, 'stroke-linecap': 'round' }, r.hf);
+      r.hfOk = el('circle', { cx: 93, cy: 60, r: 11.9, fill: '#26262b' }, r.hf);
+      r.hfTick = el('path', { d: 'M88.4 60.4L91.8 63.8L97.8 56.6', stroke: '#22c55e', 'stroke-width': 2.4, fill: 'none', 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }, r.hf);
+      r.spark = el('g', { opacity: 0 }, r.pose);
+      el('path', { d: 'M97 23L98.8 28.2L104 30L98.8 31.8L97 37L95.2 31.8L90 30L95.2 28.2Z', fill: '#ffe27a', filter: 'url(#glow)' }, r.spark);
+      el('circle', { cx: 106, cy: 39, r: 1.6, fill: '#fff' }, r.spark);
+      this.host.appendChild(d);
+    }
+    place(x, y) { this.x = x; this.y = y; this.div.style.left = x + 'px'; this.div.style.top = y + 'px'; }
+    set(state, side) {
+      if (side) this.side = side;
+      if (state === this.state) return;
+      this.prev = this.state; this.state = state; this.fadeT = this.still ? 0 : 1;
+      if (this.still) return;
+      if (state === 'done') { this.hop = 1; this.spark = 1; }
+      if (state === 'error') this.shake = 1;
+      if (state === 'new' && this.tellStyle === 'yes') this.hop = 1;
+      if (state === 'telling' && this.tellStyle === 'yes') this.talk = 2.2;
+      if (state === 'listening') { this.gest = null; this.wave = 0; }
+    }
+    get tellStyle() { return this.o.tell || pick.tell; }
+    arrive(scale = 1) { this.arriveT = 0; this.arriveScale = scale; }
+    hover() { if (this.state === 'idle' && !this.still) this.wave = 1; }
+    gesture(k) { if (!this.still && this.state === 'idle') this.gest = { kind: k, t: 0 }; }
+    poseFor(st) {
+      let ps = POSE[st];
+      if ((st === 'new' || st === 'telling')) { const style = this.tellStyle; if (style === 'none') return {}; if (style === 'quiet') ps = POSE.look; }
+      return typeof ps === 'function' ? ps(this.side) : ps || {};
+    }
+    tick(dt) {
+      const r = this.r, still = this.still, t = tNow;
+      let st = this.state;
+      if (this.fadeT < 1) { this.fadeT = still ? Math.min(1, this.fadeT + dt / .36) : 1; if (this.fadeT < .5) st = this.prev; this.div.style.opacity = Math.abs(1 - 2 * this.fadeT).toFixed(2); }
+      const target = { ...BASE, ...this.poseFor(st) };
+      if (st === 'telling' && this.talk <= 0) { target.mOpen = 0; target.mSmile = 1; }
+      // The small movement while waiting: one, every 20 to 60 s at random (a one-shot timer natively).
+      if (st === 'idle' && !still && !this.o.noAuto) { this.autoAt -= dt; if (this.autoAt <= 0) { this.gesture(KINDS[Math.floor(Math.random() * KINDS.length)]); this.autoAt = 20 + Math.random() * 40; } }
+      const g = { rot: 0, x: 0, y: 0 };
+      if (this.gest) { const def = GEST[this.gest.kind]; this.gest.t += dt; const u = clamp(this.gest.t / def.dur); def.f(u, g); if (u >= 1 || still || this.state !== 'idle') { this.gest = null; g.rot = g.x = g.y = 0; } }
+      const p = this.p, kk = still ? 1 : 1 - Math.exp(-dt * 11);
+      for (const k in target) p[k] = lerp(p[k], target[k], k === 'lie' && !still ? 1 - Math.exp(-dt * 9) : kk);
+      // Blink every 5.2 s (the built loop); the breath, dot, scarf and hands on a 3.6 s loop.
+      const L = smooth(clamp(p.lie)), up = 1 - L;
+      if (!still && L < .3 && st !== 'error') { this.blinkAt -= dt; if (this.blinkAt <= 0) { this.blink = 1; this.blinkAt = 5.2; } }
+      this.blink = Math.max(0, this.blink - dt * 7);
+      const blinkS = 1 - Math.sin(this.blink * Math.PI) * .92;
+      const w = (2 * Math.PI) / 3.6, breath = still ? 0 : Math.sin(t * w + this.seed);
+      const fl = still ? 0 : Math.sin(t * w + this.seed - .7);
+      this.hop = Math.max(0, this.hop - dt * 1.9); this.shake = Math.max(0, this.shake - dt * 2.2);
+      this.spark = Math.max(0, this.spark - dt * .7); this.wave = Math.max(0, this.wave - dt / 1.1); this.talk = Math.max(0, this.talk - dt);
+      if (still) this.hop = this.shake = this.wave = this.talk = 0;
+      const hopY = -Math.sin(clamp(1 - this.hop) * Math.PI) * 7 * (this.hop > 0 ? 1 : 0);
+      const shakeX = Math.sin(t * 40) * 2.2 * this.shake;
+      const turn = clamp(p.turn, -1, 1) * up, pitch = clamp(p.pitch, -1, 1) * up;
+      const tilt = p.tilt * up + g.rot, lift = hopY + g.y;
+
+      const body = mix(G.body, L);
+      [r.body, r.shade].forEach((n) => rr(n, body));
+      rr(r.rim, { x: body.x + .6, y: body.y + .6, width: body.width - 1.2, height: body.height - 1.2, rx: body.rx - .6 });
+      const gl = mix(G.gloss, L), sp = mix(G.spec, L), slide = -tilt * .45;
+      rr(r.gloss, { ...gl, cx: gl.cx + slide * .5 });
+      rr(r.spec, { ...sp, cx: sp.cx + slide, cy: sp.cy + Math.abs(tilt) * .1 - pitch * 1.2, transform: `rotate(${(-28 * up).toFixed(1)} ${(sp.cx + slide).toFixed(1)} ${sp.cy.toFixed(1)})` });
+      const gr = mix(G.ground, L), air = 1 + lift / 14;
+      rr(r.ground, { ...gr, cx: gr.cx + 3, rx: gr.rx * 1.04, opacity: air * .8 });
+      const ct = mix(G.contact, L); rr(r.contact, { ...ct, rx: ct.rx * air, cx: ct.cx + g.x, opacity: clamp(air * air) });
+      const sx = 1 - Math.abs(turn) * .035;
+      r.pose.setAttribute('transform', `translate(${(shakeX + g.x).toFixed(2)} ${(p.dy * up + lift + breath * -.55 * up - .55 * up).toFixed(2)}) rotate(${tilt.toFixed(2)} 60 102) translate(60 102) skewY(${(turn * 1.6).toFixed(2)}) scale(${sx.toFixed(4)} 1) translate(-60 -102)`);
+
+      const t1 = mix(G.t1, L), t2 = mix(G.t2, L), sway = (still ? 0 : (Math.sin(t * w + this.seed - 1.1) + 1) * .75) * up;
+      [[r.t1, t1], [r.t2, t2]].forEach(([n, q]) => { rr(n, { ...q, x: q.x - turn * 4 - sway, opacity: clamp(1 - L * 1.6) }); });
+      r.hands.setAttribute('opacity', clamp(1 - L * 2).toFixed(2));
+      // The hover wave: the left hand lifts and waves twice (1.1 s, as built).
+      const wu = 1 - this.wave, wv = this.wave > 0 ? [0, -12, -9, -12, -9, 0] : null;
+      let wy = 0; if (wv) { const f = wu * 5, i = Math.min(4, Math.floor(f)); wy = lerp(wv[i], wv[i + 1], smooth(f - i)); }
+      const hl = { cx: 19 + turn * 4, cy: 80 + (fl + 1) * .8 + wy, r: 7 * (1 + turn * .12) }, hr = { cx: 101 + turn * 4, cy: 80 + (fl + 1) * .8, r: 7 * (1 - turn * .12) };
+      rr(r.hl, hl); rr(r.hr, hr);
+
+      let vx = 38 + turn * 5, vw = 44, vy = 44 - pitch * 3, fy = -pitch * 4.2;
+      const ex = [51, 69].map((x) => x + turn * 7.5), mx = 60 + turn * 7, cxs = [39.5, 80.5].map((x) => x + turn * 5);
+      r.face.setAttribute('opacity', clamp(1 - L * 2.2).toFixed(2));
+      rr(r.visor, { x: vx, y: vy, width: vw, rx: 15 }); rr(r.clip, { x: vx, y: vy, width: vw, rx: 15 });
+      rr(r.visorGloss, { x: vx, y: vy, width: vw, rx: 7.5 }); rr(r.visorRim, { x: vx + .5, y: vy + .5, width: vw - 1, rx: 14.5 });
+      r.cheek.forEach((n, i) => rr(n, { cx: cxs[i], cy: 81 - pitch * 2.4 }));
+      const lx = p.lx, ly = p.ly, eyeY = 58 + fy + ly, ey = p.eyeS * blinkS;
+      r.eye.forEach((n, i) => n.setAttribute('transform', tf(n._x, 58, ex[i] + lx, eyeY, p.wide, ey * p.wide)));
+      r.arc.forEach((n, i) => n.setAttribute('transform', tf(n._x, 58, ex[i] + lx, eyeY, 1, 1)));
+      r.eyes.setAttribute('opacity', (1 - p.happy).toFixed(2)); r.happy.setAttribute('opacity', p.happy.toFixed(2));
+      const bu = p.browUp, wo = p.worry;
+      r.brow.forEach((n, i) => { const sgn = i ? 1 : -1, x = n._x;
+        n.setAttribute('opacity', clamp(bu + wo).toFixed(2));
+        n.setAttribute('transform', `translate(${(ex[i] - x + lx * .5).toFixed(2)} ${(fy + ly * .4 - bu * (i ? 2.2 : 1.5)).toFixed(2)}) rotate(${(sgn * wo * 14 - (i ? bu * 8 : 0)).toFixed(1)} ${x} 49)`); });
+      r.mouth.setAttribute('transform', tf(60, 67, mx + lx * .4, 67 + fy + ly * .5, 1, 1));
+      const flap = this.talk > 0 ? .35 + .65 * Math.abs(Math.sin(t * 9) * Math.sin(t * 3.1 + 1)) : 1;
+      r.mSmile.setAttribute('opacity', p.mSmile.toFixed(2)); r.mFlat.setAttribute('opacity', p.mFlat.toFixed(2));
+      r.mO.setAttribute('opacity', p.mO.toFixed(2));
+      r.mOpen.setAttribute('opacity', p.mOpen.toFixed(2)); r.mOpen.setAttribute('transform', `translate(60 66) scale(1 ${flap.toFixed(2)}) translate(-60 -66)`);
+
+      // The dot: floats a beat behind the breath; circles the head while working; the pill's red eye while dictating.
+      this.hfShown = still ? (this.hf ? 1 : 0) : this.hfShown + ((this.hf ? 1 : 0) - this.hfShown) * (1 - Math.exp(-dt * 10));
+      const hfK = clamp((L - .5) * 2) * this.hfShown;
+      r.hf.setAttribute('opacity', hfK.toFixed(2));
+      rr(r.hfOk, { fill: this.hfPressed ? '#33333a' : '#26262b' });   // the pointer on ✓ lightens it (PR 515's hover)
+      const dpos = mix(G.dot, L);
+      let dx = 0, dyy = (fl - 1) * 1.2 * up;
+      if (p.orbit > .02 && still) { if (this.rmStyle === 'side') { dx = 34 * p.orbit; dyy += 18 * p.orbit; } }   // Reduce motion: as built the dot stays at rest; B holds it beside the head, up and to the right
+      else if (p.orbit > .02) { this.orbit += dt * 3.4; dx = Math.cos(this.orbit) * 30 * p.orbit; dyy += (Math.sin(this.orbit) * 9 + 6) * p.orbit; } else this.orbit = -Math.PI / 2;
+      const behind = !still && p.orbit > .5 && Math.sin(this.orbit) < -.2;
+      r.dotg.setAttribute('transform', `translate(${dx.toFixed(2)} ${dyy.toFixed(2)})`);
+      r.dotg.style.opacity = (behind ? .55 : 1) * (1 - p.dim * .55) * (1 - hfK);   // hands-free: the ✕ takes the dot's place
+      // The voice: one level, set at most 30 times a second; each setting draws the 11 bars once (as built: each bar on its own beat).
+      if (st === 'listening' && this.speaking && lvlTick !== this.lastLvl) { this.lastLvl = lvlTick; this.phase += .42; }
+      const lv = st === 'listening' && this.speaking ? lvl : 0;
+      r.bars.setAttribute('opacity', clamp((L - .45) * 2.4).toFixed(2));
+      if (L > .4) r.b.forEach((b, i) => {
+        const u = i / 10, env = .45 + .55 * Math.sin(Math.PI * (.08 + u * .84));
+        const jig = still ? .5 : .35 + .65 * Math.abs(Math.sin(this.phase * (1.5 + i * .17) + i * 1.9));
+        const h = 5 + (still ? (this.speaking ? .5 : 0) : lv) * 22 * env * jig;
+        // Hands-free: the seven middle bars only, between the ✕ and the ✓.
+        const mid = i >= 2 && i <= 8, hx = 42 + (i - 2) * 6;
+        rr(b, { x: lerp(45 + u * 54, mid ? hx : 45 + u * 54, hfK) - 1.8, y: 60 - h / 2, height: h, opacity: mid ? 1 : 1 - hfK });
+      });
+
+      // The mark when something waits (section 1). Its moment: three breaths of 3.2 s, then still.
+      const kind = this.markKind, on = this.markOn ? 1 : 0;
+      this.markShown += (on - this.markShown) * (1 - Math.exp(-dt * 8));   // with Reduce motion a fade, with no pop or pulses
+      const sc = this.arriveScale || 1;
+      this.arriveT += dt / sc;
+      const a = this.arriveT, br = !still && on && a < 3 * BREATH ? (1 - Math.cos((2 * Math.PI * a) / BREATH)) / 2 : 0;
+      const pop = !still && on && a < .45 ? Math.sin((a / .45) * Math.PI) * .25 : 0;
+      const ms = this.markShown * up;
+      const showIcon = kind === 'icon' ? ms : 0;
+      const dr = dpos.r * (1 + lv * .12) * (1 - showIcon * .2);
+      [r.dot, r.dotR].forEach((n) => rr(n, { cx: dpos.cx, cy: dpos.cy, r: dr }));
+      r.dotR.setAttribute('opacity', L.toFixed(2)); r.dot.setAttribute('opacity', (1 - L).toFixed(2));
+      const glowBoost = kind === 'dot' || kind === 'icon' ? ms * (.45 + br * .6) : 0;
+      [r.glow, r.glowR].forEach((n) => rr(n, { cx: dpos.cx, cy: dpos.cy, r: dpos.r * (1.9 + lv * 1.1 + glowBoost * 1.6) }));
+      r.glow.setAttribute('opacity', ((1 - p.dim) * (.8 + glowBoost * .5) * (1 - L)).toFixed(2));
+      r.glowR.setAttribute('opacity', ((1 - p.dim) * (.8 + lv * .6) * L).toFixed(2));
+      rr(r.dotLight, { cx: 60 + dx * .35, cy: 33, rx: 15, ry: 5, opacity: clamp((1 - p.dim) * up * (behind ? .3 : .75)) });
+      // Today's stand-in: a ring round the whole cell (opacity breaths, as Bubble.swift's placeholder).
+      const ringA = kind === 'today' ? ms * (1 - br * .65) : 0;
+      r.ring.setAttribute('opacity', ringA.toFixed(2));
+      // A: the ring round the dot.
+      const dA = kind === 'dot' ? ms : 0;
+      rr(r.dring, { cx: dpos.cx, cy: dpos.cy, r: 10.5 + br * 2.6, opacity: dA * (1 - br * .45), 'stroke-width': 1.6 });
+      // C: the dot becomes the icon.
+      r.dicon.setAttribute('opacity', showIcon.toFixed(2));
+      r.dicon.setAttribute('transform', `translate(${dpos.cx} ${dpos.cy}) scale(${(still ? 1 : showIcon * (1 + br * .12 + pop)).toFixed(3)})`);   // with Reduce motion opacity only
+      // B: the amber mark, popping in and pulsing.
+      const wTarget = this.state === 'working' ? 1 : 0;   // 1b B: the mark fades while working
+      this.workK = wTarget && up < .99 ? 1 : (this.workK || 0) + (wTarget - (this.workK || 0)) * (1 - Math.exp(-dt * 8));   // from the pill: hidden at once, so it never flashes as Hyper stands up
+      const workFade = (this.o.mwork || pick.mwork) === 'fade' ? 1 - this.workK : 1;
+      const bB = kind === 'badge' ? ms * workFade : 0;
+      r.badge.setAttribute('opacity', bB.toFixed(2));
+      r.badge.setAttribute('transform', `translate(89 22) scale(${(still ? 1 : bB * (1 + br * .14 + pop)).toFixed(3)})`);   // with Reduce motion opacity only
+      const what = this.o.what || opts.what;
+      const amber = this.o.amber || opts.amber || 'deep';   // until one is chosen, the recommended one
+      if (this._amber !== amber) { this._amber = amber; r.badgeDisc.setAttribute('fill', `url(#markAmber-${amber})`); }
+      if (this._what !== what) { this._what = what; r.badgeG.innerHTML = ICON[what]; r.diconG.innerHTML = ICON[what]; }
+      r.spark.setAttribute('opacity', (this.spark > 0 ? Math.sin(this.spark * Math.PI) : 0).toFixed(2));
+      r.spark.setAttribute('transform', `${kind === 'badge' && ms > .5 ? 'translate(120 0) scale(-1 1) ' : ''}translate(97 30) rotate(${((1 - this.spark) * 50).toFixed(1)}) scale(${(.6 + (1 - this.spark) * .6).toFixed(2)}) translate(-97 -30)`);
+    }
+  }
+
+  // A made-up voice: syllables in bursts, with short pauses (the real level comes from the microphone).
+  function voice(t) {
+    const phrase = (Math.sin(t * .9) + 1) / 2 > .08 ? 1 : .15;
+    const syl = Math.pow(Math.abs(Math.sin(t * 5.3) * Math.sin(t * 2.1 + 1.3)), .7);
+    return clamp((.2 + .8 * syl) * phrase * (.75 + .25 * Math.sin(t * 13.1)) * .95);
+  }
+
+
+  // ==================== Round seven: everything below is new ====================
+  // An act is a finite move (or a loop) laid over the built Hyper. `f(t, c, h)` fills `c`: the body's offset, turn and
+  // squash, where the hands are, a pose for the face, the dot, and the props. `key` is the still moment Reduce motion shows.
+  ICON.mail = '<rect x="-4.2" y="-3" width="8.4" height="6.2" rx="1.1" fill="none" stroke="#fff" stroke-width="1.3"/><path d="M-3.8-2.3L0 .8L3.8-2.3" fill="none" stroke="#fff" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>';
+  const seg = (t, a, b) => clamp((t - a) / (b - a)), ease = (t, a, b) => smooth(seg(t, a, b));
+  const arc = (t, a, b) => Math.sin(seg(t, a, b) * Math.PI);
+  const between = (t, a, b, r = .25) => Math.min(ease(t, a, a + r), 1 - ease(t, b - r, b));   // up, hold, down
+  const out = (u) => 1 - Math.pow(1 - u, 3);
+  const P2 = (x, y) => ({ x, y });
+  const mixP = (a, b, u) => P2(lerp(a.x, b.x, u), lerp(a.y, b.y, u));
+  const HL = P2(19, 80), HR = P2(101, 80), MARK = P2(89, 22), DOT = P2(60, 13);
+  const at = (n, x, y, rot = 0, s = 1, o = 1) => { n.setAttribute('transform', `translate(${x.toFixed(2)} ${y.toFixed(2)}) rotate(${rot.toFixed(1)}) scale(${s.toFixed(3)})`); n.setAttribute('opacity', clamp(o).toFixed(2)); };
+  const PROP = {
+    envelope: (g) => { const e = el('g', {}, g); el('rect', { x: -13, y: -9, width: 26, height: 18, rx: 3, fill: '#fff', stroke: '#7c5cff', 'stroke-width': 1.5 }, e);
+      el('path', { d: 'M-12-7L0 2.5L12-7', fill: 'none', stroke: '#7c5cff', 'stroke-width': 1.6, 'stroke-linejoin': 'round' }, e); el('circle', { cy: 2.6, r: 2.7, fill: '#d97706' }, e); return e; },
+    plane: (g) => { const e = el('g', {}, g); el('path', { d: 'M12 0L-11-8L-6 0L-11 8Z', fill: '#fff', stroke: '#7c5cff', 'stroke-width': 1.3, 'stroke-linejoin': 'round' }, e); el('path', { d: 'M12 0L-6 0', stroke: '#7c5cff', 'stroke-width': 1.2 }, e); return e; },
+    bell: (g) => { const e = el('g', {}, g); el('circle', { cy: 8.5, r: 2.6, fill: '#b86204' }, e); el('path', { d: 'M-8 7C-6 4-6.5-7 0-8C6.5-7 6 4 8 7Z', fill: '#f0a040', stroke: '#b86204', 'stroke-width': 1.1, 'stroke-linejoin': 'round' }, e); el('circle', { cy: -9.5, r: 1.8, fill: '#b86204' }, e); return e; },
+    watch: (g) => { const e = el('g', {}, g); el('rect', { x: -4, y: -13, width: 8, height: 26, rx: 3, fill: '#5b3fe0' }, e); el('circle', { r: 9, fill: '#fff', stroke: '#5b3fe0', 'stroke-width': 1.8 }, e);
+      e.h = el('path', { d: 'M0 0V-6', stroke: '#d97706', 'stroke-width': 1.8, 'stroke-linecap': 'round' }, e); el('path', { d: 'M0 0L3.6 1.6', stroke: '#1d1d1f', 'stroke-width': 1.8, 'stroke-linecap': 'round' }, e); return e; },
+    note: (g) => { const e = el('g', {}, g); el('rect', { x: -12, y: -13, width: 24, height: 26, rx: 2.5, fill: '#ffe27a', stroke: '#b86204', 'stroke-width': .9 }, e);
+      e.lines = [-6, 0, 6].map((y) => el('path', { d: `M-7 ${y}H7`, stroke: '#7a4a05', 'stroke-width': 1.7, 'stroke-linecap': 'round', 'stroke-dasharray': 14 }, e)); return e; },
+    pencil: (g) => { const e = el('g', {}, g); el('path', { d: 'M0 0L2-4L12-14L15-11L5-1Z', fill: '#7c5cff', stroke: '#fff', 'stroke-width': .8 }, e); return e; },
+    laptop: (g) => { const e = el('g', {}, g); el('rect', { x: -17, y: -13, width: 34, height: 20, rx: 2.5, fill: '#26262b', stroke: '#a1a1aa', 'stroke-width': 1 }, e); el('circle', { cy: -3, r: 2.6, fill: '#8f74ff' }, e); el('rect', { x: -20, y: 7, width: 40, height: 3.6, rx: 1.8, fill: '#a1a1aa' }, e); return e; },
+    ball: (g, r = 5) => el('circle', { r, fill: 'url(#dot)' }, g),
+    lines: (g) => { const e = el('g', {}, g); el('path', { d: 'M-13-7Q-16 0-13 7M13-7Q16 0 13 7', fill: 'none', stroke: '#f0a040', 'stroke-width': 1.8, 'stroke-linecap': 'round' }, e); return e; },
+    zed: (g) => el('path', { d: 'M-3-3.4H3L-3 3.4H3', fill: 'none', stroke: '#9c86ff', 'stroke-width': 1.9, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }, g),
+    confetti: (g) => Array.from({ length: 22 }, (_, i) => { const n = el('rect', { x: -2, y: -1.2, width: 4, height: 2.4, rx: .6, fill: ['#8f74ff', '#ffe27a', '#22c55e', '#ff8d28', '#c9bbff'][i % 5] }, g); n.a = -Math.PI * (.08 + .84 * (i / 21)); n.v = 40 + (i * 37 % 26); return n; }),
+    mug: (g) => { const e = el('g', {}, g); el('path', { d: 'M9-4Q16-4 15 1.5Q14 6 8 5', fill: 'none', stroke: '#c9bbff', 'stroke-width': 2.4 }, e); el('path', { d: 'M-9-8H9V4Q9 10 3 10H-3Q-9 10-9 4Z', fill: '#fff', stroke: '#7c5cff', 'stroke-width': 1.3 }, e); el('ellipse', { cy: -7.4, rx: 7.6, ry: 1.7, fill: '#7a4a05' }, e);
+      e.steam = [-3.5, 3].map((x) => el('path', { d: `M${x}-12q3-3 0-6t0-6`, fill: 'none', stroke: '#c9bbff', 'stroke-width': 1.7, 'stroke-linecap': 'round' }, e)); return e; },
+    glass: (g) => { const e = el('g', {}, g); el('path', { d: 'M8 8L17 17', stroke: '#5b3fe0', 'stroke-width': 5, 'stroke-linecap': 'round' }, e); el('circle', { r: 11, fill: '#fff', 'fill-opacity': .28, stroke: '#5b3fe0', 'stroke-width': 3 }, e); el('path', { d: 'M-6-3A7 7 0 0 1-1-7', fill: 'none', stroke: '#fff', 'stroke-width': 2, 'stroke-linecap': 'round' }, e); return e; },
+    sign: (g) => { const e = el('g', {}, g); el('path', { d: 'M0 9V24', stroke: '#b86204', 'stroke-width': 2.6, 'stroke-linecap': 'round' }, e); el('circle', { r: 11, fill: '#ffe27a', stroke: '#b86204', 'stroke-width': 1.5 }, e); el('path', { d: 'M-3.6-2.6Q-3.4-6.4 0-6.4Q3.8-6.4 3.8-3Q3.8-.8 1.4 .4Q0 1.2 0 3', fill: 'none', stroke: '#7a4a05', 'stroke-width': 2.3, 'stroke-linecap': 'round' }, e); el('circle', { cy: 6.6, r: 1.5, fill: '#7a4a05' }, e); return e; },
+    book: (g) => { const e = el('g', {}, g); e.l = el('path', { d: 'M0-9Q-8-13-17-10V8Q-8 5 0 9Z', fill: '#fff', stroke: '#5b3fe0', 'stroke-width': 1.7, 'stroke-linejoin': 'round' }, e); e.r = el('path', { d: 'M0-9Q8-13 17-10V8Q8 5 0 9Z', fill: '#fff', stroke: '#5b3fe0', 'stroke-width': 1.7, 'stroke-linejoin': 'round' }, e); e.w = el('path', { d: 'M4-5Q8-7 13-6M4-.5Q8-2.5 13-1.5', fill: 'none', stroke: '#8f74ff', 'stroke-width': 1.7, 'stroke-linecap': 'round', 'stroke-dasharray': 20 }, e); return e; },
+    phones: (g) => { const e = el('g', {}, g); el('path', { d: 'M32 62Q29 26 60 26Q91 26 88 62', fill: 'none', stroke: '#26262b', 'stroke-width': 5, 'stroke-linecap': 'round' }, e); el('path', { d: 'M34 52Q35 29 60 28.5', fill: 'none', stroke: 'none' }, e); el('path', { d: 'M29.6 60Q26.6 23.6 60 23.6Q93.4 23.6 90.4 60', fill: 'none', stroke: '#c9c9d2', 'stroke-width': 1.5, 'stroke-linecap': 'round' }, e);
+      [26, 82].forEach((x) => el('rect', { x, y: 51, width: 12, height: 23, rx: 6, fill: '#26262b', stroke: '#a1a1aa', 'stroke-width': 1 }, e)); e.led = el('circle', { cx: 88, cy: 62.5, r: 2.7, fill: '#ff3b30' }, e); return e; },
+    page: (g) => { const e = el('g', {}, g); el('rect', { x: -11, y: -14, width: 22, height: 28, rx: 2.5, fill: '#fff', stroke: '#7c5cff', 'stroke-width': 1.4 }, e); el('path', { d: 'M-6.5-8H3M-6.5-3H6.5M-6.5 2H6.5M-6.5 7H1', stroke: '#8f74ff', 'stroke-width': 1.7, 'stroke-linecap': 'round' }, e); return e; },
+    ring: (g) => { const e = el('g', {}, g); el('circle', { r: 9.6, fill: 'none', stroke: '#d97706', 'stroke-opacity': .25, 'stroke-width': 2.6 }, e); e.arc = el('circle', { r: 9.6, fill: 'none', stroke: '#d97706', 'stroke-width': 2.6, 'stroke-linecap': 'round', 'stroke-dasharray': 60.3, transform: 'rotate(-90)' }, e); return e; },
+  };
+  const HAPPY = { happy: 1, mSmile: 1 }, WOW = { browUp: 1, mSmile: 0, mO: 1, wide: 1.12 }, ASLEEP = { eyeS: .09, mSmile: 0, mFlat: 1, pitch: -.35, dim: .7 };
+  const toMark = (h, n, from, t, a, b) => { const u = ease(t, a, b), p = mixP(from, MARK, u); at(n, p.x + (from.y > 60 ? arc(t, a, b) * 26 : 0), p.y - arc(t, a, b) * 6, 0, lerp(1, .5, u), t < b ? 1 : 0); if (t >= b) h.flag = true; };
+  const flip = (t, c, a) => { // a somersault that stays inside the 96 pt window: crouch, tuck, turn, land
+    const up = arc(t, a + .2, a + .95), turn = ease(t, a + .2, a + .95);
+    c.y -= up * 13; c.rot += 360 * turn; const tuck = 1 - .24 * up; c.sx *= tuck; c.sy *= tuck; c.pivot = 65;
+    c.sy *= 1 - .13 * arc(t, a, a + .24) - .15 * arc(t, a + .93, a + 1.2); c.sx *= 1 + .06 * arc(t, a, a + .24) + .08 * arc(t, a + .93, a + 1.2); };
+
+  const ACTS = {
+    mailCatch: { dur: 3.3, key: 1.7, init: (h) => { h.e = PROP.envelope(h.air); }, f: (t, c, h) => {
+      const hand = P2(99, 58), u = seg(t, 0, 1.15);
+      c.hr = mixP(HR, hand, between(t, .45, 2.9, .4)); c.front = true;
+      if (t < 1.15) { at(h.e, 98 + Math.sin(u * 7) * 8 * (1 - u * .85) + u * 1, lerp(13, 47, u), Math.sin(u * 7 + 1) * 22 * (1 - u), 1, seg(t, 0, .2)); Object.assign(c.pose, WOW, { lx: 2.6, ly: lerp(-2.8, 0, u), turn: .5, pitch: .3 - u * .3 }); }
+      else { c.y -= arc(t, 1.15, 1.6) * 6; c.sy *= 1 - .07 * arc(t, 1.1, 1.3); Object.assign(c.pose, HAPPY, { turn: .3 }); if (t < 2.35) at(h.e, 99, 47 - arc(t, 1.15, 1.6) * 6, Math.sin(t * 9) * 5 * between(t, 1.5, 2.3), 1, 1); }
+      if (t >= 2.35) toMark(h, h.e, P2(99, 47), t, 2.35, 2.75); } },
+    mailPlane: { dur: 3.1, key: 2, init: (h) => { h.e = PROP.plane(h.air); }, f: (t, c, h) => {
+      const u = ease(t, 0, 1.7), a = Math.PI * (1.02 + u * .95), x = 60 + Math.cos(a) * 46, y = 52 + Math.sin(a) * 38;
+      if (t < 1.7) { at(h.e, x, y, a * 180 / Math.PI + 90, .95, seg(t, 0, .2)); Object.assign(c.pose, { lx: Math.cos(a) * 3, ly: Math.sin(a) * 3, turn: Math.cos(a) * .7, browUp: 1, mSmile: 0, mO: 1 }); }
+      else { Object.assign(c.pose, HAPPY, { turn: .3 }); c.y -= arc(t, 1.7, 2.1) * 5; toMark(h, h.e, P2(101, 44), t, 1.75, 2.15); } } },
+    mailShow: { dur: 3.3, key: 1.5, init: (h) => { h.e = PROP.envelope(h.hold); }, f: (t, c, h) => {
+      const u = ease(t, .1, .7), k = between(t, .1, 2.6, .5); c.front = t > .3; c.hl = mixP(HL, P2(45, 90), k); c.hr = mixP(HR, P2(75, 90), k);
+      if (t < 2.2) at(h.e, 60, lerp(100, 88, u), Math.sin(t * 7) * 3 * between(t, .8, 2), .6 + .5 * u, u); else toMark(h, h.e, P2(60, 88), t, 2.2, 2.65);
+      Object.assign(c.pose, t < .6 ? { ly: 2.4, browUp: 1 } : HAPPY); c.rot += Math.sin(t * 5) * 2 * between(t, .8, 2); } },
+    bell: { dur: 3.2, key: .9, init: (h) => { h.e = PROP.bell(h.hold); h.w = PROP.lines(h.hold); }, f: (t, c, h) => {
+      const k = between(t, 0, 3, .3), ring = between(t, .35, 1.25, .12) + between(t, 1.65, 2.55, .12), p = mixP(HR, P2(98, 50), k); c.front = true; c.hr = p;
+      at(h.e, p.x, p.y - 11, Math.sin(t * 24) * 24 * ring, 1, k); at(h.w, p.x, p.y - 11, 0, 1 + .12 * Math.sin(t * 24), ring * .9);
+      c.y -= (arc(t, .3, .7) + arc(t, 1.6, 2)) * 6; c.rot += Math.sin(t * 24) * 1.2 * ring; Object.assign(c.pose, { mSmile: 0, mOpen: 1, browUp: 1, turn: .2 }); if (t > 2.7) h.flag = true; } },
+    alarm: { dur: 3.1, key: .8, init: () => {}, f: (t, c, h) => {
+      const r = between(t, .2, 1.15, .1) + between(t, 1.6, 2.55, .1); c.x += Math.sin(t * 58) * 1.7 * r; c.rot += Math.sin(t * 47) * 2 * r; c.dot = P2(Math.sin(t * 40) * 9 * r, 2 * r);
+      c.hl = mixP(HL, P2(24, 38), r); c.hr = mixP(HR, P2(96, 38), r); Object.assign(c.pose, r > .3 ? WOW : {}); if (t > 2.65) h.flag = true; } },
+    watch: { dur: 3.4, key: 1, init: (h) => { h.e = PROP.watch(h.hold); }, f: (t, c, h) => {
+      const k = between(t, 0, 3, .4), p = mixP(HL, P2(40, 86), k); c.front = true; c.hl = P2(p.x - 9 * k, p.y + 2); at(h.e, p.x + 3, p.y, -14, .95, k); h.e.h.setAttribute('transform', `rotate(${(t * 260).toFixed(0)})`);
+      if (t < 1.5) Object.assign(c.pose, { lx: -2.2, ly: 2.8, turn: -.35, pitch: -.4, browUp: .6, mSmile: 0, mFlat: 1 }); else { Object.assign(c.pose, WOW, { mO: 0, mOpen: 1 }); c.hr = mixP(HR, P2(98, 56 - Math.abs(Math.sin(t * 6)) * 6), between(t, 1.5, 2.9, .25)); c.y -= Math.abs(Math.sin((t - 1.5) * 6)) * 3 * between(t, 1.5, 2.6, .1); }
+      if (t > 2.9) h.flag = true; } },
+    drain: { dur: 5, key: 2.5, init: (h) => { h.e = PROP.ring(h.hold); }, f: (t, c, h) => {
+      const k = between(t, 0, 4.6, .3); at(h.e, 60, 13.5, 0, 1, k); h.e.arc.setAttribute('stroke-dashoffset', (60.3 * seg(t, .3, 4)).toFixed(1)); c.dotS = 1 - .25 * k;
+      Object.assign(c.pose, { ly: -2.6, pitch: .3, browUp: .7 }); if (t > 4) { Object.assign(c.pose, WOW, { ly: 0 }); c.y -= arc(t, 4, 4.45) * 7; h.flag = true; } } },
+    jot: { dur: 3.2, key: 1.3, init: (h) => { h.e = PROP.note(h.hold); h.w = PROP.pencil(h.hold); }, f: (t, c, h) => {
+      const k = between(t, 0, 2.5, .4), w = between(t, .4, 1.7, .1); c.front = true; c.hl = mixP(HL, P2(44, 88), k); const wx = Math.sin(t * 19) * 5 * w; c.hr = mixP(HR, P2(74 + wx, 82 + seg(t, .4, 1.7) * 10), k);
+      if (t < 2.1) at(h.e, 59, 86, -4, .3 + .7 * k, k); else toMark(h, h.e, P2(59, 86), t, 2.1, 2.55);
+      at(h.w, 66 + wx, 79 + seg(t, .4, 1.7) * 12, 0, .95, t < 1.9 ? k : 0); h.e.lines.forEach((n, i) => n.setAttribute('stroke-dashoffset', (14 * (1 - seg(t, .45 + i * .42, .8 + i * .42))).toFixed(1)));
+      Object.assign(c.pose, t < 1.8 ? { ly: 2.8, lx: .6, pitch: -.4, mSmile: 0, mFlat: 1 } : HAPPY); } },
+    juggle: { loop: true, dur: 6, key: .5, init: (h) => { h.b = [0, 1].map(() => PROP.ball(h.air, 5)); }, f: (t, c, h) => {
+      const T = 1.5; const pos = (o) => { const q = (((t + o * T) % T) + T) % T / T, right = q < .7, u = right ? q / .7 : (q - .7) / .3; return right ? P2(lerp(18, 102, u), 66 - 56 * 4 * u * (1 - u)) : P2(lerp(102, 18, u), 72 + 38 * u * (1 - u)); };
+      c.pose.orbit = 0; const d = pos(0); c.dot = P2(d.x - DOT.x, d.y - DOT.y); c.dotFree = true; h.b.forEach((n, i) => { const p = pos((i + 1) / 3); at(n, p.x, p.y); });
+      c.hl = P2(18, 77 + Math.sin(t * 12.6) * 3); c.hr = P2(102, 77 - Math.sin(t * 12.6) * 3); Object.assign(c.pose, { tilt: 0, lx: Math.sin(t * 4.2) * 2.4, ly: -2.6, mFlat: 0, mSmile: 1 }); } },
+    type: { loop: true, dur: 6, key: .5, init: (h) => { h.e = PROP.laptop(h.hold); }, f: (t, c, h) => {
+      const b = (t % 3) < 2.3 ? 1 : 0; c.front = true; at(h.e, 60, 88); c.hl = P2(41, 95 - Math.abs(Math.sin(t * 15)) * 4 * b); c.hr = P2(79, 95 - Math.abs(Math.cos(t * 15)) * 4 * b);
+      Object.assign(c.pose, { orbit: 0, tilt: 0, ly: b ? 2.7 : -1.5, lx: b ? Math.sin(t * 3) * 1.6 : 1.6, pitch: b ? -.45 : .2, browUp: b ? .2 : 1 }); c.dotS = 1 + Math.sin(t * 5) * .12; } },
+    flip: { dur: 1.9, key: 1.3, rare: true, init: () => {}, f: (t, c, h) => { flip(t, c, 0); if (t > .9) { Object.assign(c.pose, HAPPY); const k = between(t, .95, 1.8, .2); c.hl = mixP(HL, P2(14, 48), k); c.hr = mixP(HR, P2(106, 48), k); } } },
+    five: { dur: 1.7, key: .6, init: () => {}, f: (t, c, h) => { const k = between(t, 0, 1.5, .28); c.front = true; c.hr = mixP(HR, P2(97, 64), k); c.hrS = 1 + .75 * k - .3 * arc(t, .55, .75); c.rot -= 5 * k; c.y -= arc(t, .5, .85) * 4; Object.assign(c.pose, HAPPY);
+      if (t > .55 && !h.fived) { h.fived = true; if (!h.still) h.spark = 1; } } },
+    party: { dur: 3, key: 1.6, init: (h) => { h.b = PROP.confetti(h.air); }, f: (t, c, h) => {
+      const T = t - .3; h.b.forEach((n) => at(n, 60 + Math.cos(n.a) * n.v * out(seg(T, 0, .9)) * .95, 60 + Math.sin(n.a) * n.v * out(seg(T, 0, .7)) + 34 * Math.pow(Math.max(0, T - .25), 2), T * 260 + n.v * 9, 1, T < 0 ? 0 : (1 - seg(T, 1.3, 2.1)) * clamp((114 - (60 + Math.sin(n.a) * n.v * out(seg(T, 0, .7)) + 34 * Math.pow(Math.max(0, T - .25), 2))) / 16)));
+      flip(t, c, .1); if (t > 1.1) { Object.assign(c.pose, HAPPY); const k = between(t, 1.1, 2.8, .25); c.hl = mixP(HL, P2(14, 46), k); c.hr = mixP(HR, P2(106, 46), k); c.y -= (arc(t, 1.4, 1.75) + arc(t, 1.8, 2.15)) * 6; } } },
+    dropDot: { dur: 3.6, key: 1.1, init: () => {}, f: (t, c, h) => {
+      const g = P2(98, 98); let d; if (t < .5) d = P2(lerp(60, 88, seg(t, 0, .5)), 13 + 85 * Math.pow(seg(t, 0, .5), 2)); else if (t < .95) d = P2(lerp(88, 98, seg(t, .5, .95)), 98 - arc(t, .5, .95) * 22);
+      else if (t < 1.8) d = g; else d = mixP(g, DOT, ease(t, 1.8, 2.5)); if (t >= 1.8 && t < 2.5) d.x += arc(t, 1.8, 2.5) * 14;
+      c.dot = P2(clamp(d.x, 6, 112) - 60, d.y - 13); c.front = true; c.hr = t < 1.8 ? mixP(HR, P2(99, 92), ease(t, 1.35, 1.75)) : t < 2.5 ? P2(clamp(d.x, 6, 112), d.y + 7) : mixP(P2(60, 18), HR, ease(t, 2.6, 3.1)); c.rot += 9 * between(t, 1.1, 1.95, .35);
+      Object.assign(c.pose, t < .95 ? Object.assign({}, WOW, { lx: 2.4, ly: seg(t, 0, .5) * 4 - 2 }) : t < 2.5 ? { worry: 1, mSmile: 0, mFlat: 1, lx: 2.4, ly: 2.4 * (1 - ease(t, 1.8, 2.3)) } : { worry: .5, dim: 0 }); c.pose.dim = 0; } },
+    nap: { loop: true, dur: 8, key: 3, init: (h) => { h.b = [0, 1, 2].map(() => PROP.zed(h.air)); }, f: (t, c, h) => {
+      if (h.still) { Object.assign(c.pose, ASLEEP); return; } const k = ease(t, 0, 1), b = Math.sin(t * 1.35); c.sy *= 1 - .045 * k + .018 * b * k; c.sx *= 1 + .02 * k; c.rot += 5 * k; c.dot = P2(7 * k, 9 * k); c.dotS = 1 - .15 * k; Object.assign(c.pose, ASLEEP); c.hl = mixP(HL, P2(30, 93), k); c.hr = mixP(HR, P2(90, 93), k); c.front = true;
+      h.b.forEach((n, i) => { const u = ((t / 3.9 + i / 3) % 1); at(n, 88 + u * 16 + Math.sin(u * 7) * 3, 42 - u * 32, 10, .7 + u * .6, k * Math.sin(u * Math.PI) * (1 - ease(t, 6, 7.5))); }); } },
+    wake: { dur: 2.3, key: .8, init: () => {}, f: (t, c) => { const k = between(t, .1, 1.6, .4); c.sy *= 1 + .07 * k; c.sx *= 1 - .03 * k; c.hl = mixP(HL, P2(15, 40), k); c.hr = mixP(HR, P2(105, 40), k); Object.assign(c.pose, t < 1.4 ? { eyeS: .09, mSmile: 0, mO: 1 } : HAPPY); c.rot += Math.sin(t * 30) * 3 * between(t, 1.55, 2, .1); } },
+    ball: { dur: 3.6, key: 1.4, rare: true, init: () => {}, f: (t, c) => {
+      const L1 = P2(18, 66), R1 = P2(102, 66), hop = (a, b, x, y, h) => { const u = seg(t, a, b), p = mixP(x, y, u); p.y -= Math.sin(u * Math.PI) * h; return p; };
+      const d = t < .6 ? hop(0, .6, DOT, R1, 6) : t < 1.4 ? hop(.6, 1.4, R1, L1, 50) : t < 2.2 ? hop(1.4, 2.2, L1, R1, 50) : t < 2.9 ? hop(2.2, 2.9, R1, DOT, 14) : P2(60, 13 - Math.abs(Math.sin((t - 2.9) * 9)) * 4 * (1 - seg(t, 2.9, 3.5)));
+      c.dot = P2(d.x - 60, d.y - 13); c.hl = P2(18, 77 - arc(t, 1.3, 1.55) * 6); c.hr = P2(102, 77 - (arc(t, .5, .75) + arc(t, 2.1, 2.35)) * 6); Object.assign(c.pose, { lx: (d.x - 60) / 42 * 2.8, ly: (d.y - 45) / 32 * 2.8, turn: (d.x - 60) / 42 * .4 }); } },
+    dangle: { dur: 3.9, key: 1, rare: true, init: () => {}, f: (t, c) => { // the card's own demo of a drag: picked up, swung, dropped
+      const k = between(t, .1, 2.5, .3), sw = Math.sin(t * 5.2) * 13 * k; c.pivot = 26; c.rot += sw; c.x += Math.sin(t * 5.2 - .8) * 10 * k; c.sy *= 1 + .05 * k; c.hl = mixP(HL, P2(17, 50), k); c.hr = mixP(HR, P2(103, 50), k); Object.assign(c.pose, t < 2.5 ? WOW : HAPPY); if (t >= 2.45) { c.pivot = 102; c.sy *= 1 - .16 * arc(t, 2.5, 2.8) + .06 * arc(t, 2.8, 3.1); c.sx *= 1 + .1 * arc(t, 2.5, 2.8); } } },
+    follow: { dur: 5, key: 1, init: (h) => { h.e = el('path', { d: 'M0 0V11L2.8 8.6L4.8 13L7 12L5 7.8H8.6Z', fill: '#111', stroke: '#fff', 'stroke-width': .9 }, h.air); }, f: (t, c, h) => { const a = t * 1.5 + 2.4, p = P2(56 + Math.cos(a) * 50, 50 + Math.sin(a) * 42); at(h.e, p.x, p.y, 0, 1, between(t, 0, 5)); lookTo(c, p.x - 60, p.y - 58); } },
+    coffee: { dur: 4, key: 1.1, init: (h) => { h.e = PROP.mug(h.hold); }, f: (t, c, h) => {
+      const k = between(t, .1, 3.7, .4), sip = between(t, 1.5, 2.7, .35), p = P2(lerp(82, 71, sip), lerp(84, 74, sip)); c.front = true; at(h.e, p.x, p.y, -16 * sip, lerp(.4, 1, k), k); c.hr = mixP(HR, P2(p.x + 10, p.y + 3), k); c.hl = mixP(HL, P2(p.x - 10, p.y + 4), k * sip);
+      h.e.steam.forEach((n, i) => { n.setAttribute('opacity', (k * (.45 + .4 * Math.sin(t * 3 + i * 2)) * (1 - sip)).toFixed(2)); n.setAttribute('transform', `translate(0 ${(-1.5 * Math.sin(t * 2 + i)).toFixed(2)})`); });
+      Object.assign(c.pose, sip > .5 ? { eyeS: .12, mSmile: 0, mFlat: 1, pitch: .2 } : HAPPY); c.y -= arc(t, 2.8, 3.15) * 4; } },
+    search: { loop: true, dur: 6, key: .8, init: (h) => { h.e = PROP.glass(h.hold); }, f: (t, c, h) => {
+      const x = 60 + Math.sin(t * 1.5) * 26, y = 80 + Math.sin(t * 3) * 5; c.front = true; at(h.e, x, y, 0, 1); c.hr = P2(x + 17, y + 17); c.rot += (x - 60) * .09; Object.assign(c.pose, { orbit: 0, tilt: 0, lx: (x - 60) / 26 * 2.8, ly: 2.5, turn: (x - 60) / 26 * .4, pitch: -.35, browUp: .5, mSmile: 0, mFlat: 1 }); } },
+    ask: { dur: 3.4, key: 1.2, init: (h) => { h.e = PROP.sign(h.hold); }, f: (t, c, h) => {
+      const k = between(t, 0, 3, .35), w = between(t, .5, 2.2, .2), p = mixP(HR, P2(99, 62), k); c.front = true; c.hr = p; at(h.e, p.x + Math.sin(t * 7) * 1.5 * w, p.y - 25, Math.sin(t * 7) * 7 * w, lerp(.3, 1, k), k); c.hl = mixP(HL, P2(24, 72), k); c.y -= arc(t, .35, .7) * 5; c.rot -= 4 * k; Object.assign(c.pose, { browUp: 1, mSmile: 1, turn: .15, wide: 1.06 }); if (t > 2.9) h.flag = true; } },
+    learn: { dur: 3.6, key: 1.9, init: (h) => { h.e = PROP.book(h.hold); }, f: (t, c, h) => {
+      const k = between(t, 0, 3.3, .35), open = Math.max(.06, between(t, .35, 2.7, .3)), u = ease(t, .8, 1.35); c.front = true; at(h.e, 60, 88, 0, 1, k); h.e.l.setAttribute('transform', `scale(${open.toFixed(2)} 1)`); h.e.r.setAttribute('transform', `scale(${open.toFixed(2)} 1)`);
+      h.e.w.setAttribute('transform', `scale(${open.toFixed(2)} 1)`); h.e.w.setAttribute('stroke-dashoffset', (20 * (1 - seg(t, 1.1, 1.9))).toFixed(1)); c.hl = mixP(HL, P2(60 - 19 * open, 92), k); c.hr = mixP(HR, P2(60 + 19 * open - 5 * between(t, 1.05, 1.95, .1) + Math.sin(t * 20) * 3 * between(t, 1.05, 1.95, .1), 92 - 4 * u * between(t, 1.05, 1.95, .1)), k);
+      Object.assign(c.pose, t < 2.3 ? { ly: 2.8, pitch: -.4, mSmile: 0, mFlat: 1, browUp: .3 } : HAPPY); c.dotS = 1 + .35 * arc(t, 2.4, 2.9); } },
+    listen: { loop: true, dur: 8, key: 2, init: (h) => { h.e = PROP.phones(h.hold); }, f: (t, c, h) => {
+      const k = ease(t, 0, .7), on = 1 - ease(t, .9, 1.3); at(h.e, 0, -26 * (1 - k), 0, 1, k); h.e.led.setAttribute('opacity', '1'); c.hl = mixP(HL, P2(25, 62), k * on); c.hr = mixP(HR, P2(95, 62), k * on); c.front = on > 0; if (t < 1.3) Object.assign(c.pose, HAPPY); else Object.assign(c.pose, { mSmile: 1, pitch: Math.sin(t * .9) * .06 }); } },
+    notes: { dur: 3.4, key: 1.4, init: (h) => { h.e = PROP.page(h.hold); }, f: (t, c, h) => {
+      const k = between(t, .05, 2.6, .4), u = ease(t, .1, .7); c.front = true; c.hl = mixP(HL, P2(46, 90), k); c.hr = mixP(HR, P2(74, 90), k); if (t < 2.25) at(h.e, 60, lerp(104, 84, u), Math.sin(t * 6) * 2.5 * between(t, .8, 2), .7 + .4 * u, u); else toMark(h, h.e, P2(60, 84), t, 2.25, 2.7); Object.assign(c.pose, HAPPY, { pitch: .15 }); c.y -= arc(t, .7, 1.05) * 5; } },
+    errand: { loop: true, dur: 7, key: 2.4, init: (h) => { h.e = PROP.page(h.air); }, f: (t, c, h) => {
+      const T = t % 7, a = ease(T, .3, 1.1), back = ease(T, 4.6, 5.4), d = T < 4.6 ? mixP(DOT, P2(136, 40), a) : mixP(P2(136, 40), DOT, back); d.y -= (arc(T, .3, 1.1) + arc(T, 4.6, 5.4)) * 9; c.dot = P2(d.x - 60, d.y - 13); at(h.e, d.x - 2, d.y + 15, 6, .62, T > 4.5 ? 1 - ease(T, 6, 6.5) : 0);
+      c.hr = mixP(HR, P2(106, 52 + Math.sin(T * 13) * 5), between(T, .5, 1.7, .2)); const away = between(T, .3, 5.2, .4); Object.assign(c.pose, { orbit: 0, tilt: 0, mSmile: 1, turn: .4 * away, lx: 2.6 * away, ly: -1 * away }, T > 5.2 && T < 6.6 ? HAPPY : {}); c.y -= arc(T, 5.3, 5.65) * 6; } },
+    pull: { dur: 3.6, key: 1, init: () => {}, f: (t, c, h) => { h.panel = t < 2.5 ? out(seg(t, .02, .2)) : 1 - seg(t, 2.5, 2.64); const k = between(t, 0, .55, .14), q = between(t, 2.4, 2.95, .14);
+      c.rot += 7 * k - 6 * q; c.x += 3 * k; c.hl = mixP(HL, P2(lerp(8, 20, ease(t, 0, .4)), 62), Math.max(between(t, 0, 2.6, .15), q)); Object.assign(c.pose, { turn: -.55, lx: -2 }, t > .3 && t < 1.2 ? HAPPY : {}); } },
+    openToday: { dur: 3.6, key: 1, init: () => {}, f: (t, c, h) => { h.panel = t < 2.5 ? out(seg(t, .02, .2)) : 1 - seg(t, 2.5, 2.64); const k = between(t, 0, 2.85, .35); c.hl = P2(19, 80 - 18 * k + Math.sin(t * 12) * 4 * Math.max(0, 1 - t / .77)); Object.assign(c.pose, { turn: -.55 * k, lx: -2 * k }); } },
+  };
+  function lookTo(c, x, y) { const d = Math.hypot(x, y) || 1, m = Math.min(1, d / 40); Object.assign(c.pose, { lx: x / d * 3 * m, ly: y / d * 2.8 * m, turn: x / d * .55 * m, pitch: -y / d * .4 * m }); }
+
+  class Hyper7 extends Hyper {
+    build() {
+      super.build(); const r = this.r, s = this.div.firstChild; this.flag = false; this.o.markOn = () => this.flag && !this.quiet; this.o.noAuto = true;
+      r.act = el('g', {}); s.insertBefore(r.act, r.pose); r.act.appendChild(r.pose);
+      this.hold = el('g', {}, r.pose); this.air = el('g', {}, s); this.actPose = null; this.panel = 0;
+    }
+    poseFor(st) { return { ...super.poseFor(st), ...(this.actPose || {}) }; }
+    play(name) { this.stop(); const a = ACTS[name]; if (this.still && a.rare) return; this.act = a; this.actT = 0; a.init(this); if (this.still) this.fadeIn = 0; }
+    stop() { this.act = null; this.actPose = null; this.fived = false; this.panel = 0; this.hold.replaceChildren(); this.air.replaceChildren(); }
+    clear() { this.stop(); this.fadeIn = 1; this.div.style.opacity = ''; this.flag = false; this.set('idle'); this.gest = null; }
+    get busy() { return !!this.act; }
+    tick(dt) {
+      let c = null; const r = this.r;
+      if (this.act) { this.actT += dt; if (!this.act.loop && this.actT > this.act.dur) { if (this.still) { const q = this.blank(); this.act.f(this.act.dur, q, this); } this.stop(); } }
+      if (this.act) { c = this.blank(); this.act.f(this.still ? this.act.key : this.actT, c, this); this.actPose = c.pose; }
+      else if (this.held) { c = this.blank(); const s = this.held; c.pivot = 26; c.rot = s.rot; c.hl = mixP(HL, P2(17, 50), 1); c.hr = mixP(HR, P2(103, 50), 1); Object.assign(c.pose, WOW); this.actPose = c.pose; if (this.still) { c = null; this.actPose = null; } }
+      else if (this.near) { c = this.blank(); lookTo(c, this.near.x, this.near.y); this.actPose = c.pose; } else this.actPose = null;
+      super.tick(dt); c = c || this.blank();
+      const wantFront = !!c.front; if (wantFront !== this.front) { this.front = wantFront; if (wantFront) r.pose.appendChild(r.hands); else r.pose.insertBefore(r.hands, r.body); }
+      if (!this.still && Math.abs(((c.rot + 180) % 360 + 360) % 360 - 180) < 30) { const rise = Math.max(0, -c.y + (c.sy - 1) * 89 - 1); if (rise) { const d = c.dot || P2(0, 0); if (d.y > -8 && d.y < 6) c.dot = P2(d.x, d.y + rise); } }   // the dot never leaves the window
+      const py = c.pivot; r.act.setAttribute('transform', `translate(${c.x.toFixed(2)} ${c.y.toFixed(2)}) rotate(${c.rot.toFixed(2)} 60 ${py}) translate(60 ${py === 65 ? 65 : 102}) scale(${c.sx.toFixed(3)} ${c.sy.toFixed(3)}) translate(-60 ${py === 65 ? -65 : -102})`);
+      if (c.hl) rr(r.hl, { cx: c.hl.x, cy: c.hl.y }); if (c.hr) rr(r.hr, { cx: c.hr.x, cy: c.hr.y, r: 7 * c.hrS });
+      if (c.dot || c.dotS !== 1) { const d = c.dot || P2(0, 0); r.dotg.setAttribute('transform', `translate(${d.x.toFixed(2)} ${d.y.toFixed(2)}) translate(60 13) scale(${c.dotS.toFixed(2)}) translate(-60 -13)`); r.dotg.style.opacity = 1; }
+      const airK = clamp(1 + c.y / 18); if (c.y) { r.contact.setAttribute('opacity', (airK * airK).toFixed(2)); r.ground.setAttribute('opacity', (airK * .8).toFixed(2)); }
+      if (this.fadeIn < 1) { this.fadeIn = Math.min(1, this.fadeIn + dt / .3); this.div.style.opacity = this.fadeIn.toFixed(2); }
+      if (this.mini) { this.mini.style.opacity = this.panel; this.mini.style.transform = this.still ? 'none' : `scale(${(.94 + .06 * this.panel).toFixed(3)})`; }
+    }
+    blank() { return { x: 0, y: 0, rot: 0, sx: 1, sy: 1, pivot: 102, pose: {}, hrS: 1, dotS: 1 }; }
+  }
+
+  // Today's version of each moment, from the built behaviour.
+  const now = {
+    mark: (what) => (h) => { h.o.what = what; h.flag = true; h.arrive(); },
+    state: (st, ms) => (h) => { h.set(st); h.until = ms / 1000; }, gest: (k) => (h) => h.gesture(k), none: () => {}, act: (n) => (h) => h.play(n),
+  };
+  const idea = (name, what, st) => (h) => { if (what) h.o.what = what; if (st) h.set(st); h.play(name); };
+  const GROUPS = [
+    { t: 'When something reaches you', p: 'This is where Hyper earns its place: you see what came, not only that something did.', ideas: [
+      { id: 'mail-catch', n: 'New mail: catches the letter', d: 'A letter drifts down, Hyper watches it, catches it and pins it on as a small envelope.', was: 'the same amber tick as a to-do', w: 'mail that needs you', len: '3.3 s, once', a: now.mark('task'), b: idea('mailCatch', 'mail') },
+      { id: 'mail-plane', n: 'New mail: paper plane', d: 'A paper plane circles its head while it follows with its eyes, then turns into the envelope.', was: 'the same amber tick as a to-do', w: 'mail that needs you', len: '3.1 s, once', a: now.mark('task'), b: idea('mailPlane', 'mail') },
+      { id: 'mail-show', n: 'New mail: shows you the letter', d: 'Brings a letter out from behind its back and holds it up. The calmest of the three: nothing flies.', was: 'the same amber tick as a to-do', w: 'mail that needs you', len: '3.3 s, once', a: now.mark('task'), b: idea('mailShow', 'mail') },
+      { id: 'rem-bell', n: 'Reminder: rings a bell', d: 'Lifts a small bell and rings it twice, with a hop each time.', was: 'only a card; a mark if you miss it', w: 'a reminder goes off', len: '3.2 s, once', a: now.none, b: idea('bell', 'task') },
+      { id: 'rem-alarm', n: 'Reminder: becomes the alarm clock', d: 'Hyper itself rattles like an old alarm clock, in two bursts. Stronger, funnier.', was: 'only a card; a mark if you miss it', w: 'a reminder goes off', len: '3.1 s, once', a: now.none, b: idea('alarm', 'task') },
+      { id: 'meet-watch', n: 'Meeting soon: checks its watch', d: 'Looks at its watch, then at you, and waves you along.', was: 'only a card; a mark if you miss it', w: 'a meeting is about to start', len: '3.4 s, once', a: now.none, b: idea('watch', 'meeting') },
+      { id: 'meet-ring', n: 'Meeting soon: the dot counts down', d: 'A ring round the dot empties over the last minute. Shown here in 4 seconds.', was: 'only a card; a mark if you miss it', w: 'the last minute before a meeting', len: '1 minute', a: now.none, b: idea('drain', 'meeting') },
+      { id: 'todo-jot', n: 'New to-do: writes it down', d: 'Takes out a sticky note, writes it and pins it on.', was: 'the amber tick appears', w: 'you or an app adds a to-do', len: '3.2 s, once', a: now.mark('task'), b: idea('jot', 'task') },
+    ] },
+    { t: 'While it works for you', p: 'Short work, like cleaning a dictation, keeps today\'s look. These are for work that takes more than a few seconds.', ideas: [
+      { id: 'work-type', n: 'Working: on its laptop', d: 'Types, stops to think, types again.', was: 'the dot circles its head', w: 'longer work, over 3 s', len: 'while it lasts', a: now.state('working', 6000), b: (h) => { idea('type', null, 'working')(h); h.until = 6; } },
+      { id: 'work-juggle', n: 'Working: juggles', d: 'Juggles its dot and two more. More playful, busier to have beside you.', was: 'the dot circles its head', w: 'longer work, over 3 s', len: 'while it lasts', a: now.state('working', 6000), b: (h) => { idea('juggle', null, 'working')(h); h.until = 6; } },
+      { id: 'done-five', n: 'You finish a to-do: high five', d: 'Puts its hand up to you.', was: 'nothing on Hyper', w: 'you tick a to-do', len: '1.7 s, once', a: now.none, b: idea('five') },
+      { id: 'done-party', n: 'You clear the day: party', d: 'Somersault and confetti when the last to-do of the day is done.', was: 'nothing on Hyper', w: 'once a day at most', len: '3 s, once', a: now.none, b: idea('party') },
+      { id: 'err-drop', n: 'Something fails: drops its dot', d: 'The dot falls off, Hyper picks it up and puts it back, a little embarrassed.', was: 'worried face and a shake', w: 'an error', len: '3.6 s, once', a: now.state('error', 1500), b: idea('dropDot') },
+    ] },
+    { t: 'When nothing is happening', p: 'Small and rare, and never while you dictate or right after you typed.', ideas: [
+      { id: 'idle-flip', n: 'A somersault, now and then', d: 'Crouches, turns over, lands with its arms up.', was: 'a small hop', w: 'a few times a day', len: '1.9 s, once', a: now.gest('hop'), b: idea('flip') },
+      { id: 'idle-ball', n: 'Plays with its dot', d: 'Tosses the dot from hand to hand and heads it back into place.', was: 'a small lean', w: 'a few times a day', len: '3.6 s, once', a: now.gest('leanLeft'), b: idea('ball') },
+      { id: 'idle-nap', n: 'Falls asleep, and wakes up stretching', d: 'After a long quiet spell it dozes off. Any key or a mark wakes it.', was: 'waits wide awake', w: 'after about 10 quiet minutes', len: 'until something happens', a: now.none, b: (h) => { h.play('nap'); h.then = [5.5, 'wake']; } },
+    ] },
+    { t: 'When you touch it', p: 'Hyper answers your hand. You can try the first one at the top of the page.', ideas: [
+      { id: 'drag', n: 'Dangles when you carry it', d: 'Swings from the pointer and lands with a squash when you let go.', was: 'moves like a picture', w: 'you drag it', len: 'while you drag, then 0.6 s', a: now.none, b: idea('dangle') },
+      { id: 'eyes', n: 'Follows your pointer', d: 'Its eyes and head follow the pointer when it comes close, never across the screen.', was: 'waves after a moment', w: 'the pointer is near', len: 'while it is near', a: (h) => h.hover(), b: idea('follow') },
+      { id: 'panel', n: 'Pulls the panel out', d: 'Tugs the panel into view and pushes it away. The panel opens as fast as it does now; Hyper never makes you wait.', was: 'turns and raises a hand', w: 'the panel opens or closes', len: '0.6 s each way', panel: true, a: now.act('openToday'), b: idea('pull') },
+    ] },
+  ];
+  const FRESH = { t: 'Moves for the rest of HyperMe', p: 'From what HyperMe does today and what the roadmap plans. Those for a later version would come with that version, not before.', ideas: [
+      { id: 'coffee', v: 'Could come now', n: 'Good morning: with a coffee', d: 'Hyper has its coffee while the morning card shows your day.', was: 'only the card', w: 'the morning card, once a day', len: '4 s, once', a: now.none, b: idea('coffee') },
+      { id: 'search', v: 'When its answers can search', n: 'Looking on the web: magnifying glass', d: 'Different from the laptop: you see that it went out to look, not that it is writing.', was: 'nothing on Hyper', w: 'an answer needs the web', len: 'while it looks', a: now.none, b: (h) => { idea('search', null, 'working')(h); h.until = 6; } },
+      { id: 'ask', v: 'Could come now', n: 'Needs your OK: holds up a sign', d: 'Something is stopped until you say yes. The one move that asks you for something.', was: 'the amber mark', w: 'an action waits for your OK', len: '3.4 s, once', a: now.mark('connector'), b: idea('ask', 'connector') },
+      { id: 'learn', v: 'Words now, facts with 0.6', n: 'Learns something: writes it in its book', d: 'A new word for the dictionary today. Later, "Hyper, remember that…".', was: 'nothing on Hyper', w: 'it learns a word or a fact from you', len: '3.6 s, once', a: now.none, b: idea('learn') },
+      { id: 'listen', v: 'With meetings, 0.4', n: 'In a meeting: headphones on', d: 'Puts them on and then stays nearly still. The red light stays on, so you always know it is transcribing.', was: 'not built yet', w: 'a meeting is being transcribed', len: 'the whole meeting', a: now.none, b: (h) => { h.play('listen'); h.until = 8; } },
+      { id: 'notes', v: 'With meetings, 0.4', n: 'Notes ready: shows you the page', d: 'The meeting ended and its notes are ready to read.', was: 'not built yet', w: 'the notes of a meeting are ready', len: '3.4 s, once', a: now.none, b: idea('notes', 'other') },
+      { id: 'errand', v: 'With agents, 0.4 and 0.5', n: 'Handed to an agent: sends its dot on an errand', d: 'The dot goes off to do it and Hyper stays with you. When the work is done, the dot comes back with the page.', was: 'not built yet', w: 'Claude Code or Codex works for you', len: 'off, away, back: here in 7 s', a: now.none, b: (h) => { h.play('errand'); h.until = 7; } },
+    ] };
+  const IDEAS = [...FRESH.ideas, ...GROUPS.flatMap((g) => g.ideas)];
+  const CHOSEN = new Set(['mail-catch', 'rem-bell', 'meet-watch', 'todo-jot', 'work-type', 'done-five', 'done-party', 'err-drop', 'idle-flip', 'idle-ball', 'idle-nap', 'drag', 'panel', 'coffee', 'search', 'ask', 'learn', 'listen']);   // owner, 23 December 2026
+
+  const draw = (g) => `<h2>${g.t}</h2><p class="muted">${g.p}</p><div class="grid">${g.ideas.map((x) => `<article class="idea" id="${x.id}">
+    <div class="pair"><div class="desk sw cell"><span class="tag">Today</span></div><div class="desk sw cell"><span class="tag">Idea</span></div></div>
+    <div class="body"><h3>${x.n}</h3><p>${x.d}</p><p class="facts">When: ${x.w}. Lasts: ${x.len}.<br>Today: ${x.was}.</p>
+    <div class="foot"><button class="btn plain" data-play="${x.id}">Play both</button><span class="chosen${CHOSEN.has(x.id) ? '' : ' no'}">${CHOSEN.has(x.id) ? 'Chosen' : 'Not chosen'}${x.v && CHOSEN.has(x.id) ? '. ' + x.v : ''}</span></div></div></article>`).join('')}</div>`;
+  $('groups').innerHTML = GROUPS.map(draw).join(''); $('fresh').innerHTML = draw(FRESH);
+
+  const cards = IDEAS.map((x) => {
+    const cells = [...document.getElementById(x.id).querySelectorAll('.cell')];
+    const hs = cells.map((d) => { const h = new Hyper7(d, 168, { what: 'task' }); if (x.panel) { h.mini = document.createElement('div'); h.mini.className = 'mini'; h.mini.innerHTML = '<i style="width:50%"></i><i></i><i></i><i style="width:70%"></i>'; d.insertBefore(h.mini, h.div); } return h; });
+    const play = () => { [x.a, x.b].forEach((f, i) => { const h = hs[i]; h.clear(); h.until = 0; h.then = null; h.arriveT = 1e9; f(h); }); };
+    return { x, cells, hs, play };
+  });
+  const byId = Object.fromEntries(cards.map((c) => [c.x.id, c]));
+  let hero = null;
+  function layout() { const S = +opts.size; cards.forEach((c) => c.hs.forEach((h, i) => { const W = c.cells[i].clientWidth, s = Math.min(S, W - 4); h.div.style.setProperty('--s', s + 'px'); const x = c.x.panel ? Math.max(W * .3, W - s - 2) : (W - s) / 2, y = 200 - s - (S > 100 ? 2 : 30); h.place(x, y);
+      if (h.mini) { const w = Math.max(40, x + s * .06 - 8); Object.assign(h.mini.style, { left: '8px', top: '58px', width: w + 'px', height: '96px' }); } }));
+    [...says, ...lefts, ...fits].forEach((x) => { const X = x.d.clientWidth - 96 - 10, Y = x.d.clientHeight - 96 - 14; x.h.place(X, Y); x.n.style.right = '118px'; x.n.style.bottom = '38px'; });
+    const d = $('hero'); if (hero && !hero.moved) hero.place(d.clientWidth - 96 - 60, d.clientHeight - 96 - 40); }
+
+  // ---------- The alert in words: one bubble in place of today's card ----------
+  const WORDS = { meeting: ['In 15 min · 10:00–10:30', 'Weekly planning', 'Join', 'watch'], task: ['Due in 30 min · 16:00', 'Send the notes to the team', 'Open Today', 'bell'] };
+  const SAYS = [{ t: 'Before: a card, and Hyper does nothing', card: true }, { t: 'Chosen: the words come with the move', at: .55 }];
+  const RING = '<svg class="ring" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6" stroke="#3a3a42"/><circle class="go" cx="8" cy="8" r="6" stroke="#a996ff" stroke-linecap="round" stroke-dasharray="37.7" stroke-dashoffset="37.7"/></svg>';
+  const TAIL = '<svg class="tip" viewBox="0 0 9 16"><path d="M0 0L7.4 7.2Q8.4 8 7.4 8.8L0 16" /></svg>', nb = (t) => t.replace(/(\d) min/g, '$1\u00a0min');
+  const words = (n, w, how) => { n.innerHTML = `${how === 'ring' ? RING : ''}<b></b>${w[1] ? '<span></span>' : ''}<small></small><div class="acts"><u></u><u>Later</u></div>${how === 'strip' ? '<div class="strip"><i style="transform:scaleX(.12)"></i></div>' : ''}${TAIL}`;
+    n.querySelector('b').textContent = nb(w[0]); if (w[3] === '!') n.querySelector('b').insertAdjacentHTML('afterbegin', '<em>!</em>'); if (w[1]) { const p = n.querySelector('span'); p.textContent = w[1]; p.title = w[1]; } n.querySelector('small').textContent = `\u21b5 ${w[2]} \u00b7 esc Later`; n.querySelector('u').textContent = w[2]; n.classList.toggle('timed', how === 'ring'); n.classList.toggle('lined', how === 'strip'); };
+  const fill = (n, k, how = 'strip') => words(n, WORDS[k], how);
+  const hush = (n) => n.classList.remove('on'); const quiet = () => { [...says, ...lefts, ...fits].forEach((x) => { x.h.quiet = !x.s?.card && (x.n.classList.contains('on') || x.d.classList.contains('fit')); }); hero.quiet = heroSays.classList.contains('on'); };
+  const bubble = (d, cls, what) => { const h = new Hyper7(d, 96, { what }), n = document.createElement('div'); n.className = 'says ' + cls; d.append(n); return { d, h, n, t: -1 }; };
+  $('saygrid').innerHTML = SAYS.map((s) => `<article class="idea"><div class="desk sw wide"><span class="tag">${s.t}</span></div></article>`).join('');
+  const says = [...document.querySelectorAll('#saygrid .wide')].map((d, i) => ({ ...bubble(d, SAYS[i].card ? 'card' : 'tail', 'meeting'), s: SAYS[i] }));
+  function playSays() { says.forEach((x) => { x.h.clear(); hush(x.n); fill(x.n, opts.alert, x.s.card ? '' : 'strip'); x.h.o.what = opts.alert; x.t = 0; if (!x.s.card) x.h.play(WORDS[opts.alert][3]); }); }
+
+  // The time left, three ways. `u` goes from 0 to 1; the pointer on the bubble stops it.
+  const LEFT = [
+    { how: 'ring', n: '1. A small circle in the corner', d: 'Fills up, and when it is full the bubble goes. It sits with the words it is about.' },
+    { how: 'strip', n: '2. A thin line along the bottom (chosen)', d: 'The same, quieter. Easier to miss.' },
+    { how: 'round', n: '3. A ring around Hyper', d: 'The easiest to see from far away. It says "Hyper is busy" more than "this bubble is going".' },
+  ];
+  $('leftgrid').innerHTML = LEFT.map((s) => `<article class="idea"><div class="desk sw wide"></div><div class="body"><h3>${s.n}</h3><p>${s.d}</p></div></article>`).join('');
+  const lefts = [...document.querySelectorAll('#leftgrid .wide')].map((d, i) => { const x = { ...bubble(d, 'tail', 'meeting'), s: LEFT[i] }; x.n.onmouseenter = () => { x.hold = true; }; x.n.onmouseleave = () => { x.hold = false; }; return x; });
+  const LEFT_S = 8;
+  function showLeft(x, u) { const g = x.n.querySelector('.go'), i = x.n.querySelector('.strip i'); if (g) g.setAttribute('stroke-dashoffset', (37.7 * (1 - u)).toFixed(2)); if (i) i.style.transform = `scaleX(${u.toFixed(3)})`;
+    if (x.s.how === 'round') { if (!x.r) { x.r = el('g', {}, x.h.div.firstChild); el('circle', { cx: 60, cy: 60, r: 57, fill: 'none', stroke: '#8f74ff', 'stroke-opacity': .22, 'stroke-width': 3.4 }, x.r); x.go = el('circle', { cx: 60, cy: 60, r: 57, fill: 'none', stroke: '#8f74ff', 'stroke-width': 3.4, 'stroke-linecap': 'round', 'stroke-dasharray': 358.2, transform: 'rotate(-90 60 60)' }, x.r); } x.go.setAttribute('stroke-dashoffset', (358.2 * (1 - u)).toFixed(1)); x.r.setAttribute('opacity', u > 0 && u < 1 ? 1 : 0); } }
+  function playLeft() { lefts.forEach((x) => { x.h.clear(); hush(x.n); fill(x.n, 'meeting', x.s.how); x.t = 0; showLeft(x, 0); x.h.play('watch'); }); }
+  $('left').onclick = playLeft;
+
+  // The same bubble with the words that could go wrong.
+  const FITS = [
+    ['Very short', 'task', ['Due in 10 min · 16:00', 'Call Ana', 'Open Today']],
+    ['Usual', 'meeting', ['In 15 min · 10:00–10:30', 'Weekly planning', 'Join']],
+    ['A long to-do', 'task', ['Due in 30 min · 16:00', 'Send the notes of the planning meeting to the whole team and ask who can present on Thursday morning', 'Open Today']],
+    ['A long meeting name', 'meeting', ['In 15 min · 10:00–11:30', 'Quarterly review of the roadmap with product, design and support, part two, with next steps', 'Join']],
+    ['One word that never ends', 'task', ['Due in 5 min · 16:00', 'https://example.com/a/very/long/address/without/any/space/that/could/break/the/bubble/in/two', 'Open Today']],
+    ['Something to fix', 'other', ['HyperMe can’t type for you', 'It needs Accessibility in System Settings.', 'Fix', '!']],
+  ];
+  $('fitgrid').innerHTML = FITS.map((s) => `<article class="idea"><div class="desk sw fit"><span class="tag">${s[0]}</span></div></article>`).join('');
+  const fits = [...document.querySelectorAll('#fitgrid .fit')].map((d, i) => { const x = bubble(d, 'tail', FITS[i][1]); words(x.n, FITS[i][2], 'strip'); x.n.querySelector('.strip i').style.transform = 'scaleX(.35)'; x.h.flag = true; return x; });
+  $('say').onclick = playSays;
+
+  // ---------- The desktop at the top: a sample hour, and a Hyper you can carry ----------
+  hero = new Hyper7($('hero'), 96, { what: 'mail' });
+  const heroSays = document.createElement('div'); heroSays.className = 'says tail'; $('hero').append(heroSays);
+  const heroTell = (k) => { fill(heroSays, k); const H = $('hero'); heroSays.style.right = (H.clientWidth - hero.x + 12) + 'px'; heroSays.style.bottom = (H.clientHeight - hero.y - 72) + 'px'; heroSays.classList.toggle('tail', isNew()); heroSays.classList.add('on'); };
+  const isNew = () => opts.who === 'new', cap = (s) => { $('cap').textContent = s; }, typed = (s) => { $('typed').textContent = s; };
+  const HOUR = [
+    [0, () => { hero.clear(); hush(heroSays); typed(''); cap('9:00. Waiting.'); }],
+    [3, () => { cap('9:02. You dictate a sentence.'); hero.clear(); hero.set('listening'); hero.speaking = true; }],
+    [6, () => { hero.speaking = false; hero.set('working'); }], [6.8, () => { hero.set('done'); typed('Move the review to Thursday and tell the team.'); }], [7.9, () => hero.set('idle')],
+    [11, () => { cap('9:14. Mail that needs you.'); if (isNew()) { hero.o.what = 'mail'; hero.play('mailCatch'); } else { hero.o.what = 'task'; hero.flag = true; hero.arrive(); } }],
+    [17, () => { cap('9:20. You look at it; the mark goes.'); hero.flag = false; }],
+    [20, () => { cap('9:21. Hyper drafts a reply: longer work.'); hero.set('working'); if (isNew()) hero.play('type'); }],
+    [25, () => { hero.stop(); hero.set('done'); cap('9:22. The draft is ready.'); }], [26.2, () => hero.set('idle')],
+    [28, () => { cap('9:35. Nothing happening.'); if (isNew()) hero.play('flip'); else hero.gesture('hop'); }],
+    [32, () => { cap('9:42. A long quiet spell.'); if (isNew()) hero.play('nap'); }],
+    [38, () => { cap('9:45. A meeting starts in 15 minutes.'); if (isNew()) { hero.o.what = 'meeting'; hero.play('watch'); } }], [38.6, () => heroTell('meeting')], [42.6, () => hush(heroSays)],
+    [43, () => { cap('9:57. You tick off a to-do.'); hero.flag = false; if (isNew()) hero.play('five'); }], [46, () => { cap('That was the hour. Was it fun, or too much?'); }],
+  ];
+  let hourT = -1, hourI = 0;
+  $('day').onclick = () => { hourT = 0; hourI = 0; };
+  let drag = null;
+  hero.div.addEventListener('pointerdown', (e) => { hourT = -1; hush(heroSays); hero.clear(); hero.moved = true; drag = { x: e.clientX - hero.x, y: e.clientY - hero.y, tx: hero.x, v: 0, rv: 0 }; if (isNew()) hero.held = { rot: 0 }; hero.near = null; hero.div.setPointerCapture(e.pointerId); hero.div.classList.add('held'); cap(''); e.preventDefault(); });
+  $('hero').addEventListener('pointermove', (e) => { const d = $('hero').getBoundingClientRect();
+    if (drag) { const nx = clamp(e.clientX - drag.x, 4, d.width - 100), ny = clamp(e.clientY - drag.y, 4, d.height - 100); drag.v += nx - hero.x; hero.place(nx, ny); return; }
+    const x = e.clientX - d.left - hero.x - 48, y = e.clientY - d.top - hero.y - 46; void x; void y; });
+  $('hero').addEventListener('pointerleave', () => { hero.near = null; });
+  const drop = () => { if (!drag) return; drag = null; hero.div.classList.remove('held'); if (hero.held) { hero.held = null; if (!hero.still) hero.play('land'); } };
+  hero.div.addEventListener('pointerup', drop); hero.div.addEventListener('pointercancel', drop);
+  ACTS.land = { dur: .8, key: .7, init: () => {}, f: (t, c) => { c.sy *= 1 - .16 * arc(t, 0, .28) + .06 * arc(t, .28, .55); c.sx *= 1 + .1 * arc(t, 0, .28); Object.assign(c.pose, HAPPY); } };
+
+  // ---------- Controls ----------
+  function sync() {
+    document.querySelectorAll('[data-opt]').forEach((s) => s.querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.v === opts[s.dataset.opt]))));
+    document.querySelectorAll('.desk').forEach((d) => { d.classList.toggle('dark', opts.desk === 'dark'); d.classList.toggle('light', opts.desk === 'light'); });
+    document.body.classList.toggle('edge', opts.edge === 'on');
+    document.body.classList.toggle('reduce', reduce());
+    layout();
+  }
+  document.addEventListener('click', (e) => {
+    const b = e.target.closest('button'); if (!b) return; const s = b.parentElement;
+    if (b.dataset.play) byId[b.dataset.play].play();
+    else if (s.dataset.opt) { opts[s.dataset.opt] = b.dataset.v; if (s.dataset.opt === 'motion') all.forEach((h) => { h.clear(); h.fadeT = 1; h.div.style.opacity = ''; }); if (s.dataset.opt === 'who') { hero.clear(); hourT = -1; cap(''); hush(heroSays); } if (s.dataset.opt === 'alert') playSays(); sync(); }
+  });
+  window.addEventListener('resize', layout);
+  // Each card plays once by itself when it first comes on screen, then only when asked.
+  const seen = new IntersectionObserver((es) => es.forEach((e) => { if (e.isIntersecting) { seen.unobserve(e.target); setTimeout(byId[e.target.id].play, 500); } }), { threshold: .8 });
+  cards.forEach((c) => seen.observe(document.getElementById(c.x.id)));
+  new IntersectionObserver((es, o) => { if (es[0].isIntersecting) { o.disconnect(); playLeft(); } }, { threshold: .4 }).observe($('leftgrid'));
+  new IntersectionObserver((es, o) => { if (es[0].isIntersecting) { o.disconnect(); playSays(); } }, { threshold: .5 }).observe($('saygrid'));
+  sync(); cap('Press play, or pick Hyper up.');
+
+  let last = performance.now(), lastK = -1;
+  function step(real) {
+    const dt = Math.min(.05, real); tNow += dt;
+    const k = Math.floor(tNow * 30); if (k !== lastK) { lastK = k; lvl = voice(tNow); lvlTick++; }
+    if (hourT >= 0) { hourT += dt; while (hourI < HOUR.length && HOUR[hourI][0] <= hourT) HOUR[hourI++][1](); if (hourI >= HOUR.length) hourT = -1; }
+    if (hero.held) { const s = hero.held; const target = clamp(-(drag ? drag.v : 0) * 2.6, -26, 26); drag.v *= Math.exp(-dt * 9); drag.rv += (target - s.rot) * 90 * dt; drag.rv *= Math.exp(-dt * 5); s.rot += drag.rv * dt; }
+    cards.forEach((c) => c.hs.forEach((h) => { if (h.until > 0) { h.until -= dt; if (h.until <= 0) { h.stop(); h.set('idle'); } } if (h.then && h.actT > h.then[0]) { const n = h.then[1]; h.then = null; h.play(n); } }));
+    says.forEach((x) => { if (x.t >= 0) { x.t += dt; if (x.t >= (x.s.card ? .1 : x.s.at)) { x.n.classList.add('on'); x.t = -1; } } });
+    lefts.forEach((x) => { if (x.t < 0) return; if (x.t < .55 || !x.hold) x.t += dt; if (x.t >= .55) x.n.classList.add('on'); const u = clamp((x.t - .55) / LEFT_S); showLeft(x, u); if (u >= 1) { hush(x.n); x.h.flag = true; x.t = -1; } });
+    quiet(); all.forEach((h) => { if (h.vis) h.tick(dt); });
+  }
+  function frame(t) { step(clamp((t - last) / 1000)); last = t; requestAnimationFrame(frame); }
+  window.hyper7 = { lefts, fits, step, byId, hero, ACTS, opts, sync };   // for checking a moment by hand
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
