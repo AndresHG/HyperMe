@@ -2135,9 +2135,11 @@ pub mod mac {
     /// still finishing never takes it from the next opening (#1271).
     pub fn focus_box(app: &AppHandle, on: bool) {
         if is_open() {
-            Main(app.clone()).run(move |p| {
+            // On the main thread `Main::focus_box` runs at once, with its wait for a paste (#1266).
+            let main = Main(app.clone());
+            Main(app.clone()).run(move |_| {
                 if crate::runtime::ask_box_is(on) {
-                    p.focus_box(on);
+                    main.focus_box(on);
                 }
             });
         }
