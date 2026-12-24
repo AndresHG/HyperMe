@@ -1525,7 +1525,7 @@ the_old_panel_opens_on_the_installed_app() {
     not_ok "$t" "no accessibility reader (RIG_READER is not set)"
     return
   fi
-  usual=("${session_env[@]}")
+  usual=(${session_env[@]+"${session_env[@]}"})
   session_env+=(HYPERME_NATIVE_PANEL=0)
   if ! start_installed; then
     why="the installed app did not start with the switch"
@@ -1536,7 +1536,7 @@ the_old_panel_opens_on_the_installed_app() {
   elif ! why=$(one_panel web); then
     why="with the switch, relaunched: $why"
   fi
-  session_env=("${usual[@]}")
+  session_env=(${usual[@]+"${usual[@]}"})
   if [ -z "$why" ]; then
     if ! start_installed; then
       why="the installed app did not start without the switch"
@@ -4504,7 +4504,7 @@ panel_dictation_into_box() {
       # Esc let the box go: a click gives it the cursor again.
       if ! real_gesture click "${at% *}" "${at#* }" || ! until_n 5 box_focused; then
         why="a second click on the ask box did not give it the cursor"
-      elif ! press || ! until_n 25 box_line_is "$BOX_WRITING"; then
+      elif ! press || ! until_fast 60 box_line_is "$BOX_WRITING"; then
         why="the third press never said $BOX_WRITING"
       elif ! panel_event 12; then
         why="Esc in the box (ask_escape) reached no panel while it was writing"

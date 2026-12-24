@@ -185,6 +185,20 @@ for t in $relaunch $setting $update; do
   reads 0 "$t: the copy that opened ended at once" "$t" 'opens() { command sleep 60 & next=$!; scenario; }; sleep() { [ "$1" != 5 ] || { command kill "$next"; wait "$next"; }; }'
 done
 reads 0 "a restart into the old version is no update" $update 'installed_version() { echo 0.3.4; }'
+# Spec 1049 AC-16: the way back. A start takes the panel its variables ask for, and a click on
+# Hyper shows it or takes it away.
+back=the_old_panel_opens_on_the_installed_app
+panels='RIG_READER=reader; session_env=(A=1); has=""; on=""; driver_up() { :; }
+  start_installed() { case "${session_env[*]}" in *HYPERME_NATIVE_PANEL=0*) has=web ;; *) has=native ;; esac; }
+  rig_post() { if [ -n "$on" ]; then on=""; else on=$has; fi; }
+  panel_read() { [ "$on" = native ] || [ "$on" = both ]; }
+  sheet_drawn() { if [ "$on" = web ] || [ "$on" = both ]; then echo true; else echo false; fi; }'
+reads 1 "the switch opens the old panel, also after a relaunch, and without it the native one" $back "$panels"
+reads 0 "a switch that does nothing is red" $back "$panels; start_installed() { has=native; }"
+reads 0 "the old panel without the switch is red" $back "$panels; start_installed() { has=web; }"
+reads 0 "a switch lost at a relaunch is red" $back "$panels; press_relaunch() { ends; opens; has=native; }"
+reads 0 "both panels at once are red" $back "$panels; start_installed() { has=both; }"
+reads 0 "with the switch, no reader proves nothing" $back "$panels; RIG_READER=''"
 }
 
 # A test that reads two things fails when only one of them is there.
