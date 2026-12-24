@@ -299,6 +299,8 @@ final class QuickPanelMotionFrames: XCTestCase {
                         moving[name, default: 0] += onItsWay.count
                         XCTAssertGreaterThanOrEqual(
                             onItsWay.count, Self.fewestInTake(reduced: reduced), "\(name) take \(n): it shows no motion")
+                        let back = try Self.goingBack(shots, in: panelPixels, faint: reduced && motion.name == "tab")
+                        XCTAssertEqual(back, [], "\(name) take \(n): it shows its end, then goes back")
                         print("motion-frames: \(name) take \(n): \(Int(motion.lasts * 1000)) ms long, on its way at \(onItsWay), all frames at \(shots.map(\.ms)), the command took \(applied) ms")
                         if !looks.isEmpty {
                             // Milliseconds, opacity, scale; m: its motion is on the layer, s: the shadow is.
@@ -356,6 +358,22 @@ final class QuickPanelMotionFrames: XCTestCase {
             from = from ?? shot.ms
             let channel = faint ? 2 : OffscreenRender.channelTolerance
             if OffscreenRender.difference(settled, image, channel: channel) > 0.001 { found.append(shot.ms) }
+        }
+        return found
+    }
+
+    /// When the frames were shown that differ from where the panel settled after one that already had
+    /// it settled: the motion's end flashed before the motion.
+    private static func goingBack(_ shots: [Shot], in panel: CGRect, faint: Bool) throws -> [Int] {
+        guard let last = shots.last else { return [] }
+        let settled = try XCTUnwrap(last.image.cropping(to: panel))
+        let channel = faint ? 2 : OffscreenRender.channelTolerance
+        var seen = false, found: [Int] = []
+        for shot in shots {
+            let there = OffscreenRender.difference(
+                settled, try XCTUnwrap(shot.image.cropping(to: panel)), channel: channel) <= 0.001
+            if seen, !there { found.append(shot.ms) }
+            seen = seen || there
         }
         return found
     }
