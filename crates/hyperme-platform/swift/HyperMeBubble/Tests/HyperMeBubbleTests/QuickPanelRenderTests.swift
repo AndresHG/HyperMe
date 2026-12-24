@@ -172,6 +172,15 @@ final class QuickPanelRenderTests: XCTestCase {
             ("todo-ask-cursor", try todo {
                 ($0["ask"] as? NSMutableDictionary)?.addEntries(from: ["text": "And on Friday?", "caret": 14])
             }, nil, false, true),
+            // Three lines typed, all of them shown and clear of the microphone.
+            ("todo-ask-lines", try todo {
+                let text = Array(repeating: "And what is left for Friday?", count: 5).joined(separator: " ")
+                ($0["ask"] as? NSMutableDictionary)?.addEntries(from: ["text": text, "caret": text.count])
+            }, nil, false, true),
+            // What a click on the microphone gives: the ring, the red glyph and the line together.
+            ("todo-ask-listening", try todo {
+                ($0["ask"] as? NSMutableDictionary)?.addEntries(from: ["phase": "listening", "line": "Listening…"])
+            }, nil, false, true),
         ]
     }
 
