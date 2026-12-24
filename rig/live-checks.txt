@@ -57,6 +57,9 @@ live::panel_follows_drag
 # tab, then on To do, at their frames from the accessibility reader, each switches the tab shown,
 # through Swift's own event path.
 live::panel_tab_click
+# #1221: a real click about 2 s after a start of the app ends with the button up: the system took
+# its press and its release.
+live::click_at_start_lets_go
 # Spec 1049 slice 3 (AC-8, R-10): the real pointer resting on To do's mail row grows it with Reply,
 # Draft and ⋯; leaving collapses it.
 live::panel_mail_row_hover
