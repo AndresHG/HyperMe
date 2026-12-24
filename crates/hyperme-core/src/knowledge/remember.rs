@@ -260,7 +260,7 @@ fn sure_day(
         let named = !weekdays.is_empty() || has(&named);
         return (named && ours.date == day).then(|| day.to_string());
     }
-    if has(&OTHER) || has(&["each", "todos", "todas"]) {
+    if has(&OTHER) || has(&["each", "todos", "todas", "year", "ano"]) {
         return None;
     }
 
@@ -335,32 +335,31 @@ fn digits(word: &str) -> usize {
 }
 
 /// Whether what was heard around `said` makes it another day, which the model may leave out: "not on
-/// Friday", "a week from Friday", "the Friday after next", "el viernes pasado".
+/// Friday", "a week on Friday", "el 15 de enero de 2028". Past the small words on each side, the next
+/// one is about days too.
 fn another_day(heard: &[String], said: &[String]) -> bool {
+    let small = [
+        "un", "una", "one", "two", "other", "or", "o", "y", "and", "to", "hace",
+    ];
+    let small =
+        |w: &&String| among(&[&FILLER, &SINCE, &BESIDE, &small], w) || (1..=2).contains(&digits(w));
     let units = [
-        "week", "weeks", "days", "month", "months", "semana", "semanas",
+        "week", "weeks", "days", "month", "months", "year", "years", "semana", "semanas", "mes",
+        "meses", "ano", "anos",
     ];
-    let from = ["from", "on", "of", "de", "del"];
-    let after = [
-        &["after", "next"][..],
-        &["of", "next"],
-        &["week"],
-        &["de", "la", "semana"],
-        &["que", "viene"],
-    ];
-    let more = |w: &String| among(&[&PAST, &["next", "proximo"]], w) || digits(w) == 4;
+    let more = ["next", "proximo", "coming", "siguiente", "each", "ago"];
+    let of_days = |w: &String| {
+        weekday(w).is_some()
+            || digits(w) == 4
+            || among(&[&PAST, &OTHER, &units, &more], w)
+            || MONTHS.iter().any(|names| names.contains(&w.as_str()))
+    };
     let around = |at: usize| {
-        let before = &heard[at.saturating_sub(3)..at];
-        let rest = &heard[at + said.len()..];
-        before.iter().any(|w| among(&[&OTHER], w))
-            // "They each sign on Friday" and "todos firman el viernes" are one Friday.
-            || before.last().is_some_and(|w| w == "each" || more(w))
-            || rest.first().is_some_and(more)
-            || before.windows(2).any(|w| {
-                (among(&[&units], &w[0]) && among(&[&from], &w[1]))
-                    || (among(&[&["todos", "todas"]], &w[0]) && among(&[&["los", "las"]], &w[1]))
-            })
-            || after.iter().any(|a| rest.len() >= a.len() && rest.iter().zip(*a).all(|(w, a)| w == a))
+        let before = heard[..at].iter().rev().find(|w| !small(w));
+        let after = heard[at + said.len()..].iter().find(|w| !small(w));
+        // "Los viernes" are all of them, and "viene" is a verb before a day.
+        before.is_some_and(|w| of_days(w) || w == "los")
+            || after.is_some_and(|w| of_days(w) || w == "viene")
     };
     let mut places = heard.windows(said.len().max(1)).enumerate();
     places.any(|(at, w)| w == said && around(at))

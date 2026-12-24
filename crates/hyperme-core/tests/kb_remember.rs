@@ -413,6 +413,7 @@ fn a_day_is_as_sure_as_its_words() {
         (promise, "el lunes próximo", "2026-12-28", ""),
         (event, "Monday next week", "2026-12-28", ""),
         (event, "next summer", "2027-06-21", ""),
+        (event, "15 January last year", "2027-01-15", ""),
         (event, "in Q1", "2027-01-01", ""),
         (event, "next month", "2027-01-01", ""),
         (event, "15 January", "2027-02-15", ""),
@@ -485,6 +486,20 @@ fn what_was_said_before_the_day_counts() {
         ("Ana called last Friday", "Friday", "2026-12-25"),
         ("la reunión es pasado mañana", "mañana", "2026-12-25"),
         ("signs on 15 January 2028", "15 January", "2027-01-15"),
+        (
+            "firma el 15 de enero de 2028",
+            "el 15 de enero",
+            "2027-01-15",
+        ),
+        ("Ana calls a week on Friday", "on Friday", "2026-12-25"),
+        ("calls Friday the 15th of January", "Friday", "2026-12-25"),
+        ("Ana llama los viernes", "viernes", "2026-12-25"),
+        ("Ana calls on Friday or Monday", "Friday", "2026-12-25"),
+        ("Ana calls every other Friday", "Friday", "2026-12-25"),
+        ("firma mañana no, el lunes", "mañana", "2026-12-25"),
+        ("met Tom a year ago today", "today", "2026-12-24"),
+        ("nos vimos hoy hace un año", "hoy", "2026-12-24"),
+        ("llama el viernes que viene", "el viernes", "2026-12-25"),
         ("firma antes del 15 de enero", "15 de enero", "2027-01-15"),
     ] {
         let answer = json!({"sentence": "calls", "due": due, "due_iso": day});
@@ -492,7 +507,9 @@ fn what_was_said_before_the_day_counts() {
         assert_eq!((fact.due, fact.words), (None, format!("calls, {due}")));
     }
     for (heard, due) in [
-        ("Ana calls on Friday after lunch", "Friday"),
+        ("Ana calls on Friday at 10", "Friday"),
+        ("Ana viene el viernes", "el viernes"),
+        ("llama el viernes por la mañana", "el viernes"),
         ("they each call on Friday", "Friday"),
         ("todos llaman el viernes", "el viernes"),
     ] {
