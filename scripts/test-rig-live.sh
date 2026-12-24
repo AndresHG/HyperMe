@@ -1252,6 +1252,30 @@ held 1 "issue 561: an unread field is red" 'rm value.txt'
 held 3 "issue 561: a run whose paste step did not paste is not measured" 'echo copied > paste/outcome.txt'
 held 3 "issue 561: a run with no paste step outcome is not measured" 'rm paste/outcome.txt'
 
+# #1390: an app busy when the ⌘V comes reads the clipboard late, and still gets the dictation.
+late() { # <want> <name> [setup]
+  local d="$scratch/s5-late" got=0
+  rm -rf "$d"
+  mkdir -p "$d"
+  echo 'slow-paste sent=7 read=7' > "$d/held.txt"
+  printf 'Remind me.' > "$d/value.txt"
+  echo pasted > "$d/outcome.txt"
+  echo old > "$d/clip-before.txt"
+  echo old > "$d/clip-after.txt"
+  if [ -n "${3:-}" ]; then (cd "$d" && eval "$3"); fi
+  busy_app_paste_verdict "$d" "Remind me." > "$scratch/s5.out" 2>&1 || got=$?
+  if [ "$got" = "$1" ]; then pass "$2"; else fail "$2 (status $got; it said: $(tr '\n' ' ' < "$scratch/s5.out" | head -c 300))"; fi
+}
+late 0 "#1390: a busy app that gets the words, the clipboard back after, is green"
+late 3 "#1390: no held ⌘V is not measured" ': > held.txt'
+late 1 "#1390: a clipboard changed while the app was busy is red" 'echo "slow-paste sent=7 read=8" > held.txt'
+late 1 "#1390: the old clipboard pasted instead is red" 'printf old > value.txt'
+late 1 "#1390: nothing pasted is red" ': > value.txt'
+late 1 "#1390: an unread field is red" 'rm value.txt'
+late 1 "#1390: a dictation only copied is red" 'echo copied > outcome.txt'
+late 1 "#1390: a clipboard that did not come back is red" 'echo "Remind me." > clip-after.txt'
+late 1 "#1390: an unread clipboard proves nothing" ': > clip-before.txt; : > clip-after.txt'
+
 
 # --- #1191: a real trackpad flick in History and on the calendar (made-up recordings) ----------
 # flick_file <file> <dir 1|-1> <points a frame> <frames> [overlap|gap|against] [first key]: a
@@ -1404,6 +1428,7 @@ verdict_for() {
     panel_dictation_pastes) echo panel_dictation_pastes_verdict ;;
     panel_dictation_pastes_while_busy) echo panel_busy_paste_verdict ;;
     panel_key_holds_the_paste) echo panel_key_holds_paste_verdict ;;
+    busy_app_gets_the_dictation) echo busy_app_paste_verdict ;;
     history_flick_keeps_place) echo flick_verdict ;;
     calendar_flick_settles) echo calendar_flick_verdict ;;
     *) return 1 ;;

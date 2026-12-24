@@ -658,6 +658,27 @@ panel_busy_paste_verdict() {
   return "$bad"
 }
 
+# busy_app_paste_verdict <folder> <text>: #1390 AC-1, AC-2: the fixture holds the ⌘V 1.2 s before its
+# field reads the clipboard, as a busy app does. The field still gets exactly <text>, nothing
+# changed the clipboard meanwhile, and afterwards it holds what it held before. <folder> holds
+# held.txt (the fixture's `slow-paste` line), value.txt, outcome.txt, clip-before.txt and
+# clip-after.txt. Not measured (3) when the fixture held no ⌘V. Says each fault.
+busy_app_paste_verdict() {
+  local d=$1 bad=0 got sent read
+  sent=$(sed -n 's/^slow-paste sent=\([0-9]*\) read=[0-9]*$/\1/p' "$d/held.txt" 2> /dev/null)
+  read=$(sed -n 's/^slow-paste sent=[0-9]* read=\([0-9]*\)$/\1/p' "$d/held.txt" 2> /dev/null)
+  if [ -z "$sent" ] || [ -z "$read" ]; then echo "not measured: the fixture held no ⌘V"; return 3; fi
+  if [ "$sent" != "$read" ]; then echo "the clipboard changed while the app was busy with the paste ($sent, then $read)"; bad=1; fi
+  got=$(cat "$d/value.txt" 2> /dev/null) || { echo "the fixture's field could not be read after the dictation"; return 1; }
+  if [ "$got" != "$2" ]; then echo "the fixture's field holds '${got}', not the dictated '$2'"; bad=1; fi
+  got=$(cat "$d/outcome.txt" 2> /dev/null)
+  if [ "$got" != pasted ]; then echo "the dictation ended '${got}', not pasted"; bad=1; fi
+  got=$(cat "$d/clip-before.txt" 2> /dev/null)
+  if [ -z "$got" ]; then echo "the clipboard could not be read before the dictation"; bad=1; fi
+  if [ "$(cat "$d/clip-after.txt" 2> /dev/null)" != "$got" ]; then echo "the clipboard did not come back"; bad=1; fi
+  return "$bad"
+}
+
 # panel_key_holds_paste_verdict <folder> <paste folder>: issue 561: with the rig saying the native
 # panel is key (`/rig/panels-key/native`), a dictation for the app is only copied: the fixture's
 # emptied field stays empty and the trace says `copied`. <folder> holds override and dictated

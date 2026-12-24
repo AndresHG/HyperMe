@@ -207,3 +207,42 @@ async fn a_paste_after_the_timeout_is_not_undone() {
     tokio::time::sleep(Duration::from_millis(60)).await;
     assert_eq!(board.items(), vec![text_item("Next dictation.")]);
 }
+
+/// #1390 AC-5: an earlier paste's restore that falls due while an edit waits for the app's copy
+/// is not taken for that copy: no selection is read, and the user's clipboard is back.
+#[tokio::test]
+async fn a_restore_due_during_the_copy_is_no_selection() {
+    let (mut inserter, board, _) = inserter(None);
+    // Its restore is due after 20 ms, well inside the copy's wait.
+    inserter.paste("Dictated text.").await.unwrap();
+    assert_eq!(inserter.copy_selection(WAIT).await, None);
+    assert_eq!(board.items(), users_items());
+}
+
+/// #1390 AC-5: with a selection, the edit's paste ends with the user's clipboard, not with the
+/// earlier dictation.
+#[tokio::test]
+async fn an_edit_right_after_a_paste_keeps_the_users_clipboard() {
+    let (mut inserter, board, _) = inserter(Some("Selected."));
+    inserter.paste("Dictated text.").await.unwrap();
+    let text = inserter.copy_selection(WAIT).await;
+    assert_eq!(text.as_deref(), Some("Selected."));
+    inserter.paste("Edited.").await.unwrap();
+    inserter.wait_for_restore();
+    assert_eq!(board.items(), users_items());
+}
+
+/// #1390 AC-5: an edit that kept no copy of its own does not end an earlier paste's wait.
+#[tokio::test]
+async fn ending_an_edit_leaves_a_waiting_paste_alone() {
+    let board = Board::holding(users_items());
+    let app = App {
+        board: board.clone(),
+        selection: None,
+        log: Log::default(),
+    };
+    let mut inserter = ClipboardInserter::new(board.clone(), app, Duration::from_secs(60));
+    inserter.paste("Dictated text.").await.unwrap();
+    inserter.restore_clipboard();
+    assert_eq!(board.items(), vec![text_item("Dictated text.")]);
+}

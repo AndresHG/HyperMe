@@ -404,14 +404,12 @@ mod window {
     use std::path::PathBuf;
     use std::sync::{Mutex, PoisonError};
 
-    use std::sync::Arc;
     use std::time::{Duration, Instant};
 
     use hyperme_core::geometry::{Display, Rect, fit_window};
     use hyperme_core::traits::{DictationId, Dictionary, History, Inserter};
     use hyperme_platform::history::{Item, Stats};
-    use hyperme_platform::paste::macos::{self as mac, CmdV, MacPasteboard};
-    use hyperme_platform::paste::{ClipboardInserter, RESTORE_AFTER};
+    use hyperme_platform::paste::macos as mac;
     use serde::{Deserialize, Serialize};
     use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder, WindowEvent};
     use tauri_specta::Event as _;
@@ -719,6 +717,8 @@ mod window {
         }
 
         fn restart(&self) {
+            // Tauri's restart on the main thread sends no exit event (#1390 AC-6).
+            mac::put_back_now();
             AppHandle::restart(self);
         }
     }
@@ -1021,14 +1021,10 @@ mod window {
         }
     }
 
-    fn inserter() -> ClipboardInserter<MacPasteboard, CmdV> {
-        ClipboardInserter::new(Arc::new(MacPasteboard), CmdV, RESTORE_AFTER)
-    }
-
     /// Puts `text` on the clipboard as Copy does (`home_copy`'s path): the quick panel's Chat
     /// copies a finished answer with it (spec 1049 5.7).
     pub async fn copy_text(text: &str) -> Result<(), String> {
-        inserter().copy(text).await.map_err(|e| e.message)
+        mac::inserter().copy(text).await.map_err(|e| e.message)
     }
 
     /// Copy (R-14).
@@ -1036,7 +1032,7 @@ mod window {
     #[specta::specta]
     pub async fn home_copy(app: AppHandle, id: DictationId) -> Result<(), String> {
         let (text, _) = text_of(&app, id)?;
-        inserter().copy(&text).await.map_err(|e| e.message)
+        mac::inserter().copy(&text).await.map_err(|e| e.message)
     }
 
     /// Copy original: the selection a voice edit replaced (spec 151, R-28).
@@ -1050,7 +1046,7 @@ mod window {
             .map(|e| e.original)
             .filter(|o| !o.is_empty())
             .ok_or_else(|| "This is not an edit".to_owned())?;
-        inserter().copy(&original).await.map_err(|e| e.message)
+        mac::inserter().copy(&original).await.map_err(|e| e.message)
     }
 
     /// Brings an app forward and waits, at most [`FRONT_WAIT`], until it is in front.
@@ -1106,7 +1102,7 @@ mod window {
     ) -> Result<PasteOutcome, String> {
         let (text, _) = text_of(app, id)?;
         paste_again(
-            &mut inserter(),
+            &mut mac::inserter(),
             &MacFocuser,
             target.as_ref(),
             own_pid(),

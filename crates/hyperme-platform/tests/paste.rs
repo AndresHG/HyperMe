@@ -2,10 +2,10 @@
 //! requirements and acceptance criteria (`specs/25-dictation-core/spec.md`).
 
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use hyperme_core::traits::{Error, Inserter};
-use hyperme_platform::paste::{ClipboardInserter, Item, Keystrokes, Pasteboard};
+use hyperme_platform::paste::{ClipboardInserter, Item, Keystrokes, Pasteboard, Restores};
 
 /// A clipboard in memory: its items and macOS's change count.
 #[derive(Default)]
@@ -209,4 +209,69 @@ async fn a_busy_app_still_reads_the_dictation() {
     // AC-2: and the user's clipboard still comes back.
     inserter.wait_for_restore();
     assert_eq!(board.text().as_deref(), Some("old"));
+}
+
+/// #1390 AC-4: a paste from another of HyperMe's actions while a dictation's restore still waits
+/// ends with the user's own clipboard, and the first wait does not cut the second one short.
+#[tokio::test]
+async fn pastes_of_two_inserters_restore_the_users_clipboard() {
+    const WAIT: Duration = Duration::from_millis(300);
+    let board = FakeBoard::holding("the user's own");
+    let restores = Restores::default();
+    let shared = || {
+        let keys = FakeKeys {
+            board: board.clone(),
+            pasted: Pasted::default(),
+        };
+        ClipboardInserter::new(board.clone(), keys, WAIT).sharing(&restores)
+    };
+    let (mut dictation, mut menu) = (shared(), shared());
+    dictation.paste("Dictated text.").await.unwrap();
+    std::thread::sleep(WAIT / 2);
+    menu.paste("Pasted again.").await.unwrap();
+    let sent = Instant::now();
+
+    dictation.wait_for_restore();
+    // On a very slow runner the second wait may be over too: then this moment says nothing.
+    if sent.elapsed() < WAIT {
+        assert_eq!(board.text().as_deref(), Some("Pasted again."), "too soon");
+    }
+    menu.wait_for_restore();
+    assert_eq!(board.text().as_deref(), Some("the user's own"));
+}
+
+/// #1390 AC-4: Copy in one place is not undone by a paste's restore from another.
+#[tokio::test]
+async fn a_copy_of_another_inserter_is_kept() {
+    let board = FakeBoard::holding("the user's own");
+    let restores = Restores::default();
+    let (dictation, _) = inserter(&board);
+    let (home, _) = inserter(&board);
+    let (mut dictation, mut home) = (dictation.sharing(&restores), home.sharing(&restores));
+    dictation.paste("Dictated text.").await.unwrap();
+    home.copy("Copied in Home.").await.unwrap();
+    dictation.wait_for_restore();
+    assert_eq!(board.text().as_deref(), Some("Copied in Home."));
+}
+
+/// #1390 AC-6: HyperMe quitting during the wait puts the user's clipboard back at once, unless
+/// the user has copied something since.
+#[tokio::test]
+async fn quitting_during_the_wait_puts_the_clipboard_back() {
+    for (copied, left) in [(None, "old"), (Some("new"), "new")] {
+        let board = FakeBoard::holding("old");
+        let restores = Restores::default();
+        let keys = FakeKeys {
+            board: board.clone(),
+            pasted: Pasted::default(),
+        };
+        let mut inserter =
+            ClipboardInserter::new(board.clone(), keys, Duration::from_secs(60)).sharing(&restores);
+        inserter.paste("Dictated text.").await.unwrap();
+        if let Some(text) = copied {
+            board.set(text);
+        }
+        restores.put_back_now(&*board);
+        assert_eq!(board.text().as_deref(), Some(left));
+    }
 }

@@ -16,6 +16,8 @@
 //   state <tag> active=<0|1> key=<0|1> front=<pid> responder=<text|secure|none> sel=<loc>,<len>
 //         text=<n> secure=<n>
 //   mark <word>              written as asked, so the job can say which stretch it watches
+//   slow-paste sent=<n> read=<n>  a held ⌘V (below): the clipboard's change count when the key came
+//                                 and when the field was let read it
 //   did <command>            a command from the control file was done
 //
 // It takes commands from the control file, one a line, read every 100 ms:
@@ -27,6 +29,7 @@
 //   state <tag>                  writes one state line, as above
 //   value <file>                 writes the text field's text to <file>
 //   clear                        empties the text field (spec 1049 AC-7: before a paste again)
+//   slow-paste <ms>              holds the next ⌘V that long, as a busy app does (#1390)
 //   mark <word>                  writes `mark <word>`
 //   quit
 //
@@ -75,6 +78,8 @@ final class Fixture: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextFi
     let secure = NSSecureTextField(frame: NSRect(x: 40, y: 50, width: 520, height: 28))
     var control: FileHandle?
     var pending = ""
+    /// How long the next ⌘V waits, in ms; 0 for none.
+    var slowPaste = 0
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         window = NSWindow(contentRect: NSRect(x: 200, y: 300, width: 600, height: 200),
@@ -93,8 +98,14 @@ final class Fixture: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextFi
         window.makeFirstResponder(field)
         // Evidence, not a verdict: each key that reaches this app (an Escape a card's tap
         // took never does).
-        NSEvent.addLocalMonitorForEvents(matching: [.keyDown]) { event in
+        NSEvent.addLocalMonitorForEvents(matching: [.keyDown]) { [self] event in
             write("keydown code=\(event.keyCode)")
+            if slowPaste > 0, event.keyCode == 9, event.modifierFlags.contains(.command) {
+                let sent = NSPasteboard.general.changeCount
+                Thread.sleep(forTimeInterval: Double(slowPaste) / 1000)
+                slowPaste = 0
+                write("slow-paste sent=\(sent) read=\(NSPasteboard.general.changeCount)")
+            }
             return event
         }
         control = FileHandle(forReadingAtPath: controlPath)
@@ -164,6 +175,8 @@ final class Fixture: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextFi
             try? field.stringValue.write(toFile: rest, atomically: true, encoding: .utf8)
         case "clear":
             field.stringValue = ""
+        case "slow-paste":
+            slowPaste = Int(rest) ?? 0
         case "mark":
             write("mark \(rest)")
         case "quit":
