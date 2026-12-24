@@ -300,8 +300,11 @@ final class QuickPanelMotionFrames: XCTestCase {
                         // With Reduce motion a tab's content changes at once. What fades is the tab
                         // bar's fill, 11 to 12 of 255 from its track, so it takes a finer comparison.
                         if motion.name == "open" { empty = first }
+                        // A hop leaves and comes back, so what it shows is read in its second half.
+                        let half = motion.name == "hop"
+                            ? try Self.secondHalf(shots, empty: try XCTUnwrap(empty), in: panelPixels) : shots
                         let onItsWay = motion.name == "hop"
-                            ? try Self.arriving(shots, empty: try XCTUnwrap(empty), in: panelPixels)
+                            ? try Self.arriving(half, empty: try XCTUnwrap(empty), in: panelPixels)
                             : try Self.moving(
                                 shots, from: first, in: panelPixels, lasts: motion.lasts,
                                 faint: reduced && motion.name == "tab")
@@ -309,9 +312,7 @@ final class QuickPanelMotionFrames: XCTestCase {
                         XCTAssertGreaterThanOrEqual(
                             onItsWay.count, Self.fewestInTake(reduced: reduced), "\(name) take \(n): it shows no motion")
                         // The finer measure for every switch: the fill alone may flash.
-                        // A hop leaves and comes back: it starts where it ends.
-                        let back = motion.name == "hop"
-                            ? [] : try Self.goingBack(shots, in: panelPixels, faint: motion.name == "tab")
+                        let back = try Self.goingBack(half, in: panelPixels, faint: motion.name == "tab")
                         XCTAssertEqual(back, [], "\(name) take \(n): it shows its end, then goes back")
                         print("motion-frames: \(name) take \(n): \(Int(motion.lasts * 1000)) ms long, on its way at \(onItsWay), all frames at \(shots.map(\.ms)), the command took \(applied) ms")
                         if !looks.isEmpty {
@@ -390,21 +391,27 @@ final class QuickPanelMotionFrames: XCTestCase {
         return found
     }
 
-    /// When the frames were shown that have a hopping panel part-way in: after the one where it was
-    /// most gone, unlike the `empty` screen and unlike where it settled. Its first half does not count.
-    private static func arriving(_ shots: [Shot], empty: CGImage, in panel: CGRect) throws -> [Int] {
-        guard let last = shots.last else { return [] }
-        let empty = try XCTUnwrap(empty.cropping(to: panel)), settled = try XCTUnwrap(last.image.cropping(to: panel))
-        let bare = OffscreenRender.pixels(empty)
-        let images = try shots.map { try XCTUnwrap($0.image.cropping(to: panel)) }
-        let far = images.map { image in
-            zip(OffscreenRender.pixels(image), bare).reduce(0) { $0 + abs(Int($1.0) - Int($1.1)) }
+    /// A hop's frames after the one where the panel was most gone: nearest to the `empty` screen.
+    private static func secondHalf(_ shots: [Shot], empty: CGImage, in panel: CGRect) throws -> [Shot] {
+        let bare = OffscreenRender.pixels(try XCTUnwrap(empty.cropping(to: panel)))
+        let far = try shots.map { shot in
+            zip(OffscreenRender.pixels(try XCTUnwrap(shot.image.cropping(to: panel))), bare)
+                .reduce(0) { $0 + abs(Int($1.0) - Int($1.1)) }
         }
         guard let gone = far.indices.min(by: { far[$0] < far[$1] }) else { return [] }
-        return images.indices.filter {
-            $0 > gone && OffscreenRender.difference(settled, images[$0], channel: 2) > 0.001
-                && OffscreenRender.difference(empty, images[$0], channel: 2) > 0.001
-        }.map { shots[$0].ms }
+        return Array(shots[(gone + 1)...])
+    }
+
+    /// When the frames of a hop's second half were shown that have the panel part-way in: unlike the
+    /// `empty` screen and unlike where it settled.
+    private static func arriving(_ half: [Shot], empty: CGImage, in panel: CGRect) throws -> [Int] {
+        guard let last = half.last else { return [] }
+        let empty = try XCTUnwrap(empty.cropping(to: panel)), settled = try XCTUnwrap(last.image.cropping(to: panel))
+        return try half.filter {
+            let image = try XCTUnwrap($0.image.cropping(to: panel))
+            return OffscreenRender.difference(settled, image, channel: 2) > 0.001
+                && OffscreenRender.difference(empty, image, channel: 2) > 0.001
+        }.map(\.ms)
     }
 
     /// Writes a take's frames and their sheet, the screen before the command first.
