@@ -12,7 +12,8 @@ final class DictationPill {
     /// A dictation records: the pill is drawn and its buttons act.
     private(set) var recording = false
     /// The press in progress, with the button it began on.
-    private var press: (on: HyperButton?, Void)?
+    private struct Press { var on: HyperButton? }
+    private var press: Press?
     /// After the recording: when it fires the window goes (R-13, R-18). None while recording.
     private(set) var goes: Timer?
     /// Whether a press puts the window's going off: after hands-free only.
@@ -54,8 +55,9 @@ final class DictationPill {
             press = nil
             view.look.hush()
         }
-        place(at: offset)
+        // Drawn first: the window's shadow is taken from what it shows.
         view.look.draw(size: offset.size, handsFree: handsFree)
+        place(at: offset)
         view.refreshAids()
         guard starts else { return }
         panel.hasShadow = true
@@ -97,7 +99,8 @@ final class DictationPill {
         PillLook.set(view.look, to: 0)
         view.look.setCountdown(0)
         view.refreshAids()
-        guard panel.isVisible else { return }
+        // Hyper hidden may have taken his child off the screen, still attached.
+        guard panel.isVisible || panel.parent != nil else { return }
         panel.parent?.removeChildWindow(panel)
         panel.orderOut(nil)
         controller.view.pillGone()
@@ -119,14 +122,14 @@ final class DictationPill {
     func due() {
         goes = nil
         guard !recording else { return }
-        if dropsPresses, buttonDown() { goLater() } else { go() }
+        if buttonDown() { goLater() } else { go() }
     }
 
     // MARK: Presses (points of the pill)
 
     func pressBegan(at point: CGPoint) {
         guard recording else { return dropPress() }
-        press = (view.look.button(at: point), ())
+        press = Press(on: view.look.button(at: point))
         view.look.setHovered(view.look.button(at: point))
     }
 
@@ -217,5 +220,6 @@ final class DictationPillView: NSView, HandsFreeButtons {
         let shows = buttonFrame(.cancel) != nil
         guard shows == handsFreeElements.isEmpty else { return }
         handsFreeElements = handsFreeAids(shows)
+        NSAccessibility.post(element: self, notification: .layoutChanged)
     }
 }
