@@ -661,6 +661,66 @@ async fn a_kept_undo_reverses_a_chain_and_undo_anyway_overrides_an_edit() {
     assert!(titles(&store).await.is_empty());
 }
 
+/// #1345: the undo kept for the Commands page clears again what the command was the first to give:
+/// notes, a day and a due time.
+#[tokio::test]
+async fn a_kept_undo_clears_what_the_task_did_not_have() {
+    let store = MemoryTaskStore::default();
+    let id = add(&store, "Send the budget").await;
+    let before = task(&store, id).await;
+    assert_eq!((&before.notes, before.day, before.due), (&None, None, None));
+    let due = plan(
+        &store,
+        "do the budget tomorrow, due Friday at 17:00, notes: ask Ana",
+        "update_task",
+        json!({"task": "Send the budget", "notes": "ask Ana",
+               "day": "tomorrow", "day_iso": "2026-11-27",
+               "due": "Friday at 17:00", "due_iso": "2026-11-27T17:00"}),
+    )
+    .await
+    .unwrap();
+    let applied = apply(&store, due).await;
+    let given = task(&store, id).await;
+    assert!(given.notes.is_some() && given.day.is_some() && given.due.is_some());
+
+    let kept = serde_json::to_string(&applied.undo).unwrap();
+    let back: task_actions::Undo = serde_json::from_str(&kept).unwrap();
+    assert_eq!(back, applied.undo);
+    task_actions::undo(back, &store).await.unwrap();
+    assert_eq!(task(&store, id).await, before);
+}
+
+/// #1345: an undo 0.3.3 kept still reads as it was written, with `null` for a field the command
+/// left alone, so the first Undo after an update wipes nothing.
+#[test]
+fn an_undo_kept_by_an_older_version_leaves_the_other_fields() {
+    let kept = r#"{"title":null,"notes":"ask Ana","day":[2026,331],
+                   "due":{"date":[2026,331],"time":null}}"#;
+    let day = date!(2026 - 11 - 27);
+    let full = TaskUpdate {
+        title: None,
+        notes: Some(Some("ask Ana".into())),
+        day: Some(Some(day)),
+        due: Some(Some(Due {
+            date: day,
+            time: None,
+        })),
+    };
+    assert_eq!(serde_json::from_str::<TaskUpdate>(kept).unwrap(), full);
+    assert_eq!(
+        serde_json::to_value(&full).unwrap(),
+        serde_json::from_str::<serde_json::Value>(kept).unwrap()
+    );
+    let untouched = r#"{"title":"Send the budget","notes":null,"day":null,"due":null}"#;
+    assert_eq!(
+        serde_json::from_str::<TaskUpdate>(untouched).unwrap(),
+        TaskUpdate {
+            title: Some("Send the budget".into()),
+            ..TaskUpdate::default()
+        }
+    );
+}
+
 /// Commands page (#231) AC-5, review of PR 358: "Undo anyway" never touches a task that reused
 /// the id of the one the command added, nor a task finished since; a reopen is skipped when
 /// the task was reopened and finished again since. Each changes nothing and says so
