@@ -94,6 +94,11 @@ sign_test_binary "$app" || true
 
 config="$HOME/Library/Application Support/HyperMe Dev/config.toml"
 [ -f "$config" ] || { echo "No test-copy config at $config: run a test copy once first." >&2; exit 1; }
+# One test copy at a time: they all keep the "HyperMe Dev" folder. The installed app keeps its own.
+beside=$(ps -Ao pid=,comm= | awk '/\/hyperme$/ && !/\/Applications\/HyperMe\.app\/Contents\/MacOS\/hyperme$/ { print $1 }')
+[ -z "$beside" ] || { echo "Another test copy runs (pid $(echo "$beside" | tr '\n' ' ')): not starting." >&2; exit 1; }
+users=$(lsof -t +d "$(dirname "$config")" 2>/dev/null || true)
+[ -z "$users" ] || { echo "\"HyperMe Dev\" is in use (pid $(echo "$users" | tr '\n' ' ')): not starting." >&2; exit 1; }
 work=$(mktemp -d)
 cp "$config" "$work/config.backup"
 app_pid=""
@@ -135,6 +140,24 @@ stop() {
   fi
   exit "$1"
 }
+# The watcher: a kill -9 runs no trap, so it waits, asleep, for this script to be gone (the end of
+# its pipe, which only the script holds) and then stops the copy, by its pid while it still names
+# the binary, and puts the config back. After a normal end the work folder is gone: nothing to do.
+mkfifo "$work/alive"
+# shellcheck disable=SC2094 # opened by both ends, not read and written
+(
+  trap '' INT TERM HUP
+  cat "$work/alive" >/dev/null
+  [ -d "$work" ] || exit 0
+  app_pid=$(cat "$work/pid" 2>/dev/null || true)
+  is_copy && kill "$app_pid" 2>/dev/null
+  n=0
+  while [ "$n" -lt 50 ] && is_copy; do sleep 0.1; n=$((n + 1)); done
+  is_copy && kill -9 "$app_pid" 2>/dev/null
+  cp "$work/config.backup" "$config.restore" && mv "$config.restore" "$config"
+  rm -rf "$work"
+) </dev/null >/dev/null 2>&1 &
+exec 9>"$work/alive"
 trap cleanup EXIT
 trap 'stop 130' INT
 trap 'stop 143' TERM
@@ -204,8 +227,8 @@ run() {
   name=$1
   webkit > "$work/before"
   env HYPERME_NO_WALKTHROUGH=1 HYPERME_PERF_LOG="$work/$name.marks" HYPERME_PERF_TAPS=20 \
-    HYPERME_GATE_391="$work/$name.gate" "$app" >/dev/null 2>&1 &
-  app_pid=$!
+    HYPERME_GATE_391="$work/$name.gate" "$app" >/dev/null 2>&1 9>&- &
+  app_pid=$!; echo "$app_pid" > "$work/pid"
   started=$(date +%s)
   echo "$name: pid $app_pid" >&2
   sleep 5
@@ -249,8 +272,8 @@ PY2
 }
 gestures() {
   env HYPERME_NO_WALKTHROUGH=1 HYPERME_GATE_391="$work/native.gate" HYPERME_GATE_391_CENTRE=1 \
-    "$app" >/dev/null 2>&1 &
-  app_pid=$!
+    "$app" >/dev/null 2>&1 9>&- &
+  app_pid=$!; echo "$app_pid" > "$work/pid"
   started=$(date +%s)
   sleep 5
   kill -0 "$app_pid" 2>/dev/null || { echo "gestures: the copy stopped at launch." >&2; app_pid=""; exit 1; }
@@ -280,8 +303,8 @@ hyper() {
   webkit > "$work/before"
   env HYPERME_NO_WALKTHROUGH=1 HYPERME_PERF_LOG="$work/native.marks" HYPERME_PERF_TAPS=20 \
     HYPERME_GATE_391="$work/native.gate" HYPERME_GATE_391_CENTRE=1 \
-    HYPERME_HYPER_SPIKE="$work/hyper.phases" HYPERME_HYPER_SPIKE_PLAN=gate "$app" >/dev/null 2>&1 &
-  app_pid=$!
+    HYPERME_HYPER_SPIKE="$work/hyper.phases" HYPERME_HYPER_SPIKE_PLAN=gate "$app" >/dev/null 2>&1 9>&- &
+  app_pid=$!; echo "$app_pid" > "$work/pid"
   started=$(date +%s)
   echo "hyper: pid $app_pid. Hyper is in the middle of the screen; nothing to do for 6 minutes." >&2
   [ -n "$watch" ] && echo "hyper: from about 4 min 20 s Hyper dictates with bars for 1 min 40 s; then the copy stops." >&2
@@ -309,8 +332,8 @@ hyper() {
 # Spec 1364, slice 0: 40 taps and nothing else, about 80 s.
 taps() {
   env HYPERME_NO_WALKTHROUGH=1 HYPERME_PERF_LOG="$work/native.marks" HYPERME_PERF_TAPS=40 \
-    HYPERME_GATE_391="$work/native.gate" HYPERME_GATE_391_CENTRE=1 "$app" >/dev/null 2>&1 &
-  app_pid=$!
+    HYPERME_GATE_391="$work/native.gate" HYPERME_GATE_391_CENTRE=1 "$app" >/dev/null 2>&1 9>&- &
+  app_pid=$!; echo "$app_pid" > "$work/pid"
   started=$(date +%s)
   until_s 78
   kill "$app_pid" 2>/dev/null || { echo "taps: the copy stopped before the end." >&2; app_pid=""; exit 1; }
@@ -330,8 +353,8 @@ sheet() {
   webkit > "$work/before"
   env HYPERME_NO_WALKTHROUGH=1 HYPERME_PERF_LOG="$work/sheet.marks" \
     HYPERME_GATE_391="$work/native.gate" HYPERME_GATE_391_CENTRE=1 HYPERME_GATE_391_SHEET=1 \
-    "$app" >/dev/null 2>&1 &
-  app_pid=$!
+    "$app" >/dev/null 2>&1 9>&- &
+  app_pid=$!; echo "$app_pid" > "$work/pid"
   started=$(date +%s)
   sleep 5
   kill -0 "$app_pid" 2>/dev/null || { echo "sheet: the copy stopped at launch." >&2; app_pid=""; exit 1; }

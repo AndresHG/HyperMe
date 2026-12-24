@@ -38,12 +38,27 @@ child=""
 # shellcheck disable=SC2329 # called by the traps below
 stop() {
   trap '' INT TERM
-  # The gate's own trap stops the copy by its pid and puts the config back.
+  # The gate's own trap stops the copy by its pid and puts the config back; so does its watcher
+  # when the gate itself is killed.
   [ -n "$child" ] && kill "$child" 2>/dev/null && wait "$child" 2>/dev/null
   exit "$1"
 }
 trap 'stop 130' INT
 trap 'stop 143' TERM
+# Killed with -9, this script runs no trap: a sleeping watcher then stops the gate, by its pid.
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+mkfifo "$work/alive"
+# shellcheck disable=SC2094 # opened by both ends, not read and written
+(
+  trap '' INT TERM HUP
+  cat "$work/alive" >/dev/null
+  [ -d "$work" ] || exit 0
+  gate=$(cat "$work/pid" 2>/dev/null || true)
+  case "$(ps -o args= -p "${gate:-0}" 2>/dev/null)" in *gate-391.sh*) kill "$gate" ;; esac
+  rm -rf "$work"
+) </dev/null >/dev/null 2>&1 &
+exec 8>"$work/alive"
 
 once() {
   run="$out/$1"
@@ -51,10 +66,10 @@ once() {
   lit || { echo "The screen is locked or asleep: stopped before $1." >&2; exit 1; }
   before=$(load)
   case "$1" in
-    time-*) "$here/gate-391.sh" --only taps --pill "$2" --raw "$run" "$app" >/dev/null & ;;
-    *) "$here/gate-391.sh" --only hyper --watch --pill "$2" --raw "$run" "$app" >/dev/null & ;;
+    time-*) "$here/gate-391.sh" --only taps --pill "$2" --raw "$run" "$app" >/dev/null 8>&- & ;;
+    *) "$here/gate-391.sh" --only hyper --watch --pill "$2" --raw "$run" "$app" >/dev/null 8>&- & ;;
   esac
-  child=$!
+  child=$!; echo "$child" > "$work/pid"
   wait "$child" || { child=""; echo "$1: the copy stopped early." >&2; return 1; }
   child=""
   lit || { echo "The screen was locked or slept during $1: stopped." >&2; rm -rf "$run"; exit 1; }
