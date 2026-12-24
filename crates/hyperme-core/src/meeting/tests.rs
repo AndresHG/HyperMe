@@ -39,8 +39,12 @@ struct Rig {
 
 impl Rig {
     fn new() -> Self {
+        Rig::with(Meeting::new(true))
+    }
+
+    fn with(meeting: Meeting) -> Self {
         let mut rig = Rig {
-            meeting: Meeting::new(),
+            meeting,
             senses: Senses::new(s(0)),
             apps: BTreeMap::new(),
             now: s(0),
@@ -144,8 +148,17 @@ impl Rig {
         self.read(now, Cause::Notice { pid: pid(id) });
     }
 
-    /// Asks and answers yes, a second later.
+    /// Asks and answers yes, a second later, and somebody speaks at once: R-53 is over.
     fn yes(&mut self, now: At, app: Option<&str>, kind: Kind) {
+        self.yes_in_silence(now, app, kind);
+        let side = match kind {
+            Kind::Call => Side::Me,
+            Kind::Room => Side::Room,
+        };
+        self.raw(now, Event::Heard { side, until: now });
+    }
+
+    fn yes_in_silence(&mut self, now: At, app: Option<&str>, kind: Kind) {
         self.at(
             now - s(1),
             Event::Ask {
@@ -321,7 +334,7 @@ fn a_yes_to_an_old_card() {
 #[test]
 fn a_room_is_the_microphone_only() {
     for (kind, sides) in [(Kind::Room, Sides::Microphone), (Kind::Call, Sides::Both)] {
-        let mut meeting = Meeting::new();
+        let mut meeting = Meeting::new(true);
         let Some(Do::Show(card)) = meeting.handle(s(1), Event::Ask { app: None }).pop() else {
             panic!("a card")
         };
@@ -1321,6 +1334,14 @@ fn a_start_told_after_the_yes_stays_older() {
             Event::Sense(Arc::new(rig.senses.reading().clone())),
         );
         rig.read(s(100), Cause::Check);
+        let side = Side::Me;
+        rig.raw(
+            s(100),
+            Event::Heard {
+                side,
+                until: s(100),
+            },
+        );
         rig
     };
     let mut video = rig();
@@ -1493,12 +1514,18 @@ fn speech_from_the_future() {
 
 /// R-15 over every order of five steps (six passed too, on 24 December 2026, in 18 s): what stays never goes more than 10 minutes past the end
 /// of the call, or past the last "Keep going", and never less than that click kept. And a call that ends with nobody there is closed
-/// within 10 minutes and a half.
+/// within 10 minutes and a half. Half of the starts are with nobody heard (R-53), which closes only a meeting where nobody spoke
+/// or clicked and nothing failed.
 #[test]
 fn never_long_after_the_end() {
-    const STEPS: u32 = 9;
-    for n in 0..STEPS.pow(5) {
-        let mut rig = Rig::in_zoom();
+    const STEPS: u32 = 10;
+    for (n, silent) in (0..STEPS.pow(5)).flat_map(|n| [(n, false), (n, true)]) {
+        let mut rig = if silent {
+            Rig::nobody(Kind::Call)
+        } else {
+            Rig::in_zoom()
+        };
+        let (mut over, mut deaf) = (!silent, false);
         let (mut now, mut there_until, mut clicked) = (s(10), s(10), s(10));
         for i in 0..5 {
             let step = n / STEPS.pow(i) % STEPS;
@@ -1522,19 +1549,23 @@ fn never_long_after_the_end() {
                 5 => rig.cannot_read(now),
                 6 => {
                     rig.at(now, Event::Tick);
-                    if let Some(card) = rig.card {
+                    if let Some(card) = rig.card.filter(|c| c.kind != CardKind::NobodyYet) {
                         rig.raw(now, Event::KeepGoing(card.id));
+                        over = true;
                         there_until = now;
                         clicked = now;
                     }
                 }
-                7 => rig.at(
-                    now,
-                    Event::Heard {
-                        side: Side::Them,
-                        until: now,
-                    },
-                ),
+                7 => {
+                    let side = Side::Them;
+                    rig.at(now, Event::Heard { side, until: now });
+                    over |= rig.why.is_none();
+                }
+                8 => {
+                    deaf = !deaf;
+                    rig.at(now, Event::CannotHear(deaf));
+                    over |= rig.why.is_none();
+                }
                 _ => rig.at(
                     now,
                     Event::Pending {
@@ -1561,6 +1592,361 @@ fn never_long_after_the_end() {
             kept <= there_until + minutes(10),
             "{n}: {kept:?} after {there_until:?}"
         );
+        assert!(!over || rig.why != Some(Why::NobodyHeard), "{n}");
         assert!(kept >= clicked, "{n}: {kept:?} undoes {clicked:?}");
     }
+}
+
+// --- A start with nobody (R-53, AC-37) ----------------------------------------------------
+
+impl Rig {
+    /// Recording since 10 s with nobody heard: in a Zoom call, or in a room.
+    fn nobody(kind: Kind) -> Self {
+        let mut rig = Rig::new();
+        if kind == Kind::Call {
+            rig.app(s(5), ZOOM, true, true);
+        }
+        rig.yes_in_silence(s(10), (kind == Kind::Call).then_some(ZOOM), kind);
+        rig
+    }
+
+    /// The sensor goes on reading every 2 seconds, as in the app.
+    fn quiet(&mut self, until: At) {
+        while self.now + s(2) <= until {
+            self.read(self.now + s(2), Cause::Check);
+        }
+        self.at(until, Event::Tick);
+    }
+}
+
+/// AC-37: the notice at 2 minutes, the end at 5, and nothing is cut.
+#[test]
+fn a_start_with_nobody() {
+    for kind in [Kind::Call, Kind::Room] {
+        let mut rig = Rig::nobody(kind);
+        rig.quiet(s(129));
+        assert_eq!(rig.card, None);
+        rig.quiet(s(130));
+        let card = rig.card.expect("the notice");
+        assert_eq!((card.kind, card.until), (CardKind::NobodyYet, s(310)));
+        assert!(!card.takes_keys());
+        // It is not a hold, and has no "Keep going" yet (6.2, OPEN 3).
+        assert_eq!(
+            (rig.meeting.state(), rig.held_from),
+            (State::Recording, None)
+        );
+        rig.raw(s(131), Event::KeepGoing(card.id));
+        rig.quiet(s(309));
+        assert_eq!(rig.kind(), Some(CardKind::NobodyYet));
+        rig.quiet(s(310));
+        rig.assert_closed(Why::NobodyHeard, s(310));
+        assert_eq!(rig.opened, 1);
+    }
+
+    let mut rig = Rig::nobody(Kind::Call);
+    rig.quiet(s(140));
+    rig.at(s(141), Event::StopNow(rig.id()));
+    rig.assert_closed(Why::Stopped, s(141));
+}
+
+/// AC-37: the first speech ends the rule, also when its text comes late.
+#[test]
+fn the_first_speech_ends_the_rule() {
+    for side in [Side::Me, Side::Them] {
+        for said in [s(110), s(290)] {
+            let mut rig = Rig::nobody(Kind::Call);
+            rig.quiet(said);
+            rig.raw(said, Event::Heard { side, until: said });
+            assert_eq!(rig.card, None);
+            // From here on, the 10 minutes.
+            rig.quiet(said + minutes(10) - s(1));
+            assert_eq!((rig.card, rig.meeting.state()), (None, State::Recording));
+            rig.quiet(said + minutes(10));
+            assert_eq!(rig.kind(), Some(CardKind::CallEnded));
+        }
+    }
+
+    // Begun at 4:50, and its text comes 50 seconds later.
+    let them = Side::Them;
+    let mut rig = Rig::nobody(Kind::Call);
+    rig.quiet(s(300));
+    rig.raw(
+        s(300),
+        Event::Pending {
+            side: them,
+            from: Some(s(300)),
+        },
+    );
+    rig.quiet(s(350));
+    assert_eq!(rig.meeting.state(), State::Recording);
+    rig.raw(
+        s(350),
+        Event::Heard {
+            side: them,
+            until: s(349),
+        },
+    );
+    assert_eq!(rig.card, None);
+
+    // It was nothing: 2 minutes more at most.
+    let mut rig = Rig::nobody(Kind::Call);
+    rig.quiet(s(300));
+    rig.raw(
+        s(300),
+        Event::Pending {
+            side: them,
+            from: Some(s(300)),
+        },
+    );
+    rig.quiet(s(430));
+    rig.assert_closed(Why::NobodyHeard, s(430));
+
+    // Words of before the yes are of nobody in this meeting.
+    let mut rig = Rig::nobody(Kind::Call);
+    rig.raw(
+        s(11),
+        Event::Heard {
+            side: them,
+            until: s(9),
+        },
+    );
+    rig.quiet(s(310));
+    rig.assert_closed(Why::NobodyHeard, s(310));
+}
+
+/// AC-37: started early and joined later, the minutes count from the binding.
+#[test]
+fn nobody_counts_from_the_binding() {
+    let mut rig = Rig::new();
+    rig.yes_in_silence(s(10), None, Kind::Call);
+    rig.quiet(s(294));
+    assert_eq!(rig.kind(), Some(CardKind::NobodyYet));
+    rig.app(s(295), ZOOM, true, true);
+    rig.quiet(s(300));
+    assert_eq!((rig.card, rig.meeting.state()), (None, State::Recording));
+    rig.quiet(s(419));
+    assert_eq!(rig.card, None);
+    rig.quiet(s(420));
+    assert_eq!(rig.kind(), Some(CardKind::NobodyYet));
+    rig.quiet(s(600));
+    rig.assert_closed(Why::NobodyHeard, s(600));
+}
+
+/// AC-37: a hold hides the notice and decides, also past the 5 minutes.
+#[test]
+fn a_hang_up_with_nobody_has_its_own_time() {
+    let hang_up = || {
+        let mut rig = Rig::nobody(Kind::Call);
+        rig.quiet(s(300));
+        rig.app(s(300), ZOOM, false, false);
+        rig.quiet(s(312));
+        assert_eq!(rig.kind(), Some(CardKind::CallEnded));
+        rig
+    };
+    let mut rig = hang_up();
+    rig.quiet(s(330));
+    rig.assert_closed(Why::Unanswered, s(300));
+
+    let mut rig = hang_up();
+    rig.keep_going(s(320));
+    rig.quiet(s(600));
+    assert_eq!((rig.card, rig.meeting.state()), (None, State::Recording));
+
+    // A headset change is no answer: the notice comes back.
+    let mut rig = Rig::nobody(Kind::Call);
+    rig.quiet(s(140));
+    rig.app(s(140), ZOOM, false, false);
+    assert_eq!(rig.card, None);
+    rig.app(s(141), ZOOM, true, true);
+    assert_eq!(rig.kind(), Some(CardKind::NobodyYet));
+    rig.quiet(s(310));
+    rig.assert_closed(Why::NobodyHeard, s(310));
+}
+
+/// AC-37 (6.5): while a recognizer or a side is down, nothing is silence. Back again, silence
+/// counts from there, and R-53 is over.
+#[test]
+fn a_recognizer_that_fails_closes_nothing() {
+    for kind in [Kind::Call, Kind::Room] {
+        let mut rig = Rig::nobody(kind);
+        rig.quiet(s(140));
+        // What was being recognized is lost, and puts nothing off later.
+        let side = Side::Me;
+        rig.raw(
+            s(140),
+            Event::Pending {
+                side,
+                from: Some(s(139)),
+            },
+        );
+        rig.raw(s(140), Event::CannotHear(true));
+        assert_eq!(rig.card, None);
+        rig.quiet(s(360));
+        rig.raw(s(360), Event::CannotHear(false));
+        rig.quiet(s(959));
+        assert_eq!((rig.card, rig.meeting.state()), (None, State::Recording));
+        rig.quiet(s(960));
+        assert_eq!(rig.kind(), Some(CardKind::CallEnded), "{kind:?}");
+
+        // It stays down: a question 10 minutes after, and 10 after each answer. Told again
+        // it is the same failure.
+        let mut rig = Rig::nobody(kind);
+        rig.quiet(s(70));
+        let side = Side::Me;
+        rig.raw(
+            s(70),
+            Event::Pending {
+                side,
+                from: Some(s(69)),
+            },
+        );
+        rig.raw(s(70), Event::CannotHear(true));
+        rig.quiet(s(400));
+        rig.raw(s(400), Event::CannotHear(true));
+        rig.quiet(s(669));
+        assert_eq!(rig.card, None);
+        rig.quiet(s(670));
+        assert_eq!(rig.kind(), Some(CardKind::StillThere), "{kind:?}");
+        rig.keep_going(s(680));
+        rig.quiet(s(1269));
+        assert_eq!(rig.card, None);
+        rig.quiet(s(1270));
+        assert_eq!(rig.kind(), Some(CardKind::StillThere));
+        rig.quiet(s(1300));
+        rig.assert_closed(Why::Unanswered, s(1270));
+    }
+}
+
+/// 6.5: the other side's 15 minutes do not run either while a recognizer is down.
+#[test]
+fn a_recognizer_that_fails_in_the_middle() {
+    let mut rig = Rig::in_zoom();
+    let side = Side::Me;
+    while rig.now < s(610) {
+        rig.quiet(rig.now + s(60));
+        rig.raw(
+            rig.now,
+            Event::Heard {
+                side,
+                until: rig.now,
+            },
+        );
+    }
+    rig.raw(s(610), Event::CannotHear(true));
+    rig.quiet(s(1209));
+    assert_eq!((rig.card, rig.meeting.state()), (None, State::Recording));
+    rig.quiet(s(1210));
+    assert_eq!(rig.kind(), Some(CardKind::StillThere));
+}
+
+/// 6.5: one that fails and comes back again and again hides no silence for more than 20 minutes.
+#[test]
+fn a_recognizer_that_comes_and_goes() {
+    for kind in [Kind::Call, Kind::Room] {
+        let mut rig = Rig::nobody(kind);
+        let flap = |rig: &mut Rig, until: At| {
+            while rig.now + s(540) <= until {
+                rig.quiet(rig.now + s(100));
+                rig.raw(rig.now, Event::CannotHear(true));
+                rig.quiet(rig.now + s(2));
+                rig.raw(rig.now, Event::CannotHear(false));
+                rig.quiet(rig.now + s(438));
+            }
+            rig.quiet(until);
+        };
+        flap(&mut rig, s(1209));
+        assert_eq!((rig.card, rig.meeting.state()), (None, State::Recording));
+        rig.quiet(s(1210));
+        assert_eq!(rig.kind(), Some(CardKind::StillThere), "{kind:?}");
+        // It answers for 20 minutes more.
+        rig.keep_going(s(1220));
+        flap(&mut rig, s(2409));
+        assert_eq!((rig.card, rig.meeting.state()), (None, State::Recording));
+        rig.quiet(s(2410));
+        assert_eq!(rig.kind(), Some(CardKind::StillThere), "{kind:?}");
+    }
+}
+
+/// AC-37: a call that is being joined as the 5 minutes end is waited for, 5 seconds at most.
+#[test]
+fn a_call_joined_as_the_time_ends() {
+    let join = |at| {
+        let mut rig = Rig::new();
+        rig.yes_in_silence(s(10), None, Kind::Call);
+        rig.quiet(at);
+        rig.app(at, ZOOM, true, true);
+        rig
+    };
+    for at in [s(306), s(308)] {
+        let mut rig = join(at);
+        rig.quiet(at + s(6));
+        assert_eq!((rig.card, rig.meeting.state()), (None, State::Recording));
+        rig.quiet(at + s(305));
+        rig.assert_closed(Why::NobodyHeard, at + s(305));
+    }
+    // It did not stay.
+    let mut rig = join(s(308));
+    rig.app(s(309), ZOOM, false, false);
+    rig.quiet(s(310));
+    rig.assert_closed(Why::NobodyHeard, s(310));
+}
+
+/// The notice comes on time, so that its "3 minutes" is true; words take it away.
+#[test]
+fn the_notice_does_not_wait_for_pending_words() {
+    let mut rig = Rig::nobody(Kind::Call);
+    rig.quiet(s(120));
+    let side = Side::Them;
+    rig.raw(
+        s(120),
+        Event::Pending {
+            side,
+            from: Some(s(119)),
+        },
+    );
+    rig.quiet(s(130));
+    assert_eq!(rig.kind(), Some(CardKind::NobodyYet));
+    rig.raw(
+        s(135),
+        Event::Heard {
+            side,
+            until: s(134),
+        },
+    );
+    assert_eq!(rig.card, None);
+}
+
+/// Spec 12.1: with no recognizer during the call, nobody can tell a silence. A call that is seen
+/// is asked about at 2 hours and never before; one that is not seen, every 10 minutes; and the
+/// hang-up ends it as always.
+#[test]
+fn with_nobody_listening_only_the_clock_and_the_call_ask() {
+    let mut rig = Rig::with(Meeting::new(false));
+    rig.app(s(5), CHROME, true, true);
+    rig.yes_in_silence(s(10), Some(CHROME), Kind::Call);
+    let yes = rig.now;
+    rig.quiet(yes + LONG - s(1));
+    assert_eq!((rig.card, rig.meeting.state()), (None, State::Recording));
+    rig.quiet(yes + LONG);
+    assert_eq!(rig.kind(), Some(CardKind::StillThere));
+    rig.at(rig.now + s(1), Event::KeepGoing(rig.id()));
+    let end = rig.now + s(60);
+    rig.quiet(end);
+    rig.app(end, CHROME, false, false);
+    rig.at(end + HOLD, Event::Tick);
+    rig.assert_closed(Why::Unanswered, end);
+
+    let mut rig = Rig::with(Meeting::new(false));
+    rig.yes_in_silence(s(10), None, Kind::Call);
+    let yes = rig.now;
+    rig.quiet(yes + TEN_MINUTES - s(1));
+    assert_eq!(rig.card, None);
+    rig.quiet(yes + TEN_MINUTES);
+    assert_eq!(rig.kind(), Some(CardKind::StillThere));
+
+    let mut rig = Rig::with(Meeting::new(false));
+    rig.yes_in_silence(s(10), None, Kind::Room);
+    let yes = rig.now;
+    rig.quiet(yes + LONG - s(1));
+    assert_eq!((rig.card, rig.meeting.state()), (None, State::Recording));
 }
