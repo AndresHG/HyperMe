@@ -8,6 +8,8 @@ set -eu
 
 root=$(cd "$(dirname "$0")/.." && pwd -P)
 failures=0
+# What every run but a draft's gives the gate (issue 1240); the draft cases set their own.
+export DRAFT=false
 
 # needs <plan> <code> <mac> <swift> <lint> <scripts> <pages> <rust-linux> <rust-macos> <swift-macos>
 # The plan's rust_mac answer is $RUST_MAC, `true` unless a case sets it (issue 721); its app answer
@@ -209,6 +211,37 @@ expect_renders fail "1049 ran on the Mac, the renders skipped" false skipped suc
 expect_renders fail "1049 handed over, yet the renders ran" true success success true true true success success success success success success
 expect_renders fail "1049 ran hosted (no display step), yet the renders ran" "" success success true true true success success success success success success
 expect_renders pass "1049 ran hosted (no display step), the renders skipped" "" skipped success true true true success success success success success success
+
+# Issue 1240, AC-2: a pull request in draft skips its Mac jobs (the plan answers mac=false), and
+# the gate is never green for it, whatever passed; its message says why. A Linux failure comes first.
+# expect_draft <DRAFT> <pass|fail> <name> <words the output must hold> <the ten values of needs>
+expect_draft() {
+  draft=$1 want=$2 name=$3 says=$4
+  shift 4
+  if out=$(DRAFT=$draft NEEDS=$(needs "$@") sh "$root/scripts/ci-gate.sh" 2>&1); then got=pass; else got=fail; fi
+  if [ "$got" != "$want" ] || ! printf '%s\n' "$out" | grep -qF -- "$says"; then
+    echo "FAIL: 1240 $name: expected $want saying '$says', got $got: $out" >&2
+    failures=$((failures + 1))
+  fi
+}
+unrun="the Mac jobs have not run: this pull request is a draft"
+expect_draft true fail "a draft, every Linux job passed" "$unrun" success true false true success success success success skipped skipped
+expect_draft true fail "a draft that changes documentation only" "$unrun" success false false true success skipped skipped skipped skipped skipped
+expect_draft true fail "a draft whose Mac jobs ran and passed" "$unrun" success true true true success success success success success success
+expect_draft true fail "a draft with a Linux failure names it first" "rust-linux must be 'success'; it is 'failure'" success true false true success success success failure skipped skipped
+expect_draft false pass "a ready pull request" "Good to merge on" success true true true success success success success success success
+expect_draft false fail "a ready pull request with its Mac jobs skipped" "rust-macos must be 'success'" success true true true success success success success skipped skipped
+expect_draft "" pass "a push or a run by hand, which is no pull request" "Good to merge on" success true true true success success success success success success
+expect_draft yes fail "an answer other than true or false" "gave no answer on draft" success true true true success success success success success success
+if (unset DRAFT; NEEDS=$(needs success true true true success success success success success success) sh "$root/scripts/ci-gate.sh") > /dev/null 2>&1; then
+  echo "FAIL: 1240 a gate not told whether the pull request is a draft: expected fail, got pass" >&2
+  failures=$((failures + 1))
+fi
+# shellcheck disable=SC2016  # the workflow's own text, not shell
+if ! sed -n '/^  gate:/,$p' "$root/.github/workflows/ci.yml" | grep -qxF '          DRAFT: ${{ github.event.pull_request.draft }}'; then
+  echo "FAIL: 1240 the gate job does not tell scripts/ci-gate.sh whether the pull request is a draft" >&2
+  failures=$((failures + 1))
+fi
 
 # A job missing from the list the gate waits for.
 if NEEDS='{"plan":{"result":"success","outputs":{"code":"true","mac":"true","swift":"true","rust_mac":"true"}},"lint-workflows":{"result":"success"},"scripts":{"result":"success"},"pages":{"result":"success"},"rust-linux":{"result":"success"},"rust-macos":{"result":"success"}}' \

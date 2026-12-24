@@ -77,6 +77,8 @@ expect() {
 # AC-2: a green pull request run on the same tree, with the merged head, lets that job skip.
 fresh; good_run; jobs 7 success success
 expect "false false" "both Mac jobs passed on the same tree"
+fresh; good_run; jobs 7 skipped skipped
+expect "true true" "1240 a draft's run skipped both Mac jobs: master runs both"
 fresh; good_run; jobs 7 success skipped
 expect "false true" "Rust passed, the Swift job was skipped there"
 fresh; good_run; jobs 7 skipped success
