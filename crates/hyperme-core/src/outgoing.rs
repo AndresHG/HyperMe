@@ -88,7 +88,13 @@ impl<S> Default for Kept<S> {
 
 impl<S: Clone> Kept<S> {
     /// Keeps what `tool` answered in each of its `forms`, unless there is more than can be kept.
-    pub(crate) fn add(&mut self, from: &S, tool: String, text: &str, forms: fn(&str) -> Vec<String>) {
+    pub(crate) fn add(
+        &mut self,
+        from: &S,
+        tool: String,
+        text: &str,
+        forms: fn(&str) -> Vec<String>,
+    ) {
         self.bytes = self.bytes.saturating_add(text.len());
         if self.full() {
             return;

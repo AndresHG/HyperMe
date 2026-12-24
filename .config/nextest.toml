@@ -11,8 +11,3 @@ slow-timeout = { period = "60s", terminate-after = 2 }
 # rig's ledger (scripts/rig-ledger.sh --from-ci, issue 764).
 [profile.ci.junit]
 path = "junit.xml"
-
-# How long the outgoing check takes at its full size (spec 922, R-19) is read in CI's log.
-[[profile.ci.overrides]]
-filter = 'test(=a_check_at_the_full_size)'
-success-output = "immediate"
