@@ -1,7 +1,6 @@
 //! The run of a deep draft in the app: what is looked up on this Mac, the one run, and its end.
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -40,9 +39,6 @@ static ONE_RUN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 /// Held while Claude Code is asked a short question: two at once would share one note.
 static ONE_QUESTION: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
-/// HyperMe is ending: no run starts any more.
-static ENDING: AtomicBool = AtomicBool::new(false);
-
 type Next = (Command, CommandView);
 
 /// At launch: ends the run a crash left behind (R-43). No run starts until that is done.
@@ -63,7 +59,7 @@ pub fn launch(app: &AppHandle) {
 /// At the end of HyperMe, which drops nothing: ends the run that lives. Claude Code would go on
 /// without its host. `data` is HyperMe's data folder.
 pub fn quit(data: &Path) {
-    ENDING.store(true, Ordering::SeqCst);
+    agent::no_more_starts();
     if end_left(data) {
         tracing::info!("deep draft: ended with HyperMe");
     }
@@ -204,9 +200,6 @@ async fn look(
     let note = record.with_file_name(ASKING);
     // An answer of nothing when it says none.
     let ask = async |args: &[&str]| {
-        if ENDING.load(Ordering::SeqCst) {
-            return Ok(String::new());
-        }
         let Some(question) = claude::question(&program, account, args) else {
             return Ok(String::new());
         };
@@ -470,9 +463,6 @@ async fn drive(
         _ = heard.recv() => return Err(Not::Stopped),
         one = ONE_RUN.lock() => one,
     };
-    if ENDING.load(Ordering::SeqCst) {
-        return Err(Not::Stopped);
-    }
     let mut last = None;
     let mut tell = |action: Action| match action {
         Action::Step(step) => {
@@ -504,6 +494,9 @@ async fn drive(
         Action::Write(_) | Action::Kill | Action::Close | Action::Hide => {}
     };
     let started = agent::drive(claude, limit, record, heard, &mut tell).await;
+    if let Err(NotStarted::Ending) = started {
+        return Err(Not::Stopped);
+    }
     if let Err(error) = started {
         let (kind, words) = not_started(&error);
         tracing::warn!("deep draft: not started, {kind}");
@@ -524,6 +517,7 @@ fn not_started(why: &NotStarted) -> (&'static str, &'static str) {
             "program",
             "Claude Code did not start. Nothing was sent to it.",
         ),
+        NotStarted::Ending => ("ending", "HyperMe is closing. Nothing was sent to it."),
         NotStarted::Record(_) => (
             "record",
             "HyperMe could not write down the run. Nothing was sent to it.",
