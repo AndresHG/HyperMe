@@ -29,6 +29,8 @@ tests="$tests todays_issue_rows_open_their_page"
 # #1027: a task typed after the name, in English and in Spanish, through the scenario's
 # scripted add_tasks calls (rig.rs, ScriptedCall).
 tests="$tests a_typed_task_starts_with_a_capital a_spanish_typed_task_starts_with_a_capital"
+# #1345: Undo on the Commands page takes back a day and a due time the task did not have before.
+tests="$tests the_commands_page_undoes_a_first_due_time"
 tests="$tests mail_tool_off_shows_its_line the_day_answer_says_mail_is_not_updating mail_tool_ask_before_shows_its_line"
 tests="$tests thread_read_off_shows_its_line calendar_tool_off_shows_its_line"
 # Slice 4: Drafts, approvals and the sign-in, in three starts (start_of).
@@ -1293,6 +1295,59 @@ a_typed_task_starts_with_a_capital() {
 }
 a_spanish_typed_task_starts_with_a_capital() {
   typed_task a_spanish_typed_task_starts_with_a_capital "Hyper, añade una tarea: llamar al banco" "Llamar al banco"
+}
+
+# undo_page_verdict <given> <ended> <left>: #1345: the command gave the task a day and a due time
+# (`when_of` read it), Undo on the Commands page ended it as undone, and the task has neither
+# again. Says each fault.
+undo_page_verdict() {
+  local bad=0
+  case "$1" in
+    *-*-*" "*-*-*" 10:00"*) ;;
+    *) echo "the command did not give the task tomorrow and 10:00: '$1'"; bad=1 ;;
+  esac
+  if [ "$2" != undone ]; then echo "Undo on the Commands page did not end the command as undone: '$2'"; bad=1; fi
+  if [ "$3" != "none none none" ]; then echo "after Undo the task still has a day or a due time it did not have: '$3'"; bad=1; fi
+  return "$bad"
+}
+# when_of <title>: that task's day, due date and due time, "none" for each it does not have.
+when_of() {
+  task_db "SELECT coalesce(day, 'none') || ' ' || coalesce(due_date, 'none') || ' ' || coalesce(due_time, 'none')
+    FROM task WHERE title = '$1'"
+}
+has_due_time() { case "$(when_of "$1")" in "" | *" none") return 1 ;; esac; }
+# command_ended <words>: how the newest command said with them ended; its row is written when its
+# card goes.
+command_ended() { sql "SELECT outcome FROM command_log WHERE said LIKE '%$1%' ORDER BY id DESC LIMIT 1"; }
+command_ended_as() { [ "$(command_ended "$1")" = "$2" ]; }
+# undo_on_page <words>: goes to Home's Commands page and presses Undo on the row that shows them;
+# fails while there is no such row or button.
+undo_on_page() {
+  [ "$(js home "if (location.hash !== '#commands') { location.hash = 'commands'; return false; }
+    const row = [...document.querySelectorAll('#page-commands .row')].find(r => r.innerText.includes('$1'));
+    const undo = row && [...row.querySelectorAll('button')].find(b => b.innerText.trim() === 'Undo');
+    if (undo) undo.click(); return !!undo")" = true ]
+}
+# #1345: a task with no day and no due time gets both by a typed command (the scenario's scripted
+# update_task call); Undo on the Commands page, which reads the undo kept as JSON, takes both away.
+the_commands_page_undoes_a_first_due_time() {
+  local t=the_commands_page_undoes_a_first_due_time title="Send the tax form" given="" ended="" left=""
+  seed_today_task "$title" > /dev/null
+  if [ "$(when_of "$title")" = "none none none" ]; then
+    invoke task sheet_ask '{"thread":null,"text":"Hyper, move the tax form to tomorrow, due tomorrow at 10"}'
+    answer task > /dev/null
+    until_n 15 has_due_time "$title"
+    given=$(when_of "$title")
+    clear_pill
+    until_n 10 command_ended_as "the tax form" "done"
+    if open_home home && until_n 15 undo_on_page "the tax form"; then until_n 10 command_ended_as "the tax form" undone; fi
+    ended=$(command_ended "the tax form")
+    left=$(when_of "$title")
+    shot home "$t"
+    gone_home
+  fi
+  unseed_task "$title"
+  report "$t" "$(undo_page_verdict "$given" "$ended" "$left")"
 }
 
 # #1301: stand-ins for the tools HyperMe starts; each notes its name when it runs, and none may
