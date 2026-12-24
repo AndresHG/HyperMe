@@ -136,6 +136,7 @@ Numbers from measurements are in `docs/results/`.
 - `docs/research/2026-12-23-everyday-experience.md`: what would make HyperMe part of every day: a day with it as it is, what the field shows, and a ranked shortlist (research only, nothing decided, shelved), 23 December 2026
 - `docs/research/2026-12-23-hyper-animations.md`: Hyper's animations: what there is, what other companions do, and what keeps movement from tiring
 - `docs/research/2026-12-23-mobile.md`: HyperMe on a phone: the moments, what the phone allows, the shapes compared and how it would be built (research only, nothing decided, shelved), 23 December 2026
+- `docs/research/2026-12-24-who-a-name-means.md`: two people called Alex: how it is settled which one is meant, the options compared, and the test with its marks (nothing run yet), 24 December 2026
 - `specs/1037-commands-model/spec.md`: Commands on their own model: a measured split per model, and an automatic default
 - `specs/1049-quick-panel-native/spec.md`: The quick panel in native Swift, moving with Hyper
 - `specs/1192-pill-motion/spec.md`: The pill moves in and out, in one step, from Hyper's side (issue 1192)

@@ -154,6 +154,52 @@ on it: a failing test first, for a copied line and for a duplicated page. The re
 or lost, the fact counts once, and its home stays the page the log gives. Copies whose words differ follow R-16's
 "edits two copies differently".
 
+## Slice 2: a fact on every page it concerns
+
+Started on 24 December 2026, on top of slice 1's branch: it reads no index and waits for no answer of the owner's. Core and folder
+only, like slice 1: nothing is wired to the app. For AC-5 and the rows of AC-6 on other pages (R-10, R-16, R-17). Prior art: slice 1's
+reading of pages, plan of a change, log and recovery, used as they are. No new crate.
+
+- **One home, and lines elsewhere.** The line under Now or History is the fact. The pages its words link to have the same line,
+  with the same id, under `### From other pages` at the end of Now. Which one is home is read from the page itself, so a file
+  copied or edited by hand always says it, and those lines count as no fact there.
+- **Which pages**: the links in the line, `[[Acme]]`, `[[Acme|them]]`, `[[organisations/Acme]]`, by the file's name or, if no file has
+  it, by another name of the page. A link that leads to two pages, to none or to a meeting adds no line. A page that cannot be read
+  keeps its name, so a link to it never falls to somebody else, and while a header is broken, other names link nothing, and what
+  the user does to such a link asks. A note of theirs with no header counts for its file's name only. A meeting's page is
+  written by the slice that reads meetings.
+- **A line is written over only when it says what the fact said.** One that says something else holds words of the user's: it stays, and
+  Learned asks (`differ`). Only its private mark is put right.
+- **A line deleted on another page** takes away that link: in the fact's line, `[[Acme]]` becomes `Acme`. The files say
+  it, so it needs no list of its own and the line does not come back. The words are the same but for the brackets. A line that is only hidden (a block of code left open, a heading
+  renamed, indented) is not deleted: nothing changes on any page, and the fact is `held`.
+- **A `held` fact** is known until its line is back or gone. Until then the caller gives, each time, the pages where it was and every other with
+  its id as read, changed or not. Whoever wires this must do that: given as "did not change", an edit of that fact elsewhere is refused for ever.
+- **A page that cannot take its line** (deleted, broken header, a block of code left open) does not stop the fact: it is
+  saved at home and on the others, and that page is named in `left`. Its home page is still all or nothing. The line comes to that
+  page the next time the fact changes. The same for a line with the user's notes under it, indented or right on the next line: taken away, they
+  would be under another fact. If the fact is gone by then, it does not change again: the line that stayed asks each time that page is read,
+  since its fact is at home nowhere.
+- **Undo** goes through `KnowledgeStore::undo`, which also takes back the lines that came to other pages after the change, and names in `left`
+  every page where the fact still stands and every page that cannot be read.
+- **An old folder** gets its lines as one change, `first-copies`, once. Its Undo gives the pages back, and it does not run again.
+  When some of those lines were edited since, `undo_what_stands` undoes the rest and gives back the facts left.
+- **What its review found** (24 December 2026, a reader in a clean context, by running it): five faults, all fixed with a test that fails
+  without the fix. A block of code left open on one page took the links from facts on pages nobody had touched; an Undo cut the user's
+  `## History` heading in two; a link to a page with a broken header went to another person's; an Undo left the fact on pages that got it later; a note was left under
+  another fact. The random test could not have seen the first: it now hides lines too, and checks that the links stay.
+- **Its second look** found five more, two of them opened by those fixes, all fixed in the same way: an Undo that left the fact on a page and did not say so; a hidden
+  line that made every later edit of that fact be refused; one page with a broken header that brought deleted lines back; words typed after the id that were
+  never put right; a line put among the user's notes that was taken as deleted elsewhere. A second random test now makes five rounds of edits in a row, hiding and showing lines
+  between them (`any_rounds_of_three_pages`).
+- **Known, nothing lost**: what the user types without an id among the lines from other pages is left as it is and is not learned, and since those
+  are at the end of Now, a line typed at the bottom of a page falls there: Learned has to show it, or it is moved up (to decide with Learned). If such a line is there, one deleted
+  beside it asks and does not remove the link. With the heading renamed to another of the third level, the lines become facts at home there too, and deleting the
+  first home then leaves them. A private line cut and typed again under Now without its id has no mark, as in slice 1.
+- **Not measured**: the first change holds every page in memory at once, one time only, and an Undo reads every page. After the first change is
+  undone, a fact that is edited gets its lines again.
+- **Slice 1 still does this at home**: indented notes under a fact stay when it is struck, and are then under the one above (its step 7).
+
 ## What can stop it
 
 - **AC-13 needs a real model** (100 invented sentences). It is a paid run, so it waits for the owner's word. Until
