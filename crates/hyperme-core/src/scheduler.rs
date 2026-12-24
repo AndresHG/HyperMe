@@ -502,7 +502,7 @@ impl<C: Clock, P: Presence, R: Runner, S: JobStore> Scheduler<C, P, R, S> {
         match event {
             PresenceEvent::Woke => {
                 self.awake = true;
-                self.cut_syncs();
+                self.cut_syncs(now).await;
                 self.nudges = self.runner.plan_alerts().await;
                 self.recompute(now);
                 self.catch_up_all(now).await;
@@ -520,7 +520,7 @@ impl<C: Clock, P: Presence, R: Runner, S: JobStore> Scheduler<C, P, R, S> {
             // Only Hyper needs these (`hyper_signals`): a job may run with the displays off.
             PresenceEvent::DisplaysOff | PresenceEvent::DisplaysOn => {}
             PresenceEvent::ClockChanged | PresenceEvent::ZoneChanged => {
-                self.cut_syncs();
+                self.cut_syncs(now).await;
                 self.nudges = self.runner.plan_alerts().await;
                 self.recompute(now);
                 self.catch_up_all(now).await;
@@ -636,15 +636,28 @@ impl<C: Clock, P: Presence, R: Runner, S: JobStore> Scheduler<C, P, R, S> {
     }
 
     /// Stops the syncs: a sleep cut the connection, or the clock their limit is counted on moved.
-    /// That is no failure of a server, so each counts as not run: its next run is now if the user
-    /// is there, else when they are back.
-    fn cut_syncs(&mut self) {
-        let mut cut: Vec<String> = self.syncs_waiting.drain(..).collect();
-        cut.extend(self.syncing.take().map(|s| s.job.name));
-        for entry in &mut self.jobs {
-            if cut.contains(&entry.job.name) {
-                entry.job.last_run = None;
-                entry.retry_after = None;
+    /// That is no failure of a server. They run again at once, or on the unlock when the Mac is
+    /// locked: until then the network may be missing.
+    async fn cut_syncs(&mut self, now: UtcDateTime) {
+        let mut cut: Vec<String> = self
+            .syncing
+            .take()
+            .map(|s| s.job.name)
+            .into_iter()
+            .collect();
+        cut.extend(self.syncs_waiting.drain(..));
+        for name in cut {
+            let Some(i) = self
+                .jobs
+                .iter()
+                .position(|e| e.job.name == name && e.job.enabled)
+            else {
+                continue;
+            };
+            self.jobs[i].job.last_run = None;
+            self.jobs[i].retry_after = None;
+            if self.unlocked {
+                self.run(i, now).await;
             }
         }
     }

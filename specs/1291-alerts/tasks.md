@@ -141,7 +141,7 @@ HyperMe was opened again.
   the loop, so the scheduler stays the one writer of its table. One sync at a time, in the order
   asked. One asked for while it runs itself runs once more after. After `SYNC_LIMIT` (5 minutes) it
   counts as failed, and the next runs. A sleep or a change of the clock in the middle of one stops
-  it and is no failure: it runs again at once, or when the user is back.
+  it and is no failure: it runs again at once, or on the unlock if the Mac is locked.
 - `app/src-tauri/src/tasks/runner.rs`: the reading is a task of its own, since a Keychain question
   blocks its thread. One stopped while it blocks goes on to its end, and the next waits for it.
 - The check: `e2e::a_slow_sync_does_not_hold_alerts`, in the start `slow`, whose calendar answers after

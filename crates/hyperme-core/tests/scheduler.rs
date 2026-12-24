@@ -191,6 +191,8 @@ struct Harness {
     saved: MemoryJobs,
     alerts: Alerts,
     syncs: Syncs,
+    /// How long ago the last key or click was.
+    idle_s: Arc<AtomicU64>,
 }
 
 impl Harness {
@@ -204,11 +206,12 @@ impl Harness {
         let saved = MemoryJobs::default();
         let alerts = Alerts::default();
         let syncs = Syncs::default();
+        let idle_s = Arc::new(AtomicU64::new(0));
         tokio::spawn(run(Parts {
             clock: clock.clone(),
             presence: FakePresence {
                 events: events_rx,
-                idle_s: Arc::new(AtomicU64::new(0)),
+                idle_s: idle_s.clone(),
             },
             runner: FakeRunner {
                 clock: clock.clone(),
@@ -232,6 +235,7 @@ impl Harness {
             saved,
             alerts,
             syncs,
+            idle_s,
         }
     }
 
@@ -827,6 +831,21 @@ async fn a_sync_cut_by_a_sleep_waits_for_the_unlock() {
     let saved = h.saved("sync:google");
     assert_eq!(saved.last_status, Some(JobStatus::Ok));
     assert_eq!(saved.fails_today, 0);
+}
+
+/// Review of PR 1339: a Mac that wakes unlocked, with no key pressed yet, reads again at once.
+#[tokio::test(start_paused = true)]
+async fn a_sync_cut_by_a_sleep_runs_on_an_unlocked_wake() {
+    let h = Harness::start(local(THU, 9, 0), vec![every_15("google")]);
+    h.syncs.silent.send_replace(true);
+    h.send(PresenceEvent::Launched).await;
+    h.send(PresenceEvent::Asleep).await;
+    h.sleep_mac(SignedDuration::HOUR);
+    h.idle_s.store(3600, Ordering::SeqCst);
+    h.send(PresenceEvent::Woke).await;
+    h.syncs.silent.send_replace(false);
+    settle().await;
+    assert_eq!(names(&h.runs()), ["sync:google", "sync:google"]);
 }
 
 /// Review of PR 1339: the clock set back an hour during a sync gives it no hour more.
