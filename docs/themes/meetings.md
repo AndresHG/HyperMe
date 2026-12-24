@@ -26,13 +26,6 @@ and a summary made by the user's own agent ([deep-runs-agents.md](deep-runs-agen
 - Tests use invented speech. Real meetings follow section 11 of the spec: only on the owner's Mac, no provider but Anthropic, totals only in public.
 - The sound never leaves the Mac, in any setting.
 
-## Code
-
-- `hyperme-core/src/call_sense.rs`: which apps use the microphone and which play sound, and since when. One sensor for meetings and for
-  alerts (spec 1291), each with its own rule on top. The plain part only; the macOS side is slice 1a-2.
-- `hyperme-core/src/meeting.rs`: when a recording may start and every way it ends. The only place that makes a `Consent`. It is given
-  events and the time and says what to do; it opens nothing. Slice 1c-2 puts streams and cards on it.
-
 ## Open questions
 
 - Everything slice 0 measures
@@ -47,3 +40,7 @@ Section 8 of the spec: nothing added at rest, a measured hour of a call, and key
 
 - [Spec 1293](../../specs/1293-meetings/spec.md), issue [#1293](https://github.com/AndresHG/hyperme/issues/1293).
 - [Research](../research/2026-12-23-meetings-0-4.md) and [test T-1](../results/2026-12-23-two-recognizers.md).
+- `crates/hyperme-core/src/call_sense.rs`: which apps use the microphone and which play sound, and since when. One sensor for meetings and for
+  alerts (spec 1291), each with its own rule on top. The plain part only; the macOS side is slice 1a-2.
+- `crates/hyperme-core/src/meeting.rs`: when a recording may start and every way it ends. The only place that makes a `Consent`. It is given
+  events and the time and says what to do; it opens nothing. Slice 1c-2 puts streams and cards on it.
