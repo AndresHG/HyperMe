@@ -259,7 +259,7 @@ pub fn today_page(
             end: hhmm(m.end, zone),
             link: m.url.clone(),
             // Rounded up, so a meeting 30 s away is "in 1 min", never "in 0 min".
-            starts_in_min: (Some(i) == next).then(|| ((m.start - now).whole_seconds() + 59) / 60),
+            starts_in_min: (Some(i) == next).then_some(((m.start - now).whole_seconds() + 59) / 60),
             now: m.start <= now && now < m.end,
             past: m.end <= now,
         })
