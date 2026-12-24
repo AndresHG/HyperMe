@@ -47,7 +47,7 @@ Given to the coordinator, who passed them on. They answer the questions of the n
 - **Q-4, one step of his before Claude Code starts:** fine. "Cuando la tarea sea complicada que pregunte si la queremos lanzar".
 - **Q-1, stages A and B of the model test, at most 15 USD:** yes, on the understanding that it is paid "principalmente con los créditos de
   Anthropic", which he asked to have confirmed. The split is in the note, 6.3, each maker on its own API (R-51); the part paid to others waits for his word. He starts the run.
-- **Q-7, meeting notes:** not asked yet. May Hyper read the notes of his meetings to answer him? It would send what other people said to the agent's model. Until he says yes it does not read them.
+- **Q-7, meeting notes:** not asked yet. May Hyper read the notes of his meetings to answer him? It would send what other people said to the agent's model. Until he says yes it does not read them, nor through a connector he adds that serves meeting notes (slice 8b).
 - **Q-2, cost and time of a request:** not decided. He decides with the test's results; 5 cents and 12 s are marks of the test and nothing more.
 
 **Told with the plan before his go-ahead, as the coordinator passed it on:** no web search comes from a request that read any of his things (Q-3).
@@ -112,8 +112,8 @@ its source and its label.
 - **R-2a.** A spoken question ("¿cuándo …?") goes straight to Chat today and never meets a Commands model. Where the door is open it goes through the router first, as a typed one
   already does, and `answer` sends it on to Chat; a router that fails, runs late, reads it as dictation or has its reply refused sends it to Chat too, never to an error or to "Didn't understand". A whole day question still needs no model. This is one more
   request for each spoken question, about 1.3 s with Haiku, only with the switch on. Stage A times it. If it is felt, the router and Chat are asked at the same time.
-- **R-3.** `answer` is for general knowledge and for the day's titles and times. `work_it_out` is for what needs his mail, other days, people, tickets or
-  notes, for more than one step, for two things asked at once, and for something to be done that no command does. The two descriptions say so, and the bench measures it. The web joins the
+- **R-3.** `answer` is for general knowledge and for the day's titles and times. `work_it_out` is for what needs his mail, other days, people or
+  tickets, for more than one step, for two things asked at once, and for something to be done that no command does. The two descriptions say so, and the bench measures it. The web joins the
   description only with slice 11; until then those questions stay with `answer`, as today. In the same way it names only what Hyper can do already: in slice 1, questions about
   his calendar on other days; mail and to-dos with slice 6; changes with slice 7. So no command that works today is lost to an agent that cannot do it yet.
 - **R-4.** The door exists only where the Commands model has a score. On the split path (today's free default) an unclear answer and a plain dictation
@@ -149,7 +149,7 @@ its source and its label.
 - **R-17.** A tool is a read for the agent only if HyperMe's own preset lists it as one and no `[[actions]]` entry names it. A user's switch can take a
   read away and never make one: `create_draft` set to Read is still a change. For a connector the user added, he
   marks each tool "only looks"; what the server says about itself never counts for more.
-- **R-18.** What it reads goes to the model provider set for the agent, for this request, and to nobody else, except as R-19 says.
+- **R-18.** What it reads goes to the model provider set for the agent, for this request and its follow-ups, and to nobody else, except as R-19 says.
   A log line holds tool names, counts, times and codes.
 - **R-19.** A read's arguments also leave the Mac. Once a request holds text from one source, the arguments of a read on another source pass
   one check, in code. Words he said in this request always pass. Of the rest: no 20 characters copied from what was read, no address, phone or key found in it,
@@ -383,7 +383,7 @@ The switch stays off until the gate's week (R-48).
 
 | Where | Today | Proposed |
 | --- | --- | --- |
-| `CLAUDE.md`, privacy boundary | Calendar and mail go to his model only for a briefing, summary, triage, question or reply draft; meeting text only to the cleanup and notes providers | Added: what Hyper reads for a request no command does, from anything connected (calendar, mail, to-dos, tickets, knowledge base; not meeting notes, Q-7), may go to the model set for the agent, with the limits of R-18, R-19 and R-25 (his "Todo lo conectado"). The wording is the file's own |
+| `CLAUDE.md`, privacy boundary | Calendar and mail go to his model only for a briefing, summary, triage, question or reply draft; meeting text only to the cleanup and notes providers | Added: what Hyper reads for a request no command does, from anything connected (calendar, mail, to-dos, tickets, knowledge base; not meeting notes, Q-7), may go to the model set for the agent, with the limits of R-18, R-19, R-24, R-25 and R-27 (his "Todo lo conectado"). The wording is the file's own |
 | His "Hyper, …" always tries | It says "Didn't understand" | It tries where the Commands model has a measured score. On the free default, and on Luna until it has one, all stays as today, except handing over by name |
 | "Asked for directly, it goes without asking" | His decision of 24 December | Kept when the request **opens** with it ("Hyper, pásale a Claude Code que …"). Said at the end ("… y pásaselo a Claude Code"), Hyper asks first, so that a reminder or a ticket that names Claude never opens it. Accepted on 24 December (Q-4) |
 | Questions about his own things | Go to Chat, which answers in one or two seconds and cannot look them up | Go to Hyper, which takes several seconds and shows each step |
