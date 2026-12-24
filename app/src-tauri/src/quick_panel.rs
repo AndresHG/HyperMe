@@ -526,15 +526,6 @@ pub fn ask_enter(
     }
 }
 
-/// #1329: whether Esc in the box also cancels the dictation its microphone started (`mic`), with
-/// the box at `phase`: also from the click until the box is told that it listens, as the web
-/// box's Esc does; not once its words are written.
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-pub fn esc_cancels(phase: panel_chat::Phase, mic: bool) -> bool {
-    use panel_chat::Phase;
-    mic && matches!(phase, Phase::Idle | Phase::Listening)
-}
-
 /// One display frame at 60 Hz: a streaming answer is drawn at most once in this long (AC-10).
 pub const FRAME_MS: u64 = 16;
 
@@ -836,11 +827,9 @@ pub enum Then {
     /// A click on the box's microphone (spec 391 R-16, #1329): a dictation starts into the box,
     /// or the one it started ends; the runtime decides (`ask_mic`), as for the web box's.
     Dictate,
-    /// Esc while the box's dictation listens: it is cancelled, and the keyboard goes back as
-    /// with [`Then::Escape`] (`QuickSheet.svelte`'s Esc); a second Esc closes the panel.
-    CancelDictation,
-    /// Esc in the box otherwise: the keyboard goes back, the text kept, and the panel keys are
-    /// held again, so a second Esc closes (5.4).
+    /// Esc in the box: a dictation into it is cancelled, whatever its phase, and the keyboard goes
+    /// back, as `QuickSheet.svelte`'s Esc does. The text is kept and the panel keys are held
+    /// again, so a second Esc closes (5.4).
     Escape,
     /// ⌘↑ with no row of its own selected, or the header's "Open in HyperMe" and "n more in
     /// HyperMe": Home at the tab's place (spec 391 R-27; [`pop_out_to`]).
@@ -1311,11 +1300,6 @@ impl Panel {
             }
             PanelEvent::AskSubmit(submit) => {
                 self.submit(submit, (todo, dictations, chat), now_ms, renderer)
-            }
-            // 5.4, 7.6: Esc while the box's dictation listens cancels it before the keyboard goes
-            // back; otherwise the keyboard goes back. The text is kept either way.
-            PanelEvent::AskEscape if chat.ask.phase == panel_chat::Phase::Listening => {
-                Then::CancelDictation
             }
             PanelEvent::AskEscape => Then::Escape,
             PanelEvent::AskRelease => Then::Release,
@@ -3237,16 +3221,9 @@ pub mod mac {
                     ask_status(app, why, true);
                 }
             }
-            // `QuickSheet.svelte`'s Esc: the dictation is cancelled, then the keyboard goes back.
-            Then::CancelDictation => {
-                let _ = crate::runtime::ask_mic(app, true);
-                crate::runtime::ask_release(app, true);
-            }
             Then::Escape => {
-                let phase = todo().chat.ask.phase;
-                if super::esc_cancels(phase, crate::runtime::mic_dictates(app)) {
-                    let _ = crate::runtime::ask_mic(app, true);
-                }
+                // Nothing is cancelled when no dictation is the box's own.
+                let _ = crate::runtime::ask_mic(app, true);
                 crate::runtime::ask_release(app, true);
             }
             Then::PopOut => {

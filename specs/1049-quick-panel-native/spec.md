@@ -282,7 +282,8 @@ them (the highlight fades in 120 ms and "Click to choose" shows). Also:
   clamped to its last row, as today (`QuickSheet.svelte:184`). The selection is Rust's; hover is
   Swift's and never moves the selection.
 - Esc in the ask box first lets the keyboard go back to the app that had it, keeping the text. A
-  second Esc closes the panel (as today, `QuickSheet.svelte:383` and `:267`).
+  second Esc closes the panel (as today, `QuickSheet.svelte:383` and `:267`). A dictation into the
+  box is cancelled by that first Esc in every phase, "Writing…" included, as in the web box.
 - *(Q-6, accepted)* Tab does nothing in the panel: there is no chain of focus stops. ⌘1 to ⌘3 and ⌘↑
   also work while the ask box has the cursor.
 - If the panel stops being key some other way (⌘Tab), the box lets go too.
@@ -491,9 +492,9 @@ unless replaced here (section 12).
   The way back is one switch, read once when the app starts: with `HYPERME_NATIVE_PANEL=0`, and only
   that value, a click on Hyper and ⌥Space open the web sheet and a drag closes it, as before slice 2.
   For the installed app: quit it, then `open --env HYPERME_NATIVE_PANEL=0 -a HyperMe`; it lasts until
-  the app next starts. Hyper's place and the panel's remembered size are kept either way. Where the
-  native bubble could not be built the web sheet opens, so nobody is left with no panel. The switch
-  goes with the web sheet in 0.3.6 (R-17). *(Coordinator, 24 December 2026; until 0.3.5 the panel was
+  you quit and open the app yourself; a restart by the app itself keeps it. Hyper's place and the
+  panel's remembered size are kept either way. Where the native bubble could not be built the web
+  sheet opens, so nobody is left with no panel. The switch goes with the web sheet in 0.3.6 (R-17). *(Coordinator, 24 December 2026; until 0.3.5 the panel was
   on only with the value `1`.)*
 
 ### Budgets
@@ -660,7 +661,7 @@ before the web sheet is removed (R-14a), in the slice that builds its tab:
 | Selection: none on open, ↑ ↓ clamp, kept at the same place when rows change | `:54`, `:184`, `:257` | `sheet_panel`, selection | 3 |
 | The note line: the GitHub offer, a red error on up to two lines | the page's `note` | the model's `note` field | 3 |
 | ↵ in the ask box: waits during "Writing…" or a running question, a held ↵ counts once, ↵ while listening ends the dictation | the page's ask phases | `ask_box.rs` | 5 |
-| Esc while listening cancels the dictation before anything closes | `:268` | `ask_box.rs` | 5 |
+| Esc cancels the box's dictation, listening or writing, before anything closes | `:268` | `ask_box.rs` | 5 |
 | Esc in the box lets the keyboard go; a second Esc closes | `:383`, `:267` | `sheet_panel` | 5 |
 | Chat: the thread shown, New, "Older chats in HyperMe" | `:541`, `:542` | the model | 5 |
 | Dictations: copy, ⌘↵ paste again, Retry | `:220`, `:557` | intents to `home_copy`, `home_paste`, `home_retry` | 4 |
@@ -819,7 +820,7 @@ it. The live drag never shrinks the panel, so its place while it shrinks is held
   its answer on the Chat tab, at most one update per frame; "Hyper, add a task …" closes the panel
   and shows the task card beside Hyper; a scripted dictation while the box has the cursor puts its
   words in the box at the caret, with "Listening…" then "Writing…" under it, and ↵ during "Writing…"
-  sends nothing; Esc while listening cancels it and nothing lands; a link in an answer opens
+  sends nothing; Esc while listening, or while writing, cancels it and nothing lands; a link in an answer opens
   through `chat_open_link` (the rig records the URL); a letter typed right after ↵ stays alone in
   the box, and no letter or dictated word is lost when they cross (#1176). [check:
   e2e::panel_letter_after_return, QuickPanelTests::testNoWordIsLostOrDoubledWhateverArrivesLate,
@@ -892,7 +893,8 @@ it. The live drag never shrinks the panel, so its place while it shrinks is held
   where they check the web sheet itself. Key-down to recording in the nightly budget report is no
   worse than before. [check: quick_panel::tests::only_0_brings_the_web_sheet_back,
   e2e::no_web_sheet_with_the_native_panel, e2e::web_sheet_keeps_its_tab_and_waiting,
-  e2e::panel_after_an_update_from_0_3_4, live::budgets]
+  e2e::panel_after_an_update_from_0_3_4, e2e::the_old_panel_opens_on_the_installed_app,
+  live::budgets]
 - AC-16a (R-17; 0.3.6, #1379): no `QuickSheet.svelte`, `sheet-key` or `ask-*` event remains in the
   web page and no `HYPERME_NATIVE_PANEL` in the code, the rig or the workflows, while `.sheet-frame`
   and the Draft panel's tests still pass. [job: web sheet removed]

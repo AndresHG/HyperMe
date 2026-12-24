@@ -3869,11 +3869,6 @@ pub fn dictation_busy(app: &AppHandle) -> bool {
     shared.busy || shared.panel.box_mic
 }
 
-/// The dictation the box's microphone started is not over (#1329).
-pub fn mic_dictates(app: &AppHandle) -> bool {
-    lock(app).panel.box_mic
-}
-
 /// A click on the ask box's microphone (spec 391, R-16, R-23): on the open sheet with nothing
 /// running, the box takes the cursor and a dictation starts into it, sent where the hotkey's
 /// key-down goes; a second click sends the key-up, as releasing the key would. `cancel` (Esc in
