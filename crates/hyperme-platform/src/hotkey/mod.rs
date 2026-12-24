@@ -8,6 +8,8 @@
 #[cfg(target_os = "macos")]
 pub mod macos;
 
+use std::time::{Duration, Instant};
+
 use hyperme_core::config::{Hotkey, Modifier};
 use hyperme_core::dictation::Event;
 use hyperme_core::traits::{Error, ErrorKind};
@@ -247,4 +249,68 @@ pub fn keycode_named(name: &str) -> Option<u16> {
         ("f12", 0x6F),
     ];
     KEYS.iter().find(|(n, _)| *n == name).map(|(_, code)| *code)
+}
+
+/// Sends `event`, and after a key-down, when its key was pressed (#1224 AC-10). The press time is
+/// read only once the key-down is on its way, so it adds nothing before the microphone starts.
+pub fn deliver(
+    event: Event,
+    pressed: impl FnOnce() -> Option<Instant>,
+    mut send: impl FnMut(Event),
+) {
+    let down = event == Event::KeyDown;
+    send(event);
+    if down && let Some(at) = pressed() {
+        send(Event::PressedAt(at));
+    }
+}
+
+/// The moment of an event the system stamped `stamp`, in nanoseconds on the clock that reads
+/// `now_ns` at `now`. `None` without a stamp (0) or for one still to come: no time rather than a
+/// wrong one.
+pub fn pressed_at(stamp: u64, now_ns: u64, now: Instant) -> Option<Instant> {
+    if stamp == 0 {
+        return None;
+    }
+    now.checked_sub(Duration::from_nanos(now_ns.checked_sub(stamp)?))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::RefCell;
+
+    use super::*;
+
+    /// #1224 AC-10: the key-down is sent before the press time is even read; other events and a
+    /// press with no stamp send nothing more.
+    #[test]
+    fn the_key_down_never_waits_for_its_press_time() {
+        let at = Instant::now();
+        let sent = RefCell::new(Vec::new());
+        let read = || {
+            assert_eq!(*sent.borrow(), [Event::KeyDown], "read before the key-down");
+            Some(at)
+        };
+        deliver(Event::KeyDown, read, |e| sent.borrow_mut().push(e));
+        assert_eq!(*sent.borrow(), [Event::KeyDown, Event::PressedAt(at)]);
+
+        sent.borrow_mut().clear();
+        deliver(Event::KeyDown, || None, |e| sent.borrow_mut().push(e));
+        deliver(
+            Event::KeyUp,
+            || panic!("a key-up has no press time"),
+            |e| sent.borrow_mut().push(e),
+        );
+        assert_eq!(*sent.borrow(), [Event::KeyDown, Event::KeyUp]);
+    }
+
+    /// #1224 AC-10: a stamp 43 ms old is 43 ms before now; no stamp or a later one is no time.
+    #[test]
+    fn a_press_is_placed_by_its_stamp() {
+        let now = Instant::now();
+        let at = pressed_at(957_000_000, 1_000_000_000, now).unwrap();
+        assert_eq!(now - at, Duration::from_millis(43));
+        assert_eq!(pressed_at(0, 1_000_000_000, now), None);
+        assert_eq!(pressed_at(1_000_000_001, 1_000_000_000, now), None);
+    }
 }

@@ -552,6 +552,19 @@ fn a_search_in_the_folder_of_a_secret_is_refused() {
     }
 }
 
+/// AC-15: one letter names no secret, and a whole name is no other that only starts so.
+#[test]
+fn a_pattern_that_names_no_secret_is_allowed() {
+    let policy = policy_with(&["contrase\u{f1}as*"]);
+    for pattern in ["s*", "i*", "contrase\u{f1}"] {
+        assert_eq!(
+            run(&policy, "Glob", json!({ "pattern": pattern })),
+            Decision::Allow,
+            "{pattern}"
+        );
+    }
+}
+
 /// R-15: a name is one name however its accent is written, as on the Mac's disk.
 #[test]
 fn an_accent_written_in_two_parts_is_the_same_name() {
@@ -758,6 +771,25 @@ fn a_link_out_of_the_folder_or_to_a_secret_is_refused() {
     );
 }
 
+/// AC-15: a path below a folder named as a secret is refused however deep it goes; one written
+/// from the root is not refused for a folder above the project (`/private/tmp` for `/tmp`).
+#[test]
+fn a_written_path_is_judged_from_where_it_starts() {
+    for (path, decision) in [
+        ("secrets/a/b/c.md", Decision::Refuse(Refusal::SecretFile)),
+        ("/other/secrets/work/sample/c.md", Decision::Allow),
+        ("/other/.git/config", Decision::Refuse(Refusal::SecretFile)),
+    ] {
+        let input = json!({"file_path": path});
+        let links = [(path, "/work/sample/c.md")];
+        assert_eq!(
+            decide_linked(&policy(), "Read", &input, &Seen::default(), &links),
+            decision,
+            "{path}"
+        );
+    }
+}
+
 /// AC-17, R-13c, R-29: a question and an unknown tool are asked, five times at most.
 #[test]
 fn asks_stop_at_the_cap() {
@@ -793,6 +825,11 @@ fn a_result_from_a_secret_file_is_seen() {
         ("Grep", &content, "conf/.env-2-KEY=1:2"),
         ("Grep", &content, "credentials:3:x"),
         ("Grep", &files, "Found 1 file\ndeep/server.pem"),
+        // Finder's `Q1/Q2` is `Q1:Q2` on the disk.
+        ("Grep", &content, "Q1:Q2/.env:3:KEY=1"),
+        ("Grep", &content, "Q1:Q2/.env-2-KEY=1"),
+        ("Grep", &files, "Q1:Q2/.env"),
+        ("Grep", &files, "Q1:Q2/.env:4"),
     ] {
         assert!(shows_secret(&policy, name, input, result), "{result}");
     }
@@ -805,6 +842,12 @@ fn a_result_from_a_secret_file_is_seen() {
         ("Grep", &content, "README.md:3:copy it to .env: then run"),
         ("Grep", &content, "12:credentials: none"),
         ("Grep", &content, "secrets.toml: put them here"),
+        (
+            "Grep",
+            &content,
+            "CHANGELOG.md:12:Removed config/.env on 2026-12-24",
+        ),
+        ("Grep", &content, "app.log:3:GET /.git/config at 10:30:00"),
         ("Grep", &files, "No files found"),
     ] {
         assert!(!shows_secret(&policy, name, input, result), "{result}");
@@ -904,16 +947,15 @@ fn a_star_does_not_hide_a_secrets_name() {
 /// through a link to that folder.
 #[test]
 fn a_search_reaches_no_secret_by_leaving_the_pattern_open() {
-    for glob in ["", " ", ",", "{}", "!HEAD", "HEAD !x"] {
-        assert_eq!(
-            run(
-                &policy(),
-                "Grep",
-                json!({"pattern": "x", "path": ".git", "glob": glob})
-            ),
-            Decision::Refuse(Refusal::SecretFile),
-            "{glob:?}"
-        );
+    for path in [".git", ".docker"] {
+        for glob in ["", " ", ",", "{}", "!HEAD", "HEAD !x"] {
+            let input = json!({"pattern": "x", "path": path, "glob": glob});
+            assert_eq!(
+                run(&policy(), "Grep", input),
+                Decision::Refuse(Refusal::SecretFile),
+                "{path} {glob:?}"
+            );
+        }
     }
     let links = [
         ("gitlink", "/work/sample/.git"),
@@ -1146,6 +1188,15 @@ fn a_link_with_a_space_in_a_list_is_looked_up() {
             );
         }
     }
+}
+
+/// AC-15: a `[` in the middle of a name opens a set, not a secret's name.
+#[test]
+fn a_set_of_letters_in_an_ordinary_name_is_searched() {
+    assert_eq!(
+        run(&policy(), "Glob", json!({"pattern": "a[0-9].md"})),
+        Decision::Allow
+    );
 }
 
 /// AC-15: `@(..)` is `..` to some searches, and `type` is a word.

@@ -65,7 +65,7 @@
   });
 </script>
 
-<section id="home" aria-labelledby="greeting">
+<section id="page-home" aria-labelledby="greeting">
   <header>
     <div>
       <h1 id="greeting">{hello}</h1>

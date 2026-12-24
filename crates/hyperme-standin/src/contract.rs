@@ -18,7 +18,7 @@ use hyperme_core::deep::run::{
 };
 use hyperme_core::deep::web::Carried;
 use hyperme_platform::agent::checked::{Checked, OURS};
-use hyperme_platform::agent::{Say, drive};
+use hyperme_platform::agent::{Say, ask, drive};
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::sync::mpsc;
@@ -566,20 +566,23 @@ fn open_turns(place: &Place) -> Vec<Turn> {
 
 /// The version the program says it is, asked in the same empty home.
 async fn version(program: &Path, place: &Place) -> String {
-    let asked = tokio::process::Command::new(program)
-        .arg("--version")
-        .env_clear()
-        .env("HOME", place.at("home"))
-        .env("PATH", "/usr/bin:/bin")
-        .env("DISABLE_AUTOUPDATER", "1")
-        .stdin(std::process::Stdio::null())
-        .kill_on_drop(true)
-        .output();
-    let said = tokio::time::timeout(LIMIT, asked).await;
-    let said = said.ok().and_then(Result::ok).map(|out| out.stdout);
-    let said = String::from_utf8(said.unwrap_or_default()).unwrap_or_default();
-    let first = said.split_whitespace().next().unwrap_or_default();
-    first.to_owned()
+    let home = place.at("home");
+    let env = [
+        ("HOME", home.display().to_string()),
+        ("PATH", "/usr/bin:/bin".to_owned()),
+        ("DISABLE_AUTOUPDATER", "1".to_owned()),
+    ];
+    let command = Command {
+        program: program.to_owned(),
+        args: vec!["--version".to_owned()],
+        env: env.map(|(name, value)| (name.to_owned(), value)).into(),
+        folder: home,
+    };
+    let said = ask(&command, LIMIT, &place.at("process"))
+        .await
+        .unwrap_or_default();
+    let first = said.first().and_then(|line| line.split_whitespace().next());
+    first.unwrap_or_default().to_owned()
 }
 
 /// The invented home, project and outside folder.

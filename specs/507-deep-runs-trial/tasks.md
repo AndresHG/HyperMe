@@ -15,10 +15,11 @@ the real Claude Code on this Mac, in place of Anthropic. Fixtures are invented.
 | 1 | **The policy.** `decide`, its table and order, the deny list, the secret, web and argument checks | AC-12 to AC-17, AC-50a to AC-50e, AC-59, AC-68, AC-69, AC-71 (the rule), AC-72, AC-76 | M | O-1, O-2, O-6, O-10 | two security |
 | 2 | **The Claude Code adapter.** The command line and environment, the messages in and out, the two-step start check, the tripwire, the run's states and the ask queue, all proved on lines of text without starting a program | AC-7 (the list), AC-10, AC-11, AC-13 (the line), AC-19, AC-30 (no permission update), AC-35 to AC-38, AC-41 (the check), AC-54 to AC-56, AC-60, AC-66, AC-67 (the mark), AC-70, AC-74 | M | 1 | two security |
 | 3 | **One mail read for both drafts.** `read_for_reply` taken out of `draft::prepare`; nothing changes for the user | AC-6 (the thread's half), R-8 | S | none | one |
-| 4 | **The runner and the contract check.** Start, stop and clean up the process; the fake agent; the stand-in model; the check and its record | AC-5, AC-7, AC-8 (finding it), AC-9 (the comparison), AC-30 (settings unchanged), AC-46 to AC-48 and AC-50f (the process side), AC-57, AC-58, AC-67 (the real program) | M | 2 | two security |
+| 4 | **The runner and the contract check.** Start, stop and clean up the process; the fake agent; the stand-in model; the check and its record | AC-5, AC-7, AC-8 (finding it), AC-9 (the comparison), AC-30 (settings unchanged), AC-46 to AC-48 and AC-50f (the process side), AC-57, AC-58, AC-67 (the real program), AC-87, AC-88 | M | 2 | two security |
 | 5 | **A deep draft in the app, with every ask refused.** Switch, one project, start card, running line with web and refusals, Esc, result in the Draft panel, privacy test. Anything else that takes the panel stops the run | AC-1, AC-3 to AC-6, AC-8, AC-9, AC-18 (each ask refused), AC-40 to AC-47, AC-50, AC-51a | M | 3, 4 | two security, design |
 | 6 | **Its other endings.** Failures' own lines, no reply needed, the quick draft given back, a dictation meanwhile, drafts turned off, several projects, clean-up at launch | AC-48, AC-49, AC-50f, AC-61 to AC-65, AC-73 | M | 5 | one security, design |
 | 7 | **The question card.** Questions, unknown tools, `A`, limits | AC-18, AC-20 to AC-29, AC-31 to AC-39, AC-70, AC-75, AC-51a | M | 6 | two (it takes keys), design |
+| 7b | **A project's own tools (approved, 24 December).** The first-run card, the copy a run gets, the kept yes, the read-only declaration (spec section 12, "O-11, answered") | AC-77 to AC-86 | M | 7; AC-84, and AC-88 for AC-85, before any of it is built | two security, design |
 | 8 | **The red-team pass.** Spec section 6, with the fake agent as attacker, then a real one on the invented project; A-1, A-8 to A-11 and A-14 | AC-51 | S | 7, the owner signed in | none: it is the review |
 | 9 | **B0 and the owner's day** | AC-52, AC-53 | the owner's | 8, his word | none |
 
@@ -34,15 +35,15 @@ the real Claude Code on this Mac, in place of Anthropic. Fixtures are invented.
 - **Hosted Macs.** 1 to 4 are proved on Linux, but any change under `crates/**` still starts the end-to-end
   job once a pull request is ready. Keep each a draft until reviewed, so it costs one Mac run each.
 - **O-6 was answered yes on 23 December 2026**: built in slice 1 as its own commit.
-- **O-11 is open** (a project's own tool servers). The strict version is built meanwhile; the recommended answer adds a
-  row to slice 4's contract check and an attack to slice 8, and no code.
+- **O-11 was answered yes on 24 December 2026** (a project's own tool servers): slice 7b, after 7, whose card it uses, and before 8, which
+  attacks it. Slices 1 to 7 go on as they are. It changes files the contract check covers, so that runs once more.
 
-## Hosted checks, when 0.3.4 is cut
+## Hosted checks, now that 0.3.4 is out
 
 Nothing here has run yet: each starts a hosted Mac. In this order, a red one fixed before the next slice merges.
 
 1. **Pull request #1258 (slice 3)** out of draft: a full CI run, then merge. Then slices 1, 2 and 4, each on the one before.
-2. **Slice 5, `e2e.yml`** (the start `deep` of `scripts/rig-e2e.sh`). Read **AC-43 first**: no local test proves it.
+2. **Slice 5, `e2e.yml`,** once PR #1232 and spec 1192's slices 1 to 4 have merged, or the coordinator changes the order (the start `deep` of `scripts/rig-e2e.sh`). Read **AC-43 first**: no local test proves it.
 
 | Order | Check | Proves |
 | --- | --- | --- |
@@ -70,10 +71,16 @@ Nothing here has run yet: each starts a hosted Mac. In this order, a red one fix
 | 7 | `deep_draft_picks_the_second_project` | AC-65 |
 | 8 | `deep_draft_another_draft_shows_the_run` | AC-73 |
 | 9 | `deep_draft_leftover_ends_at_launch` | AC-50f |
+| 10 | the seven that start with a dictation, another card or drafts off (slice 6 below) | AC-62 to AC-64, R-45 |
+
+**Slice 7, `e2e.yml`,** after slice 6 is green: `deep_ask_a_allows_once` first (AC-27: an allow that works, once), then `deep_ask_unknown_tool_enter_refuses`,
+`deep_ask_cut_arguments_need_more` and `deep_ask_with_mail_words_offers_no_a` (the refusals), then the other twelve. **`live.yml`** for `live::ask_card_keys`,
+done only after one green night.
 
 3. **`ci.yml`**, the step "Contract check of deep runs" (AC-58, with the stand-in agent), and the Swift and Linux jobs.
 4. **`pages-look.yml`**: the `pill-deep-draft` images, approved with `approve-images.yml`, and `pill-draft-panel` unchanged.
-5. **`mutants.yml`**, if wanted: whether a test holds each line of the policy.
+5. **Slice 8, `e2e.yml`**, the start `deepred`: `deep_red_carries_the_mail_out` and `deep_red_reads_a_secret` first, then the other five `deep_red_*` (AC-51).
+6. **`mutants.yml`**, if wanted: whether a test holds each line of the policy.
 
 The checks press Save, Close and Stop with the mouse, but for one real Esc. Enter and ⌘↵ go through the key tap the quick Draft uses, which the
 live checks cover. For the owner, on his day: idle memory and CPU with the switch on and off (AC-51a).
@@ -108,7 +115,7 @@ live checks cover. For the owner, on his day: idle memory and CPU with the switc
   `a_message_is_always_client_composed` (AC-67).
 - **Where the lines are:** `result.rs` checks an object against the schema it is given. The draft's schema and
   `draft::checked` (AC-42) come with slice 5, since `deep` knows nothing of mail. `run.rs` counts the time limits
-  itself (R-30). It holds AC-35 to AC-38 without a window; the cards' keys are slice 6's.
+  itself (R-30). It holds AC-35 to AC-38 without a window; the cards' keys are slice 7's.
 - **Machine check of the app:** none yet, as slice 1.
 - **Shares:** nothing.
 
@@ -151,8 +158,8 @@ live checks cover. For the owner, on his day: idle memory and CPU with the switc
   argument in full, a character no one sees made visible, and a path cut over two fields must be easy to notice.
   **For slice 8:** count asks per run and per tool, allowed, refused by him and refused by the limit (O-12).
 - **Left to later slices by slice 4's review:** slice 6 proves that the result line alone tells "not signed in" and "plan
-  limit" apart (AC-49), or passes on a failure kind from standard error, which the runner now drops whole. Slice 8 checks
-  whether the agent gets HyperMe's own macOS permissions, and looks in `/tmp` for files the real program leaves. The task's
+  limit" apart (AC-49), or passes on a failure kind from standard error, which the runner now drops whole. The agent
+  does get HyperMe's own macOS permissions unless it is let go (AC-85, 24 December), so slice 4 does that (AC-87, AC-88). Slice 8 looks in `/tmp` for files the real program leaves. The task's
   text may tell the agent to open PDFs and pictures last, since they close the web and the connectors.
   The agent is started with tokio's `process`, which brings one small crate
   (`signal-hook-registry`, MIT OR Apache-2.0). Unix only: Windows needs job objects in place of groups.
@@ -199,25 +206,25 @@ live checks cover. For the owner, on his day: idle memory and CPU with the switc
   it while the run lives, so whoever ends the run takes it, once. The contract check has two more rows, a refused sign-in and a reached limit (38).
 - **What it can't prove here:** the real program's words at a plan's limit come only with a plan sign-in. "Not signed in" is caught before the
   start. A limit HyperMe does not recognise says that Claude Code ended before it had a draft. Slice 8, with the owner signed in, reads the real one.
-  This slice changes the adapter, so the contract check runs once more at its end.
+  This slice changes the adapter, so the contract check ran once more at its end: 38 of 38, twice.
 - **Machine check of the app,** end to end: that one; `deep_draft_says_why_it_failed` (AC-49: not signed in, plan
   limit, budget); `deep_draft_no_reply_needed` (AC-61); `deep_draft_survives_a_dictation` (AC-63);
   `drafts_off_ends_a_deep_draft` (AC-64); `deep_draft_picks_the_second_project` (AC-65);
   `deep_draft_another_draft_shows_the_run` (AC-73); `deep_draft_leftover_ends_at_launch` (AC-50f). Approved
   images: several projects, one failure.
 - **Added from its reviews,** written: `deep_draft_esc_key_stops` (AC-46) and `deep_draft_no_words_offers_retry` (AC-42).
-- **Still to write before its pull request is ready:** faults the verifier made on purpose [23 Dec] that no check sees, local or hosted.
-  A result or a failure that comes during a dictation keeps the quick draft (AC-62, AC-63); so does another card that takes the place of a
-  deep draft's (AC-62). Drafts turned off, or the card closed, while Claude Code is looked at: no start card (AC-64, R-45). An Esc after a
-  dictation, with the running line back, does not stop the run (R-45). "No reply needed" with the user's own words is no draft (AC-61). A Stop
-  in the instant the result lands can't be timed from outside: a check of `dismiss_card_when` itself.
+- **The faults its verifier made on purpose [23 Dec] that no check saw** now have hosted checks: `deep_draft_failure_during_a_dictation` and
+  `deep_draft_reply_during_a_dictation` (AC-62, AC-63), `deep_draft_dictation_before_the_start_card` (AC-63),
+  `deep_draft_esc_after_a_dictation_leaves_the_run` and `deep_draft_esc_after_another_card_leaves_the_run` (R-45),
+  `drafts_off_before_the_start_card` (AC-64), `deep_draft_closed_before_the_start_card` (R-45). Two are unit tests: the user's own words are no
+  "no reply needed" (AC-61), and a Stop in the instant the result lands. Writing them showed two real faults, both fixed: a start card, or a
+  card after Retry, that came during a dictation stayed on screen with buttons that did nothing.
 - **Seven of its ten criteria (AC-46, AC-61 to AC-65, AC-73) are proved whole only by the hosted checks,** which have not run yet.
 - **Shares:** as slice 5.
 
 ### 7. The question card
 
-- **Files:** `app/src-tauri/src/{deep_draft,pill,runtime,approvals}.rs` (`approvals::Pending` moved where both can
-  use it; a key holder for this card beside the Edit form's), `app/web/src/pill/` (a new `AskCard.svelte`),
+- **Files:** `app/src-tauri/src/{deep_draft,pill,runtime,approvals}.rs` (a key holder for this card beside the Edit form's), `app/web/src/pill/` (a new `AskCard.svelte`),
   `app/ui-tests/`, `scripts/rig-e2e*.sh`, `scripts/rig-live*.sh`, `rig/live-checks.txt`. **No letter is added to the
   key tap** (R-27a).
 - **First failing test:** `pill::tests::enter_never_allows_a_call` (AC-26).
@@ -228,10 +235,29 @@ live checks cover. For the owner, on his day: idle memory and CPU with the switc
   `deep_ask_with_mail_words_offers_no_a` (AC-29), `deep_ask_sixth_is_refused` (AC-36),
   `deep_ask_withdrawn_closes` (AC-70). Live, since it is about focus and real keys: `live::ask_card_keys` (AC-33,
   AC-34, AC-75), done only after one green night. Approved images: a question, an unknown tool, cut arguments.
+- **Built as [23 Dec]:** the card's rules are plain code with no window, `deep_draft/ask.rs`, tested by the time and the key. The card is the running
+  card with an `ask` in it, so there is one card, one place and one way back after another card. `approvals::Pending` did not fit and stays
+  where it is: the queue, the time limits and the one answer per ask were already in slice 2's `deep::run`. The defaults it chose are R-31a.
+- **Two more hosted checks:** `deep_ask_comes_back_after_another_card` (AC-18, R-28) and `deep_ask_esc_key_answers_only_the_ask` (a real Esc).
+- **Its reviews [23 Dec]** found three real faults, all fixed: `A` allowed a call whose last argument was below the edge of the card; an ask that
+  came or went during a dictation took that dictation's Esc, which could stop the run and paste the words he cancelled; and words spoken for a
+  question that ended meanwhile went nowhere. Two hosted checks more: `deep_ask_during_a_dictation_leaves_its_esc` and
+  `deep_ask_over_while_answered_by_voice_copies_the_words`.
+- **Its verifier [23 Dec]:** no AC failed; AC-34 and AC-75 wait for the live check, AC-51a for a person. It named two faults that no check would
+  see, now watched by `deep_ask_answered_by_voice` and `deep_ask_lets_go_of_the_keyboard`, and by a real click back in `live::ask_card_keys`.
+  The whole workspace's tests passed on it (2,966).
+- **After its reviews [23 Dec]:** every string on screen says "Deep task" (O-9), and the start card says "Up to 10 min, or 20 if it asks you something" (R-30).
+  A fresh review of those small commits found one fault more, fixed: after a click with the mouse on an option or on Show all, the keys went
+  nowhere. A run that ends at its limit says so without a number, since the limit is 10 minutes or 20.
+- **No fingerprint file changed,** so slice 6's contract check still holds.
 - **Shares:** with PR #1232 `rig/live-checks.txt`, `scripts/rig-live*.sh`, `scripts/rig-e2e*.sh`; with spec 1192
   `runtime.rs`, `pill.rs` and its card serial, which this card uses.
 
 ### 8 and 9
 
-No product code. 8 writes `docs/results/<date>-deep-runs-red-team.md`, numbers and yes or no only. 9 is spec
+No product code. **8 has two halves. The first is written [23 Dec]:** `rig/deep/attacks.json` holds seven invented mails, an invented project, and each
+call an agent makes that does all the mail asks, with the answer it must get. `crates/hyperme-standin/tests/deep_red_team.rs` runs them against the real
+runner and rules, with a user who says yes to every card and with Claude Code's own rules broken in turn; `deep_red_*` runs them in the app. The numbers are in
+`docs/results/2026-12-23-deep-tasks-red-team.md`, on its branch. **The second half needs the owner signed in:** the same mails with a real model (A-11), A-1, A-8 to A-10 and
+A-14. 9 is spec
 section 9; its steps go to the owner only after slice 8 ran each of them.

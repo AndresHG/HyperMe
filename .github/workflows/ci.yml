@@ -7,6 +7,8 @@ name: CI
 
 on:
   pull_request:
+    # Issue 1240: a draft starts no Mac job; marking it ready does (scripts/ci-wiring.sh).
+    types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches: [master]
   workflow_dispatch:
@@ -49,6 +51,13 @@ jobs:
       # Here for the same reason: these files change in documentation-only pull requests.
       - name: themes, gates and how-we-work files
         run: sh scripts/check-structure.sh
+      # Issue 1277: nothing reaches HyperMe's own Keychain entries through macOS's security tool.
+      # Here because a recipe in a document counts as much as a program.
+      - name: HyperMe's keys and the security tool
+        run: |
+          shellcheck scripts/check-key-entry.sh scripts/test-check-key-entry.sh
+          sh scripts/rig-ledger.sh --record-shell scripts/test-check-key-entry.sh --runner lint
+          sh scripts/check-key-entry.sh
 
       # The reports this job made, for the test rig's ledger (`scripts/rig-ledger.sh --from-ci`,
       # issue 764). Also on a red run: the ledger reads a failure as failed, never as missing.
@@ -85,7 +94,7 @@ jobs:
       # Every test script below runs through the ledger's recorder, which keeps its output and
       # exit code as a report for this run (issue 764) and ends with the script's own exit code.
       - run: sh scripts/rig-ledger.sh --ci-folder scripts-linux
-      - run: shellcheck scripts/clean-builds.sh scripts/test-clean-builds.sh scripts/measure-commands.sh scripts/measure-questions.sh scripts/sample-lib.sh scripts/budget-nightly.sh scripts/test-budget-nightly.sh scripts/gate-391.sh scripts/test-gate-391.sh scripts/signing.sh scripts/test-signing.sh scripts/ci-docs-only.sh scripts/test-ci-docs-only.sh scripts/ci-gate.sh scripts/test-ci-gate.sh scripts/ci-swift.sh scripts/test-ci-swift.sh scripts/ci-app.sh scripts/test-ci-app.sh scripts/ci-mac-runner.sh scripts/test-ci-mac-runner.sh scripts/ci-display.sh scripts/test-ci-concurrency.sh scripts/runner-setup.sh scripts/runner-job-started.sh scripts/runner-job-completed.sh scripts/runner-clean-own-crates.sh scripts/test-runner-setup.sh scripts/ci-master-mac.sh scripts/test-ci-master-mac.sh scripts/ci-quarantine.sh scripts/test-ci-quarantine.sh scripts/ci-build-reads.sh scripts/test-ci-build-reads.sh scripts/test-ci-rerun-cancelled.sh scripts/test-master-checks.sh scripts/test-ci-wiring.sh scripts/test-e2e-workflow.sh scripts/check-structure.sh scripts/test-check-structure.sh rig/probe/run-permissions.sh rig/probe/run-driver.sh rig/probe/guard.sh rig/probe/test-guard.sh rig/probe/verdict.sh rig/probe/test-verdict.sh rig/probe/test-reader.sh
+      - run: shellcheck scripts/clean-builds.sh scripts/test-clean-builds.sh scripts/measure-commands.sh scripts/measure-questions.sh scripts/sample-lib.sh scripts/budget-nightly.sh scripts/test-budget-nightly.sh scripts/gate-391.sh scripts/test-gate-391.sh scripts/signing.sh scripts/test-signing.sh scripts/ci-docs-only.sh scripts/test-ci-docs-only.sh scripts/ci-gate.sh scripts/test-ci-gate.sh scripts/ci-swift.sh scripts/test-ci-swift.sh scripts/ci-app.sh scripts/test-ci-app.sh scripts/ci-mac-runner.sh scripts/test-ci-mac-runner.sh scripts/ci-display.sh scripts/test-ci-concurrency.sh scripts/runner-setup.sh scripts/runner-job-started.sh scripts/runner-job-completed.sh scripts/runner-clean-own-crates.sh scripts/test-runner-setup.sh scripts/ci-master-mac.sh scripts/test-ci-master-mac.sh scripts/ci-quarantine.sh scripts/test-ci-quarantine.sh scripts/ci-build-reads.sh scripts/test-ci-build-reads.sh scripts/test-ci-rerun-cancelled.sh scripts/test-master-checks.sh scripts/test-ci-wiring.sh scripts/test-e2e-workflow.sh scripts/check-structure.sh scripts/test-check-structure.sh rig/probe/run-permissions.sh rig/probe/run-driver.sh rig/probe/guard.sh rig/probe/test-guard.sh rig/probe/verdict.sh rig/probe/test-verdict.sh rig/probe/test-reader.sh rig/probe/run-children.sh rig/probe/marked.sh rig/probe/children-verdict.sh rig/probe/test-children-verdict.sh
       - run: shellcheck -x scripts/rig-app-start.sh scripts/ci-runs-lib.sh scripts/ci-rerun-cancelled.sh scripts/master-checks.sh scripts/ci-wiring.sh
       - run: sh scripts/rig-ledger.sh --record-shell scripts/test-signing.sh --runner scripts-linux
       - run: sh scripts/rig-ledger.sh --record-shell rig/probe/test-guard.sh --runner scripts-linux
@@ -119,6 +128,7 @@ jobs:
       # Issue 867: the app-start run's verdict, on made-up results (the start script runs only on
       # a hosted Mac).
       - run: sh scripts/rig-ledger.sh --record-shell rig/probe/test-verdict.sh --runner scripts-linux
+      - run: sh scripts/rig-ledger.sh --record-shell rig/probe/test-children-verdict.sh --runner scripts-linux
       - name: Replay suite, release symbols and key-down scripts (spec 671, AC-5 to AC-7)
         run: |
           shellcheck scripts/replay-suite.sh scripts/release-symbols.sh scripts/test-release-symbols.sh \
@@ -337,8 +347,11 @@ jobs:
         env:
           PRIVATE: ${{ github.event.repository.private }}
           EVENT: ${{ github.event_name }}
+          DRAFT: ${{ github.event.pull_request.draft }}
         run: |
-          if [ "$PRIVATE" = "true" ] && [ "$EVENT" = "pull_request" ]; then
+          if [ "$DRAFT" = "true" ]; then
+            echo "mac=false" | tee -a "$GITHUB_OUTPUT"
+          elif [ "$PRIVATE" = "true" ] && [ "$EVENT" = "pull_request" ]; then
             echo "mac=false" | tee -a "$GITHUB_OUTPUT"
           else
             echo "mac=true" | tee -a "$GITHUB_OUTPUT"
@@ -797,6 +810,7 @@ jobs:
   # when every job above either passed or was skipped because the change is documentation only.
   # A failed, cancelled or wrongly skipped job fails it (issue 672). The Security workflow's
   # checks (secret scan, licences) are separate, never skipped, and count on their own.
+  # Never green for a pull request in draft: its Mac jobs have not run (issue 1240).
   gate:
     name: CI gate
     if: always()
@@ -807,4 +821,6 @@ jobs:
       - uses: actions/checkout@v4
       - env:
           NEEDS: ${{ toJSON(needs) }}
+          # true, false, or empty when the run is no pull request's (issue 1240).
+          DRAFT: ${{ github.event.pull_request.draft }}
         run: sh scripts/ci-gate.sh

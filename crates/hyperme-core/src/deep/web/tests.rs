@@ -384,6 +384,7 @@ fn a_private_address_is_refused() {
         "https://nas.home/",
         "https://wiki.intranet/",
         "https://wiki.corp/",
+        "https://nas.private/restart",
         "https://1.0.0.127.in-addr.arpa/",
         "https://example.com:8443/",
         "https://localhost/",

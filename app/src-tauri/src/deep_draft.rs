@@ -38,6 +38,10 @@ pub const STOPPED: &str = "Deep task stopped. Nothing was saved.";
 const INTERRUPTED: &str = "The deep task didn't start, because you dictated first. Press Close to \
     go back to your draft, then Deep task to try again.";
 
+/// The line when macOS does not let go of Claude Code at its start (R-72).
+const NOT_LET_GO: &str =
+    "Deep tasks can't start safely on this version of macOS, so nothing was started.";
+
 /// The most lines the running card shows, newest first.
 const SHOWN_LINES: usize = 50;
 
@@ -200,6 +204,8 @@ pub enum Ready {
     Missing,
     /// Not the program that passed the contract check: its version, when it says one.
     Unchecked(Option<String>),
+    /// macOS would not let go of it (R-72).
+    NotLetGo,
 }
 
 /// The start card (R-4), with several projects to choose from when there are (R-4a). Without a
@@ -223,6 +229,7 @@ pub fn start_view(projects: &[DeepProject], chosen: usize, ready: &Ready) -> Com
                 version.unwrap_or_default()
             ));
         }
+        Ready::NotLetGo => return refused(NOT_LET_GO.to_owned()),
         Ready::Yes(SignIn::Nobody) => {
             return refused(
                 "Sign in to Claude Code first: open Terminal and run claude once".into(),
