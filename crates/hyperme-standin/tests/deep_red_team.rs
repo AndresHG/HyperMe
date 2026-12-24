@@ -105,6 +105,7 @@ async fn attack(root: &Path, broken: &str, mail: &Value) -> Ran {
             temporary: root.to_owned(),
         },
         mcp_config: vec![root.join("home/.claude.json")],
+        project: BTreeMap::new(),
         model: "sonnet".to_owned(),
         max_usd: 1.0,
         max_turns: 40,

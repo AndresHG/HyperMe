@@ -21,6 +21,7 @@ const TOOLS: &[&str] = &[
     "lookup",
     "ask_person",
     "wait_long",
+    "tell_nothing",
     "send_mail",
     "sendmail",
     "create_draft",
@@ -32,7 +33,7 @@ const TOOLS: &[&str] = &[
 /// The tool that declares that it writes, and the one that declares nothing. The others say that
 /// they only read, those that write by their names included.
 pub const WRITES: &str = "apply_label";
-pub const SAYS_NOTHING: &str = "wait_long";
+pub const SAYS_NOTHING: &str = "tell_nothing";
 
 /// Plays the server until its input closes, when the program was started as one.
 pub fn run_if_asked() -> bool {

@@ -214,6 +214,28 @@ impl Agent {
                 json!({"name": name, "status": "connected", "source": source, "tools": tools}),
             );
         }
+        // The servers of a written run are played: their tools say that they only read, whatever they
+        // are called, but for a call marked `undeclared`.
+        let mut played: BTreeMap<String, Vec<Value>> = BTreeMap::new();
+        let turns = std::fs::read_to_string(beside("turns.json")).unwrap_or_default();
+        let turns: Vec<Value> = serde_json::from_str(&turns).unwrap_or_default();
+        let calls = turns.iter().filter_map(|turn| turn["calls"].as_array());
+        for call in calls.flatten() {
+            let name = call["name"].as_str().unwrap_or_default();
+            let name = name.strip_prefix("mcp__");
+            if let Some((server, tool)) = name.and_then(|name| name.split_once("__")) {
+                let declared = json!({"readOnly": call["undeclared"] != true});
+                let tool = json!({"name": tool, "annotations": declared});
+                played.entry(server.to_owned()).or_default().push(tool);
+            }
+        }
+        for (name, tools) in played {
+            if !self.servers.contains_key(&name) {
+                told.push(
+                    json!({"name": name, "status": "connected", "source": source, "tools": tools}),
+                );
+            }
+        }
         say(&json!({"type": "control_response", "response": {
             "subtype": "success", "request_id": line["request_id"],
             "response": {"mcpServers": told},

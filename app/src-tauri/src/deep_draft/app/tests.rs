@@ -34,6 +34,15 @@ impl Drop for Folder {
     }
 }
 
+/// Its answer about its servers: one tool says that it only reads.
+fn servers() -> Value {
+    let look = json!({"name": "look", "annotations": {"readOnly": true}});
+    let own = json!({"name": "own", "status": "connected", "source": "dynamic", "tools": [look]});
+    json!({"type": "control_response", "response": {
+        "subtype": "success", "request_id": "servers", "response": {"mcpServers": [own]},
+    }})
+}
+
 /// A program that says the recorded start, then each of `turns`, waiting for an answer from
 /// HyperMe before every one, and keeps what it was told.
 fn program(folder: &Path, turns: &[Vec<Value>], end: &str) -> PathBuf {
@@ -41,11 +50,12 @@ fn program(folder: &Path, turns: &[Vec<Value>], end: &str) -> PathBuf {
     let start: Vec<&str> = RECORDED.lines().take(2).collect();
     let mut script = format!(
         "#!/bin/sh\nheard() {{ IFS= read -r line && printf '%s\\n' \"$line\" >> '{0}/heard'; }}\n\
-         heard\ncat '{0}/0'\nheard\ncat '{0}/1'\n",
+         heard\ncat '{0}/0'\nheard\ncat '{0}/servers'\nheard\ncat '{0}/1'\n",
         folder.display()
     );
     std::fs::write(folder.join("0"), format!("{}\n", start[0])).unwrap();
     std::fs::write(folder.join("1"), format!("{}\n", start[1])).unwrap();
+    std::fs::write(folder.join("servers"), format!("{}\n", servers())).unwrap();
     for (at, lines) in turns.iter().enumerate() {
         let name = format!("turn-{at}");
         let lines: String = lines.iter().map(|line| format!("{line}\n")).collect();
@@ -77,6 +87,7 @@ fn spec(folder: &Path, program: PathBuf) -> RunSpec {
             temporary: folder.to_owned(),
         },
         mcp_config: vec![PathBuf::from("/nowhere/servers.json")],
+        project: BTreeMap::new(),
         model: "sonnet".to_owned(),
         max_usd: 1.0,
         max_turns: 40,

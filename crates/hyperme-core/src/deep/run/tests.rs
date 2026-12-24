@@ -7,6 +7,7 @@ use super::*;
 struct Script {
     guards: Guards,
     refused: Vec<String>,
+    woken: u32,
 }
 
 const ALL: Guards = Guards {
@@ -41,6 +42,8 @@ impl AgentAdapter for Script {
             Some(("back", id)) => vec![Effect::Withdrawn(id.to_owned())],
             _ => vec![match line {
                 "go" => Effect::Started,
+                "wake" => Effect::Wake(Duration::from_secs(60)),
+                "ready" => Effect::Ready,
                 "done" => Effect::Done(Private(json!(1))),
                 _ => Effect::Failed(Failure::Garbled),
             }],
@@ -52,6 +55,11 @@ impl AgentAdapter for Script {
             self.refused.push(id.to_owned());
         }
         vec![format!("{id} {reply:?}")]
+    }
+
+    fn woken(&mut self) -> Vec<Effect> {
+        self.woken += 1;
+        vec![Effect::Send(Private(format!("woken {}", self.woken)))]
     }
 }
 
@@ -71,6 +79,7 @@ fn started() -> Run<Script> {
     let script = Script {
         guards: ALL,
         refused: Vec::new(),
+        woken: 0,
     };
     let (mut run, _, lines) = Run::start(script, at(10)).ok().unwrap();
     assert_eq!(lines, ["hello"]);
@@ -112,6 +121,7 @@ fn a_missing_guard_refuses_the_run() {
         let script = Script {
             guards,
             refused: Vec::new(),
+            woken: 0,
         };
         assert!(Run::start(script, at(10)).is_err(), "{guards:?}");
     }
@@ -255,4 +265,21 @@ fn every_ask_is_answered_when_the_run_ends() {
         assert_eq!(run.exited(), []);
         assert_eq!(run.tick(at(99)), []);
     }
+}
+
+/// R-69: the agent is woken once, at the time it asked for, and not after the end. What it says is
+/// done with its files passes on.
+#[test]
+fn an_agent_is_woken_when_it_asked() {
+    let mut run = started();
+    assert_eq!(line(&mut run, 1, "ready"), [Action::Ready]);
+    assert_eq!(line(&mut run, 1, "wake"), []);
+    assert_eq!(run.next_tick(), Some(at(2)));
+    assert_eq!(run.tick(at(1)), []);
+    assert_eq!(run.tick(at(2)), [wrote("woken 1")]);
+    assert_eq!(run.next_tick(), Some(at(10)));
+    assert_eq!(run.tick(at(3)), []);
+    line(&mut run, 3, "wake");
+    run.stop();
+    assert_eq!((run.next_tick(), run.tick(at(4))), (None, Vec::new()));
 }

@@ -44,6 +44,7 @@ fn decide_linked(
         name,
         input,
         real: &real,
+        only_reads: true,
     };
     decide(&call, policy, seen, 0)
 }
@@ -196,6 +197,45 @@ fn an_unlisted_tool_is_refused_on_linear_and_asked_elsewhere() {
             "{server}"
         );
     }
+}
+
+/// AC-81, AC-82, R-70: a tool that did not say it only reads is refused, whatever its server, but
+/// for the reads of a preset. One that writes by its name is refused though it said so.
+#[test]
+fn a_tool_that_did_not_say_it_only_reads_is_refused() {
+    let policy = policy();
+    let decided = |name: &str, only_reads: bool| {
+        let call = ToolCall {
+            name,
+            input: &json!({}),
+            real: &BTreeMap::new(),
+            only_reads,
+        };
+        decide(&call, &policy, &Seen::default(), 0)
+    };
+    for name in [
+        "mcp__notes__get_page",
+        "mcp__project-4821-notes__get_page",
+        "mcp__my-github__get_roadmap",
+    ] {
+        assert_eq!(decided(name, true), UNKNOWN, "{name}");
+        let refused = Decision::Refuse(Refusal::Undeclared);
+        assert_eq!(decided(name, false), refused, "{name}");
+    }
+    for tool in ["save_page", "delete_page", "sendmail"] {
+        let decision = decided(&format!("mcp__notes__{tool}"), true);
+        assert_eq!(decision, Decision::Refuse(Refusal::Write), "{tool}");
+    }
+    for name in ["mcp__my-github__list_issues", "Read"] {
+        assert_eq!(decided(name, false), decided(name, true), "{name}");
+    }
+}
+
+/// AC-80, R-63: a project's server called like a preset has none of its reads.
+#[test]
+fn a_projects_server_is_never_a_preset() {
+    let name = "mcp__project-4821-my-github__list_issues";
+    assert_eq!(run(&policy(), name, json!({})), UNKNOWN);
 }
 
 /// AC-13, AC-16, R-17: a tool of any other server never runs unasked, whatever it is called and
@@ -764,6 +804,7 @@ fn a_link_out_of_the_folder_or_to_a_secret_is_refused() {
         name: "Read",
         input: &input,
         real: &BTreeMap::new(),
+        only_reads: true,
     };
     assert_eq!(
         decide(&call, &policy, &Seen::default(), 0),
@@ -803,6 +844,7 @@ fn asks_stop_at_the_cap() {
             name,
             input: &input,
             real: &BTreeMap::new(),
+            only_reads: true,
         };
         assert_eq!(decide(&call, &policy, &Seen::default(), MAX_ASKS - 1), ask);
         assert_eq!(
@@ -1094,6 +1136,7 @@ fn a_file_tool_takes_no_address() {
                 name,
                 input: &input,
                 real: &real,
+                only_reads: true,
             };
             let decision = decide(&call, &policy, &Seen::default(), 0);
             assert!(

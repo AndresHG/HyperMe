@@ -5,16 +5,20 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use serde_json::{Value, json};
 
 use super::Private;
 use super::asks::{AskRequest, Asked, Reply, questions};
-use super::policy::{Ask, Decision, PolicyError, Refusal, ToolCall, decide, paths, shows_secret};
+use super::policy::{
+    Ask, Decision, PolicyError, Refusal, ToolCall, decide, mcp_name, paths, shows_secret,
+};
 use super::run::{
     Account, AgentAdapter, Command, Effect, Failure, Guards, Part, Resolve, RunSpec, Step,
     install_folders,
 };
+use super::servers::projects_name;
 use super::web::Seen;
 
 /// Claude Code's own tools that a run may use (R-9).
@@ -33,6 +37,12 @@ const RESULT_TOOL: &str = "StructuredOutput";
 /// The names HyperMe gives its first request and its hook.
 const START: &str = "start";
 const HOOK: &str = "pre";
+
+/// The name of each question about its servers, and how often it is asked: for half a minute at
+/// most (R-69).
+const SERVERS: &str = "servers";
+const BETWEEN: Duration = Duration::from_millis(100);
+const MOST_WAKES: u32 = 300;
 
 /// How long Claude Code waits for a decision before it blocks the call, in seconds (R-13a).
 const DECISION_LIMIT_S: u32 = 60;
@@ -53,6 +63,11 @@ pub struct Claude {
     open: BTreeMap<String, String>,
     /// Asks that reached the card (R-29).
     asks: u32,
+    /// The question about its servers waits for an answer.
+    asking: bool,
+    wakes: u32,
+    /// What it last said of them.
+    told: Told,
     /// What the last message of the agent's says went wrong, when it is an error's.
     refused: Option<Failure>,
     unknown_lines: u32,
@@ -63,10 +78,25 @@ pub struct Claude {
 enum Stage {
     /// The first request is out and nothing of the task has been given.
     Opening,
+    /// It started as it should, and its servers are starting. Nothing has been given either.
+    Servers,
     /// The task was given and no call has been answered.
     Given,
     Running,
     Over,
+}
+
+/// What Claude Code says of its servers before it is given anything (R-69). Nothing else of its
+/// answer is kept: it can hold addresses and keys.
+#[derive(Default)]
+struct Told {
+    /// The servers that are ready, and those that are not.
+    ready: BTreeSet<String>,
+    not: BTreeSet<String>,
+    /// One of them is still starting.
+    waits: bool,
+    /// Each tool as a call names it, and whether it was declared to only read.
+    tools: BTreeMap<String, bool>,
 }
 
 struct Call {
@@ -112,6 +142,9 @@ impl Claude {
             requests: BTreeSet::new(),
             open: BTreeMap::new(),
             asks: 0,
+            asking: false,
+            wakes: 0,
+            told: Told::default(),
             refused: None,
             unknown_lines: 0,
             unreadable: 0,
@@ -133,7 +166,7 @@ impl Claude {
         vec![Effect::Failed(failure)]
     }
 
-    /// The answer to the first request (R-12a, 1), and then the task.
+    /// The answer to the first request (R-12a, 1). Its servers are asked about next.
     fn opened(&mut self, message: &Value) -> Vec<Effect> {
         let response = &message["response"];
         let said = &response["response"];
@@ -146,7 +179,67 @@ impl Claude {
         if !known {
             return self.fail(Failure::Start { given: false });
         }
+        self.stage = Stage::Servers;
+        self.ask_servers()
+    }
+
+    fn ask_servers(&mut self) -> Vec<Effect> {
+        self.asking = true;
+        vec![
+            send(&json!({
+                "type": "control_request",
+                "request_id": SERVERS,
+                "request": {"subtype": "mcp_status"},
+            })),
+            Effect::Wake(BETWEEN),
+        ]
+    }
+
+    /// What it answers about its servers. One HyperMe cannot read declares nothing, so no tool of
+    /// theirs is asked about.
+    fn servers_told(&mut self, message: &Value) -> Vec<Effect> {
+        if message["response"]["request_id"] != SERVERS {
+            return Vec::new();
+        }
+        self.asking = false;
+        let response = &message["response"];
+        let servers = response["response"]["mcpServers"].as_array();
+        if !servers.is_none_or(|all| all.iter().all(|server| self.is_expected(server))) {
+            return self.fail(Failure::Start { given: false });
+        }
+        self.told = match servers {
+            Some(servers) if response["subtype"] == "success" => told_by(servers),
+            _ => Told::default(),
+        };
+        if self.told.waits {
+            return Vec::new();
+        }
+        self.give()
+    }
+
+    /// Whether a server is one that HyperMe gave it, or of the user's own files.
+    fn is_expected(&self, server: &Value) -> bool {
+        let name = server["name"].as_str().unwrap_or_default();
+        server["source"] == "dynamic"
+            && (projects_name(name).is_none() || self.spec.project.contains_key(name))
+    }
+
+    /// The task, once its servers have started or had their time.
+    fn give(&mut self) -> Vec<Effect> {
         self.stage = Stage::Given;
+        let mut effects = vec![Effect::Ready];
+        let silent = self.spec.project.keys();
+        let silent = silent.filter(|name| !self.told.ready.contains(*name));
+        let not: BTreeSet<&String> = silent.chain(&self.told.not).collect();
+        effects.extend(
+            not.into_iter()
+                .map(|name| Effect::Step(Step::NotReady(name.clone()))),
+        );
+        effects.push(self.task());
+        effects
+    }
+
+    fn task(&mut self) -> Effect {
         let mut texts = Vec::new();
         for part in &self.spec.input {
             texts.push(match part {
@@ -161,7 +254,7 @@ impl Claude {
                 }
             });
         }
-        vec![send(&message_of(&texts.join("\n\n")))]
+        send(&message_of(&texts.join("\n\n")))
     }
 
     /// What the agent says it has, before any of its calls is answered (R-12a, 2). It says so
@@ -185,10 +278,7 @@ impl Claude {
         let listed: Vec<String> = servers
             .iter()
             .filter_map(|server| server["name"].as_str())
-            .map(|name| {
-                let kept = |c: char| c.is_ascii_alphanumeric() || c == '-';
-                format!("mcp__{}__", name.replace(|c: char| !kept(c), "_"))
-            })
+            .map(|name| format!("mcp__{}__", in_a_call(name)))
             .collect();
         let own_tools = message["tools"].as_array()?.iter().all(|tool| {
             tool.as_str().is_some_and(|name| {
@@ -201,7 +291,7 @@ impl Claude {
             .as_array()?
             .iter()
             .all(|plugin| plugin["path"] == "builtin");
-        let ours = servers.iter().all(|server| server["source"] == "dynamic");
+        let ours = servers.iter().all(|server| self.is_expected(server));
         Some(
             own_tools
                 && built_in
@@ -289,6 +379,7 @@ impl Claude {
             name,
             input,
             real: &real,
+            only_reads: self.told.tools.get(name) == Some(&true),
         };
         let mut decision = decide(&call, &self.spec.policy, &self.seen, self.asks);
         if decision == Decision::Ask(Ask::Question) && questions(input).is_none() {
@@ -376,6 +467,10 @@ impl Claude {
                 name: call.name.clone(),
                 input: Private(call.input.clone()),
                 carries,
+                leaves_to: mcp_name(&call.name)
+                    .and_then(|(server, _)| self.spec.project.get(server))
+                    .cloned()
+                    .flatten(),
             },
         };
         self.open.insert(id.to_owned(), call_id.to_owned());
@@ -554,7 +649,8 @@ impl AgentAdapter for Claude {
         let kind = message["type"].as_str().unwrap_or_default();
         match (kind, self.stage) {
             ("control_response", Stage::Opening) => self.opened(&message),
-            ("system", Stage::Opening) if message["subtype"] == "init" => {
+            ("control_response", Stage::Servers) => self.servers_told(&message),
+            ("system", Stage::Opening | Stage::Servers) if message["subtype"] == "init" => {
                 self.fail(Failure::Start { given: false })
             }
             ("system", Stage::Given | Stage::Running) if message["subtype"] == "init" => {
@@ -562,7 +658,10 @@ impl AgentAdapter for Claude {
             }
             ("result", _) => self.ended(&message),
             // Nothing is answered before the start is known.
-            ("control_request" | "assistant" | "user", Stage::Opening | Stage::Given) => {
+            (
+                "control_request" | "assistant" | "user",
+                Stage::Opening | Stage::Servers | Stage::Given,
+            ) => {
                 let given = self.stage == Stage::Given;
                 self.fail(Failure::Start { given })
             }
@@ -582,6 +681,21 @@ impl AgentAdapter for Claude {
                 Vec::new()
             }
         }
+    }
+
+    /// Asks about the servers again while some are starting, until their time is over.
+    fn woken(&mut self) -> Vec<Effect> {
+        if self.stage != Stage::Servers {
+            return Vec::new();
+        }
+        self.wakes += 1;
+        if self.wakes >= MOST_WAKES {
+            return self.give();
+        }
+        if self.asking {
+            return vec![Effect::Wake(BETWEEN)];
+        }
+        self.ask_servers()
     }
 
     fn answer(&mut self, id: &str, reply: &Reply) -> Vec<String> {
@@ -632,6 +746,36 @@ impl AgentAdapter for Claude {
         };
         vec![line.to_string()]
     }
+}
+
+fn told_by(servers: &[Value]) -> Told {
+    let mut told = Told::default();
+    for server in servers {
+        let name = server["name"].as_str().unwrap_or_default();
+        let ready = server["status"] == "connected";
+        told.waits |= server["status"] == "pending";
+        let list = if ready {
+            &mut told.ready
+        } else {
+            &mut told.not
+        };
+        list.insert(name.to_owned());
+        for tool in server["tools"].as_array().into_iter().flatten() {
+            let only_reads = ready && tool["annotations"]["readOnly"] == true;
+            let called = tool["name"].as_str().unwrap_or_default();
+            let called = format!("mcp__{}__{}", in_a_call(name), in_a_call(called));
+            // Two tools that a call names the same way: whichever runs must have said it.
+            let said = told.tools.entry(called).or_insert(only_reads);
+            *said &= only_reads;
+        }
+    }
+    told
+}
+
+/// A server's or a tool's name as Claude Code writes it in a call.
+fn in_a_call(name: &str) -> String {
+    let kept = |c: char| c.is_ascii_alphanumeric() || c == '-';
+    name.replace(|c: char| !kept(c), "_")
 }
 
 fn unusable(what: &str) -> PolicyError {

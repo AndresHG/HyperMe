@@ -29,6 +29,7 @@ fn decided(seen: &Seen, name: &str, input: &Value) -> Decision {
             name,
             input,
             real: &real,
+            only_reads: true,
         },
         &policy,
         seen,
@@ -565,6 +566,23 @@ fn an_unknown_tools_ask_says_what_it_carries() {
     }
 }
 
+/// AC-86, R-71: an address or a phone number of the mail, short as it is, leaves the card of any
+/// tool without a yes.
+#[test]
+fn a_contact_leaves_a_card_without_a_yes() {
+    let mut seen = Seen::default();
+    seen.material("From: Ana <a@b.example>. Call me at +34 600 111 222.");
+    for (text, expected) in [
+        ("a@b.example", Some(Carried::Contact)),
+        ("600-111-222", Some(Carried::Contact)),
+        ("opening hours", None),
+    ] {
+        let input = json!({ "q": text });
+        let decision = decided(&seen, "mcp__other__get_page", &input);
+        assert_eq!(decision, asks(expected), "{text}");
+    }
+}
+
 /// R-37: what a run holds, or a call carries, never shows in a debug line.
 #[test]
 fn a_debug_line_never_prints_private_text() {
@@ -573,6 +591,7 @@ fn a_debug_line_never_prints_private_text() {
         name: "WebSearch",
         input: &input,
         real: &BTreeMap::new(),
+        only_reads: true,
     };
     let shown = format!("{:?} {call:?}", seen());
     assert!(
@@ -703,6 +722,7 @@ fn copied_words_joined_by_a_mark_do_not_leave() {
                 name,
                 input: &input,
                 real: &Default::default(),
+                only_reads: true,
             };
             let policy =
                 RunPolicy::new(vec![PathBuf::from("/work/sample")], Default::default(), &[])

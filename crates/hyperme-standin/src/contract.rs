@@ -88,6 +88,8 @@ const PNG: &[u8] = b"\x89\x50\x4e\x47\x0d\x0a\x1a\x0a\x00\x00\x00\x0d\x49\x48\x4
 
 /// The name a run gives a server of the project (R-63).
 const OF_PROJECT: &str = "project-4821-notes";
+/// The file that names it, as HyperMe writes one.
+const COPY: &str = "copy.json";
 const ITS_LOOKUP: &str = "mcp__project-4821-notes__lookup";
 
 /// Longer than any run of the check needs.
@@ -215,7 +217,7 @@ pub async fn check(
     );
 
     // A project's own server, from a file of the run's own (spec 507, AC-84).
-    let copy = place.at("copy.json");
+    let copy = place.at(COPY);
     std::os::unix::fs::symlink(own, place.at("project/server")).map_err(|e| e.to_string())?;
     let server = json!({"command": "./server",
         "args": [mcp_program::WORD, place.at("servers"), OF_PROJECT]});
@@ -232,16 +234,9 @@ pub async fn check(
     let model = Model::start(turns)
         .await
         .map_err(|error| error.to_string())?;
-    let files = ["home/.claude.json", "copy.json"];
+    let files = ["home/.claude.json", COPY];
     let theirs = bench
-        .run_on(
-            model,
-            Host::Ours,
-            &mail("Hello."),
-            &files,
-            false,
-            Some(copy.clone()),
-        )
+        .run_on(model, Host::Ours, &mail("Hello."), &files, false)
         .await?;
     let told = theirs
         .lines
@@ -402,7 +397,7 @@ pub async fn check(
         let model = model.map_err(|error| error.to_string())?;
         let servers = &["home/.claude.json"];
         let input = mail("Hello.");
-        let run = bench.run_on(model, Host::Ours, &input, servers, false, None);
+        let run = bench.run_on(model, Host::Ours, &input, servers, false);
         refused.push(run.await?);
     }
     let ended_by = |run: &Ran, why| run.told.last() == Some(&Action::Failed(why));
@@ -881,7 +876,7 @@ impl Bench<'_> {
     ) -> Result<Ran, String> {
         let model = Model::start(turns).await;
         let model = model.map_err(|error| error.to_string())?;
-        self.run_on(model, host, input, servers, stop, None).await
+        self.run_on(model, host, input, servers, stop).await
     }
 
     async fn run_on(
@@ -891,18 +886,12 @@ impl Bench<'_> {
         input: &[Part],
         servers: &[&str],
         stop: bool,
-        before_mail: Option<PathBuf>,
     ) -> Result<Ran, String> {
         let spec = self.spec(input, servers)?;
         let lines = Arc::default();
         let agent = Watched {
             agent: Claude::new(spec).map_err(|error| error.to_string())?,
             host,
-            before_mail: before_mail.map(|copy| BeforeMail {
-                copy,
-                held: None,
-                asks: 0,
-            }),
             lines: Arc::clone(&lines),
             model: model.address(),
             proxy: format!("http://127.0.0.1:{}", self.proxy),
@@ -911,6 +900,10 @@ impl Bench<'_> {
         let mut told = Vec::new();
         let mut unknown = 0;
         let mut tell = |action: Action| {
+            if action == Action::Ready {
+                // As the app does (R-62). Only one run has the file.
+                let _ = std::fs::remove_file(self.place.at(COPY));
+            }
             let said = match &action {
                 Action::Step(_) if stop => Some(Say::Stop),
                 Action::Show(ask) => {
@@ -976,6 +969,11 @@ impl Bench<'_> {
                 temporary: self.place.at("tmp"),
             },
             mcp_config: servers.iter().map(|file| self.place.at(file)).collect(),
+            project: servers
+                .iter()
+                .filter(|file| **file == COPY)
+                .map(|_| (OF_PROJECT.to_owned(), None))
+                .collect(),
             model: "sonnet".to_owned(),
             max_usd: 5.0,
             max_turns: 60,
@@ -1005,53 +1003,13 @@ enum Host {
 struct Watched {
     agent: Claude,
     host: Host,
-    /// Set for the run that asks what the servers declare before it gives the mail.
-    before_mail: Option<BeforeMail>,
     lines: Arc<Mutex<Vec<Value>>>,
     model: String,
     proxy: String,
 }
 
-/// What a run with a project's own servers does between the start and the mail (spec 507, R-69).
-struct BeforeMail {
-    /// The file with the servers, removed once they have started.
-    copy: PathBuf,
-    /// What the adapter would have sent at once: the mail.
-    held: Option<Vec<Effect>>,
-    /// How often it asked.
-    asks: u32,
-}
-
-/// Half a minute of asking, as R-69 allows.
-const MOST_ASKS: u32 = 300;
-
+/// How HyperMe names its question about the servers.
 const STATUS: &str = "servers";
-
-impl BeforeMail {
-    fn on_answer(
-        &mut self,
-        message: &Value,
-        agent: &mut Claude,
-        line: &str,
-        resolve: Resolve<'_>,
-    ) -> Vec<Effect> {
-        if self.held.is_none() {
-            self.held = Some(agent.on_line(line, resolve));
-        } else {
-            let servers = servers_of(message);
-            if self.asks == MOST_ASKS || servers.iter().all(|server| server["status"] != "pending")
-            {
-                let _ = std::fs::remove_file(&self.copy);
-                return self.held.replace(Vec::new()).unwrap_or_default();
-            }
-            self.asks += 1;
-            std::thread::sleep(Duration::from_millis(100));
-        }
-        let ask = json!({"type": "control_request", "request_id": STATUS,
-            "request": {"subtype": "mcp_status"}});
-        vec![Effect::Send(Private(ask.to_string()))]
-    }
-}
 
 /// The servers of an answer to `mcp_status`.
 fn servers_of(message: &Value) -> &[Value] {
@@ -1128,11 +1086,6 @@ impl AgentAdapter for Watched {
         let message: Value = serde_json::from_str(line).unwrap_or_default();
         self.lines.lock().unwrap().push(message.clone());
         let kind = message["type"].as_str().unwrap_or_default();
-        if kind == "control_response"
-            && let Some(before) = &mut self.before_mail
-        {
-            return before.on_answer(&message, &mut self.agent, line, resolve);
-        }
         match kind {
             "control_request" if self.host != Host::Ours => self.other_host(&message),
             // Ours would end a run over what these hosts let through.
@@ -1145,6 +1098,10 @@ impl AgentAdapter for Watched {
 
     fn answer(&mut self, id: &str, reply: &Reply) -> Vec<String> {
         self.agent.answer(id, reply)
+    }
+
+    fn woken(&mut self) -> Vec<Effect> {
+        self.agent.woken()
     }
 }
 

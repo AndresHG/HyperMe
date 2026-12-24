@@ -324,7 +324,7 @@ impl Seen {
     /// (`ana@acme,com`). A fetch may open the site that is a whole address with a dot for its `@`
     /// (`help.stripe.com`, `help@stripe.com`): only that address's own site learns it. A longer
     /// one is a copy already ([`COPIED`]).
-    fn contact(&self, outgoing: &Outgoing) -> bool {
+    pub(super) fn contact(&self, outgoing: &Outgoing) -> bool {
         let text: String = outgoing.plain.iter().collect();
         let words: Vec<String> = outgoing
             .texts

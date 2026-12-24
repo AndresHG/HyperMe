@@ -27,6 +27,12 @@ fn spec() -> RunSpec {
             temporary: PathBuf::from("/tmp/user"),
         },
         mcp_config: vec![PathBuf::from("/home/user/.claude.json")],
+        project: [
+            ("project-7-wiki", Some("wiki.example")),
+            ("project-7-notes", None),
+        ]
+        .map(|(name, host)| (name.to_owned(), host.map(|host| Private(host.to_owned()))))
+        .into(),
         model: "sonnet".to_owned(),
         max_usd: 1.5,
         max_turns: 30,
@@ -80,10 +86,51 @@ fn lines(recorded: &str) -> Vec<Value> {
         .collect()
 }
 
+/// A server as Claude Code tells of it, whose tools `look*` and `send_mail` say that they only read.
+fn server(name: &str, status: &str) -> Value {
+    let tool = |name: &str, declared: Value| json!({"name": name, "annotations": declared});
+    let reads = || json!({"readOnly": true});
+    json!({"name": name, "status": status, "source": "dynamic", "tools": [
+        tool("lookup", reads()),
+        tool("look", reads()),
+        tool("find", reads()),
+        tool("send_mail", reads()),
+        tool("status", json!({"readOnly": false})),
+        tool("page", json!({})),
+        json!({"name": "note"}),
+    ]})
+}
+
+fn told(servers: &[Value]) -> Value {
+    json!({"type": "control_response", "response": {
+        "subtype": "success", "request_id": "servers", "response": {"mcpServers": servers},
+    }})
+}
+
+fn all_told() -> Value {
+    told(&["fake", "project-7-wiki", "project-7-notes"].map(|name| server(name, "connected")))
+}
+
+/// Recorded lines, with the answer about its servers that HyperMe did not ask for when they were
+/// recorded.
+fn with_servers(recorded: &str) -> Vec<Value> {
+    let mut lines = lines(recorded);
+    lines.insert(1, all_told());
+    lines
+}
+
+/// An agent that started as it should, and has nothing yet.
+fn opened() -> Claude {
+    let mut agent = Claude::new(spec()).unwrap();
+    feed(&mut agent, &lines(RUN)[0]);
+    assert!(agent.stage == Stage::Servers);
+    agent
+}
+
 /// An agent that has its task and has started.
 fn running() -> Claude {
     let mut agent = Claude::new(spec()).unwrap();
-    for line in &lines(RUN)[..2] {
+    for line in &with_servers(RUN)[..3] {
         feed(&mut agent, line);
     }
     assert!(agent.stage == Stage::Running);
@@ -208,6 +255,7 @@ fn every_call_gets_an_explicit_answer() {
         ("AskUserQuestion", question(), "ask"),
         ("mcp__fake__lookup", json!({"q": "1"}), "ask"),
         ("mcp__fake__send_mail", json!({}), "deny"),
+        ("mcp__fake__page", json!({}), "deny"),
         ("Bash", json!({"command": "ls"}), "deny"),
         ("Write", json!({"file_path": "a.md"}), "deny"),
         ("Read", json!({"file_path": ".env"}), "deny"),
@@ -248,8 +296,7 @@ fn every_call_gets_an_explicit_answer() {
 /// stays text.
 #[test]
 fn a_message_is_always_client_composed() {
-    let mut agent = Claude::new(spec()).unwrap();
-    let lines = sent(&feed(&mut agent, &lines(RUN)[0]));
+    let lines = sent(&feed(&mut opened(), &all_told()));
     assert_eq!(lines.len(), 1);
     assert_eq!(lines[0]["type"], "user");
     assert_eq!(lines[0]["client_composed"], true);
@@ -266,7 +313,7 @@ fn a_recorded_run_goes_through() {
     let mut steps = Vec::new();
     let mut last = None;
     let mut asked = 0;
-    for line in lines(RUN) {
+    for line in with_servers(RUN) {
         for effect in feed(&mut agent, &line) {
             match effect {
                 Effect::Step(step) => steps.push(step),
@@ -279,7 +326,7 @@ fn a_recorded_run_goes_through() {
                     assert_eq!(input["answers"], json!({"Pick?": "B"}));
                     assert_eq!(input["questions"][0]["header"], "Pick");
                 }
-                Effect::Send(_) | Effect::Started => {}
+                Effect::Send(_) | Effect::Started | Effect::Ready | Effect::Wake(_) => {}
                 other => last = Some(other),
             }
         }
@@ -366,8 +413,8 @@ fn a_wrong_answer_to_the_start_gives_nothing() {
 fn a_wrong_start_answers_no_call() {
     let recorded = lines(RUN);
     let given = || {
-        let mut agent = Claude::new(spec()).unwrap();
-        feed(&mut agent, &recorded[0]);
+        let mut agent = opened();
+        feed(&mut agent, &all_told());
         agent
     };
     let wrong = [Effect::Failed(Failure::Start { given: true })];
@@ -391,6 +438,7 @@ fn a_wrong_start_answers_no_call() {
         with("mcp_servers", Value::Null),
         server(json!({"name": "fake", "status": "connected", "source": "claudeai"})),
         server(json!({"name": "fake", "status": "connected"})),
+        server(json!({"name": "project-8-wiki", "source": "dynamic"})),
         // The tools of a server that is not in the list, so that nobody says where it comes from.
         with("mcp_servers", json!([])),
         server(json!({"name": "fak", "status": "connected", "source": "dynamic"})),
@@ -652,7 +700,7 @@ fn a_withdrawn_ask_gets_no_answer() {
     );
     // As recorded, for a decision that came too late.
     let mut agent = Claude::new(spec()).unwrap();
-    let last = lines(WITHDRAWN)
+    let last = with_servers(WITHDRAWN)
         .iter()
         .flat_map(|line| feed(&mut agent, line))
         .last();
@@ -678,7 +726,8 @@ fn no_answer_saves_a_permission() {
             Asked::Tool {
                 name: (*name).to_owned(),
                 input: Private(input.clone()),
-                carries: None
+                carries: None,
+                leaves_to: None,
             }
         );
         let lines = agent.answer(&request, &Reply::Allow);
@@ -1451,4 +1500,160 @@ fn a_search_shows_its_sites() {
     let plain = json!({"query": "formats", "allowed_domains": []});
     let shown = Step::Search(Private("formats".to_owned()));
     assert_eq!(step_of("WebSearch", &plain), shown);
+}
+
+/// AC-83, R-69: the task waits for the servers, which HyperMe asks about again while one starts.
+/// The files may go before the task is given.
+#[test]
+fn the_task_waits_for_the_servers() {
+    let mut agent = Claude::new(spec()).unwrap();
+    let asked = feed(&mut agent, &lines(RUN)[0]);
+    let question = json!({"type": "control_request", "request_id": "servers",
+        "request": {"subtype": "mcp_status"}});
+    assert_eq!(sent(&asked), [question.clone()]);
+    assert_eq!(asked[1..], [Effect::Wake(BETWEEN)]);
+    // No second question while the first has no answer.
+    assert_eq!(agent.woken(), [Effect::Wake(BETWEEN)]);
+    let starting = told(&[
+        server("fake", "connected"),
+        server("project-7-wiki", "pending"),
+    ]);
+    assert_eq!(feed(&mut agent, &starting), []);
+    let again = agent.woken();
+    assert_eq!(sent(&again), [question]);
+    let given = feed(&mut agent, &all_told());
+    assert!(
+        matches!(&given[..], [Effect::Ready, Effect::Send(task)] if task.0.contains("invoice")),
+        "{given:?}"
+    );
+    assert_eq!(agent.woken(), [], "its time was asked for once more");
+    assert_eq!(
+        feed(&mut agent, &all_told()),
+        [],
+        "a late answer changes nothing"
+    );
+}
+
+/// AC-81, R-69: after half a minute the task is given without the servers that are not ready: each
+/// is named, and its tools are refused.
+#[test]
+fn a_server_that_is_not_ready_is_named() {
+    let not = |name: &str| Effect::Step(Step::NotReady(name.to_owned()));
+    let (wiki, notes) = (not("project-7-wiki"), not("project-7-notes"));
+    // The last answer before the time is over, and what is said of it.
+    let one = [
+        server("fake", "connected"),
+        server("project-7-notes", "connected"),
+    ];
+    let mut slow = one.to_vec();
+    slow.push(server("project-7-wiki", "pending"));
+    for (answer, missing) in [
+        (Some(told(&slow)), vec![wiki.clone()]),
+        (None, vec![notes.clone(), wiki.clone()]),
+    ] {
+        let mut agent = opened();
+        let mut given = Vec::new();
+        for _ in 0..MOST_WAKES {
+            if let Some(answer) = &answer {
+                assert_eq!(feed(&mut agent, answer), []);
+            }
+            given = agent.woken();
+        }
+        assert_eq!(given[0], Effect::Ready);
+        assert_eq!(given[1..given.len() - 1], missing);
+        assert!(agent.stage == Stage::Given);
+        feed(&mut agent, &lines(RUN)[1]);
+        let call = hook("r", "c", "mcp__project-7-wiki__look", &json!({}));
+        assert_eq!(answered(&feed(&mut agent, &call)), "deny");
+    }
+    // One that failed, or that the answer leaves out, is not waited for.
+    let mut failed = one.to_vec();
+    failed.push(server("project-7-wiki", "failed"));
+    for answer in [told(&failed), told(&one)] {
+        assert_eq!(feed(&mut opened(), &answer)[1], wiki);
+    }
+}
+
+/// AC-83, R-69: a server that HyperMe did not give ends the run before the mail is given.
+#[test]
+fn an_unexpected_server_ends_the_run_with_nothing_given() {
+    let mut elsewhere = server("fake", "connected");
+    elsewhere["source"] = json!("project");
+    let mut nowhere = server("fake", "connected");
+    nowhere.as_object_mut().unwrap().remove("source");
+    for wrong in [
+        elsewhere,
+        nowhere,
+        server("project-8-wiki", "connected"),
+        server("project-7-other", "pending"),
+    ] {
+        let answer = told(&[server("fake", "connected"), wrong]);
+        assert_eq!(
+            feed(&mut opened(), &answer),
+            [Effect::Failed(Failure::Start { given: false })],
+            "{answer}"
+        );
+    }
+}
+
+/// AC-81, R-69: only what the answer says, tool by tool, before the task is given.
+#[test]
+fn only_a_declared_tool_is_asked() {
+    let mut twice = server("fake", "connected");
+    twice["tools"] = json!([
+        {"name": "look up", "annotations": {"readOnly": true}},
+        {"name": "look.up", "annotations": {"readOnly": false}},
+    ]);
+    let mut failed = all_told();
+    failed["response"]["subtype"] = json!("error");
+    let mut odd = all_told();
+    odd["response"]["response"]["mcpServers"] = json!("none");
+    for (answer, tool, expected) in [
+        (all_told(), "look", "ask"),
+        (all_told(), "status", "deny"),
+        (all_told(), "page", "deny"),
+        (all_told(), "note", "deny"),
+        (all_told(), "send_mail", "deny"),
+        (all_told(), "newer_page", "deny"),
+        // Two tools under one name, and one of them does not say it.
+        (told(&[twice]), "look_up", "deny"),
+        (failed, "look", "deny"),
+        (odd, "look", "deny"),
+    ] {
+        let mut agent = opened();
+        feed(&mut agent, &answer);
+        feed(&mut agent, &lines(RUN)[1]);
+        let call = hook("r", "c", &format!("mcp__fake__{tool}"), &json!({}));
+        assert_eq!(answered(&feed(&mut agent, &call)), expected, "{tool}");
+        // It says more at its next turn, too late.
+        feed(&mut agent, &all_told());
+        let call = hook("r2", "c2", "mcp__fake__newer_page", &json!({}));
+        assert_eq!(answered(&feed(&mut agent, &call)), "deny");
+    }
+}
+
+/// AC-86, R-71: the card of a call learns where its words go, for a project's server elsewhere.
+#[test]
+fn an_ask_says_where_its_words_go() {
+    let mut agent = running();
+    for (at, (server, host)) in [
+        ("project-7-wiki", Some("wiki.example")),
+        ("project-7-notes", None),
+        ("fake", None),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let (request, call) = (format!("p{at}"), format!("c{at}"));
+        let name = format!("mcp__{server}__look");
+        feed(
+            &mut agent,
+            &hook(&format!("r{at}"), &call, &name, &json!({})),
+        );
+        let effects = feed(&mut agent, &permission(&request, &call, &name, &json!({})));
+        let Asked::Tool { leaves_to, .. } = &ask_of(&effects).what else {
+            panic!("no tool");
+        };
+        assert_eq!(leaves_to.as_ref().map(|host| host.0.as_str()), host);
+    }
 }

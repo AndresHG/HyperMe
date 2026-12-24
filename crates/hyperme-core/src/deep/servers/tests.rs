@@ -304,3 +304,53 @@ fn a_server_prints_without_its_command() {
     assert!(printed.contains("notes"));
     assert!(!printed.contains("notes-command") && !printed.contains("an-argument"));
 }
+
+/// AC-86, R-71: what a call reaches is said only when it leaves this Mac.
+#[test]
+fn a_run_knows_what_leaves_this_mac() {
+    let at = |url: &str| {
+        let server = one(json!({"type": "http", "url": url})).expect("taken");
+        in_run(&[server], 7)
+            .remove("project-7-notes")
+            .expect("its name")
+            .map(|host| host.0)
+    };
+    for url in [
+        "http://localhost:3000/mcp",
+        "http://127.0.0.1/mcp",
+        "http://127.1/mcp",
+        "http://[::1]:3000/mcp",
+    ] {
+        assert_eq!(at(url), None, "{url}");
+    }
+    for (url, host) in [
+        ("https://wiki.example/mcp", "wiki.example"),
+        (
+            "https://localhost.wiki.example/mcp",
+            "localhost.wiki.example",
+        ),
+        ("http://192.168.1.4/mcp", "192.168.1.4"),
+    ] {
+        assert_eq!(at(url).as_deref(), Some(host));
+    }
+    let program = one(program("notes", &[])).expect("taken");
+    assert_eq!(
+        in_run(&[program], 7),
+        BTreeMap::from([("project-7-notes".to_owned(), None)])
+    );
+}
+
+/// R-63: a name of a run's own is told from any other.
+#[test]
+fn a_name_of_a_run_is_known() {
+    assert_eq!(projects_name("project-4821-my-notes"), Some("my-notes"));
+    for other in [
+        "notes",
+        "project-notes",
+        "project--notes",
+        "project-4821-",
+        "project-48a-notes",
+    ] {
+        assert_eq!(projects_name(other), None, "{other}");
+    }
+}

@@ -151,6 +151,8 @@ pub struct ToolCall<'a> {
     /// paths taken as the agent takes them, and a part that does not exist kept as written.
     /// [`decide`] touches no disk; a path missing here is refused.
     pub real: &'a BTreeMap<String, PathBuf>,
+    /// Its server said, before the task was given, that this tool only reads (R-69).
+    pub only_reads: bool,
 }
 
 /// The arguments may be private, so only the name shows (R-37).
@@ -174,7 +176,7 @@ pub enum Decision {
 pub enum Ask {
     /// The agent's own question.
     Question,
-    /// A tool of a server that is no preset's read: only the user can tell. When its arguments
+    /// A tool that is no preset's read and that its server says only reads: only the user can tell. When its arguments
     /// carry something private, the card shows it and offers no way to allow it (R-24).
     UnknownTool { carries: Option<Carried> },
 }
@@ -192,6 +194,8 @@ pub enum Refusal {
     RunsThings,
     /// A connector whose unlisted tools are off (Linear).
     Unlisted,
+    /// Its server did not say that it only reads (R-70).
+    Undeclared,
     SecretFile,
     OutsideFolders,
     TooManyAsks,
@@ -215,6 +219,7 @@ impl Refusal {
             Refusal::NeedsPreview | Refusal::Write => "a deep task only reads",
             Refusal::RunsThings => "a deep task never runs a program or a browser",
             Refusal::Unlisted => "HyperMe doesn't know this tool",
+            Refusal::Undeclared => "it doesn't say that it only reads",
             Refusal::SecretFile => "this file may hold secrets",
             Refusal::OutsideFolders => "outside the project's folders",
             Refusal::TooManyAsks => "the run has asked too many times",
@@ -697,6 +702,9 @@ fn answer_mcp(
     let kind = kind(policy, call.name, server, tool)?;
     let outgoing = Outgoing::new(call.input)?;
     if matches!(kind, Kind::Unknown) {
+        if !call.only_reads {
+            return Err(Refusal::Undeclared);
+        }
         // It may open files on this Mac, and only the user can say yes. Nothing here proves a text
         // harmless: what plainly names a secret or a place outside is refused before the card.
         for path in named(call.input) {
@@ -706,7 +714,10 @@ fn answer_mcp(
             return Err(Refusal::TooMuchRead);
         }
         outgoing.seen_whole()?;
-        let carries = seen.carried(&outgoing, Own::Nothing);
+        // A program can pass an address on as a site can (R-71).
+        let carries = seen
+            .carried(&outgoing, Own::Nothing)
+            .or_else(|| seen.contact(&outgoing).then_some(Carried::Contact));
         return Ok(Decision::Ask(Ask::UnknownTool { carries }));
     }
     let addresses = outgoing.addresses();

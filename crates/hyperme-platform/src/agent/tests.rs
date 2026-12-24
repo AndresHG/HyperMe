@@ -456,7 +456,9 @@ async fn a_run_works_with_a_servers_file_nobody_can_read() {
     let recorded = include_str!("../../../hyperme-core/tests/fixtures/deep/run.jsonl");
     let lines: Vec<&str> = recorded.lines().collect();
     let last = lines.len() - 4;
-    let said = [&lines[..2], &lines[last..]].concat().join("\n");
+    let servers_are = r#"{"type":"control_response","response":{"subtype":"success","request_id":"servers","response":{"mcpServers":[]}}}"#;
+    let said = [&lines[..1], &[servers_are], &lines[1..2], &lines[last..]];
+    let said = said.concat().join("\n");
     let said = folder.file("said", &(said.replace("/work/sample", &here) + "\n"));
     let script = format!(
         "#!/bin/sh\necho \"$@\" > '{here}/args'\ncat '{}'\nsleep 60\n",
@@ -474,6 +476,7 @@ async fn a_run_works_with_a_servers_file_nobody_can_read() {
             temporary: folder.0.clone(),
         },
         mcp_config: vec![servers.clone()],
+        project: Default::default(),
         model: "sonnet".to_owned(),
         max_usd: 1.0,
         max_turns: 10,
@@ -1082,6 +1085,7 @@ fn no_allowed_path_opens_what_it_should_not() {
                 name,
                 input: &input,
                 real: &real,
+                only_reads: true,
             };
             if decide(&call, &policy, &Seen::default(), 0) != Decision::Allow {
                 continue;

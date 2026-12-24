@@ -23,6 +23,9 @@ pub struct RunSpec {
     /// Files that name the user's MCP servers. HyperMe hands over the path and never opens
     /// them (R-9a).
     pub mcp_config: Vec<PathBuf>,
+    /// The project's own servers among them, by their names in this run, with the host that a call
+    /// reaches when it leaves this Mac ([`super::servers::in_run`]).
+    pub project: BTreeMap<String, Option<Private<String>>>,
     pub model: String,
     pub max_usd: f64,
     pub max_turns: u32,
@@ -119,12 +122,21 @@ pub trait AgentAdapter {
 
     /// The lines that answer an open ask. None for one that is not open.
     fn answer(&mut self, id: &str, reply: &Reply) -> Vec<String>;
+
+    /// The time of its last [`Effect::Wake`] has come.
+    fn woken(&mut self) -> Vec<Effect> {
+        Vec::new()
+    }
 }
 
 /// What a line of the agent's asks for.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Effect {
     Send(Private<String>),
+    /// [`AgentAdapter::woken`] is to be called in this long. A new one replaces the last.
+    Wake(Duration),
+    /// The agent has read every file it was started with. Nothing of the task was given yet.
+    Ready,
     /// The agent has the task and works.
     Started,
     Step(Step),
@@ -142,6 +154,8 @@ pub enum Step {
     Tool(String),
     Search(Private<String>),
     Fetch(Private<String>),
+    /// A server that did not start, by name: its tools are refused (R-69).
+    NotReady(String),
     /// A refused call. `why` is None when the agent program refused it itself, and `input` is
     /// null when the call could not be read.
     Refused {
@@ -181,6 +195,8 @@ pub enum Failure {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Action {
     Write(Private<String>),
+    /// The files the agent was started with may go ([`Effect::Ready`]).
+    Ready,
     /// Ends the agent's process group (R-20).
     Kill,
     /// Lets the agent end by itself: closes its input.
@@ -217,6 +233,8 @@ pub struct Run<A> {
     /// Time that counts: while no card was open (R-30).
     spent: Duration,
     seen_at: Duration,
+    /// When the agent is to be woken.
+    wake: Option<Duration>,
     asks: Queue,
 }
 
@@ -234,6 +252,7 @@ impl<A: AgentAdapter> Run<A> {
             limit,
             spent: Duration::ZERO,
             seen_at: Duration::ZERO,
+            wake: None,
             asks: Queue::default(),
         };
         Ok((run, command, lines))
@@ -260,10 +279,10 @@ impl<A: AgentAdapter> Run<A> {
             Some(card) => card,
             None => self.seen_at + self.limit.saturating_sub(self.spent),
         };
-        Some(next.min(hard))
+        Some(next.min(hard).min(self.wake.unwrap_or(hard)))
     }
 
-    /// Ends what ran out of time: the run, or the card (R-30, R-31).
+    /// Ends what ran out of time: the run, or the card (R-30, R-31). Or wakes the agent.
     pub fn tick(&mut self, now: Duration) -> Vec<Action> {
         if self.over() {
             return Vec::new();
@@ -275,6 +294,11 @@ impl<A: AgentAdapter> Run<A> {
         self.seen_at = now;
         if self.spent >= self.limit || now >= self.limit * 2 {
             return self.end(State::Failed, Action::Failed(Failure::Time));
+        }
+        if self.wake.is_some_and(|wake| now >= wake) {
+            self.wake = None;
+            let effects = self.agent.woken();
+            return self.follow(effects);
         }
         match self.asks.front() {
             Some(ask) if self.asks.ends().is_some_and(|ends| now >= ends) => {
@@ -290,9 +314,18 @@ impl<A: AgentAdapter> Run<A> {
         if self.over() {
             return actions;
         }
-        for effect in self.agent.on_line(line, resolve) {
+        let effects = self.agent.on_line(line, resolve);
+        actions.extend(self.follow(effects));
+        actions
+    }
+
+    fn follow(&mut self, effects: Vec<Effect>) -> Vec<Action> {
+        let mut actions = Vec::new();
+        for effect in effects {
             match effect {
                 Effect::Send(line) => actions.push(Action::Write(line)),
+                Effect::Wake(after) => self.wake = Some(self.seen_at + after),
+                Effect::Ready => actions.push(Action::Ready),
                 Effect::Started => self.state = State::Running,
                 Effect::Step(step) => actions.push(Action::Step(step)),
                 Effect::Ask(ask) => {

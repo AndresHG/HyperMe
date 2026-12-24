@@ -197,10 +197,41 @@ pub fn copy(servers: &[Server], run: u32) -> Private<String> {
     Private(json!({ "mcpServers": entries }).to_string())
 }
 
+/// What a run is to know of the servers it was given: their names in it, with the host a call to
+/// each reaches when that is not this Mac (R-69, R-71).
+pub fn in_run(servers: &[Server], run: u32) -> BTreeMap<String, Option<Private<String>>> {
+    servers
+        .iter()
+        .map(|server| (server.name_in(run), server.leaves_to()))
+        .collect()
+}
+
+/// The name the project gave a server, from the one it has in a run. None for a name of another
+/// shape, which is not a project's.
+pub fn projects_name(in_run: &str) -> Option<&str> {
+    let (run, name) = in_run.strip_prefix("project-")?.split_once('-')?;
+    let figures = !run.is_empty() && run.bytes().all(|b| b.is_ascii_digit());
+    (figures && !name.is_empty()).then_some(name)
+}
+
 impl Server {
     /// Its name in the run `run`.
     pub fn name_in(&self, run: u32) -> String {
         format!("project-{run}-{}", self.name)
+    }
+
+    /// The host it is at, when that is not this Mac.
+    fn leaves_to(&self) -> Option<Private<String>> {
+        let Reach::Address { url, .. } = &self.reach.0 else {
+            return None;
+        };
+        let url = url::Url::parse(url).ok()?;
+        let here = match url.host()? {
+            url::Host::Domain(name) => name.trim_end_matches('.') == "localhost",
+            url::Host::Ipv4(address) => address.is_loopback(),
+            url::Host::Ipv6(address) => address.is_loopback(),
+        };
+        (!here).then(|| Private(url.host_str().unwrap_or_default().to_owned()))
     }
 
     /// All that a yes or a no is for (R-66): another text is another server. To be hashed before it
