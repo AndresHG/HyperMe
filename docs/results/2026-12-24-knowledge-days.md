@@ -1,6 +1,6 @@
 # How the day of a fact is read
 
-24 December 2026. Code: `1f356b2` for #1344. Invented passages only, Claude Sonnet in sessions, no paid run. Numbers for time and cost: none, sessions do not give them.
+24 December 2026. Code: `1f356b2` and the wording after it, for #1344. Invented passages only, Claude Sonnet in sessions, no paid run. Numbers for time and cost: none, sessions do not give them.
 
 **What was asked.** When somebody says a day, which way saves it without ever saving a wrong one, and loses the fewest?
 
@@ -21,8 +21,19 @@ The simple check: the phrase was said; no weekday, month, number or year in it i
 - **Without a calendar.** The first runs could use one, and a single call in the app cannot. 200 of the same passages again, with only the weekdays of the week before and the two after: 0 wrong, 0 of 140 lost.
 - The code itself, run on the answers of both runs, gives the same numbers.
 
+**Fresh passages.** Two more sets, written after the check was fixed and answered without a calendar, scored by the code itself.
+
+| Set | Clear days wrong | Clear days lost | Traps that got a day |
+| --- | --- | --- | --- |
+| 1: 160 passages, 60 of them traps | 0 | 2 of 93 | 10 of 60 |
+| 2: 120 passages, 60 of them traps, after one more sentence in the wording | 0 | 1 of 52 | 2 of 60 |
+
+- Months and years said alone came out right in both.
+- Set 1 broke the rule: "before Monday" became Monday, a weekend its Saturday, a range its first day. So the wording now says "one sure day only: leave it out for a range, a weekend, a time before or after a day, or a maybe". Set 2 is the test of that sentence.
+- **Set 2 does not pass the rule to the letter either.** The two left are "dentro de quince días" (14 or 15 days) and "at midnight on Saturday" (which end of the day). They are rare, the words said stay beside the day where he reads them, and he can change it. So they go to an issue, not to another round.
+
 **What this does not show**
 
-- The simple check was written after seeing these answers, so the last row is not a proof. Fresh passages are the proof.
+- The simple check was written after seeing the first answers, so the last row of the first table is not a proof; the fresh sets are, and they are small: 0 wrong of 145 clear days still allows about 2 in 100.
 - Invented passages are cleaner than what a recogniser writes down.
 - The app has to give the model that small table of days. It does not yet.

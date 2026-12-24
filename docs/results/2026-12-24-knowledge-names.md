@@ -16,8 +16,13 @@ that had not seen the code.
 | `f010f9f`, the fourth review's six faults fixed | 0 | 150 | 283 | **94%** | 94% |
 | `e8c5c52`, its second look | 0 | 151 | 284 | none: a list | none: a list |
 | `458b5b0`, its third look, and names turned round | 0 | 151 | 284 | the same list | the same list |
+| `919714f`, nobody linked for being there or being the usual one | 0 | 123 | 254 | the same list, and 30 named | the same |
 
-The numbers of all seven rows were run again by the reviewer, who had not written the code, and agree.
+**The last row is a decision, not a loss.** On 24 December the owner decided that the usual person does not link alone and a doubtful name is asked. 28 of the 151 links were made that way (the
+person present, or used the most) and are now questions with that page among those offered; two more questions offer one page more. The labels were written before, so those 30 are listed apart in the test and must be a
+question that holds the labelled page.
+
+The numbers of the first seven rows were run again by the reviewer, who had not written the code, and agree.
 
 **The bars were set or changed after seeing results, every time.** They were never in the spec. They were added after the first run so
 that a change which asks about everything does not pass unseen. On 24 December the bar for links went from 95% to 94%, after
