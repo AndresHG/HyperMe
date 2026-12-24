@@ -221,6 +221,13 @@ impl Mentions<'_> {
         found
     }
 
+    /// The words with a link at each name that is plainly one page's.
+    pub fn link(&self, words: &str) -> Linked {
+        let found = self.find(words);
+        let means: Vec<_> = found.iter().map(|f| (plain(&f.fits), How::Plain)).collect();
+        self.write(words, &found, &means)
+    }
+
     /// The words with a link at each name that `means` says is a page. An answer of the user's is one
     /// of those, with [`How::User`].
     pub fn write(&self, words: &str, found: &[Found], means: &[(Means, How)]) -> Linked {

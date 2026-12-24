@@ -280,6 +280,17 @@ impl Page<'_> {
         lines.find(is).or_else(|| fact.placed(Section::Now))
     }
 
+    /// The fact goes to History, true until `today` (R-11).
+    pub(super) fn ends(&self, fact: &Fact, today: &str) -> PageEdit {
+        let ended = fact.ended(today).placed(Section::History);
+        self.edit(&fact.id, self.line_of(fact), ended)
+    }
+
+    /// A current fact says it with other words.
+    pub(super) fn becomes(&self, old: &Fact, new: &Fact) -> PageEdit {
+        self.edit(&old.id, self.line_of(old), new.placed(Section::Now))
+    }
+
     /// What this page says now, in its order.
     pub fn current(&self) -> Vec<Fact> {
         let now = page::facts(self.text).into_iter();
@@ -321,10 +332,7 @@ pub(super) fn put(
     fact.words = one_line(&fact.words);
     fact.private |= private::is_marked(&fact.words) || private::is_sensitive(&fact.words);
     let mut edits: Vec<_> = replaces
-        .map(|old| {
-            let ended = old.ended(today).placed(Section::History);
-            page.edit(&old.id, page.line_of(old), ended)
-        })
+        .map(|old| page.ends(old, today))
         .into_iter()
         .collect();
     edits.push(page.edit(&fact.id, None, fact.placed(Section::Now)));

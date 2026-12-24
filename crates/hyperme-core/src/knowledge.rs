@@ -11,4 +11,5 @@ pub mod page;
 pub mod private;
 pub mod remember;
 pub mod secrets;
+pub mod telling;
 pub mod who;

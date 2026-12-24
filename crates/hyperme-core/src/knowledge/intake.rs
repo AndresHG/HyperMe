@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use time::PrimitiveDateTime;
 
-use super::change::{Change, Detail, From, How, SourceKind};
+use super::change::{Change, Detail, From, SourceKind};
 use super::copies::{Names, key, spread};
 use super::fact::{Page, put};
 use super::link::{Fits, Means, Mentions, Name, is_user, plain};
@@ -685,9 +685,7 @@ pub fn plan(facts: &[(String, Checked)], base: &Base<'_>, id: &str, at: &str) ->
             files: base.files,
             own: page.id,
         };
-        let found = names.find(&told.fact.words);
-        let means: Vec<_> = found.iter().map(|f| (plain(&f.fits), How::Plain)).collect();
-        let linked = names.write(&told.fact.words, &found, &means);
+        let linked = names.link(&told.fact.words);
         let mut fact = told.fact.clone();
         fact.id.clone_from(id);
         fact.words.clone_from(&linked.words);

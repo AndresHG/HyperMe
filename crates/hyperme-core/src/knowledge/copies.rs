@@ -185,7 +185,7 @@ impl Names {
 
     /// The words with the links to these pages as plain words: what the user did by deleting the
     /// line there (R-16). The page keeps no list of what it must not show; the fact's line says it.
-    fn without(&self, words: &str, pages: &[&str]) -> String {
+    pub(super) fn without(&self, words: &str, pages: &[&str]) -> String {
         let theirs = |p: &Place| pages.contains(&p.page.as_str());
         without_links(words, |link| self.place(link).is_some_and(theirs))
     }
