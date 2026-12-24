@@ -9,7 +9,7 @@
 use std::collections::HashSet;
 use std::path::Path;
 
-use hyperme_core::knowledge::change::{Change, PageEdit, SourceKind};
+use hyperme_core::knowledge::change::{Change, PageEdit, SourceKind, Struck};
 use hyperme_core::knowledge::copies::{Names, spread};
 use hyperme_core::knowledge::fact::{self, Page};
 use hyperme_core::knowledge::intake::{Ask, Base, Checked, Why, plan};
@@ -48,7 +48,14 @@ const MIGRATIONS: &[&str] = &[
         read TEXT NOT NULL,
         change TEXT NOT NULL,
         PRIMARY KEY (read, change)
-    ) WITHOUT ROWID;",
+    ) WITHOUT ROWID;
+    -- Every request made, and what it cost in millionths of a dollar: the most it could until known.
+    CREATE TABLE call (
+        id INTEGER PRIMARY KEY,
+        read TEXT NOT NULL,
+        at TEXT NOT NULL,
+        cost INTEGER NOT NULL
+    );",
 ];
 
 /// How a read ended (R-33).
@@ -145,7 +152,7 @@ fn facts(rows: Vec<(String, String)>) -> Vec<(String, Checked)> {
 }
 
 /// The folder as it is now, one copy of each page.
-struct Folder {
+pub(crate) struct Folder {
     pages: Vec<(String, String, String)>,
     /// The paths of those that cannot be read.
     unread: Vec<String>,
@@ -154,7 +161,7 @@ struct Folder {
 }
 
 impl Folder {
-    fn read<D: Disk>(store: &KnowledgeStore<D>) -> Result<Self, StoreError> {
+    pub(crate) fn read<D: Disk>(store: &KnowledgeStore<D>) -> Result<Self, StoreError> {
         let mut folder = Self {
             pages: Vec::new(),
             unread: Vec::new(),
@@ -171,6 +178,22 @@ impl Folder {
             }
         }
         Ok(folder)
+    }
+
+    /// What `with` makes of the folder as it is.
+    pub(crate) fn with<T>(
+        &self,
+        struck: &HashSet<Struck>,
+        waiting: &[Checked],
+        with: impl FnOnce(&Base<'_>) -> T,
+    ) -> T {
+        with(&Base {
+            pages: &self.pages(),
+            known: &self.known,
+            files: &self.files,
+            struck,
+            waiting,
+        })
     }
 
     /// Whether some page is this fact's home.
@@ -278,6 +301,37 @@ impl IntakeStore {
         Ok(name.and_then(|name| Ended::ALL.iter().find(|(_, n)| *n == name).map(|(e, _)| *e)))
     }
 
+    /// How often a read was asked for.
+    pub(crate) fn tries(&self, read: &str) -> Result<u32, IntakeError> {
+        let count = "SELECT count(*) FROM call WHERE read = ?1";
+        Ok(self.db.query_row(count, [read], |r| r.get(0))?)
+    }
+
+    /// What the requests of this month cost, in millionths of a dollar, and how many this day had.
+    /// `at` is now, in RFC 3339.
+    pub fn spent(&self, at: &str) -> Result<(i64, u32), IntakeError> {
+        let sums =
+            "SELECT coalesce(sum(cost), 0), coalesce(sum(substr(at, 1, 10) = substr(?1, 1, 10)), 0)
+             FROM call WHERE substr(at, 1, 7) = substr(?1, 1, 7)";
+        Ok(self
+            .db
+            .query_row(sums, [at], |r| Ok((r.get(0)?, r.get(1)?)))?)
+    }
+
+    /// Counts a request about to be made, at the most it can cost.
+    pub(crate) fn call(&mut self, read: &str, most: i64, at: &str) -> Result<i64, IntakeError> {
+        let call = "INSERT INTO call (read, at, cost) VALUES (?1, ?2, ?3)";
+        self.db.execute(call, params![read, at, most])?;
+        Ok(self.db.last_insert_rowid())
+    }
+
+    /// What it did cost.
+    pub(crate) fn cost(&mut self, call: i64, cost: i64) -> Result<(), IntakeError> {
+        let set = "UPDATE call SET cost = ?2 WHERE id = ?1";
+        self.db.execute(set, params![call, cost])?;
+        Ok(())
+    }
+
     /// What waits for the user, with its id, oldest first.
     pub fn waiting(&self) -> Result<Vec<(String, Checked)>, IntakeError> {
         let mut all = self
@@ -367,15 +421,8 @@ impl IntakeStore {
                 return Ok(0);
             }
             let now = Folder::read(folder)?;
-            let (pages, struck) = (now.pages(), HashSet::new());
-            let base = Base {
-                pages: &pages,
-                known: &now.known,
-                files: &now.files,
-                struck: &struck,
-                waiting: &[],
-            };
-            let planned = plan(&facts, &base, id, at);
+            let pages = now.pages();
+            let planned = now.with(&HashSet::new(), &[], |base| plan(&facts, base, id, at));
             if !planned.left.is_empty() {
                 self.no_page(&planned.left)?;
                 continue;
