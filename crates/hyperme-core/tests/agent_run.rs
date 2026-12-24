@@ -498,10 +498,9 @@ impl ToolRunner for Slow {
 }
 
 fn named(name: &str) -> Tool {
-    Tool {
-        name: name.to_owned(),
-        ..look()
-    }
+    let mut tool = look();
+    tool.name = name.to_owned();
+    tool
 }
 
 /// AC-3 (R-10): the reads of one reply start together and go back in the order asked. One that
@@ -599,10 +598,8 @@ async fn a_dropped_request_starts_nothing_more() {
 /// for all of them again.
 #[tokio::test(start_paused = true)]
 async fn changes_come_back_as_a_list_and_nothing_runs() {
-    let create = Tool {
-        class: ToolClass::Outside,
-        ..named("create_event")
-    };
+    let mut create = named("create_event");
+    create.class = ToolClass::Outside;
     let look = look();
     let add = |q: Value| call("create_event", json!({ "q": q }));
     let model = Scripted::new(vec![
@@ -669,13 +666,12 @@ fn registry(switches: &[(&str, ToolLists)]) -> Registry {
 
 /// A connector's tool as the model sees it, in the read class whatever it does.
 fn of(connector: &str, tool: &str) -> Tool {
-    Tool {
-        source: ToolSource::Connector {
-            connector: connector.to_owned(),
-            tool: tool.to_owned(),
-        },
-        ..named(&format!("{connector}__{tool}"))
-    }
+    let mut offered = named(&format!("{connector}__{tool}"));
+    offered.source = ToolSource::Connector {
+        connector: connector.to_owned(),
+        tool: tool.to_owned(),
+    };
+    offered
 }
 
 fn read(tools: &[&str]) -> ToolLists {
