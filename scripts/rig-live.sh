@@ -304,6 +304,14 @@ field_centre() {
   sed -n 's/^ready .* field=\([0-9-]*\),\([0-9-]*\),\([0-9]*\),\([0-9]*\).*/\1 \2 \3 \4/p' "$flog" | head -1 \
     | awk '{ print $1 + int($3 / 2), $2 + int($4 / 2) }'
 }
+# fixture_state <folder> <name>: the fixture's state line, kept as <folder>/<name>.state.
+fixture_state() {
+  local tag="$2-$RANDOM"
+  fx "state $tag"
+  sleep 1
+  grep "^state $tag " "$flog" | tail -1 > "$1/$2.state"
+}
+
 # front: a real click in the fixture's text field, so it is in front and key whatever the app's
 # start did, then the caret at the end of its text.
 front() {
@@ -1256,13 +1264,6 @@ ask_box="$work/ask-box"
 outside_ways="$work/outside-ways"
 draft_follows="$work/draft-follows"
 mkdir -p "$draft_follows"
-# fixture_state <folder> <name>: the fixture's state line, kept as <folder>/<name>.state.
-fixture_state() {
-  local tag="$2-$RANDOM"
-  fx "state $tag"
-  sleep 1
-  grep "^state $tag " "$flog" | tail -1 > "$1/$2.state"
-}
 # click_outside <folder>: a real click at the start of the fixture's field with the panel open;
 # whether the panel went (gone) and the fixture's state (after.state). No click, and the folder's
 # opened.jsonl taken away (not measured), when another window lies over that point.
@@ -1708,6 +1709,8 @@ report_check panel_open_ms panel_open_verdict "$work/open-ms-web.tsv" "$work/ope
 #           cursor.png: whether the resize cursor shows while another app is in front, 5.3); a
 #           real drag of the grip GRIP_DRAG_PT toward Hyper on each axis; real clicks on Hyper close
 #           and open it again; a real double-click on the grip; the reader's tree after each step;
+#           a real letter typed after the drag and after the double-click, and the fixture's state
+#           then (R-42: the grip never takes the keyboard);
 #           then Hyper dragged to the right with the panel open, which slides at the margin, and the
 #           same drag of the grip there (slid*); then Hyper dragged back
 #   reset/  Hyper dragged near the top of the screen with the panel open, so the panel lies below
@@ -1776,6 +1779,7 @@ if [ -n "${RIG_READER:-}" ] && HYPERME_NO_WALKTHROUGH=1 start_app panel6-sized "
     hyper_at=$(bubble_centre "$work/windows.tsv" "$pid")
     front
     d="$panel6/grip"
+    fixture_state "$d" before
     if click_hyper "run 2h" && until_n 10 panel_read; then
       cp "$work/panel/tree.jsonl" "$d/opened.jsonl"
       echo "$hyper_at" > "$d/hyper.txt"
@@ -1789,6 +1793,9 @@ if [ -n "${RIG_READER:-}" ] && HYPERME_NO_WALKTHROUGH=1 start_app panel6-sized "
         "$gesture" drag $grip $(toward "$grip" "$hyper_at" "$GRIP_DRAG_PT") 1 > "$d/drag.txt" 2>&1 || true
         sleep 0.5
         panel_read && cp "$work/panel/tree.jsonl" "$d/resized.jsonl"
+        "$gesture" key a hid
+        sleep 1
+        fixture_state "$d" dragged
         close_if_open "run 2h"
         if click_hyper "run 2h" && until_n 10 panel_read; then
           cp "$work/panel/tree.jsonl" "$d/reopened.jsonl"
@@ -1797,6 +1804,9 @@ if [ -n "${RIG_READER:-}" ] && HYPERME_NO_WALKTHROUGH=1 start_app panel6-sized "
             "$gesture" doubleclick $grip
             sleep 0.6
             panel_read && cp "$work/panel/tree.jsonl" "$d/reset.jsonl"
+            "$gesture" key a hid
+            sleep 1
+            fixture_state "$d" doubled
             home_at=$hyper_at
             # shellcheck disable=SC2086 # Hyper's "x y"
             "$gesture" drag $hyper_at 860 "${hyper_at#* }" 1 > "$d/slid-drag.txt" 2>&1 || true

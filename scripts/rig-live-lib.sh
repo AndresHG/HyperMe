@@ -522,8 +522,10 @@ toward() {
 # centred over Hyper (its middle within GRIP_CENTRED_PT of Hyper's: the bottom centre, where a
 # fresh data folder puts Hyper) shrinks evenly both ways, so twice that across, and keeps its
 # middle and its edge beside Hyper instead of a corner (interface.md, "Resize, hop and drop").
-# Either way no smaller than 360 by 400 (R-39). Not measured (3) without opened.jsonl. Says each
-# fault.
+# Either way no smaller than 360 by 400 (R-39). The grip leaves the keyboard where it was (R-42): after its
+# drag and after its double-click the fixture is in front and key, and a real letter typed then
+# landed in its field (before.state, dragged.state, doubled.state: one letter longer each time).
+# Not measured (3) without opened.jsonl. Says each fault.
 GRIP_DRAG_PT=40
 GRIP_CENTRED_PT=2
 # grip_moved <frame before> <frame after> <Hyper's centre>: the drag of the grip did what grip_verdict
@@ -582,6 +584,18 @@ grip_verdict() { # <folder>
     echo "after Hyper was dragged to the right: $f"
     bad=1
   fi
+  local s text n
+  if ! in_front "$d/before.state"; then echo "the fixture was not key before the panel opened, so the grip was not what took the keyboard: $(cat "$d/before.state" 2> /dev/null)"; bad=1; fi
+  n=$(state_of "$d/before.state" text)
+  for s in dragged doubled; do
+    if ! in_front "$d/$s.state"; then echo "the grip took the keyboard ($s): the fixture is not key: $(cat "$d/$s.state" 2> /dev/null)"; bad=1; fi
+    text=$(state_of "$d/$s.state" text)
+    if ! [ "${n:-x}" -ge 0 ] 2> /dev/null || [ "${text:-}" != $((n + 1)) ]; then
+      echo "the letter typed after the grip was $s did not land in the fixture's field (its text ${n:-unread}, then ${text:-unread}) (R-42)"
+      bad=1
+    fi
+    n=$text
+  done
   return "$bad"
 }
 
