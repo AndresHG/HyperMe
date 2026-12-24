@@ -13,7 +13,7 @@
 //                                      a stand-in for HyperMe: each side to its own WAV, with levels
 //   meet hear LOCALE FILE... [--alone] reads files with Apple's speech detector and recognizer
 //
-// Runs only on a GitHub-hosted macOS runner (the checks of rig/probe/guard.sh).
+// Runs only on a GitHub-hosted macOS runner (the checks of rig/probe/guard.sh), but for `hear` and `witness`.
 
 import AudioToolbox
 import AVFoundation
@@ -22,8 +22,9 @@ import Foundation
 import Speech
 
 let env = ProcessInfo.processInfo.environment
-// `hear` only reads the files it is given, so it may run anywhere: the hosted Macs have no recognizer.
-guard CommandLine.arguments.dropFirst().first == "hear" || (env["GITHUB_ACTIONS"] == "true" && env["RUNNER_ENVIRONMENT"] == "github-hosted"
+// `hear` only reads the files it is given, and `witness` opens no stream and needs no permission: they
+// may run anywhere.
+guard ["hear", "witness"].contains(CommandLine.arguments.dropFirst().first) || (env["GITHUB_ACTIONS"] == "true" && env["RUNNER_ENVIRONMENT"] == "github-hosted"
       && NSUserName() == "runner" && env["ImageOS"]?.hasPrefix("macos") == true) else {
     FileHandle.standardError.write(Data("REFUSED: meet runs only on a GitHub-hosted macOS runner\n".utf8))
     exit(2)

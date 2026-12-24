@@ -49,4 +49,10 @@ Python is used here because the MLX model ports are Python packages. The product
 still is (from the same program and from another one), and how loud the speakers come back into the microphone. It keeps no sound
 and no words, and checks that itself. `sitting.sh VOICES.wav OUT dry` opens no microphone and plays nothing.
 It stops before asking for anything unless the Mac's own microphone and speakers are chosen, and closes within a second when
-Terminal does, however that ends. **Only the dry run has been made** (24 December 2026, to the end): what needs a stream is not proven yet. Google Meet (0.10) is not in it.
+Terminal does, however that ends. **Only the dry run has been made** (24 December 2026, to the end): what needs a stream is not proven yet.
+
+## Real call apps: 0.10 and O-3
+
+`uv run watch.py OUT NAME [STEP ...]` shows each step of a call and notes, second by second, which app uses the microphone or plays sound.
+It opens no stream, records nothing and needs no permission; an app that is not a call app is written as "another app". It was tried on
+24 December 2026 with no call on. **0.10 still lacks who drives Google Meet**: the test account signed in, in a browser profile of its own.
