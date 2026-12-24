@@ -458,7 +458,8 @@ pub fn by_hand(
     // taken for another's by its place.
     let mut again: HashMap<usize, Gone<'_>> = HashMap::new();
     let lost = |n: &usize| lines[*n].id.is_none();
-    let ways: [&dyn Fn(&Line<'_>, &Gone<'_>) -> bool; 3] = [
+    type Way<'a> = &'a dyn Fn(&Line<'_>, &Gone<'_>) -> bool;
+    let ways: [Way<'_>; 3] = [
         &|line, gone| {
             let part = cut_id(&line.placed.line);
             part.is_some_and(|(_, part)| !part.is_empty() && gone.id.starts_with(part))

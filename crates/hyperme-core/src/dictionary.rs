@@ -307,8 +307,16 @@ impl Dictionary {
     /// With the knowledge base's names, the last used first. They are given whole each time, so one
     /// that was forgotten is in no request after that (spec 12, R-23).
     pub fn with_names(mut self, names: &[String]) -> Self {
-        let own: HashSet<String> = self.terms.iter().map(|t| key(&t.written)).collect();
-        let new = names.iter().filter(|name| !own.contains(&key(name)));
+        // Nor one the user corrects to another form: both would be in the prompt.
+        let forms = |t: &Term| {
+            std::iter::once(&t.written)
+                .chain(&t.heard)
+                .map(|f| key(f))
+                .collect::<Vec<_>>()
+        };
+        let own: HashSet<String> = self.terms.iter().flat_map(forms).collect();
+        let fits = |name: &&String| name.chars().count() <= MAX_CHARS && !own.contains(&key(name));
+        let new = names.iter().filter(fits);
         self.names = new.take(NAMES_MAX).cloned().collect();
         self
     }

@@ -41,6 +41,8 @@ pub enum Who {
 /// uses of the next. A judgement: rather ask once too often than link wrongly.
 const USUAL: u32 = 5;
 const TIMES: u32 = 4;
+/// A longer text is no name: those of mail and calendars come from strangers.
+const LONGEST: usize = 100;
 /// The most names a card offers.
 const OFFERED: usize = 3;
 
@@ -48,6 +50,9 @@ const OFFERED: usize = 3;
 /// is present, then to the usual one. A name and an address that do not agree are never a link.
 /// The address is a bare one, as `Mailbox` has it. A meeting's page is never who a name means.
 pub fn who(asked: Asked<'_>, known: &[Known]) -> Who {
+    if asked.said.is_some_and(|s| s.chars().count() > LONGEST) {
+        return Who::Nobody;
+    }
     let known: Vec<_> = known.iter().filter(|k| k.kind != Kind::Meeting).collect();
     let said = asked.said.map(Said::read).unwrap_or_default();
     let named = by_name(&said, &known);
@@ -72,18 +77,17 @@ pub fn who(asked: Asked<'_>, known: &[Known]) -> Who {
             .copied()
             .filter(|k| fits.contains(k))
             .collect();
-        let alike = |k: &&Known| said.words.is_empty() || shares_a_word(&said.words[..1], k);
+        let alike = |k: &&Known| said.words.first().is_none_or(|first| is_called(first, k));
         let alike: Vec<_> = owners.iter().copied().filter(alike).collect();
-        let meant = if both.is_empty() && fits.is_empty() {
-            alike
+        // The first name and the address agree, or there is no name: however the rest is written.
+        let by_address = both.is_empty() && fits.is_empty();
+        let meant = if by_address { alike } else { both };
+        return if meant.is_empty() {
+            offer([by_use(owners), by_use(fits)].concat())
+        } else if by_address || (owners.len() == 1 && !said.family) {
+            settle(meant, asked.present)
         } else {
-            both
-        };
-        return match (meant.is_empty(), owners.len()) {
-            (true, _) => offer([by_use(owners), by_use(fits)].concat()),
-            // The address says who it is, however the name is written.
-            (false, 1) => settle(meant, asked.present),
-            (false, _) => sure(&said, meant, asked.present),
+            sure(&said, meant, asked.present)
         };
     }
     let domain = address.rsplit_once('@').map_or("", |(_, domain)| domain);
@@ -94,7 +98,12 @@ pub fn who(asked: Asked<'_>, known: &[Known]) -> Who {
         .copied()
         .filter(|k| company.contains(k))
         .collect();
-    if !there.is_empty() {
+    // Half the name of a company is a guess, and with a person who fits it may be them.
+    let whole = |k: &&Known| names(k).any(|n| n == said.words || n == said.all);
+    let person = fits
+        .iter()
+        .any(|k| k.kind != Kind::Organisation && k.kind != Kind::Context);
+    if !person && (there.len() > 1 || there.iter().any(whole)) {
         return settle(there, asked.present);
     }
     if !fits.is_empty() {
@@ -111,8 +120,8 @@ pub fn who(asked: Asked<'_>, known: &[Known]) -> Who {
     }
 }
 
-/// Who it is among those that fit, unless what was said may be the second given name of someone
-/// else: then it is asked about, or suggested when nobody else fits.
+/// Who it is among those that fit, unless what was said may well be someone else (see [`unsure`]):
+/// then it is asked about, or suggested when nobody else fits.
 fn sure(said: &Said, fits: Vec<&Known>, present: &[String]) -> Who {
     match settle(fits.clone(), present) {
         Who::One(id) if fits.iter().any(|k| k.id == id && unsure(said, k)) => match fits.len() {
@@ -135,7 +144,11 @@ fn within(domain: &str, of: &str) -> bool {
 pub(super) fn words(text: &str) -> Vec<String> {
     // An accent may be a character of its own after its letter, as in names of files on a Mac.
     let joined = |c: &char| !('\u{300}'..='\u{36f}').contains(c);
-    let text: String = text.chars().filter(joined).collect();
+    // "O'Brien" is one word, and its O no initial.
+    let text: String = text
+        .chars()
+        .filter(|c| joined(c) && !matches!(c, '\'' | '\u{2019}'))
+        .collect();
     let plain = |w: String| w.replace('ñ', "n").replace('ç', "c");
     folded_words(&text).into_iter().map(plain).collect()
 }
@@ -148,6 +161,12 @@ struct Said {
     words: Vec<String>,
     /// "The Nightjar project" can only be a project.
     project: bool,
+    /// "Don Pedro", but not "Don Example": that may be someone called Don.
+    don: bool,
+    /// "Los Vega" are several people.
+    family: bool,
+    /// Something in brackets was all that followed the first name: "Alex (Sample)".
+    cut: bool,
 }
 
 /// Said or written before a name.
@@ -184,7 +203,8 @@ impl Said {
     fn read(said: &str) -> Self {
         // "Alex's", and "Alex Example (Acme)" as mail names have it.
         let said = said.replace('\u{2019}', "'");
-        let said = said.split(" (").next().unwrap_or_default().trim();
+        let (said, brackets) = without_brackets(&said);
+        let said = said.trim();
         let said = said.strip_suffix("'s").unwrap_or(said);
         let all = match said.split_once(',') {
             Some((last, first)) => words(&format!("{first} {last}")),
@@ -193,11 +213,14 @@ impl Said {
         let mut said = Self {
             words: all.clone(),
             all,
-            project: false,
+            ..Self::default()
         };
         while said.words.len() > 1 && BEFORE.contains(&said.words[0].as_str()) {
-            said.words.remove(0);
+            let before = said.words.remove(0);
+            said.don |= matches!(before.as_str(), "don" | "dona");
+            said.family |= before == "los";
         }
+        said.cut = brackets && said.words.len() == 1;
         let is = |w: Option<&String>| w.is_some_and(|w| PROJECT.contains(&w.as_str()));
         if said.words.len() > 1 && is(said.words.first()) {
             said.words.remove(0);
@@ -212,6 +235,26 @@ impl Said {
         }
         said
     }
+}
+
+/// A text without what is in brackets, and whether there was any: a firm or a nickname in the names
+/// of mail, "Alex Example (Acme)" or "Robert (Bob) Example".
+fn without_brackets(text: &str) -> (String, bool) {
+    let mut out = String::new();
+    let mut depth = 0_usize;
+    let mut any = false;
+    for c in text.chars() {
+        match c {
+            '(' => {
+                (depth, any) = (depth + 1, true);
+                out.push(' ');
+            }
+            ')' => depth = depth.saturating_sub(1),
+            c if depth == 0 => out.push(c),
+            _ => {}
+        }
+    }
+    (out, any)
 }
 
 /// A person's name in its parts, without particles. With four words or more the first two are
@@ -251,11 +294,13 @@ fn without_particles(words: &[String]) -> Vec<String> {
 /// first surname or both, or a given name with either; one of the two may be an initial.
 /// The second given name alone, or the second surname, may well be someone else.
 fn calls(said: &[String], known: &Known) -> bool {
-    let said = without_particles(said);
-    if said.is_empty() {
+    let name = Parts::of(&known.name);
+    // "De la Rosa" is a surname, and Rosa no surname of Rosa Vidal; Van Nguyen is called Van.
+    let surname = without_particles(said);
+    let said = core(said);
+    if surname.is_empty() {
         return false;
     }
-    let name = Parts::of(&known.name);
     let mut firsts: Vec<Vec<String>> = known.aliases.iter().map(|a| words(a)).collect();
     firsts.push(name.given.clone());
     firsts.push(name.given.iter().take(1).cloned().collect());
@@ -267,7 +312,7 @@ fn calls(said: &[String], known: &Known) -> bool {
         _ => false,
     };
     firsts.contains(&said)
-        || starts(&said, &name.surnames)
+        || starts(&surname, &name.surnames)
         || (1..said.len()).any(|n| {
             let (first, last) = said.split_at(n);
             let whole = firsts.iter().any(|f| f == first);
@@ -279,23 +324,38 @@ fn calls(said: &[String], known: &Known) -> bool {
 /// Whether what was said starts with another word than the person's name and aliases do: a surname
 /// alone, or a second given name.
 fn starts_elsewhere(said: &Said, known: &Known) -> bool {
-    let Some(first) = without_particles(&said.words).into_iter().next() else {
+    let Some(first) = said.words.first() else {
         return false;
     };
     let same =
-        |name: &String| *name == first || (first.chars().count() == 1 && name.starts_with(&first));
+        |name: &String| name == first || (first.chars().count() == 1 && name.starts_with(first));
     matches!(known.kind, Kind::Person | Kind::Me)
         && !names(known).any(|n| n == said.all || turned(&n, &said.words))
         && !names(known).any(|n| n.first().is_some_and(same))
 }
 
+/// Whether a person who fits what was said may well not be the one meant.
+///
 /// With three words in the name, a surname and a second given name have the same shape: "García" of
 /// Juan García Pinto and "Amaro" of José Amaro Pinto. The second may be someone else, so neither is
 /// a link. In a name of two words the last is the surname, and one who fits is linked (E-3).
-/// Of a longer one, only what people call them by is: another of its words is never a link.
 fn unsure(said: &Said, known: &Known) -> bool {
-    let length = core(&words(&known.name)).len();
-    starts_elsewhere(said, known) && (length == 3 || (length > 3 && !calls(&said.words, known)))
+    if !matches!(known.kind, Kind::Person | Kind::Me) {
+        return false;
+    }
+    if said.cut {
+        return true;
+    }
+    if names(known).any(|n| n == said.all || turned(&n, &said.words)) {
+        return false;
+    }
+    // With its particle, or another: "Van Example" may be someone called Van.
+    let led = PARTICLES.contains(&said.words[0].as_str())
+        && !names(known).any(|n| n.windows(said.words.len()).any(|part| part == said.words));
+    let three = core(&words(&known.name)).len() == 3;
+    said.family
+        || !calls(&said.words, known)
+        || (starts_elsewhere(said, known) && (three || led || said.don))
 }
 
 /// A name as lists have it, the surnames first. With two words only, that may be someone else:
@@ -359,8 +419,19 @@ fn by_name<'a>(said: &Said, known: &[&'a Known]) -> Named<'a> {
     if !fits.is_empty() {
         // A surname alone can also be the last word of a name of three, the second given name out.
         let elsewhere = fits.iter().all(|k| starts_elsewhere(said, k));
-        let more =
-            |k: &Known| (exact.is_empty() && begins(k)) || (elsewhere && person(k) && part(k));
+        // Of a name of three words the middle one is often left out, a given name as it may be:
+        // "Juan Pérez" is Juan Carlos Pérez as well as Juan Pérez Gil.
+        let middle_out = |k: &Known| {
+            let name = core(&self::words(&k.name));
+            name.len() == 3
+                && words.len() == 2
+                && words[1] == name[2]
+                && names(k).any(|n| n.first() == words.first())
+        };
+        let more = |k: &Known| {
+            (exact.is_empty() && begins(k))
+                || (person(k) && (middle_out(k) || (elsewhere && part(k))))
+        };
         let more = find(&|k| more(k) && !fits.iter().any(|f| f.id == k.id));
         fits.extend(more);
         return Named::Fit(fits);
@@ -417,12 +488,13 @@ fn close_to(said: &Said, known: &[&Known]) -> Who {
     }
 }
 
-/// Whether the first word of a name can be that of an address's owner, however it is written.
-fn shares_a_word(said: &[String], known: &Known) -> bool {
-    names(known).any(|name| said.iter().any(|s| name.iter().any(|n| close(s, n))))
+/// Whether an address's owner can be called by this first name: the same, or heard the same. A
+/// letter apart is another person: Luis and Luisa share an address more often than not.
+fn is_called(first: &str, known: &Known) -> bool {
+    names(known).any(|name| name.first().is_some_and(|n| sound(n) == sound(first)))
 }
 
-/// Every word said is one of the page's or close to it, or the first and last words are a person's
+/// Every word said is one of the page's or close to it, or more of a name than the page has, or the first and last words are a person's
 /// name and surname; the words run together count too.
 fn sounds_alike(said: &[String], known: &Known) -> bool {
     let (Some(first), Some(last)) = (said.first(), said.last()) else {
@@ -435,6 +507,8 @@ fn sounds_alike(said: &[String], known: &Known) -> bool {
         && person.surnames.iter().any(|s| close(last, s));
     ends || names(known).any(|name| {
         said.iter().all(|s| name.iter().any(|n| close(s, n)))
+            // One word of a company or a project is in many other names.
+            || ((name.len() > 1 || known.kind == Kind::Person) && said.starts_with(&name))
             || close(&said.concat(), &name.concat())
     })
 }
@@ -463,6 +537,8 @@ fn sound(word: &str) -> String {
         ("th", "t"),
         ("ck", "k"),
         ("qu", "k"),
+        ("ee", "i"),
+        ("oo", "u"),
         ("ce", "se"),
         ("ci", "si"),
         ("ge", "je"),
