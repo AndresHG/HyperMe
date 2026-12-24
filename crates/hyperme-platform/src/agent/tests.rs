@@ -657,6 +657,22 @@ fn the_program_is_found_without_a_path_variable() {
     );
 }
 
+/// AC-9, R-12: a change to any file of the runner voids the record.
+#[test]
+fn the_record_is_for_every_file_of_the_runner() {
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/agent");
+    let mut files = 0;
+    for file in std::fs::read_dir(folder).unwrap() {
+        let name = file.unwrap().file_name().into_string().unwrap();
+        if name != "tests.rs" {
+            let named = format!("include_bytes!(\"{name}\")");
+            assert!(include_str!("checked.rs").contains(&named), "{name}");
+            files += 1;
+        }
+    }
+    assert!(files > 2);
+}
+
 /// AC-9: a program that changed since the check, or a change of HyperMe's own side, is not
 /// checked.
 #[test]
@@ -1108,6 +1124,30 @@ mod letting_go {
         drop(held);
         assert!(ends(group).await);
         assert!(!folder.0.join("ran").exists());
+    }
+
+    /// AC-87, R-43: while it is written down it has not run. The note's temporary file is a pipe
+    /// here, so writing it takes until somebody reads.
+    #[tokio::test]
+    async fn it_is_written_down_before_it_runs() {
+        let folder = Folder::new();
+        let (note, ran) = (folder.0.join("process.json.tmp"), folder.0.join("ran"));
+        let made = std::process::Command::new("mkfifo").arg(&note).status();
+        assert!(made.unwrap().success());
+        let reader = std::thread::spawn({
+            let ran = ran.clone();
+            move || {
+                std::thread::sleep(Duration::from_millis(500));
+                let early = ran.exists();
+                (early, std::fs::read_to_string(note).unwrap())
+            }
+        });
+        let said = asked(&command(&folder, "/usr/bin/touch", &["ran"])).await;
+        assert!(said.unwrap().is_empty());
+        let (early, written) = reader.join().unwrap();
+        assert!(!early, "it ran first");
+        assert!(written.contains("group"), "{written}");
+        assert!(ran.exists());
     }
 
     async fn ends(group: libc::pid_t) -> bool {
