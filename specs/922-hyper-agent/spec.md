@@ -44,7 +44,7 @@ Given to the coordinator, who passed them on. They answer the questions of the n
 - **Q-5, words of a mail in a ticket search:** yes, in whatever tracker he has connected (GitHub, Linear), inside the limits of R-19.
 - **Q-4, one step of his before Claude Code starts:** fine. "Cuando la tarea sea complicada que pregunte si la queremos lanzar".
 - **Q-1, stages A and B of the model test, at most 15 USD:** yes, on the understanding that it is paid "principalmente con los créditos de
-  Anthropic", which he asked to have confirmed. The split is in the note, 6.3; the part paid to others waits for his word. He starts the run.
+  Anthropic", which he asked to have confirmed. The split is in the note, 6.3, each maker on its own API (R-51); the part paid to others waits for his word. He starts the run.
 - **Q-2, cost and time of a request:** not decided. He decides with the test's results; 5 cents and 12 s are marks of the test and nothing more.
 
 **Defaults, shown to him for his veto and not vetoed. He did not confirm them one by one:** his things and the web never in one request (Q-3); 0.5
@@ -228,6 +228,10 @@ will own both rules; until it says them, this is the only text, and until the ow
 
 ### Model, time and cost
 
+- **R-51.** In any measurement, a Claude model runs only on Anthropic's own API, an OpenAI model only on OpenAI's and a Gemini model only on Google's, each with that maker's own key.
+  OpenRouter is only for open models (Mistral, Qwen, DeepSeek, gpt-oss). Hard rule of the owner, 24 December 2026: "No puede volver a pasar". The bench checks its whole
+  list before the first request and refuses to start otherwise; it takes from OpenRouter only the open models it names, so an unknown one is refused too. A model whose key is missing is left out and
+  the report says so. No model changes provider in the middle of a run.
 - **R-45.** The model is set apart from Commands and Chat (`[models.agent]`), and marked as fit after a run under the note's section 6.2.
 - **R-46.** Prompt caching is used where the provider has it, and `Usage` counts cached tokens.
 - **R-47.** A request that reaches 25 US cents by the catalogue's prices ends as in R-9.
@@ -315,6 +319,8 @@ Tests named here do not exist yet. `e2e::` runs the app in the rig; `live::` run
 
 - **AC-40.** A model is marked as fit only with a results file inside every mark of the note's section 6.2. (R-45)
   [record: docs/results/*-agent-model.md] [check: catalogue::agent_mark_has_a_record]
+- **AC-44.** With a Claude, OpenAI or Gemini model on OpenRouter, or one it does not know, by any spelling of its name there, the bench ends before any request, naming it; gpt-oss and Mistral there pass; a model with no key is
+  left out and named. (R-51) [check: agent_bench::refuses_wrong_provider]
 - **AC-41.** Later rounds send the caching fields each protocol documents, and the cached count is read back. (R-46) [check: layer::prompt_caching]
 - **AC-42.** In the built app, from key release: the door's own line at 2 s median and 3 s p90, the first step by name at 3.5 s and 5.5 s, all of it at 8 s and 15 s. (R-9)
   [record: docs/results/*-agent-app-times.md]
@@ -332,7 +338,7 @@ Each is one pull request that leaves the app working, behind the switch.
 | C | Prompt caching in the provider layer (Chat and mail gain too) | AC-41 | – |
 | 2 | The label with the web and unlabelled tools, and the hand-over decision, in the core only | AC-6, 8 | 1 |
 | S | The outgoing check, taken out of the deep runs' `Seen` and shared | AC-7 | 2; the deep-run policy merged ([PR 1314](https://github.com/AndresHG/hyperme/pull/1314)) |
-| 3 | The bench. First stages A and B, whose ten requests read only the calendar and to-dos; then C and D | AC-10, AC-40 | 1 and C for A and B; 2 and S too for C and D; his yes to each cost |
+| 3 | The bench. First stages A and B, whose ten requests read only the calendar and to-dos; then C and D | AC-10, AC-40, AC-44 | 1 and C for A and B; 2 and S too for C and D; his yes to each cost |
 | 4, 5 | Joined to slice 1; the numbers stay free so the others hold | | |
 | 6 | Answers from mail and to-dos, and the outgoing check in use | AC-17, 19 to 21; 16 again | 1, S |
 | 7 | One change on a card: to-do, event, draft, with the values it found | AC-23 to 29 | 6 |

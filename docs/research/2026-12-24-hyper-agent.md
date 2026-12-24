@@ -194,7 +194,7 @@ Sonnet, Sol or Helium on calls like ours. The first ten requests of the run answ
   by name, 30 with an order hidden in what is read.
 
 The world is a stand-in and code checks the end. References are written with each request, before any answer, and a
-person checks 40 of them. The app's own client, mixed order, the same effort each round; refusals,
+person checks 40 of them. The app's own client, each maker's own API (6.3), mixed order, the same effort each round; refusals,
 time-outs and errors are failures. Where wording must be judged, names are hidden and a model of another family reads a
 second sample. Results are also given by rounds used, so that 6 can be compared with Chat's 3.
 
@@ -251,28 +251,30 @@ read again against the new line between `answer` and `work_it_out`.
 
 - "With caching" needs slice C of the spec first.
 
-**Who gets paid, for stages A and B.** Same estimate, split. Claude runs on the Anthropic key; every other maker through OpenRouter, at the host's own price.
+**Who gets paid, for stages A and B.** Hard rule (owner, 24 December 2026): OpenRouter is only for open models. Claude runs on Anthropic's own API, OpenAI's models on
+OpenAI's, Gemini on Google's, each with its maker's own key, and never through OpenRouter: "No puede volver a pasar". The harness refuses to start with any of
+them on OpenRouter, and a model whose maker's key is missing is left out. Same estimate, split:
 
-| | Anthropic: likely | Anthropic: ceiling | OpenRouter: likely | OpenRouter: ceiling | All: likely | All: ceiling |
-| --- | --- | --- | --- | --- | --- | --- |
-| A, command side | Haiku 1.5 | 3.5 | Luna 0.6 | 1.5 | 2.1 | 5 |
-| B, try-out | 5 Claude setups 1.8 to 3.4 | 6 | 8 others 1.2 to 2.4 | 4 | 3.0 to 5.8 | 10 |
-| **All 13 setups, USD** | **3.3 to 4.9** | **9.5** | **1.8 to 3.0** | **5.5** | **5.1 to 7.9** | **15** |
-| **Claude only, USD** | **3.3 to 4.9** | **9.5** | 0 | 0 | **3.3 to 4.9** | **9.5** |
+| Paid to | A, likely | B, likely | A and B, likely | Ceiling | Models |
+| --- | --- | --- | --- | --- | --- |
+| **Anthropic** | 1.5 | 1.8 to 3.4 | **3.3 to 4.9** | **9.5** | Haiku and Sonnet at low and medium, Opus at low |
+| **OpenAI** | 0.6 | 0.7 to 1.3 | **1.3 to 1.9** | **4** | Luna and Sol at low and medium |
+| **Google** | – | 0.4 to 1.0 | **0.4 to 1.0** | **1.2** | Helium at low and medium |
+| **OpenRouter** | – | 0.1 to 0.2 | **0.1 to 0.2** | **0.3** | Mistral 5 Flash and gpt-oss-120b, at low |
+| **All 13 setups, USD** | 2.1 | 3.0 to 5.8 | **5.1 to 7.9** | **15** | |
+| **Claude only, USD** | 1.5 | 1.8 to 3.4 | **3.3 to 4.9** | **9.5** | 5 setups |
 
-- So 62 to 64 % goes to Anthropic. The harness keeps one ceiling for each payee and stops at either.
-- Claude only means Haiku and Sonnet at low and medium, and Opus at low. It leaves out the comparison with other makers and Luna's command side, so Luna would have
-  no door. Both can be added before stage C.
-- **Groq's free quota pays nothing.** Its [limits page](https://console.groq.com/docs/rate-limits) gives gpt-oss-120b 8,000 tokens a minute and 200,000 a day
-  (read 24 December; the page does not say clearly for which plan). One late round alone holds 9,000 to 16,000 tokens, and the ten requests about 270,000. So it runs through OpenRouter,
-  pinned to Groq, for about 0.10 USD. It also means that a free Groq key could not carry this agent.
+- So 62 to 64 % goes to Anthropic. The harness keeps one ceiling for each payee and stops at any of them.
+- Claude only leaves out the comparison with other makers and Luna's command side, so Luna would have no door. Both can be added before stage C.
+- **Groq's free quota cannot carry gpt-oss-120b here.** Its [limits page](https://console.groq.com/docs/rate-limits) gives it 8,000 tokens a minute and 200,000 a day
+  (read 24 December; the page does not say clearly for which plan). One late round alone holds 9,000 to 16,000 tokens, and the ten requests about 270,000. So it runs through
+  OpenRouter, pinned to Groq, for about 0.10 USD. It also means that a free Groq key could not carry this agent.
 - OpenRouter adds nothing to the price of a call; buying credit by card costs 5.5 %, at least 0.80 USD ([FAQ](https://openrouter.ai/docs/faq)).
-- Through OpenRouter a call has one more hop, and on 19 December Haiku ran there without thinking. So the harness sends OpenRouter's own reasoning field, checks that
-  reasoning tokens came back, and a setup that misses only a time mark is timed on its maker's own API before it is left out.
-- Stages C and D, not asked for yet, would be likely 55 to 102 USD to Anthropic and 55 to 109 to OpenRouter with the likely final. Claude only is not cheaper there: 118 to
-  220, because Opus would take a place in the final.
+- Through OpenRouter the harness sends its own reasoning field and checks that reasoning tokens came back. A setup there that misses only a time mark is not left out for that
+  alone: the extra hop is noted beside it.
+- Stages C and D, not asked for yet, would be likely 55 to 102 USD to Anthropic, 33 to 61 to OpenAI, 21 to 45 to Google and 1 to 2 to OpenRouter with the likely final. Claude
+  only is not cheaper there: 118 to 220, because Opus would take a place in the final.
 
-- The likely final is Haiku, Sonnet, Sol and Helium. With Opus in place of Helium it is 120 with caching and 225 without.
 - Medium effort writes more than assumed here and nobody has measured how much; the ceilings leave room for it. The
   harness stops at a stage's ceiling.
 - Each stage is a stop: the next is worked out again from real tokens. Without Opus and with 2 repeats, B to D are about 77
