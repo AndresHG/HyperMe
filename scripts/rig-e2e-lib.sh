@@ -1383,6 +1383,7 @@ done_card_stays() {
 # line_stopped: the card's line is there and does not run (AC-5: a dictation stops it).
 line_stopped() { [ "$(js pill "return !!document.querySelector('#card .time-left:not(.running)')")" = true ]; }
 card_shows_keys() { js pill "return document.querySelector('#card').innerText.includes('⌘Z')"; }
+keys_on_card() { [ "$(card_shows_keys)" = true ]; }
 # after_dictation_verdict <keys before> <stopped> <up at 6 s after> <keys after> <pressed> <ended>:
 # AC-5. The card showed 4 s before the press, so 6 s after the dictation its first 10 s are long
 # over. Says each fault.
@@ -1400,6 +1401,8 @@ after_dictation_verdict() {
 done_card_after_a_dictation() {
   local t=done_card_after_a_dictation held="" stopped=no up=no keys="" pressed=""
   if done_card_for "Hyper, add a task: feed the cat" "Feed the cat"; then
+    # The page hears about the keys a moment after the card.
+    until_n 3 keys_on_card
     held=$(card_shows_keys)
     sleep 4
     rig_post /rig/press > /dev/null
