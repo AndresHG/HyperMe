@@ -217,6 +217,8 @@ fn what_may_be_a_longer_name_is_asked() {
         ("met Juan de Vega", &["Juan", "Vega"], "Vega", "diego"),
         ("met Ana de la Fuente", &["Ana", "Fuente"], "Ana", "ana"),
         ("met J. Vega", &["Vega"], "Vega", "diego"),
+        ("met Á. Vega", &["Vega"], "Vega", "diego"),
+        ("met J.M. Vega", &["Vega"], "Vega", "diego"),
         ("met Ana d'Angelo", &["Ana"], "Ana", "ana"),
         ("met Ana al-Farsi", &["Ana"], "Ana", "ana"),
         ("met Ana 'Pili' García", &["Ana"], "Ana", "ana"),
@@ -446,4 +448,14 @@ fn a_path_of_two_pages() {
         linked.words,
         "asked [[organisations/Sam|Sam]] with [[contexts/Sam|Globex]]"
     );
+}
+
+/// Only a company or a project is a name of its own past a "de": not a meeting called so.
+#[test]
+fn a_meeting_is_no_company() {
+    let mut folder = folder();
+    folder.push(("meetings/Fuente.md", page("call", "meeting", "Fuente")));
+    let words = "met Ana de la Fuente";
+    let linked = link_in(&folder, "own", words, &["Ana", "Fuente"], &[]);
+    assert!(linked.open.contains(&open("Ana", &["ana"])), "{linked:?}");
 }

@@ -194,7 +194,7 @@ const MONTHS: [&str; 39] = [
     "mes",
 ];
 /// Words that make a day of it, beside digits and "fifteenth".
-const DAYS: [&str; 53] = [
+const DAYS: [&str; 75] = [
     "monday",
     "tuesday",
     "wednesday",
@@ -248,6 +248,28 @@ const DAYS: [&str; 53] = [
     "diecinueve",
     "veinte",
     "treinta",
+    "cierre",
+    "close",
+    "ultimo",
+    "one",
+    "two",
+    "three",
+    "four",
+    "five",
+    "six",
+    "seven",
+    "eight",
+    "nine",
+    "ten",
+    "eleven",
+    "twelve",
+    "thirteen",
+    "fourteen",
+    "fifteen",
+    "sixteen",
+    "seventeen",
+    "eighteen",
+    "nineteen",
 ];
 /// Words that name no day by themselves.
 const AROUND: [&str; 43] = [
@@ -318,7 +340,9 @@ fn as_said(said: &str, day: &str) -> Option<String> {
             || (w.ends_with("th") && w != "month")
     };
     let around = |w: &String| is_year(w) || AROUND.contains(&w.as_str());
-    let long = if all.iter().any(is_month) && !all.iter().any(is_day) {
+    // "The last of January", and not "last month".
+    let last = all.windows(2).any(|w| w[0] == "last" && w[1] == "of");
+    let long = if all.iter().any(is_month) && !last && !all.iter().any(is_day) {
         7
     } else if !all.iter().all(around) {
         day.len()

@@ -59,7 +59,10 @@ impl Mentions<'_> {
             .given()
             .flat_map(|n| places(words, &tokens, n))
             .collect();
-        let things = self.known.iter().filter(|k| k.kind != Kind::Person);
+        let things = self
+            .known
+            .iter()
+            .filter(|k| matches!(k.kind, Kind::Organisation | Kind::Context));
         let things: Vec<_> = things
             .flat_map(|k| std::iter::once(&k.name).chain(&k.aliases))
             .flat_map(|n| places(words, &tokens, n))
@@ -249,8 +252,11 @@ fn tokens(text: &str) -> Vec<Token> {
         let word = own.filter(|w| !w.is_empty()).unwrap_or(word);
         let last = all.last().map_or(0, |t| t.at.end);
         let mut gap = text[last..start].char_indices();
-        // "J. Vega".
-        let initial = all.last().is_some_and(|t| t.capital && t.at.len() == 1)
+        // "Á. Vega" and "J.M. Vega".
+        let short = |word: &str| word.chars().count() == 1 || word.contains('.');
+        let initial = all
+            .last()
+            .is_some_and(|t| t.capital && short(&text[t.at.clone()]))
             && text[last..start].trim() == ".";
         let letters = word.chars().count();
         let low = word.to_lowercase();
@@ -262,7 +268,7 @@ fn tokens(text: &str) -> Vec<Token> {
             capital: word
                 .split(['-', '\'', '\u{2019}'])
                 .any(|part| part.starts_with(char::is_uppercase))
-                && (letters == 1 || letters > 4 || word.contains(char::is_lowercase)),
+                && (short(word) || letters > 4 || word.contains(char::is_lowercase)),
             particle: PARTICLES.contains(&low.as_str())
                 || matches!(low.as_str(), "del" | "di" | "do" | "dos" | "du"),
             follows: initial || !all.is_empty() && gap.all(|(n, c)| open(c) || hidden(last + n)),

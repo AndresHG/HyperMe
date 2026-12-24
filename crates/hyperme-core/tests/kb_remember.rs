@@ -279,6 +279,7 @@ fn as_exact_as_it_was_said() {
         "a mediados de enero",
         "in January or February",
         "in Jan",
+        "last month",
         "January 2027",
     ] {
         assert_eq!(kept(said, "2027-01-01"), "2027-01", "{said}");
@@ -294,6 +295,10 @@ fn as_exact_as_it_was_said() {
         "el veintidós de enero",
         "the first Friday in January",
         "a finales de enero",
+        "el último de enero",
+        "cierre de mes",
+        "the last of the month",
+        "January fifteen",
         "at Easter 2027",
         "last week",
     ] {
