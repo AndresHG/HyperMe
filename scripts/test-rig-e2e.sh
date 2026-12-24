@@ -721,6 +721,34 @@ verdict_is 1 "AC-7: To do's empty line on Dictations is red" on_tree "$empty_lin
 verdict_is 1 "AC-7: a dictation row with the empty line is red" on_tree "$no_dictations"'{"id":"row:dictation:1"}\n' panel_dictations_empty_verdict 0
 verdict_is 1 "AC-7: a start whose history is not empty proves nothing" on_tree "$no_dictations" panel_dictations_empty_verdict 2
 verdict_is 1 "AC-7: no answer from the store proves nothing" on_tree "$no_dictations" panel_dictations_empty_verdict ""
+# #1333: History with history off (history_off_loads_in_pages, start `historyoff`).
+verdict_is 0 "#1333: a first page with more to scroll to, then the end, is ok" history_pages_verdict "Scroll for more" ""
+verdict_is 1 "#1333: every failed dictation listed at once is red" history_pages_verdict "" ""
+verdict_is 1 "#1333: a list that never ends is red" history_pages_verdict "Scroll for more" "Scroll for more"
+verdict_is 1 "#1333: a page with no line under the list is red" history_pages_verdict nothing nothing
+history_off_seed() { # the default config's sections, then the seed: what the store and config hold
+  local dir="$scratch/historyoff" db="$scratch/historyoff/history/history.sqlite3"
+  mkdir -p "$dir/history/audio"
+  printf '[dictation]\nenabled = true\n[history]\n# Kept.\nenabled = true\nretention_days = 30\n[other]\nenabled = true\n' > "$dir/config.toml"
+  sqlite3 "$db" "CREATE TABLE dictations (id INTEGER PRIMARY KEY, started_ms INTEGER NOT NULL, finished_ms INTEGER, app TEXT, language TEXT, text TEXT, state TEXT NOT NULL, message TEXT, audio_bytes INTEGER NOT NULL DEFAULT 0)"
+  history_off_seeded "$dir" || return 1
+  grep -c '^enabled = false' "$dir/config.toml"
+  grep -A2 '^\[history\]' "$dir/config.toml" | tail -1
+  sqlite3 "$db" "SELECT count(*), max(id), count(DISTINCT started_ms), sum(state = 'failed'),
+    (SELECT id FROM dictations ORDER BY started_ms DESC LIMIT 1) FROM dictations WHERE finished_ms > (strftime('%s', 'now') - 3600) * 1000"
+  find "$dir/history/audio" -name '*.wav' -size +44c | grep -c .
+}
+got=$(history_off_seed | tr '\n' ' ')
+if [ "$got" = "1 enabled = false 120|120|120|120|120 120 " ]; then
+  pass "#1333: the start has history off and 120 failed dictations of the last hour, with audio"
+else
+  fail "#1333: the start has history off and 120 failed dictations of the last hour, with audio (got '$got')"
+fi
+if (printf '[other]\nenabled = true\n' > "$scratch/no-history.toml" && ! history_off_config "$scratch/no-history.toml"); then
+  pass "#1333: a config with no history setting fails the start"
+else
+  fail "#1333: a config with no history setting fails the start"
+fi
 # Issue 1261: Retry in the menu-bar menu (a_failed_dictation_offers_retry_in_the_menu).
 tray_menu() { # <status line> <Retry enabled> [the menu's frame: closed when its size is 0]
   printf '%s' '{"depth":0,"role":"AXMenuBarItem","frame":[900,0,24,24]}\n{"depth":1,"role":"AXMenu","frame":'"${3:-[755,31,250,272]}"'}\n{"depth":2,"role":"AXMenuItem","title":"'"$1"'","enabled":false}\n{"depth":2,"role":"AXMenuItem","title":"Copy last dictation","enabled":true}\n{"depth":2,"role":"AXMenuItem","title":"Retry last dictation","enabled":'"$2"'}\n'

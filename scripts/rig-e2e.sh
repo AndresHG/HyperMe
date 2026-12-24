@@ -138,7 +138,8 @@ finish() {
 # BOX_SAID 1.5 s after each end of speech, so the box's "Writing…" can be read. `cards`, no press
 # and no Google account: one task due 11 to 12 minutes after the scenario is written (`due_at`),
 # whose nudge rises ten minutes before, at the time in cards/nudge.at; it keeps the quiet time of
-# two minutes, since its panel stays open about a minute. `idle` is `chat` with no thread and a
+# two minutes, since its panel stays open about a minute. #1333's `historyoff`, no press and no
+# Google account: history is off over a store of failed dictations (start_app). `idle` is `chat` with no thread and a
 # quiet time of PANEL_IDLE_S (HYPERME_RIG_SHEET_IDLE_MS). Every start scripts the two add_tasks
 # calls of #1027.
 scenario() {
@@ -275,9 +276,9 @@ scenario() {
       printf '[[tasks]]\ntitle = "%s"\ndue_at = %s\n' "$CARD_TASK" "$due"
     fi
     # Spec 1049 AC-7's empty To do (`empty`): no Google account, so no event, no mail and nothing
-    # waiting; no task either. Nor `dayturn`'s, `tabturn`'s, `dictations`', `chat`'s, `idle`'s or
-    # `cards`'.
-    if [ "$1" != empty ] && [ "$1" != dayturn ] && [ "$1" != tabturn ] && [ "$1" != dictations ] && [ "$1" != chat ] && [ "$1" != idle ] && [ "$1" != cards ]; then
+    # waiting; no task either. Nor `dayturn`'s, `tabturn`'s, `dictations`', `chat`'s, `idle`'s,
+    # `cards`' or `historyoff`'s.
+    if [ "$1" != empty ] && [ "$1" != dayturn ] && [ "$1" != tabturn ] && [ "$1" != dictations ] && [ "$1" != chat ] && [ "$1" != idle ] && [ "$1" != cards ] && [ "$1" != historyoff ]; then
     echo "[google]"
     case "$1" in
       panel | panel-twelve | websheet) echo "seed = \"$root/rig/google/panel.toml\"" ;;
@@ -332,6 +333,14 @@ start_app() {
     keep_keychain "$1"
     stop
     automatic_config "$data_dir/config.toml" || { say "#   no cleanup stand-in in $data_dir/config.toml"; return 1; }
+    launch "$file" || return 1
+  fi
+  # #1333: `historyoff` starts again with history off, over a store of failed dictations.
+  if [ "$1" = historyoff ]; then
+    until_n 30 history_store_open || { say "#   no empty history store in $data_dir"; return 1; }
+    keep_keychain "$1"
+    stop
+    history_off_seeded "$data_dir" || { say "#   the failed dictations were not seeded in $data_dir"; return 1; }
     launch "$file" || return 1
   fi
 }

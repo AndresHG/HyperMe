@@ -106,7 +106,7 @@
     const mine = token;
     try {
       const page = !info.history
-        ? await commands.homeFailed()
+        ? await commands.homeFailed(before, PAGE)
         : query.trim()
           ? await commands.homeSearch(query, before, PAGE)
           : await commands.homePage(before, PAGE);
@@ -114,7 +114,7 @@
       items = [...items, ...page];
       const last = page[page.length - 1];
       if (last) before = [last.started_ms, last.id];
-      done = !info.history || page.length < PAGE;
+      done = page.length < PAGE;
       if (items.length === 0) {
         more = !info.history ? 'No dictation is waiting for a retry.' : query.trim() ? 'Nothing matches.' : 'No dictations yet.';
       } else {
@@ -529,7 +529,7 @@
   // A dictation made while Home is open goes on top of the list (AC-15).
   async function showNew() {
     try {
-      const page = info.history ? await commands.homePage(null, PAGE) : await commands.homeFailed();
+      const page = info.history ? await commands.homePage(null, PAGE) : await commands.homeFailed(null, PAGE);
       if (query.trim() || items.length === 0) return;
       const newest = items[0]?.started_ms ?? -Infinity;
       const fresh = page.filter((i) => !itemOf(i.id) && i.started_ms >= newest);
