@@ -6083,12 +6083,18 @@ for (const view of ['week', 'day']) {
     await expect(words).not.toHaveCount(0);
     for (const { text, ratio } of await contrastOf(words)) expect(ratio, text).toBeGreaterThanOrEqual(4.5);
     if (view === 'day') {
-      // Join stays readable under the pointer, on a pale block too.
+      // Join stays readable under the pointer, on a pale block too, and its focus ring has the
+      // colour of the block's words: the page's violet ring is lost on a violet block.
       for (const join of await page.locator('.block .join').all()) {
         for (const past of [false, true]) {
           await join.evaluate((el, past) => el.closest('.block').classList.toggle('past', past), past);
           await join.hover();
           for (const { text, ratio } of await contrastOf(join)) expect(ratio, `${text}, past ${past}`).toBeGreaterThanOrEqual(4.5);
+          await page.keyboard.press('Shift');
+          await join.focus();
+          expect(await join.evaluate((el) => el.matches(':focus-visible'))).toBe(true);
+          const [ring, ink] = await join.evaluate((el) => [getComputedStyle(el).outlineColor, getComputedStyle(el.closest('.block')).color]);
+          expect(ring, `focus ring, past ${past}`).toBe(ink);
         }
       }
       return;
@@ -6103,6 +6109,9 @@ for (const view of ['week', 'day']) {
     const standup = (day) => page.locator(`[data-key="google:work/${day}-standup"]`);
     expect(await colourOf(standup('2026-11-27'))).not.toBe(await colourOf(violet));
     expect(await colourOf(standup('2026-11-26'))).toBe(await colourOf(violet));
+    // The second account's pale block is readable too.
+    await blue.evaluate((el) => el.classList.add('past'));
+    for (const { text, ratio } of await contrastOf(blue.locator('.title, .meta'))) expect(ratio, `${text}, past`).toBeGreaterThanOrEqual(4.5);
     // Selected: a ring of its own inside the block, on solid and on pale.
     for (const block of [violet, standup('2026-11-27')]) {
       const before = await block.evaluate((el) => getComputedStyle(el).boxShadow);
