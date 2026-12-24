@@ -109,13 +109,10 @@ impl Told {
         let promise = answer.kind == Some(FactKind::Commitment);
         let mut sure = |said: Option<String>, model: Option<String>, promise| {
             let said = said.filter(|said| said_in(said, heard))?;
-            let day = sure_day(&said, model.as_deref(), promise, now, rules);
-            // What is not saved as said stays in words.
-            let whole = day
-                .as_ref()
-                .is_some_and(|day| day.len() >= model.map_or(10, |m| m.len()));
+            let day = model.and_then(|model| sure_day(&said, &model, promise, now, rules));
             let filler = |w: &String| FILLER.contains(&w.as_str());
-            if !whole && !said_in(&said, &sentence) && !words(&said).iter().all(filler) {
+            if !said_in(&said, &sentence) && !words(&said).iter().all(filler) {
+                sentence.truncate(sentence.trim_end_matches(['.', ',', ';', ' ']).len());
                 sentence += &format!(", {}", plain(&one_line(&said)));
             }
             day
@@ -179,86 +176,99 @@ const MONTHS: [[&str; 5]; 12] = [
 const SINCE: [&str; 3] = ["since", "from", "desde"];
 const PAST: [&str; 4] = ["last", "past", "pasado", "ultimo"];
 const AHEAD: [&str; 5] = ["next", "this", "este", "proximo", "viene"];
+/// With one of these the day named is not the day meant.
+const OTHER: [&str; 16] = [
+    "not", "no", "nor", "never", "nunca", "ni", "before", "after", "until", "till", "than",
+    "except", "antes", "despues", "hasta", "salvo",
+];
 
-/// The day that `said` speaks of, only as far as the words themselves confirm it: read by our own
-/// reader, or the model's when it is the weekday, the month or the year that was said. In doubt
-/// there is none: no crate that is kept by more than one person reads Spanish, and a longer list of
-/// our own would always miss a way to say it.
+/// The day that `said` speaks of: the model's, and only as far as the words confirm it. They do when
+/// our own reader finds the same day, or when it is the weekday, the month or the year said. When
+/// the two differ either may be right, so there is none. No crate that is kept by more than one
+/// person reads Spanish, and a longer list of our own would always miss a way to say it.
 fn sure_day(
     said: &str,
-    model: Option<&str>,
+    model: &str,
     promise: bool,
     now: PrimitiveDateTime,
     rules: &DayRules,
 ) -> Option<String> {
+    let day = real_day(model)?;
+    if said.trim() == model {
+        return Some(model.to_owned());
+    }
     let today = rules.day_of(now);
+    let behind = (today - day).whole_days();
     let all = words(said);
     let has = |list: &[&str]| all.iter().any(|w| list.contains(&w.as_str()));
-    let days: Vec<_> = all.iter().filter_map(|w| weekday(w)).collect();
-    let model = model.and_then(|day| Some((day, real_day(day)?)));
-    if all.last().is_some_and(|w| w == "yesterday" || w == "ayer")
-        && all
-            .iter()
-            .rev()
-            .skip(1)
-            .all(|w| SINCE.contains(&w.as_str()))
-    {
-        return today.previous_day().map(|day| day.to_string());
+    let among = |lists: &[&[&str]], w: &str| lists.iter().any(|list| list.contains(&w));
+    if has(&OTHER) {
+        return None;
     }
-    let only = |w: &String| {
-        let w = w.as_str();
-        weekday(w).is_some() || FILLER.contains(&w) || SINCE.contains(&w) || PAST.contains(&w)
-    };
+    // Our own reader only looks forward: "since yesterday", and "met them on Monday", but for what
+    // was promised.
     let past = has(&PAST);
-    // "Met them on Monday": our own reader only looks forward. Not for what was promised.
-    if let (Some((_, day)), [one]) = (model, days.as_slice())
-        && all.iter().all(only)
-        && day.weekday() == *one
-        && (past || !promise)
-        && (i64::from(past)..=6 + i64::from(past)).contains(&(today - day).whole_days())
-    {
+    let spoken = |w: &String| among(&[&SINCE, &["yesterday", "ayer"]], w);
+    let weekdays: Vec<_> = all.iter().filter_map(|w| weekday(w)).collect();
+    let bare = |w: &String| weekday(w).is_some() || among(&[&FILLER, &SINCE, &PAST], w);
+    let was = if has(&["yesterday", "ayer"]) {
+        behind == 1 && all.iter().all(spoken)
+    } else {
+        weekdays == [day.weekday()]
+            && all.iter().all(bare)
+            && (past || !promise)
+            && (i64::from(past)..=6 + i64::from(past)).contains(&behind)
+    };
+    if was {
         return Some(day.to_string());
     }
     if let Some(ours) = resolve_on(said, now, rules, Reading::Task) {
-        // A bare weekday is the next one only when that is sure.
-        let ahead = days.is_empty() || promise || has(&AHEAD);
-        let agree = model.is_some_and(|(_, day)| day == ours.date);
-        return (ahead || agree).then(|| ours.date.to_string());
+        return (ours.date == day).then(|| day.to_string());
     }
-    let (iso, day) = model?;
-    if said.trim() == iso {
-        return Some(iso.to_owned());
-    }
-    // How many words begin with a number of so many digits.
+    // How many digits a word begins with.
     let digits = |w: &String| w.bytes().take_while(u8::is_ascii_digit).count();
-    let years: Vec<_> = all.iter().filter(|w| digits(w) == 4).collect();
     let year = day.year().to_string();
-    if years.iter().any(|w| **w != year)
-        || (years.is_empty() && (day - today).whole_days().abs() > 366)
-    {
+    let years: Vec<_> = all.iter().filter(|w| digits(w) == 4).collect();
+    if years.iter().any(|w| **w != year) || (years.is_empty() && behind.abs() > 366) {
         return None;
     }
     let mut months = (1..).zip(MONTHS).filter(|(_, names)| has(names));
-    let Some((month, _)) = months.next() else {
-        let alone = all
-            .iter()
-            .all(|w| digits(w) == 4 || w == "in" || w == "en" || only(w));
-        return (alone && !years.is_empty()).then_some(year);
+    let Some((month, names)) = months.next() else {
+        return (!years.is_empty()).then_some(year);
     };
     if months.next().is_some() || month != u8::from(day.month()) {
         return None;
     }
-    // Not the hour of "at 10" and "a las 10".
-    let hour = |n: usize| n > 0 && matches!(all[n - 1].as_str(), "at" | "las");
-    let numbers = all
-        .iter()
-        .enumerate()
-        .filter(|(n, w)| (1..=2).contains(&digits(w)) && !hour(*n));
-    let numbers: Vec<_> = numbers.map(|(_, w)| w[..digits(w)].parse().ok()).collect();
-    let exact = iso.len() == 10
-        && numbers == [Some(day.day())]
-        && days.iter().all(|one| *one == day.weekday());
-    iso.get(..if exact { 10 } else { 7 }).map(str::to_owned)
+    // "January 15 at 10:30": the hour is no day.
+    let clock = |w: &[String]| matches!(w[0].as_str(), "at" | "las") && digits(&w[1]) > 0;
+    let clock = all.windows(2).position(clock).unwrap_or(all.len());
+    let number = |w: &String| (1..=2).contains(&digits(w));
+    let numbers: Vec<_> = all[..clock].iter().filter(|w| number(w)).collect();
+    let known = |w: &String| {
+        digits(w) > 0
+            || weekday(w).is_some()
+            || among(
+                &[&FILLER, &SINCE, &names, &["of", "in", "en", "am", "pm"]],
+                w,
+            )
+    };
+    let exact = model.len() == 10
+        && matches!(numbers[..], [one] if one[..digits(one)].parse() == Ok(day.day()))
+        && weekdays.iter().all(|one| *one == day.weekday())
+        && all.iter().all(known);
+    let sure = model.get(..if exact { 10 } else { 7 })?;
+    // The year is the model's when none was said.
+    let beside = |w: &[String]| {
+        (among(&[&PAST], &w[0]) && among(&[&names], &w[1]))
+            || (among(&[&names], &w[0]) && w[1] == "pasado")
+    };
+    let today = &today.to_string()[..sure.len()];
+    let wrong = if all.windows(2).any(beside) {
+        sure >= today
+    } else {
+        sure < today && years.is_empty() && (promise || has(&AHEAD))
+    };
+    (!wrong).then(|| sure.to_owned())
 }
 
 /// The day, or the first one of a month or a year. `None` when there is no such day.

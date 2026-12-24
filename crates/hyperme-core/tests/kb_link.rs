@@ -236,6 +236,21 @@ fn what_may_be_a_longer_name_is_asked() {
         ("met Ana de la fuente", &["Ana"], "Ana", "ana"),
         ("met ana garcía", &["ana"], "ana", "ana"),
         ("visto con juan vega", &["vega"], "vega", "diego"),
+        ("met mª Vega", &["Vega"], "Vega", "diego"),
+        ("met Guill. Vega", &["Vega"], "Vega", "diego"),
+        (
+            "met juan diego vega",
+            &["diego vega"],
+            "diego vega",
+            "diego",
+        ),
+        ("met ana ruiz garcía", &["ana ruiz"], "ana ruiz", "ana"),
+        ("met Ana 陳", &["Ana"], "Ana", "ana"),
+        // Ordinary words that are names as well.
+        ("met Ana domingo", &["Ana"], "Ana", "ana"),
+        ("met Ana mas", &["Ana"], "Ana", "ana"),
+        ("met Ana may", &["Ana"], "Ana", "ana"),
+        ("met will vega", &["vega"], "vega", "diego"),
         // A needless question, and the price of the line above.
         ("Ayer Ana firmó", &["Ana"], "Ana", "ana"),
     ] {
@@ -480,6 +495,8 @@ fn ordinary_words_beside_a_name() {
         ("vio a Ana en la oficina", "Ana", "[[Ana Ruiz|Ana]]"),
         ("quiere que Ana lo firme", "Ana", "[[Ana Ruiz|Ana]]"),
         ("met the CTO Ana", "Ana", "[[Ana Ruiz|Ana]]"),
+        ("Ana will sign", "Ana", "[[Ana Ruiz|Ana]]"),
+        ("met ana at the office", "ana", "[[Ana Ruiz|ana]]"),
         ("met Ana, garcía too", "Ana", "[[Ana Ruiz|Ana]]"),
         ("signs the Acme contract", "Acme", "[[Acme]]"),
         ("saw Ana Ruiz paint", "Ana Ruiz", "[[Ana Ruiz]]"),

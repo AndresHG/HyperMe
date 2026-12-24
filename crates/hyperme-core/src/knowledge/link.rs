@@ -171,8 +171,9 @@ impl Mentions<'_> {
 /// project: "Diego de Acme", and not "Ana de la Fuente".
 ///
 /// A surname in small letters looks like any other word. So after a single name that is no company's
-/// a word that is not in [`ORDINARY`] is a doubt too, and before it when the name itself is in small
-/// letters.
+/// a word that is not in [`ORDINARY`] is a doubt too. So it is on both sides of a name that is itself in
+/// small letters, a whole one too: "juan diego vega". "Saw Vega" and "juan Vega" look the same, and
+/// both are linked.
 fn in_a_longer_name(
     tokens: &[Token],
     given: &[Range<usize>],
@@ -182,7 +183,9 @@ fn in_a_longer_name(
     let two = |beside: &Range<usize>| {
         given.contains(beside) && (things.contains(beside) || things.contains(spot))
     };
-    let single = spot.len() == 1 && !things.contains(spot);
+    let person = !things.contains(spot);
+    let low = person && !tokens[spot.start].capital;
+    let single = low || (person && spot.len() == 1);
     let after = || {
         let mut n = spot.end;
         while tokens.get(n).is_some_and(|t| t.follows && t.particle) {
@@ -198,11 +201,10 @@ fn in_a_longer_name(
             n -= 1;
         }
         let own = n < spot.start && given.iter().any(|g| g.end == n && two(g));
-        let small = tokens[n].cut || (single && !tokens[spot.start].capital);
-        n > 0
-            && tokens[n].follows
-            && (tokens[n - 1].capital || (small && tokens[n - 1].small))
-            && !own
+        let doubt = |t: &Token| {
+            t.capital || t.short || ((tokens[n].cut || low) && (t.small || t.key == key("will")))
+        };
+        n > 0 && tokens[n].follows && doubt(&tokens[n - 1]) && !own
     };
     after() || before()
 }
@@ -212,8 +214,9 @@ const ROLES: [&str; 14] = [
 ];
 
 /// Words that stand beside a name and are no part of it, in English and Spanish. One that is missing
-/// costs a needless question, never a wrong link; no surname belongs here.
-const ORDINARY: [&str; 283] = [
+/// costs a needless question. Those that people are called too stay out ("may", "domingo"), but for a
+/// few that are nearly always the word: "Ana said", "Ana will", "Ana le dijo".
+const ORDINARY: [&str; 258] = [
     "a",
     "about",
     "after",
@@ -223,7 +226,6 @@ const ORDINARY: [&str; 283] = [
     "algo",
     "also",
     "and",
-    "ano",
     "ante",
     "antes",
     "approved",
@@ -255,8 +257,6 @@ const ORDINARY: [&str; 283] = [
     "cual",
     "cuando",
     "dado",
-    "day",
-    "days",
     "de",
     "debe",
     "del",
@@ -264,14 +264,11 @@ const ORDINARY: [&str; 283] = [
     "delivers",
     "desde",
     "despues",
-    "dia",
-    "dias",
     "dice",
     "did",
     "dijo",
     "dirige",
     "does",
-    "domingo",
     "donde",
     "durante",
     "during",
@@ -302,7 +299,6 @@ const ORDINARY: [&str; 283] = [
     "firmara",
     "firmo",
     "for",
-    "friday",
     "from",
     "fue",
     "gestiona",
@@ -358,18 +354,13 @@ const ORDINARY: [&str; 283] = [
     "manda",
     "mando",
     "martes",
-    "mas",
-    "may",
     "me",
     "meeting",
-    "mes",
     "met",
     "mi",
     "mientras",
     "miercoles",
     "might",
-    "monday",
-    "month",
     "must",
     "muy",
     "necesita",
@@ -413,12 +404,9 @@ const ORDINARY: [&str; 283] = [
     "sabado",
     "sabe",
     "said",
-    "sale",
-    "saturday",
     "says",
     "se",
     "sea",
-    "semana",
     "sends",
     "sent",
     "ser",
@@ -429,13 +417,9 @@ const ORDINARY: [&str; 283] = [
     "signs",
     "sin",
     "since",
-    "so",
     "sobre",
-    "son",
     "started",
     "starts",
-    "su",
-    "sunday",
     "sus",
     "takes",
     "tambien",
@@ -449,7 +433,6 @@ const ORDINARY: [&str; 283] = [
     "then",
     "they",
     "this",
-    "thursday",
     "tiene",
     "tienen",
     "to",
@@ -459,7 +442,6 @@ const ORDINARY: [&str; 283] = [
     "took",
     "trabaja",
     "trabajo",
-    "tuesday",
     "u",
     "un",
     "una",
@@ -475,9 +457,6 @@ const ORDINARY: [&str; 283] = [
     "wants",
     "was",
     "we",
-    "wednesday",
-    "week",
-    "weeks",
     "were",
     "when",
     "where",
@@ -493,7 +472,6 @@ const ORDINARY: [&str; 283] = [
     "wrote",
     "y",
     "ya",
-    "year",
     "yesterday",
     "you",
     "your",
@@ -508,7 +486,9 @@ struct Token {
     linked: bool,
     /// It may be part of a name: "García" and "GIL", and not "CEO".
     capital: bool,
-    /// In small letters, and not a word we know: "garcía", and also "asked".
+    /// "Mª".
+    short: bool,
+    /// Not in capitals, and not a word we know: "garcía", and also "paid".
     small: bool,
     /// It is a short form with its dot, or an initial, that is before this one.
     cut: bool,
@@ -572,7 +552,7 @@ fn tokens(text: &str) -> Vec<Token> {
         // "Á. Vega", "J.M. Vega" and "Fco. Vega".
         let cut = all.last().is_some_and(|t| {
             let word = &text[t.at.clone()];
-            (t.capital || t.small) && (word.chars().count() < 5 || word.contains('.'))
+            t.capital || (t.small && (word.chars().count() < 5 || word.contains('.')))
         }) && text[last..start].trim() == ".";
         let low = word.to_lowercase();
         all.push(Token {
@@ -584,7 +564,8 @@ fn tokens(text: &str) -> Vec<Token> {
                 && word
                     .split(['-', '\'', '\u{2019}'])
                     .any(|part| part.starts_with(char::is_uppercase)),
-            small: word.starts_with(char::is_lowercase)
+            short: word.ends_with(['ª', 'º']),
+            small: word.starts_with(|c: char| c.is_alphabetic() && !c.is_uppercase())
                 && !ORDINARY.contains(&words(word).concat().as_str()),
             particle: PARTICLES.contains(&low.as_str())
                 || matches!(
