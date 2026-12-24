@@ -42,13 +42,9 @@ def quoted(item, said):
     q = plain(re.sub(r"^\W*(\[?\d+:\d\d\]? *)?(Me|Them): *", "", item.get("quote") or ""))  # a model that copies the label too
     if len(q.split()) < 2:
         return None
-    secs = lambda t: int(t.split(":")[0]) * 60 + int(t.split(":")[1])
-    try:
-        at = secs(item["at"])
-    except Exception:
-        at = 0
+    at = seconds(item.get("at") or "") or 0
     held = [i for i, (_, _, w) in enumerate(said) if f" {q} " in f" {plain(w)} "]
-    return min(held, key=lambda i: abs(secs(said[i][0]) - at), default=None)
+    return min(held, key=lambda i: abs(seconds(said[i][0]) - at), default=None)
 
 
 def seconds(t):

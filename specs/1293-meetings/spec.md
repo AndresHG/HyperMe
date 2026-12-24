@@ -347,6 +347,7 @@ The owner said yes on 24 December to **up to USD 10**, with these five models ov
   **Where the app will still differ from what is measured:**
   - It asks once more for quotes that are not in the text; here such a line is lost at once.
   - It drops a quote that both sides said when the time given is of neither; here the nearest turn counts.
+  - It takes a quote of one word when that is the whole turn at that time; here a quote has two words or more.
   - It shows a day only when code can hold it against the words, so "Day with no words for it" is the least of the days it hides.
   - Its rules go in the system message, and it does not yet ask for the strict form of JSON (2-1b), which comes before slice 2 is offered.
   - It sends the whole meeting. Parts, which both Groq models use here, are not built: if one of them wins, parts come before it is the default.

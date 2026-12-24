@@ -372,6 +372,9 @@ class Paid(unittest.TestCase):
     def test_a_time_is_a_time_however_it_is_written(self):
         said = [("01:05", "Me", "a"), ("75:12", "Them", "b")]
         self.assertEqual(paid.notes.real(["1:05", "[1:15:12]", "01:06", "x", ""], said), ["1:05", "[1:15:12]"])
+        twice = [("01:05", "Me", "lo mando mañana"), ("75:12", "Me", "lo mando mañana")]
+        for at, n in (("[75:12]", 1), ("1:15:12", 1), ("01:00", 0), (None, 0)):
+            self.assertEqual(paid.notes.quoted({"quote": "lo mando", "at": at}, twice), n)
 
     def test_a_name_nobody_knows_gives_no_answer(self):
         self.answers({"gpt-oss-20b": ([], .1)}, lambda c, l: "Invented")
