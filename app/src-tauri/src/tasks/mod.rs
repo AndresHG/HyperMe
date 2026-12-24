@@ -36,6 +36,13 @@ pub use server::*;
 pub use sheet::*;
 pub use today::*;
 
+/// In a rig build, a clock a test moves (`POST /rig/clock/<ms>`, spec 1291 slice 1a).
+#[cfg(feature = "rig")]
+pub(crate) use crate::rig::clock::RigClock as AppClock;
+/// The app's clock, for everything the daily tasks do and the scheduler waits for: the Mac's own.
+#[cfg(not(feature = "rig"))]
+pub(crate) use hyperme_platform::presence::MacClock as AppClock;
+
 /// The scheduler's control channel and the store, kept while the app runs.
 pub struct Tasks {
     commands: tokio::sync::mpsc::UnboundedSender<hyperme_core::scheduler::Command>,
@@ -176,7 +183,6 @@ async fn job_table(app: &tauri::AppHandle, store: &SqliteTaskStore) -> Result<Ve
 /// (`native_bubble::mac::watch_presence`). Called once from setup. Without a store the app runs without daily tasks; with no config it
 /// opens the store and starts nothing else.
 pub fn start(app: &tauri::AppHandle, presence: hyperme_platform::presence::MacPresence) {
-    use hyperme_platform::presence::MacClock;
     use tauri::Manager;
 
     let path = crate::runtime::data_dir(app).join("hyperme.sqlite3");
@@ -258,7 +264,7 @@ pub fn start(app: &tauri::AppHandle, presence: hyperme_platform::presence::MacPr
         plan_nudges(&app);
         let runner = DailyRunner {
             store: store.clone(),
-            clock: MacClock,
+            clock: AppClock,
             rules,
             syncer: McpSyncer {
                 app: app.clone(),
@@ -267,7 +273,7 @@ pub fn start(app: &tauri::AppHandle, presence: hyperme_platform::presence::MacPr
             ui: AppUi(app.clone()),
         };
         hyperme_core::scheduler::run(hyperme_core::scheduler::Parts {
-            clock: MacClock,
+            clock: AppClock,
             presence,
             runner,
             store: SharedStore(store),
@@ -284,7 +290,7 @@ pub async fn day_card(app: &tauri::AppHandle) -> Result<MorningCard, String> {
     let (store, rules) = state(app)?;
     let runner = DailyRunner {
         store: store.clone(),
-        clock: hyperme_platform::presence::MacClock,
+        clock: AppClock,
         rules,
         syncer: McpSyncer {
             app: app.clone(),
@@ -298,9 +304,8 @@ pub async fn day_card(app: &tauri::AppHandle) -> Result<MorningCard, String> {
 /// What Chat's `day_context` tool returns for `range` (spec 271, R-15): titles, times and
 /// states of the tasks and meetings, from the store and the calendar cache only.
 pub async fn day_context(app: &tauri::AppHandle, range: &str) -> Result<String, String> {
-    use hyperme_platform::presence::MacClock;
     let (store, rules) = state(app)?;
-    day_context_in(&store, &MacClock, &rules, MacClock.now(), range).await
+    day_context_in(&store, &AppClock, &rules, AppClock.now(), range).await
 }
 
 /// [`day_context`] from `store` at `now` in `zone`.
@@ -410,14 +415,13 @@ pub(crate) fn command_rules(
 /// what arrived until now is no longer "new", and Today's part of the mark on Hyper clears;
 /// Home's dot follows the mark, so it stays while a waiting item is unseen (AC-12).
 pub(crate) fn today_seen(app: &tauri::AppHandle) {
-    use hyperme_platform::presence::MacClock;
     {
         // A read of Today that began before this look no longer sets the dot (review of PR 538).
         let mut reads = lock_reads();
         reads.look();
         if let Ok((store, rules)) = state(app) {
-            let now = UtcDateTime::now();
-            let (today, _) = today_of(&MacClock, &rules, now);
+            let now = AppClock.now();
+            let (today, _) = today_of(&AppClock, &rules, now);
             let _ = store.mark_seen(today, ms(now));
             crate::home::set_today_new(app, false);
         }
@@ -550,21 +554,20 @@ impl Ui for AppUi {
 /// Computes the nudges still to come today and hands them to the scheduler. Called at start,
 /// after every job (a sync brings new meetings) and after every change in Home.
 fn plan_nudges(app: &tauri::AppHandle) {
-    use hyperme_platform::presence::MacClock;
     let Ok(tasks) = tasks_on(app) else {
         return;
     };
     let (commands, store, rules) = (tasks.commands.clone(), tasks.store.clone(), tasks.rules);
     tauri::async_runtime::spawn(async move {
-        let now = UtcDateTime::now();
-        let (today, day_began_ms) = today_of(&MacClock, &rules, now);
+        let now = AppClock.now();
+        let (today, day_began_ms) = today_of(&AppClock, &rules, now);
         let (Ok(meetings), Ok(snapshot)) = (
-            sync::meetings_on(&*store, today, &MacClock),
+            sync::meetings_on(&*store, today, &AppClock),
             store.snapshot(today, day_began_ms).await,
         ) else {
             return;
         };
-        let nudges = nudges_for(&meetings, &snapshot, now, &MacClock);
+        let nudges = nudges_for(&meetings, &snapshot, now, &AppClock);
         let _ = commands.send(hyperme_core::scheduler::Command::SetNudges { nudges });
     });
 }

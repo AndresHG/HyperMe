@@ -506,6 +506,12 @@ login user `runner`), and refuses a scenario folder that is, is inside or holds 
 symbols, and `release_build.rs` on the feature. What differs from the design is in
 [design.md 6.1](../../specs/671-test-rig/design.md). Merged on 11 December 2026 (PR 932).
 
+**A clock a test moves, and a task store that fails** (spec 1291, slice 1a): `POST /rig/clock/<ms>`
+sets the clock of the daily tasks, the scheduler and the runtime ahead and posts a wake, so no test
+waits for real minutes; `POST /rig/task-store-fault/<on|off>` makes every read and write of the task
+store fail. Both are in `rig/clock.rs`. In a release the app's clock (`tasks::AppClock`) is `MacClock`
+itself. Voice commands, mail, Chat and Calendar's page still read the real clock.
+
 **End to end** (spec 671 slice 7, T-6): the workflow `e2e.yml` builds the rig build with the
 end-to-end driver's two plugins (`tauri-plugin-wdio` and `-webdriver` 1.5.1, behind `rig`,
 granted by `app/src-tauri/rig/tauri.rig.json` passed as `TAURI_CONFIG`) and runs

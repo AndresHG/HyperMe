@@ -288,7 +288,17 @@ pub struct DayLog {
 /// The task list in one SQLite file.
 pub struct SqliteTaskStore {
     db: Mutex<Connection>,
+    /// While on, every read and write fails ([`SqliteTaskStore::rig_fail_calls`]).
+    #[cfg(feature = "rig")]
+    fails: std::sync::atomic::AtomicBool,
 }
+
+/// What a failing store reads and writes in place of its file: a database with no table, so each
+/// statement is refused by SQLite itself, as with a damaged file (a rig build only).
+#[cfg(feature = "rig")]
+static RIG_BROKEN: std::sync::LazyLock<Mutex<Connection>> = std::sync::LazyLock::new(|| {
+    Mutex::new(Connection::open_in_memory().expect("a database in memory"))
+});
 
 impl fmt::Debug for SqliteTaskStore {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -597,10 +607,26 @@ impl SqliteTaskStore {
             sql(tx.execute_batch(&format!("PRAGMA user_version = {}", n + 1)))?;
             sql(tx.commit())?;
         }
-        Ok(SqliteTaskStore { db: Mutex::new(db) })
+        Ok(SqliteTaskStore {
+            db: Mutex::new(db),
+            #[cfg(feature = "rig")]
+            fails: std::sync::atomic::AtomicBool::new(false),
+        })
     }
 
+    /// Makes every read and write of this store fail from now on, or work again with what it held
+    /// (`POST /rig/task-store-fault/<on|off>`, spec 1291 slice 1a; a rig build only).
+    #[cfg(feature = "rig")]
+    pub fn rig_fail_calls(&self, on: bool) {
+        self.fails.store(on, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// The one way to the database: every read and write goes through here.
     fn db(&self) -> MutexGuard<'_, Connection> {
+        #[cfg(feature = "rig")]
+        if self.fails.load(std::sync::atomic::Ordering::SeqCst) {
+            return RIG_BROKEN.lock().unwrap_or_else(|e| e.into_inner());
+        }
         self.db.lock().unwrap_or_else(|e| e.into_inner())
     }
 

@@ -56,8 +56,7 @@ pub fn failed_alert(
 
 /// The local day of `now` on this Mac.
 fn local_day(now: UtcDateTime) -> time::Date {
-    use hyperme_platform::presence::MacClock;
-    now.to_offset(hyperme_core::schedule::Zone::offset_at(&MacClock, now))
+    now.to_offset(hyperme_core::schedule::Zone::offset_at(&AppClock, now))
         .date()
 }
 
@@ -191,7 +190,7 @@ pub(crate) fn remote_server(
             url,
             auth,
             store.clone(),
-            Arc::new(|| local_day(UtcDateTime::now())),
+            Arc::new(|| local_day(AppClock.now())),
         )
         .with_units(server.units.clone()),
     ))
@@ -336,7 +335,6 @@ pub async fn pull_server<C: hyperme_core::sync::ToolCaller>(
     now: UtcDateTime,
 ) -> ServerPull {
     use hyperme_core::health::{AccountStatusStore, PullEnd};
-    use hyperme_platform::presence::MacClock;
     let mut pulled = ServerPull {
         end: PullEnd::Done { held_back: 0 },
         failures: Vec::new(),
@@ -347,14 +345,14 @@ pub async fn pull_server<C: hyperme_core::sync::ToolCaller>(
     for pull in &sync::allowed_pulls(connector, &server.id) {
         let result = match pull.into.as_str() {
             "events" => {
-                sync::pull_events(caller, &**store, &**store, account, pull, now, &MacClock)
+                sync::pull_events(caller, &**store, &**store, account, pull, now, &AppClock)
                     .await
                     .map(|report| {
                         pulled.withheld = Some(report.withheld);
                         (report.events, 0)
                     })
             }
-            "mail" => sync::pull_mail(caller, &**store, &**store, account, pull, now, &MacClock)
+            "mail" => sync::pull_mail(caller, &**store, &**store, account, pull, now, &AppClock)
                 .await
                 .map(|report| {
                     let held = u32::try_from(report.held_back).unwrap_or(u32::MAX);
@@ -362,7 +360,7 @@ pub async fn pull_server<C: hyperme_core::sync::ToolCaller>(
                 }),
             // GitHub's open issues assigned to the account (spec 92 slice 11), and Linear's
             // in a "to do" or "in progress" state (spec 382 slice 6).
-            "issues" => sync::pull_issues(caller, &**store, account, pull, now, &MacClock)
+            "issues" => sync::pull_issues(caller, &**store, account, pull, now, &AppClock)
                 .await
                 .map(|report| (report.issues, 0)),
             _ => Ok((0, 0)),
@@ -469,7 +467,7 @@ pub async fn review(
     };
     let caller =
         McpCaller::new(vec![remote], review_allowlist(connector, server)).with_approver(approver);
-    let now = UtcDateTime::now();
+    let now = AppClock.now();
     // While the user answers, the scheduler leaves this server alone, so it cannot raise
     // "Needs your OK" over the card or overwrite the outcome (specs/166, R-14).
     let _checking = Checking::start(account, &server.id);

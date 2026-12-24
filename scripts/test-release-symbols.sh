@@ -63,6 +63,21 @@ expect fail "the keychain in memory" "$cpal" \
   '0000000100abe400 t __ZN16hyperme_platform8keychain13KeychainStore9in_memory17h0123456789abcdefE'
 expect fail "the count of keychain calls" "$v0" \
   '0000000100abe500 t __RNvNtCs1a2b3c_16hyperme_platform8keychain14keychain_calls'
+# Spec 1291, slice 1a: the clock a test moves, the wake it posts and the task store that fails.
+expect fail "the rig's clock" "$v0" \
+  '0000000100abe510 t __RNvNtNtCs1a2b3c_7hyperme3rig5clock7request'
+expect fail "the rig's clock after a back-reference" "$v0" \
+  '0000000100abe520 t __RNvXs_NtNtB6_3rig5clockNtB4_8RigClockNtB8_5Clock3now'
+expect fail "the wake a test posts" "$v0" \
+  '0000000100abe530 t __RNvNtCs1a2b3c_16hyperme_platform8presence13rig_post_wake'
+expect fail "the switch of the failing task store" "$cpal" \
+  '0000000100abe540 t __ZN16hyperme_platform10task_store15SqliteTaskStore14rig_fail_calls17h0123456789abcdefE'
+expect fail "the failing task store's database" "$v0" \
+  '0000000100abe550 d __RNvNtCs1a2b3c_16hyperme_platform10task_store10RIG_BROKEN'
+# The real clock and the real store are in every release.
+expect pass "the Mac's clock and the task store" "$v0" \
+  '0000000100abe560 t __RNvXs_NtCs1a2b3c_16hyperme_platform8presenceNtB4_8MacClockNtNt_5Clock3now' \
+  '0000000100abe570 t __RNvMs_NtCs1a2b3c_16hyperme_platform10task_storeNtB4_15SqliteTaskStore4open'
 expect fail "the end-to-end driver" "$v0" \
   '0000000100abe700 t __RNvNtCs1a2b3c_29tauri_plugin_wdio_webdriver6server5start'
 expect fail "the stand-in" "$v0" \

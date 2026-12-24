@@ -1785,7 +1785,7 @@ fn rise_held(app: &AppHandle) {
     if held.is_empty() {
         return;
     }
-    let now = time::UtcDateTime::now();
+    let now = hyperme_core::scheduler::Clock::now(&crate::tasks::AppClock);
     let now_ms = (now.unix_timestamp_nanos() / 1_000_000) as i64;
     let rises = pill::held_rises(held, now_ms, crate::waiting_mark::is_missed, |server| {
         crate::tasks::needs_ok_now(app)
@@ -2233,7 +2233,8 @@ pub(crate) fn unix_ms() -> u64 {
     let ahead = RIG_CLOCK_AHEAD.load(Ordering::Relaxed);
     #[cfg(not(feature = "rig"))]
     let ahead = 0;
-    ((time::UtcDateTime::now().unix_timestamp_nanos() / 1_000_000) as u64).saturating_add(ahead)
+    let now = hyperme_core::scheduler::Clock::now(&crate::tasks::AppClock);
+    ((now.unix_timestamp_nanos() / 1_000_000) as u64).saturating_add(ahead)
 }
 
 /// #1142: how far a rig run's wall clock ([`unix_ms`]) is set ahead (`POST /rig/clock-ahead/<ms>`),

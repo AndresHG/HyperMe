@@ -3,14 +3,13 @@
 use super::*;
 
 pub(super) async fn page_now(app: &tauri::AppHandle) -> Result<TodayPage, String> {
-    use hyperme_platform::presence::MacClock;
     let (store, rules) = state(app)?;
-    let now = UtcDateTime::now();
-    let view = load_today(&store, &MacClock, &rules, now).await?;
-    let meetings = sync::meetings_on(&*store, view.date, &MacClock)?;
+    let now = AppClock.now();
+    let view = load_today(&store, &AppClock, &rules, now).await?;
+    let meetings = sync::meetings_on(&*store, view.date, &AppClock)?;
     let labels = row_labels(app, &store);
-    let mut page = today_page(&view, &meetings, now, &MacClock, &labels);
-    page.later = load_later(&store, &MacClock, &rules, now, &labels).await?;
+    let mut page = today_page(&view, &meetings, now, &AppClock, &labels);
+    page.later = load_later(&store, &AppClock, &rules, now, &labels).await?;
     Ok(page)
 }
 
@@ -50,8 +49,8 @@ pub async fn tasks_reply(app: tauri::AppHandle, id: TaskId) -> Result<(), String
     if pulls.is_empty() {
         return Err("Reply needs a mail account".to_owned());
     }
-    let now = UtcDateTime::now();
-    let view = load_today(&store, &hyperme_platform::presence::MacClock, &rules, now).await?;
+    let now = AppClock.now();
+    let view = load_today(&store, &AppClock, &rules, now).await?;
     let link = view
         .lines
         .iter()
@@ -94,8 +93,8 @@ pub async fn tasks_draft(app: tauri::AppHandle, id: TaskId) -> Result<(), String
     if pulls.is_empty() {
         return Err("Draft needs a mail account".to_owned());
     }
-    let now = UtcDateTime::now();
-    let view = load_today(&store, &hyperme_platform::presence::MacClock, &rules, now).await?;
+    let now = AppClock.now();
+    let view = load_today(&store, &AppClock, &rules, now).await?;
     let mirror = view
         .lines
         .iter()
@@ -130,8 +129,8 @@ pub async fn home_today(app: tauri::AppHandle) -> Result<TodayPage, String> {
 #[specta::specta]
 pub async fn tasks_add(app: tauri::AppHandle, title: String) -> Result<(), String> {
     let (store, rules) = state(&app)?;
-    let now = UtcDateTime::now();
-    let (today, _) = today_of(&hyperme_platform::presence::MacClock, &rules, now);
+    let now = AppClock.now();
+    let (today, _) = today_of(&AppClock, &rules, now);
     add_today(&store, &title, today, ms(now)).await?;
     plan_nudges(&app);
     // Spec 1049 (#1107): an open native panel's To do shows the new task.
@@ -222,11 +221,11 @@ pub async fn tasks_act(
     } else {
         None
     };
-    let now = UtcDateTime::now();
-    let (today, _) = today_of(&hyperme_platform::presence::MacClock, &rules, now);
+    let now = AppClock.now();
+    let (today, _) = today_of(&AppClock, &rules, now);
     if action == "undone" {
-        let clock = hyperme_platform::presence::MacClock;
-        let (today, _) = today_of(&clock, &rules, UtcDateTime::now());
+        let clock = AppClock;
+        let (today, _) = today_of(&clock, &rules, AppClock.now());
         undo_done(&store, id, today, |at_ms| {
             let at = UtcDateTime::UNIX_EPOCH + time::SignedDuration::milliseconds(at_ms);
             today_of(&clock, &rules, at).0

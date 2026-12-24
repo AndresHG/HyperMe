@@ -1,0 +1,202 @@
+//! Spec 1291, slice 1a: a clock an end to end test moves, so none waits for real minutes, and a
+//! task store that fails. Only in a rig build; a release reads `MacClock` (`tasks::AppClock`).
+
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use hyperme_core::schedule::Zone;
+use hyperme_core::scheduler::Clock;
+use hyperme_platform::presence::MacClock;
+use serde_json::json;
+use time::{Duration, UtcDateTime, UtcOffset};
+
+/// How far ahead of the Mac's clock [`RigClock`] runs, in milliseconds.
+static AHEAD: AtomicU64 = AtomicU64::new(0);
+
+/// The furthest a test moves the clock: 31 days.
+const MOST: u64 = 31 * 86_400_000;
+
+/// The Mac's clock, moved ahead by `POST /rig/clock/<ms>`: what the scheduler, the planning and
+/// the runtime read in a rig build.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct RigClock;
+
+impl Zone for RigClock {
+    fn offset_at(&self, at: UtcDateTime) -> UtcOffset {
+        MacClock.offset_at(at)
+    }
+}
+
+impl Clock for RigClock {
+    fn now(&self) -> UtcDateTime {
+        MacClock.now() + Duration::milliseconds(AHEAD.load(Ordering::SeqCst) as i64)
+    }
+
+    /// As `MacClock`'s: a wait under way does not notice a move, as after a real sleep, and the
+    /// scheduler starts it again on `Woke`.
+    async fn sleep_until(&self, at: UtcDateTime) {
+        let wait = at - self.now();
+        if wait.is_positive() {
+            tokio::time::sleep(wait.unsigned_abs()).await;
+        }
+    }
+}
+
+/// The two routes of slice 1a; `None` for any other request.
+///
+/// - `POST /rig/clock/<ms>`: sets [`RigClock`] that many milliseconds ahead of the Mac's clock (0
+///   sets it back), then posts the wake, which reaches the scheduler and Hyper through the one
+///   presence stream. 202, `{"clock_ahead": <ms>}`; 400 when `<ms>` is not a whole number up to 31
+///   days, 503 before the app listens. It moves the daily tasks and the runtime, not the clocks that
+///   voice commands, mail, Chat and Calendar's page read. `/rig/clock-ahead/` moves only
+///   `runtime::unix_ms`, sends nothing, and adds to this one there.
+/// - `POST /rig/task-store-fault/<on|off>`: every read and write of the app's task store fails, or
+///   works again with what it held. 202, `{"task_store_fails": …}`; 400 for any other state, 503
+///   while the app has no store.
+pub(super) fn request(
+    line: &str,
+    app: Option<&tauri::AppHandle>,
+) -> Option<(&'static str, String)> {
+    let word = |route: &str| line.strip_prefix(route)?.split(' ').next();
+    let bad = |why: &str| ("400 Bad Request", json!({"error": why}).to_string());
+    let not_yet = || {
+        (
+            "503 Service Unavailable",
+            json!({"why": "no app yet"}).to_string(),
+        )
+    };
+    if let Some(ms) = word("POST /rig/clock/") {
+        let Some(ms) = ms.parse::<u64>().ok().filter(|&ms| ms <= MOST) else {
+            return Some(bad(
+                "the time ahead is not a whole number of milliseconds up to 31 days",
+            ));
+        };
+        let Some(app) = app else {
+            return Some(not_yet());
+        };
+        AHEAD.store(ms, Ordering::SeqCst);
+        return Some(
+            match app.run_on_main_thread(hyperme_platform::presence::rig_post_wake) {
+                Ok(()) => ("202 Accepted", json!({"clock_ahead": ms}).to_string()),
+                Err(_) => not_yet(),
+            },
+        );
+    }
+    if let Some(state) = word("POST /rig/task-store-fault/") {
+        let on = match state {
+            "on" => true,
+            "off" => false,
+            _ => return Some(bad("the state is not on or off")),
+        };
+        let Some(store) = app.and_then(crate::tasks::shared_store) else {
+            return Some(not_yet());
+        };
+        store.rig_fail_calls(on);
+        return Some(("202 Accepted", json!({"task_store_fails": on}).to_string()));
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use hyperme_core::scheduler::JobStore;
+    use hyperme_core::tasks::{Finish, NewTask, Source, TaskStore};
+    use hyperme_platform::task_store::SqliteTaskStore;
+
+    fn post(path: &str) -> Option<(&'static str, String)> {
+        request(&format!("POST {path} HTTP/1.1"), None)
+    }
+
+    /// Spec 1291 slice 1a: a move reaches everything that reads the app's clock, the wait of the
+    /// scheduler and the runtime's milliseconds among them, and 0 sets it back. One minute, so the
+    /// other tests of this process, which share the clock, do not notice.
+    #[test]
+    fn a_move_reaches_the_scheduler_and_the_runtime() {
+        let tokio = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap();
+        let soon = MacClock.now() + Duration::seconds(50);
+        let runtime_before = crate::runtime::unix_ms();
+        AHEAD.store(60_000, Ordering::SeqCst);
+        assert!(crate::tasks::AppClock.now() > soon);
+        assert!(crate::runtime::unix_ms() >= runtime_before + 60_000);
+        tokio.block_on(async {
+            tokio::time::timeout(
+                std::time::Duration::from_secs(5),
+                crate::tasks::AppClock.sleep_until(soon),
+            )
+            .await
+            .expect("the moment has passed on the moved clock");
+        });
+        AHEAD.store(0, Ordering::SeqCst);
+        assert!(crate::tasks::AppClock.now() < soon);
+    }
+
+    /// Spec 1291 slice 1a: the routes take only what they name, wait for the app, and a refused
+    /// request moves nothing.
+    #[test]
+    fn the_routes_refuse_what_they_do_not_know() {
+        for bad in [
+            "-5",
+            "1.5",
+            "",
+            "soon",
+            "2678400001",
+            "18446744073709551616",
+        ] {
+            let answer = post(&format!("/rig/clock/{bad}")).unwrap();
+            assert_eq!(answer.0, "400 Bad Request", "{bad:?}");
+        }
+        assert_eq!(
+            post("/rig/clock/2678400000").unwrap().0,
+            "503 Service Unavailable"
+        );
+        assert_eq!(
+            post("/rig/task-store-fault/maybe").unwrap().0,
+            "400 Bad Request"
+        );
+        assert_eq!(
+            post("/rig/task-store-fault/on").unwrap().0,
+            "503 Service Unavailable"
+        );
+        assert!(post("/rig/clock-ahead/5").is_none());
+        assert!(request("GET /rig/clock/5 HTTP/1.1", None).is_none());
+    }
+
+    /// Spec 1291 slice 1a: while the fault is on, reads, writes and planning's snapshot fail; once
+    /// off, the store answers with what it held and nothing of what was refused.
+    #[test]
+    fn a_failing_store_fails_every_call_and_keeps_what_it_held() {
+        let dir = std::env::temp_dir().join(format!("hyperme-store-fault-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = SqliteTaskStore::open(&dir.join("hyperme.sqlite3")).unwrap();
+        let today = MacClock.now().date();
+        let task = |title: &str| NewTask {
+            title: title.into(),
+            notes: None,
+            day: None,
+            due: None,
+            source: Source::HyperMe,
+            blocked_by: vec![],
+            created_at: 0,
+            arrived_day: today,
+            check_date: false,
+        };
+        tauri::async_runtime::block_on(async {
+            let kept = store.add(task("Call the bank")).await.unwrap();
+            store.rig_fail_calls(true);
+            assert!(store.open().await.is_err());
+            assert!(store.snapshot(today, 0).await.is_err());
+            assert!(store.jobs().await.is_err());
+            assert!(store.finish(kept, Finish::Done, 1).await.is_err());
+            assert!(store.add(task("Water the plants")).await.is_err());
+            store.rig_fail_calls(false);
+            let open = store.open().await.unwrap();
+            let held: Vec<_> = open.iter().map(|t| (t.id, t.title.as_str())).collect();
+            assert_eq!(held, [(kept, "Call the bank")]);
+        });
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}
