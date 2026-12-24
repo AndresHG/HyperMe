@@ -392,6 +392,14 @@ Until `CLAUDE.md` holds the first row, the switch stays off, also for the gate's
 | #722 | Typed words with the name that fit no command go to Chat | They go to the agent where the door exists |
 | `docs/VISION.md` V-8 (0.6, not decided by approving this spec) | What he tells Hyper, and Chat, teach the knowledge base without asking | R-49 and R-50 wait for his answers to points A to D of the note's section 10 |
 | A model whose price the catalogue does not have | It can be set for Commands and Chat | It cannot run the agent, because the 25 cent stop cannot work without a price (R-47) |
+| Which model the agent uses (slice 1c) | Commands, Chat and email fall back to the default model | The agent never does: it runs only on a model named in `[models.agent]` that has the fit mark at that level and a price. No model has the mark yet, so the switch alone opens nothing |
+| What the model gets of an event (slice 1c) | A briefing sends titles and times | The same: title and times. Guests, description, place, links and the names of the accounts are never sent. Google searches them, so the prompt says that a match by a person's name may only mention them |
+| A link to an event (slice 1c) | None | Only the event page Google itself gives, its address checked; no link the model wrote opens, as in a mail thread |
+| A new request while an answer is on screen (slice 1c) | A spoken question goes on in the thread of the card | A request the router gives to Hyper always starts a thread of its own, with nothing of the one before. What the router reads as a question goes on in the thread of the card, and in Hyper's thread that is Hyper's model |
+| A follow-up with the switch off (slice 1c) | Not covered | It is refused and says why. Nothing goes to Chat's provider |
+| Selected text (slice 1c) | Goes with a command to the Commands model | The same, now for a spoken question too, since it meets that model first (R-2a). It does not go to the agent |
+| How the answer shows (slice 1c) | Chat's answer appears as it is written | The steps show as they start, and the answer all at once, because the marks for what it used are taken out of it first |
+| A slow account (slice 1c) | Not covered | Each account has 8 s. One that is late or fails is named in the answer, and the others count |
 | [Spec 507](../507-deep-runs-trial/spec.md) R-5 | Nothing starts a deep run but Enter on its card | Kept. A look-up he hands over by name shows that card. Accepted on 24 December (Q-4) |
 
 ## 9. Prior art and reuse

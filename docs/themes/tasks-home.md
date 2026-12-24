@@ -95,6 +95,9 @@ the Commands page's content ([commands-router.md](commands-router.md)), and the 
 - Chat's list is one page of the newest 200 threads, never more. A thread opened from past that
   page (an answer card's ⌘O) is read by its id with `chat_thread` and kept at the list's end only
   while it is open ([#400](https://github.com/AndresHG/hyperme/issues/400)).
+- The agent's threads (spec 922, R-22) carry a mark, a label (clean or private) and the accounts read, stored before each read. Every way to ask in one goes to
+  the agent's model (`chats::answer_any`), never to Chat's; there is no Switch model, and its text is plain, with no live link. A thread from before the mark
+  counts as private, from accounts not known.
 - Sheets: the order they opened decides both which one Esc closes and which one is drawn on
   top (`Sheet`'s stack). A page's own keys under a sheet check `onTopSheet` before acting; a
   question meant to sit over another sheet opens only once that sheet shows

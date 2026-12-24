@@ -64,6 +64,14 @@ Each has its tests first, leaves the app working, and gets a clean-context revie
 - Tests: AC-9, 11 to 16, 18, 22, and a unit test that a thread from before counts as private (AC-17 itself is slice 6). `live-connectors`: a `list_events` with `fullText` added to `examples/test_account.rs check`.
 - It changes where a spoken question goes, on the dictation path, so it gets **two** independent reviews, and the design pass on machine images of the card and the switch.
 
+**Cut in three** (24 December 2026), because the whole passes 1,500 lines apart from tests:
+
+- 1c-1: the door, the calendar read, the three columns and the one of the turns, and the app wiring: spoken, typed in the box, a follow-up, Regenerate. Steps show as lines
+  of the answer card. The switch is in the config file only.
+- 1c-2: the card (the steps, what was used with its links, "Didn't understand" with the setting's name) and the switch in Settings.
+- 1c-3: the two rig pieces, the E2E tests, the page's image, the live check, and the `fullText` line of `test_account.rs`. **No model gets the fit mark before 1c-3 is
+  green**, so nobody can open the door until a machine has run it.
+
 ## Not in slice 1
 
 Mail, to-dos, tickets, changes, handing over, the web, and the check on words between services (with one source there is nothing to check). Rare cases:
