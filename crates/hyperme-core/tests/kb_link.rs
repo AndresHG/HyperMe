@@ -246,11 +246,17 @@ fn what_may_be_a_longer_name_is_asked() {
         ),
         ("met ana ruiz garcía", &["ana ruiz"], "ana ruiz", "ana"),
         ("met Ana 陳", &["Ana"], "Ana", "ana"),
+        ("met guill. Vega", &["Vega"], "Vega", "diego"),
+        ("vio a a. Vega", &["Vega"], "Vega", "diego"),
+        ("vio a fco Vega", &["Vega"], "Vega", "diego"),
+        ("met Ana e. garcía", &["Ana"], "Ana", "ana"),
+        ("met Ana Ruiz garcía", &["Ana Ruiz"], "Ana Ruiz", "ana"),
         // Ordinary words that are names as well.
         ("met Ana domingo", &["Ana"], "Ana", "ana"),
         ("met Ana mas", &["Ana"], "Ana", "ana"),
         ("met Ana may", &["Ana"], "Ana", "ana"),
         ("met will vega", &["vega"], "vega", "diego"),
+        ("met ella vega", &["vega"], "vega", "diego"),
         // A needless question, and the price of the line above.
         ("Ayer Ana firmó", &["Ana"], "Ana", "ana"),
     ] {
@@ -499,7 +505,9 @@ fn ordinary_words_beside_a_name() {
         ("met ana at the office", "ana", "[[Ana Ruiz|ana]]"),
         ("met Ana, garcía too", "Ana", "[[Ana Ruiz|Ana]]"),
         ("signs the Acme contract", "Acme", "[[Acme]]"),
-        ("saw Ana Ruiz paint", "Ana Ruiz", "[[Ana Ruiz]]"),
+        ("saw Ana Ruiz last week", "Ana Ruiz", "[[Ana Ruiz]]"),
+        ("Ana moved to Leeds", "Ana", "[[Ana Ruiz|Ana]]"),
+        ("Ana vive en León", "Ana", "[[Ana Ruiz|Ana]]"),
     ] {
         let wanted = words.replacen(name, link, 1);
         assert_eq!(link_in(&folder(), "own", words, &[name], &[]).words, wanted);
