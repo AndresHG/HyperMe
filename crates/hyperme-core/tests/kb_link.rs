@@ -227,6 +227,15 @@ fn what_may_be_a_longer_name_is_asked() {
         ("met Ana 'Pili' García", &["Ana"], "Ana", "ana"),
         ("met **Ana** García", &["Ana"], "Ana", "ana"),
         ("Juan Vega owes it", &["Vega"], "Vega", "diego"),
+        // An abbreviation, three capitals, and a word that may be a surname in small letters.
+        ("met Fco. Vega", &["Vega"], "Vega", "diego"),
+        ("met fco. Vega", &["Vega"], "Vega", "diego"),
+        ("met Mª Vega", &["Vega"], "Vega", "diego"),
+        ("met Ana GIL", &["Ana"], "Ana", "ana"),
+        ("met Ana garcía", &["Ana"], "Ana", "ana"),
+        ("met Ana de la fuente", &["Ana"], "Ana", "ana"),
+        ("met ana garcía", &["ana"], "ana", "ana"),
+        ("visto con juan vega", &["vega"], "vega", "diego"),
         // A needless question, and the price of the line above.
         ("Ayer Ana firmó", &["Ana"], "Ana", "ana"),
     ] {
@@ -461,4 +470,21 @@ fn a_meeting_is_no_company() {
     let words = "met Ana de la Fuente";
     let linked = link_in(&folder, "own", words, &["Ana", "Fuente"], &[]);
     assert!(linked.open.contains(&open("Ana", &["ana"])), "{linked:?}");
+}
+
+/// A word that is no surname leaves no doubt: small words, a role, and what follows a company.
+#[test]
+fn ordinary_words_beside_a_name() {
+    for (words, name, link) in [
+        ("met Ana at the office", "Ana", "[[Ana Ruiz|Ana]]"),
+        ("vio a Ana en la oficina", "Ana", "[[Ana Ruiz|Ana]]"),
+        ("quiere que Ana lo firme", "Ana", "[[Ana Ruiz|Ana]]"),
+        ("met the CTO Ana", "Ana", "[[Ana Ruiz|Ana]]"),
+        ("met Ana, garcía too", "Ana", "[[Ana Ruiz|Ana]]"),
+        ("signs the Acme contract", "Acme", "[[Acme]]"),
+        ("saw Ana Ruiz paint", "Ana Ruiz", "[[Ana Ruiz]]"),
+    ] {
+        let wanted = words.replacen(name, link, 1);
+        assert_eq!(link_in(&folder(), "own", words, &[name], &[]).words, wanted);
+    }
 }

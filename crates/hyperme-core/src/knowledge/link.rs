@@ -167,8 +167,12 @@ impl Mentions<'_> {
 }
 
 /// Whether the word beside a place may be more of the name: "Ana García", "Ana de la Fuente", "María
-/// Ana". Past a "de" it is not, when both were given as names and one is a company or a project:
-/// "Diego de Acme", and not "Ana de la Fuente".
+/// Ana", "Fco. Vega". Past a "de" it is not, when both were given as names and one is a company or a
+/// project: "Diego de Acme", and not "Ana de la Fuente".
+///
+/// A surname in small letters looks like any other word. So after a single name that is no company's
+/// a word that is not in [`ORDINARY`] is a doubt too, and before it when the name itself is in small
+/// letters.
 fn in_a_longer_name(
     tokens: &[Token],
     given: &[Range<usize>],
@@ -178,13 +182,15 @@ fn in_a_longer_name(
     let two = |beside: &Range<usize>| {
         given.contains(beside) && (things.contains(beside) || things.contains(spot))
     };
+    let single = spot.len() == 1 && !things.contains(spot);
     let after = || {
         let mut n = spot.end;
         while tokens.get(n).is_some_and(|t| t.follows && t.particle) {
             n += 1;
         }
         let own = n > spot.end && given.iter().any(|g| g.start == n && two(g));
-        tokens.get(n).is_some_and(|t| t.follows && t.capital) && !own
+        let more = |t: &Token| t.follows && (t.capital || (single && t.small));
+        tokens.get(n).is_some_and(more) && !own
     };
     let before = || {
         let mut n = spot.start;
@@ -192,10 +198,306 @@ fn in_a_longer_name(
             n -= 1;
         }
         let own = n < spot.start && given.iter().any(|g| g.end == n && two(g));
-        n > 0 && tokens[n].follows && tokens[n - 1].capital && !own
+        let small = tokens[n].cut || (single && !tokens[spot.start].capital);
+        n > 0
+            && tokens[n].follows
+            && (tokens[n - 1].capital || (small && tokens[n - 1].small))
+            && !own
     };
     after() || before()
 }
+
+const ROLES: [&str; 14] = [
+    "CEO", "CTO", "CFO", "COO", "CIO", "CMO", "CPO", "CISO", "VP", "PM", "PO", "HR", "RRHH", "QA",
+];
+
+/// Words that stand beside a name and are no part of it, in English and Spanish. One that is missing
+/// costs a needless question, never a wrong link; no surname belongs here.
+const ORDINARY: [&str; 283] = [
+    "a",
+    "about",
+    "after",
+    "again",
+    "agreed",
+    "al",
+    "algo",
+    "also",
+    "and",
+    "ano",
+    "ante",
+    "antes",
+    "approved",
+    "aprobo",
+    "aprueba",
+    "aqui",
+    "are",
+    "as",
+    "asked",
+    "asks",
+    "at",
+    "aun",
+    "aunque",
+    "ayer",
+    "because",
+    "before",
+    "but",
+    "by",
+    "called",
+    "calls",
+    "can",
+    "comes",
+    "como",
+    "company",
+    "con",
+    "confirma",
+    "confirmo",
+    "contra",
+    "cual",
+    "cuando",
+    "dado",
+    "day",
+    "days",
+    "de",
+    "debe",
+    "del",
+    "delivered",
+    "delivers",
+    "desde",
+    "despues",
+    "dia",
+    "dias",
+    "dice",
+    "did",
+    "dijo",
+    "dirige",
+    "does",
+    "domingo",
+    "donde",
+    "durante",
+    "during",
+    "e",
+    "el",
+    "ella",
+    "ellos",
+    "empresa",
+    "en",
+    "entre",
+    "entrega",
+    "entrego",
+    "envia",
+    "envio",
+    "equipo",
+    "era",
+    "es",
+    "esa",
+    "ese",
+    "eso",
+    "esta",
+    "estaba",
+    "estan",
+    "este",
+    "esten",
+    "esto",
+    "firma",
+    "firmara",
+    "firmo",
+    "for",
+    "friday",
+    "from",
+    "fue",
+    "gestiona",
+    "gets",
+    "goes",
+    "got",
+    "ha",
+    "hace",
+    "had",
+    "han",
+    "handles",
+    "has",
+    "hasta",
+    "have",
+    "hay",
+    "he",
+    "her",
+    "his",
+    "hizo",
+    "hoy",
+    "if",
+    "in",
+    "into",
+    "is",
+    "it",
+    "its",
+    "joined",
+    "joins",
+    "jueves",
+    "knows",
+    "la",
+    "las",
+    "last",
+    "le",
+    "leads",
+    "left",
+    "les",
+    "lidera",
+    "likes",
+    "llama",
+    "llamo",
+    "llega",
+    "llego",
+    "lleva",
+    "llevara",
+    "lo",
+    "los",
+    "lunes",
+    "made",
+    "makes",
+    "manages",
+    "manana",
+    "manda",
+    "mando",
+    "martes",
+    "mas",
+    "may",
+    "me",
+    "meeting",
+    "mes",
+    "met",
+    "mi",
+    "mientras",
+    "miercoles",
+    "might",
+    "monday",
+    "month",
+    "must",
+    "muy",
+    "necesita",
+    "needs",
+    "next",
+    "ni",
+    "no",
+    "nos",
+    "not",
+    "nuestra",
+    "nuestro",
+    "o",
+    "of",
+    "office",
+    "oficina",
+    "on",
+    "or",
+    "our",
+    "owns",
+    "para",
+    "pero",
+    "pide",
+    "pidio",
+    "por",
+    "porque",
+    "prefers",
+    "prefiere",
+    "propone",
+    "propuso",
+    "puede",
+    "pues",
+    "que",
+    "quien",
+    "quiere",
+    "reunion",
+    "reviewed",
+    "reviews",
+    "revisa",
+    "reviso",
+    "runs",
+    "sabado",
+    "sabe",
+    "said",
+    "sale",
+    "saturday",
+    "says",
+    "se",
+    "sea",
+    "semana",
+    "sends",
+    "sent",
+    "ser",
+    "she",
+    "should",
+    "si",
+    "signed",
+    "signs",
+    "sin",
+    "since",
+    "so",
+    "sobre",
+    "son",
+    "started",
+    "starts",
+    "su",
+    "sunday",
+    "sus",
+    "takes",
+    "tambien",
+    "team",
+    "tells",
+    "than",
+    "that",
+    "the",
+    "their",
+    "them",
+    "then",
+    "they",
+    "this",
+    "thursday",
+    "tiene",
+    "tienen",
+    "to",
+    "today",
+    "told",
+    "tomorrow",
+    "took",
+    "trabaja",
+    "trabajo",
+    "tuesday",
+    "u",
+    "un",
+    "una",
+    "until",
+    "usa",
+    "uses",
+    "va",
+    "viene",
+    "viernes",
+    "vio",
+    "vuelve",
+    "wanted",
+    "wants",
+    "was",
+    "we",
+    "wednesday",
+    "week",
+    "weeks",
+    "were",
+    "when",
+    "where",
+    "which",
+    "while",
+    "who",
+    "will",
+    "with",
+    "without",
+    "worked",
+    "works",
+    "would",
+    "wrote",
+    "y",
+    "ya",
+    "year",
+    "yesterday",
+    "you",
+    "your",
+];
 
 /// A word of a sentence, with what is joined to it: "ana@acme.example", "Ana-Belén", "O'Brien".
 /// Where a link leads is no word of it, only what it shows.
@@ -204,11 +506,15 @@ struct Token {
     key: String,
     /// Inside a link.
     linked: bool,
-    /// It may be part of a name: "García" and "DIAZ", and not "CEO".
+    /// It may be part of a name: "García" and "GIL", and not "CEO".
     capital: bool,
+    /// In small letters, and not a word we know: "garcía", and also "asked".
+    small: bool,
+    /// It is a short form with its dot, or an initial, that is before this one.
+    cut: bool,
     /// "de la", "van": between the parts of a name.
     particle: bool,
-    /// Nothing but spaces, brackets, quotes and the dot of an initial is between it and the word before.
+    /// Nothing but spaces, brackets, quotes and the dot of a short form is between it and the word before.
     follows: bool,
 }
 
@@ -263,29 +569,30 @@ fn tokens(text: &str) -> Vec<Token> {
         let word = own.filter(|w| !w.is_empty()).unwrap_or(word);
         let last = all.last().map_or(0, |t| t.at.end);
         let mut gap = text[last..start].char_indices();
-        // "Á. Vega" and "J.M. Vega".
-        let short = |word: &str| word.chars().count() == 1 || word.contains('.');
-        let initial = all
-            .last()
-            .is_some_and(|t| t.capital && short(&text[t.at.clone()]))
-            && text[last..start].trim() == ".";
-        let letters = word.chars().count();
+        // "Á. Vega", "J.M. Vega" and "Fco. Vega".
+        let cut = all.last().is_some_and(|t| {
+            let word = &text[t.at.clone()];
+            (t.capital || t.small) && (word.chars().count() < 5 || word.contains('.'))
+        }) && text[last..start].trim() == ".";
         let low = word.to_lowercase();
         all.push(Token {
             at: start..start + word.len(),
             key: key(word),
             linked: links.iter().any(|(all, _)| all.contains(&start)),
             // "d'Angelo" and "al-Farsi" too.
-            capital: word
-                .split(['-', '\'', '\u{2019}'])
-                .any(|part| part.starts_with(char::is_uppercase))
-                && (short(word) || letters > 3 || word.contains(char::is_lowercase)),
+            capital: !ROLES.contains(&word)
+                && word
+                    .split(['-', '\'', '\u{2019}'])
+                    .any(|part| part.starts_with(char::is_uppercase)),
+            small: word.starts_with(char::is_lowercase)
+                && !ORDINARY.contains(&words(word).concat().as_str()),
             particle: PARTICLES.contains(&low.as_str())
                 || matches!(
                     low.as_str(),
                     "di" | "do" | "dos" | "du" | "el" | "ten" | "ter" | "bin" | "ibn" | "ben"
                 ),
-            follows: initial || !all.is_empty() && gap.all(|(n, c)| open(c) || hidden(last + n)),
+            cut,
+            follows: cut || !all.is_empty() && gap.all(|(n, c)| open(c) || hidden(last + n)),
         });
     }
     all
