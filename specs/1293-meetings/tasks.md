@@ -1,5 +1,7 @@
 # Slices 0 and 1
 
+**The order to the first real call is in the [spec, 12.1](spec.md).** It goes before the orders written below, which stay as the list of pull requests and what proves each one.
+
 The owner approved the spec on 24 December 2026. The T numbers are the [research](../../docs/research/2026-12-23-meetings-0-4.md)'s, section 4.8; T-11 and T-12 are new. Minutes are estimates.
 
 ## What needs the owner, in one place
