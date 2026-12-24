@@ -177,8 +177,7 @@ rest follows spec 391 as cited.
   R-14.
 - **Open:** a 180 ms spring, scaling from 0.94 to 1 from the corner nearest Hyper, with a fade that
   ends at 120 ms. Content is in the first frame: the spring never runs before the content (R-32).
-  *(#1243)* The fade starts at 1 %, as from 0 the spring was not drawn; with Reduce motion too, so
-  both start alike.
+  *(#1243)* The fade starts at 1 %, with Reduce motion too: from 0 the opening was often not drawn.
   Hyper turns to the panel and presents it (R-54).
 - **Close** *(new numbers inside spec 391's 180 ms family)*: 140 ms ease-in, scaling to 0.96, with
   a fade. It closes on everything R-26 lists **except the start of a drag** (section 5.2).
@@ -206,7 +205,7 @@ rest follows spec 391 as cited.
   takes 200 ms: the old panel slides 16 pt away and fades out (0 to 80 ms), then it shows on the
   new side, sliding in 16 pt and fading in (80 to 200 ms). It never crosses over Hyper. It cannot
   hop back for 400 ms. Hyper turns to the new side (R-54). With Reduce motion it is a 100 ms
-  cross-fade.
+  cross-fade. *(#1243)* It fades in from 1 %, as the opening does.
 - **It also hops when its side is too small to use** *(owner, 22 December 2026, D-10, #1239)*: on
   an axis where its side has less than the smallest usable size (360 wide, 400 high) and the other
   side has at least that, it hops there, at the remembered size or the room there is.

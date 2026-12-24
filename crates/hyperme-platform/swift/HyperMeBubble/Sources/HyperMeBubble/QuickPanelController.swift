@@ -494,7 +494,7 @@ final class QuickPanelController {
         let reduced = reduceMotion()
         panel.setFrame(frame, display: true)
         placeGrip(panel, frame: frame)
-        animate(panel, opacity: (0, 1), away: (1, 0), on: running.to, reduced: reduced)
+        animate(panel, opacity: (QuickPanelShow.openOpacity, 1), away: (1, 0), on: running.to, reduced: reduced)
         running.arrived = true
         running.cancel = schedule(reduced ? QuickPanelHop.reduced : QuickPanelHop.into) { [weak self] in
             self?.landed()

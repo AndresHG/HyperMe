@@ -9,11 +9,11 @@ enum QuickPanelShow {
     static let open = Tokens.Motion.base
     static let openFade = Tokens.Motion.fast
     static let openScale: CGFloat = 0.94
-    /// The least opacity an opening starts at. From 0, with no shadow, the hosted Mac drew nothing
-    /// until the motion was over, from the second opening on, unless something beside the panel kept
-    /// changing; from 0.01, or with the shadow, it drew it all (runs 51619744711 and 51622268676,
-    /// #1243). Why is not known: the 100 ms fade of Reduce motion was drawn from 0 as well. Both
-    /// start here.
+    /// The least opacity an opening, and a hop's second half, starts at. From 0, with no shadow, the
+    /// hosted Mac often drew nothing until the motion was over: most openings after the first,
+    /// and 10 of 16 hops with Reduce motion (runs 51619744711, 51622268676 and 51628691030, #1243).
+    /// From 0.01, or with the shadow, it drew every opening. The fade's length makes no difference;
+    /// why is not known.
     static let openOpacity: CGFloat = 0.01
     /// No token for this one: spec 1049, 5.1.
     static let close: TimeInterval = 0.14

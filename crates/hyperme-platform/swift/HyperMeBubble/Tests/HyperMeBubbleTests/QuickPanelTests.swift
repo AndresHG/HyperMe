@@ -2895,7 +2895,7 @@ extension QuickPanelTests {
             let back = try XCTUnwrap(hopMotion(panel))
             XCTAssertEqual(back.duration, second)
             XCTAssertEqual(clock.delays.last, second)
-            XCTAssertEqual(number(part(back, "opacity")?.fromValue), 0)
+            XCTAssertEqual(number(part(back, "opacity")?.fromValue), 0.01, "never from nothing, as the opening (#1243)")
             XCTAssertEqual(number(part(back, "opacity")?.toValue), 1)
             if !reduced {
                 XCTAssertEqual(number(part(back, "transform.translation.x")?.fromValue), 16, "from away on the new side")
