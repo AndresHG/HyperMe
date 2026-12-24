@@ -2453,12 +2453,13 @@ mod tests {
 
     /// #1235 (both reviews): Hyper held where two screens meet, its middle wavering from one to the
     /// other, leaves the panel's side with no room at each crossing. The 400 ms hold still counts
-    /// there: also with screens of different heights, and with a Dock and a menu bar between them.
+    /// there: also with screens of different heights, and with a large Dock and a menu bar, 188 pt,
+    /// between them, which needs nearly 100 pt of [`SEAM_REACH`].
     #[test]
     fn panel_does_not_flicker_where_two_screens_meet() {
         let below = Rect { y: 975.0, ..LAPTOP };
         let above = Rect {
-            height: 833.0,
+            height: 762.0,
             ..LAPTOP
         };
         let short = Rect {
@@ -2468,7 +2469,7 @@ mod tests {
         for (screens, middle, side, across) in [
             (AREAS, pt(1512.0, 748.0), PanelSide::UpLeft, true),
             ([LAPTOP, short], pt(1512.0, 480.0), PanelSide::UpLeft, true),
-            ([above, below], pt(700.0, 916.5), PanelSide::Above, false),
+            ([above, below], pt(700.0, 881.0), PanelSide::Above, false),
         ] {
             let mut cell = cell_at(middle.x - CELL / 2.0, middle.y - CELL / 2.0);
             let (home, mut side) = (cell, side);

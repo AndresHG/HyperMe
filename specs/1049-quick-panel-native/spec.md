@@ -210,7 +210,8 @@ rest follows spec 391 as cited.
   above. Otherwise Hyper thrown to an edge and straight back left the panel off the margin. A side
   that is only small keeps the 400 ms, and so does any side while another screen is within 192 pt of
   the middle of Hyper: where two screens meet, a wavering hand would make the panel flicker. There
-  it can still lie past the margin, as a rule on the other screen, until the 400 ms end.
+  it can still lie past the margin until the 400 ms end: on the other screen, across the edge, or
+  partly off both when thrown along it.
 - **Neither side is usable:** it keeps its side and shrinks to the room there is, live, never below
   what fits (R-39: "the minimum gives way"). The remembered size does not change by a hop or a
   shrink. A side that is usable but holds less than the remembered size also shrinks the panel,

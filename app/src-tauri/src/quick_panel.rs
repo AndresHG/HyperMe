@@ -1474,7 +1474,8 @@ impl Panel {
     /// with no screen; otherwise the new frame, and whether it hopped. After a drop (`dropped`)
     /// it keeps its side (Q-3) while the panel is usable there, at `SHEET_MIN` or larger; a hop
     /// the drag already forced and the 400 ms hold put off (a flick into a corner) is made here.
-    /// An axis whose side has no room at all hops alone, and the other keeps its side (#1235).
+    /// With no other screen near, an axis whose side has no room at all hops alone, and the other
+    /// keeps its side (#1235).
     pub fn replace(
         &mut self,
         cell: Rect,
