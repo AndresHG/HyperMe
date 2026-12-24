@@ -238,19 +238,27 @@ fn day_said(said: &str, model: &str) -> Option<String> {
     let years: Vec<i32> = all.iter().filter_map(|w| year(w)).collect();
     let months: Vec<_> = all.iter().filter_map(|w| month(w)).collect();
     let weekdays: Vec<_> = all.iter().filter_map(|w| weekday(w)).collect();
-    // "15 January", "January 15th", "15 de enero".
+    // "15 January", "January the 15th", "el primer día de enero": the number of a month, beside it.
     let number = |n: usize| {
-        let beside = |at: Option<usize>| {
-            at.and_then(|at| all.get(at))
-                .is_some_and(|w| month(w).is_some())
+        let mut after = all[n + 1..].iter().map(String::as_str);
+        let after = after.find(|w| !matches!(*w, "de" | "of" | "dia" | "day"));
+        let mut before = all[..n].iter().rev().map(String::as_str);
+        let before = before.find(|w| *w != "the");
+        let its = [before, after]
+            .into_iter()
+            .flatten()
+            .any(|w| month(w).is_some());
+        let digits = match all[n].as_str() {
+            // Not the end of "treinta y uno" or "twenty-first".
+            "first" | "primero" | "primer" | "uno"
+                if n == 0 || !matches!(all[n - 1].as_str(), "y" | "twenty" | "thirty") =>
+            {
+                "1"
+            }
+            word => word.trim_end_matches(char::is_alphabetic),
         };
-        let of = matches!(all.get(n + 1).map(String::as_str), Some("de" | "of"));
-        let its = beside(n.checked_sub(1)) || beside(Some(n + 1 + usize::from(of)));
-        let digits = all[n].trim_end_matches(char::is_alphabetic);
-        digits
-            .parse::<u8>()
-            .ok()
-            .filter(|number| its && *number < 32)
+        let number = digits.parse::<u8>().ok();
+        number.filter(|number| its && *number < 32)
     };
     let numbers: Vec<_> = (0..all.len()).filter_map(number).collect();
     let other = |all_agree: bool, none: bool| !none && !all_agree;
@@ -280,13 +288,9 @@ fn day_said(said: &str, model: &str) -> Option<String> {
     let only = |w: &String| small(w) || month(w).is_some() || year(w).is_some();
     // The first of it is what a model gives for "by March".
     let first = day.day() == 1 && (!months.is_empty() || day.month() == Month::January);
-    let one = |w: &String| {
-        matches!(
-            w.as_str(),
-            "first" | "primero" | "primer" | "uno" | "1" | "1st"
-        )
-    };
-    let no_day = weekdays.is_empty() && numbers.is_empty() && !all.iter().any(one);
+    // "1/1/2027".
+    let digits = all.iter().all(|w| w.parse::<u16>().is_ok()) && all.len() == 3;
+    let no_day = weekdays.is_empty() && numbers.is_empty() && !digits;
     let named = !months.is_empty() || !years.is_empty();
     let len = match (
         all.iter().all(only) || (named && no_day && first),

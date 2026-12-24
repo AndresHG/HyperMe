@@ -319,6 +319,15 @@ fn a_day_stands_unless_its_words_say_another() {
         ("el primer día de enero", "2027-01-01", "2027-01-01"),
         ("January the 1st", "2027-01-01", "2027-01-01"),
         ("1/1/2027", "2027-01-01", "2027-01-01"),
+        ("el día uno de enero", "2027-01-01", "2027-01-01"),
+        ("el treinta y uno de enero", "2027-01-31", "2027-01-31"),
+        ("the twenty-first of January", "2027-01-21", "2027-01-21"),
+        // The first of something else is not a day.
+        ("el primer trimestre de 2027", "2027-01-01", ""),
+        ("quarter 1 of 2027", "2027-01-01", ""),
+        ("in the first half of January", "2027-01-01", "2027-01"),
+        ("el primer fin de semana de enero", "2027-01-01", "2027-01"),
+        ("en enero, a la 1", "2027-01-01", "2027-01"),
         // A day that was put right is not sure, whichever of the two it is.
         ("el lunes, perdón, el martes", "2026-12-28", ""),
         ("el lunes, perdón, el martes", "2026-12-29", ""),
