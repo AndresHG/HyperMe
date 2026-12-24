@@ -218,7 +218,10 @@ impl<P: Pasteboard, K: Keystrokes> ClipboardInserter<P, K> {
                 _ => self.board.save(),
             }
         };
+        // Experiment #1299: which step of the paste waits.
+        crate::perf_marks::mark("clipboard read");
         let ours = self.board.write_text(text)?;
+        crate::perf_marks::mark("clipboard written");
         self.generation += 1;
         let generation = self.generation;
         *self.pending.lock().unwrap_or_else(PoisonError::into_inner) = Some(Pending {
@@ -227,6 +230,7 @@ impl<P: Pasteboard, K: Keystrokes> ClipboardInserter<P, K> {
             generation,
         });
         let sent = self.keys.paste_shortcut();
+        crate::perf_marks::mark("shortcut sent");
 
         let (board, pending, wait) = (self.board.clone(), self.pending.clone(), self.restore_after);
         self.last_restore = Some(std::thread::spawn(move || {

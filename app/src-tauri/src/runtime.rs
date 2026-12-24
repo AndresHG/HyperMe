@@ -542,6 +542,30 @@ fn wire(app: &AppHandle, history: Arc<Mutex<HistoryInner>>) -> Result<(), String
     tauri::async_runtime::spawn(engine.run(events_rx));
     tauri::async_runtime::spawn(forward_audio(app.clone(), mic_rx, events.clone()));
     tauri::async_runtime::spawn(show_statuses(app.clone(), status_rx));
+    // Experiment #1299: how long the main thread takes to answer, every 20 ms, and one line that
+    // ties the marks' clock to the wall clock spindump writes.
+    {
+        let app = app.clone();
+        std::thread::spawn(move || {
+            let wall = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_millis());
+            hyperme_platform::perf_marks::mark(&format!("clock {wall}"));
+            loop {
+                let (tx, rx) = std::sync::mpsc::channel();
+                let asked = Instant::now();
+                if app.run_on_main_thread(move || drop(tx.send(()))).is_err() {
+                    return;
+                }
+                let _ = rx.recv();
+                let ms = asked.elapsed().as_millis();
+                if ms >= 60 {
+                    hyperme_platform::perf_marks::mark(&format!("main busy {ms} ms"));
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        });
+    }
     if let Some(taps) = std::env::var("HYPERME_PERF_TAPS")
         .ok()
         .and_then(|n| n.parse().ok())
@@ -1183,6 +1207,14 @@ async fn show_statuses(app: AppHandle, mut statuses: mpsc::UnboundedReceiver<Sta
                 keys_back.then_some(shared.generation),
             )
         });
+        match status {
+            Status::Transcribing => hyperme_platform::perf_marks::mark("transcribing"),
+            Status::Cleaning => hyperme_platform::perf_marks::mark("cleaning"),
+            Status::Pasting => hyperme_platform::perf_marks::mark("pasting"),
+            Status::Done { .. } => hyperme_platform::perf_marks::mark("done"),
+            Status::Copied { .. } => hyperme_platform::perf_marks::mark("copied"),
+            _ => {}
+        }
         if status == Status::Idle {
             crate::native_bubble::mac::dictation_ended(&app);
         }

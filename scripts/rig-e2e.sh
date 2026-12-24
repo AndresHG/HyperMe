@@ -173,12 +173,19 @@ scenario() {
     said=$BOX_SAID
     delay=1500
   fi
+  # Experiment #1299: `slow` gets its words 3 s after the release, so release and paste come apart.
+  case "$1" in exp-slow-*) delay=3000 ;; esac
   mkdir -p "$dir"
   {
     echo "data_dir = \"$dir/data\""
     echo "logs_dir = \"$dir/logs\""
     if [ "$1" = hidden ]; then printf 'hide_hyper = true\nold_max_length = true\n'; fi
     if [ "$1" = countdown ]; then printf 'hide_hyper = true\nmax_length_s = 30\n'; fi
+    # Experiment #1299: 29 s, so no countdown, as in run 51250869109.
+    case "$1" in
+      exp-show-*) echo "max_length_s = 29" ;;
+      exp-*) printf 'hide_hyper = true\nmax_length_s = 29\n' ;;
+    esac
     # Spec 1049 AC-7 (`dayturn`): the day starts on a whole minute 3 to 4 minutes from now, local,
     # so the panel's header can be seen to turn; panel_date_turns reads the time from turn.at.
     # `tabturn`'s starts 2 to 3 minutes from now: its panel is closed across the turn, so it needs
@@ -236,6 +243,7 @@ scenario() {
       printf '[[keys]]\nat_ms = 20000\nhold_ms = 40000\n'
       printf '[[keys]]\nat_ms = 80000\nhold_ms = 80\n[[keys]]\nat_ms = 80250\nhold_ms = 80\n'
     fi
+    case "$1" in exp-*) printf '[[keys]]\nat_ms = 20000\nhold_ms = 40000\n' ;; esac
     if [ "$1" = limit ]; then
       printf '[[keys]]\nat_ms = 20000\nhold_ms = 1600\n[[keys]]\nat_ms = 30000\nhold_ms = 1600\n'
     fi
@@ -373,14 +381,37 @@ fi
 # AC-32 (spec 975): every packet of the run, from before the app starts.
 capture_start
 
-for t in $tests; do
-  want=$(start_of "$t")
-  if [ -n "$want" ] && [ "$want" != "$started" ] && ! start_app "$want"; then
-    not_ok "$t" "not run: the driver's server did not answer in 60 s (start $want)"
-    started=""
-    continue
-  fi
-  "$t"
+# Experiment #1299, never to merge: what the main thread does in its pause at the first dictation.
+# Four fresh starts of each arm, one dictation each:
+#   hide  Hyper hidden, as in run 51250869109 (16 of 16 paused): the positive control
+#   slow  the same, words 3 s after the release: does the pause follow the release or the paste?
+#   show  Hyper visible, the default
+# Starts 1 to 3 are recorded by spindump, in time order, with what each thread is blocked on; start
+# 4 is not, to see whether recording makes or hides the pause.
+recording_now() { [ "$(jq -r '.busy' <<< "$(rig_get /rig/marks)" 2> /dev/null)" = true ]; }
+mkdir -p "$work/panel"
+for i in 1 2 3 4; do
+  arms="hide slow show"
+  if [ $((i % 2)) = 0 ]; then arms="show slow hide"; fi
+  for arm in $arms; do
+    if ! start_app "exp-$arm-$i"; then say "# exp $arm $i: did not start"; started=""; continue; fi
+    from=$(perf_lines)
+    if until_n 10 page_has pill "Good morning"; then clear_pill; fi
+    until_n 40 recording_now || say "# exp $arm $i: no recording seen"
+    if [ "$i" != 4 ]; then
+      sleep 25
+      sudo -n spindump "$pid" 12 5 -onlyTarget -proc WindowServer -timeline -noBinary \
+        -noProcessingWhileSampling -o "$work/panel/exp-$arm-$i.spindump.txt" \
+        > "$work/panel/exp-$arm-$i.spindump.log" 2>&1 || say "# exp $arm $i: spindump failed"
+      sudo -n chmod a+r "$work/panel/exp-$arm-$i.spindump.txt" 2> /dev/null
+    fi
+    until_n 60 inserts_kept 1 || true
+    sleep 1
+    # The clock line is written at the start, before `from`.
+    { grep '^clock ' "$work/perf.log" | tail -1; tail -n +"$((from + 1))" "$work/perf.log"; } \
+      > "$work/panel/exp-$arm-$i.tsv"
+    say "# exp $arm $i: $(insert_times | command paste -sd ',' -); $(cut -f1 "$work/panel/exp-$arm-$i.tsv" | grep 'main busy' | command paste -sd ';' -)"
+  done
 done
-
-finish
+capture_stop
+stop

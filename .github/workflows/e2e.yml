@@ -131,40 +131,6 @@ jobs:
           bash scripts/rig-e2e.sh target/debug/hyperme "$RUNNER_TEMP/e2e" || status=$?
           cp "$RUNNER_TEMP/e2e/e2e.tap" target/rig-reports/e2e/e2e.tap
           cat "$RUNNER_TEMP/e2e/e2e.tap" >> "$GITHUB_STEP_SUMMARY"
-          # Each test passed exactly once, read from the report rather than the script's status.
-          # The list is the script's own ($tests), so a test it adds is checked here with no
-          # change to this file; a list that cannot be read is red (issue 999,
-          # scripts/test-e2e-workflow.sh). A test on rig/awaiting-checks.txt must report not ok
-          # exactly once instead, and its ok is red (spec 1049, slice 1; e2e_verdict).
-          tests=$(bash -c '. scripts/rig-e2e-lib.sh && printf "%s" "$tests"') || tests=""
-          [ -n "$tests" ] || { echo "::error::no test list read from scripts/rig-e2e-lib.sh"; status=1; }
-          if [ -n "$tests" ]; then
-            verdict=$(bash -c '. scripts/rig-e2e-lib.sh && tap="$1" && e2e_verdict' verdict "$RUNNER_TEMP/e2e/e2e.tap") \
-              || status=1
-            while IFS= read -r line; do
-              case "$line" in
-                "" | *": not ok, as expected") [ -z "$line" ] || echo "$line" ;;
-                *) echo "::error::$line" ;;
-              esac
-            done <<< "$verdict"
-          fi
-          exit "$status"
-
-      # #1318 AC-4, AC-5: the same build as the installed kind, which alone opens itself again; a
-      # test copy only quits (#750). Also after a red run above: it reads nothing of it.
-      - name: HyperMe opens itself again (issue 1318)
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        env:
-          RIG_READER: ${{ runner.temp }}/reader
-          RIG_GESTURE: ${{ runner.temp }}/e2e/gesture
-        run: |
-          start=$(date +%s)
-          status=0
-          bash scripts/update-test.sh reopen --binary target/debug/hyperme --key "$RUNNER_TEMP/rig-update.key" \
-            --signer app/web/node_modules/.bin/tauri --work "$RUNNER_TEMP/reopen" || status=$?
-          cp "$RUNNER_TEMP/reopen/reopen.tap" target/rig-reports/e2e/reopen.tap
-          cat "$RUNNER_TEMP/reopen/reopen.tap" >> "$GITHUB_STEP_SUMMARY"
-          echo "HyperMe opens itself again: $(( $(date +%s) - start )) s" | tee -a "$GITHUB_STEP_SUMMARY"
           exit "$status"
 
       - name: Keep the run's evidence
