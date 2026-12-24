@@ -38,7 +38,7 @@ impl Place {
                 utc_offset_min: 60,
                 started_by: StartedBy::Card,
                 language: "es-ES".into(),
-                stays_on_mac: true,
+                cleanup: MeetingCleanup::ThisMac,
             })
             .unwrap();
         std::fs::create_dir_all(self.sound(&id)).unwrap();
@@ -484,8 +484,8 @@ fn the_sound_goes_alone() {
         (Some(60_000), Sound::Kept, Some(1))
     );
     assert_eq!(
-        (before.start.started_by, before.start.stays_on_mac),
-        (StartedBy::Card, true)
+        (before.start.started_by, before.start.cleanup),
+        (StartedBy::Card, MeetingCleanup::ThisMac)
     );
     place.relaunch();
     assert!(place.sound(&id).exists());
@@ -1298,4 +1298,31 @@ fn two_meetings_stay_apart() {
     place.store.delete(&old, 9).unwrap();
     assert_eq!(place.texts(&new), whole);
     assert_eq!(place.waiting(), ["Informe new", "Hotel new"]);
+}
+
+/// AC-21: the setting of when it was recorded comes back as it was, and a word nobody knows is an
+/// error, never Cloud.
+#[test]
+fn the_setting_it_was_recorded_with_stays() {
+    let place = Place::new("setting");
+    for cleanup in [
+        MeetingCleanup::Off,
+        MeetingCleanup::ThisMac,
+        MeetingCleanup::Cloud,
+    ] {
+        let new = NewMeeting {
+            started_ms: 1_000,
+            utc_offset_min: 60,
+            started_by: StartedBy::Card,
+            language: "es-ES".into(),
+            cleanup,
+        };
+        let id = place.store.create(&new).unwrap();
+        assert_eq!(place.store.meeting(&id).unwrap().unwrap().start, new);
+        let db = place.store.tasks.db();
+        db.execute("UPDATE meeting SET cleanup = 'x' WHERE id = ?1", [&id.0])
+            .unwrap();
+        drop(db);
+        assert!(place.store.meeting(&id).is_err());
+    }
 }
