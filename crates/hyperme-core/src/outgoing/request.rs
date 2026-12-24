@@ -269,11 +269,8 @@ impl Request {
         // Dots and dashes spell too.
         for marks in text.split(char::is_alphanumeric) {
             let marks: Vec<char> = marks.chars().filter(|c| !c.is_whitespace()).collect();
-            words.extend(
-                marks
-                    .chunks_exact(ROW)
-                    .map(|row| row.iter().collect::<String>()),
-            );
+            let rows = marks.as_chunks::<ROW>().0.iter();
+            words.extend(rows.map(|row| row.iter().collect::<String>()));
         }
         words
     }
