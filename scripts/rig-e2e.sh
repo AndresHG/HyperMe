@@ -351,7 +351,9 @@ launch() {
   # every other start keeps two minutes.
   idle_ms=$(sheet_idle_ms_of "$started")
   if [ -n "$idle_ms" ]; then idle_env=("HYPERME_RIG_SHEET_IDLE_MS=$idle_ms"); fi
-  env ${idle_env[@]+"${idle_env[@]}"} HYPERME_PERF_LOG="$work/perf.log" HYPERME_NATIVE_PANEL=$native HYPERME_NO_WALKTHROUGH=1 HYPERME_RIG="$1" TAURI_WEBDRIVER_PORT=$port "$binary" >> "$work/app.out" 2>&1 &
+  # #1301: stand-ins for the tools the app starts, none of which may run.
+  other_tools "$work/other-tools" "$work/other-tools.txt"
+  env ${idle_env[@]+"${idle_env[@]}"} PATH="$work/other-tools:$PATH" HYPERME_PERF_LOG="$work/perf.log" HYPERME_NATIVE_PANEL=$native HYPERME_NO_WALKTHROUGH=1 HYPERME_RIG="$1" TAURI_WEBDRIVER_PORT=$port "$binary" >> "$work/app.out" 2>&1 &
   pid=$!
   until_n 60 ready || return 1
   session=$(wd POST /session '{"capabilities":{}}' | jq -r '.value.sessionId // empty')
