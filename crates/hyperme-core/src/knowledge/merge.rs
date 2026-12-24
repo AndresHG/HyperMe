@@ -3,7 +3,7 @@
 
 use super::change::{Change, NewPage, PageEdit, PagePart};
 use super::fact::{Fact, Page, fingerprint};
-use super::page::{self, Applied, Header, Kind, LineEdit, Part, PartEdit};
+use super::page::{self, Applied, Header, Kind, LineEdit, Part, PartEdit, Placed, Section};
 use super::who::{PARTICLES, words};
 
 /// One of the lists in a page's header.
@@ -67,24 +67,37 @@ pub fn merge(keep: Page<'_>, gone: Page<'_>, id: &str, at: &str) -> Option<Chang
         had: Some(own_lines(keep.text).map(mark_of_words).collect()),
         ..Change::default()
     };
-    let mut there = page::facts(keep.text);
-    for (fact, placed) in page::facts(gone.text) {
-        match there.iter().find(|(id, _)| *id == fact) {
-            Some((_, same)) if *same == placed => {}
-            Some(_) => return None,
-            None => {
-                there.push((fact.clone(), placed.clone()));
-                change.edits.push(PageEdit {
-                    page: keep.id.into(),
-                    path: keep.path.into(),
-                    edit: LineEdit {
-                        fact,
-                        from: None,
-                        to: Some(placed),
-                    },
-                });
+    let mut there = page::known(keep.text);
+    let mut edit = |fact: &str, from: Option<Placed>, to: Option<Placed>| {
+        change.edits.push(PageEdit {
+            page: keep.id.into(),
+            path: keep.path.into(),
+            edit: LineEdit {
+                fact: fact.to_owned(),
+                from,
+                to,
+            },
+        });
+    };
+    let copy = |placed: &Placed| placed.section == Section::Others;
+    // First the facts at home there, then its lines from other pages.
+    let mut theirs = page::known(gone.text);
+    theirs.sort_by_key(|(_, placed)| copy(placed));
+    for (fact, placed) in theirs {
+        let same = there.iter().find(|(id, _)| *id == fact);
+        if let Some((_, same)) = same {
+            if same.line != placed.line || !copy(same) && !copy(&placed) && *same != placed {
+                return None;
             }
+            // A fact is at home on one page, with no line from itself there.
+            if !copy(same) || copy(&placed) {
+                continue;
+            }
+            edit(&fact, Some(same.clone()), None);
         }
+        edit(&fact, None, Some(placed.clone()));
+        there.retain(|(id, _)| *id != fact);
+        there.push((fact, placed));
     }
     let last = keep.text.split_inclusive('\n').next_back();
     if let Some(last) = last.filter(|l| !l.ends_with('\n')) {
@@ -214,7 +227,10 @@ pub struct Stayed<'a> {
 /// change that is no merge, where what was there before is not known, the lines with the id of a
 /// fact it took away.
 pub fn stayed<'a>(undo: &Change, text: &'a str) -> Vec<Stayed<'a>> {
-    let gone = undo.edits.iter().filter(|e| e.edit.to.is_none());
+    // Of this page: a change may take a line from one page and leave it on another.
+    let page = page::header(text).map(|h| h.id).unwrap_or_default();
+    let gone = undo.edits.iter();
+    let gone = gone.filter(|e| e.edit.to.is_none() && e.page == page);
     let ids: Vec<_> = gone.map(|e| format!("^{}", e.edit.fact)).collect();
     let ends = undo.parts.iter().filter(|p| p.edit.part == Part::End);
     let ends = ends.filter_map(|p| p.edit.from.as_deref());

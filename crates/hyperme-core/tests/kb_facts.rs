@@ -2,10 +2,13 @@
 //! parts that need no index).
 
 use hyperme_core::knowledge::change::{Change, PageEdit};
+use hyperme_core::knowledge::copies::{self, Names, spread};
 use hyperme_core::knowledge::fact::{
     Before, ByHand, Fact, FactKind, Now, Page, fingerprint, may_replace, strike, tell, undo,
 };
-use hyperme_core::knowledge::page::{Applied, Placed, Section, apply, facts, lines_of_facts};
+use hyperme_core::knowledge::page::{
+    Applied, Placed, Section, apply, copies as lines_from_others, facts, known, lines_of_facts,
+};
 use hyperme_core::knowledge::private::is_sensitive;
 
 const TODAY: &str = "2026-12-23";
@@ -45,10 +48,11 @@ fn by_hand(
 ) -> Vec<PageEdit> {
     let before = Before {
         page: page.id,
+        path: page.path,
         facts: before,
         now: Now::Read,
     };
-    hyperme_core::knowledge::fact::by_hand(&[before], &[page], new_id).edits
+    hyperme_core::knowledge::copies::by_hand(&[before], &[page], &Names::default(), new_id).edits
 }
 
 fn new(words: &str, kind: FactKind) -> Fact {
@@ -481,14 +485,17 @@ fn both(was: [&str; 2], now: [Option<&str>; 2]) -> (ByHand, [String; 2]) {
     let before: Vec<_> = known
         .iter()
         .zip(now)
-        .zip(["alex", "acme"])
-        .map(|((facts, now), page)| Before {
+        .zip([("alex", ALEX), ("acme", ACME)])
+        .map(|((facts, now), (page, path))| Before {
             page,
+            path,
             facts,
             now: now.map_or(Now::Unsure, |_| Now::Read),
         })
         .collect();
-    let done = hyperme_core::knowledge::fact::by_hand(&before, &all, || "fnew000001".into());
+    let done = hyperme_core::knowledge::copies::by_hand(&before, &all, &Names::of(&all), || {
+        "fnew000001".into()
+    });
     let on = |page: &str, text: Option<&str>| {
         let edits: Vec<_> = done
             .edits
@@ -604,6 +611,7 @@ fn copies_that_differ() {
 
     let alex = Before {
         page: "alex",
+        path: ALEX,
         facts: &facts(&text),
         now: Now::Same,
     };
@@ -615,10 +623,16 @@ fn copies_that_differ() {
     let known = facts(&was);
     let there = Before {
         page: "acme",
+        path: ACME,
         facts: &known,
         now: Now::Read,
     };
-    let done = hyperme_core::knowledge::fact::by_hand(&[alex, there], &[page], || unreachable!());
+    let done = hyperme_core::knowledge::copies::by_hand(
+        &[alex, there],
+        &[page],
+        &Names::default(),
+        || unreachable!(),
+    );
     assert_eq!(done.differ, ["f8d1x0m4rt"]);
 }
 
@@ -858,17 +872,22 @@ fn private_words_stay_private() {
     let mine = acme("- mine ^fddddddddd");
     let pasted = mine.clone() + "- is on leave\n";
     let known = [facts(&mine), facts(&one)];
-    let before = [("acme", 0, Now::Read), ("alex", 1, Now::Unsure)].map(|(page, n, now)| Before {
-        page,
-        facts: &known[n],
-        now,
-    });
+    let before = [("acme", ACME, 0, Now::Read), ("alex", ALEX, 1, Now::Unsure)].map(
+        |(page, path, n, now)| Before {
+            page,
+            path,
+            facts: &known[n],
+            now,
+        },
+    );
     let on = Page {
         id: "acme",
         path: ACME,
         text: &pasted,
     };
-    let done = hyperme_core::knowledge::fact::by_hand(&before, &[on], || "fnew000001".into());
+    let done = hyperme_core::knowledge::copies::by_hand(&before, &[on], &Names::default(), || {
+        "fnew000001".into()
+    });
     assert!(after(&pasted, &done.edits).contains("- is on leave · told #private ^fnew000001"));
 
     let past = "- worked at [[Globex]] (2021 → 2024-02) ^f1a4c6h3vy";
@@ -994,6 +1013,7 @@ fn any_edit_by_hand() {
             let before: Vec<_> = (0..2)
                 .map(|n| Before {
                     page: names[n].0,
+                    path: names[n].1,
                     facts: &known[n],
                     now: if n < read { Now::Read } else { Now::Unsure },
                 })
@@ -1005,10 +1025,15 @@ fn any_edit_by_hand() {
                     text: &texts[n],
                 })
                 .collect();
-            let done = hyperme_core::knowledge::fact::by_hand(&before, &pages, || {
-                made += 1;
-                format!("g{case:06}{made:03}")
-            });
+            let done = hyperme_core::knowledge::copies::by_hand(
+                &before,
+                &pages,
+                &Names::of(&pages),
+                || {
+                    made += 1;
+                    format!("g{case:06}{made:03}")
+                },
+            );
             let on = |n: usize| {
                 let edits = done.edits.iter().filter(|e| e.page == names[n].0);
                 after(&texts[n], &edits.cloned().collect::<Vec<_>>())
@@ -1099,4 +1124,527 @@ fn any_edit_by_hand() {
     }
     // Never striking would pass all of this.
     assert!(struck > 50, "{struck}");
+}
+
+const PILOT: &str = "contexts/Acme pilot.md";
+const IDS: [(&str, &str, &str); 3] = [
+    ("alex", ALEX, "person"),
+    ("acme", ACME, "organisation"),
+    ("pilot", PILOT, "context"),
+];
+const RUNS: &str = "- runs the [[Acme pilot]] at [[Acme]] · told ^f8d1x0m4rt";
+
+/// A folder of the three pages, each with these lines and a paragraph of the user's.
+fn folder(lines: [&str; 3]) -> [String; 3] {
+    let mut all = IDS.iter().zip(lines).map(|((id, _, kind), lines)| {
+        format!("---\nid: {id}\ntype: {kind}\n---\n\n*mine*\n\n## Now\n{lines}")
+    });
+    std::array::from_fn(|_| all.next().unwrap())
+}
+
+fn pages(texts: &[String; 3]) -> [Page<'_>; 3] {
+    std::array::from_fn(|n| Page {
+        id: IDS[n].0,
+        path: IDS[n].1,
+        text: &texts[n],
+    })
+}
+
+#[track_caller]
+fn all_after(texts: &[String; 3], edits: &[PageEdit]) -> [String; 3] {
+    std::array::from_fn(|n| {
+        let own = edits.iter().filter(|e| e.page == IDS[n].0).cloned();
+        after(&texts[n], &own.collect::<Vec<_>>())
+    })
+}
+
+/// By hand on the three pages; those that did not change are not read.
+fn three(was: &[String; 3], now: &[String; 3]) -> (ByHand, [String; 3]) {
+    let lines = was.each_ref().map(|t| known(t));
+    let before: [Before<'_>; 3] = std::array::from_fn(|n| Before {
+        page: IDS[n].0,
+        path: IDS[n].1,
+        facts: &lines[n],
+        now: if was[n] == now[n] {
+            Now::Same
+        } else {
+            Now::Read
+        },
+    });
+    let all = pages(now);
+    let changed: Vec<_> = (0..3)
+        .filter(|n| was[*n] != now[*n])
+        .map(|n| all[n])
+        .collect();
+    let mut n = 0;
+    let done = copies::by_hand(&before, &changed, &Names::of(&all), || {
+        n += 1;
+        format!("fnew{n:06}")
+    });
+    let texts = all_after(now, &done.edits);
+    (done, texts)
+}
+
+/// The same fact on the three pages, at home on Alex's.
+fn shared() -> [String; 3] {
+    let copy = |id| format!("- mine · told ^{id}\n\n### From other pages\n{RUNS}\n");
+    folder([
+        &format!("{RUNS}\n"),
+        &copy("fddddddddd"),
+        &copy("feeeeeeeee"),
+    ])
+}
+
+/// Every line with this id, on the three pages.
+fn lines_with(texts: &[String; 3], id: &str) -> [Vec<String>; 3] {
+    texts.each_ref().map(|t| {
+        let lines = t.lines().filter(|l| l.contains(&format!("^{id}")));
+        lines.map(str::to_owned).collect()
+    })
+}
+
+/// AC-5, R-10: a fact about a person, a company and a project is on the three pages with one id,
+/// at home on one; replacing it, striking it and undoing that reach all three.
+#[test]
+fn one_fact_three_pages() {
+    let texts = folder(["- mine\n"; 3]);
+    let runs = Fact {
+        id: "f8d1x0m4rt".into(),
+        ..new("runs the [[Acme pilot]] at [[Acme]]", FactKind::Role)
+    };
+    let told = |fact: &Fact, old: Option<&Fact>, texts: &[String; 3]| {
+        let all = pages(texts);
+        let (_, edits) = tell(fact, old, all[0], TODAY);
+        let mut change = Change {
+            edits,
+            ..Change::default()
+        };
+        assert_eq!(spread(&mut change, &all, &Names::of(&all)), [""; 0]);
+        change
+    };
+    let first = told(&runs, None, &texts);
+    let one = all_after(&texts, &first.edits);
+    let lines = lines_with(&one, "f8d1x0m4rt");
+    assert!(
+        lines.iter().all(|l| l.len() == 1 && *l == lines[0]),
+        "{lines:?}"
+    );
+    assert_eq!(facts(&one[0]).len(), 1);
+    assert!(facts(&one[1]).is_empty() && facts(&one[2]).is_empty());
+    assert!(
+        one[1].contains("- mine\n\n### From other pages\n- runs the"),
+        "{}",
+        one[1]
+    );
+
+    // The next one is at Acme only: the old one goes from both, and the pilot has none.
+    let next = new("works at [[Acme]]", FactKind::Role);
+    let old = Page {
+        text: &one[0],
+        ..pages(&one)[0]
+    }
+    .current()
+    .remove(0);
+    let second = told(&next, Some(&old), &one);
+    let two = all_after(&one, &second.edits);
+    assert_eq!(lines_with(&two, "f8d1x0m4rt").map(|l| l.len()), [1, 0, 0]);
+    assert_eq!(lines_with(&two, "f0q7r4c9ze").map(|l| l.len()), [1, 1, 0]);
+    assert_eq!(
+        all_after(&two, &undo(&second, "c2", "").edits).map(|t| known(&t)),
+        one.each_ref().map(|t| known(t))
+    );
+
+    let all = pages(&one);
+    let mut gone = strike(&old, all[0], TODAY, "c3", "");
+    assert_eq!(spread(&mut gone, &all, &Names::of(&all)), [""; 0]);
+    let struck = all_after(&one, &gone.edits);
+    assert_eq!(
+        lines_with(&struck, "f8d1x0m4rt").map(|l| l.len()),
+        [1, 0, 0]
+    );
+    assert_eq!(
+        all_after(&struck, &undo(&gone, "c4", "").edits).map(|t| known(&t)),
+        one.each_ref().map(|t| known(t))
+    );
+}
+
+/// R-10: a link leads to a page by its file's name or another name of it; one that leads to two
+/// pages, to none, to a meeting or to the fact's own page adds no line.
+#[test]
+fn only_a_sure_link_adds_a_line() {
+    let page = |id: &str, kind: &str, more: &str| {
+        format!("---\nid: {id}\ntype: {kind}\n{more}---\n## Now\n")
+    };
+    let line = |link: &str| format!("- knows {link} ^f8d1x0m4rt\n");
+    let texts = |link: &str| {
+        [
+            (
+                "alex",
+                ALEX,
+                page("alex", "person", "aliases: [Lexi]\n") + &line(link),
+            ),
+            (
+                "acme",
+                ACME,
+                page("acme", "organisation", "aliases: [Acme Inc, Same]\n"),
+            ),
+            (
+                "other",
+                "contexts/Other.md",
+                page("other", "context", "aliases: [Same, Acme]\n"),
+            ),
+            (
+                "met",
+                "meetings/2026-12-22 Acme weekly.md",
+                page("met", "meeting", ""),
+            ),
+        ]
+    };
+    for (link, want) in [
+        ("[[Acme]]", vec!["acme"]),
+        ("[[acme]]", vec!["acme"]),
+        ("[[Acme|them]]", vec!["acme"]),
+        ("[[Acme#Now]]", vec!["acme"]),
+        ("[[organisations/Acme]]", vec!["acme"]),
+        ("[[Acme Inc]] and [[Acme]]", vec!["acme"]),
+        ("[[Acme]] and [[Other]]", vec!["acme", "other"]),
+        ("[[Same]]", vec![]),
+        ("[[Acm]]", vec![]),
+        ("[[]] [[ ]] [[Acme", vec![]),
+        ("Acme", vec![]),
+        ("[[Lexi]]", vec![]),
+        ("[[2026-12-22 Acme weekly]]", vec![]),
+    ] {
+        let texts = texts(link);
+        let all: Vec<_> = texts
+            .iter()
+            .map(|(id, path, text)| Page { id, path, text })
+            .collect();
+        let change = copies::first(&all, "");
+        let on: Vec<_> = change.edits.iter().map(|e| e.page.as_str()).collect();
+        assert_eq!(on, want, "{link}");
+    }
+}
+
+/// AC-5, R-17: a folder of slice 1 gets its lines on the other pages in one change, a past fact
+/// gets none, a second look adds nothing, and the undo gives every page back.
+#[test]
+fn old_folder_gains_copies() {
+    let past = "\n## History\n- worked with [[Acme]] ^fccccccccc\n";
+    let texts = folder([
+        &format!("{RUNS}\n{past}"),
+        "- buys from [[Alex Example]] ^fbbbbbbbbb\n",
+        "- mine\n",
+    ]);
+    let change = copies::first(&pages(&texts), TODAY);
+    assert_eq!(change.id, copies::FIRST);
+    let one = all_after(&texts, &change.edits);
+    assert_eq!(lines_with(&one, "f8d1x0m4rt").map(|l| l.len()), [1, 1, 1]);
+    assert_eq!(lines_with(&one, "fbbbbbbbbb").map(|l| l.len()), [1, 1, 0]);
+    assert_eq!(lines_with(&one, "fccccccccc").map(|l| l.len()), [1, 0, 0]);
+    for (was, now) in texts.iter().zip(&one) {
+        assert_eq!(facts(was), facts(now));
+        assert!(was.lines().all(|l| now.lines().any(|n| n == l)));
+    }
+    assert!(copies::first(&pages(&one), TODAY).edits.is_empty());
+    let back = all_after(&one, &undo(&change, "c2", "").edits);
+    assert_eq!(back.map(|t| known(&t)), texts.map(|t| known(&t)));
+}
+
+/// AC-6, R-16: what the user does to a line on another page than its home.
+#[test]
+fn a_line_from_another_page_by_hand() {
+    let was = shared();
+    let id = "f8d1x0m4rt";
+    let edit = |n: usize, from: &str, to: &str| {
+        let mut now = was.clone();
+        assert!(now[n].contains(from));
+        now[n] = now[n].replace(from, to);
+        now
+    };
+    let gone = format!("{RUNS}\n");
+
+    // Edited on any page: used on every one, as told.
+    let words = RUNS.replace("runs", "leads");
+    for n in 0..3 {
+        let (done, all) = three(&was, &edit(n, "- runs", "- leads"));
+        assert_eq!(
+            lines_with(&all, id),
+            [(); 3].map(|()| vec![words.clone()]),
+            "{n}"
+        );
+        assert!(done.struck.is_empty() && done.differ.is_empty(), "{done:?}");
+    }
+
+    // Deleted on another page: only that link goes, and it is not put back.
+    let (done, all) = three(&was, &edit(1, &gone, ""));
+    let left = RUNS.replace("[[Acme]]", "Acme");
+    assert_eq!(
+        lines_with(&all, id),
+        [vec![left.clone()], vec![], vec![left]]
+    );
+    assert!(done.struck.is_empty() && done.differ.is_empty(), "{done:?}");
+    assert!(copies::first(&pages(&all), "").edits.is_empty());
+
+    // Deleted at home: from everywhere, and not learned again.
+    let (done, all) = three(&was, &edit(0, &gone, ""));
+    assert_eq!(
+        lines_with(&all, id),
+        [vec![], vec![], vec![]] as [Vec<String>; 3]
+    );
+    assert_eq!(
+        done.struck,
+        [fingerprint("runs the [[Acme pilot]] at [[Acme]]")]
+    );
+
+    // Edited two ways: both stay, and Learned asks.
+    let mut two = edit(0, "- runs", "- leads");
+    two[1] = two[1].replace("- runs", "- left");
+    let (done, all) = three(&was, &two);
+    assert_eq!((done.differ, all), (vec![id.to_owned()], two));
+
+    // Marked private on any page: private on all.
+    for n in 0..3 {
+        let (_, all) = three(&was, &edit(n, "· told", "· told #private"));
+        assert!(
+            lines_with(&all, id)
+                .iter()
+                .all(|l| l.len() == 1 && l[0].contains("#private")),
+            "{all:?}"
+        );
+    }
+
+    // Moved to Now of another page: that one is its home, and its own link is no line there.
+    let mut moved = edit(0, &gone, "");
+    moved[1] = moved[1]
+        .replace(&gone, "")
+        .replace("## Now\n", &format!("## Now\n{gone}"));
+    let (done, all) = three(&was, &moved);
+    assert_eq!(facts(&all[1])[0].0, id);
+    assert!(
+        facts(&all[0]).is_empty() && done.struck.is_empty(),
+        "{done:?}"
+    );
+    assert_eq!(lines_with(&all, id)[2].len(), 1);
+
+    // A line typed at home with a link gets its line on the other page.
+    let typed = edit(2, "## Now\n", "## Now\n- buys from [[Acme]]\n");
+    let (_, all) = three(&was, &typed);
+    assert_eq!(lines_with(&all, "fnew000001").map(|l| l.len()), [0, 1, 1]);
+
+    // What is typed among the lines from other pages is left as it is.
+    let typed = edit(2, &gone, &format!("{gone}- a note of mine\n"));
+    let (done, all) = three(&was, &typed);
+    assert!(all == typed && done.edits.is_empty(), "{done:?}");
+
+    // While its home cannot be read, a line gone or edited elsewhere changes nothing.
+    let lines = was.each_ref().map(|t| known(t));
+    let now = edit(1, "- runs", "- leads");
+    let before = [(0, Now::Unsure), (1, Now::Read), (2, Now::Same)].map(|(n, now)| Before {
+        page: IDS[n].0,
+        path: IDS[n].1,
+        facts: &lines[n],
+        now,
+    });
+    let done = copies::by_hand(
+        &before,
+        &pages(&now)[1..2],
+        &Names::of(&pages(&now)),
+        || unreachable!(),
+    );
+    assert!(done.edits.is_empty() && done.struck.is_empty(), "{done:?}");
+    assert_eq!(done.differ, [id]);
+
+    // Written anew without its id: that may be the same fact or another, so the line stays, no
+    // other is put beside it, and Learned asks.
+    let anew = edit(1, RUNS, "- left in March");
+    let (done, all) = three(&was, &anew);
+    assert_eq!((done.differ, all), (vec![id.to_owned()], anew));
+
+    // Cut from home and pasted among the lines of another page: moved there, not deleted.
+    let plain = "- sails ^f8d1x0m4rt\n";
+    let was_plain = folder([plain, "- mine ^fddddddddd\n", "- his ^feeeeeeeee\n"]);
+    let mut pasted = was_plain.clone();
+    pasted[0] = pasted[0].replace(plain, "");
+    pasted[1] += &format!("\n### From other pages\n{plain}");
+    let (done, all) = three(&was_plain, &pasted);
+    assert!(done.struck.is_empty(), "{done:?}");
+    assert_eq!(facts(&all[1]).len(), 2);
+
+    // Its id rubbed out: still the same line.
+    let (done, all) = three(&was, &edit(1, &format!(" ^{id}"), ""));
+    assert_eq!(all, was, "{done:?}");
+}
+
+/// AC-6, R-16, R-26: whatever the user does to a fact's lines on three pages, in thousands of ways:
+/// no word they wrote goes, no line of theirs either, the private mark is on every line of a private
+/// fact, lines that say different things are asked about, the others say what the home says, and a
+/// second look finds nothing to do.
+#[test]
+fn any_edit_of_three_pages() {
+    let mut seed = 20_261_225_u64;
+    let mut roll = |n: usize| {
+        seed = seed
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        usize::try_from(seed >> 33).unwrap() % n
+    };
+    let names = ["Alex Example", "Acme", "Acme pilot"];
+    let cases = std::env::var("KB_EDITS").map_or(2_000, |n| n.parse().unwrap());
+    let (mut asked, mut spread_out) = (0, 0);
+    for case in 0..cases {
+        let mut parts = [const { [const { Vec::<String>::new() }; 3] }; 3];
+        let mut private = Vec::new();
+        for f in 0..1 + roll(3) {
+            let home = roll(3);
+            let linked: Vec<_> = (0..3).filter(|n| *n != home && roll(3) > 0).collect();
+            let links: Vec<_> = linked
+                .iter()
+                .map(|n| format!("[[{}]]", names[*n]))
+                .collect();
+            let mark = if roll(3) == 0 { " #private" } else { "" };
+            private.push(!mark.is_empty());
+            let line = format!(
+                "- w{f} with {} · told{mark} ^f{f}aaaaaaaa",
+                links.join(" and ")
+            );
+            parts[home][0].push(line.clone());
+            for n in linked {
+                parts[n][1].push(line.clone());
+            }
+        }
+        let text = |parts: &[[Vec<String>; 3]; 3]| -> [String; 3] {
+            let end = if case % 5 == 0 { "\r\n" } else { "\n" };
+            std::array::from_fn(|n| {
+                let [now, others, past] = &parts[n];
+                let mut text = format!(
+                    "---\nid: {}\ntype: {}\n---\n*mine*\n\n## Now\n- typed{n} ^t{n}aaaaaaaa\n",
+                    IDS[n].0, IDS[n].2
+                );
+                text.extend(now.iter().map(|l| format!("{l}\n")));
+                if !others.is_empty() {
+                    text += "\n### From other pages\n";
+                    text.extend(others.iter().map(|l| format!("{l}\n")));
+                }
+                if !past.is_empty() {
+                    text += "\n## History\n";
+                    text.extend(past.iter().map(|l| format!("{l}\n")));
+                }
+                text.replace('\n', end)
+            })
+        };
+        let was = text(&parts);
+        let mut edited = parts.clone();
+        for n in 0..3 {
+            for part in 0..2 {
+                for (at, line) in parts[n][part].iter().enumerate().rev() {
+                    let line = line.clone();
+                    let here = &mut edited[n][part];
+                    match roll(20) {
+                        0 | 1 => drop(here.remove(at)),
+                        2 | 3 => {
+                            here[at] = line.replacen(" with", &format!(" r{case}n{n}a{at} with"), 1)
+                        }
+                        4 => {
+                            here[at] = line
+                                .replace("· told", "· told #private")
+                                .replace("#private #private", "#private")
+                        }
+                        5 => here[at] = line.split(" ^").next().unwrap().to_owned(),
+                        6 => {
+                            here.remove(at);
+                            edited[(n + 1) % 3][0].push(line);
+                        }
+                        7 => {
+                            here.remove(at);
+                            edited[n][2].push(line);
+                        }
+                        8 => edited[(n + 2) % 3][1].push(line),
+                        9 => here.insert(at, format!("- x{n}{at} is new")),
+                        _ => {}
+                    }
+                }
+            }
+        }
+        let now = text(&edited);
+        let (done, one) = three(&was, &now);
+        let show = || {
+            format!(
+                "case {case}\n{}\n=> by hand\n{}\n=> done\n{}\n{done:#?}",
+                was.join("\n"),
+                now.join("\n"),
+                one.join("\n")
+            )
+        };
+        let word = |w: &&str| {
+            w.starts_with(['x', 'r']) && w.contains(char::is_numeric) || w.starts_with("typed")
+        };
+        for w in now.iter().flat_map(|t| t.split_whitespace()).filter(word) {
+            assert!(
+                one.iter().any(|t| t.split_whitespace().any(|o| o == w)),
+                "{w} {}",
+                show()
+            );
+        }
+        for (f, private) in private.iter().enumerate() {
+            let id = format!("f{f}aaaaaaaa");
+            let on: Vec<_> = one
+                .iter()
+                .enumerate()
+                .flat_map(|(n, t)| {
+                    known(t)
+                        .into_iter()
+                        .filter(|(fact, _)| *fact == id)
+                        .map(move |(_, p)| (n, p))
+                        .collect::<Vec<_>>()
+                })
+                .collect();
+            if *private {
+                assert!(
+                    on.iter().all(|(_, p)| p.line.contains("#private")),
+                    "{id} {}",
+                    show()
+                );
+            }
+            let current: Vec<_> = on
+                .iter()
+                .filter(|(_, p)| p.section == Section::Now)
+                .collect();
+            if done.differ.contains(&id) || done.held.contains(&id) {
+                asked += 1;
+            } else if let [(_, home)] = current.as_slice() {
+                let same =
+                    |(_, p): &&(usize, Placed)| p.section != Section::Others || p.line == home.line;
+                assert!(on.iter().all(|l| same(&l)), "{id} {}", show());
+                spread_out += usize::from(on.len() > 1);
+            }
+        }
+        for (text, page) in one.iter().zip(&now) {
+            assert_eq!(text.contains('\r'), page.contains('\r'), "{}", show());
+            assert!(
+                lines_from_others(text).iter().all(|(id, _)| id.is_some())
+                    || lines_from_others(page).iter().any(|(id, _)| id.is_none()),
+                "{}",
+                show()
+            );
+        }
+        let (again, two) = three(&one, &one);
+        assert!(again.edits.is_empty() && two == one, "{}", show());
+        // Read as changed too, with what is known now.
+        let lines = one.each_ref().map(|t| known(t));
+        let before: [Before<'_>; 3] = std::array::from_fn(|n| Before {
+            page: IDS[n].0,
+            path: IDS[n].1,
+            facts: &lines[n],
+            now: Now::Read,
+        });
+        let all = pages(&one);
+        let again = copies::by_hand(&before, &all, &Names::of(&all), || "fagain0000".into());
+        assert!(
+            again.edits.is_empty() && again.struck.is_empty(),
+            "again {again:?} {}",
+            show()
+        );
+    }
+    assert!(asked > 20 && spread_out > cases, "{asked} {spread_out}");
 }

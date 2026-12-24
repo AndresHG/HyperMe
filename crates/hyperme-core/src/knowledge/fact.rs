@@ -131,7 +131,7 @@ impl Fact {
         line
     }
 
-    fn placed(&self, section: Section) -> Option<Placed> {
+    pub(super) fn placed(&self, section: Section) -> Option<Placed> {
         Some(Placed {
             section,
             line: self.line(),
@@ -211,7 +211,7 @@ pub struct Page<'a> {
 }
 
 impl Page<'_> {
-    fn edit(&self, fact: &str, from: Option<Placed>, to: Option<Placed>) -> PageEdit {
+    pub(super) fn edit(&self, fact: &str, from: Option<Placed>, to: Option<Placed>) -> PageEdit {
         PageEdit {
             page: self.id.to_owned(),
             path: self.path.to_owned(),
@@ -315,11 +315,43 @@ pub fn undo(change: &Change, id: &str, at: &str) -> Change {
     }
 }
 
+/// The same for the lines that are still as the change left them, for one of many facts that stand
+/// alone: the others stay, and are given back to be listed. `pages` has every page of the change
+/// that is there now.
+pub fn undo_what_stands(
+    change: &Change,
+    pages: &[Page<'_>],
+    id: &str,
+    at: &str,
+) -> (Change, Vec<String>) {
+    let mut undo = undo(change, id, at);
+    let mut texts: HashMap<&str, String> =
+        pages.iter().map(|p| (p.id, p.text.to_owned())).collect();
+    let mut left = Vec::new();
+    undo.edits.retain(|edit| {
+        let text = texts.get_mut(edit.page.as_str());
+        let done = text.map(|text| match page::apply(text, &edit.edit) {
+            Ok(page::Applied::Changed(new)) => {
+                *text = new;
+                true
+            }
+            done => done == Ok(page::Applied::Already),
+        });
+        if done != Some(true) {
+            left.push(edit.edit.fact.clone());
+        }
+        done == Some(true)
+    });
+    (undo, left)
+}
+
 /// The facts of one page as HyperMe last knew them, and what is known of the page now.
 #[derive(Debug, Clone, Copy)]
 pub struct Before<'a> {
     /// Its id.
     pub page: &'a str,
+    pub path: &'a str,
+    /// Its facts and the lines from other pages, as [`page::known`] gives them.
     pub facts: &'a [(String, Placed)],
     pub now: Now,
 }
@@ -365,7 +397,7 @@ impl Gone<'_> {
 }
 
 /// What is left of an id at the end of a line, and the line without it.
-fn cut_id(line: &str) -> Option<(&str, &str)> {
+pub(super) fn cut_id(line: &str) -> Option<(&str, &str)> {
     let (words, id) = line.rsplit_once('^')?;
     let ours = id.len() <= 10
         && id
@@ -376,7 +408,7 @@ fn cut_id(line: &str) -> Option<(&str, &str)> {
 
 /// What a line says when it is the fact `id`: without what is left of that id at its end. Anything
 /// else after a ^ is the user's.
-fn says_as(line: &str, id: &str) -> Option<Fact> {
+pub(super) fn says_as(line: &str, id: &str) -> Option<Fact> {
     let cut = cut_id(line).filter(|(_, part)| id.starts_with(part));
     Fact::read(cut.map_or(line, |(words, _)| words))
 }
@@ -399,14 +431,15 @@ fn stretches<'a>(ids: &[(usize, Option<&'a str>)]) -> Vec<Between<'a>> {
     all
 }
 
-/// What the user did to the lines of the pages that changed. New lines under Now and edited ones
+/// What the user did to the facts at home on the pages that changed; [`super::copies::by_hand`] does
+/// the rest, and is the one to call. New lines under Now and edited ones
 /// count as told; a line moved to another page is at home there, with nothing to write; one that
 /// lost its id, whole or in part, is known by its words or its place and has it again, and in doubt
 /// is a new one. A line typed
 /// by hand is private only when they say so, and an edit never takes the mark off (R-26). `before`
 /// has every page that changed or is unsure, and any other that holds one of their facts; `pages`
 /// the ones that changed. A change made of these has no Undo: it follows the user's hand.
-pub fn by_hand(
+pub(super) fn by_hand(
     before: &[Before<'_>],
     pages: &[Page<'_>],
     mut new_id: impl FnMut() -> String,

@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use hyperme_core::knowledge::change::{Change, NewPage, PageEdit};
+use hyperme_core::knowledge::copies::{FIRST, spread};
 use hyperme_core::knowledge::fact::{Fact, Page, fingerprint, strike, undo};
 use hyperme_core::knowledge::merge::merge;
 use hyperme_core::knowledge::page::{LineEdit, Placed, Section};
@@ -1061,4 +1062,137 @@ fn an_undone_fact_under_notes_is_said() {
     // A page that cannot be read now is not one with nothing on it.
     std::fs::write(root.join(ACME), "---\nno header\n").unwrap();
     assert!(store.stayed(&undo(&one, "c2", "")).is_err());
+}
+
+const RUNS: &str = "- runs the [[Acme pilot]] at [[Acme]] · told ^f8d1x0m4rt";
+const PILOT: &str = "contexts/Acme pilot.md";
+
+/// A folder of slice 1: a fact with two links, on its home page only.
+fn linked(name: &str) -> PathBuf {
+    let root = folder(name);
+    std::fs::write(root.join(ALEX), page("alex", "person", RUNS)).unwrap();
+    let pilot = "---\r\nid: pilot\r\ntype: context\r\n---\r\n*mine*";
+    std::fs::write(root.join(PILOT), pilot).unwrap();
+    root
+}
+
+/// AC-5, R-17: the lines come as one change, once; its Undo gives every page back to the byte, and
+/// they do not come again.
+#[test]
+fn old_folder_gains_copies() {
+    let root = linked("gains");
+    let was = texts(&root);
+    let mut store = KnowledgeStore::new(&root, "this-mac");
+    let done = store.add_copies("").unwrap().unwrap();
+    assert_eq!(done.written, [PILOT, ACME].map(str::to_owned));
+    assert!(done.left.is_empty());
+    let now = texts(&root);
+    assert_eq!(now[ALEX], was[ALEX]);
+    assert_eq!(
+        now[ACME],
+        format!("{}\n### From other pages\n{RUNS}\n", was[ACME])
+    );
+    assert_eq!(
+        now[PILOT],
+        format!(
+            "{}\r\n\r\n## Now\r\n### From other pages\r\n{RUNS}\r\n",
+            was[PILOT]
+        )
+    );
+    assert_eq!(store.add_copies("").unwrap(), None);
+
+    let first = store.change(FIRST).unwrap().unwrap();
+    store.commit(&undo(&first, "c2", "")).unwrap();
+    assert_eq!(texts(&root), was);
+    assert_eq!(store.add_copies("").unwrap(), None);
+    assert_eq!(texts(&root), was);
+}
+
+/// R-3, R-4: a page that cannot take its line is left as it is and said, and the fact is saved at
+/// home and on the others all the same. Its home page is still all or nothing.
+#[test]
+fn a_page_that_cannot_take_its_line() {
+    let broken = "---\nid: acme\ntype: [\n---\n## Now\n- mine\n";
+    let locked = page("acme", "organisation", "- mine") + "```\nnot closed\n";
+    for (n, text) in [Some(broken), Some(&locked), None].into_iter().enumerate() {
+        let root = linked(&format!("cannot{n}"));
+        let mut store = KnowledgeStore::new(&root, "this-mac");
+        let names = store.names().unwrap();
+        let alex = store.read(ALEX).unwrap();
+        let fact = Fact::read(RUNS).unwrap();
+        let home = Page {
+            id: "alex",
+            path: ALEX,
+            text: &alex,
+        };
+        std::fs::write(root.join(ALEX), page("alex", "person", "- mine")).unwrap();
+        match text {
+            Some(text) => std::fs::write(root.join(ACME), text).unwrap(),
+            None => std::fs::remove_file(root.join(ACME)).unwrap(),
+        }
+        let mut change = Change {
+            id: "c1".into(),
+            edits: vec![edit("alex", ALEX, &fact.id, None, now(RUNS))],
+            ..Change::default()
+        };
+        assert!(spread(&mut change, &[home], &names).is_empty());
+        assert_eq!(change.edits.len(), 3);
+        let done = store.commit(&change).unwrap();
+        // Text after the last block of code is no reason: the line goes above it, inside Now.
+        let took = n == 1 && done.left.is_empty();
+        assert!(took || done.left == [ACME], "{n} {done:?}");
+        assert!(
+            done.written.contains(&ALEX.to_owned()) && done.written.contains(&PILOT.to_owned())
+        );
+        if let (Some(text), false) = (text, took) {
+            assert_eq!(std::fs::read_to_string(root.join(ACME)).unwrap(), text);
+        }
+        let back = undo(&store.change("c1").unwrap().unwrap(), "c2", "");
+        assert!(store.commit(&back).unwrap().left.is_empty());
+        assert!(!store.read(ALEX).unwrap().contains("f8d1x0m4rt"));
+
+        std::fs::write(root.join(ALEX), broken).unwrap();
+        let before = texts_as_bytes(&root);
+        assert!(
+            store
+                .commit(&Change {
+                    id: "c3".into(),
+                    ..change
+                })
+                .is_err()
+        );
+        assert_eq!(texts_as_bytes(&root), before);
+    }
+}
+
+fn texts_as_bytes(root: &Path) -> Vec<Option<Vec<u8>>> {
+    let read = |p: &str| std::fs::read(root.join(p)).ok();
+    [ALEX, ACME, PILOT].map(read).into()
+}
+
+/// AC-4, R-4: the first opening stopped at any write is whole once the folder is opened again.
+#[test]
+fn copies_stopped_after_every_write() {
+    let root = linked("stopped-whole");
+    KnowledgeStore::new(&root, "this-mac")
+        .add_copies("")
+        .unwrap();
+    let whole = texts(&root);
+    let mut stopped = 0;
+    for left in 0..20 {
+        for part in [None, Some(5), Some(10)] {
+            let root = linked("stopped");
+            let was = texts(&root);
+            let disk = Stops { left, part };
+            let mut store = KnowledgeStore::with_disk(&root, "this-mac", disk);
+            stopped += usize::from(store.add_copies("").is_err());
+            let mut store = KnowledgeStore::new(&root, "this-mac");
+            store.recover().unwrap();
+            let now = texts(&root);
+            assert!(now == was || now == whole, "{left} {part:?} {now:#?}");
+            store.add_copies("").unwrap();
+            assert_eq!(texts(&root), whole, "{left} {part:?}");
+        }
+    }
+    assert!(stopped > 5, "{stopped}");
 }
