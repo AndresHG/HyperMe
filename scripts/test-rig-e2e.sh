@@ -566,6 +566,17 @@ verdict_is 1 "#1345: a command that gave nothing is red (nothing measured)" undo
 verdict_is 1 "#1345: a command not undone is red" undo_page "$given" "done" "none none none"
 verdict_is 1 "#1345: a task not read is red" undo_page "" "" ""
 
+done_card() { setup s3 > /dev/null && done_card_verdict "$@"; }
+verdict_is 0 "#1361: a done card there at 7 s, with its line, gone by 15 s, its task kept, is green" done_card yes true yes yes "done" open
+verdict_is 1 "#1361: a done card gone before 7 s is red" done_card yes true no yes "done" open
+verdict_is 1 "#1361: a done card with no line is red" done_card yes false yes yes "done" open
+verdict_is 1 "#1361: a done card that never leaves is red" done_card yes true yes no "" open
+verdict_is 1 "#1361: no done card is red (nothing measured)" done_card no "" no no "" ""
+undo_late() { setup s3 > /dev/null && undo_late_verdict "$@"; }
+verdict_is 0 "#1361: Undo pressed at 7 s that took the task away is green" undo_late true undone dropped
+verdict_is 1 "#1361: no Undo at 7 s is red" undo_late false "done" open
+verdict_is 1 "#1361: a task still open after Undo is red" undo_late true undone open
+
 yesclick() { setup s3 > /dev/null && panel_yes_click_verdict "$@"; }
 verdict_is 0 "AC-8: a click on the offer's Yes that closed the issue once more is green" yesclick 1 2
 verdict_is 1 "AC-8: the Yes click sent but no close recorded is red" yesclick 1 1

@@ -244,6 +244,11 @@ scenario() {
       '{"tasks":[{"title":"call the bank"}]}'
     printf "[[commands]]\nwhen = \"llamar al banco\"\ntool = \"add_tasks\"\narguments = '%s'\n" \
       '{"tasks":[{"title":"llamar al banco"}]}'
+    # Issue 1361: the two done cards.
+    printf "[[commands]]\nwhen = \"water the plants\"\ntool = \"add_tasks\"\narguments = '%s'\n" \
+      '{"tasks":[{"title":"water the plants"}]}'
+    printf "[[commands]]\nwhen = \"buy the stamps\"\ntool = \"add_tasks\"\narguments = '%s'\n" \
+      '{"tasks":[{"title":"buy the stamps"}]}'
     # #1345: the first day and due time a task gets, for the undo on the Commands page.
     printf "[[commands]]\nwhen = \"the tax form\"\ntool = \"update_task\"\narguments = '%s'\n" \
       '{"task":"the tax form","day":"tomorrow","due":"tomorrow at 10"}'
