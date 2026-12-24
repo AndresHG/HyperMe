@@ -13,8 +13,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use hyperme_core::meeting_store::{
-    Meeting, MeetingId, MeetingStore, NewMeeting, NewTurn, Run, Saved, Sound, StartedBy, Step,
-    StepLine, StepState, Turn, TurnId, TurnSide,
+    Meeting, MeetingCleanup, MeetingId, MeetingStore, NewMeeting, NewTurn, Run, Saved, Sound,
+    StartedBy, Step, StepLine, StepState, Turn, TurnId, TurnSide,
 };
 use hyperme_core::tasks::TaskId;
 use hyperme_core::traits::{Error, ErrorKind};
@@ -52,6 +52,9 @@ macro_rules! words {
         }
     };
 }
+words!(cleanup_text, cleanup_in, MeetingCleanup,
+    MeetingCleanup::Off => "off", MeetingCleanup::ThisMac => "this-mac",
+    MeetingCleanup::Cloud => "cloud");
 words!(started_text, started_in, StartedBy,
     StartedBy::Card => "card", StartedBy::Hand => "hand", StartedBy::Room => "room");
 words!(sound_text, sound_in, Sound, Sound::Kept => "kept", Sound::Gone => "gone");
@@ -238,7 +241,7 @@ impl MeetingStore for SqliteMeetingStore {
                 let id: String =
                     tx.query_row("SELECT lower(hex(randomblob(5)))", [], |r| r.get(0))?;
                 let new = tx.execute(
-                    "INSERT INTO meeting (id, started_ms, utc_offset_min, started_by, language, stays_on_mac)
+                    "INSERT INTO meeting (id, started_ms, utc_offset_min, started_by, language, cleanup)
                      SELECT ?1, ?2, ?3, ?4, ?5, ?6
                      WHERE NOT EXISTS (SELECT 1 FROM meeting WHERE id = ?1)
                        AND NOT EXISTS (SELECT 1 FROM meeting_gone WHERE id = ?1)",
@@ -248,7 +251,7 @@ impl MeetingStore for SqliteMeetingStore {
                         meeting.utc_offset_min,
                         started_text(meeting.started_by),
                         meeting.language,
-                        meeting.stays_on_mac
+                        cleanup_text(meeting.cleanup)
                     ],
                 )?;
                 if new == 1 {
@@ -272,7 +275,7 @@ impl MeetingStore for SqliteMeetingStore {
         self.tasks
             .db()
             .query_row(
-                "SELECT started_ms, utc_offset_min, started_by, language, stays_on_mac, ended_ms,
+                "SELECT started_ms, utc_offset_min, started_by, language, cleanup, ended_ms,
                         sound, reading
                  FROM meeting WHERE id = ?1",
                 [&id.0],
@@ -284,7 +287,7 @@ impl MeetingStore for SqliteMeetingStore {
                             utc_offset_min: r.get(1)?,
                             started_by: started_in(r, 2)?,
                             language: r.get(3)?,
-                            stays_on_mac: r.get(4)?,
+                            cleanup: cleanup_in(r, 4)?,
                         },
                         ended_ms: r.get(5)?,
                         sound: sound_in(r, 6)?,

@@ -36,6 +36,17 @@ pub enum StartedBy {
     Room,
 }
 
+/// Who cleans the text of a meeting and writes its notes (R-27), the strictest first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum MeetingCleanup {
+    /// Nobody, until the user asks for the notes of one meeting (R-28).
+    Off,
+    /// A server on this Mac.
+    ThisMac,
+    /// The user's cleanup provider.
+    Cloud,
+}
+
 /// What is known when the user says yes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NewMeeting {
@@ -46,8 +57,8 @@ pub struct NewMeeting {
     pub started_by: StartedBy,
     /// As in `es-ES`.
     pub language: String,
-    /// Its text never goes to an outside service, whatever the setting says later (R-29).
-    pub stays_on_mac: bool,
+    /// The setting it was recorded with, which a later change never loosens (R-29).
+    pub cleanup: MeetingCleanup,
 }
 
 /// The sound of a meeting.
