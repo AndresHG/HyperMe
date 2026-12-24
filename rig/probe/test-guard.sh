@@ -70,8 +70,11 @@ rm -rf "$scratch"
 # A script that cannot load the guard must stop there: bash goes on after a missing file (spec 1293,
 # slice 0). Read, not run: a script that failed this would change this very machine.
 for script in "$here"/*.sh "$here"/meet/*.sh; do
-  line=$(grep -E '^\. ".*guard\.sh"' "$script") || continue
-  case "$line" in
+  line=$(grep -E '^\. ".*guard\.sh"' "$script" || true)
+  case "${script##*/}:$line" in
+    guard.sh: | start-lib.sh: | verdict.sh: | test-guard.sh: | test-verdict.sh:) ;; # these change nothing by themselves
+    lib.sh:) grep -q '^rig_hosted_guard .*|| exit 2$' "$script" && echo "ok meet/lib.sh asks the guard itself" ||
+      { echo "not ok meet/lib.sh does not ask the guard"; failures=$((failures + 1)); } ;;
     *"|| exit 2") echo "ok ${script#"$here"/} stops when the guard cannot be loaded" ;;
     *) echo "not ok ${script#"$here"/} goes on when the guard cannot be loaded"; failures=$((failures + 1)) ;;
   esac
