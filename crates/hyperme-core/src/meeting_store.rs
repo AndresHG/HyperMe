@@ -196,6 +196,7 @@ pub enum Saved {
 /// The meetings in the to-dos' database, and their sound beside it.
 pub trait MeetingStore: Send + Sync {
     /// Writes the meeting down, with the steps that run by themselves when it ends as waiting.
+    /// [`Step::Clean`] is one only beside [`Step::Notes`], since its text goes to the same place.
     fn create(&self, meeting: &NewMeeting, by_themselves: &[Step]) -> Result<MeetingId, Error>;
     /// Writes down when it ended. A second call changes nothing.
     fn end(&self, id: &MeetingId, ended_ms: i64) -> Result<(), Error>;
@@ -204,17 +205,21 @@ pub trait MeetingStore: Send + Sync {
 
     /// The switch of a step for this meeting (R-55). `false` when nothing changed: it is turned on
     /// only while the meeting is recorded and the step has not begun. Off at any time, so that a
-    /// service that may no longer read by itself is never asked later.
+    /// service that may no longer read by itself is never asked later. Turning [`Step::Notes`] off
+    /// turns [`Step::Clean`] off, and that one is turned on only beside it.
     fn set_by_itself(&self, id: &MeetingId, step: Step, on: bool) -> Result<bool, Error>;
-    /// Writes a step down as waiting. Whether it runs by itself stays as it was; a new one does not.
+    /// Makes a step that runs by itself wait again. Any other stays as it is: it waits for a press.
     fn wait(&self, id: &MeetingId, step: Step) -> Result<(), Error>;
-    /// Begins a step with the service and model that do it. `None` when the meeting is gone.
+    /// Begins a step with the service and model that do it. With `by_itself` it begins only if the
+    /// step still runs by itself; without it, it comes from a press, and is one from then on.
+    /// `None` when it may not begin, or the meeting is still recorded or gone.
     fn begin(
         &self,
         id: &MeetingId,
         step: Step,
         service: &str,
         model: &str,
+        by_itself: bool,
         now_ms: i64,
     ) -> Result<Option<Run>, Error>;
     /// The steps written down, in the order they run.
