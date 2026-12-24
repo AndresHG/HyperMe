@@ -4486,11 +4486,14 @@ alert_go() {
 # alert_begin: nothing on the screen, and the day's turn (4:00, with its morning card) not inside
 # the hour and a half these tests move the clock: the clock passes it first when it would be.
 alert_begin() {
-  local now left
+  local now left hour minute
   panel_close
   now=$(alert_now)
-  # Seconds until the next 4:00, from the local hour and minute.
-  left=$((((240 - 10#$(date -r "$now" +%H) * 60 - 10#$(date -r "$now" +%M) + 1440) % 1440) * 60))
+  # Seconds until the next 4:00, from the local hour and minute. Read apart: the self-tests also
+  # run on Linux, whose date reads -r as a file and prints nothing.
+  hour=$(date -r "$now" +%H 2> /dev/null)
+  minute=$(date -r "$now" +%M 2> /dev/null)
+  left=$((((240 - 10#${hour:-0} * 60 - 10#${minute:-0} + 1440) % 1440) * 60))
   if [ "$left" -lt 6000 ]; then
     alert_go $((now + left + 60))
     until_n 10 card_view
@@ -4508,7 +4511,11 @@ alert_task() {
   answer plan | jq -r 'if has("ok") then empty else "tasks_act: \(.)" end' 2>&1
 }
 alert_up() { card_view && page_has pill "$1"; }
-alert_down() { ! alert_up "$1"; }
+# alert_down <title>: what the pill shows was read, and it is not that card.
+alert_down() {
+  pill_view_now | jq -e 'has("ok")' > /dev/null 2>&1 || return 1
+  ! card_view || [ "$(js pill "return document.body.innerText.includes($(jq -n --arg t "$1" '$t'))")" = false ]
+}
 # alert_at <s> <title>: moves the clock there and leaves in `saw` the words of that to-do's card,
 # up within 10 s, or `nothing`.
 alert_at() {
