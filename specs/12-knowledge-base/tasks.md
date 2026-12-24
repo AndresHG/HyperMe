@@ -48,6 +48,10 @@ whole large page took 2.8 s, its changed line 14 ms. `secure_delete` and FTS5's 
 write-ahead log. The parts to write again, tests first, are in the throwaway program's `src/two.rs`; none of it is copied.
 Text search must not `order by rank`: keep the best 40 while reading. A filter on linked facts needs `+rowid`, or a search
 that took milliseconds takes minutes. A page is read a line at a time.
+**Step 6, the part with no window** (24 December 2026, `knowledge/telling.rs`, on top of the intake's branch, since both change what the log keeps of a fact). Three functions that take the folder as it is and give back a change:
+whose page a told fact goes to, or what the card asks (three pages at most, a new one, the user's own); the change that saves it, new page, links and private mark included; and the card's later answers, "it replaces this one", "Sam is this Sam" and "not this one".
+To come: the card in the app, behind the switch, with its machine check (AC-12, AC-14); a table of the weekdays around today in the prompt, only when the tool is offered, since a model puts "on Monday" a week off at times; and AC-13, the owner's to start.
+
 **What slice 1 may build before idle memory is settled** ([numbers](../../docs/results/2026-12-23-knowledge-spike.md),
 [the measurement inside the app](../../docs/plans/2026-12-23-kb-idle-in-app.md); coordinator, 23 December 2026): steps 1, 2, 4 and 5,
 and the parts of 6 and 8 that read no index. Step 3, and what reads the index (AC-2, AC-8, AC-33), waits. Step 1 is written.

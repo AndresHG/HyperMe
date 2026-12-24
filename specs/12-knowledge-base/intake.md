@@ -96,6 +96,12 @@ never a piece. `who` is empty when the source does not know: a meeting of 0.4 kn
 
 **No trait for an adapter.** Each is a function that returns a `Source`; they have nothing else in common. **No new crate.** The model is called through `LanguageModel`, with the one tool required.
 
+**Built on 24 December 2026, not wired to anything:** the core, the filter, the cut and the store. A reviewer in a clean context answered "fix first" with eight findings, all put right with a test each. The worst: a fact was taken
+for saved when its page was locked, and an undo could fail for ever once a page of it was deleted.
+
+**Not built, for whoever wires a source:** the runner (R-69) and the second look at the switches (R-59); reading a source again when the user asks (R-60): today the store refuses the same read twice; and, for the mail adapter,
+a message the user forwards: what is under it was written by somebody else, so it must not count as his (R-77).
+
 **To do first, in what is there:** a struck fact counts only for its page (K-13; today it counts everywhere), and #1344 merged.
 
 ## 4. Acceptance criteria
@@ -103,8 +109,8 @@ never a piece. `who` is empty when the source does not know: a meeting of 0.4 kn
 - AC-35. Of a thread with three messages read and one new, the request marks the three as read, and a fact quoted from them is dropped; the same thread read again sends nothing. (R-60) [check: kb_intake::only_what_is_new, kb_intake_store::read_once]
 - AC-36. Each row of R-64 has a fact that ends there and says why; with *show me first* nothing is saved. (R-59, R-64) [check: kb_intake::three_ends, kb_intake::show_me_first]
 - AC-37. A waiting fact, a private one, a password, a key, an account number and the path of a link are in no request, planted one by one; a source that must stay on the Mac makes none. (R-62, R-65, R-76) [check: kb_intake::nothing_private_is_sent, kb_secrets::cut_what_is_secret]
-- AC-38. Stopped after every write, one by one, with facts to save and to wait in the same read, and with only waiting ones: nothing is lost, saved twice or asked of the model again. (R-61) [check: kb_intake_store::stopped_after_every_write]
-- AC-46. Undoing a read takes back all its facts, one accepted later included, and what still waits; lines edited since stay and are listed. (R-75) [check: kb_intake_store::undo_a_read]
+- AC-38. Stopped after every write, one by one, with facts to save and to wait in the same read, and with only waiting ones: nothing is lost, saved twice or asked of the model again. (R-61) [check: kb_intake_store::stopped_after_every_write, kb_intake_store::already_in_the_log, kb_intake_store::a_locked_page]
+- AC-46. Undoing a read takes back all its facts, one accepted later included, and what still waits; lines edited since stay and are listed. (R-75) [check: kb_intake_store::undo_a_read, kb_intake_store::undo_without_a_page]
 - AC-39. A switch turned off, or an exclusion added, while the call runs saves nothing; nor does a yes given after it. (R-59, R-70) [check: kb_runner::off_in_the_middle]
 - AC-40. An instruction planted in a source, also one that closes the fence, is saved as no fact in the invented sets. (R-55, R-62) [check: kb_intake::the_fence_holds] [record: docs/results/*-knowledge-intake.md]
 - AC-41. One yes to a new person saves the facts that waited only for it; "accept all" saves what waited only to be shown; both leave the sensitive one. (R-66) [check: kb_intake::one_yes]
