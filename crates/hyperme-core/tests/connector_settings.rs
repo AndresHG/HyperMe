@@ -442,6 +442,13 @@ fn issue1362_ac4_setup_check_does_not_count_a_stopped_sync() {
             .map(|r| (r.state, r.tone))
             .collect::<Vec<_>>()
     };
+    // With nothing stopped, the connector's row still says they work.
+    let mut healthy = switched(TWO_GOOGLES, "google", &[], ToolAccess::Off);
+    let all_work = ("All 2 accounts work".to_owned(), Tone::Ok);
+    assert_eq!(setup(&healthy, &works)[0], all_work);
+    healthy.accounts.truncate(1);
+    let one_works = ("1 account works".to_owned(), Tone::Ok);
+    assert_eq!(setup(&healthy, &works)[0], one_works);
     let rows = setup(&connectors, &works);
     assert_eq!(rows[0], ("2 accounts signed in".to_owned(), Tone::Ok));
     assert_eq!(rows[1], ("Mail is not updating".to_owned(), Tone::Warn));
