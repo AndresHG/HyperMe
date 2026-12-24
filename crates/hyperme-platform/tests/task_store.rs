@@ -2014,6 +2014,24 @@ async fn the_same_reminder_given_again_alerts_again() {
     assert!(open_moments(&path, due).is_empty());
 }
 
+/// AC-17 (R-2, #1405): the answer of a reminder near the due time is written for both moments at
+/// once, before any plan, so no zone change or quit in between brings the due time back.
+#[tokio::test]
+async fn a_reminder_answered_closes_the_due_time_with_it() {
+    use hyperme_core::alerts::{State, reminder_key};
+    let path = temp_db("reminder_closes_due");
+    let store = SqliteTaskStore::open(&path).unwrap();
+    let clock = TestClock::at(9, 0);
+    store.plan_alerts_by(std::sync::Arc::new(clock.clone()));
+    let id = store.add(due_at("Call", 16, 0)).await.unwrap();
+    let other = store.add(due_at("Budget", 16, 0)).await.unwrap();
+    let soon = Reminder::on(day(FRI), Some(Time::from_hms(15, 55, 0).unwrap()), &clock);
+    put_off(&store, id, soon, &clock).await;
+    store.close_alert(&reminder_key(id, &soon), State::Answered, fri(15, 56));
+    assert!(open_moments(&path, id).is_empty());
+    assert_eq!(open_moments(&path, other), ["ahead", "on-time"]);
+}
+
 /// AC-19 (R-15): a plan in another zone moves a reminder given as an hour, and writes it, so the
 /// lists agree with the alert; it is the same moment.
 #[tokio::test]

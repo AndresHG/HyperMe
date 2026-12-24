@@ -146,6 +146,9 @@ Nothing in it can put a to-do off yet: no page, key or command calls `Task::put_
   ends the reminder; and a mail or an issue that comes back after it was finished arrives as new, so it is
   not put off any more.
 
+- A reminder answered near the due time answers the *on time* moment with it, there and then
+  (`alerts::closes`, #1405), so a flight neither repeats that alert nor silences another.
+
 For 3b, from the review of 3a:
 
 - `later_days` in `tasks/today.rs` still groups by day under the Later heading, and has no words for a
