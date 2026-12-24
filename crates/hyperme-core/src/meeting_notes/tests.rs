@@ -11,6 +11,8 @@ use super::*;
 struct Script {
     answers: Mutex<Vec<Result<String, Error>>>,
     asked: Mutex<Vec<(String, Vec<Message>)>>,
+    used: Mutex<Vec<(u64, u64)>>,
+    refuses: bool,
 }
 
 impl Script {
@@ -18,6 +20,8 @@ impl Script {
         Script {
             answers: Mutex::new(answers),
             asked: Mutex::default(),
+            used: Mutex::default(),
+            refuses: false,
         }
     }
 
@@ -51,7 +55,10 @@ impl LanguageModel for Script {
             input: 10,
             output: 2,
         });
-        on_event(Event::End(End::Stop));
+        on_event(Event::End(match self.refuses {
+            true => End::Other("refusal".to_owned()),
+            false => End::Stop,
+        }));
         Ok(())
     }
 
@@ -136,7 +143,9 @@ fn run_with(script: &Script, turns: &[Turn], me: &str, guests: &[Guest]) -> Resu
     tokio::runtime::Builder::new_current_thread()
         .build()
         .unwrap()
-        .block_on(make(script, &ask, &mut |_, _| {}))
+        .block_on(make(script, &ask, &mut |input, output| {
+            script.used.lock().unwrap().push((input, output));
+        }))
 }
 
 fn run(script: &Script, turns: &[Turn]) -> Result<Notes, Error> {
@@ -218,11 +227,46 @@ fn quotes() {
     let notes = run(&script, &meeting()).unwrap();
     assert_eq!(texts(&notes), ["Real", "Altered"]);
     assert_eq!(notes.dropped, 1);
-    assert_eq!(script.times(), 2);
+    assert_eq!(script.used.lock().unwrap()[..], [(10, 2), (10, 2)]);
+    // Asked in the same talk, the lines as data too (R-35).
+    let asked = script.asked.lock().unwrap();
+    let [_, Message::Assistant(first), Message::User(second)] = &asked[1].1[..] else {
+        panic!("{:?}", asked[1].1)
+    };
+    assert!(first.contains("Altered"));
+    let list = second.split("<untrusted_quotes_").last().unwrap();
+    assert!(list.contains("1. Altered") && list.contains("2. Invented"));
+    assert!(!second.contains("Real"));
+}
+
+/// R-33: a quote is looked for, and shown, in the words the page shows, and says whose they are.
+#[test]
+fn a_quote_is_of_the_words_shown() {
+    let mut turns = [turn(1, Me, 0, "mando el in forme a Marta")];
+    let quoted = |turns: &[Turn], quote: &str| {
+        let script = Script::new(vec![
+            answer(vec![open("X", "me", quote, "00:00")]),
+            again(json!([])),
+        ]);
+        let line = run(&script, turns).unwrap().lines.pop()?;
+        let quote = line.quotes.into_iter().next()?;
+        Some((quote.words?, quote.from))
+    };
+    turns[0].cleaned = Some("Mando el informe a Marta".to_owned());
+    assert_eq!(
+        quoted(&turns, "mando el informe"),
+        Some(("Mando el informe".to_owned(), WordsFrom::Cleaned))
+    );
+    turns[0].corrected = Some("Mando el informe a Berta".to_owned());
+    assert_eq!(
+        quoted(&turns, "el informe a Berta"),
+        Some(("el informe a Berta".to_owned(), WordsFrom::Corrected))
+    );
+    assert_eq!(quoted(&turns, "el informe a Marta"), None);
 }
 
 /// AC-23: an invented line does not get in on the second try with real words that have nothing to
-/// do with its first quote.
+/// do with its first quote, or share only a small word with it.
 #[test]
 fn a_second_quote_cannot_carry_an_invented_line() {
     let script = Script::new(vec![
@@ -233,9 +277,18 @@ fn a_second_quote_cannot_carry_an_invented_line() {
             "00:20",
         )]),
         again(json!([{"n": 1, "quote": "salimos el quince con el diseño azul", "at": "00:20"}])),
+        answer(vec![open(
+            "Pagar la factura",
+            "me",
+            "yo pago la factura entera",
+            "00:20",
+        )]),
+        again(json!([{"n": 1, "quote": "la web", "at": "00:00"}])),
     ]);
-    let notes = run(&script, &meeting()).unwrap();
-    assert_eq!((notes.lines.len(), notes.dropped), (0, 1));
+    for _ in 0..2 {
+        let notes = run(&script, &meeting()).unwrap();
+        assert_eq!((notes.lines.len(), notes.dropped), (0, 1));
+    }
 }
 
 /// 6.5 and R-33: when the second request fails or makes no sense, what was checked stays.
@@ -266,6 +319,9 @@ fn a_failed_answer_is_not_an_empty_one() {
         assert!(run(&script, &meeting()).is_err());
         assert_eq!(script.times(), 1);
     }
+    let mut script = Script::new(vec![answer(vec![])]);
+    script.refuses = true;
+    assert!(run(&script, &meeting()).is_err());
     // A fence of code around the object is how some models write JSON.
     let script = Script::new(vec![answer(vec![]).map(|a| format!("```json\n{a}\n```"))]);
     assert_eq!(run(&script, &meeting()).unwrap().dropped, 0);
@@ -292,6 +348,14 @@ fn where_a_quote_stands() {
     assert_eq!(at("mañana", "00:00"), None);
     assert_eq!(at("mandas tú vale", "00:10"), None);
     assert_eq!(at("", "00:00"), None);
+    for odd in [
+        "0:-9223372036854775807",
+        "99999999999999999999",
+        "-1:-1",
+        "؟",
+    ] {
+        assert_eq!(at("si quieres", odd), Some(4), "{odd}");
+    }
 }
 
 /// R-33: a quote that leaves out the "no" right before it shows with it.
@@ -313,6 +377,16 @@ fn a_quote_keeps_its_negation() {
             "mando el informe",
             "Mando el informe",
         ),
+        (
+            "Fine. I won't be able to send the report",
+            "send the report",
+            "won't be able to send the report",
+        ),
+        (
+            "De nada. Mando el informe",
+            "mando el informe",
+            "Mando el informe",
+        ),
     ] {
         let turns = [turn(1, Me, 0, said)];
         assert_eq!(find(&turns, quote, "00:00").unwrap().words, shown);
@@ -326,6 +400,7 @@ fn raw_words_that_matter() {
     for (raw, cleaned, matters) in [
         ("son tres mil euros", "son 4000 euros", true),
         ("lo mando el dos", "lo mando el doce", true),
+        ("vienen doscientas", "vienen trescientas", true),
         ("no lo mando", "lo mando", true),
         ("we didn't send it", "we did send it", true),
         ("we didn’t send it", "we did not send it", false),
@@ -350,7 +425,7 @@ fn whose_it_is() {
             2,
             Them,
             8,
-            "Yes, I will send it. El equipo lo mira, y Leo también.",
+            "Yes, I will send it. El equipo lo mira, y Leo también. Nadie más.",
         ),
         turn(3, Them, 16, "Sara llama y Will prepara la sala."),
     ];
@@ -392,7 +467,7 @@ fn whose_it_is() {
         whose("Will", &[guest(9, "Will Ross")], &turns),
         Owner::Guest(PersonId(9))
     );
-    for nobody in ["unknown", "", "them", "El equipo", "yo", "I"] {
+    for nobody in ["unknown", "", "them", "El equipo", "yo", "I", "Nadie"] {
         assert_eq!(whose(nobody, &guests, &turns), Owner::Unknown, "{nobody}");
     }
     // The user's own name is him, unless a guest has it too.
@@ -401,10 +476,13 @@ fn whose_it_is() {
         whose("Leo", &[guest(5, "Leo Mora")], &turns),
         Owner::Unknown
     );
+    // The model was told his whole name, so it may write it for "me".
+    assert_eq!(whose("Leo Rivas", &guests, &turns[..1]), Owner::Me);
     // In a room no turn is known to be his.
     let mut room = turns.clone();
     room.iter_mut().for_each(|t| t.side = Room);
     assert_eq!(whose("me", &guests, &room), Owner::Unknown);
+    assert_eq!(whose("Leo Rivas", &guests, &room), Owner::Unknown);
     assert_eq!(whose("Leo", &guests, &room), Owner::Me);
 }
 
@@ -432,23 +510,16 @@ fn due_days() {
     );
     assert_eq!(
         due(Some("mañana"), None),
-        (said("mañana"), Some(date!(2026 - 12 - 04)))
+        (said("mañana"), None),
+        "it may be the hour of another day"
     );
     assert_eq!(
         due(Some("mañana"), Some("2026-12-14")),
         (said("mañana"), None)
     );
-    // Words our reader does not know: the model's day.
+    // Words our reader does not know: the words alone, never a day only the model saw.
     assert_eq!(
         due(Some("a finales de mes"), Some("2026-12-31")),
-        (said("a finales de mes"), Some(date!(2026 - 12 - 31)))
-    );
-    assert_eq!(
-        due(Some("a finales de mes"), Some("2025-12-31")),
-        (said("a finales de mes"), None)
-    );
-    assert_eq!(
-        due(Some("a finales de mes"), Some("soon")),
         (said("a finales de mes"), None)
     );
     // Nobody said that day.
@@ -639,6 +710,19 @@ fn what_he_answered_does_not_come_back() {
         left(vec![contract], one, std::slice::from_ref(&sent)).len(),
         1
     );
+    // Also when the turn was read again and has another id.
+    let again = Turn {
+        id: TurnId(8),
+        ..t.clone()
+    };
+    let contract = line(
+        Kind::Open,
+        "Contrato",
+        &again,
+        "mando el contrato a Ana el martes",
+    );
+    let new = std::slice::from_ref(&again);
+    assert_eq!(left(vec![contract], new, &[sent]).len(), 1);
     // A long quote he removed hides only what is most of it.
     let both = old(
         Kind::Open,

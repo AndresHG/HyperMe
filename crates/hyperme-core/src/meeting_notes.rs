@@ -430,12 +430,12 @@ fn find<'a>(turns: &'a [Turn], quote: &str, at: &str) -> Option<Found<'a>> {
             if quote.len() == 1 && (said.len() > 1 || Some(second(turn)) != at) {
                 return None;
             }
-            let from = said[with_negation(&said, first)].1.start;
+            let from = said[with_negation(turn.words(), &said, first)].1.start;
             let to = said[first + quote.len() - 1].1.end;
             Some((turn, turn.words()[from..to].to_owned()))
         })
         .collect();
-    let away = |turn: &Turn| at.map_or(i64::MAX, |at| (second(turn) - at).abs());
+    let away = |turn: &Turn| at.map_or(u64::MAX, |at| second(turn).abs_diff(at));
     held.sort_by_key(|(turn, _)| away(turn));
     let (turn, words) = held.first()?.clone();
     if away(turn) > 0 && held.iter().any(|(other, _)| other.side != turn.side) {
@@ -457,11 +457,12 @@ fn unlabelled(quote: &str) -> &str {
         .unwrap_or(quote)
 }
 
-/// The place a quote that begins at `first` shows from: a negation up to three words before it
-/// belongs to it, since "voy a mandarlo" may come from "no voy a mandarlo".
-fn with_negation(said: &[(String, Range<usize>)], first: usize) -> usize {
-    (first.saturating_sub(3)..first)
+/// The place a quote that begins at `first` shows from: the nearest negation before it in its
+/// sentence belongs to it, since "voy a mandarlo" may come from "no voy a mandarlo".
+fn with_negation(text: &str, said: &[(String, Range<usize>)], first: usize) -> usize {
+    (0..first)
         .rev()
+        .take_while(|&i| !text[said[i].1.end..said[i + 1].1.start].contains(['.', '?', '!']))
         .find_map(|i| match said[i].0.as_str() {
             // "don't" is two words here.
             "t" if i > 0 && said[i - 1].0.ends_with('n') => Some(i - 1),
@@ -471,10 +472,11 @@ fn with_negation(said: &[(String, Range<usize>)], first: usize) -> usize {
 }
 
 /// Whether `new` is the first quote mended, and not other words of the text put in its place:
-/// half of its words were there.
+/// half of its words were there, and more than one, which could be any "la".
 fn mends(first: &str, new: &str) -> bool {
     let (first, new) = (folded_words(first), folded_words(new));
-    !new.is_empty() && shared(&first, &new) * 2 >= new.len()
+    let both = shared(&first, &new);
+    !new.is_empty() && both * 2 >= new.len() && both >= new.len().min(2)
 }
 
 /// How many words two texts have in common, each counted as often as both have it.
@@ -538,9 +540,40 @@ fn line(ask: &Ask<'_>, kind: Kind, item: &Item, found: Found<'_>) -> Option<Line
 }
 
 /// Words that say somebody and name nobody.
-const NOBODY: [&str; 22] = [
-    "yo", "tu", "el", "ella", "nosotros", "nosotras", "vosotros", "ellos", "ellas", "todos",
-    "equipo", "alguien", "i", "you", "he", "she", "we", "they", "them", "everyone", "somebody",
+const NOBODY: &[&str] = &[
+    "yo",
+    "tu",
+    "usted",
+    "ustedes",
+    "el",
+    "ella",
+    "nosotros",
+    "nosotras",
+    "vosotros",
+    "vosotras",
+    "ellos",
+    "ellas",
+    "todos",
+    "todas",
+    "ambos",
+    "nadie",
+    "alguien",
+    "equipo",
+    "i",
+    "you",
+    "he",
+    "she",
+    "we",
+    "us",
+    "they",
+    "them",
+    "both",
+    "everyone",
+    "everybody",
+    "somebody",
+    "someone",
+    "anyone",
+    "nobody",
     "team",
 ];
 
@@ -549,16 +582,6 @@ const NOBODY: [&str; 22] = [
 /// the invitation gives nobody a task.
 fn owner(ask: &Ask<'_>, said: &str) -> Owner {
     let name = folded_words(said);
-    if name == ["me"] {
-        return if ask.turns.iter().any(|t| t.side == TurnSide::Me) {
-            Owner::Me
-        } else {
-            Owner::Unknown
-        };
-    }
-    if name.iter().any(|w| NOBODY.contains(&w.as_str())) || !was_named(ask.turns, &name) {
-        return Owner::Unknown;
-    }
     let fits = |full: &str| {
         let full = folded_words(full);
         name.iter().all(|w| full.contains(w))
@@ -569,6 +592,17 @@ fn owner(ask: &Ask<'_>, said: &str) -> Owner {
         .filter(|g| fits(&g.name))
         .map(|g| g.id)
         .collect();
+    // The request tells the model the user's name, so it may answer with it.
+    if name == ["me"] || !name.is_empty() && guests.is_empty() && name == folded_words(ask.me) {
+        return if ask.turns.iter().any(|t| t.side == TurnSide::Me) {
+            Owner::Me
+        } else {
+            Owner::Unknown
+        };
+    }
+    if name.iter().any(|w| NOBODY.contains(&w.as_str())) || !was_named(ask.turns, &name) {
+        return Owner::Unknown;
+    }
     match (fits(ask.me), &guests[..]) {
         (true, []) => Owner::Me,
         (true, _) => Owner::Unknown,
@@ -590,8 +624,9 @@ fn was_named(turns: &[Turn], name: &[String]) -> bool {
         })
 }
 
-/// The day as it was said, if it was, and the day it is: ours when the model agrees or gives
-/// none, the model's when only it can read the words, and none when they differ.
+/// The day as it was said, if it was, and the day it is when our reading of the words and the
+/// model's agree. Either alone may be a day nobody said: "a las 10" is of the day before it in the
+/// talk, and "cuando pueda" is no day.
 fn due(ask: &Ask<'_>, item: &Item) -> (Option<String>, Option<Date>) {
     let Some(said) = item.due_said.as_deref().map(one_line) else {
         return (None, None);
@@ -616,10 +651,8 @@ fn due(ask: &Ask<'_>, item: &Item) -> (Option<String>, Option<Date>) {
         Reading::Task,
     );
     let day = match checked {
-        Some(DateCheck::Agree(day) | DateCheck::WordsOnly(day) | DateCheck::ModelOnly(day)) => {
-            iso_day(&day).filter(|day| *day >= ask.day)
-        }
-        Some(DateCheck::Disagree { .. }) | None => None,
+        Some(DateCheck::Agree(day)) => iso_day(&day).filter(|day| *day >= ask.day),
+        _ => None,
     };
     (Some(said), day)
 }
@@ -629,9 +662,10 @@ fn iso_day(text: &str) -> Option<Date> {
 }
 
 /// Folded, as [`words`] gives them.
-const NEGATIONS: [&str; 20] = [
+const NEGATIONS: &[&str] = &[
     "no", "nunca", "jamas", "ni", "sin", "nadie", "nada", "tampoco", "ningun", "ninguno",
-    "ninguna", "not", "never", "nor", "without", "nobody", "nothing", "none", "neither", "cannot",
+    "ninguna", "ningunos", "ningunas", "not", "never", "nor", "without", "nobody", "nothing",
+    "none", "neither", "cannot",
 ];
 
 /// Folded. "un" and "una" are left out: they are articles far more often.
@@ -658,6 +692,7 @@ const NUMBERS: &[&str] = &[
     "diecinueve",
     "veinte",
     "veintiuno",
+    "veintiuna",
     "veintiun",
     "veintidos",
     "veintitres",
@@ -684,6 +719,14 @@ const NUMBERS: &[&str] = &[
     "setecientos",
     "ochocientos",
     "novecientos",
+    "doscientas",
+    "trescientas",
+    "cuatrocientas",
+    "quinientas",
+    "seiscientas",
+    "setecientas",
+    "ochocientas",
+    "novecientas",
     "mil",
     "millon",
     "millones",
@@ -798,7 +841,7 @@ fn same(line: &Line, old: &Answered, turns: &[Turn]) -> Option<f32> {
             let alike = part_shared(&folded_words(said), &folded_words(&old.words));
             if (turn.id == old.turn.id || together)
                 && alike >= 0.5
-                && !apart(turn, &old.turn, said, &old.words)
+                && !apart(turn, said, &old.words)
             {
                 best = Some(alike.max(best.unwrap_or(0.0)));
             }
@@ -812,15 +855,14 @@ fn part_shared(a: &[String], b: &[String]) -> f32 {
     shared(a, b) as f32 / a.len().max(b.len()).max(1) as f32
 }
 
-/// Two quotes of one turn that stand in different places of it: "mando el informe a Ana" and
-/// "mando el contrato a Ana" are two tasks.
-fn apart(turn: &Turn, old: &Turn, a: &str, b: &str) -> bool {
+/// Two quotes that stand in different places of the turn as it is read now: "mando el informe a
+/// Ana" and "mando el contrato a Ana" are two tasks.
+fn apart(turn: &Turn, a: &str, b: &str) -> bool {
     let span = |quote: &str| {
         let quote = folded_words(quote);
         place(&words(turn.words()), &quote).map(|at| at..at + quote.len())
     };
-    turn.id == old.id
-        && matches!((span(a), span(b)), (Some(a), Some(b)) if a.end <= b.start || b.end <= a.start)
+    matches!((span(a), span(b)), (Some(a), Some(b)) if a.end <= b.start || b.end <= a.start)
 }
 
 #[cfg(test)]
