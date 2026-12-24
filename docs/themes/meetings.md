@@ -34,12 +34,12 @@ and a summary made by the user's own agent ([deep-runs-agents.md](deep-runs-agen
   steps O-1 to O-4 ([results](../results/2026-12-24-meetings-slice-0.md), "What is left").
 - Where no recognizer can run: what asks whether the meeting goes on. What the sign says while a silent side may be a refused one. Both the owner's.
 - With cleanup on this Mac there may be no notes: the model tried cannot write them, and R-27 promises them. The owner's, after the paid part.
-- Memory in the hour: about 9 MB of growth against the rule's 10, measured at 8 times real speed. A night's run at real speed confirms it.
+- Memory in the hour: the recognizers' part alone grows about 9 MB, at 8 times real speed, against the rule's 10 for everything. A night's run at real speed comes next; the rule itself is judged in slice 1, with capture and the window.
 - Who writes the notes: a full choice, planned in the spec's section 7. Its free part is done; the paid part needs his yes (limit USD 10).
 
 ## Budgets
 
-Section 8 of the spec: nothing added at rest, a measured hour of a call, and key-down unchanged with a meeting open. From files, the hour costs about 5.4% of a core and a footprint of 45 to 50 MB (what a process has in RAM counts Apple's model files too: never use `rss` for a budget); capture and window are still to be added.
+Section 8 of the spec: nothing added at rest, a measured hour of a call, and key-down unchanged with a meeting open. From files, the hour costs about 5.4% of a core and a footprint of 45 to 50 MB, estimated (what a process has in RAM counts Apple's model files too: never use `rss` for a budget); capture and window are still to be added.
 
 ## Links
 

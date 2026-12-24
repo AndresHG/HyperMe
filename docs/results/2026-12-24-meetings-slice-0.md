@@ -11,7 +11,7 @@ Three things change: the recognizer, and not a detector, is what hears that some
 | The same call or another | **It always asks**, in Chrome and Firefox: a page that lets go of the microphone at a mute looks the same as one that hung up | On a page of ours. Safari and a real Meet wait for 0.10, the other apps for O-3 |
 | File format | **AAC at 32 kbps** | Settled |
 | Who hears speech | **Apple's recognizer**, in either language: 3 words or more in 10 seconds, confidence 0.6 or more | Provisional: the written rule was changed (below), the voices are synthetic and no real song was tried |
-| The hour's budget | Not settled. The recognizers' part is about 5.4% of a core and a footprint of 45 to 50 MB, against 15% and 400 MB | Capture and window are to be added. Memory grows about 9 MB in the hour, just inside the rule's 10; to be confirmed at real speed |
+| The hour's budget | Not settled. The recognizers' part is about 5.4% of a core and a footprint of 45 to 50 MB (estimated), against 15% and 400 MB | Capture, the window and a second language are to be added. That part alone grows about 9 MB in the hour, at 8 times real speed, against the rule's 10 for everything |
 
 | Test | Answer |
 | --- | --- |
@@ -174,13 +174,15 @@ We had counted what each process has in RAM. That includes the model files of Ap
 
 | Process | In RAM | Footprint | It grows |
 | --- | --- | --- | --- |
-| Apple's recognizer service, both sides | 150 to 193 MB, up and down | **32 to 36 MB at the start, 48 after three hours** | About 4 MB for each hour of sound, steadily, in all three hours |
+| Apple's recognizer service, both sides | 145 to 197 MB, up and down | **32 to 36 MB at the start, 48 after three hours** | About 4 MB for each hour of sound, steadily, in all three hours |
 | Our tool, with Apple's library inside it | 20 to 23 MB | **9 MB** (27 minutes of sound) | About 5 MB in the first hour and 6 an hour over three |
 
-- **Where the jumps were:** in Apple's service, in the model files mapped into it. They are not growth.
+- **Where the jumps were:** in Apple's service, in what it has in RAM and not in its footprint: most likely the model files mapped into it. They are not growth.
 - **Where the growth is:** about 4 MB an hour in the same service, and 5 to 6 in our own process. Our tool keeps no text and, in the last run, no sound either, so it is most likely Apple's library or our printing of the words; which of them is not known. The three-hour run used an older build that held all the sound (753 MB, fixed), so only its growth counts.
 - **Does it level off?** No, not in three hours. At this pace a meeting of three hours adds about 30 MB, against a limit of 400.
-- **Against the approved rule:** minute 60 is about 9 MB over the start. It passes, narrowly, so the owner has nothing to change here. The rule and the 400 MB stand.
+- **Against the approved rule: not settled.** The recognizers' part alone grows about 9 MB from minute 5 to minute 60, at 8 times real speed, just under the rule's 10, before capture, the window and a second language. The rule and the 400 MB stand as approved. If the full hour breaks them, it goes to the owner.
+- `aned`, a service of the system, gives no footprint and is not in these totals: 3 to 8 MB in RAM.
+- By footprint 400 MB is a much looser limit than it looked when it was set, from T-1's RAM figures. The owner should know when he is next asked about it.
 - **Left:** the same at real speed, since 8 times faster may not grow alike, and whether starting the recognizer again at a pause gives the memory back without losing words. A night's run, from files. With these numbers a restart is not needed; it would be kept in hand.
 
 ## The other side through the speakers (T-7, from files)

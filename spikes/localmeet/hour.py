@@ -1,5 +1,5 @@
 """Hours of a call from files, both sides at once, with the fast option: does memory grow, and what does it cost?
-  usage: hour.py APPLELIVE OUT LOCALE HOURS PACE ME.wav THEM.wav     no microphone, no sound played, no permission
+  usage: hour.py APPLELIVE OUT LOCALE HOURS PACE ME.wav THEM.wav [--renew SECS]     no microphone, no sound played, no permission
 PACE 1 is real speed. The files are repeated until HOURS are full. Two readings of memory for each process: the footprint
 (what macOS charges to it, compressed memory included, as the project's budgets count) and what it has in RAM, which also
 counts the model files macOS maps in and drops as it likes. aned belongs to the system: only the second can be read."""
@@ -7,9 +7,10 @@ import ctypes, json, pathlib, statistics, subprocess, sys, time, wave
 from live_bench import ps
 
 live, out, locale, hours, pace, *sides = sys.argv[1:]
+more = sides[2:]
 out, hours, pace = pathlib.Path(out), float(hours), float(pace)
 out.mkdir(parents=True, exist_ok=True)
-for name, f in zip(("me", "them"), sides):
+for name, f in zip(("me", "them"), sides[:2]):
     with wave.open(f) as r, wave.open(str(out / f"{name}.wav"), "wb") as w:
         w.setnchannels(1); w.setsampwidth(2); w.setframerate(16000)
         left = int(hours * 3600 * 16000)
@@ -35,7 +36,7 @@ def footprint(pid):
 OURS = ("applelive", "localspeechrecognition", "aned")
 before = {p: t for p, t, _, c in ps() if c in OURS}
 start = time.time()
-run = subprocess.Popen(["caffeinate", "-i", live, "--fast", "--pace", str(pace), "--limit", str(hours * 3600), *[f"{locale}={out / n}.wav" for n in ("me", "them")]], stdout=open(out / "words.jsonl", "w"))
+run = subprocess.Popen(["caffeinate", "-i", live, "--fast", "--pace", str(pace), "--limit", str(hours * 3600), *more, *[f"{locale}={out / n}.wav" for n in ("me", "them")]], stdout=open(out / "words.jsonl", "w"))
 with open(out / "load.jsonl", "w") as log:
     while run.poll() is None:
         row = {f"{c} {p}": [round(t - before.get(p, 0), 2), round(m, 1), footprint(p)]

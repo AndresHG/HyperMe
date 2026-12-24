@@ -314,7 +314,7 @@ Slice 2 can be built with the starting point and a stand-in model. It is not off
 | Hang-up to closed | 30 s, at most 32 | The clock of the rig, and live |
 | An hour's text ready | 90 s; notes 60 s more in the cloud | Slice 0, and the study |
 
-The hour's limits come from T-1 (3 to 7% for Apple's service, 150 to 230 MB, 1 to 3% for the tool), with room for capture. Slice 0 confirms them or brings new ones to the owner **before** slice 1 is merged. No budget is raised in silence.
+The hour's limits come from T-1 (3 to 7% for Apple's service, 150 to 230 MB, 1 to 3% for the tool), with room for capture. Those MB were what the service had in RAM; by footprint, which is how memory is counted here, it is 32 to 48 (slice 0). Slice 0 confirms them or brings new ones to the owner **before** slice 1 is merged. No budget is raised in silence.
 
 ## 9. What the rig needs first
 

@@ -1,7 +1,8 @@
 // Runs several SpeechAnalyzers at once on audio files fed at real speed, as a call would feed them.
 // Reads files only: no microphone, no system audio, no permission. Prints one JSON line per event.
-// usage: applelive [--pace 1|0] [--fast] [--limit SECS] [--settle SECS] <locale[+locale]>=<wav> ...
+// usage: applelive [--pace 1|0] [--fast] [--limit SECS] [--settle SECS] [--renew SECS] <locale[+locale]>=<wav> ...
 //        applelive --install <locale>   the only call that may download a model from Apple; needs the owner's yes
+// --renew starts a new analyzer at the first half second of quiet after every SECS, and lets the old one finish: does memory come back, are words lost?
 // --settle asks for final text every SECS, up to 2 s before the latest sound.
 // Each argument is one analyzer; "es-ES+en-US" attaches two transcribers to the same analyzer.
 import AVFoundation
@@ -17,13 +18,14 @@ func emit(_ o: [String: Any]) {
 @main
 struct Main {
     static func main() async throws {
-        var pace = 1.0, fast = false, limit = Double.infinity, settle = 0.0, specs: [(String, String)] = []
+        var pace = 1.0, fast = false, limit = Double.infinity, settle = 0.0, renew = 0.0, specs: [(String, String)] = []
         var it = CommandLine.arguments.dropFirst().makeIterator()
         while let a = it.next() {
             switch a {
             case "--pace": pace = Double(it.next()!)!
             case "--fast": fast = true
             case "--settle": settle = Double(it.next()!)!
+            case "--renew": renew = Double(it.next()!)!
             case "--install":
                 let t = SpeechTranscriber(locale: Locale(identifier: it.next()!), preset: .transcription)
                 try await AssetInventory.assetInstallationRequest(supporting: [t])?.downloadAndInstall()
@@ -40,11 +42,7 @@ struct Main {
         var jobs: [(Int, [String], SpeechAnalyzer, [SpeechTranscriber], AVAudioFile, Double)] = []
         for (i, (locs, path)) in specs.enumerated() {
             let names = locs.split(separator: "+").map(String.init)
-            let mods = names.map {
-                SpeechTranscriber(locale: Locale(identifier: $0), transcriptionOptions: [],
-                                  reportingOptions: fast ? [.volatileResults, .fastResults] : [.volatileResults],
-                                  attributeOptions: [.audioTimeRange, .transcriptionConfidence])
-            }
+            let mods = transcribers(names, fast)
             // Never downloads: a missing model is reported, not fetched. Reserving only claims one already on disk.
             for l in names where await SpeechTranscriber.installedLocales.contains(where: { $0.identifier(.bcp47) == l }) {
                 _ = try await AssetInventory.reserve(locale: Locale(identifier: l))
@@ -73,29 +71,36 @@ struct Main {
         }
         await withTaskGroup(of: Void.self) { g in
             for (i, names, an, mods, file, secs) in jobs {
-                for (m, tr) in mods.enumerated() {
-                    g.addTask {
-                        do {
-                            for try await r in tr.results {
-                                let t = sec(clock.now - t0)
-                                var runs: [[Any]] = []
-                                for run in r.text.runs {
-                                    let w = String(r.text[run.range].characters)
-                                    let tr = run.audioTimeRange
-                                    runs.append([w, num(tr?.start), num(tr?.end), run.transcriptionConfidence ?? -1])
+                // Prints what one analyzer hears. A renewed one counts from its own start, so `from` is added.
+                @Sendable func listen(_ mods: [SpeechTranscriber], from: Double) async {
+                    await withTaskGroup(of: Void.self) { g in
+                        for (m, tr) in mods.enumerated() {
+                            g.addTask {
+                                do {
+                                    for try await r in tr.results {
+                                        let t = sec(clock.now - t0)
+                                        var runs: [[Any]] = []
+                                        for run in r.text.runs {
+                                            let w = String(r.text[run.range].characters)
+                                            let tr = run.audioTimeRange
+                                            runs.append([w, num(tr?.start) + from, num(tr?.end) + from, run.transcriptionConfidence ?? -1])
+                                        }
+                                        emit(["ev": "res", "s": i, "loc": names[m], "t": t, "final": r.isFinal,
+                                              "a": num(r.range.start) + from, "b": num(r.range.end) + from, "text": String(r.text.characters), "runs": runs])
+                                    }
+                                    emit(["ev": "results_end", "s": i, "loc": names[m], "t": sec(clock.now - t0)])
+                                } catch {
+                                    emit(["ev": "error", "s": i, "at": "results", "t": sec(clock.now - t0), "msg": "\(error)",
+                                          "ns": "\((error as NSError).domain) \((error as NSError).code)"])
                                 }
-                                emit(["ev": "res", "s": i, "loc": names[m], "t": t, "final": r.isFinal,
-                                      "a": num(r.range.start), "b": num(r.range.end), "text": String(r.text.characters), "runs": runs])
                             }
-                            emit(["ev": "results_end", "s": i, "loc": names[m], "t": sec(clock.now - t0)])
-                        } catch {
-                            emit(["ev": "error", "s": i, "at": "results", "t": sec(clock.now - t0), "msg": "\(error)",
-                                  "ns": "\((error as NSError).domain) \((error as NSError).code)"])
                         }
                     }
                 }
+                g.addTask { await listen(mods, from: 0) }
                 g.addTask {
-                    let (seq, cont) = AsyncStream<AnalyzerInput>.makeStream()
+                    var an = an, (seq, cont) = AsyncStream<AnalyzerInput>.makeStream()
+                    var began = 0.0, quiet = 0, old: [Task<Void, Never>] = []
                     do {
                         try await an.start(inputSequence: seq)
                         var fed = 0.0, late = 0.0, settled = 0.0
@@ -109,14 +114,31 @@ struct Main {
                                 late = max(late, sec(clock.now - t0) - fed / pace)
                             }
                             cont.yield(AnalyzerInput(buffer: b))
+                            let samples = UnsafeBufferPointer(start: b.int16ChannelData![0], count: Int(b.frameLength))
+                            quiet = samples.allSatisfy { abs(Int($0)) < 300 } ? quiet + 1 : 0
+                            if renew > 0, fed - began >= renew, quiet >= 5 {
+                                let (last, lastCont, from) = (an, cont, fed)
+                                let mods = transcribers(names, fast)
+                                an = SpeechAnalyzer(modules: mods)
+                                (seq, cont) = AsyncStream<AnalyzerInput>.makeStream()
+                                try await an.start(inputSequence: seq)
+                                old.append(Task { await listen(mods, from: from) })
+                                old.append(Task {
+                                    lastCont.finish()
+                                    do { try await last.finalizeAndFinishThroughEndOfInput() } catch { emit(["ev": "error", "s": i, "at": "renew", "msg": "\(error)"]) }
+                                })
+                                began = fed
+                                emit(["ev": "renewed", "s": i, "at": fed, "t": sec(clock.now - t0)])
+                            }
                             if settle > 0, fed - settled >= settle, fed > 4 {
                                 settled = fed
                                 let to = CMTime(seconds: fed - 2, preferredTimescale: 16000)
-                                _ = Task { do { try await an.finalize(through: to) } catch { emit(["ev": "error", "s": i, "at": "settle", "msg": "\(error)"]) } }
+                                _ = Task { [an] in do { try await an.finalize(through: to) } catch { emit(["ev": "error", "s": i, "at": "settle", "msg": "\(error)"]) } }
                             }
                         }
                         cont.finish()
                         try await an.finalizeAndFinishThroughEndOfInput()
+                        for t in old { await t.value }
                         emit(["ev": "done", "s": i, "t": sec(clock.now - t0), "feed_late_max": late])
                     } catch {
                         cont.finish()
@@ -126,6 +148,13 @@ struct Main {
                     }
                 }
             }
+        }
+    }
+    static func transcribers(_ names: [String], _ fast: Bool) -> [SpeechTranscriber] {
+        names.map {
+            SpeechTranscriber(locale: Locale(identifier: $0), transcriptionOptions: [],
+                              reportingOptions: fast ? [.volatileResults, .fastResults] : [.volatileResults],
+                              attributeOptions: [.audioTimeRange, .transcriptionConfidence])
         }
     }
     static func sec(_ d: Duration) -> Double { Double(d.components.seconds) + Double(d.components.attoseconds) / 1e18 }
