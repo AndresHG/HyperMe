@@ -17,7 +17,7 @@ bin="$out/bin"
 mark() { python3 -c 'import json,sys,time;print(json.dumps({"ev":"mark","t":round(time.clock_gettime(time.CLOCK_UPTIME_RAW),3),"what":sys.argv[1]}))' "$1" >> "$out/marks.jsonl"; }
 tones() { # seconds
   "$bin/meet" call --tone 440 --secs "$1" > /dev/null &
-  "$bin/meet" call --tone 880 --device "BlackHole 16ch" --secs "$1" > /dev/null &
+  "$bin/meet" call --tone 880 --device "BlackHole 16ch" --secs "$1" >> "$out/break-me.jsonl" &
 }
 
 clear_questions

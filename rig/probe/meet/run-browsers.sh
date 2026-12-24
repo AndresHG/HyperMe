@@ -35,7 +35,30 @@ one() { # name command...
   case "$(questions)" in *Allow*) press Allow; sleep 2 ;; esac
   # Safari has no switch for its own question, in the middle of its window.
   if [ "$name" = safari ]; then
-    "$bin/meet" click 512 384
+    # A click made by a program does nothing on it, so its button is looked for by name; then the keyboard.
+    osascript > "$out/safari-allow.txt" 2>&1 <<'AS'
+tell application "Safari" to activate
+tell application "System Events" to tell process "Safari"
+  set said to ""
+  repeat with w in windows
+    repeat with e in (entire contents of w)
+      try
+        if role of e is "AXButton" then
+          set said to said & (name of e) & "; "
+          if name of e is "Allow" then
+            perform action "AXPress" of e
+            return "pressed. " & said
+          end if
+        end if
+      end try
+    end repeat
+  end repeat
+  return "not found. " & said
+end tell
+AS
+    cat "$out/safari-allow.txt"
+    sleep 2
+    grep -q '"safari".*"microphone"' "$out/pages.jsonl" || osascript -e 'tell application "System Events" to keystroke tab' -e 'delay 0.3' -e 'tell application "System Events" to key code 49' 2>&1
     sleep 2
     screen "browser-safari-answered"
   fi

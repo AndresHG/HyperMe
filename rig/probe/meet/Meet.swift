@@ -9,7 +9,6 @@
 //                                      macOS sends, and beside it a reading every 100 ms
 //   meet call --secs N [--mic] [--tone HZ] [--device NAME] [--mute-at S --mute-for S]
 //                                      a stand-in for a call app: opens the microphone, plays a tone
-//   meet click X Y
 //   meet record --secs N [--mic] [--mic-at S] [--tap] [--out DIR] [--skip PID]
 //                                      a stand-in for HyperMe: each side to its own WAV, with levels
 //   meet hear LOCALE FILE... [--alone] reads files with Apple's speech detector and recognizer
@@ -244,13 +243,6 @@ case "default":
         emit("set", ["status": code(AudioObjectSetPropertyData(system, &a, 0, nil, UInt32(MemoryLayout<AudioObjectID>.size), &d))])
     }
 
-case "click":  // for a question inside a page's window, which System Events does not reach
-    let at = CGPoint(x: Double(args[0])!, y: Double(args[1])!)
-    for kind in [CGEventType.mouseMoved, .leftMouseDown, .leftMouseUp] {
-        CGEvent(mouseEventSource: nil, mouseType: kind, mouseCursorPosition: at, mouseButton: .left)?.post(tap: .cghidEventTap)
-        try await Task.sleep(for: .milliseconds(120))
-    }
-
 case "witness":
     // `notice` lines come from macOS's listeners; `poll` lines from reading every 100 ms. A change
     // that only `poll` shows is a notice that did not arrive.
@@ -324,6 +316,11 @@ case "call":
         try await Task.sleep(for: .seconds(1))
         if !player.isRunning { try player.start(); emit("tone_started_again") }
         NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: player, queue: .main) { _ in
+            // macOS puts the tone back on the default device: it goes where it was told to.
+            if let dev, var d = device(named: dev) {
+                AudioUnitSetProperty(player.outputNode.audioUnit!, kAudioOutputUnitProperty_CurrentDevice,
+                                     kAudioUnitScope_Global, 0, &d, UInt32(MemoryLayout<AudioObjectID>.size))
+            }
             try? player.start(); emit("tone_started_again")
         }
     }
