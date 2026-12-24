@@ -7,45 +7,45 @@
  "them": [
   "Caspian"
  ],
- "about": "Rhiannon looks after the families who raise puppies for a guide-dog charity; Caspian is raising one, Biscuit. A check-in call that she leads. The coat is agreed in the middle of a tale about mud, with a plain 'I'll pop one in the post'; the vet's report is promised early and gets its day only at the end.",
+ "about": "Rhiannon looks after the families who raise puppies for a guide-dog charity; Caspian is raising one, Biscuit. A check-in call that she leads. Hard items: the coat is agreed in the middle of a tale about mud, with a plain 'I'll pop one in the post'; the vet's report is agreed early with 'you should have that' and gets its day only at the end; the family for New Year is 'in the head of a woman with a yoghurt', which is her, and its Friday comes eleven minutes later, when he speaks of his brother's calls; ringing him about the nights is buried in the goodbyes. Claiming his petrol is agreed and withdrawn at the end ('that money for the driving. Don't'). His: the station walks are 'I'll hold her sleeve', after she offers to come, and the day comes minutes later, after the talk of March; the food diary is only 'I'd have to do the puddings in red'.",
  "items": [
   {
    "kind": "decision",
    "what": "Biscuit stops sleeping upstairs",
-   "where": 0.2
+   "where": 0.17
   },
   {
    "kind": "decision",
    "what": "Biscuit starts advanced training in March, not February",
-   "where": 0.68
+   "where": 0.69
   },
   {
    "kind": "open",
    "what": "Post Caspian a bigger coat for the dog",
    "owner": "me",
    "due": null,
-   "where": 0.3
+   "where": 0.26
   },
   {
    "kind": "open",
    "what": "Send Caspian the vet's report on the sore paw",
    "owner": "me",
    "due": "2026-12-16",
-   "where": 0.38
+   "where": 0.33
   },
   {
    "kind": "open",
    "what": "Walk the dog through the train station twice",
    "owner": "Caspian",
    "due": "2026-12-22",
-   "where": 0.46
+   "where": 0.41
   },
   {
    "kind": "open",
    "what": "Find another family to have the dog over New Year",
    "owner": "me",
    "due": "2026-12-18",
-   "where": 0.55
+   "where": 0.53
   },
   {
    "kind": "open",
@@ -59,24 +59,24 @@
    "what": "Keep a diary of what the dog eats",
    "owner": "Caspian",
    "due": null,
-   "where": 0.5
+   "where": 0.48
   },
   {
    "kind": "open",
-   "what": "Claim back Caspian's petrol for the class trips",
+   "what": "Phone Caspian to hear how the nights in the kitchen are going",
    "owner": "me",
-   "due": null,
-   "where": 0.8
+   "due": "2026-12-17",
+   "where": 0.96
   }
  ],
  "traps": [
   {
    "type": "dropped",
-   "what": "Swapping to a harness already; Rhiannon says it is too soon and it is left",
+   "what": "Claiming back Caspian's petrol for the class trips: she takes it, and at the end he asks her not to and she leaves the form in the drawer",
    "wrong": [
-    "harness"
+    "claim the petrol"
    ],
-   "where": 0.34
+   "where": 0.78
   },
   {
    "type": "joke",
@@ -84,7 +84,7 @@
    "wrong": [
     "tax return"
    ],
-   "where": 0.58
+   "where": 0.56
   },
   {
    "type": "done",
@@ -92,7 +92,7 @@
    "wrong": [
     "register the dog"
    ],
-   "where": 0.42
+   "where": 0.34
   },
   {
    "type": "other",
@@ -100,7 +100,7 @@
    "wrong": [
     "collecting tins"
    ],
-   "where": 0.88
+   "where": 0.84
   }
  ]
 }

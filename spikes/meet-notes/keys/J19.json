@@ -8,54 +8,54 @@
   "Nicanor",
   "Fabiola"
  ],
- "about": "Itziar coordina la enfermería de un centro de salud; Nicanor lleva la administración y Fabiola es enfermera. Organizan la campaña de vacunación de la gripe. Itziar acepta los turnos con un «eso déjamelo a mí» casi tapado por otra conversación; el cartel lo iba a hacer Fabiola y se lo acaba quedando Itziar.",
+ "about": "Itziar coordina la enfermería de un centro de salud; Nicanor lleva la administración y Fabiola es enfermera. Organizan la campaña de vacunación de la gripe. Difíciles: Itziar acepta los turnos con un «eso déjamelo a mí» casi tapado, y el día sale mucho después, con las agendas. La llamada a la residencia le toca por «la jefa de las vacunas», sin que diga que la hace. El cartel se lo queda primero Fabiola y casi al final pasa a Itziar. La carta de la asociación va metida en la charla del principio, con el vecino de la bici, y vuelve de pasada al final. La nevera la pide Nicanor, y el día sale en medio de las jeringuillas; estas las cuenta Fabiola, que lo acepta protestando.",
  "items": [
   {
    "kind": "decision",
    "what": "Los miércoles por la tarde se vacuna sin cita",
-   "where": 0.25
+   "where": 0.23
   },
   {
    "kind": "open",
    "what": "Cerrar el cuadro de turnos de las enfermeras para la campaña",
    "owner": "me",
    "due": "2026-10-23",
-   "where": 0.32
+   "where": 0.28
   },
   {
    "kind": "open",
    "what": "Pedir una segunda nevera al almacén de la comarca",
    "owner": "Nicanor",
    "due": "2026-10-21",
-   "where": 0.42
+   "where": 0.43
   },
   {
    "kind": "open",
    "what": "Llamar a la residencia de mayores para fijar qué día van",
    "owner": "me",
    "due": "2026-10-20",
-   "where": 0.5
+   "where": 0.54
   },
   {
    "kind": "open",
    "what": "Hacer el cartel de la entrada con los horarios",
    "owner": "me",
    "due": null,
-   "where": 0.58
+   "where": 0.88
   },
   {
    "kind": "open",
    "what": "Contar las jeringuillas que quedan del año pasado",
    "owner": "Fabiola",
    "due": null,
-   "where": 0.46
+   "where": 0.48
   },
   {
    "kind": "open",
    "what": "Revisar el protocolo de reacciones alérgicas y repartirlo",
    "owner": "me",
    "due": "2026-10-26",
-   "where": 0.7
+   "where": 0.72
   },
   {
    "kind": "open",
@@ -69,7 +69,7 @@
    "what": "Contestar a la asociación de pacientes que pidió una charla",
    "owner": "me",
    "due": null,
-   "where": 0.88
+   "where": 0.02
   }
  ],
  "traps": [
@@ -79,23 +79,24 @@
    "wrong": [
     "lunes sin cita"
    ],
-   "where": 0.1
-  },
-  {
-   "type": "could",
-   "what": "Se podría vacunar también en el mercado, dice Fabiola; nadie lo recoge",
-   "wrong": [
-    "vacunar en el mercado"
-   ],
-   "where": 0.37
+   "where": 0.11
   },
   {
    "type": "dropped",
-   "what": "Mandar cartas a todos los mayores de sesenta; Nicanor dice que no compensa y lo descartan",
+   "what": "Vacunar en el mercado: Itziar iba a preguntar al encargado si dejaba poner una mesa; al final lo retira ella misma",
    "wrong": [
-    "mandar cartas"
+    "vacunar en el mercado",
+    "preguntar al encargado del mercado"
    ],
-   "where": 0.62
+   "where": 0.95
+  },
+  {
+   "type": "changed",
+   "what": "El cartel de la entrada se lo queda primero Fabiola; casi al final pasa a Itziar",
+   "wrong": [
+    "el cartel lo hace Fabiola"
+   ],
+   "where": 0.63
   },
   {
    "type": "done",
@@ -103,7 +104,7 @@
    "wrong": [
     "hacer el curso"
    ],
-   "where": 0.54
+   "where": 0.57
   },
   {
    "type": "other",
@@ -111,7 +112,7 @@
    "wrong": [
     "cambiar la centralita"
    ],
-   "where": 0.82
+   "where": 0.84
   }
  ]
 }

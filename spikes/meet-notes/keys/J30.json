@@ -7,12 +7,12 @@
  "them": [
   "Clement"
  ],
- "about": "Tabitha is the new music teacher at a secondary school; Clement is the head and leads the talk. He mentions the broken piano early and only near the end does she take it on, with no more than 'leave the piano with me, then'.",
+ "about": "Tabitha is the new music teacher at a secondary school; Clement is the head and leads the talk. Hard ones: he mentions the broken piano early and only near the end does she take it on, with no more than 'that one's with me'; the list of pupils is agreed with 'it'd be on paper' and gets its day later, after the cupboard key; the day of the two pieces is buried in his joke about the triangle; the choir is moved to Wednesday lunch and much later, looking at her timetable, to the day after; he takes the key and the talk with the caretaker by saying where he will be and what he starts with. She half offers to speak to the caretaker and he keeps it.",
  "items": [
   {
    "kind": "decision",
    "what": "Choir moves to Thursday lunchtimes",
-   "where": 0.22
+   "where": 0.72
   },
   {
    "kind": "decision",
@@ -24,42 +24,42 @@
    "what": "Get the school piano looked at by a tuner",
    "owner": "me",
    "due": null,
-   "where": 0.85
+   "where": 0.91
   },
   {
    "kind": "open",
    "what": "Give Clement the list of pupils who want lessons",
    "owner": "me",
    "due": "2026-10-16",
-   "where": 0.3
+   "where": 0.31
   },
   {
    "kind": "open",
    "what": "Sort out a cupboard key for Tabitha",
    "owner": "Clement",
    "due": "2026-10-13",
-   "where": 0.47
+   "where": 0.43
   },
   {
    "kind": "open",
    "what": "Choose two pieces for the remembrance assembly",
    "owner": "me",
    "due": "2026-10-19",
-   "where": 0.55
+   "where": 0.6
   },
   {
    "kind": "open",
    "what": "Sit in on a maths lesson to see how the noisy class behaves",
    "owner": "me",
    "due": null,
-   "where": 0.65
+   "where": 0.69
   },
   {
    "kind": "open",
    "what": "Speak to the caretaker about the cold practice room",
    "owner": "Clement",
    "due": null,
-   "where": 0.72
+   "where": 0.8
   }
  ],
  "traps": [
@@ -69,7 +69,7 @@
    "wrong": [
     "trip to the opera"
    ],
-   "where": 0.5
+   "where": 0.48
   },
   {
    "type": "joke",
@@ -77,15 +77,15 @@
    "wrong": [
     "triangle solo"
    ],
-   "where": 0.6
+   "where": 0.58
   },
   {
-   "type": "other",
-   "what": "The drama teacher is going to repaint the stage at Easter; not on the call",
+   "type": "changed",
+   "what": "They first move the choir to Wednesday lunchtimes; she has the drums then, so later it goes to the day after, Thursday",
    "wrong": [
-    "repaint the stage"
+    "choir on Wednesdays"
    ],
-   "where": 0.35
+   "where": 0.21
   },
   {
    "type": "done",
@@ -93,7 +93,7 @@
    "wrong": [
     "safeguarding course"
    ],
-   "where": 0.15
+   "where": 0.12
   }
  ]
 }

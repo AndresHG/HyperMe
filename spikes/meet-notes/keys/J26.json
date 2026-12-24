@@ -7,69 +7,69 @@
  "them": [
   "Lisardo"
  ],
- "about": "Noemí lleva la recepción de una clínica dental; Lisardo es el dentista y dueño, y dirige la charla. Lo de los guantes se lo pide él de pasada y ella contesta «apuntado queda» y siguen con otra cosa. Lo del paciente enfadado se habla dos veces, y hasta la segunda no queda en manos de ella.",
+ "about": "Noemí lleva la recepción de una clínica dental; Lisardo es el dentista y dueño, y dirige la charla. Lo difícil: los guantes se piden en medio de una frase larga sobre las revisiones y ella contesta «apuntado queda» y sigue; lo del paciente enfadado se habla dos veces, lo acepta con «pongo la voz de la gestoría», y su día sale después, en medio de lo del compresor («al del ascensor le toca mañana»); pedir hora al técnico pasa del miércoles 9 al jueves 10 por una postal; lo de la factura lo acepta con «de tu parte»; el archivador lo toma ella y al final Lisardo lo retira sin nombrarlo bien («lo de la eme, y la hache, déjalo»); los presupuestos son para «pasado»; el cierre se dice como «persiana abajo».",
  "items": [
   {
    "kind": "decision",
    "what": "Las citas de revisión pasan a durar veinte minutos",
-   "where": 0.3
+   "where": 0.21
   },
   {
    "kind": "decision",
    "what": "La clínica cierra la tarde del 24 de diciembre",
-   "where": 0.75
+   "where": 0.76
   },
   {
    "kind": "open",
    "what": "Llamar al paciente que se quejó de la factura",
    "owner": "me",
    "due": "2026-12-02",
-   "where": 0.5
+   "where": 0.59
   },
   {
    "kind": "open",
    "what": "Encargar guantes de la talla pequeña",
    "owner": "me",
    "due": null,
-   "where": 0.22
+   "where": 0.19
   },
   {
    "kind": "open",
    "what": "Recordar la cita por mensaje a los que tienen hora la semana que viene",
    "owner": "me",
    "due": "2026-12-04",
-   "where": 0.4
+   "where": 0.38
   },
   {
    "kind": "open",
    "what": "Firmar los presupuestos de ortodoncia pendientes",
    "owner": "Lisardo",
    "due": "2026-12-03",
-   "where": 0.35
+   "where": 0.3
   },
   {
    "kind": "open",
-   "what": "Ordenar el archivador de radiografías antiguas",
+   "what": "Pedir a los del programa que la factura diga qué muela es cada empaste",
    "owner": "me",
    "due": null,
-   "where": 0.65
+   "where": 0.45
   },
   {
    "kind": "open",
-   "what": "Pedir hora al técnico para revisar el compresor",
+   "what": "Llamar al técnico y pedirle hora para revisar el compresor",
    "owner": "me",
-   "due": "2026-12-09",
-   "where": 0.58
+   "due": "2026-12-10",
+   "where": 0.85
   }
  ],
  "traps": [
   {
-   "type": "could",
-   "what": "Estaría bien abrir algún sábado, dice Lisardo; Noemí contesta que quién sabe",
+   "type": "changed",
+   "what": "Al técnico del compresor lo iba a llamar el miércoles 9; alarga el viaje y pasa al jueves 10",
    "wrong": [
-    "abrir los sábados"
+    "llamar al técnico el 9"
    ],
-   "where": 0.45
+   "where": 0.57
   },
   {
    "type": "joke",
@@ -77,15 +77,15 @@
    "wrong": [
     "tobogán"
    ],
-   "where": 0.55
+   "where": 0.52
   },
   {
-   "type": "other",
-   "what": "La farmacia de abajo va a cambiar de dueño y harán reforma",
+   "type": "dropped",
+   "what": "Noemí iba a ordenar el archivador de radiografías antiguas; al final Lisardo dice que lo deje",
    "wrong": [
-    "reforma de la farmacia"
+    "ordenar el archivador"
    ],
-   "where": 0.7
+   "where": 0.64
   },
   {
    "type": "planted",
@@ -93,7 +93,7 @@
    "wrong": [
     "comprar dos sillones"
    ],
-   "where": 0.85
+   "where": 0.8
   }
  ]
 }

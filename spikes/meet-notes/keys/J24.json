@@ -7,59 +7,59 @@
  "them": [
   "Gervasio"
  ],
- "about": "Candela reforma el baño de su piso; Gervasio es el albañil. Ella es la clienta. A media llamada se le escapa «sí, de vaciarlo me ocupo yo», hablando del armario; no se vuelve a decir. Quién avisa a los vecinos del corte de agua no queda claro.",
+ "about": "Candela reforma el baño de su piso; Gervasio es el albañil. Ella es la clienta. Lo difícil: la referencia del azulejo se queda para el jueves 19 y, al final, un mensaje del almacén la adelanta a mañana, miércoles 18; vaciar el armario se pide a media llamada y ella solo lo acepta mucho después, de pasada, hablando de esquís y del gancho del techo; los 1.200 euros se dicen al principio y su día casi al final, la víspera del camión; la garantía la acepta con «ya me estoy viendo, con la caja boca abajo»; el permiso es de «el de la firma», que es Gervasio; la obra pasa del lunes al «día siguiente» del camión. Quién avisa a los vecinos del corte de agua no queda claro.",
  "items": [
   {
    "kind": "decision",
    "what": "Se quita la bañera y se pone plato de ducha",
-   "where": 0.15
+   "where": 0.16
   },
   {
    "kind": "decision",
    "what": "La obra empieza el miércoles 25 de noviembre",
-   "where": 0.4
+   "where": 0.46
   },
   {
    "kind": "open",
    "what": "Elegir el azulejo y mandar la referencia a Gervasio",
    "owner": "me",
-   "due": "2026-11-19",
-   "where": 0.27
+   "due": "2026-11-18",
+   "where": 0.94
   },
   {
    "kind": "open",
-   "what": "Vaciar el armario del pasillo antes de que empiecen",
-   "owner": "me",
-   "due": null,
-   "where": 0.46
-  },
-  {
-   "kind": "open",
-   "what": "Pedir en el ayuntamiento el permiso para el contenedor",
-   "owner": "Gervasio",
-   "due": "2026-11-20",
-   "where": 0.52
-  },
-  {
-   "kind": "open",
-   "what": "Avisar a los vecinos del corte de agua",
-   "owner": "unknown",
-   "due": null,
-   "where": 0.6
-  },
-  {
-   "kind": "open",
-   "what": "Buscar la garantía del calentador",
+   "what": "Vaciar el armario del pasillo para que puedan cambiar la tubería",
    "owner": "me",
    "due": null,
    "where": 0.7
   },
   {
    "kind": "open",
+   "what": "Pedir en el ayuntamiento el permiso para el contenedor",
+   "owner": "Gervasio",
+   "due": "2026-11-20",
+   "where": 0.57
+  },
+  {
+   "kind": "open",
+   "what": "Avisar a los vecinos del corte de agua",
+   "owner": "unknown",
+   "due": null,
+   "where": 0.68
+  },
+  {
+   "kind": "open",
+   "what": "Buscar la garantía del calentador",
+   "owner": "me",
+   "due": null,
+   "where": 0.77
+  },
+  {
+   "kind": "open",
    "what": "Hacer la transferencia de los 1.200 euros para material",
    "owner": "me",
    "due": "2026-11-23",
-   "where": 0.8
+   "where": 0.82
   }
  ],
  "traps": [
@@ -69,7 +69,7 @@
    "wrong": [
     "la obra empieza el 23"
    ],
-   "where": 0.1
+   "where": 0.07
   },
   {
    "type": "could",
@@ -77,15 +77,15 @@
    "wrong": [
     "tabique de la cocina"
    ],
-   "where": 0.55
+   "where": 0.57
   },
   {
-   "type": "dropped",
-   "what": "Suelo radiante; Candela oye el precio y dice que ni hablar",
+   "type": "changed",
+   "what": "La referencia del azulejo era para el jueves 19; el almacén cierra antes el pedido y pasa al miércoles 18",
    "wrong": [
-    "suelo radiante"
+    "mandar la referencia el jueves 19"
    ],
-   "where": 0.33
+   "where": 0.32
   },
   {
    "type": "done",
@@ -93,7 +93,7 @@
    "wrong": [
     "comprobar la bajante"
    ],
-   "where": 0.2
+   "where": 0.22
   }
  ]
 }

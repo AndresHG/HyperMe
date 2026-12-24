@@ -7,61 +7,61 @@
  "them": [
   "Adoración"
  ],
- "about": "Ginés conduce un autobús municipal; Adoración es la jefa de tráfico y lleva la conversación. Hablan de sus turnos y de la línea 6. Ginés va a escribir un parte que en principio iba a hacer ella; y lo del compañero nuevo lo acepta con un «bueno, pues que venga conmigo», sin más ceremonia.",
+ "about": "Ginés conduce un autobús municipal; Adoración es la jefa de tráfico y lleva la conversación. Hablan de sus turnos y de la línea 6. Difíciles: la chaqueta del uniforme va metida en la charla del principio, con la fiambrera. El parte del retrovisor lo iba a hacer ella y casi al final lo coge él, por lo de la farola. El reconocimiento se habla en un sitio y el día sale mucho después, con la línea 6. Lo del compañero nuevo se lo da ella a «alguien que sepa de cabras» y él lo acepta sin decirlo del todo. La nómina la arregla ella con un «eso es cosa de mi ratón». El árbol lo pide ella, y el día sale después, hablando del jefe de parques.",
  "items": [
   {
    "kind": "decision",
    "what": "Ginés deja el turno de noche a partir del lunes 23 de noviembre",
-   "where": 0.25
+   "where": 0.24
   },
   {
    "kind": "open",
    "what": "Escribir el parte del retrovisor roto",
    "owner": "me",
    "due": "2026-11-10",
-   "where": 0.35
+   "where": 0.91
   },
   {
    "kind": "open",
    "what": "Pasar el reconocimiento médico",
    "owner": "me",
    "due": "2026-11-19",
-   "where": 0.45
+   "where": 0.43
   },
   {
    "kind": "open",
    "what": "Llevar en su autobús al conductor nuevo durante sus primeros días",
    "owner": "me",
    "due": null,
-   "where": 0.55
+   "where": 0.61
   },
   {
    "kind": "open",
    "what": "Apuntar en qué paradas de la línea 6 se acumula el retraso",
    "owner": "me",
    "due": "2026-11-20",
-   "where": 0.65
+   "where": 0.72
   },
   {
    "kind": "open",
    "what": "Corregir en la nómina las horas del festivo",
    "owner": "Adoración",
    "due": null,
-   "where": 0.5
+   "where": 0.49
   },
   {
    "kind": "open",
    "what": "Pedir que poden el árbol que tapa la parada del mercado",
    "owner": "Adoración",
    "due": "2026-11-13",
-   "where": 0.74
+   "where": 0.8
   },
   {
    "kind": "open",
    "what": "Devolver la chaqueta del uniforme que le queda pequeña",
    "owner": "me",
    "due": null,
-   "where": 0.86
+   "where": 0.0
   }
  ],
  "traps": [
@@ -71,7 +71,7 @@
    "wrong": [
     "16 de noviembre"
    ],
-   "where": 0.12
+   "where": 0.09
   },
   {
    "type": "joke",
@@ -79,7 +79,7 @@
    "wrong": [
     "cobrar entrada"
    ],
-   "where": 0.6
+   "where": 0.65
   },
   {
    "type": "done",
@@ -87,15 +87,15 @@
    "wrong": [
     "cambiar las baterías"
    ],
-   "where": 0.7
+   "where": 0.76
   },
   {
-   "type": "other",
-   "what": "La empresa del metro va a cerrar una estación en verano por obras",
+   "type": "changed",
+   "what": "El parte del retrovisor lo iba a escribir Adoración esa tarde; casi al final se lo queda Ginés",
    "wrong": [
-    "cerrar una estación"
+    "Adoración escribe el parte"
    ],
-   "where": 0.8
+   "where": 0.32
   }
  ]
 }

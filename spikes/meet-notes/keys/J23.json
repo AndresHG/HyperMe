@@ -10,45 +10,45 @@
   "Damián",
   "Eloína"
  ],
- "about": "Visitación es técnica de obras de un ayuntamiento pequeño; Arsenio es el concejal, Tecla la arquitecta, Damián el encargado de la empresa y Eloína habla por los comerciantes. Siguen la obra de la plaza. Arsenio encarga a Damián el plano de desvíos, pero al hablarlo lo asume Visitación; el certificado lo acepta ella con dos palabras.",
+ "about": "Visitación es técnica de obras de un ayuntamiento pequeño; Arsenio es el concejal, Tecla la arquitecta, Damián el encargado de la empresa y Eloína habla por los comerciantes. Siguen la obra de la plaza. Lo difícil: el plano lo acepta Damián al principio y casi al final se lo quita Visitación («lo de los coches»), para el mismo día 18; la firma se pide a «la técnica», y su día sale mucho después, en medio de la Navidad: la víspera del martes; el desagüe lo acepta ella con «ya, ya, me toca», por las botas verdes del alcantarillado; lo del poste lo dice en una vuelta larga sobre la musiquita de espera; las vallas son del «del casco de las palomas», que es Damián, y la brigada que ofrece ella no hace falta; el tono lo toma Tecla sin decir que lo elige ella; la parada cambia del 21 al 14, y el día de la vuelta sale mientras hablan del desagüe.",
  "items": [
   {
    "kind": "decision",
    "what": "Los bancos serán de piedra y no de madera",
-   "where": 0.2
+   "where": 0.19
   },
   {
    "kind": "decision",
    "what": "Durante la campaña de Navidad la obra para, del 14 de diciembre al 7 de enero",
-   "where": 0.62
+   "where": 0.74
   },
   {
    "kind": "open",
    "what": "Dibujar el plano de los desvíos de tráfico",
    "owner": "me",
    "due": "2026-11-18",
-   "where": 0.3
+   "where": 0.9
   },
   {
    "kind": "open",
    "what": "Dar a los comerciantes un teléfono para las urgencias de la obra",
    "owner": "me",
    "due": null,
-   "where": 0.42
+   "where": 0.44
   },
   {
    "kind": "open",
    "what": "Reponer las vallas que tiró el viento",
    "owner": "Damián",
    "due": "2026-11-13",
-   "where": 0.36
+   "where": 0.39
   },
   {
    "kind": "open",
    "what": "Firmar la certificación de octubre",
    "owner": "me",
    "due": "2026-11-16",
-   "where": 0.5
+   "where": 0.65
   },
   {
    "kind": "open",
@@ -62,14 +62,14 @@
    "what": "Elegir el tono de la piedra con las muestras",
    "owner": "Tecla",
    "due": null,
-   "where": 0.24
+   "where": 0.23
   },
   {
    "kind": "open",
    "what": "Pedir a la compañía eléctrica que retire el poste viejo",
    "owner": "me",
    "due": null,
-   "where": 0.82
+   "where": 0.8
   }
  ],
  "traps": [
@@ -79,15 +79,15 @@
    "wrong": [
     "parar el 21 de diciembre"
    ],
-   "where": 0.15
+   "where": 0.1
   },
   {
-   "type": "could",
-   "what": "Con dinero de sobra, algún año se podría hacer una fuente",
+   "type": "changed",
+   "what": "El plano de los desvíos lo iba a dibujar Damián; casi al final se lo queda Visitación",
    "wrong": [
-    "hacer una fuente"
+    "Damián dibuja el plano"
    ],
-   "where": 0.46
+   "where": 0.3
   },
   {
    "type": "done",
@@ -95,7 +95,7 @@
    "wrong": [
     "retirar los adoquines"
    ],
-   "where": 0.27
+   "where": 0.25
   },
   {
    "type": "other",
@@ -103,7 +103,7 @@
    "wrong": [
     "asfaltar la carretera"
    ],
-   "where": 0.87
+   "where": 0.84
   },
   {
    "type": "planted",

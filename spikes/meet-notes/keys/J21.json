@@ -8,69 +8,70 @@
   "Crisanto",
   "Leire"
  ],
- "about": "Hortensia es madre y vocal de la asociación de familias de un colegio; Crisanto la preside y Leire es la jefa de estudios. Preparan la fiesta de invierno. Hortensia dice «venga, eso va conmigo» a lo de los permisos cuando ya están con otro asunto.",
+ "about": "Hortensia es madre y vocal de la asociación de familias de un colegio; Crisanto la preside y Leire es la jefa de estudios. Preparan la fiesta de invierno. Difíciles: el precio del bizcocho se lo dan a ella por «tú que pasas por delante», y el día sale mucho después, hablando del mensaje. Los permisos los acepta con un «venga, eso va conmigo» cuando ya están con la oveja. El mensaje lo acepta con un «me estáis mirando a mí». La caja con cambio la iba a llevar Crisanto y casi al final se la queda ella. Lo de las mesas lo coge Leire después de la boda del conserje, que es Ramiro. Lo de los libros lo acuerdan los tres con un «estamos los tres con Plutón».",
  "items": [
   {
    "kind": "decision",
    "what": "La fiesta será en el gimnasio y no en el patio",
-   "where": 0.18
+   "where": 0.13
   },
   {
    "kind": "decision",
    "what": "Lo que se saque irá a renovar los libros de la biblioteca del colegio",
-   "where": 0.8
+   "where": 0.84
   },
   {
    "kind": "open",
    "what": "Pedir a la panadería del barrio precio para doscientas raciones de bizcocho",
    "owner": "me",
    "due": "2026-11-10",
-   "where": 0.3
+   "where": 0.27
   },
   {
    "kind": "open",
    "what": "Recoger las autorizaciones para hacer fotos",
    "owner": "me",
    "due": null,
-   "where": 0.44
+   "where": 0.49
   },
   {
    "kind": "open",
    "what": "Preguntar al conserje cuántas mesas plegables hay",
    "owner": "Leire",
    "due": "2026-11-05",
-   "where": 0.38
+   "where": 0.44
   },
   {
    "kind": "open",
    "what": "Buscar quien preste un equipo de sonido",
    "owner": "unknown",
    "due": null,
-   "where": 0.55
+   "where": 0.6
   },
   {
    "kind": "open",
    "what": "Escribir el mensaje para pedir voluntarios a las familias",
    "owner": "me",
    "due": "2026-11-06",
-   "where": 0.65
+   "where": 0.69
   },
   {
    "kind": "open",
    "what": "Llevar la caja con cambio el día de la fiesta",
    "owner": "me",
    "due": null,
-   "where": 0.73
+   "where": 0.87
   }
  ],
  "traps": [
   {
-   "type": "could",
-   "what": "Podría venir un mago, conocen a uno; ahí se queda",
+   "type": "dropped",
+   "what": "Hortensia iba a llamar a un mago; al despedirse lo retira",
    "wrong": [
+    "llamar al mago",
     "contratar a un mago"
    ],
-   "where": 0.34
+   "where": 0.96
   },
   {
    "type": "dropped",
@@ -78,7 +79,7 @@
    "wrong": [
     "rifa"
    ],
-   "where": 0.5
+   "where": 0.51
   },
   {
    "type": "joke",
@@ -86,7 +87,7 @@
    "wrong": [
     "vestirse de muñeco de nieve"
    ],
-   "where": 0.6
+   "where": 0.64
   },
   {
    "type": "done",
@@ -94,15 +95,15 @@
    "wrong": [
     "avisar al ayuntamiento"
    ],
-   "where": 0.24
+   "where": 0.19
   },
   {
-   "type": "other",
-   "what": "El colegio de al lado va a organizar un mercadillo; lo lleva su propia asociación",
+   "type": "changed",
+   "what": "La caja con el cambio la iba a llevar Crisanto; casi al final pasa a Hortensia",
    "wrong": [
-    "mercadillo"
+    "Crisanto lleva el cambio"
    ],
-   "where": 0.88
+   "where": 0.76
   }
  ]
 }

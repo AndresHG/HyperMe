@@ -8,68 +8,68 @@
   "Beatrix",
   "Rufus"
  ],
- "about": "Lysander is stage manager of an amateur theatre group; Beatrix directs and Rufus builds the sets. Three weeks before they open. Rufus offers to borrow the sofa, then his van fails him and Lysander says he'll do it. Nobody ends up with the programme notes.",
+ "about": "Lysander is stage manager of an amateur theatre group; Beatrix directs and Rufus builds the sets. Three weeks before they open. Hard ones: Rufus is to fetch the sofa in his van, and near the end the van fails and Lysander takes it with 'I finish at two on a Tuesday'; the staircase goes from Monday to the Friday, long after; the tape is his by 'who's always down on his hands and knees?'; the name for the lights is due at the next run, whose day was said in the first minutes; the cut is Beatrix's, 'me and the big scissors', after he offers to do it. The dog is first let in for a try and taken back in the goodbyes, as 'the basket'. Nobody ends up with the programme notes.",
  "items": [
   {
    "kind": "decision",
    "what": "The interval comes after the second act, not the first",
-   "where": 0.2
+   "where": 0.17
   },
   {
    "kind": "open",
    "what": "Collect the green sofa from the charity shop",
    "owner": "me",
    "due": "2026-10-27",
-   "where": 0.35
+   "where": 0.86
   },
   {
    "kind": "open",
    "what": "Mark the furniture positions on the floor with tape",
    "owner": "me",
    "due": null,
-   "where": 0.42
+   "where": 0.36
   },
   {
    "kind": "open",
    "what": "Finish painting the staircase",
    "owner": "Rufus",
    "due": "2026-10-30",
-   "where": 0.28
+   "where": 0.6
   },
   {
    "kind": "open",
    "what": "Write the actors' notes for the programme",
    "owner": "unknown",
    "due": null,
-   "where": 0.55
+   "where": 0.49
   },
   {
    "kind": "open",
    "what": "Find somebody to work the lights on the Saturday",
    "owner": "me",
    "due": "2026-10-28",
-   "where": 0.62
+   "where": 0.66
   },
   {
    "kind": "open",
    "what": "Cut the letter scene by two pages",
    "owner": "Beatrix",
    "due": "2026-10-23",
-   "where": 0.48
+   "where": 0.45
   },
   {
    "kind": "open",
    "what": "Ask the hall for the fire exit rules in writing",
    "owner": "me",
    "due": null,
-   "where": 0.74
+   "where": 0.73
   },
   {
    "kind": "open",
    "what": "Test the telephone sound from the back row",
    "owner": "me",
    "due": null,
-   "where": 0.9
+   "where": 0.92
   }
  ],
  "traps": [
@@ -79,23 +79,23 @@
    "wrong": [
     "staircase by 26 October"
    ],
-   "where": 0.12
+   "where": 0.1
   },
   {
-   "type": "could",
-   "what": "They might take the play to the coast next summer, somebody says, and somebody says maybe",
+   "type": "changed",
+   "what": "Rufus is going to fetch the sofa in his van; the van fails its test and Lysander does it",
    "wrong": [
-    "take the play to the coast"
+    "Rufus collects the sofa"
    ],
-   "where": 0.68
+   "where": 0.24
   },
   {
    "type": "dropped",
-   "what": "A real dog on stage; Beatrix says no after the last one",
+   "what": "A real dog on stage: Beatrix lets Rufus bring him on Monday to try, and in the goodbyes says no, 'the basket, no, I can't'",
    "wrong": [
     "real dog"
    ],
-   "where": 0.38
+   "where": 0.28
   },
   {
    "type": "joke",
@@ -103,7 +103,7 @@
    "wrong": [
     "nail the shoes"
    ],
-   "where": 0.45
+   "where": 0.38
   },
   {
    "type": "other",
@@ -111,7 +111,7 @@
    "wrong": [
     "replace the boiler"
    ],
-   "where": 0.8
+   "where": 0.78
   }
  ]
 }

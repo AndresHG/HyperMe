@@ -7,7 +7,7 @@
  "them": [
   "Cayetano"
  ],
- "about": "Remedios preside una comunidad de vecinos; Cayetano es el administrador de la finca. Preparan la junta y hablan del tejado y del ascensor. Lo de las llaves del cuarto de contadores ella lo acepta de pasada, con un «vale, me lo quedo», en mitad de otra cosa; lo de la vecina del tercero empieza siendo cosa de Cayetano y acaba en ella.",
+ "about": "Remedios preside una comunidad de vecinos; Cayetano es el administrador de la finca. Preparan la junta y hablan del tejado y del ascensor. Difíciles: el segundo presupuesto lo acepta ella sin decirlo, porque es quien conoce al otro tejador, y la fecha sale mucho después, hablando de la convocatoria. Lo de la vecina del tercero queda primero en Cayetano y casi al final, con la lista de los avisos, se lo queda ella. Las llaves van en un turno largo sobre el contador, dichas a «tú, que pasas por el mercado», y ella dice que sí de pasada. El salón lo acepta con un «pues quién lo va a ver». La junta: el día en un sitio y la hora en otro. La convocatoria: él dice que la hace, y el viernes sale mucho después.",
  "items": [
   {
    "kind": "decision",
@@ -17,7 +17,7 @@
   {
    "kind": "decision",
    "what": "La junta será el jueves 22 de octubre a las siete y media de la tarde",
-   "where": 0.55
+   "where": 0.7
   },
   {
    "kind": "open",
@@ -31,21 +31,21 @@
    "what": "Hablar con la vecina del tercero por la humedad de su techo",
    "owner": "me",
    "due": null,
-   "where": 0.4
+   "where": 0.82
   },
   {
    "kind": "open",
    "what": "Mandar la convocatoria de la junta con el orden del día",
    "owner": "Cayetano",
    "due": "2026-10-09",
-   "where": 0.58
+   "where": 0.52
   },
   {
    "kind": "open",
    "what": "Recoger las llaves del cuarto de contadores en casa del portero jubilado",
    "owner": "me",
    "due": null,
-   "where": 0.66
+   "where": 0.64
   },
   {
    "kind": "open",
@@ -59,14 +59,14 @@
    "what": "Pasar a Cayetano la lista de los vecinos que quieren recibir los avisos en papel",
    "owner": "me",
    "due": "2026-10-07",
-   "where": 0.82
+   "where": 0.85
   },
   {
    "kind": "open",
    "what": "Reservar el salón de la parroquia para la junta",
    "owner": "me",
    "due": "2026-10-06",
-   "where": 0.62
+   "where": 0.58
   }
  ],
  "traps": [
@@ -76,23 +76,23 @@
    "wrong": [
     "15 de octubre"
    ],
-   "where": 0.12
+   "where": 0.47
   },
   {
-   "type": "could",
-   "what": "Algún día se podrían poner placas solares en la azotea, dicen los dos, sin más",
+   "type": "changed",
+   "what": "Lo de la humedad de la vecina del tercero se lo queda primero Cayetano, que irá una tarde; al final va Remedios",
    "wrong": [
-    "placas solares"
+    "Cayetano hablará con la vecina"
    ],
-   "where": 0.35
+   "where": 0.42
   },
   {
    "type": "dropped",
-   "what": "Cambiar de empresa de limpieza; Remedios dice que no, que están contentos",
+   "what": "Remedios iba a comprar un candado para la puerta de la azotea; al despedirse lo retira, porque ya hay cerrojo",
    "wrong": [
-    "cambiar de empresa de limpieza"
+    "comprar un candado"
    ],
-   "where": 0.7
+   "where": 0.34
   },
   {
    "type": "joke",
@@ -100,7 +100,7 @@
    "wrong": [
     "alquilar el ascensor"
    ],
-   "where": 0.76
+   "where": 0.77
   },
   {
    "type": "planted",

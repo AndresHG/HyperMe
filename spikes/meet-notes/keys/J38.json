@@ -7,17 +7,17 @@
  "them": [
   "Ambrose"
  ],
- "about": "Lucinda works in a second-hand bookshop; Ambrose owns it and leads the talk. The run-up to Christmas and a leaking corner. The bucket corner is spoken of twice: first he says he will move the atlases, later his back hurts and she says she'll do it. Who feeds the shop's stray cat over the holidays is not settled.",
+ "about": "Lucinda works in a second-hand bookshop; Ambrose owns it and leads the talk, lying on his kitchen floor with a bad back. The run-up to Christmas and a leaking corner. Hard items: the atlases are first his ('I'll come in and shift them'); nine minutes later he cannot get up and she takes them with 'which of us is standing up?'; the hotel's cookbooks are agreed by 'I've got the good boxes put by', for the 9th, and near the end the driver comes on Monday the 7th instead; the window is agreed because he does not shout; the annuals go to 'the legible pencil', hers. His: the roofer is 'my ghost', after she offers to ring, and the Friday comes minutes later, among the post. The price of the paperbacks is three pounds at first and is brought down to two minutes later, after he has turned over. Who feeds the shop's stray cat over the holidays is not settled.",
  "items": [
   {
    "kind": "decision",
    "what": "The shop stays open until eight on Thursdays until Christmas",
-   "where": 0.2
+   "where": 0.22
   },
   {
    "kind": "decision",
    "what": "Paperbacks go to two pounds each",
-   "where": 0.38
+   "where": 0.4
   },
   {
    "kind": "open",
@@ -31,35 +31,35 @@
    "what": "Ring the roofer again",
    "owner": "Ambrose",
    "due": "2026-12-04",
-   "where": 0.28
+   "where": 0.29
   },
   {
    "kind": "open",
    "what": "Pack the order of old cookbooks for the hotel",
    "owner": "me",
-   "due": "2026-12-09",
-   "where": 0.45
+   "due": "2026-12-07",
+   "where": 0.51
   },
   {
    "kind": "open",
    "what": "Feed the stray cat while the shop is shut",
    "owner": "unknown",
    "due": null,
-   "where": 0.7
+   "where": 0.72
   },
   {
    "kind": "open",
    "what": "Make a window display of winter stories",
    "owner": "me",
    "due": null,
-   "where": 0.54
+   "where": 0.56
   },
   {
    "kind": "open",
    "what": "Price the box of children's annuals that came in",
    "owner": "me",
    "due": null,
-   "where": 0.84
+   "where": 0.82
   }
  ],
  "traps": [
@@ -69,15 +69,15 @@
    "wrong": [
     "three pounds"
    ],
-   "where": 0.12
+   "where": 0.11
   },
   {
-   "type": "could",
-   "what": "They could have an author in to read some evening, he says, and she says that would be fun",
+   "type": "changed",
+   "what": "The cookbooks are first to be packed for Wednesday 9 December; the driver changes his day and it is Monday the 7th",
    "wrong": [
-    "author evening"
+    "9 December"
    ],
-   "where": 0.5
+   "where": 0.52
   },
   {
    "type": "done",
@@ -85,7 +85,7 @@
    "wrong": [
     "send back the receipt rolls"
    ],
-   "where": 0.33
+   "where": 0.34
   },
   {
    "type": "planted",
@@ -93,7 +93,7 @@
    "wrong": [
     "pay rise"
    ],
-   "where": 0.9
+   "where": 0.87
   }
  ]
 }

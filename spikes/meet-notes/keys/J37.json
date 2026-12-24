@@ -8,24 +8,24 @@
   "Quentin",
   "Nell"
  ],
- "about": "Esmeralda is a caterer; Quentin and Nell are getting married on 16 January and have hired her. She is the supplier. The high chairs come up in a story about cousins and she says 'I've got those, they'll be on the van', and that is all that is said of them.",
+ "about": "Esmeralda is a caterer; Quentin and Nell are getting married on 16 January and have hired her. She is the supplier. Hard items: the three menus are for Friday the 27th, and near the end, because the couple will be away with no signal, they move to Monday the 30th; the high chairs come up in a story about cousins and she says 'I've got those, they'll be on the van', and that is all that is said of them; the visit to the kitchen is only 'I go by my own eyes and a tape measure', and its day comes minutes later, inside a tale about her nephew. The list of allergies: Esmeralda and Quentin both offer to ring round, Nell keeps it ('it's my spreadsheet'), and its date comes in the middle of the talk about the cake. The question for the band goes to 'the gentleman who sits next to the accordion', who is Quentin.",
  "items": [
   {
    "kind": "decision",
    "what": "Dinner is served at the tables, not as a buffet",
-   "where": 0.22
+   "where": 0.23
   },
   {
    "kind": "decision",
    "what": "The cake is lemon",
-   "where": 0.6
+   "where": 0.62
   },
   {
    "kind": "open",
    "what": "Send the couple three menus to choose from",
    "owner": "me",
-   "due": "2026-11-27",
-   "where": 0.3
+   "due": "2026-11-30",
+   "where": 0.91
   },
   {
    "kind": "open",
@@ -39,7 +39,7 @@
    "what": "Bring two high chairs on the day",
    "owner": "me",
    "due": null,
-   "where": 0.5
+   "where": 0.49
   },
   {
    "kind": "open",
@@ -53,14 +53,14 @@
    "what": "Ask the band what time they want to eat",
    "owner": "Quentin",
    "due": null,
-   "where": 0.7
+   "where": 0.76
   },
   {
    "kind": "open",
    "what": "Work out the price of a late-night snack",
    "owner": "me",
    "due": null,
-   "where": 0.78
+   "where": 0.84
   }
  ],
  "traps": [
@@ -70,7 +70,7 @@
    "wrong": [
     "110 guests"
    ],
-   "where": 0.1
+   "where": 0.08
   },
   {
    "type": "dropped",
@@ -78,7 +78,7 @@
    "wrong": [
     "ice sculpture"
    ],
-   "where": 0.36
+   "where": 0.34
   },
   {
    "type": "joke",
@@ -86,7 +86,7 @@
    "wrong": [
     "vows on the napkins"
    ],
-   "where": 0.65
+   "where": 0.69
   },
   {
    "type": "done",
@@ -94,15 +94,15 @@
    "wrong": [
     "pay the deposit"
    ],
-   "where": 0.16
+   "where": 0.14
   },
   {
-   "type": "other",
-   "what": "Nell's sister is going to sew the dress for the flower girl; she is not on the call",
+   "type": "changed",
+   "what": "The three menus are first promised for Friday 27 November; the couple will be away and it moves to Monday the 30th",
    "wrong": [
-    "sew the dress"
+    "Friday 27 November"
    ],
-   "where": 0.86
+   "where": 0.32
   }
  ]
 }

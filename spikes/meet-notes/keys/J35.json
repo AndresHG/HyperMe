@@ -10,7 +10,7 @@
   "Tobiah",
   "Ingrid"
  ],
- "about": "Delphine organises the volunteers at a food bank; Roderick chairs it, Maeve runs the stores, Tobiah drives and Ingrid does the books. Planning for December. Tobiah is asked to collect the freezer thermometers and Delphine takes it as she passes the shop; she also says 'me, probably... no, yes, me' about the rota for the 23rd. Who thanks the supermarket stays open.",
+ "about": "Delphine organises the volunteers at a food bank; Roderick chairs it, Maeve runs the stores, Tobiah drives and Ingrid does the books. Planning for December. Hard items: the rota for the 23rd is hers ('it's me, probably') for the 27th, and near the end, because of a coach trip, it moves to Wednesday the 25th; the thermometers look like Tobiah's and she takes them by saying that her bus goes from outside the shop; the six calls are agreed with 'they'd know me, yeah', and their date comes minutes later, among the new helpers; the lesson for the new helpers is buried in the goodbyes, in a turn about a television programme. Maeve's tins: Tobiah offers, she refuses, and the day comes later, in the middle of the freezer talk. The cost of the van goes to 'the lady who has the carrier bag', Ingrid, after Delphine offers. Who thanks the supermarket stays open.",
  "items": [
   {
    "kind": "decision",
@@ -21,67 +21,67 @@
    "kind": "open",
    "what": "Make the volunteer rota for 23 December",
    "owner": "me",
-   "due": "2026-11-27",
-   "where": 0.3
+   "due": "2026-11-25",
+   "where": 0.86
   },
   {
    "kind": "open",
    "what": "Pick up two freezer thermometers",
    "owner": "me",
    "due": null,
-   "where": 0.4
+   "where": 0.39
   },
   {
    "kind": "open",
    "what": "Throw out the tins past their date",
    "owner": "Maeve",
    "due": "2026-11-13",
-   "where": 0.25
+   "where": 0.36
   },
   {
    "kind": "open",
    "what": "Phone the six volunteers who stopped coming",
    "owner": "me",
    "due": "2026-11-20",
-   "where": 0.5
+   "where": 0.52
   },
   {
    "kind": "open",
    "what": "Send the thank-you card to the supermarket",
    "owner": "unknown",
    "due": null,
-   "where": 0.6
+   "where": 0.61
   },
   {
    "kind": "open",
    "what": "Work out what the van costs a month",
    "owner": "Ingrid",
    "due": null,
-   "where": 0.56
+   "where": 0.57
   },
   {
    "kind": "open",
    "what": "Print bigger signs for the queue outside",
    "owner": "me",
    "due": null,
-   "where": 0.7
+   "where": 0.68
   },
   {
    "kind": "open",
    "what": "Show the new helpers how to pack a parcel",
    "owner": "me",
    "due": "2026-11-17",
-   "where": 0.8
+   "where": 0.95
   }
  ],
  "traps": [
   {
-   "type": "could",
-   "what": "Hot soup on Fridays could be nice, says Maeve; it floats away",
+   "type": "changed",
+   "what": "The rota for the 23rd is first promised for Friday 27 November; near the end it moves to Wednesday the 25th, before the coach leaves",
    "wrong": [
-    "hot soup"
+    "27 November"
    ],
-   "where": 0.35
+   "where": 0.3
   },
   {
    "type": "dropped",
@@ -89,7 +89,7 @@
    "wrong": [
     "open on Sundays"
    ],
-   "where": 0.45
+   "where": 0.42
   },
   {
    "type": "joke",
@@ -97,7 +97,7 @@
    "wrong": [
     "sleigh bells"
    ],
-   "where": 0.65
+   "where": 0.63
   },
   {
    "type": "other",
@@ -105,7 +105,7 @@
    "wrong": [
     "rebuild the porch"
    ],
-   "where": 0.75
+   "where": 0.7
   },
   {
    "type": "planted",
@@ -113,7 +113,7 @@
    "wrong": [
     "pledged 5,000"
    ],
-   "where": 0.88
+   "where": 0.8
   }
  ]
 }

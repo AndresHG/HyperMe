@@ -7,59 +7,59 @@
  "them": [
   "Maitane"
  ],
- "about": "Odón tiene una ferretería y ha encargado un programa para llevar las existencias; Maitane lo desarrolla. Él es el cliente. La lista de proveedores la promete él al principio sin decir cuándo, y la fecha sale mucho más tarde, hablando de otra cosa.",
+ "about": "Odón tiene una ferretería y ha encargado un programa para llevar las existencias; Maitane lo desarrolla. Él es el cliente. Difíciles: la lista de proveedores la acepta él al principio sin decirlo del todo, y la fecha sale mucho más tarde, hablando de otra cosa. La semana de apuntar lo que se agota se la da primero a su dependiente y casi al final se la queda él. El lector de códigos lo acepta por «quedar en paz» con el de la tienda. Lo de enseñar el programa al dependiente se dice en un sitio y el día sale en medio de las copias. Lo de las tildes pasa del lunes al jueves mucho después, llamándolo «lo de don Fermín». El coste de las copias lo acepta ella con un «el número me toca a mí».",
  "items": [
   {
    "kind": "decision",
    "what": "La primera versión sale sin facturación, solo con existencias y pedidos",
-   "where": 0.28
+   "where": 0.23
   },
   {
    "kind": "decision",
    "what": "Los tornillos se cuentan por cajas, no por unidades",
-   "where": 0.42
+   "where": 0.35
   },
   {
    "kind": "open",
    "what": "Mandar a Maitane la lista de proveedores con sus códigos",
    "owner": "me",
    "due": "2026-11-03",
-   "where": 0.2
+   "where": 0.17
   },
   {
    "kind": "open",
    "what": "Apuntar durante una semana qué artículos se agotan",
    "owner": "me",
    "due": null,
-   "where": 0.5
+   "where": 0.85
   },
   {
    "kind": "open",
    "what": "Arreglar que la búsqueda no encuentra las palabras con tilde",
    "owner": "Maitane",
    "due": "2026-11-05",
-   "where": 0.35
+   "where": 0.7
   },
   {
    "kind": "open",
    "what": "Comprar un lector de códigos de barras para el mostrador",
    "owner": "me",
    "due": null,
-   "where": 0.63
+   "where": 0.67
   },
   {
    "kind": "open",
    "what": "Enseñar el programa a su dependiente y anotar lo que no entienda",
    "owner": "me",
    "due": "2026-11-13",
-   "where": 0.75
+   "where": 0.84
   },
   {
    "kind": "open",
    "what": "Pasar a Odón el coste de tener las copias de seguridad fuera",
    "owner": "Maitane",
    "due": null,
-   "where": 0.84
+   "where": 0.91
   }
  ],
  "traps": [
@@ -69,15 +69,16 @@
    "wrong": [
     "tildes el 2 de noviembre"
    ],
-   "where": 0.15
+   "where": 0.11
   },
   {
-   "type": "dropped",
-   "what": "Una tienda en línea; Odón dice que sus clientes vienen por el consejo y que no",
+   "type": "changed",
+   "what": "Apuntar una semana lo que se agota se lo encarga primero a su dependiente, Yeray; al final lo hace Odón",
    "wrong": [
-    "tienda en línea"
+    "lo apunta Yeray",
+    "lo apunta el dependiente"
    ],
-   "where": 0.46
+   "where": 0.52
   },
   {
    "type": "joke",
@@ -85,7 +86,7 @@
    "wrong": [
     "riña a los clientes"
    ],
-   "where": 0.57
+   "where": 0.61
   },
   {
    "type": "planted",
@@ -93,7 +94,7 @@
    "wrong": [
     "cuota mensual de noventa euros"
    ],
-   "where": 0.68
+   "where": 0.75
   }
  ]
 }

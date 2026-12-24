@@ -7,31 +7,31 @@
  "them": [
   "Dorotea"
  ],
- "about": "Modesto tiene una zapatería y Dorotea es su dependienta. Hablan de los últimos días antes de Navidad y de las rebajas. Él se queda con el escaparate con un «quita, quita, ya me pongo yo», cuando ella se estaba ofreciendo.",
+ "about": "Modesto tiene una zapatería y Dorotea es su dependienta. Hablan de los últimos días antes de Navidad y de las rebajas. Lo difícil: él se queda con el escaparate («quita, quita, ya me pongo yo») para el jueves 17 y mucho después, como «lo de la seta», lo pasa al viernes 18; el datáfono se cuenta en un sitio y su día sale en otro, mezclado con la seta; las plantillas las acepta con «ya me sé yo la conversación»; contar los pares sueltos lo ofrece él y se lo queda ella («al perro ese le hablo yo»); llamar a la clienta sorda le toca a ella porque a él no le entiende. Él iba a hablar con Encarna de coger a su sobrina para envolver, y casi al final lo retira: «lo de la muchacha, déjalo».",
  "items": [
   {
    "kind": "decision",
    "what": "El domingo 20 se abre solo por la mañana",
-   "where": 0.2
+   "where": 0.15
   },
   {
    "kind": "decision",
    "what": "Las botas de niño no entran en las rebajas",
-   "where": 0.6
+   "where": 0.56
   },
   {
    "kind": "open",
    "what": "Cambiar el escaparate",
    "owner": "me",
-   "due": "2026-12-17",
-   "where": 0.3
+   "due": "2026-12-18",
+   "where": 0.69
   },
   {
    "kind": "open",
    "what": "Pedir a la fábrica más plantillas de lana",
    "owner": "me",
    "due": null,
-   "where": 0.42
+   "where": 0.45
   },
   {
    "kind": "open",
@@ -45,31 +45,32 @@
    "what": "Arreglar el datáfono, que se queda sin línea",
    "owner": "me",
    "due": "2026-12-16",
-   "where": 0.52
+   "where": 0.68
   },
   {
    "kind": "open",
    "what": "Dar a Dorotea por escrito sus días libres de enero",
    "owner": "me",
    "due": null,
-   "where": 0.72
+   "where": 0.7
   },
   {
    "kind": "open",
    "what": "Llamar a la clienta que dejó unos zapatos para ensanchar",
    "owner": "Dorotea",
    "due": null,
-   "where": 0.8
+   "where": 0.84
   }
  ],
  "traps": [
   {
    "type": "dropped",
-   "what": "Contratar a alguien solo para envolver; Modesto dice que por cinco días no",
+   "what": "Contratar a la sobrina de Encarna solo para envolver: Modesto iba a decírselo a Encarna y al final lo retira",
    "wrong": [
-    "contratar a alguien"
+    "contratar a alguien",
+    "hablar con Encarna"
    ],
-   "where": 0.26
+   "where": 0.2
   },
   {
    "type": "joke",
@@ -77,7 +78,7 @@
    "wrong": [
     "zapato izquierdo"
    ],
-   "where": 0.4
+   "where": 0.39
   },
   {
    "type": "done",
@@ -85,15 +86,15 @@
    "wrong": [
     "poner las etiquetas"
    ],
-   "where": 0.56
+   "where": 0.53
   },
   {
-   "type": "other",
-   "what": "La tienda de telas de enfrente va a liquidar en enero porque se jubilan",
+   "type": "changed",
+   "what": "El escaparate iba a estar cambiado el jueves 17; pasa al viernes 18",
    "wrong": [
-    "liquidar"
+    "escaparate el jueves 17"
    ],
-   "where": 0.88
+   "where": 0.28
   }
  ]
 }

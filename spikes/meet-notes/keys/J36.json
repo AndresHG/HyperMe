@@ -7,32 +7,32 @@
  "them": [
   "Eudora"
  ],
- "about": "Corwin is a developer on an app that shows parents where the school bus is; Eudora decides what goes in it. A weekly talk, which she leads. He says 'I suppose that's me' about the driver's guide, and the map colours are first left to the designer and then come back to him.",
+ "about": "Corwin is a developer on an app that shows parents where the school bus is; Eudora decides what goes in it. A weekly talk, which she leads. Hard items: the jump on the map has no promise when it is told, and gets its Friday in the middle of the talk about the login, under the name of the child, 'Oliver'; the colours are the designer's until she turns out to be on leave, and he takes them with 'you've got a man who chooses blue every time'; the drivers' page is 'I suppose that's me' for the 25th, and in the goodbyes it moves a week, because there are no buses that day; the phone holders are buried in a tale about his nan. Deleting the old positions is agreed and later withdrawn as 'my handbag, leave it'. Hers: the logo is agreed as 'somebody who's bandaged her' and gets its Monday minutes later; the three parents are 'somebody who's stood at that gate', after he offers to let the computer pick.",
  "items": [
   {
    "kind": "decision",
    "what": "Parents see the bus only on school days, not at weekends",
-   "where": 0.2
+   "where": 0.21
   },
   {
    "kind": "open",
    "what": "Find out why the bus jumps back on the map",
    "owner": "me",
    "due": "2026-11-20",
-   "where": 0.28
+   "where": 0.32
   },
   {
    "kind": "open",
    "what": "Change the route colours for people who are colour-blind",
    "owner": "me",
    "due": null,
-   "where": 0.42
+   "where": 0.39
   },
   {
    "kind": "open",
    "what": "Write a one-page guide for the drivers",
    "owner": "me",
-   "due": "2026-11-25",
+   "due": "2026-12-02",
    "where": 0.55
   },
   {
@@ -44,24 +44,24 @@
   },
   {
    "kind": "open",
-   "what": "Delete bus positions older than a month",
+   "what": "Buy phone holders for the nine buses",
    "owner": "me",
    "due": null,
-   "where": 0.65
+   "where": 0.85
   },
   {
    "kind": "open",
    "what": "Choose which three parents try it first",
    "owner": "Eudora",
    "due": null,
-   "where": 0.72
+   "where": 0.71
   },
   {
    "kind": "open",
    "what": "Show the new alert screen to the transport office",
    "owner": "me",
    "due": "2026-12-01",
-   "where": 0.82
+   "where": 0.79
   }
  ],
  "traps": [
@@ -71,15 +71,15 @@
    "wrong": [
     "ten minutes before"
    ],
-   "where": 0.12
+   "where": 0.08
   },
   {
-   "type": "could",
-   "what": "Teachers might like a view of their own some day, Eudora wonders aloud",
+   "type": "changed",
+   "what": "The drivers' page is first for Wednesday 25 November; there are no buses that day and it moves to 2 December",
    "wrong": [
-    "view for teachers"
+    "25 November"
    ],
-   "where": 0.6
+   "where": 0.56
   },
   {
    "type": "done",
@@ -87,15 +87,15 @@
    "wrong": [
     "fix the login"
    ],
-   "where": 0.35
+   "where": 0.29
   },
   {
-   "type": "other",
-   "what": "The bus company is going to buy electric buses next year",
+   "type": "dropped",
+   "what": "Deleting the bus positions older than a month is agreed, and later taken back: the council wants a year kept",
    "wrong": [
-    "electric buses"
+    "delete positions older than a month"
    ],
-   "where": 0.9
+   "where": 0.62
   }
  ]
 }

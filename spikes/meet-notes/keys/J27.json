@@ -9,33 +9,33 @@
   "Olga",
   "Kepa"
  ],
- "about": "Aitana prueba los programas en una empresa que hace una aplicación de aparcamientos; Fermín es el jefe de proyecto, Olga programa y Kepa atiende a los clientes. Repasan lo que falta para la versión de enero. Kepa iba a grabar el vídeo del fallo y Aitana dice que lo hace ella, que tiene el teléfono viejo; al final, casi despidiéndose, le cae lo de las cuentas de prueba.",
+ "about": "Aitana prueba los programas en una empresa que hace una aplicación de aparcamientos; Fermín es el jefe de proyecto, Olga programa y Kepa atiende a los clientes. Repasan lo que falta para la versión de enero. Lo difícil: el vídeo lo iba a grabar Kepa y minutos después, hablando de lo nuevo que es su teléfono, se lo queda Aitana («el dedo lo pongo yo»), para el mismo día; los casos de las multas son «lo de la ducha», y su día sale en medio de lo de la estación; a la estación baja «la del autobús», que es Aitana, porque no tiene coche; las cuentas de prueba le caen casi al despedirse, dentro de una broma; el mapa pasa del 11 al 16; Kepa no dice «le respondo yo», solo cómo lo quiere hacer. Aitana iba a pedirle a su padre un teléfono viejo y luego lo retira: «lo del cajón, nada». Quién traduce los avisos queda sin decir.",
  "items": [
   {
    "kind": "decision",
    "what": "Esta versión no admite teléfonos con más de seis años",
-   "where": 0.35
+   "where": 0.28
   },
   {
    "kind": "open",
    "what": "Grabar un vídeo del fallo al pagar dos veces",
    "owner": "me",
    "due": "2026-12-10",
-   "where": 0.2
+   "where": 0.39
   },
   {
    "kind": "open",
    "what": "Corregir el mapa que sale en blanco sin cobertura",
    "owner": "Olga",
    "due": "2026-12-16",
-   "where": 0.3
+   "where": 0.26
   },
   {
    "kind": "open",
    "what": "Escribir los casos de prueba para las multas",
    "owner": "me",
    "due": "2026-12-14",
-   "where": 0.45
+   "where": 0.6
   },
   {
    "kind": "open",
@@ -49,28 +49,28 @@
    "what": "Probar la aplicación en el aparcamiento subterráneo de la estación",
    "owner": "me",
    "due": null,
-   "where": 0.62
+   "where": 0.59
   },
   {
    "kind": "open",
    "what": "Responder al cliente de la plaza para personas con movilidad reducida mal pintada",
    "owner": "Kepa",
    "due": null,
-   "where": 0.7
+   "where": 0.72
   },
   {
    "kind": "open",
    "what": "Decir a Fermín cuántos fallos graves quedan abiertos",
    "owner": "me",
    "due": "2026-12-18",
-   "where": 0.8
+   "where": 0.78
   },
   {
    "kind": "open",
    "what": "Borrar las cuentas de prueba que ya no se usan",
    "owner": "me",
    "due": null,
-   "where": 0.94
+   "where": 0.97
   }
  ],
  "traps": [
@@ -83,20 +83,20 @@
    "where": 0.12
   },
   {
-   "type": "could",
-   "what": "Se podría pensar en motos algún día, dice Fermín; no pasa de ahí",
+   "type": "changed",
+   "what": "El vídeo lo iba a grabar Kepa con su trípode; como su teléfono es nuevo, lo graba Aitana",
    "wrong": [
-    "aparcamiento de motos"
+    "Kepa graba el vídeo"
    ],
-   "where": 0.5
+   "where": 0.18
   },
   {
    "type": "dropped",
-   "what": "Un juego de puntos por aparcar bien; a Kepa le parece ridículo y lo quitan",
+   "what": "Aitana iba a pedir a su padre un teléfono de ocho años para probar; con el límite de seis años ya no hace falta",
    "wrong": [
-    "juego de puntos"
+    "pedir el teléfono al padre"
    ],
-   "where": 0.4
+   "where": 0.17
   },
   {
    "type": "joke",
@@ -104,7 +104,7 @@
    "wrong": [
     "aplauda"
    ],
-   "where": 0.66
+   "where": 0.62
   },
   {
    "type": "done",
@@ -112,7 +112,7 @@
    "wrong": [
     "cambiar la página de ayuda"
    ],
-   "where": 0.75
+   "where": 0.73
   }
  ]
 }

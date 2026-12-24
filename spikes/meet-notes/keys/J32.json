@@ -7,45 +7,45 @@
  "them": [
   "Mortimer"
  ],
- "about": "Prudence runs recycling at a town council; Mortimer manages the crews at the firm that empties the bins, Trundlebeck. She is the client. She agrees to the street list early without a day, and the day comes up ten minutes later when he says when the crews are briefed.",
+ "about": "Prudence runs recycling at a town council; Mortimer manages the crews at the firm that empties the bins, Trundlebeck. She is the client. Hard ones: glass goes to once a month early and, in the middle of the flats and their shed, to every other week; the street list is hers with 'there goes an evening' and its day comes much later, the day before the crews' talk; the website is for 'the one with the patience', the night before the leaflet lands; the visit to the flats is hers by 'birds, bins and verges, who do you think?'; he mends the lid himself, and the day is buried in his talk of early mornings; the missed bins she offers to count and he keeps, 'a dinner time with my glasses on'. The fines she agrees to on a whim and takes back near the end as 'that business with the pad'.",
  "items": [
   {
    "kind": "decision",
    "what": "Glass is collected every two weeks instead of every week",
-   "where": 0.24
+   "where": 0.72
   },
   {
    "kind": "decision",
    "what": "Crews no longer take bags left beside the bin",
-   "where": 0.5
+   "where": 0.42
   },
   {
    "kind": "open",
    "what": "Send Mortimer the list of streets with parked-car trouble",
    "owner": "me",
    "due": "2026-11-04",
-   "where": 0.32
+   "where": 0.25
   },
   {
    "kind": "open",
    "what": "Put the new collection days on the council website",
    "owner": "me",
    "due": "2026-11-06",
-   "where": 0.4
+   "where": 0.32
   },
   {
    "kind": "open",
    "what": "Mend the lid on the lorry that drops paper",
    "owner": "Mortimer",
    "due": "2026-10-30",
-   "where": 0.58
+   "where": 0.51
   },
   {
    "kind": "open",
    "what": "Visit the flats where the food bins get mixed up",
    "owner": "me",
    "due": null,
-   "where": 0.68
+   "where": 0.73
   },
   {
    "kind": "open",
@@ -59,25 +59,25 @@
    "what": "Answer the resident who wrote about the early noise",
    "owner": "me",
    "due": null,
-   "where": 0.8
+   "where": 0.83
   }
  ],
  "traps": [
   {
    "type": "changed",
-   "what": "They begin with glass once a month; Prudence thinks that is too long and they settle on every two weeks",
+   "what": "They settle early on glass once a month; much later Prudence goes back on it, and it is every other week",
    "wrong": [
     "glass once a month"
    ],
-   "where": 0.1
+   "where": 0.09
   },
   {
    "type": "dropped",
-   "what": "Fining people for wrong sorting; Prudence says the council will not have it",
+   "what": "Fining people for wrong sorting: Prudence says yes to a tenner and a letter, and near the end takes it back, the council would never have it",
    "wrong": [
     "fines"
    ],
-   "where": 0.54
+   "where": 0.45
   },
   {
    "type": "done",
@@ -85,7 +85,7 @@
    "wrong": [
     "train the drivers"
    ],
-   "where": 0.62
+   "where": 0.53
   },
   {
    "type": "planted",
@@ -93,7 +93,7 @@
    "wrong": [
     "contract extended"
    ],
-   "where": 0.88
+   "where": 0.9
   }
  ]
 }

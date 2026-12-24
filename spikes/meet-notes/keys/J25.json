@@ -8,36 +8,36 @@
   "Petra",
   "Sabino"
  ],
- "about": "Eladio es el tesorero de un coro de aficionados; Petra lo dirige y Sabino lleva la secretaría. Preparan un viaje para cantar en otra ciudad en febrero. La carta a la parroquia parecía de Sabino hasta que Eladio dice que el cura es amigo suyo y que ya la escribe él.",
+ "about": "Eladio es el tesorero de un coro de aficionados; Petra lo dirige y Sabino lleva la secretaría. Preparan un viaje para cantar en otra ciudad en febrero. Lo difícil: la reserva del albergue se iba a pagar el viernes 27 y, al releer Petra el correo, pasa al miércoles 25 («pasado mañana le doy al botón»); la carta a don Celso la toma Eladio al final de una historia de la mili, y su día sale mucho después, mientras hablan del programa, como «lo de las patatas», la víspera del jueves; las cuotas las toma con «me pongo el bigote de malo»; la lista de habitaciones es de «el compañero del viajante de quesos», que es Sabino; los 60 euros se cierran con «redondo para arriba» y «pasado a boli». Eladio ofrece la furgoneta de su cuñado y luego lo retira: «lo de la fruta, nada».",
  "items": [
   {
    "kind": "decision",
    "what": "Viajan en autocar y no en tren",
-   "where": 0.22
+   "where": 0.19
   },
   {
    "kind": "decision",
    "what": "Cada cantante pone 60 euros",
-   "where": 0.48
+   "where": 0.51
   },
   {
    "kind": "decision",
    "what": "El programa abre con la pieza gallega",
-   "where": 0.68
+   "where": 0.65
   },
   {
    "kind": "open",
    "what": "Pagar la reserva del albergue",
    "owner": "me",
-   "due": "2026-11-27",
-   "where": 0.32
+   "due": "2026-11-25",
+   "where": 0.91
   },
   {
    "kind": "open",
    "what": "Escribir a la parroquia que les deja la iglesia",
    "owner": "me",
    "due": "2026-12-02",
-   "where": 0.42
+   "where": 0.72
   },
   {
    "kind": "open",
@@ -51,21 +51,21 @@
    "what": "Pasar las partituras a letra grande",
    "owner": "Petra",
    "due": "2026-12-04",
-   "where": 0.72
+   "where": 0.79
   },
   {
    "kind": "open",
    "what": "Preguntar si el seguro de la asociación cubre el viaje",
    "owner": "me",
    "due": null,
-   "where": 0.8
+   "where": 0.85
   },
   {
    "kind": "open",
    "what": "Hacer la lista de quién duerme con quién",
    "owner": "Sabino",
    "due": null,
-   "where": 0.38
+   "where": 0.37
   }
  ],
  "traps": [
@@ -75,15 +75,15 @@
    "wrong": [
     "85 euros"
    ],
-   "where": 0.1
+   "where": 0.08
   },
   {
    "type": "dropped",
-   "what": "Uniformes nuevos; Petra dice que las camisas negras sirven",
+   "what": "Eladio iba a pedir a su cuñado la furgoneta para las tarimas; la iglesia tiene gradas y lo retira",
    "wrong": [
-    "uniformes nuevos"
+    "pedir la furgoneta al cuñado"
    ],
-   "where": 0.6
+   "where": 0.21
   },
   {
    "type": "joke",
@@ -91,15 +91,15 @@
    "wrong": [
     "dejar a los tenores"
    ],
-   "where": 0.27
+   "where": 0.22
   },
   {
-   "type": "other",
-   "what": "La banda municipal va a grabar un disco en enero",
+   "type": "changed",
+   "what": "La reserva del albergue se iba a pagar el viernes 27; el correo dice miércoles 25",
    "wrong": [
-    "grabar un disco"
+    "pagar el albergue el viernes 27"
    ],
-   "where": 0.9
+   "where": 0.27
   },
   {
    "type": "planted",
@@ -107,7 +107,7 @@
    "wrong": [
     "pensión completa"
    ],
-   "where": 0.85
+   "where": 0.86
   }
  ]
 }

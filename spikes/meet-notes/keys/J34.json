@@ -7,59 +7,59 @@
  "them": [
   "Sunniva"
  ],
- "about": "Horatio has a small pottery with a shop; Sunniva is his accountant. He is her client. The mileage is mentioned in the first minutes and he only says 'all right, I'll dig it out' much later, half laughing.",
+ "about": "Horatio has a small pottery with a shop; Sunniva is his accountant. He is her client. Hard ones: the mileage is mentioned in the first minutes and he only says 'all right, I'll dig it out' much later, half laughing; the kiln's invoice is 'the windmill', behind the shop door, and its day comes in the goodbyes, when he is back in the shop; the letter to the tax office is his until she takes it from him in the middle of the gallery's, and the days of the two are said together, Wednesday for hers and Friday the thirteenth for his, 'the hot one'; the account he takes with 'while I'm waiting for the kettle'; the clay is hers by 'me and the big yellow book', after he offers to ring. The apprentice he has said yes to in the first minutes and drops at the red number, 'then that's off'.",
  "items": [
   {
    "kind": "decision",
    "what": "He stays a sole trader for this tax year",
-   "where": 0.28
+   "where": 0.26
   },
   {
    "kind": "decision",
    "what": "From January the shop takings are entered every week, not every month",
-   "where": 0.52
+   "where": 0.57
   },
   {
    "kind": "open",
    "what": "Send Sunniva the invoice for the new kiln",
    "owner": "me",
    "due": "2026-11-09",
-   "where": 0.2
+   "where": 0.92
   },
   {
    "kind": "open",
    "what": "Work out his van mileage since April",
    "owner": "me",
    "due": null,
-   "where": 0.7
+   "where": 0.81
   },
   {
    "kind": "open",
    "what": "Chase the gallery that owes him for the blue vases",
    "owner": "me",
    "due": "2026-11-13",
-   "where": 0.4
+   "where": 0.47
   },
   {
    "kind": "open",
    "what": "Draft the letter to the tax office about the late penalty",
    "owner": "Sunniva",
    "due": "2026-11-11",
-   "where": 0.34
+   "where": 0.46
   },
   {
    "kind": "open",
    "what": "Open a separate bank account for the pottery classes",
    "owner": "me",
    "due": null,
-   "where": 0.6
+   "where": 0.7
   },
   {
    "kind": "open",
    "what": "Check whether clay for classes is taxed differently",
    "owner": "Sunniva",
    "due": null,
-   "where": 0.65
+   "where": 0.75
   }
  ],
  "traps": [
@@ -69,15 +69,15 @@
    "wrong": [
     "rent out the back room"
    ],
-   "where": 0.46
+   "where": 0.5
   },
   {
    "type": "dropped",
-   "what": "Taking on an apprentice this winter; Horatio looks at the figures and says no",
+   "what": "Taking on an apprentice this winter: Horatio has told her yes, and much later, looking at the figures, he says 'then that's off'",
    "wrong": [
     "apprentice"
    ],
-   "where": 0.56
+   "where": 0.06
   },
   {
    "type": "joke",
@@ -85,15 +85,15 @@
    "wrong": [
     "teapots as staff"
    ],
-   "where": 0.25
+   "where": 0.18
   },
   {
-   "type": "other",
-   "what": "Sunniva's landlord is going to put new windows in her building in spring",
+   "type": "changed",
+   "what": "Horatio is going to write to the tax office himself that night; minutes later Sunniva takes the letter from him",
    "wrong": [
-    "new windows"
+    "Horatio writes to the tax office"
    ],
-   "where": 0.85
+   "where": 0.35
   }
  ]
 }

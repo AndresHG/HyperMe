@@ -7,12 +7,12 @@
  "them": [
   "Honora"
  ],
- "about": "Fergus runs a small scaffolding firm; Honora is the site manager on a school roof job. He is the supplier. The spare ladder is asked for in the middle of a story about something else and he just says 'aye, fine, I'll bring it'; the drawing starts as Honora's and ends up his.",
+ "about": "Fergus runs a small scaffolding firm; Honora is the site manager on a school roof job. He is the supplier. Hard ones: the start is the 19th for the first minutes and becomes the 26th much later; the drawing is Honora's until, in the middle of the netting, he takes it back, for the day before the fire officer comes, whose day was said earlier; the netting is settled around that; the certificate he takes with no more than where the scanner is; the trees, the man and the day are minutes apart; the spare ladder is asked for in the middle of a story and he just says 'aye, fine, I'll bring it'; the price of the extra weeks gets its day in the middle of the bent poles, which he takes on with 'my hand in my pocket'. He offers to ask who locks the gate and she keeps it.",
  "items": [
   {
    "kind": "decision",
    "what": "The scaffold goes up over half-term, starting Monday 26 October",
-   "where": 0.25
+   "where": 0.35
   },
   {
    "kind": "decision",
@@ -24,42 +24,42 @@
    "what": "Redraw the plan with the gap for the fire door",
    "owner": "me",
    "due": "2026-10-13",
-   "where": 0.33
+   "where": 0.45
   },
   {
    "kind": "open",
    "what": "Send Honora the insurance certificate",
    "owner": "me",
    "due": "2026-10-08",
-   "where": 0.4
+   "where": 0.25
   },
   {
    "kind": "open",
    "what": "Get the trees by the gate cut back",
    "owner": "Honora",
    "due": "2026-10-21",
-   "where": 0.55
+   "where": 0.63
   },
   {
    "kind": "open",
    "what": "Bring a spare ladder for the roofers",
    "owner": "me",
    "due": null,
-   "where": 0.62
+   "where": 0.59
   },
   {
    "kind": "open",
    "what": "Find out who at the school locks the gate at night",
    "owner": "Honora",
    "due": null,
-   "where": 0.7
+   "where": 0.69
   },
   {
    "kind": "open",
    "what": "Price an extra four weeks of hire",
    "owner": "me",
    "due": "2026-10-16",
-   "where": 0.78
+   "where": 0.8
   },
   {
    "kind": "open",
@@ -76,23 +76,24 @@
    "wrong": [
     "19 October"
    ],
-   "where": 0.1
+   "where": 0.08
   },
   {
-   "type": "could",
-   "what": "The bell tower might want doing one day, says Honora, and leaves it there",
+   "type": "changed",
+   "what": "Honora is going to rub out the leg on the drawing and put in the gap herself; Fergus takes it back later",
    "wrong": [
-    "bell tower"
+    "Honora redraws",
+    "rub out the leg"
    ],
-   "where": 0.45
+   "where": 0.15
   },
   {
    "type": "dropped",
-   "what": "Lights on the scaffold; Fergus says they only draw climbers and she agrees to do without",
+   "what": "Fergus offers early to put a string of lights on the scaffold; near the end he takes it back, 'that box in the yard, leave that', because they only draw climbers",
    "wrong": [
     "scaffold lights"
    ],
-   "where": 0.52
+   "where": 0.1
   },
   {
    "type": "done",
@@ -100,7 +101,7 @@
    "wrong": [
     "tell the parents"
    ],
-   "where": 0.3
+   "where": 0.39
   },
   {
    "type": "planted",
@@ -108,7 +109,7 @@
    "wrong": [
     "platinum tower"
    ],
-   "where": 0.74
+   "where": 0.71
   }
  ]
 }

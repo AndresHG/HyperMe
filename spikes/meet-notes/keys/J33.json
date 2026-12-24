@@ -9,84 +9,84 @@
   "Ignacia",
   "Devika"
  ],
- "about": "Anneliese is the sister in charge of a hospital ward; Cuthbert is in facilities, Ignacia in pharmacy and Devika is a junior doctor. The ward moves one floor up. Ignacia was going to label the medicine trolley but Anneliese ends up with it; the visitors' notice she takes with a quick 'yep, mine'. Who orders the clocks is left hanging.",
+ "about": "Anneliese is the sister in charge of a hospital ward; Cuthbert is in facilities, Ignacia in pharmacy and Devika is a junior doctor. The ward moves one floor up. Hard ones: the move is the 12th until, many minutes later, Cuthbert walks past a notice on the lift, and it becomes the 17th; Ignacia is to label the medicine trolley until, near the end, her evenings come up and Anneliese takes it with 'there's a label machine in my desk'; the visitors' notice she takes with a quick 'yep, mine' and its day comes later, as 'your poster'; who goes up first is for 'the person who has the board', by the end of next week; the bells are Cuthbert's by 'me and my watch', a week today. Devika offers to ask the night staff and Anneliese keeps it. Who orders the clocks is left hanging.",
  "items": [
   {
    "kind": "decision",
    "what": "The move happens on Tuesday 17 November",
-   "where": 0.22
+   "where": 0.4
   },
   {
    "kind": "decision",
    "what": "Visiting is cancelled on the day of the move",
-   "where": 0.44
+   "where": 0.26
   },
   {
    "kind": "open",
    "what": "Decide which patients go up first",
    "owner": "me",
    "due": "2026-11-13",
-   "where": 0.3
+   "where": 0.48
   },
   {
    "kind": "open",
    "what": "Label the medicine trolley for the new floor",
    "owner": "me",
    "due": null,
-   "where": 0.38
+   "where": 0.84
   },
   {
    "kind": "open",
    "what": "Test the call bells in every room",
    "owner": "Cuthbert",
    "due": "2026-11-10",
-   "where": 0.52
+   "where": 0.6
   },
   {
    "kind": "open",
    "what": "Put up a notice for visitors at the lifts",
    "owner": "me",
    "due": "2026-11-09",
-   "where": 0.47
+   "where": 0.3
   },
   {
    "kind": "open",
    "what": "Order wall clocks for the bays",
    "owner": "unknown",
    "due": null,
-   "where": 0.64
+   "where": 0.65
   },
   {
    "kind": "open",
    "what": "Ask the night staff who can work an extra shift",
    "owner": "me",
    "due": null,
-   "where": 0.72
+   "where": 0.78
   },
   {
    "kind": "open",
    "what": "Return the two borrowed wheelchairs to the clinic",
    "owner": "me",
    "due": null,
-   "where": 0.86
+   "where": 0.91
   }
  ],
  "traps": [
   {
    "type": "changed",
-   "what": "Cuthbert first offers Thursday 12; the lift is being serviced, so it goes to Tuesday 17",
+   "what": "Cuthbert first offers Thursday 12 and it goes on the board; the lift is being serviced, so later it goes to Tuesday 17",
    "wrong": [
     "12 November"
    ],
-   "where": 0.1
+   "where": 0.08
   },
   {
-   "type": "could",
-   "what": "The old ward could become a rest room, says Devika; nobody knows and nobody asks",
+   "type": "changed",
+   "what": "Ignacia is going to label the medicine trolley in the evenings; near the end Anneliese takes it from her",
    "wrong": [
-    "rest room"
+    "Ignacia labels the trolley"
    ],
-   "where": 0.58
+   "where": 0.18
   },
   {
    "type": "joke",
@@ -94,7 +94,7 @@
    "wrong": [
     "bed race"
    ],
-   "where": 0.34
+   "where": 0.51
   },
   {
    "type": "done",
@@ -102,7 +102,7 @@
    "wrong": [
     "move the register"
    ],
-   "where": 0.68
+   "where": 0.7
   },
   {
    "type": "other",
@@ -110,7 +110,7 @@
    "wrong": [
     "change the menu"
    ],
-   "where": 0.8
+   "where": 0.84
   }
  ]
 }
