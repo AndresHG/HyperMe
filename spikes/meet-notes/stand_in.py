@@ -4,8 +4,6 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 
 def answer(text, form):
-    if "fixes" in form["properties"]:
-        return {"fixes": []}
     if "<parts>" in text:  # joins as told: everything, once
         parts = [json.loads(l) for l in text.split("<parts>\n")[1].splitlines() if l.startswith("{")]
         return {"summary": ["Dry."], "decisions": [d for p in parts for d in p["decisions"]], "open": [d for p in parts for d in p["open"]]}

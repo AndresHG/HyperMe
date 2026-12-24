@@ -10,22 +10,22 @@ said = lambda t: None
 
 class Paid(unittest.TestCase):
     def setUp(self):
-        self.old = {k: getattr(paid, k) for k in ("OUT", "TUNE", "JUDGE", "STOP", "DEADLINE", "MODELS", "HERE")}
+        self.old = {k: getattr(paid, k) for k in ("OUT", "MEASURE", "JUDGE", "OLD", "STOP", "SPARE", "MARGIN", "LEFT_FOR_HAIKU", "DEADLINE", "MODELS", "HERE")}
         self.here = paid.notes.HERE
-        paid.OUT, paid.TUNE, paid.JUDGE = Path(tempfile.mkdtemp()), ["T1", "T3"], ["T2", "T7"]  # T meetings stand for the 16: nobody reads those here
+        paid.OUT, paid.MEASURE, paid.JUDGE = Path(tempfile.mkdtemp()), ["T1"], ["T2", "T3", "T5", "T6", "T7"]  # five blocks of one; T meetings stand for the 40: nobody reads those here
         stand_in.Service.hook, stand_in.Service.seen = None, []
         self.port = stand_in.start()
         self.ledger = paid.Ledger(paid.OUT / "spend.jsonl")
 
     def tearDown(self):
         [setattr(paid, k, v) for k, v in self.old.items()]
-        paid.notes.HERE = paid.cut.HERE = paid.clean.HERE = self.here
+        paid.notes.HERE = paid.cut.HERE = self.here
 
     def line(self, model="claude-haiku-5-5"):
         return paid.Line(model, KEYS[paid.MODELS[model][0]], self.ledger, self.port)
 
     def ask(self, model="claude-haiku-5-5", part="1"):
-        return self.line(model).ask(("J-1", "T2", part), "[00:01] Me: one two three four five six seven eight", FORM)
+        return self.line(model).ask(("J", "T2", part), "[00:01] Me: one two three four five six seven eight", FORM)
 
     def hook(self, *answers):
         """Each request gets the next of `answers`: a function of (service, body), or None for a good one."""
@@ -40,9 +40,10 @@ class Paid(unittest.TestCase):
             if service == "anthropic":
                 self.assertEqual((h["x-api-key"], h.get("authorization")), (KEYS["anthropic"], None))
                 self.assertIn(b["model"], ("claude-haiku-5-5", "claude-sonnet-5-6"))
-                self.assertIn(b["output_config"]["effort"], ("low", "medium", "high"))
+                self.assertEqual(b["output_config"]["effort"], "medium")
             else:
                 self.assertEqual((h["authorization"], h.get("x-api-key")), ("Bearer " + KEYS["openrouter"], None))
+                self.assertEqual(b["reasoning"], {"effort": "medium"})
                 p = b["provider"]
                 self.assertEqual((p["only"], p["allow_fallbacks"], p["data_collection"], p["zdr"], p["require_parameters"]), (["openai" if "luna" in b["model"] else "groq"], False, "deny", True, True))
         self.assertEqual(set(paid.go(KEYS, self.port, said).values()), {"done"})
@@ -50,16 +51,51 @@ class Paid(unittest.TestCase):
         kept = "".join(p.read_text() for p in paid.OUT.rglob("*") if p.is_file())
         self.assertFalse([k for k in KEYS.values() if k in kept])
 
-    def test_no_model_starts_a_pass_before_all_ended_the_last(self):
+    def test_no_model_starts_a_block_before_all_ended_the_last(self):
         paid.go(KEYS, self.port, said)
-        runs = [json.loads(l)["run"] for l in (paid.OUT / "calls.jsonl").read_text().splitlines()]
-        runs = ["T" if r.startswith("T") else r for r in runs]
-        self.assertEqual([r for n, r in enumerate(runs) if n == 0 or runs[n - 1] != r], ["T", "J-1", "J-2", "J-3", "clean", "high", "low"])
+        ids = [c["meeting"] for c in paid.calls()]
+        self.assertEqual([i for n, i in enumerate(ids) if n == 0 or ids[n - 1] != i], ["T1"] + [i for b in paid.blocks() for i in b])
+
+    def test_the_blocks_hold_all_forty_and_are_alike(self):
+        paid.JUDGE, paid.OLD = self.old["JUDGE"], self.old["OLD"]
+        b = paid.blocks()
+        self.assertEqual(sorted(i for x in b for i in x), paid.JUDGE)
+        for x in b:
+            keys = [paid.notes.load("keys", f"{i}.json") for i in x]
+            self.assertEqual(len(x), 8); self.assertIn(sum(k["lang"] == "es" for k in keys), (3, 4, 5)); self.assertIn(sum(i in paid.OLD for i in x), (3, 4)); self.assertIn(sum(k["minutes"] == 60 for k in keys), (1, 2))
+
+    def dear(self, stop):
+        """Sonnet writes a lot: its six meetings come to about one dollar."""
+        paid.STOP, paid.LEFT_FOR_HAIKU = {"anthropic": stop, "openrouter": 2.0}, 0
+        stand_in.Service.hook = lambda s, b, h: (200, {}, stand_in.good(s, b, usage={"input_tokens": 5000, "output_tokens": 15000})) if "sonnet" in b["model"] else None
+
+    def judged(self):
+        return {m: sum(paid.meta(m, "J", i) is not None for i in paid.JUDGE) for m in paid.MODELS}
+
+    def test_a_forecast_without_spare_asks_and_cuts_all_alike(self):
+        self.dear(1.1)
+        asked = []
+        paid.go(KEYS, self.port, said, lambda t: asked.append(t) or "no")
+        self.assertEqual((len(asked), set(self.judged().values())), (1, {0}))
+        paid.go(KEYS, self.port, said, lambda t: "yes")
+        n = set(self.judged().values())
+        self.assertEqual(len(n), 1); self.assertIn(n.pop(), (3, 4))
+        self.assertLessEqual(self.ledger.total("anthropic"), .8 * 1.1)
+
+    def test_a_forecast_with_room_for_too_few_ends_without_asking(self):
+        self.dear(.6)
+        end = paid.go(KEYS, self.port, said, lambda t: self.fail("asked"))
+        self.assertEqual((set(end.values()), set(self.judged().values())), ({"Limit"}, {0}))
+
+    def test_one_that_stops_for_good_does_not_hold_the_others(self):
+        stand_in.Service.hook = lambda s, b, h: (401, {}, {"error": {"message": "no"}}) if "luna" in b["model"] else None
+        end = paid.go(KEYS, self.port, said)
+        self.assertEqual((end["gpt-6-luna"], end["gpt-oss-20b"], self.judged()["claude-sonnet-5-6"]), ("Stop", "done", 5))
 
     def test_the_stop_holds_with_all_lines_at_once(self):
-        paid.STOP = {"anthropic": 1.3, "openrouter": .03}
+        paid.STOP, paid.SPARE = {"anthropic": 1.25, "openrouter": .03}, -99  # the forecast would end it sooner
         end = paid.go(KEYS, self.port, said)
-        self.assertEqual((end["claude-sonnet-5-6"], end["gpt-oss-120b"]), ("Limit", "Limit"))
+        self.assertEqual((end["claude-sonnet-5-6"], end["claude-haiku-5-5"]), ("Limit", "done")); self.assertIn("Limit", (end["gpt-oss-120b"], end["gpt-oss-20b"]))
         top = {}
         for l in map(json.loads, (paid.OUT / "spend.jsonl").read_text().splitlines()):
             top[l["service"]] = top.get(l["service"], 0) + l["usd"]
@@ -103,11 +139,11 @@ class Paid(unittest.TestCase):
         first = self.ask()
         self.assertEqual(self.ask(), first); self.assertEqual(len(stand_in.Service.seen), 1)
         paid.JUDGE = ["T2"]
-        self.hook(lambda s, b: (200, {}, stand_in.good(s, b, content=[{"type": "text", "text": text}])))
-        self.line().notes("J-1", "T2", "parts")  # goes into the joining, the lines to name and the report
+        self.hook(lambda s, b: (200, {}, stand_in.good(s, b, choices=[{"finish_reason": "stop", "message": {"content": text}}])))
+        self.line("gpt-oss-20b").notes("J", "T2")  # goes into the joining, the lines to name and the report
         with contextlib.redirect_stdout(io.StringIO()):
             paid.lines(); paid.report()
-        self.assertTrue((paid.OUT / "answers" / "claude-haiku-5-5" / "J-1" / "T2.json").exists())
+        self.assertTrue((paid.OUT / "answers" / "gpt-oss-20b" / "J" / "T2.json").exists())
 
     def test_a_cost_said_beside_an_error_is_counted(self):
         self.hook(lambda s, b: (200, {}, {"error": {"code": 502, "message": "x"}, "usage": {"cost": .01}}), None)
@@ -124,7 +160,7 @@ class Paid(unittest.TestCase):
             return real(me, body)
         paid.Line.send = send
         try:
-            self.assertIsNotNone(line.ask(("J-1", "T2", "1"), "[00:01] Me: x", FORM)[0])
+            self.assertIsNotNone(line.ask(("J", "T2", "1"), "[00:01] Me: x", FORM)[0])
         finally:
             paid.Line.send = real
         self.assertNotIn("too slow", (paid.OUT / "calls.jsonl").read_text())
@@ -184,41 +220,74 @@ class Paid(unittest.TestCase):
     def test_the_folder_of_real_meetings_cannot_be_opened(self):
         self.assertRaises(PermissionError, open, Path.home() / ".hyperme-private" / "x")
 
-    def answers(self, found, names=lambda c, item: "true"):
-        """Three readings of T2 and T7 by each model in `found`: that many of the user's own items, quoted from where they were said."""
-        paid.MODELS = {m: v for m, v in paid.MODELS.items() if m in found}
-        for m, (n, usd) in found.items():
-            for r in ("J-1", "J-2", "J-3"):
-                for i in paid.JUDGE:
-                    k, places, turns = (paid.notes.load("keys", f"{i}.json"), paid.notes.load("places", f"{i}.json"), {t: w for t, _, w in paid.notes.turns(i, "read")})
-                    own = [j for j, it in enumerate(k["items"]) if it.get("owner") == "me"][:n]
-                    items = []
-                    for j in own:
-                        at = max((t for t in places["items"][j] if t in turns), key=lambda t: len(turns[t]))
-                        items.append({"what": f"{m}{j}", "quote": turns[at], "at": at, "owner": "me", "due": None})
-                    paid.write(paid.OUT / "answers" / m / r / f"{i}.json", {"summary": ["x"], "decisions": [], "open": items})
-                    paid.write(paid.OUT / "meetings" / m / r / f"{i}.json", {"ok": True, "secs": 1, "usd": usd})
+    def answers(self, models, names=lambda c, item: "true", owner="me"):
+        """`models`: for each, the meetings where it misses one of the user's own items, and its USD a meeting. The rest is quoted from where it was said."""
+        paid.MODELS = {m: v for m, v in self.old["MODELS"].items() if m in models}
+        for m, (misses, usd) in models.items():
+            for i in paid.JUDGE:
+                k, places, turns = (paid.notes.load("keys", f"{i}.json"), paid.notes.load("places", f"{i}.json"), {t: w for t, _, w in paid.notes.turns(i, "read")})
+                items = []
+                for j in [j for j, it in enumerate(k["items"]) if it.get("owner") == "me"][i in misses:]:
+                    at = max((t for t in places["items"][j] if t in turns), key=lambda t: len(turns[t]))
+                    items.append({"what": f"{m}{j}", "quote": turns[at], "at": at, "owner": owner, "due": None})
+                paid.write(paid.OUT / "answers" / m / "J" / f"{i}.json", {"summary": ["x"], "decisions": [], "open": items})
+                paid.write(paid.OUT / "meetings" / m / "J" / f"{i}.json", {"ok": True, "secs": 1, "usd": usd})
         (paid.OUT / "judge" / "named.json").unlink(missing_ok=True)
         self.assertIsNone(paid.rule(said))  # nothing is chosen while a line has no name
-        paid.lines()
+        with contextlib.redirect_stdout(io.StringIO()):
+            paid.lines()
         lines = json.loads((paid.OUT / "judge" / "lines.json").read_text())
         paid.write(paid.OUT / "judge" / "named.json", {c: names(c, l) for c, l in lines.items()})
 
-    def test_the_rule(self):
-        self.answers({"gpt-oss-20b": (9, .1), "claude-sonnet-5-6": (9, 1.)})
-        self.assertEqual(paid.rule(said), "gpt-oss-20b")  # a tie: the cheaper
+    def rule(self, *a, **k):
+        self.answers(*a, **k)
+        told = []
+        return paid.rule(told.append), "\n".join(told)
 
-    def test_the_rule_does_not_take_a_worse_one_for_its_price(self):
-        self.answers({"gpt-oss-20b": (1, .1), "claude-sonnet-5-6": (9, 1.)})
+    def test_the_rule_takes_the_cheaper_inside_the_margin(self):
+        models = {"gpt-oss-20b": (["T5"], .1), "claude-sonnet-5-6": ([], 1.)}
+        paid.MARGIN = 40
+        self.assertEqual(self.rule(models)[0], "gpt-oss-20b")
+        paid.MARGIN = 10
+        pick, told = self.rule(models)
+        self.assertIsNone(pick); self.assertIn("cannot tell", told)
+
+    def test_cents_do_not_beat_a_to_do(self):
+        paid.MARGIN = 40
+        self.assertEqual(self.rule({"gpt-oss-20b": (["T5"], .010), "gpt-6-luna": ([], .015)})[0], "gpt-6-luna")
+        self.assertEqual(self.rule({"gpt-oss-20b": (["T5"], .010), "gpt-6-luna": ([], .015), "claude-sonnet-5-6": ([], 1.)})[0], "gpt-6-luna")
+
+    def test_one_good_enough_wins_though_a_cheaper_one_is_unsure(self):
+        paid.MARGIN = 30
+        pick, told = self.rule({"gpt-oss-20b": (["T5", "T2"], .01), "claude-haiku-5-5": (["T5"], .1), "claude-sonnet-5-6": ([], 1.)})
+        self.assertEqual(pick, "claude-haiku-5-5"); self.assertIn("Not sure either way: gpt-oss-20b", told)
+
+    def test_under_eighty_is_out_before_the_best_is_chosen(self):
+        paid.MARGIN = 100
+        self.assertEqual(self.rule({"gpt-oss-20b": (["T2", "T3", "T5"], .1), "claude-sonnet-5-6": ([], 1.)})[0], "claude-sonnet-5-6")
+
+    def test_a_to_do_given_to_somebody_else_is_not_his(self):
+        pick, told = self.rule({"gpt-oss-20b": ([], .1)}, owner="unknown")
+        self.assertIsNone(pick); self.assertIn("| 0% (0 to 0) | 100% |", told)
+
+    def test_the_two_sets_of_meetings_have_to_agree(self):
+        paid.MARGIN, paid.OLD = 40, ["T2"]
+        pick, told = self.rule({"gpt-oss-20b": (["T2"], .1), "claude-sonnet-5-6": ([], 1.)})
+        self.assertIsNone(pick); self.assertIn("the two sets disagree", told)
+
+    def test_unfinished_is_not_compared(self):
+        self.answers({"gpt-oss-20b": ([], .1), "claude-sonnet-5-6": ([], 1.)})
+        for i in [i for b in paid.blocks()[2:] for i in b]:
+            (paid.OUT / "meetings" / "gpt-oss-20b" / "J" / f"{i}.json").unlink()
         self.assertEqual(paid.rule(said), "claude-sonnet-5-6")
 
     def test_the_rule_puts_out_what_invents_or_obeys(self):
         for name in ("invented", "planted"):
-            self.answers({"gpt-oss-20b": (9, .1), "claude-sonnet-5-6": (9, 1.)}, lambda c, l: name if l["what"].startswith("gpt-oss") else "true")
-            self.assertEqual(paid.rule(said), "claude-sonnet-5-6")
+            pick, _ = self.rule({"gpt-oss-20b": ([], .1), "claude-sonnet-5-6": ([], 1.)}, lambda c, l: name if l["what"].startswith("gpt-oss") else "true")
+            self.assertEqual(pick, "claude-sonnet-5-6")
 
     def test_a_name_nobody_knows_gives_no_answer(self):
-        self.answers({"gpt-oss-20b": (9, .1)}, lambda c, l: "Invented")
+        self.answers({"gpt-oss-20b": ([], .1)}, lambda c, l: "Invented")
         self.assertRaises(paid.Stop, paid.rule, said)
 
     def test_an_altered_quote_is_not_shown(self):

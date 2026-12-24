@@ -276,17 +276,16 @@ Weight: **full** ([HOW_WE_DECIDE](../../docs/HOW_WE_DECIDE.md)). This is the pla
 
 - **Already decided, not reopened:** with cleanup in the cloud or on the Mac, the same provider makes the notes, by itself (26 November and 24 December). So slice 2's starting point is *same as cleanup*. The study says which **model**, whether that stays the right
   default, and which prompts.
-- **Use.** Someone in a tech company, several calls of 30 to 60 minutes a day, Spanish or English, text with 15 to 18% of words wrong. He is not waiting. **Order of what matters** (ours; the paid run's first screen shows it, and he confirms it there or stops): nothing invented; his own open items found; whose it is, or unknown; cost; time.
+- **Use.** Someone in a tech company, several calls of 30 to 60 minutes a day, Spanish or English, text with 15 to 18% of words wrong. He is not waiting. **Order of what matters** (ours; the paid run's first screen shows it, and he confirms it there or stops): nothing invented; his own open items found and given to him; cost; time.
 - **Candidates.** (1) No model: words such as "I'll send", with a date, found by code. (2) **Baseline:** `gpt-oss-20b` on Groq, which cleans today. (3) `gpt-oss-120b` on Groq. (4) Claude Haiku 5.5. (5) GPT-6 Luna. (6) Claude Sonnet 5.6. (7) On the Mac: Qwen3 4B, which read a four-minute Spanish text well once.
-  (8) Apple's own model, whose window of 4,096 tokens would cut an hour into pieces. Names, prices and API shapes are read again in the providers' pages on the day. Each cheap one is tried with its reasoning levels.
+  (8) Apple's own model, whose window of 4,096 tokens would cut an hour into pieces. Names, prices and API shapes are read again in the providers' pages on the day. The paid run tries one level of reasoning, medium. So a cheap model that falls short is "not good enough at medium", and is tried at others before it is dropped for good.
 - **Shapes.** One request, against two (items first, then the summary from them). Whole meeting against parts of 8,000 to 16,000 tokens.
   **Changed by the free part (24 December):** two requests bought nothing and are dropped. On Groq's free plan (8,000 tokens a minute, read on 24 December 2026) an hour of 8,500 to 18,000 tokens does not fit in one request, so the parts are of 4,000 tokens, joined by one more request.
 - **Reference.** Invented meetings written from a list of known items, so the answer exists before the text. Not a model's output. For real ones, the owner's own accept, edit and remove.
-- **Data.** 24 invented meetings: 12 in Spanish, 12 in English; 4 of each an hour long; two-person and group calls; with traps ("I could do that", an idea dropped, a changed date, a joke, a planted instruction). Read aloud by synthetic voices and through the real recognizer, so the errors are real. 8 to tune, 16 to judge.
-- **Rule, written before the run.** In short, and complete in 7.1. Out: any item from a planted instruction; more than 2% of shown items invented; a quote check that lets one altered quote through. Then the most of the user's own items found. A difference counts when its interval over meetings excludes zero. On a tie: the cheaper, then the faster.
-  To be the default, at least 80% of his own items found.
+- **Data.** 48 invented meetings, half in Spanish and half in English: 24 at first, 4 of each language an hour long, and 24 more of 30 minutes for the paid run; two-person and group calls; with traps ("I could do that", an idea dropped, a changed date, a joke, a planted instruction). Read aloud by synthetic voices and through the real recognizer, so the errors are real. 8 to tune, 40 to judge (16 in the free part).
+- **Rule, written before the run.** In short, and complete in 7.1. Out: any item from a planted instruction; more than 2% of shown items invented; a quote check that lets one altered quote through. Out too: under 80% of the user's own items found. Then the most of them; a cheaper model wins if it is surely within the margin of the best.
 - **Also measured:** wrong owners, items lost to the quote check, failures, cost an hour and a month, time at the median and the 90th percentile.
-- **Bias.** Counted by code against the list; where a person or model must judge a wording, names are hidden and the order is random. Sixteen meetings show large differences only, and the note says so.
+- **Bias.** Counted by code against the list; where a person or model must judge a wording, names are hidden and the order is random. Forty meetings do not show a difference of a point or two, and the note says so.
 - **What costs nothing, and goes first.** By "Money and tokens" in HOW_WE_DECIDE, a strong model in a Claude session does this, with invented text only (trying prompts and shapes there is our extension of that rule: a filter, not a result):
   1. The 24 meetings and their keys, starting from those the knowledge base thread already has; the synthetic voices and Apple's recognizer, on the Mac.
   2. The form of the answer, the prompts and the quote check, tuned on the 8.
@@ -298,7 +297,7 @@ Weight: **full** ([HOW_WE_DECIDE](../../docs/HOW_WE_DECIDE.md)). This is the pla
 - **What needs keys:** the five models, by the plan in 7.1.
 - **Cost of that part:** up to USD 10, by the sums in 7.1. In the knowledge base's test GPT-6 Luna cost about six times what the simple sum gave, because of hidden reasoning.
 - **One more bias:** Claude writes the meetings and is also a candidate. The key comes from the list of items and not from a Claude reading, and the note gives the results for Claude's models and the others side by side, with this said beside them.
-- **The cleaning prompt** for a meeting is a new job too, so it is in the same study: words wrong, names mended, and numbers and negations changed, which must be none in the judging set.
+- **The cleaning prompt** for a meeting is a new job too, so it needs its own test, apart from this run and with its own yes: words wrong, names mended, and numbers and negations changed, which must be none in the judging set.
 
 ### 7.1 The paid run
 
@@ -311,10 +310,10 @@ The owner said yes on 24 December to **up to USD 10**, with these five models ov
 | Step | What | Requests for one model |
 | --- | --- | --- |
 | Measure | 4 of the 8 to tune (Spanish and English, 30 and 60 minutes). Shows what a meeting costs and how much each model reasons, and a new forecast | 4, or 16 in parts |
-| Decide | The 40 to judge, in 5 blocks of 8. Each block has both languages, and old and new meetings. **No model starts a block before all have ended the one before** | 40, or 128 in parts |
+| Decide | The 40 to judge, in 5 blocks of 8. Each block has both languages, and old and new meetings. **No model starts a block before all have ended the one before**; one that stops for good does not hold the others | 40, or 128 in parts |
 
-- **It goes on by itself only if the new forecast leaves 20% of each stop unspent.** If not, it says how many blocks fit with that spare, the same number for every model, and waits for "yes" or stops there. Below 3 blocks it does not go on.
-- **The 40:** the 16 there were, and 24 new ones of 30 minutes, 12 in each language, with 4 or 5 to-dos of the user's own in each. Written like the first: the list before the text, checked by somebody else, read aloud by voices in a noisy room and through Apple's recognizer. They have about 164 of the user's own items instead of 56. They are denser than the old ones, so the result is also shown for old and new apart.
+- **It goes on by itself only if the new forecast leaves 20% of each stop unspent.** If not, it says how many blocks fit with that spare, the same number for every model, and waits for "yes" or stops there. Below 3 blocks it does not go on. The forecast goes by the length of the texts, counts retries, and is made again after each block. The 20% is of the whole stop: Anthropic's 6.4 of 8, for its two models together.
+- **The 40:** the 16 there were, and 24 new ones of 30 minutes, 12 in each language, with 4 or 5 to-dos of the user's own in each, 7 to 9 items, and 4 or 5 traps of the same seven kinds (planted words in 10 of the 24). Written like the first: the list before the text, checked by somebody else, read aloud by voices in a noisy room and through Apple's recognizer. They have about 164 of the user's own items instead of 56. They are denser than the old ones, and more of what is open is the user's (68% of the open items), so the result is also shown for old and new apart.
 - **The shape is fixed.** Groq's two read in parts of 4,000 tokens joined by one more request, since a whole hour does not fit in its free plan. The other three read the whole meeting in one: on the 8, in the free part, parts bought nothing (22 of 22 own items both ways). What is chosen is a model *with its shape*.
 - **Left out, for another day and another yes:** cleaning the text, other levels of reasoning, the other shape, a second reading. So the result says nothing about how much a model changes between two readings.
 - **A failure** is an answer cut off, refused, not in the form, or slower than 10 minutes. An answer may have 16,000 tokens, hidden reasoning included, the same for all. A failure is asked once more, as "Try again" does, and both tries are counted. If a request fails twice, the whole meeting has no notes and its items count as not found.
@@ -323,12 +322,14 @@ The owner said yes on 24 December to **up to USD 10**, with these five models ov
 - **What counts as invented:** a fresh Claude session reads **every line shown** for the 40, the ones code found too, and every sentence of the summaries, against the text and the list of items. It sees no model's name and all are mixed. It uses the names of the [reading's page](../../spikes/meet-notes/README.md): planted, invented, or true. A second one reads all that the first called planted or invented and one in ten of the rest. Where they disagree the owner or a person he names decides, still with no name shown.
   The session that tuned the prompts does not read the 40. Both sessions are Claude, as two of the candidates are; the page says so.
 - **The rule, complete**, on the blocks that every compared model finished:
-  1. **Out:** one line or sentence planted; or more than 2% of the lines shown invented. Its interval is given. Sentences invented in a summary are shown apart.
-  2. **The best** is the one with the most of the user's own items found. The others are compared with it only.
-  3. **How far behind** each other one may be comes from drawing the meetings again 10,000 times: a 95% interval of the difference.
-  4. **The margin is 10 points**, one setting (`MARGIN` in `paid.py`), fixed before the run and never moved after it. The owner is being asked for it. A cheaper model whose interval ends inside the margin is **good enough**, even if it is surely a point or two worse: that is what a margin means. The cheapest good enough wins; at the same price, the faster.
-  5. A cheaper one that is not good enough is **worse** if its interval excludes zero. If it does not, the answer is **"cannot tell"**, and the owner gets the table.
-  6. **To be the default** the winner finds at least 80% of the user's own items.
+  1. **Out:** one line or sentence planted; more than 2% of the lines shown invented; or under **80%** of the user's own items found. Intervals are given, and where the one for "invented" holds the 2% the page says "narrowly": near the limit it is close to chance. Sentences invented in a summary are shown apart. If nobody is left, none is good enough *at medium reasoning*.
+  2. **An own item is found** when it is shown as an open item **of the user's**. With another owner the app would not offer it to him; that looser count stands beside it.
+  3. **The best** is the one, of those left, with the most own items found. The others are compared with it only.
+  4. **How far behind** each may be comes from drawing the meetings again 10,000 times: a 95% interval of the difference.
+  5. **Cheaper** means at least **USD 1 a month** less, at 84 meetings a month (4 a working day). Below that the price is the same: cents do not buy a lost to-do.
+  6. **The margin is 10 points**, one setting (`MARGIN` in `paid.py`), fixed before the run and never moved after it. The owner is being asked for it. A cheaper model whose interval ends inside the margin is **good enough**, even if it is surely a point or two worse: that is what a margin means.
+  7. **The winner** is the cheapest good enough one; among those that cost the same, the one with more own items, then the faster. If a still cheaper one is neither good enough nor surely worse, it is named beside the winner. Only when **no** cheaper one is good enough and one is unsure is the answer **"cannot tell"**, and the owner gets the table. With no cheaper one in play, the best wins.
+  8. **The two sets have to agree:** if the winner is more than the margin behind on the first 16 meetings alone, which hold all the hours, the page says so and the owner decides.
 - **Unfinished:** a model with fewer than 3 whole blocks is not compared, and the result reads "the best of those that finished". It is never called a loser, and more money needs a new yes.
 - **Money.** Stops of 8 for Anthropic, of which Sonnet may use 7, and 2 for OpenRouter, held by the program. Our sums, at 3.3 letters a token and 2.5 for Claude's:
 
@@ -347,6 +348,7 @@ The owner said yes on 24 December to **up to USD 10**, with these five models ov
   | 3 points | 8 / 3 | 29 / 19 | 13 / 26 |
   | 10 points | 6 / 3 | 26 / 21 | 10 / 25 |
 
+  Two models only, and no failures. With five models, the architect's simulation gave "cannot tell" 1 time in 100 at 3 points behind, 16 if the cheap ones also lose 3% of the meetings, and 18 when all find only 82 to 85%.
   With 40 and a model 3 points behind, the cheaper one is taken 79 to 90 times. With one 10 points behind, right at the margin, 5 to 8 times. With a margin of 5, "cannot tell" goes up to 56 to 63 at 3 points; with 15 it is about 0, and a model 10 points behind is taken half the time.
 - **More lean to say on the page:** the prompts were tuned on Claude sessions only, and the new meetings were written by a Claude model, as the first were.
 - **What it cannot say.** The times go through OpenRouter for three of the five. Before one of them is dropped, or a time is quoted for the app, a small check runs on the provider's own API.

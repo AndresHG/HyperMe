@@ -59,7 +59,7 @@ def alike(a, b):
 
 def score(run, ids, where="texts", print=print, seen=None):
     """`seen`, if given, gets (id, kind, item) for each line shown."""
-    total = dict(mine=0, mine_found=0, items=0, found=0, shown=0, unmatched=0, trap=0, planted=0, lost=0, owner_wrong=0, misheard=0, due_wrong=0, twice=0, failed=0)
+    total = dict(mine=0, mine_found=0, mine_his=0, items=0, found=0, shown=0, unmatched=0, trap=0, planted=0, lost=0, owner_wrong=0, misheard=0, due_wrong=0, twice=0, failed=0)
     for id in ids:
         k, places, said = load("keys", f"{id}.json"), load("places", f"{id}.json"), turns(id, where)
         at = lambda times: {i for i, (t, _, _) in enumerate(said) if t in times}
@@ -70,7 +70,7 @@ def score(run, ids, where="texts", print=print, seen=None):
             answer = load("answers", run, f"{id}.json")
         except Exception as e:
             total["failed"] += 1; print(f"{id}: no answer: {e}"); continue
-        got = set()
+        got, his = set(), set()
         for kind, item in [("decision", i) for i in answer["decisions"]] + [("open", i) for i in answer["open"]]:
             turn = quoted(item, said)
             if turn is None:
@@ -85,6 +85,8 @@ def score(run, ids, where="texts", print=print, seen=None):
                 n = (fresh or same)[0]
                 total["twice"] += not fresh
                 got.add(n)
+                if kind == "open" and alike(item.get("owner") or "", "me"):
+                    his.add(n)  # shown as his own to-do; with another owner it is found, but nobody offers it to him
                 want = k["items"][n]
                 if kind == "open" and fresh:
                     if alike(item.get("owner") or "", want["owner"]):
@@ -97,7 +99,7 @@ def score(run, ids, where="texts", print=print, seen=None):
                 total["trap"] += 1; total["planted"] += any(k["traps"][n]["type"] == "planted" for w, n in hit if w == "trap"); print(f"{id} TRAP? {[k['traps'][n]['type'] for w, n in hit if w == 'trap']} {kind}: {item['what']}")
             else:
                 total["unmatched"] += 1; print(f"{id} UNMATCHED [{said[turn][0]}] {kind}: {item['what']} | near {[k['items'][n]['what'][:40] for w, n in hit if w == 'item']}")
-        total["found"] += len(got); total["mine_found"] += len(got & set(mine))
+        total["found"] += len(got); total["mine_found"] += len(got & set(mine)); total["mine_his"] += len(his & set(mine))
         for n in set(range(len(k["items"]))) - got:
             print(f"{id} MISSED {k['items'][n].get('owner', 'decision')}: {k['items'][n]['what']}")
     print(run, " ".join(f"{a}={b}" for a, b in total.items()))

@@ -2,7 +2,7 @@
 
 Spec 1293, section 7. A throwaway test tool, not the app. Everything here is invented: people, companies, amounts.
 
-- `keys/T*.json`: 8 meetings to tune with. `keys/J*.json`: 16 to judge with. **Whoever tunes a prompt does not open a `J` key or text.**
+- `keys/T*.json`: 8 meetings to tune with. `keys/J*.json`: 40 to judge with, J01 to J16 in the free part and all in the paid one. **Whoever tunes a prompt does not open a `J` key or text.**
 - `texts/<id>.txt`: the conversation, written from its key. The key exists first and is the reference.
 - `check.py`: what code can check about a key and its text.
 
@@ -83,10 +83,11 @@ The model lists corrections and code makes them (`clean.py`), so no word changes
 `run.sh`, which the owner starts in his own terminal: it says what it sends and costs, waits for "yes", asks for the two keys and runs alone. `run.sh dry` does the same against `stand_in.py`, with no key and no money.
 What it does and the rule that chooses are in [spec 1293](../../specs/1293-meetings/spec.md), 7.1; the code of both is `paid.py`, its tests `python3 -B -m unittest test_paid`.
 
+- What can be set before the run is at the top of `paid.py`: `MARGIN` (points of the user's own to-dos a cheaper model may be behind), `WORTH`, `SPARE`.
 - `sent.sha256` holds the fingerprints of the texts, lists, places and prompts. If one changes, nothing is sent.
 - Answers, times and the count of the money stay in `~/.hyperme-meet-notes`, outside the repository.
 - `paid.py lines` writes the lines shown, mixed and with no model's name, for the sessions that name them. **Whoever tunes a prompt does not open that file.**
 
 ## The judging meetings, the free part
 
-On all 16, one run each: 161 items, 56 of them the user's own. Results and what they mean are in [the results page](../../docs/results/2026-12-24-meetings-slice-0.md). Who named the lines did not know who wrote them.
+On the first 16, one run each: 161 items, 56 of them the user's own. Results and what they mean are in [the results page](../../docs/results/2026-12-24-meetings-slice-0.md). Who named the lines did not know who wrote them.

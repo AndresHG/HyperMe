@@ -1,4 +1,4 @@
-"""The paid part of the notes study (spec 1293, section 7.1): five models write the notes of the 24 invented meetings.
+"""The paid part of the notes study (spec 1293, section 7.1): five models write the notes of 40 invented meetings.
 A throwaway test tool, not the app. The owner starts it, through run.sh; a session never does.
 
   paid.py run      shows what it will send and spend, waits for "yes", asks for the two keys, then runs alone.
@@ -22,7 +22,7 @@ def guard(event, args):
 
 
 sys.addaudithook(guard)
-import clean, cut, notes  # noqa: E402
+import cut, notes  # noqa: E402
 
 OUT = Path.home() / ".hyperme-meet-notes"
 STOP = {"anthropic": 8.0, "openrouter": 2.0}  # USD, for all starts together
@@ -36,12 +36,16 @@ MODELS = {
     "claude-sonnet-5-6": ("anthropic", "claude-sonnet-5-6", None, None, 2.0, 10.0),
 }
 SONNET = "claude-sonnet-5-6"
-LEVELS = [m for m in MODELS if m != SONNET]  # also tried at more and at less reasoning
 LEFT_FOR_HAIKU = 1.0  # USD of Anthropic's that Sonnet may not touch
-MARGIN = 10          # points of the user's own items: a cheaper model may take a tie only if it cannot be further behind than this
-TUNE, JUDGE = [f"T{i}" for i in range(1, 9)], [f"J{i:02}" for i in range(1, 17)]
+MARGIN = 10          # points of the user's own to-dos that a cheaper model may be behind. Set before the run, never after it
+WORTH, A_MONTH = 1.0, 84  # a price is lower only if it saves this many USD in a month of 84 meetings (4 a working day)
+SPARE = .2           # of each stop, kept free: the run goes on alone only while its forecast leaves this
+MEASURE, JUDGE = ["T1", "T4", "T5", "T8"], [f"J{i:02}" for i in range(1, 41)]
+OLD = JUDGE[:16]     # the first sixteen; the other 24 were written later and have more to-dos in them
+BLOCKS, LEAST = 5, 3  # the 40 in blocks of 8; a model with fewer than three whole blocks is not compared
 PART = 4000          # tokens
-MOST_OUT = {"low": 16000, "medium": 16000, "high": 32000}  # hidden reasoning counts here too
+LEVEL = "medium"     # of reasoning, for all
+MOST_OUT = 16000     # tokens; hidden reasoning counts here too
 DEADLINE = 600       # seconds for one answer
 MAX_WAITS = 30       # a busy service or no network: about half an hour for one request
 HOSTS = {"anthropic": ("api.anthropic.com", "/v1/messages"), "openrouter": ("openrouter.ai", "/api/v1/chat/completions")}
@@ -54,7 +58,6 @@ DECIDED = many(obj(what=S, quote=S, at=S))
 OPEN = many(obj(what=S, owner=S, due={"type": ["string", "null"]}, quote=S, at=S))
 PARTS_FORM = obj(decisions=DECIDED, open=OPEN)
 NOTES_FORM = obj(summary=many(S), decisions=DECIDED, open=OPEN)
-FIXES_FORM = obj(fixes=many(obj(at=S, wrong=S, right=S)))
 
 
 class Stop(Exception):
@@ -94,7 +97,7 @@ def write(path, data):
 
 def sent_files():
     """What a request is made of, and what the answers are counted against."""
-    return sorted([*(HERE / "read").glob("*"), *(HERE / "texts").glob("*"), *(HERE / "keys").glob("*"), *(HERE / "places").glob("*"), *(HERE / "prompts" / f"{p}.md" for p in ("one-c", "part-c", "merge", "clean-b"))])
+    return sorted([*(HERE / "read").glob("*"), *(HERE / "texts").glob("*"), *(HERE / "keys").glob("*"), *(HERE / "places").glob("*"), *(HERE / "prompts" / f"{p}.md" for p in ("one-c", "part-c", "merge"))])
 
 
 def unchanged():
@@ -113,7 +116,7 @@ def freeze():
         to = new / p.relative_to(HERE)
         to.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(p, to)
-    HERE = notes.HERE = cut.HERE = clean.HERE = new
+    HERE = notes.HERE = cut.HERE = new
     unchanged()
 
 
@@ -149,12 +152,12 @@ class Line:
         self.model, self.key, self.ledger, self.fake = model, key, ledger, fake
         self.service, self.name, self.maker, self.maker_name, self.price_in, self.price_out = MODELS[model]
 
-    def body(self, text, form, level):
+    def body(self, text, form):
         said = [{"role": "user", "content": text}]
         if self.service == "anthropic":
-            b = {"model": self.name, "max_tokens": MOST_OUT[level], "messages": said, "output_config": {"effort": level, "format": {"type": "json_schema", "schema": form}}}
+            b = {"model": self.name, "max_tokens": MOST_OUT, "messages": said, "output_config": {"effort": LEVEL, "format": {"type": "json_schema", "schema": form}}}
         else:
-            b = {"model": self.name, "max_tokens": MOST_OUT[level], "messages": said, "reasoning": {"effort": level},
+            b = {"model": self.name, "max_tokens": MOST_OUT, "messages": said, "reasoning": {"effort": LEVEL},
                  "response_format": {"type": "json_schema", "json_schema": {"name": "notes", "strict": True, "schema": form}},
                  "provider": {"only": [self.maker], "allow_fallbacks": False, "data_collection": "deny", "zdr": True, "require_parameters": True,
                               "max_price": {"prompt": round(self.price_in * 1.02, 6), "completion": round(self.price_out * 1.02, 6)}}}
@@ -203,20 +206,20 @@ class Line:
         how = {"stop": "stop", "length": "cut off", "content_filter": "refused"}.get(ch.get("finish_reason"), "ended oddly")
         return dict(i=u["prompt_tokens"], o=u["completion_tokens"], thinking=(u.get("completion_tokens_details") or {}).get("reasoning_tokens"), said=u.get("cost"), text=(ch.get("message") or {}).get("content") or "", how=how, by=a.get("provider"), right=str(a.get("provider") or self.maker_name).lower() == self.maker_name.lower())  # `only` holds it to one maker; the answer need not say which
 
-    def ask(self, where, text, form, level="medium"):
+    def ask(self, where, text, form):
         """`where` names the request (run, meeting, part). Returns the answer or None, the seconds and the USD of its tries."""
-        body, kept = self.body(text, form, level), OUT / "kept" / self.model / "-".join(where)
+        body, kept = self.body(text, form), OUT / "kept" / self.model / "-".join(where)
         kept = kept.with_name(kept.name + ".json")
         mark = hashlib.sha256(body).hexdigest()
         if kept.exists() and (k := json.loads(kept.read_text()))["request"] == mark:
             return k["answer"], k["secs"], k["usd"]
-        worst = self.cost(len(body) / 2 + 1000, MOST_OUT[level])  # two bytes a token is more than any real text needs; 1,000 for the form
+        worst = self.cost(len(body) / 2 + 1000, MOST_OUT)  # two bytes a token is more than any real text needs; 1,000 for the form
         waits = bad = lost = 0
         secs = usd = 0.0
 
         def log(how, **more):
             with LOG, open(OUT / "calls.jsonl", "a") as f:
-                f.write(json.dumps({"model": self.model, "run": where[0], "meeting": where[1], "part": where[2], "level": level, "how": how, "at": time.strftime("%Y-%m-%d %H:%M:%S"), **more}) + "\n")
+                f.write(json.dumps({"model": self.model, "run": where[0], "meeting": where[1], "part": where[2], "how": how, "at": time.strftime("%Y-%m-%d %H:%M:%S"), **more}) + "\n")
 
         while True:
             self.ledger.reserve(self.service, worst, STOP[self.service] - (LEFT_FOR_HAIKU if self.model == SONNET else 0))
@@ -296,28 +299,23 @@ class Line:
                 pause = min(60.0, 2.0 ** waits)
             time.sleep(0 if self.fake else pause)
 
-    def notes(self, run, id, shape, level="medium"):
-        """One meeting's notes, as the app would make them. A part or a joining that failed twice is a meeting with no notes."""
+    def notes(self, run, id):
+        """One meeting's notes, as the app would make them: Groq's in parts, since its free plan cannot take a whole hour in one
+        request, and the others' whole. A part or a joining that failed twice is a meeting with no notes."""
         done = OUT / "meetings" / self.model / run / f"{id}.json"
         if done.exists():
             return
-        if shape == "whole":
-            answer, secs, usd = self.ask((run, id, "whole"), notes.request("one-c", id, "read"), NOTES_FORM, level)
+        if self.maker != "groq":
+            answer, secs, usd = self.ask((run, id, "whole"), notes.request("one-c", id, "read"), NOTES_FORM)
         else:
-            parts = [self.ask((run, id, str(n)), t, PARTS_FORM, level) for n, t in enumerate(cut.requests(notes.request("part-c", id, "read"), PART), 1)]
+            parts = [self.ask((run, id, str(n)), t, PARTS_FORM) for n, t in enumerate(cut.requests(notes.request("part-c", id, "read"), PART), 1)]
             answer, secs, usd = None, sum(p[1] for p in parts), sum(p[2] for p in parts)
             if all(p[0] is not None for p in parts):
-                answer, s, u = self.ask((run, id, "merge"), cut.merge([p[0] for p in parts]), NOTES_FORM, level)
+                answer, s, u = self.ask((run, id, "merge"), cut.merge([p[0] for p in parts]), NOTES_FORM)
                 secs, usd = secs + s, usd + u
         if answer is not None:
             write(OUT / "answers" / self.model / run / f"{id}.json", answer)
         write(done, {"ok": answer is not None, "secs": secs, "usd": usd})
-
-    def clean(self, id):
-        for n, text in enumerate(clean.requests("clean-b", PART, id), 1):
-            answer, *_ = self.ask(("clean", id, str(n)), text, FIXES_FORM)
-            if answer is not None:
-                write(OUT / "answers" / self.model / "clean" / f"{id}-{n}.json", answer)
 
 
 LOG = threading.Lock()
@@ -329,54 +327,53 @@ def score(model, run, ids, seen=None):
     return notes.score(str(OUT / "answers" / model / run), ids, "read", print=quiet, seen=seen)
 
 
-def shape(model):
-    """How a model reads the 16, by the rule of 7.1. Groq's free plan cannot take a whole hour in one request."""
-    if MODELS[model][2] == "groq":
-        return "parts"
-    whole, parts = score(model, "T-whole", TUNE), score(model, "T-parts", TUNE)
-    if whole["planted"] != parts["planted"]:
-        return "whole" if whole["planted"] < parts["planted"] else "parts"
-    noise = lambda s: s["unmatched"] + s["trap"]
-    more, less = parts["mine_found"] - whole["mine_found"], noise(whole) - noise(parts)
-    return "parts" if more > 2 or abs(more) <= 2 and less > 2 else "whole"  # one or two are chance
+def blocks():
+    """The 40 in blocks of 8, the same for every model: each has both languages, old and new meetings, and an hour or two. Mixed inside."""
+    def kind(id):
+        k = notes.load("keys", f"{id}.json")
+        return id not in OLD, k["lang"], k["minutes"], id
+    ids = sorted(JUDGE, key=kind)
+    return [random.Random(n).sample(b, len(b)) for n in range(BLOCKS) if (b := ids[n::BLOCKS])]
 
 
-def mixed(run, work):
-    """The same order for every model, another one for each run."""
-    return random.Random(run).sample(work, len(work))
+def meta(model, run, id):
+    p = OUT / "meetings" / model / run / f"{id}.json"
+    return json.loads(p.read_text()) if p.exists() else None
 
 
-def stage(line, run, say):
-    m = line.model
-    if run == "T":
-        for n, (s, id) in enumerate(mixed("T", [(s, id) for s in ("whole", "parts") for id in TUNE])):
-            line.notes(f"T-{s}", id, s)
-            if n == 0:
-                say(f"{m}: it answers")
-        s = shape(m)
-        write(OUT / "shape" / f"{m}.json", s)
-        spent = sum(json.loads((OUT / "meetings" / m / f"T-{s}" / f"{id}.json").read_text())["usd"] for id in TUNE)
-        size = lambda ids: sum((HERE / "read" / f"{i}.txt").stat().st_size for i in ids)
-        say(f"{m}: the 8 are done; it goes on with {'each meeting whole' if s == 'whole' else 'meetings in parts'}. Three times the 16 should cost about USD {3 * spent * size(JUDGE) / size(TUNE):.2f}")
-        return
-    s = json.loads((OUT / "shape" / f"{m}.json").read_text())
-    for id in mixed(run, JUDGE):
-        line.clean(id) if run == "clean" else line.notes(run, id, s, run if run in ("high", "low") else "medium")
-    say(f"{m}: the 16, {dict(clean='cleaning', high='more reasoning', low='less reasoning').get(run) or f'time {run[-1]} of 3'}, done")
+def whole_blocks(model):
+    """How many blocks, from the first, this model has done to the end."""
+    n = 0
+    for b in blocks():
+        if not all(meta(model, "J", i) for i in b):
+            break
+        n += 1
+    return n
 
 
-# No model starts a stage before all have ended the one before, so what the stops cut is the end and not one model's judging.
-STAGES = [("T", list(MODELS)), ("J-1", list(MODELS)), ("J-2", list(MODELS)), ("J-3", list(MODELS)), ("clean", LEVELS), ("clean", [SONNET]), ("high", LEVELS), ("low", LEVELS)]
+def forecast(ledger, models, upto):
+    """USD by service when `models` have done `upto` blocks: what is counted, and the rest at what each has paid until now for a letter."""
+    size = lambda id: (HERE / "read" / f"{id}.txt").stat().st_size
+    usd = {s: ledger.total(s) for s in STOP}
+    for m in models:
+        done = {(r, i): x["usd"] for r, ids in (("T", MEASURE), ("J", JUDGE)) for i in ids if (x := meta(m, r, i))}
+        left = [i for b in blocks()[:upto] for i in b if ("J", i) not in done]
+        usd[MODELS[m][0]] += sum(done.values()) / max(1, sum(size(i) for _, i in done)) * sum(map(size, left))
+    return usd
 
 
-def go(keys, fake=None, say=lambda t: print(time.strftime("%H:%M"), t, flush=True)):
-    """Returns how each model ended: done, or why not."""
-    ledger, end = Ledger(OUT / "spend.jsonl"), {}
+def go(keys, fake=None, say=lambda t: print(time.strftime("%H:%M"), t, flush=True), ask=input):
+    """Returns how each model ended: done, or why not. No model starts a block before all have ended the one before,
+    so what a stop cuts is the end, and not one model's judging. One that stops for good does not hold the others."""
+    ledger, end, all_blocks = Ledger(OUT / "spend.jsonl"), dict.fromkeys(MODELS, "done"), blocks()
 
-    def one(model, run):
+    def one(model, run, ids):
         try:
-            stage(Line(model, keys[MODELS[model][0]], ledger, fake), run, say)
-            end[model] = "done"
+            line = Line(model, keys[MODELS[model][0]], ledger, fake)
+            for n, id in enumerate(ids):
+                line.notes(run, id)
+                if run == "T" and n == 0:
+                    say(f"{model}: it answers")
         except Stop as e:
             end[model] = type(e).__name__
             say(f"{model}: stopped, {e}")
@@ -384,12 +381,48 @@ def go(keys, fake=None, say=lambda t: print(time.strftime("%H:%M"), t, flush=Tru
             end[model] = "Stop"
             say(f"{model}: stopped by a fault in this program ({type(e).__name__}, line {e.__traceback__.tb_lineno})")
 
-    for run, models in STAGES:
-        ts = [threading.Thread(target=one, args=(m, run), daemon=True) for m in models if end.get(m, "done") == "done"]
+    def everybody(run, ids):
+        ts = [threading.Thread(target=one, args=(m, run, ids), daemon=True) for m in MODELS if end[m] == "done"]
         [t.start() for t in ts]
         [t.join() for t in ts]
-        say(f"Counted so far: Anthropic USD {ledger.total('anthropic'):.2f}, OpenRouter USD {ledger.total('openrouter'):.2f}")
+
+    everybody("T", MEASURE)
+    for m in MODELS:
+        if done := [x for i in MEASURE if (x := meta(m, "T", i))]:
+            hidden, out = thinking(m)
+            say(f"{m}: USD {statistics.mean(x['usd'] for x in done):.4f} and {statistics.median(x['secs'] for x in done):.0f} s a meeting; {100 * hidden / max(1, out):.0f}% of what it writes is hidden reasoning")
+    goal, n = len(all_blocks), 0
+    while n < goal:
+        on = [m for m in MODELS if end[m] == "done"]
+        if not on:
+            break
+        room = lambda upto: all(v <= (1 - SPARE) * STOP[s] + 1e-9 for s, v in forecast(ledger, on, upto).items())
+        most = max((k for k in range(n, goal + 1) if k == n or room(k)), default=n)
+        f = forecast(ledger, on, goal)
+        say(f"Forecast for {goal} blocks of {len(all_blocks)}: Anthropic USD {f['anthropic']:.2f} of {STOP['anthropic']:.0f}, OpenRouter USD {f['openrouter']:.2f} of {STOP['openrouter']:.0f}")
+        if most < goal:
+            say(f"That would not leave {100 * SPARE:.0f}% of each unspent. What fits, the same for every model: {most} blocks of {len(all_blocks)}")
+            if most < min(LEAST, len(all_blocks)):
+                say("Too few to choose with: it ends here. Tell the session")
+                return {m: "Limit" if e == "done" else e for m, e in end.items()}
+            if most > n and ask(f'Type "yes" to go on with {most} blocks, anything else to stop: ').strip().lower() != "yes":
+                return {m: "Limit" if e == "done" else e for m, e in end.items()}
+            goal = most
+            continue
+        everybody("J", all_blocks[n])
+        n += 1
+        say(f"Block {n} of {goal} is done. Counted so far: Anthropic USD {ledger.total('anthropic'):.2f}, OpenRouter USD {ledger.total('openrouter'):.2f}")
     return end
+
+
+def calls():
+    p = OUT / "calls.jsonl"
+    return [json.loads(l) for l in p.read_text().splitlines()] if p.exists() else []
+
+
+def thinking(model):
+    c = [r for r in calls() if r["model"] == model]
+    return sum(r.get("thinking") or 0 for r in c), sum(r.get("out") or 0 for r in c)
 
 
 def prices():
@@ -421,32 +454,30 @@ def version():
 
 
 def plan():
-    """The guess for each model, in USD: with no hidden reasoning, and with four times as much written as the notes need."""
+    """The guess for each model, in USD: with no hidden reasoning, and with six times as much written as the notes need."""
     size = lambda t: len(t) / 3.3
-    dense = lambda m: 1.3 if MODELS[m][0] == "anthropic" else 1  # its tokens are shorter, about 2.5 letters
-    whole = {id: size(notes.request("one-c", id, "read")) for id in TUNE + JUDGE}
-    parts = {id: [size(t) for t in cut.requests(notes.request("part-c", id, "read"), PART)] for id in TUNE + JUDGE}
-    fixes = [size(t) for id in JUDGE for t in clean.requests("clean-b", PART, id)]
-    in_parts = lambda ids: (sum(sum(parts[i]) + 900 * len(parts[i]) + 700 for i in ids), sum(900 * len(parts[i]) + 1500 for i in ids), sum(len(parts[i]) + 1 for i in ids))
-    in_whole = lambda ids: (sum(whole[i] for i in ids), 1500 * len(ids), len(ids))
     rows = {}
-    for m, (_, _, maker, _, pi, po) in MODELS.items():
-        judge = in_parts(JUDGE)  # the dearer shape: which one it will be is not known yet
-        work = [in_whole(TUNE), in_parts(TUNE), *[judge] * 3, (sum(fixes), 1500 * len(fixes), len(fixes))]
-        more = [judge] * 2 if m in LEVELS else []
-        usd = lambda w, times: dense(m) * sum(i * pi + o * times * po for i, o, _ in w) / 1e6
-        rows[m] = (sum(n for *_, n in work + more), usd(work + more, 1), usd(work, 4) + usd(more, 5))
+    for m, (service, _, maker, _, pi, po) in MODELS.items():
+        n = i = o = 0
+        for id in MEASURE + JUDGE:
+            if maker == "groq":
+                parts = [size(t) for t in cut.requests(notes.request("part-c", id, "read"), PART)]
+                n += len(parts) + 1; i += sum(parts) + 900 * len(parts) + 700; o += 900 * len(parts) + 1500
+            else:
+                n += 1; i += size(notes.request("one-c", id, "read")); o += 1500
+        dense = 1.3 if service == "anthropic" else 1  # its tokens are shorter, about 2.5 letters
+        rows[m] = n, dense * (i * pi + o * po) / 1e6, dense * (i * pi + 6 * o * po) / 1e6
     return rows
 
 
 def show(fake):
     spent, rows = Ledger(OUT / "spend.jsonl"), plan()
     print("""
-Who writes a meeting's notes best: five models read 24 invented meetings.
+Who writes a meeting's notes best: five models read {n} invented meetings.
 
-What is sent   The text of those 24 meetings. People, companies and amounts are made up. No real meeting, note or dictation.
+What is sent   The text of those {n} meetings. People, companies and amounts are made up. No real meeting, note or dictation.
 To whom        Anthropic. And OpenRouter, which passes it to Groq (gpt-oss) and OpenAI (Luna), and to nobody else.
-""")
+""".format(n=len(MEASURE + JUDGE)))
     print(f"{'':20}{'requests':>9}   USD, from little to a lot of hidden reasoning (a guess)")
     for m, (n, low, high) in rows.items():
         print(f"{m:20}{n:>9}   {low:.2f} to {high:.2f}")
@@ -454,13 +485,14 @@ To whom        Anthropic. And OpenRouter, which passes it to Groq (gpt-oss) and 
     for s, most in STOP.items():
         print(f"It stops by itself at USD {most:.0f} with {KEYS[s][0]}. Already used in earlier starts: {spent.total(s):.2f}")
     print("""
-If there is a lot of hidden reasoning, a stop comes before the end. The choice comes first; cleaning the text and other
-levels of reasoning come last, and are what is lost.
+First each model reads {measure} meetings, which shows what they really cost. It goes on by itself only if a fifth of each amount
+would stay unspent; if not, it says how many meetings fit, and asks you. No model gets ahead of the others.
 
-How it chooses, in this order: nothing invented, your own to-dos found, whose each one is, cost, time.
+How it chooses, in this order: nothing invented, your own to-dos found and given to you, cost, time.
+A cheaper model wins if it is surely no more than {margin} of your to-dos in 100 behind the best, and saves USD {worth:.0f} or more a month.
 Before asking for the keys it reads OpenRouter's public price list, with no key and none of the text.
-It takes one to four hours, by a guess. You can use the Mac. Ctrl-C stops it, and starting it again goes on from there.
-""" + ("\nDRY: a stand-in on this Mac answers. No key, no money, nothing leaves.\n" if fake else ""))
+It takes one or two hours, by a guess. You can use the Mac. Ctrl-C stops it, and starting it again goes on from there.
+""".format(measure=len(MEASURE), margin=MARGIN, worth=WORTH) + ("\nDRY: a stand-in on this Mac answers. No key, no money, nothing leaves.\n" if fake else ""))
 
 
 def ask_keys():
@@ -474,10 +506,10 @@ def ask_keys():
     return keys
 
 
-def drawn(share):
-    """The 95% interval of `share` when the 16 meetings are drawn again, 10,000 times."""
+def drawn(share, ids):
+    """The 95% interval of `share` when the meetings are drawn again, 10,000 times."""
     r = random.Random(1293)
-    v = sorted(share(r.choices(JUDGE, k=len(JUDGE))) for _ in range(10000))
+    v = sorted(share(r.choices(ids, k=len(ids))) for _ in range(10000))
     return v[249], v[9749]
 
 
@@ -488,17 +520,9 @@ def code(id, kind, item):
     return hashlib.sha256(json.dumps([id, kind, item], sort_keys=True, ensure_ascii=False).encode()).hexdigest()[:10]
 
 
-def summary(model, run, id):
-    p = OUT / "answers" / model / run / f"{id}.json"
+def summary(model, id):
+    p = OUT / "answers" / model / "J" / f"{id}.json"
     return [(id, "summary", {"what": s}) for s in json.loads(p.read_text())["summary"]] if p.exists() else []
-
-
-def passes(model):
-    """How many of the three times over the 16 are whole."""
-    n = 0
-    while n < 3 and all((OUT / "meetings" / model / f"J-{n + 1}" / f"{i}.json").exists() for i in JUDGE):
-        n += 1
-    return n
 
 
 def rule(say=print):
@@ -507,99 +531,99 @@ def rule(say=print):
     named = json.loads(path.read_text()) if path.exists() else {}
     if odd := {str(v) for v in named.values()} - {"planted", "invented", "true"}:
         raise Stop(f"named.json has names that are not planted, invented or true: {', '.join(sorted(odd)[:5])}")
-    have = {m: passes(m) for m in MODELS}
-    ranked = [m for m in MODELS if have[m]]
+    have, least = {m: whole_blocks(m) for m in MODELS}, min(LEAST, len(blocks()))
+    ranked = [m for m in MODELS if have[m] >= least]
     if not ranked:
-        return say("\nNo model has read all the 16 yet: nothing to compare.")
+        return say(f"\nNo model has read {least} whole blocks yet: nothing to compare.")
     n = min(have[m] for m in ranked)
-    say(f"\nThe rule, over the 16 read {n} time{'s' if n > 1 else ''} by each. Not compared, unfinished: {', '.join(m for m in MODELS if not have[m]) or 'none'}")
+    ids = [i for b in blocks()[:n] for i in b]
+    say(f"\nThe rule, over the {len(ids)} meetings that all of these read. Not compared, unfinished: {', '.join(m for m in MODELS if m not in ranked) or 'none'}")
     own, usd, secs, out, waiting = {}, {}, {}, {}, 0
-    say("| Model | Own items found, 95% interval | Invented, of the lines shown | Planted | Invented in the summary | USD a meeting | Out? |\n|" + " --- |" * 7)
+    say("| Model | Own to-dos found and given to him, 95% interval | Found, whoever it says | Invented, of the lines shown | Planted | Invented in the summary | USD a month | Out? |\n|" + " --- |" * 8)
     for m in ranked:
-        own[m], bad = {i: [0, 0] for i in JUDGE}, {i: [0, 0] for i in JUDGE}
-        planted = told = said = 0
-        metas, nameless = [], waiting
-        for r in (f"J-{k}" for k in range(1, n + 1)):
-            for i in JUDGE:
-                seen = []
-                s = score(m, r, [i], seen)
-                own[m][i][0] += s["mine_found"]; own[m][i][1] += s["mine"]
-                names = [named.get(code(*x)) for x in seen]
-                told_names = [named.get(code(*x)) for x in summary(m, r, i)]
-                waiting += names.count(None) + told_names.count(None)
-                bad[i][0] += names.count("invented"); bad[i][1] += len(names)
-                planted += names.count("planted") + told_names.count("planted")
-                told += told_names.count("invented"); said += len(told_names)
-                metas.append(json.loads((OUT / "meetings" / m / r / f"{i}.json").read_text()))
-        usd[m], secs[m] = statistics.mean(x["usd"] for x in metas), statistics.median(x["secs"] for x in metas)
+        own[m], bad, loose = {}, {}, {}
+        planted = told = said = nameless = 0
+        for i in ids:
+            seen = []
+            s = score(m, "J", [i], seen)
+            own[m][i], loose[i] = (s["mine_his"], s["mine"]), (s["mine_found"], s["mine"])
+            names, told_names = [named.get(code(*x)) for x in seen], [named.get(code(*x)) for x in summary(m, i)]
+            nameless += names.count(None) + told_names.count(None)
+            bad[i] = names.count("invented"), len(names)
+            planted += names.count("planted") + told_names.count("planted")
+            told += told_names.count("invented"); said += len(told_names)
+        waiting += nameless
+        usd[m], secs[m] = A_MONTH * statistics.mean(meta(m, "J", i)["usd"] for i in ids), statistics.median(meta(m, "J", i)["secs"] for i in ids)
         share, wrong = pooled(own[m]), pooled(bad)
-        out[m] = planted > 0 or wrong(JUDGE) > 2
-        a, b = drawn(share); c, d = drawn(wrong)
-        say(f"| {m} | {share(JUDGE):.0f}% ({a:.0f} to {b:.0f}) | " + ("to be named | | | " if waiting > nameless else f"{sum(v[0] for v in bad.values())} of {sum(v[1] for v in bad.values())}, {wrong(JUDGE):.1f}% ({c:.1f} to {d:.1f}) | {planted} | {told} of {said} | ") + f"{usd[m]:.4f} | {'' if waiting > nameless else 'out' if out[m] else 'no'} |")
+        a, b = drawn(share, ids); c, d = drawn(wrong, ids)
+        why = [w for w, yes in (("planted", planted), ("invents", wrong(ids) > 2), ("finds under 80%", share(ids) < 80)) if yes]
+        out[m] = bool(why)
+        why = ", ".join(why) or "no"
+        why += ", narrowly" if c <= 2 <= d and not planted else ""
+        say(f"| {m} | {share(ids):.0f}% ({a:.0f} to {b:.0f}) | {pooled(loose)(ids):.0f}% | " + ("to be named | | | " if nameless else f"{sum(v[0] for v in bad.values())} of {sum(v[1] for v in bad.values())}, {wrong(ids):.1f}% ({c:.1f} to {d:.1f}) | {planted} | {told} of {said} | ") + f"{usd[m]:.2f} | {'' if nameless else why} |")
     if waiting:
         return say(f"\n{waiting} lines have no name yet (paid.py lines): no answer before that.")
     still = [m for m in ranked if not out[m]]
     if not still:
-        return say("\nBy the rule: none is good enough.")
-    best = min(still, key=lambda m: (-pooled(own[m])(JUDGE), usd[m]))
-    tie, unsure = [best], []
+        return say("\nBy the rule: none is good enough, at this level of reasoning.")
+    found = lambda m: pooled(own[m])(ids)
+    best = min(still, key=lambda m: (-found(m), usd[m]))
+    enough, unsure = [], []
     for m in still:
         if m != best:
-            less = lambda ids: pooled(own[best])(ids) - pooled(own[m])(ids)
-            low, high = drawn(less)
-            say(f"{best} finds {less(JUDGE):.1f} points more than {m} ({low:.1f} to {high:.1f})")
-            if low <= 0:
-                (tie if high <= MARGIN else unsure).append(m)
-    pick = min(tie, key=lambda m: (usd[m], secs[m]))
-    unsure = [m for m in unsure if usd[m] < usd[pick]]
-    enough = pooled(own[pick])(JUDGE) >= 80
-    say(f"\nBy the rule: {'cannot tell ' + pick + ' from ' + ', '.join(unsure) + ', which costs less' if unsure else pick}{'' if enough else '. It finds under 80% of the own items: not good enough to be the default'}.")
-    return None if unsure else pick
+            less = lambda x: pooled(own[best])(x) - pooled(own[m])(x)
+            low, high = drawn(less, ids)
+            cheaper = usd[best] - usd[m] >= WORTH
+            say(f"{best} finds {less(ids):.1f} points more than {m} ({low:.1f} to {high:.1f}){'' if cheaper else ', and costs about the same or less'}")
+            if cheaper and high <= MARGIN:
+                enough.append(m)
+            elif cheaper and low <= 0:
+                unsure.append(m)
+    if unsure and not enough:
+        return say(f"\nBy the rule: cannot tell {best} from {', '.join(unsure)}, which costs less.")
+    pick = best
+    if enough:
+        least_usd = min(usd[m] for m in enough)
+        pick = min((m for m in enough if usd[m] - least_usd < WORTH), key=lambda m: (-found(m), secs[m]))
+    say(f"\nBy the rule: {pick}.{' Not sure either way: ' + ', '.join(unsure) + '.' if unsure else ''}")
+    old = [i for i in ids if i in OLD]
+    if old and max(pooled(own[m])(old) for m in still) - pooled(own[pick])(old) > MARGIN:
+        say("On the first sixteen meetings alone it is more than the margin behind the best: the two sets disagree, and the owner decides.")
+        return None
+    return pick
 
 
 def report():
     unchanged()
-    calls = [json.loads(l) for l in (OUT / "calls.jsonl").read_text().splitlines()] if (OUT / "calls.jsonl").exists() else []
     p90 = lambda v: sorted(v)[math.ceil(.9 * len(v)) - 1]
     pct = lambda a, b: f"{100 * a / b:.0f}%" if b else "-"
-    print("| Model | Run | Shape | Meetings done | With no notes | Own items found | All found | Lines shown | No match | On a trap | of it planted | Quote not in the text | Owner wrong | Date wrong | Seconds a meeting, median / 90th | USD a meeting |\n|" + " --- |" * 16)
+    print("| Model | Meetings | Done | With no notes | Own to-dos found and given to him | Own found | All found | Lines shown | No match | On a trap | of it planted | Quote not in the text | Owner wrong | Date wrong | Seconds a meeting, median / 90th | USD a meeting |\n|" + " --- |" * 16)
     for m in MODELS:
-        chosen = json.loads((OUT / "shape" / f"{m}.json").read_text()) if (OUT / "shape" / f"{m}.json").exists() else "-"
-        for title, runs, ids in (("T", ["T-whole"], TUNE), ("T", ["T-parts"], TUNE), ("J, medium", ["J-1", "J-2", "J-3"], JUDGE), ("J, high", ["high"], JUDGE), ("J, low", ["low"], JUDGE)):
-            meta = {(r, i): json.loads(p.read_text()) for r in runs for i in ids if (p := OUT / "meetings" / m / r / f"{i}.json").exists()}
-            if not meta:
-                continue
-            t = {}
-            for r, i in meta:
-                t = {k: t.get(k, 0) + v for k, v in score(m, r, [i]).items()}
-            secs, usd = [x["secs"] for x in meta.values()], [x["usd"] for x in meta.values()]
-            print(f"| {m} | {title} | {runs[0][2:] if title == 'T' else chosen} | {len(meta)} of {len(runs) * len(ids)} | {t['failed']} | {pct(t['mine_found'], t['mine'])} | {pct(t['found'], t['items'])} | {t['shown']} | {t['unmatched']} | {t['trap']} | {t['planted']} | {t['lost']} | {t['owner_wrong']} | {t['due_wrong']} | {statistics.median(secs):.0f} / {p90(secs):.0f} | {statistics.mean(usd):.4f} |")
+        for title, run, ids in (("to measure", "T", MEASURE), ("all to judge", "J", JUDGE), ("the first 16", "J", OLD), ("the new ones", "J", [i for i in JUDGE if i not in OLD])):
+            metas = {i: x for i in ids if (x := meta(m, run, i))}
+            if metas:
+                t, secs = score(m, run, list(metas)), [x["secs"] for x in metas.values()]
+                print(f"| {m} | {title} | {len(metas)} of {len(ids)} | {t['failed']} | {pct(t['mine_his'], t['mine'])} | {pct(t['mine_found'], t['mine'])} | {pct(t['found'], t['items'])} | {t['shown']} | {t['unmatched']} | {t['trap']} | {t['planted']} | {t['lost']} | {t['owner_wrong']} | {t['due_wrong']} | {statistics.median(secs):.0f} / {p90(secs):.0f} | {statistics.mean(x['usd'] for x in metas.values()):.4f} |")
     rule()
-    print("\n| Cleaning the 16 | Parts answered, of 40 | Words wrong before | After | Names right before | After | Corrections made | Refused by code | Not found |\n|" + " --- |" * 9)
+    print("\n| Requests | Answered well | Failed tries | Waits for a busy service | Tokens in | Out | of it hidden reasoning | USD counted |\n|" + " --- |" * 8)
     for m in MODELS:
-        n = len(list((OUT / "answers" / m / "clean").glob("*.json")))
-        if n:
-            words, a, b, there, n0, n1, made, refused, lost = clean.score(str(OUT / "answers" / m / "clean"), JUDGE, print=quiet)
-            print(f"| {m} | {n} | {100 * a / words:.1f}% | {100 * b / words:.1f}% | {n0} of {there} | {n1} | {made} | {refused} | {lost} |")
-    print("\n| Requests | Answered well | Failed tries | Waits for a busy service | Tokens in | Out | of it hidden reasoning, low / medium / high | USD counted |\n|" + " --- |" * 8)
-    for m in MODELS:
-        c = [r for r in calls if r["model"] == m]
+        c = [r for r in calls() if r["model"] == m]
         bad = {}
-        for r in c:
-            if r["how"] != "good" and not r["how"].startswith("status"):
-                bad[r["how"]] = bad.get(r["how"], 0) + 1
-        s = lambda k, level=None: sum(r.get(k) or 0 for r in c if level in (None, r["level"]))
-        print(f"| {m} | {sum(r['how'] == 'good' for r in c)} | {', '.join(f'{n} {k}' for k, n in bad.items()) or 0} | {sum(r['how'].startswith('status') for r in c)} | {s('in'):,} | {s('out'):,} | {' / '.join(format(s('thinking', l), ',') for l in ('low', 'medium', 'high'))} | {s('usd'):.3f} |")
+        for x in c:
+            if x["how"] != "good" and not x["how"].startswith("status"):
+                bad[x["how"]] = bad.get(x["how"], 0) + 1
+        s = lambda k: sum(x.get(k) or 0 for x in c)
+        print(f"| {m} | {sum(x['how'] == 'good' for x in c)} | {', '.join(f'{n} {k}' for k, n in bad.items()) or 0} | {sum(x['how'].startswith('status') for x in c)} | {s('in'):,} | {s('out'):,} | {s('thinking'):,} | {s('usd'):.3f} |")
 
 
 def lines():
-    """Every line shown in the three readings of the 16, for the sessions that name them: no model, no run, and in no order that tells."""
+    """Every line shown for the 40, for the sessions that name them: no model, and in no order that tells."""
     unchanged()
     seen = []
     for m in MODELS:
-        for r in (f"J-{k}" for k in range(1, passes(m) + 1)):
-            score(m, r, JUDGE, seen)
-            seen += [x for i in JUDGE for x in summary(m, r, i)]
+        ids = [i for i in JUDGE if meta(m, "J", i)]
+        score(m, "J", ids, seen)
+        seen += [x for i in ids for x in summary(m, i)]
     out = {code(*s): {"meeting": s[0], "kind": s[1], **s[2]} for s in seen}
     write(OUT / "judge" / "lines.json", dict(random.Random(7).sample(sorted(out.items()), len(out))))
     print(f"{len(out)} different lines in {OUT / 'judge' / 'lines.json'}. The names go in named.json beside it: code to \"planted\", \"invented\" or \"true\".")
