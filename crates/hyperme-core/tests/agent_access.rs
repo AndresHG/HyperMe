@@ -310,7 +310,9 @@ fn a_phone_number_does_not_leave_in_groups() {
         &["1122 33", "600"],
     ] {
         let answers = over_calls(HIS, MAIL, searches);
-        assert_eq!(answers.last(), Some(&Err(Stopped::Contact)), "{searches:?}");
+        // Maybe before the last one: `600 11 22` is long enough for a number.
+        let stopped = answers.contains(&Err(Stopped::Contact));
+        assert!(stopped, "{searches:?}: {answers:?}");
     }
     let his = "Tickets with 600112233";
     assert!(over_calls(his, MAIL, &["600112233"])[0].is_ok());
