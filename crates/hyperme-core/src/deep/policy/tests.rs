@@ -818,6 +818,10 @@ fn a_result_from_a_secret_file_is_seen() {
         ("Grep", &content, "12:24 notes/.env:3:KEY=1"),
         ("Grep", &content, "12:24:2026/.env:3:KEY=1"),
         ("Grep", &content, "12:24:2026/.env-2-KEY=1"),
+        ("Grep", &content, "Invoices 24:12:2026/.env:3:KEY=1"),
+        ("Grep", &content, "Invoices 24:12:2026/.env-2-KEY=1"),
+        ("Grep", &content, "notes/12:24:2026/.env:3:KEY=1"),
+        ("Grep", &content, "12:24:30:x/.env:3:KEY=1"),
         ("Grep", &files, "Q1:Q2/.env"),
         ("Grep", &files, "Q1:Q2/.env:4"),
     ] {
