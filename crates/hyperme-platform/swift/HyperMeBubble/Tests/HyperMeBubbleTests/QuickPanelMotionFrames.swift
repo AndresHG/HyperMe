@@ -98,7 +98,7 @@ final class QuickPanelMotionFrames: XCTestCase {
     /// Under this many frames with the panel on its way, a motion's takes together, they cannot
     /// show it.
     private static let fewest = 8
-    /// The same for the tab switch and the hop's second half with Reduce motion, over sooner.
+    /// The same for the tab switch and the hop with Reduce motion, over sooner.
     private static let fewestFaint = 6
     /// And in each take: one that shows no motion is a jump a person would see, whatever the others
     /// show. Of a 100 ms motion the skips above may leave one frame.
@@ -225,6 +225,11 @@ final class QuickPanelMotionFrames: XCTestCase {
             x: Self.margin * scale, y: Self.margin * scale,
             width: Self.panelSize.width * scale, height: Self.panelSize.height * scale
         ).insetBy(dx: Self.edge * scale, dy: Self.edge * scale)
+        // How far a hop goes, inside the room around the panel, and the pixels it brings the panel to.
+        let shift = Self.margin * 2 / 3
+        let newPixels = CGRect(
+            x: panelPixels.maxX - (shift - Self.edge) * scale, y: panelPixels.minY,
+            width: (shift - Self.edge) * scale, height: panelPixels.height)
         for backdrop in Backdrop.allCases {
             let behind = NSWindow(contentRect: region, styleMask: .borderless, backing: .buffered, defer: false)
             behind.isReleasedWhenClosed = false
@@ -239,8 +244,8 @@ final class QuickPanelMotionFrames: XCTestCase {
                 c.reduceMotion = { reduced }
                 let todo = try Self.model("v1-todo.json"), chat = try Self.chat(countOf: todo)
                 let opened = PanelCommand.open(model: todo, frame: frame, side: 1, parented: true)
-                // Where a hop starts: away from Hyper, inside the room around the panel.
-                let aside = frame.offsetBy(dx: -Self.margin * 2 / 3, dy: 0)
+                // Where a hop starts: away from Hyper.
+                let aside = frame.offsetBy(dx: -shift, dy: 0)
                 let motions: [(name: String, lasts: TimeInterval, command: PanelCommand)] = [
                     ("open", reduced ? QuickPanelShow.reduced : QuickPanelShow.open, opened),
                     // From `aside`, so the window moves as in any hop, inside what is recorded.
@@ -306,21 +311,25 @@ final class QuickPanelMotionFrames: XCTestCase {
                         // With Reduce motion a tab's content changes at once. What fades is the tab
                         // bar's fill, 11 to 12 of 255 from its track, so it takes a finer comparison.
                         if motion.name == "open" { empty = first }
-                        // A hop leaves and comes back, so what it shows is read in its second half; with
-                        // Reduce motion it only arrives, read from its first change: whole there is a flash.
-                        let half = motion.name != "hop" ? shots : reduced
-                            ? try Self.changed(shots, from: first, in: panelPixels)
-                            : try Self.secondHalf(shots, empty: try XCTUnwrap(empty), in: panelPixels)
+                        // A hop leaves and comes back, so what it shows is read in its second half. With
+                        // Reduce motion it only arrives: read from its first change, and only where
+                        // the panel was not before, so its old place losing the shadow or the panel
+                        // is no motion, and whole at once is a flash.
+                        let steps = motion.name == "hop" && reduced
+                        let part = steps ? newPixels : panelPixels
+                        let half = motion.name != "hop" ? shots : steps
+                            ? try Self.changed(shots, from: first, in: part)
+                            : try Self.secondHalf(shots, empty: try XCTUnwrap(empty), in: part)
                         let onItsWay = motion.name == "hop"
-                            ? try Self.arriving(half, empty: try XCTUnwrap(empty), in: panelPixels)
+                            ? try Self.arriving(half, empty: try XCTUnwrap(empty), in: part)
                             : try Self.moving(
-                                shots, from: first, in: panelPixels, lasts: motion.lasts,
+                                shots, from: first, in: part, lasts: motion.lasts,
                                 faint: reduced && motion.name == "tab")
                         moving[name, default: 0] += onItsWay.count
                         XCTAssertGreaterThanOrEqual(
                             onItsWay.count, Self.fewestInTake(reduced: reduced), "\(name) take \(n): it shows no motion")
                         // The finer measure for every switch: the fill alone may flash.
-                        let back = try Self.goingBack(half, in: panelPixels, faint: motion.name == "tab")
+                        let back = try Self.goingBack(half, in: part, faint: motion.name == "tab")
                         XCTAssertEqual(back, [], "\(name) take \(n): it shows its end, then goes back")
                         if !back.isEmpty { wentBack[name, default: 0] += 1 }
                         print("motion-frames: \(name) take \(n): \(Int(motion.lasts * 1000)) ms long, on its way at \(onItsWay), all frames at \(shots.map(\.ms)), the command took \(applied) ms")
