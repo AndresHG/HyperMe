@@ -351,20 +351,18 @@
 
 <section id="page-calendar" aria-label="Calendar">
   <header>
-    <div>
-      <h1>Calendar</h1>
-      <p class="lead"><span id="calendar-range">{current?.title ?? ''}</span>{#if status}<span class="status" id="calendar-status">{` · ${status}`}</span>{/if}</p>
-    </div>
+    <h1>Calendar</h1>
     <div class="nav">
       <button id="calendar-today" onclick={() => go(iso(new Date()))} title="Today (T)">Today</button>
       <button class="step" aria-label="Previous {view ?? 'day'}" title="Previous {view ?? 'day'} (←)" onclick={() => step(-1)}>‹</button>
       <button class="step" aria-label="Next {view ?? 'day'}" title="Next {view ?? 'day'} (→)" onclick={() => step(1)}>›</button>
-      {#if view}
-        <div id="calendar-view">
-          <Segmented name="calendar-view" label="View" options={VIEWS} value={view} onchange={(v) => setView(v)} />
-        </div>
-      {/if}
     </div>
+    <p class="lead"><span id="calendar-range">{current?.title ?? ''}</span>{#if status}<span class="status" id="calendar-status">{status}</span>{/if}</p>
+    {#if view}
+      <div id="calendar-view">
+        <Segmented name="calendar-view" label="View" options={VIEWS} value={view} onchange={(v) => setView(v)} />
+      </div>
+    {/if}
   </header>
 
   {#if error}<p class="error" role="alert">{error}</p>{/if}
@@ -436,10 +434,18 @@
 
 <style>
   #page-calendar { max-width: none; height: 100%; display: flex; flex-direction: column; }
-  header { margin-bottom: var(--space-3); }
-  .status { color: var(--color-label-secondary); }
+  /* One line (#1363): the title, Today and the arrows, the range over how fresh it is, the view. */
+  header { flex-wrap: wrap; justify-content: flex-start; align-items: center; gap: var(--space-1) var(--space-3); margin-bottom: var(--space-2); }
+  h1 { margin: 0; line-height: var(--leading-large-title); }
+  .lead { display: flex; flex-direction: column; white-space: nowrap; }
+  #calendar-range { font-size: var(--text-title2); line-height: var(--leading-title2); color: var(--color-label); }
+  .status { font-size: var(--text-subheadline); line-height: var(--leading-subheadline); color: var(--color-label-secondary); }
+  /* The smallest windows have no room for the range beside the controls: a line of its own. */
+  @media (max-width: 800px) {
+    .lead { order: 1; flex: 1 0 100%; flex-direction: row; align-items: baseline; gap: var(--space-2); }
+  }
   .nav { display: flex; align-items: center; gap: var(--space-1); }
-  #calendar-view { margin-left: var(--space-2); }
+  #calendar-view { margin-left: auto; }
   .nav button { font-size: var(--text-callout); height: var(--control-height); padding: 0 var(--space-3); border-radius: var(--radius-control); border: 1px solid var(--color-control-border); background: var(--color-control-bg); }
   .nav .step { padding: 0 var(--space-2); }
   .note { margin: 0 0 var(--space-2); font-size: var(--text-callout); color: var(--color-label-secondary); }
@@ -447,4 +453,12 @@
   .link { border: 0; background: none; padding: 0 0 0 var(--space-1); font: inherit; color: var(--color-accent-text); }
   /* The hours' column, shared by the grid and the heads and strips above it. */
   .page { --hour-gutter: 52px; position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  /* An event, in the grid and the strips (#1363): solid in its account's colour with white words;
+     pale with coloured words once it is past, today. Each is one opaque colour (#1130). Selected,
+     it has a ring inside its own edge, where no neighbour hides it. */
+  .page :global(.event) { --event-bg: var(--color-accent-strong); --event-ink: var(--color-on-accent); background: var(--event-bg); color: var(--event-ink); }
+  .page :global(.event.second) { --event-bg: var(--color-blue-strong); }
+  .page :global(.event.past) { --event-bg: var(--color-accent-selected-solid); --event-ink: var(--color-accent-text); }
+  .page :global(.event.second.past) { --event-bg: var(--color-blue-selected-solid); --event-ink: var(--color-blue-text); }
+  .page :global(.event.on) { box-shadow: inset 0 0 0 1px var(--event-bg), inset 0 0 0 2.5px var(--event-ink); }
 </style>

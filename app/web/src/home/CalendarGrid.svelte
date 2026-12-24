@@ -67,6 +67,17 @@
   const top = $derived(start + drag / hour);
   const startMinute = $derived(top * 60);
   const endMinute = $derived((top + hours) * 60);
+  // Text heights in the blocks: `--leading-callout` for a title's line, `--leading-caption` for the
+  // time's, and the block's padding. A block under two of them is short: one line.
+  const TITLE = 15;
+  const META = 13;
+  const PADDING = 8;
+  const SHORT = PADDING + TITLE + META;
+  /** How many lines a title has in a block `height` points high, over its time and account (#1363). */
+  function titleLines(height: number, account: boolean): number {
+    const under = account && !wide && height >= SHORT + META ? 2 * META : META;
+    return Math.max(1, Math.floor((height - PADDING - under) / TITLE));
+  }
   const px = (minute: number) => ((minute - startMinute) * hour) / 60;
   const label = (h: number) => `${String(h).padStart(2, '0')}:00`;
   // The hour lines and labels between the window's edges; the edge rows draw its top and bottom.
@@ -193,10 +204,11 @@
                 <!-- Reached from the keyboard with ↑ ↓, Space and ↵ (R-22a). -->
                 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
                 <div
-                  class="block"
+                  class="block event"
+                  class:second={e.colour === 1}
                   class:past={item.past}
                   class:on={selected === sel}
-                  class:short={height < 36}
+                  class:short={height < SHORT}
                   role="listitem"
                   data-key={key}
                   data-sel={sel}
@@ -209,8 +221,14 @@
                   ondblclick={() => open(item, day.day)}
                 >
                   <span class="text">
-                    <span class="title">{e.title}</span>
-                    <span class="meta">{e.time}{#if e.account}<span class="account"> · {e.account}</span>{/if}</span>
+                    <span class="title" style:--lines={titleLines(height, !!e.account)}>{e.title}</span>
+                    {#if height < SHORT}
+                      <!-- One line: the start time, then the account, each only where it fits whole. -->
+                      <span class="meta time">{e.time.split('–')[0]}</span>
+                      {#if e.account}<span class="meta account">{` · ${e.account}`}</span>{/if}
+                    {:else}
+                      <span class="meta"><span class="time">{e.time}</span>{#if e.account}<span class="account">{` · ${e.account}`}</span>{/if}</span>
+                    {/if}
                   </span>
                   {#if wide && e.join}
                     <button class="join" onclick={(ev) => { ev.stopPropagation(); open(item, day.day); }}>Join</button>
@@ -257,7 +275,7 @@
 <style>
   .frame { flex: 1; min-height: 0; display: flex; flex-direction: column; border-top: 1px solid var(--color-separator); }
   .grid { flex: 1; min-height: 0; overflow: clip; }
-  .top { flex: none; background: var(--color-content-bg); border-bottom: 1px solid var(--color-separator); }
+  .top { flex: none; background: var(--color-content-bg); }
   .body { position: relative; height: 100%; display: grid; grid-template-columns: var(--hour-gutter) 1fr; }
   .edge { flex: none; display: grid; grid-auto-columns: minmax(0, 1fr); grid-auto-flow: column; grid-template-columns: var(--hour-gutter); align-items: center; height: 20px; }
   .edge.earlier { border-bottom: 1px solid var(--color-separator); }
@@ -275,21 +293,25 @@
   .column { position: relative; overflow: clip; border-left: 1px solid var(--color-separator); }
   .line { position: absolute; left: 0; right: 0; height: 0; border-top: 1px solid var(--color-separator); }
   .loading { position: absolute; top: var(--space-3); left: var(--space-3); font-size: var(--text-callout); color: var(--color-label-tertiary); }
-  .block { position: absolute; display: flex; align-items: flex-start; gap: var(--space-2); box-sizing: border-box; padding: var(--space-1) var(--space-2); border-radius: var(--radius-small); background: var(--color-accent-soft-solid); border-left: 3px solid var(--color-accent); overflow: hidden; cursor: default; }
-  .block.on { background: var(--color-accent-selected-solid); box-shadow: 0 0 0 1px var(--color-accent); }
-  .block.past { color: var(--color-label-tertiary); }
+  .block { position: absolute; display: flex; align-items: flex-start; gap: var(--space-2); box-sizing: border-box; padding: var(--space-1) var(--space-2); border-radius: var(--radius-small); overflow: hidden; cursor: default; }
   .block .text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
-  .block.short .text { flex-direction: row; gap: var(--space-1); }
-  .title { font-size: var(--text-callout); font-weight: var(--weight-semibold); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .meta { font-size: var(--text-caption); color: var(--color-label-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .block.past .meta { color: var(--color-label-tertiary); }
-  .join { flex: none; font-size: var(--text-callout); padding: 0 var(--space-2); height: var(--control-height-small); border-radius: var(--radius-control); border: 0; background: var(--color-accent); color: var(--color-on-accent); }
-  .join:hover { background: var(--color-accent-strong); }
+  .title { font-size: var(--text-callout); line-height: var(--leading-callout); font-weight: var(--weight-semibold); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .meta { font-size: var(--text-caption); line-height: var(--leading-caption); }
+  .meta :is(.time, .account) { display: inline-block; white-space: pre; }
+  .block:not(.short) .title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: var(--lines); white-space: normal; overflow-wrap: break-word; }
+  /* A short block's one line: what does not fit whole beside the title wraps out of sight. */
+  .block.short { padding-top: 0; padding-bottom: 0; align-items: center; }
+  .block.short .text { flex-flow: row wrap; align-items: center; column-gap: var(--space-1); height: var(--leading-callout); overflow: hidden; }
+  .block.short .title { max-width: 100%; }
+  .block.short .meta { flex: none; line-height: var(--leading-callout); white-space: pre; }
+  /* Join is the block in reverse, so it shows on either account's colour. */
+  .join { flex: none; font-size: var(--text-callout); padding: 0 var(--space-2); height: var(--control-height-small); border-radius: var(--radius-control); border: 0; background: var(--event-ink); color: var(--event-bg); }
+  .join:hover { background: color-mix(in srgb, var(--event-ink) 88%, var(--event-bg)); }
   .chip { position: absolute; height: 24px; box-sizing: border-box; display: flex; align-items: center; gap: var(--space-2); padding: 0 var(--space-2); border: 1px solid var(--color-separator); border-radius: var(--radius-small); background: var(--color-content-bg); overflow: hidden; }
   .chip.on { border-color: var(--color-accent); }
   .chip .title { font-weight: var(--weight-regular); }
   .check { width: 14px; height: 14px; flex: none; padding: 0; border-radius: var(--radius-capsule); border: 1.5px solid var(--color-label-secondary); background: transparent; }
   .check:hover { border-color: var(--color-accent); background: var(--color-accent-selected); }
   .now { position: absolute; left: 0; right: 0; height: 0; border-top: 2px solid var(--color-red); z-index: 2; pointer-events: none; }
-  .now i { position: absolute; left: -5px; top: -5px; width: 8px; height: 8px; border-radius: var(--radius-capsule); background: var(--color-red); }
+  .now i { position: absolute; left: 0; top: -5px; width: 8px; height: 8px; border-radius: var(--radius-capsule); background: var(--color-red); }
 </style>

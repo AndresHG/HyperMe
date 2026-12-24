@@ -4,7 +4,6 @@
 //! The range read, the slot with its sequence number and the rows are pure and tested on every
 //! platform with a fake source; the commands are macOS only, like the rest of Home.
 
-use std::collections::HashMap;
 use std::future::Future;
 use std::time::{Duration as StdDuration, Instant};
 
@@ -197,6 +196,9 @@ pub struct EventRow {
     pub title: String,
     /// The account's label ("work"), shown only when more than one account is connected (R-6).
     pub account: Option<String>,
+    /// The account's colour: 0 for the first connected account, 1 for the second, in turns
+    /// (issue #1363).
+    pub colour: u8,
     /// "09:00–09:30", or "All day".
     pub time: String,
     /// The day and time for the details popover: "Thu 3 Dec, 09:00–09:30".
@@ -305,12 +307,7 @@ pub fn event_key(event: &Event) -> String {
     format!("{}/{}", event.account, event.id)
 }
 
-fn event_row(
-    event: &Event,
-    day: Date,
-    labels: &HashMap<String, String>,
-    zone: &dyn Zone,
-) -> EventRow {
+fn event_row(event: &Event, day: Date, accounts: &[Account], zone: &dyn Zone) -> EventRow {
     let time = if event.all_day {
         "All day".to_owned()
     } else {
@@ -320,17 +317,18 @@ fn event_row(
             local_hhmm(event.end, zone)
         )
     };
+    let place = accounts.iter().position(|a| a.id == event.account);
     let url = event.url.as_deref().unwrap_or_default();
     let web = url.starts_with("https://");
     EventRow {
         key: event_key(event),
         title: event.title.clone(),
-        account: (labels.len() > 1).then(|| {
-            labels
-                .get(&event.account)
-                .cloned()
-                .unwrap_or_else(|| event.account.clone())
+        account: (accounts.len() > 1).then(|| {
+            place
+                .map_or(&event.account, |at| &accounts[at].label)
+                .clone()
         }),
+        colour: u8::from(place.is_some_and(|at| at % 2 == 1)),
         when: format!("{}, {time}", short_day(day)),
         time,
         join: web && !is_google_page(url),
@@ -392,12 +390,7 @@ pub fn title(from: Date, to: Date) -> String {
 }
 
 /// The rows of laid-out days. Done tasks are left out of the strip: Today keeps them.
-pub fn day_views(
-    days: &[Day],
-    today: Date,
-    labels: &HashMap<String, String>,
-    zone: &dyn Zone,
-) -> Vec<DayView> {
+pub fn day_views(days: &[Day], today: Date, accounts: &[Account], zone: &dyn Zone) -> Vec<DayView> {
     days.iter()
         .map(|d| DayView {
             day: d.day.to_string(),
@@ -407,7 +400,7 @@ pub fn day_views(
             all_day: d
                 .all_day
                 .iter()
-                .map(|e| event_row(e, d.day, labels, zone))
+                .map(|e| event_row(e, d.day, accounts, zone))
                 .collect(),
             tasks: d
                 .tasks
@@ -424,7 +417,7 @@ pub fn day_views(
                 })
                 .map(|t| {
                     let (event, task) = match &t.entry {
-                        Entry::Event(e) => (Some(event_row(e, d.day, labels, zone)), None),
+                        Entry::Event(e) => (Some(event_row(e, d.day, accounts, zone)), None),
                         Entry::Task(task) => (None, Some(task_row(task))),
                     };
                     GridItem {
@@ -638,16 +631,12 @@ pub async fn read_range<S: Source>(
         .collect();
     withheld_days.sort_unstable();
     withheld_days.dedup();
-    let labels: HashMap<String, String> = accounts
-        .iter()
-        .map(|a| (a.id.clone(), a.label.clone()))
-        .collect();
     let days = calendar::layout(from, to, &events, &tasks, now, zone);
     Ok(RangeView {
         from: from.to_string(),
         to: to.to_string(),
         title: title(from, to),
-        days: day_views(&days, today, &labels, zone),
+        days: day_views(&days, today, accounts, zone),
         outside,
         fetched,
         stale,
@@ -1998,14 +1987,13 @@ mod tests {
         );
         assert_eq!(link_to_open(&events, "google:work/b"), None);
         assert_eq!(link_to_open(&events, "google:work/zzz"), None);
-        let labels = HashMap::new();
-        let row = event_row(&odd, date!(2026 - 12 - 01), &labels, &Plus1);
+        let row = event_row(&odd, date!(2026 - 12 - 01), &[], &Plus1);
         assert!(!row.join && !row.google);
         assert_eq!(row.link_text.as_deref(), Some("javascript:alert(1)"));
-        let row = event_row(&page, date!(2026 - 12 - 01), &labels, &Plus1);
+        let row = event_row(&page, date!(2026 - 12 - 01), &[], &Plus1);
         assert!(row.google && !row.join && row.link_text.is_none());
-        let json = serde_json::to_string(&event_row(&meet, date!(2026 - 12 - 01), &labels, &Plus1))
-            .unwrap();
+        let json =
+            serde_json::to_string(&event_row(&meet, date!(2026 - 12 - 01), &[], &Plus1)).unwrap();
         assert!(!json.contains("https://"), "{json}");
     }
 

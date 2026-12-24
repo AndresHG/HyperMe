@@ -80,7 +80,8 @@
                 <button
                   data-key={e.key}
                   data-sel="{s.day.day}/{e.key}"
-                  class="allday"
+                  class="allday event"
+                  class:second={e.colour === 1}
                   class:on={selected === `${s.day.day}/${e.key}`}
                   title="{e.title}{e.account ? ` · ${e.account}` : ''}"
                   onclick={() => pick({ event: e, task: null, start: 0, end: 0, column: 0, columns: 1, past: false }, s.day.day)}
@@ -106,17 +107,18 @@
 <style>
   .week { flex: 1; min-height: 0; display: flex; flex-direction: column; }
   .row { display: grid; grid-template-columns: var(--hour-gutter) repeat(7, minmax(0, 1fr)); }
-  .head { display: flex; flex-direction: column; align-items: center; gap: var(--space-1); padding: var(--space-2) 0; border: 0; border-left: 1px solid transparent; border-radius: 0; background: none; }
+  .head { display: flex; flex-direction: column; align-items: center; gap: 0; padding: var(--space-1) 0; border: 0; border-left: 1px solid transparent; border-radius: 0; background: none; }
   .head:hover .date:not(.today) { background: var(--color-fill); }
   .weekday { font-size: var(--text-subheadline); color: var(--color-label-secondary); text-transform: uppercase; letter-spacing: .06em; }
-  .date { font-size: var(--text-title3); font-weight: var(--weight-semibold); min-width: 28px; height: 28px; display: inline-flex; align-items: center; justify-content: center; border-radius: var(--radius-capsule); }
-  .date.today { background: var(--color-accent); color: var(--color-on-accent); }
+  .date { font: var(--weight-regular) var(--text-title1)/var(--leading-title1) var(--font-system); min-width: 36px; height: 36px; display: inline-flex; align-items: center; justify-content: center; border-radius: var(--radius-capsule); }
+  .date.today { background: var(--color-accent-strong); color: var(--color-on-accent); }
   .cell { min-width: 0; display: flex; flex-direction: column; gap: var(--space-1); padding: 0 var(--space-1) var(--space-2); border-left: 1px solid var(--color-separator); }
-  .allday { display: flex; align-items: center; gap: var(--space-1); min-width: 0; text-align: left; padding: 0 var(--space-2); min-height: 18px; border: 0; border-left: 3px solid var(--color-accent); border-radius: var(--radius-small); background: var(--color-accent-soft); }
-  .allday.on { background: var(--color-accent-selected); }
+  .allday { display: flex; align-items: center; gap: var(--space-1); min-width: 0; text-align: left; padding: 0 var(--space-2); min-height: 20px; border: 0; border-radius: var(--radius-small); }
   .allday .title { flex: 1; min-width: 0; font-size: var(--text-caption); font-weight: var(--weight-semibold); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .allday .account { flex: none; font-size: var(--text-caption); color: var(--color-label-secondary); }
-  .cell :global(.task) { min-width: 0; min-height: 20px; padding: 0 var(--space-1); font-size: var(--text-callout); }
+  .allday .account { flex: none; font-size: var(--text-caption); }
+  /* Outlined, as a timed task's chip in the grid (#1363). */
+  .cell :global(.task) { box-sizing: border-box; min-width: 0; min-height: 20px; padding: 0 var(--space-1); font-size: var(--text-callout); border: 1px solid var(--color-separator); border-radius: var(--radius-small); }
+  .cell :global(.task.sel) { border-color: var(--color-accent); }
   /* The row's gap and its text's height live on its line and text (#1029); keep the week's 4 and
      its 20-point rows. */
   .cell :global(.task .line) { gap: var(--space-1); }
