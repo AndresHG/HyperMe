@@ -133,9 +133,15 @@ pub enum Event {
     /// An item to pass back in a tool loop: thinking (R-14), or on Responses a call's own item,
     /// replayed as it came.
     Reasoning(Opaque),
-    /// Tokens, thinking counted as output.
+    /// Tokens, thinking counted as output. `input` is the whole prompt on every protocol, however
+    /// the provider counts it; `cached` and `cache_written` are parts of it, never added to it, and
+    /// 0 where the provider reports none (spec 922, R-46).
     Usage {
         input: u64,
+        /// Read from the provider's prompt cache, at a lower price.
+        cached: u64,
+        /// Written to it, at a higher price on some providers.
+        cache_written: u64,
         output: u64,
     },
     End(End),

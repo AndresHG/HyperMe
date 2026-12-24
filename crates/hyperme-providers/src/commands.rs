@@ -144,7 +144,7 @@ impl StageModel {
             Event::ToolCall {
                 name, arguments, ..
             } => answer.calls.push((name, arguments)),
-            Event::Usage { input, output } => self.usage.add(input, output),
+            Event::Usage { input, output, .. } => self.usage.add(input, output),
             Event::End(End::Other(reason)) if reason == REFUSED_CALL || reason == FILTERED => {
                 answer.refused = true;
             }
