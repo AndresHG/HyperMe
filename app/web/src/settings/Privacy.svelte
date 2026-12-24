@@ -21,6 +21,8 @@
     commands:
       'Your command, the date and time zone, the app name, your dictionary, the selected text when you say “this”, and your open task titles when a task command needs them',
   });
+  // Spec 922, R-18: who gets what Hyper reads, once it can run.
+  const agent = $derived(config?.work_it_out && !s.view?.commands?.agent.why_not ? s.view?.commands?.agent : null);
   const what = (d: Destination) => (d.on_this_mac ? 'Stays on this Mac' : `${SENT[d.role]} go${d.role === 'speech' ? 'es' : ''} to ${d.name}`);
   const when = (d: Destination) =>
     d.fallback_for ? `Only if ${d.fallback_for} fails` : d.role === 'speech' ? 'Dictation speech' : d.role === 'commands' ? 'Voice commands' : 'Dictation cleanup';
@@ -70,6 +72,12 @@
         <span class="faint">{what(d)}</span>
       </div>
     {/each}
+    {#if agent}
+      <div class="row">
+        <div class="what">{agent.provider_name}<small>Let Hyper work things out · {agent.model}</small></div>
+        <span class="faint">{agent.on_this_mac ? 'Stays on this Mac' : `Your words and the titles and times of the events Hyper reads for them go to ${agent.provider_name}`}</span>
+      </div>
+    {/if}
   </div>
   <div class="row" data-words="history dictation audio keep">
     <div class="what">Dictation history<small>Keeps each dictation's audio and text on this Mac.</small></div>

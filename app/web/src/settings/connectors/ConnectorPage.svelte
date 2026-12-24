@@ -112,7 +112,9 @@
   }
 
   async function disconnect() {
-    const note = page.disconnect_note ? ` ${page.disconnect_note}` : '';
+    // Spec 922, R-22: Google is the one account Hyper reads for now (agent::access).
+    const chats = connector === 'google' ? ' Chats where Hyper read this account are deleted too.' : '';
+    const note = chats + (page.disconnect_note ? ` ${page.disconnect_note}` : '');
     if (!confirm(`Disconnect ${page.title}? This removes access and deletes what HyperMe cached from this account.${note}`)) return;
     try {
       await commands.connectorsDisconnect(page.id);

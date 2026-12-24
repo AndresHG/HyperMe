@@ -21,9 +21,45 @@ impl Config {
     /// 922, R-48), `[models.agent]` names no model, or the one it names has not passed the run at
     /// that level (R-7), calls no tools, or has no price to stop it by (R-47).
     pub fn agent(&self) -> Option<AgentModel> {
-        if !self.commands.work_it_out {
-            return None;
+        self.agent_model().filter(|_| self.commands.work_it_out)
+    }
+
+    /// "Let Hyper work things out" is on and no model can run it: the card for words not
+    /// understood names the setting (spec 922, R-7).
+    pub fn agent_needs_model(&self) -> bool {
+        self.commands.work_it_out && self.agent_model().is_none()
+    }
+
+    /// What Settings and Privacy say of "Let Hyper work things out" (spec 922, R-4, R-7, R-18),
+    /// on or off. `scored`: the Commands model has a measured score.
+    pub fn agent_view(&self, scored: bool) -> AgentView {
+        let Some(AgentModel { task, .. }) = self.agent_model() else {
+            return AgentView {
+                provider_name: String::new(),
+                model: String::new(),
+                on_this_mac: false,
+                why_not: Some(
+                    "It does nothing yet: no model that passed HyperMe's test is set for it."
+                        .to_owned(),
+                ),
+            };
+        };
+        AgentView {
+            provider_name: self
+                .provider(&task.provider)
+                .map_or_else(|| task.provider.clone(), |p| p.name.clone()),
+            on_this_mac: on_this_mac(&task.endpoint),
+            model: task.model,
+            why_not: (!scored).then(|| {
+                "It does nothing yet: HyperMe has not measured your voice commands model. Pick \
+                 another in Advanced."
+                    .to_owned()
+            }),
         }
+    }
+
+    /// The model `[models.agent]` names, when it is fit, whatever the switch says.
+    fn agent_model(&self) -> Option<AgentModel> {
         let named = self.models.get(Task::Agent.key())?;
         named.provider.as_ref().and(named.model.as_ref())?;
         let task = self.task(Task::Agent);

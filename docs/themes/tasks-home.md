@@ -99,6 +99,8 @@ the Commands page's content ([commands-router.md](commands-router.md)), and the 
   the agent's model (`chats::answer_any`), never to Chat's; there is no Switch model, and its text is plain, with no live link. A thread from before the mark
   counts as private, from accounts not known. What HyperMe adds under an answer (`Turn::note`: an account not read, a partial list) shows with it and is
   never sent in a follow-up. Disconnecting an account deletes the threads that read it.
+- What an agent's answer used shows on the card and in Chat by title and time only (`pill::UsedView`). A page never gets an address: it asks for the item by its
+  place in the turn's list, and `chats::chat_open_used` checks the kept address again before it opens it (spec 922, R-21, R-30).
 - Sheets: the order they opened decides both which one Esc closes and which one is drawn on
   top (`Sheet`'s stack). A page's own keys under a sheet check `onTopSheet` before acting; a
   question meant to sit over another sheet opens only once that sheet shows

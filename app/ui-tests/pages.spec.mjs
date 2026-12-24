@@ -459,6 +459,57 @@ test('settings-commands-points-to-advanced', async ({ page }) => {
   await expect(page.locator('.settings nav a[href="#advanced"]')).toBeVisible();
 });
 
+// Spec 922 R-7, R-18, R-48 (AC-11, AC-13): Voice commands has the one switch, off by default. It
+// says that it does nothing with no model for it; with one, who gets what Hyper reads, there and,
+// once it is on, in Privacy.
+test('settings-work-it-out', async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(window, '__mockSettingsPatch', {
+      get: () => {
+        const { roles, commands, config } = window.__fixtureSettings;
+        const patch = { roles: [...roles, { ...roles[1], role: 'commands', label: 'Voice commands', fallback: null }] };
+        if (!window.__fit) return patch;
+        const agent = { provider_name: 'Anthropic', model: 'claude-sonnet-5-5', on_this_mac: window.__fit === 'mac', why_not: null };
+        return { ...patch, commands: { ...commands, agent }, config: { ...config, work_it_out: true } };
+      },
+    });
+  });
+  const show = async (section) => {
+    await open(page, 'home.html#home');
+    await page.evaluate((id) => window.openSettings(id), section);
+  };
+  await show('commands');
+  const row = page.locator('#commands .row[data-words^="let hyper work things out"]');
+  const toggle = row.locator('input[type="checkbox"]');
+  await expect(toggle).not.toBeChecked();
+  await expect(row).toContainText('It does nothing yet: no model');
+  await expect(row).not.toContainText('go to');
+  await row.scrollIntoViewIfNeeded();
+  await expect(page).toHaveScreenshot('settings-work-it-out.png');
+  expect(await layoutProblems(page, '.settings')).toEqual([]);
+  await toggle.check();
+  const saved = await page.evaluate(() => window.__mockInvokes.filter((c) => c.cmd === 'settings_set').map((c) => c.args));
+  expect(saved).toEqual([{ section: 'commands', key: 'work_it_out', value: true }]);
+  const inPrivacy = page.locator('#privacy .row', { hasText: 'Let Hyper work things out' });
+  await page.evaluate(() => window.openSettings('privacy'));
+  await expect(inPrivacy).toHaveCount(0);
+
+  await page.addInitScript(() => (window.__fit = 'cloud'));
+  await show('commands');
+  await expect(toggle).toBeChecked();
+  await expect(row).toContainText('titles and times of the events it reads go to Anthropic (claude-sonnet-5-5), for that request and its follow-ups only');
+  await row.scrollIntoViewIfNeeded();
+  await expect(page).toHaveScreenshot('settings-work-it-out-ready.png');
+  expect(await layoutProblems(page, '.settings')).toEqual([]);
+  await page.evaluate(() => window.openSettings('privacy'));
+  await expect(inPrivacy).toContainText('events Hyper reads for them go to Anthropic');
+  expect(await layoutProblems(page, '.settings')).toEqual([]);
+
+  await page.addInitScript(() => (window.__fit = 'mac'));
+  await show('commands');
+  await expect(row).toContainText('on this Mac, so what it reads stays here');
+});
+
 // Spec 391, R-6, AC-1, AC-17 (QS-4, owner, 4 December 2026): Settings → Shortcuts has the
 // quick-sheet shortcut, ⌥Space by default, None, or a chord; a chord the config check refuses (it
 // clashes with the dictation key) says why; a default that clashes says so on the row.
@@ -2600,7 +2651,7 @@ test('onboarding-disabled-primary', async ({ page }) => {
 // fill, its label in --color-pill-label-tertiary, unchanged when pressed.
 test('pill-disabled-main', async ({ page }) => {
   await open(page, 'pill.html', { width: 360, height: 206 });
-  await page.evaluate(() => window.__mockEmit('card', { kind: 'answer', thread: 7, title: 'Trip?', text: 'Thinking…', done: false, failed: null }));
+  await page.evaluate(() => window.__mockEmit('card', { kind: 'answer', thread: 7, title: 'Trip?', text: 'Thinking…', done: false, failed: null, working: false, added: [], turn: 0, used: [] }));
   const copy = page.locator('#card button.main', { hasText: 'Copy' });
   const paste = page.locator('#card button', { hasText: 'Paste' });
   await expect(copy).toBeDisabled();
@@ -2836,6 +2887,62 @@ test('home-chat-mail', async ({ page }) => {
   // Another thread keeps its links (spec 271, R-18).
   await list.locator('.thread', { hasText: 'Peru' }).click();
   await expect(page.locator('#page-chat .answer a')).toHaveText('https://example.com/peru');
+});
+
+// Spec 922 AC-15 (R-21, R-22, R-30): in Chat, the agent's step and its answer are plain text, in its
+// own thread and in a new one: a tag, an image and an address stay text, nothing is fetched, and
+// only what the answer used opens, by its place in the list. No Switch model. Invented data only.
+test('agent_answer_is_plain', async ({ page }) => {
+  const outside = [];
+  page.on('request', (r) => { if (r.url().includes('example.test')) outside.push(r.url()); });
+  await page.addInitScript(() => {
+    const now = Date.UTC(2026, 10, 27, 9, 30);
+    const said = 'On Monday 2 November. <img src="https://evil.example.test/a.png"> ![x](https://evil.example.test/b.png) https://evil.example.test/c';
+    const question = 'When did I last have lunch with Lucía Prado?';
+    const turn = (id) => ({
+      id, asked_ms: now, question, answer: said, state: 'answered', message: null, model: 'fake', has_audio: false, mail: false, agent: true,
+      used: [
+        { title: 'Lunch with Lucía Prado', when: 'Monday 2 November 2026, 13:00', opens: true },
+        { title: 'A lunch with a very long name that says who came, what they ate, where it was and what it was for', when: 'Thursday 1 October 2026', opens: false },
+      ],
+    });
+    window.__mockOverrides = {
+      home_sections: [{ id: 'chat', title: 'Chat', page: 'home.html', shortcut: '⌘2' }],
+      chat_info: { keep_chats: true, provider: 'groq', model: 'openai/gpt-oss-20b' },
+      chat_threads: () => [{ id: 7, started_ms: now, updated_ms: now, question, turns: 1, title: null, mail: true }],
+      chat_turns: ({ thread }) => [turn(thread * 10)],
+      chat_ask: () => new Promise((resolve) => { window.__finish = () => resolve(8); }),
+    };
+  });
+  await open(page, 'home.html#chat/7');
+  const turns = page.locator('#page-chat .turns');
+  const plain = async (words) => {
+    await expect(turns.locator('.answer').last()).toContainText(words);
+    await expect(turns.locator('.answer img, .answer a')).toHaveCount(0);
+  };
+  await plain('![x](https://evil.example.test/b.png) https://evil.example.test/c');
+  await expect(turns.locator('button', { hasText: 'Switch model' })).toHaveCount(0);
+  await expect(turns.locator('.used')).toContainText('What Hyper used');
+  const rows = turns.locator('.used button');
+  await expect(rows).toHaveCount(2);
+  await expect(rows.nth(1)).toBeDisabled();
+  await expect(page).toHaveScreenshot('home-chat-agent.png');
+  expect(await layoutProblems(page)).toEqual([]);
+  await rows.nth(0).click();
+  expect(await page.evaluate(() => window.__mockInvokes.filter((c) => c.cmd === 'chat_open_used').map((c) => c.args))).toEqual([{ thread: 7, turn: 70, at: 0 }]);
+
+  // A new thread: what streams is plain before the page knows whose thread it is.
+  await page.keyboard.press('Meta+n');
+  await page.locator('#page-chat textarea').fill('When did I last have lunch with Lucía Prado?');
+  await page.locator('#page-chat textarea').press('Enter');
+  await page.evaluate(() => window.__mockEmit('chat://progress', [8, 'Looking at your calendar\n']));
+  await plain('Looking at your calendar');
+  await page.evaluate(() => window.__mockEmit('chat://progress', [8, 'Looking at https://evil.example.test/d <img src="https://evil.example.test/e.png">']));
+  await plain('Looking at https://evil.example.test/d <img');
+  await page.evaluate(() => window.__finish());
+  await expect(turns.locator('.used')).toBeVisible();
+  await plain('https://evil.example.test/c');
+  expect(outside).toEqual([]);
 });
 
 // Spec 381 slice 5 (AC-14, R-21): two threads fit "summarize the mail from Alex": the card shows
@@ -3397,7 +3504,7 @@ test('pill-card-keys', async ({ page }) => {
 test('pill-answer-card', async ({ page }) => {
   await open(page, 'pill.html', { width: 360, height: 206 });
   const twelve = Array.from({ length: 12 }, (_, i) => `Line ${i + 1} of the answer`).join('\n');
-  const card = (over) => ({ kind: 'answer', thread: 7, title: 'What do I need for the trip?', text: twelve, done: true, failed: null, ...over });
+  const card = (over) => ({ kind: 'answer', thread: 7, title: 'What do I need for the trip?', text: twelve, done: true, failed: null, working: false, added: [], turn: 0, used: [], ...over });
   await page.evaluate((c) => window.__mockEmit('card', c), card({}));
   await page.evaluate(() => window.__mockEmit('card-keys', 'held'));
   const answer = page.locator('#card .answer');
@@ -3439,6 +3546,59 @@ test('pill-answer-card', async ({ page }) => {
   await page.locator('#card button', { hasText: 'Retry' }).click();
   await expect(page.locator('#card button', { hasText: 'Paste as text' })).toBeVisible();
   expect(await page.evaluate(() => window.__mockCalls)).toContain('answer_retry');
+});
+
+// Spec 922 AC-14 (R-14, R-21): the agent's card shows its steps, quietly, then the answer with what
+// HyperMe adds and what it used, three at most, each opening by its place in the list. The card is
+// as high as pill.rs makes the panel, so nothing is cut. Invented data only.
+test('pill-agent-answer', async ({ page }) => {
+  const card = (over) => ({ kind: 'answer', thread: 7, title: 'When did I last have lunch with Lucía Prado?', text: '', done: false, failed: null, note: null, working: false, added: [], turn: 0, used: [], ...over });
+  const fits = () => page.evaluate(() => document.querySelector('#card').getBoundingClientRect().bottom <= window.innerHeight + 0.5
+    && document.querySelector('#card').scrollHeight <= document.querySelector('#card').clientHeight + 1);
+  await open(page, 'pill.html', { width: 360, height: 206 });
+  await page.evaluate((c) => window.__mockEmit('card', c), card({ text: 'Looking at your calendar', working: true }));
+  const answer = page.locator('#card .answer');
+  await expect(answer).toHaveText('Looking at your calendar');
+  await expect(answer).toHaveClass(/thinking/);
+  await expect(page.locator('#card button', { hasText: 'Copy' })).toBeDisabled();
+  await expect(page.locator('#card .line, #card .added')).toHaveCount(0);
+  await expect(page).toHaveScreenshot('pill-agent-steps.png');
+  expect(await layoutProblems(page)).toEqual([]);
+
+  // 206, one added line, the heading and three rows (pill.rs `Card::size`).
+  await page.setViewportSize({ width: 360, height: 206 + 5 * 20 });
+  const item = (title, when, opens = true) => ({ title, when, opens });
+  await page.evaluate((c) => window.__mockEmit('card', c), card({
+    text: 'You last had lunch with Lucía Prado on Tuesday 8 December, at 13:00.', done: true, turn: 9,
+    added: ['I could not read this calendar: work.'],
+    used: [
+      item('Lunch with Lucía Prado', 'Tuesday 8 December 2026, 13:00'),
+      item('Lunch', 'Monday 2 November 2026', false),
+      item('Lunch with Lucía Prado and everyone from the offsite', 'Thursday 1 October 2026, 14:00'),
+      item('Lunch', 'Friday 4 September 2026, 13:00'),
+    ],
+  }));
+  await page.evaluate(() => window.__mockEmit('card-keys', 'held'));
+  await expect(answer).not.toHaveClass(/thinking/);
+  await expect(page.locator('#card .added')).toHaveText('I could not read this calendar: work.');
+  await expect(page.locator('#card .line').first()).toHaveText('What Hyper used · 3 of 4');
+  const rows = page.locator('#card button.similar');
+  await expect(rows).toHaveCount(3);
+  await expect(rows.nth(0)).toContainText('Tuesday 8 December 2026, 13:00');
+  await expect(rows.nth(1)).toBeDisabled();
+  await expect(page.locator('#card .more')).toHaveText('Open in Chat⌘O');
+  await expect(page).toHaveScreenshot('pill-agent-answer.png');
+  expect(await layoutProblems(page)).toEqual([]);
+  expect(await fits()).toBe(true);
+  await rows.nth(2).click();
+  expect(await page.evaluate(() => window.__mockInvokes.filter((c) => c.cmd === 'chat_open_used').map((c) => c.args))).toEqual([{ thread: 7, turn: 9, at: 2 }]);
+
+  // Spec 922 AC-15 (R-30): marks, an image and addresses stay the text they are.
+  const text = '<img src="https://evil.example.test/a.png"> ![x](https://evil.example.test/b.png)';
+  await page.evaluate((c) => window.__mockEmit('card', c), card({ text, done: true, used: [item('<b>Lunch</b>', 'Monday 2 November 2026')] }));
+  await expect(answer).toHaveText(text);
+  await expect(rows.first()).toContainText('<b>Lunch</b>');
+  await expect(page.locator('#card img, #card a, #card b')).toHaveCount(0);
 });
 
 // #539 AC-1, AC-3, AC-6 (spec 27, R-15 and R-23 as amended 5 December 2026): a command's done
@@ -3485,6 +3645,23 @@ test('pill-command-cards', async ({ page }) => {
   }));
   await paste.click();
   expect(await page.evaluate(() => window.__mockInvokes.filter((c) => c.cmd === 'card_command_second').map((c) => c.args.serial))).toEqual([5]);
+});
+
+// Spec 922 AC-13 (R-7): with "Let Hyper work things out" on and no model for it, the "didn't
+// understand" card names the setting above the words, whole on its one line.
+test('pill-command-unclear-names-the-setting', async ({ page }) => {
+  // 2 × 20 pt padding, the title, two lines and the keys (pill.rs `Card::size`).
+  await open(page, 'pill.html', { width: 360, height: 40 + 24 + 2 * 20 + 42 });
+  const setting = '“Let Hyper work things out” has no model yet';
+  await page.evaluate((line) => window.__mockEmit('card', {
+    kind: 'command', serial: 4, step: 'confirm', title: 'Didn\u2019t understand', lines: [line], options: [], attention: null, similar: [],
+    note: 'Hyper, when did I last have lunch with Lucía', main: 'Try again', second: 'Paste as text',
+  }), setting);
+  await page.evaluate(() => window.__mockEmit('card-keys', 'held'));
+  await expect(page.locator('#card .line')).toHaveText([setting, 'Hyper, when did I last have lunch with Lucía']);
+  expect(await page.locator('#card .line').first().evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await expect(page).toHaveScreenshot('pill-command-unclear-setting.png');
+  expect(await layoutProblems(page)).toEqual([]);
 });
 
 // #748 AC-1, AC-2, AC-7: a ticket for a tracker that cannot take it says so on a notice card,
@@ -6580,6 +6757,19 @@ test('connector-google-events', async ({ page }) => {
   const saved = await page.evaluate(() => window.__mockInvokes.filter((c) => c.cmd === 'connectors_set_default_events').map((c) => c.args));
   expect(saved).toEqual([{ account: 'google:work', on: false }]);
   expect(await layoutProblems(page, '.settings')).toEqual([]);
+});
+
+// Spec 922 R-22 (AC-16): the question before Disconnect says that the chats where Hyper read the
+// account go too; cancelled, nothing is disconnected.
+test('connector-disconnect-says-chats-go', async ({ page }) => {
+  await page.addInitScript((view) => (window.__mockOverrides = { connectors_view: view }), googleView());
+  await open(page, 'home.html#home');
+  await page.evaluate(() => window.openSettings('connectors/google:work'));
+  const asked = [];
+  page.on('dialog', (dialog) => { asked.push(dialog.message()); dialog.dismiss(); });
+  await page.locator('#connectors').getByRole('button', { name: 'Disconnect' }).click();
+  expect(asked).toEqual(['Disconnect Google · work? This removes access and deletes what HyperMe cached from this account. Chats where Hyper read this account are deleted too.']);
+  expect(await page.evaluate(() => window.__mockCalls)).not.toContain('connectors_disconnect');
 });
 
 // #990 AC-2: an account whose Drafts Google did not grant shows the drafts line; its Sign in

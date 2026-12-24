@@ -363,6 +363,25 @@
     {#if role === 'commands'}
       <!-- Spec 27, R-21: commands use the language model's fallback; none of their own. -->
       <p class="foot">If this model fails, the language model's fallback answers.</p>
+      {#if s.view?.commands}
+        <!-- Spec 922, R-7, R-18, R-48: the one switch for what no command answers, off by default. -->
+        {@const agent = s.view.commands.agent}
+        <div class="card-rows languages">
+          <div class="row" data-search data-words="let hyper work things out agent calendar steps">
+            <div class="what">Let Hyper work things out<small id="work-it-out-note">
+              Hyper looks in your calendar for what no command answers, and shows each step.
+              {#if agent.why_not}
+                {agent.why_not}
+              {:else if agent.on_this_mac}
+                It runs on {agent.model} on this Mac, so what it reads stays here. Spoken questions go to your voice commands model first.
+              {:else}
+                Your words and the titles and times of the events it reads go to {agent.provider_name} ({agent.model}), for that request and its follow-ups only. Spoken questions go to your voice commands model first.
+              {/if}
+            </small></div>
+            <Setting section="commands" key="work_it_out" field="work_it_out" />
+          </div>
+        </div>
+      {/if}
       <CommandTools {on} />
     {:else}
       <Fallback {r} />

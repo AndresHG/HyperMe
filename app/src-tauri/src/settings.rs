@@ -131,6 +131,8 @@ struct CommandsView {
     levels: Vec<String>,
     /// Every model that calls tools, of each provider with a key (R-10).
     options: Vec<CommandsOption>,
+    /// "Let Hyper work things out": who gets what Hyper reads, or why it does nothing (spec 922).
+    agent: config::AgentView,
 }
 
 /// One model the "Voice commands model" menu offers (R-10, R-10a).
@@ -219,6 +221,7 @@ fn commands_view(
             .map(|m| m.reasoning.clone())
             .unwrap_or_default(),
         options,
+        agent: config.agent_view(choice.score.is_some()),
     }
 }
 
@@ -316,6 +319,8 @@ struct ConfigView {
     speech_provider: String,
     /// Issue 1025, AC-3: "I dictate in English and Spanish".
     english_and_spanish_only: bool,
+    /// "Let Hyper work things out" (spec 922, R-48).
+    work_it_out: bool,
     speech_model: String,
     speech_endpoint: String,
     cleanup_provider: String,
@@ -384,6 +389,7 @@ fn config_view(config: &Config) -> ConfigView {
         built_in_mic_with_bluetooth: config.dictation.built_in_mic_with_bluetooth,
         speech_provider: config.speech.provider.clone(),
         english_and_spanish_only: config.speech.english_and_spanish_only,
+        work_it_out: config.commands.work_it_out,
         speech_model: config.speech.model.clone(),
         speech_endpoint: config.speech.endpoint.clone(),
         cleanup_provider: config.cleanup.provider.clone(),

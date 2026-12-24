@@ -298,6 +298,11 @@
     commands.chatOpenLink(href, open).catch((why) => (error = String(why)));
   }
 
+  /** The page of something the agent's answer used (spec 922, R-21). */
+  function openUsed(turn: number, at: number) {
+    if (open !== null) commands.chatOpenUsed(open, turn, at).catch((why) => (error = String(why)));
+  }
+
   function fieldKeys(e: KeyboardEvent) {
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
       e.preventDefault();
@@ -484,7 +489,7 @@
       {/if}
       <div class="turns">
         {#each turns as t, i (t.id)}
-          <Turn question={t.question} answer={t.answer ?? null} failed={t.state === 'failed' ? (t.message ?? 'The answer failed') : null} plain={mail || agent} onlink={openLink}>
+          <Turn question={t.question} answer={t.answer ?? null} failed={t.state === 'failed' ? (t.message ?? 'The answer failed') : null} plain={mail || agent} used={t.used} onlink={openLink} onused={(at) => openUsed(t.id, at)}>
             {#snippet actions()}
               {#if t.answer}<Button size="small" variant="borderless" onclick={() => navigator.clipboard.writeText(t.answer ?? '')}>Copy</Button>{/if}
               {#if i === turns.length - 1 && !(mail && DRAFT_LINES.includes(t.answer ?? ''))}

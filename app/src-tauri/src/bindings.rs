@@ -54,6 +54,7 @@ pub fn builder() -> Builder<tauri::Wry> {
         crate::chats::chat_ask,
         crate::chats::chat_regenerate,
         crate::chats::chat_open_link,
+        crate::chats::chat_open_used,
         crate::chats::chat_cancel,
         crate::chats::chat_close,
         crate::insights::insights,

@@ -406,6 +406,13 @@ Until `CLAUDE.md` holds the first row, the switch stays off, also for the gate's
 | Selected text (slice 1c) | Goes with a command to the Commands model | The same, now for a spoken question too, since it meets that model first (R-2a). It does not go to the agent |
 | How the answer shows (slice 1c) | Chat's answer appears as it is written | The steps show as they start, and the answer all at once, because the marks for what it used are taken out of it first |
 | A slow account (slice 1c) | Not covered | Each account has 8 s. One that is late or fails is named in the answer, and the others count |
+| The steps on the card (slice 1c-2) | Not covered | In the quiet colour, where the answer will be. When they pass the card's four lines the oldest go, so the one going on now always shows whole |
+| What was used, on the card (slice 1c-2) | Not covered | "What Hyper used" under the answer: three items at most, each with its title and when it was, opening its event in Google Calendar; Chat's page has them all. The card grows once, when the answer comes. The small Chat tab of the quick sheet and of the native panel shows the answer and what HyperMe adds, without this list |
+| Copy and Paste on the card (slice 1c-2) | The answer | The answer with what HyperMe adds, such as an account it could not read, so that a partial answer is never pasted as a whole one. What was used is not copied |
+| "Didn't understand" (slice 1c-2) | The words and two buttons | With the switch on and no fit model, one more line: "“Let Hyper work things out” has no model yet". With the switch off nothing is added, so he is not told of it after each miss |
+| The switch (slice 1c-2) | None | In Settings, Voice commands. It can be turned on with no fit model; it says then that it does nothing yet, and why |
+| Settings, Privacy (slice 1c-2) | Lists who gets a dictation and a command | One more row, only while the switch is on and a model can run it: who gets his words and the titles and times of the events Hyper reads |
+| The question before Disconnect (slice 1c-2) | Says that access and what was cached go | On a Google account, the only kind Hyper reads for now, it adds that chats where Hyper read it are deleted too, with the switch on or off, since such a chat may be from before |
 | [Spec 507](../507-deep-runs-trial/spec.md) R-5 | Nothing starts a deep run but Enter on its card | Kept. A look-up he hands over by name shows that card. Accepted on 24 December (Q-4) |
 
 ## 9. Prior art and reuse
