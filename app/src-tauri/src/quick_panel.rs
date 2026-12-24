@@ -526,6 +526,15 @@ pub fn ask_enter(
     }
 }
 
+/// #1329: whether Esc in the box also cancels the dictation its microphone started (`mic`), with
+/// the box at `phase`: also from the click until the box is told that it listens, as the web
+/// box's Esc does; not once its words are written.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub fn esc_cancels(phase: panel_chat::Phase, mic: bool) -> bool {
+    use panel_chat::Phase;
+    mic && matches!(phase, Phase::Idle | Phase::Listening)
+}
+
 /// One display frame at 60 Hz: a streaming answer is drawn at most once in this long (AC-10).
 pub const FRAME_MS: u64 = 16;
 
@@ -3220,14 +3229,8 @@ pub mod mac {
                 crate::runtime::ask_release(app, true);
             }
             Then::Escape => {
-                // Clicked, and the box not yet told that it listens: Esc cancels it, as the web
-                // box's does (#1329).
                 let phase = todo().chat.ask.phase;
-                let written = matches!(
-                    phase,
-                    panel_chat::Phase::Writing | panel_chat::Phase::Working
-                );
-                if !written && crate::runtime::mic_dictates(app) {
+                if super::esc_cancels(phase, crate::runtime::mic_dictates(app)) {
                     let _ = crate::runtime::ask_mic(app, true);
                 }
                 crate::runtime::ask_release(app, true);
@@ -6368,6 +6371,18 @@ mod tests {
         );
         assert_eq!(ask_enter(Idle, false, false, true, "Hi"), Enter::Wait);
         assert_eq!(ask_enter(Idle, false, false, false, " \n "), Enter::Wait);
+    }
+
+    /// #1329: Esc right after a click on the microphone cancels its dictation, before the box is
+    /// told that it listens; it cancels nothing once the words are written, nor without one.
+    #[test]
+    fn esc_cancels_a_dictation_the_microphone_just_started() {
+        use panel_chat::Phase::{Idle, Listening, Working, Writing};
+        assert!(esc_cancels(Idle, true));
+        assert!(esc_cancels(Listening, true));
+        assert!(!esc_cancels(Writing, true));
+        assert!(!esc_cancels(Working, true));
+        assert!(!esc_cancels(Idle, false));
     }
 
     /// Spec 1049 AC-10 (R-22a: one update per frame): a streaming answer's changes are drawn at
