@@ -145,5 +145,16 @@ Nothing in it can put a to-do off yet: no page, key or command calls `Task::put_
 - Two cases the spec did not name: **Keep** on a to-do that rolled over many days gives it a day, so it
   ends the reminder; and a mail or an issue that comes back after it was finished arrives as new, so it is
   not put off any more.
-- For 3b: `later_days` in `tasks/today.rs` still groups by day under the Later heading, and has no words
-  for a to-do that comes back today.
+
+For 3b, from the review of 3a:
+
+- `later_days` in `tasks/today.rs` still groups by day under the Later heading, and has no words for a
+  to-do that comes back today.
+- First #1345: an undo kept as JSON loses "there was no due time", so it could leave a put-off to-do with a
+  due time it never had, and silent.
+- Chat's day (`day_context` in `chat.rs`) still lists a put-off to-do under its day (R-34).
+- On the morning card, a to-do that is back loses its "due 16:00" or "overdue" (`pill.rs`); Home keeps it.
+- After a change of zone, the undo of an older command on a put-off to-do answers "Edited since", since the
+  guard compares the instant.
+- A reminder answered at 15:55 also silences a due time then changed to 16:03, as R-2 is written. Decide
+  whether a due time just given should alert.
