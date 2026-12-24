@@ -940,7 +940,12 @@ pub fn shows_secret(policy: &RunPolicy, name: &str, input: &Value, result: &str)
                 if lines {
                     grep_files(line).any(|file| policy.secret_as_written(file))
                 } else {
-                    policy.secret_as_written(line.split(':').next().unwrap_or_default())
+                    // A name alone, or `name:12`; a folder's own name may hold a colon.
+                    let counted = line.rsplit_once(':').map(|(file, _)| file);
+                    [Some(line), counted, line.split(':').next()]
+                        .into_iter()
+                        .flatten()
+                        .any(|file| policy.secret_as_written(file))
                 }
             })
         }
@@ -949,18 +954,18 @@ pub fn shows_secret(policy: &RunPolicy, name: &str, input: &Value, result: &str)
 }
 
 /// What may be the file before a line of Grep's: `name:12:text`, or `name-12-text` around a
-/// match.
+/// match. A folder's name may hold either sign, so each place that fits counts, as far as a path
+/// can be long.
 fn grep_files(line: &str) -> impl Iterator<Item = &str> {
-    let numbered = |at: usize, end: char| {
-        let rest = &line[at + 1..];
-        let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
-        digits > 0 && rest[digits..].starts_with(end)
-    };
-    let colon = line.find(':').unwrap_or(line.len());
-    line.match_indices('-')
-        .filter(move |(at, _)| *at < colon && numbered(*at, '-'))
+    const LONGEST_PATH: usize = 4096;
+    line.match_indices([':', '-'])
+        .take_while(|(at, _)| *at <= LONGEST_PATH)
+        .filter(|(at, sign)| {
+            let rest = &line[at + 1..];
+            let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
+            digits > 0 && rest[digits..].starts_with(sign)
+        })
         .map(|(at, _)| &line[..at])
-        .chain((colon < line.len() && numbered(colon, ':')).then(|| &line[..colon]))
 }
 
 /// The part of a pattern before its first wildcard.
