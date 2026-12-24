@@ -769,18 +769,20 @@ test('history-rows-translate', async ({ page }) => {
   }
 });
 
-// #1333: with history off, `count` failed dictations, the newest first; `__add` fails one more.
-const failedHistory = (page, count) => page.addInitScript((count) => {
+// #1333: `count` failed dictations, the newest first, with history off unless told; `__add` fails
+// one more.
+const failedHistory = (page, count, history = false) => page.addInitScript(({ count, history }) => {
   const now = Date.now();
   const failed = (id) => ({ id, started_ms: now - (count + 1 - id) * 60000, app: 'Notes', language: null, text: null, state: 'failed', message: 'The connection dropped.', has_audio: true, sample: false, audio_ms: 4000, heard: null, actions: [{ id: 'retry', label: 'Retry', key: '⌘R' }, { id: 'delete', label: 'Delete', key: '⌘⌫' }] });
   let all = Array.from({ length: count }, (_, i) => failed(count - i));
   window.__add = () => all.unshift(failed(count + 1));
+  const load = ({ before, limit } = {}) => all.filter((i) => !before || i.started_ms < before[0]).slice(0, limit);
   window.__mockOverrides = {
-    home_info: { history: false, dictionary: true },
-    home_failed: ({ before, limit } = {}) => all.filter((i) => !before || i.started_ms < before[0]).slice(0, limit),
+    home_info: { history, dictionary: true },
+    [history ? 'home_page' : 'home_failed']: load,
     home_delete: ({ id }) => { all = all.filter((i) => i.id !== id); return null; },
   };
-}, count);
+}, { count, history });
 
 // #1333: they load a page at a time as you scroll, as every dictation does with history on: each
 // is listed once, and a new one asks for the first page only.
@@ -821,8 +823,8 @@ test('history-off-loads-in-pages', async ({ page }) => {
 
 // #1333 (review): deleting rows fires no scroll, so a delete that leaves less than a page loads the
 // next one. Without that, the rest stay out of reach once the rows left no longer fill the window.
-test('history-off-delete-loads-the-rest', async ({ page }) => {
-  await failedHistory(page, 52);
+for (const history of [false, true]) test(`history-${history ? 'on' : 'off'}-delete-loads-the-rest`, async ({ page }) => {
+  await failedHistory(page, 52, history);
   await open(page, 'home.html#history');
   await expect(page.locator('#more')).toHaveText('Scroll for more');
   await page.keyboard.press('ArrowDown');
@@ -831,7 +833,7 @@ test('history-off-delete-loads-the-rest', async ({ page }) => {
   await page.keyboard.press('Enter');
   await expect(page.locator('.row[data-id="52"]')).toHaveCount(0);
   await expect(page.locator('#more')).toHaveText('');
-  expect((await invokes(page, 'home_failed')).length).toBe(2);
+  expect((await invokes(page, history ? 'home_page' : 'home_failed')).length).toBe(2);
 });
 
 // Spec 267, AC-10 (R-4, R-6), as amended for #370 (AC-1, AC-3): Correct (⌘E) opens the
