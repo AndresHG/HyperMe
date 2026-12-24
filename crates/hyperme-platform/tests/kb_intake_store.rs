@@ -14,6 +14,8 @@ use hyperme_core::knowledge::who::Known;
 use hyperme_core::people::Mailbox;
 use hyperme_platform::intake_store::{Ended, IntakeError, IntakeStore, Undone};
 use hyperme_platform::knowledge_store::{Disk, KnowledgeStore, OnDisk, StoreError};
+use hyperme_platform::learned::{self, State};
+use hyperme_platform::remembering::{self, Moment};
 use serde_json::{Value, json};
 use time::{Date, Month, PrimitiveDateTime, Time};
 
@@ -702,4 +704,150 @@ fn no_words_left() {
         .collect();
     home.store().refuse(&ids).unwrap();
     assert_eq!(words(&home), 0);
+}
+
+/// Learned, over the read of [`MIXED`] whose first fact ended the old one of Ana's page.
+fn after_a_read() -> Home {
+    let home = home();
+    let (asked, mut facts) = home.read(TEXT, &MIXED);
+    facts[0].1.ends = Some("old0000ana".to_owned());
+    home.store().keep(&asked, &facts, "c1", AT).unwrap();
+    home.store().finish(&mut home.folder(), AT).unwrap();
+    home
+}
+
+const LATER: Moment<'_> = Moment {
+    at: "2026-03-04T10:00:00.5Z",
+    today: "2026-03-04",
+};
+
+/// R-9, R-14 and R-21: each fact that came in, the newest first, with its words, its page, its source
+/// and where its names lead. What waits is not among them.
+#[test]
+fn learned_lists_what_came_in() {
+    let home = after_a_read();
+    let rows = learned::list(&home.folder()).unwrap();
+    let seen: Vec<_> = rows.iter().map(|r| (&*r.words, &*r.page.0)).collect();
+    assert_eq!(
+        seen,
+        [
+            ("has an offer", "Acme"),
+            ("signs the Acme offer", "Ana Ruiz")
+        ]
+    );
+    let row = &rows[1];
+    assert_eq!(
+        (&*row.said, row.state, row.told),
+        (TEXT, State::Current, false)
+    );
+    let source = row.source.as_ref().unwrap();
+    assert_eq!(
+        (source.kind, &*source.title),
+        (SourceKind::Mail, "The offer")
+    );
+    assert_eq!(row.links.len(), 1);
+    assert_eq!(row.links[0].said, "Acme");
+    assert_eq!(row.links[0].page, ("Acme".to_owned(), "acme".to_owned()));
+    assert!(row.links[0].why.is_some());
+    // No word of a fact in a log.
+    assert!(!format!("{rows:?}").contains("offer"));
+}
+
+/// R-14: one fact of a read is taken back with its lines on other pages, and the one it ended is
+/// current again. The other fact stays, and a second time does nothing more.
+#[test]
+fn learned_takes_one_back() {
+    let home = after_a_read();
+    let rows = learned::list(&home.folder()).unwrap();
+    assert!(!page_now(&home.page("people/Ana Ruiz.md")).contains("is there"));
+    for at in ["2026-03-04T10:00:00.5Z", "2026-03-04T10:00:03.5Z"] {
+        let left = learned::undo(&mut home.folder(), &rows[1], Moment { at, ..LATER }).unwrap();
+        assert_eq!(left, Vec::<String>::new());
+        let ana = home.page("people/Ana Ruiz.md");
+        assert!(
+            page_now(&ana).contains("- is there (2026-01-01) ^old0000ana"),
+            "{ana}"
+        );
+        let acme = home.page("organisations/Acme.md");
+        assert!(
+            !ana.contains("signs") && !acme.contains("signs"),
+            "{ana}{acme}"
+        );
+        assert!(acme.contains("- has an offer"), "{acme}");
+        assert_eq!(learned::list(&home.folder()).unwrap().len(), 1);
+    }
+}
+
+/// R-14: a line edited since is not taken back.
+#[test]
+fn learned_leaves_an_edit() {
+    let home = after_a_read();
+    let rows = learned::list(&home.folder()).unwrap();
+    let path = home.0.join("kb/people/Ana Ruiz.md");
+    let edited = home
+        .page("people/Ana Ruiz.md")
+        .replace("signs the", "signed the");
+    std::fs::write(&path, &edited).unwrap();
+    let not = learned::undo(&mut home.folder(), &rows[1], LATER).unwrap_err();
+    assert_eq!(not, remembering::Why::Edited);
+    // Nor is it called wrong: those are not the words on the screen.
+    assert!(learned::wrong(&mut home.folder(), &rows[1], LATER).is_err());
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), edited);
+}
+
+/// R-14 and K-13: a wrong fact is struck, listed so, and not learned again of that page; its undo
+/// makes it current and free again.
+#[test]
+fn learned_strikes_a_wrong_one() {
+    let home = after_a_read();
+    let row = learned::list(&home.folder()).unwrap().remove(1);
+    let (change, left) = learned::wrong(&mut home.folder(), &row, LATER).unwrap();
+    assert_eq!(left, Vec::<String>::new());
+    let now = learned::list(&home.folder()).unwrap().remove(1);
+    assert_eq!(
+        (&*now.words, now.state),
+        ("signs the Acme offer", State::Wrong)
+    );
+    let struck = home.folder().struck().unwrap();
+    assert!(struck.iter().any(|s| s.page == "ana"));
+
+    let after = Moment {
+        at: "2026-03-04T10:00:03.5Z",
+        ..LATER
+    };
+    remembering::undo(&mut home.folder(), &[change], after).unwrap();
+    assert_eq!(
+        learned::list(&home.folder()).unwrap()[1].state,
+        State::Current
+    );
+    assert!(home.folder().struck().unwrap().is_empty());
+}
+
+/// R-21: "not this one" changes that link only, and the line leaves the page it does not concern.
+#[test]
+fn learned_changes_one_link() {
+    let home = after_a_read();
+    let row = learned::list(&home.folder()).unwrap().remove(1);
+    let mut folder = home.folder();
+    learned::relink(&mut folder, &row, "Acme", Some("acme"), None, LATER).unwrap();
+    assert!(!home.page("organisations/Acme.md").contains("signs"));
+    let row = learned::list(&folder).unwrap().remove(1);
+    assert_eq!((&*row.words, row.links.len()), ("signs the Acme offer", 0));
+
+    let after = Moment {
+        at: "2026-03-04T10:00:03.5Z",
+        ..LATER
+    };
+    learned::relink(&mut folder, &row, "Acme", None, Some("acme"), after).unwrap();
+    let row = learned::list(&folder).unwrap().remove(1);
+    assert_eq!(row.links[0].page.1, "acme");
+    // The user said it: there are no words to show as a reason.
+    assert_eq!(row.links[0].why, None);
+    assert!(home.page("organisations/Acme.md").contains("signs"));
+}
+
+/// What a page says under Now.
+fn page_now(text: &str) -> &str {
+    let now = text.split("## Now").nth(1).unwrap();
+    now.split("\n## ").next().unwrap()
 }

@@ -388,7 +388,7 @@ impl<D: Disk> KnowledgeStore<D> {
     }
 
     /// Every change in the log, oldest first, one line in memory at a time.
-    fn each_change(&self, mut each: impl FnMut(Change)) -> Result<(), StoreError> {
+    pub(crate) fn each_change(&self, mut each: impl FnMut(Change)) -> Result<(), StoreError> {
         let Some(path) = self.own_file(LOG)? else {
             return Ok(());
         };
@@ -452,7 +452,31 @@ impl<D: Disk> KnowledgeStore<D> {
         let Some(change) = self.change(change)? else {
             return Ok(None);
         };
-        let mut back = fact::undo(&change, id, at);
+        self.take_back(fact::undo(&change, id, at)).map(Some)
+    }
+
+    /// The same for one of the facts a change brought, with the one it ended: the others stay (R-14).
+    /// `None` when that change did not bring it.
+    pub fn undo_fact(
+        &mut self,
+        change: &str,
+        fact: &str,
+        id: &str,
+        at: &str,
+    ) -> Result<Option<Done>, StoreError> {
+        let change = self.change(change)?;
+        let Some(part) = change.and_then(|change| fact::only(&change, fact)) else {
+            return Ok(None);
+        };
+        let back = Change {
+            // The rest of that change stands.
+            undoes: None,
+            ..fact::undo(&part, id, at)
+        };
+        self.take_back(back).map(Some)
+    }
+
+    fn take_back(&mut self, mut back: Change) -> Result<Done, StoreError> {
         let mut left: Vec<String> = Vec::new();
         // A merge moves facts whole, with the page they were on.
         if back.new_pages.is_empty() && back.gone_pages.is_empty() {
@@ -482,7 +506,7 @@ impl<D: Disk> KnowledgeStore<D> {
         for path in &left {
             done.note(path, Wrote::Left);
         }
-        Ok(Some(done))
+        Ok(done)
     }
 
     /// Makes one change (R-3, R-4). Nothing is written unless every page can take it, but for a

@@ -36,7 +36,7 @@ pub struct Moment<'a> {
 
 impl Moment<'_> {
     /// An id for `what`, as a fact's line can hold it.
-    fn id(&self, what: &str) -> String {
+    pub(crate) fn id(&self, what: &str) -> String {
         fingerprint(&format!("{} {what}", self.at))[..10].to_owned()
     }
 }
@@ -371,7 +371,7 @@ pub fn undo<D: Disk>(
 }
 
 /// Makes the change, and says which pages it could not be written to and whether it waits in the log.
-fn commit<D: Disk>(
+pub(crate) fn commit<D: Disk>(
     store: &mut KnowledgeStore<D>,
     change: &Change,
 ) -> Result<(Vec<String>, bool), Why> {
@@ -382,7 +382,7 @@ fn commit<D: Disk>(
     }
 }
 
-fn with<D: Disk, T>(
+pub(crate) fn with<D: Disk, T>(
     store: &KnowledgeStore<D>,
     with: impl FnOnce(Folder<'_>) -> T,
 ) -> Result<T, Why> {

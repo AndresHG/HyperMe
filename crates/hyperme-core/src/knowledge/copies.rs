@@ -169,6 +169,17 @@ impl Names {
         all
     }
 
+    /// Each link of the words that leads to a page: what it shows, and the page's id.
+    pub fn leads(&self, words: &str) -> Vec<(String, String)> {
+        let link = |link| {
+            Some((
+                shown(&format!("[[{link}]]")),
+                self.place(link)?.page.clone(),
+            ))
+        };
+        links(words).filter_map(link).collect()
+    }
+
     fn links_to(&self, fact: &Fact, page: &str) -> bool {
         self.linked(fact).iter().any(|p| p.page == page)
     }
