@@ -266,7 +266,8 @@ reading). OpenRouter is for open models. The harness refuses to start otherwise,
 
 - So 62 to 65 % goes to Anthropic. The harness keeps one ceiling for each payee. Before each call it sets aside the most that call can cost (its
   input and its full output limit) and does not make it if that would pass the ceiling; retries and the judge count too.
-- Anthropic's part comes out of the monthly API credits of his plan while they last. How much is left this month was not checked: he sees it in his Anthropic console before he starts.
+- Anthropic's part comes out of the monthly API credits of his plan, and only out of them. How much is left this month was not checked. Before he starts, he looks in his Anthropic console that what is left covers
+  the ceiling (9.5 USD) and that automatic top-up is off. If the credits run out, the Claude setups stop: they never go on as paid use or on another provider.
 - Claude only leaves out the comparison with other makers and Luna's command side, so Luna would have no door. Both can be added before stage C.
 - **Groq's free quota cannot carry gpt-oss-120b here.** Its [limits page](https://console.groq.com/docs/rate-limits) gives it 8,000 tokens a minute and 200,000 a day
   (read 24 December; the page does not say clearly for which plan). One late round alone holds 9,000 to 16,000 tokens, and the ten requests about 270,000. So it runs through

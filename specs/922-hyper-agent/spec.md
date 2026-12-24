@@ -236,7 +236,8 @@ will own both rules; until it says them, this is the only text, and until the ow
   exception.** OpenAI's models run on OpenAI's own API; through OpenRouter only if he says yes for that run. Gemini runs on Google's own API (the coordinator's reading, not his words). OpenRouter is for open models:
   Mistral, Qwen, DeepSeek, gpt-oss. Before the first request the bench checks every client it built, the judge's included, by the **address it will call** and the model, not by the provider's name. Claude passes only on
   Anthropic's host, Gemini only on Google's, OpenAI's models only on OpenAI's or, with an option given for that one run and written in its report, on OpenRouter; besides those, `openrouter.ai` takes only an exact list of open
-  models. Anything else stops it before any request. No fallback or rescue model is set. A model whose key is missing is left out and the report says so. No model changes provider in the middle of a run.
+  models. Anything else stops it before any request. No fallback or rescue model is set. A model whose key is missing is left out and the report says so. No model changes provider in the middle of a run. The bench cannot tell credits from paid use, so before the run he checks that the credits left cover Anthropic's
+  ceiling and that automatic top-up is off; if they run out, the Claude setups stop.
 - **R-45.** The model is set apart from Commands and Chat (`[models.agent]`), and marked as fit after a run under the note's section 6.2.
 - **R-46.** Prompt caching is used where the provider has it, and `Usage` counts cached tokens.
 - **R-47.** A request that reaches 25 US cents by the catalogue's prices ends as in R-9.
@@ -324,7 +325,7 @@ Tests named here do not exist yet. `e2e::` runs the app in the rig; `live::` run
 
 - **AC-40.** A model is marked as fit only with a results file inside every mark of the note's section 6.2. (R-45)
   [record: docs/results/*-agent-model.md] [check: catalogue::agent_mark_has_a_record]
-- **AC-44.** With a Claude, OpenAI or Gemini model on OpenRouter, or one it does not know, by any spelling of its name, under a provider with another name whose address is OpenRouter's, or as the judge, the bench ends before any request, naming it; gpt-oss and Mistral there pass; a model with no key is
+- **AC-44.** With a Claude, OpenAI or Gemini model on OpenRouter, or one it does not know, by any spelling of its name, under a provider with another name whose address is OpenRouter's, or as the judge, and with Claude on any other host than Anthropic's, the bench ends before any request, naming it; gpt-oss and Mistral there pass; a model with no key is
   left out and named. With the option for that run an OpenAI model passes there and the report says it; Claude and Gemini still do not. (R-51) [check: agent_bench::refuses_wrong_provider]
 - **AC-41.** Later rounds send the caching fields each protocol documents, and the cached count is read back. (R-46) [check: layer::prompt_caching]
 - **AC-42.** In the built app, from key release: the door's own line at 2 s median and 3 s p90, the first step by name at 3.5 s and 5.5 s, all of it at 8 s and 15 s. (R-9)
