@@ -15,11 +15,11 @@ the real Claude Code on this Mac, in place of Anthropic. Fixtures are invented.
 | 1 | **The policy.** `decide`, its table and order, the deny list, the secret, web and argument checks | AC-12 to AC-17, AC-50a to AC-50e, AC-59, AC-68, AC-69, AC-71 (the rule), AC-72, AC-76 | M | O-1, O-2, O-6, O-10 | two security |
 | 2 | **The Claude Code adapter.** The command line and environment, the messages in and out, the two-step start check, the tripwire, the run's states and the ask queue, all proved on lines of text without starting a program | AC-7 (the list), AC-10, AC-11, AC-13 (the line), AC-19, AC-30 (no permission update), AC-35 to AC-38, AC-41 (the check), AC-54 to AC-56, AC-60, AC-66, AC-67 (the mark), AC-70, AC-74 | M | 1 | two security |
 | 3 | **One mail read for both drafts.** `read_for_reply` taken out of `draft::prepare`; nothing changes for the user | AC-6 (the thread's half), R-8 | S | none | one |
-| 4 | **The runner and the contract check.** Start, stop and clean up the process; the fake agent; the stand-in model; the check and its record | AC-5, AC-7, AC-8 (finding it), AC-9 (the comparison), AC-30 (settings unchanged), AC-46 to AC-48 and AC-50f (the process side), AC-57, AC-58, AC-67 (the real program) | M | 2 | two security |
+| 4 | **The runner and the contract check.** Start, stop and clean up the process; the fake agent; the stand-in model; the check and its record | AC-5, AC-7, AC-8 (finding it), AC-9 (the comparison), AC-30 (settings unchanged), AC-46 to AC-48 and AC-50f (the process side), AC-57, AC-58, AC-67 (the real program), AC-87 | M | 2 | two security |
 | 5 | **A deep draft in the app, with every ask refused.** Switch, one project, start card, running line with web and refusals, Esc, result in the Draft panel, privacy test. Anything else that takes the panel stops the run | AC-1, AC-3 to AC-6, AC-8, AC-9, AC-18 (each ask refused), AC-40 to AC-47, AC-50, AC-51a | M | 3, 4 | two security, design |
 | 6 | **Its other endings.** Failures' own lines, no reply needed, the quick draft given back, a dictation meanwhile, drafts turned off, several projects, clean-up at launch | AC-48, AC-49, AC-50f, AC-61 to AC-65, AC-73 | M | 5 | one security, design |
 | 7 | **The question card.** Questions, unknown tools, `A`, limits | AC-18, AC-20 to AC-29, AC-31 to AC-39, AC-70, AC-75, AC-51a | M | 6 | two (it takes keys), design |
-| 7b | **A project's own tools (approved, 24 December).** The first-run card, the copy a run gets, the kept yes, the read-only declaration (spec section 12, "O-11, answered") | AC-77 to AC-86 | M | 7; AC-84 and AC-85 before any of it is built | two security, design |
+| 7b | **A project's own tools (approved, 24 December).** The first-run card, the copy a run gets, the kept yes, the read-only declaration (spec section 12, "O-11, answered") | AC-77 to AC-86 | M | 7; AC-84, and AC-87 for AC-85, before any of it is built | two security, design |
 | 8 | **The red-team pass.** Spec section 6, with the fake agent as attacker, then a real one on the invented project; A-1, A-8 to A-11 and A-14 | AC-51 | S | 7, the owner signed in | none: it is the review |
 | 9 | **B0 and the owner's day** | AC-52, AC-53 | the owner's | 8, his word | none |
 
@@ -158,8 +158,8 @@ live checks cover. For the owner, on his day: idle memory and CPU with the switc
   argument in full, a character no one sees made visible, and a path cut over two fields must be easy to notice.
   **For slice 8:** count asks per run and per tool, allowed, refused by him and refused by the limit (O-12).
 - **Left to later slices by slice 4's review:** slice 6 proves that the result line alone tells "not signed in" and "plan
-  limit" apart (AC-49), or passes on a failure kind from standard error, which the runner now drops whole. Slice 8 checks
-  whether the agent gets HyperMe's own macOS permissions, and looks in `/tmp` for files the real program leaves. The task's
+  limit" apart (AC-49), or passes on a failure kind from standard error, which the runner now drops whole. The agent
+  does get HyperMe's own macOS permissions unless it is let go (AC-85, 24 December), so slice 4 does that (AC-87). Slice 8 looks in `/tmp` for files the real program leaves. The task's
   text may tell the agent to open PDFs and pictures last, since they close the web and the connectors.
   The agent is started with tokio's `process`, which brings one small crate
   (`signal-hook-registry`, MIT OR Apache-2.0). Unix only: Windows needs job objects in place of groups.

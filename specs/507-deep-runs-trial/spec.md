@@ -723,9 +723,13 @@ the newest was 2.1.355. Where this differs from the 6 December list above, this 
 - **Mods** [plugins/mods] are new: plugins whose code runs inside Claude Code and may answer for a tool
   call. `--restricted` did not load a user's plugin (P-6), `disableAllHooks` stops their hooks, R-12a
   refuses any that is not built in.
-- **macOS permissions [23 Dec].** A program HyperMe starts may count as HyperMe for the Mac's privacy permissions, so the
-  agent and the user's MCP servers may run with its Accessibility and Microphone grants. Argued in review, not tested:
-  slice 8 checks it before the owner's step.
+- **macOS permissions [24 Dec, tested].** A program an app starts gets the app's microphone and Accessibility permissions, and so
+  does what that program starts. One that is let go at its start gets neither ([result](../../docs/results/2026-12-24-child-permissions.md)). Hence:
+- **R-72 (proposed with that result).** HyperMe starts the agent let go: macOS then holds the agent, not HyperMe, to answer for itself and for
+  what it starts. If this macOS cannot do it, or the call fails, the run does not start. Apple does not document the call
+  (`responsibility_spawnattrs_setdisclaim`); Chromium, Firefox and LLDB use it.
+- **AC-87 (S, slice 4).** The runner's own start gives a program that answers for itself, with its pipes, group, folder and environment as before; with
+  the call missing, nothing starts. (R-72)
 - **`--bare`** "will become the default for `-p` in a future release" [headless] still stands, and reads only
   an API key.
 - **Sign-in on this Mac:** `claude auth status --json` says `loggedIn: false`. The desktop app's login is
@@ -1263,8 +1267,8 @@ server already runs its command on this Mac, before any tool is called; Claude C
 2. **The program can change under a yes:** the file it runs, what that loads, a package `npx` downloads, or the project's `.npmrc` that says
    where from. A hash of the named file was tried on paper and dropped: it would promise more than it covers. The other way is to ask in every run, which
    teaches pressing `A` without reading. It is the trust he gives in any session he opens there.
-3. **A program may get HyperMe's own Mac permissions** (microphone, Accessibility; section 8, argued and not tested). **AC-85 decides it before this
-   slice is built.**
+3. **It does not take away a permission the user gave the program itself.** HyperMe's own microphone and Accessibility permissions do not reach it, once
+   runs start as R-72 says (section 8, AC-85). The program may then ask for one in its own name.
 4. **Many servers will offer nothing:** those whose author did not write the declaration, and those that need a key. The trial counts both.
 
 **O-14 (approved, 24 December 2026: "Sí, por ahora"). What the trial leaves out,** with the card saying which and why: servers that need a key or a
@@ -1282,7 +1286,7 @@ kind reaches a run as it does today (O-1).
 - **AC-82 (S).** A write verb declared read-only is refused. (R-70)
 - **AC-83 (S).** No command, address or key of a server reaches a log, a trace or the store; the copy is gone once the servers have started, and after a stop or a crash. An unexpected server ends the run before any mail is written. (R-62, R-69)
 - **AC-84 (contract check, before the slice is built).** On the real program: `mcp_status` answers before the first message, says which `source` a server of `--mcp-config` has, names each tool as a call does or in a way HyperMe can match, and tells a declared tool from an undeclared one; a relative command starts in the project's folder; removing the copy after the start breaks nothing. If the first fails, R-69 needs a new design. (R-62, R-69)
-- **AC-85 (before the slice is built).** On a test copy that holds the microphone and Accessibility permissions, a program started as a run would start it has neither. If it has, this slice is blocked until a run can start without them. (section 8)
+- **AC-85 (before the slice is built).** On a test copy that holds the microphone and Accessibility permissions, a program started as a run would start it has neither. If it has, this slice is blocked until a run can start without them. (section 8) **Answered 24 December: it has both, and one that is let go has neither, on a throwaway app on macOS 26.7.3. The slice waits for R-72.**
 - **AC-86 (S).** A long command, a line break, an invisible character and a false "connects to" line inside an argument all show as what they are. The card of a call names where it goes, and offers no `A` for a call to a program that holds an email address of the thread. A double Enter answers nothing. (R-65, R-71)
 
 #### Its review (24 December 2026)
