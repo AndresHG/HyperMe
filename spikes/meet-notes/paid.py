@@ -401,7 +401,9 @@ def go(keys, fake=None, say=lambda t: print(time.strftime("%H:%M"), t, flush=Tru
         left = lambda upto: any(not meta(m, "J", i) for m in on for b in all_blocks[:upto] for i in b)
         # The spare is there for this: once judging has begun, it may be used to reach the least that can be compared.
         keep = lambda upto: 0 if upto <= LEAST and any(meta(m, "J", i) for m in on for i in JUDGE) else SPARE
-        room = lambda upto: not left(upto) or all(v <= (1 - keep(upto)) * STOP[s] + 1e-9 for s, v in forecast(ledger, on, upto).items())
+        # Sonnet is refused earlier than the stop: what is left for Haiku, and one answer at its longest.
+        top = {s: STOP[s] - (LEFT_FOR_HAIKU + MODELS[SONNET][5] * MOST_OUT / 1e6 + .07 if s == "anthropic" and SONNET in on else 0) for s in STOP}
+        room = lambda upto: not left(upto) or all(v <= min(top[s], (1 - keep(upto)) * STOP[s]) + 1e-9 for s, v in forecast(ledger, on, upto).items())
         most = max((k for k in range(n, goal + 1) if k == n or room(k)), default=n)
         f = forecast(ledger, on, goal)
         say(f"Forecast for {goal} blocks of {len(all_blocks)}: Anthropic USD {f['anthropic']:.2f} of {STOP['anthropic']:.0f}, OpenRouter USD {f['openrouter']:.2f} of {STOP['openrouter']:.0f}")
@@ -493,13 +495,15 @@ To whom        Anthropic. And OpenRouter, which passes it to Groq (gpt-oss) and 
         print(f"It stops by itself at USD {most:.0f} with {KEYS[s][0]}. Already used in earlier starts: {spent.total(s):.2f}")
     print("""
 First each model reads {measure} meetings, which shows what they really cost. It goes on by itself only if a fifth of each amount
-would stay unspent; if not, it says how many meetings fit, and asks you. No model gets ahead of the others.
+would stay unspent; if not, it says how many meetings fit, and asks you. Once it has begun to judge, it may use that fifth
+without asking, only to reach the {least} meetings without which there is nothing to compare. Never more than the two amounts above.
+No model gets ahead of the others.
 
 How it chooses, in this order: nothing invented, your own to-dos found and given to you, cost, time.
 A cheaper model wins if it is surely no more than {margin} of your to-dos in 100 behind the best, and saves USD {worth:.0f} or more a month.
 Before asking for the keys it reads OpenRouter's public price list, with no key and none of the text.
 It takes one or two hours, by a guess. You can use the Mac. Ctrl-C stops it, and starting it again goes on from there.
-""".format(measure=len(MEASURE), margin=MARGIN, worth=WORTH) + ("\nDRY: a stand-in on this Mac answers. No key, no money, nothing leaves.\n" if fake else ""))
+""".format(measure=len(MEASURE), least=8 * LEAST, margin=MARGIN, worth=WORTH) + ("\nDRY: a stand-in on this Mac answers. No key, no money, nothing leaves.\n" if fake else ""))
 
 
 def ask_keys():

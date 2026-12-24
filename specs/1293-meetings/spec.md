@@ -312,7 +312,7 @@ The owner said yes on 24 December to **up to USD 10**, with these five models ov
 | Measure | 4 of the 8 to tune (Spanish and English, 30 and 60 minutes). Shows what a meeting costs and how much each model reasons, and a new forecast | 4, or 16 in parts |
 | Decide | The 40 to judge, in 5 blocks of 8. Each block has both languages, and old and new meetings. **No model starts a block before all have ended the one before**; one that stops for good does not hold the others | 40, or 128 in parts |
 
-- **It goes on by itself only if the new forecast leaves 20% of each stop unspent.** If not, it says how many blocks fit with that spare, the same number for every model, and waits for "yes" or stops there. Below 3 blocks it does not go on. The forecast goes by what meetings as long have cost each model, counts retries, and is made again after each block. Once judging has begun, the spare may be used to reach the 3 blocks, and for nothing else. The 20% is of the whole stop: Anthropic's 6.4 of 8, for its two models together.
+- **It goes on by itself only if the new forecast leaves 20% of each stop unspent.** If not, it says how many blocks fit with that spare, the same number for every model, and waits for "yes" or stops there. Below 3 blocks it does not go on. The forecast goes by what meetings as long have cost each model, counts retries, and is made again after each block. Once judging has begun, the spare may be used to reach the 3 blocks, and for nothing else. The first screen says so. The 20% is of the whole stop: Anthropic's 6.4 of 8, for its two models together.
 - **The 40:** the 16 there were, and 24 new ones of 30 minutes, 12 in each language, with 4 or 5 to-dos of the user's own in each, 7 to 9 items, and 4 or 5 traps of the same seven kinds (planted words in 10 of the 24). Written like the first: the list before the text, checked by somebody else, read aloud by voices in a noisy room and through Apple's recognizer. They have about 164 of the user's own items instead of 56. They are denser than the old ones, and more of what is open is the user's (68% of the open items), so the result is also shown for old and new apart.
 - **The shape is fixed.** Groq's two read in parts of 4,000 tokens joined by one more request, since a whole hour does not fit in its free plan. The other three read the whole meeting in one: on the 8, in the free part, parts bought nothing (22 of 22 own items both ways). What is chosen is a model *with its shape*.
 - **Left out, for another day and another yes:** cleaning the text, other levels of reasoning, the other shape, a second reading. So the result says nothing about how much a model changes between two readings.
@@ -344,13 +344,13 @@ The owner said yes on 24 December to **up to USD 10**, with these five models ov
 
   | The cheaper one is behind by | 40 meetings once | 24 once (3 blocks) | 16 three times (before) |
   | --- | --- | --- | --- |
-  | 0 points | 1 / 1 | 10 / 6 | 3 / 10 |
-  | 3 points | 18 / 12 | 40 / 30 | 28 / 36 |
-  | 10 points | 48 / 56 | 46 / 57 | 39 / 49 |
-  | 15 points | 8 / 8 | 15 / 15 | 9 / 14 |
+  | 0 points | 1 / 1 | 10 / 6 | 4 / 12 |
+  | 3 points | 23 / 11 | 38 / 27 | 27 / 37 |
+  | 10 points | 46 / 53 | 48 / 52 | 43 / 43 |
+  | 15 points | 8 / 5 | 16 / 14 | 9 / 15 |
 
-  Ten points is the margin itself, where about half is what an honest rule should say; the owner then gets the table with the best estimate. With 40 and a model 3 points behind, the cheaper one is taken 82 to 88 times, and never the dearer; with one 15 points behind, the dearer is taken 92 times.
-  With five models, the four cheap ones 3 points behind: "cannot tell" 0 to 2 times; if they also lose 3% of the meetings, 16 to 22; if all find only 82 to 85%, 13 to 15. With a margin of 5 it is 57 to 66 at 3 points; with 15, about 1.
+  The 80% limit is in it; what is invented, and to-dos of others, are not. 600 runs a cell, so a figure may move by 4. Ten points is the margin itself, where about half is what an honest rule should say; the owner then gets the table with the best estimate. With 40 and a model 3 points behind, the cheaper one is taken 77 to 89 times, and never the dearer; with one 15 points behind, the dearer is taken 92 to 95 times.
+  With five models, the four cheap ones 3 points behind and most misses changing: "cannot tell" 1 time in 100 or fewer; 27 if they also lose 3% of the meetings; 14 if all find only 82 to 85%. With a margin of 5 and two models it is 57 to 66 at 3 points; with 15, about 1.
 - **More lean to say on the page:** the prompts were tuned on Claude sessions only, and the new meetings were written by a Claude model, as the first were.
 - **What it cannot say.** The times go through OpenRouter for three of the five. Before one of them is dropped, or a time is quoted for the app, a small check runs on the provider's own API.
 - **Frozen before the run:** the prompts, the meetings and their lists have fingerprints that the program checks before it sends. It keeps the commit it ran from beside the results.

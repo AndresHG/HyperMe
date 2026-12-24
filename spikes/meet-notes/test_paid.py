@@ -97,9 +97,9 @@ class Paid(unittest.TestCase):
         self.assertEqual((set(end.values()), len(stand_in.Service.seen)), ({"Fewer"}, n))
 
     def test_the_spare_may_finish_the_least_that_can_be_compared(self):
-        self.dear(1.1)
+        self.dear(1.6)
         real, calls = paid.forecast, []
-        paid.forecast = lambda l, on, upto: {"anthropic": (1.0 if any(self.judged().values()) else .5) if upto <= 3 else 9., "openrouter": 0.}
+        paid.forecast = lambda l, on, upto: {"anthropic": (1.33 if any(self.judged().values()) else .5) if upto <= 3 else 9., "openrouter": 0.}
         try:
             def ask(t):
                 calls.append(t); return "yes"
