@@ -217,7 +217,7 @@ async fn mirrors_and_calls(config: &Config) -> Value {
         .unwrap();
 
     let mut tasks = store.open().await.unwrap();
-    tasks.extend(store.snapshot(now().date(), 0).await.unwrap());
+    tasks.extend(store.snapshot(now().date(), 0, 0).await.unwrap());
     tasks.sort_by_key(|t| t.id);
     tasks.dedup_by_key(|t| t.id);
     let shown: Vec<Value> = tasks

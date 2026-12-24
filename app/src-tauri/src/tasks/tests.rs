@@ -197,7 +197,7 @@ fn roll_over_moves_yesterdays_tasks_and_refreshes_home() {
     let mut s = setup(store.clone(), local(FRI, 4, 0), Feeds::default(), false);
     block_on(s.runner.run(&job("rollover", JobKind::RollOver))).unwrap();
 
-    let snapshot = block_on(store.snapshot(day(FRI), 0)).unwrap();
+    let snapshot = block_on(store.snapshot(day(FRI), 0, 0)).unwrap();
     let rolled = snapshot.iter().find(|t| t.id == id).unwrap();
     assert_eq!(rolled.rolled, 1);
     assert_eq!(rolled.day, Some(day(THU)), "original day kept");
@@ -483,7 +483,7 @@ fn row_actions_change_the_task_and_count_in_the_day_log() {
         (log.captured, log.done, log.dropped, log.moved),
         (4, 1, 1, 1)
     );
-    let tasks = block_on(store.snapshot(day(FRI), 0)).unwrap();
+    let tasks = block_on(store.snapshot(day(FRI), 0, 0)).unwrap();
     let title = |id| tasks.iter().find(|t| t.id == id).map(|t| t.title.clone());
     assert_eq!(title(a).as_deref(), Some("Call the dentist"));
     assert_eq!(title(d).as_deref(), Some("Old thing, renamed"));
@@ -511,7 +511,7 @@ fn undone_puts_a_done_task_back() {
     block_on(undo_done(&store, a, day(FRI), |_| day(FRI))).unwrap();
     assert!(open(&store), "back in the open tasks");
     assert_eq!(store.day_log(day(FRI)).unwrap().done, 0);
-    let tasks = block_on(store.snapshot(day(FRI), 0)).unwrap();
+    let tasks = block_on(store.snapshot(day(FRI), 0, 0)).unwrap();
     let back = tasks.iter().find(|t| t.id == a).expect("still today's");
     assert_eq!(back.title, "Call the dentist");
     assert_eq!(back.day, Some(day(FRI)));
@@ -2394,6 +2394,45 @@ fn a_waiting_later_task_is_marked_after_its_blocker() {
     assert_eq!(later[0].lines[0].marks, ["after Call the insurance"]);
 }
 
+/// Spec 1291, AC-16 to AC-18 (R-23, R-33, R-34): put off to 15:30, a to-do leaves Today for Later
+/// and is back, first, at 15:30; Tomorrow on it is a day the user gives, so it is no longer put off.
+#[test]
+fn a_put_off_todo_leaves_today_until_its_time() {
+    let store = store("put_off");
+    let rules = DayRules::default();
+    let id = block_on(store.add(task("Call the insurance", day(FRI), day(FRI)))).unwrap();
+    block_on(store.add(task("Pay the bill", day(FRI), day(FRI)))).unwrap();
+    let morning = FixedClock(local(FRI, 9, 30));
+    let half_past =
+        hyperme_core::tasks::Reminder::on(day(FRI), Time::from_hms(15, 30, 0).ok(), &morning);
+    let row = block_on(store.task(id)).unwrap().unwrap();
+    let change = row.put_off(half_past, morning.0, &morning, &rules).unwrap();
+    block_on(store.update(id, change)).unwrap();
+
+    let lists = |now: UtcDateTime| {
+        let (clock, labels) = (FixedClock(now), RowLabels::default());
+        let today = block_on(load_today(&store, &clock, &rules, now)).unwrap();
+        let later = block_on(load_later(&store, &clock, &rules, now, &labels)).unwrap();
+        (
+            today.lines.into_iter().map(|l| l.title).collect::<Vec<_>>(),
+            later.into_iter().map(|d| d.day).collect::<Vec<_>>(),
+        )
+    };
+    let today = |titles: &[&str]| titles.iter().map(|t| (*t).to_owned()).collect::<Vec<_>>();
+    assert_eq!(
+        lists(local(FRI, 15, 29)),
+        (today(&["Pay the bill"]), today(&["2026-11-27"]))
+    );
+    assert_eq!(
+        lists(local(FRI, 15, 30)),
+        (today(&["Call the insurance", "Pay the bill"]), vec![])
+    );
+
+    block_on(act(&store, id, Act::Tomorrow, day(FRI), ms(morning.0))).unwrap();
+    assert_eq!(block_on(store.task(id)).unwrap().unwrap().remind, None);
+    assert_eq!(lists(local(FRI, 15, 30)).1, ["2026-11-28"]);
+}
+
 /// #531 AC-6: a Later row's actions are Today's: done counts in today's log and leaves Later,
 /// rename renames, drop drops.
 #[test]
@@ -2466,6 +2505,7 @@ fn a_task_added_with_no_morning_card_is_new_until_undone() {
         &*store,
         added_at,
         day(FRI),
+        &clock,
         &rules,
     ))
     .unwrap();

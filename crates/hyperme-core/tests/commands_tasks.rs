@@ -10,17 +10,28 @@ use hyperme_core::commands::task_actions::{
     self, AddTask, Change, Pick, Plan, PlanError, Question, UndoError,
 };
 use hyperme_core::commands::tools::{ToolCall, ToolRegistry, validate_call};
+use hyperme_core::schedule::Zone;
 use hyperme_core::tasks::{
-    DayRules, Due, Finish, NewTask, Source, Status, Task, TaskError, TaskId, TaskStore, TaskUpdate,
+    DayRules, Due, Finish, NewTask, Reminder, Source, Status, Task, TaskError, TaskId, TaskStore,
+    TaskUpdate,
 };
 use serde_json::{Value, json};
 use time::macros::{date, datetime, time};
-use time::{Date, PrimitiveDateTime};
+use time::{Date, PrimitiveDateTime, UtcDateTime, UtcOffset};
 
 /// Thursday 26 November 2026, 09:00 in Europe/Madrid.
 const NOW: PrimitiveDateTime = datetime!(2026-11-26 09:00);
 const NOW_MS: i64 = 1_795_680_000_000;
 const TODAY: Date = date!(2026 - 11 - 26);
+
+/// UTC, for the hours a due time is compared at.
+struct Utc;
+
+impl Zone for Utc {
+    fn offset_at(&self, _at: UtcDateTime) -> UtcOffset {
+        UtcOffset::UTC
+    }
+}
 
 async fn add(store: &MemoryTaskStore, title: &str) -> TaskId {
     store
@@ -41,7 +52,7 @@ async fn add(store: &MemoryTaskStore, title: &str) -> TaskId {
 
 async fn task(store: &MemoryTaskStore, id: TaskId) -> Task {
     store
-        .snapshot(TODAY, 0)
+        .snapshot(TODAY, 0, 0)
         .await
         .unwrap()
         .into_iter()
@@ -79,7 +90,7 @@ async fn plan(
 }
 
 async fn apply(store: &MemoryTaskStore, plan: Plan) -> task_actions::Applied {
-    task_actions::apply(plan, store, NOW_MS, TODAY, &DayRules::default())
+    task_actions::apply(plan, store, NOW_MS, TODAY, &Utc, &DayRules::default())
         .await
         .unwrap()
 }
@@ -139,7 +150,7 @@ async fn a_due_time_before_the_day_start_is_on_the_day_before() {
     );
     let plan = task_actions::plan(&call, &dates, &[]).unwrap();
     let today = rules.day_of(night);
-    let applied = task_actions::apply(plan, &store, NOW_MS, today, &rules)
+    let applied = task_actions::apply(plan, &store, NOW_MS, today, &Utc, &rules)
         .await
         .unwrap();
     let added = task(&store, applied.ids[0]).await;
@@ -219,9 +230,16 @@ async fn a_named_blocker_with_two_matches_asks_which() {
         [car, home]
     );
     assert!(
-        task_actions::apply(plan.clone(), &store, NOW_MS, TODAY, &DayRules::default())
-            .await
-            .is_err()
+        task_actions::apply(
+            plan.clone(),
+            &store,
+            NOW_MS,
+            TODAY,
+            &Utc,
+            &DayRules::default()
+        )
+        .await
+        .is_err()
     );
     assert_eq!(titles(&store).await.len(), 2, "nothing written yet");
 
@@ -457,7 +475,7 @@ async fn a_blocker_loop_writes_nothing() {
             },
             questions: vec![],
         };
-        let error = task_actions::apply(change, &store, NOW_MS, TODAY, &DayRules::default())
+        let error = task_actions::apply(change, &store, NOW_MS, TODAY, &Utc, &DayRules::default())
             .await
             .unwrap_err();
         assert!(matches!(error, TaskError::Cycle(_)), "{error:?}");
@@ -491,7 +509,7 @@ async fn a_failed_chain_leaves_nothing() {
         ]),
         questions: vec![],
     };
-    let error = task_actions::apply(chain, &store, NOW_MS, TODAY, &DayRules::default())
+    let error = task_actions::apply(chain, &store, NOW_MS, TODAY, &Utc, &DayRules::default())
         .await
         .unwrap_err();
     assert_eq!(error, TaskError::NotFound(999));
@@ -581,7 +599,7 @@ async fn undo_refuses_after_an_edit() {
 
 async fn applied_id(store: &MemoryTaskStore, title: &str) -> TaskId {
     store
-        .snapshot(TODAY, 0)
+        .snapshot(TODAY, 0, 0)
         .await
         .unwrap()
         .into_iter()
@@ -727,6 +745,7 @@ async fn undo_anyway_skips_a_reused_id_and_a_finished_task() {
         &store,
         NOW_MS + 2,
         TODAY,
+        &Utc,
         &DayRules::default(),
     )
     .await
@@ -838,4 +857,56 @@ async fn every_title_a_command_writes_starts_with_a_capital_letter() {
 
     let offline = task_actions::offline("  llamar al banco ", NOW_MS, TODAY);
     assert_eq!(offline.title, "Llamar al banco");
+}
+
+/// Spec 1291, AC-17 (R-23): a due time given by voice brings back a to-do put off past it, and
+/// ⌘Z puts it off again, also from an undo kept as JSON. One after the reminder leaves it.
+#[tokio::test]
+async fn a_due_time_given_before_the_reminder_brings_it_back() {
+    let store = MemoryTaskStore::default();
+    let id = add(&store, "Send the budget").await;
+    let monday = Reminder::on(date!(2026 - 11 - 30), None, &Utc);
+    let put_off = TaskUpdate {
+        remind: Some(Some(monday)),
+        ..TaskUpdate::default()
+    };
+    store.update(id, put_off).await.unwrap();
+
+    for (said, iso, left) in [
+        ("today at 17:00", "2026-11-26T17:00", None),
+        ("on 2 December at 17:00", "2026-12-02T17:00", Some(monday)),
+    ] {
+        let plan = plan(
+            &store,
+            &format!("the budget is due {said}"),
+            "update_task",
+            json!({"task": "Send the budget", "due": said, "due_iso": iso}),
+        )
+        .await
+        .unwrap();
+        let applied = apply(&store, plan).await;
+        let given = task(&store, id).await;
+        assert!(given.due.is_some(), "{said}");
+        assert_eq!(given.remind, left, "{said}");
+        let kept = serde_json::to_string(&applied.undo).unwrap();
+        task_actions::undo(serde_json::from_str(&kept).unwrap(), &store)
+            .await
+            .unwrap();
+        assert_eq!(task(&store, id).await.remind, Some(monday), "{said}");
+    }
+}
+
+/// Spec 1291, AC-17 (R-23): the undo of a first put-off, kept as JSON, still says there was no
+/// reminder; one kept by a version without reminders leaves them alone.
+#[test]
+fn a_kept_undo_tells_no_reminder_from_an_untouched_one() {
+    let undo = TaskUpdate {
+        remind: Some(None),
+        ..TaskUpdate::default()
+    };
+    let kept = serde_json::to_string(&undo).unwrap();
+    assert_eq!(serde_json::from_str::<TaskUpdate>(&kept).unwrap(), undo);
+    let old = r#"{"title": null, "notes": null, "day": null, "due": null}"#;
+    let old: TaskUpdate = serde_json::from_str(old).unwrap();
+    assert_eq!(old, TaskUpdate::default());
 }

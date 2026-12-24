@@ -214,6 +214,7 @@ impl hyperme_core::tasks::TaskStore for CountingTasks {
         &self,
         _: time::Date,
         _: i64,
+        _: i64,
     ) -> Result<Vec<hyperme_core::tasks::Task>, hyperme_core::tasks::TaskError> {
         Ok(Vec::new())
     }

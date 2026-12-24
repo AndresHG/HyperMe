@@ -247,7 +247,7 @@ async fn status_of(store: &MemoryTaskStore, reference: &str) -> Status {
         .await
         .unwrap()
         .into_iter()
-        .chain(store.snapshot(now().date(), 0).await.unwrap())
+        .chain(store.snapshot(now().date(), 0, 0).await.unwrap())
     {
         if matches!(&task.source, Source::Mirror { reference: r, .. } if r == reference) {
             return store.task(task.id).await.unwrap().unwrap().status;
@@ -727,7 +727,7 @@ async fn day_context_wraps_a_stored_linear_title() {
     let mut local = Task::new(3, "Send the report", 0, today);
     local.day = Some(today);
 
-    let value = hyperme_core::chat::day_context("today", today, &[linear, github, local], &[]);
+    let value = hyperme_core::chat::day_context("today", today, 0, &[linear, github, local], &[]);
     let note = value["note"].as_str().expect("a note naming the wrapper");
     let tag = note
         .split('<')

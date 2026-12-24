@@ -4,12 +4,12 @@
 use std::time::{Duration, Instant};
 
 use hyperme_core::alerts::{
-    Airtime, Conditions, Enter, May, Moment, Place, Row, State, View, close, join_key, may_say,
-    meetings_ahead, next, next_change, reconcile, view, wanted,
+    Airtime, Conditions, Enter, May, Moment, Place, Row, State, View, close, follow_zone, join_key,
+    may_say, meetings_ahead, next, next_change, reconcile, view, wanted,
 };
 use hyperme_core::schedule::Zone;
 use hyperme_core::sync::{Event, Meeting};
-use hyperme_core::tasks::{Due, Source, Status, Task, TaskId};
+use hyperme_core::tasks::{DayRules, Due, Reminder, Source, Status, Task, TaskId, TaskUpdate};
 use time::{Date, Month, SignedDuration, Time, UtcDateTime, UtcOffset};
 
 /// Madrid in 2026: +1, and +2 from 29 March 01:00 UTC to 25 October 01:00 UTC.
@@ -59,6 +59,7 @@ fn due_on(id: TaskId, day: Date, h: u8, m: u8) -> Task {
             date: day,
             time: Some(Time::from_hms(h, m, 0).unwrap()),
         }),
+        remind: None,
         source: Source::HyperMe,
         created_at: 0,
         arrived_day: day,
@@ -380,6 +381,236 @@ fn a_key_is_the_time_as_given() {
     assert_eq!(keys(&Madrid), keys(&Fixed(-5)));
 }
 
+// --- Remind me later (slice 3) ---------------------------------------------------------------
+
+/// `task` once `change` is written.
+fn with(task: &Task, change: TaskUpdate) -> Task {
+    Task {
+        day: change.day.unwrap_or(task.day),
+        due: change.due.unwrap_or(task.due),
+        remind: change.remind.unwrap_or(task.remind),
+        rolled: change.rolled.unwrap_or(task.rolled),
+        ..task.clone()
+    }
+}
+
+/// `task` put off at `now`, as Remind me later does.
+fn put_off(task: &Task, reminder: Reminder, now: UtcDateTime) -> Task {
+    let change = task.put_off(reminder, now, &Madrid, &DayRules::default());
+    with(task, change.expect("still ahead"))
+}
+
+/// The moments that alert from now on, by their kind and time.
+fn to_come(rows: &[Row]) -> Vec<(String, UtcDateTime)> {
+    let kind = |r: &Row| r.key.split(':').nth(2).unwrap().to_owned();
+    next(rows).iter().map(|r| (kind(r), r.at)).collect()
+}
+
+/// AC-17 (R-4, R-5): put off past its due time, only the reminder speaks. Put off to between the
+/// alert ahead and the due time, the due time still does; and with neither, only the reminder.
+#[test]
+fn put_off_silences_the_due_time() {
+    let task = due(1, 16, 0);
+    let now = at(15, 51);
+    let rows = plan(&[], std::slice::from_ref(&task), &[], at(9, 0), &Madrid);
+    let later = |length| {
+        let task = put_off(&task, Reminder::after(now, length), now);
+        to_come(&plan(&rows, &[task], &[], now, &Madrid))
+    };
+    assert_eq!(
+        later(SignedDuration::HOUR),
+        [("reminder".into(), at(16, 51))]
+    );
+    assert_eq!(
+        later(SignedDuration::minutes(4)),
+        [
+            ("reminder".into(), at(15, 55)),
+            ("on-time".into(), at(16, 0))
+        ]
+    );
+    let undated = Task {
+        due: None,
+        ..task.clone()
+    };
+    let off = put_off(&undated, Reminder::after(now, SignedDuration::HOUR), now);
+    assert_eq!(
+        to_come(&plan(&[], &[off], &[], now, &Madrid)),
+        [("reminder".into(), at(16, 51))]
+    );
+}
+
+/// AC-17 (R-2): a reminder answered inside the ten minutes before the due time says it all; one
+/// answered earlier does not.
+#[test]
+fn a_reminder_answered_near_the_due_time_silences_it() {
+    let now = at(15, 0);
+    for (remind_at, answered, left) in [
+        (at(15, 55), at(15, 56), vec![]),
+        (
+            at(15, 40),
+            at(15, 41),
+            vec![("ahead".into(), at(15, 50)), ("on-time".into(), at(16, 0))],
+        ),
+    ] {
+        let task = put_off(&due(1, 16, 0), Reminder::after(now, remind_at - now), now);
+        let tasks = [task];
+        let rows = plan(&[], &tasks, &[], now, &Madrid);
+        let reminder = rows.iter().find(|r| r.at == remind_at).unwrap().key.clone();
+        let rows = plan(&rows, &tasks, &[], answered, &Madrid);
+        let rows = close(&rows, &reminder, State::Answered, answered);
+        let rows = plan(&rows, &tasks, &[], answered, &Madrid);
+        assert_eq!(to_come(&rows), left, "answered at {answered}");
+    }
+}
+
+/// AC-16, AC-17 (R-14, R-16): put off at 15:51 and brought back a minute later, by ⌘Z or Bring
+/// back now, it is silent then and alerts at 16:00.
+#[test]
+fn brought_back_alerts_again() {
+    let task = due(1, 16, 0);
+    let rows = plan(&[], std::slice::from_ref(&task), &[], at(9, 0), &Madrid);
+    let off = put_off(
+        &task,
+        Reminder::after(at(15, 51), SignedDuration::HOUR),
+        at(15, 51),
+    );
+    let rows = plan(&rows, std::slice::from_ref(&off), &[], at(15, 51), &Madrid);
+    let back = with(
+        &off,
+        off.bring_back(at(15, 52), &Madrid, &DayRules::default()),
+    );
+    for task in [task, back] {
+        let rows = plan(&rows, &[task], &[], at(15, 52), &Madrid);
+        assert_eq!(to_come(&rows), [("on-time".into(), at(16, 0))]);
+    }
+}
+
+/// AC-17 (R-23): the due time never moves. One the user gives clears the reminder only when it
+/// falls before it, a day without an hour counting to its end; a day clears it, ahead or past.
+#[test]
+fn a_later_due_time_keeps_the_reminder() {
+    let monday = Reminder::on(date(Month::November, 30), None, &Madrid);
+    let task = put_off(&due(1, 16, 0), monday, at(9, 0));
+    assert_eq!(task.due, due(1, 16, 0).due);
+    let given = |change: TaskUpdate| {
+        with(
+            &task,
+            change.given_for(&task, &Madrid, &DayRules::default()),
+        )
+        .remind
+    };
+    let due_on = |month, day, hour: Option<u8>| TaskUpdate {
+        due: Some(Some(Due {
+            date: date(month, day),
+            time: hour.map(|h| Time::from_hms(h, 0, 0).unwrap()),
+        })),
+        ..TaskUpdate::default()
+    };
+    assert_eq!(given(due_on(Month::November, 27, Some(17))), None);
+    assert_eq!(given(due_on(Month::November, 29, None)), None);
+    assert_eq!(given(due_on(Month::November, 30, Some(8))), None);
+    assert_eq!(given(due_on(Month::November, 30, None)), Some(monday));
+    assert_eq!(given(due_on(Month::December, 4, Some(17))), Some(monday));
+    let cleared = TaskUpdate {
+        due: Some(None),
+        ..TaskUpdate::default()
+    };
+    assert_eq!(given(cleared), Some(monday));
+    let friday = TaskUpdate {
+        day: Some(Some(date(Month::December, 4))),
+        ..TaskUpdate::default()
+    };
+    assert_eq!(given(friday), None);
+}
+
+/// AC-17 (R-21 to R-23): put off, a to-do with a day takes the reminder's and starts its
+/// roll-overs again; one without keeps none. After midnight the day is still the one before. A
+/// time already past is refused. What undoes it is written with it.
+#[test]
+fn a_put_off_todo_takes_the_day_of_its_reminder() {
+    let now = at(22, 0);
+    let rolled = Task {
+        day: Some(date(Month::November, 25)),
+        rolled: 2,
+        ..due(1, 16, 0)
+    };
+    let tonight = Reminder::after(now, SignedDuration::hours(3));
+    let off = put_off(&rolled, tonight, now);
+    assert_eq!(
+        (off.day, off.rolled),
+        (Some(date(Month::November, 27)), 0),
+        "01:00 is still Friday"
+    );
+    let monday = Reminder::on(date(Month::November, 30), None, &Madrid);
+    assert_eq!(monday.instant(), utc(Month::November, 30, 8, 0), "9:00");
+    assert_eq!(
+        put_off(&rolled, monday, now).day,
+        Some(date(Month::November, 30))
+    );
+    assert_eq!(put_off(&due(1, 16, 0), monday, now).day, None);
+
+    let past = Reminder::on(date(Month::November, 27), None, &Madrid);
+    assert!(
+        rolled
+            .put_off(past, now, &Madrid, &DayRules::default())
+            .is_none()
+    );
+    let change = rolled
+        .put_off(monday, now, &Madrid, &DayRules::default())
+        .unwrap();
+    assert_eq!(with(&off, rolled.before(&change)), rolled);
+    let back = off.bring_back(now, &Madrid, &DayRules::default());
+    assert!(!with(&off, back).remind.unwrap().is_ahead(ms(now)));
+}
+
+fn ms(at: UtcDateTime) -> i64 {
+    (at.unix_timestamp_nanos() / 1_000_000) as i64
+}
+
+/// AC-19 (R-15): when the zone moves, "in 1 hour" keeps its instant and "Monday 9:00" its hour. A
+/// reminder already past stays past: flying west does not put its to-do off twice.
+#[test]
+fn a_length_and_an_hour_across_zones() {
+    let now = at(12, 0);
+    let monday = Reminder::on(date(Month::November, 30), None, &Madrid);
+    let mut tasks = [
+        put_off(
+            &due(1, 9, 0),
+            Reminder::after(now, SignedDuration::HOUR),
+            now,
+        ),
+        put_off(&due(2, 9, 0), monday, now),
+        put_off(
+            &due(3, 9, 0),
+            Reminder::on(date(Month::November, 27), None, &Madrid),
+            at(8, 0),
+        ),
+    ];
+    let rows = plan(&[], &tasks, &[], now, &Madrid);
+    let keys = |rows: &[Row]| -> Vec<String> { rows.iter().map(|r| r.key.clone()).collect() };
+
+    let new_york = Fixed(-5);
+    follow_zone(&mut tasks, now, &new_york);
+    let flown = plan(&rows, &tasks, &[], now, &new_york);
+    assert_eq!(
+        to_come(&flown)
+            .into_iter()
+            .filter(|(kind, _)| kind == "reminder")
+            .collect::<Vec<_>>(),
+        [
+            ("reminder".into(), at(13, 0)),
+            ("reminder".into(), utc(Month::November, 30, 14, 0)),
+        ]
+    );
+    assert_eq!(tasks[2].remind.unwrap().instant(), at(9, 0));
+    let mut before = keys(&rows);
+    let mut after = keys(&flown);
+    before.sort();
+    after.retain(|k| before.contains(k));
+    after.sort();
+    assert_eq!(after, before, "the same moments");
+}
+
 // --- What an alert shows (slice 2) -----------------------------------------------------------
 
 /// The alert at `now`, with nothing on screen and nothing in its way.
@@ -503,6 +734,35 @@ fn the_names_keep_their_order() {
         let shown = alert(&rows, &tasks, &meetings, now);
         assert_eq!(meeting_ids(&shown), ["a", "b"], "{now}");
         assert_eq!(todo_ids(&shown), [1, 2], "{now}");
+    }
+}
+
+/// AC-16 (R-6, R-10): a reminder is in the alert, in the order the to-dos' times came, and keeps its
+/// place when its due time comes too.
+#[test]
+fn a_reminder_is_shown_in_its_place() {
+    let now = at(11, 0);
+    let undated = Task {
+        due: None,
+        ..due(1, 0, 0)
+    };
+    let tasks = [
+        put_off(
+            &undated,
+            Reminder::after(now, SignedDuration::minutes(62)),
+            now,
+        ),
+        due(2, 12, 0),
+        put_off(
+            &due(3, 12, 5),
+            Reminder::after(now, SignedDuration::minutes(61)),
+            now,
+        ),
+    ];
+    let rows = plan(&[], &tasks, &[], now, &Madrid);
+    for now in [at(12, 3), at(12, 5)] {
+        let shown = alert(&rows, &tasks, &[], now);
+        assert_eq!(todo_ids(&shown), [2, 3, 1], "{now}");
     }
 }
 

@@ -372,6 +372,7 @@ fn tasks_on_days_before_474(db: &rusqlite::Connection, from: Date, to: Date) -> 
                     date: date(&d),
                     time: due_time.as_deref().map(clock),
                 }),
+                remind: None,
                 source: if source == "hyperme" {
                     Source::HyperMe
                 } else {

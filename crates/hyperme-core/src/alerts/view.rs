@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use time::UtcDateTime;
 
-use super::{Row, State, ahead_key, join_key, next, on_time_key, task_of};
+use super::{Row, State, ahead_key, join_key, next, on_time_key, reminder_key, task_of};
 use crate::sync::Meeting;
 use crate::tasks::{Status, Task};
 
@@ -75,7 +75,7 @@ pub enum Enter<'a> {
 pub struct View<'a> {
     /// The one ↵ joins first, or else the next to start; then by their start (R-10).
     pub meetings: Vec<&'a Meeting>,
-    /// By their due time.
+    /// By their due time, and one put off by when it came back.
     pub todos: Vec<&'a Task>,
     /// The moments shown. Esc, Close and Open Today answer these; a Join, only its meeting's
     /// [`join_key`]; Later, none (R-7).
@@ -124,6 +124,8 @@ pub fn view<'a>(
         return None;
     }
     let up_todos: HashSet<_> = up.iter().filter_map(|key| task_of(key)).collect();
+    // Each to-do with the time it is named by: when it is due, or when it came back.
+    let mut todos: Vec<(UtcDateTime, &Task)> = Vec::new();
     let mut shown = View {
         meetings: Vec::new(),
         todos: Vec::new(),
@@ -139,14 +141,16 @@ pub fn view<'a>(
             shown.meetings.push(meeting);
         } else if let Some(task) = tasks.iter().find(|t| {
             t.status == Status::Open
-                && (ahead_key(t).as_deref() == key || on_time_key(t).as_deref() == key)
+                && (ahead_key(t).as_deref() == key
+                    || on_time_key(t).as_deref() == key
+                    || t.remind.map(|r| reminder_key(t.id, &r)).as_deref() == key)
         }) {
             // By the to-do, not the moment: its time may come while it is up.
             if may == May::Meetings || (may == May::WhatIsUp && !up_todos.contains(&task.id)) {
                 continue;
             }
-            if !shown.todos.iter().any(|t| t.id == task.id) {
-                shown.todos.push(task);
+            if !todos.iter().any(|(_, t)| t.id == task.id) {
+                todos.push((row.until.unwrap_or(row.at), task));
             }
         } else {
             continue;
@@ -178,9 +182,8 @@ pub fn view<'a>(
     if let Some(at) = shown.meetings.iter().position(|m| Some(m.start) == first) {
         shown.meetings[..=at].rotate_right(1);
     }
-    shown
-        .todos
-        .sort_by_key(|t| t.due.map(|due| (due.date, due.time)));
+    todos.sort_by_key(|(at, _)| *at);
+    shown.todos = todos.into_iter().map(|(_, task)| task).collect();
     Some(shown)
 }
 

@@ -394,7 +394,7 @@ async fn threads_to_answer_and_their_tasks() {
         assert_eq!(report.to_answer, 2);
     }
     assert_eq!(sync::threads_to_answer(&store, &[], now()).unwrap(), 2);
-    let all = tasks.snapshot(date(), 0).await.unwrap();
+    let all = tasks.snapshot(date(), 0, 0).await.unwrap();
     let titles: Vec<&str> = all.iter().map(|t| t.title.as_str()).collect();
     assert_eq!(titles.len(), 2, "no duplicates: {titles:?}");
     assert!(titles.contains(&"Reply: Contract question"));
@@ -427,7 +427,7 @@ async fn threads_to_answer_and_their_tasks() {
     .await
     .unwrap();
     assert_eq!(report.to_answer, 1);
-    let all = tasks.snapshot(date(), 0).await.unwrap();
+    let all = tasks.snapshot(date(), 0, 0).await.unwrap();
     let lunch = all.iter().find(|t| t.title == "Reply: Lunch?").unwrap();
     assert_eq!(lunch.status, Status::Done);
     let contract = all
@@ -575,7 +575,7 @@ async fn check(gmail: &FakeGmail, store: &MemoryMail, tasks: &MemoryTaskStore) {
 /// The to-do mirroring thread `id`.
 async fn task_of(tasks: &MemoryTaskStore, id: &str) -> hyperme_core::tasks::Task {
     tasks
-        .snapshot(date(), 0)
+        .snapshot(date(), 0, 0)
         .await
         .unwrap()
         .into_iter()
@@ -972,7 +972,7 @@ async fn no_reply_senders_do_not_wait() {
     assert_eq!(report.threads, senders.len());
     assert_eq!(report.to_answer, 0);
     assert!(sync::waiting(&store, &[], now()).unwrap().is_empty());
-    assert!(tasks.snapshot(date(), 0).await.unwrap().is_empty());
+    assert!(tasks.snapshot(date(), 0, 0).await.unwrap().is_empty());
 }
 
 /// Issue #653, AC-2: an address that only contains those words, not as its whole local part,
@@ -997,7 +997,7 @@ async fn an_address_that_only_contains_the_words_still_waits() {
 
     assert_eq!(report.to_answer, 2);
     assert_eq!(sync::waiting(&store, &[], now()).unwrap().len(), 2);
-    assert_eq!(tasks.snapshot(date(), 0).await.unwrap().len(), 2);
+    assert_eq!(tasks.snapshot(date(), 0, 0).await.unwrap().len(), 2);
 }
 
 /// Issue #653, AC-3: an open Reply to-do whose thread is from a no-reply sender is dropped on the

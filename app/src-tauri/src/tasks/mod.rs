@@ -330,7 +330,7 @@ pub(crate) async fn day_context_in(
     // Today's list as Home shows it (#902): undated tasks and those from before today.
     let known: std::collections::HashSet<TaskId> = tasks.iter().map(|t| t.id).collect();
     let snapshot = store
-        .snapshot(today, day_began_ms)
+        .snapshot(today, day_began_ms, ms(now))
         .await
         .map_err(|e| e.to_string())?;
     tasks.extend(snapshot.into_iter().filter(|t| !known.contains(&t.id)));
@@ -352,7 +352,7 @@ pub(crate) async fn day_context_in(
             .collect();
         meetings.push((day, list));
     }
-    Ok(hyperme_core::chat::day_context(range, today, &tasks, &meetings).to_string())
+    Ok(hyperme_core::chat::day_context(range, today, ms(now), &tasks, &meetings).to_string())
 }
 
 /// Runs one job now, by name, such as `sync:google-calendar` for ⌘R in Calendar (spec 232,

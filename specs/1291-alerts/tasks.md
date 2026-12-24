@@ -119,3 +119,31 @@ of 1a, so no test waits for real minutes. Each reads the words of the card.
   `runtime.rs` and `pill.rs` too: one writer at a time, and the coordinator says who.
 - Out of this slice: the Later choices, the list below the line, Google's reminders, one alert for
   several, and anything missed while locked or away (slices 2 to 6).
+
+## Slice 3: Remind me later
+
+Two pull requests, so the rules can be reviewed while the panel's files are busy. Neither ships before
+2c: a reminder that came with the lid shut would never speak.
+
+| # | What | Criteria | Waits for |
+| --- | --- | --- | --- |
+| 3a | Storage and rules: when a to-do comes back, which list it is in, which of its moments are planned, what clears a reminder, and the undo | AC-18, AC-19, the `alerts::` checks of AC-17 | 2b |
+| 3b | What the user sees: the choices in Home and the quick panel, the thin line and the list below it, Bring back now, the marks, the lists read again when a reminder comes | AC-12 to AC-16, the E2E test of AC-17 | 2c and 3a |
+
+### 3a, built on `feat/1291-put-off-storage` (24 December 2026)
+
+Nothing in it can put a to-do off yet: no page, key or command calls `Task::put_off`.
+
+- `crates/hyperme-core/src/tasks.rs`: `Reminder`; `Task::put_off` and `Task::bring_back` give the change
+  to write, and `Task::before` what undoes it; `TaskUpdate::given_for` is what a day or a due time given
+  by the user does to the reminder (R-23). `belongs_to`, `order_today` and `order_later` take the time.
+- `crates/hyperme-core/src/alerts.rs`: the *reminder* moment, and what it silences (R-2, R-5).
+  `follow_zone` keeps the local hour of one still ahead (R-15).
+- `crates/hyperme-platform/src/task_store.rs`: `remind_at` and `remind_local` (migration 17, a number that
+  may change: whoever merges second takes the next), `WANTED` with the same rule as `belongs_to`, and the
+  reminder written again when a plan finds another zone.
+- Two cases the spec did not name: **Keep** on a to-do that rolled over many days gives it a day, so it
+  ends the reminder; and a mail or an issue that comes back after it was finished arrives as new, so it is
+  not put off any more.
+- For 3b: `later_days` in `tasks/today.rs` still groups by day under the Later heading, and has no words
+  for a to-do that comes back today.

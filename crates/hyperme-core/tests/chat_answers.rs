@@ -286,6 +286,7 @@ fn day_context_holds_titles_times_and_states_only() {
         status,
         day: Some(day),
         due: None,
+        remind: None,
         source: Source::HyperMe,
         created_at: 0,
         arrived_day: day,
@@ -309,20 +310,20 @@ fn day_context_holds_titles_times_and_states_only() {
             link: Some("https://meet.example.com/secret".to_owned()),
         }],
     )];
-    let value = day_context("today", date!(2026 - 11 - 27), &tasks, &meetings);
+    let value = day_context("today", date!(2026 - 11 - 27), 0, &tasks, &meetings);
     let shown = value.to_string();
     assert!(shown.contains("Send the report") && shown.contains("Book flights"));
     assert!(shown.contains("\"done\"") && shown.contains("15:00"));
     for secret in ["4512", "me@example.com", "meet.example.com", "Next month"] {
         assert!(!shown.contains(secret), "{secret} in {shown}");
     }
-    let week = day_context("this_week", date!(2026 - 11 - 27), &tasks, &[]);
+    let week = day_context("this_week", date!(2026 - 11 - 27), 0, &tasks, &[]);
     let days = week["days"].as_array().unwrap();
     assert!(!days.is_empty() && days.len() <= 7);
     // Friday 27 to Sunday 29.
     assert_eq!(days.len(), 3);
     assert_eq!(
-        day_context("tomorrow", date!(2026 - 11 - 27), &tasks, &[])["days"][0]["date"],
+        day_context("tomorrow", date!(2026 - 11 - 27), 0, &tasks, &[])["days"][0]["date"],
         "2026-11-28"
     );
 }

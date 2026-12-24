@@ -1,7 +1,7 @@
 //! HyperMe's own task list: the types, the day and due rules, the order of Today, roll-over,
 //! the dependency rules and the [`TaskStore`] trait (specs/92-daily-tasks, design.md).
 //!
-//! Pure logic: no clock, no time zone, no store. Days and due dates are local civil dates,
+//! Pure logic: no clock and no store; a function that needs the time or the zone is given it. Days and due dates are local civil dates,
 //! because "Friday" means Friday wherever the Mac is; the platform turns instants into local
 //! times and passes them in. Finish and creation times are Unix ms, as the store keeps them.
 
@@ -10,8 +10,9 @@ use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::future::Future;
 
-use time::{Date, PlainDateTime, Time, Weekday};
+use time::{Date, PlainDateTime, SignedDuration, Time, UtcDateTime, Weekday};
 
+use crate::schedule::{Zone, local_instant};
 use crate::traits::Error;
 
 /// Identifies one task in the store.
@@ -53,6 +54,58 @@ pub struct Due {
     pub time: Option<Time>,
 }
 
+/// When a put-off to-do comes back (specs/1291-alerts, R-4, R-20 to R-23). Ahead of now, the to-do
+/// is put off; past, it is back, and leads today's list until the day turns (R-33).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Reminder {
+    /// Unix ms.
+    pub at: i64,
+    /// The local day and hour it was given as, which it keeps when the zone moves; `None` for a
+    /// length ("in 30 minutes"), which keeps its instant (R-15).
+    pub local: Option<PlainDateTime>,
+}
+
+impl Reminder {
+    /// A length from `now`.
+    pub fn after(now: UtcDateTime, length: SignedDuration) -> Reminder {
+        Reminder {
+            at: unix_ms(now + length),
+            local: None,
+        }
+    }
+
+    /// A day and an hour in `zone`; a day with no hour means 9:00 (R-22).
+    pub fn on(day: Date, time: Option<Time>, zone: &dyn Zone) -> Reminder {
+        let time = time.unwrap_or(Time::from_hms(9, 0, 0).expect("valid time"));
+        Reminder {
+            at: unix_ms(local_instant(day, time, zone)),
+            local: Some(day.with_time(time)),
+        }
+    }
+
+    /// Still to come at `now_ms`: its to-do is put off.
+    pub fn is_ahead(&self, now_ms: i64) -> bool {
+        self.at > now_ms
+    }
+
+    /// The instant, to the ms.
+    pub fn instant(&self) -> UtcDateTime {
+        UtcDateTime::UNIX_EPOCH + SignedDuration::milliseconds(self.at)
+    }
+
+    /// The local day and hour it comes at in `zone`.
+    pub fn local_in(&self, zone: &dyn Zone) -> PlainDateTime {
+        let at = self.instant();
+        let local = at.to_offset(zone.offset_at(at));
+        local.date().with_time(local.time())
+    }
+}
+
+/// `at` as the store keeps it.
+fn unix_ms(at: UtcDateTime) -> i64 {
+    (at - UtcDateTime::UNIX_EPOCH).whole_milliseconds() as i64
+}
+
 /// One item on the list (R-1).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Task {
@@ -63,6 +116,8 @@ pub struct Task {
     /// The local day the user plans to do it.
     pub day: Option<Date>,
     pub due: Option<Due>,
+    /// When it was put off to, ahead or past; kept once it has come.
+    pub remind: Option<Reminder>,
     pub source: Source,
     /// Unix ms.
     pub created_at: i64,
@@ -81,7 +136,7 @@ pub struct Task {
 }
 
 impl Task {
-    /// An open local task with no day, due, notes or blockers.
+    /// An open local task with no day, due, reminder, notes or blockers.
     pub fn new(id: TaskId, title: &str, created_at: i64, arrived_day: Date) -> Task {
         Task {
             id,
@@ -90,6 +145,7 @@ impl Task {
             status: Status::Open,
             day: None,
             due: None,
+            remind: None,
             source: Source::HyperMe,
             created_at,
             arrived_day,
@@ -97,6 +153,50 @@ impl Task {
             finished_at: None,
             blocked_by: Vec::new(),
             check_date: false,
+        }
+    }
+
+    /// Puts it off to `reminder` (specs/1291-alerts, R-23): the due time stays, a day becomes the
+    /// reminder's, so its roll-overs start again, and no day stays none. `None` when the reminder
+    /// is not ahead of `now` (R-21).
+    pub fn put_off(
+        &self,
+        reminder: Reminder,
+        now: UtcDateTime,
+        zone: &dyn Zone,
+        rules: &DayRules,
+    ) -> Option<TaskUpdate> {
+        reminder
+            .is_ahead(unix_ms(now))
+            .then(|| self.remind_at(reminder, zone, rules))
+    }
+
+    /// Bring back now (R-31): its reminder is now, whatever day it was put off to or planned for.
+    pub fn bring_back(&self, now: UtcDateTime, zone: &dyn Zone, rules: &DayRules) -> TaskUpdate {
+        // Just past, so it never alerts for this (R-14).
+        let just_past = Reminder::after(now, SignedDuration::milliseconds(-1));
+        self.remind_at(just_past, zone, rules)
+    }
+
+    fn remind_at(&self, reminder: Reminder, zone: &dyn Zone, rules: &DayRules) -> TaskUpdate {
+        let day = rules.day_of(reminder.local_in(zone));
+        TaskUpdate {
+            day: self.day.map(|_| Some(day)),
+            remind: Some(Some(reminder)),
+            rolled: self.day.map(|_| 0),
+            ..TaskUpdate::default()
+        }
+    }
+
+    /// The fields `change` touches, as they are: what undoes it.
+    pub fn before(&self, change: &TaskUpdate) -> TaskUpdate {
+        TaskUpdate {
+            title: change.title.as_ref().map(|_| self.title.clone()),
+            notes: change.notes.as_ref().map(|_| self.notes.clone()),
+            day: change.day.map(|_| self.day),
+            due: change.due.map(|_| self.due),
+            remind: change.remind.map(|_| self.remind),
+            rolled: change.rolled.map(|_| self.rolled),
         }
     }
 }
@@ -283,6 +383,8 @@ fn walk(
 /// Why a task is in Today, in the order Today shows them (R-17).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Group {
+    /// Put off, and back since this day began (specs/1291-alerts, R-33).
+    Back,
     /// Due today or overdue.
     Due,
     /// Its last open blocker was finished today (R-11). `blocker_dropped` when one of its
@@ -299,11 +401,12 @@ pub enum Group {
 impl Group {
     fn rank(self) -> u8 {
         match self {
-            Group::Due => 0,
-            Group::Unblocked { .. } => 1,
-            Group::Planned => 2,
-            Group::RolledOver => 3,
-            Group::Arrived => 4,
+            Group::Back => 0,
+            Group::Due => 1,
+            Group::Unblocked { .. } => 2,
+            Group::Planned => 3,
+            Group::RolledOver => 4,
+            Group::Arrived => 5,
         }
     }
 }
@@ -337,20 +440,22 @@ pub struct Today<'a> {
 ///
 /// Today holds the open tasks whose day or due is `today` or earlier, plus those that came in
 /// today without a day, and those with neither a day nor a due date whatever day they came in,
-/// until done or dropped (#737, #740). Ready ones are ordered due (by due time, overdue first), unblocked
-/// today, planned for today, rolled over (fewest roll-overs first), arrived today; ties by
+/// until done or dropped (#737, #740). At `now_ms`, one put off is not in it, and one whose
+/// reminder has come is, whatever its dates (specs/1291-alerts, R-33, R-34). Ready ones are
+/// ordered back since the day began (latest first), due (by due time, overdue first), unblocked today, planned for today, rolled over (fewest roll-overs first), arrived today; ties by
 /// creation time. The rest wait on their first open blocker, by creation time.
 pub fn order_today<'a>(
     tasks: &'a [Task],
     today: Date,
     day_began_ms: i64,
+    now_ms: i64,
     rules: &DayRules,
 ) -> Today<'a> {
     let index = Index::new(tasks);
     let mut lines = Vec::new();
     let mut waiting = Vec::new();
 
-    for task in tasks.iter().filter(|t| belongs_to(t, today)) {
+    for task in tasks.iter().filter(|t| belongs_to(t, today, now_ms)) {
         if let Some(on) = index.first_open_blocker(task) {
             waiting.push(Waiting { task, on });
             continue;
@@ -373,64 +478,82 @@ pub fn order_today<'a>(
     Today { lines, waiting }
 }
 
-/// A task under "Later" in Today (#531): open, and dated after today.
+/// A task under "Later" in Today (#531): open, and put off or dated after today.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LaterLine<'a> {
     pub task: &'a Task,
-    /// The day it comes into Today: the earlier of its day and its due date.
+    /// The day it comes into Today: its reminder's while it is put off, else the earlier of its
+    /// day and its due date.
     pub day: Date,
     /// Its first open blocker, while it waits on one.
     pub on: Option<&'a Task>,
 }
 
-/// The open tasks that come into Today after `today` (#531): by the day they come in, then
-/// those due at a time that day by that time, then by creation. `tasks` must hold the open
-/// tasks and their open blockers ([`TaskStore::open`] does).
-pub fn order_later(tasks: &[Task], today: Date) -> Vec<LaterLine<'_>> {
+/// Every open task that is not in Today at `now_ms` (#531; specs/1291-alerts, R-30), the next to
+/// come in first: by its day, then those put off to a time or due at one that day by that time,
+/// then by creation. `tasks` must hold the open tasks and their open blockers
+/// ([`TaskStore::open`] does).
+pub fn order_later<'a>(
+    tasks: &'a [Task],
+    today: Date,
+    now_ms: i64,
+    zone: &dyn Zone,
+) -> Vec<LaterLine<'a>> {
     let index = Index::new(tasks);
-    let mut lines: Vec<LaterLine<'_>> = tasks
+    let mut lines: Vec<(LaterLine<'a>, Option<Time>)> = tasks
         .iter()
-        .filter(|t| t.status == Status::Open && !belongs_to(t, today))
+        .filter(|t| t.status == Status::Open && !belongs_to(t, today, now_ms))
         .filter_map(|task| {
-            let day = [task.day, task.due.map(|d| d.date)]
-                .into_iter()
-                .flatten()
-                .min()?;
-            Some(LaterLine {
-                task,
-                day,
-                on: index.first_open_blocker(task),
-            })
+            let (day, time) = match task.remind {
+                Some(reminder) => {
+                    let at = reminder.local_in(zone);
+                    (at.date(), Some(at.time()))
+                }
+                None => {
+                    let due = task.due;
+                    let day = [task.day, due.map(|d| d.date)]
+                        .into_iter()
+                        .flatten()
+                        .min()?;
+                    (day, due.filter(|d| d.date == day).and_then(|d| d.time))
+                }
+            };
+            let on = index.first_open_blocker(task);
+            Some((LaterLine { task, day, on }, time))
         })
         .collect();
-    let timed = |l: &LaterLine<'_>| l.task.due.filter(|d| d.date == l.day).and_then(|d| d.time);
-    lines.sort_by(|a, b| {
+    lines.sort_by(|(a, a_time), (b, b_time)| {
         a.day
             .cmp(&b.day)
-            .then_with(|| match (timed(a), timed(b)) {
-                (Some(x), Some(y)) => x.cmp(&y),
-                (Some(_), None) => Ordering::Less,
-                (None, Some(_)) => Ordering::Greater,
-                (None, None) => Ordering::Equal,
-            })
+            .then_with(|| (a_time.is_none(), a_time).cmp(&(b_time.is_none(), b_time)))
             .then_with(|| by_creation(a.task, b.task))
     });
-    lines
+    lines.into_iter().map(|(line, _)| line).collect()
 }
 
-pub(crate) fn belongs_to(task: &Task, today: Date) -> bool {
-    task.status == Status::Open
-        && (task.day.is_some_and(|d| d <= today)
-            || task.due.is_some_and(|d| d.date <= today)
-            || (task.day.is_none()
-                && (task.arrived_day == today
-                    // Undated and with no due date, it stays until done or dropped (#737),
-                    // whatever its arrival day: one dated after today (the zone moved west)
-                    // would otherwise be in no list (#740).
-                    || task.due.is_none())))
+/// Whether an open task is in Today: not put off, and its reminder has come or its dates say so.
+/// The SQLite store has the same rule in SQL (`WANTED`); a test compares the two.
+pub(crate) fn belongs_to(task: &Task, today: Date, now_ms: i64) -> bool {
+    if task.status != Status::Open {
+        return false;
+    }
+    if let Some(reminder) = task.remind {
+        return !reminder.is_ahead(now_ms);
+    }
+    task.day.is_some_and(|d| d <= today)
+        || task.due.is_some_and(|d| d.date <= today)
+        || (task.day.is_none()
+            && (task.arrived_day == today
+                // Undated and with no due date, it stays until done or dropped (#737),
+                // whatever its arrival day: one dated after today (the zone moved west)
+                // would otherwise be in no list (#740).
+                || task.due.is_none()))
 }
 
 fn group_of(task: &Task, today: Date, day_began_ms: i64, index: &Index<'_>) -> Group {
+    if task.remind.is_some_and(|r| r.at >= day_began_ms) {
+        return Group::Back;
+    }
     if task.due.is_some_and(|d| d.date <= today) {
         return Group::Due;
     }
@@ -453,6 +576,11 @@ fn group_of(task: &Task, today: Date, day_began_ms: i64, index: &Index<'_>) -> G
 
 fn within_group(a: &Line<'_>, b: &Line<'_>) -> Ordering {
     match a.group {
+        Group::Back => b
+            .task
+            .remind
+            .map(|r| r.at)
+            .cmp(&a.task.remind.map(|r| r.at)),
         // A due date without a time sorts after the timed ones of that date.
         Group::Due => {
             let key = |t: &Task| t.due.map(|d| (d.date, d.time.is_none(), d.time));
@@ -490,6 +618,44 @@ pub struct TaskUpdate {
     pub notes: Option<Option<String>>,
     pub day: Option<Option<Date>>,
     pub due: Option<Option<Due>>,
+    /// Kept apart from a field left as it is when an undo is written down: a missing one is not a
+    /// cleared one.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "given"
+    )]
+    pub remind: Option<Option<Reminder>>,
+    /// The roll-over count: putting a to-do off starts it again, and the undo puts it back.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rolled: Option<u32>,
+}
+
+impl TaskUpdate {
+    /// This change to `task` as the user gives it (specs/1291-alerts, R-23): a day clears the
+    /// reminder, and a due time does when it falls before it; with no hour it counts to the end
+    /// of its day. A tracker's change does not go through here: it clears nothing.
+    pub fn given_for(mut self, task: &Task, zone: &dyn Zone, rules: &DayRules) -> TaskUpdate {
+        let Some(reminder) = task.remind.filter(|_| self.remind.is_none()) else {
+            return self;
+        };
+        let due_before = self.due.flatten().is_some_and(|due| {
+            let end = match due.time {
+                Some(time) => due.date.with_time(time),
+                None => rules.starts_at(due.date.next_day().unwrap_or(due.date)),
+            };
+            local_instant(end.date(), end.time(), zone) < reminder.instant()
+        });
+        if due_before || self.day.flatten().is_some() {
+            self.remind = Some(None);
+        }
+        self
+    }
+}
+
+/// A field that is there, `null` included.
+fn given<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Option<Reminder>>, D::Error> {
+    serde::Deserialize::deserialize(d).map(Some)
 }
 
 /// How a task ends.
@@ -547,6 +713,9 @@ pub struct TaskGuard {
     notes: Option<String>,
     day: Option<Date>,
     due: Option<Due>,
+    /// Missing in an undo written down by a version without reminders.
+    #[serde(default)]
+    remind: Option<Reminder>,
     blocked_by: Vec<TaskId>,
 }
 
@@ -561,6 +730,7 @@ impl TaskGuard {
             notes: task.notes.clone(),
             day: task.day,
             due: task.due,
+            remind: task.remind,
             blocked_by,
         }
     }
@@ -753,11 +923,12 @@ pub trait TaskStore {
     fn roll_over(&self, today: Date)
     -> impl Future<Output = Result<Vec<TaskId>, TaskError>> + Send;
 
-    /// Every task [`order_today`] needs for `today`: the open tasks that belong to it, the
-    /// tasks finished since `day_began_ms`, and the blockers of all of those.
+    /// Every task [`order_today`] needs for `today` at `now_ms`: the open tasks that belong to it,
+    /// the tasks finished since `day_began_ms`, and the blockers of all of those.
     fn snapshot(
         &self,
         today: Date,
         day_began_ms: i64,
+        now_ms: i64,
     ) -> impl Future<Output = Result<Vec<Task>, TaskError>> + Send;
 }

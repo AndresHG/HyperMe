@@ -190,7 +190,7 @@ async fn status_of(store: &MemoryTaskStore, title: &str) -> Status {
         .await
         .unwrap()
         .into_iter()
-        .chain(store.snapshot(now().date(), 0).await.unwrap())
+        .chain(store.snapshot(now().date(), 0, 0).await.unwrap())
         .find(|t| t.title == title)
         .map(|t| t.id);
     match id {

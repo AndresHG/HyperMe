@@ -131,7 +131,7 @@ fn an_open_task_from_yesterday_rolls_over_and_keeps_its_day() {
     assert_eq!(tasks[0].day, Some(day(WED)), "the original day is kept");
     assert!(tasks[1..].iter().all(|t| t.rolled == 0));
 
-    let today = order_today(&tasks, day(THU), THU_BEGAN, &DayRules::default());
+    let today = order_today(&tasks, day(THU), THU_BEGAN, THU_BEGAN, &DayRules::default());
     assert_eq!(
         titles(&today),
         // "No day" came in on Wednesday and stays until done or dropped (#737).
@@ -154,13 +154,13 @@ fn a_task_rolled_over_three_times_is_marked_stale() {
 
     roll_over(&mut tasks, day(24));
     roll_over(&mut tasks, day(WED));
-    let today = order_today(&tasks, day(WED), THU_BEGAN, &rules);
+    let today = order_today(&tasks, day(WED), THU_BEGAN, THU_BEGAN, &rules);
     assert_eq!(tasks[0].rolled, 2);
     assert!(!today.lines[0].stale);
     assert!(!rules.is_stale(&tasks[0]));
 
     roll_over(&mut tasks, day(THU));
-    let today = order_today(&tasks, day(THU), THU_BEGAN, &rules);
+    let today = order_today(&tasks, day(THU), THU_BEGAN, THU_BEGAN, &rules);
     assert_eq!(tasks[0].rolled, 3);
     assert_eq!(tasks[0].day, Some(day(23)));
     assert!(today.lines[0].stale);
@@ -204,7 +204,7 @@ fn a_blocked_task_waits_on_its_first_open_blocker() {
     assert!(!is_ready(&tasks[1], &tasks), "a finished task is not ready");
     assert_eq!(first_open_blocker(&tasks[2], &tasks).map(|t| t.id), Some(1));
 
-    let today = order_today(&tasks, day(THU), THU_BEGAN, &DayRules::default());
+    let today = order_today(&tasks, day(THU), THU_BEGAN, THU_BEGAN, &DayRules::default());
     assert_eq!(titles(&today), vec!["Call the insurance"]);
     assert_eq!(today.waiting.len(), 1);
     assert_eq!(today.waiting[0].task.title, "Send Ana the numbers");
@@ -238,7 +238,7 @@ fn a_task_unblocked_today_is_marked_and_says_when_a_blocker_was_dropped() {
     after_old.blocked_by = vec![5];
 
     let tasks = vec![call, send, room, invite, old, after_old];
-    let today = order_today(&tasks, day(THU), THU_BEGAN, &DayRules::default());
+    let today = order_today(&tasks, day(THU), THU_BEGAN, THU_BEGAN, &DayRules::default());
 
     let groups: Vec<(String, Group)> = today
         .lines
@@ -296,7 +296,7 @@ fn today_is_ordered_due_unblocked_planned_rolled_arrived() {
     });
     let tasks = vec![arrived, rolled, planned, blocker, unblocked, due];
 
-    let today = order_today(&tasks, day(THU), THU_BEGAN, &DayRules::default());
+    let today = order_today(&tasks, day(THU), THU_BEGAN, THU_BEGAN, &DayRules::default());
     assert_eq!(
         titles(&today),
         vec![
@@ -328,7 +328,7 @@ fn due_tasks_are_ordered_by_due_time() {
         due(5, "Today, no time, later", day(THU), None),
         due(6, "Tomorrow", day(FRI), Some(time(8, 0))),
     ];
-    let today = order_today(&tasks, day(THU), THU_BEGAN, &DayRules::default());
+    let today = order_today(&tasks, day(THU), THU_BEGAN, THU_BEGAN, &DayRules::default());
     assert_eq!(
         titles(&today),
         vec![
@@ -356,7 +356,7 @@ fn rolled_over_tasks_come_fewest_first() {
         rolled(3, "Two", 2),
         rolled(4, "One, newer", 1),
     ];
-    let today = order_today(&tasks, day(THU), THU_BEGAN, &DayRules::default());
+    let today = order_today(&tasks, day(THU), THU_BEGAN, THU_BEGAN, &DayRules::default());
     assert_eq!(
         titles(&today),
         vec!["One, older", "One, newer", "Two", "Three"]
@@ -384,7 +384,7 @@ fn today_holds_only_what_belongs_to_today() {
     });
     let tasks = vec![later, captured_for_later, finished, due_later];
 
-    let today = order_today(&tasks, day(THU), THU_BEGAN, &DayRules::default());
+    let today = order_today(&tasks, day(THU), THU_BEGAN, THU_BEGAN, &DayRules::default());
     assert!(today.lines.is_empty(), "got {:?}", titles(&today));
     assert!(today.waiting.is_empty());
 }
@@ -464,8 +464,17 @@ async fn the_store_trait_carries_the_daily_flow() {
 
     assert_eq!(store.roll_over(day(THU)).await.unwrap(), vec![call]);
 
-    let snapshot = store.snapshot(day(THU), THU_BEGAN).await.unwrap();
-    let today = order_today(&snapshot, day(THU), THU_BEGAN, &DayRules::default());
+    let snapshot = store
+        .snapshot(day(THU), THU_BEGAN, THU_BEGAN)
+        .await
+        .unwrap();
+    let today = order_today(
+        &snapshot,
+        day(THU),
+        THU_BEGAN,
+        THU_BEGAN,
+        &DayRules::default(),
+    );
     assert_eq!(titles(&today), vec!["Call the insurance"]);
     assert_eq!(today.waiting[0].task.id, send);
 
@@ -473,8 +482,17 @@ async fn the_store_trait_carries_the_daily_flow() {
         .finish(call, Finish::Done, THU_BEGAN + 60_000)
         .await
         .unwrap();
-    let snapshot = store.snapshot(day(THU), THU_BEGAN).await.unwrap();
-    let today = order_today(&snapshot, day(THU), THU_BEGAN, &DayRules::default());
+    let snapshot = store
+        .snapshot(day(THU), THU_BEGAN, THU_BEGAN)
+        .await
+        .unwrap();
+    let today = order_today(
+        &snapshot,
+        day(THU),
+        THU_BEGAN,
+        THU_BEGAN,
+        &DayRules::default(),
+    );
     assert_eq!(titles(&today), vec!["Send Ana the numbers"]);
     assert_eq!(
         today.lines[0].group,
@@ -484,7 +502,10 @@ async fn the_store_trait_carries_the_daily_flow() {
     );
 
     store.unblock(send, call).await.unwrap();
-    let snapshot = store.snapshot(day(THU), THU_BEGAN).await.unwrap();
+    let snapshot = store
+        .snapshot(day(THU), THU_BEGAN, THU_BEGAN)
+        .await
+        .unwrap();
     let sent = snapshot.iter().find(|t| t.id == send).unwrap();
     assert!(sent.blocked_by.is_empty());
 }

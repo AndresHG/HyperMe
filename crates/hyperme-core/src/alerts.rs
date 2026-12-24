@@ -7,12 +7,12 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use time::{SignedDuration, UtcDateTime};
+use time::{PlainDateTime, SignedDuration, UtcDateTime};
 
 use crate::schedule::{Zone, local_instant};
 use crate::scheduler::Clock;
 use crate::sync::{Event, Meeting};
-use crate::tasks::{Status, Task, TaskId};
+use crate::tasks::{Reminder, Status, Task, TaskId};
 
 mod view;
 pub use view::*;
@@ -83,16 +83,19 @@ pub fn on_time_key(task: &Task) -> Option<String> {
 
 fn task_key(task: &Task, kind: &str) -> Option<String> {
     let due = task.due?;
-    let time = due.time?;
-    Some(format!(
-        "task:{}:{kind}:{:04}-{:02}-{:02}T{:02}:{:02}",
-        task.id,
-        due.date.year(),
-        u8::from(due.date.month()),
-        due.date.day(),
-        time.hour(),
-        time.minute()
-    ))
+    let at = local_text(due.date.with_time(due.time?));
+    Some(format!("task:{}:{kind}:{at}", task.id))
+}
+
+fn local_text(at: PlainDateTime) -> String {
+    format!(
+        "{:04}-{:02}-{:02}T{:02}:{:02}",
+        at.year(),
+        u8::from(at.month()),
+        at.day(),
+        at.hour(),
+        at.minute()
+    )
 }
 
 /// The key of a meeting's join alert.
@@ -105,6 +108,25 @@ pub fn join_key(meeting: &Meeting) -> String {
 pub fn due_at(task: &Task, zone: &dyn Zone) -> Option<UtcDateTime> {
     let due = task.due?;
     Some(local_instant(due.date, due.time?, zone))
+}
+
+/// The key of the moment a put-off to-do comes back at: the local day and hour it was given as, or
+/// the instant of a length.
+pub fn reminder_key(task: TaskId, reminder: &Reminder) -> String {
+    match reminder.local {
+        Some(local) => format!("task:{task}:reminder:{}", local_text(local)),
+        None => format!("task:{task}:reminder:{}", reminder.at),
+    }
+}
+
+/// The reminders still ahead of `now`, at their local hour in `zone` (R-15). One that has come is
+/// left, so flying west does not put its to-do off twice.
+pub fn follow_zone(tasks: &mut [Task], now: UtcDateTime, zone: &dyn Zone) {
+    for reminder in tasks.iter_mut().filter_map(|t| t.remind.as_mut()) {
+        if let Some(local) = reminder.local.filter(|_| reminder.instant() > now) {
+            *reminder = Reminder::on(local.date(), Some(local.time()), zone);
+        }
+    }
 }
 
 /// The to-do a moment's key is about.
@@ -122,8 +144,9 @@ pub fn meetings_ahead(events: Vec<Event>, now: UtcDateTime) -> Vec<Meeting> {
         .collect()
 }
 
-/// The moments that apply to these to-dos and meetings: 10 minutes before a to-do's time (R-1),
-/// at its time unless the one before was answered (R-2), and 2 minutes before a meeting. Once the
+/// The moments that apply to these to-dos and meetings: 10 minutes before a to-do's time (R-1), at
+/// its time unless one was answered in those ten minutes (R-2), when a put-off one comes back
+/// (R-4), which leaves out what falls before that (R-5), and 2 minutes before a meeting. Once the
 /// one at its time has spoken there is no more to say ahead of it, in whatever zone (R-15). One
 /// meeting kept by two accounts is one moment.
 pub fn wanted(tasks: &[Task], meetings: &[Meeting], rows: &[Row], zone: &dyn Zone) -> Vec<Moment> {
@@ -139,13 +162,30 @@ pub fn wanted(tasks: &[Task], meetings: &[Meeting], rows: &[Row], zone: &dyn Zon
         .collect();
     let mut moments = Vec::new();
     for task in tasks.iter().filter(|t| t.status == Status::Open) {
+        let reminder = task.remind.map(|r| r.instant());
+        if let Some(reminder) = &task.remind {
+            moments.push(Moment {
+                key: reminder_key(task.id, reminder),
+                at: reminder.instant(),
+                until: None,
+                late_until: None,
+            });
+        }
         let (Some(due), Some(ahead), Some(on_time)) =
             (due_at(task, zone), ahead_key(task), on_time_key(task))
         else {
             continue;
         };
-        let silent = answered.contains(ahead.as_str());
-        if !closed.contains(on_time.as_str()) {
+        let put_off_past = |at: UtcDateTime| reminder.is_some_and(|reminder| at < reminder);
+        let reminders = format!("task:{}:reminder:", task.id);
+        let silent = answered.contains(ahead.as_str())
+            || rows.iter().any(|r| {
+                r.state == State::Answered
+                    && r.key.starts_with(&reminders)
+                    && r.closed_at
+                        .is_some_and(|at| at >= due - DUE_LEAD && at < due)
+            });
+        if !closed.contains(on_time.as_str()) && !put_off_past(due - DUE_LEAD) {
             moments.push(Moment {
                 key: ahead,
                 at: due - DUE_LEAD,
@@ -153,7 +193,7 @@ pub fn wanted(tasks: &[Task], meetings: &[Meeting], rows: &[Row], zone: &dyn Zon
                 late_until: None,
             });
         }
-        if !silent {
+        if !silent && !put_off_past(due) {
             moments.push(Moment {
                 key: on_time,
                 at: due,
