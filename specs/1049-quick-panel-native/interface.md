@@ -38,10 +38,11 @@ All on the main thread (`MainActor.assumeIsolated`), like `hm_bubble_*`. Every n
 | `hm_panel_place` | `x, y, w, h: f64`, `side: u8`, `hop: bool` | Moves it. Dropped when it arrives during a drag (AC-6a). Emits `placed`. |
 | `hm_panel_close` | `cause: u8` | Hides it (ordered out, kept built), removes it as a child. Nothing runs while hidden (R-5). |
 | `hm_panel_focus_box` | `on: bool` | `canBecomeKey` follows it; on: the panel becomes key and the ask field takes the cursor; off: the field lets go and the panel resigns key. |
-| `hm_panel_is_key` | none; returns `bool` | Whether the panel is the key window now (false while closed). A query, answered at once, never queued behind a drag. A dictation's start asks it: the box holds the keyboard only while its panel is key (`sheet_panel::field_stale`, #1107; E2E run 50668125428). |
+| `hm_panel_is_key` | none; returns `bool` | Whether the panel is the key window now, or becomes it at the drop because a `hm_panel_focus_box(true)` waits for a drag to end (#1266); false while closed. A query, answered at once, never queued behind a drag. A dictation's start asks it: the box holds the keyboard only while its panel is key (`sheet_panel::field_stale`, #1107; E2E run 50668125428). |
 
 While Hyper is dragged (`BubbleController.dragging`), every command except `hm_panel_place`
-(and the query `hm_panel_is_key`) waits and runs, in order, after the drop; a place that came during the drag is dropped.
+(and the query `hm_panel_is_key`) waits and runs, in order, after the drop; a place that came during the drag is dropped, and
+`hm_panel_focus_box(false)` cancels a `hm_panel_focus_box(true)` that still waits (#1266).
 
 ## Events, Swift to Rust
 

@@ -68,6 +68,9 @@ mod launch_scripts_tests;
 // `scripts/bundle-macos.sh --dev`: the test copy as an application of its own (#841).
 #[cfg(test)]
 mod dev_bundle_tests;
+// Every start of a system tool goes through `hyperme_core::tools` (#1301).
+#[cfg(test)]
+mod tool_starts_tests;
 // Its pure part uses the core and platform crates, which the app links on macOS only.
 #[cfg(target_os = "macos")]
 mod samples;
@@ -225,7 +228,18 @@ fn activate_at_launch() -> bool {
     false
 }
 
+/// The first line of `main` (#1301): keeps to the system's own tools (`hyperme_core::tools`).
+#[cfg(target_os = "macos")]
+#[allow(unsafe_code)]
+fn keep_to_system_tools() {
+    // SAFETY: called first in `main`, while the process has one thread, so nothing else reads or
+    // changes the environment meanwhile.
+    unsafe { std::env::set_var("PATH", hyperme_core::tools::SYSTEM_FOLDERS) };
+}
+
 fn main() {
+    #[cfg(target_os = "macos")]
+    keep_to_system_tools();
     #[cfg(target_os = "macos")]
     let logs = head();
     let builder = tauri::Builder::default();
@@ -691,6 +705,39 @@ mod tests {
     #[cfg(target_os = "macos")]
     fn crash_in_child() {
         assert!(std::panic::catch_unwind(|| panic!("a test crash")).is_err());
+    }
+
+    /// #1301 AC-1, AC-2: once `main` has begun, a tool is the system's.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_tool_is_the_systems_once_main_has_begun() {
+        use std::os::unix::fs::PermissionsExt as _;
+        if std::env::var_os(CHILD).is_some() {
+            super::keep_to_system_tools();
+            let out = std::process::Command::new("sw_vers")
+                .arg("-productName")
+                .output()
+                .unwrap();
+            assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "macOS");
+            return;
+        }
+        let home = crate::install::scratch_home::Home::new("system-tools");
+        let other = home.path().join("sw_vers");
+        std::fs::write(&other, "#!/bin/sh\necho another\n").unwrap();
+        std::fs::set_permissions(&other, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let name = "tests::a_tool_is_the_systems_once_main_has_begun";
+        let path = format!("{}:/usr/bin:/bin", home.path().display());
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([name, "--exact", "--nocapture", "--test-threads=1"])
+            .env(CHILD, "1")
+            .env("PATH", path)
+            .output()
+            .unwrap();
+        let out = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success() && out.contains("1 passed"),
+            "{output:?}"
+        );
     }
 
     /// #820 AC-4, the costly case: the installed app started with the app's own variable set in
@@ -1210,6 +1257,20 @@ mod tests {
         assert!(guard < key && key < responder);
         assert!(!edit.contains("page.set_focus()"));
         assert!(!runtime.contains("resign_key_window"));
+        // Issue 1266: every holder is counted as a claim before and after it is stored, in the one
+        // place that stores one, and the native box asks before it takes the keyboard.
+        assert_eq!(runtime.matches("KEY_HOLDER.store(").count(), 1);
+        let update = &runtime[runtime.find("fn update_key_holder(").expect("holder")..];
+        let update = &update[..update.find("\n}\n").unwrap()];
+        let store = update.find("KEY_HOLDER.store(").expect("stored");
+        assert!(update[..store].contains("KEY_CLAIMS.claim()"));
+        assert!(update[store..].contains("KEY_CLAIMS.claim()"));
+        // And a paste goes by those claims.
+        assert!(runtime.contains("    panels_key_when(KEY_CLAIMS.settled(), async move {"));
+        let panel = include_str!("quick_panel.rs");
+        assert_eq!(panel.matches("p.focus_box(on)").count(), 1);
+        assert!(panel.contains("if on && !crate::runtime::box_may_take_key(p.is_key())"));
+        assert!(panel.contains("crate::runtime::box_takes_key_later(app);"));
         // Spec 391, R-53 (review of PR 535): a held card rises only as the last thing `hide_as`
         // does, so nothing after it hides the card or leaves its keys held; every other path
         // that ends the sheet drops what was held.

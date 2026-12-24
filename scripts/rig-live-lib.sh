@@ -974,6 +974,19 @@ panel_dictation_pastes_verdict() {
   return "$bad"
 }
 
+# panel_busy_paste_verdict <folder> <text>: #1266 AC-6: panel_dictation_pastes_verdict, with the
+# app's main thread held across the paste: key-state.json (`GET /rig/key-state`) must say it was, or
+# the step proves nothing. Says each fault.
+panel_busy_paste_verdict() {
+  local bad=0
+  panel_dictation_pastes_verdict "$1" "$2" || bad=$?
+  if [ "$bad" -ne 3 ] && ! jq -e '.held_main == true' "$1/key-state.json" > /dev/null 2>&1; then
+    echo "the main thread was not held across the paste: $(head -c 200 "$1/key-state.json" 2> /dev/null)"
+    bad=1
+  fi
+  return "$bad"
+}
+
 # panel_key_holds_paste_verdict <folder> <paste folder>: issue 561: with the rig saying the native
 # panel is key (`/rig/panels-key/native`), a dictation for the app is only copied: the fixture's
 # emptied field stays empty and the trace says `copied`. <folder> holds override and dictated
