@@ -2,7 +2,8 @@
 //! platform's side of [`hyperme_core::call_sense`]. It opens no stream and needs no permission.
 //!
 //! One thread waits for macOS's notices and reads the state again after each, so it costs nothing
-//! while nothing changes. It has a timer only while a meeting asks for one. The system's calls sit
+//! while nothing changes. It has a timer only while a meeting asks for one, and for a few tries
+//! after a reading that failed. The system's calls sit
 //! behind [`AudioProcesses`], so tests run on a script; macOS's are in [`macos`], and there are
 //! none for other systems yet.
 
@@ -20,6 +21,11 @@ use tokio::sync::watch;
 /// How often the state is read while a meeting asks for it (R-11).
 const CHECK_EVERY: Duration = Duration::from_secs(2);
 
+/// How many times it tries again by itself, with no meeting, when it cannot read: after
+/// [`CHECK_EVERY`], then twice as long each time. Then only a notice wakes it, since on a macOS
+/// that has no such list it would go on for ever.
+const TRIES_AT_REST: u32 = 5;
+
 /// The number the system gives a process that is a client of its sound service.
 pub type ObjectId = u32;
 
@@ -28,7 +34,8 @@ pub type ObjectId = u32;
 pub enum Refusal {
     /// It says there is no such process any more.
     Gone,
-    Failed,
+    /// Its status code.
+    Failed(i32),
 }
 
 /// What the system says has changed.
@@ -114,6 +121,7 @@ impl<P: AudioProcesses> ProcessSense<P> {
             list: None,
             known: BTreeMap::new(),
             holders: BTreeSet::new(),
+            failure_logged: false,
             senses,
             readings: Arc::clone(&readings),
         };
@@ -191,6 +199,7 @@ struct Watcher<P: AudioProcesses> {
     known: BTreeMap<ObjectId, Known<P::Listener>>,
     /// The processes that used the microphone at the last reading.
     holders: BTreeSet<u32>,
+    failure_logged: bool,
     senses: Senses,
     readings: Arc<watch::Sender<Arc<Reading>>>,
 }
@@ -199,6 +208,8 @@ impl<P: AudioProcesses> Watcher<P> {
     fn run(mut self, messages: &Receiver<Message>) {
         let mut meetings = 0_usize;
         let mut check_at: Option<Instant> = None;
+        let mut tries = 0;
+        let mut try_at: Option<Instant> = None;
         self.read(
             &Heard {
                 list: true,
@@ -207,7 +218,14 @@ impl<P: AudioProcesses> Watcher<P> {
             false,
         );
         loop {
-            let mut next = match check_at {
+            if meetings > 0 || matches!(self.senses.reading(), Reading::Apps(_)) {
+                tries = 0;
+                try_at = None;
+            } else if try_at.is_none() && tries < TRIES_AT_REST {
+                try_at = Some(Instant::now() + self.every * 2_u32.pow(tries));
+                tries += 1;
+            }
+            let mut next = match check_at.or(try_at) {
                 None => match messages.recv() {
                     Ok(message) => Some(message),
                     Err(_) => return,
@@ -235,9 +253,20 @@ impl<P: AudioProcesses> Watcher<P> {
                             check_at = None;
                         }
                     }
-                    Message::Notice(notice) => self.hear(notice, &mut heard),
+                    Message::Notice(notice) => {
+                        if notice == Notice::Restarted {
+                            // Our listeners go with it, so the tries are what is left.
+                            tries = 0;
+                            try_at = None;
+                        }
+                        self.hear(notice, &mut heard);
+                    }
                 }
                 next = messages.try_recv().ok();
+            }
+            if try_at.is_some_and(|at| at <= Instant::now()) {
+                try_at = None;
+                heard.list = true;
             }
             let check = check_at.is_some_and(|at| at <= Instant::now());
             if check || heard.list || !heard.pids.is_empty() {
@@ -299,14 +328,23 @@ impl<P: AudioProcesses> Watcher<P> {
         let listed = self.processes.list().ok()?;
         self.known.retain(|id, _| listed.contains(id));
         let mut alive = Vec::with_capacity(listed.len());
+        let mut failure = None;
         for id in listed {
             match self.read_one(id) {
                 Ok(process) => alive.push(process),
                 Err(Refusal::Gone) => {
                     self.known.remove(&id);
                 }
-                Err(Refusal::Failed) => return None,
+                // The others are still read, so that each has its listener.
+                Err(Refusal::Failed(status)) => failure = Some(status),
             }
+        }
+        if let Some(status) = failure {
+            if !self.failure_logged {
+                self.failure_logged = true;
+                tracing::warn!(status, "call sense: a process could not be read");
+            }
+            return None;
         }
         // We are on the list ourselves, so with nobody on it the service is down. That is not
         // "nobody is calling".

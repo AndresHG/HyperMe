@@ -26,6 +26,8 @@ struct State {
     processes: BTreeMap<ObjectId, Process>,
     /// How many of the next readings of the list fail.
     list_fails: usize,
+    /// How many of the next tries to listen to the list fail.
+    listen_fails: usize,
     /// How many times the list was read, the failed ones too.
     lists: usize,
     listeners: BTreeMap<Option<ObjectId>, Tell>,
@@ -62,7 +64,7 @@ impl AudioProcesses for Mac {
             state.lists += 1;
             if state.list_fails > 0 {
                 state.list_fails -= 1;
-                return Err(Refusal::Failed);
+                return Err(Refusal::Failed(-1));
             }
             Ok(state.processes.keys().copied().collect())
         })?;
@@ -82,7 +84,14 @@ impl AudioProcesses for Mac {
     }
 
     fn listen_to_list(&self, tell: Tell) -> Result<Listening, Refusal> {
-        self.with(|state| state.listeners.insert(None, tell));
+        self.with(|state| {
+            if state.listen_fails > 0 {
+                state.listen_fails -= 1;
+                return Err(Refusal::Failed(-1));
+            }
+            state.listeners.insert(None, tell);
+            Ok(())
+        })?;
         Ok(Listening(self.clone(), None))
     }
 
@@ -309,7 +318,7 @@ async fn one_failure_is_not_told_and_a_lasting_one_is() {
         chrome(&call).unwrap().microphone
     );
 
-    mac.set(3, Err(Refusal::Failed));
+    mac.set(3, Err(Refusal::Failed(-1)));
     mac.notice(Notice::Process(3));
     let next = tokio::time::timeout(Duration::from_secs(5), readings.changed()).await;
     next.expect("a reading").expect("the sensor runs");
@@ -320,6 +329,72 @@ async fn one_failure_is_not_told_and_a_lasting_one_is() {
 
     mac.uses(3, false, false);
     until(&mut readings, chrome_calls).await;
+}
+
+/// AC-10: a sensor that cannot read at rest tries again by itself, although no notice comes, and
+/// puts the listeners that were missing in place.
+#[tokio::test]
+async fn a_failure_at_rest_is_tried_again_without_a_notice() {
+    let mac = Mac::quiet();
+    // Two tries in each reading: three readings that fail.
+    mac.with(|state| state.list_fails = 6);
+    let sense = mac.sense();
+    let mut readings = sense.subscribe();
+    until(&mut readings, nobody).await;
+    drop(sense);
+
+    let mac = Mac::quiet();
+    mac.with(|state| state.listen_fails = 2);
+    let sense = mac.sense();
+    let mut readings = sense.subscribe();
+    until(&mut readings, nobody).await;
+    mac.add(4, "us.zoom.xos");
+    mac.notice(Notice::List);
+    mac.uses(2, true, false);
+    until(&mut readings, chrome_calls).await;
+}
+
+/// AC-10: before macOS 14.2 the list never reads, so the tries end, and a good reading in between
+/// gives a later failure all of its own.
+#[tokio::test]
+async fn the_tries_at_rest_end() {
+    let mac = Mac::quiet();
+    let sense = mac.sense();
+    let mut readings = sense.subscribe();
+    until(&mut readings, nobody).await;
+    for _ in 0..2 {
+        let lists = mac.lists();
+        mac.with(|state| state.list_fails = usize::MAX);
+        mac.notice(Notice::List);
+        // The notice's reading and five more, of two tries each.
+        let end = Instant::now() + Duration::from_secs(5);
+        while mac.lists() < lists + 12 {
+            assert!(Instant::now() < end, "it tries again");
+            tokio::time::sleep(OFTEN).await;
+        }
+        // Longer than a sixth wait would be.
+        tokio::time::sleep(OFTEN * 40).await;
+        assert_eq!(mac.lists(), lists + 12);
+        mac.with(|state| state.list_fails = 0);
+        mac.notice(Notice::List);
+        until(&mut readings, nobody).await;
+    }
+}
+
+/// AC-10: a process that goes on failing makes the whole unreadable, but the others are listened
+/// to, so the next notice of any of them is heard.
+#[tokio::test]
+async fn one_that_fails_does_not_leave_the_others_unheard() {
+    let mac = Mac::quiet();
+    mac.set(2, Err(Refusal::Failed(-1)));
+    let sense = mac.sense();
+    let readings = sense.subscribe();
+    let end = Instant::now() + Duration::from_secs(5);
+    while !mac.with(|state| state.listeners.contains_key(&Some(3))) {
+        assert!(Instant::now() < end, "the player is listened to");
+        tokio::time::sleep(OFTEN).await;
+    }
+    assert!(matches!(**readings.borrow(), Reading::Unreadable { .. }));
 }
 
 /// AC-10: HyperMe is on the list itself, so an empty one is a service that is down.

@@ -16,10 +16,10 @@ use objc2_core_audio::{
     AudioObjectAddPropertyListenerBlock, AudioObjectGetPropertyData,
     AudioObjectGetPropertyDataSize, AudioObjectPropertyAddress, AudioObjectPropertySelector,
     AudioObjectRemovePropertyListenerBlock, kAudioHardwareBadObjectError,
-    kAudioHardwarePropertyProcessObjectList, kAudioHardwarePropertyServiceRestarted,
-    kAudioObjectPropertyElementMain, kAudioObjectPropertyScopeGlobal,
-    kAudioObjectPropertyScopeWildcard, kAudioObjectSystemObject, kAudioProcessPropertyBundleID,
-    kAudioProcessPropertyDevices, kAudioProcessPropertyIsRunning,
+    kAudioHardwareBadPropertySizeError, kAudioHardwarePropertyProcessObjectList,
+    kAudioHardwarePropertyServiceRestarted, kAudioObjectPropertyElementMain,
+    kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyScopeWildcard, kAudioObjectSystemObject,
+    kAudioProcessPropertyBundleID, kAudioProcessPropertyDevices, kAudioProcessPropertyIsRunning,
     kAudioProcessPropertyIsRunningInput, kAudioProcessPropertyIsRunningOutput,
     kAudioProcessPropertyPID,
 };
@@ -77,7 +77,7 @@ fn answer(status: i32) -> Result<(), Refusal> {
     match status {
         0 => Ok(()),
         s if s == kAudioHardwareBadObjectError => Err(Refusal::Gone),
-        _ => Err(Refusal::Failed),
+        s => Err(Refusal::Failed(s)),
     }
 }
 
@@ -118,7 +118,7 @@ fn number(object: ObjectId, selector: AudioObjectPropertySelector) -> Result<u32
     if size == size_of::<u32>() {
         Ok(value[0])
     } else {
-        Err(Refusal::Failed)
+        Err(Refusal::Failed(kAudioHardwareBadPropertySizeError))
     }
 }
 
@@ -345,20 +345,20 @@ mod tests {
         let ids = mac.list().expect("the list");
         let whos: Vec<_> = ids.iter().map(|&id| mac.who(id)).collect();
         let uses: Vec<_> = ids.iter().map(|&id| mac.uses(id)).collect();
-        let refused = |r: Refusal| {
-            whos.iter().filter(|w| w.as_ref().err() == Some(&r)).count()
-                + uses.iter().filter(|u| u.as_ref().err() == Some(&r)).count()
-        };
+        let refusals: Vec<Refusal> = whos
+            .iter()
+            .filter_map(|w| w.as_ref().err())
+            .chain(uses.iter().filter_map(|u| u.as_ref().err()))
+            .copied()
+            .collect();
         println!(
-            "{} processes, {} with no bundle id, {} ours; refused: {} gone, {} failed",
+            "{} processes, {} with no bundle id, {} ours; refused: {refusals:?}",
             ids.len(),
             whos.iter()
                 .flatten()
                 .filter(|w| w.bundle_id.is_none())
                 .count(),
             whos.iter().flatten().filter(|w| w.ours).count(),
-            refused(Refusal::Gone),
-            refused(Refusal::Failed),
         );
         assert!(
             whos.iter()
