@@ -37,7 +37,7 @@ MODELS = {
 }
 SONNET = "claude-sonnet-5-6"
 LEFT_FOR_HAIKU = 1.0  # USD of Anthropic's that Sonnet may not touch
-MARGIN = 10          # points of the user's own to-dos that a cheaper model may be behind. Set before the run, never after it
+MARGIN = 10          # points of the user's own to-dos that a cheaper model may be behind: the owner, 24 December 2026, "up to 1 in 10". Never moved after the run
 WORTH, A_MONTH = 1.0, 84  # a price is lower only if it saves this many USD in a month of 84 meetings (4 a working day)
 NOT_HIS = 20         # per cent: a model with more than this of the to-dos it shows as the user's being somebody else's is out
 SPARE = .2           # of each stop, kept free: the run goes on alone only while its forecast leaves this
