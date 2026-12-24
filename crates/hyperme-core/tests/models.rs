@@ -5,8 +5,8 @@ use std::collections::BTreeSet;
 use std::path::Path;
 
 use hyperme_core::config::{
-    Config, DEFAULT_CONFIG, ModelEntry, Protocol, ReasoningWire, Role, Task, cleanup_wire,
-    migrate_models,
+    Config, DEFAULT_CONFIG, ModelEntry, Protocol, ReasoningWire, Role, Task, choose_task_model,
+    cleanup_wire, migrate_models,
 };
 
 /// The default file as it was before spec 560: models under `[commands]` and `[answers]`.
@@ -729,4 +729,54 @@ fn ac30_cleanup_words_keep_their_meaning_on_each_protocol() {
         cleanup_wire(Protocol::AnthropicMessages, Some(&always_thinks), "off"),
         ReasoningWire::Omit
     );
+}
+
+/// Spec 1293, R-27: with no model of its own, a meeting's notes take cleanup's provider, model and
+/// address, not the default of the other tasks; a level alone sets the level of that model; and
+/// picking the default of the others is kept in the file, since here it is a pick.
+#[test]
+fn meeting_notes_take_the_cleanup_model() {
+    let text = set_in(
+        DEFAULT_CONFIG,
+        "models.default",
+        "provider",
+        "\"anthropic\"",
+    );
+    let text = set_in(&text, "models.default", "model", "\"claude-haiku-5-5\"");
+    let config = parse(&text).unwrap();
+    let notes = config.task(Task::MeetingNotes);
+    assert_eq!(config.task(Task::Email).provider, "anthropic");
+    assert_eq!(
+        (notes.provider.as_str(), notes.model.as_str()),
+        ("groq", "openai/gpt-oss-20b")
+    );
+    assert_eq!(notes.endpoint, "https://api.groq.com/openai/v1");
+    assert_eq!(notes.reasoning.as_deref(), Some("low"));
+
+    let level = parse(&format!(
+        "{text}\n[models.meeting_notes]\nreasoning = \"high\"\n"
+    ));
+    let notes = level.unwrap().task(Task::MeetingNotes);
+    assert_eq!(
+        (notes.provider.as_str(), notes.reasoning.as_deref()),
+        ("groq", Some("high"))
+    );
+
+    let pick = |provider, model| {
+        choose_task_model(&text, Task::MeetingNotes, provider, model, Some("low")).unwrap()
+    };
+    let own = parse(&pick("anthropic", "claude-haiku-5-5")).unwrap();
+    assert_eq!(own.task(Task::MeetingNotes).provider, "anthropic");
+    assert!(!pick("groq", "openai/gpt-oss-20b").contains("[models.meeting_notes]"));
+}
+
+/// A cleanup level that is no level of a task leaves the field out, and the file still loads.
+#[test]
+fn a_cleanup_word_that_is_no_level_is_left_out() {
+    for word in ["off", "none"] {
+        let text = set_in(DEFAULT_CONFIG, "cleanup", "model", "\"not/listed\"");
+        let text = set_in(&text, "cleanup", "reasoning_effort", &format!("\"{word}\""));
+        let config = parse(&text).unwrap();
+        assert_eq!(config.task(Task::MeetingNotes).reasoning, None, "{word}");
+    }
 }
