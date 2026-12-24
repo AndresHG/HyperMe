@@ -7,7 +7,8 @@ use std::path::Path;
 const AGREED: u32 = 0x40;
 
 /// Whether macOS will ask the user before it opens this program, which waits for the answer. It
-/// asks when a program answers for itself, as one a run starts does.
+/// asks when a program answers for itself, as one a run starts does. Only the file's own mark is
+/// read: for a script that is not the mark of what runs it.
 pub fn macos_will_ask(program: &Path) -> io::Result<bool> {
     let program = std::fs::canonicalize(program)?;
     let Some(mark) = xattr::get(program, "com.apple.quarantine")? else {

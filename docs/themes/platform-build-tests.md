@@ -568,6 +568,11 @@ open, so a check of this menu clicks the icon first (`tray_open`) and closes the
 one holds the app's main thread. Closed again, macOS 26 still lists the menu and its items, at a size
 of 0 (run 51188668284): only a menu with a size is open.
 
+**The let-go check** (spec 507, AC-88, #507): `let-go.yml`, every night at 03:47 UTC on `macos-26`, and on a pull request that changes
+how a deep task's agent starts. `rig/probe/run-children.sh` starts programs with the real runner from an app that holds the microphone
+and Accessibility permissions, and is green only when they get neither and the ordinary start gives both. By hand, "Rig probe" with
+`only: let-go` also records what macOS asks about a downloaded program (`rig/probe/marked.sh`); that part judges nothing.
+
 **The live job** (spec 671 slices 8a and 8b, T-7): the workflow `live.yml`, every night at 03:00 UTC
 and by hand, builds e2e's rig build, the fixture app (`rig/fixture/Fixture.swift`)
 and the gesture helper (`rig/fixture/Gesture.swift`), makes BlackHole the default input and

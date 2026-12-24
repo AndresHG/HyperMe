@@ -198,7 +198,7 @@ case "prompt":
     if args.count == 2 {
         pressed = buttons[args[1]].map { AXUIElementPerformAction($0, kAXPressAction as CFString).rawValue as Any } ?? "no such button"
     }
-    emit(["command": "prompt", "ax_trusted": AXIsProcessTrusted(), "texts": texts,
+    emit(["command": "prompt", "found": agent != nil, "ax_trusted": AXIsProcessTrusted(), "texts": texts,
           "buttons": buttons.keys.filter { !$0.isEmpty }.sorted(), "pressed": pressed])
 
 case "tap":

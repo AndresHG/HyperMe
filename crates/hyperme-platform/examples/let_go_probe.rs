@@ -26,30 +26,32 @@ mod probe {
         safe fn AXIsProcessTrusted() -> u8;
     }
 
-    fn plain(program: &str, args: &[String]) -> Result<(), String> {
+    /// How it ended.
+    fn plain(program: &str, args: &[String]) -> Result<String, String> {
         let mut child = Command::new(program)
             .args(args)
             .process_group(0)
             .spawn()
             .map_err(|error| error.to_string())?;
         let started = Instant::now();
-        while child.try_wait().map_err(|e| e.to_string())?.is_none() {
+        loop {
+            if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
+                return Ok(status.to_string());
+            }
             if started.elapsed() >= LIMIT {
                 // The whole group: the program may stand behind the agent.
                 let group = format!("-{}", child.id());
                 let _ = Command::new("/bin/kill")
                     .args(["-9", "--", &group])
                     .status();
-                let _ = child.wait();
-                break;
+                return Ok(child.wait().map_err(|e| e.to_string())?.to_string());
             }
             std::thread::sleep(Duration::from_millis(50));
         }
-        Ok(())
     }
 
     /// Whether it said anything.
-    fn let_go(program: &str, args: &[String], record: &Path) -> Result<bool, String> {
+    fn let_go(program: &str, args: &[String], record: &Path) -> Result<String, String> {
         let command = hyperme_core::deep::run::Command {
             program: PathBuf::from(program),
             args: args.to_vec(),
@@ -61,7 +63,14 @@ mod probe {
             .build()
             .map_err(|error| error.to_string())?
             .block_on(hyperme_platform::agent::ask(&command, LIMIT, record))
-            .map(|said| !said.is_empty())
+            .map(|said| {
+                if said.is_empty() {
+                    "says nothing"
+                } else {
+                    "says something"
+                }
+                .to_owned()
+            })
             .map_err(|error| format!("{error:?}"))
     }
 
@@ -80,16 +89,16 @@ mod probe {
         let will_ask = hyperme_platform::agent::macos_will_ask(Path::new(&program)).ok();
         let since = Instant::now();
         let went = match way {
-            "plain" => plain(&program, &args).map(|()| None),
-            "let-go" => let_go(&program, &args, &dir.join("process")).map(Some),
+            "plain" => plain(&program, &args),
+            "let-go" => let_go(&program, &args, &dir.join("process")),
             _ => Err("no such way".to_owned()),
         };
         let answer = serde_json::json!({
             "app_trusted": AXIsProcessTrusted() != 0,
             "will_ask": will_ask,
             "started": went.is_ok(),
-            // Known for the runner's own start only.
-            "said": went.as_ref().ok().copied().flatten(),
+            // Its exit status, or for the runner's start, which has none, whether it spoke.
+            "ended": went.as_ref().ok(),
             "why_not": went.err(),
             // It was still there at the end: it waits, rather than failed.
             "waited": since.elapsed() >= LIMIT,
