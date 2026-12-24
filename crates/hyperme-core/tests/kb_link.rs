@@ -255,6 +255,8 @@ fn what_may_be_a_longer_name_is_asked() {
         ("met Ana domingo", &["Ana"], "Ana", "ana"),
         ("met Ana mas", &["Ana"], "Ana", "ana"),
         ("met Ana may", &["Ana"], "Ana", "ana"),
+        ("met Ana still", &["Ana"], "Ana", "ana"),
+        ("cenó con los Vega", &["Vega"], "Vega", "diego"),
         ("met will vega", &["vega"], "vega", "diego"),
         ("met ella vega", &["vega"], "vega", "diego"),
         // A needless question, and the price of the line above.

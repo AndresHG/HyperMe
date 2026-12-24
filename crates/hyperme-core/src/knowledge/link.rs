@@ -205,12 +205,14 @@ fn in_a_longer_name(
             |t: &Token| t.capital || t.short || tokens[n].cut || (low && (t.small || called(t)));
         n > 0 && tokens[n].follows && doubt(&tokens[n - 1]) && !own
     };
-    after() || before()
+    // "Los Vega" are a family.
+    let family = || person && spot.start > 0 && tokens[spot.start - 1].key == key("los");
+    after() || before() || family()
 }
 
 /// First names as they are cut short, also without a dot.
-const SHORT: [&str; 9] = [
-    "fco", "fdo", "gmo", "wm", "jno", "jm", "rdo", "chas", "thos",
+const SHORT: [&str; 11] = [
+    "ant", "geo", "fco", "fdo", "gmo", "wm", "jno", "jm", "rdo", "chas", "thos",
 ];
 
 const ROLES: [&str; 14] = [
@@ -220,7 +222,7 @@ const ROLES: [&str; 14] = [
 /// Words that stand beside a name and are no part of it, in English and Spanish. One that is missing
 /// costs a needless question. Those that people are called too stay out ("may", "domingo"), but for a
 /// few that are nearly always the word: "Ana said", "Ana will", "Ana le dijo".
-const ORDINARY: [&str; 575] = [
+const ORDINARY: [&str; 565] = [
     "a",
     "about",
     "acaba",
@@ -279,7 +281,6 @@ const ORDINARY: [&str; 575] = [
     "buys",
     "by",
     "cada",
-    "call",
     "called",
     "calls",
     "cambia",
@@ -318,7 +319,6 @@ const ORDINARY: [&str; 575] = [
     "contesto",
     "conto",
     "contra",
-    "cooks",
     "coordina",
     "coordino",
     "cree",
@@ -405,7 +405,6 @@ const ORDINARY: [&str; 575] = [
     "explica",
     "explico",
     "feels",
-    "felt",
     "finds",
     "finished",
     "finishes",
@@ -445,7 +444,6 @@ const ORDINARY: [&str; 575] = [
     "have",
     "hay",
     "he",
-    "heard",
     "hears",
     "helped",
     "helps",
@@ -615,7 +613,6 @@ const ORDINARY: [&str; 575] = [
     "quien",
     "quiere",
     "quiso",
-    "ran",
     "reads",
     "really",
     "received",
@@ -657,12 +654,10 @@ const ORDINARY: [&str; 575] = [
     "seemed",
     "seems",
     "sees",
-    "sells",
     "send",
     "sends",
     "sent",
     "ser",
-    "sera",
     "seria",
     "shared",
     "shares",
@@ -681,7 +676,6 @@ const ORDINARY: [&str; 575] = [
     "since",
     "sobre",
     "sold",
-    "solo",
     "somos",
     "speaks",
     "spoke",
@@ -689,7 +683,6 @@ const ORDINARY: [&str; 575] = [
     "starts",
     "stayed",
     "stays",
-    "still",
     "stopped",
     "stops",
     "studied",
@@ -725,7 +718,6 @@ const ORDINARY: [&str; 575] = [
     "today",
     "todos",
     "told",
-    "toma",
     "tomo",
     "tomorrow",
     "too",
@@ -811,7 +803,7 @@ struct Token {
     short: bool,
     /// Not in capitals, and not a word we know: "garcía", and also "paid".
     small: bool,
-    /// It is a short form with its dot, or an initial, that is before this one.
+    /// Only a dot is before it: that of a short form or an initial, and also the end of a sentence.
     cut: bool,
     /// "de la", "van": between the parts of a name.
     particle: bool,

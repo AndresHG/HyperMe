@@ -186,10 +186,9 @@ const AHEAD: [&str; 5] = ["next", "this", "este", "proximo", "viene"];
 /// Beside a day they change nothing.
 const BESIDE: [&str; 8] = ["para", "for", "dia", "del", "que", "of", "in", "en"];
 /// With one of these the day named is not the day meant.
-const OTHER: [&str; 22] = [
+const OTHER: [&str; 20] = [
     "not", "no", "nor", "never", "nunca", "ni", "before", "after", "until", "till", "than",
-    "except", "antes", "despues", "hasta", "salvo", "prior", "every", "each", "cada", "todos",
-    "todas",
+    "except", "antes", "despues", "hasta", "salvo", "prior", "every", "cada", "menos",
 ];
 
 /// What a day is said of.
@@ -244,16 +243,24 @@ fn sure_day(
     if was {
         return Some(day.to_string());
     }
-    let loose = ["para", "for", "dentro", "morning", "afternoon", "evening"];
-    let kept = |w: &&str| !loose.contains(&w.to_lowercase().as_str());
-    let less: Vec<_> = said.split_whitespace().filter(kept).collect();
+    // Our reader knows "in the morning", and not "tomorrow morning" or "para el viernes".
+    let told: Vec<_> = said.split_whitespace().collect();
+    let loose = |n: usize| match told[n].to_lowercase().as_str() {
+        "para" | "for" | "dentro" => true,
+        "morning" | "afternoon" | "evening" => n == 0 || !told[n - 1].eq_ignore_ascii_case("the"),
+        _ => false,
+    };
+    let less: Vec<_> = (0..told.len())
+        .filter(|n| !loose(*n))
+        .map(|n| told[n])
+        .collect();
     if let Some(ours) = resolve_on(&less.join(" "), now, rules, Reading::Task) {
         // "One day" and "at 5" name none.
         let named = ["today", "hoy", "tomorrow", "manana", "in", "en", "dentro"];
         let named = !weekdays.is_empty() || has(&named);
         return (named && ours.date == day).then(|| day.to_string());
     }
-    if has(&OTHER) {
+    if has(&OTHER) || has(&["each", "todos", "todas"]) {
         return None;
     }
 
@@ -294,9 +301,10 @@ fn sure_day(
     if months.next().is_some() || month != u8::from(day.month()) {
         return None;
     }
-    // Without a year, a day most of a year back may be a slip of the model's in the year.
+    // Without a year, a day most of a year away may be a slip of the model's in the year.
     let far = if past || of == Of::Since { 366 } else { 183 };
-    if years.is_empty() && !(-366..=far).contains(&behind) {
+    let ahead = if has(&AHEAD) { -366 } else { -300 };
+    if years.is_empty() && !(ahead..=far).contains(&behind) {
         return None;
     }
     let exact = model.len() == 10 && the_number && (weekdays.is_empty() || the_weekday) && known;
@@ -327,16 +335,32 @@ fn digits(word: &str) -> usize {
 }
 
 /// Whether what was heard around `said` makes it another day, which the model may leave out: "not on
-/// Friday", "a week from Friday", "the Friday after next".
+/// Friday", "a week from Friday", "the Friday after next", "el viernes pasado".
 fn another_day(heard: &[String], said: &[String]) -> bool {
-    let units = ["week", "weeks", "days", "semana", "semanas"];
+    let units = [
+        "week", "weeks", "days", "month", "months", "semana", "semanas",
+    ];
+    let from = ["from", "on", "of", "de", "del"];
+    let after = [
+        &["after", "next"][..],
+        &["of", "next"],
+        &["week"],
+        &["de", "la", "semana"],
+        &["que", "viene"],
+    ];
+    let more = |w: &String| among(&[&PAST, &["next", "proximo"]], w) || digits(w) == 4;
     let around = |at: usize| {
         let before = &heard[at.saturating_sub(3)..at];
+        let rest = &heard[at + said.len()..];
         before.iter().any(|w| among(&[&OTHER], w))
-            || before
-                .windows(2)
-                .any(|w| among(&[&units], &w[0]) && among(&[&["from", "of", "de", "del"]], &w[1]))
-            || heard[at + said.len()..].starts_with(&["after".to_owned(), "next".to_owned()])
+            // "They each sign on Friday" and "todos firman el viernes" are one Friday.
+            || before.last().is_some_and(|w| w == "each" || more(w))
+            || rest.first().is_some_and(more)
+            || before.windows(2).any(|w| {
+                (among(&[&units], &w[0]) && among(&[&from], &w[1]))
+                    || (among(&[&["todos", "todas"]], &w[0]) && among(&[&["los", "las"]], &w[1]))
+            })
+            || after.iter().any(|a| rest.len() >= a.len() && rest.iter().zip(*a).all(|(w, a)| w == a))
     };
     let mut places = heard.windows(said.len().max(1)).enumerate();
     places.any(|(at, w)| w == said && around(at))

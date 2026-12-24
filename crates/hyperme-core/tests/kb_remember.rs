@@ -292,6 +292,12 @@ fn a_day_is_as_sure_as_its_words() {
         (promise, "by Friday", "2026-12-25", "2026-12-25"),
         (promise, "para el viernes", "2026-12-25", "2026-12-25"),
         (promise, "tomorrow morning", "2026-12-25", "2026-12-25"),
+        (
+            promise,
+            "Friday in the afternoon",
+            "2026-12-25",
+            "2026-12-25",
+        ),
         (event, "the day after tomorrow", "2026-12-26", "2026-12-26"),
         (event, "dentro de dos semanas", "2027-01-07", "2027-01-07"),
         (event, "el viernes 25", "2026-12-25", "2026-12-25"),
@@ -397,6 +403,8 @@ fn a_day_is_as_sure_as_its_words() {
         (event, "el pasado 15 de enero", "2027-01-15", ""),
         // Nearly a year back, or a slip in the year.
         (event, "15 January", "2026-01-15", ""),
+        (event, "10 December", "2027-12-10", ""),
+        (event, "next 10 December", "2027-12-10", "2027-12-10"),
         (promise, "15 January", "2026-01-15", ""),
         (event, "on Monday", "2026-12-14", ""),
         (event, "on Monday", "2027-01-04", ""),
@@ -469,15 +477,27 @@ fn what_was_said_before_the_day_counts() {
         ("Ana calls every Friday", "Friday", "2026-12-25"),
         ("Ana calls a week from Friday", "Friday", "2026-12-25"),
         ("Ana calls the Friday after next", "Friday", "2026-12-25"),
+        ("Ana calls a month from Friday", "Friday", "2026-12-25"),
+        ("Ana calls Friday of next week", "Friday", "2026-12-25"),
+        ("Ana llama todos los viernes", "viernes", "2026-12-25"),
+        ("Ana calls each Friday", "Friday", "2026-12-25"),
+        ("Ana llamó el viernes pasado", "el viernes", "2026-12-25"),
+        ("Ana called last Friday", "Friday", "2026-12-25"),
+        ("la reunión es pasado mañana", "mañana", "2026-12-25"),
+        ("signs on 15 January 2028", "15 January", "2027-01-15"),
         ("firma antes del 15 de enero", "15 de enero", "2027-01-15"),
     ] {
         let answer = json!({"sentence": "calls", "due": due, "due_iso": day});
         let fact = told_of(heard, answer).unwrap().fact;
         assert_eq!((fact.due, fact.words), (None, format!("calls, {due}")));
     }
-    let answer = json!({"sentence": "calls", "due": "Friday", "due_iso": "2026-12-25"});
-    let fact = told_of("Ana calls on Friday after lunch", answer)
-        .unwrap()
-        .fact;
-    assert_eq!(fact.due.as_deref(), Some("2026-12-25"));
+    for (heard, due) in [
+        ("Ana calls on Friday after lunch", "Friday"),
+        ("they each call on Friday", "Friday"),
+        ("todos llaman el viernes", "el viernes"),
+    ] {
+        let answer = json!({"sentence": "calls", "due": due, "due_iso": "2026-12-25"});
+        let fact = told_of(heard, answer).unwrap().fact;
+        assert_eq!(fact.due.as_deref(), Some("2026-12-25"), "{heard}");
+    }
 }
