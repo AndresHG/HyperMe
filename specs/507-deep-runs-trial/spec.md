@@ -305,7 +305,7 @@ Settings) and does not rewrite it.
   this Mac or a private network (`localhost`, `.local`, a bare name, a private or link-local address): a
   fetch there could reach a program that acts on it.
 - **R-17.** Anything the read list does not allow and the deny list does not refuse is an **unknown
-  tool**. Its call becomes an ask (R-21 to R-31), unless `decide` refuses it: a name of R-16, an
+  tool**. Its call becomes an ask (R-21 to R-31), unless `decide` refuses it: a tool that did not declare itself read-only (R-70), a name of R-16, an
   argument holding a secret-file path or a path outside the project's folders (symbolic links
   resolved first, so a link inside a folder that points outside it or at a secret file counts as
   outside or secret; `decide` is given the resolved paths and touches no disk itself; **[23 Dec]** see below), or a call while the ask cap (R-29) is reached.
@@ -359,8 +359,7 @@ Settings) and does not rewrite it.
   free answer, Enter sends. A question with no options takes typed text only; a question with more
   than 4 options or none of the expected shape is refused as malformed (R-22).
 - **R-24.** A **permission ask for an unknown tool** (the owner's answer to Q-1b: the A key) shows
-  the server, the tool and its full arguments, with the line "HyperMe can't tell whether this tool
-  only reads". **A** allows this one call; Enter and Esc refuse it. When the arguments are longer
+  the server, the tool and its full arguments, with the lines of R-71 **[25 Dec]**. **A** allows this one call; Enter and Esc refuse it. When the arguments are longer
   than the card shows, A works only after ⌘K has shown them in full. When an argument holds 20 or
   more characters copied from the thread, the card says "This sends words from the mail" and A is
   not offered; nor is it when R-14a's check finds a key, read text **[22 Dec]**, or anything else HyperMe gave the agent: the user's words, name,
@@ -541,7 +540,7 @@ Input and command line:
   and on a mapped Linear server `resolve_diff_thread`, and a tool no list
   names, which is refused and not asked.
 - **AC-16.** A tool on the read list is allowed without an ask.
-- **AC-17.** An unknown tool with no refusal reason is an ask.
+- **AC-17.** An unknown tool with no refusal reason that declared itself read-only is an ask (R-70).
 
 Asks:
 
@@ -556,7 +555,7 @@ Asks:
 - **AC-23.** A question with no options takes typed text only. (R-23)
 - **AC-24.** A typed answer is sent as typed, with nothing added. (R-23)
 - **AC-25.** A permission ask for an unknown tool shows server, tool and
-  full arguments and the line "HyperMe can't tell whether this tool only reads". (R-24)
+  full arguments and the line "**own** says this tool only reads. HyperMe can't check that". (R-24, R-71)
 - **AC-26 (S).** On that card, Enter refuses the call. (R-24)
 - **AC-27.** On that card, A allows that one call; the same tool asks again on its next call.
   (R-24, R-18)
@@ -1221,7 +1220,11 @@ server already runs its command on this Mac, before any tool is called; Claude C
 #### What a run takes
 
 - **R-61. Which servers.** Those in the `.mcp.json` of the project's first folder, but for the ones the project's own `.claude/settings.json` or
-  `.claude/settings.local.json` turns off (`disabledMcpjsonServers`). A path in `mcp_config` that leads into a project's folder is refused, or it
+  `.claude/settings.local.json` turns off (`disabledMcpjsonServers`). **[25 Dec]** Those two files are read in that folder and in each one above it up to
+  the root of its repository, the main checkout of a linked worktree included, since a server turned off in any of them is left out; never in the home
+  folder, whose file is the user's own (R-38). A link, a file over 256 KB, or one that is not plain text gives no server at all, and the start card says
+  "Without its tool servers: HyperMe can't read their settings". So does a project that is the home folder or holds it. All of it is read when the start
+  card is drawn, and nothing again before the run. A path in `mcp_config` that leads into a project's folder is refused, or it
   would start a project's servers with no card.
 - **R-62. The run gets a copy, never the project's file.** HyperMe reads the entries once, shows them, and gives Claude Code what it showed:
   a file only the user can read, in HyperMe's data folder, removed once the servers have started, and at the next launch after a crash. So a pull
@@ -1255,11 +1258,15 @@ server already runs its command on this Mac, before any tool is called; Claude C
   The command, each argument in its own marks, the variables and the address show whole; a line break or a character no one sees shows by its number,
   as in R-31a. HyperMe never calls a command safe. `A` follows the rules of an ask's `A`: a click first, 500 ms, the end of the text seen (R-27, R-27a, R-31a).
   **Enter never allows**, and waits the
-  same 500 ms, so a double press does not answer a card he never saw. R-5 holds: a run still starts only from his key on a start card, this one included.
+  same 500 ms, so a double press does not answer a card he never saw. **[25 Dec]** It is drawn by the question card of R-23, so it shares its keys, its
+  guard, its place and its limit: after 10 minutes with no answer it ends as Esc does. Esc gives the quick draft back. A card that would show more than
+  the question card can hold shows no command and offers no `A`. A project with nothing but left-out servers has no card: its start card names them, "Without
+  its tool servers: db needs a key" (defaults, for the owner to veto). R-5 holds: a run still starts only from his key on a start card, this one included.
 - **R-66. The answer is kept,** yes or no, for each server as it was shown: a hash per project folder, in HyperMe's own data and never in the
   project. A new or changed server brings the card back for that one only, and Enter there leaves out that one only.
 - **R-67. Later runs.** The start card says "Also starts notes and wiki, which you allowed" (or "Without its tool servers, as you chose"), and Enter starts. ⌘K
-  shows the card of R-65 again to change the answer; closing it changes nothing.
+  shows the card of R-65 again to change the answer; closing it changes nothing. **[25 Dec]** The start card has a button for it too, "Tool servers". `A` and
+  Enter there also start the run, as that card says; Esc goes back to the quick draft.
 - **R-68. What only the first run does:** shows the commands, takes the `A`, and may download a program, so it can take longer. **Every run,**
   first or not, starts the programs again, checks what each tool declares, and asks for every call.
 
@@ -1272,7 +1279,8 @@ server already runs its command on this Mac, before any tool is called; Claude C
   no answer, or one HyperMe cannot read, none can. A tool added later is refused. HyperMe takes names, state, source and the declaration from
   it and drops the rest, which can hold addresses and keys.
 - **R-70. It holds for every server that is not a mapped preset,** the user's own included. That is stricter than R-17, R-17a (5), R-17b
-  and AC-17, which let any unknown tool ask, and changes them when slice 7b is built. A name with a write verb is refused whatever it declares (R-16).
+  and AC-17, which let any unknown tool ask, and changes them now that slice 7b is written **[25 Dec]**. It also holds for a mapped preset's tool
+  that no list names (default and veto: stricter than before). A name with a write verb is refused whatever it declares (R-16).
 - **R-71. The card of a call.** As R-24, with its line changed to "**notes** says this tool only reads. HyperMe can't check that". It adds where the words
   go: "This leaves your Mac, to wiki.example" for a server reached by an address that is not on this Mac, "This program may send it on" for any other.
   `A` is not offered when the call holds an email address or phone number of the thread, on any server that is not a mapped preset, since a program can pass them on too. A project's server never counts as a mapped preset, so none of its tools runs unasked and the yes to mail words (O-6) never reaches it.

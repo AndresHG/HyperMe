@@ -9,6 +9,7 @@ use hyperme_core::deep::asks::{AskRequest, Asked, Reply};
 use hyperme_core::deep::claude::{self, Claude};
 use hyperme_core::deep::policy::RunPolicy;
 use hyperme_core::deep::run::{Account, Action, Failure, RunSpec};
+use hyperme_core::deep::servers::Server;
 use hyperme_core::mail::deep;
 use hyperme_core::mail::draft::{self, ReadForReply, WhileAllowed};
 use hyperme_platform::agent::checked::{Checked, OURS};
@@ -16,6 +17,7 @@ use hyperme_platform::agent::{self, NotStarted, Say};
 use tauri::{AppHandle, Manager};
 use tokio::sync::mpsc;
 
+use super::servers::{self, Found, RunFile};
 use super::{
     ALREADY_RUNNING, NOT_LET_GO, Next, Quick, Ready, Step, Told, Watch, failure_view,
     no_reply_view, start_view, stopped_view,
@@ -43,6 +45,7 @@ static ONE_QUESTION: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 /// At launch: ends the run a crash left behind (R-43). No run starts until that is done.
 pub fn launch(app: &AppHandle) {
     let data = runtime::data_dir(app);
+    servers::clear(&data);
     if !data.join(RUNNING).exists() && !data.join(ASKING).exists() {
         return;
     }
@@ -62,6 +65,7 @@ pub fn quit(data: &Path) {
     if end_left(data) {
         tracing::info!("deep task: ended with HyperMe");
     }
+    servers::clear(data);
 }
 
 /// Ends every process that is written down in `data`. Whether there was one.
@@ -104,15 +108,27 @@ pub async fn main(app: &AppHandle, step: Step, said: Said) -> Option<Next> {
     match step {
         // Retry looks at Claude Code first ([`pressed`]).
         Step::Failed(quick) | Step::Says(quick) => Some(quick.back(said)),
-        Step::Start(quick, told) => {
-            let Some(id) = runtime::draft_write_begins(app, &quick.target().account) else {
-                return Some(quick.noted(ALREADY_RUNNING).back(said));
-            };
-            let (step, mut view) = run(app, id, quick, *told, said).await;
-            view.write = std::num::NonZeroU64::new(id);
-            Some((step, view))
-        }
+        Step::Start(quick, told) => Some(start(app, quick, *told, said, false).await),
     }
+}
+
+/// ⌘K on the start card: the card of the project's servers again, to change the answer (R-67). Esc
+/// there changes nothing, and no program starts before an answer.
+pub async fn with_servers(app: &AppHandle, step: Step, said: Said) -> Next {
+    match step {
+        Step::Start(quick, told) => start(app, quick, *told, said, true).await,
+        step => step.into_quick().back(said),
+    }
+}
+
+/// `again`: the servers' card shows though each has its answer.
+async fn start(app: &AppHandle, quick: Quick, told: Told, said: Said, again: bool) -> Next {
+    let Some(id) = runtime::draft_write_begins(app, &quick.target().account) else {
+        return quick.noted(ALREADY_RUNNING).back(said);
+    };
+    let (step, mut view) = run(app, id, quick, told, said, again).await;
+    view.write = std::num::NonZeroU64::new(id);
+    (step, view)
 }
 
 /// 1 to 4 on the start card: that project is the chosen one (R-4a). Nothing starts.
@@ -120,7 +136,7 @@ pub fn pick(step: Step, said: Said, n: u8) -> Next {
     match step {
         Step::Start(quick, mut told) => {
             told.pick(n);
-            let view = start_view(&told.projects, told.chosen, &Ready::Yes(told.sign_in));
+            let view = told.view();
             (deep(Step::Start(quick, told), said), view)
         }
         step => step.into_quick().back(said),
@@ -148,19 +164,40 @@ fn projects_of(config: &Config) -> Result<(Option<String>, Vec<DeepProject>), St
     Ok((config.deep_runs.claude_path.clone(), projects))
 }
 
-/// What the start card tells: the projects, and Claude Code as it is now.
-async fn look_for(app: &AppHandle) -> Result<(Vec<DeepProject>, Ready), String> {
+/// What the start card tells: the projects, Claude Code as it is now, and each project's servers.
+type Looked = (Vec<DeepProject>, Ready, Vec<Found>);
+
+async fn look_for(app: &AppHandle) -> Result<Looked, String> {
     let (given, projects) = projects(app)?;
     let ready = match account(app) {
         Some(account) => look(&checked(app), &account, given.as_deref()).await.0,
         None => Ready::Missing,
     };
-    Ok((projects, ready))
+    let servers = servers_of(app, &projects, &ready).await;
+    Ok((projects, ready, servers))
 }
 
-fn start_card(quick: Quick, looked: Result<(Vec<DeepProject>, Ready), String>, said: Said) -> Next {
+/// Read apart: macOS may ask the user before HyperMe reads a folder such as Documents, and waits.
+async fn servers_of(app: &AppHandle, projects: &[DeepProject], ready: &Ready) -> Vec<Found> {
+    let (Some(account), Ready::Yes(_)) = (account(app), ready) else {
+        return Vec::new();
+    };
+    let Ok(env) = claude::environment(&account) else {
+        return Vec::new();
+    };
+    let data = runtime::data_dir(app);
+    let first = projects.iter().map(|project| &project.folders[0]);
+    let folders: Vec<PathBuf> = first.map(|path| whole(path, &account.home)).collect();
+    let read = move || {
+        let found = |folder: &PathBuf| Found::read(folder, &account.home, &env, &data);
+        folders.iter().map(found).collect()
+    };
+    tokio::task::spawn_blocking(read).await.unwrap_or_default()
+}
+
+fn start_card(quick: Quick, looked: Result<Looked, String>, said: Said) -> Next {
     match looked {
-        Ok((projects, ready)) => told(quick, projects, 0, &ready, said),
+        Ok((projects, ready, servers)) => told(quick, projects, 0, &ready, servers, said),
         Err(why) => off(quick, said, &why),
     }
 }
@@ -170,22 +207,24 @@ fn told(
     projects: Vec<DeepProject>,
     chosen: usize,
     ready: &Ready,
+    servers: Vec<Found>,
     said: Said,
 ) -> Next {
     let view = start_view(&projects, chosen, ready);
-    let step = match *ready {
+    match *ready {
         Ready::Yes(sign_in) if view.main.is_some() => {
             let told = Told {
                 projects,
                 chosen,
                 sign_in,
+                servers,
             };
-            Step::Start(quick, Box::new(told))
+            let view = told.view();
+            (deep(Step::Start(quick, Box::new(told)), said), view)
         }
         // Nothing to start: the card only says why.
-        _ => Step::Says(quick),
-    };
-    (deep(step, said), view)
+        _ => (deep(Step::Says(quick), said), view),
+    }
 }
 
 fn off(quick: Quick, said: Said, why: &str) -> Next {
@@ -308,8 +347,8 @@ enum Not {
     Before(String),
 }
 
-/// The run `id`, from Enter to the card with its reply.
-async fn run(app: &AppHandle, id: u64, quick: Quick, was: Told, said: Said) -> Next {
+/// The run `id`, from Enter to the card with its reply. `again`: [`start`].
+async fn run(app: &AppHandle, id: u64, quick: Quick, was: Told, said: Said, again: bool) -> Next {
     let (given, projects) = match projects(app) {
         Ok(found) => found,
         Err(why) => return off(quick, said, &why),
@@ -321,21 +360,37 @@ async fn run(app: &AppHandle, id: u64, quick: Quick, was: Told, said: Said) -> N
     let target = quick.target().clone();
     let (say, mut heard) = mpsc::channel(32);
     let running = Running::start(app, id, &project.name, say, (quick, said));
-    let went = tokio::select! {
-        biased;
-        // Nothing is said before the run listens but that it is over.
-        _ = heard.recv() => Err(Not::Stopped),
-        ready = prepare(app, &target, given.as_deref(), &project, &was) => ready,
+    let data = runtime::data_dir(app);
+    // Before the mail is read, and for the project the card told of, if it is still the same.
+    let allowed = match was.servers().filter(|_| same.is_some()) {
+        Some(found) => {
+            let ask = |card| runtime::deep_run_asks_servers(app, id, card);
+            let allowed = found.settle(&project.name, again, &data, &ask, &mut heard);
+            let allowed = allowed.await;
+            runtime::deep_run_asked(app, id);
+            running.draw();
+            allowed.ok_or(Not::Stopped)
+        }
+        None => Ok(Vec::new()),
+    };
+    let went = match allowed {
+        Ok(allowed) => tokio::select! {
+            biased;
+            // Nothing is said before the run listens but that it is over.
+            _ = heard.recv() => Err(Not::Stopped),
+            ready = prepare(app, &target, given.as_deref(), &projects, chosen, &was, &allowed) => ready,
+        },
+        Err(not) => Err(not),
     };
     let went = match went {
-        Ok((spec, connector, read)) => {
+        Ok((spec, servers, connector, read)) => {
             let words = target.chat.as_ref().map(|chat| chat.words.as_str());
-            let data = runtime::data_dir(app);
             let card = RunCard {
                 watch: &running.watch,
                 draw: &|| running.draw(),
                 asks: &|ask| runtime::deep_run_asks(app, id, &project.name, ask),
                 asked: &|| runtime::deep_run_asked(app, id),
+                servers,
             };
             drive(spec, words, &project, &data, card, &mut heard)
                 .await
@@ -380,9 +435,12 @@ async fn run(app: &AppHandle, id: u64, quick: Quick, was: Told, said: Said) -> N
                 no_reply_view(&read, &why, watch),
             )
         }
-        // HyperMe is ending.
+        // HyperMe is ending, or the servers' card was cancelled.
         Err(Not::Stopped) => quick.stopped(said),
-        Err(Not::Changed(ready)) => told(quick, projects, chosen, &ready, said),
+        Err(Not::Changed(ready)) => {
+            let servers = servers_of(app, &projects, &ready).await;
+            told(quick, projects, chosen, &ready, servers, said)
+        }
         Err(Not::View(view)) => failed(quick, *view),
         Err(Not::Before(why)) => failed(
             quick,
@@ -412,14 +470,17 @@ fn card_of(
 }
 
 /// Reads the thread as a quick draft does (R-8) and builds the run. Enter on the start card was
-/// the user's yes to the read.
+/// the user's yes to the read. `allowed`: the project's servers that this run starts.
 async fn prepare(
     app: &AppHandle,
     target: &Target,
     given: Option<&str>,
-    project: &DeepProject,
+    projects: &[DeepProject],
+    chosen: usize,
     told: &Told,
-) -> Result<(RunSpec, String, ReadForReply), Not> {
+    allowed: &[Server],
+) -> Result<(RunSpec, Option<RunFile>, String, ReadForReply), Not> {
+    let project = &projects[chosen];
     let before = Not::Before;
     let account = account(app).ok_or_else(|| before("There is no home folder".to_owned()))?;
     let record = checked(app);
@@ -429,6 +490,12 @@ async fn prepare(
             let real = std::fs::canonicalize(whole(folder, &account.home));
             folders.push(real.map_err(|_| before(format!("{folder} is not there")))?);
         }
+        // The user's yes was for the servers of that folder.
+        let same = told.servers().is_none_or(|found| found.is_of(&folders[0]));
+        if !allowed.is_empty() && !same {
+            return Err(before("The project's folder changed. Try again".to_owned()));
+        }
+        let mcp_config = mcp_config(projects, project, &account.home).map_err(before)?;
         let policy = RunPolicy::new(folders, project.presets.clone(), &project.secret_patterns)
             .map_err(|error| before(error.to_string()))?;
         let schema =
@@ -454,20 +521,21 @@ async fn prepare(
         .await
         .ok_or_else(|| before("The mail was not read in time".to_owned()))?
         .map_err(|error| before(error.words(label_of(&target.account))))?;
-        Ok((policy, schema, place.entry.connector.clone(), read, today))
+        let connector = place.entry.connector.clone();
+        Ok((policy, mcp_config, schema, connector, read, today))
     };
-    let ((program, version), (policy, schema, connector, read, today)) =
+    let ((program, version), (policy, mut mcp_config, schema, connector, read, today)) =
         as_checked(&record, &account, given, project, told, gather).await?;
     let words = target.chat.as_ref().map(|chat| chat.words.as_str());
     let input = deep::parts(&read, words, today);
+    let servers = RunFile::new(allowed, &runtime::data_dir(app));
+    mcp_config.extend(servers.iter().map(|file| file.path.clone()));
+    let in_run = servers.as_ref().map(|file| file.in_run.clone());
     let spec = RunSpec {
         program,
         version,
-        mcp_config: project
-            .mcp_config
-            .iter()
-            .map(|path| whole(path, &account.home))
-            .collect(),
+        mcp_config,
+        project: in_run.unwrap_or_default(),
         account,
         model: project.model.clone(),
         max_usd: project.budget_usd,
@@ -477,7 +545,30 @@ async fn prepare(
         input,
         policy,
     };
-    Ok((spec, connector, read))
+    Ok((spec, servers, connector, read))
+}
+
+/// The files that name the user's own servers, with their links resolved. One in a project's folder
+/// is refused: whoever changes the project would choose what starts, with no card (R-61).
+fn mcp_config(
+    projects: &[DeepProject],
+    project: &DeepProject,
+    home: &Path,
+) -> Result<Vec<PathBuf>, String> {
+    let real = |path: &String| std::fs::canonicalize(whole(path, home));
+    let folders = projects.iter().flat_map(|project| &project.folders);
+    let folders: Vec<PathBuf> = folders.filter_map(|folder| real(folder).ok()).collect();
+    let files = project.mcp_config.iter().map(|path| {
+        let file = real(path).map_err(|_| format!("{path} is not there"))?;
+        if folders.iter().any(|folder| file.starts_with(folder)) {
+            return Err(format!(
+                "{path} is in a project's folder, so its tool servers would start without asking \
+                 you. Take it out of mcp_config"
+            ));
+        }
+        Ok(file)
+    });
+    files.collect()
 }
 
 /// What the running card shows, and what draws it again.
@@ -488,6 +579,8 @@ struct RunCard<'a> {
     asks: &'a (dyn Fn(AskRequest) + Sync),
     /// That ask is over: what was asked, and what the user answered, if they did.
     asked: &'a (dyn Fn() -> Option<(Asked, Option<Reply>)> + Sync),
+    /// The project's servers, for as long as Claude Code needs their file (R-62).
+    servers: Option<RunFile>,
 }
 
 /// The run itself, once the one before is gone. That the mail needs no reply is an answer (R-44),
@@ -509,6 +602,9 @@ async fn drive(
     };
     // The run before may have taken a while to go.
     still(&data.join(CHECKED), &program)?;
+    let file = card.servers.as_ref().map(RunFile::write).transpose();
+    let mut file =
+        file.map_err(|_| Not::Before("HyperMe could not write down the tool servers".to_owned()))?;
     let limit = Duration::from_secs(u64::from(project.time_limit_min) * 60);
     let mut last = None;
     let mut tell = |action: Action| match action {
@@ -523,6 +619,7 @@ async fn drive(
             }
             (card.draw)();
         }
+        Action::Ready => drop(file.take()),
         Action::Stopped => last = Some(Err(Not::Stopped)),
         Action::Done(result) => {
             last = Some(

@@ -268,8 +268,13 @@ live checks cover. For the owner, on his day: idle memory and CPU with the switc
   tool server"; a project whose settings can't be read whole, or hold `deniedMcpServers` or `allowedMcpServers`, gives no server at all.
 - **Its reviews [24 Dec]:** two security passes by reading, both FIX FIRST: a key inside JSON passed for text, a left-out server's
   name could write the card's own words, more variables change what a program loads. All fixed, each with a test.
-- **Open, for part 3:** for a project that is a folder inside a repository, Claude Code may keep `settings.local.json` at the
-  repository's root: find out before reading it.
+- **Part 3, written [25 Dec], neither compiled nor run yet** (no builds on this Mac that night). `app/src-tauri/src/deep_draft/servers.rs` reads the files,
+  keeps the answers and writes the copy; the card is the question card's (`ask.rs`), so the keys, the guard and the limit are one code.
+  Where Claude Code keeps `settings.local.json` in a repository was not looked up: every place it may be is read, and a server turned
+  off in any is left out.
+- **New crate in the app:** `sha2`, already in the tree. The kept yes is a hash of text the project writes, so it needs one nobody can collide.
+- **Machine checks:** `deep_servers_start_only_on_a`, `deep_servers_changed_ask_again`, and the page test `pill-deep-servers`, whose three images
+  are not made yet.
 
 ### 8 and 9
 

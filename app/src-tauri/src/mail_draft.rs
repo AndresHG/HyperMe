@@ -275,6 +275,7 @@ pub struct DraftWrites {
 use std::time::Instant;
 
 use hyperme_core::deep::asks::{AskRequest, Asked, Reply};
+use hyperme_core::mail::deep::servers;
 use hyperme_platform::agent::Say;
 
 use crate::deep_draft::{AskPress, Asking, Pressed};
@@ -389,10 +390,21 @@ impl DraftWrites {
         true
     }
 
-    /// The ask of the run `id` is over: what was asked, and what the user answered, if they did.
+    /// HyperMe asks before the project's servers start (spec 507 R-65), in the same place.
+    pub fn asks_servers(&mut self, id: u64, card: servers::Asked) -> bool {
+        let Some(run) = self.run.as_mut().filter(|_| self.writing == Some(id)) else {
+            return false;
+        };
+        self.last_ask += 1;
+        run.asking = Some(Asking::servers(self.last_ask, card));
+        true
+    }
+
+    /// The ask of the run `id` is over: what the agent asked, and what the user answered, if they
+    /// did. None for HyperMe's own.
     pub fn asked(&mut self, id: u64) -> Option<(Asked, Option<Reply>)> {
         let run = self.run.as_mut().filter(|_| self.writing == Some(id))?;
-        run.asking.take().map(Asking::ends)
+        run.asking.take().and_then(Asking::ends)
     }
 
     /// The ask `id` came to the screen.
@@ -422,10 +434,16 @@ impl DraftWrites {
         match asking.press(press, held, now) {
             Pressed::Nothing => false,
             Pressed::Draw => true,
-            Pressed::Reply(reply) => {
-                let id = asking.agents_id().to_owned();
+            done => {
+                let said = match done {
+                    Pressed::Reply(reply) => Say::Answer {
+                        id: asking.agents_id().to_owned(),
+                        reply,
+                    },
+                    _ => Say::Stop,
+                };
                 if let Some(run) = &self.run
-                    && run.say.try_send(Say::Answer { id, reply }).is_err()
+                    && run.say.try_send(said).is_err()
                 {
                     tracing::warn!("deep task: an answer did not reach the run");
                 }
@@ -713,6 +731,7 @@ pub(crate) fn notice(title: &str, lines: Vec<String>, main: Option<&str>) -> Com
         tone: crate::pill::Tone::Plain,
         keys_until: None,
         chosen: None,
+        more: None,
         write: None,
     }
 }
@@ -2317,6 +2336,7 @@ mod tests {
             projects: vec![],
             chosen: 0,
             sign_in: hyperme_core::deep::claude::SignIn::Unknown,
+            servers: vec![],
         };
         let is_quick = |step: &Command| {
             let Command::Mail { step, said } = step else {

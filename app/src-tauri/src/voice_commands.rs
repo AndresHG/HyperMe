@@ -1548,6 +1548,7 @@ async fn undo_done(
                     tone: crate::pill::Tone::Plain,
                     keys_until: None,
                     chosen: None,
+                    more: None,
                     write: None,
                 },
             )
@@ -1746,6 +1747,20 @@ fn pasting(step: Step) -> Result<(Said, Option<End>), Box<Step>> {
             words: Some(said), ..
         } => Ok((said, None)),
         other => Err(Box::new(other)),
+    }
+}
+
+/// ⌘K on a card without a draft: the start card of a deep task shows its project's servers.
+pub async fn more(app: &AppHandle, step: Step) -> Option<(Step, CommandView)> {
+    match step {
+        Step::Mail {
+            step: crate::mail_draft::Step::Deep(step),
+            said: Some(said),
+        } => Some(crate::deep_draft::with_servers(app, step, said).await),
+        step => {
+            dropped(app, step);
+            None
+        }
     }
 }
 
@@ -2160,6 +2175,7 @@ fn notice(title: &str, line: &str) -> CommandView {
         tone: crate::pill::Tone::Plain,
         keys_until: None,
         chosen: None,
+        more: None,
         write: None,
     }
 }
@@ -2203,6 +2219,7 @@ pub fn passive(view: CommandView, said: Option<&Said>) -> (Step, CommandView) {
         step: CommandStep::Notice,
         options: vec![],
         chosen: None,
+        more: None,
         main: None,
         second: words.as_ref().map(|_| "Paste as text".to_owned()),
         ..view
@@ -2232,6 +2249,7 @@ fn unclear(command: Command, said: Said) -> (Step, CommandView) {
         tone: crate::pill::Tone::Plain,
         keys_until: None,
         chosen: None,
+        more: None,
         write: None,
     };
     (Step::Unclear { command, said }, view)
@@ -2256,6 +2274,7 @@ fn done_card(title: &str, lines: Vec<String>) -> CommandView {
         tone: crate::pill::Tone::Plain,
         keys_until: None,
         chosen: None,
+        more: None,
         write: None,
     }
 }
@@ -2279,6 +2298,7 @@ fn confirm_card(plan: &Plan, open: &[Task]) -> CommandView {
         tone: crate::pill::Tone::Plain,
         keys_until: None,
         chosen: None,
+        more: None,
         write: None,
     }
 }
@@ -2319,6 +2339,7 @@ fn ticket_card(plan: &TicketPlan, said: &Said) -> CommandView {
         tone: crate::pill::Tone::Plain,
         keys_until: None,
         chosen: None,
+        more: None,
         write: None,
     }
 }
@@ -2360,6 +2381,7 @@ fn choose_card(plan: &Plan, said_by: &Said) -> CommandView {
         tone: crate::pill::Tone::Plain,
         keys_until: None,
         chosen: None,
+        more: None,
         write: None,
     }
 }

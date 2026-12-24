@@ -904,6 +904,9 @@ pub struct CommandView {
     /// The one of them, from 1, that the main button acts on: a deep draft's project (spec 507
     /// R-4a). A key only moves it.
     pub chosen: Option<u8>,
+    /// The word of the button that ⌘K presses, on a card without a draft: the start card's tool
+    /// servers (spec 507 R-67).
+    pub more: Option<String>,
     /// The main button's word: Undo, Paste as text, Save, Create issue.
     pub main: Option<String>,
     /// The second button's word: Paste as text on a best guess.
@@ -1079,6 +1082,8 @@ pub struct AskView {
     pub held: bool,
     pub question: Option<AskQuestion>,
     pub call: Option<AskCall>,
+    /// Not the agent's: HyperMe asks before the project's servers start (R-65).
+    pub servers: Option<AskServers>,
 }
 
 /// One of the agent's questions, `at` of `of`.
@@ -1115,6 +1120,38 @@ pub struct AskCall {
     /// Why the user can't allow it.
     pub warning: Option<String>,
     pub may_allow: bool,
+}
+
+/// The tool servers a project has of its own, before any of them starts (spec 507 R-65).
+#[cfg(target_os = "macos")]
+#[derive(Clone, PartialEq, Eq, Serialize, specta::Type)]
+pub struct AskServers {
+    pub servers: Vec<AskServer>,
+    pub not_used: Vec<AskNotUsed>,
+    /// What HyperMe did not look at, after those.
+    pub not_read: String,
+    /// What a yes means, a paragraph each.
+    pub after: Vec<String>,
+    /// The end has been in view: until then `A` does nothing.
+    pub seen: bool,
+    pub may_allow: bool,
+}
+
+/// Each of `parts` and `sets` is drawn in marks of its own, so that none passes for another.
+#[cfg(target_os = "macos")]
+#[derive(Clone, PartialEq, Eq, Serialize, specta::Type)]
+pub struct AskServer {
+    pub name: String,
+    pub does: String,
+    pub parts: Vec<String>,
+    pub sets: Vec<String>,
+}
+
+#[cfg(target_os = "macos")]
+#[derive(Clone, PartialEq, Eq, Serialize, specta::Type)]
+pub struct AskNotUsed {
+    pub name: String,
+    pub why: String,
 }
 
 /// Who may make the pill's panel key (R-23: otherwise typing stays in the app in front): nobody,
@@ -2023,7 +2060,7 @@ impl Card {
                     keys.push(CardKey::CmdReturn);
                 }
                 // Spec 381 R-18: ⌘K on a draft's card.
-                if view.draft.is_some() {
+                if view.draft.is_some() || view.more.is_some() {
                     keys.push(CardKey::CmdK);
                 }
                 keys.push(CardKey::Escape);
@@ -2094,7 +2131,7 @@ impl Card {
             {
                 None
             }
-            (Card::Command(view), CardKey::CmdK) if view.draft.is_some() => {
+            (Card::Command(view), CardKey::CmdK) if view.draft.is_some() || view.more.is_some() => {
                 Some(CardAnswer::CommandMore)
             }
             (Card::Command(view), key) if key != CardKey::Escape => match (view.step, key) {
@@ -3591,6 +3628,7 @@ mod level_tests {
                 tone: crate::pill::Tone::Plain,
                 keys_until: None,
                 chosen: None,
+                more: None,
                 write: None,
             })
         };
@@ -4048,6 +4086,7 @@ mod draft_card_tests {
             tone: crate::pill::Tone::Plain,
             keys_until: None,
             chosen: None,
+            more: None,
             write: None,
         })
     }
@@ -4128,6 +4167,7 @@ mod draft_card_tests {
                     held,
                     question: None,
                     call: None,
+                    servers: None,
                 })),
                 ..crate::mail_draft::notice("The agent asks", vec![], None)
             })

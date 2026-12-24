@@ -5,6 +5,7 @@
 
 mod app;
 mod ask;
+mod servers;
 
 use std::time::Duration;
 
@@ -12,6 +13,7 @@ use hyperme_core::config::DeepProject;
 use hyperme_core::deep::asks::{Asked, Reply};
 use hyperme_core::deep::claude::SignIn;
 use hyperme_core::deep::run::{Failure, Step as RunStep};
+use hyperme_core::deep::servers::projects_name;
 use hyperme_core::mail::deep::{DeepReply, marks, shown, shown_whole};
 use hyperme_core::mail::draft::ReadForReply;
 use hyperme_core::sync::ThreadMessage;
@@ -22,11 +24,14 @@ use crate::voice_commands::{Said, Step as Command};
 
 #[cfg(test)]
 pub use app::tests::marked_runs;
-pub use app::{launch, main, pick, pressed, quit};
+pub use app::{launch, main, pick, pressed, quit, with_servers};
 pub use ask::{AskPress, Asking, Pressed};
 
 /// The second button of a quick Draft's card.
 pub const BUTTON: &str = "Deep task";
+
+/// The start card's button and ⌘K for the project's own tool servers (R-67).
+const SERVERS_BUTTON: &str = "Tool servers";
 
 /// The line when one is asked for while one runs (R-6).
 pub const ALREADY_RUNNING: &str = "A deep task is already running";
@@ -179,11 +184,27 @@ pub struct Told {
     pub projects: Vec<DeepProject>,
     pub chosen: usize,
     pub sign_in: SignIn,
+    /// What each project configured, in the same order.
+    pub servers: Vec<servers::Found>,
 }
 
 impl Told {
     fn project(&self) -> &DeepProject {
         &self.projects[self.chosen]
+    }
+
+    fn servers(&self) -> Option<&servers::Found> {
+        self.servers.get(self.chosen)
+    }
+
+    /// The start card, with what the chosen project's servers add to it.
+    fn view(&self) -> CommandView {
+        let mut view = start_view(&self.projects, self.chosen, &Ready::Yes(self.sign_in));
+        if let Some(found) = self.servers().filter(|_| view.main.is_some()) {
+            view.lines.extend(found.line());
+            view.more = found.any().then(|| SERVERS_BUTTON.to_owned());
+        }
+        view
     }
 
     /// The project of the key `n`, from 1; the same one when there is none.
@@ -300,6 +321,11 @@ impl Watch {
                 return;
             }
             RunStep::Search(query) => (format!("Searched · {}", query.0), &mut self.web),
+            RunStep::NotReady(name) => {
+                let name = projects_name(name).unwrap_or(name);
+                let line = format!("{name} did not start, so its tools aren't used");
+                (line, &mut self.refused)
+            }
             RunStep::Fetch(address) => (format!("Opened · {}", address.0), &mut self.web),
             RunStep::Refused {
                 tool: name,
@@ -377,9 +403,15 @@ impl Watch {
 
 /// `Read`, or `mail · search` for a connector's tool.
 fn tool(name: &str) -> String {
-    shown(&match name.strip_prefix("mcp__") {
-        Some(name) => name.replacen("__", " · ", 1),
-        None => name.to_owned(),
+    let parts = name
+        .strip_prefix("mcp__")
+        .and_then(|name| name.split_once("__"));
+    shown(&match parts {
+        // A project's server by the name the project gave it, not the run's.
+        Some((server, tool)) => {
+            format!("{} · {tool}", projects_name(server).unwrap_or(server))
+        }
+        None => name.strip_prefix("mcp__").unwrap_or(name).to_owned(),
     })
 }
 

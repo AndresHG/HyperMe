@@ -135,6 +135,7 @@ fn unasked(watch: &Mutex<Watch>) -> RunCard<'_> {
         draw: &|| {},
         asks: &|_| panic!("an ask"),
         asked: &|| None,
+        servers: None,
     }
 }
 
@@ -198,6 +199,7 @@ async fn ran_with(
         draw: &|| {},
         asks: &asks,
         asked: &asked,
+        servers: None,
     };
     let went = drive(spec, words, &project(), &folder.0, card, &mut heard).await;
     assert!(presses.lock().unwrap().next().is_none(), "every ask came");
@@ -559,6 +561,7 @@ async fn a_change_after_the_start_card_starts_nothing() {
         projects: vec![project()],
         chosen: 0,
         sign_in,
+        servers: vec![],
     };
     let start = async |project: &DeepProject, told: &Told, read: &dyn Fn()| {
         let given = claude.program.to_str();
@@ -711,5 +714,107 @@ fn the_command_line_holds_nothing_of_the_mail() {
         "Prepare the reply",
     ] {
         assert!(!told.contains(private), "{private}");
+    }
+}
+
+/// AC-80 (R-61): a file of the user's servers in any project's folder is refused, by its real place.
+#[test]
+fn a_servers_file_in_a_project_is_refused() {
+    let home = Folder::new("servers-file");
+    let home = std::fs::canonicalize(&home.0).unwrap();
+    std::fs::create_dir_all(home.join("other/deep")).unwrap();
+    std::fs::create_dir(home.join("mine")).unwrap();
+    for file in ["servers.json", "other/deep/servers.json"] {
+        std::fs::write(home.join(file), "{}").unwrap();
+    }
+    std::os::unix::fs::symlink(home.join("other/deep"), home.join("link")).unwrap();
+    let files = |path: &str| {
+        let of = |folder: &str, files: Vec<String>| DeepProject {
+            folders: vec![folder.to_owned()],
+            mcp_config: files,
+            ..project()
+        };
+        let projects = [of("~/mine", vec![path.to_owned()]), of("~/other", vec![])];
+        mcp_config(&projects, &projects[0], &home)
+    };
+    assert_eq!(files("~/servers.json"), Ok(vec![home.join("servers.json")]));
+    for path in [
+        "~/other/deep/servers.json",
+        "~/link/servers.json",
+        "~/gone.json",
+    ] {
+        assert!(files(path).is_err(), "{path}");
+    }
+}
+
+/// AC-83 (R-62): the file with the servers is there when Claude Code starts, only for the user, and
+/// gone before the mail is given; and gone however else the run ends.
+#[tokio::test]
+async fn the_servers_file_goes_once_they_started() {
+    use std::os::unix::fs::PermissionsExt;
+    let text = r#"{"mcpServers": {"notes": {"command": "notes"}}}"#;
+    let found = hyperme_core::deep::servers::read(text, &[], &BTreeMap::new()).unwrap();
+    for gives_up in [false, true] {
+        let folder = Folder::new(if gives_up { "file-stop" } else { "file-goes" });
+        let file = RunFile::new(&found.taken, &folder.0).expect("a server");
+        let path = file.path.clone();
+        let (name, _) = file.in_run.first_key_value().unwrap();
+        let mut told = servers();
+        if gives_up {
+            // One HyperMe did not give ends the run.
+            told["response"]["response"]["mcpServers"][0]["source"] = json!("project");
+        }
+        let own = json!({"name": name, "status": "connected", "source": "dynamic", "tools": []});
+        let all = told["response"]["response"]["mcpServers"]
+            .as_array_mut()
+            .unwrap();
+        all.push(own);
+        let turns = [vec![done(
+            &json!({"body": "On Friday.", "sources": [], "open_questions": []}),
+        )]];
+        let program = program(&folder.0, &turns, "");
+        std::fs::write(folder.0.join("servers"), format!("{told}\n")).unwrap();
+        // It notes the file as it starts, and whether it is there once it has the task.
+        let script = std::fs::read_to_string(&program).unwrap();
+        let script = script
+            .replacen(
+                "\n",
+                &format!(
+                    "\nstat -f %Lp '{0}' > '{1}/mode'\n",
+                    path.display(),
+                    folder.0.display()
+                ),
+                1,
+            )
+            .replace(
+                &format!("cat '{}/1'", folder.0.display()),
+                &format!(
+                    "[ -e '{0}' ] && echo there > '{1}/after'\ncat '{1}/1'",
+                    path.display(),
+                    folder.0.display()
+                ),
+            );
+        std::fs::write(&program, script).unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let spec = RunSpec {
+            mcp_config: vec![path.clone()],
+            project: file.in_run.clone(),
+            ..spec(&folder.0, program)
+        };
+        let watch = Mutex::new(Watch::new("Sample"));
+        let (_say, mut heard) = mpsc::channel(32);
+        let card = RunCard {
+            servers: Some(file),
+            ..unasked(&watch)
+        };
+        let went = drive(spec, None, &project(), &folder.0, card, &mut heard).await;
+        assert_eq!(went.is_err(), gives_up);
+        let mode = std::fs::read_to_string(folder.0.join("mode")).unwrap();
+        assert_eq!(mode.trim(), "600");
+        assert!(
+            !folder.0.join("after").exists(),
+            "it was there with the mail"
+        );
+        assert!(!path.exists());
     }
 }

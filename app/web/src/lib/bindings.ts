@@ -876,6 +876,11 @@ export type AskCall_Serialize = {
 	may_allow: boolean,
 };
 
+export type AskNotUsed = {
+	name: string,
+	why: string,
+};
+
 export type AskOption = {
 	label: DraftNote,
 	description: DraftNote,
@@ -930,6 +935,27 @@ export type AskStatus = string;
  */
 export type AskText = string;
 
+/**  Each of `parts` and `sets` is drawn in marks of its own, so that none passes for another. */
+export type AskServer = {
+	name: string,
+	does: string,
+	parts: string[],
+	sets: string[],
+};
+
+/**  The tool servers a project has of its own, before any of them starts (spec 507 R-65). */
+export type AskServers = {
+	servers: AskServer[],
+	not_used: AskNotUsed[],
+	/**  What HyperMe did not look at, after those. */
+	not_read: string,
+	/**  What a yes means, a paragraph each. */
+	after: string[],
+	/**  The end has been in view: until then `A` does nothing. */
+	seen: boolean,
+	may_allow: boolean,
+};
+
 /**
  *  The question card (spec 507 R-23 to R-27a). What each key does is Rust's to say
  *  (`deep_draft::ask`): the page only tells which it got.
@@ -946,6 +972,8 @@ export type AskView_Deserialize = {
 	held: boolean,
 	question?: AskQuestion | null,
 	call?: AskCall_Deserialize | null,
+	/**  Not the agent's: HyperMe asks before the project's servers start (R-65). */
+	servers?: AskServers | null,
 };
 
 /**
@@ -958,6 +986,8 @@ export type AskView_Serialize = {
 	held: boolean,
 	question: AskQuestion | null,
 	call: AskCall_Serialize | null,
+	/**  Not the agent's: HyperMe asks before the project's servers start (R-65). */
+	servers: AskServers | null,
 };
 
 /**  One stage bar of a History item (R-10), in milliseconds from key-down. */
@@ -1158,6 +1188,11 @@ export type CommandCard_Deserialize = {
 	 *  R-4a). A key only moves it.
 	 */
 	chosen?: number | null,
+	/**
+	 *  The word of the button that ⌘K presses, on a card without a draft: the start card's tool
+	 *  servers (spec 507 R-67).
+	 */
+	more?: string | null,
 	/**  The main button's word: Undo, Paste as text, Save, Create issue. */
 	main?: string | null,
 	/**  The second button's word: Paste as text on a best guess. */
@@ -1217,6 +1252,11 @@ export type CommandCard_Serialize = {
 	 *  R-4a). A key only moves it.
 	 */
 	chosen: number | null,
+	/**
+	 *  The word of the button that ⌘K presses, on a card without a draft: the start card's tool
+	 *  servers (spec 507 R-67).
+	 */
+	more: string | null,
 	/**  The main button's word: Undo, Paste as text, Save, Create issue. */
 	main: string | null,
 	/**  The second button's word: Paste as text on a best guess. */

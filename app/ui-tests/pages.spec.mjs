@@ -7221,10 +7221,11 @@ test('pill-deep-ask', async ({ page }) => {
   const presses = async () => (await invoked(page, 'deep_ask_press')).map((p) => ({ id: p.id, ...p.press }));
   const line = (text, marked = [], words = []) => ({ text, marked, words });
   const shaped = 'Asked by the agent; the mail it read may have shaped this';
-  const unknown = "HyperMe can't tell whether this tool only reads";
+  const claims = "own says this tool only reads. HyperMe can't check that";
+  const onward = 'This program may send it on';
   const asks = (serial, ask, lines = [shaped]) => draftPanel({
     serial, step: 'notice', title: 'The agent asks · Deep task · Sample', main: null, draft: null, working: 'deep', lines,
-    ask: { id: serial * 10, held: false, question: null, call: null, ...ask },
+    ask: { id: serial * 10, held: false, question: null, call: null, servers: null, ...ask },
   });
   const plans = {
     text: line('Which plan does Alex mean?'), several: false, at: 1, of: 1,
@@ -7331,15 +7332,15 @@ test('pill-deep-ask', async ({ page }) => {
     arguments: [line('"query": "invoice export"'), line('"folder": "/Users/sam/notes"', ['/Users/sam/notes'], ['a path'])],
   };
   // Before a click the card already says how it is allowed.
-  await emit(asks(7, { call }, [shaped, unknown]));
+  await emit(asks(7, { call }, [shaped, claims, onward]));
   await page.evaluate(() => window.__mockEmit('card-keys', 'held'));
   await expect(panel.locator('.hint')).toHaveText('Click to answer, then A allows once · esc Refuse');
   await expect(panel.locator('h2')).toHaveText('Let the agent use this tool once?');
-  await expect(panel.getByText(unknown)).toBeVisible();
+  await expect(panel.getByText(claims)).toBeVisible();
   await settled(page);
   expect(await layoutProblems(page)).toEqual([]);
   await expect(page).toHaveScreenshot('pill-deep-ask-tool-unclicked.png');
-  await emit(asks(7, { held: true, call }, [shaped, unknown]));
+  await emit(asks(7, { held: true, call }, [shaped, claims, onward]));
   await expect(panel.locator('.quiet')).toHaveText([shaped, 'What it sends']);
   await expect(panel.locator('.row')).toHaveText(['Serverown', 'Toollook']);
   await expect(panel.locator('.argument')).toHaveText(['"query": "invoice export"', '"folder": "/Users/sam/notes" · a path']);
@@ -7367,7 +7368,7 @@ test('pill-deep-ask', async ({ page }) => {
   // AC-28: cut arguments say so, and all of them can be reached once shown.
   await page.evaluate(() => { window.__mockInvokes.length = 0; });
   const long = Array.from({ length: 40 }, (_, i) => line(`"field ${i}": "${'word '.repeat(12)}"`));
-  await emit(asks(8, { held: true, call: { ...call, cut: true, arguments: long.slice(0, 5) } }, [shaped, unknown]));
+  await emit(asks(8, { held: true, call: { ...call, cut: true, arguments: long.slice(0, 5) } }, [shaped, claims, onward]));
   await expect(panel.locator('.hint')).toHaveText('⌘K Show all · ↵ or esc Refuse');
   await panel.getByRole('button', { name: 'Show all' }).click();
   await page.keyboard.press('Meta+k');
@@ -7377,7 +7378,7 @@ test('pill-deep-ask', async ({ page }) => {
   await expect(page).toHaveScreenshot('pill-deep-ask-cut.png');
   // Their end counts as read only once it has been in view.
   await page.evaluate(() => { window.__mockInvokes.length = 0; });
-  await emit(asks(8, { held: true, call: { ...call, seen: false, arguments: long } }, [shaped, unknown]));
+  await emit(asks(8, { held: true, call: { ...call, seen: false, arguments: long } }, [shaped, claims, onward]));
   await expect(panel.locator('.hint')).toHaveText('Scroll to the end, then A allows once · ↵ or esc Refuse');
   await settled(page);
   await expect(page).toHaveScreenshot('pill-deep-ask-unread.png');
@@ -7397,7 +7398,7 @@ test('pill-deep-ask', async ({ page }) => {
   // Few enough to show uncut (8 lines, 400 characters), yet the last runs past the end of the card.
   await page.evaluate(() => { window.__mockInvokes.length = 0; });
   const wide = Array.from({ length: 8 }, (_, i) => line(`"${i}": "${'W'.repeat(43)}"`));
-  await emit(asks(11, { held: true, call: { ...call, seen: false, arguments: wide } }, [shaped, unknown]));
+  await emit(asks(11, { held: true, call: { ...call, seen: false, arguments: wide } }, [shaped, claims, onward]));
   await expect(panel.locator('.argument')).toHaveCount(8);
   await expect(panel.locator('.quiet').first()).toBeInViewport({ ratio: 1 });
   await expect(panel.locator('.argument').last()).not.toBeInViewport({ ratio: 1 });
@@ -7407,15 +7408,88 @@ test('pill-deep-ask', async ({ page }) => {
   await expect.poll(async () => (await presses()).filter((p) => p.kind === 'seen')).toEqual([{ id: 110, kind: 'seen' }]);
   // And ones that fit are read as they show.
   await page.evaluate(() => { window.__mockInvokes.length = 0; });
-  await emit(asks(12, { call: { ...call, seen: false } }, [shaped, unknown]));
+  await emit(asks(12, { call: { ...call, seen: false } }, [shaped, claims, onward]));
   await expect.poll(presses).toEqual([{ id: 120, kind: 'seen' }]);
 
   // AC-29: words of the mail, and no A.
-  await emit(asks(9, { held: true, call: { ...call, may_allow: false, warning: "This sends words from the mail, so you can't allow it. Refuse it and the agent goes on without it" } }, [shaped, unknown]));
+  await emit(asks(9, { held: true, call: { ...call, may_allow: false, warning: "This sends words from the mail, so you can't allow it. Refuse it and the agent goes on without it" } }, [shaped, claims, onward]));
   await expect(panel.locator('.hint')).toHaveText('↵ or esc Refuse');
   await settled(page);
   expect(await layoutProblems(page)).toEqual([]);
   await expect(page).toHaveScreenshot('pill-deep-ask-private.png');
+});
+
+// Spec 507 slice 7b (AC-77, AC-86; R-65): the card before a project's tool servers start. Each part of
+// a command stands in marks of its own; no button allows, and `A` waits for the end of the card.
+test('pill-deep-servers', async ({ page }) => {
+  await open(page, 'pill.html', { width: 420, height: 520 });
+  const panel = page.locator('#draft-panel');
+  const emit = (c) => page.evaluate((c) => window.__mockEmit('card', c), c);
+  const presses = async () => (await invoked(page, 'deep_ask_press')).map((p) => ({ id: p.id, ...p.press }));
+  const card = (serial, held, servers) => draftPanel({
+    serial, step: 'notice', title: 'Sample has 2 tool servers of its own', main: null, draft: null, working: 'deep', lines: [],
+    ask: { id: serial * 10, held, question: null, call: null, servers },
+  });
+  const two = {
+    servers: [
+      { name: 'notes', does: 'runs a program:', parts: ['npx', '-y', 'notes-server', 'x\\u{a}wiki connects to: https://wiki.example'], sets: ['MODE=x'] },
+      { name: 'wiki', does: 'connects to:', parts: ['https://wiki.example/mcp'], sets: [] },
+    ],
+    not_used: [{ name: 'db', why: 'needs a key' }],
+    not_read: "Nor any server you added to Claude Code for this project only: HyperMe doesn't read that file",
+    after: [
+      "If you turned one of these off in your own Claude Code settings, HyperMe can't tell",
+      "A program can do anything you can do on this Mac, as soon as it starts. HyperMe decides which of its tools the agent may use, but can't see or stop what the program does by itself.",
+      'If you allow them, every deep task in Sample starts them. HyperMe asks again if these lines change, not if the program behind them does.',
+    ],
+    seen: false, may_allow: true,
+  };
+  await emit(card(5, false, two));
+  await page.evaluate(() => window.__mockEmit('card-keys', 'held'));
+  await expect(panel.locator('.hint')).toHaveText('Click to answer, then A allows · esc Cancel');
+  await expect(panel.locator('.server').first().locator('.part')).toHaveText(['npx', '-y', 'notes-server', 'x\\u{a}wiki connects to: https://wiki.example', 'MODE=x']);
+  await expect(panel.locator('.bar button')).toHaveText(['Start without them', 'Cancel']);
+  await expect(panel.locator('a')).toHaveCount(0);
+  await page.keyboard.press('a');
+  expect((await presses()).filter((p) => p.kind !== 'seen')).toEqual([]);
+  await settled(page);
+  expect(await layoutProblems(page)).toEqual([]);
+  await expect(page).toHaveScreenshot('pill-deep-servers-unclicked.png');
+  await panel.locator('.server').first().click();
+  expect(await invoked(page, 'deep_ask_hold')).toEqual([{ id: 50 }]);
+
+  // Longer than the panel: its end counts as read only once it has been in view.
+  await page.evaluate(() => { window.__mockInvokes.length = 0; });
+  const many = { ...two, servers: Array.from({ length: 12 }, (_, i) => ({ ...two.servers[0], name: `notes${i}` })) };
+  await emit(card(6, true, many));
+  await expect(panel.locator('.hint')).toHaveText('Scroll down for A · ↵ Without them · esc Cancel');
+  await settled(page);
+  expect(await presses()).toEqual([]);
+  await page.keyboard.press('End');
+  await expect.poll(async () => (await presses()).map((p) => p.kind).sort()).toEqual(['other', 'seen']);
+
+  await page.evaluate(() => { window.__mockInvokes.length = 0; });
+  await emit(card(7, true, { ...two, seen: true }));
+  await expect(panel.locator('.hint')).toHaveText('A Allow and start · ↵ Without them · esc Cancel');
+  await page.keyboard.press('a');
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('Escape');
+  await panel.getByRole('button', { name: 'Start without them' }).click();
+  expect((await presses()).map((p) => p.kind)).toEqual(['allow', 'enter', 'esc', 'refuse']);
+  await panel.getByRole('button', { name: 'Cancel' }).click();
+  expect(await invoked(page, 'card_draft_close')).toEqual([{ serial: 7 }]);
+  await settled(page);
+  expect(await layoutProblems(page)).toEqual([]);
+  await expect(page).toHaveScreenshot('pill-deep-servers.png');
+
+  // R-67: the start card's own button for them.
+  await emit(draftPanel({ serial: 8, step: 'confirm', title: 'Deep task · Sample', main: 'Start', more: 'Tool servers', draft: null, lines: ['Runs in your Claude Code', 'Counts against your Claude plan', 'Up to 10 min, or 20 if it asks you something', 'Also starts notes and wiki, which you allowed'] }));
+  await expect(panel.locator('.hint')).toHaveText('↵ Start · ⌘K Tool servers · esc Close');
+  await panel.getByRole('button', { name: 'Tool servers' }).click();
+  expect(await invoked(page, 'card_command_more')).toEqual([{ serial: 8 }]);
+  await settled(page);
+  expect(await layoutProblems(page)).toEqual([]);
+  await expect(page).toHaveScreenshot('pill-deep-start-servers.png');
 });
 
 // Spec 577 AC-2 (R-2; answer 4): each of the nine Draft states renders in the draft panel with

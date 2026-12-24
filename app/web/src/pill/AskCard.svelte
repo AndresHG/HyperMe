@@ -1,6 +1,6 @@
 <script lang="ts">
-  // The question card (spec 507, R-23 to R-27a): what a deep task's agent asks while it waits, in
-  // the middle of the draft panel. The page only tells which key or button it got; what that does is
+  // The question card (spec 507, R-23 to R-27a): what a deep task's agent asks while it waits, or
+  // HyperMe itself before a project's tool servers start (R-65), in the middle of the draft panel. The page only tells which key or button it got; what that does is
   // Rust's to say (`deep_draft::ask`). A click gives the card the keyboard: before it, keys go to the
   // app in front.
   import { onMount } from 'svelte';
@@ -12,6 +12,9 @@
   let { ask, lines, text = $bindable('') }: { ask: Ask; lines: string[]; text?: string } = $props();
   const question = $derived(ask.question ?? null);
   const call = $derived(ask.call ?? null);
+  const servers = $derived(ask.servers ?? null);
+  // What only `A` allows.
+  const allows = $derived(servers ?? call);
   let field = $state<HTMLInputElement>();
   let box = $state<HTMLElement>();
   let end = $state<HTMLElement>();
@@ -39,9 +42,10 @@
   // A question's field, or a tool's card itself, so the arrow keys scroll it.
   const focus = () => (field ?? box)?.focus({ preventScroll: true });
 
-  // `A` waits until the end of what the tool would send has been in view: the card scrolls.
+  // `A` waits until the end of what the tool would send, or of the servers' card, has been in view:
+  // the card scrolls.
   $effect(() => {
-    if (!end || !call?.may_allow || call.cut || call.seen) return;
+    if (!end || !allows?.may_allow || call?.cut || allows.seen) return;
     const id = ask.id;
     const seen = new IntersectionObserver((entries) => {
       if (entries.some((entry) => entry.isIntersecting)) commands.deepAskPress(id, { kind: 'seen' });
@@ -64,7 +68,7 @@
     else if (e.metaKey && !e.ctrlKey && !e.altKey && e.key.toLowerCase() === 'k') take({ kind: 'more' });
     else if (e.key === 'Escape') take({ kind: 'esc' });
     else if (e.key === 'Enter') take(text.trim() ? { kind: 'send', text } : { kind: 'enter' });
-    else if (call && plain && e.key.toLowerCase() === 'a') take({ kind: 'allow' });
+    else if (allows && plain && e.key.toLowerCase() === 'a') take({ kind: 'allow' });
     // A digit picks while nothing is typed; after that it is part of the answer.
     else if (question && plain && !text && Number(e.key) >= 1 && Number(e.key) <= question.options.length) take({ kind: 'digit', n: Number(e.key) });
     else press({ kind: 'other' });
@@ -115,6 +119,22 @@
       {#if call.cut}<div class="cut">{call.may_allow ? 'There is more: show all of it before you allow it' : 'There is more'}</div>{/if}
       <div class="end" bind:this={end}></div>
     </div>
+  {:else if servers}
+    {#each servers.servers as server, i (i)}
+      <!-- Each part in marks of its own, spaces and all, so none passes for another or for our words. -->
+      <div class="server">
+        <strong>{server.name}</strong> {server.does}
+        {#each server.parts as part, j (j)}<code class="part">{part}</code>{' '}{/each}
+        {#if server.sets.length}<span class="quiet">with</span> {#each server.sets as set, j (j)}<code class="part">{set}</code>{' '}{/each}{/if}
+      </div>
+    {/each}
+    {#if servers.not_used.length}
+      <div class="quiet">Not used:</div>
+      {#each servers.not_used as left, i (i)}<div class="quiet"><code class="part">{left.name}</code> {left.why}</div>{/each}
+    {/if}
+    <div class="quiet">{servers.not_read}</div>
+    {#each servers.after as line, i (i)}<div>{line}</div>{/each}
+    <div class="end" bind:this={end}></div>
   {:else if question}
     <h2 id="ask-question">{#if question.of > 1}<span class="count">{`${question.at} of ${question.of} · `}</span>{/if}<Marked line={question.text} /></h2>
     {#if question.several}<div class="quiet">Choose one or more</div>{/if}
@@ -146,6 +166,8 @@
   .arguments { padding: var(--space-1) var(--field-padding-x); border: var(--border-width) solid var(--color-control-border); border-radius: var(--radius-control); background: var(--color-fill); user-select: text; }
   .argument { white-space: pre-wrap; padding-left: var(--space-4); text-indent: calc(-1 * var(--space-4)); }
   .end { height: var(--border-width); }
+  .server { padding-bottom: var(--space-1); user-select: text; }
+  .part { padding: 0 var(--space-1); border: var(--border-width) solid var(--color-control-border); border-radius: var(--radius-small); background: var(--color-fill); font: inherit; white-space: pre-wrap; box-decoration-break: clone; -webkit-box-decoration-break: clone; }
   h2 { margin: var(--space-1) 0; font: var(--weight-semibold) var(--text-body) var(--font-system); line-height: var(--leading-line); }
   .count { font-weight: var(--weight-regular); }
   .option { display: flex; align-items: baseline; gap: var(--space-2); padding: var(--space-1) var(--field-padding-x); border: var(--border-width) solid var(--color-control-border); border-radius: var(--radius-control); background: transparent; color: var(--color-label); font: var(--text-body) var(--font-system); line-height: var(--leading-line); text-align: left; cursor: default; overflow-wrap: anywhere; }

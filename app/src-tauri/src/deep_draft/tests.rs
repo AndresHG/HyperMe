@@ -77,6 +77,7 @@ fn the_start_card_lists_the_projects() {
         projects: vec![named("One"), named("Two\u{202e}"), named("Three")],
         chosen: 0,
         sign_in: SignIn::Plan,
+        servers: vec![],
     };
     let view = |told: &Told| start_view(&told.projects, told.chosen, &Ready::Yes(told.sign_in));
     let card = view(&told);
@@ -164,6 +165,7 @@ fn an_ask_shows_how_it_ended() {
         name: "mcp__own__look".to_owned(),
         input: Private(json!({"q": 1})),
         carries: None,
+        leaves_to: None,
     };
     let answers = Reply::Answers(vec![Answer::Typed(Private("the private one".to_owned()))]);
     watch.asked(&question, None);
@@ -271,4 +273,16 @@ fn a_wrong_start_says_whether_the_mail_was_given() {
     let line = |given| failure_view(Failure::Start { given }, &project()).lines[0].clone();
     assert!(line(false).ends_with("Nothing was sent to it."));
     assert!(line(true).ends_with("already been given the mail."));
+}
+
+/// AC-81 (R-63, R-69): a project's server shows by the name the project gave it, and one that did
+/// not start is named, on the running card and in what the result keeps.
+#[test]
+fn a_projects_server_shows_by_its_own_name() {
+    let mut watch = Watch::new("Sample");
+    watch.step(&RunStep::NotReady("project-4821-notes".to_owned()));
+    let line = "notes did not start, so its tools aren't used";
+    assert_eq!(watch.view(Duration::ZERO).lines[1..], [line]);
+    watch.step(&RunStep::Tool("mcp__project-4821-notes__look".to_owned()));
+    assert_eq!(watch.view(Duration::ZERO).lines[0], "0:00 · notes · look");
 }

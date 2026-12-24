@@ -849,7 +849,7 @@ fn command(spec: &RunSpec) -> Result<Command, PolicyError> {
 }
 
 /// All a program of the user's gets of their environment (R-10).
-fn environment(account: &Account) -> Result<BTreeMap<String, String>, PolicyError> {
+pub fn environment(account: &Account) -> Result<BTreeMap<String, String>, PolicyError> {
     let search: Vec<String> = install_folders(&account.home)
         .iter()
         .map(|path| text(path))

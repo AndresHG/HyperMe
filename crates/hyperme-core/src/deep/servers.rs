@@ -64,7 +64,7 @@ const KEYS: &[&str] = &[
 ];
 
 /// What the project configured. The order is that of the names.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Servers {
     pub taken: Vec<Server>,
     /// By name, for the card. A name here may be any text at all.

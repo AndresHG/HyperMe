@@ -27,6 +27,12 @@
   const noAnswer = $derived((ask?.question?.of ?? 1) > 1 ? 'Answer none' : 'No answer');
   const askHint = $derived.by(() => {
     if (!ask) return '';
+    // Spec 507 R-65: before anything of the project's starts, Esc starts nothing.
+    if (ask.servers) {
+      const { may_allow: may, seen } = ask.servers;
+      if (!ask.held) return [`Click to answer${may ? ', then A allows' : ''}`, keys === 'held' && 'esc Cancel'].filter(Boolean).join(' · ');
+      return [may && (seen ? 'A Allow and start' : 'Scroll down for A'), '↵ Without them', 'esc Cancel'].filter(Boolean).join(' · ');
+    }
     const no = ask.call ? 'Refuse' : noAnswer;
     // What the user does next to allow a call, before and after the click that gives the card the keyboard.
     const [then, now] = !ask.call?.may_allow ? ['', ''] : ask.call.cut ? [', then ⌘K shows all', '⌘K Show all'] : ask.call.seen ? [', then A allows once', 'Press A to allow once'] : [', then scroll to the end', 'Scroll to the end, then A allows once'];
@@ -148,7 +154,7 @@
         ? 'Keys need Accessibility · click'
         : draft
         ? [draft.ready && '↵ Save', card.second && `⌘↵ ${card.second}`, '⌘K More', 'esc Drop'].filter(Boolean).join(' · ')
-        : [card.chosen && `1–${card.options.length} Project`, card.main && `↵ ${card.main}`, deep ? 'esc Stop' : 'esc Close'].filter(Boolean).join(' · '),
+        : [card.chosen && `1–${card.options.length} Project`, card.main && `↵ ${card.main}`, card.more && `⌘K ${card.more}`, deep ? 'esc Stop' : 'esc Close'].filter(Boolean).join(' · '),
   );
   const hintShown = $derived(ask ? true : editing ? formFocused && pageFocused : keys === 'held' || unavailable);
   // Once the hint has shown for this card, its line keeps its height after it fades.
@@ -273,14 +279,16 @@
   <div class="bar">
     {#if ask}
       <!-- Spec 507 R-24: no button allows a call, only `A`. Stop is the run's. -->
-      {#if ask.call}
+      {#if ask.servers}
+        <Button variant="primary" onclick={() => commands.deepAskPress(ask.id, { kind: 'refuse' })}>Start without them</Button>
+      {:else if ask.call}
         <Button variant="primary" onclick={() => commands.deepAskPress(ask.id, { kind: 'refuse' })}>Refuse</Button>
         {#if ask.call.cut}<Button onclick={() => commands.deepAskPress(ask.id, { kind: 'more' })}>{ask.call.may_allow ? 'Show all' : 'Show more'}</Button>{/if}
       {:else}
         <Button variant="primary" disabled={!answer.trim() && !ask.question?.options.some((option) => option.picked)} onclick={() => commands.deepAskPress(ask.id, { kind: 'send', text: answer })}>Send</Button>
         <Button onclick={() => commands.deepAskPress(ask.id, { kind: 'refuse' })}>{noAnswer}</Button>
       {/if}
-      <span class="end"><Button onclick={() => commands.cardDraftClose(card.serial)}>Stop</Button></span>
+      <span class="end"><Button onclick={() => commands.cardDraftClose(card.serial)}>{ask.servers ? 'Cancel' : 'Stop'}</Button></span>
     {:else if editing}
       <Button variant="primary" onclick={() => applyEdit(card.serial)}>Apply</Button>
       <Button onclick={() => commands.cardDraftEditCancel(card.serial)}>Cancel</Button>
@@ -299,6 +307,7 @@
       {:else if card.main}
         <Button variant={card.tone === 'quiet' ? 'default' : 'primary'} onclick={() => commands.cardCommandMain(card.serial)}>{card.main}</Button>
       {/if}
+      {#if card.more}<Button onclick={() => commands.cardCommandMore(card.serial)}>{card.more}</Button>{/if}
       <span class="end"><Button onclick={() => commands.cardDraftClose(card.serial)}>{deep ? 'Stop' : 'Close'}</Button></span>
     {/if}
   </div>

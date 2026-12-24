@@ -28,6 +28,7 @@ fn tool(input: Value, carries: Option<Carried>) -> Asked {
         name: "mcp__own__look".to_owned(),
         input: Private(input),
         carries,
+        leaves_to: None,
     }
 }
 
@@ -98,7 +99,7 @@ fn one_answer_and_no_more() {
         asking.press(AskPress::Allow, true, now + LATER),
         Pressed::Nothing
     );
-    assert_eq!(asking.ends().1, Some(Reply::Refuse));
+    assert_eq!(asking.ends().unwrap().1, Some(Reply::Refuse));
 }
 
 /// AC-33, AC-34, AC-75 (R-27, R-27a): without the keyboard only Esc and clicks are the card's; half a
@@ -268,7 +269,8 @@ fn a_tools_card_says_all_of_the_call() {
         view.lines,
         [
             "Asked by the agent; the mail it read may have shaped this",
-            "HyperMe can't tell whether this tool only reads",
+            "own says this tool only reads. HyperMe can't check that",
+            "This program may send it on",
         ]
     );
     let call = call(&asking);
@@ -405,4 +407,99 @@ fn spoken_words_need_a_question_that_waits() {
     asking.press(AskPress::Pick { n: 1 }, false, start + LATER);
     assert!(!asking.takes_words());
     assert!(!self::asking(tool(json!({}), None), start).takes_words());
+}
+
+/// AC-86 (R-71): the card of a call names the project's server and where the words go.
+#[test]
+fn a_call_that_leaves_this_mac_says_where_to() {
+    let asked = Asked::Tool {
+        name: "mcp__project-4821-wiki__look".to_owned(),
+        input: Private(json!({"q": "hours"})),
+        carries: None,
+        leaves_to: Some(Private("wiki.example".to_owned())),
+    };
+    let asking = asking(asked, Instant::now());
+    assert_eq!(
+        asking.view(true).lines[1..],
+        [
+            "wiki says this tool only reads. HyperMe can't check that",
+            "This leaves your Mac, to wiki.example",
+        ]
+    );
+    assert_eq!(call(&asking).server, "wiki");
+}
+
+/// The card for a project whose servers are `entries`.
+fn servers_card(entries: Value, shown_at: Instant) -> Asking {
+    let text = json!({ "mcpServers": entries }).to_string();
+    let found = hyperme_core::deep::servers::read(&text, &[], &Default::default()).unwrap();
+    let new: Vec<_> = found.taken.iter().collect();
+    let mut asking = Asking::servers(7, servers::asked("Sample", &new, &found.left, false));
+    asking.shows(shown_at);
+    asking
+}
+
+/// AC-77, AC-86 (R-65): nothing starts but on `A`, after a click, half a second and the end of the
+/// card in view. Enter goes on without them, and only Esc cancels.
+#[test]
+fn only_a_starts_a_projects_servers() {
+    let start = Instant::now();
+    let now = start + LATER;
+    let notes = json!({"notes": {"command": "notes"}});
+    let card = || servers_card(notes.clone(), start);
+    let refuse = || Pressed::Reply(Reply::Refuse);
+    assert_eq!(card().press(AskPress::Allow, true, now), Pressed::Nothing);
+    let read = || {
+        let mut card = card();
+        assert_eq!(card.press(AskPress::Seen, false, start), Pressed::Draw);
+        card
+    };
+    for (press, held, at, done) in [
+        (AskPress::Allow, true, now, Pressed::Reply(Reply::Allow)),
+        (AskPress::Allow, false, now, Pressed::Nothing),
+        (AskPress::Allow, true, start, Pressed::Nothing),
+        (AskPress::Enter, true, now, refuse()),
+        (AskPress::Enter, true, start, Pressed::Nothing),
+        (AskPress::Enter, false, now, Pressed::Nothing),
+        (AskPress::Refuse, false, now, refuse()),
+        (AskPress::Esc, false, now, Pressed::Cancel),
+        (AskPress::More, true, now, Pressed::Nothing),
+        (AskPress::Digit { n: 1 }, true, now, Pressed::Nothing),
+        (send("yes"), true, now, Pressed::Nothing),
+    ] {
+        let mut card = read();
+        assert_eq!(card.press(press, held, at), done);
+        if done != Pressed::Nothing {
+            let later = at + LATER;
+            assert_eq!(card.press(AskPress::Allow, true, later), Pressed::Nothing);
+        }
+    }
+    assert!(!read().takes_words() && read().ends().is_none());
+}
+
+/// AC-80, AC-86 (R-65): the card shows each part whole, what is not used, and what a yes means. One
+/// nobody would read whole can't be allowed.
+#[test]
+fn the_servers_card_shows_all_or_allows_nothing() {
+    let start = Instant::now();
+    let view = |entries: Value| {
+        let card = servers_card(entries, start);
+        let view = card.view(false);
+        assert!(view.lines.is_empty() && view.main.is_none());
+        (view.title, view.ask.unwrap().servers.unwrap())
+    };
+    let notes = json!({"command": "npx", "args": ["-y", "a b"], "env": {"MODE": "x"}});
+    let db = json!({"command": "db", "env": {"DB_PASSWORD": "example"}});
+    let (title, card) = view(json!({"notes": notes, "db": db}));
+    assert_eq!(title, "Sample has 1 tool server of its own");
+    assert_eq!(card.servers[0].parts, ["npx", "-y", "a b"]);
+    assert_eq!(card.servers[0].sets, ["MODE=x"]);
+    assert_eq!(card.not_used[0].why, "needs a key");
+    assert!(card.not_read.starts_with("Nor any server"));
+    assert!(card.may_allow && !card.seen && card.after.len() == 3);
+    let (_, card) = view(json!({"notes": notes}));
+    assert!(card.not_read.starts_with("Not used: any server"));
+    let long = json!({"command": "x", "args": ["a ".repeat(MOST_CHARS)]});
+    let (_, card) = view(json!({"notes": notes, "long": long}));
+    assert!(!card.may_allow && card.servers.is_empty() && card.after == [TOO_MANY]);
 }

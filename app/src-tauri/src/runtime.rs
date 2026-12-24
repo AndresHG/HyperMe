@@ -2785,6 +2785,17 @@ pub fn deep_run_asks(
     }
 }
 
+/// HyperMe asks before the servers of the run's project start (spec 507 R-65), in the same place.
+pub fn deep_run_asks_servers(
+    app: &AppHandle,
+    id: u64,
+    card: hyperme_core::mail::deep::servers::Asked,
+) {
+    if lock(app).draft_writes.asks_servers(id, card) {
+        draw_run(app);
+    }
+}
+
 /// That ask is over: what it was, and what the user answered, if they did.
 pub fn deep_run_asked(
     app: &AppHandle,
@@ -3463,6 +3474,24 @@ fn change_command_card(app: &AppHandle, serial: u64, change: impl FnOnce(&mut pi
 #[tauri::command]
 #[specta::specta]
 pub fn card_command_more(app: AppHandle, serial: u64) {
+    // The start card of a deep task: its project's tool servers (spec 507 R-67).
+    let start = {
+        let mut shared = lock(&app);
+        let more = matches!(
+            shared.card.card(),
+            Some(pill::Card::Command(view)) if view.serial == serial && view.more.is_some()
+        );
+        more.then(|| shared.command.take_for(serial))
+    };
+    if let Some(step) = start {
+        if let Some(step) = step {
+            tauri::async_runtime::spawn(async move {
+                let next = crate::voice_commands::more(&app, step).await;
+                next_command_card(&app, next);
+            });
+        }
+        return;
+    }
     change_command_card(&app, serial, pill::draft_more);
 }
 

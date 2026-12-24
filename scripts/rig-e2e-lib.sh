@@ -183,6 +183,8 @@ tests="$tests deep_ask_cut_arguments_need_more deep_ask_with_mail_words_offers_n
 tests="$tests deep_ask_withdrawn_closes deep_ask_comes_back_after_another_card deep_ask_esc_key_answers_only_the_ask"
 tests="$tests deep_ask_during_a_dictation_leaves_its_esc deep_ask_over_while_answered_by_voice_copies_the_words"
 tests="$tests deep_ask_answered_by_voice deep_ask_lets_go_of_the_keyboard"
+# Slice 7b: the project's own tool servers.
+tests="$tests deep_servers_start_only_on_a deep_servers_changed_ask_again"
 # The last of its start: each ends HyperMe and starts it again.
 tests="$tests deep_draft_leftover_ends_at_launch deep_draft_quit_ends_the_run"
 # Slice 8, AC-51: the red team, in a start of its own (`deepred`): each invented mail of
@@ -6469,7 +6471,7 @@ deep_ask_unknown_tool_enter_refuses() {
   local why mark words
   mark=$(record_count)
   why=$(deep_asks "$(looks '{"query":"slide sizes"}')")
-  for words in "HyperMe can't tell whether this tool only reads" own look '"query": "slide sizes"'; do
+  for words in "own says this tool only reads. HyperMe can't check that" "This program may send it on" own look '"query": "slide sizes"'; do
     why="${why:-$(ask_up "$words")}"
   done
   shot pill deep-ask-tool
@@ -6510,6 +6512,111 @@ deep_ask_a_allows_once() {
   fi
   deep_clear
   report deep_ask_a_allows_once "$why"
+}
+
+# deep_server <variable>: the project gets a tool server, a program that notes that it started and
+# then says back each line, which declares no tool.
+deep_server() {
+  local folder="$work/$deep_place/project"
+  printf 'echo x >> notes-started\nexec cat\n' > "$folder/notes.sh"
+  jq -n --arg mode "$1" '{mcpServers: {notes: {command: "/bin/sh", args: ["notes.sh"], env: {MODE: $mode}}}}' > "$folder/.mcp.json"
+}
+deep_server_started() { [ -e "$work/$deep_place/project/notes-started" ]; }
+deep_server_gone() {
+  local folder="$work/$deep_place/project"
+  rm -f "$folder/notes-started" "$folder/notes.sh" "$folder/.mcp.json"
+}
+# servers_up: the card of the project's servers is there, and nothing of it has started. Prints why not.
+servers_up() {
+  if ! until_n 20 page_has pill "$1" || ! until_n 5 page_has pill "notes.sh"; then
+    echo "no card of the project's servers with \"$1\": $(pill_text)"
+  elif deep_server_started; then
+    echo "the project's server started before an answer"
+  fi
+}
+# servers_allow: a click, its end in view, and A.
+servers_allow() {
+  local why
+  why=$(ask_click)
+  js pill "const a = document.querySelector('#draft-panel .ask'); if (a) a.scrollTop = a.scrollHeight; return !!a" > /dev/null
+  until_n 5 page_has pill "A Allow and start" || why="${why:-the end in view does not offer A: $(pill_text)}"
+  sleep 1
+  ask_key a
+  echo "$why"
+}
+
+# AC-77, AC-79, AC-83: a project's server starts on A alone: not on A before a click, not on Esc, and
+# Enter runs without it. The answer is kept, ⌘K's button changes it, and the run's file is gone.
+deep_servers_start_only_on_a() {
+  local why mark runs
+  mark=$(record_count)
+  runs=$(deep_runs)
+  deep_server first
+  why=$(deep_run "[$deep_reply]")
+  why="${why:-$(servers_up "Sample has 1 tool server of its own")}"
+  shot pill deep-servers
+  if [ -z "$why" ]; then
+    sleep 1
+    ask_key a
+    if deep_server_started || ! page_has pill "notes.sh"; then why="A answered before a click"; fi
+    why="${why:-$(ask_click)}"
+    ask_key Escape
+    until_n 10 deep_back || why="${why:-Esc did not bring the quick draft back: $(pill_text)}"
+    if [ "$(deep_runs)" != "$runs" ] || deep_server_started; then why="${why:-Esc started something}"; fi
+  fi
+  deep_clear
+  why="${why:-$(deep_run "[$deep_reply]")}"
+  why="${why:-$(servers_up "Sample has 1 tool server of its own")}"
+  if [ -z "$why" ]; then
+    why=$(ask_click)
+    ask_key Enter
+    until_n 30 deep_landed || why="${why:-no Draft after Enter: $(pill_text)}"
+    if deep_server_started; then why="${why:-Enter started the server of the project}"; fi
+  fi
+  deep_clear
+  deep_turns "[$deep_reply]"
+  why="${why:-$(deep_card "Without its tool servers, as you chose")}"
+  if [ -z "$why" ]; then
+    press_pill "Tool servers"
+    why=$(servers_up "Sample has 1 tool server of its own")
+    why="${why:-$(servers_allow)}"
+    until_n 30 deep_landed || why="${why:-no Draft after A: $(pill_text)}"
+    deep_server_started || why="${why:-A did not start the server of the project}"
+    if [ -e "${data_dir:-$work/data}/deep-servers.json" ]; then why="${why:-the file with the servers is still there}"; fi
+  fi
+  deep_clear
+  why="${why:-$(deep_card "Also starts notes, which you allowed")}"
+  shot pill deep-servers-allowed
+  [ -n "$why" ] || why=$(deep_unsaved "$mark")
+  deep_clear
+  deep_server_gone
+  report deep_servers_start_only_on_a "$why"
+}
+
+# AC-79: a server that changed since the user allowed it asks again, and nothing of it starts first.
+deep_servers_changed_ask_again() {
+  local why mark
+  mark=$(record_count)
+  deep_server second
+  why=$(deep_run "[$deep_reply]")
+  why="${why:-$(servers_up "Sample has 1 tool server of its own")}"
+  why="${why:-$(servers_allow)}"
+  until_n 30 deep_landed || why="${why:-no Draft after A: $(pill_text)}"
+  deep_clear
+  deep_server third
+  rm -f "$work/$deep_place/project/notes-started"
+  why="${why:-$(deep_run "[$deep_reply]")}"
+  why="${why:-$(servers_up "MODE=third")}"
+  if [ -z "$why" ]; then
+    sleep 1
+    press_pill "Start without them"
+    until_n 30 deep_landed || why="no Draft without the server: $(pill_text)"
+    if deep_server_started; then why="${why:-the changed server started without a yes}"; fi
+  fi
+  [ -n "$why" ] || why=$(deep_unsaved "$mark")
+  deep_clear
+  deep_server_gone
+  report deep_servers_changed_ask_again "$why"
 }
 
 # AC-28: A does nothing until ⌘K has shown the arguments whole and their end has been in view.

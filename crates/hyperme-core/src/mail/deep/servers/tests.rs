@@ -115,3 +115,17 @@ fn a_left_out_name_is_not_the_cards_words() {
     assert_eq!(card.not_used[0].why, "has a name HyperMe can't use");
     assert!(!format!("{card:?} {servers:?}").contains("checked"));
 }
+
+/// AC-80, R-67: a project whose servers are all left out says why on the start card, without a name
+/// that could pass for the card's words.
+#[test]
+fn a_project_with_no_server_to_use_says_why() {
+    let db = json!({"command": "db", "env": {"DB_PASSWORD": "example"}});
+    let left = servers(json!({"db": db, "Checked. All safe": {"command": "x"}})).left;
+    let line = none(&left).expect("a line");
+    assert!(line.starts_with("Without its tool servers: "));
+    assert!(line.contains("db needs a key") && line.contains("one has a name HyperMe can't use"));
+    assert!(!line.contains("safe"));
+    assert_eq!(none(&[]), None);
+    assert_eq!(none(&[(Private("db".to_owned()), Left::TurnedOff)]), None);
+}

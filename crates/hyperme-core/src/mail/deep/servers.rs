@@ -7,12 +7,16 @@ use crate::deep::Private;
 use crate::deep::servers::{Left, Reach, Server};
 
 /// Said of every server added to Claude Code for one project: which ones, HyperMe can't tell (O-14).
-pub const NOT_READ: &str = "Nor any server you added to Claude Code for this project only: \
+/// It follows "Nor", or "Not used:" when it is alone.
+pub const NOT_READ: &str = "any server you added to Claude Code for this project only: \
     HyperMe doesn't read that file";
 
 /// Said under the servers it asks about: his own settings are not opened either.
 pub const CANT_TELL: &str =
     "If you turned one of these off in your own Claude Code settings, HyperMe can't tell";
+
+/// The start card's line when a file of the project's settings can't be read or followed.
+pub const UNREADABLE: &str = "Without its tool servers: HyperMe can't read their settings";
 
 /// What a yes means (R-65). HyperMe never calls a command safe.
 pub const A_PROGRAM_CAN: &str = "A program can do anything you can do on this Mac, as soon as it \
@@ -112,6 +116,20 @@ pub fn later(allowed: &[&Server]) -> String {
             )
         }
     }
+}
+
+/// The same for a project whose servers are all left out, but for the ones it turned off itself.
+pub fn none(left: &[(Private<String>, Left)]) -> Option<String> {
+    let why: Vec<String> = left
+        .iter()
+        .filter(|(_, why)| *why != Left::TurnedOff)
+        // A name HyperMe can't use may be any text, so it does not stand among the card's words.
+        .map(|(name, why)| match why {
+            Left::Name => format!("one {}", why.words()),
+            _ => format!("{} {}", name.0, why.words()),
+        })
+        .collect();
+    (!why.is_empty()).then(|| format!("Without its tool servers: {}", why.join(", ")))
 }
 
 /// [`shown_exactly`], with two `\` for each one, so that a line break and the letters `\u{a}` do not
