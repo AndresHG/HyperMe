@@ -131,6 +131,7 @@ class Microphone:
         for what, value in (("volm", ctypes.c_float(volume)), ("mute", ctypes.c_uint32(muted))):
             at = Address(self.code(what), self.code("inpt"), 0)
             self.lib.AudioObjectSetPropertyData(self.id, ctypes.byref(at), 0, None, 4, ctypes.byref(value))
+        time.sleep(0.5)  # macOS may apply it a little later
 
     def silent(self): return self.chosen() == self.id and self.state() == (0, 1)
 
@@ -148,7 +149,7 @@ class Guard(threading.Thread):
                 if self.mic and not self.mic.silent():
                     self.why = "the microphone was unmuted or turned up, or another one was chosen"
                     return
-                try: children = subprocess.run(["pgrep", "-P", str(self.chrome.run.pid)], capture_output=True, text=True, timeout=5).stdout
+                try: children = subprocess.run(["pgrep", "-P", str(self.chrome.run.pid)], capture_output=True, text=True, timeout=0.5).stdout
                 except (OSError, subprocess.SubprocessError): continue  # only the names in the table need it
                 self.watch.mine.update(map(int, children.split()))
         except Exception as why: self.why = f"the guard failed: {why}"

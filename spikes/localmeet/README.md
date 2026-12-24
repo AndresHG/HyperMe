@@ -65,7 +65,9 @@ owner's own short call (O-3), in Chrome: `watch.py OUT meet-his-chrome`.
 2. `uv run meet_chrome.py OUT signin`, once: somebody signs the project's test account in by hand, and quits that Chrome.
 3. `uv run meet_chrome.py OUT real`, about 6 minutes, in a turn at the Mac: a window opens, the microphone is muted and turned down, and comes back at the
    end. Zero volume alone is not silence: on the Mac's own microphone it is only 12 dB less. Twice a second it checks that nothing has changed, and if it has,
-   it kills that Chrome; so up to about half a second of the room could reach Meet, where nobody else is. Whether muting makes real silence has not been listened to. macOS may ask for the microphone for Chrome the first time. **Never run yet:** the names of Meet's buttons are from memory. If one is
+   it kills that Chrome; so up to about a second of the room could reach Meet, where nobody else is. Whether muting makes real silence has not been listened to.
+   Chrome may tell Meet that the Mac has muted the microphone, and Meet may then act differently at its own mute: say so beside these numbers. The mute of
+   R-14 is decided by the owner's call (O-3), with a live microphone. macOS may ask for the microphone for Chrome the first time. **Never run yet:** the names of Meet's buttons are from memory. If one is
    not there it stops and says which are, writing only words from its own list, never a name or the call's address.
 
 If it is killed with no time to end (`kill -9`), the microphone stays muted and at zero: System Settings, Sound, Input. The next run refuses to start until it is put right.

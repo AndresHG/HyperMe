@@ -14,7 +14,7 @@ The owner approved the spec on 24 December 2026. The T numbers are the [research
 | O-4 | Closes the lid for a minute and opens it | A real lid | 2 |
 | O-5 | Unplugs the Mac, leaves it alone for the hour on battery, and plugs it back when he returns | A real battery | 1 |
 
-He also says yes, beforehand, to each use of his microphone: O-2 (4 minutes, with him there), 0.8 (two hours) and 0.9 (10 minutes), the last two with nobody there. All that sound is deleted when its numbers are written. In 0.10 the Mac's microphone is muted and its volume at zero, checked before Chrome opens and twice a second until it closes. If somebody undoes it, Meet can get up to about half a second of the room before Chrome is killed; nobody else is in that call.
+He also says yes, beforehand, to each use of his microphone: O-2 (4 minutes, with him there), 0.8 (two hours) and 0.9 (10 minutes), the last two with nobody there. All that sound is deleted when its numbers are written. In 0.10 the Mac's microphone is muted and its volume at zero, checked before Chrome opens and twice a second until it closes. If somebody undoes it, Meet can get up to about a second of the room before Chrome is killed; nobody else is in that call.
 
 **For slice 1: about 8 minutes, once, when 1d is ready.** Nothing in 1a, 1b or 1c needs him.
 
@@ -48,7 +48,7 @@ If 0.1 finds no recognizer there, 0.6 and 0.7 run on the owner's Mac from files,
 | --- | --- | --- | --- | --- |
 | 0.8 | T-2: an hour with both sides and two recognizers, with 30 dictations of the test tool in it and the 30-second language reading while both run; on battery first, right after O-5; plugged in later, once he has plugged it back | Processor, memory, battery, key-down with and without | The hour's budget; app or helper | 2 hours and a bit |
 | 0.9 | T-7 (after O-1): the other side through the laptop's speakers at three volumes, in an empty room by day. Someone speaking over it is mixed in afterwards, from a file | How often a line comes twice, and what the echo looks like | Slice 5, and the line on the page until then | 10 minutes |
-| 0.10 | (After O-1; in a browser profile of its own, never his.) Meet in Chrome with the project's test account, nobody else in the call, made by a program (`spikes/localmeet/meet_chrome.py`): lobby, join, mute for 5 s and a minute, share, hang up, a second call at once, a second tab that plays. Safari cannot be driven: its automatic windows start signed out and need a setting of the owner's changed. It stays not tried (R-10) | What a real call page does, second by second | R-10, R-12, R-14 | 6 minutes, after somebody has signed the test account in |
+| 0.10 | (After O-1; in a browser profile of its own, never his.) Meet in Chrome with the project's test account, nobody else in the call, made by a program (`spikes/localmeet/meet_chrome.py`): lobby, join, mute for 5 s and a minute, share, hang up, a second call at once, a second tab that plays. The Mac's microphone is muted meanwhile, which may change what Meet does at its own mute, so O-3 decides R-14. Safari cannot be driven: its automatic windows start signed out and need a setting of the owner's changed. It stays not tried (R-10) | What a real call page does, second by second | R-10, R-12, R-14 | 6 minutes, after somebody has signed the test account in |
 
 **With him:** T-4 and the rest of T-5, by O-2 to O-4. The owner calls only with Google Meet (24 December 2026), so the other call apps are not tried: they stay on the call list, known by id only, and the spec says so (R-10).
 
