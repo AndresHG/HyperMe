@@ -976,10 +976,11 @@ verdict_is 1 "#1176: the letter lost is red" letter "" x 1 2
 verdict_is 1 "#1176: a question asked twice is red" letter x x 1 3
 verdict_is 1 "#1176: an unread count proves nothing" letter x x "" ""
 cancel() { setup s5 > /dev/null && panel_box_cancel_verdict "$@"; }
-verdict_is 0 "AC-10: Esc while listening keeps the box's text and does no dictation" cancel "Keep this" "Keep this" "" 7 7
-verdict_is 1 "AC-10: words landed after Esc while listening are red" cancel "Keep this The meeting moved to Friday." "Keep this" "" 7 7
-verdict_is 1 "AC-10: the line still Listening… after Esc is red" cancel "Keep this" "Keep this" "Listening…" 7 7
-verdict_is 1 "AC-10: a dictation done after Esc is red" cancel "Keep this" "Keep this" "" 7 8
+verdict_is 0 "AC-10: Esc while listening keeps the box's text and does no dictation" cancel "Keep this" "Keep this" "" 7 7 listening
+verdict_is 1 "AC-10: words landed after Esc while listening are red" cancel "Keep this The meeting moved to Friday." "Keep this" "" 7 7 listening
+verdict_is 1 "AC-10: the line still Listening… after Esc is red" cancel "Keep this" "Keep this" "Listening…" 7 7 listening
+verdict_is 1 "AC-10: a dictation done after Esc is red" cancel "Keep this" "Keep this" "" 7 8 listening
+verdict_is 1 "AC-10: words that land after Esc while writing are red" cancel "Keep this The meeting moved to Friday." "Keep this" "" 7 8 writing
 
 # 7.6 (AC-7's Chat part): Chat's read failed, then Retry.
 chat_failed='{"id":"note","role":"AXStaticText","value":"Couldn'"'"'t read your chats."}\n'

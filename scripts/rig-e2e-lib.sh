@@ -4376,14 +4376,14 @@ panel_box_dictation_verdict() {
   if [ -z "$5" ] || [ "$5" != "$6" ]; then echo "the ↵ during Writing… asked Chat: ${5:-?} turns before, ${6:-?} after"; bad=1; fi
   return "$bad"
 }
-# panel_box_cancel_verdict <text> <kept> <line> <newest done before> <newest done after>: AC-10:
-# Esc while listening cancelled the dictation: the box still says <kept>, its line is empty again,
-# and no dictation was done. Says each fault.
+# panel_box_cancel_verdict <text> <kept> <line> <newest done before> <newest done after> <phase>:
+# AC-10: Esc while the box was at <phase> (listening, writing) cancelled the dictation: the box
+# still says <kept>, its line is empty again, and no dictation was done. Says each fault.
 panel_box_cancel_verdict() {
   local bad=0
-  if [ "$1" != "$2" ]; then echo "after Esc while listening the box says '${1}', not '$2'"; bad=1; fi
-  if [ -n "$3" ]; then echo "after Esc while listening the box's line still says '$3'"; bad=1; fi
-  if [ "$4" != "$5" ]; then echo "a dictation was done after Esc while listening (newest done ${4:-none}, then ${5:-none})"; bad=1; fi
+  if [ "$1" != "$2" ]; then echo "after Esc while $6 the box says '${1}', not '$2'"; bad=1; fi
+  if [ -n "$3" ]; then echo "after Esc while $6 the box's line still says '$3'"; bad=1; fi
+  if [ "$4" != "$5" ]; then echo "a dictation was done after Esc while $6 (newest done ${4:-none}, then ${5:-none})"; bad=1; fi
   return "$bad"
 }
 # AC-10 (`chat`): a real click on the box gives it the cursor (Swift's `ask_focus`, then Rust's
@@ -4393,6 +4393,8 @@ panel_box_cancel_verdict() {
 # "Listening…" then "Writing…" under the box, a ↵ while "Writing…" shows sends nothing, and the
 # cleaned words land at the caret. Then "Keep this" typed over the whole text (⌘A), a second press
 # and Esc in the box (`ask_escape`) while listening: the dictation is cancelled and nothing lands.
+# The same with a third press and Esc while "Writing…" shows, as the web box did: this copy listens
+# to no global key, whose own Esc would cancel it too.
 panel_dictation_into_box() {
   local t=panel_dictation_into_box why before was at text="Note:  end"
   if why=$(panel_open); then
@@ -4442,7 +4444,23 @@ panel_dictation_into_box() {
         sleep 6
         panel_read
         panel_keep "$t-cancelled"
-        why=$(panel_box_cancel_verdict "$(box_text)" "Keep this" "$(panel_text "$work/panel/tree.jsonl" ask-line)" "$was" "$(newest_done)")
+        why=$(panel_box_cancel_verdict "$(box_text)" "Keep this" "$(panel_text "$work/panel/tree.jsonl" ask-line)" "$was" "$(newest_done)" listening)
+      fi
+    fi
+    if [ -z "$why" ]; then
+      until_n 20 pill_settled
+      # Esc let the box go: a click gives it the cursor again.
+      if ! real_gesture click "${at% *}" "${at#* }" || ! until_n 5 box_focused; then
+        why="a second click on the ask box did not give it the cursor"
+      elif ! press || ! until_n 25 box_line_is "$BOX_WRITING"; then
+        why="the third press never said $BOX_WRITING"
+      elif ! panel_event 12; then
+        why="Esc in the box (ask_escape) reached no panel while it was writing"
+      else
+        sleep 6
+        panel_read
+        panel_keep "$t-cancelled-writing"
+        why=$(panel_box_cancel_verdict "$(box_text)" "Keep this" "$(panel_text "$work/panel/tree.jsonl" ask-line)" "$was" "$(newest_done)" writing)
       fi
     fi
   fi

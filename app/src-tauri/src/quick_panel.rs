@@ -6388,18 +6388,6 @@ mod tests {
         assert_eq!(ask_enter(Idle, false, false, false, " \n "), Enter::Wait);
     }
 
-    /// #1329: Esc right after a click on the microphone cancels its dictation, before the box is
-    /// told that it listens; it cancels nothing once the words are written, nor without one.
-    #[test]
-    fn esc_cancels_a_dictation_the_microphone_just_started() {
-        use panel_chat::Phase::{Idle, Listening, Working, Writing};
-        assert!(esc_cancels(Idle, true));
-        assert!(esc_cancels(Listening, true));
-        assert!(!esc_cancels(Writing, true));
-        assert!(!esc_cancels(Working, true));
-        assert!(!esc_cancels(Idle, false));
-    }
-
     /// Spec 1049 AC-10 (R-22a: one update per frame): a streaming answer's changes are drawn at
     /// most once a frame: the first at once, none more while one is queued, and the next one a
     /// frame after the last draw.
@@ -6728,10 +6716,9 @@ mod tests {
         assert_eq!(on(&edited, &mut chat), Then::Touch);
         assert_eq!((chat.ask.text.as_str(), chat.ask.caret), ("¿Y mañana?", 2));
         let escape = decode(kind::ASK_ESCAPE, b"").unwrap();
-        chat.ask.phase = panel_chat::Phase::Listening;
-        assert_eq!(on(&escape, &mut chat), Then::CancelDictation);
         for phase in [
             panel_chat::Phase::Idle,
+            panel_chat::Phase::Listening,
             panel_chat::Phase::Writing,
             panel_chat::Phase::Working,
         ] {
