@@ -332,7 +332,7 @@ is a question to him.
 ## 9. Questions only the owner can answer
 
 **Answered on 24 December 2026, through the coordinator** (his words are in the spec, section 2): Q-1 yes to stages A and B, at most 15 USD, but the part not paid
-to Anthropic waits for his word (6.3); Q-4 and Q-5 yes; Q-2 to be decided with the test's results. Q-3 and Q-6 were shown to him as defaults and not vetoed. He also
+to Anthropic waits for his word (6.3); Q-4 and Q-5 yes; Q-2 to be decided with the test's results. Q-3 was told to him with the plan before his go-ahead; Q-6 was shown to him as a default and not vetoed. He also
 said yes to what Hyper reads going to the model he chooses; he has not seen the wording proposed for the privacy boundary. The questions as they were asked:
 
 1. **Q-1. The paid run.** Likely 114 USD with caching or 218 without, never more than 415, in four stages, each a stop. Recommended: yes to stages A and B

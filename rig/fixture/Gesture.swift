@@ -33,6 +33,10 @@
 //                              to the second over that long (events paced for 120 a second, as
 //                              the slice 0 spike did), and the release there (spec 1049 AC-6);
 //                              prints the events posted and the rate the runner reached
+//   gesture cursor <out.png>   no input: the cursor the system shows now, whichever app set it, as
+//                              `arrow` or `other`, with its size and hot spot; its image to
+//                              <out.png> (spec 1049 5.3: whether the resize cursor shows over the
+//                              quick panel's grip while another app is in front). Evidence only
 //   gesture hold fn|right_option <ms> hid|session
 //                              that modifier key pressed and, that long after, let go, as the
 //                              two flags-changed events a keyboard sends; the right Option key
@@ -61,7 +65,7 @@ guard env["GITHUB_ACTIONS"] == "true", env["RUNNER_ENVIRONMENT"] == "github-host
 }
 
 func usage() -> Never {
-    FileHandle.standardError.write("usage: gesture move X Y | click X Y | doubleclick X Y | drag X1 Y1 X2 Y2 SECONDS | scroll X Y DY SECONDS | key escape|down|left|return|shift_return|cmd_z|cmd_a|cmd_return hid|session | type TEXT hid|session | dock PID | minimise PID | close PID | title PID | frame PID | switch | hold fn|right_option MS hid|session\n".data(using: .utf8)!)
+    FileHandle.standardError.write("usage: gesture move X Y | click X Y | doubleclick X Y | drag X1 Y1 X2 Y2 SECONDS | scroll X Y DY SECONDS | cursor OUT.PNG | key escape|down|left|return|shift_return|cmd_z|cmd_a|cmd_return hid|session | type TEXT hid|session | dock PID | minimise PID | close PID | title PID | frame PID | switch | hold fn|right_option MS hid|session\n".data(using: .utf8)!)
     exit(64)
 }
 
@@ -276,6 +280,16 @@ case "drag":
     usleep(200_000)
     send(.leftMouseUp, to)
     print(String(format: "posted %d drag events over %.1f s (%.0f a second; paced for 120)", n, took, Double(n) / took))
+case "cursor":
+    guard args.count == 2 else { usage() }
+    guard let cursor = NSCursor.currentSystem else { fail("the system named no cursor") }
+    let tiff = cursor.image.tiffRepresentation
+    if let tiff, let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) {
+        FileManager.default.createFile(atPath: args[1], contents: png)
+    }
+    let kind = tiff != nil && tiff == NSCursor.arrow.image.tiffRepresentation ? "arrow" : "other"
+    print(kind + String(format: " size %.0fx%.0f hotspot %.0f,%.0f", cursor.image.size.width,
+                        cursor.image.size.height, cursor.hotSpot.x, cursor.hotSpot.y))
 case "scroll":
     guard args.count == 5, let x = Double(args[1]), let y = Double(args[2]), let dy = Double(args[3]),
           let seconds = Double(args[4]), seconds > 0, dy != 0 else { usage() }

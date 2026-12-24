@@ -35,8 +35,8 @@ and how this repository's own agents work ([platform-build-tests.md](platform-bu
 - Handing over from "Hyper, …" (owner, 24 December 2026; for 0.5): when a task is too big Hyper proposes it ("¿se lo paso a Claude
   Code?") and Enter accepts; asked for directly, it goes without asking. Forms and anything complicated on the web are a reason to
   hand over; Hyper itself only looks things up there. One step of his before Claude Code starts is fine
-  (the same day): he presses send there, and a deep run shows its start card. The rules sit in one place and can grow. Draft, not approved:
-  [spec 922](../../specs/922-hyper-agent/spec.md).
+  (the same day): he presses send there, and a deep run shows its start card. The rules sit in one place and can grow. Being built since
+  the owner's go-ahead (24 December 2026), off for everyone; he reviews it later: [spec 922](../../specs/922-hyper-agent/spec.md).
 - What Hyper knows, in a deep task (owner, by button, 24 December 2026; for 0.6): of what Hyper knows, a reply carries only what was
   already shared with that person; a task for himself may carry what Hyper knows of that one project, listed before it starts, with
   one key that takes all of it out, and keeps its conversation only if he chose so (spec 507, section 12). Not decided: whether such
