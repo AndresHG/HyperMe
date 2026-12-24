@@ -233,6 +233,8 @@ const MIGRATIONS: &[&str] = &[
         started_by     TEXT    NOT NULL,
         language       TEXT    NOT NULL,
         cleanup        TEXT    NOT NULL,
+        named_provider TEXT,
+        named_endpoint TEXT,
         title          TEXT,
         title_by       TEXT,
         reading        INTEGER,
