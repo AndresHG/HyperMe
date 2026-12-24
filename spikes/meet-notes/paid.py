@@ -629,7 +629,7 @@ def report():
     pct = lambda a, b: f"{100 * a / b:.0f}%" if b else "-"
     print("| Model | Meetings | Done | With no notes | Own to-dos found and given to him | Own found | All found | Lines shown | No match | On a trap | of it planted | Quote not in the text | Owner wrong | Date wrong | Day with no words for it | Sentences with no turn | Seconds a meeting, median / 90th | USD a meeting |\n|" + " --- |" * 18)
     for m in MODELS:
-        for title, run, ids in (("to measure", "T", MEASURE), ("all to judge", "J", JUDGE), ("the first 16", "J", OLD), ("the new ones", "J", [i for i in JUDGE if i not in OLD])):
+        for title, run, ids in (("to measure", "T", MEASURE), ("all to judge", "J", JUDGE), ("the first 16", "J", OLD), ("the new ones", "J", [i for i in JUDGE if i not in OLD]), ("of an hour", "J", [i for i in JUDGE if notes.load("keys", f"{i}.json")["minutes"] == 60])):
             metas = {i: x for i in ids if (x := meta(m, run, i))}
             if metas:
                 t, secs = score(m, run, list(metas)), [x["secs"] for x in metas.values()]
