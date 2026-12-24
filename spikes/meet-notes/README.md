@@ -78,6 +78,15 @@ The model lists corrections and code makes them (`clean.py`), so no word changes
 
 `clean-b` goes on. A cheap model mends the names on the invitation and little else; whether that is worth a request is a question for the paid part.
 
+## The paid part
+
+`run.sh`, which the owner starts in his own terminal: it says what it sends and costs, waits for "yes", asks for the two keys and runs alone. `run.sh dry` does the same against `stand_in.py`, with no key and no money.
+What it does and the rule that chooses are in [spec 1293](../../specs/1293-meetings/spec.md), 7.1; the code of both is `paid.py`, its tests `python3 -B -m unittest test_paid`.
+
+- `sent.sha256` holds the fingerprints of the texts, lists, places and prompts. If one changes, nothing is sent.
+- Answers, times and the count of the money stay in `~/.hyperme-meet-notes`, outside the repository.
+- `paid.py lines` writes the lines shown, mixed and with no model's name, for the sessions that name them. **Whoever tunes a prompt does not open that file.**
+
 ## The judging meetings, the free part
 
 On all 16, one run each: 161 items, 56 of them the user's own. Results and what they mean are in [the results page](../../docs/results/2026-12-24-meetings-slice-0.md). Who named the lines did not know who wrote them.

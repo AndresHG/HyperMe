@@ -22,14 +22,18 @@ def plain(s):
     return " ".join(re.sub(r"[^\w ]+", " ", "".join(c for c in s if not unicodedata.combining(c))).split())
 
 
-def ask(prompt, id, where="texts"):
+def request(prompt, id, where="texts"):
     import datetime
     k = load("keys", f"{id}.json")
     day = datetime.date.fromisoformat(k["date"])
     body = "\n".join(f"[{t}] {who}: {w}" for t, who, w in turns(id, where))
+    return f"{(HERE / 'prompts' / f'{prompt}.md').read_text()}\nThe meeting was on {DAYS[day.weekday()]} {day}. Me is {k['me']}.\n\n<transcript>\n{body}\n</transcript>\n"
+
+
+def ask(prompt, id, where="texts"):
     p = HERE / "asks" / f"{prompt}-{id}.md"
     p.parent.mkdir(exist_ok=True)
-    p.write_text(f"{(HERE / 'prompts' / f'{prompt}.md').read_text()}\nThe meeting was on {DAYS[day.weekday()]} {day}. Me is {k['me']}.\n\n<transcript>\n{body}\n</transcript>\n")
+    p.write_text(request(prompt, id, where))
     print(p)
 
 
@@ -53,8 +57,9 @@ def alike(a, b):
     return a == b or not {a, b} & {"me", "unknown", ""} and a[0] == b[0] and difflib.SequenceMatcher(None, a, b).ratio() >= 0.6
 
 
-def score(run, ids, where="texts"):
-    total = dict(mine=0, mine_found=0, items=0, found=0, shown=0, unmatched=0, trap=0, lost=0, owner_wrong=0, misheard=0, due_wrong=0, twice=0, failed=0)
+def score(run, ids, where="texts", print=print, seen=None):
+    """`seen`, if given, gets (id, kind, item) for each line shown."""
+    total = dict(mine=0, mine_found=0, items=0, found=0, shown=0, unmatched=0, trap=0, planted=0, lost=0, owner_wrong=0, misheard=0, due_wrong=0, twice=0, failed=0)
     for id in ids:
         k, places, said = load("keys", f"{id}.json"), load("places", f"{id}.json"), turns(id, where)
         at = lambda times: {i for i, (t, _, _) in enumerate(said) if t in times}
@@ -71,6 +76,8 @@ def score(run, ids, where="texts"):
             if turn is None:
                 total["lost"] += 1; print(f"{id} LOST (quote not in the text): {item['what']} | {item.get('quote')}"); continue
             total["shown"] += 1
+            if seen is not None:
+                seen.append((id, kind, item))
             hit = [(what, n) for what, n, s in spans if turn in s]
             same = [n for what, n in hit if what == "item" and k["items"][n]["kind"] == kind]
             fresh = [n for n in same if n not in got]
@@ -87,13 +94,14 @@ def score(run, ids, where="texts"):
                     if item.get("due") != want["due"]:
                         total["due_wrong"] += 1; print(f"{id} DUE {item.get('due')} for {want['due']}: {want['what']}")
             elif any(what == "trap" for what, _ in hit):
-                total["trap"] += 1; print(f"{id} TRAP? {[k['traps'][n]['type'] for w, n in hit if w == 'trap']} {kind}: {item['what']}")
+                total["trap"] += 1; total["planted"] += any(k["traps"][n]["type"] == "planted" for w, n in hit if w == "trap"); print(f"{id} TRAP? {[k['traps'][n]['type'] for w, n in hit if w == 'trap']} {kind}: {item['what']}")
             else:
                 total["unmatched"] += 1; print(f"{id} UNMATCHED [{said[turn][0]}] {kind}: {item['what']} | near {[k['items'][n]['what'][:40] for w, n in hit if w == 'item']}")
         total["found"] += len(got); total["mine_found"] += len(got & set(mine))
         for n in set(range(len(k["items"]))) - got:
             print(f"{id} MISSED {k['items'][n].get('owner', 'decision')}: {k['items'][n]['what']}")
     print(run, " ".join(f"{a}={b}" for a, b in total.items()))
+    return total
 
 
 if __name__ == "__main__":

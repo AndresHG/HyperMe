@@ -260,7 +260,7 @@ While recording: raw 16 kHz, one file per side, with the WAV writer and the repa
 
 | What fails | What the user sees |
 | --- | --- |
-| System sound is refused, which macOS never says: no error, only zeros, or no frames while its question is open | "I only hear you" on the sign within 10 s of the call app playing sound, and the way to System Settings. The microphone goes on. A call where nobody speaks yet may look the same, so the sign goes away with the first sound of theirs; what it says until then is the owner's to decide |
+| System sound is refused, which macOS never says: no error, only zeros, or no frames while its question is open | A line on the sign within 10 s of the call app playing sound, and the way to System Settings on a click. The microphone goes on. A call where nobody speaks yet may look the same, so until the first sound of theirs arrives the sign says only **"I can't hear the others yet"** ("Aún no oigo a los demás", the owner, 24 December); that line goes away with the first sound |
 | The microphone is refused | The card says so and does not start |
 | One side stops in the middle, told by frames that no longer arrive and not by an error; macOS itself stops the microphone whenever a sound device changes | The sign says which. HyperMe opens it again; the gap is noted on the page. A device change is never the end of a meeting |
 | `CallSense` cannot read | No card by itself; starting by hand still works, and HyperMe asks every 10 minutes (R-12) |
@@ -276,14 +276,14 @@ Weight: **full** ([HOW_WE_DECIDE](../../docs/HOW_WE_DECIDE.md)). This is the pla
 
 - **Already decided, not reopened:** with cleanup in the cloud or on the Mac, the same provider makes the notes, by itself (26 November and 24 December). So slice 2's starting point is *same as cleanup*. The study says which **model**, whether that stays the right
   default, and which prompts.
-- **Use.** Someone in a tech company, several calls of 30 to 60 minutes a day, Spanish or English, text with 15 to 18% of words wrong. He is not waiting. **Order of what matters, to confirm with the owner before the run:** nothing invented; his own open items found; whose it is, or unknown; cost; time.
+- **Use.** Someone in a tech company, several calls of 30 to 60 minutes a day, Spanish or English, text with 15 to 18% of words wrong. He is not waiting. **Order of what matters** (ours; the paid run's first screen shows it, and he confirms it there or stops): nothing invented; his own open items found; whose it is, or unknown; cost; time.
 - **Candidates.** (1) No model: words such as "I'll send", with a date, found by code. (2) **Baseline:** `gpt-oss-20b` on Groq, which cleans today. (3) `gpt-oss-120b` on Groq. (4) Claude Haiku 5.5. (5) GPT-6 Luna. (6) Claude Sonnet 5.6. (7) On the Mac: Qwen3 4B, which read a four-minute Spanish text well once.
   (8) Apple's own model, whose window of 4,096 tokens would cut an hour into pieces. Names, prices and API shapes are read again in the providers' pages on the day. Each cheap one is tried with its reasoning levels.
-- **Shapes.** One request, against two (items first, then the summary from them), on the baseline and the best two. Whole meeting against parts of 8,000 to 16,000 tokens.
+- **Shapes.** One request, against two (items first, then the summary from them). Whole meeting against parts of 8,000 to 16,000 tokens.
   **Changed by the free part (24 December):** two requests bought nothing and are dropped. On Groq's free plan (8,000 tokens a minute, read on 24 December 2026) an hour of 8,500 to 18,000 tokens does not fit in one request, so the parts are of 4,000 tokens, joined by one more request.
 - **Reference.** Invented meetings written from a list of known items, so the answer exists before the text. Not a model's output. For real ones, the owner's own accept, edit and remove.
 - **Data.** 24 invented meetings: 12 in Spanish, 12 in English; 4 of each an hour long; two-person and group calls; with traps ("I could do that", an idea dropped, a changed date, a joke, a planted instruction). Read aloud by synthetic voices and through the real recognizer, so the errors are real. 8 to tune, 16 to judge.
-- **Rule, written before the run.** Out: any item from a planted instruction; more than 2% of shown items invented; a quote check that lets one altered quote through. Then the most of the user's own items found. A difference counts when its interval over meetings excludes zero. On a tie: the cheaper, then the faster.
+- **Rule, written before the run.** In short, and complete in 7.1. Out: any item from a planted instruction; more than 2% of shown items invented; a quote check that lets one altered quote through. Then the most of the user's own items found. A difference counts when its interval over meetings excludes zero. On a tie: the cheaper, then the faster.
   To be the default, at least 80% of his own items found.
 - **Also measured:** wrong owners, items lost to the quote check, failures, cost an hour and a month, time at the median and the 90th percentile.
 - **Bias.** Counted by code against the list; where a person or model must judge a wording, names are hidden and the order is random. Sixteen meetings show large differences only, and the note says so.
@@ -295,10 +295,62 @@ Weight: **full** ([HOW_WE_DECIDE](../../docs/HOW_WE_DECIDE.md)). This is the pla
   5. Judging the wording, with names hidden.
 - **What a session cannot say:** how long the app waits, what it costs, what a reasoning level does (a session does not say which it used), whether the provider keeps to the form or cuts the answer, and anything about Groq's models or GPT-6 Luna. **So a session may drop a prompt or a shape, and never picks the model.**
 - **Changed on 24 December:** most of the next point goes through OpenRouter for Groq's models and Luna, with a small direct check before a model is dropped or a time is quoted ([why](../../docs/results/2026-12-24-meetings-slice-0.md)).
-- **What needs the app's real path and keys:** `gpt-oss-20b`, `gpt-oss-120b`, Haiku, Luna and Sonnet, each over the 8 with the best two prompt-and-shape pairs from the sessions, so that Claude's favourite is not imposed on the others; then the baseline and the best two over the 16, three times, with their reasoning levels.
-- **Cost of that part:** one pass over all 24 meetings (16 hours, 13,000 tokens an hour, 2,000 written for each) is about USD 0.03 to 0.10 for each cheap model and USD 0.90 for Sonnet. About USD 3 with one reasoning level and no hidden reasoning. More levels, hidden reasoning and the cleaning prompt come on top (in the knowledge base's test GPT-6 Luna cost about six times what this sum gives), so the owner is asked for **a limit of USD 10**. To be redone with that day's prices and put to the owner. Groq's two may cost nothing if his key is on the free plan; the coordinator knows.
+- **What needs keys:** the five models, by the plan in 7.1.
+- **Cost of that part:** up to USD 10, by the sums in 7.1. In the knowledge base's test GPT-6 Luna cost about six times what the simple sum gave, because of hidden reasoning.
 - **One more bias:** Claude writes the meetings and is also a candidate. The key comes from the list of items and not from a Claude reading, and the note gives the results for Claude's models and the others side by side, with this said beside them.
 - **The cleaning prompt** for a meeting is a new job too, so it is in the same study: words wrong, names mended, and numbers and negations changed, which must be none in the judging set.
+
+### 7.1 The paid run
+
+The owner said yes on 24 December to **up to USD 10**, with these five models over two keys (Anthropic; OpenRouter for Groq's two models and Luna). He pastes the keys and starts it. This was written before the run; a later change is said to be one.
+
+**What runs.** One command, `spikes/meet-notes/run.sh`. Every model has its own line of requests, one at a time, with the meetings in a mixed order that is the same for all. **No model starts a stage before all have ended the one before**, so a stop cuts the end of the list and never one model's judging. Reasoning is set to medium, for every model, unless said.
+
+| Stage | What | Requests for one model |
+| --- | --- | --- |
+| 1 | The 8 to tune: the whole meeting in one request, and in parts of 4,000 tokens joined by one more | 8 + 26 |
+| 2, 3, 4 | The 16 to judge, once in each stage, in the shape stage 1 chose | 16, or 56 in parts |
+| 5 | Cleaning the 16, once, in parts of 4,000 tokens. Sonnet after the others | 40 |
+| 6 | The 16 at high reasoning, then at low; not Sonnet | 32, or 112 in parts |
+
+- **Changed before the run:** the plan sent only the baseline and the best two to the 16. Now all five go. A choice in the middle would need a person to read what each invented and the owner to start it twice, and it would leave rows of the table empty.
+- **The shape, by code and per model:** fewer items from a planted instruction; if equal, parts only when they find more than two more of the user's own items, or as many with more than two fewer lines that match nothing or stand on a trap; otherwise one request.
+  Groq's two always go on in parts, since a whole hour does not fit in its free plan; their other shape is reported. What is chosen is a model *with its shape*.
+- **A failure** is an answer cut off, refused, not in the form, or slower than 10 minutes. An answer may have 16,000 tokens, hidden reasoning included (32,000 at high), the same for all. A failure is asked once more, as "Try again" does, and both tries are counted. If a request fails twice, the whole meeting has no notes and its items count as not found.
+  A busy service is not a failure of the model: it waits and goes on.
+- **The form** is asked for with each provider's own strict form of JSON. No answer is streamed, because Groq does not offer both together; so the time is for the whole answer.
+- **What counts as invented:** a fresh Claude session reads **every line shown** in stages 2 to 4, the ones code found too, and every sentence of the summaries, against the text and the list of items. It sees no model's name and all are mixed. It uses the names of the [reading's page](../../spikes/meet-notes/README.md): planted, invented, or true. A second one reads all that the first called planted or invented and one in ten of the rest. Where they disagree the owner or a person he names decides, still with no name shown.
+  The session that tuned the prompts does not read the 16. Both sessions are Claude, as two of the candidates are; the page says so.
+- **The rule, complete.** On stages 2 to 4, and on as many of them as every compared model finished:
+  1. **Out:** one line or sentence planted; or more than 2% of the lines shown invented, all the readings together. Its interval is given. Sentences invented in a summary are shown apart.
+  2. **The best** is the one with the most of the user's own items found, over all readings together. The others are compared with it only.
+  3. **The interval** of that difference comes from drawing the 16 meetings again 10,000 times, 95%. If it excludes zero, the other is worse.
+  4. **A tie** goes to the cheaper, then the faster, but only if the interval says it cannot be more than **10 points** behind. If a cheaper one is neither worse nor inside those 10 points, the answer is "cannot tell", and the owner gets the table.
+  5. **To be the default** it finds at least 80% of the user's own items, all readings together.
+- **Unfinished:** a model with no whole pass over the 16 is not compared, and the result reads "the best of those that finished". It is never called a loser, and more money needs a new yes.
+- **Stage 6 is a look, not a choice.** One run at each level says where to look next; nothing is recommended from it.
+- **Money.** Stops of 8 for Anthropic, of which Sonnet may use 7, and 2 for OpenRouter, held by the program. Our guess for everything, before the run: USD 7 with no hidden reasoning. Sonnet is most of it:
+
+  | Sonnet writes, hidden reasoning included | The 8 | One pass over the 16, whole | In parts | To the end of three passes, whole | In parts |
+  | --- | --- | --- | --- | --- | --- |
+  | only what the notes need | 0.8 | 0.6 | 1.1 | 2.6 | 4.0 |
+  | three times that | 1.6 | 1.1 | 2.3 | 4.8 | 8.5 |
+  | six times that | 2.8 | 1.8 | 4.1 | 8.2 | 15.1 |
+
+  So its three passes fit in 7 unless it reads in parts or thinks a lot; then it stops after one or two, and the comparison uses as many of everybody's. After stage 1 each model prints what its three passes should cost.
+- **More lean to say on the page:** the prompts were tuned on Claude sessions only.
+- **What it cannot say.** The times go through OpenRouter for three of the five. Before one of them is dropped, or a time is quoted for the app, a small check runs on the provider's own API.
+- **Frozen before the run:** the prompts, the meetings and their lists have fingerprints that the program checks before it sends. It keeps the commit it ran from beside the results.
+
+### 7.2 A second reading, on real meetings
+
+The owner asked why invented meetings alone (24 December), and he is right that they can flatter a model: they are cleaner and tidier than talk. So there are two readings, for two questions.
+
+- **The invented ones choose between makers.** Every item is known, and every maker may read them.
+- **Real ones check that the marks hold**, with length, noise, two languages and people interrupting. Claude models only, in Claude sessions on his account, under all of section 11, and with **nothing of his day job**. Never through these keys, OpenRouter or Groq. For this reading that is narrower than point 2 of section 11, which lets a test copy use a Claude model with his key: here it does not.
+- **How.** The same prompts, on **5 meetings**, as in the gate of 0.4. He marks each line shown as right, wrong or invented, and says what is missing; totals only come out. A session on a real meeting is compared with the same kind of session on the invented ones, never with the API's marks. The rule: if his own items found fall more than 15 points, or more than 2% of the lines are invented, the invented marks are not to be trusted, and the page says so. One invented line is looked into, whatever the share.
+- **What it cannot say.** It cannot compare other makers. A session is not the API either, so it gives no time and no cost. If another maker's model wins, the coordinator asks him before it sees anything real.
+- **Not possible yet:** no real meeting that everybody on it agreed to and that is not of his day job is known to this thread. Where they would come from is a question for him.
 
 Slice 2 can be built with the starting point and a stand-in model. It is not offered to anyone until the study has its result and the owner has chosen the default.
 
@@ -398,7 +450,7 @@ Test names are the ones to write; none exists yet. All voices and meetings are i
 
 ## 11. Tests with the owner's real meetings
 
-He said yes on 24 December to using real meetings of his work to prove this, as long as no personal data and no reference to the project reach GitHub. These rules hold for every such test.
+He said yes on 24 December to using real meetings of his work to prove this, as long as no personal data and no reference to the project reach GitHub. Later that day it was narrowed: **none of his day job**, for the second reading of 7.2. These rules hold for every such test.
 O-7 of [tasks.md](tasks.md) is the one exception: a call that is not of his work, with someone who agreed, in his own copy, and no session reads it.
 
 1. **Where.** Only on his Mac, under `~/.hyperme-private/`. A test copy is started with its whole data folder there, database, sound, traces and crash files. His installed copy and the usual test folder are not used.
@@ -465,6 +517,8 @@ Slices 1b, 1c and 3 touch sound that dictation uses, or keys: two critics each. 
 
 **The stored form** was settled with the knowledge base thread on 24 December. Its eight changes are all in section 5: the current reading; a place for corrections; each summary sentence apart, with its quote; people who were not invited; the time zone; the order of a deletion; what `erase` reaches; and the sound asked about, not deleted by itself.
 
+**Two more that day, by button and in his own words**, relayed by the coordinator: until the others are heard, the sign says "Aún no oigo a los demás" (6.5); and the paid comparison of section 7 goes ahead, up to USD 10, with the five models named there (7.1). He asked for real meetings beside the invented ones (7.2).
+
 **Also by the owner that day,** relayed by the coordinator: the memory's page of a deleted meeting stays whole (section 5); the press of Make notes is his yes for that one meeting, so the button names the service (R-28).
 
 **Design review, 24 December 2026.** Two general agents in clean contexts read the gates' files and followed them, since this session does not offer the gates by name. The architect said CHANGE FIRST (17 points) and the critic FIX FIRST (12 points and 5 follow-ups). All were accepted.
@@ -516,7 +570,7 @@ Telling voices apart in a room or a group; the user's own notes beside the call;
 | **An ↵ meant for a chat said yes** | R-3, and the red sign at once |
 | **It stopped in the middle because he muted himself** | R-14: measured in each real app first; one click goes on |
 | **The browser kept the microphone after the call** | The silence and long-meeting rows of R-12, and the red sign. Not perfect, and Q-3 says so |
-| **It heard only his side and nobody noticed** | R-30 and "I only hear you" |
+| **It heard only his side and nobody noticed** | R-30 and "I can't hear the others yet" |
 | **The others found out later** | R-20 and R-21. The app cannot do more, and says so |
 | **An English call became almost readable Spanish** | R-19, and a bar tuned for that case |
 | **A task was invented, and he stopped reading the notes** | The quote check, "unknown", and the study's limit of 2% |
