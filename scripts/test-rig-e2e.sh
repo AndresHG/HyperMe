@@ -100,6 +100,63 @@ else
   fail "a_dictation_reaches_history needs both the store and the History page (store only: $(half in_history_db); page only: $(half on_history))"
 fi
 
+# #1224 AC-7: the microphone's kind passes as one of its five words, beside the first sample's age
+# and nothing else; a name in its place, a field too many, `unknown`, no kind, no span, or a good
+# span beside a bad one is red.
+if command -v sqlite3 > /dev/null; then
+  good='{"first_sample_ago_us":21000,"input":"virtual"}'
+  named='{"first_sample_ago_us":21000,"input":"Desk microphone"}'
+  kinds=$(
+    for spans in "('mic_start', '$good')" \
+      "('mic_start', '$named')" \
+      "('mic_start', '{\"first_sample_ago_us\":21000,\"input\":\"usb\",\"name\":\"Desk microphone\"}')" \
+      "('mic_start', '{\"first_sample_ago_us\":21000,\"input\":\"unknown\"}')" \
+      "('mic_start', '{\"first_sample_ago_us\":21000}')" \
+      "('capture', '{}')" \
+      "('mic_start', '$good'), ('mic_start', '$named')"; do
+      (
+        setup mic-kind > /dev/null
+        rm -f "$work/data/history/history.sqlite3"
+        sqlite3 "$work/data/history/history.sqlite3" "CREATE TABLE span (name TEXT, fields TEXT);
+          INSERT INTO span VALUES $spans;"
+        if microphone_traced; then printf y; else printf n; fi
+      )
+    done
+  )
+  if [ "$kinds" = ynnnnnn ]; then
+    pass "the microphone's kind is one of five words, never a name"
+  else
+    fail "the microphone's kind is one of five words, never a name (got $kinds, expected ynnnnnn)"
+  fi
+fi
+
+# #1224 AC-10: a wait of 0 or more passes; none, a word, one over 5 s, no dictation, or a good one
+# beside a dictation with none is red.
+if command -v sqlite3 > /dev/null; then
+  waits=$(
+    for spans in "('dictation', '{\"press_wait_us\":0}')" \
+      "('dictation', '{\"press_wait_us\":1700}')" \
+      "('dictation', '{}')" \
+      "('dictation', '{\"press_wait_us\":\"1700\"}')" \
+      "('dictation', '{\"press_wait_us\":5000001}')" \
+      "('capture', '{\"press_wait_us\":1700}')" \
+      "('dictation', '{\"press_wait_us\":1700}'), ('dictation', '{}')"; do
+      (
+        setup press-wait > /dev/null
+        rm -f "$work/data/history/history.sqlite3"
+        sqlite3 "$work/data/history/history.sqlite3" "CREATE TABLE span (name TEXT, fields TEXT);
+          INSERT INTO span VALUES $spans;"
+        if press_traced; then printf y; else printf n; fi
+      )
+    done
+  )
+  if [ "$waits" = yynnnnn ]; then
+    pass "every dictation says how long its press waited"
+  else
+    fail "every dictation says how long its press waited (got $waits, expected yynnnnn)"
+  fi
+fi
+
 if command -v sqlite3 > /dev/null; then
   verdicts=$(
     setup store > /dev/null

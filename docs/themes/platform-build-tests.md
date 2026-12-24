@@ -62,7 +62,8 @@ of a public release ([RELEASING.md](../RELEASING.md)); this file links to both.
   "A": a nightly cloud check every night once built; a nightly job on his Mac reading the timing
   log, with both tables published; a red report opens a public issue with speeds and percentages only (his
   words in [section 12](../../specs/671-test-rig/spec.md)). Slices 0 and 1 are merged; 1b,
-  2, 3 and 5 are in 0.3.1 (above); 2b, 4 and 6 to 8 are not started and not in 0.3.1.
+  2, 3 and 5 are in 0.3.1 (above); 2b, 4 and 6 to 8 were not in 0.3.1; of them, 2b's field is built (#1224) and its report per kind is
+  left (#860).
 - Spec 671's CI guards ([#702](https://github.com/AndresHG/hyperme/issues/702)): both Rust
   jobs time the replay suite after the build (`scripts/replay-suite.sh`, under 10 s, AC-5); the
   macOS job builds the app with the release's features and checks its symbols
@@ -214,6 +215,18 @@ of a public release ([RELEASING.md](../RELEASING.md)); this file links to both.
   there is checked with no change to the workflow), runs on a change to `rig/google/**`, and keeps
   the Google stand-in's record and the packet capture (#999; `scripts/test-e2e-workflow.sh` runs the
   step itself against a stand-in).
+- A pull request in draft starts no Mac job, hosted or on the owner's Mac (#1240, 22 December
+  2026: hosted Macs were short, 19 jobs cancelled that day without one). Its Linux jobs and scans
+  run, and its `CI gate` is always red: it says the Mac jobs have not run. "Ready for review"
+  starts the full set on that head; re-running the draft's run does not, because a re-run keeps
+  the old event, and it would cancel the ready run of that workflow: only CI has a gate that shows
+  it. Work that is still being pushed to stays in draft; a label or a run by hand
+  starts its Mac on a draft as on any other. `scripts/ci-wiring.sh` holds a new workflow to it: a
+  Mac job on pull requests needs `if: github.event.pull_request.draft != true` and the types
+  `[opened, synchronize, reopened, ready_for_review]`, never `converted_to_draft`, whose run would
+  cancel the one under way.
+  The check reads the workflows with a YAML parser (Ruby's, then jq): two reviews found ordinary
+  layouts that a reader made of patterns let through.
 - 0.3.0 was published on 9 December 2026 from 1ad7d11, after the owner's re-check of that build
   passed. What was left of the milestone moved to 0.3.1, among it the quarantine's gaps
   (#731 to #734).
@@ -590,11 +603,23 @@ without the soak; a check red then ok is "unreliable" (the run stays green and t
 the tracking issue), red twice is a red night. `live-report.yml`, the only part that may write
 (issues), opens, adds to or closes "Nightly rig is red" for scheduled runs of `master`; R-3 and the
 morning report read `live.yml` from `scripts/nightly-jobs.txt`, red until its first night. A
-quarantined live check is a line `live live <check> …` in `.config/quarantine.txt`. Cost cap 0
+quarantined live check is a line `live live <check> …` in `.config/quarantine.txt`. It
+can turn the job green, not the report the version gate reads: while that check is red or not
+measured, the report ends with an exit other than 0 and every step tagged `live` fails. When it is
+the only red one there is no second try either, and a step on the quarantined check itself is "not
+run" even when it passes (tried on 23 December 2026). Cost cap 0
 USD still. See [design.md 9.2](../../specs/671-test-rig/design.md), with the fixed waits.
+In the first seconds of a start the left button can stay down after a posted click (#1221, cause
+not known): run 2d clicks the fixture once at that moment and the report says how it ended, and
+runs 2b to 2f wait 20 s before their first click of a check. A check that is not green after
+a click that left the button down says `#1221`; the click is not sent again.
 A hand start without the soak (`--no-soak`) ends its report `# exit 0` when every check it ran
 is ok: soak, idle and budgets stay `# SKIP` (not run, never passed) and do not turn the exit line
 red, so the version gate's R-1 can read its live steps (issue 1156).
+- **What is on top comes from the on-screen window list only** (#1244): macOS gives that one front
+  to back; `.optionAll` has no order. `rig-windows list` prints the on-screen windows first, and
+  `window_at` passes over the Dock's full-screen window and the pointer's. A gesture check must hold
+  at any hour: on workdays the morning card rises from 06:00, and Calendar's window ends at 24:00 from 17:00.
 
 **Checks added red** (spec 1049 slice 1, approved by the coordinator on 18 December 2026): a live
 or end to end check may join before the code it checks, failing. It then also goes on
@@ -909,8 +934,8 @@ merges ([CLEANUP.md](../CLEANUP.md)).
 - Whether a command's card must still appear within 1.0 s at the median and 1.5 s for the
   slowest one in ten (spec 27 AC-15), now that the owner put accuracy before speed for commands
   on 5 December: decision card [#862](https://github.com/AndresHG/hyperme/issues/862), default
-  the 1.0 s / 1.5 s line, red until met. Key-down per kind of input waits on spec 671 slice 2b
-  (AC-18), which puts the kind on the trace ([#860](https://github.com/AndresHG/hyperme/issues/860)).
+  the 1.0 s / 1.5 s line, red until met. Key-down per kind of input: the trace has the kind
+  since #1224 (`mic_start.input`, spec 671 AC-18); the report per kind is left ([#860](https://github.com/AndresHG/hyperme/issues/860)).
 - `scripts/test-hands-on.sh` is not yet run by CI: `ci.yml` has one writer in the test-system
   version (T-2), asked to add `shellcheck scripts/hands-on.sh scripts/test-hands-on.sh` and
   `sh scripts/test-hands-on.sh` beside the ledger's step. What only the real Mac shows (the

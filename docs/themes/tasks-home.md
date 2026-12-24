@@ -67,6 +67,21 @@ the Commands page's content ([commands-router.md](commands-router.md)), and the 
   ask (Linear's turns from teal to the label colour; its row keeps the teal tint), 12 points wide
   as the mail icon. The owner accepted the word ("Open", the tooltip "Open in GitHub" or "Open in
   Linear") and the marks as proposed, "Sí, así vale" (20 December 2026, through the coordinator).
+- Alerts and "Remind me later" (owner, 23 December 2026, by button, "Sí a las seis";
+  [spec 1291](../../specs/1291-alerts/spec.md), approved, no slice built yet;
+  [#1291](https://github.com/AndresHG/hyperme/issues/1291)):
+  - a to-do with a time alerts 10 minutes before, and again at its time if the first got no answer;
+  - Later opens the times to put it off, and Esc closes that alert;
+  - meetings alert when Google Calendar's reminders say, and 2 minutes before;
+  - what came due with the Mac closed comes together on return;
+  - in a call to-dos wait and meetings do not;
+  - "for Thursday", with no hour, alerts at 9:00.
+
+  Put-off to-dos sit below the active ones with a small separation and no sections. An alert is
+  always Hyper's own, never a macOS notification. How it looks and moves is
+  [spec 1276](../../specs/1276-hyper-moves/spec.md). Taken in the spec and not named in the
+  question he answered, so his to overrule: no sound, declined events stay silent, "Remind me
+  later" replaces Tomorrow, and a meeting about to start passes a Draft left alone (section 11).
 
 ## Rules
 
@@ -92,6 +107,15 @@ the Commands page's content ([commands-router.md](commands-router.md)), and the 
 - An issue row's link comes from `RowLabels` too (`LineRow.link`, `issue_link`): only a pull with
   `into = "issues"` and only `https://`. Its command (`tasks_open_issue`) takes the task's id and
   reads the link from the store, never from the page, as Reply does (#1167).
+- History's list (`HistoryList.svelte`) keeps a scroll cheap
+  ([#1191](https://github.com/AndresHG/hyperme/issues/1191)): the viewport is read at most once a
+  frame; the day cards are built when the items change and each day's label is formatted once,
+  never when a row is measured; the rows in view come from a binary search over their tops; a row
+  above the viewport whose measured height differs from its estimate scrolls by the difference, so
+  what is in view stays put (a small jump that comes back is left on a fast flick up, #1273); rows
+  sit on a `translateY`. Page checks count the reads and labels
+  (`history-scroll-*`), and a real trackpad flick runs it nightly (`live::history_flick_keeps_place`,
+  `scripts/rig-live.sh` run 2f); keep them when changing the list.
 - Home's reports to Rust that a later decision reads (`home_draft_changed`, which Quit reads)
   are synchronous commands, so they land in the order sent; an async one can land late
   ([#634](https://github.com/AndresHG/hyperme/issues/634)).
@@ -109,6 +133,9 @@ the Commands page's content ([commands-router.md](commands-router.md)), and the 
 
 ## Open questions
 
+- Alerts (spec 1291), to prove while building: Google's reminders have not been seen in a real
+  `list_events` answer (slice 6 looks first), and which macOS version tells which app is using the
+  microphone (slice 8).
 - State on 9 December 2026, after 0.3.0 was published: #400, #374, #634 and #740 are in the 0.3.1
   milestone; #490, #228 and #349 have no milestone.
 - Quit during a slow ⌘↵ save shows nothing until the save lands (PR 632's choice); whether to
@@ -133,6 +160,7 @@ the Commands page's content ([commands-router.md](commands-router.md)), and the 
 
 - Specs: [92 daily tasks](../../specs/92-daily-tasks/spec.md),
   [98 Home and History](../../specs/98-home-window/spec.md),
+  [1291 alerts and Remind me later](../../specs/1291-alerts/spec.md),
   [200 diagnostics](../../specs/200-diagnostics/spec.md),
   [235 Insights](../../specs/235-insights/spec.md), [271 Chat](../../specs/271-chat/spec.md).
 - [UX.md](../UX.md), "Home"; research:

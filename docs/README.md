@@ -131,9 +131,15 @@ Numbers from measurements are in `docs/results/`.
 - `docs/research/2026-12-18-command-stage-split.md`: how to split command stages 2 and 3, and which model runs commands
 - `docs/research/2026-12-19-openrouter-models.md`: commands and cleanup on OpenRouter: eight cheap models against Haiku and Groq
 - `docs/research/2026-12-22-mic-start.md`: opening the microphone sooner: where the time goes and what can be done, 22 December 2026
+- `docs/research/2026-12-23-everyday-experience.md`: what would make HyperMe part of every day: a day with it as it is, what the field shows, and a ranked shortlist (research only, nothing decided, shelved), 23 December 2026
+- `docs/research/2026-12-23-hyper-animations.md`: Hyper's animations: what there is, what other companions do, and what keeps movement from tiring
+- `docs/research/2026-12-23-mobile.md`: HyperMe on a phone: the moments, what the phone allows, the shapes compared and how it would be built (research only, nothing decided, shelved), 23 December 2026
 - `specs/1037-commands-model/spec.md`: Commands on their own model: a measured split per model, and an automatic default
 - `specs/1049-quick-panel-native/spec.md`: The quick panel in native Swift, moving with Hyper
 - `specs/1192-pill-motion/spec.md`: The pill moves in and out, in one step, from Hyper's side (issue 1192)
+- `specs/1276-hyper-moves/spec.md`: Hyper's moves and its speech bubble (issue 1276)
+- `specs/1291-alerts/spec.md`: Alerts and "Remind me later" (issue 1291)
+- `specs/1293-meetings/spec.md`: Meetings: transcribe a call on the Mac, with notes, decisions and to-dos (issue 1293)
 - `specs/567-choices/spec.md`: Choices: pick one of a fixed set, with a confidence score, first for routing voice commands
 - `specs/577-draft-in-sheet/spec.md`: Mail Draft in the quick-sheet panel beside Hyper
 - `specs/97-google-connectors/spec.md`: Google account (Calendar and Gmail) and the Connectors settings

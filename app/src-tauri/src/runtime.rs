@@ -756,10 +756,12 @@ async fn press_keys(events: mpsc::Sender<Event>, presses: Vec<(Duration, Duratio
     let started = tokio::time::Instant::now();
     for (at, hold) in presses {
         tokio::time::sleep_until(started + at).await;
+        let pressed = std::time::Instant::now();
         if mark {
             hyperme_platform::perf_marks::mark("press");
         }
         let _ = events.send(Event::KeyDown).await;
+        let _ = events.send(Event::PressedAt(pressed)).await;
         tokio::time::sleep(hold).await;
         let _ = events.send(Event::KeyUp).await;
     }
@@ -4977,6 +4979,9 @@ mod tests {
             (Event::CommandKeyDown, true)
         );
         assert_eq!(command_key_event(Event::KeyUp), (Event::KeyUp, false));
+        // #1224 AC-10: the command key's press time reaches the engine as the dictation key's.
+        let pressed = Event::PressedAt(std::time::Instant::now());
+        assert_eq!(command_key_event(pressed.clone()), (pressed, false));
     }
 
     /// T-11 AC-3 (#836 item 3, spec 577 R-15c, W2): as a command's card is armed, the result of
