@@ -376,7 +376,8 @@ pub struct ByHand {
     pub struck: Vec<String>,
     /// Facts whose line is gone while a page is unsure, or is still in a file where no fact is
     /// read: nested, in a block of code, under a heading of the user's. They are not deleted: the
-    /// caller keeps them known, and in no request, until they are back or gone.
+    /// caller keeps their lines known on each page where they are not read now, and in no request
+    /// when that is their home, until they are back or gone.
     pub held: Vec<String>,
     /// Facts whose copies now say different things. Both stay, and Learned asks which is right.
     pub differ: Vec<String>,

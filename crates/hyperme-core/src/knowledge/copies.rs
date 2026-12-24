@@ -25,28 +25,31 @@ pub struct Place {
 /// part of a name or one that sounds alike: a link is written, not said.
 #[derive(Debug, Default)]
 pub struct Names {
-    files: HashMap<String, Vec<Place>>,
-    aliases: HashMap<String, Vec<Place>>,
+    /// `None` is a page no line goes to: a meeting's, or one that cannot be read now. Its name is
+    /// still its own, and a link to it never falls to somebody else.
+    files: HashMap<String, Vec<Option<Place>>>,
+    aliases: HashMap<String, Vec<Option<Place>>>,
+    /// Some page's other names are not known.
+    unread: bool,
 }
 
 impl Names {
-    /// A meeting's page is where its facts were born, and is written by the part that reads it.
-    pub fn add(&mut self, path: &str, header: &Header) {
-        if header.kind == Kind::Meeting {
-            return;
-        }
-        let place = Place {
-            page: header.id.clone(),
+    /// Every page of the folder, with no header when it cannot be read. A meeting's page is where its
+    /// facts were born, and is written by the part that reads it.
+    pub fn add(&mut self, path: &str, header: Option<&Header>) {
+        self.unread |= header.is_none();
+        let place = header.filter(|h| h.kind != Kind::Meeting).map(|h| Place {
+            page: h.id.clone(),
             path: path.to_owned(),
-        };
-        let add = |all: &mut HashMap<String, Vec<Place>>, name: &str| {
+        });
+        let add = |all: &mut HashMap<String, Vec<Option<Place>>>, name: &str| {
             let all = all.entry(fingerprint(name)).or_default();
             if !all.contains(&place) {
                 all.push(place.clone());
             }
         };
         add(&mut self.files, file(path));
-        for name in header.aliases.as_slice() {
+        for name in header.iter().flat_map(|h| h.aliases.as_slice()) {
             add(&mut self.aliases, name);
         }
     }
@@ -54,30 +57,39 @@ impl Names {
     pub fn of(pages: &[Page<'_>]) -> Self {
         let mut names = Self::default();
         for page in pages {
-            if let Ok(header) = page::header(page.text) {
-                names.add(page.path, &header);
-            }
+            names.add(page.path, page::header(page.text).ok().as_ref());
         }
         names
     }
 
     /// The page of `Acme`, `Acme|them`, `Acme#Now` or `organisations/Acme`. With two that have the
-    /// name it is nobody's: a line on the wrong page is worse than none.
+    /// name it is nobody's: a line on the wrong page is worse than none. Nor is another name sure
+    /// while some page cannot be read, which may have it too.
     fn place(&self, link: &str) -> Option<&Place> {
         let whole = link.split('|').next().unwrap_or(link);
-        let named = |name: &str| {
-            let name = fingerprint(name);
-            let all = self.files.get(&name).or_else(|| self.aliases.get(&name))?;
-            Some(match all.as_slice() {
-                [one] => Some(one),
-                _ => None,
-            })
-        };
         let page = whole.split('#').next().unwrap_or(whole);
-        [whole, page, file(page)]
-            .into_iter()
-            .filter(|name| name.contains(char::is_alphanumeric))
-            .find_map(named)?
+        for name in [whole, page] {
+            let key = fingerprint(name);
+            let all = match (self.files.get(&key), self.aliases.get(&key)) {
+                (Some(files), _) => files,
+                (None, Some(others)) if !self.unread => others,
+                (None, Some(_)) => return None,
+                (None, None) => continue,
+            };
+            return match all.as_slice() {
+                [Some(one)] => Some(one),
+                _ => None,
+            };
+        }
+        // With its folder: that folder's, and no other.
+        let (_, name) = page.rsplit_once('/')?;
+        let all = self.files.get(&fingerprint(name))?;
+        let there = |p: &&Place| {
+            let path = p.path.strip_suffix(".md").unwrap_or(&p.path);
+            fingerprint(path) == fingerprint(page)
+        };
+        let mut all = all.iter().flatten().filter(there);
+        all.next().filter(|_| all.next().is_none())
     }
 
     /// The pages a fact's words link to, each once.
@@ -217,12 +229,13 @@ fn follow(
     asks
 }
 
-/// Adds to a change of facts at home (told, replaced, struck) what it does to their lines on other
-/// pages, so that all of it is one change with one Undo. `pages` has every other page with a line
-/// of one of those facts. Gives the facts with a line that says something else, for Learned to ask.
+/// Adds to a change of facts at home (told, replaced, struck, or one of those undone) what it does to
+/// their lines on other pages, so that all of it is one change with one Undo. `pages` has every other
+/// page with a line of one of those facts. Gives the facts with a line that says something else, or
+/// where no fact is read, for Learned to ask.
 pub fn spread(change: &mut Change, pages: &[Page<'_>], names: &Names) -> Vec<String> {
     let mut facts: Vec<&str> = Vec::new();
-    for edit in &change.edits {
+    for edit in change.edits.iter().filter(|e| at_home(e)) {
         if !facts.contains(&edit.edit.fact.as_str()) {
             facts.push(&edit.edit.fact);
         }
@@ -231,27 +244,39 @@ pub fn spread(change: &mut Change, pages: &[Page<'_>], names: &Names) -> Vec<Str
     let mut differ = Vec::new();
     for id in facts {
         let own = || change.edits.iter().filter(|e| e.edit.fact == id);
-        let homes: Vec<_> = own().map(|e| e.page.as_str()).collect();
+        let homes: Vec<_> = own()
+            .filter(|e| at_home(e))
+            .map(|e| e.page.as_str())
+            .collect();
         let now = |placed: &Option<Placed>| {
             let now = placed.as_ref().filter(|p| p.section == Section::Now);
             now.and_then(|p| Fact::read(&p.line))
         };
-        let old = own().next().and_then(|e| now(&e.edit.from));
-        let new = own().next_back().and_then(|e| now(&e.edit.to));
-        let others = pages.iter().filter(|p| !homes.contains(&p.id));
-        let lines: Vec<_> = others.flat_map(|p| on(p, id)).collect();
+        let old = own().find_map(|e| now(&e.edit.from));
+        let new = own().filter_map(|e| now(&e.edit.to)).next_back();
+        // What the change does to a page already stands.
+        let mut not_on: Vec<_> = own().map(|e| e.page.as_str()).collect();
+        let others: Vec<_> = pages.iter().filter(|p| !not_on.contains(&p.id)).collect();
+        let mut lines: Vec<_> = others.iter().flat_map(|p| on(p, id)).collect();
+        let hidden =
+            |p: &&&Page<'_>| page::names_fact(p.text, id) && !lines.iter().any(|l| l.page == p.id);
+        let hidden: Vec<_> = others.iter().filter(hidden).map(|p| p.id).collect();
         // What is past on another page is that page's.
-        let lines = lines
-            .iter()
-            .filter(|l| l.placed.section != Section::History);
-        let lines: Vec<_> = lines.collect();
+        lines.retain(|l| l.placed.section != Section::History);
+        let lines: Vec<_> = lines.iter().collect();
         let both = (old.as_ref(), new.as_ref());
-        if follow(names, both, &[], &homes, &lines, &[], &mut more) {
+        not_on.extend(&hidden);
+        if follow(names, both, &[], &homes, &lines, &not_on, &mut more) || !hidden.is_empty() {
             differ.push(id.to_owned());
         }
     }
     change.edits.extend(more);
     differ
+}
+
+fn at_home(edit: &PageEdit) -> bool {
+    let mut places = edit.edit.from.iter().chain(&edit.edit.to);
+    places.any(|p| p.section != Section::Others)
 }
 
 /// The lines of a fact on a page.
@@ -283,15 +308,13 @@ pub fn first(pages: &[Page<'_>], at: &str) -> Change {
         ..Change::default()
     };
     let known: Vec<_> = pages.iter().map(|p| page::known(p.text)).collect();
-    let mut there: HashSet<(&str, String)> = HashSet::new();
-    for (page, facts) in pages.iter().zip(&known) {
-        there.extend(facts.iter().map(|(id, _)| (page.id, id.clone())));
-    }
+    let mut there: HashSet<(&str, &str)> = HashSet::new();
     for (id, placed) in known.iter().flatten() {
         let fact = Fact::read(&placed.line).filter(|_| placed.section == Section::Now);
         for place in fact.iter().flat_map(|f| names.linked(f)) {
-            let page = pages.iter().find(|p| p.id == place.page);
-            if let Some(page) = page.filter(|p| there.insert((p.id, id.clone()))) {
+            let page = pages.iter().find(|p| p.path == place.path);
+            let page = page.filter(|p| !page::names_fact(p.text, id));
+            if let Some(page) = page.filter(|p| there.insert((p.path, id))) {
                 let to = fact.as_ref().and_then(|f| f.placed(Section::Others));
                 change.edits.push(page.edit(id, None, to));
             }
@@ -457,12 +480,25 @@ pub fn by_hand(
             .filter(|(b, _, _)| b.now == Now::Read && !lines.iter().any(|l| l.page == b.page))
             .map(|(b, _, _)| b.page)
             .collect();
-        if !touched && gone.is_empty() {
+        // Still in the file where no fact is read, under a heading they changed or in a block of
+        // code: not deleted.
+        let hidden: Vec<&str> = pages
+            .iter()
+            .filter(|p| gone.contains(&p.id) && page::names_fact(p.text, id))
+            .map(|p| p.id)
+            .collect();
+        if !hidden.is_empty() && !done.held.iter().any(|held| held == id) {
+            done.held.push(id.to_owned());
+        }
+        if !touched && gone.len() == hidden.len() {
             continue;
         }
         let at_home: Vec<_> = lines.iter().filter(|l| l.is_home()).collect();
         let others: Vec<_> = lines.iter().filter(|l| !l.is_home()).collect();
-        if at_home.is_empty() && (unsure || done.held.iter().any(|held| held == id)) {
+        let hidden_home = was
+            .iter()
+            .any(|(b, _, p)| p.section != Section::Others && hidden.contains(&b.page));
+        if at_home.is_empty() && (unsure || hidden_home) {
             if !changed.is_empty() {
                 done.differ.push(id.to_owned());
             }
@@ -483,6 +519,10 @@ pub fn by_hand(
 
         if at_home.is_empty() {
             if old.is_none() {
+                // Its home was not given. A line nobody knew is of no fact we know.
+                if !was.is_empty() {
+                    done.differ.push(id.to_owned());
+                }
                 continue;
             }
             // Gone from its home: it was moved if the user wrote it on another page, or changed the
@@ -491,6 +531,15 @@ pub fn by_hand(
                 .iter()
                 .find(|l| changed.iter().any(|c| std::ptr::eq(*c, **l)))
                 .or_else(|| others.iter().find(|l| l.read && was_on(l).is_none()));
+            // Notes of theirs under it would be left under another fact.
+            let noted = |l: &&&&Here<'_>| {
+                let page = pages.iter().find(|p| p.id == l.page);
+                page.is_some_and(|p| page::has_notes(p.text, &l.placed))
+            };
+            if moved.as_ref().filter(noted).is_some() {
+                done.differ.push(id.to_owned());
+                continue;
+            }
             let new = moved.map(|line| Fact {
                 private,
                 told: line.fact.told || !in_step(&line.fact),
@@ -546,6 +595,7 @@ pub fn by_hand(
             .filter(|page| {
                 let copy = |p: &Placed| p.section == Section::Others;
                 was.iter().any(|(b, _, p)| b.page == *page && copy(p))
+                    && !hidden.contains(page)
                     && !unclear.contains(&(*page, id.to_owned()))
             })
             .collect();

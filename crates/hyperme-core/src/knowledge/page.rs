@@ -347,11 +347,29 @@ fn lists(text: &str) -> Vec<(Option<String>, Placed)> {
 /// Whether a fact's line is still in the file with words of its own, where it is not read as one.
 /// The one from another page is: it says nothing of whether the fact is still at home.
 pub fn still_has(text: &str, id: &str) -> bool {
-    let mark = format!("^{id}");
     let copy = |l: &Line<'_>| l.section == Some(Section::Others) && bare(l.text).starts_with("- ");
-    lines(text).iter().filter(|l| !copy(l)).any(|line| {
-        let words = line.text.split_once(&mark).map(|(words, _)| words);
-        words.is_some_and(|w| w.contains(char::is_alphanumeric))
+    let all = lines(text);
+    all.iter().any(|l| !copy(l) && says(l.text, id))
+}
+
+/// Whether any line of the page has this id after words, wherever it is.
+pub fn names_fact(text: &str, id: &str) -> bool {
+    text.lines().any(|line| says(line, id))
+}
+
+fn says(line: &str, id: &str) -> bool {
+    let words = line.split_once(&format!("^{id}")).map(|(words, _)| words);
+    words.is_some_and(|w| w.contains(char::is_alphanumeric))
+}
+
+/// Whether the line at `placed` has lines of the user's under it, further in: without it they would
+/// be under another fact.
+pub fn has_notes(text: &str, placed: &Placed) -> bool {
+    let all = lines(text);
+    let is = |l: &Line<'_>| l.section == Some(placed.section) && bare(l.text) == bare(&placed.line);
+    (0..all.len()).filter(|n| is(&all[*n])).any(|n| {
+        let next = all[n + 1..].iter().find(|l| !bare(l.text).is_empty());
+        next.is_some_and(|l| l.text.starts_with([' ', '\t']))
     })
 }
 
@@ -660,9 +678,14 @@ pub fn made_heading(text: &str, edit: &LineEdit) -> Option<PartEdit> {
     };
     let heading = lines(&with).iter().find(|l| is(l))?.start;
     let more = with.len().checked_sub(text.len())?;
-    // Where taking that much out gives the page as it was.
+    // Where taking that much out gives the page as it was, from the start of a line: a heading made
+    // above one of the user's begins as theirs does, and must not end in the middle of it.
+    let starts =
+        |at: usize| at == 0 || with[..at].ends_with('\n') || with[at..].starts_with(['\r', '\n']);
     let start = (0..=heading).rev().find(|at| {
-        with.get(..*at) == text.get(..*at) && with.get(at + more..) == text.get(*at..)
+        with.get(..*at) == text.get(..*at)
+            && with.get(at + more..) == text.get(*at..)
+            && starts(*at)
     })?;
     Some(PartEdit {
         part: Part::Heading(section),

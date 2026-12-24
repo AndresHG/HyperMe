@@ -12,9 +12,9 @@ use std::path::{Component, Path, PathBuf};
 
 use hyperme_core::knowledge::change::{Change, NewPage, PageEdit, PagePart};
 use hyperme_core::knowledge::copies::{self, Names};
-use hyperme_core::knowledge::fact::Page;
+use hyperme_core::knowledge::fact::{self, Page};
 use hyperme_core::knowledge::merge;
-use hyperme_core::knowledge::page::{self, Applied, BrokenHeader, Section};
+use hyperme_core::knowledge::page::{self, Applied, BrokenHeader, LineEdit, Section};
 use hyperme_core::safe_write;
 use serde_json::{Value, json};
 
@@ -400,11 +400,8 @@ impl<D: Disk> KnowledgeStore<D> {
     pub fn names(&self) -> Result<Names, StoreError> {
         let mut names = Names::default();
         for path in self.pages()? {
-            if let Ok(header) = self.read(&path).map(|text| page::header(&text))
-                && let Ok(header) = header
-            {
-                names.add(&path, &header);
-            }
+            let text = self.read(&path).ok();
+            names.add(&path, text.and_then(|t| page::header(&t).ok()).as_ref());
         }
         Ok(names)
     }
@@ -417,17 +414,44 @@ impl<D: Disk> KnowledgeStore<D> {
         }
         let mut all = Vec::new();
         for path in self.pages()? {
-            if let Ok(text) = self.read(&path)
-                && let Ok(header) = page::header(&text)
-            {
-                all.push((header.id, path, text));
-            }
+            // One that cannot be read still has its name.
+            let text = self.read(&path).unwrap_or_default();
+            let id = page::header(&text).map_or_else(|_| String::new(), |h| h.id);
+            all.push((id, path, text));
         }
         let pages: Vec<_> = all
             .iter()
             .map(|(id, path, text)| Page { id, path, text })
             .collect();
         self.commit(&copies::first(&pages, at)).map(Some)
+    }
+
+    /// Undoes a change (R-14), its facts' lines on other pages included, also those that came after
+    /// it. It reads every page, one at a time. `None` when there is no such change.
+    pub fn undo(&mut self, change: &str, id: &str, at: &str) -> Result<Option<Done>, StoreError> {
+        let Some(change) = self.change(change)? else {
+            return Ok(None);
+        };
+        let mut back = fact::undo(&change, id, at);
+        // A merge moves facts whole, with the page they were on.
+        if back.new_pages.is_empty() && back.gone_pages.is_empty() {
+            let (mut names, mut with) = (Names::default(), Vec::new());
+            for path in self.pages()? {
+                let text = self.read(&path).unwrap_or_default();
+                let header = page::header(&text).ok();
+                names.add(&path, header.as_ref());
+                let has = |e: &PageEdit| page::names_fact(&text, &e.edit.fact);
+                if let Some(header) = header.filter(|_| back.edits.iter().any(has)) {
+                    with.push((header.id, path, text));
+                }
+            }
+            let pages: Vec<_> = with
+                .iter()
+                .map(|(id, path, text)| Page { id, path, text })
+                .collect();
+            copies::spread(&mut back, &pages, &names);
+        }
+        self.commit(&back).map(Some)
     }
 
     /// Makes one change (R-3, R-4). Nothing is written unless every page can take it, but for a
@@ -507,6 +531,13 @@ impl<D: Disk> KnowledgeStore<D> {
                     texts.len() - 1
                 }
             };
+            if let Edit::Line(line) = edit
+                && copy
+                && cannot_take(&texts[at].1, &line.edit)
+            {
+                pass();
+                continue;
+            }
             match edit.apply(&texts[at].1) {
                 Ok(Applied::Changed(text)) => {
                     if let Edit::Line(line) = edit
@@ -821,6 +852,15 @@ enum Edit<'a> {
 }
 
 /// All the edits of a change, in the order they are made.
+/// Whether a line from another page has to stay as it is on this one: it is where no fact is read,
+/// or taking it away would leave the user's notes under another fact.
+fn cannot_take(text: &str, edit: &LineEdit) -> bool {
+    let read = page::known(text).iter().any(|(id, _)| *id == edit.fact);
+    let hidden = !read && page::names_fact(text, &edit.fact);
+    let away = edit.from.as_ref().filter(|_| edit.to.is_none());
+    hidden || away.is_some_and(|line| page::has_notes(text, line))
+}
+
 fn edits(change: &Change) -> impl Iterator<Item = Edit<'_>> {
     let lines = change.edits.iter().map(Edit::Line);
     lines.chain(change.parts.iter().map(Edit::Part))

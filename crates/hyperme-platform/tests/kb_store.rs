@@ -1196,3 +1196,144 @@ fn copies_stopped_after_every_write() {
     }
     assert!(stopped > 5, "{stopped}");
 }
+
+/// AC-5, AC-7: the Undo of the first lines gives back a page that had only History, or no part at all.
+#[test]
+fn an_undo_leaves_their_history() {
+    let head = "---\nid: acme\ntype: organisation\n---\n";
+    for (n, body) in [
+        "## History\n- old ^h1aaaaaaaa\n",
+        "# Acme\n\n## History\n- old ^h1aaaaaaaa\n",
+        "\n\n## History\n",
+        "text\n## History\n\n- old ^h1aaaaaaaa",
+        "",
+        "## Now\n## History\n",
+        "## Now\n\n\n## History\n- old ^h1aaaaaaaa\n",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        for end in ["\n", "\r\n"] {
+            let root = linked(&format!("history{n}"));
+            std::fs::write(root.join(ACME), format!("{head}{body}").replace('\n', end)).unwrap();
+            let was = texts(&root);
+            let mut store = KnowledgeStore::new(&root, "this-mac");
+            assert!(store.add_copies("").unwrap().unwrap().left.is_empty());
+            assert_ne!(texts(&root), was);
+            store.undo(FIRST, "c2", "").unwrap().unwrap();
+            assert_eq!(texts(&root), was, "{body:?} {end:?}");
+        }
+    }
+}
+
+/// AC-7, R-14: Undo takes a fact back from the pages that got its line since, too.
+#[test]
+fn an_undo_reaches_lines_added_since() {
+    let root = linked("since");
+    std::fs::write(root.join(ALEX), page("alex", "person", "- mine")).unwrap();
+    let was = texts(&root);
+    let mut store = KnowledgeStore::new(&root, "this-mac");
+    let told = Change {
+        id: "c1".into(),
+        edits: vec![edit("alex", ALEX, "f8d1x0m4rt", None, now(RUNS))],
+        ..Change::default()
+    };
+    store.commit(&told).unwrap();
+    store.add_copies("").unwrap();
+    assert!(texts(&root)[ACME].contains(RUNS));
+    let done = store.undo("c1", "c2", "").unwrap().unwrap();
+    assert_eq!(done.written.len(), 3);
+    assert!(texts(&root).values().all(|t| !t.contains("f8d1x0m4rt")));
+    assert_eq!(texts(&root)[ALEX], was[ALEX]);
+    assert_eq!(store.undo("c9", "c3", "").unwrap(), None);
+}
+
+/// R-16: a line from another page with the user's notes under it stays, and is told, rather than
+/// leave them under another fact.
+#[test]
+fn notes_under_a_line_keep_it() {
+    let root = linked("notes");
+    let mut store = KnowledgeStore::new(&root, "this-mac");
+    store.add_copies("").unwrap();
+    let noted = store.read(ACME).unwrap() + "  my note\n";
+    std::fs::write(root.join(ACME), &noted).unwrap();
+    let text = store.read(ALEX).unwrap();
+    let home = Page {
+        id: "alex",
+        path: ALEX,
+        text: &text,
+    };
+    let pilot = store.read(PILOT).unwrap();
+    let pages = [
+        home,
+        Page {
+            id: "acme",
+            path: ACME,
+            text: &noted,
+        },
+        Page {
+            id: "pilot",
+            path: PILOT,
+            text: &pilot,
+        },
+    ];
+    let mut gone = strike(&Fact::read(RUNS).unwrap(), home, "2026-12-24", "c1", "");
+    spread(&mut gone, &pages, &store.names().unwrap());
+    let done = store.commit(&gone).unwrap();
+    assert_eq!(done.left, [ACME]);
+    assert_eq!(store.read(ACME).unwrap(), noted);
+    assert!(!store.read(PILOT).unwrap().contains("f8d1x0m4rt"));
+}
+
+/// R-3: with a page's file duplicated by hand, the line goes to the one the link names.
+#[test]
+fn the_line_goes_to_the_file_named() {
+    let root = linked("twice");
+    std::fs::copy(
+        root.join(ACME),
+        root.join("organisations/A copy of Acme.md"),
+    )
+    .unwrap();
+    let mut store = KnowledgeStore::new(&root, "this-mac");
+    let done = store.add_copies("").unwrap().unwrap();
+    assert_eq!(done.written, [PILOT, ACME]);
+}
+
+/// R-10: a folder read with one page unreadable keeps its name.
+#[test]
+fn the_store_keeps_the_name_of_an_unreadable_page() {
+    let root = linked("unreadable");
+    let other = "---\nid: other\ntype: organisation\naliases: [Acme]\n---\n## Now\n";
+    std::fs::write(root.join("organisations/Other.md"), other).unwrap();
+    std::fs::write(root.join(ACME), "---\nid: [\n---\n").unwrap();
+    let mut store = KnowledgeStore::new(&root, "this-mac");
+    let mut told = Change {
+        edits: vec![edit("alex", ALEX, "f8d1x0m4rt", None, now(RUNS))],
+        ..Change::default()
+    };
+    spread(&mut told, &[], &store.names().unwrap());
+    let on: Vec<_> = told.edits.iter().map(|e| e.path.as_str()).collect();
+    assert_eq!(on, [ALEX, PILOT]);
+    assert_eq!(store.add_copies("").unwrap().unwrap().written, [PILOT]);
+    assert_eq!(store.read("organisations/Other.md").unwrap(), other);
+}
+
+/// R-16: a line that is on a page where no fact is read is not put there a second time.
+#[test]
+fn a_hidden_line_is_not_doubled() {
+    let root = linked("hidden");
+    let theirs = page("acme", "organisation", &RUNS.replacen("- ", "* ", 1));
+    std::fs::write(root.join(ACME), &theirs).unwrap();
+    let copy = Placed {
+        section: Section::Others,
+        line: RUNS.into(),
+    };
+    let change = Change {
+        id: "c1".into(),
+        edits: vec![edit("acme", ACME, "f8d1x0m4rt", None, Some(copy))],
+        ..Change::default()
+    };
+    let mut store = KnowledgeStore::new(&root, "this-mac");
+    assert_eq!(store.commit(&change).unwrap().left, [ACME]);
+    assert_eq!(store.read(ACME).unwrap(), theirs);
+}

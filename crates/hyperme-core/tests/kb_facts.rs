@@ -1150,11 +1150,19 @@ fn pages(texts: &[String; 3]) -> [Page<'_>; 3] {
     })
 }
 
+/// As the store does it: a page that cannot take a line from another page is passed over.
 #[track_caller]
 fn all_after(texts: &[String; 3], edits: &[PageEdit]) -> [String; 3] {
     std::array::from_fn(|n| {
-        let own = edits.iter().filter(|e| e.page == IDS[n].0).cloned();
-        after(&texts[n], &own.collect::<Vec<_>>())
+        let own = edits.iter().filter(|e| e.page == IDS[n].0);
+        own.fold(texts[n].clone(), |text, e| {
+            let to = e.edit.to.as_ref().map(|p| p.section);
+            match apply(&text, &e.edit).unwrap() {
+                Applied::Changed(new) => new,
+                Applied::Hidden if to == Some(Section::Others) => text,
+                other => panic!("{other:?}: {e:?}"),
+            }
+        })
     })
 }
 
@@ -1291,7 +1299,11 @@ fn only_a_sure_link_adds_a_line() {
             (
                 "other",
                 "contexts/Other.md",
-                page("other", "context", "aliases: [Same, Acme]\n"),
+                page(
+                    "other",
+                    "context",
+                    "aliases: [Same, Acme, 2026-12-22 Acme weekly]\n",
+                ),
             ),
             (
                 "met",
@@ -1561,12 +1573,27 @@ fn any_edit_of_three_pages() {
                         }
                         8 => edited[(n + 2) % 3][1].push(line),
                         9 => here.insert(at, format!("- x{n}{at} is new")),
+                        10 => here[at] = line.replacen('-', "*", 1),
+                        11 => here[at] = format!("  {line}"),
                         _ => {}
                     }
                 }
             }
         }
-        let now = text(&edited);
+        let mut now = text(&edited);
+        // Something above the lines hides them all.
+        if roll(4) == 0 {
+            let (n, (from, to)) = (
+                roll(3),
+                [
+                    ("*mine*", "```"),
+                    ("## Now", "## Current"),
+                    ("### From other pages", "## From other pages"),
+                    ("### From other pages", "## Mine"),
+                ][roll(4)],
+            );
+            now[n] = now[n].replacen(from, to, 1);
+        }
         let (done, one) = three(&was, &now);
         let show = || {
             format!(
@@ -1599,6 +1626,19 @@ fn any_edit_of_three_pages() {
                         .collect::<Vec<_>>()
                 })
                 .collect();
+            // A link stays while the line it brought is in that page's file.
+            for (n, name) in names.iter().enumerate() {
+                let had = parts[n][1].iter().any(|l| l.ends_with(&id));
+                let mark = format!("^{id}");
+                if had && now[n].contains(&mark) {
+                    let lines = one.iter().flat_map(|t| t.lines());
+                    // Another line typed in its place has its id and other words.
+                    let own = format!("w{f} ");
+                    let mut lines = lines.filter(|l| l.contains(&mark) && l.contains(&own));
+                    let link = format!("[[{name}]]");
+                    assert!(lines.all(|l| l.contains(&link)), "{id} {link} {}", show());
+                }
+            }
             if *private {
                 assert!(
                     on.iter().all(|(_, p)| p.line.contains("#private")),
@@ -1646,5 +1686,128 @@ fn any_edit_of_three_pages() {
             show()
         );
     }
-    assert!(asked > 20 && spread_out > cases, "{asked} {spread_out}");
+    assert!(asked > 20 && spread_out * 2 > cases, "{asked} {spread_out}");
+}
+
+/// AC-6, R-16: a link goes only when its line is deleted. Hidden by an edit on that page, it is still
+/// in the file: nothing on the other pages changes, and nothing does when it is back.
+#[test]
+fn a_hidden_line_is_not_deleted() {
+    let was = shared();
+    let heading = "### From other pages";
+    for (from, to) in [
+        ("*mine*\n", "*mine*\n```\n"),
+        ("## Now", "## Current"),
+        (heading, "## From other pages"),
+        (heading, "## Mine\n### From other pages"),
+        (RUNS, &RUNS.replacen("- ", "* ", 1)),
+        (RUNS, &format!("  {RUNS}")),
+    ] {
+        let mut now = was.clone();
+        now[1] = now[1].replacen(from, to, 1);
+        let (done, all) = three(&was, &now);
+        assert_eq!([&all[0], &all[2]], [&was[0], &was[2]], "{to}");
+        assert!(
+            done.held.contains(&"f8d1x0m4rt".to_owned()),
+            "{to} {done:?}"
+        );
+        assert_eq!(all, now, "{to} {done:?}");
+        // The fact changes at home while it is hidden: no second line is put on that page.
+        let pages = pages(&now);
+        let old = pages[0].current().remove(0);
+        let next = Fact {
+            words: "leads [[Acme]]".into(),
+            ..old.clone()
+        };
+        let mut change = Change {
+            edits: vec![PageEdit {
+                page: "alex".into(),
+                path: ALEX.into(),
+                edit: hyperme_core::knowledge::page::LineEdit {
+                    fact: old.id.clone(),
+                    from: Some(facts(&now[0])[0].1.clone()),
+                    to: Some(Placed {
+                        section: Section::Now,
+                        line: next.line(),
+                    }),
+                },
+            }],
+            ..Change::default()
+        };
+        let differ = spread(&mut change, &pages, &Names::of(&pages));
+        assert!(
+            change.edits.iter().all(|e| e.page != "acme"),
+            "{to} {change:?}"
+        );
+        assert_eq!(differ, [old.id], "{to}");
+        assert!(copies::first(&pages, "").edits.is_empty(), "{to}");
+    }
+}
+
+/// R-10: a page that cannot be read, or a meeting's, keeps its name, so that no link to it goes to
+/// somebody else; and a link that names a folder leads there only.
+#[test]
+fn a_link_never_falls_to_another_page() {
+    let page = |id: &str, kind: &str, more: &str| {
+        format!("---\nid: {id}\ntype: {kind}\n{more}---\n## Now\n")
+    };
+    let sam = page("samuel", "person", "aliases: [Sam, Weekly, Lexi]\n");
+    let rio = page("rio", "context", "");
+    let met = page("met", "meeting", "");
+    for (link, want) in [
+        ("[[Sam]]", 0),
+        ("[[Weekly]]", 0),
+        ("[[Lexi]]", 0),
+        ("[[people/Rio]]", 0),
+        ("[[people/Sam]]", 0),
+        ("[[contexts/Rio]]", 1),
+        ("[[Rio]]", 1),
+        ("[[Samuel Ortiz]]", 1),
+    ] {
+        let alex = page("alex", "person", "") + &format!("- met {link} ^f8d1x0m4rt\n");
+        let all = [
+            ("alex", ALEX, alex.as_str()),
+            ("samuel", "people/Samuel Ortiz.md", &sam),
+            ("sam", "people/Sam.md", "---\nid: [\n---\n"),
+            ("met", "meetings/Weekly.md", &met),
+            ("rio", "contexts/Rio.md", &rio),
+        ]
+        .map(|(id, path, text)| Page { id, path, text });
+        assert_eq!(copies::first(&all, "").edits.len(), want, "{link}");
+    }
+}
+
+/// R-16: a home that is not among what is given is said, not passed over.
+#[test]
+fn an_edit_without_its_home_is_asked() {
+    let was = shared();
+    let known = known(&was[1]);
+    let now = was[1].replace("- runs", "- leads");
+    let before = Before {
+        page: "acme",
+        path: ACME,
+        facts: &known,
+        now: Now::Read,
+    };
+    let on = Page {
+        id: "acme",
+        path: ACME,
+        text: &now,
+    };
+    let done = copies::by_hand(&[before], &[on], &Names::default(), || unreachable!());
+    assert_eq!(done.differ, ["f8d1x0m4rt"]);
+    assert!(done.edits.is_empty());
+}
+
+/// R-16: a line of another page with the user's notes under it does not become a home by itself: moving it would
+/// leave them under another fact.
+#[test]
+fn a_line_with_notes_is_not_moved() {
+    let mut was = shared();
+    was[1] += "  my note\n";
+    let mut now = was.clone();
+    now[0] = now[0].replace(&format!("{RUNS}\n"), "");
+    now[1] = now[1].replace("- runs", "- leads");
+    let (done, all) = three(&was, &now);
+    assert_eq!((done.differ, all), (vec!["f8d1x0m4rt".to_owned()], now));
 }
