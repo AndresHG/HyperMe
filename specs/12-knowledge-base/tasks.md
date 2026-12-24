@@ -171,10 +171,11 @@ reading of pages, plan of a change, log and recovery, used as they are. No new c
 - **A line is written over only when it says what the fact said.** One that says something else holds words of the user's: it stays, and
   Learned asks (`differ`). Only its private mark is put right.
   Two lines at home that say different things are both kept, whatever is edited elsewhere, until the user settles it.
-- **A line under History is the past.** With the fact's line under Now, also when that one is hidden or on a page that is away, an edit elsewhere never gives the
-  past one new words, an edit of the past one says nothing of now, and it never stands for the fact. If they differ, Learned asks. A private mark goes on both.
+- **A line under History is the past.** It never takes words from another line and never gives any, whatever was there before, and it does not stand for the fact while there is a
+  line under Now. What the user writes on it stays. If another line of the fact says something else, Learned asks. A private mark goes on both.
 - **A private mark** made on any line goes on every line of the fact, also later on a page that was away or hidden when it was made. Until the home has it,
-  Learned asks. A line left behind by a fact that was deleted (it had a note under it) is no fact and may lack the mark.
+  Learned asks. A line left behind by a fact that was deleted (it had a note under it) is no fact and may lack the mark. If the user later types a
+  line with its id again, that is a new fact with the mark they give it, and it asks.
 - **A line deleted on another page** takes away that link: in the fact's line, `[[Acme]]` becomes `Acme`. The files say
   it, so it needs no list of its own and the line does not come back. The words are the same but for the brackets. A line that is only hidden (a block of code left open, a heading
   renamed, indented) is not deleted: nothing changes on any page, and the fact is `held`.
@@ -205,7 +206,9 @@ reading of pages, plan of a change, log and recovery, used as they are. No new c
   beside one marked private in the same go, and a past line taken for the fact beside a new one.
   A fourth look found the same loss one round later: with the line under Now hidden and an old wording under History, the fact was not held, so the line was forgotten. It is
   held now, and the lines to remember are given back (`keep`), so the caller has no rule of its own to get wrong. The random test found one more: the line under Now deleted and a copy
-  reworded in the same go gave the past the new words. So once a fact was under Now, its line under History never takes words from an edit elsewhere.
+  reworded in the same go gave the past the new words. Its check found the same rounds after a move to History, from a copy that had stayed for its note or on a page away. The rule had
+  conditions about what was there before; now it has none, and the random test moves lines to History and checks every past line.
+- **A quote that holds the fact's id** in the middle of a line (`as said: … ^id`) keeps a fact moved to History `held`, with its lines on other pages, until the quote goes. Nothing is lost.
 - **To settle before it is wired**: a page's file that is missing for a while (still syncing) frees its name, so a link by that name can go to a page that has it as another name.
   The folder's names have to come from the index or the log too, not only from the files there now. An Undo is refused whole when a line the change itself wrote on another page
   was edited since, though it could undo the rest and name that page.
