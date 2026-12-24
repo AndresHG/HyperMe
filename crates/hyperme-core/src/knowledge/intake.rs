@@ -561,10 +561,7 @@ fn one(ask: &Ask, fact: &Value, base: &Base<'_>, show_first: bool) -> Result<Che
 /// Keeps of a name only what the text bears out, and gives it the address of the one in the source
 /// it can only be (R-78). Somebody called by one word who is not in the source is left unclear.
 fn settle(name: &mut Name, heard: &str, people: &[Mailbox], known: &[Known]) {
-    name.whole = name
-        .whole
-        .take()
-        .filter(|whole| said_in(whole, heard) && said_in(&name.said, whole));
+    name.whole = name.whole.take().filter(|whole| said_in(whole, heard));
     let called = words(name.whole.as_ref().unwrap_or(&name.said));
     let is = |person: &&Mailbox| {
         let theirs = person.name.as_deref().map(words).unwrap_or_default();
