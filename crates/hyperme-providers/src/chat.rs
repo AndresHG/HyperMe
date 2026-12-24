@@ -285,7 +285,8 @@ impl ChatHost {
 
 /// `client` for `endpoint`: with no proxy when that is a server on this Mac, so what the app says
 /// stays on this Mac never goes to the proxy of the environment (issue #1407). For any other
-/// address it is left as it came. Every client that sends the user's words is built through it.
+/// address it is left as it came. Every client that sends the user's words or a
+/// model server's key is built through it.
 pub(crate) fn direct_on_this_mac(
     client: reqwest::ClientBuilder,
     endpoint: &str,
@@ -321,7 +322,7 @@ fn secret(provider: &str, value: &str) -> Result<HeaderValue, Error> {
     Ok(header)
 }
 
-/// Servers for the proxy tests (issue #1407), here and in `mcp.rs`.
+/// Servers for the proxy tests (issue #1407), here, in `cleanup.rs` and in `mcp.rs`.
 #[cfg(test)]
 pub(crate) mod proxy_test {
     use std::sync::{Arc, Mutex};
