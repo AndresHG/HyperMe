@@ -234,7 +234,7 @@ fn shapes_that_linked_wrongly() {
         page("me", Kind::Me, "Rosa Example", 0, "me@acme.example"),
         page("larosa", Kind::Organisation, "La Rosa", 1, ""),
         page("corte", Kind::Organisation, "El Corte Azul", 1, ""),
-        page("banco", Kind::Organisation, "Banco Olmedo", 9, ""),
+        page("taller", Kind::Organisation, "Taller Olmedo", 9, ""),
         page("apolo", Kind::Context, "Proyecto Apolo", 1, ""),
     ];
     let me = ["me".to_owned()];
@@ -282,7 +282,7 @@ fn shapes_that_linked_wrongly() {
         ("Corte Azul", None, "one", "corte"),
         ("Proyecto Apolo", None, "one", "apolo"),
         ("Apolo", None, "one", "apolo"),
-        ("el banco", None, "suggest", "banco"),
+        ("el taller", None, "suggest", "taller"),
         // As people say and write them.
         ("Tina's", None, "one", "tina"),
         ("Tina\u{2019}s", None, "one", "tina"),

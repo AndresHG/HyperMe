@@ -482,7 +482,7 @@ fn by_name<'a>(said: &Said, known: &[&'a Known]) -> Named<'a> {
     let around = |k: &Known| may(k) && names(k).any(|n| turned(&n, words));
     let mut fits = find(&|k| whole(k) || around(k) || (may(k) && person(k) && calls(words, k)));
     // A company by its first words: with a person of that name it is a tie, alone only a guess,
-    // since "the bank" is any bank.
+    // since "the workshop" is any workshop.
     let begins = |k: &Known| {
         may(k) && k.kind == Kind::Organisation && names(k).any(|n| n.starts_with(words))
     };
