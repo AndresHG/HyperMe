@@ -244,7 +244,9 @@ scenario() {
       '{"tasks":[{"title":"call the bank"}]}'
     printf "[[commands]]\nwhen = \"llamar al banco\"\ntool = \"add_tasks\"\narguments = '%s'\n" \
       '{"tasks":[{"title":"llamar al banco"}]}'
-    # Issue 1361: the two done cards.
+    # Issue 1361: the three done cards.
+    printf "[[commands]]\nwhen = \"feed the cat\"\ntool = \"add_tasks\"\narguments = '%s'\n" \
+      '{"tasks":[{"title":"feed the cat"}]}'
     printf "[[commands]]\nwhen = \"water the plants\"\ntool = \"add_tasks\"\narguments = '%s'\n" \
       '{"tasks":[{"title":"water the plants"}]}'
     printf "[[commands]]\nwhen = \"buy the stamps\"\ntool = \"add_tasks\"\narguments = '%s'\n" \

@@ -33,6 +33,8 @@ tests="$tests a_typed_task_starts_with_a_capital a_spanish_typed_task_starts_wit
 tests="$tests the_commands_page_undoes_a_first_due_time"
 # Issue 1361 AC-1 to AC-3: a done card stays 10 s with its line, and Undo works late on it.
 tests="$tests done_card_stays undo_late_on_the_card"
+# AC-5: a dictation while the card is up starts its time again, and Undo still works on a click.
+tests="$tests done_card_after_a_dictation"
 tests="$tests mail_tool_off_shows_its_line the_day_answer_says_mail_is_not_updating mail_tool_ask_before_shows_its_line"
 tests="$tests thread_read_off_shows_its_line calendar_tool_off_shows_its_line"
 # Slice 4: Drafts, approvals and the sign-in, in three starts (start_of).
@@ -1377,6 +1379,39 @@ done_card_stays() {
     until_n 5 command_ended_as "water the plants" "done"
   fi
   report "$t" "$(done_card_verdict "$shown" "$line" "$late" "$left" "$(command_ended "water the plants")" "$(task_status "$(task_id "$title")")")"
+}
+# line_stopped: the card's line is there and does not run (AC-5: a dictation stops it).
+line_stopped() { [ "$(js pill "return !!document.querySelector('#card .time-left:not(.running)')")" = true ]; }
+# after_dictation_verdict <stopped> <up at 6 s after> <keys shown> <pressed> <ended>: AC-5. The card
+# showed 4 s before the press, so 6 s after the dictation its first 10 s are long over. Says each
+# fault.
+after_dictation_verdict() {
+  local bad=0
+  if [ "$1" != yes ]; then echo "the line did not stop for the dictation"; bad=1; fi
+  if [ "$2" != yes ]; then echo "the card was gone 6 s after the dictation"; return 1; fi
+  if [ "$3" != false ]; then echo "the card still shows its keys after the dictation: '$3'"; bad=1; fi
+  if [ "$4" != true ]; then echo "no Undo to press after the dictation: '$4'"; bad=1; fi
+  if [ "$5" != undone ]; then echo "the command did not end as undone: '$5'"; bad=1; fi
+  return "$bad"
+}
+done_card_after_a_dictation() {
+  local t=done_card_after_a_dictation stopped=no up=no keys="" pressed=""
+  if done_card_for "Hyper, add a task: feed the cat" "Feed the cat"; then
+    sleep 4
+    rig_post /rig/press > /dev/null
+    if until_n 5 line_stopped; then stopped=yes; fi
+    until_n 15 not_busy
+    sleep 6
+    if done_card_up; then
+      up=yes
+      keys=$(js pill "return document.querySelector('#card').innerText.includes('⌘Z')")
+      pressed=$(js pill "const undo = [...document.querySelectorAll('#card .keys button')].find(b => b.innerText.startsWith('Undo'));
+        if (undo) undo.click(); return !!undo")
+      until_n 10 command_ended_as "feed the cat" undone
+    fi
+  fi
+  report "$t" "$(after_dictation_verdict "$stopped" "$up" "$keys" "$pressed" "$(command_ended "feed the cat")")"
+  clear_pill
 }
 # undo_late_verdict <pressed> <ended> <task>: AC-3: Undo pressed 7 s after the card showed took
 # the task away. Says each fault.
