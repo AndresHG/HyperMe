@@ -14,14 +14,14 @@ The spec is a draft: nothing here starts before the owner approves it. The T num
 | O-4 | Closes the lid for a minute and opens it | A real lid | 2 |
 | O-5 | Unplugs the Mac, and leaves it alone for the hour on battery | A real battery | 1 |
 
-He also says yes, beforehand, to one thing: **the test tool will use the microphone of his room for about 10 minutes** with nobody there (task 0.9). It ends by itself, and the sound is deleted when its numbers are written.
+He also says yes, beforehand, to each use of his microphone: O-2 (4 minutes, with him there), 0.8 (two hours) and 0.9 (10 minutes), the last two with nobody there. All that sound is deleted when its numbers are written. In 0.10 the Mac's input volume is at zero, so Meet gets no sound of the room.
 
 **For slice 1: about 8 minutes, once, when 1d is ready.** Nothing in 1a, 1b or 1c needs him.
 
 | # | What he does | Why | Minutes |
 | --- | --- | --- | --- |
 | O-6 | From his installed HyperMe, starts a meeting and allows system sound for the first time | P2 | 2 |
-| O-7 | One real call of a few minutes with someone who has agreed, and its page read afterwards | P7 | 4 |
+| O-7 | One real call of a few minutes, not of his work, with someone who has agreed, and its page read afterwards | P7 | 4 |
 | O-8 | Looks at the card, the red sign and the page in pictures a machine made | P3 | 2 |
 
 ## Slice 0: measure before building

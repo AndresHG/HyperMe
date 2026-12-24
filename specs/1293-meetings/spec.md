@@ -124,7 +124,7 @@ learn from a meeting (that is 0.6, with a switch that starts off).
 - R-27. Cleanup for meetings is a setting of its own: **Cloud** (the user's cleanup provider; Groq unless he changed it), **On this Mac**, or **Off**. It cleans the text and writes the notes. The model for the notes can be set apart (section 7).
 - R-28. With cleanup off, nothing shall be sent. The page shall show the text and a **Make notes** button that names the service and the model that would read it. The press is a yes for that meeting, that job and
   that service only.
-- R-29. The setting that counts is the one of when the meeting was recorded. A later change shall never send an older meeting.
+- R-29. The setting that counts is the one of when the meeting was recorded. A later change shall never send an older meeting. A meeting recorded before slice 2 is stored as Off, and no update sends it.
 - R-30. When the sound of one side was lost for a while, the page shall say when. HyperMe shall never show "recording both sides" before it has heard the other side.
 
 ### The notes
@@ -278,15 +278,15 @@ Weight: **full** ([HOW_WE_DECIDE](../../docs/HOW_WE_DECIDE.md)). This is the pla
   To be the default, at least 80% of his own items found.
 - **Also measured:** wrong owners, items lost to the quote check, failures, cost an hour and a month, time at the median and the 90th percentile.
 - **Bias.** Counted by code against the list; where a person or model must judge a wording, names are hidden and the order is random. Sixteen meetings show large differences only, and the note says so.
-- **What costs nothing, and goes first.** By "Money and tokens" in HOW_WE_DECIDE, a strong model in a Claude session does this, with invented text only:
+- **What costs nothing, and goes first.** By "Money and tokens" in HOW_WE_DECIDE, a strong model in a Claude session does this, with invented text only (trying prompts and shapes there is our extension of that rule: a filter, not a result):
   1. The 24 meetings and their keys, starting from those the knowledge base thread already has; the synthetic voices and Apple's recognizer, on the Mac.
   2. The form of the answer, the prompts and the quote check, tuned on the 8.
   3. One request against two, and the whole hour against parts, with Haiku, Sonnet and Opus sessions. Opus is a ceiling: if it misses the marks of the rule, the task or the prompt is wrong, not the model.
   4. Candidate 1 in plain code, and candidates 7 and 8 on the Mac. These three are the real thing, speed included.
   5. Judging the wording, with names hidden.
 - **What a session cannot say:** how long the app waits, what it costs, what a reasoning level does (a session does not say which it used), whether the provider keeps to the form or cuts the answer, and anything about Groq's models or GPT-6 Luna. **So a session may drop a prompt or a shape, and never picks the model.**
-- **What needs the app's real path and keys:** `gpt-oss-20b`, `gpt-oss-120b`, Haiku, Luna and Sonnet, each once over the 8 with the winning prompt; then the baseline and the best two over the 16, three times, with their reasoning levels.
-- **Cost of that part:** one pass over all 24 meetings (16 hours, 13,000 tokens an hour, 2,000 written for each) is about USD 0.03 to 0.10 for each cheap model and USD 0.90 for Sonnet. So about **USD 1 to 3** in all, instead of 10; hidden reasoning is billed too and is the part that could raise it. To be redone with that day's prices and put to the owner. Groq's two may cost nothing if his key is on the free plan; the coordinator knows.
+- **What needs the app's real path and keys:** `gpt-oss-20b`, `gpt-oss-120b`, Haiku, Luna and Sonnet, each over the 8 with the best two prompt-and-shape pairs from the sessions, so that Claude's favourite is not imposed on the others; then the baseline and the best two over the 16, three times, with their reasoning levels.
+- **Cost of that part:** one pass over all 24 meetings (16 hours, 13,000 tokens an hour, 2,000 written for each) is about USD 0.03 to 0.10 for each cheap model and USD 0.90 for Sonnet. About USD 3 with one reasoning level and no hidden reasoning. More levels, hidden reasoning and the cleaning prompt come on top (in the knowledge base's test GPT-6 Luna cost about six times what this sum gives), so the owner is asked for **a limit of USD 10**. To be redone with that day's prices and put to the owner. Groq's two may cost nothing if his key is on the free plan; the coordinator knows.
 - **One more bias:** Claude writes the meetings and is also a candidate. The key comes from the list of items and not from a Claude reading, and the note gives the results for Claude's models and the others side by side, with this said beside them.
 - **The cleaning prompt** for a meeting is a new job too, so it is in the same study: words wrong, names mended, and numbers and negations changed, which must be none in the judging set.
 
@@ -387,6 +387,7 @@ Test names are the ones to write; none exists yet. All voices and meetings are i
 ## 11. Tests with the owner's real meetings
 
 He said yes on 24 December to using real meetings of his work to prove this, as long as no personal data and no reference to the project reach GitHub. These rules hold for every such test.
+O-7 of [tasks.md](tasks.md) is the one exception: a call that is not of his work, with someone who agreed, in his own copy, and no session reads it.
 
 1. **Where.** Only on his Mac, under `~/.hyperme-private/`. A test copy is started with its whole data folder there, database, sound, traces and crash files. His installed copy and the usual test folder are not used.
 2. **Who reads.** The copy is started with an **allowed provider** of one, Anthropic. Today connections are opened in four places (`cleanup.rs`, `chat.rs`, `ws.rs`, `mcp.rs`). A task of slice 2 puts one guard, `may_connect(provider)`, in front of all of them. It refuses every other provider, speech ones included, before a connection is opened, and the copy does not start without that value. In the same copy every connector (GitHub, Linear, Google and any other) is off, so a ticket preview has nowhere to send. So the
