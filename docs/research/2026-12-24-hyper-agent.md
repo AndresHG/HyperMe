@@ -122,7 +122,7 @@ function with a table test; an engine earns its place when people other than us 
 the web. **What it does not:**
 
 - Words the user says aloud go out if they ask for a search, and the search provider sees the query.
-- Up to three words from a mail in a call, and six in a request, can still reach another of his connected services as a search (Q-5). They can be a
+- Up to three words from a mail in a request can still reach another of his connected services as a search (Q-5). They can be a
   name or a subject that matters.
 - A **deep run** is looser: it may hold his material and search the web, each search shown and checked but not held. That was
   decided for deep runs on 2 December; its card must say so.
@@ -236,7 +236,7 @@ read again against the new line between `answer` and `work_it_out`.
 | Commands right, with the door against without | The 95 % paired interval does not reach 2 points lower |
 | Dictations taken by the agent | At most 1 of the 94 |
 | Agent requests that reach it | At least 72 of the 80. The 4 with two things are also listed apart, to read, with no mark |
-| Web questions that go where the description says | At least 11 of the 12 |
+| Web questions that go where the description says | At least 9 of the 10 that are only a question. `web-5` also asks for an event, so either place is right |
 | Time of the same request | Median at most 50 ms higher, p90 at most 100 ms: a small cost, not none |
 
 ### 6.3 Its cost (estimate; nothing runs without the owner's yes)
@@ -314,7 +314,7 @@ They go to the coordinator as cards. Each has a recommendation; none is decided 
    words and search on Enter. Deep runs already allow both, with each search shown.
 4. **Q-4. The last press when handing over.** Recommended: accept, for the first version, that Claude Code opens with the task written and he sends it; and that a deep run
    asked for by name still shows its start card. And that said at the end ("… y pásaselo a Claude Code") Hyper asks first, so a reminder or a ticket that names Claude never opens it.
-5. **Q-5. Words from a mail in another of his services.** To open a ticket from a mail, Hyper looks for one like it with at most three words of that mail. Recommended: yes, showing
+5. **Q-5. Words from a mail in another of his services.** To open a ticket from a mail, Hyper looks for one like it with at most three words of that mail in the whole request. Recommended: yes, showing
    the words, never copied passages, addresses, phones or keys, and never in a connector he added himself.
 6. **Q-6. 0.5 before the knowledge base.** At first the agent reads calendar, mail, to-dos, tickets and meeting notes, and gets the knowledge base in 0.6.
    Recommended: keep that order.
@@ -326,10 +326,12 @@ free default nothing changes but handing over by name.
 
 ## 10. For other threads
 
-- **Knowledge base.** Its gate has no row for the agent, so today the agent would get nothing (R-50): it needs one. Its
-  open point K-9 (runs that can read any file) also covers full sessions started by HyperMe. V-8 lets Chat and agent
-  sessions teach it without asking, while mail needs a card: an agent answer built on a mail would go round that card.
-  The label of the source should decide, not the place.
+- **Knowledge base.** What the agent may read there and what its threads may teach was agreed with that session on 24 December (spec, R-49 and R-50). Three points
+  are the owner's, before 0.6 and not before 0.5:
+  - **A. The agent as a reader.** His "Todo lo conectado" covers it, but he was not asked about private facts, nor told that "draft a mail with what we agreed" is refused at first.
+    Recommended: yes, private facts only about whoever he names.
+  - **B. Sessions of his own agents.** V-8 lets them teach without asking. Recommended: only his own words in them teach. It narrows his decision.
+  - **C. "Remember that", said of an answer that came from a ticket or a connected tool.** V-8 does not list them. Recommended: yes, through the card only.
 - **Deep runs.** Spec 507 R-5 starts a run only from Enter on its start card. The owner's "goes without asking" could change that
   for a run he asks for by name; Q-4 asks him.
 - **Settings for Sonnet.** The catalogue's Sonnet entry uses `between_tools`, which Sonnet 5.6 refuses

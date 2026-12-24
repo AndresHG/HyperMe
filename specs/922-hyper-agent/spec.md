@@ -125,8 +125,9 @@ its source and its label.
   A log line holds tool names, counts, times and codes.
 - **R-19.** A read's arguments also leave the Mac. Once a request holds text from one source, the arguments of a read on another source pass
   one check, in code. Words he said in this request always pass. Of the rest: no 20 characters copied from what was read, no address, phone or key found in it,
-  and **at most three other words in a call and six in a request**, so a reworded sentence cannot pass either. The step shows the exact words. If he says no to Q-5,
-  those three and six become none. A connector the user added gets no call at all after a read of another source. A read that stays on the Mac
+  and **at most three other words in the whole request**, so a reworded sentence cannot pass either. Not counted: values our code or his settings fill in
+  (a repository, a page size), a choice from the tool's own fixed list, and an id that same source returned. Everything else the model writes counts, numbers and dates too. The step shows the exact words. If he says no to Q-5,
+  those three become none. A connector the user added gets no call at all after a read of another source. A read that stays on the Mac
   (to-dos, meeting notes, knowledge base) is not checked, but its text counts as read. The check is the comparison inside the deep runs' `Seen` (spec 507 R-14c),
   taken out so both share it, with what differs as options; the deep runs keep their behaviour, and its rule about waiting calls stays there.
 - **R-20.** Text from outside is fenced as data (`sync::Fence`) and cut to a limit for each read.
@@ -194,6 +195,19 @@ its source and its label.
 - **R-43.** Without the agent installed, the card says so and offers to copy the text.
 - **R-44.** His rules are lines in the config: a project or a kind of task, and "propose".
 
+### The knowledge base, from 0.6 (slice 13)
+
+Agreed with the knowledge base's session on 24 December 2026. [Its spec](https://github.com/AndresHG/hyperme/pull/1228) owns both rules and
+says them in full; until it has the reader "Hyper's own agent", approved by the owner, the agent gets nothing from it.
+
+- **R-49.** What the agent may read: current facts; past ones when asked; private ones only about a person he names in this request, or about himself when he asks about
+  himself. From then on the whole **thread** has no web and no tool that may reach it, and nothing from the knowledge base goes into a hand-over. A search in any connected service may
+  hold only words he said or words of an item read there. The only change it may propose is a to-do that stays on the Mac and uses no private fact: no draft,
+  ticket or event. The thread and the to-do store the id of every fact sent, so follow-ups pass the gate again and Forget finds them.
+- **R-50.** What a thread may teach: its answers and what it read teach nothing by themselves. A complete "Hyper, remember …" in his own words saves at once, and that call gets
+  only that sentence. In a thread that read mail or calendar, or whose sources are unknown, anything else goes to the accept card with its source, and so does
+  "remember that", pointing at an answer.
+
 ### Model, time and cost
 
 - **R-45.** The model is set apart from Commands and Chat (`[models.agent]`), and marked as fit after a run under the note's section 6.2.
@@ -216,7 +230,7 @@ Tests named here do not exist yet. `e2e::` runs the app in the rig; `live::` run
   runner refuses all four. (R-17, R-31) [check: agent_run::only_real_reads]
 - **AC-6.** For every order of private, web and unlabelled calls, both in one reply, a second call to the same unlabelled connector (allowed), and a follow-up, no request holding private or unlabelled text
   offers or runs `web_search` or another source that may reach the web. (R-24 to R-26) [check: agent_access::label_table]
-- **AC-7.** After a mail, a ticket search holding a copied passage, an address or a key of that mail is refused, and so are a phone number of it, a fourth word he did not say, and a seventh in the request; one with a name passes, and so does an address he said himself; an added connector is refused; a
+- **AC-7.** After a mail, a ticket search holding a copied passage, an address or a key of that mail is refused, and so are a phone number of it, a fourth word he did not say, in one call or over several; one with a name passes, with the repository filled in by code, and so does an address he said himself; an added connector is refused; a
   search of the same account's mail for a guest known only by address passes. The deep runs' own tests still pass. (R-19) [check: agent_access::source_table]
 - **AC-8.** Each signal alone and in pairs gives its row; each phrase that opens the request, in both languages, gives `Go`. These do not: the name alone, a phrase inside
   a mail, the model's own wish, "remind me to have Claude Code do the installer", "create a ticket: have Codex do the release notes", "no se lo pases a Claude", "actualiza las librerías y pásaselo a Claude Code" (a proposal). "Pásaselo a Claude Code" alone takes the request on screen, or asks. (R-36 to R-39, R-44) [check: agent_handoff::table]
@@ -310,7 +324,7 @@ Each is one pull request that leaves the app working, behind the switch.
 | 10 | A look-up goes to a deep run | AC-36 | 9; **0.4's deep runs** |
 | 11 | The web | AC-37 to 39; 17, 21 and 32 again, with pages; AC-10 again (about 1 USD, his yes) | 6, 8; the choice of service (full) |
 | 12 | One card with several changes, each selectable, one Enter | its own criteria, added first | 7, and his use of single tasks |
-| 13 | The knowledge base as one more source | a row for the agent in its gate | **0.6** |
+| 13 | The knowledge base as one more source (R-49, R-50) | its own criteria, in the knowledge base's spec | **0.6**, and its reader "Hyper's own agent" approved |
 | 14 | Hyper starts a full session itself and follows it | a policy and a spec of its own | 10; Anthropic's answer (spec 507, O-5); K-9 of [PR 1228](https://github.com/AndresHG/hyperme/pull/1228) |
 
 C, 1 and 2 can start at once and nobody sees them. Slices 1 to 9 make the first version he can try; **0.5 is not complete without 11**, since
@@ -327,7 +341,7 @@ The spec cannot make these by itself.
 
 | Where | Today | Proposed |
 | --- | --- | --- |
-| `CLAUDE.md`, privacy boundary | Calendar and mail go to his model only for a briefing, summary, triage, question or reply draft; meeting text only to the cleanup and notes providers | Added: "When he asks Hyper for something no command does, what Hyper reads for it from anything connected (calendar, mail, to-dos, tickets, meeting notes, knowledge base) may go to the model set for the agent, for that request and its follow-ups only. A web search holds only its query, and never comes from a request that read any of it. At most three words of what was read in one connected service may be searched for in another, shown as it happens; never copied passages, addresses, phone numbers or keys, and never in a connector he added himself" (his "Todo lo conectado"; the last sentence only if he says yes to Q-5) |
+| `CLAUDE.md`, privacy boundary | Calendar and mail go to his model only for a briefing, summary, triage, question or reply draft; meeting text only to the cleanup and notes providers | Added: "When he asks Hyper for something no command does, what Hyper reads for it from anything connected (calendar, mail, to-dos, tickets, meeting notes, knowledge base) may go to the model set for the agent, for that request and its follow-ups only. A web search holds only its query, and never comes from a request that read any of it. In a whole request, at most three words of what was read in one connected service may be searched for in another, shown as it happens; never copied passages, addresses, phone numbers or keys, and never in a connector he added himself" (his "Todo lo conectado"; the last sentence only if he says yes to Q-5) |
 | His "Hyper, …" always tries | It says "Didn't understand" | It tries where the Commands model has a measured score. On the free default, and on Luna until it has one, all stays as today, except handing over by name |
 | "Asked for directly, it goes without asking" | His decision of 24 December | Kept when the request **opens** with it ("Hyper, pásale a Claude Code que …"). Said at the end ("… y pásaselo a Claude Code"), Hyper asks first, so that a reminder or a ticket that names Claude never opens it (Q-4) |
 | Questions about his own things | Go to Chat, which answers in one or two seconds and cannot look them up | Go to Hyper, which takes several seconds and shows each step |
@@ -440,7 +454,7 @@ Only on the fixes above. All taken.
 | Both | 12 of the 98 requests need the web and 6 are opened by code, so 90 % of 98 could not be reached; and the web's own wording was never measured | Note, 6.2; AC-10 again in slice 11 |
 | Both | "Said at the end, it asks first" departs from his words and was not said; the phrase alone had no task | Section 8, Q-4, R-36, AC-8 |
 | Both | Slice 5 could not prove AC-17 | Section 7 |
-| Critic | "A word or two" had no limit in code; the privacy text was looser than R-19 | R-19: three and six words; AC-7; section 8 |
+| Critic | "A word or two" had no limit in code; the privacy text was looser than R-19 | R-19: three words in a request; AC-7; section 8 |
 | Critic | The card seemed to invite Lucía | R-35, AC-24 |
 | Critic | A default repository or account could go unseen | R-32, AC-25 |
 | Critic | A direct hand-over works on the split path, and four places said nothing changes there | R-4, AC-11, AC-31, section 8 |
@@ -448,3 +462,5 @@ Only on the fixes above. All taken.
 | Architect | Which wins, the time he said or the one Hyper found | R-32a, AC-24a |
 | Architect | When the sources are stored; how long a thread that read mail is kept | R-22 |
 | Architect | The rule for several commands had no condition | R-5 |
+
+**The same reviewers on those answers:** FITS, and FIX FIRST for one line (three words in a request or six). Taken: three, and R-19 says what counts as a word.
