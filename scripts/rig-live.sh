@@ -494,7 +494,8 @@ else
 fi
 
 fx "value $work/value.txt"
-sleep 1
+# Past the 2 s until the clipboard is put back after the last paste (#1390).
+sleep 3
 clip_after=$(pbpaste 2> /dev/null)
 report_check paste_lands paste_verdict "$work/value.txt" "$cleaned" "$seen" "$clip_before" "$clip_after"
 
