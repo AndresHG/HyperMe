@@ -353,9 +353,12 @@ pub struct Event {
 
 impl Event {
     fn cancelled(&self) -> bool {
-        self.status.as_deref() == Some("cancelled")
+        self.status.as_deref() == Some(CANCELLED)
     }
 }
+
+/// The status of an event that was called off.
+const CANCELLED: &str = "cancelled";
 
 /// The events cache (design.md, "Storage").
 pub trait EventStore: Send + Sync {
@@ -831,13 +834,15 @@ pub struct FoundEvents {
     pub events: Vec<FoundEvent>,
     /// False when more follow that were not read.
     pub whole: bool,
+    /// How many could not be read, for want of a field an event needs.
+    pub unreadable: usize,
 }
 
 /// Searches one account's events from the start of `from` to `to` (spec 922, R-16): the calendar
 /// pull's own tool, every page within MAX_PAGES, with `pull.search` holding `words` when there
 /// are any, in the order `newest_first` says. Unlike a sync, a partial list is returned and says
-/// so (R-14). Left out: cancelled events, those the user declined, and an item without the fields
-/// an event needs. Nothing is written anywhere.
+/// so (R-14), and so is an item without the fields an event needs. Cancelled events and those the
+/// user declined are left out. Nothing is written anywhere.
 pub async fn search_events<C: ToolCaller>(
     caller: &C,
     account: &str,
@@ -870,14 +875,19 @@ pub async fn search_events<C: ToolCaller>(
     let mut found = FoundEvents {
         events: Vec::new(),
         whole: listed.whole,
+        unreadable: 0,
     };
     for item in &listed.items {
-        let Some(event) = map_event(item, pull, account, zone) else {
-            continue;
-        };
-        if event.cancelled() || declined(item, &pull.fields) {
+        // First, since a cancelled one may come with no more than its id.
+        if text_at(item, &pull.fields, "status").as_deref() == Some(CANCELLED)
+            || declined(item, &pull.fields)
+        {
             continue;
         }
+        let Some(event) = map_event(item, pull, account, zone) else {
+            found.unreadable += 1;
+            continue;
+        };
         if !found.events.iter().any(|f| f.event.id == event.id) {
             let page = text_at(item, &pull.fields, "page");
             found.events.push(FoundEvent { event, page });

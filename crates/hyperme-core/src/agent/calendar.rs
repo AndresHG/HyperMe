@@ -101,15 +101,32 @@ pub struct Seen(Mutex<Found>);
 struct Found {
     /// Each event given to the model, once; its mark is its place here, from 1.
     items: Vec<Used>,
-    /// How many reads have started.
-    reads: usize,
     /// A calendar answered.
     answered: bool,
-    /// Each account with a read that did not end well: that read, by its number, and the
-    /// account's name. One starts here and leaves when it, or a later one, succeeds.
-    unread: Vec<(usize, String)>,
+    /// The reads of each account that did not end well. One starts here and leaves when
+    /// it succeeds, or another for the same words that covers its days.
+    unread: Vec<Unread>,
+    /// An event came without what an event needs.
+    unreadable: bool,
     /// A list was longer than what was read or sent.
     part: bool,
+}
+
+/// A read of one account that has not answered.
+#[derive(Debug)]
+struct Unread {
+    /// The account's name.
+    account: String,
+    words: Option<String>,
+    from: Date,
+    to: OffsetDateTime,
+}
+
+impl Unread {
+    /// Whether an answer to `asked` holds all that this read asked for.
+    fn covered(&self, asked: &Asked<'_>) -> bool {
+        self.words.as_deref() == asked.words && asked.from <= self.from && self.to <= asked.to
+    }
 }
 
 impl Seen {
@@ -120,9 +137,9 @@ impl Seen {
     /// The accounts that could not be read, or whose read was cut short, each once.
     pub fn failed(&self) -> Vec<String> {
         let mut names: Vec<String> = Vec::new();
-        for (_, name) in &self.found().unread {
-            if !names.contains(name) {
-                names.push(name.clone());
+        for unread in &self.found().unread {
+            if !names.contains(&unread.account) {
+                names.push(unread.account.clone());
             }
         }
         names
@@ -132,6 +149,11 @@ impl Seen {
     pub fn nothing(&self) -> bool {
         let found = self.found();
         found.answered && found.items.is_empty()
+    }
+
+    /// Whether some event could not be read (R-14).
+    pub fn unreadable(&self) -> bool {
+        self.found().unreadable
     }
 
     /// Whether a read gave only part of a list (R-14).
@@ -317,14 +339,13 @@ impl<C: ToolCaller + Sync> ToolRunner for Calendar<'_, C> {
             None => "Looking at your calendar".to_owned(),
         });
         // Unread until it answers: a read dropped at the request's limit is named too (R-14).
-        let read = {
-            let mut found = self.seen.found();
-            found.reads += 1;
-            let read = found.reads;
-            let names = self.accounts.iter().map(|a| (read, a.label.clone()));
-            found.unread.extend(names);
-            read
-        };
+        let unread = self.accounts.iter().map(|account| Unread {
+            account: account.label.clone(),
+            words: asked.words.map(str::to_owned),
+            from: asked.from,
+            to: asked.to,
+        });
+        self.seen.found().unread.extend(unread);
         let mut searches = Vec::with_capacity(self.accounts.len());
         for account in &self.accounts {
             searches.push(self.search(account, &asked));
@@ -332,15 +353,18 @@ impl<C: ToolCaller + Sync> ToolRunner for Calendar<'_, C> {
         let results = futures_util::future::join_all(searches).await;
 
         let (mut events, mut whole, mut failed) = (Vec::new(), true, 0);
+        let mut unreadable = 0;
         for (account, result) in self.accounts.iter().zip(results) {
             match result {
                 Ok(found) => {
                     whole &= found.whole;
+                    unreadable += found.unreadable;
                     events.extend(found.events);
                     let mut seen = self.seen.found();
                     seen.answered = true;
+                    seen.unreadable |= found.unreadable > 0;
                     seen.unread
-                        .retain(|(n, name)| *n > read || *name != account.label);
+                        .retain(|u| u.account != account.label || !u.covered(&asked));
                 }
                 Err(error) => {
                     failed += 1;
@@ -381,6 +405,9 @@ guests (which one is not said):\n"
         if !whole {
             self.seen.found().part = true;
             text.push_str("There are more events than these.\n");
+        }
+        if unreadable > 0 {
+            text.push_str("Some events could not be read.\n");
         }
         if failed > 0 {
             text.push_str("Another calendar of the user's could not be read.\n");

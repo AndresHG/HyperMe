@@ -13,12 +13,16 @@ use crate::registry::Connector;
 use crate::sync::ToolCaller;
 use crate::traits::{Error, ErrorKind};
 
+/// What stands for the answer of an earlier question that has none yet, so that a follow-up said
+/// meanwhile has what it refers to.
+pub const UNANSWERED: &str = "(Not answered yet: this is still being looked up.)";
+
 /// What the user asked.
 #[derive(Debug, Clone, Copy)]
 pub struct Request<'a> {
     pub text: &'a str,
     /// The earlier turns of the agent's own thread, for a follow-up; none for a new request
-    /// (R-23).
+    /// (R-23). One still being worked out has [`UNANSWERED`] for its answer.
     pub earlier: &'a [Earlier],
     /// Only its date and time zone are sent.
     pub context: &'a Context,
@@ -141,6 +145,13 @@ fn reply(outcome: Outcome, seen: &Seen, language: Option<Lang>) -> Reply {
             "I saw only part of your calendar: there were more events.".to_owned()
         });
     }
+    if seen.unreadable() {
+        notes.push(if es {
+            "No he podido leer algunos eventos.".to_owned()
+        } else {
+            "Some events could not be read.".to_owned()
+        });
+    }
     if seen.nothing() {
         notes.push(if es {
             "Solo he mirado el calendario principal de cada cuenta.".to_owned()
@@ -190,4 +201,23 @@ fn stopped(why: Stop, text: &str, ran: &[Ran], es: bool) -> String {
         });
     }
     said
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// R-34 (review of PR 1413): only reads are offered, so no request ends on a change; were one
+    /// to, it fails, and is never told as done.
+    #[test]
+    fn a_change_ends_as_a_failure() {
+        let change = Outcome::Changes {
+            changes: Vec::new(),
+            not_offered: Vec::new(),
+        };
+        let Reply::Failed(error) = reply(change, &Seen::default(), None) else {
+            panic!("a change was answered")
+        };
+        assert_eq!(error.message, super::super::no_answer().message);
+    }
 }

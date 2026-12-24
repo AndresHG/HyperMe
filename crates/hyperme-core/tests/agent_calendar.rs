@@ -8,7 +8,7 @@ use std::sync::Mutex;
 
 use hyperme_core::agent::calendar::{Account, Calendar, Seen};
 use hyperme_core::agent::label::{Label, Used};
-use hyperme_core::agent::request::{Reply, Request, work_it_out};
+use hyperme_core::agent::request::{Reply, Request, UNANSWERED, work_it_out};
 use hyperme_core::chat::{AnswerEvent, AnswerModel, Earlier, Message};
 use hyperme_core::commands::stages::Context;
 use hyperme_core::commands::tools::Tool;
@@ -385,22 +385,69 @@ async fn a_failed_account_and_a_partial_list_are_said() {
     assert!(sent[0].contains("In March.") && !sent[0].contains("studio"));
 }
 
-/// R-14 (review of PR 1413): an account that failed and then answered is not named as failed.
+/// R-14 (review of PR 1413): an account that failed is no longer named once it answers for the same
+/// words and days, or more of them; an answer for other words or fewer days does not hold what the
+/// first read asked for, so it stays named.
 #[tokio::test]
-async fn an_account_read_at_last_is_not_named() {
-    let slow = PagedCalendar {
-        fail_first: Mutex::new(1),
-        ..PagedCalendar::new(vec![vec![event("a", "Lunch with Alex", "2026-03-02")]])
-    };
-    let again = call(
-        "read_calendar",
-        json!({"words": "lunch", "from": "2024-12-22", "to": "now"}),
+async fn an_account_is_named_until_it_answers_the_same() {
+    for (words, from, named) in [
+        ("Alex", "2024-12-22", false),
+        ("Alex", "2024-01-01", false),
+        ("Alex", "2026-12-01", true),
+        ("lunch", "2024-12-22", true),
+    ] {
+        let slow = PagedCalendar {
+            fail_first: Mutex::new(1),
+            ..PagedCalendar::new(vec![vec![event("a", "Lunch with Alex", "2026-03-02")]])
+        };
+        let again = call(
+            "read_calendar",
+            json!({"words": words, "from": from, "to": "now"}),
+        );
+        let model = Scripted::new(vec![last_time(), again, say("In March [e1].")]);
+        let accounts = vec![account("studio", Some(slow))];
+        let went = go(&model, accounts, ASKED, &[], true).await;
+        assert_eq!(answered(&went.reply).0, "In March.");
+        let note = note(&went.reply);
+        let said = named.then_some("I could not read this calendar: studio.");
+        assert_eq!(note, said, "{words} from {from}");
+    }
+}
+
+/// R-14 (review of PR 1413): a list too long to send loses its oldest events, never the newest.
+#[tokio::test]
+async fn a_cut_list_keeps_the_newest() {
+    let title = "a long title ".repeat(14);
+    let events = (0..200)
+        .map(|n| {
+            let day = format!("2026-{:02}-{:02}", 1 + n / 28, 1 + n % 28);
+            event(&format!("e{n}"), &format!("Number {n}: {title}"), &day)
+        })
+        .collect();
+    let days = json!({"from": "2025-01-01", "to": "now"});
+    let (went, told) = look(events, days, "The last one [e1].").await;
+    assert!(told.contains("Number 199:"), "the newest is sent");
+    assert!(!told.contains("Number 0:"), "the oldest is cut");
+    assert!(answered(&went.reply).1[0].title.starts_with("Number 199:"));
+    assert_eq!(
+        note(&went.reply),
+        Some("I saw only part of your calendar: there were more events.")
     );
-    let model = Scripted::new(vec![last_time(), again, say("In March [e1].")]);
-    let accounts = vec![account("personal", Some(slow))];
-    let went = go(&model, accounts, ASKED, &[], true).await;
-    assert_eq!(answered(&went.reply).0, "In March.");
-    assert_eq!(note(&went.reply), None);
+}
+
+/// R-23 (review of PR 1413): a follow-up said while the first question is still being worked out
+/// goes with that question.
+#[tokio::test]
+async fn a_follow_up_takes_the_question_not_answered_yet() {
+    let earlier = [Earlier {
+        question: ASKED.to_owned(),
+        answer: UNANSWERED.to_owned(),
+    }];
+    let model = Scripted::new(vec![say("I do not know.")]);
+    let personal = account("personal", Some(PagedCalendar::default()));
+    go(&model, vec![personal], "And before that?", &earlier, true).await;
+    let sent = &model.sent()[0];
+    assert!(sent.contains(ASKED) && sent.contains(UNANSWERED), "{sent}");
 }
 
 /// R-9, R-14 (review of PR 1413): an account whose read was dropped at the request's limit is
@@ -498,20 +545,28 @@ async fn a_title_cannot_hide_or_name_another_event() {
     assert_eq!(note(&went.reply), None);
 }
 
-/// R-14 (review of PR 1413): an item that is no event does not mean there were more events, and
-/// finding nothing says which calendars were looked at, to the user and to the model.
+/// R-14 (review of PR 1413): finding nothing says which calendars were looked at, to the user and
+/// to the model. An item that could not be read is said, not taken for "there were more"; one that
+/// was cancelled, which comes with little more than its id, is not worth a word.
 #[tokio::test]
 async fn finding_nothing_says_where_it_looked() {
+    const MAIN: &str = "I looked only at the main calendar of each account.";
+    let days = json!({"from": "2026-01-01", "to": "now"});
+    let cancelled = json!({"id": "a", "status": "cancelled"});
+    let (went, told) = look(vec![cancelled], days.clone(), "I found nothing this year.").await;
+    assert_eq!(note(&went.reply), Some(MAIN));
+    assert!(told.contains("Only the main calendar of each account was searched."));
+    assert!(!told.contains("Some events could not be read."));
+
     let mut odd = event("a", "No start", "2026-11-19");
     odd["start"] = json!({});
-    let days = json!({"from": "2026-01-01", "to": "now"});
     let (went, told) = look(vec![odd], days, "I found nothing this year.").await;
     assert_eq!(
         note(&went.reply),
-        Some("I looked only at the main calendar of each account.")
+        Some(format!("Some events could not be read.\n\n{MAIN}").as_str())
     );
-    assert!(told.contains("Only the main calendar of each account was searched."));
-    assert!(!told.contains("more events"));
+    assert!(told.contains("Some events could not be read."));
+    assert!(!told.contains("There are more events"));
 }
 
 /// R-30: a link that is not Google Calendar's own page is never kept, so it never shows.
