@@ -115,15 +115,19 @@ shared address, a company put before a person. Left for the steps that meet them
   `- Lexi, 'n co # keep` is lost in a merge, though Undo has it. A copy of a private line without its id under History has no mark:
   whatever sends the text of a page, and not its facts, has to check that.
 - **For the card that undoes a merge** (steps 6 and 7). **The card shows what stayed** (`Done::stayed`). A merge logs a mark of the words
-  of each line the kept page had. After the undo the page as it is now is compared with those marks, and every line of words that is not
-  among them is named, whatever was done to it. Each says whether it is known to have come with the merge. The others were typed, learned
-  or changed since, by the user or by another change, a second merge included; a merged line whose words were changed is among them, since
-  it cannot be told from one the user typed. So the card shows the two apart. Not named: a line of signs only (`---`), a line that differs
-  from one the page had only in capitals, accents or punctuation, and the headings Now and History. `stayed` only reads, so the card can ask again
-  after a stop; when the page cannot be read it says so, and not that nothing stayed.
-  **The whole undo is refused** when the words of a merged line under Now or History were edited, when `## History` was typed above one of
-  Now, and when the page's aliases changed since: of two merges into one page, the second is undone first. The store's answer names only
-  the page, so the card has to say why. The marks stay in the log after Forget, as the struck ones do.
+  of each line the kept page had, without the id, dates and marks HyperMe adds to a fact. After the undo the page as it is now is compared
+  with those marks, and every line of words that is not among them is named, whatever was done to it. Each says whether it has words or an id
+  that came with the merge. The others were typed, learned or changed since, by the user or by another change, a second merge included; a
+  merged line whose words were changed is among them, unless it still has its merged id, since it cannot be told from one the user typed. So the
+  card shows the two apart. Of two lines with the same words, either may be the one named. Not named: a line of signs only (`---`); a line
+  that differs from one the page had only in capitals, accents, punctuation, id, dates, source, kind, told or private; and the headings Now
+  and History. `stayed` only reads, so the card can ask again after a stop. When the page cannot be read it says so, and not that nothing
+  stayed, but for a page that was renamed as well, which it takes for a deleted one: to be closed before the card.
+  **The whole undo is refused, and nothing is written,** when a page is no longer as the undo needs it. Seen so far: a merged line under Now
+  or History was edited with its id still on it, or moved from one to the other, `## History` was typed above one of Now, the page's aliases changed (of two merges into
+  one page, the second is undone first), the kept page was deleted or its header is broken, or another page has taken the old page's file
+  name. The store's answer names only the page, so the card has to say why. Many refusals were also seen when all the line ends of a page
+  with two kinds of them were rewritten; the cause was not looked for. The marks stay in the log after Forget, as the struck ones do.
   A line typed below the other page's text ("From …") falls under Now or History when that
   text goes: no word is lost, but under Now a plain note would then become a fact. Leaving the "From …" heading when something of the user's
   follows it would avoid that; it is a choice about behaviour, still to be made. An empty heading can stay when the user typed the same one.
