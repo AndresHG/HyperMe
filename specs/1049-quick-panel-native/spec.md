@@ -684,8 +684,9 @@ own pull request, so no check turns green unseen and none stays red by mistake. 
 `e2e::panel_tabs_show_the_seed` (awaiting slice 3) and `live::panel_follows_drag` (awaiting
 slice 6, the hop). Slice 1's `drag_verdict` checks the offset, the hop and the usable area in
 every frame; before slice 6 takes the drag check off the list it adds the rest of AC-6 and R-19:
-Rust received one `placed` per hop with the new side, Hyper's `set_sheet_open` side followed it,
-and while the panel shrinks the offset is the one geometry gives for that frame.
+Rust received one `placed` per hop with the new side, and Hyper's `set_sheet_open` side followed
+it. The live drag never shrinks the panel, so its place while it shrinks is held by
+`geometry::tests`, not by this check (slice 6).
 
 ### The panel and its interface
 
@@ -853,7 +854,7 @@ checks are green.
 | 3 | **To do.** Event line and Join, waiting items with Review, task rows with icons, tick and ⌘Z, the GitHub offer's rules, selection, the grown mail row (#1048), Reply and Draft, panel keys | AC-7, AC-8, part of AC-11 |
 | 4 | **Dictations**, with item 20 | AC-7, part of AC-11 |
 | 5 | **Chat and the ask box**: the Chat tab (thread, New, "Older chats in HyperMe"), focus, Esc in the box told apart from ⌘Tab (a second Esc closes the panel), dictation into the box, ↵ phases, streaming, command cards, links, the opening tab | AC-7 (Chat, `e2e::panel_opens_on_the_right_tab`), AC-9, AC-10, AC-10a |
-| 6 | **Resize, hop and shrink, screens**. Not done here, and accepted only while the native panel is off by default: a panel made very tall or very wide can shrink to a few points in a drag and end partly outside the usable area ([#1239](https://github.com/AndresHG/hyperme/issues/1239)); the open, close, tab segment and tab content motions are not built, and the Chat tab has no approved image of its listening state (both [#1243](https://github.com/AndresHG/hyperme/issues/1243)) | AC-5 except at those sizes, AC-6 in full, AC-11 except those four motions and that image |
+| 6 | **Resize, hop and shrink, screens**. Not done here, and accepted only while the native panel is off by default: a panel dragged toward the edge its side opens to shrinks below the smallest usable size before it hops: at the default size to 258 pt high on a 1512 by 913 area and 76 pt on 1024 by 731, and made very tall or very wide to a few points, ending partly outside the usable area ([#1239](https://github.com/AndresHG/hyperme/issues/1239)); the open, close, tab segment and tab content motions are not built, and the Chat tab has no approved image of its listening state (both [#1243](https://github.com/AndresHG/hyperme/issues/1243)) | AC-5 except at those sizes, AC-6 in full, AC-11 except those four motions and that image |
 | 7 | **The switch**, not before #1239 and #1243 are merged, #1243 with the approved image of the Chat tab while it is listening: the web sheet and `HYPERME_NATIVE_PANEL` removed (R-17, R-17a), budgets recorded, the look approved, the theme file and DESIGN.md updated (hover growth as the owner's exception, #683) | AC-12 to AC-17, and the rest of AC-5 (#1239) and AC-11 (#1243) |
 
 Slice 2's Mac mutants runs left mutants alive in code only the running app reaches (issue 1107).
