@@ -22,6 +22,17 @@
 - **Way 2's one** is a first name whose surname nobody said, with nothing copied to say it was another person.
 - Way 2, with way 3 only for its questions, keeps that one wrong link.
 
+**The code that was built, on the same meetings** (24 December, 20:40, `b0f1153`). The table above was worked out by a script from the answers. The real code of way 2, which is the step a command uses, gives:
+
+| | Way 2, as built |
+| --- | --- |
+| Silent links to a wrong person | 1, the same one |
+| Right links, of 128 | 98 |
+| Needless questions, a meeting | 2.8 |
+| The 8 open ones: asked | 8 |
+
+It asks a little more than the script. The fix of that evening, for a longer page name over a short one, moved one right link to a question (99 before). Way 3's own step is not built yet.
+
 **What this does not show**
 
 - 189 names without a wrong link only says that the true rate is probably under 2%.
