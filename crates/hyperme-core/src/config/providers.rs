@@ -126,16 +126,15 @@ fn later_in_menus() -> u32 {
 }
 
 /// Whether `endpoint` is a server on this Mac: its host is `127.0.0.1`, `localhost` or `[::1]`
-/// (R-23).
+/// (R-23). Read as the client that connects reads it, and never with a user name before the host:
+/// `http://localhost:x@example.com` goes to example.com.
 pub fn on_this_mac(endpoint: &str) -> bool {
-    let rest = endpoint.split_once("://").map_or(endpoint, |(_, r)| r);
-    let authority = rest.split('/').next().unwrap_or("");
-    let host = if authority.starts_with('[') {
-        authority.split(']').next().map(|h| &h[1..]).unwrap_or("")
-    } else {
-        authority.split(':').next().unwrap_or("")
+    let Ok(url) = url::Url::parse(endpoint) else {
+        return false;
     };
-    matches!(host, "127.0.0.1" | "localhost" | "::1")
+    url.username().is_empty()
+        && url.password().is_none()
+        && matches!(url.host_str(), Some("127.0.0.1" | "localhost" | "[::1]"))
 }
 
 /// What a provider is (R-1).

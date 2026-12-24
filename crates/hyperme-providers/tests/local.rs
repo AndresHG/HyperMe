@@ -124,6 +124,10 @@ fn only_addresses_on_this_mac_are_local() {
         "http://127.0.0.1.example.com/v1",
         "http://localhost.example.com:8080/v1",
         "http://192.168.1.20:11434/v1",
+        "http://localhost:x@example.com/v1",
+        "http://127.0.0.1@example.com/v1",
+        "http://example.com\\@localhost/v1",
+        "http://me@localhost/v1",
     ] {
         assert!(!on_this_mac(remote), "{remote}");
     }
