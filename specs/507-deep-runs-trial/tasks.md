@@ -19,7 +19,7 @@ the real Claude Code on this Mac, in place of Anthropic. Fixtures are invented.
 | 5 | **A deep draft in the app, with every ask refused.** Switch, one project, start card, running line with web and refusals, Esc, result in the Draft panel, privacy test. Anything else that takes the panel stops the run | AC-1, AC-3 to AC-6, AC-8, AC-9, AC-18 (each ask refused), AC-40 to AC-47, AC-50, AC-51a | M | 3, 4 | two security, design |
 | 6 | **Its other endings.** Failures' own lines, no reply needed, the quick draft given back, a dictation meanwhile, drafts turned off, several projects, clean-up at launch | AC-48, AC-49, AC-50f, AC-61 to AC-65, AC-73 | M | 5 | one security, design |
 | 7 | **The question card.** Questions, unknown tools, `A`, limits | AC-18, AC-20 to AC-29, AC-31 to AC-39, AC-70, AC-75, AC-51a | M | 6 | two (it takes keys), design |
-| 7b | **A project's own tools (proposed, 24 December).** The first-run card, the copy a run gets, the kept yes, the read-only declaration (spec section 12, "O-11, answered") | AC-77 to AC-86 | M | 7, its proposal approved, AC-84 and AC-85 first | two security, design |
+| 7b | **A project's own tools (approved, 24 December).** The first-run card, the copy a run gets, the kept yes, the read-only declaration (spec section 12, "O-11, answered") | AC-77 to AC-86 | M | 7; AC-84 and AC-85 before any of it is built | two security, design |
 | 8 | **The red-team pass.** Spec section 6, with the fake agent as attacker, then a real one on the invented project; A-1, A-8 to A-11 and A-14 | AC-51 | S | 7, the owner signed in | none: it is the review |
 | 9 | **B0 and the owner's day** | AC-52, AC-53 | the owner's | 8, his word | none |
 

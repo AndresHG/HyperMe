@@ -26,7 +26,8 @@ and how this repository's own agents work ([platform-build-tests.md](platform-bu
   ([tasks](../../specs/507-deep-runs-trial/tasks.md)); he approved that refresh the same day. Slices 1 to
   7 are written, and so is the half of 8 that needs no sign-in (invented mails that try to turn the agent); the contract check passed on the real Claude Code 2.1.352; their hosted checks have not run and none is merged yet; 0.3.4, which they waited for, came out on 23 December; the trial day waits for his word.
 - A run may use the tool servers its project has configured, with no list to pick from (owner, 24 December 2026; he is not firm on the
-  list). How is proposed in spec 507, section 12, "O-11, answered", slice 7b.
+  list). One yes per project on a card that shows each command, asked again only if the list changes; servers that need a key or a sign-in, and
+  those added to Claude Code for one project, stay out of the trial (owner, by button, the same day; spec 507, section 12, slice 7b).
 - Paid accounts (owner, 27 November 2026): no sign-in replaces the speech key; "Continue with
   ChatGPT" is the only plan sign-in; a Claude Code or Codex task runs on their own command line
   on the user's login, never an embedded interface
