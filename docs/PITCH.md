@@ -19,7 +19,7 @@ In English (proposed):
 
 > **Your personal assistant for work: say it, and it's done.**
 
-Right below it, always:
+Right below it (proposed):
 
 > Open source, light, and on your own keys. Today it writes what you say, runs your commands and
 > keeps your day in view. Learning your work comes next.
@@ -75,16 +75,16 @@ something HyperMe already does.
 
 ## What has to work every time
 
-The line promises "it's done", so these have to hold. They are drawn from the product's own
-principles and budgets ([PRD](PRD.md) sections 6 and 10).
+The line promises "it's done", so these have to hold. The list is our proposal, drawn
+from the product's own principles and budgets ([PRD](PRD.md) sections 6 and 10).
 
 | What | Where it stands |
 | --- | --- |
-| **Your text lands, clean and fast** | Text within the 800 ms budget at the median. Recording starts late: 73 ms median against a 50 ms target, 7 days to 21 December 2026 ([results](results/2026-12-21-perf-fluidity.md)) |
+| **Your text lands, clean and fast** | The median holds the 800 ms budget, at 539 ms, but 21.3% of dictations took longer than 800 ms. Recording starts late: 73 ms median against a 50 ms target. Both from the 47 dictations of the 7 days to 21 December 2026 ([results](results/2026-12-21-perf-fluidity.md)) |
 | **Hyper does what you asked, or says why not** | Ready commands only, until 0.5. The card takes 1585 ms at the median against a 1000 ms target, 30 days to 9 December 2026 ([results](results/2026-12-10-budgets-30-days.md)); not measured again since commands changed in 0.3.3 |
 | **Nothing is created, sent or posted outside the app without your Enter** | A rule kept in code. Mail is only ever a draft |
 | **What you said is not lost** | The audio stays on your Mac, so a failed dictation can be retried |
-| **It stays light and out of the way** | Under the 100 MB idle budget, near 0% CPU (see the ledger) |
+| **It stays light and out of the way** | Under the 100 MB idle budget and near 0% CPU with no account connected; 0.3.4 with an account is not measured (see the ledger) |
 
 ## Who it is for
 
@@ -112,7 +112,7 @@ Facts about Wispr Flow are from the research of 24 November 2026 and the compari
 | Price | Subscription (current price not checked for this draft) | Free; you pay your providers per use. Estimated $9 to $100 a month for heavy use, depending on models ([RESEARCH.md](RESEARCH.md) section 1.4) |
 | Speed, key release to text | Under 700 ms, a vendor budget and p99 target, not a measurement ([Wispr, Sept 2025](https://wisprflow.ai/post/technical-challenges)). Its own history read 529 ms median, 680 ms p90 on the owner's 50 samples, from a start point that may not be key release ([results](results/2026-11-26-wispr-comparison.md)) | 563 ms median, 867 ms p90 in the owner's daily use of the app over 30 days ([results](results/2026-12-10-budgets-30-days.md)); 429 ms median on the 50 samples, CLI only, wired ([results](results/2026-11-25-full-benchmark.md)). Not timed side by side with Wispr Flow |
 | Formatting quality | 83.5% zero-edit rate, second place, Voice Arena, US English only, as read for our note of 17 December 2026 ([research](research/2026-12-17-speech-and-cleanup-providers.md)); it was 79.3% in November. On the owner's 50 samples and gold texts: 11.6 edits per 100 characters, 4 of 50 exact ([results](results/2026-11-26-wispr-comparison.md)) | 9.1 edits per 100 characters on the same samples and gold, the 0.1 default ([results](results/2026-11-27-cleanup-levels.md)). One speaker, English and Spanish |
-| Footprint | Electron plus a Swift helper (third-party teardown, unverified) | Rust core in Tauri 2: about 58 MB idle with its WebKit helpers and 0.0% CPU on the owner's Mac, 8 December 2026 ([results](results/2026-12-08-draft-panel-ac18.md)); about 55 MB on a hosted Mac with no account connected, 21 December 2026 ([results](results/2026-12-21-whole-app-idle.md)). Not measured beside Wispr Flow |
+| Footprint | Electron plus a Swift helper (third-party teardown, unverified) | Rust core in Tauri 2: about 58 MB idle with its WebKit helpers and 0.0% CPU on the owner's Mac, with test data, mail and calendar off, 8 December 2026 ([results](results/2026-12-08-draft-panel-ac18.md)); about 55 MB on a hosted Mac with no account connected, 21 December 2026 ([results](results/2026-12-21-whole-app-idle.md)). Not measured beside Wispr Flow |
 | Languages | 21 languages (vendor claim, [RESEARCH.md](RESEARCH.md) section 4) | English and Spanish, detected per dictation |
 | Beyond dictation | Notetaker, MCP server, "Ask Wispr" drafts ([RESEARCH.md](RESEARCH.md) section 1.1, from the research of 24 November 2026; not re-checked) | Since 0.2 and 0.3: one key for dictation, questions and previewed actions; a to-do list; tickets in GitHub and Linear; mail waiting for you with draft-only replies; the calendar ([CHANGELOG](../CHANGELOG.md)). Meetings come in 0.4 ([RELEASES.md](RELEASES.md)) |
 
@@ -132,7 +132,7 @@ a launch post.
 ## Three things to say every time
 
 1. **Open and yours.** Open source, on your own keys, with your history on your Mac and no account
-   with us. Said among the first things, always.
+   with us. Said among the first things (proposed).
 2. **Fast and light.** Measured, and published with the method.
 3. **It asks first.** A preview before anything is created or sent outside the app.
 
@@ -145,12 +145,12 @@ release or an enforced rule backs it; the evidence names it.
 | --- | --- | --- |
 | "Say it, and it's done" | **Partly.** True for dictation and for the ready commands; a ticket, an event or a draft is done after your Enter. A request with no ready command is not done yet. Say what it does right below the line, and never "anything you ask". Do not say commands are instant: the card took 1585 ms at the median, over its 1000 ms target | [0.3.4 release](https://github.com/AndresHG/hyperme/releases/tag/v0.3.4), [budgets-30-days](results/2026-12-10-budgets-30-days.md). Wider: Hyper's agent, 0.5 |
 | "Your personal assistant for work" | **A description, not a measure** (owner, V-1 and V-15). It holds while the text beside it lists only what exists: dictation, commands, to-dos, mail and calendar | [CHANGELOG](../CHANGELOG.md) |
-| "Proactive" | **Partly, since 0.3.0**: the morning card with the day and the waiting mail, and the cards before a meeting and before a to-do with a time. Name those pieces instead of the bare word | [0.3.0 release](https://github.com/AndresHG/hyperme/releases/tag/v0.3.0). Wider: after a meeting, 0.4; preparing one, 0.6 |
+| "Proactive" | **Partly.** Since 0.2.0, the morning card and the card before a to-do with a time; since 0.3.0, the waiting mail on the morning card. The card before a meeting is in 0.3.4 and two automatic tests cover its time and its words, but no release note names it and no record shows it on screen. Name those pieces instead of the bare word | [0.2.0 release](https://github.com/AndresHG/hyperme/releases/tag/v0.2.0), [0.3.0 release](https://github.com/AndresHG/hyperme/releases/tag/v0.3.0); for the meeting card, `nudges_come_two_minutes_before_meetings_and_ten_before_due_times` and `a_nudge_card_says_what_and_when` in `app/src-tauri/src/tasks/tests.rs`. Wider: after a meeting, 0.4; preparing one, 0.6 |
 | "It learns" | **Not earned**, but for words: the dictionary learns names and spellings from your corrections (0.1). Always written as what comes | The knowledge base, 0.6 |
 | "As good as Wispr Flow" | **Earned on the owner's samples**: 9.1 edits per 100 characters against Wispr Flow's 11.6 (26 of 30 dictionary names right), measured in November. The names part of the 0.1 gate was not met: Wispr Flow got the owner's internal names right and HyperMe did not; the owner closed 0.1 on his daily use. One speaker; not yet on anyone else's voice. Not measured against Wispr Flow again since | [cleanup-levels](results/2026-11-27-cleanup-levels.md), [wispr-comparison](results/2026-11-26-wispr-comparison.md). Wider: samples from other speakers |
 | "As fast as Wispr Flow" | **Partly.** Our 563 ms median in daily use is under Wispr's own 700 ms budget, and close to the 529 ms its own history reported on the owner's 50 clips, but the clips and the start points differ | [budgets-30-days](results/2026-12-10-budgets-30-days.md), [wispr-comparison](results/2026-11-26-wispr-comparison.md). Earned by both timed on the same key presses. The side-by-side baseline was dropped by the owner on 26 November 2026 (PRD Q-13, [#5](https://github.com/AndresHG/hyperme/issues/5)), so this stays partly earned |
 | "Sub-second, key release to text" | **Earned in daily use, with the default providers**: 563 ms median and 867 ms at the 90th percentile over 30 days; 531 and 842 ms with Speechmatics and Groq in the 7 days to 21 December (44 dictations). Other choices can be slower: the two dictations with AssemblyAI and Anthropic took over 2 s. One Mac, networks not recorded, before 0.3.4 | [budgets-30-days](results/2026-12-10-budgets-30-days.md), [perf-fluidity](results/2026-12-21-perf-fluidity.md) |
-| "Light" | **Partly.** Idle at about 58 MB and 0.0% CPU on the owner's Mac (8 December), and about 55 MB on a hosted Mac with no account connected (21 December), under the 100 MB budget; the download is 18.5 MB. Recording still starts later than its 50 ms target: 73 ms median and 124 ms at the 90th percentile over the 7 days to 21 December | [draft-panel-ac18](results/2026-12-08-draft-panel-ac18.md), [whole-app-idle](results/2026-12-21-whole-app-idle.md), [release-0-3-4](results/2026-12-23-release-0-3-4.md), [perf-fluidity](results/2026-12-21-perf-fluidity.md). Earned by key-down within budget, and for "lighter than Wispr Flow", both measured on the same Mac |
+| "Light" | **Partly.** Idle at about 58 MB and 0.0% CPU on the owner's Mac (8 December; test data, mail and calendar off), and about 55 MB on a hosted Mac with no account connected (21 December), under the 100 MB budget. **No figure covers 0.3.4 with an account connected.** The download is 18.5 MB. Recording still starts later than its 50 ms target: 73 ms median and 124 ms at the 90th percentile over the 7 days to 21 December | [draft-panel-ac18](results/2026-12-08-draft-panel-ac18.md), [whole-app-idle](results/2026-12-21-whole-app-idle.md), [release-0-3-4](results/2026-12-23-release-0-3-4.md), [perf-fluidity](results/2026-12-21-perf-fluidity.md). Earned by key-down within budget, and for "lighter than Wispr Flow", both measured on the same Mac |
 | "Open source, your keys, your data on your Mac" | Earned by design; enforced by the privacy rules in `SECURITY.md`. "On your Mac" means what HyperMe stores: what you say goes to the providers you chose | Keep it true; a break is a vulnerability |
 | "One key for everything" | **Earned since 0.2.0**: dictation, questions, voice edits and commands on one key. "Hyper" can still be misheard, and the sentence is then pasted as text; 0.3.3 catches more near forms of the name | [0.2.0 release](https://github.com/AndresHG/hyperme/releases/tag/v0.2.0), [0.3.3 release](https://github.com/AndresHG/hyperme/releases/tag/v0.3.3) |
 | "Dictate for up to 5 minutes" | **Earned since 0.3.4**, with a countdown in the last 10 seconds, and pasted in paragraphs | [0.3.4 release](https://github.com/AndresHG/hyperme/releases/tag/v0.3.4) |

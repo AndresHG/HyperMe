@@ -42,7 +42,7 @@ In the order the owner names them: "Voice first, learns and proactive" (V-16).
 
 You hold a key and speak; Hyper answers with text on a card. That stays as it is for now (owner,
 V-5). Spoken answers and a keyless "Hyper, …" wake word are possible future versions, not
-planned.
+planned before 1.0 (V-13).
 
 ### 2. It learns over time
 
@@ -115,11 +115,11 @@ this to the recommendation (V-13).
 ## How the story is told
 
 The landing page and the README open with the vision: a personal assistant for work, "say it, and
-it's done" (V-15), and open source among the first things said. Right below, what works today:
-fast dictation, voice commands, the to-do list, mail and the calendar. That it learns is told
-there too, as what comes. Only what exists is promised, as the
-[claims ledger](PITCH.md#claims-ledger) requires (owner, V-14). The rewrite of both comes after the
-knowledge-base definition (V-14), unless the owner approves a new README opening before.
+it's done" (V-15). Right below, what works today: fast dictation, voice commands, the to-do list,
+mail and the calendar. That it learns is told there too, as what comes. Only what exists is
+promised, as the [claims ledger](PITCH.md#claims-ledger) requires (owner, V-14). The rewrite of both
+comes after the knowledge-base definition (V-14), unless the owner approves a new README opening
+before. Proposed, not decided by him: open source stays among the first things said.
 
 ## Decisions of 22 December 2026
 
@@ -144,12 +144,11 @@ knowledge-base definition (V-14), unless the owner approves a new README opening
 
 | ID | Question | Decision |
 | --- | --- | --- |
-| V-15 | The public line | "Tu asistente personal para el trabajo: lo dices y está hecho", chosen by button from three. That it learns is told right below, as what comes. It replaces "the open-source voice copilot for your workday" as headline; open source stays among the first things said. Settles the line V-1 and V-14 left to branding |
+| V-15 | The public line | "Tu asistente personal para el trabajo: lo dices y está hecho", chosen by button from three. That it learns is told right below, as what comes. It replaces "the open-source voice copilot for your workday" as headline. Settles the line V-1 and V-14 left to branding |
 | V-16 | The pillars | "Voice first, learns and proactive": the same three pillars as on 22 December, in this order |
 
-Branding for now is only this: what HyperMe is, where it goes, its pillars, what must work well, and
-the pitch. The logo and the avatar stay as they are, and that work is paused (owner, 24 December
-2026).
+Branding for now is only this: what HyperMe is, where it goes, its pillars and the pitch. The logo
+and the avatar stay as they are, and that work is paused (owner, 24 December 2026).
 
 The word that came through dictation as "Netspace" in the owner's request: he said it does not
 matter, so it is dropped.
