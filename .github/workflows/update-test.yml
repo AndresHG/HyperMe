@@ -41,6 +41,8 @@ on:
         type: string
         required: false
   pull_request:
+    # Issue 1240: a draft starts no Mac job; marking it ready does (scripts/ci-wiring.sh).
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - .github/workflows/update-test.yml
       - scripts/update-test.sh
@@ -115,6 +117,7 @@ jobs:
 
   update:
     name: Update from the previous release (macos-26)
+    if: github.event.pull_request.draft != true
     # Apple silicon: every published archive is aarch64 only (docs/RELEASING.md). The image the
     # probe read: a bundle started with `open` has no permission (AC-4 needs one missing).
     runs-on: macos-26

@@ -19,6 +19,8 @@ name: Look
 
 on:
   pull_request:
+    # Issue 1240: a draft starts no Mac job; marking it ready does (scripts/ci-wiring.sh).
+    types: [opened, synchronize, reopened, ready_for_review]
     # The same paths for a push to master (issue 1058): a merge that touches none of them starts
     # no hosted Mac here; master's checks keep a red run open until a newer one is green.
     paths: &paths
@@ -51,6 +53,7 @@ env:
 jobs:
   pages-look:
     name: Page images (WebKit, macos-26)
+    if: github.event.pull_request.draft != true
     # The label is pinned: macos-latest moves, and a new system draws fonts differently.
     runs-on: macos-26
     timeout-minutes: 30
@@ -159,6 +162,7 @@ jobs:
 
   bubble-references:
     name: Bubble renders (Swift, macos-26)
+    if: github.event.pull_request.draft != true
     runs-on: macos-26
     timeout-minutes: 30
     # `shell: bash` runs with `-eo pipefail`: `swift test | tee` keeps swift's exit code.

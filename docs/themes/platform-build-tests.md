@@ -215,6 +215,18 @@ of a public release ([RELEASING.md](../RELEASING.md)); this file links to both.
   there is checked with no change to the workflow), runs on a change to `rig/google/**`, and keeps
   the Google stand-in's record and the packet capture (#999; `scripts/test-e2e-workflow.sh` runs the
   step itself against a stand-in).
+- A pull request in draft starts no Mac job, hosted or on the owner's Mac (#1240, 22 December
+  2026: hosted Macs were short, 19 jobs cancelled that day without one). Its Linux jobs and scans
+  run, and its `CI gate` is always red: it says the Mac jobs have not run. "Ready for review"
+  starts the full set on that head; re-running the draft's run does not, because a re-run keeps
+  the old event, and it would cancel the ready run of that workflow: only CI has a gate that shows
+  it. Work that is still being pushed to stays in draft; a label or a run by hand
+  starts its Mac on a draft as on any other. `scripts/ci-wiring.sh` holds a new workflow to it: a
+  Mac job on pull requests needs `if: github.event.pull_request.draft != true` and the types
+  `[opened, synchronize, reopened, ready_for_review]`, never `converted_to_draft`, whose run would
+  cancel the one under way.
+  The check reads the workflows with a YAML parser (Ruby's, then jq): two reviews found ordinary
+  layouts that a reader made of patterns let through.
 - 0.3.0 was published on 9 December 2026 from 1ad7d11, after the owner's re-check of that build
   passed. What was left of the milestone moved to 0.3.1, among it the quarantine's gaps
   (#731 to #734).
