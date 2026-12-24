@@ -30,17 +30,18 @@ impl Button {
     /// The user pressed it on the meeting that began as `start`: who reads, or nobody when the
     /// settings have changed since the page showed it. The page then shows the button of now.
     pub fn pressed(&self, start: &NewMeeting, config: &Config) -> Option<ResolvedTask> {
-        match who_may_read(start, config) {
-            MayRead::ByItself(task) | MayRead::IfPressed(Button(task)) => {
-                (task == self.0).then_some(task)
-            }
-            MayRead::NoServerHere => None,
+        match who_may_read(start, config, false) {
+            MayRead::IfPressed(Button(task)) if task == self.0 => Some(task),
+            _ => None,
         }
     }
 }
 
 /// Who may read the text of the meeting that began as `start`, with the settings of now.
-pub fn who_may_read(start: &NewMeeting, config: &Config) -> MayRead {
+/// `by_itself` is the step's own ([`crate::meeting_store::StepLine::by_itself`], R-55): without it
+/// nothing is sent with no press. A page that wants the button, to make the notes or to try again,
+/// asks with `false`; one that asks if the switch may be turned on, with `true`.
+pub fn who_may_read(start: &NewMeeting, config: &Config, by_itself: bool) -> MayRead {
     let task = config.task(Task::MeetingNotes);
     let (then, now) = (start.cleanup, config.meetings.cleanup);
     if [then, now].contains(&MeetingCleanup::ThisMac) && !on_this_mac(&task.endpoint) {
@@ -52,7 +53,7 @@ pub fn who_may_read(start: &NewMeeting, config: &Config) -> MayRead {
     });
     // Off, then or now, waits for the press; and so does a service the card did not name, one on
     // this Mac too, since it may send the text on.
-    if named && then.min(now) != MeetingCleanup::Off {
+    if by_itself && named && then.min(now) != MeetingCleanup::Off {
         MayRead::ByItself(task)
     } else {
         MayRead::IfPressed(Button(task))
@@ -96,7 +97,7 @@ mod tests {
 
     /// `by itself`, `if pressed` or `nobody`, and the provider.
     fn told(start: &NewMeeting, config: &Config) -> (&'static str, String) {
-        match who_may_read(start, config) {
+        match who_may_read(start, config, true) {
             MayRead::ByItself(task) => ("by itself", task.provider),
             MayRead::IfPressed(button) => ("if pressed", button.names().provider.clone()),
             MayRead::NoServerHere => ("nobody", String::new()),
@@ -157,7 +158,7 @@ mod tests {
     #[test]
     fn a_press_is_for_what_the_button_named() {
         let groq = start(Off, "groq", "https://api.groq.com/openai/v1");
-        let MayRead::IfPressed(button) = who_may_read(&groq, &config(Off, "")) else {
+        let MayRead::IfPressed(button) = who_may_read(&groq, &config(Off, ""), true) else {
             panic!("it waits for the press")
         };
         let pressed = |now, more| button.pressed(&groq, &config(now, more));
@@ -166,6 +167,21 @@ mod tests {
         assert_eq!(pressed(Off, LOCAL), None);
         let other_model = "[models.meeting_notes]\nprovider = \"groq\"\nmodel = \"another\"\n";
         assert_eq!(pressed(Off, other_model), None);
+    }
+
+    /// AC-38: with the switch off nothing is sent by itself, whatever the settings say, and the
+    /// button is there and works.
+    #[test]
+    fn with_the_switch_off_it_waits_for_the_press() {
+        let groq = start(Cloud, "groq", "https://api.groq.com/openai/v1");
+        let config = config(Cloud, "");
+        let MayRead::IfPressed(button) = who_may_read(&groq, &config, false) else {
+            panic!("it waits for the press")
+        };
+        assert_eq!(
+            button.pressed(&groq, &config).as_ref(),
+            Some(button.names())
+        );
     }
 
     /// A file with no setting is Off: nothing goes out by itself until the card names who reads.
