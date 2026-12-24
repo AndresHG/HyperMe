@@ -239,7 +239,7 @@ Not here: the tools a command calls on a connector
 ## Open questions
 
 - Hyper as an agent: what a request may cost and take is decided with the test's results; the part of that test not paid to Anthropic waits for
-  the owner's word (24 December 2026; [spec 922](../../specs/922-hyper-agent/spec.md), section 2). Slice 1 is ready to start once the spec is approved
+  the owner's word (24 December 2026; [spec 922](../../specs/922-hyper-agent/spec.md), section 2). Being built, off for everyone, since the owner's go-ahead of the same day; he reviews the spec later
   ([tasks](../../specs/922-hyper-agent/tasks.md)).
 
 - That speech sometimes mishears the name "Hyper", so a spoken command is pasted as text, is known

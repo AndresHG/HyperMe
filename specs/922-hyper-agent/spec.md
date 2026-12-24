@@ -1,6 +1,8 @@
 # Hyper as an agent: when no ready command fits, and when a task is too big
 
-**Status:** draft, 24 December 2026. Not approved: only the owner approves it.
+**Status:** go-ahead to build, 24 December 2026: "Sí, empecemos a construir", said to the coordinator, who put the plan and the privacy line of
+section 8 to him in plain words and passed his answer on. He has not read this spec yet and may change things when he does. The other rows of
+section 8 and the defaults of section 2 were not put to him one by one: they are defaults he can veto.
 **Issue:** [#922](https://github.com/AndresHG/hyperme/issues/922), with
 [#923](https://github.com/AndresHG/hyperme/issues/923), [#924](https://github.com/AndresHG/hyperme/issues/924),
 [#926](https://github.com/AndresHG/hyperme/issues/926) and [#625](https://github.com/AndresHG/hyperme/issues/625).
@@ -38,7 +40,7 @@ taking requests a command would have done at once.
 
 ### His answers of the same day
 
-Given to the coordinator, who passed them on. They answer the questions of the note's section 9; they do not approve this spec.
+Given to the coordinator, who passed them on. They answer the questions of the note's section 9.
 
 - **What Hyper reads for a request may go to the model he chooses:** yes. (Section 8.)
 - **Q-5, words of a mail in a ticket search:** yes, in whatever tracker he has connected (GitHub, Linear), inside the limits of R-19.
@@ -52,7 +54,8 @@ before the knowledge base (Q-6); questions about his own things go from Chat to 
 events invite nobody; the free default model has no agent, only handing over by name.
 
 **How to build it:** "ahora lo importante es tener una base sólida, una base que funcione. Lo importante ahora no es dejarlo perfecto y pensar en todos
-los casos edge case". So slice 1 does one task from end to end, and rare cases are issues ([#1358](https://github.com/AndresHG/hyperme/issues/1358)).
+los casos edge case". With the go-ahead, as the coordinator passed it on: what matters now is something that works, modular, with good practice and state-of-the-art
+libraries, well optimised, easy to extend, well designed and well tested; he goes through the spec later. So slice 1 does one task from end to end, and rare cases are issues ([#1358](https://github.com/AndresHG/hyperme/issues/1358)).
 
 ## 3. Words
 
@@ -367,13 +370,14 @@ one more source when 0.4 has them. The model run needs no card or window: the co
 slice 1; an added connector, 8b; a stand-in Claude Code and Codex, 9 and 10; a search service, 11.
 `GET /rig/opened` already records links.
 
-## 8. Changes to earlier decisions, for the owner's yes
+## 8. Changes to earlier decisions
 
-The spec cannot make these by itself.
+The spec cannot make these by itself. The first row was put to the owner in plain words by the coordinator, with his go-ahead of 24 December; the exact wording has not
+been. The others are defaults he can veto, except V-8, which stays undecided. The switch is off for everyone meanwhile (R-48), so none of them changes what the app does.
 
 | Where | Today | Proposed |
 | --- | --- | --- |
-| `CLAUDE.md`, privacy boundary | Calendar and mail go to his model only for a briefing, summary, triage, question or reply draft; meeting text only to the cleanup and notes providers | Added: "When he asks Hyper for something no command does, what Hyper reads for it from anything connected (calendar, mail, to-dos, tickets, meeting notes, knowledge base) may go to the model set for the agent, for that request and its follow-ups only. A web search holds only its query, and never comes from a request that read any of it. In a whole request, at most three words of what was read in one connected service may be searched for in another, shown as it happens; never copied passages, addresses, phone numbers or keys, and never in a connector he added himself" (his "Todo lo conectado"). He said yes to both things on 24 December, not to this exact wording; the file is still to be changed |
+| `CLAUDE.md`, privacy boundary | Calendar and mail go to his model only for a briefing, summary, triage, question or reply draft; meeting text only to the cleanup and notes providers | Added: "When he asks Hyper for something no command does, what Hyper reads for it from anything connected (calendar, mail, to-dos, tickets, meeting notes, knowledge base) may go to the model set for the agent, for that request and its follow-ups only. A web search holds only its query, and never comes from a request that read any of it. In a whole request, at most three words of what was read in one connected service may be searched for in another, shown as it happens; never copied passages, addresses, phone numbers or keys, and never in a connector he added himself" (his "Todo lo conectado"). The file is still to be changed, by the owner or on his own word in the session that changes it |
 | His "Hyper, …" always tries | It says "Didn't understand" | It tries where the Commands model has a measured score. On the free default, and on Luna until it has one, all stays as today, except handing over by name |
 | "Asked for directly, it goes without asking" | His decision of 24 December | Kept when the request **opens** with it ("Hyper, pásale a Claude Code que …"). Said at the end ("… y pásaselo a Claude Code"), Hyper asks first, so that a reminder or a ticket that names Claude never opens it. Accepted on 24 December (Q-4) |
 | Questions about his own things | Go to Chat, which answers in one or two seconds and cannot look them up | Go to Hyper, which takes several seconds and shows each step |
