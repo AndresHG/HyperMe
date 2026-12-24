@@ -725,11 +725,18 @@ the newest was 2.1.355. Where this differs from the 6 December list above, this 
   refuses any that is not built in.
 - **macOS permissions [24 Dec, tested].** A program an app starts gets the app's microphone and Accessibility permissions, and so
   does what that program starts. One that is let go at its start gets neither ([result](../../docs/results/2026-12-24-child-permissions.md)). Hence:
-- **R-72 (proposed with that result).** HyperMe starts the agent let go: macOS then holds the agent, not HyperMe, to answer for itself and for
-  what it starts. If this macOS cannot do it, or the call fails, the run does not start. Apple does not document the call
-  (`responsibility_spawnattrs_setdisclaim`); Chromium, Firefox and LLDB use it.
-- **AC-87 (S, slice 4).** The runner's own start gives a program that answers for itself, with its pipes, group, folder and environment as before; with
-  the call missing, nothing starts. (R-72)
+- **R-72 (accepted 24 December).** On macOS, HyperMe starts the agent **let go**: macOS then holds the agent, not HyperMe, to answer for itself and for
+  what it starts. The runner does it at the start and, before it writes anything of the task, asks macOS who answers for the agent. If the call is
+  missing, fails, or the answer is not the agent itself, the run ends there, nothing of the task was given, and the card says: "Deep tasks can't
+  start safely on this version of macOS, so nothing was started." There is no setting to go on without.
+  The call is `responsibility_spawnattrs_setdisclaim`, which Apple does not document; Chromium, Firefox and LLDB use it. Should Apple take it away, the
+  way left is a launchd job, which was not tested and needs a file per run and other means to pass the pipes and stop the group.
+- **AC-87 (S, slice 4).** The runner's own start gives a program that answers for itself, and so does what that program starts, with its pipes, group,
+  folder, environment and exit as before. With the call missing, failing or without effect, the run does not start and says so. (R-72)
+- **AC-88 (hosted Mac, slice 4; and every night).** The real runner, inside a bundle that holds the microphone and Accessibility permissions, starts an
+  agent that starts a server: neither has either permission, while the same two started the ordinary way have both, so the check can fail. The same
+  run records what the user would see: whether macOS asks for the microphone, in whose name, with a picture; and whether an agent
+  that was let go can read a project in Documents and on the Desktop, or macOS asks first. (R-72)
 - **`--bare`** "will become the default for `-p` in a future release" [headless] still stands, and reads only
   an API key.
 - **Sign-in on this Mac:** `claude auth status --json` says `loggedIn: false`. The desktop app's login is
@@ -1286,7 +1293,7 @@ kind reaches a run as it does today (O-1).
 - **AC-82 (S).** A write verb declared read-only is refused. (R-70)
 - **AC-83 (S).** No command, address or key of a server reaches a log, a trace or the store; the copy is gone once the servers have started, and after a stop or a crash. An unexpected server ends the run before any mail is written. (R-62, R-69)
 - **AC-84 (contract check, before the slice is built).** On the real program: `mcp_status` answers before the first message, says which `source` a server of `--mcp-config` has, names each tool as a call does or in a way HyperMe can match, and tells a declared tool from an undeclared one; a relative command starts in the project's folder; removing the copy after the start breaks nothing. If the first fails, R-69 needs a new design. (R-62, R-69)
-- **AC-85 (before the slice is built).** On a test copy that holds the microphone and Accessibility permissions, a program started as a run would start it has neither. If it has, this slice is blocked until a run can start without them. (section 8) **Answered 24 December: it has both, and one that is let go has neither, on a throwaway app on macOS 26.7.3. The slice waits for R-72.**
+- **AC-85 (before the slice is built).** On a test copy that holds the microphone and Accessibility permissions, a program started as a run would start it has neither. If it has, this slice is blocked until a run can start without them. (section 8) **Answered 24 December: it has both, and one that is let go has neither, on a throwaway app on macOS 26.7.3. The slice waits for AC-88.**
 - **AC-86 (S).** A long command, a line break, an invisible character and a false "connects to" line inside an argument all show as what they are. The card of a call names where it goes, and offers no `A` for a call to a program that holds an email address of the thread. A double Enter answers nothing. (R-65, R-71)
 
 #### Its review (24 December 2026)
