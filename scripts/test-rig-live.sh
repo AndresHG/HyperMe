@@ -1253,7 +1253,7 @@ held 3 "issue 561: a run whose paste step did not paste is not measured" 'echo c
 held 3 "issue 561: a run with no paste step outcome is not measured" 'rm paste/outcome.txt'
 
 # #1390: an app busy when the ⌘V comes reads the clipboard late, and still gets the dictation.
-late() { # <want> <name> [setup]
+late_paste() { # <want> <name> [setup]
   local d="$scratch/s5-late" got=0
   rm -rf "$d"
   mkdir -p "$d"
@@ -1266,15 +1266,15 @@ late() { # <want> <name> [setup]
   busy_app_paste_verdict "$d" "Remind me." > "$scratch/s5.out" 2>&1 || got=$?
   if [ "$got" = "$1" ]; then pass "$2"; else fail "$2 (status $got; it said: $(tr '\n' ' ' < "$scratch/s5.out" | head -c 300))"; fi
 }
-late 0 "#1390: a busy app that gets the words, the clipboard back after, is green"
-late 3 "#1390: no held ⌘V is not measured" ': > held.txt'
-late 1 "#1390: a clipboard changed while the app was busy is red" 'echo "slow-paste sent=7 read=8" > held.txt'
-late 1 "#1390: the old clipboard pasted instead is red" 'printf old > value.txt'
-late 1 "#1390: nothing pasted is red" ': > value.txt'
-late 1 "#1390: an unread field is red" 'rm value.txt'
-late 1 "#1390: a dictation only copied is red" 'echo copied > outcome.txt'
-late 1 "#1390: a clipboard that did not come back is red" 'echo "Remind me." > clip-after.txt'
-late 1 "#1390: an unread clipboard proves nothing" ': > clip-before.txt; : > clip-after.txt'
+late_paste 0 "#1390: a busy app that gets the words, the clipboard back after, is green"
+late_paste 3 "#1390: no held ⌘V is not measured" ': > held.txt'
+late_paste 1 "#1390: a clipboard changed while the app was busy is red" 'echo "slow-paste sent=7 read=8" > held.txt'
+late_paste 1 "#1390: the old clipboard pasted instead is red" 'printf old > value.txt'
+late_paste 1 "#1390: nothing pasted is red" ': > value.txt'
+late_paste 1 "#1390: an unread field is red" 'rm value.txt'
+late_paste 1 "#1390: a dictation only copied is red" 'echo copied > outcome.txt'
+late_paste 1 "#1390: a clipboard that did not come back is red" 'echo "Remind me." > clip-after.txt'
+late_paste 1 "#1390: an unread clipboard proves nothing" ': > clip-before.txt; : > clip-after.txt'
 
 # #1390 AC-3: something copied during the wait.
 d="$scratch/s5-copied"
