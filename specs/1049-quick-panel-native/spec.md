@@ -204,8 +204,11 @@ rest follows spec 391 as cited.
   usable area on its side, and the other side on that axis fits. Each axis hops on its own. A hop
   takes 200 ms: the old panel slides 16 pt away and fades out (0 to 80 ms), then it shows on the
   new side, sliding in 16 pt and fading in (80 to 200 ms). It never crosses over Hyper. It cannot
-  hop back for 400 ms. Hyper turns to the new side (R-54). With Reduce motion it is a 100 ms
-  cross-fade. *(#1243)* It fades in from 1 %, as the opening does.
+  hop back for 400 ms. Hyper turns to the new side (R-54). It fades in from 1 %,
+  as the opening does *(#1243)*. With Reduce motion it is one step: the panel is on its new side at
+  once and fades in there over 100 ms *(#1243; default, 24 December 2026, owner may veto)*. It was a
+  cross-fade in two halves; recorded, the second came late and was not drawn in 4 hops of 16
+  (run 51651939801).
 - **It also hops when its side is too small to use** *(owner, 22 December 2026, D-10, #1239)*: on
   an axis where its side has less than the smallest usable size (360 wide, 400 high) and the other
   side has at least that, it hops there, at the remembered size or the room there is.
@@ -831,6 +834,7 @@ it. The live drag never shrinks the panel, so its place while it shrinks is held
   fold 180 ms, panel-key highlight fade 120 ms, grip reset 180 ms spring; and
   after a change no animation or transaction remains running. [check: QuickPanelRenderTests::*,
   QuickPanelTests::testTimingsMatch, QuickPanelTests::testOpenAndCloseMotions,
+  QuickPanelTests::testHopTimings, QuickPanelTests::testAReducedHopIsOneStep,
   QuickPanelTests::testTabMotions, QuickPanelTests::testOpenAndCloseTakeOverFromEachOther,
   QuickPanelTests::testNoAnimationAtRest,
   live::panel_fades_out]
