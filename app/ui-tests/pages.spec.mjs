@@ -1172,6 +1172,73 @@ test('history-rows-translate', async ({ page }) => {
   }
 });
 
+// #1333: `count` failed dictations, the newest first, with history off unless told; `__add` fails
+// one more.
+const failedHistory = (page, count, history = false) => page.addInitScript(({ count, history }) => {
+  const now = Date.now();
+  const failed = (id) => ({ id, started_ms: now - (count + 1 - id) * 60000, app: 'Notes', language: null, text: null, state: 'failed', message: 'The connection dropped.', has_audio: true, sample: false, audio_ms: 4000, heard: null, actions: [{ id: 'retry', label: 'Retry', key: '⌘R' }, { id: 'delete', label: 'Delete', key: '⌘⌫' }] });
+  let all = Array.from({ length: count }, (_, i) => failed(count - i));
+  window.__add = () => all.unshift(failed(count + 1));
+  const load = ({ before, limit } = {}) => all.filter((i) => !before || i.started_ms < before[0]).slice(0, limit);
+  window.__mockOverrides = {
+    home_info: { history, dictionary: true },
+    [history ? 'home_page' : 'home_failed']: load,
+    home_delete: ({ id }) => { all = all.filter((i) => i.id !== id); return null; },
+  };
+}, { count, history });
+
+// #1333: they load a page at a time as you scroll, as every dictation does with history on: each
+// is listed once, and a new one asks for the first page only.
+test('history-off-loads-in-pages', async ({ page }) => {
+  await failedHistory(page, 120);
+  await open(page, 'home.html#history');
+  await expect(page.locator('.row[data-id="120"]')).toBeVisible();
+  await expect(page.locator('#more')).toHaveText('Scroll for more');
+  expect(await invokes(page, 'home_failed')).toEqual([{ before: null, limit: 50 }]);
+
+  const main = page.locator('main');
+  await expect.poll(async () => {
+    await main.evaluate((m) => { m.scrollTop = m.scrollHeight; });
+    return page.locator('.row[data-id="1"]').count();
+  }).toBe(1);
+  await expect(page.locator('#more')).toHaveText('');
+  const asked = await invokes(page, 'home_failed');
+  expect(asked.map((a) => a.limit)).toEqual([50, 50, 50]);
+
+  await main.evaluate((m) => { m.scrollTop = 0; });
+  await page.evaluate(() => { window.__add(); window.__mockEmit('home://changed', null); });
+  await expect(page.locator('.row[data-id="121"]')).toHaveCount(1);
+  expect((await invokes(page, 'home_failed')).slice(3)).toEqual([{ before: null, limit: 50 }]);
+  // Every dictation once, newest first, from the top to the end.
+  const listed = await main.evaluate(async (m) => {
+    const ids = [];
+    for (let top = 0; top <= m.scrollHeight; top += 300) {
+      m.scrollTop = top;
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      const rows = [...document.querySelectorAll('#list .row')].sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top);
+      for (const r of rows) if (!ids.includes(+r.dataset.id)) ids.push(+r.dataset.id);
+      if (new Set(rows.map((r) => r.dataset.id)).size !== rows.length) return 'a dictation listed twice';
+    }
+    return ids;
+  });
+  expect(listed).toEqual(Array.from({ length: 121 }, (_, i) => 121 - i));
+});
+
+// #1333 (review): deleting rows fires no scroll, so a delete that leaves less than a page loads the
+// next one. Without that, the rest stay out of reach once the rows left no longer fill the window.
+for (const history of [false, true]) test(`history-${history ? 'on' : 'off'}-delete-loads-the-rest`, async ({ page }) => {
+  await failedHistory(page, 52, history);
+  await open(page, 'home.html#history');
+  await expect(page.locator('#more')).toHaveText('Scroll for more');
+  await page.keyboard.press('ArrowDown');
+  await expect(page.locator('.row[data-id="52"]')).toHaveClass(/sel/);
+  await page.keyboard.press('Meta+Backspace');
+  await page.keyboard.press('Enter');
+  await expect(page.locator('.row[data-id="52"]')).toHaveCount(0);
+  await expect(page.locator('#more')).toHaveText('');
+  expect((await invokes(page, history ? 'home_page' : 'home_failed')).length).toBe(2);
+});
+
 // Spec 267, AC-10 (R-4, R-6), as amended for #370 (AC-1, AC-3): Correct (⌘E) opens the
 // dictation's details with the whole text selected in an editor, never in the list row; Esc
 // cancels; ⌘↵ saves, the first save asks once, in a modal, before anything is kept; the details
