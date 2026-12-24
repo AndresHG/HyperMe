@@ -41,9 +41,15 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: System sound, two devices, who uses the microphone, Apple's recognizer
-        run: |
-          bash rig/probe/meet/run-meet.sh "$RUNNER_TEMP/meet"
-          cat "$RUNNER_TEMP/meet/summary.md" >> "$GITHUB_STEP_SUMMARY"
+        run: bash rig/probe/meet/run-meet.sh "$RUNNER_TEMP/meet"
+      - name: Safari, Chrome and Firefox in a call
+        if: always()
+        run: bash rig/probe/meet/run-browsers.sh "$RUNNER_TEMP/meet"
+      - name: Recordings that break
+        if: always()
+        run: bash rig/probe/meet/run-breaks.sh "$RUNNER_TEMP/meet"
+      - if: always()
+        run: cat "$RUNNER_TEMP/meet/summary.md" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
