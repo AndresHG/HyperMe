@@ -132,7 +132,9 @@ impl TimeLeft {
         if self.state == State::Dictating {
             return Next::Wait(STEP_DICTATING);
         }
-        if awaited || self.used >= self.total || self.up >= AT_MOST {
+        // Used up in the same second the pointer came: someone is going for the card.
+        let used_up = self.state == State::Running && self.used >= self.total;
+        if awaited || used_up || self.up >= AT_MOST {
             return Next::Leave;
         }
         let mut wait = STEP.min(AT_MOST - self.up);
@@ -271,6 +273,17 @@ mod tests {
             (26.5, None),
             "asked in time to leave"
         );
+    }
+
+    // AC-4
+    #[test]
+    fn a_pointer_that_comes_in_the_last_second_keeps_the_card() {
+        let mut card = Card::shown(None);
+        card.ask(9.0, None);
+        let answer = card.ask(10.0, ON);
+        assert_eq!(answer.next, Next::Wait(STEP));
+        assert_eq!(answer.line, Some(stopped(0.0)));
+        assert_eq!(card.ask(15.0, None).next, Next::Leave);
     }
 
     // AC-4a
