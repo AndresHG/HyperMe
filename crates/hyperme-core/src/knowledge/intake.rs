@@ -117,6 +117,8 @@ macro_rules! counts_only {
 counts_only!(Source, "people": |s| s.people.len(), "pieces": |s| s.pieces.len());
 counts_only!(Piece, "chars": |p| p.text.chars().count());
 counts_only!(Ask, "new": |a| a.new.len(), "rest": |a| a.rest, "left_out": |a| a.left_out, "chars": |a| a.text.chars().count());
+counts_only!(From, "title": |f| f.title.chars().count());
+counts_only!(Planned, "left": |p| p.left.len());
 counts_only!(Checked, "waits_for": |c| c.waits.len());
 
 pub const TOOL: &str = "save_facts";
@@ -304,7 +306,7 @@ fn offer(source: &Source, sent: &[(Piece, bool)], base: &Base<'_>) -> (String, H
         } else {
             lines += &format!(
                 "{}\n",
-                [&[known.name.clone()], known.aliases.as_slice()]
+                [std::slice::from_ref(&known.name), known.aliases.as_slice()]
                     .concat()
                     .join(", also ")
             );
@@ -321,7 +323,7 @@ fn offer(source: &Source, sent: &[(Piece, bool)], base: &Base<'_>) -> (String, H
             lines += &format!(
                 "- {}: {} ({day})\n",
                 fact.id,
-                super::copies::shown(&fact.words)
+                secrets::cut(&super::copies::shown(&fact.words))
             );
             offered.insert(fact.id);
         }
@@ -383,8 +385,21 @@ pub struct Checked {
     pub waits: Vec<Why>,
 }
 
+impl fmt::Debug for Why {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Private => "Private",
+            Self::Whom => "Whom",
+            Self::New(_) => "New(..)",
+            Self::OfYou => "OfYou",
+            Self::ShowFirst => "ShowFirst",
+            Self::NoPage => "NoPage",
+        })
+    }
+}
+
 /// What the user has to say before a fact is saved.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Why {
     /// It may be private (R-26).
     Private,
@@ -396,6 +411,8 @@ pub enum Why {
     OfYou,
     /// The source is on "show me first".
     ShowFirst,
+    /// Its page could not take it when it was to be saved.
+    NoPage,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -448,7 +465,8 @@ fn one(ask: &Ask, fact: &Value, base: &Base<'_>, show_first: bool) -> Result<Che
     }
     let mut told = Told::read(fact, &piece.text, piece.at).ok_or(Dropped::Nothing)?;
     told.fact.told = false;
-    told.fact.private |= is_sensitive(&told.fact.words);
+    // The log keeps the quoted words too.
+    told.fact.private |= is_sensitive(&told.fact.words) || is_sensitive(quote);
     let matters = fact["matters"].as_u64().map_or(1, |n| n.min(3) as u8);
     if matters == 0 {
         return Err(Dropped::Minor);
@@ -513,11 +531,7 @@ fn one(ask: &Ask, fact: &Value, base: &Base<'_>, show_first: bool) -> Result<Che
     // Only a learned one, of the same kind, that is not newer (R-11, R-12).
     let may_end = old.is_some_and(|old| {
         let since = old.dates.as_deref().unwrap_or_default();
-        !old.told
-            && old.kind.is_some()
-            && old.kind == told.fact.kind
-            && !since.contains('→')
-            && since <= day.as_str()
+        !old.told && old.kind.is_some() && old.kind == told.fact.kind && since <= day.as_str()
     });
     let old = old.map(|f| f.id.clone());
     let checked = Checked {
@@ -558,8 +572,16 @@ fn settle(name: &mut Name, heard: &str, people: &[Mailbox], known: &[Known]) {
     };
     let there: Vec<_> = people.iter().filter(is).collect();
     if let [person] = there[..] {
-        name.address.clone_from(&person.address);
-        return;
+        let whole = person.name.as_deref().unwrap_or_default();
+        if person.address.is_some() {
+            name.address.clone_from(&person.address);
+            return;
+        }
+        // With no address, their whole name says who it is.
+        if words(whole).len() > 1 {
+            name.whole = Some(whole.to_owned());
+            return;
+        }
     }
     let is_person = |page: &String| {
         known
@@ -575,6 +597,16 @@ fn settle(name: &mut Name, heard: &str, people: &[Mailbox], known: &[Known]) {
 /// The pages a settled name may be: what the text bears out is all that is left of it.
 fn found(name: &Name, known: &[Known]) -> Fits {
     name.find(name.whole.as_deref().unwrap_or_default(), known)
+}
+
+impl Ask {
+    pub fn kind(&self) -> SourceKind {
+        self.source.kind
+    }
+
+    pub fn source_id(&self) -> &str {
+        &self.source.id
+    }
 }
 
 impl Base<'_> {
@@ -622,7 +654,7 @@ impl Checked {
 }
 
 /// The change that saves facts, and the ids of those whose page is not there to take them.
-#[derive(Debug, Default, PartialEq, Eq)]
+#[derive(Default, PartialEq, Eq)]
 pub struct Planned {
     pub change: Change,
     pub left: Vec<String>,

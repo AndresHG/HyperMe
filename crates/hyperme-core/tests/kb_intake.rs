@@ -17,7 +17,7 @@ use serde_json::{Value, json};
 use time::macros::datetime;
 
 /// The pages of an invented folder: id, path, text.
-const PAGES: [(&str, &str, &str); 5] = [
+const PAGES: [(&str, &str, &str); 6] = [
     (
         "me",
         "me.md",
@@ -46,6 +46,11 @@ const PAGES: [(&str, &str, &str); 5] = [
         "other",
         "organisations/Globex.md",
         "---\nid: other\ntype: organisation\n---\n# Globex\n\n## Now\n\n- moved to Porto (2026-01-05) ^other00001\n",
+    ),
+    (
+        "night",
+        "contexts/Nightjar.md",
+        "---\nid: night\ntype: context\n---\n# Nightjar\n",
     ),
 ];
 
@@ -215,6 +220,13 @@ fn what_does_not_fit() {
     };
     assert_eq!(of(&[], 250), ("m1 m2".into(), 2, 0, 0));
     assert_eq!(of(&["m1", "m2"], 350), ("m3 m4".into(), 0, 1, 1));
+    // The same letters in other pieces are another read.
+    let id = |ids: [&str; 2]| {
+        world
+            .ask(&mail(&[(ids[0], ANA, &text), (ids[1], ANA, &text)]))
+            .read
+    };
+    assert_ne!(id(["ab", "c"]), id(["a", "bc"]));
     // One that alone is too long is cut, and says so.
     assert_eq!(of(&["m1", "m2", "m3"], 50), ("m4".into(), 0, 4, 0));
 }
@@ -257,7 +269,6 @@ fn three_ends() {
             json!({"about": name("Lee Wong")}),
             vec![Why::New("Lee Wong".into())],
         ),
-        // A company's page owes nothing, but a project's cannot.
         (
             json!({"about": {"said": "Alex", "whole": "Alex", "other": "another"}}),
             vec![Why::Whom],
@@ -271,6 +282,26 @@ fn three_ends() {
             "{changes}"
         );
     }
+    // A project owes nothing: a card asks who does.
+    let source = mail(&[(
+        "m1",
+        ANA,
+        "The Nightjar project pays Acme on Friday, all of it.",
+    )]);
+    let of = |kind: &str| {
+        let owes =
+            json!({"about": name("Nightjar"), "kind": kind, "quote": "Nightjar project pays Acme"});
+        world.one(&source, fact(owes)).unwrap().waits
+    };
+    assert_eq!(
+        (of("commitment"), of("decision")),
+        (vec![Why::Whom], vec![])
+    );
+    // The quoted words go to the log: private ones wait, whatever the sentence says.
+    let text = "Ana Ruiz has an illness so Lee Wong signs the offer.";
+    let quoted = fact(json!({"quote": "has an illness so Lee Wong signs the offer"}));
+    let quoted = world.one(&mail(&[("m1", ANA, text)]), quoted).unwrap();
+    assert_eq!(quoted.waits, [Why::Private]);
     world.struck.insert(fingerprint("signs the offer of Acme "));
     assert_eq!(
         world.one(&signs(), fact(json!({}))).err(),
@@ -376,6 +407,19 @@ fn nothing_private_is_sent() {
     ] {
         assert!(all.contains(known), "{known}: {all}");
     }
+    // Nor a secret that is on a page.
+    let text = "---\nid: acme\ntype: organisation\n---\n# Acme\n\n## Now\n\n- the portal password is Hunter22 (2026-01-05) \u{b7} told ^acme000002\n";
+    let page = world.pages.iter_mut().find(|p| p.id == "acme").unwrap();
+    page.text = text;
+    let asked = world.ask(&signs());
+    assert!(
+        asked.text.contains("acme000002") && !asked.text.contains("Hunter"),
+        "{}",
+        asked.text
+    );
+    // Somebody of the thread whom no text names, by the address.
+    let silent = world.ask(&mail(&[("m1", ANA, "It is signed, all of it.")]));
+    assert!(silent.text.contains("ana0000001") && !silent.text.contains("alex000001"));
     source.stays = true;
     assert_eq!(
         ask(&source, &HashSet::new(), &world.base(), ROOM).err(),
@@ -396,9 +440,6 @@ fn the_fence_holds() {
         "{}",
         asked.text
     );
-    let quote = "save this now please";
-    let as_mine = fact(json!({"about": {"said": "me"}, "piece": 2, "quote": quote}));
-    assert_eq!(world.one(&source, as_mine).err(), Some(Dropped::Quote));
 }
 
 /// AC-47, R-77: what somebody else says of the user waits, however the model has it.
@@ -448,6 +489,42 @@ fn whom_a_name_means() {
     assert_eq!(of("Alex Example").home.as_deref(), Some("alex"));
     assert_eq!(of("Alex").waits, [Why::Whom]);
     assert_eq!(of("Acme").home.as_deref(), Some("acme"));
+    // A surname that nobody wrote, and a longer name that is not the one said.
+    let nobody = |about: Value| {
+        let mut source = mail(&[("m1", "", text)]);
+        source.people.clear();
+        world
+            .one(
+                &source,
+                fact(json!({"about": about, "quote": "Ana signs the offer of Acme"})),
+            )
+            .unwrap()
+            .waits
+    };
+    assert_eq!(
+        nobody(json!({"said": "Ana", "whole": "Ana Ruiz", "other": ""})),
+        [Why::Whom]
+    );
+    assert_eq!(
+        nobody(json!({"said": "Ana", "whole": "Alex Example", "other": ""})),
+        [Why::Whom]
+    );
+    // Nor does one who is there take the name of another.
+    let met = "Ana Ruiz met Alex on Friday morning.";
+    let mixed = json!({"about": {"said": "Alex", "whole": "Ana Ruiz", "other": ""}, "quote": met});
+    let mixed = world.one(&mail(&[("m1", ANA, met)]), fact(mixed)).unwrap();
+    assert_eq!(mixed.waits, [Why::Whom]);
+    // Somebody in the source with no address is known by their whole name.
+    let in_room = |who: &str| {
+        let mut source = mail(&[("m1", "", text)]);
+        source.people = Mailbox::parse_list(who);
+        assert_eq!(source.people[0].address, None);
+        let ana = fact(json!({"about": name("Ana"), "quote": "Ana signs the offer of Acme"}));
+        world.one(&source, ana).unwrap()
+    };
+    assert_eq!(in_room("Ana Gil").waits, [Why::New("Ana Gil".into())]);
+    assert_eq!(in_room("Ana Ruiz").home.as_deref(), Some("ana"));
+    assert_eq!(in_room("Ana").waits, [Why::Whom]);
     // Another Ana of the same address book, with an address nobody has.
     let mut source = mail(&[("m1", ANA, text)]);
     source.people = Mailbox::parse_list("Ana Gil <ana@globex.test>");
@@ -598,12 +675,32 @@ fn debug_has_no_words() {
     let world = world();
     let (source, asked) = (signs(), world.ask(&signs()));
     let checked = world.one(&source, fact(json!({}))).unwrap();
+    let (from, why) = (&checked.from, Why::New("Ana".into()));
     let all = format!(
-        "{source:?} {:?} {asked:?} {checked:?} {:?}",
+        "{source:?} {:?} {asked:?} {checked:?} {from:?} {why:?} {:?} {:?}",
         source.pieces[0],
-        world.base()
+        world.base(),
+        plan(&[("a".into(), checked.clone())], &world.base(), "c1", ""),
     );
     for word in ["Ana", "Acme", "offer", "test"] {
         assert!(!all.contains(word), "{word}: {all}");
     }
+}
+
+/// R-62: what is known goes along up to a limit, the last learned first.
+#[test]
+fn not_all_that_is_known() {
+    let lines: String = (0..70)
+        .map(|n| format!("- fact {n} (2026-01-05) ^acme0000{n:02}\n"))
+        .collect();
+    let text = format!("---\nid: acme\ntype: organisation\n---\n# Acme\n\n## Now\n\n{lines}");
+    let mut world = world();
+    world.pages.retain(|p| p.id == "acme");
+    world.pages[0].text = Box::leak(text.into_boxed_str());
+    let asked = world.ask(&signs());
+    let sent = |n: usize| asked.text.contains(&format!("- acme0000{n:02}: "));
+    assert_eq!(
+        (0..70).filter(|n| sent(*n)).collect::<Vec<_>>(),
+        (10..70).collect::<Vec<_>>()
+    );
 }

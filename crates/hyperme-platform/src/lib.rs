@@ -12,6 +12,7 @@ pub mod dictionary_store;
 pub mod field_watcher;
 pub mod history;
 pub mod hotkey;
+pub mod intake_store;
 #[cfg(target_os = "macos")]
 pub mod keychain;
 pub mod knowledge_store;

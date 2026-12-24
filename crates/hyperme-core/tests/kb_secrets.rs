@@ -23,6 +23,17 @@ fn cut_what_is_secret() {
         ("Your code is 483920.", "Your code is [removed]"),
         ("Tu código: 48 39 20", "Tu código: [removed]"),
         ("PIN: 4821", "PIN: [removed]"),
+        ("Password Hunter22", "Password [removed]"),
+        ("PIN 4821", "PIN [removed]"),
+        (
+            "483920 is your verification code",
+            "[removed] is your verification code",
+        ),
+        ("Hola: 483920 es tu código", "Hola: [removed] es tu código"),
+        ("IBAN:ES9121000418450200051332", "IBAN:[removed]"),
+        ("Card:4111111111111111", "Card:[removed]"),
+        ("{\"key\":\"sk-abcdefghij1234\"}", "{\"[removed]\"}"),
+        ("`sk-abcdefghij1234`", "`[removed]`"),
         ("use sk-abcdefghij1234 now", "use [removed] now"),
         (concat!("KE", "Y=ghp_abc", "defghijklmnop1234"), "[removed]"),
         (concat!("(AK", "IAABCDEFGHIJKLMNOP)"), "([removed])"),
@@ -65,6 +76,7 @@ fn what_stays() {
         "Ana <ana@acme.test> signs v1.2.3 / 24/7",
         "  indented\n\n\ttext",
         "Send the pass to Sam",
+        "Room 4 is where the code lives, from 10:30 to 11:45",
     ] {
         assert_eq!(cut(text), text);
     }

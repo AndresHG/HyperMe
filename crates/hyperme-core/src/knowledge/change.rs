@@ -60,7 +60,7 @@ pub struct Detail {
 }
 
 /// Where a learned fact comes from (R-68).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct From {
     /// The one request it came back from: undone together (R-75).
     pub read: String,

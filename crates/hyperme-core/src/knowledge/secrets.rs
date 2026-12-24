@@ -80,6 +80,7 @@ fn without_password(line: &str) -> (String, bool) {
         parts.iter().any(|w| names.contains(&w.as_str()))
     };
     let ends = |word: &str| word.ends_with([':', '=']);
+    let digits = |word: &str| word.chars().filter(char::is_ascii_digit).count();
     for (n, (_, word)) in all.iter().enumerate() {
         let surely = is(
             word,
@@ -126,6 +127,21 @@ fn without_password(line: &str) -> (String, bool) {
         // "la contraseña nueva es: x", "password is x".
         let says = |w: &str| ends(w) || matches!(w, "is" | "es" | "son" | "are" | "=" | "-" | "→");
         let Some(at) = (n..all.len().min(n + 5)).find(|at| says(all[*at].1)) else {
+            // "Password Hunter22", "PIN 4821".
+            let value = all.get(n + 1).map_or(0, |(_, value)| digits(value));
+            if value > 3 || surely && value > 0 {
+                return (format!("{} {CUT}", keep(n + 1)), false);
+            }
+            // "483920 is your verification code".
+            let before = n.saturating_sub(6)..n.saturating_sub(1);
+            let code = |at: &usize| digits(all[*at].1) > 3 && matches!(all[at + 1].1, "is" | "es");
+            if let Some(at) = before.rev().find(code) {
+                let rest: String = all[at + 1..]
+                    .iter()
+                    .map(|(s, w)| format!("{s}{w}"))
+                    .collect();
+                return (format!("{}{}{CUT}{rest}", keep(at), all[at].0), false);
+            }
             continue;
         };
         let Some((_, value)) = all.get(at + 1) else {
@@ -153,7 +169,20 @@ fn plain(word: &str) -> String {
     let edge = |c: char| {
         matches!(
             c,
-            '(' | ')' | '<' | '>' | '[' | ']' | '"' | '\'' | ',' | ';' | '«' | '»'
+            '(' | ')'
+                | '<'
+                | '>'
+                | '['
+                | ']'
+                | '{'
+                | '}'
+                | '"'
+                | '\''
+                | '`'
+                | ','
+                | ';'
+                | '«'
+                | '»'
         )
     };
     let inside = word.trim_matches(edge);
@@ -185,6 +214,7 @@ fn plain(word: &str) -> String {
         return link(inside, "");
     }
     let key = inside.split([':', '=']).any(|part| {
+        let part = part.trim_matches(edge);
         KEYS.iter()
             .any(|k| part.starts_with(k) && part.len() > k.len() + 8)
     });
@@ -194,10 +224,19 @@ fn plain(word: &str) -> String {
     word.to_owned()
 }
 
+/// "IBAN:ES91…" is a label and a number.
+fn label<'a>((space, word): (&'a str, &'a str)) -> Vec<(&'a str, &'a str)> {
+    let (name, number) = word.split_at(word.rfind([':', '=']).map_or(0, |at| at + 1));
+    if number.is_empty() || !name.starts_with(char::is_alphabetic) {
+        return vec![(space, word)];
+    }
+    vec![(space, name), ("", number)]
+}
+
 /// The line without its card and account numbers, however they are spaced. Days, years and amounts
 /// in a row are not one number.
 fn numbers(line: &str) -> String {
-    let all = split(line);
+    let all: Vec<_> = split(line).into_iter().flat_map(label).collect();
     let digits = |word: &str| word.chars().filter(char::is_ascii_digit).count();
     let edge = |c: char| !c.is_alphanumeric();
     // "ES91" begins an account, and what follows may have letters.
