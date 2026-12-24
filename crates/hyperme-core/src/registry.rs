@@ -165,7 +165,8 @@ pub struct Pull {
     pub thread: Option<ThreadRead>,
     /// Mail: the read-only search a summary runs in the mail service when no cached thread
     /// matches (issue 644, AC-8): the pull's own tool, with these arguments over `args` and
-    /// `{words}` filled with the user's words. Empty: no such search.
+    /// `{words}` filled with the user's words. Empty: no such search. Calendar: the same, for
+    /// the agent's reads with words (spec 922, R-16).
     #[serde(default)]
     pub search: BTreeMap<String, Value>,
     /// Mail: an open mirrored task whose thread the search did not return is read now and then

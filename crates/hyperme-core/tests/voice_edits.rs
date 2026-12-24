@@ -1562,3 +1562,90 @@ async fn an_edit_only_copied_goes_to_the_card() {
     })
     .await;
 }
+
+// Spec 922, R-2a: with the agent's door open, a question meets the router first.
+
+const LAST_LUNCH: &str = "Hyper, when did I last have lunch with Alex?";
+
+/// AC-12 (R-2, R-2a): the router's answer decides who is asked. Given to the agent, the question
+/// is marked as the agent's; anything else that is no command (its `answer`, a refusal, a
+/// failure) is asked in Chat as today, with no error and nothing pasted.
+#[tokio::test(start_paused = true)]
+async fn a_question_meets_the_router_first_while_the_door_is_open() {
+    for (ran, agent) in [
+        (Ran::WorkItOut, " | agent"),
+        (Ran::Question, ""),
+        (Ran::Failed("Commands have no key".to_owned()), ""),
+    ] {
+        let log = Log::new();
+        let edits = FakeEdits {
+            door: true,
+            ..with_commands(&log, Some(ran.clone()), Some(Asked::Answered))
+        };
+        let mut h = engine(&log, LAST_LUNCH, edits);
+        dictate(&h).await;
+        let seen = h.until(&Status::Answered).await;
+        assert!(
+            !seen.iter().any(|s| matches!(s, Status::Failed { .. })),
+            "{ran:?}: {seen:?}"
+        );
+        h.settle().await;
+        let command = position(&log, "command: when did I last have lunch with Alex?");
+        let question = position(&log, "question: ");
+        assert!(command.is_some() && command < question, "{ran:?}");
+        let asked = format!(
+            "question: when did I last have lunch with Alex? | id Some(1) | selection None \
+             | app Some(\"TextEdit\"){agent}"
+        );
+        assert!(log.has(&asked), "{ran:?}: {:?}", log.entries());
+        assert!(log.pasted().is_empty(), "{ran:?}");
+        assert!(position(&log, "history failed").is_none(), "{ran:?}");
+    }
+}
+
+/// R-2a: a router that never answers does not keep the question: Chat has it after the backstop.
+#[tokio::test(start_paused = true)]
+async fn a_question_a_late_router_holds_is_asked_in_chat() {
+    let log = Log::new();
+    let edits = FakeEdits {
+        door: true,
+        ..with_commands(&log, None, Some(Asked::Answered))
+    };
+    let mut h = engine(&log, LAST_LUNCH, edits);
+    dictate(&h).await;
+    h.until(&Status::Answered).await;
+    assert!(position(&log, "question: ").is_some());
+}
+
+/// AC-11 (R-7, R-48): with the door closed a question never reaches the router.
+#[tokio::test(start_paused = true)]
+async fn a_question_skips_the_router_while_the_door_is_closed() {
+    let log = Log::new();
+    let edits = with_commands(&log, Some(Ran::WorkItOut), Some(Asked::Answered));
+    let mut h = engine(&log, LAST_LUNCH, edits);
+    dictate(&h).await;
+    h.until(&Status::Answered).await;
+    assert!(position(&log, "command: ").is_none(), "{:?}", log.entries());
+    assert!(!log.entries().iter().any(|e| e.ends_with("| agent")));
+}
+
+/// R-2a: over a selection the question goes to the router with it, and to Chat with it, as
+/// today; no copy with Cmd+C is spent on it.
+#[tokio::test(start_paused = true)]
+async fn a_question_over_a_selection_keeps_it() {
+    let log = Log::new();
+    let edits = FakeEdits {
+        door: true,
+        selection: FakeSelection::text(&log, "Quarterly report"),
+        ..with_commands(&log, Some(Ran::Question), Some(Asked::Answered))
+    };
+    let mut h = engine(&log, "Hyper, what does this mean?", edits);
+    dictate(&h).await;
+    h.until(&Status::Answered).await;
+    let has = |start: &str| {
+        let entries = log.entries();
+        let entry = entries.iter().find(|e| e.starts_with(start));
+        entry.is_some_and(|e| e.contains("Quarterly report"))
+    };
+    assert!(has("command: ") && has("question: "), "{:?}", log.entries());
+}

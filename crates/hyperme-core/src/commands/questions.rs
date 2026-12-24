@@ -55,6 +55,8 @@ pub struct Question {
     pub app: Option<String>,
     /// The handler sets it once its thread holds the question.
     pub kept: Kept,
+    /// The router gave it to the agent, not to Chat (spec 922, R-2).
+    pub work_it_out: bool,
 }
 
 /// How the question ended, for the pill, and whether the handler kept it.

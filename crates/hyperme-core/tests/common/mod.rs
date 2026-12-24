@@ -666,6 +666,8 @@ pub struct FakeEdits {
     pub commands: Option<FakeCommands>,
     /// A mail thread's answer card is on screen (spec 381 R-23).
     pub in_mail: bool,
+    /// The agent's door is open: a question goes to the command handler first (spec 922 R-2a).
+    pub door: bool,
 }
 
 impl FakeEdits {
@@ -678,14 +680,17 @@ impl FakeEdits {
             questions: None,
             commands: None,
             in_mail: false,
+            door: false,
         }
     }
 }
 
-/// A [`FakeCommands`] that says whether a mail thread's answer card is open (spec 381 R-23).
+/// A [`FakeCommands`] that says whether a mail thread's answer card is open (spec 381 R-23), and
+/// whether questions come to it first (spec 922 R-2a).
 struct MailAware {
     inner: FakeCommands,
     in_mail: bool,
+    door: bool,
 }
 
 impl hyperme_core::commands::handler::CommandHandler for MailAware {
@@ -700,6 +705,10 @@ impl hyperme_core::commands::handler::CommandHandler for MailAware {
 
     fn in_mail_thread(&self) -> bool {
         self.in_mail
+    }
+
+    fn routes_question(&self, _: &str) -> bool {
+        self.door
     }
 }
 
@@ -753,8 +762,12 @@ impl hyperme_core::commands::questions::QuestionHandler for FakeQuestions {
         Box<dyn std::future::Future<Output = hyperme_core::commands::questions::Asked> + Send + '_>,
     > {
         self.log.push(format!(
-            "question: {} | id {:?} | selection {:?} | app {:?}",
-            question.text, question.dictation, question.selection, question.app
+            "question: {} | id {:?} | selection {:?} | app {:?}{}",
+            question.text,
+            question.dictation,
+            question.selection,
+            question.app,
+            if question.work_it_out { " | agent" } else { "" }
         ));
         if self.holds {
             question.kept.set();
@@ -1021,6 +1034,7 @@ impl Harness {
                         Arc::new(MailAware {
                             inner: commands,
                             in_mail: edits.in_mail,
+                            door: edits.door,
                         }),
                     ),
                 ));
