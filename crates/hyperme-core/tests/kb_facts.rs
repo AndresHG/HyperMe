@@ -997,7 +997,7 @@ fn any_edit_by_hand() {
                 .collect();
             let done = hyperme_core::knowledge::fact::by_hand(&before, &pages, || {
                 made += 1;
-                format!("g{case:05}{made:04}")
+                format!("g{case:06}{made:03}")
             });
             let on = |n: usize| {
                 let edits = done.edits.iter().filter(|e| e.page == names[n].0);
