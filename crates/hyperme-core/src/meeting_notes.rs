@@ -58,6 +58,43 @@ const AGAIN: &str = r#"Some quotes are not in the transcript as you wrote them, 
 Answer with one JSON object and nothing else:
 {"quotes": [{"n": 1, "quote": "…", "at": "mm:ss"}]}"#;
 
+/// The forms of the two answers, for a model that can hold to one: the fields that [`RULES`] and
+/// [`AGAIN`] ask for, in the same order, which is the order the model fills them in.
+const NOTES_FORM: Output<'_> = Output::Json {
+    name: "notes",
+    schema: r#"{"type": "object", "properties": {
+"title": {"type": "string"},
+"summary": {"type": "array", "items": {"type": "object", "properties": {
+    "what": {"type": "string"},
+    "at": {"type": "array", "items": {"type": "string"}}
+}, "required": ["what", "at"], "additionalProperties": false}},
+"decisions": {"type": "array", "items": {"type": "object", "properties": {
+    "what": {"type": "string"},
+    "quote": {"type": "string"},
+    "at": {"type": "string"}
+}, "required": ["what", "quote", "at"], "additionalProperties": false}},
+"open": {"type": "array", "items": {"type": "object", "properties": {
+    "what": {"type": "string"},
+    "owner": {"type": "string"},
+    "due": {"type": ["string", "null"]},
+    "due_said": {"type": ["string", "null"]},
+    "quote": {"type": "string"},
+    "at": {"type": "string"}
+}, "required": ["what", "owner", "due", "due_said", "quote", "at"], "additionalProperties": false}}
+}, "required": ["title", "summary", "decisions", "open"], "additionalProperties": false}"#,
+};
+
+const QUOTES_FORM: Output<'_> = Output::Json {
+    name: "quotes",
+    schema: r#"{"type": "object", "properties": {
+"quotes": {"type": "array", "items": {"type": "object", "properties": {
+    "n": {"type": "integer"},
+    "quote": {"type": "string"},
+    "at": {"type": "string"}
+}, "required": ["n", "quote", "at"], "additionalProperties": false}}
+}, "required": ["quotes"], "additionalProperties": false}"#,
+};
+
 /// What the notes are made from.
 #[derive(Debug, Clone, Copy)]
 pub struct Ask<'a> {
@@ -71,6 +108,8 @@ pub struct Ask<'a> {
     /// cannot take an owner from it (R-34).
     pub guests: &'a [Guest],
     pub reasoning: &'a ReasoningWire,
+    /// Whether the model can hold its answer to a JSON schema.
+    pub form: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -211,7 +250,7 @@ pub async fn make(
         one_line(ask.me),
         fence.wrap_as(TAG, &transcript),
     ))];
-    let text = answer(model, &system, &talk, ask.reasoning, on_usage).await?;
+    let text = answer(model, &system, &talk, ask, NOTES_FORM, on_usage).await?;
     let said: Answer = read(&text).ok_or_else(|| Error {
         kind: ErrorKind::Other,
         message: format!(
@@ -256,7 +295,7 @@ pub async fn make(
             AGAIN.replace("TAG", &fence.name_as("quotes")),
             fence.wrap_as("quotes", &list)
         )));
-        match answer(model, &system, &talk, ask.reasoning, on_usage).await {
+        match answer(model, &system, &talk, ask, QUOTES_FORM, on_usage).await {
             Ok(text) => {
                 for new in read::<SecondTry>(&text).map_or(Vec::new(), |t| t.quotes) {
                     if let Some((_, item, found @ None)) =
@@ -291,12 +330,14 @@ pub async fn make(
 /// The kind of data the wrapper holds, in its tag.
 const TAG: &str = "meeting";
 
-/// One request, read whole.
+/// One request, read whole, and only if it ended well: an answer refused, or with no ending, is an
+/// error whatever it says.
 async fn answer(
     model: &(impl LanguageModel + Sync),
     system: &str,
     talk: &[Message],
-    reasoning: &ReasoningWire,
+    ask: &Ask<'_>,
+    form: Output<'_>,
     on_usage: &mut (dyn FnMut(u64, u64) + Send),
 ) -> Result<String, Error> {
     let request = Request {
@@ -304,8 +345,8 @@ async fn answer(
         messages: talk.to_vec(),
         tools: &[],
         tool_choice: ToolChoice::Auto,
-        output: Output::Text,
-        reasoning: reasoning.clone(),
+        output: if ask.form { form } else { Output::Text },
+        reasoning: ask.reasoning.clone(),
         max_output_tokens: Some(MOST_OUT),
         stream: false,
         usage: true,
@@ -313,16 +354,16 @@ async fn answer(
         role: "meeting notes",
     };
     let mut text = String::new();
-    let mut refused = false;
+    let mut finished = false;
     model
         .stream(&request, &mut |event| match event {
             Event::Text(piece) => text.push_str(&piece),
             Event::Usage { input, output } => on_usage(input, output),
-            Event::End(End::Other(_)) => refused = true,
-            Event::ToolCall { .. } | Event::Reasoning(_) | Event::End(_) => {}
+            Event::End(end) => finished = end == End::Stop,
+            Event::ToolCall { .. } | Event::Reasoning(_) => {}
         })
         .await?;
-    if refused {
+    if !finished {
         return Err(Error {
             kind: ErrorKind::Other,
             message: format!(
