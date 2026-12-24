@@ -262,6 +262,60 @@ fn somebody_else_of_that_name() {
         );
         assert_eq!(linked.links, []);
     }
+    // A longer name of a page that stands there does not undo what was said of the short one.
+    let alex = |whole, other| of("Alex", whole, other);
+    let long = "asked Alex Example Prado";
+    for (heard, names, linked) in [
+        (
+            long,
+            vec![alex(Some("Alex Example Prado"), Some(""))],
+            false,
+        ),
+        (long, vec![alex(None, Some(""))], false),
+        (long, vec![alex(Some("Alex"), None)], false),
+        (long, vec![alex(Some("Alex"), Some(""))], true),
+        (
+            "asked the new Alex Example Prado",
+            vec![
+                alex(Some("Alex"), Some("")),
+                of("Example", Some("Alex Example"), Some("new")),
+            ],
+            false,
+        ),
+        (
+            "asked Alex Example Prado, Alex Soto's friend",
+            vec![alex(Some("Alex Soto"), Some(""))],
+            false,
+        ),
+    ] {
+        let got = link_all(&folder(), "own", heard, long, &names, &[]);
+        assert_eq!(got.links.len(), usize::from(linked), "{names:?}");
+        assert_eq!(got.open.is_empty(), linked, "{names:?}");
+    }
+    // One name for two people: neither is sure, in whatever order they come.
+    let two = [
+        alex(Some("Alex Example"), Some("")),
+        alex(Some("Alex Prado"), Some("")),
+    ];
+    let heard = "Alex Prado gave the key to Alex Example";
+    for names in [two.to_vec(), two.iter().rev().cloned().collect()] {
+        let got = link_all(
+            &folder(),
+            "own",
+            heard,
+            "Alex gave the key to Alex",
+            &names,
+            &[],
+        );
+        assert_eq!((got.links, got.open), (vec![], ask("Alex", "alex")));
+    }
+    let two = [
+        alex(Some("Alex"), Some("")),
+        alex(Some("Alex"), Some("my cousin")),
+    ];
+    let heard = "Alex met my cousin Alex";
+    let got = link_all(&folder(), "own", heard, "Alex met Alex", &two, &[]);
+    assert_eq!((got.links, got.open), (vec![], ask("Alex", "alex")));
     // Said whole somewhere, it is the one it says.
     let whole = of("Sam", Some("Sam Ortiz"), Some(""));
     let linked = link_all(
@@ -321,6 +375,16 @@ fn not_to_itself() {
     assert_eq!(
         on("alex", "Alex owes Acme", &["Alex", "Acme"]).words,
         "Alex owes [[Acme]]"
+    );
+    // Nor is it asked whether the page is itself.
+    let bare = Name {
+        said: "Alex".into(),
+        ..Name::default()
+    };
+    let words = "Alex owes it";
+    assert_eq!(
+        link_all(&folder(), "alex", words, words, &[bare], &[]).open,
+        []
     );
     for (words, name) in [("Ana me debe el contrato", "me"), ("yo lo firmo", "yo")] {
         let linked = on("own", words, &[name]);

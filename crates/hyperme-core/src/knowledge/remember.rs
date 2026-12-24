@@ -272,7 +272,15 @@ fn day_said(said: &str, model: &str) -> Option<String> {
         FILLER.contains(&w) || matches!(w, "in" | "en" | "of" | "since" | "from" | "desde")
     };
     let only = |w: &String| small(w) || month(w).is_some() || year(w).is_some();
-    let len = match (all.iter().all(only), months.is_empty()) {
+    // The first of it is what a model gives for "by March".
+    let first = day.day() == 1 && (!months.is_empty() || day.month() == Month::January);
+    let one = |w: &String| matches!(w.as_str(), "first" | "primero" | "uno");
+    let no_day = weekdays.is_empty() && numbers.is_empty() && !all.iter().any(one);
+    let named = !months.is_empty() || !years.is_empty();
+    let len = match (
+        all.iter().all(only) || (named && no_day && first),
+        months.is_empty(),
+    ) {
         (true, true) => 4,
         (true, false) => 7,
         _ => 10,

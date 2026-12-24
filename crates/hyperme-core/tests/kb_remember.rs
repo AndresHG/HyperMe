@@ -309,6 +309,14 @@ fn a_day_stands_unless_its_words_say_another() {
         // No finer than what was said.
         ("in January", "2027-01-01", "2027-01"),
         ("en enero de 2027", "2027-01-31", "2027-01"),
+        ("para enero", "2027-01-01", "2027-01"),
+        ("before January", "2027-01-01", "2027-01"),
+        ("en enero del año que viene", "2027-01-01", "2027-01"),
+        ("durante 2027", "2027-01-01", ""),
+        ("1 de enero", "2027-01-01", "2027-01-01"),
+        ("the first of January", "2027-01-01", "2027-01-01"),
+        ("el primero de enero", "2027-01-01", "2027-01-01"),
+        ("Friday in January", "2027-01-01", "2027-01-01"),
     ] {
         let answer = json!({"sentence": "signs", "due": said, "due_iso": day});
         let fact = told_of(&format!("signs {said}"), answer).unwrap().fact;

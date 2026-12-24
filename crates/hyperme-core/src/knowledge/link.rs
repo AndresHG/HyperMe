@@ -38,6 +38,34 @@ pub struct Fits {
 }
 
 impl Name {
+    /// A page's longer name that stands where `short` ones were given, with what was said of them: a
+    /// link only when that fits it.
+    fn longer(name: &str, short: &[&Name]) -> Self {
+        let long = words(name);
+        let fits = |n: &&Name| {
+            let whole = words(n.whole.as_ref()?);
+            let holds = |all: &[String], part: &[String]| part.iter().all(|w| all.contains(w));
+            if holds(&whole, &long) {
+                n.whole.clone()
+            } else {
+                holds(&long, &whole).then(|| name.to_owned())
+            }
+        };
+        let whole: Option<Vec<String>> = short.iter().map(fits).collect();
+        let other: Option<Vec<String>> = short.iter().map(|n| n.other.clone()).collect();
+        Self {
+            said: name.to_owned(),
+            whole: whole.and_then(|all| all.into_iter().max_by_key(String::len)),
+            other: other.map(|all| all.into_iter().max_by_key(String::len).unwrap_or_default()),
+        }
+    }
+
+    /// Whether the two say one name in the same way of two people.
+    fn another(&self, other: &Self) -> bool {
+        let of = |n: &Self| [&n.whole, &n.other].map(|w| w.as_deref().map(words));
+        words(&self.said) == words(&other.said) && of(self) != of(other)
+    }
+
     /// `source` is what was heard. What the model adds to a name counts only when it is there; without
     /// it, or without an answer, the name is not clear.
     pub fn find(&self, source: &str, known: &[Known]) -> Fits {
@@ -141,7 +169,14 @@ impl Mentions<'_> {
         let mut taken: Vec<bool> = tokens.iter().map(|t| t.linked).collect();
         let given = self.names.iter().filter(|n| !is_user(&n.said));
         let mut all: Vec<_> = given
-            .map(|n| (places(words, &tokens, &n.said), n.clone()))
+            .map(|n| {
+                let mut name = n.clone();
+                // Nothing says which of the two stands where.
+                if self.names.iter().any(|other| n.another(other)) {
+                    name.whole = None;
+                }
+                (places(words, &tokens, &n.said), name)
+            })
             .collect();
         let holds = |long: &Range<usize>, short: &Range<usize>| {
             long.len() > short.len() && long.start <= short.start && short.end <= long.end
@@ -154,13 +189,9 @@ impl Mentions<'_> {
         {
             for at in places(words, &tokens, name) {
                 let inside = |(spots, _): &&(Vec<_>, Name)| spots.iter().any(|s| holds(&at, s));
-                if let Some((_, short)) = all.iter().find(inside) {
-                    let name = Name {
-                        said: name.clone(),
-                        whole: Some(name.clone()),
-                        other: short.other.clone(),
-                    };
-                    longer.push((vec![at], name));
+                let short: Vec<_> = all.iter().filter(inside).map(|(_, n)| n).collect();
+                if !short.is_empty() {
+                    longer.push((vec![at], Name::longer(name, &short)));
                 }
             }
         }
@@ -218,7 +249,9 @@ impl Mentions<'_> {
                     Who::Nobody => continue,
                 },
             };
-            open.push(Open { said, pages });
+            if pages != [self.own] {
+                open.push(Open { said, pages });
+            }
         }
         at.sort_by_key(|(at, _)| at.start);
         let mut linked = words.to_owned();
