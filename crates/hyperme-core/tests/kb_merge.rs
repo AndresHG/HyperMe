@@ -279,7 +279,7 @@ fn any_merge_undone() {
             let next = |done| match done {
                 Ok(Applied::Changed(new)) => Some(new),
                 Ok(Applied::Already) => None,
-                // Under another heading since: it stays, and the undo says so.
+                // Under another heading since: the store refuses the whole undo.
                 Ok(Applied::Theirs) if typed => None,
                 other => panic!("{case} {other:?} {keep:?} {gone:?}"),
             };
