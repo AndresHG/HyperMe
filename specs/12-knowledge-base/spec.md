@@ -54,7 +54,8 @@ gets nothing (R-50).
 ### The folder
 
 - R-1. HyperMe shall keep the knowledge in one folder the user can choose, as Markdown: `people/`,
-  `organisations/`, `contexts/`, `meetings/` and `me.md`, in the form of the proposal's section 3.2.
+  `organisations/`, `contexts/`, `meetings/` and `me.md`, in the form of the proposal's section 3.2, but with no
+  `organisation:` in the header: where somebody works is a `#role` fact, which has dates and a past.
   Unless the user picks another, it is `~/HyperMe`, which iCloud does not sync. It shall read no other file, and follow no link out of the folder.
 - R-2. Each kind of state shall have the one owner of section 6. The index shall be a SQLite file of its
   own, outside the folder, that can be deleted and rebuilt with nothing lost. It shall be opened for a request

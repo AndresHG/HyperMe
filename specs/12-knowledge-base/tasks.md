@@ -178,8 +178,8 @@ reading of pages, plan of a change, log and recovery, used as they are. No new c
 - **A line deleted on another page** takes away that link: in the fact's line, `[[Acme]]` becomes `Acme`. The files say
   it, so it needs no list of its own and the line does not come back. The words are the same but for the brackets. A line that is only hidden (a block of code left open, a heading
   renamed, indented) is not deleted: nothing changes on any page, and the fact is `held`.
-- **A `held` fact** is known until its line is back or gone. Until then the caller gives, each time, the pages where it was and every other with
-  its id as read, changed or not. Whoever wires this must do that: given as "did not change", an edit of that fact elsewhere is refused for ever.
+- **A `held` fact** is known until its line is back or gone, also while an older wording of it can be read under History. Until then the caller gives, each time, the pages where it was and every other with
+  its id as read, changed or not, and keeps the lines that come back in `keep`: after each reading, what it knows of a page is the lines read there and those. Whoever wires this must do that: given as "did not change", an edit of that fact elsewhere is refused for ever.
   A page that cannot be read for a while does not end it: the fact stays held until that page has been read.
 - **A page that cannot take its line** (deleted, broken header, a block of code left open) does not stop the fact: it is
   saved at home and on the others, and that page is named in `left`. Its home page is still all or nothing. The line comes to that
@@ -203,6 +203,9 @@ reading of pages, plan of a change, log and recovery, used as they are. No new c
   one went over the other; a mark forgotten when the line it was on was hidden; a mark not put on a line that stays after a deletion.
   Its check of those fixes found that an old wording kept under History was written over. With such lines in the random test, that one found two more, fixed too: a second line
   beside one marked private in the same go, and a past line taken for the fact beside a new one.
+  A fourth look found the same loss one round later: with the line under Now hidden and an old wording under History, the fact was not held, so the line was forgotten. It is
+  held now, and the lines to remember are given back (`keep`), so the caller has no rule of its own to get wrong. The random test found one more: the line under Now deleted and a copy
+  reworded in the same go gave the past the new words. So once a fact was under Now, its line under History never takes words from an edit elsewhere.
 - **To settle before it is wired**: a page's file that is missing for a while (still syncing) frees its name, so a link by that name can go to a page that has it as another name.
   The folder's names have to come from the index or the log too, not only from the files there now. An Undo is refused whole when a line the change itself wrote on another page
   was edited since, though it could undo the rest and name that page.
