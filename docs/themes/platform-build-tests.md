@@ -626,8 +626,9 @@ red, so the version gate's R-1 can read its live steps (issue 1156).
   `e2e::show_in_finder_opens_the_folder` and `e2e::a_saved_report_is_where_the_panel_says` (a name
   typed in the save panel with real keys). A test copy never opens itself again (#750), so
   `scripts/update-test.sh reopen`, the end to end job's last step, installs the same build at
-  /Applications on the runner and presses "Relaunch HyperMe", a setting's "Restart HyperMe" and the
-  menu's Install; each must leave HyperMe running in a new process. Its update is signed with a key
+  /Applications on the runner and runs the command behind "Relaunch HyperMe", clicks a setting's
+  "Restart HyperMe" and chooses the menu's Install; each must leave one HyperMe running, in a new
+  process. The link, folder, report and relaunch checks call the command, not the button. Its update is signed with a key
   made in the run: a rig build asks a loopback address for updates (`tauri.rig.json`), never the
   release's, and the job puts that key's public half in place of the release's.
 - **What is on top comes from the on-screen window list only** (#1244): macOS gives that one front

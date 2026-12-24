@@ -180,6 +180,7 @@ reads 0 "a report the app places elsewhere is red" $report 'answer() { echo "{\"
 for t in $relaunch $setting $update; do
   reads 0 "$t: nothing opens it again" "$t" 'opens() { :; }'
   reads 0 "$t: it never ended" "$t" 'ends() { :; }'
+  reads 0 "$t: two copies opened" "$t" 'installed_pids() { echo "$pid"; [ -z "$next" ] || { echo "$next"; echo 1; }; }'
   reads 0 "$t: the copy that opened is outside the scenario" "$t" 'scenario() { :; }'
   reads 0 "$t: the copy that opened ended at once" "$t" 'opens() { command sleep 60 & next=$!; scenario; }; sleep() { [ "$1" != 5 ] || { command kill "$next"; wait "$next"; }; }'
 done

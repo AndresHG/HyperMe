@@ -1418,7 +1418,7 @@ a_saved_report_is_where_the_panel_says() {
 # came_back <old pid>: that process is gone and the installed app runs in another.
 came_back() { ! kill -0 "$1" 2> /dev/null && installed_pids | grep -qvx "$1"; }
 # opens_again <command…>: runs the command that restarts the app; again_why says why when HyperMe
-# did not end, did not come back, or did not stay for 5 s. pid is then the new process.
+# did not end, did not come back once, or did not stay for 5 s. pid is then the new process.
 again_why=""
 # The copy that came back runs under the scenario: it wrote the scenario's config anew.
 in_the_scenario() { grep -qx '\[providers.rig-speech\]' "$data_dir/config.toml" 2> /dev/null; }
@@ -1438,6 +1438,7 @@ opens_again() {
   pid=$(installed_pids | grep -vx "$old" | head -1)
   sleep 5
   if ! kill -0 "$pid" 2> /dev/null; then again_why="it opened again (pid $pid) and ended within 5 s"; return 1; fi
+  if [ "$(installed_pids | sort -u | grep -c .)" != 1 ]; then again_why="more than one copy runs: $(installed_pids | xargs)"; return 1; fi
   if ! until_n 20 in_the_scenario; then again_why="it opened again (pid $pid) outside the scenario"; return 1; fi
 }
 again() { # <test> <command…>
