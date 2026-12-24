@@ -290,6 +290,7 @@ and the report bundle.
 | --- | --- | --- | --- | --- | --- | --- |
 | **You**, on screen | Yes | Yes | Yes, marked | Yes, in Learned | Yes, in History | Yes |
 | **Chat model** | Yes | When asked | Only when the question names the person it is about, or asks about the user, for `me.md`. People taken from an earlier answer (R-56) never count as named | No | No | No |
+| **Hyper's own agent** (#922). *Draft: waits for the owner, question A below* | Yes | When asked | As the Chat model, by the user's own words in this request only. Somebody found in a mail, event or ticket never counts as named | No | No | No |
 | **Preparing a meeting** | Yes | No | No | No | No | No |
 | **Reading model** | Yes | No | No | No | Yes, to not learn them again | No |
 | **Summary model** | Yes | No | No | No | No | No |
@@ -310,6 +311,10 @@ and the report bundle.
   Today those are Codex runs and the coding tasks given to Claude Code. The notice, for him to see before it is built:
   "This agent can read any file on this Mac, your knowledge folder and HyperMe's own data included, private facts too. What it reads goes to its provider, under your account."
   Keeping such a run out of both by cheap means is an open idea, not a condition.
+- R-57. *Draft, waits for question A.* Once a thread of Hyper's own agent has read knowledge, for all the rest of that thread:
+  no web and no tool that may reach it; a search in any connected service holds only words the user said or words of an item read there;
+  it may propose a to-do and nothing else: no draft, ticket or event, with or without guests. That to-do stays on the Mac, holds nothing from a private fact and keeps the ids of its
+  facts, so that Forget lists it (R-18). A hand-over to another agent carries none of it (R-50). The ids of all facts sent are kept, and pass the gate again (R-51).
 - R-55. Text in a source or a fact shall reach a model inside the existing fence for outside text, as data.
 
 ## 6. Where each thing lives
@@ -598,3 +603,10 @@ R-5, AC-2, AC-8, AC-32 and the tasks. A second pass, CHANGE FIRST, 8 findings, a
 rest with the largest requests, against the 5 MB bar. Nearly all of it is freed space macOS's allocator keeps, most of it after the searches,
 so a process of its own for the rebuild gains nothing, and neither do `shrink_memory` or asking for it back. It is to be
 [measured inside the app](../../docs/plans/2026-12-23-kb-idle-in-app.md), by a rule written first. Not one of the bars was loosened.
+
+**Agreed on 24 December 2026 with the spec of Hyper's own agent (#922), which points here.** Its first rule is R-57. The second is for the later spec on learning from Chat, mail and sessions: until then
+only "Hyper, remember …" teaches. In any thread, a "Hyper, remember …" that is complete in the user's own words is saved as told, and the call that reads it gets that sentence and never the thread. What a thread would teach by itself comes from the user's
+words, never from an answer or from what was read; when it has read mail or calendar, or its sources are not known, it goes through the accept card. "Remember that", said of an answer, opens the same card, and the fact is learned with its source, not told.
+
+Three questions of it wait for the owner. **A.** May Hyper's own agent read the knowledge base as Chat does, private facts by name included? **B.** V-8 says sessions of the user's own agents teach directly; should only the user's words in them teach? **C.** May "remember that" be said of an answer that
+came from a ticket, through the card? Recommended: yes to the three.
