@@ -3,7 +3,7 @@
 //! else ([`WebBead`]). The Swift side decides nothing (R-47): it reports
 //! [`Event`]s and takes the commands of [`Bubble`].
 
-use hyperme_core::geometry::PanelSide;
+use hyperme_core::geometry::{PanelSide, Rect};
 pub use hyperme_core::waiting_mark::WaitingKind;
 
 /// What the native bubble reports (R-47). Coordinates are AppKit screen points, bottom-left
@@ -114,7 +114,9 @@ pub trait Bubble {
     /// The sheet open or closed, and where it lies from the bubble (R-10), so Hyper can look at
     /// it; `None` when closed.
     fn set_sheet_open(&self, open: bool, side: Option<PanelSide>);
-    fn set_activity(&self, activity: Activity);
+    /// The dictation's activity and, while it records, where the black pill goes (spec 1364): its
+    /// rectangle from the cell's bottom-left corner, y up. `None` leaves the drawing to Hyper.
+    fn set_activity(&self, activity: Activity, pill: Option<Rect>);
     /// The voice level while listening, 0 to 1 (the pill's own number, never audio), at most 30
     /// times a second.
     fn set_level(&self, level: f32);
@@ -140,7 +142,7 @@ impl Bubble for WebBead {
     fn set_ring(&self, _on: bool, _breathe: bool) {}
     fn set_waiting(&self, _kind: WaitingKind) {}
     fn set_sheet_open(&self, _open: bool, _side: Option<PanelSide>) {}
-    fn set_activity(&self, _activity: Activity) {}
+    fn set_activity(&self, _activity: Activity, _pill: Option<Rect>) {}
     fn set_level(&self, _level: f32) {}
     fn set_countdown(&self, _left_s: u8) {}
     fn set_awake(&self, _on: bool) {}
@@ -184,7 +186,7 @@ pub mod macos {
 
     use objc2::MainThreadMarker;
 
-    use super::{Activity, Bubble, Event, PanelSide, WaitingKind};
+    use super::{Activity, Bubble, Event, PanelSide, Rect, WaitingKind};
 
     type Callback = extern "C" fn(u8, f64, f64, f64, f64, u32);
     /// Pointer x, y, the panel's new origin x, y, the event's timestamp and when the panel moved.
@@ -198,7 +200,7 @@ pub mod macos {
         fn hm_bubble_set_ring(on: bool, breathe: bool);
         fn hm_bubble_set_waiting(kind: u8);
         fn hm_bubble_set_sheet_open(open: bool, side: u8);
-        fn hm_bubble_set_activity(activity: u8);
+        fn hm_bubble_set_activity(activity: u8, x: f64, y: f64, width: f64, height: f64);
         fn hm_bubble_set_level(level: f32);
         fn hm_bubble_set_countdown(left_s: u8);
         fn hm_bubble_set_awake(on: bool);
@@ -358,9 +360,11 @@ pub mod macos {
             // SAFETY: main thread.
             unsafe { hm_bubble_set_sheet_open(open, super::panel_raw(side)) }
         }
-        fn set_activity(&self, activity: Activity) {
+        fn set_activity(&self, activity: Activity, pill: Option<Rect>) {
+            // No pill is no width.
+            let (x, y, w, h) = pill.map_or((0.0, 0.0, 0.0, 0.0), |p| (p.x, p.y, p.width, p.height));
             // SAFETY: main thread.
-            unsafe { hm_bubble_set_activity(activity as u8) }
+            unsafe { hm_bubble_set_activity(activity as u8, x, y, w, h) }
         }
         fn set_level(&self, level: f32) {
             // SAFETY: main thread.

@@ -356,7 +356,7 @@ Commands in (Rust to Swift, always on the main thread):
 | `hm_bubble_set_ring(on, breathe)` | The mark on (on Hyper the amber mark, D-16), with or without its moment when something arrives |
 | `hm_bubble_set_waiting(u8)` | What waits, the single most urgent unseen kind: 0 none, 1 task, 2 meeting, 3 connector, 4 other (R-12, slice 5); sent only on a change, before the ring |
 | `hm_bubble_set_sheet_open(bool)` | The bubble's look while the sheet is open |
-| `hm_bubble_set_activity(u8)` | Idle, listening or working (R-51) |
+| `hm_bubble_set_activity(u8, x, y, width, height)` | Idle, listening or working (R-51); while it records, the black pill's rectangle from the cell's bottom-left corner, no width for none (spec 1364) |
 
 Events out (Swift to Rust, through the callback): `entered`, `left`, `click`, `right_click(x, y)`,
 `drag_started`, `drag_ended(x, y, w, h, screen)`, `screens_changed`. Coordinates are in AppKit

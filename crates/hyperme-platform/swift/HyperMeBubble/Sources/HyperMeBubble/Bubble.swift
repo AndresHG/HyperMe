@@ -74,7 +74,9 @@ public enum BubbleCommand: Equatable, Sendable {
     /// The sheet open or closed and, while open, where it lies from the bubble (R-10), so Hyper
     /// can look at it: the C interface's byte, read with `HyperPanel(raw:)` (0 is none).
     case sheetOpen(Bool, side: UInt8 = 0)
-    case activity(BubbleActivity)
+    /// The dictation's activity and, while it records, the black pill's rectangle from the cell's
+    /// bottom-left corner (spec 1364): in the same command, so one that starts during a drag has it.
+    case activity(BubbleActivity, pill: NSRect? = nil)
     /// The voice level while listening, 0 to 1, at most 30 times a second.
     case level(Float)
     /// The seconds left before the dictation stops by itself (#1233); 0 is none.
@@ -123,10 +125,15 @@ public struct DrawnState: Equatable, Sendable {
     public var level: Float = 0
     public var countdown: UInt8 = 0
     public var awake = true
+    /// Where the black pill goes from the cell's corner, while a dictation records (spec 1364).
+    public var pill: NSRect?
+    /// The black pill draws the dictation, over Hyper: he stands still under it and is not seen.
+    var covered = false
 
     /// Whether Hyper moves: on screen with somebody there to see it (spec 1276, R-4), or drawing a
     /// dictation, which a late signal must never keep away (R-1).
-    var moves: Bool { shown && (awake || activity != .idle) }
+    /// Never under the black pill (spec 1364).
+    var moves: Bool { shown && !covered && (awake || activity != .idle) }
 }
 
 /// The bubble's cell, as `hyperme_core::geometry::CELL`.
@@ -221,6 +228,8 @@ public final class BubbleController {
     var labelText: String { labelPanel.text.stringValue }
     public private(set) var state = DrawnState()
     private let emit: (BubbleEvent) -> Void
+    /// The black pill (spec 1364), made with the bubble; none with the glass look.
+    private(set) var pill: DictationPill?
     /// The press in progress: where it began and where the panel was then.
     private var press: (start: NSPoint, origin: NSPoint)?
     /// Read by the quick panel (spec 1049, AC-6a): its commands wait for the drop too.
@@ -261,7 +270,11 @@ public final class BubbleController {
     private var spike: HyperSpike?
     #endif
 
-    public init(emit: @escaping (BubbleEvent) -> Void) {
+    public convenience init(emit: @escaping (BubbleEvent) -> Void) {
+        self.init(look: dictationLook, emit: emit)
+    }
+
+    init(look: DictationLook, emit: @escaping (BubbleEvent) -> Void) {
         self.emit = emit
         panel = BubblePanel(
             contentRect: NSRect(x: 0, y: 0, width: panelSide, height: panelSide),
@@ -287,6 +300,7 @@ public final class BubbleController {
         panel.contentView = view
         view.controller = self
         view.draw(state)
+        if look == .black { pill = DictationPill(self) }
         #if HYPER_SPIKE
         if let log = HyperSpike.logPath { spike = HyperSpike(view: view, log: log) }
         #endif
@@ -341,14 +355,44 @@ public final class BubbleController {
             state.countdown = left
         case .awake(let on):
             state.awake = on
-        case .activity(let activity):
+        case .activity(let activity, let offset):
             if activity != state.activity { state.level = 0 }
-            // A held dictation that becomes hands-free goes on, and so does its countdown.
-            if activity != .handsFree { state.countdown = 0 }
+            // A held dictation that becomes hands-free goes on, and so does its countdown; so does
+            // one sent again with another place for its pill (spec 1364).
+            if activity != .handsFree, activity != state.activity { state.countdown = 0 }
             state.activity = activity
+            state.pill = activity.listens ? offset : nil
         }
+        let covered = state.covered
+        state.covered = pill != nil && state.shown && state.pill != nil
         view.draw(state)
         updateLabel()
+        followPill(command, was: covered)
+    }
+
+    /// The black pill after `command` (spec 1364): the same transaction as Hyper's own change, so
+    /// one goes as the other comes.
+    private func followPill(_ command: BubbleCommand, was: Bool) {
+        guard let pill else { return }
+        guard state.covered, let offset = state.pill else {
+            if !state.shown { pill.go() } else if was { pill.end() }
+            return
+        }
+        switch command {
+        case .level: pill.view.look.setLevel(CGFloat(state.level))
+        case .countdown: pill.view.look.setCountdown(state.countdown)
+        case .activity, .show:
+            pill.show(at: offset, handsFree: state.activity == .handsFree)
+            pill.view.look.setCountdown(state.countdown)
+        case .place: pill.place(at: offset)
+        default: break
+        }
+    }
+
+    /// The pill at its offset again once something else moved Hyper: a drop, or a glide's end. The
+    /// window server holds it there meanwhile, as a child.
+    private func placePill() {
+        if state.covered, let offset = state.pill { pill?.place(at: offset) }
     }
 
     /// Shows the label beside the bubble while Rust wants it, the bubble shows, no drag runs, no
@@ -435,6 +479,7 @@ public final class BubbleController {
     func glideEnded(_ token: Int, screens: [NSRect] = NSScreen.screens.map(\.frame)) {
         guard token == glides else { return }
         gliding = false
+        defer { placePill() }
         let cell = NSRect(origin: state.origin, size: panel.frame.size)
         let off = hypot(
             panel.frame.origin.x - state.origin.x, panel.frame.origin.y - state.origin.y)
@@ -445,6 +490,10 @@ public final class BubbleController {
     }
 
     // MARK: Pointer (screen points)
+
+    /// A click on the black pill away from its buttons: as one on Hyper, which Rust decides (spec
+    /// 1364, R-12).
+    func pillClicked() { emit(BubbleEvent(kind: .click)) }
 
     func pointerEntered() {
         emit(BubbleEvent(kind: .entered))
@@ -569,6 +618,7 @@ public final class BubbleController {
                 kind: .dragEnded, x: frame.origin.x, y: frame.origin.y,
                 width: frame.size.width, height: frame.size.height, screen: screen))
         queued.forEach(apply)
+        placePill()
         updateLabel()
         onDrop?()
     }
@@ -643,7 +693,7 @@ func sheetPanel(_ state: DrawnState) -> HyperPanel? {
 let bubbleWaitingMode = HyperMode.alive
 
 /// The bubble's view: Hyper (with its mark for what waits), the tracking area and the press loop.
-final class BubbleView: NSView {
+final class BubbleView: NSView, HandsFreeButtons {
     weak var controller: BubbleController?
     /// Hyper, sized to the panel: the 96 pt cell (a measuring build may set another side). Built
     /// on first use, which is the bubble's first show, so a bubble that is never shown (Show while
@@ -683,6 +733,15 @@ final class BubbleView: NSView {
     private var live = false
     /// Whether Hyper is off screen: at rest with nobody there, it is neither live nor concealed.
     private var concealed = true
+    /// Whether the black pill is over Hyper (spec 1364).
+    private var covered = false
+    /// Where the pointer was when the pill went away: Hyper came back under it, which is no entry
+    /// until it moves (spec 1364, R-16).
+    private var uncoveredAt: NSPoint?
+    /// The pointer is over Hyper and its entry was not reported, for the pill's sake.
+    private var entryOwed = false
+    /// Where the pointer is (a closure so tests can move it).
+    var pointer: () -> NSPoint = { NSEvent.mouseLocation }
     /// The backing scale every layer is drawn at.
     private var scale: CGFloat = 2
     #if DEBUG
@@ -756,6 +815,7 @@ final class BubbleView: NSView {
         // hidden or dictating, Hyper only records it). Never the moment: that is below.
         built?.setWaitingMark(Self.hyperWaiting(state.waitingKind), animated: live)
         CATransaction.commit()
+        if state.covered != covered { cover(state) }
         let panel = sheetPanel(state)
         guard live else {
             if let built {
@@ -795,6 +855,20 @@ final class BubbleView: NSView {
             hyper.playWaitingMoment()
         }
     }
+
+    /// Hyper goes under the black pill or comes back: his drawing fades, he never moves.
+    private func cover(_ state: DrawnState) {
+        covered = state.covered
+        if !covered { uncoveredAt = pointer() }
+        if state.shown {
+            PillLook.fade(drawing, to: covered ? 0 : 1)
+        } else {
+            PillLook.set(drawing, to: 1)
+        }
+    }
+
+    /// The pill's window has gone: what is under the pointer may be Hyper again.
+    func pillGone() { uncoveredAt = pointer() }
 
     /// The C interface's kind as Hyper's: the same numbers (agreed with the style side).
     static func hyperWaiting(_ kind: BubbleWaitingKind) -> HyperWaiting {
@@ -873,14 +947,24 @@ final class BubbleView: NSView {
     // A click on the bubble while another app is in front reaches it at once (PR 405).
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
-    override func mouseEntered(with event: NSEvent) { controller?.pointerEntered() }
+    override func mouseEntered(with event: NSEvent) { pointerIn() }
     override func mouseExited(with event: NSEvent) {
         built?.setHovered(nil)
+        // An entry nobody was told of has no exit.
+        guard !entryOwed else { return entryOwed = false }
         controller?.pointerLeft()
+    }
+
+    private func pointerIn() {
+        entryOwed = covered || uncoveredAt == pointer()
+        guard !entryOwed else { return }
+        uncoveredAt = nil
+        controller?.pointerEntered()
     }
 
     /// The hands-free button under the pointer takes its hover colours; nothing otherwise.
     override func mouseMoved(with event: NSEvent) {
+        if entryOwed { pointerIn() }
         guard let built, built.handsFree else { return }
         built.setHovered(built.button(at: convert(event.locationInWindow, from: nil)))
     }
@@ -895,22 +979,12 @@ final class BubbleView: NSView {
     func refreshHandsFreeAids() {
         let shows = live && built?.buttonsShown == true
         guard shows == handsFreeElements.isEmpty else { return }
-        removeAllToolTips()
-        handsFreeElements = shows ? [HyperButton.cancel, .finish].map { HandsFreeElement($0, in: self) } : []
-        for element in handsFreeElements {
-            if let frame = built?.buttonFrame(element.button) {
-                addToolTip(frame, owner: element.toolTip as NSString, userData: nil)
-            }
-        }
-        NSAccessibility.post(element: self, notification: .layoutChanged)
+        handsFreeElements = handsFreeAids(shows)
     }
 
-    /// A button's circle in screen points, or nil when it does not show.
-    func screenFrame(of button: HyperButton) -> NSRect? {
-        guard let frame = built?.buttonFrame(button) else { return nil }
-        let inWindow = convert(frame, to: nil)
-        return window?.convertToScreen(inWindow) ?? inWindow
-    }
+    func buttonFrame(_ button: HyperButton) -> CGRect? { built?.buttonFrame(button) }
+
+    func press(_ button: HyperButton) -> Bool { controller?.pressButton(button) ?? false }
 
     /// The hands-free button at a screen point, with the panel at `origin`; nil when none shows.
     func handsFreeButton(at point: NSPoint, origin: NSPoint) -> HyperButton? {
@@ -984,18 +1058,49 @@ final class BubbleView: NSView {
     }
 }
 
+/// A view that draws the hands-free ✕ and ✓: Hyper's, and the black pill's (spec 1364).
+@MainActor
+protocol HandsFreeButtons: NSView {
+    /// A button's circle in the view, or nil when it does not show.
+    func buttonFrame(_ button: HyperButton) -> CGRect?
+    /// VoiceOver pressed it; whether it did anything.
+    func press(_ button: HyperButton) -> Bool
+}
+
+extension HandsFreeButtons {
+    /// The buttons' VoiceOver elements, with their tooltips set, while they show; none after.
+    func handsFreeAids(_ shows: Bool) -> [HandsFreeElement] {
+        removeAllToolTips()
+        let elements = shows ? [HyperButton.cancel, .finish].map { HandsFreeElement($0, in: self) } : []
+        for element in elements {
+            if let frame = buttonFrame(element.button) {
+                addToolTip(frame, owner: element.toolTip as NSString, userData: nil)
+            }
+        }
+        NSAccessibility.post(element: self, notification: .layoutChanged)
+        return elements
+    }
+
+    /// A button's circle in screen points, or nil when it does not show.
+    func screenFrame(of button: HyperButton) -> NSRect? {
+        guard let frame = buttonFrame(button) else { return nil }
+        let inWindow = convert(frame, to: nil)
+        return window?.convertToScreen(inWindow) ?? inWindow
+    }
+}
+
 /// One hands-free button for VoiceOver (review of PR 515): the web pill's `aria-label` and
 /// tooltip, its circle on screen, and a press that acts as a click on it.
 final class HandsFreeElement: NSAccessibilityElement {
     let button: HyperButton
     /// Read only on the main thread, where AppKit asks (the view is main-actor bound).
-    nonisolated(unsafe) private weak var view: BubbleView?
+    nonisolated(unsafe) private weak var view: (any HandsFreeButtons)?
 
     /// The web pill's tooltips (`title` in app/web/src/pill/Pill.svelte).
     var toolTip: String { button == .cancel ? "Cancel (Esc)" : "Done, paste" }
 
     @MainActor
-    init(_ button: HyperButton, in view: BubbleView) {
+    init(_ button: HyperButton, in view: any HandsFreeButtons) {
         self.button = button
         self.view = view
         super.init()
@@ -1014,6 +1119,6 @@ final class HandsFreeElement: NSAccessibilityElement {
 
     override func accessibilityPerformPress() -> Bool {
         let (view, button) = (self.view, self.button)
-        return MainActor.assumeIsolated { view?.controller?.pressButton(button) ?? false }
+        return MainActor.assumeIsolated { view?.press(button) ?? false }
     }
 }

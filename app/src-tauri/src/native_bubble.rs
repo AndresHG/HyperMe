@@ -117,6 +117,50 @@ impl ActivityFollower {
     }
 }
 
+/// The black pill of the recording that runs (spec 1364): decided when it starts and when it turns
+/// hands-free, from where Hyper is and whether something is open, and moved again only when Hyper
+/// is put somewhere else (R-8).
+#[derive(Debug, Default)]
+pub struct RecordingPill {
+    now: Option<(Activity, bool, Rect)>,
+}
+
+impl RecordingPill {
+    pub const fn new() -> Self {
+        Self { now: None }
+    }
+
+    /// The rectangle that goes with `activity`; none when nothing records or Hyper is hidden.
+    /// `open`: a panel or a card is on screen ([`crate::pill::stays`]).
+    pub fn activity(&mut self, activity: Activity, spot: Option<Spot>, open: bool) -> Option<Rect> {
+        self.now = spot
+            .filter(|_| activity.listens())
+            .map(|spot| (activity, open, pill_from_cell(activity, spot, open)));
+        self.now.map(|(_, _, pill)| pill)
+    }
+
+    /// Hyper was put at `spot`: the same activity again with its new rectangle, when it changed.
+    /// Nothing once the recording is over.
+    pub fn moved(&mut self, spot: Spot) -> Option<(Activity, Rect)> {
+        let (activity, open, last) = self.now?;
+        let pill = pill_from_cell(activity, spot, open);
+        self.now = Some((activity, open, pill));
+        (pill != last).then_some((activity, pill))
+    }
+}
+
+/// The pill's rectangle from the cell's bottom-left corner, y up, as Swift adds it to the panel's
+/// frame wherever that is.
+fn pill_from_cell(activity: Activity, spot: Spot, open: bool) -> Rect {
+    let cell = spot.place.cell();
+    let pill = geometry::dictation_pill(cell, spot.area, activity == Activity::HandsFree, open);
+    Rect {
+        x: pill.x - cell.x,
+        y: cell.bottom() - pill.bottom(),
+        ..pill
+    }
+}
+
 /// The bubble's voice level gate: at most 30 levels a second, and only while listening; never
 /// before the Recording status (so never on the key-down path). The level is the pill's own
 /// 0 to 1 number, never audio.
@@ -960,6 +1004,8 @@ pub mod mac {
                 }
             });
         });
+        // Spec 1364 R-8: after the place, so the pill is drawn for where Hyper now is.
+        crate::runtime::pill_moved(app, spot);
         crate::runtime::bubble_moved(app);
         if native_open {
             let glide = if matches!(action, Action::Glide(_)) {
@@ -1418,8 +1464,13 @@ mod tests {
         fn set_sheet_open(&self, open: bool, side: Option<PanelSide>) {
             self.0.borrow_mut().push(format!("sheet {open} {side:?}"));
         }
-        fn set_activity(&self, activity: Activity) {
-            self.0.borrow_mut().push(format!("activity {activity:?}"));
+        fn set_activity(&self, activity: Activity, pill: Option<Rect>) {
+            let pill = pill.map_or(String::new(), |p| {
+                format!(" {} {} {} {}", p.x, p.y, p.width, p.height)
+            });
+            self.0
+                .borrow_mut()
+                .push(format!("activity {activity:?}{pill}"));
         }
         fn set_level(&self, level: f32) {
             self.0.borrow_mut().push(format!("level {level}"));
@@ -2182,6 +2233,129 @@ mod tests {
         assert!(
             include_str!("../../../scripts/bundle-macos.sh")
                 .contains("<key>LSMinimumSystemVersion</key><string>13.0</string>")
+        );
+    }
+
+    /// Hyper with its cell's corner at (`x`, `y`) on the screens' first area.
+    fn hyper_at(x: f64, y: f64) -> Spot {
+        let area = screens().areas[0];
+        let centre = Point {
+            x: x + 48.0,
+            y: y + 48.0,
+        };
+        let (_, place) = geometry::drop_at(centre, &[area]).unwrap();
+        Spot { place, area }
+    }
+
+    /// Spec 1364, AC-7: the width is decided at Recording and again at Locked, from what is open
+    /// then; the leaving words of the last dictation are not something open.
+    #[test]
+    fn the_pill_is_decided_at_its_moments() {
+        use crate::pill::stays;
+        let spot = Some(hyper_at(700.0, 400.0));
+        let rect = |x, width| {
+            Some(Rect {
+                x,
+                y: 32.0,
+                width,
+                height: 32.0,
+            })
+        };
+        let mut pill = RecordingPill::default();
+        // A card is up when the recording starts, and gone when it turns hands-free.
+        assert_eq!(
+            pill.activity(Activity::Listening, spot, stays(Some("card"))),
+            rect(0.0, 96.0)
+        );
+        assert_eq!(
+            pill.activity(Activity::HandsFree, spot, stays(None)),
+            rect(-22.0, 140.0)
+        );
+        assert_eq!(pill.activity(Activity::Working, spot, false), None);
+        // The last dictation's words are leaving.
+        assert_eq!(
+            pill.activity(Activity::Listening, spot, stays(Some("done"))),
+            rect(-12.0, 120.0)
+        );
+        assert_eq!(
+            pill.activity(Activity::HandsFree, spot, stays(Some("sheet"))),
+            rect(0.0, 96.0)
+        );
+        // At the left edge it slides right, only sideways.
+        let edge = Some(hyper_at(0.0, 400.0));
+        assert_eq!(
+            pill.activity(Activity::Listening, edge, false),
+            rect(0.0, 120.0)
+        );
+        assert_eq!(
+            pill.activity(Activity::Listening, None, false),
+            None,
+            "Hyper is hidden: the web pill draws it"
+        );
+    }
+
+    /// Spec 1364, AC-7: a screens change that puts Hyper at the other side while it records sends
+    /// the place, then the same activity with the new rectangle and the same width. Not once the
+    /// recording is over, and not when the rectangle is the same.
+    #[test]
+    fn a_screens_change_sends_the_pill_again() {
+        let left = hyper_at(0.0, 400.0);
+        let right = hyper_at(1500.0, 400.0);
+        let bubble = Fake::default();
+        let mut pill = RecordingPill::default();
+        let send = |pill: Option<(Activity, Rect)>| {
+            if let Some((activity, rect)) = pill {
+                bubble.set_activity(activity, Some(rect));
+            }
+        };
+        send(
+            pill.activity(Activity::Listening, Some(left), false)
+                .map(|rect| (Activity::Listening, rect)),
+        );
+        command(&Action::Place(right), &bubble, 982.0);
+        send(pill.moved(right));
+        command(&Action::Reaffirm(right), &bubble, 982.0);
+        send(pill.moved(right));
+        assert_eq!(
+            *bubble.0.borrow(),
+            [
+                "activity Listening 0 32 120 32",
+                "place 1404 486 0",
+                "activity Listening -24 32 120 32",
+                "place 1404 486 0",
+            ]
+        );
+        pill.activity(Activity::Working, Some(right), false);
+        assert_eq!(pill.moved(left), None, "the recording is over");
+    }
+
+    /// Spec 1364, AC-13, R-17: whatever comes before Recording, the bubble hears of no recording,
+    /// and Recording is one command that carries the rectangle.
+    #[test]
+    fn nothing_reaches_the_bubble_before_recording() {
+        for before in crate::pill::every_status() {
+            let records = matches!(
+                before,
+                Status::Recording | Status::Locked | Status::Ending { .. }
+            );
+            assert_eq!(
+                activity_for(&before).is_some_and(|a| a.listens()),
+                records,
+                "{before:?}"
+            );
+        }
+        let bubble = Fake::default();
+        let mut follow = ActivityFollower::default();
+        let mut pill = RecordingPill::default();
+        for status in [Status::Idle, Status::Recording] {
+            if let Some(send) = follow.status(&status) {
+                let rect = pill.activity(send.activity, Some(start()), false);
+                bubble.set_activity(send.activity, rect);
+            }
+        }
+        assert_eq!(
+            *bubble.0.borrow(),
+            ["activity Idle", "activity Listening -12 32 120 32"]
         );
     }
 }

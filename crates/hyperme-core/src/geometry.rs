@@ -149,6 +149,31 @@ impl Place {
     }
 }
 
+/// The black dictation pill's size (spec 1364, R-2, R-3, R-7): held, hands-free, and with something
+/// open beside Hyper, when it is as wide as the cell so it never leaves it.
+pub const PILL_HELD: f64 = 120.0;
+pub const PILL_HANDS_FREE: f64 = 140.0;
+pub const PILL_BESIDE: f64 = CELL;
+pub const PILL_HEIGHT: f64 = 32.0;
+
+/// Where the black dictation pill goes (spec 1364, R-6, R-7): centred on Hyper's `cell`, slid
+/// sideways only as far as needed to stay `MARGIN` inside the usable `area`. `open`: a panel or a
+/// card is on screen beside Hyper.
+pub fn dictation_pill(cell: Rect, area: Rect, hands_free: bool, open: bool) -> Rect {
+    let width = match (open, hands_free) {
+        (true, _) => PILL_BESIDE,
+        (false, true) => PILL_HANDS_FREE,
+        (false, false) => PILL_HELD,
+    };
+    let centre = cell.centre();
+    Rect {
+        x: slide(centre.x, width, area.x, area.right()),
+        y: centre.y - PILL_HEIGHT / 2.0,
+        width,
+        height: PILL_HEIGHT,
+    }
+}
+
 /// How a shape grows from the bubble (R-10).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Growth {
@@ -2877,5 +2902,32 @@ mod tests {
                 height: 450.0,
             })
         );
+    }
+
+    /// Spec 1364, AC-7: from every edge, corner and the middle of each screen the pill is 12 pt
+    /// inside the area at both widths and level with Hyper; with something open it is the cell's
+    /// width and never leaves the cell.
+    #[test]
+    fn the_dictation_pill_fits_everywhere() {
+        for area in [LAPTOP, DESK, UPPER_LEFT] {
+            let xs = [area.x, area.centre().x, area.right()];
+            let ys = [area.y, area.centre().y, area.bottom()];
+            for (x, y) in xs.iter().flat_map(|x| ys.iter().map(move |y| (*x, *y))) {
+                let (_, place) = drop_at(Point { x, y }, &[area]).unwrap();
+                let cell = place.cell();
+                for (hands_free, width) in [(false, 120.0), (true, 140.0)] {
+                    let pill = dictation_pill(cell, area, hands_free, false);
+                    assert_eq!((pill.width, pill.height), (width, 32.0));
+                    assert!(area.holds(&pill, MARGIN), "{pill:?} in {area:?}");
+                    assert_eq!(pill.centre().y, cell.centre().y);
+                    if x == area.centre().x {
+                        assert_eq!(pill.centre().x, cell.centre().x, "slid for nothing");
+                    }
+                    let beside = dictation_pill(cell, area, hands_free, true);
+                    assert_eq!(beside.width, 96.0);
+                    assert!(cell.holds(&beside, 0.0), "{beside:?} leaves {cell:?}");
+                }
+            }
+        }
     }
 }

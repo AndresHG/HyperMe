@@ -1,0 +1,221 @@
+// The black dictation pill's window (spec 1364): a small panel over Hyper while a dictation records,
+// a child of his, so the window server moves both together. It follows the bubble's commands
+// (`BubbleController`); what a press on it means is Rust's to say, as a click on Hyper.
+import AppKit
+import QuartzCore
+
+@MainActor
+final class DictationPill {
+    let panel: BubblePanel
+    let view: DictationPillView
+    private unowned let controller: BubbleController
+    /// A dictation records: the pill is drawn and its buttons act.
+    private(set) var recording = false
+    /// The press in progress, with the button it began on.
+    private var press: (on: HyperButton?, Void)?
+    /// After the recording: when it fires the window goes (R-13, R-18). None while recording.
+    private(set) var goes: Timer?
+    /// Whether a press puts the window's going off: after hands-free only.
+    private var dropsPresses = false
+    /// Whether a mouse button is down now (a closure so tests can set it).
+    var buttonDown: () -> Bool = { NSEvent.pressedMouseButtons != 0 }
+
+    init(_ controller: BubbleController) {
+        self.controller = controller
+        panel = BubblePanel(
+            contentRect: NSRect(x: 0, y: 0, width: cell, height: 32),
+            styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
+        panel.title = "Dictation pill"
+        panel.isFloatingPanel = true
+        panel.becomesKeyOnlyIfNeeded = true
+        panel.hidesOnDeactivate = false
+        panel.level = bubbleLevel
+        panel.collectionBehavior = controller.panel.collectionBehavior
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.isMovable = false
+        panel.animationBehavior = .none
+        // Said, not left to the default, which lets a click through where a clear window is clear:
+        // the window takes the mouse over its whole frame, drawn or not (R-13).
+        panel.ignoresMouseEvents = false
+        view = DictationPillView(frame: NSRect(x: 0, y: 0, width: cell, height: 32))
+        panel.contentView = view
+        view.pill = self
+    }
+
+    /// Records, held or hands-free: the pill at `offset` from Hyper's frame. A new recording takes
+    /// the window over from the last one.
+    func show(at offset: NSRect, handsFree: Bool) {
+        let starts = !recording
+        recording = true
+        if starts {
+            goes?.invalidate()
+            goes = nil
+            press = nil
+            view.look.hush()
+        }
+        place(at: offset)
+        view.look.draw(size: offset.size, handsFree: handsFree)
+        view.refreshAids()
+        guard starts else { return }
+        panel.hasShadow = true
+        let parent = controller.panel
+        panel.orderFrontRegardless()
+        if panel.parent !== parent { parent.addChildWindow(panel, ordered: .above) }
+        PillLook.fade(view.look, to: 1)
+    }
+
+    /// The pill where Hyper's frame now is.
+    func place(at offset: NSRect) {
+        let origin = controller.panel.frame.origin
+        let frame = NSRect(
+            x: origin.x + offset.minX, y: origin.y + offset.minY, width: offset.width, height: offset.height)
+        guard panel.frame != frame else { return }
+        panel.setFrame(frame, display: true)
+        panel.invalidateShadow()
+    }
+
+    /// The recording is over: the pill fades. After a held one its window goes with the fade. After
+    /// hands-free it stays, empty, to take the rest of a double click (R-13).
+    func end() {
+        guard recording else { return }
+        recording = false
+        dropsPresses = view.look.handsFree
+        view.look.setHovered(nil)
+        view.refreshAids()
+        panel.hasShadow = false
+        PillLook.fade(view.look, to: 0)
+        goLater()
+    }
+
+    /// Hyper is hidden: the window goes at once.
+    func go() {
+        recording = false
+        press = nil
+        goes?.invalidate()
+        goes = nil
+        PillLook.set(view.look, to: 0)
+        view.look.setCountdown(0)
+        view.refreshAids()
+        guard panel.isVisible else { return }
+        panel.parent?.removeChildWindow(panel)
+        panel.orderOut(nil)
+        controller.view.pillGone()
+    }
+
+    private func goLater() {
+        goes?.invalidate()
+        let timer = Timer(
+            timeInterval: dropsPresses ? afterButtonQuiet : PillLook.fade, repeats: false
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.due() }
+        }
+        // Also while a menu or a press is tracked.
+        RunLoop.main.add(timer, forMode: .common)
+        goes = timer
+    }
+
+    /// The time is up. Not under a press still down: its release would reach the app below.
+    func due() {
+        goes = nil
+        guard !recording else { return }
+        if dropsPresses, buttonDown() { goLater() } else { go() }
+    }
+
+    // MARK: Presses (points of the pill)
+
+    func pressBegan(at point: CGPoint) {
+        guard recording else { return dropPress() }
+        press = (view.look.button(at: point), ())
+        view.look.setHovered(view.look.button(at: point))
+    }
+
+    func pressEnded(at point: CGPoint) {
+        let began = press
+        press = nil
+        guard recording else { return dropPress() }
+        view.look.setHovered(view.look.button(at: point))
+        guard let began else { return }
+        if let button = began.on, view.look.button(at: point) == button {
+            pressButton(button)
+        } else if !controller.justPressedButton {
+            controller.pillClicked()
+        }
+    }
+
+    /// Any press after the recording: nothing hears of it, and the window stays for the next one.
+    func dropPress() {
+        if !recording, dropsPresses, panel.isVisible { goLater() }
+    }
+
+    /// ✕ or ✓, by the mouse or by VoiceOver: once, until Rust answers.
+    @discardableResult
+    func pressButton(_ button: HyperButton) -> Bool {
+        guard recording, view.look.handsFree, !controller.justPressedButton else { return false }
+        controller.emitButton(button == .cancel ? .cancel : .finish)
+        return true
+    }
+}
+
+/// The pill's view: its drawing, its presses, its hover colours and its buttons for VoiceOver.
+final class DictationPillView: NSView, HandsFreeButtons {
+    fileprivate(set) weak var pill: DictationPill?
+    let look = PillLayer()
+    private(set) var handsFreeElements: [HandsFreeElement] = []
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        layer?.addSublayer(look)
+        applyBackingScale(NSScreen.main?.backingScaleFactor ?? 2)
+        addTrackingArea(
+            NSTrackingArea(
+                rect: .zero, options: [.activeAlways, .mouseEnteredAndExited, .mouseMoved, .inVisibleRect],
+                owner: self))
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        applyBackingScale(window?.backingScaleFactor ?? 2)
+    }
+
+    func applyBackingScale(_ scale: CGFloat) {
+        layerTree(look).forEach { $0.contentsScale = scale }
+    }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    private func point(_ event: NSEvent) -> CGPoint { convert(event.locationInWindow, from: nil) }
+
+    override func mouseDown(with event: NSEvent) { pill?.pressBegan(at: point(event)) }
+    override func mouseUp(with event: NSEvent) { pill?.pressEnded(at: point(event)) }
+    override func rightMouseDown(with event: NSEvent) { pill?.dropPress() }
+    override func otherMouseDown(with event: NSEvent) { pill?.dropPress() }
+
+    override func mouseMoved(with event: NSEvent) {
+        guard pill?.recording == true else { return }
+        look.setHovered(look.button(at: point(event)))
+    }
+    override func mouseExited(with event: NSEvent) { look.setHovered(nil) }
+
+    // MARK: VoiceOver
+
+    override func accessibilityChildren() -> [Any]? {
+        (super.accessibilityChildren() ?? []) + handsFreeElements
+    }
+
+    func buttonFrame(_ button: HyperButton) -> CGRect? {
+        pill?.recording == true && look.handsFree ? look.circle(button) : nil
+    }
+
+    func press(_ button: HyperButton) -> Bool { pill?.pressButton(button) ?? false }
+
+    func refreshAids() {
+        let shows = buttonFrame(.cancel) != nil
+        guard shows == handsFreeElements.isEmpty else { return }
+        handsFreeElements = handsFreeAids(shows)
+    }
+}
