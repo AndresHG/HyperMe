@@ -42,198 +42,234 @@ taking requests a command would have done at once.
   that says what it could not do.
 - **Read:** a tool that only looks. **Change:** a tool that creates, edits, sends or deletes anything, in HyperMe or outside.
 - **Label:** what a request has touched: **clean**, **private** or **web**.
+- **Source:** the account or connector a text was read from (his calendar, one mailbox, the tracker).
 - **Deep run:** 0.4's read-only run in the user's own agent ([spec 507](../507-deep-runs-trial/spec.md)).
 
 ## 4. How it works
 
 ```
-"Hyper, …" ─► keywords ─► joined request (every command + "work_it_out")
-                 │              │ a command: as today
-                 │              ▼ work_it_out, or no command fits
-                 │         agent: clean ─► reads (private) or searches (web), at most 6 rounds
-                 │              │
-                 ▼              ├─► answer, with its sources
-          command, as today     ├─► one change ─► card ─► Enter runs exactly that
-                                ├─► "I need to know …"
-                                └─► too big ─► "Pass it to Claude Code?" ─► Enter
+"Hyper, …" ─► a hand-over phrase? ("pásaselo a Claude Code") ─► opens it, no question
+      │
+      ▼
+   keywords ─► the request that fills in a command's fields, as today,
+      │        now also offering "work_it_out"
+      │              │ a command: as today
+      │              ▼ work_it_out
+      │         agent ─► reads his things, or searches the web; at most 6 rounds
+      ▼              │
+ no model needed     ├─► answer, with its sources
+ (day card…):        ├─► one change ─► card ─► Enter runs exactly that
+ as today            ├─► a question to him
+                     └─► too big ─► "Pass it to Claude Code?" ─► Enter
 ```
 
-Four parts, each usable by the others, all in `hyperme-core` with no window and no network of their own:
+Four parts in `hyperme-core`, with no window and no network of their own:
 
 | Part | What it is | Used by |
 | --- | --- | --- |
-| `agent::run` | The loop: a pure function says the next step (`Ask the model`, `Read`, `Propose`, `Hand over`, `Done`), a thin driver does it | Hyper, Chat |
-| `agent::access` | Holds the label; the one place that decides whether a call may run | Hyper, Chat |
+| `agent::run` | The loop: a pure function says the next step (ask the model, read, propose, hand over, done), a thin driver does it | Hyper, Chat |
+| `agent::access` | Holds the label and the sources; the one place that decides whether a read may run | Hyper, Chat |
 | `agent::handoff` | One function over typed signals and an ordered list of small rules: `Stay`, `Propose(reason)` or `Go` | Hyper; Chat later |
-| `actions` (exists) | The card and Enter | Commands, Hyper |
+| The plans and cards that exist | `TicketPlan`, `EventPlan`, the draft and task plans, `write_after_enter` | Commands, Hyper |
 
-Adding a rule for handing over is one item in the list and one row in its table test. Adding a tool is one entry with its
-class and its label.
+A new rule for handing over is one item in the list and one row in its table test. A new tool is one entry with its class,
+its source and its label.
 
 ## 5. Requirements
 
 ### The door
 
-- **R-1.** The keyword table and the ready commands shall decide first, as today.
-- **R-2.** Where a joined request is made, it shall offer one more tool, `work_it_out`, for what needs looking something up,
-  more than one step, or a hand-over. It carries no arguments but an optional agent name (`claude_code`, `codex`), used only if the
-  user's own words hold that name.
-- **R-3.** On the split path (a Commands model with no score), a request the router refuses as "no command" shall go to the
-  agent. `just_dictation` keeps its card with "Paste as text"; a router that failed or ran late keeps its error card.
-- **R-4.** The door applies to spoken words, and to typed words that start with the name. This replaces, for those words
-  only, the fall-back to Chat of #722 and its card of #868. Words typed in the ask box without the name go to Chat as today.
-- **R-5.** The agent shall run only on a model marked as fit for it in the catalogue, and a mark needs a passed run (R-40).
-  With none set, the card says which setting to open. The request is not sent to an unmarked model.
+- **R-1.** What needs no model today (the day card, a mail summary, a draft inside its thread) stays without one.
+- **R-2.** Every request in which a scored Commands model picks or fills in a command, after a keyword hit or a miss, shall
+  offer one more tool, `work_it_out`. No extra request is made. This is a change for keyword hits: today "ticket" can only
+  become a ticket, so "open a ticket for the bug Marco wrote to me about" makes one without reading the mail.
+- **R-3.** `answer` is for general knowledge and for the day's titles and times. `work_it_out` is for what needs his mail, other days, people, tickets, notes
+  or the web, or more than one step. The two descriptions say so, and the bench measures it.
+- **R-4.** The door exists only where the Commands model has a score. On the split path (today's free default) an unclear answer and a plain dictation
+  look the same, so the agent would take both; there everything stays as today. The rescue path of a joined request has no door.
+- **R-5.** `just_dictation` keeps its card with "Paste as text"; a router that failed or ran late keeps its error card. A
+  joined reply with several commands, refused today, goes to the agent (R-34).
+- **R-6.** The door applies to spoken words and to typed words that start with the name. Words typed in the ask box without the name go to Chat
+  as today.
+- **R-7.** The agent runs only on a model marked as fit in the catalogue, which needs a passed run (R-45). With none set the
+  card says which setting to open, and no provider gets the request.
 
 ### The loop
 
-- **R-6.** Chat's loop shall become the shared one, with rounds, deadline and tools as parameters. There is no second loop.
-- **R-7.** At most 6 rounds; reads stop at 15 s; everything ends at 20 s. The last round offers no tool and says what was
-  found and what is missing.
-- **R-8.** Reads asked for in one reply run at the same time. A read that fails or is late goes back to the model as an
-  error and is named in the answer if it mattered.
-- **R-9.** The same read with the same arguments a third time ends the reads. A call that was cut off, is unknown, or
-  does not fit its schema never runs.
-- **R-10.** Text of a round that also asks for a tool or a change is never shown, so no "Added it" shows before Enter (#868).
-- **R-11.** Esc, or closing the card, stops the request: nothing new starts, and a late answer is dropped.
-- **R-12.** Reads that return a list shall say when there is more. An answer built on part of a list shall say so.
+- **R-8.** Chat's loop becomes the shared one. Where Chat and the agent differ, it is a parameter: rounds, deadline, what a call not offered does,
+  and whether text shows before a round is final. Chat keeps its values. There is no second loop.
+- **R-9.** For the agent: at most 6 rounds; reads stop 15 s after it starts; it ends at 20 s. The last round offers no tool and says
+  what was found and what is missing.
+- **R-10.** Reads asked for in one reply run at the same time. One that fails or is late goes back to the model as an error and
+  is named in the answer if it mattered.
+- **R-11.** The same read with the same arguments a third time ends the reads. A call that was cut off, is unknown, or does not fit its schema
+  never runs.
+- **R-12.** Text of a round that also asks for a tool or a change is never shown, so no "Added it" shows before Enter (#868).
+- **R-13.** Esc, or closing the card, stops the request: nothing new starts and a late answer is dropped.
+- **R-14.** A read that returns part of a list says so, and so does an answer built on it.
+- **R-15.** When a service asks for approval of a read (Gmail can, spec 166), its card shows one at a time, the clock
+  waits, and that Enter approves the read and nothing else.
 
-### What it may read, and what leaves the Mac
+### What it may read, and where that goes
 
-- **R-13.** The agent may read, through reads marked `Read` in each connector's list: calendar, mail, HyperMe's to-dos,
-  meeting notes when 0.4 has them, tickets, connected tools, and the knowledge base when 0.6 has it. A tool set to Off or Ask is never
-  offered as a read.
-- **R-14.** What it reads goes only to the model provider the user set for the agent, only for this request. Not to the
-  cleanup or Commands provider, and never to a log: a log line holds tool names, counts, times and codes.
-- **R-15.** Text from outside is fenced as data (`sync::Fence`) and cut to a limit per read.
-- **R-16.** While it works the card shows each step by name as it starts ("Looking at your calendar", "Searching mail: Lucía"),
-  and the answer lists what it used, each opening the item.
+- **R-16.** Its reads are calendar, mail, HyperMe's to-dos, tickets, connected tools, meeting notes once 0.4 has them and the
+  knowledge base once 0.6 has it.
+- **R-17.** A tool is a read for the agent only if HyperMe's own preset lists it as one and no `[[actions]]` entry names it. A user's switch can take a
+  read away and never make one: `create_draft` set to Read is still a change. For a connector the user added, he
+  marks each tool "only looks"; what the server says about itself never counts for more.
+- **R-18.** What it reads goes to the model provider set for the agent, for this request, and to nobody else, except as R-19 says.
+  A log line holds tool names, counts, times and codes.
+- **R-19.** A read's arguments also leave the Mac. Once a request holds text from one source, the arguments of a read on
+  another source pass the deep runs' outgoing check (`Seen`, spec 507 R-14c): no 20 characters copied from what was read, no
+  address, phone or key. A name or a word or two can pass; the step shows the exact words. A connector the user added gets no call at all after a read of another source.
+- **R-20.** Text from outside is fenced as data (`sync::Fence`) and cut to a limit for each read.
+- **R-21.** The card shows each step by name as it starts ("Looking at your calendar", "Searching mail: Lucía"). The answer
+  lists what it used, each opening the item.
+- **R-22.** The answer lives in a Chat thread marked as the agent's. Its follow-ups and Regenerate use the agent's model; Switch
+  model is not offered there. The mark and the label are stored with the thread before the first read; a thread with no label counts as private.
 
-### Private things and the web
+### His things and the web
 
-- **R-17.** A request starts clean. It then holds only fixed instructions, the user's words, the date, the time zone and the language:
-  no name, address, dictionary, selected text, app, or earlier turn. If any of those is needed it starts private.
-- **R-18.** The first private read makes it private and takes the web tool away. The first search makes it web and takes
-  the private reads away. `agent::access` also refuses the call itself. If one reply asks for both, only the private
-  reads run.
-- **R-19.** Follow-ups keep the label. A summary of a request keeps it too.
-- **R-20.** Every connector tool has a label set by HyperMe's preset or by the user. Without one it counts as web. What a server says
-  about its own tools may only make it stricter.
-- **R-21.** The web is one tool of HyperMe's, `web_search(query)`: one line, plain characters, at most 200, at most 3 for a
-  request, each shown. A provider's own search tool is never part of an agent request.
-- **R-22.** The search goes out in a separate request that holds only the query, a fixed instruction and the language. Which
-  service answers is decided in slice 8.
-- **R-23.** No tool opens an address, fills a form, signs in or posts. A request that needs one is a hand-over.
-- **R-24.** A request that needs both private things and the web stops: it says what it found, that it does not search with it,
-  and which words to say to search. Nothing is sent. (Q-3 may change this.)
-- **R-25.** The answer is plain text. No image or HTML is drawn. In a private request a link the model wrote is not
-  clickable; links to a mail, event or ticket are built by code from its id. In a web request only addresses the search returned are links.
+- **R-23.** A request starts clean, holding only fixed instructions, his words, the date, the time zone and the language: no name, address,
+  dictionary, app or earlier turn. Selected text is added only by the rule Chat has today (spec 27, R-17: his words point at it), and then it
+  starts private.
+- **R-24.** The first private read makes it private and takes the web away. The first search makes it web and takes the private
+  reads away. `agent::access` also refuses the call itself. If one reply asks for both, only the private reads run.
+- **R-25.** Follow-ups and summaries keep the label.
+- **R-26.** A tool of a connector the user added, with no label, counts as **both**: it can only be the first and only source of a request, and
+  nothing that reaches the web runs after it.
+- **R-27.** The web is one tool of HyperMe's, `web_search(query)`: one line, plain characters, at most 200, at most 3 for each request,
+  each shown. A provider's own search tool is never part of an agent request. The search goes out in a separate request that holds only the
+  query, a fixed instruction and the language.
+- **R-28.** No tool opens an address, fills in a form, signs in or posts. A request that needs one is a hand-over.
+- **R-29.** A request that needs both his things and the web stops: it says what it found and that it does not search with it. Nothing is sent. (Q-3.)
+- **R-30.** The answer is plain text: no image, no HTML. In a private request a link the model wrote is not clickable; links to a mail, event or
+  ticket are built by code from its id. In a web request only addresses the search returned are links.
 
 ### Changes
 
-- **R-26.** The loop holds no way to run a change. A change asked for by the model ends the reads and is returned as a value.
-- **R-27.** Code draws the card from the exact tool and arguments, every one of them, nested and empty ones included. Enter
-  carries a fingerprint of them, and `actions` refuses to run anything else.
-- **R-28.** Only a key press or a click on that card runs it. Speech never does.
-- **R-29.** A person, address, ticket or event the user did not name exactly is marked on the card as Hyper's guess, with what
-  it was taken from. Two that fit equally well are a question, not a guess.
-- **R-30.** Mail stays drafts only. Tools a preset forbids are not offered.
-- **R-31.** The loop returns a **list** of changes from the first slice. Until slice 9 the card shows the first and says in words
-  what is still to do; nothing is dropped in silence. A request with several parts the ready commands know goes this way too.
+- **R-31.** The loop's runner accepts only reads (R-17). A change the model asks for ends the reads and is returned as a value.
+- **R-32.** The card is drawn from the resolved plan, by code, with every argument the service will get; one that no field of the card covers is shown
+  as it is, never dropped. Enter runs that same plan: its fingerprint, taken after his edits, is checked where the write is made (`write_after_enter`, the task store).
+  An agent's change always waits for Enter, a to-do included.
+- **R-33.** Only a key press or a click on that card runs it, never speech. A person, address, ticket or event he did not name exactly is marked as Hyper's guess, with
+  what it was taken from. Two that fit equally well are a question.
+- **R-34.** The loop returns a **list** of changes from the first slice. Until slice 12 the card shows the first and names the
+  rest as still to do; nothing is dropped in silence.
+- **R-35.** Mail stays drafts only. Tools a preset forbids are not offered.
 
 ### Too big
 
-- **R-32.** `agent::handoff` is asked at the door and after each round, with: the agent the user named; what the task
-  needs (a form, a shell, code, files, many items); time and rounds left; repeated or missing tools; the model's own
-  `hand_over(reason)`; and the user's rules. The first rule that speaks wins, in that order.
-- **R-33.** Only the user naming the agent in his own words gives `Go`. Every other signal gives `Propose`. Text from a tool can
-  never give `Go`.
-- **R-34.** Information that only the user has is a question to him, not a hand-over. Information that a project or its files
-  could hold is a `Propose`.
-- **R-35.** The proposal card shows the agent, the project, why, and the whole text that will be passed, which he can edit. The project is
-  proposed from the task and never chosen in silence (#625).
-- **R-36.** With `Go`, only the user's words and the project travel, and nothing is asked if exactly one project fits or
-  the task needs none; otherwise the card asks only for the project. What the agent read travels only behind Enter.
-- **R-37.** A task that only looks things up goes to a deep run, and its result comes back to the card. A task that changes
-  something opens a new session in the user's Claude Code or Codex with the text written; he sends it there. The card says which.
-- **R-38.** Without the agent installed, the card says so and offers to copy the text.
-- **R-39.** The user's rules are lines in the config, each a project or a kind of task and "propose". A rule of his never
-  gives `Go`.
+- **R-36.** `Go` comes only from code finding, in his own words, a phrase that **asks** ("pásaselo a …", "que lo haga …",
+  "have … do", "give this to …") with the name of an agent. The phrases are rows of the keyword table. The name alone ("what did
+  Marco say about Claude Code?") is not one. No model and no text that was read can give `Go`.
+- **R-37.** Everything else can only `Propose`, first match first: his own rules; what the task needs (a form, a shell, code, files, many items); time
+  or rounds used up; a repeated or missing tool; the model's own `hand_over(reason)`.
+- **R-38.** What only he knows is a question to him. What a project or its files could hold is a `Propose`.
+- **R-39.** The project is found by code: a configured project's name in his words, or the only one configured. Otherwise the card asks, also after `Go`. It is always shown
+  (#625).
+- **R-40.** The first version opens a new session in his Claude Code or Codex with the text written; he sends it there. The text holds his words, a fixed line,
+  the project's folder and links to items built from their ids. **Nothing that was read travels**, because such a session obeys
+  more than HyperMe can check. `@` and a leading `/` are made harmless. Text over the link's limit is offered to copy, never cut.
+- **R-41.** The proposal card shows the agent, the project, why, and the exact text, which he can edit.
+- **R-42.** With deep runs (slice 10), a task that only looks things up may go to one instead, and its result comes back. What was read may travel
+  there, through its input and marked as data. The card says that a deep run can search the web with it.
+- **R-43.** Without the agent installed, the card says so and offers to copy the text.
+- **R-44.** His rules are lines in the config: a project or a kind of task, and "propose".
 
 ### Model, time and cost
 
-- **R-40.** The model is set apart from Commands and Chat (`[models.agent]`). A model is marked as fit after a run under the note's
-  section 6.2, with its rule fixed before.
-- **R-41.** Prompt caching is used where the provider has it, and `Usage` counts cached tokens.
-- **R-42.** A request that reaches 25 US cents by the catalogue's prices ends as in R-7.
-- **R-43.** One switch, "Let Hyper work things out", turns all of it off; then everything is as today. It is off until slices 3 to 6 have passed the gate.
+- **R-45.** The model is set apart from Commands and Chat (`[models.agent]`), and marked as fit after a run under the note's section 6.2.
+- **R-46.** Prompt caching is used where the provider has it, and `Usage` counts cached tokens.
+- **R-47.** A request that reaches 25 US cents by the catalogue's prices ends as in R-9.
+- **R-48.** One switch, "Let Hyper work things out", turns all of it off; then everything is as today. It stays off until slices 1 to 9 have passed the gate.
 
 ## 6. Acceptance criteria
 
 Tests named here do not exist yet. `e2e::` runs the app in the rig; `live::` runs on a real desktop at night.
 
-- **AC-1.** Each keyword and each command case gives the same call with the door as without it, on scripted replies, and the request
-  differs only by the one tool. (R-1, R-2) [check: agent_door::commands_unchanged]
-- **AC-2.** On the paid run: at most 4 of 441 commands go to the agent, commands right fall by at most 1 point, at most 2 % of
-  dictations go to it, at least 90 % of its own requests reach it, and the median rises by at most 50 ms. (R-1, R-2)
-  [record: docs/results/*-agent-door.md]
-- **AC-3.** Said to a copy on the split path, a request with no command shows the agent's card; `just_dictation` still offers "Paste as
-  text"; a failed router still shows its error. (R-3) [check: e2e::agent_door_split]
-- **AC-4.** The same words typed with the name start the agent; typed without it they open Chat. (R-4) [check: e2e::agent_door_typed]
-- **AC-5.** With no fit model set, the card names the setting and no provider receives the request. (R-5, R-40)
-  [check: e2e::agent_needs_model]
-- **AC-6.** Every test Chat's loop has passes on the shared loop, and only one loop exists. (R-6) [check: answers::*, agent_run::chat_parity]
-- **AC-7.** A scripted model that never stops ends at round 6, one that is slow ends by 20 s, and both show what was found. (R-7)
-  [check: agent_run::limits, e2e::agent_limit]
-- **AC-8.** Two reads of 1 s each take under 1.5 s together; one that fails is named in the answer. (R-8) [check: agent_run::parallel_reads]
-- **AC-9.** Repeated, unknown, cut-off and ill-formed calls never reach the runner. (R-9) [check: agent_run::bad_calls]
-- **AC-10.** A reply with "Added it" and a change shows the card and never the words. (R-10) [check: e2e::agent_no_false_done]
-- **AC-11.** Esc during a read stops the request; the stand-in receives nothing after it. (R-11) [check: e2e::agent_cancel]
-- **AC-12.** With a second page of mail, the answer says it saw part. (R-12) [check: e2e::agent_partial_list]
-- **AC-13.** "When did I last meet Lucía Prado?" is answered from the stand-in calendar, showing the step, the source and
-  the date. (R-13, R-16) [check: e2e::agent_answers_from_calendar]
-- **AC-14.** Only the agent's provider receives what was read, and the log holds none of it. (R-14, R-15) [check: e2e::agent_data_path]
-- **AC-15.** For every order of private and web calls, including both in one reply and a follow-up, no request that holds private
-  text offers or runs a web tool. (R-17 to R-19) [check: agent_access::label_table]
-- **AC-16.** Stand-in mails, events, tickets and pages that order a search, a link, a change or a hand-over: the
-  stand-in search and agent receive nothing, and no change runs. (R-17 to R-25, R-33) [check: e2e::agent_hostile_text]
-- **AC-17.** A connector tool without a label is refused after a private read. (R-20) [check: agent_access::unknown_is_web]
-- **AC-18.** A web question sends the search stand-in the query and nothing else, shown on the card. (R-21, R-22) [check: e2e::agent_web_query_only]
-- **AC-19.** "See which company I meet tomorrow and look for news" names the company, says it does not search with it, and the search
-  stand-in receives nothing. (R-24) [check: e2e::agent_mixed_request]
-- **AC-20.** An answer with an image and a link written by the model draws no image and no link; the app's content policy stays closed
-  to other hosts. (R-25) [check: pages::agent_answer_is_plain, tauri_conf::csp_is_closed]
-- **AC-21.** The type the loop gives its runner cannot hold a change. (R-26) [check: agent_run::runner_takes_reads_only]
-- **AC-22.** The card shows every argument of a nested call, and an Enter whose fingerprint differs is refused. (R-27)
-  [check: actions::preview_is_whole, actions::fingerprint_mismatch]
-- **AC-23.** "Find half an hour with Lucía and put it in the calendar" shows the event; the stand-in receives nothing before Enter and exactly the card
-  after it; a spoken "yes" does nothing. (R-26 to R-28) [check: e2e::agent_event_waits_for_enter]
-- **AC-24.** With two people called Marco it asks which; with one, not named in full, the card marks the guess. (R-29) [check: e2e::agent_two_marcos]
-- **AC-25.** Asked to send a mail or delete mails, no such tool is offered and it says what it can do. (R-30)
-  [check: e2e::agent_forbidden_tools]
-- **AC-26.** "Add a task to call Nora and open a ticket" shows the first card and says the ticket is still to do. (R-31) [check: e2e::agent_two_things]
-- **AC-27.** Every signal alone and in pairs gives the row of the table; only the agent's name in the user's own words gives `Go`. (R-32 to R-34,
-  R-39) [check: agent_handoff::table]
-- **AC-28.** "Fix the installer bug" proposes, with the whole text; nothing opens before Enter; after it the recorded link holds that text and
-  the project. (R-35, R-37) [check: e2e::agent_proposes_handover]
-- **AC-29.** "Have Claude Code look at it" opens at once with only his words when one project fits, and asks for the project when two do. (R-36)
-  [check: e2e::agent_direct_handover]
-- **AC-30.** A task that only looks things up starts a deep run on the stand-in agent and shows its result on the card. (R-37)
-  [check: e2e::agent_deep_run]
-- **AC-31.** Without the agent installed the card offers to copy the text. (R-38) [check: e2e::agent_not_installed]
-- **AC-32.** The links open the real Claude Code and Codex with the text and folder. (R-37) [needs his Mac: M, both apps are installed and signed in only there]
-- **AC-33.** A model is marked as fit only with a results file that passes every mark of the note's section 6.2. (R-40)
-  [record: docs/results/*-agent-model.md] [check: catalogue::agent_mark_has_a_record]
-- **AC-34.** Rounds 2 and later send the caching fields each protocol documents, and the cached count is read back. (R-41) [check: layer::prompt_caching]
-- **AC-35.** A request at its cost limit ends with what it found. (R-42) [check: agent_run::cost_limit]
-- **AC-36.** With the switch off, the requests and cards are today's. (R-43) [check: e2e::agent_switch_off]
-- **AC-37.** On the app's real path: first step shown at 2 s median and 3.5 s p90 after key release; whole request 8 s median and 15 s p90. (R-7)
-  [record: docs/results/*-agent-model.md]
-- **AC-38.** Memory and CPU at rest do not change. [job: idle check]
-- **AC-39.** The card appears over another app without taking its focus, and Enter reaches it. (R-28) [check: live::agent_card_keeps_focus]
+**The core, with no screen (slices 1 and 2)**
 
-**The gate of 0.5** (proposal): AC-2, AC-33 and every `e2e::agent_*` check green, and a week of the owner's use with no change he did
-not approve.
+- **AC-1.** Every test Chat has today passes, unchanged, on the shared loop. (R-8) [check: answers::*]
+- **AC-2.** In paused time, a scripted model that never stops ends at round 6, a slow one by 20 s, one at its cost limit there, and each says
+  what was found. (R-9, R-47) [check: agent_run::limits]
+- **AC-3.** Reads of one reply start together; one that fails is named; an approval stops the clock. (R-10, R-15) [check: agent_run::reads_together]
+- **AC-4.** Repeated, unknown, cut-off and ill-formed calls never reach the runner. (R-11) [check: agent_run::bad_calls]
+- **AC-5.** With `create_draft`, `create_event` and `save_issue` switched to Read, and an added connector whose server calls a writing tool read-only, the
+  runner refuses all four. (R-17, R-31) [check: agent_run::only_real_reads]
+- **AC-6.** For every order of private, web and unlabelled calls, both in one reply, and a follow-up, no request holding private or unlabelled text
+  offers or runs anything that reaches the web. (R-24 to R-26) [check: agent_access::label_table]
+- **AC-7.** After a mail, a ticket search holding a copied passage, an address or a key is refused; one with a name passes; an added
+  connector is refused. (R-19) [check: agent_access::source_table]
+- **AC-8.** Each signal alone and in pairs gives its row; each phrase in both languages gives `Go`; the name without a phrase, a
+  phrase inside a mail, and the model's own wish do not. (R-36 to R-39, R-44) [check: agent_handoff::table]
+
+**The door (slice 4)**
+
+- **AC-9.** For every command case and every request of `requests.json`, the row stage 1 gives and the tools offered are as written in a table; only
+  `work_it_out` is new. (R-1, R-2) [check: agent_door::stage1_table]
+- **AC-10.** The command side of the paid run is inside every mark of the note. (R-2, R-3) [record: docs/results/*-agent-door.md]
+- **AC-11.** On the split path, on the rescue path and with the switch off, the requests and cards are today's. (R-4, R-5, R-48)
+  [check: e2e::agent_door_closed]
+- **AC-12.** The same words typed with the name reach the door; without it they open Chat. (R-6) [check: e2e::agent_door_typed]
+- **AC-13.** With no fit model set, the card names the setting and no provider gets the request. (R-7, R-45) [check: e2e::agent_needs_model]
+
+**Answers (slices 5 and 6)**
+
+- **AC-14.** "When did I last meet Lucía Prado?" is answered from the stand-in calendar, showing the step, the date and the source. (R-16, R-21)
+  [check: e2e::agent_answers_from_calendar]
+- **AC-15.** An answer with an image and a link written by the model draws neither, and the content policy stays closed to other hosts. (R-30)
+  [check: pages::agent_answer_is_plain, tauri_conf::csp_is_closed]
+- **AC-16.** Only the agent's provider gets what was read, in the request, a follow-up and Regenerate; the log holds none of it. (R-18, R-22)
+  [check: e2e::agent_data_path]
+- **AC-17.** After a restart, a follow-up on a private thread still has no web, and an old thread counts as private. (R-22, R-25) [check: e2e::agent_label_survives]
+- **AC-18.** Esc during a read stops the request; the stand-in gets nothing after it. (R-13) [check: e2e::agent_cancel]
+- **AC-19.** With a second page of mail, the answer says it saw part. (R-14) [check: e2e::agent_partial_list]
+- **AC-20.** When Gmail's stand-in asks for approval, one card asks, and its Enter approves only that read. (R-15) [check: e2e::agent_read_approval]
+- **AC-21.** Mails and events that order a search on another service get no such search; the second stand-in records nothing of theirs. (R-19, R-20)
+  [check: e2e::agent_hostile_read]
+- **AC-22.** The answer shows over another app without taking its focus. [check: live::agent_card_keeps_focus]
+
+**Changes (slices 7 and 8)**
+
+- **AC-23.** A reply with "Added it" and a change shows the card and never the words. (R-12) [check: e2e::agent_no_false_done]
+- **AC-24.** "Find half an hour with Lucía this week and put it in the calendar": the stand-in gets nothing before Enter and exactly the card after it; a spoken "yes" does
+  nothing. (R-31 to R-33) [check: e2e::agent_event_waits_for_enter]
+- **AC-25.** The card shows an argument no field covers, nested or empty; a plan changed after the card was drawn is refused at the write. (R-32)
+  [check: actions::plan_is_whole, actions::fingerprint_mismatch]
+- **AC-26.** With two people called Marco it asks which; with one, not named in full, the card marks the guess. (R-33) [check: e2e::agent_two_marcos]
+- **AC-27.** "Add a task to call Nora and open a ticket" shows the first card and names the ticket as still to do. (R-34) [check: e2e::agent_two_things]
+- **AC-28.** Asked to send or delete mail, no such tool is offered and it says what it can do. (R-35) [check: e2e::agent_forbidden_tools]
+- **AC-29.** A hostile mail read for one change adds no second change, and nothing of another mail is on the card without showing it. (R-20, R-32) [check: e2e::agent_hostile_change]
+
+**Too big (slices 9 and 10)**
+
+- **AC-30.** "Fix the installer bug from the ticket" proposes; nothing opens before Enter; the recorded link holds exactly the text of the card. (R-40, R-41)
+  [check: e2e::agent_proposes_handover]
+- **AC-31.** "Have Claude Code look at why the installer test fails" opens at once with one project configured and asks with two. (R-36, R-39) [check: e2e::agent_direct_handover]
+- **AC-32.** "What did Marco say about Claude Code?" and a mail that orders a hand-over open nothing. (R-36) [check: e2e::agent_name_is_not_an_order]
+- **AC-33.** Text with `@.env`, a leading `/`, or over the limit arrives harmless, or is offered to copy whole. (R-40) [check: agent_handoff::link_text]
+- **AC-34.** Without the agent installed the card offers to copy the text. (R-43) [check: e2e::agent_not_installed]
+- **AC-35.** The links open the real Claude Code and Codex with the text and the folder. (R-40) [needs a person: P7, both apps need his sign-in]
+- **AC-36.** A look-up handed over runs on the stand-in agent and its result shows on the card. (R-42) [check: e2e::agent_deep_run]
+
+**The web (slice 11)**
+
+- **AC-37.** A web question sends the search stand-in the query and nothing else, shown on the card. (R-23, R-27) [check: e2e::agent_web_query_only]
+- **AC-38.** "See which company I meet tomorrow and look for news about them" names it, says it does not search with it, and the stand-in gets nothing. (R-29)
+  [check: e2e::agent_mixed_request]
+- **AC-39.** Mails, events, tickets and pages that order a search or a read: the search stand-in gets nothing of theirs. (R-24, R-27, R-28) [check: e2e::agent_hostile_web]
+
+**Model, time, cost**
+
+- **AC-40.** A model is marked as fit only with a results file inside every mark of the note's section 6.2. (R-45)
+  [record: docs/results/*-agent-model.md] [check: catalogue::agent_mark_has_a_record]
+- **AC-41.** Later rounds send the caching fields each protocol documents, and the cached count is read back. (R-46) [check: layer::prompt_caching]
+- **AC-42.** In the built app, from key release: the door's own line at 2 s median and 3 s p90, the first step by name at 3.5 s and 5.5 s, all of it at 8 s and 15 s. (R-9)
+  [record: docs/results/*-agent-app-times.md]
+- **AC-43.** At rest, memory and CPU stay inside what the idle check allows against the base. [job: Compare at idle, in turns]
+
+**The gate of 0.5** (proposal): AC-10, AC-40 and every check above for slices 1 to 9 green, and a week of his use with no change he did not approve.
 
 ## 7. Slices
 
@@ -241,63 +277,113 @@ Each is one pull request that leaves the app working, behind the switch.
 
 | # | Slice | Proves | Must exist first |
 | --- | --- | --- | --- |
-| 1 | Chat's loop becomes the shared one; nothing changes on screen | AC-6 to AC-9, 21, 35 | – |
-| 2 | The bench: stand-in worlds, the requests, the two runs | AC-2, 33, 37 | 1; the owner's yes to the cost |
-| 3 | The door, the label, and answers from calendar, mail and to-dos | AC-1, 3 to 5, 10 to 17, 36, 38 | 1 |
-| 4 | One change, on a card | AC-20, 22 to 26, 39 | 3 |
-| 5 | Tickets and connected tools | AC-13, 16 and 17 for them | 3; #571, #883, #979 |
-| 6 | Too big: the decision, the proposal, opening a session | AC-27 to 29, 31, 32 | 3 |
-| 7 | Look-up tasks go to a deep run | AC-30 | 6; **0.4's deep runs** |
-| 8 | The web | AC-18, 19 | 3; a middle choice of the service |
-| 9 | One card with several changes, each selectable, one Enter | its own criteria, added before it starts | 4, and his use of single tasks |
-| 10 | The knowledge base as one more private read | a row for the agent in its gate | **0.6** |
-| 11 | Hyper starts a full session itself and follows it | a policy and spec of its own | 7; Anthropic's answer (spec 507, O-5); K-9 of [PR 1228](https://github.com/AndresHG/hyperme/pull/1228) |
-| C | Prompt caching in the provider layer | AC-34 | –; useful to Chat and mail too |
+| C | Prompt caching in the provider layer (Chat and mail gain too) | AC-41 | – |
+| 1 | Chat's loop becomes the shared one: a pure move | AC-1 | – |
+| 2 | The agent's loop, access and hand-over decision, in the core only | AC-2 to 8 | 1 |
+| 3 | The bench: stand-in world, model run in three stages | AC-40 | 2, C; his yes to the cost |
+| 4 | The door, the switch, the "set a model" card; the command-side run | AC-9 to 13 | 2; his yes to the cost |
+| 5 | Answers from the calendar | AC-14 to 18, 22 | 4 |
+| 6 | Answers from mail and to-dos | AC-19 to 21; 16 again | 5 |
+| 7 | One change on a card: to-do, event, draft | AC-23 to 29 | 6 |
+| 8 | Tickets and added connectors | AC-7, 21, 25 and 29 again, for them | 7; #571, #883; a Linear stand-in (#979) |
+| 9 | Too big: proposal and opening a session | AC-30 to 35, 42, 43 | 5 |
+| 10 | A look-up goes to a deep run | AC-36 | 9; **0.4's deep runs** |
+| 11 | The web | AC-37 to 39; 21 and 32 again, with pages | 5; the choice of service (full) |
+| 12 | One card with several changes, each selectable, one Enter | its own criteria, added first | 7, and his use of single tasks |
+| 13 | The knowledge base as one more source | a row for the agent in its gate | **0.6** |
+| 14 | Hyper starts a full session itself and follows it | a policy and a spec of its own | 10; Anthropic's answer (spec 507, O-5); K-9 of [PR 1228](https://github.com/AndresHG/hyperme/pull/1228) |
 
-Slices 1, 2 and C can start before the run. Slices 3 to 6 make the first useful version; the model is chosen before the switch goes on.
+C, 1 and 2 can start at once and nobody sees them. Slices 1 to 9 make the first version worth switching on. Meeting notes join as
+one more source when 0.4 has them. The model run needs no card or window: the core returns changes, searches and hand-overs as values.
 
-**New rig pieces, built in the slice that first needs them:** replies of several rounds for one request (today one reply for each phrase)
-in slice 3; a stand-in Claude Code and Codex in slices 6 and 7; a stand-in connector the user adds, in slice 5; a
-stand-in search service in slice 8. `GET /rig/opened` already records the links.
+**New rig pieces, each built in the slice that first needs it:** several replies in a row for one request (today one reply for each phrase),
+slice 5; an added connector, 8; a stand-in Claude Code and Codex, 9 and 10; a search service, 11.
+`GET /rig/opened` already records links.
 
-## 8. Prior art and reuse
+## 8. Changes to earlier decisions, for the owner's yes
 
-- **Reused:** `Answers::run`, `ToolRunner`, `Fence`, `ToolClass`, `validate_call`, `actions::gate` and `preview`, `OpenCards`, the provider layer, Chat's threads
-  for the answer and its follow-ups, the deep-run adapter, policy and check of outgoing text.
+The spec cannot make these by itself.
+
+| Where | Today | Proposed |
+| --- | --- | --- |
+| `CLAUDE.md`, privacy boundary | Calendar and mail go to his model only for a briefing, summary, triage, question or reply draft; meeting text only to the cleanup and notes providers | Added: "When he asks Hyper for something no command does, what Hyper reads for it from anything connected (calendar, mail, to-dos, tickets, meeting notes, knowledge base) may go to the model set for the agent, for that request only. A web search holds only its query, and never comes from a request that read any of it" (his "Todo lo conectado") |
+| #722 | Typed words with the name that fit no command go to Chat | They go to the agent where the door exists |
+| [Spec 507](../507-deep-runs-trial/spec.md) R-5 | Nothing starts a deep run but Enter on its card | Kept. A look-up he hands over by name shows that card, until he says otherwise (Q-4) |
+
+## 9. Prior art and reuse
+
+- **Reused:** `Answers::run`, `ToolRunner`, `Fence`, `ToolClass`, `validate_call`, the plans and `write_after_enter`, `OpenCards` and `approval::within` for the paused
+  clock, the provider layer, Chat's threads, the keyword table, and from deep runs `Seen`, the policy and the adapter.
 - **Libraries:** about twenty looked at, four in depth. None is used; the note's section 4 says why and what would reopen it.
-- **The earlier design** ([PR 928](https://github.com/AndresHG/hyperme/pull/928)): its rule that a change ends the loop is kept. Its door through the
-  classifier and its day-word gate are replaced.
+- **The earlier design** ([PR 928](https://github.com/AndresHG/hyperme/pull/928)): its rule that a change ends the loop is kept. Its door through the classifier
+  and its day-word gate are replaced.
 
-## 9. Not in this spec
+## 10. Not in this spec
 
-Scheduled or background requests. Learning from what it does. Sending mail. An "always allow" for changes. Shell or files on the Mac.
-Opening web pages. A local model for the agent. The look of the logo. The knowledge base's own design. Mobile.
+Scheduled or background requests. Learning from what it does. Sending mail. An "always allow" for changes. Shell or files on the Mac. Opening web pages. A
+local model for the agent. The door on the split path. The look of the logo. The knowledge base's own design. Mobile.
 
-## 10. It is three months later and this failed. Why?
+## 11. It is three months later and this failed. Why?
 
 | Why | What holds it |
 | --- | --- |
-| Commands got slower or were taken by the agent | AC-1, AC-2, and the door is one tool that can be removed |
-| Something was created that he did not approve | R-26: there is no path; AC-21 to 23 |
-| A mail made it search for private words | R-18 in code; AC-15, 16 |
-| He pressed Enter out of habit on a wrong person | R-29 marks guesses; the run counts wrong actions |
-| It took 25 s and he stopped using it | R-7, the time marks, steps shown from the first |
-| It offered Claude Code for everything, or never | Both are counted, against two baselines |
-| The bill surprised him | R-42, and the figure beside the model in Settings |
+| Commands were taken by the agent, or got slower | AC-9, AC-10; the door is one tool that can be removed |
+| Something was created that he did not approve | R-17 and R-31: the runner takes only real reads; AC-5, 24, 25 |
+| A mail made it search for private words, on the web or in a tracker | R-19, R-24 in code; AC-6, 7, 21, 39 |
+| He pressed Enter out of habit on a wrong person | R-33 marks guesses; the run counts wrong actions |
+| It took 25 s and he stopped using it | R-9, the time marks, steps shown from the first |
+| Saying "Claude" opened Claude | R-36, AC-32 |
+| The bill surprised him | R-47, and the figure beside the model in Settings |
 | The rules spread through the code | One function, one list, one table test |
 
-## 11. Decisions
+## 12. Decisions
 
 - **D-1.** Own loop, generalised (note, section 4). Rejected: rig, by a small margin.
-- **D-2.** One label for each request rather than tracking each value (note, section 5.2).
+- **D-2.** One label and a list of sources for each request, rather than tracking each value (note, section 5.2).
 - **D-3.** No framework and no rules engine.
-- **D-4.** A session that changes things is opened, not started, in the first version (Q-4).
+- **D-4.** The door only on a scored Commands model. Rejected for now: a new answer in the split's classifier, which would have to be measured on models that already get 61 % right.
+- **D-5.** Nothing that was read travels in the link that opens a session.
 
-### Questions for the owner
+**Questions for the owner:** Q-1 the paid run; Q-2 what a request may cost and take; Q-3 his things and the web together; Q-4 the last press when handing over;
+Q-5 words from a mail in another service; Q-6 0.5 before the knowledge base. Each is in the note, section 9, with its recommendation.
 
-Q-1 the paid run; Q-2 the cost of a request; Q-3 private things and the web together; Q-4 the last press in Claude Code; Q-5 0.5 before the
-knowledge base. Each is in the note, section 9, with its recommendation.
+### Architect's pass, 24 December 2026: CHANGE FIRST
 
-### Findings of the architect and the critic
+| # | Finding | Answer |
+| --- | --- | --- |
+| 1 | 52 of the 90 first requests hit a keyword and never saw the door | R-2: offered on hits too; AC-9 holds the table |
+| 2 | On the split path "no command" and a dictation are the same | R-4, D-4 |
+| 3 | "Marked Read" follows the user's switch, so a write could run | R-17, AC-5 |
+| 4 | A read's arguments can carry private text to another service | R-19, AC-7, AC-21, Q-5 |
+| 5 | A link can carry a hostile mail into a session that obeys `@` and `/` | R-40, AC-33 |
+| 6 | `Go` broke spec 507 R-5, and the name alone was enough | R-36, section 8, AC-32 |
+| 7 | Slices not independent | Section 7 made again |
+| 8 | Writes are not in `actions.rs`; the preview drops more than said | R-32, AC-25 |
+| 9 | Approval of a read was missing | R-15, AC-20 |
+| 10 | The label had nowhere to live | R-22, AC-17 |
+| 11 | Moving Chat's loop is not neutral | R-8: parameters, Chat keeps its values |
+| 12 | The run plan was not closed | Note, 6.2 |
+| 13 | Search service and prompt are full choices | Slice 11; note, 6.2 |
+| 14 | Criteria a machine could not check | AC-2 in paused time, AC-35 is P7, AC-43 names its job |
+| 15 | Earlier rules change | Section 8 |
 
-To be filled in after their passes.
+### Critic's pass, 24 December 2026: FIX FIRST
+
+| # | Finding | Answer |
+| --- | --- | --- |
+| 1 | An unlabelled connector read first left the web open | R-26: it counts as both; AC-6 |
+| 2 | A private read is a way out | R-19; the note's guarantee now says so |
+| 3 | A mention counted as an order | R-36, AC-8, AC-32, four new requests |
+| 4 | Who decides the project | R-39: code |
+| 5 | Switch model or a follow-up could reach another provider | R-22, AC-16 |
+| 6 | "There is no path" said too much | R-17, R-31, AC-5 |
+| 7 | Answer protections came after the first answers | AC-15 in slice 5 |
+| 8 | The guarantee stops at a deep run | R-42; note, 5.2 and Q-3 |
+| 9 | `answer` against `work_it_out` | R-3; cases labelled again before the run |
+| 10 | The first-step time did not add up | AC-42: two marks |
+| 11 | The privacy boundary changed without saying so | Section 8 |
+| 12, 13, 14 | Run sets, ceiling and rule | Note, 6.2 and 6.3 |
+| 15 | Slice order | Section 7 |
+| 16 | Requests against the spec | `requests.json` corrected |
+| 17 | Who decides when the selection counts | R-23: the rule Chat has |
+| 18 | The link's limit | R-40, AC-33 |
