@@ -48,8 +48,8 @@ pub struct FieldInserter<I> {
 /// (`runtime::to_field`).
 pub type ToField = Arc<dyn Fn(&str, bool) -> Words + Send + Sync>;
 
-/// Asks whether the pill's panel is the key window now: `false` at once when nothing is on the
-/// panel, otherwise the main thread's answer (a timeout counts as key).
+/// Asks whether a panel of HyperMe's is the key window now: `false` at once when no field of its
+/// own can have made one key, otherwise the main thread's answer (a timeout counts as key).
 pub type PanelKey = Arc<
     dyn Fn() -> std::pin::Pin<Box<dyn std::future::Future<Output = bool> + Send>> + Send + Sync,
 >;
