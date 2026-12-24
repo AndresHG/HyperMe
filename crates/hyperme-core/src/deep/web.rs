@@ -316,7 +316,7 @@ impl Seen {
 
     /// Whether `outgoing` holds an email address or phone number of the material or of what the
     /// user gave (R-14b): as it is written, or as whole words with other marks between them
-    /// (`ana@acme,com`). A fetch may open the site whose name an address spells
+    /// (`ana@acme,com`). A fetch may open the site that is a whole address with a dot for its `@`
     /// (`support.stripe.com`, `support@stripe.com`): only that address's own site learns it.
     fn contact(&self, outgoing: &Outgoing) -> bool {
         let text: String = outgoing.plain.iter().collect();
@@ -325,16 +325,19 @@ impl Seen {
             .iter()
             .flat_map(|text| self::words(text))
             .collect();
-        let site = self::words(&outgoing.site);
         let digits: String = text.chars().filter(char::is_ascii_digit).collect();
         self.material.iter().chain(&self.given).any(|given| {
             // Without what no one sees, which could cut an address in two.
             let given: String = decoded(given).0.chars().flat_map(plain).collect();
             emails(&given).iter().any(|email| {
                 let letters: String = email.chars().filter(|c| c.is_alphanumeric()).collect();
+                let name = email.split('@').next().unwrap_or_default();
                 // After `https` and the site's own words.
-                let own = !site.is_empty() && site.concat() == letters;
-                let from = if own { 1 + site.len() } else { 0 };
+                let from = if is_site(&given, name, &outgoing.site) {
+                    1 + self::words(&outgoing.site).len()
+                } else {
+                    0
+                };
                 text.contains(email) || spells(words.get(from..).unwrap_or_default(), &letters)
             }) || phones(&given).iter().any(|phone| digits.contains(phone))
         })
@@ -364,7 +367,9 @@ pub(super) fn check_link(address: &str, seen: &Seen) -> Result<(), Refusal> {
         Own::Nothing
     };
     let mut outgoing = Outgoing::new(&Value::from(address))?;
-    outgoing.site = address.split('/').nth(2).unwrap_or_default().to_owned();
+    let site = address.get("https://".len()..).unwrap_or_default();
+    let site = site.split(['/', '\\', '?', '#']).next().unwrap_or_default();
+    outgoing.site = site.trim_end_matches('.').to_ascii_lowercase();
     check(&outgoing, seen, own)
 }
 
@@ -931,6 +936,22 @@ fn words(text: &str) -> Vec<String> {
         .filter(|word| !word.is_empty())
         .map(str::to_owned)
         .collect()
+}
+
+/// Whether `site` is `name.host` of an address `name@host` that stands whole in `text`.
+fn is_site(text: &str, name: &str, site: &str) -> bool {
+    let host = site
+        .strip_prefix(name)
+        .and_then(|rest| rest.strip_prefix('.'));
+    host.filter(|host| !host.is_empty()).is_some_and(|host| {
+        let address = format!("{name}@{host}");
+        text.match_indices(&address).any(|(at, _)| {
+            // The end of a sentence is not more of the host.
+            let mut rest = text[at + address.len()..].chars();
+            let next = rest.next().filter(|c| *c != '.').or_else(|| rest.next());
+            next.is_none_or(|c| !(c.is_alphanumeric() || c == '-'))
+        })
+    })
 }
 
 /// Whether some of `words` in a row, whole, spell `letters`.

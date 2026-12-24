@@ -364,17 +364,25 @@ fn a_contact_of_the_mail_does_not_reach_the_web() {
     }
     // Words that only hold its letters are no address, and its own site may be opened.
     let mut seen = Seen::default();
-    seen.material("a@b.co and ana.lopez@acme.com and support@stripe.com");
+    seen.material("a@b.co, ana.lopez@acme.com, bo@shop.co.uk and support@stripe.com.");
     assert_eq!(search(&seen, "lab costs in 2026"), Decision::Allow);
-    assert_eq!(
-        fetch(&seen, "https://support.stripe.com/refunds"),
-        Decision::Allow
-    );
+    for url in [
+        "https://support.stripe.com/refunds",
+        "https://bo.shop.co.uk/",
+    ] {
+        assert_eq!(fetch(&seen, url), Decision::Allow, "{url}");
+    }
     for url in [
         "https://support.stripe.com/support-stripe-com",
         "https://example.com/support.stripe.com",
         "https://example.com/?q=analopez@acme,com",
         "https://support.stripe.com.example.com/",
+        // Another owner's sites, which the same letters spell.
+        "https://supports.tripe.com/",
+        "https://support.st?ripe.com",
+        "https://support.st#ripe.com",
+        "https://ana.lopeza.cme.com/",
+        "https://bo.shop.co/",
     ] {
         assert_eq!(fetch(&seen, url), carries(Carried::Contact), "{url}");
     }
