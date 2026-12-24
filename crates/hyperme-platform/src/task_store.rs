@@ -425,7 +425,7 @@ fn sql<T>(result: rusqlite::Result<T>) -> Result<T, TaskError> {
     result.map_err(store_error)
 }
 
-fn date_text(d: Date) -> String {
+pub(crate) fn date_text(d: Date) -> String {
     format!("{:04}-{:02}-{:02}", d.year(), u8::from(d.month()), d.day())
 }
 
@@ -433,7 +433,7 @@ fn time_text(t: Time) -> String {
     format!("{:02}:{:02}", t.hour(), t.minute())
 }
 
-fn parse_date(text: &str) -> Result<Date, TaskError> {
+pub(crate) fn parse_date(text: &str) -> Result<Date, TaskError> {
     let bad = || store_error(format!("bad date {text:?}"));
     let mut parts = text.splitn(3, '-');
     let mut next = || parts.next().ok_or_else(bad);
@@ -595,7 +595,7 @@ fn exists(db: &Connection, id: TaskId) -> Result<(), TaskError> {
 }
 
 /// Inserts a task and its links. Every blocker must exist.
-fn insert(tx: &Transaction<'_>, task: &NewTask) -> Result<TaskId, TaskError> {
+pub(crate) fn insert(tx: &Transaction<'_>, task: &NewTask) -> Result<TaskId, TaskError> {
     for &blocker in &task.blocked_by {
         exists(tx, blocker)?;
     }
