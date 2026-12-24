@@ -1096,7 +1096,7 @@ coordinator:
 Asked by the coordinator. **O-1 and O-2: approved by the owner, 22 December 2026** ("adelante"), after he was told
 that old permissions stay out of a run, that HyperMe checks each action, and the two risks: reworded text can
 still reach the web, and Anthropic's terms do not say outright that this use is fine. **O-3, O-4, O-7, O-8 and O-12:** the
-default stands unless he vetoes it. **O-9 and O-13: answered, 23 December 2026.** **O-10: approved, 23 December 2026**, relayed by the coordinator. **O-6: approved, 23 December 2026**, relayed by the coordinator. **O-11:** answered, 24 December 2026; how to build it is proposed below, with O-14, a default he can veto. **O-5:** before 0.4 is released.
+default stands unless he vetoes it. **O-9 and O-13: answered, 23 December 2026.** **O-10: approved, 23 December 2026**, relayed by the coordinator. **O-6: approved, 23 December 2026**, relayed by the coordinator. **O-11:** answered, 24 December 2026; how to build it is proposed below, with O-14, a question that is his. **O-5:** before 0.4 is released.
 
 - **O-1 (approved, 22 December 2026). Which of your tools a run can use.** A safe run sees the tool servers written in Claude
   Code's own file on your Mac. By the documentation it does not see connectors you added on claude.ai; plugins and
@@ -1263,9 +1263,9 @@ server already runs its command on this Mac, before any tool is called; Claude C
    slice is built.**
 4. **Many servers will offer nothing:** those whose author did not write the declaration, and those that need a key. The trial counts both.
 
-**For him, default and veto (O-14): what the trial leaves out.** Servers he added for one project with a plain `claude mcp add` are kept in
+**O-14 (proposed, not decided; with him since 24 December 2026): what the trial leaves out.** It narrows his answer, so it is his. Servers he added for one project with a plain `claude mcp add` are kept in
 Claude Code's private file, which can hold keys and which HyperMe never opens (R-9a, R-38); those that need a key or a sign-in are left out too.
-**Default: leave both out in the trial.** Added to Claude Code for all projects, such a server reaches a run as it does today (O-1).
+**Proposed: leave both out in the trial.** If he says no, R-61 and R-64 change. Added to Claude Code for all projects, such a server reaches a run as it does today (O-1).
 
 #### Criteria
 
