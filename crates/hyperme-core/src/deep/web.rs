@@ -11,7 +11,7 @@ use super::policy::{Refusal, fold, own_server};
 #[cfg(test)]
 use crate::outgoing::KEPT;
 pub use crate::outgoing::unseen;
-use crate::outgoing::{Kept, Outgoing, decoded, emails, phones, plain, strings, unescaped};
+use crate::outgoing::{Kept, Outgoing, decoded, emails, phones, plain, readings, strings, unescaped};
 
 /// The most characters of a web call, which the card shows whole.
 const SHOWN: usize = 3500;
@@ -147,7 +147,7 @@ impl Seen {
                 own_server(tool).map_or(Source::Other, |server| Source::Server(server.to_owned()))
             }
         };
-        self.read.add(&from, tool, text);
+        self.read.add(&from, tool, text, readings);
         if from == Source::Web && !self.full() {
             self.web.extend(unescaped(text));
             self.web.push(text.to_owned());

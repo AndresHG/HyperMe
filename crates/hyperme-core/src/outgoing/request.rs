@@ -22,17 +22,16 @@
 //! time of day in a field, which is more than three words: our code is to make those.
 //!
 //! Its cost: most is worked out once, when a source is read; a check then goes over what was read twice,
-//! or four times when the request has sent other words before. After ten full reads that is 3 to 6 seconds
-//! in CI's build, which is not optimised (`a_check_at_the_full_size` prints it); in a release build it is
-//! not measured. So the caller (slice 6) must run `read` and `check` off the async worker, in
-//! `spawn_blocking`.
+//! or four times when the request has sent other words before. After ten full reads that took seconds in a
+//! build that is not optimised; `a_check_at_the_full_size` measures it in a release build. The caller
+//! (slice 6) must run `read` and `check` off the async worker, in `spawn_blocking`.
 
 use std::collections::{HashMap, HashSet};
 
 use serde_json::Value;
 use unicode_normalization::UnicodeNormalization;
 
-use super::{Kept, Outgoing, decoded, emails, is_date, parts, phones, plain, unseen};
+use super::{Kept, Outgoing, decoded, emails, is_date, parts, phones, plain, unescaped, unseen};
 
 /// How many words he did not say may leave in one request.
 const OTHERS: usize = 3;
@@ -235,7 +234,12 @@ impl Request {
         }
         let before = self.read.texts.len();
         let tool = source.clone().unwrap_or_default();
-        self.read.add(&source, tool, &folded(text));
+        // No line numbers before its lines, as the deep runs' own tools put.
+        let forms = |text: &str| {
+            let plain = unescaped(text);
+            std::iter::once(text.to_owned()).chain(plain).collect()
+        };
+        self.read.add(&source, tool, &folded(text), forms);
         self.sizes.push((source.clone(), text.chars().count()));
         let same = self.sizes.iter().filter(|(from, _)| *from == source);
         if same.map(|(_, size)| size).sum::<usize>() > COMPARED {
@@ -435,8 +439,10 @@ impl Request {
         let marked =
             marked.filter(|marked| !words.is_empty() && kept(marked) && folded(marked) == whole);
         if let (Some(marked), Some(last)) = (marked, sent.words.last_mut()) {
-            // `C++` is another word than `C`.
-            last.extend(marked.chars().filter(|c| MARKS.contains(*c)));
+            // `C++` is another word than `C`, but `#48213` is the number.
+            if !last.ends_with(char::is_numeric) {
+                last.extend(marked.chars().filter(|c| MARKS.contains(*c)));
+            }
             return Ok(marked.clone());
         }
         Ok(words.join(" "))

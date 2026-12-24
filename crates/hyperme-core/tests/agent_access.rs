@@ -289,6 +289,10 @@ fn marks_that_mean_something_make_a_word() {
         ]
     );
     assert_eq!(left(&["Sign-In"]), [Ok("sign-in".to_owned())]);
+    // A ticket's number costs the same with its mark.
+    let searches = ["#48213 login", "48213 login"];
+    let answers = over_calls(HIS, "It is ticket #48213.", &searches);
+    assert_eq!(answers, searches.map(|search| Ok(vec![search.to_owned()])));
     // A mark by itself says nothing.
     assert_eq!(
         sent(HIS, "salt & pepper", "Ana & release"),
@@ -490,9 +494,9 @@ fn too_much_read_stops_the_other_sources() {
     );
 }
 
-/// AC-7: ten reads of 16,000 characters, all a request may hold. CI prints how long they take
-/// (`.config/nextest.toml`); no time is asserted.
+/// AC-7: how long the check takes after ten reads of 16,000 characters, all a request may hold.
 #[test]
+#[ignore = "a measurement: run with --release -- --ignored --nocapture"]
 fn a_check_at_the_full_size() {
     let mut request = Request::new(HIS);
     let start = Instant::now();

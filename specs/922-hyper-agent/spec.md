@@ -146,7 +146,7 @@ its source and its label.
 - **R-18.** What it reads goes to the model provider set for the agent, for this request, and to nobody else, except as R-19 says.
   A log line holds tool names, counts, times and codes.
 - **R-19.** A read's arguments also leave the Mac. Once a request holds text from one source, the arguments of a read on another source pass
-  one check, in code. Words he said in this request always pass. Of the rest: no 20 characters copied from what was read, no address, phone or key found in it,
+  one check, in code. Words he said in this request pass, each as often as he said it, since repeating them could spell anything, and not when they complete an address that was read. Of the rest: no 20 characters copied from what was read, no address, phone or key found in it,
   and **at most three other words in the whole request**, so a reworded sentence cannot pass either. Not counted: values our code or his settings fill in
   (a repository, a page size), a choice from the tool's own fixed list, and an id that same source returned. Everything else the model writes counts, numbers and dates too. The step shows the exact words. A connector the user added gets no call at all after a read of another source. A read that stays on the Mac
   (to-dos, meeting notes, knowledge base) is not checked, but its text counts as read. The check is the comparison inside the deep runs' `Seen` (spec 507 R-14c),

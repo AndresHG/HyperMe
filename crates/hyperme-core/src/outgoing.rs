@@ -87,19 +87,19 @@ impl<S> Default for Kept<S> {
 }
 
 impl<S: Clone> Kept<S> {
-    /// Keeps what `tool` answered, unless there is more than can be kept.
-    pub(crate) fn add(&mut self, from: &S, tool: String, text: &str) {
+    /// Keeps what `tool` answered in each of its `forms`, unless there is more than can be kept.
+    pub(crate) fn add(&mut self, from: &S, tool: String, text: &str, forms: fn(&str) -> Vec<String>) {
         self.bytes = self.bytes.saturating_add(text.len());
         if self.full() {
             return;
         }
-        for text in readings(text) {
+        for text in forms(text) {
             self.texts.push((from.clone(), text));
         }
         let end = self.ends.entry(tool).or_default();
         let seam = format!("{end}\n{}", first(text));
         *end = last(&format!("{end}\n{}", last(text))).to_owned();
-        for text in readings(&seam) {
+        for text in forms(&seam) {
             self.texts.push((from.clone(), text));
         }
     }
@@ -374,7 +374,7 @@ pub(crate) fn decoded(text: &str) -> (String, bool) {
 /// The forms of a result's text that a copy of it may take: as it came; without what Read
 /// (`12\ttext`) and Grep (`file:12:text`, `file-12-text`, `12:text`) put before each line; and
 /// each of them without the escapes of JSON (`\n`, `\u00f1`).
-fn readings(text: &str) -> Vec<String> {
+pub(crate) fn readings(text: &str) -> Vec<String> {
     /// Where the text after each `<mark><number><mark>` starts, and where the mark is.
     fn marks(line: &str, mark: char) -> Vec<(usize, usize)> {
         line.match_indices(mark)
