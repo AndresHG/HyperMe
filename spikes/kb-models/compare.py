@@ -56,8 +56,8 @@ STAGES = [{**{m: [(1, LONG + SHORT)] for m in CHEAP + [GEMINI]}, SONNET: [(1, LO
 ROOM = 0.8  # Gemini's third run: whole or not at all
 
 
-# The owner's rule of 24 December 2026: OpenRouter is only for open models. Claude, OpenAI's own and Gemini go to their maker's API with
-# its own key, or run in Claude sessions. A list of what may pass, so that a new closed model is refused too.
+# The owner's rule of 24 December 2026: OpenRouter is only for open models. Claude never goes through it, without exception; OpenAI's own
+# models only with his yes for that one run, which nobody has given here; Gemini goes to Google. A list of what may pass, so that a new closed model is refused too.
 OPEN = ("mistralai/", "qwen/", "deepseek/", "openai/gpt-oss-")
 
 

@@ -233,8 +233,8 @@ note in a clean context before the owner sees it.
 USD 4.997 of 5 counted. Invented texts only: four long meetings of about 10,000 words, in four parts each, and 24 short texts.
 
 **Paid through OpenRouter, which will not be done again.** All of this run went that way. For four models it should not have, since each has its maker's own API, and the owner had credits of his own for Claude: Sonnet USD 1.03, Haiku 1.09, Gemini 0.85, Luna 0.73, and Luna 0.26 more in the second run (section 10). The other
-rows are open models: Mistral 0.77, Qwen 0.50, DeepSeek 0.02. **The owner's rule since 24 December 2026: OpenRouter only for open models** (Mistral, Qwen, DeepSeek, gpt-oss). Claude runs in Claude sessions or on Anthropic's API, OpenAI's models on OpenAI's, Gemini on Google's, each with its own key. The program now
-refuses to start with any other. Its numbers stand, but the times of those four are not the maker's own.
+rows are open models: Mistral 0.77, Qwen 0.50, DeepSeek 0.02. **The owner's rule since 24 December 2026: OpenRouter only for open models** (Mistral, Qwen, DeepSeek, gpt-oss). Claude always on his own Anthropic account, in Claude sessions or on Anthropic's API with his credits, without exception. OpenAI's models on OpenAI's API, and through OpenRouter only if he says yes for that run. Gemini on Google's. The program now
+refuses to start with any closed model; a yes for one run would need a change to it. Its numbers stand, but the times of those four are not the maker's own.
 
 **What was judged.** Run 1 of every model (2,428 facts) and, on 23 December, runs 2 and 3 of the two finalists that finished three, Luna and Haiku (1,806 facts). Mixed and without names, by Opus alone, with the rules frozen on
 22 December. A percentage is followed by its 95% interval, from redrawing whole texts 10,000 times. Key facts: 409 in a run, 113 of them critical. Sonnet ran through the API on the four long meetings only (123 and 38), so its API row
