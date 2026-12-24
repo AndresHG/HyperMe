@@ -2,6 +2,7 @@
 //! takes away a page, and both are for the moment after the user's yes on a card.
 
 use super::change::{Change, NewPage, PageEdit, PagePart};
+use super::copies::{Names, file, key};
 use super::fact::{Fact, Page, fingerprint};
 use super::page::{self, Applied, Header, Kind, LineEdit, Part, PartEdit, Placed, Section};
 use super::who::{PARTICLES, words};
@@ -9,18 +10,19 @@ use super::who::{PARTICLES, words};
 /// One of the lists in a page's header.
 type Of = fn(&Header) -> &[String];
 
-/// The page the user said yes to, with nothing on it but who or what it is. `None` when no file can
-/// have that name.
-pub fn new_page(id: &str, kind: Kind, name: &str, email: Option<&str>) -> Option<NewPage> {
-    let folder = match kind {
-        Kind::Person => "people",
-        Kind::Organisation => "organisations",
-        Kind::Context => "contexts",
-        Kind::Meeting | Kind::Me => return None,
-    };
-    let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
+/// Why no page was made.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NoPage {
+    /// No file can have that name, or no page of this kind is made here.
+    Name,
+    /// This page cannot be read, and may be the one of that name.
+    Unread(String),
+}
+
+/// A name as a file can have it and a link can hold it.
+pub(super) fn file_name(name: &str) -> String {
     let safe = |c: char| match c {
-        '/' | '\\' | ':' => '-',
+        '/' | '\\' | ':' | '[' | ']' | '|' | '#' | '^' => '-',
         c => c,
     };
     let file: String = name.chars().filter(|c| !c.is_control()).map(safe).collect();
@@ -29,22 +31,100 @@ pub fn new_page(id: &str, kind: Kind, name: &str, email: Option<&str>) -> Option
     while file.len() > 200 {
         file.pop();
     }
-    let file = file.trim_end();
-    if !file.contains(char::is_alphanumeric) {
-        return None;
+    file.trim_end().to_owned()
+}
+
+/// The page the user said yes to, with nothing on it but who or what it is. Its file never has a
+/// name that leads somewhere already: the second "Sam Sample" is `Sam Sample 2.md`, and what tells
+/// that it is called so is its title, so that the links to the first one stay as they are.
+pub fn new_page(
+    id: &str,
+    kind: Kind,
+    name: &str,
+    email: Option<&str>,
+    names: &Names,
+) -> Result<NewPage, NoPage> {
+    let folder = match kind {
+        Kind::Person => "people",
+        Kind::Organisation => "organisations",
+        Kind::Context => "contexts",
+        Kind::Meeting | Kind::Me => return Err(NoPage::Name),
+    };
+    let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
+    let plain = file_name(&name);
+    if !plain.contains(char::is_alphanumeric) {
+        return Err(NoPage::Name);
     }
-    let kind = serde_json::to_value(kind).ok()?;
-    let mut head = format!("id: {id}\ntype: {}\n", kind.as_str()?);
-    if file != name {
+    if let Some(path) = names.may_have(&name) {
+        return Err(NoPage::Unread(path.to_owned()));
+    }
+    let mut file = plain.clone();
+    let mut number = 1;
+    while names.taken(&file) || (number == 1 && names.taken(&name)) {
+        number += 1;
+        file = format!("{plain} {number}");
+    }
+    let kind = serde_json::to_value(kind).map_err(|_| NoPage::Name)?;
+    let mut head = format!("id: {id}\ntype: {}\n", kind.as_str().ok_or(NoPage::Name)?);
+    if number == 1 && file != name {
         head += &list("aliases", std::slice::from_ref(&name), "\n");
     }
     if let Some(email) = email {
         head += &list("email", &[email.to_owned()], "\n");
     }
-    Some(NewPage {
+    Ok(NewPage {
         path: format!("{folder}/{file}.md"),
         text: format!("---\n{head}---\n# {name}\n"),
     })
+}
+
+/// What keeps the links to a page that the user gave another file name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Renamed {
+    /// Its old name among its other names. `None` when links lead there as they are.
+    pub edit: Option<PagePart>,
+    /// Another page's file has the old name by now, so the links by that name lead there: whom they
+    /// meant only the user can tell.
+    pub taken: bool,
+}
+
+/// `was` is the path the page had, and `names` has every page as it is now. The old name is added
+/// also when somebody else is called so: then the link is nobody's, and never theirs. `None` when
+/// its header cannot be read.
+pub fn renamed(was: &str, page: Page<'_>, names: &Names) -> Option<Renamed> {
+    let header = page::header(page.text).ok()?;
+    let old = file(was);
+    let taken = key(old) != key(file(page.path)) && names.file_of_another(old, page.id);
+    let path = was.strip_suffix(".md").unwrap_or(was);
+    let mut all = header.aliases.as_slice().to_vec();
+    let had = all.len();
+    for name in [Some(old), taken.then_some(path)].into_iter().flatten() {
+        let has = |n: &str| key(n) == key(name);
+        if !has(file(page.path)) && !all.iter().any(|n| has(n)) {
+            all.push(name.to_owned());
+        }
+    }
+    let edit = (all.len() > had).then(|| PagePart {
+        page: page.id.into(),
+        path: page.path.into(),
+        edit: list_edit(page.text, "aliases", &all),
+    });
+    Some(Renamed { edit, taken })
+}
+
+/// One of the lists in a page's header, as it is to be.
+fn list_edit(text: &str, name: &str, all: &[String]) -> PartEdit {
+    let was = page::key(text, name);
+    let mut now = list(name, all, "");
+    // What the user noted beside it.
+    for note in page::comments(was.unwrap_or_default()) {
+        now += &format!(" # {note}");
+    }
+    PartEdit {
+        part: Part::Key(name.into()),
+        from: was.map(str::to_owned),
+        to: Some(now + page::ending(text)),
+    }
 }
 
 /// `gone` becomes part of `keep`: its facts with their ids, its names, addresses and domains, and
@@ -125,19 +205,12 @@ pub fn merge(keep: Page<'_>, gone: Page<'_>, id: &str, at: &str) -> Option<Chang
         }
     }
     let ending = page::ending(keep.text);
-    let name = |path: &str| {
-        let file = path.rsplit('/').next().unwrap_or(path);
-        file.strip_suffix(".md").unwrap_or(file).to_owned()
-    };
-    let mut part = |part, from: Option<&str>, to: String| {
+    let name = |path: &str| file(path).to_owned();
+    let mut part = |edit| {
         change.parts.push(PagePart {
             page: keep.id.into(),
             path: keep.path.into(),
-            edit: PartEdit {
-                part,
-                from: from.map(str::to_owned),
-                to: Some(to),
-            },
+            edit,
         });
     };
     let keys: [(&str, Of); 3] = [
@@ -165,13 +238,7 @@ pub fn merge(keep: Page<'_>, gone: Page<'_>, id: &str, at: &str) -> Option<Chang
             }
         }
         if all.len() > had {
-            let was = page::key(keep.text, key);
-            let mut now = list(key, &all, "");
-            // What the user noted beside it.
-            for note in page::comments(was.unwrap_or_default()) {
-                now += &format!(" # {note}");
-            }
-            part(Part::Key(key.into()), was, now + ending);
+            part(list_edit(keep.text, key, &all));
         }
     }
     let known = ["id", "type", "aliases", "email", "domain"];
@@ -190,7 +257,11 @@ pub fn merge(keep: Page<'_>, gone: Page<'_>, id: &str, at: &str) -> Option<Chang
         };
         let from = name(gone.path);
         let text = format!("{gap}{ending}## From {from}{ending}{ending}{own}{ending}");
-        part(Part::End, None, text);
+        part(PartEdit {
+            part: Part::End,
+            from: None,
+            to: Some(text),
+        });
     }
     Some(change)
 }
@@ -253,7 +324,7 @@ pub fn stayed<'a>(undo: &Change, text: &'a str) -> Vec<Stayed<'a>> {
 }
 
 /// Whether a title can be what somebody is called, and is not a sentence.
-fn is_name(title: &str) -> bool {
+pub(super) fn is_name(title: &str) -> bool {
     let letters = |c: char| c.is_alphabetic() || matches!(c, ' ' | '-' | '\'' | '’' | '.' | '&');
     // "Met in Lisbon" is no name, and "Vera de la Fuente" is.
     let part = |w: &str| w.starts_with(char::is_uppercase) || PARTICLES.contains(&w);

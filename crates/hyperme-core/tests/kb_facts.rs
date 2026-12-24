@@ -2583,3 +2583,180 @@ fn a_mark_waits_for_a_page_that_is_away() {
     now[1] = now[1].replace(&format!("{RUNS}\n"), "");
     assert_eq!(round(&was, &now, Some(0)).0.differ, ["f8d1x0m4rt"]);
 }
+
+/// Alex's page with this one line.
+fn page_with(line: &str) -> String {
+    format!("---\nid: alex\ntype: person\n---\n# Alex Example\n\n## Now\n{line}\n")
+}
+
+/// The day a fact speaks of has a mark of its own, read wherever it is among those at the end.
+#[test]
+fn the_day_it_speaks_of() {
+    let line = "- signs with [[Acme]] #commitment 📅 2027-01-15 (2026-12-23) [[Weekly]] · told #private ^f0q7r4c9ze";
+    let fact = Fact::read(line).unwrap();
+    assert_eq!(
+        (fact.words.as_str(), fact.due.as_deref()),
+        ("signs with [[Acme]]", Some("2027-01-15"))
+    );
+    assert_eq!(
+        (fact.dates.as_deref(), fact.source.as_deref()),
+        (Some(TODAY), Some("Weekly"))
+    );
+    assert_eq!(fact.line(), line);
+    // Typed by hand: in another order, with a month, or with the other look of the sign.
+    for (line, due) in [
+        (
+            "- signs (2026-12-24) 📅 2027-01-15 #commitment",
+            "2027-01-15",
+        ),
+        ("- signs 📅 2027-01", "2027-01"),
+        ("- signs 📅\u{fe0f} 2027-01-15", "2027-01-15"),
+    ] {
+        let fact = Fact::read(line).unwrap();
+        assert_eq!(
+            (fact.words.as_str(), fact.due.as_deref()),
+            ("signs", Some(due)),
+            "{line}"
+        );
+    }
+    // Anything else after the sign, and a second day, is words, and nothing is lost.
+    for line in [
+        "- signs 📅 soon",
+        "- signs 📅 2027",
+        "- moved 📅 2027-01-15 📅 2027-02-01",
+    ] {
+        assert_eq!(Fact::read(line).unwrap().line(), line);
+    }
+    // It ends and is struck with its day.
+    let text = page_with(line);
+    let on = page(&text);
+    let (_, edits) = tell(&new("signed", FactKind::Commitment), Some(&fact), on, TODAY);
+    assert!(
+        edits[0]
+            .edit
+            .to
+            .as_ref()
+            .unwrap()
+            .line
+            .contains("📅 2027-01-15 (2026-12-23 → 2026-12-23)")
+    );
+    let change = strike(&fact, on, TODAY, "c1", "");
+    let struck = &change.edits[0].edit.to.as_ref().unwrap().line;
+    assert!(
+        struck.contains("~~signs with [[Acme]]~~ #commitment 📅 2027-01-15 (wrong, "),
+        "{struck}"
+    );
+}
+
+/// R-14: the same fact is not learned again because its link is written another way, and the right
+/// day can be after a wrong one.
+#[test]
+fn the_same_fact_again() {
+    let mark = |line: &str| Fact::read(line).unwrap().fingerprint();
+    let struck = mark("- signs with [[Alex Example|Alex]] 📅 2027-01-15");
+    assert_eq!(struck, mark("- signs with Alex 📅 2027-01-15 (2026-12-24)"));
+    assert_eq!(
+        struck,
+        mark("- [x] signs with [[people/Alex|Alex]] 📅 2027-01-15")
+    );
+    assert_eq!(struck, mark("- [X] signs with Alex 📅 2027-01-15"));
+    assert_ne!(struck, mark("- signs with Alex 📅 2027-01-20"));
+    assert_ne!(struck, mark("- signs with Alex"));
+    let text = page_with("- signs with [[Alex Example|Alex]] 📅 2027-01-15 ^f0q7r4c9ze");
+    let fact = page(&text).current().remove(0);
+    assert_eq!(
+        strike(&fact, page(&text), TODAY, "c1", "").struck,
+        std::slice::from_ref(&struck)
+    );
+    // Deleted by hand it is the same.
+    let before = known(&text);
+    let gone = page_with("");
+    let before = [Before {
+        page: "alex",
+        path: ALEX,
+        facts: &before,
+        now: Now::Read,
+    }];
+    let on = [Page {
+        id: "alex",
+        path: ALEX,
+        text: &gone,
+    }];
+    let done =
+        hyperme_core::knowledge::copies::by_hand(&before, &on, &Names::default(), String::new);
+    assert_eq!(done.struck, [struck]);
+}
+
+/// A commitment is open under Now until its box is ticked.
+#[test]
+fn what_is_open() {
+    let open = |line: &str, section| Fact::read(line).unwrap().is_open(section);
+    assert!(open("- signs #commitment", Section::Now));
+    assert!(open("- [ ] signs #commitment", Section::Now));
+    for line in [
+        "- [x] signs #commitment",
+        "- [X] signs #commitment",
+        "- signs #status",
+        "- signs",
+    ] {
+        assert!(!open(line, Section::Now), "{line}");
+    }
+    assert!(!open("- signs #commitment", Section::History));
+    assert!(!open("- signs #commitment", Section::Others));
+}
+
+/// Two lines of a fact with other days say other things: none is written over, and Learned asks.
+#[test]
+fn another_day_is_another_thing() {
+    let line = "- signs with [[Acme]] 📅 2027-01-15 ^f0q7r4c9ze";
+    let texts = |home: &str, copy: &str| {
+        [
+            page_with(home),
+            format!(
+                "---\nid: acme\ntype: organisation\n---\n# Acme\n\n## Now\n### From other pages\n{copy}\n"
+            ),
+        ]
+    };
+    let was = texts(line, line);
+    let now = texts(
+        &line.replace("01-15", "01-20"),
+        &line.replace("01-15", "02-01"),
+    );
+    let ids = [("alex", ALEX), ("acme", ACME)];
+    let facts: Vec<_> = was.iter().map(|t| known(t)).collect();
+    let before: Vec<_> = ids
+        .iter()
+        .zip(&facts)
+        .map(|((page, path), facts)| Before {
+            page,
+            path,
+            facts,
+            now: Now::Read,
+        })
+        .collect();
+    let pages: Vec<_> = ids
+        .iter()
+        .zip(&now)
+        .map(|((id, path), text)| Page { id, path, text })
+        .collect();
+    let done = copies::by_hand(&before, &pages, &Names::of(&pages), String::new);
+    assert_eq!(done.differ, ["f0q7r4c9ze"]);
+    // On one page only, the other follows.
+    let now = texts(&line.replace("01-15", "01-20"), line);
+    let pages: Vec<_> = ids
+        .iter()
+        .zip(&now)
+        .map(|((id, path), text)| Page { id, path, text })
+        .collect();
+    let done = copies::by_hand(&before, &pages, &Names::of(&pages), String::new);
+    let copy = done.edits.iter().find(|e| e.page == "acme").unwrap();
+    assert!(
+        copy.edit
+            .to
+            .as_ref()
+            .unwrap()
+            .line
+            .contains("📅 2027-01-20")
+    );
+    assert_eq!(done.differ, [""; 0]);
+}

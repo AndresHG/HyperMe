@@ -7,7 +7,7 @@
 use serde_json::Value;
 use time::{Date, Time};
 
-use super::dates::{CheckedDate, DateCheck};
+use super::dates::CheckedDate;
 use super::tools::ValidCall;
 use crate::dictionary;
 use crate::tasks::{
@@ -659,12 +659,7 @@ fn matching<'t>(said: &str, open: &'t [Task]) -> Vec<&'t Task> {
 fn date(dates: &[CheckedDate], pointer: &str, key: &str) -> Option<(Date, Option<Time>)> {
     let field = format!("{pointer}/{key}");
     let checked = dates.iter().find(|d| d.field == field)?;
-    match &checked.check {
-        DateCheck::Agree(value)
-        | DateCheck::WordsOnly(value)
-        | DateCheck::Disagree { ours: value, .. }
-        | DateCheck::ModelOnly(value) => parse_iso(value),
-    }
+    parse_iso(checked.check.value())
 }
 
 /// `2026-11-27`, or `2026-11-27T10:00` with seconds and an offset that are ignored.

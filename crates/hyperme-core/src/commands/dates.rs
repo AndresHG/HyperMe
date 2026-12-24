@@ -70,6 +70,19 @@ pub enum DateCheck {
     WordsOnly(String),
 }
 
+impl DateCheck {
+    /// The words' own reading when there is one, so a model's date slip never wins over what was
+    /// said, and the model's value only for words the reader cannot read.
+    pub fn value(&self) -> &str {
+        match self {
+            Self::Agree(value)
+            | Self::WordsOnly(value)
+            | Self::Disagree { ours: value, .. }
+            | Self::ModelOnly(value) => value,
+        }
+    }
+}
+
 /// One date field of a tool call, checked.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CheckedDate {

@@ -2,27 +2,35 @@
 
 use hyperme_core::commands::tools::ToolRegistry;
 use hyperme_core::knowledge::fact::{Fact, FactKind};
+use hyperme_core::knowledge::page::Kind;
 use hyperme_core::knowledge::remember::{NAME, Told};
+use hyperme_core::tasks::DayRules;
 use serde_json::{Value, json};
+use time::macros::datetime;
 
-const TODAY: &str = "2026-12-24";
-
-/// The tool's answer checked against its schema and read, as the app does.
+/// The tool's answer checked against its schema and read, as the app does. Said on a Thursday.
 #[track_caller]
-fn told(arguments: Value) -> Option<Told> {
+fn told_of(heard: &str, arguments: Value) -> Option<Told> {
     let tools = ToolRegistry::built_in().with_remember();
     assert!(tools.get(NAME).unwrap().accepts(&arguments), "{arguments}");
-    Told::read(&arguments, TODAY)
+    let now = datetime!(2026-12-24 10:00);
+    Told::read(&arguments, heard, now, &DayRules::default())
+}
+
+fn told(arguments: Value) -> Option<Told> {
+    told_of("", arguments)
 }
 
 /// AC-12, R-24: the one answer gives whom, the words, the kind, the date and the search words.
 #[test]
 fn one_answer_is_a_fact() {
-    let read = told(json!({
+    let answer = json!({
         "sentence": " prefers a call\n to email ", "about": "Alex", "kind": "preference",
         "sensitive": false, "search": ["llamada", " "], "date": "ayer", "date_iso": "2026-12-23",
-    }))
-    .unwrap();
+        "names": ["Acme", " "],
+    });
+    let read = told_of("Alex prefiere desde ayer una llamada", answer).unwrap();
+    assert_eq!(read.names, ["Acme"]);
     assert_eq!(read.about.as_deref(), Some("Alex"));
     assert_eq!(
         read.fact.line(),
@@ -31,6 +39,7 @@ fn one_answer_is_a_fact() {
     let detail = read.detail(
         "f0q7r4c9ze",
         "Hyper, recuerda que Alex prefiere una llamada",
+        Vec::new(),
     );
     assert_eq!(
         (detail.fact.as_str(), detail.search),
@@ -54,6 +63,7 @@ fn what_the_model_left_out() {
         json!({"sentence": "x", "kind": "gossip"}),
         json!({"sentence": "x", "date_iso": "tomorrow"}),
         json!({"sentence": "x", "page": "people/Alex.md"}),
+        json!({"sentence": "x", "due": "in 2027", "due_iso": "2027"}),
     ] {
         assert!(!tool.accepts(&wrong), "{wrong}");
     }
@@ -80,4 +90,125 @@ fn each_kind_is_read_back() {
 #[test]
 fn not_offered_by_itself() {
     assert!(ToolRegistry::built_in().get(NAME).is_none());
+}
+
+/// R-9: the day it is true from and the day it speaks of are two, each only as it was said, and a
+/// month stays a month.
+#[test]
+fn since_when_and_by_when() {
+    let line = |heard: &str, dates: Value| {
+        let mut answer = json!({"sentence": "signs", "sensitive": false});
+        let all = answer.as_object_mut().unwrap();
+        all.extend(dates.as_object().unwrap().clone());
+        told_of(heard, answer).unwrap().fact.line()
+    };
+    let due = |words: &str, iso: &str| json!({"due": words, "due_iso": iso});
+    let since = |words: &str, iso: &str| json!({"date": words, "date_iso": iso});
+    for (heard, dates, wanted) in [
+        (
+            "signs on 15 January",
+            due("15 January", "2027-01-15"),
+            "- signs 📅 2027-01-15 (2026-12-24) · told",
+        ),
+        (
+            "firma en enero",
+            due("en enero", "2027-01"),
+            "- signs 📅 2027-01 (2026-12-24) · told",
+        ),
+        // Our own reading wins over the model's slip.
+        (
+            "firma mañana",
+            due("mañana", "2026-12-26"),
+            "- signs 📅 2026-12-25 (2026-12-24) · told",
+        ),
+        // Nobody said it.
+        (
+            "signs it",
+            due("tomorrow", "2026-12-25"),
+            "- signs (2026-12-24) · told",
+        ),
+        (
+            "leads it since March",
+            since("since March", "2026-03"),
+            "- signs (2026-03) · told",
+        ),
+        (
+            "leads it from March",
+            since("from March", "2027-03"),
+            "- signs (2027-03) · told",
+        ),
+        // The Friday that was, not the next one.
+        (
+            "away since Friday",
+            since("since Friday", "2026-12-18"),
+            "- signs (2026-12-18) · told",
+        ),
+        (
+            "leads it",
+            since("since March", "2026-03"),
+            "- signs (2026-12-24) · told",
+        ),
+    ] {
+        assert_eq!(line(heard, dates), wanted, "{heard}");
+    }
+}
+
+/// What the model writes into the sentence is words: no link nobody checked, no mark of a line.
+#[test]
+fn the_sentence_is_only_words() {
+    for (sentence, words) in [
+        ("met [[Alex Example|Alex]] at [[Acme]]", "met Alex at Acme"),
+        (
+            "signs #commitment 📅 2027-01-15 · told #private ^f0q7r4c9ze",
+            "signs",
+        ),
+        ("[x] signs", "signs"),
+        ("- signs", "signs"),
+        ("works there (2021)", "works there (2021)"),
+        ("knows C# and [brackets]", "knows C# and [brackets]"),
+    ] {
+        let read = told(json!({"sentence": sentence, "sensitive": false})).unwrap();
+        assert_eq!(read.fact.words, words);
+        assert_eq!(
+            (read.fact.kind, &read.fact.due, read.fact.private),
+            (None, &None, false)
+        );
+        assert_eq!(Fact::read(&read.fact.line()).unwrap().words, words);
+    }
+}
+
+/// R-25: on another page than the one it was about, the fact still says whom it is about.
+#[test]
+fn on_another_page_it_keeps_its_name() {
+    let read = told(json!({
+        "sentence": "delivers the report", "about": "the Apollo pilot", "names": ["Acme"],
+    }))
+    .unwrap();
+    let moved = read.clone().on_another_page();
+    assert_eq!(moved.fact.words, "the Apollo pilot: delivers the report");
+    assert_eq!(moved.names, ["the Apollo pilot", "Acme"]);
+    let named = told(json!({"sentence": "in March Apollo ends", "about": "Apollo"})).unwrap();
+    assert_eq!(named.on_another_page().fact.words, "in March Apollo ends");
+    let nobody = told(json!({"sentence": "is away"})).unwrap();
+    assert_eq!(nobody.clone().on_another_page(), nobody);
+}
+
+/// A commitment is at home with whoever owes it, and a project or a meeting owes nothing.
+#[test]
+fn who_owes_it() {
+    let of = |kind| Fact {
+        kind,
+        ..Fact::default()
+    };
+    let commitment = of(Some(FactKind::Commitment));
+    for (page, fits) in [
+        (Kind::Person, true),
+        (Kind::Organisation, true),
+        (Kind::Me, true),
+        (Kind::Context, false),
+        (Kind::Meeting, false),
+    ] {
+        assert_eq!(commitment.may_be_of(page), fits, "{page:?}");
+        assert!(of(Some(FactKind::Status)).may_be_of(page));
+    }
 }

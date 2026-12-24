@@ -44,6 +44,18 @@ pub struct Detail {
     /// Words to find it by in the other language (R-36).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub search: Vec<String>,
+    /// The names its words have and that are no link yet.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub open: Vec<Open>,
+}
+
+/// A name that is not surely one page's: a card asks whose it is (R-21).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Open {
+    /// As the fact's words have it.
+    pub said: String,
+    /// The pages it may be, by id; one that cannot be read, by its path.
+    pub pages: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

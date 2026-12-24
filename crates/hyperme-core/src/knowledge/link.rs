@@ -1,0 +1,271 @@
+//! The names in a fact's words become links when it is saved (spec 12, R-9, R-20 to R-22): what puts
+//! it on those pages too ([`super::copies`]) and what a graph would be drawn from. For told and for
+//! learned facts alike. A name that is not surely one page's stays as it was said, and is asked.
+
+use std::ops::Range;
+
+use super::change::Open;
+use super::copies::{Names, file, key};
+use super::merge::{file_name, is_name};
+use super::page::{self, Kind};
+use super::who::{Asked, Known, Who, who};
+
+/// Whom the words of a fact may name.
+#[derive(Debug, Clone, Copy)]
+pub struct Mentions<'a> {
+    /// Names in the words, as the model or the user gave them. One that is not there is dropped.
+    pub names: &'a [String],
+    pub known: &'a [Known],
+    pub files: &'a Names,
+    /// The page the fact is on, by id: it gets no link to itself.
+    pub own: &'a str,
+    /// Pages of who is in the meeting, as for [`who`].
+    pub present: &'a [String],
+    /// What the user answered before: the name as it was asked, and the page.
+    pub chosen: &'a [(String, String)],
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Linked {
+    pub words: String,
+    /// The names left as they were said, for a card and for the log.
+    pub open: Vec<Open>,
+}
+
+/// The user, whose page a fact of theirs is on already.
+const USER: [&str; 9] = [
+    "me", "yo", "mi", "i", "myself", "we", "us", "nosotros", "nosotras",
+];
+
+impl Mentions<'_> {
+    /// The words with a link at the first place of each name that is clearly one page's.
+    pub fn link(&self, words: &str) -> Linked {
+        let tokens = tokens(words);
+        let mut taken: Vec<bool> = tokens.iter().map(|t| t.linked).collect();
+        let mut links: Vec<(Range<usize>, String)> = Vec::new();
+        let mut done: Vec<String> = self
+            .files
+            .linked_in(words)
+            .into_iter()
+            .map(|p| p.page.clone())
+            .collect();
+        let mut open: Vec<Open> = Vec::new();
+        for spots in self.spots(words, &tokens) {
+            let free = |spot: &Range<usize>| !taken[spot.clone()].contains(&true);
+            let free: Vec<_> = spots.into_iter().filter(free).collect();
+            let alone = |spot: &&Range<usize>| {
+                let part = |n: usize| tokens[n].capital && !taken[n];
+                let before = spot.start > 1 && tokens[spot.start].follows && part(spot.start - 1);
+                let after = tokens.get(spot.end).is_some_and(|t| t.follows) && part(spot.end);
+                !before && !after
+            };
+            let whole = free.iter().find(alone);
+            let Some(spot) = whole.or(free.first()) else {
+                continue;
+            };
+            let at = tokens[spot.start].at.start..tokens[spot.end - 1].at.end;
+            let said = &words[at.clone()];
+            let chosen = self.chosen.iter().find(|(name, _)| key(name) == key(said));
+            let found = match chosen {
+                Some((_, page)) => Who::One(page.clone()),
+                None => who(
+                    Asked {
+                        said: Some(said),
+                        address: None,
+                        present: self.present,
+                    },
+                    self.known,
+                ),
+            };
+            let pages = match found {
+                // The answer was of the first place.
+                Who::One(page) if chosen.is_some() || whole.is_some() => {
+                    if page == self.own || done.contains(&page) {
+                        Vec::new()
+                    } else if let Some(link) = self.files.link_to(&page, said) {
+                        links.push((at.clone(), link));
+                        done.push(page);
+                        Vec::new()
+                    } else {
+                        vec![page]
+                    }
+                }
+                // Beside a word that may be more of the name, it may be somebody else.
+                Who::One(page) => vec![page],
+                Who::Ask(pages) | Who::Suggest(pages) => pages,
+                Who::Nobody => Vec::new(),
+            };
+            if !pages.is_empty() {
+                let said = said.to_owned();
+                open.push(Open { said, pages });
+            }
+            for spot in free {
+                taken[spot].fill(true);
+            }
+        }
+        links.sort_by_key(|(at, _)| at.start);
+        let mut linked = words.to_owned();
+        for (at, link) in links.into_iter().rev() {
+            linked.replace_range(at, &link);
+        }
+        Linked {
+            words: linked,
+            open,
+        }
+    }
+
+    /// The places of each name, the longest name first. A longer name of a known page counts where
+    /// it stands over one that was given: "the Acme pilot" is not Acme.
+    fn spots(&self, words: &str, tokens: &[Token]) -> Vec<Vec<Range<usize>>> {
+        let given = self.names.iter().map(String::as_str);
+        let given = given.filter(|n| !USER.contains(&n.trim().to_lowercase().as_str()));
+        let mut all: Vec<_> = given.map(|n| places(words, tokens, n)).collect();
+        let over: Vec<_> = all.iter().flatten().cloned().collect();
+        let holds = |long: &Range<usize>, short: &Range<usize>| {
+            long.len() > short.len() && long.start <= short.start && short.end <= long.end
+        };
+        for page in self.known {
+            for name in std::iter::once(&page.name).chain(&page.aliases) {
+                let mut longer = places(words, tokens, name);
+                longer.retain(|long| over.iter().any(|short| holds(long, short)));
+                all.push(longer);
+            }
+        }
+        all.retain(|spots| !spots.is_empty());
+        all.sort_by_key(|spots| std::cmp::Reverse(spots[0].len()));
+        all
+    }
+}
+
+/// A word of a sentence, with what is joined to it: "ana@acme.example", "Ana-Belén", "O'Brien".
+struct Token {
+    at: Range<usize>,
+    key: String,
+    /// Inside a link.
+    linked: bool,
+    /// It may be part of a name: "García", and not "CEO".
+    capital: bool,
+    /// Only spaces are between it and the word before.
+    follows: bool,
+}
+
+fn tokens(text: &str) -> Vec<Token> {
+    let letter = |c: char| {
+        c.is_alphanumeric() || matches!(c, '+' | '#' | '_') || ('\u{300}'..='\u{36f}').contains(&c)
+    };
+    let joins = |c: char| matches!(c, '-' | '@' | '.' | '/' | '\'' | '\u{2019}' | '&');
+    let mut all: Vec<Token> = Vec::new();
+    let mut chars = text.char_indices().peekable();
+    while let Some((start, c)) = chars.next() {
+        if !letter(c) {
+            continue;
+        }
+        let mut end = start + c.len_utf8();
+        while let Some(&(at, c)) = chars.peek() {
+            let next = text[at + c.len_utf8()..].chars().next();
+            if !letter(c) && !(joins(c) && next.is_some_and(letter)) {
+                break;
+            }
+            end = at + c.len_utf8();
+            chars.next();
+        }
+        // "Alex's" is Alex.
+        let word = &text[start..end];
+        let own = ["'s", "\u{2019}s"]
+            .iter()
+            .find_map(|s| word.strip_suffix(s));
+        let word = own.filter(|w| !w.is_empty()).unwrap_or(word);
+        let end = start + word.len();
+        let before = &text[..start];
+        let last = all.last().map_or(0, |t| t.at.end);
+        all.push(Token {
+            at: start..end,
+            key: key(word),
+            linked: before.rfind("[[") > before.rfind("]]") && text[end..].contains("]]"),
+            capital: word.starts_with(char::is_uppercase)
+                && (word.chars().count() == 1 || word.contains(char::is_lowercase)),
+            follows: !all.is_empty() && text[last..start].trim().is_empty(),
+        });
+    }
+    all
+}
+
+/// Where a name stands in the words, whatever its case and accents, by the words it takes.
+fn places(text: &str, words: &[Token], name: &str) -> Vec<Range<usize>> {
+    let parts = tokens(name);
+    if parts.is_empty() || parts.len() > words.len() {
+        return Vec::new();
+    }
+    let between = |text: &str, all: &[Token]| {
+        let gap = |w: &[Token]| text[w[0].at.end..w[1].at.start].trim().to_owned();
+        all.windows(2).map(gap).collect::<Vec<_>>()
+    };
+    let is = |at: &Range<usize>| {
+        let here = &words[at.clone()];
+        here.iter().zip(&parts).all(|(a, b)| a.key == b.key)
+            && between(text, here) == between(name, &parts)
+    };
+    let all = (0..=words.len() - parts.len()).map(|n| n..n + parts.len());
+    all.filter(is).collect()
+}
+
+impl Known {
+    /// What a page can be called, for [`who`]; how often it is meant is the caller's to add. With no
+    /// text, or a header that cannot be read, it is known by its path, so that a name which may be
+    /// its own is asked and not somebody else's. `None` for a note of the user's.
+    pub fn of(path: &str, text: Option<&str>) -> Option<Self> {
+        let name = file(path).to_owned();
+        let Some(header) = text.and_then(|t| page::header(t).ok()) else {
+            let kind = match path.split('/').next() {
+                Some("me.md") => Kind::Me,
+                Some("organisations") => Kind::Organisation,
+                Some("contexts") => Kind::Context,
+                Some("meetings") => Kind::Meeting,
+                _ => Kind::Person,
+            };
+            let page = text.is_none_or(page::has_header);
+            return page.then(|| Self {
+                id: path.to_owned(),
+                kind,
+                name,
+                aliases: Vec::new(),
+                email: Vec::new(),
+                domains: Vec::new(),
+                uses: 0,
+            });
+        };
+        let folder = |name: &String| {
+            let folders = ["people/", "organisations/", "contexts/"];
+            folders.iter().any(|f| name.starts_with(f))
+        };
+        // An old path among them is for links only ([`super::merge::renamed`]).
+        let aliases = header.aliases.as_slice().iter().filter(|a| !folder(a));
+        let mut known = Self {
+            id: header.id.clone(),
+            kind: header.kind,
+            name,
+            aliases: aliases.cloned().collect(),
+            email: header.email.as_slice().to_vec(),
+            domains: header.domain.as_slice().to_vec(),
+            uses: 0,
+        };
+        let Some(title) = page::title(text.unwrap_or_default()) else {
+            return Some(known);
+        };
+        // The second of a name has a number in its file's only.
+        let second = known.name.rsplit_once(' ').is_some_and(|(name, number)| {
+            number.bytes().all(|b| b.is_ascii_digit()) && key(name) == key(&file_name(title))
+        });
+        if second {
+            let file = std::mem::replace(&mut known.name, title.to_owned());
+            known.aliases.push(file);
+        } else if is_name(title)
+            && !std::iter::once(&known.name)
+                .chain(&known.aliases)
+                .any(|n| key(n) == key(title))
+        {
+            known.aliases.push(title.to_owned());
+        }
+        Some(known)
+    }
+}
