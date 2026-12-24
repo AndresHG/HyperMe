@@ -425,7 +425,7 @@ local model for the agent. The door on the split path. The look of the logo. The
 - **D-4.** The door only on a scored Commands model. Rejected for now: a new answer in the split's classifier, which would have to be measured on models that already get 61 % right.
 - **D-5.** Nothing that was read travels in the link that opens a session.
 
-**Questions for the owner:** Q-1, Q-3, Q-4 and Q-5 are answered, Q-6 is a default he can veto, and Q-2 waits for the test (section 2).
+**Questions for the owner:** Q-1, Q-4 and Q-5 are answered; Q-3 was told with the plan before his go-ahead; Q-6 is a default he can veto; and Q-2 waits for the test (section 2).
 
 ### Architect's pass, 24 December 2026: CHANGE FIRST
 
