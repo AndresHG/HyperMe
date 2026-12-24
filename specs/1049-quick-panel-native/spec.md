@@ -177,7 +177,8 @@ rest follows spec 391 as cited.
   R-14.
 - **Open:** a 180 ms spring, scaling from 0.94 to 1 from the corner nearest Hyper, with a fade that
   ends at 120 ms. Content is in the first frame: the spring never runs before the content (R-32).
-  *(#1243)* The fade starts at 1 %, with Reduce motion too: from 0 the opening was not drawn.
+  *(#1243)* The fade starts at 1 %, as from 0 the spring was not drawn; with Reduce motion too, so
+  both start alike.
   Hyper turns to the panel and presents it (R-54).
 - **Close** *(new numbers inside spec 391's 180 ms family)*: 140 ms ease-in, scaling to 0.96, with
   a fade. It closes on everything R-26 lists **except the start of a drag** (section 5.2).
