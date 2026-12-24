@@ -64,6 +64,37 @@ impl OneOrMany {
     }
 }
 
+/// The lines of a fact that is to go and that are on a page outside the parts HyperMe writes in:
+/// under another heading, further in, or in a block of code.
+pub fn line_still_on<'a>(text: &'a str, edit: &LineEdit) -> Vec<&'a str> {
+    let id = format!("^{}", edit.fact);
+    let has = |l: &&str| edit.to.is_none() && l.split_whitespace().any(|w| w == id);
+    text.lines().filter(has).map(str::trim).collect()
+}
+
+/// The lines of a text that is to go and was not found whole, each once. They are looked for below
+/// its heading; without it, one of the user's own with the same words is among them, since they
+/// cannot be told apart.
+pub fn part_still_on<'a>(text: &'a str, edit: &PartEdit) -> Vec<&'a str> {
+    let (Part::End, Some(from), None) = (&edit.part, &edit.from, &edit.to) else {
+        return Vec::new();
+    };
+    let was: Vec<_> = from
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .collect();
+    let now: Vec<_> = text.lines().map(str::trim).collect();
+    let start = now.iter().rposition(|l| was.first() == Some(l));
+    let mut still = Vec::new();
+    for line in &now[start.unwrap_or(0)..] {
+        if was.contains(line) && !still.contains(line) {
+            still.push(*line);
+        }
+    }
+    still
+}
+
 /// The header cannot be read, so nothing is written to the page (R-4). Says no word of the page.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BrokenHeader;

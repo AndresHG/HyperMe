@@ -145,6 +145,15 @@ pub struct Done {
     /// since, deleted or locked the page, or has one of their own at a new page's name. Theirs
     /// stays, that part of the change is not saved, and the caller says so.
     pub left: Vec<String>,
+    /// Lines the change was to take away and that are still on their page, where the user moved or
+    /// edited them. They stay, and the caller says which: an undone merge has them on both pages.
+    pub stayed: Vec<Stayed>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Stayed {
+    pub path: String,
+    pub line: String,
 }
 
 enum Wrote {
@@ -468,7 +477,7 @@ impl<D: Disk> KnowledgeStore<D> {
             let wrote = if homeless {
                 Wrote::Left
             } else {
-                self.write_edit(edit).map_err(open)?
+                self.write_edit(edit, &mut done.stayed).map_err(open)?
             };
             done.note(edit.path(), wrote);
         }
@@ -535,7 +544,11 @@ impl<D: Disk> KnowledgeStore<D> {
         }
     }
 
-    fn write_edit(&mut self, edit: Edit<'_>) -> Result<Wrote, StoreError> {
+    fn write_edit(
+        &mut self,
+        edit: Edit<'_>,
+        stayed: &mut Vec<Stayed>,
+    ) -> Result<Wrote, StoreError> {
         loop {
             let (path, text) = match self.find(edit.page(), edit.path()) {
                 Ok(found) => found,
@@ -547,7 +560,13 @@ impl<D: Disk> KnowledgeStore<D> {
             };
             let new = match edit.apply(&text) {
                 Ok(Applied::Changed(new)) => new,
-                Ok(Applied::Already) => return Ok(Wrote::Already),
+                Ok(Applied::Already) => {
+                    stayed.extend(edit.still_on(&text).into_iter().map(|line| Stayed {
+                        path: path.clone(),
+                        line: line.to_owned(),
+                    }));
+                    return Ok(Wrote::Already);
+                }
                 Ok(Applied::Theirs | Applied::Hidden) | Err(_) => return Ok(Wrote::Left),
             };
             let Ok(file) = self.checked(&path) else {
@@ -724,6 +743,13 @@ impl<'a> Edit<'a> {
         match self {
             Self::Line(edit) => page::apply(text, &edit.edit),
             Self::Part(edit) => page::apply_part(text, &edit.edit),
+        }
+    }
+
+    fn still_on(self, text: &str) -> Vec<&str> {
+        match self {
+            Self::Line(edit) => page::line_still_on(text, &edit.edit),
+            Self::Part(edit) => page::part_still_on(text, &edit.edit),
         }
     }
 }

@@ -913,3 +913,86 @@ fn a_duplicated_page_file() {
     assert!(store.read(TWIN).unwrap().contains("- one ^fnew000001"));
     assert!(store.read(copy).unwrap().contains("- two ^fnew000002"));
 }
+
+/// AC-10, R-22: what an undone merge leaves on the page, since the user moved or edited it, is said
+/// line by line; with nothing left, nothing is said.
+#[test]
+fn an_undo_says_what_stayed() {
+    let gone = "---\nid: g\ntype: person\n---\n# Gone\n\nMet in Lisbon.\nLikes tea.\n\n## Now\n- b two ^fbbbbbbbbb\n";
+    let two = "- b two ^fbbbbbbbbb";
+    let from = "\n## From Gone\n";
+    for (n, (was, now, stayed)) in [
+        ("", "", vec![]),
+        // Under another heading, further in, or in a block of code: the fact is on both pages.
+        (two, "## Mine\n- b two ^fbbbbbbbbb", vec![two]),
+        (
+            two,
+            "- mine\n  - b two ^fbbbbbbbbb",
+            vec!["- b two ^fbbbbbbbbb"],
+        ),
+        // The text of the other page, with a word changed, a line typed in it, or its heading gone.
+        ("Lisbon", "Porto", vec!["## From Gone", "Likes tea."]),
+        (
+            "Lisbon.\n",
+            "Lisbon.\nmine\n",
+            vec!["## From Gone", "Met in Lisbon.", "Likes tea."],
+        ),
+        (from, "\n", vec!["Likes tea.", "Met in Lisbon."]),
+        // A smaller heading moves nothing.
+        (two, "### Mine\n- b two ^fbbbbbbbbb", vec![]),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let root = folder(&format!("stayed-{n}"));
+        // The kept page has one of those lines as its own, which is no news.
+        let keep = page("alex", "person", OLD) + "\n## Notes\nLikes tea.\n";
+        std::fs::write(root.join(ALEX), &keep).unwrap();
+        std::fs::write(root.join("people/Gone.md"), gone).unwrap();
+        let mut store = KnowledgeStore::new(&root, "this-mac");
+        let on = |id, path, text| Page { id, path, text };
+        let gone = on("g", "people/Gone.md", gone);
+        let merged = merge(on("alex", ALEX, &keep), gone, "c1", "").unwrap();
+        assert!(store.commit(&merged).unwrap().stayed.is_empty());
+        let one = store.read(ALEX).unwrap();
+        assert!(one.contains(was), "{one}");
+        std::fs::write(root.join(ALEX), one.replacen(was, now, 1)).unwrap();
+
+        let done = store.commit(&undo(&merged, "c2", "")).unwrap();
+        let said: Vec<_> = done.stayed.iter().map(|s| s.line.as_str()).collect();
+        assert_eq!(said, stayed, "{now}");
+        assert!(done.stayed.iter().all(|s| s.path == ALEX) && done.left.is_empty());
+        if now == was {
+            assert_eq!(store.read(ALEX).unwrap(), keep);
+        }
+    }
+}
+
+/// AC-7: the same of any change undone: the line of a told fact the user moved to their own part.
+#[test]
+fn an_undone_fact_under_notes_is_said() {
+    let root = folder("stayed-told");
+    let mut store = KnowledgeStore::new(&root, "this-mac");
+    let told = "- buys in March ^f0q7r4c9ze";
+    let one = Change {
+        id: "c1".into(),
+        edits: vec![edit("acme", ACME, "f0q7r4c9ze", None, now(told))],
+        ..Change::default()
+    };
+    store.commit(&one).unwrap();
+    // What a change puts there, and finds there already, has not stayed.
+    let again = Change {
+        id: "c9".into(),
+        ..one.clone()
+    };
+    assert!(store.commit(&again).unwrap().stayed.is_empty());
+    let text = store.read(ACME).unwrap();
+    std::fs::write(
+        root.join(ACME),
+        text.replace(told, &format!("\n## Notes\n{told}")),
+    )
+    .unwrap();
+    let done = store.commit(&undo(&one, "c2", "")).unwrap();
+    assert_eq!(done.stayed.len(), 1);
+    assert_eq!(done.stayed[0].line, told);
+}
