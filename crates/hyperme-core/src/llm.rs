@@ -101,7 +101,9 @@ pub struct Request<'a> {
     /// Ask for the answer's reasoning items in a form a later request can pass back (Responses'
     /// `include: ["reasoning.encrypted_content"]`, R-14): only a tool loop needs them, Chat's
     /// and email's. Cleanup, the classifier and stage 3 ask none, so a model without reasoning
-    /// is never sent it (issue #641).
+    /// is never sent it (issue #641). With tools offered it also marks the request as a round of
+    /// a tool loop, which turns on prompt caching where it must be asked for and a write costs
+    /// more (Anthropic; spec 922, R-46).
     pub pass_back_reasoning: bool,
     /// What the request is for, as a network error names it: "cleanup" or "tasks".
     pub role: &'static str,

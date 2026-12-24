@@ -641,7 +641,7 @@ mod prompt_caching {
 
     /// AC-41: the cached and written counts are read back on each protocol, streamed and whole,
     /// and `input` is the whole prompt: 125 tokens, 100 of them read from the cache and 20
-    /// written to it. Anthropic counts those apart from `input_tokens`, and a stream repeats its
+    /// written to it. Anthropic counts those apart from `input_tokens`, and a stream may repeat its
     /// running counts in `message_delta`; OpenAI's APIs count them inside.
     #[tokio::test]
     async fn the_cached_count_is_read_back() {
@@ -682,6 +682,18 @@ mod prompt_caching {
                     json!({"type": "message_start", "message": {"usage": messages}}),
                     json!({"type": "message_delta", "delta": {"stop_reason": "end_turn"},
                         "usage": messages}),
+                    json!({"type": "message_stop"}),
+                ]),
+            ),
+            // The docs' own stream: `message_delta` carries the output alone, and the counts of
+            // `message_start` stand.
+            (
+                Kind::Messages,
+                true,
+                sse(&[
+                    json!({"type": "message_start", "message": {"usage": messages}}),
+                    json!({"type": "message_delta", "delta": {"stop_reason": "end_turn"},
+                        "usage": {"output_tokens": 3}}),
                     json!({"type": "message_stop"}),
                 ]),
             ),

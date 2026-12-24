@@ -240,7 +240,8 @@ will own both rules; until it says them, this is the only text, and until the ow
   ceiling and that automatic top-up is off; if they run out, the Claude setups stop.
 - **R-45.** The model is set apart from Commands and Chat (`[models.agent]`), and marked as fit after a run under the note's section 6.2.
 - **R-46.** Prompt caching is used where the provider has it, and `Usage` counts cached tokens.
-- **R-47.** A request that reaches 25 US cents by the catalogue's prices ends as in R-9.
+- **R-47.** A request that reaches 25 US cents by the catalogue's prices ends as in R-9. The price counts cached and cache-written tokens at their own rates; today those counts
+  stop in the provider layer (`llm/mod.rs`), so the slice that builds this limit carries them up.
 - **R-48.** One switch, "Let Hyper work things out", turns all of it off; then everything is as today. It is off by default until the gate has passed; he turns it on for the gate's week.
 
 ## 6. Acceptance criteria
@@ -341,10 +342,10 @@ Each is one pull request that leaves the app working, behind the switch.
 | # | Slice | Proves | Must exist first |
 | --- | --- | --- | --- |
 | 1 | **One task from end to end: a question about his calendar**, spoken or typed, answered on the card. Three pull requests, in [tasks.md](tasks.md) | AC-1 to 5, 9, 11 to 16, 18, 22 | – |
-| C | Prompt caching in the provider layer (Chat and mail gain too) | AC-41 | – |
+| C | Prompt caching in the provider layer (Chat gains too, when it offers tools; mail offers none, so on Anthropic it gains nothing) | AC-41 | – |
 | 2 | The label with the web and unlabelled tools, and the hand-over decision, in the core only | AC-6, 8 | 1 |
 | S | The outgoing check, taken out of the deep runs' `Seen` and shared | AC-7 | 2; the deep-run policy merged ([PR 1314](https://github.com/AndresHG/hyperme/pull/1314)) |
-| 3 | The bench. First stages A and B, whose ten requests read only a stand-in calendar; then C and D | AC-10, AC-40, AC-44 | 1 and C for A and B; 2 and S too for C and D; his yes to each cost |
+| 3 | The bench. First stages A and B, whose ten requests read only a stand-in calendar; then C and D. It compares marking the whole prompt for the cache with marking only the tools and the system text: in Chat's three rounds, what the second one writes is never read | AC-10, AC-40, AC-44 | 1 and C for A and B; 2 and S too for C and D; his yes to each cost |
 | 4, 5 | Joined to slice 1; the numbers stay free so the others hold | | |
 | 6 | Answers from mail and to-dos, and the outgoing check in use | AC-17, 19 to 21; 16 again | 1, S |
 | 7 | One change on a card: to-do, event, draft, with the values it found | AC-23 to 29 | 6 |
