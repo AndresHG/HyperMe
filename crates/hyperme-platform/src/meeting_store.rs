@@ -231,7 +231,8 @@ fn older_words(tx: &Transaction<'_>, id: &MeetingId, steps: &[Step]) -> rusqlite
     Ok(())
 }
 
-/// Whether a run may still save. When the meeting changed under it, its step waits again.
+/// Whether a run may still save. When the meeting changed under it, its step waits again, or has
+/// failed when it came from a press.
 fn may_save(tx: &Transaction<'_>, run: &Run) -> rusqlite::Result<Saved> {
     let now: Option<u32> = tx
         .query_row(
@@ -245,8 +246,18 @@ fn may_save(tx: &Transaction<'_>, run: &Run) -> rusqlite::Result<Saved> {
         None => Saved::No,
         Some(revision) if revision == run.revision => Saved::Yes,
         Some(_) => {
-            set_state(tx, run, StepState::Waiting)?;
-            Saved::WaitsAgain
+            let by_itself = tx.query_row(
+                "SELECT by_itself FROM meeting_step WHERE meeting = ?1 AND step = ?2",
+                params![run.meeting.0, step_text(run.step)],
+                |r| r.get(0),
+            )?;
+            if by_itself {
+                set_state(tx, run, StepState::Waiting)?;
+                Saved::WaitsAgain
+            } else {
+                set_state(tx, run, StepState::Failed)?;
+                Saved::No
+            }
         }
     })
 }
@@ -306,7 +317,8 @@ fn sweep(db: &Connection) -> Result<(), Error> {
 
 impl SqliteMeetingStore {
     /// Opens the meetings of the to-dos' database, with their sound under `sound`. Once, at
-    /// launch: a step that was running is written down as cut off, and a deletion that was cut
+    /// launch: a step that was running is written down as cut off, or failed when it came from a
+    /// press, and a deletion that was cut
     /// short is finished. When that cannot be, the meetings open all the same, and the next launch
     /// tries again.
     pub fn open(tasks: Arc<SqliteTaskStore>, sound: PathBuf) -> Result<Self, Error> {
@@ -316,7 +328,8 @@ impl SqliteMeetingStore {
             db.execute_batch("PRAGMA secure_delete = ON")
                 .map_err(failed)?;
             db.execute(
-                "UPDATE meeting_step SET state = 'cut_off' WHERE state = 'running'",
+                "UPDATE meeting_step SET state = iif(by_itself, 'cut_off', 'failed')
+                 WHERE state = 'running'",
                 [],
             )
             .map_err(failed)?;
@@ -400,7 +413,7 @@ fn service_in(row: &Row<'_>) -> rusqlite::Result<Option<Service>> {
 }
 
 impl MeetingStore for SqliteMeetingStore {
-    fn create(&self, meeting: &NewMeeting) -> Result<MeetingId, Error> {
+    fn create(&self, meeting: &NewMeeting, by_themselves: &[Step]) -> Result<MeetingId, Error> {
         self.write(|tx| {
             loop {
                 let id: String =
@@ -423,6 +436,13 @@ impl MeetingStore for SqliteMeetingStore {
                     ],
                 )?;
                 if new == 1 {
+                    for step in by_themselves {
+                        tx.execute(
+                            "INSERT INTO meeting_step (meeting, step, state, by_itself)
+                             VALUES (?1, ?2, 'waiting', 1)",
+                            params![id, step_text(*step)],
+                        )?;
+                    }
                     return Ok(MeetingId(id));
                 }
             }
@@ -467,6 +487,32 @@ impl MeetingStore for SqliteMeetingStore {
             )
             .optional()
             .map_err(failed)
+    }
+
+    fn set_by_itself(&self, id: &MeetingId, step: Step, on: bool) -> Result<bool, Error> {
+        self.write(|tx| {
+            let step = step_text(step);
+            if on {
+                return Ok(tx.execute(
+                    "INSERT INTO meeting_step (meeting, step, state, by_itself)
+                     SELECT id, ?2, 'waiting', 1 FROM meeting WHERE id = ?1 AND ended_ms IS NULL
+                     ON CONFLICT DO NOTHING",
+                    params![id.0, step],
+                )? == 1);
+            }
+            let waited = tx.execute(
+                "DELETE FROM meeting_step
+                 WHERE meeting = ?1 AND step = ?2 AND by_itself AND state = 'waiting' AND run = 0",
+                params![id.0, step],
+            )?;
+            let ran = tx.execute(
+                "UPDATE meeting_step SET by_itself = 0,
+                     state = iif(state IN ('waiting', 'cut_off'), 'failed', state)
+                 WHERE meeting = ?1 AND step = ?2 AND by_itself",
+                params![id.0, step],
+            )?;
+            Ok(waited + ran == 1)
+        })
     }
 
     fn wait(&self, id: &MeetingId, step: Step) -> Result<(), Error> {
@@ -520,7 +566,7 @@ impl MeetingStore for SqliteMeetingStore {
         let db = self.tasks.db();
         let mut lines = db
             .prepare(
-                "SELECT step, state, service, model, from_older_words, left_out
+                "SELECT step, state, service, model, from_older_words, left_out, by_itself
                  FROM meeting_step WHERE meeting = ?1",
             )
             .and_then(|mut found| {
@@ -533,6 +579,7 @@ impl MeetingStore for SqliteMeetingStore {
                             model: r.get(3)?,
                             from_older_words: r.get(4)?,
                             left_out: r.get(5)?,
+                            by_itself: r.get(6)?,
                         })
                     })?
                     .collect::<rusqlite::Result<Vec<_>>>()
