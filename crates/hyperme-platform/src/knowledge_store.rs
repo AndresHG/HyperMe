@@ -10,7 +10,7 @@ use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader, Read as _, Seek as _, SeekFrom, Write as _};
 use std::path::{Component, Path, PathBuf};
 
-use hyperme_core::knowledge::change::{Change, NewPage, PageEdit, PagePart, Struck};
+use hyperme_core::knowledge::change::{Change, Detail, NewPage, PageEdit, PagePart, Struck};
 use hyperme_core::knowledge::copies::{self, Names};
 use hyperme_core::knowledge::fact::{self, Page};
 use hyperme_core::knowledge::merge;
@@ -464,10 +464,20 @@ impl<D: Disk> KnowledgeStore<D> {
         id: &str,
         at: &str,
     ) -> Result<Option<Done>, StoreError> {
-        let change = self.change(change)?;
-        let Some(part) = change.and_then(|change| fact::only(&change, fact)) else {
+        let (mut part, mut ended) = (None, Vec::new());
+        self.each_change(|one| {
+            // The user's key on "Replaces: …" is a change of its own, after the fact came in.
+            let ends = |d: &Detail| d.fact == fact && d.said.is_empty() && d.against.is_some();
+            if one.id == change {
+                part = fact::only(&one, fact);
+            } else if one.details.iter().any(ends) {
+                ended.extend(one.edits);
+            }
+        })?;
+        let Some(mut part) = part else {
             return Ok(None);
         };
+        part.edits.extend(ended);
         let back = Change {
             // The rest of that change stands.
             undoes: None,

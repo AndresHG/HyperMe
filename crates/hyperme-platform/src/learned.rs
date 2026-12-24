@@ -6,7 +6,7 @@
 //! The log says when and from where a fact came; its page says what is true of it now. A fact that is
 //! on no page any more, taken back or deleted by the user, is not listed.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use hyperme_core::knowledge::change::{Change, Detail, From, How, Open};
 use hyperme_core::knowledge::copies::{shown, spread};
@@ -15,7 +15,7 @@ use hyperme_core::knowledge::page::{self, Section};
 use hyperme_core::knowledge::telling::Stamp;
 
 use crate::knowledge_store::{Disk, KnowledgeStore, StoreError};
-use crate::remembering::{Moment, Why, commit, with};
+use crate::remembering::{Moment, Why, commit, file, with};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum State {
@@ -62,7 +62,7 @@ impl std::fmt::Debug for Row {
 }
 
 /// Where a name in the words leads, and why (R-21).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Link {
     pub said: String,
     /// The whole name of the page, and its id.
@@ -150,7 +150,11 @@ pub fn list<D: Disk>(store: &KnowledgeStore<D>) -> Result<Vec<Row>, Why> {
                 at,
             })
         };
-        born.into_iter().rev().filter_map(row).collect()
+        // One whose page was locked came in twice: the last time is the one on its page.
+        let mut seen = HashSet::new();
+        let last = born.into_iter().rev();
+        let last = last.filter(|(_, _, detail)| seen.insert(detail.fact.clone()));
+        last.filter_map(row).collect()
     })
 }
 
@@ -163,10 +167,11 @@ pub fn undo<D: Disk>(
 ) -> Result<Vec<String>, Why> {
     let id = now.id(&format!("undo {}", row.fact));
     match store.undo_fact(&row.change, &row.fact, &id, now.at) {
-        Ok(Some(done)) => Ok(done.left),
+        Ok(Some(done)) => Ok(done.left.iter().map(|path| file(path)).collect()),
         Ok(None) => Err(gone()),
-        // It is in the log, and gets to its page when the folder is opened the next time.
-        Err(StoreError::Unfinished(_)) => Ok(Vec::new()),
+        Err(StoreError::Unfinished(_)) => {
+            Err(Why::Other("Not finished: press Undo again".to_owned()))
+        }
         Err(other) => Err(other.into()),
     }
 }

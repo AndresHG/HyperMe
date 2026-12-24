@@ -361,8 +361,8 @@ pub fn strike(fact: &Fact, page: Page<'_>, today: &str, id: &str, at: &str) -> C
 }
 
 /// The part of a change that is one of its facts, with the one that fact ended: a read saves many
-/// at once, and one can be taken back alone (R-14). [`put`] ends a fact just before the one that
-/// replaces it, which is how the two are known here. `None` when the change did not bring it.
+/// at once, and one can be taken back alone (R-14). [`put`] ends a learned fact just before the one
+/// that replaces it, which is how the two are known here; one the user replaced is a later change. `None` when the change did not bring it.
 pub fn only(change: &Change, fact: &str) -> Option<Change> {
     let is_now =
         |placed: &Option<Placed>| placed.as_ref().is_some_and(|p| p.section == Section::Now);

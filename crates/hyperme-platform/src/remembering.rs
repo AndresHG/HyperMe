@@ -6,7 +6,7 @@
 use std::io::ErrorKind;
 use std::path::Path;
 
-use hyperme_core::knowledge::change::{Change, NewPage};
+use hyperme_core::knowledge::change::{Change, Detail, NewPage};
 use hyperme_core::knowledge::copies::shown;
 use hyperme_core::knowledge::fact::{Fact, fingerprint};
 use hyperme_core::knowledge::merge::NoPage;
@@ -52,6 +52,8 @@ pub enum Answer {
 /// What the card shows of a fact that was saved.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Shown {
+    /// The id of the fact.
+    pub fact: String,
     pub words: String,
     /// The name of its page, and its id.
     pub page: (String, String),
@@ -310,6 +312,7 @@ pub fn save<D: Disk>(
     let (left, later) = commit(store, &change)?;
     Ok(Shown {
         words: shown(&fact.words),
+        fact: fact.id,
         page: (name, page),
         private: fact.private,
         may_replace,
@@ -335,7 +338,14 @@ pub fn replace<D: Disk>(
         today: now.today,
     };
     let change = with(store, |folder| folder.ends(&old, &shown.page.1, stamp))?;
-    let (left, later) = commit(store, &change.ok_or(Why::Edited)?)?;
+    let mut change = change.ok_or(Why::Edited)?;
+    // Which fact ended it: Learned takes the two back together (R-14).
+    change.details.push(Detail {
+        fact: shown.fact.clone(),
+        against: Some(old.id.clone()),
+        ..Detail::default()
+    });
+    let (left, later) = commit(store, &change)?;
     shown.may_replace.clear();
     shown.replaced = Some(hyperme_core::knowledge::copies::shown(&old.words));
     shown.left.extend(left);
@@ -397,7 +407,7 @@ pub(crate) fn with<D: Disk, T>(
 }
 
 /// A page's name as its file has it.
-fn file(path: &str) -> String {
+pub(crate) fn file(path: &str) -> String {
     let file = Path::new(path).file_stem().unwrap_or_default();
     file.to_string_lossy().into_owned()
 }

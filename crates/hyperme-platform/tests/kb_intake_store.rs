@@ -778,6 +778,26 @@ fn learned_takes_one_back() {
     }
 }
 
+/// R-75: after one fact was taken back alone, undoing its whole read takes the rest and brings back
+/// nothing twice.
+#[test]
+fn learned_then_the_whole_read() {
+    let home = after_a_read();
+    let row = learned::list(&home.folder()).unwrap().remove(1);
+    learned::undo(&mut home.folder(), &row, LATER).unwrap();
+    let read = &row.source.as_ref().unwrap().read;
+    let at = "2026-03-04T10:00:03.5Z";
+    let undone = home
+        .store()
+        .undo_read(&mut home.folder(), read, at)
+        .unwrap();
+    assert_eq!(undone, Undone::default());
+    assert_eq!(learned::list(&home.folder()).unwrap().len(), 0);
+    let ana = home.page("people/Ana Ruiz.md");
+    assert_eq!(ana.matches("is there").count(), 1, "{ana}");
+    assert!(page_now(&ana).contains("is there"), "{ana}");
+}
+
 /// R-14: a line edited since is not taken back.
 #[test]
 fn learned_leaves_an_edit() {
