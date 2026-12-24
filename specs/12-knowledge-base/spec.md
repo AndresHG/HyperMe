@@ -82,9 +82,12 @@ gets nothing (R-50).
 ### Facts
 
 - R-9. Every fact shall have a random id of ten characters, a home page, a kind, the date it was learned,
-  its source and the source's exact words.
+  its source and the source's exact words. The log keeps the day and the words. The date in brackets in the line is
+  since when it is true, or the day it was said, and nothing else; a day the fact speaks of, a deadline, has a mark of its own.
 - R-10. When a fact concerns more than one page, code shall show the same line, with the same id, on each. A
-  person who was only in the room is not one of them.
+  person who was only in the room is not one of them. **The links are written when the fact is saved**: the call
+  that returns the sentence also returns the other names in it, R-20 settles each, and code writes
+  `[[File name|as said]]`. When two fit, R-21 holds.
 - R-11. When a newer source replaces a fact, the older one shall move to History with its end date. Code
   shall end a fact only if it was offered to the model, is still current, has the same subject and comes
   from an older source. Otherwise both stay current, marked "may replace", and Learned shows them together.
@@ -135,7 +138,9 @@ gets nothing (R-50).
 - R-21. When two still fit after that, HyperMe shall ask if the user is there, and otherwise keep the fact
   waiting with both names. A name that only sounds alike is a suggestion, never a link.
 - R-22. A new person or company, a merge and a new typed relation shall wait for the user's yes on a card
-  (E-4, V-9), also when they come from "Hyper, remember". A merge shall be undoable.
+  (E-4, V-9), also when they come from "Hyper, remember". A merge shall be undoable. The only typed relation is a
+  `#role` fact with a link. A new page shall never take a name that is a file name or another name of any page, and
+  a page renamed by hand shall keep its old name as another name, so that a link never comes to lead to somebody else.
 - R-23. The names of approved people and companies shall go to the dictionary (E-7), kept apart from the words
   the user added, and leave it when the page is deleted or forgotten. At most 50, the most recently used,
   shall go into any one request, and adding them shall never make the user's own words drop out.
@@ -145,7 +150,8 @@ gets nothing (R-50).
 - R-24. When the user says "Hyper, remember …", the command's own model call shall return the sentence, whom
   it is about, its kind, its date, whether it is sensitive, and search words in the other language. The sentence is written
   in the language chosen in Settings for facts. HyperMe
-  shall make no second call, and show the saved line, its page and Undo.
+  shall make no second call, and show the saved line, its page and Undo. A commitment is saved on the page of whoever
+  owes it: the person, the company, or `me.md`. It is open while it is under Now without `[x]`.
 - R-25. When the sentence names nobody known, or two that fit, HyperMe shall show a card: create, pick, or keep
   it on `me.md`. It shall save nothing until the user chooses.
 - R-26. A fact shall be marked private when it is sensitive (health, a person's money, beliefs, private life)

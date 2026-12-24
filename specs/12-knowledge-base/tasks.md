@@ -215,6 +215,35 @@ reading of pages, plan of a change, log and recovery, used as they are. No new c
   undone, a fact that is edited gets its lines again.
 - **Slice 1 still does this at home**: indented notes under a fact stay when it is struck, and are then under the one above (its step 7).
 
+## Before slice 3: does it hold as things and relations?
+
+The architect's check of 24 December 2026, in a clean context: **the model holds, with four rules to add first.** Person, organisation, context and
+meeting are enough. A fact's home page is its subject, its words say the relation, its links are the other ends. No graph database, no embeddings, no new
+kinds. The source is the files **and the log**: the day a fact was learned and its exact words are only in the log.
+
+| Question it must answer fast | What answers it |
+| --- | --- |
+| Current facts of X; what X and Y share | Home page and links, under Now. Needs rule 1 |
+| What is open with X, and who owes it; what is due | Commitments under Now without `[x]`; the home page owes. Needs rules 2 and 3 |
+| Who is or was on Y | `#role` facts that link Y, with their dates |
+| What changed since a day; what we believed in October | The log's days and the dates in the line |
+| Where it came from | The link of a meeting, `told`, the log. Mail needs a field in the log |
+
+**A graph can be drawn later from the index with no change to the files**: pages are the points, facts the lines. Role, "owes" and "came from" have a name; the
+others show the fact's own sentence. An untyped link is enough.
+
+**To do before slice 3**, since a fact saved without them cannot be put right later without guessing:
+
+1. **Links are written when a fact is saved.** Today "remember that Alex runs the Acme pilot" is saved with no `[[ ]]`, so it is on Alex's page only and slice 2 has nothing to follow.
+   The same call also returns the other names; `who` settles them; code writes `[[File name|as said]]`; a tie asks.
+2. **The date in brackets means one thing: since when, or said on.** A day the fact speaks of, such as a deadline, gets a mark of its own, the same in both languages.
+   Today `remember` puts a deadline in the brackets, and it reads as true from that day on.
+3. **A commitment is at home with whoever owes it**: the person, the company or the user. It is open while it is under Now without `[x]`.
+4. **A name keeps leading to the same page.** A new page never takes a name that is a file name or another name of any page, and a page renamed by hand keeps its old name as another name.
+
+**Later, with no change to folders:** the index keeps home, mention and source apart. Before slice 5 the log gains the kind and id of the source, what a fact replaced, and why a
+name was linked; the form of a meeting's page is written then. Run by the architect on six invented pages with a small copy of the rules in Python, not with the Rust code.
+
 ## What can stop it
 
 - **AC-13 needs a real model** (100 invented sentences). It is a paid run, so it waits for the owner's word. Until
