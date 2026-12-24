@@ -22,8 +22,8 @@ pub struct Plan {
     pub words: String,
     /// The name of its page.
     pub page: String,
-    /// Other pages that have its line.
-    pub also_on: Vec<String>,
+    /// Its other lines, each with what it says: the user may have written in one.
+    pub also_on: Vec<Stay>,
     /// How often the same was saved before and taken back.
     pub before: usize,
     /// Facts that stay and lose their source's words or title, by their words.
@@ -42,6 +42,7 @@ pub struct Plan {
     cut: Vec<(String, Checked)>,
 }
 
+/// Words, and where they are.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Stay {
     /// The page, or where else.
@@ -146,12 +147,17 @@ pub fn look<D: Disk>(
                 return Err(stop("has notes of yours under it"));
             }
             forgot.lines.push(Mark::of(&id, &placed));
-            lines.extend(Fact::read(&placed.line));
-            if placed.section == Section::Others {
-                also_on.push(name.clone());
-            } else if home.is_none() {
-                home = Some((id.clone(), name.clone(), Fact::read(&placed.line)));
+            let read = Fact::read(&placed.line);
+            if placed.section != Section::Others && home.is_none() {
+                home = Some((id.clone(), name.clone(), read.clone()));
+            } else {
+                let words = read.as_ref().map(|f| one_line(&f.words));
+                also_on.push(Stay {
+                    place: name.clone(),
+                    words: words.unwrap_or_else(|| placed.line.clone()),
+                });
             }
+            lines.extend(read);
         }
         if page::names_fact(&forgot.without(&text), fact) {
             return Err(stop("has it where HyperMe does not read facts"));
@@ -169,17 +175,30 @@ pub fn look<D: Disk>(
     let prints = known.prints();
     let here: HashSet<&str> = pages.iter().map(|(id, _, _)| id.as_str()).collect();
     let edits = || changes.iter().flat_map(|change| &change.edits);
-    let own = || edits().filter(|e| e.edit.fact == fact);
+    let at_home = |e: &&PageEdit| {
+        let mut places = e.edit.from.iter().chain(&e.edit.to);
+        places.any(|p| p.section != Section::Others)
+    };
+    let own = || edits().filter(|e| e.edit.fact == fact).filter(at_home);
     let whom: HashSet<&str> = own().map(|e| e.page.as_str()).chain([&*home]).collect();
+    // Pages that are not in the folder now. One that a merge took away is not missed.
+    let merged = changes.iter().flat_map(|change| &change.gone_pages);
+    let merged: HashSet<_> = merged
+        .filter_map(|gone| Some(page::header(&gone.text).ok()?.id))
+        .collect();
+    let away = |e: &&PageEdit| !here.contains(e.page.as_str()) && !merged.contains(&e.page);
 
-    // The same of the same one, on no page any more.
+    // The same of the same one, on no page any more: neither here nor on one that may come back.
     let says_it = |e: &&PageEdit| {
         let lines = e.edit.from.iter().chain(&e.edit.to);
         let mut said = lines.filter_map(|p| Fact::read(&p.line));
         whom.contains(e.page.as_str()) && said.any(|f| prints.contains(&f.fingerprint()))
     };
-    for edit in edits().filter(says_it) {
+    for edit in edits().filter(at_home).filter(says_it) {
         let id = &edit.edit.fact;
+        if edits().filter(|e| e.edit.fact == *id).any(|e| away(&e)) {
+            continue;
+        }
         let there = |(_, _, text): &(String, String, String)| page::names_fact(text, id);
         if !forgot.has(id) && !pages.iter().any(there) {
             forgot.before.push(id.clone());
@@ -191,7 +210,7 @@ pub fn look<D: Disk>(
     let words = known.words();
 
     // What other facts came with.
-    let mut sources = Vec::new();
+    let (mut said_by, mut titles, mut sources) = (Vec::new(), Vec::new(), Vec::new());
     for change in &changes {
         for detail in change.details.iter().filter(|d| !forgot.has(&d.fact)) {
             let came = || Came {
@@ -202,16 +221,18 @@ pub fn look<D: Disk>(
             let said = words.are_in(&detail.said) || known.is_passage(&detail.said, source);
             let title = source.is_some_and(|s| words.are_in(&s.title));
             if said {
-                forgot.said.push(came());
+                said_by.push(came());
             }
             if title {
-                forgot.titles.push(came());
+                titles.push(came());
             }
             if said || title {
                 sources.push(as_it_is(&detail.fact, &pages, &changes));
             }
         }
     }
+
+    (forgot.said, forgot.titles) = (said_by, titles);
 
     // What waits.
     let (mut refused, mut cut, mut stays) = (Vec::new(), Vec::new(), Vec::new());
@@ -251,17 +272,9 @@ pub fn look<D: Disk>(
     for change in &changes {
         let left = forgot.cut(change);
         let left = serde_json::to_value(left.as_ref().unwrap_or(change));
-        let mut lines = words.lines_of(&left.map_err(broken)?);
-        lines.retain(|line| !stays.iter().any(|s| same(&s.words, line)));
-        stay(&mut stays, LOG, lines);
+        stay(&mut stays, LOG, words.lines_of(&left.map_err(broken)?));
     }
 
-    // Pages that a merge took away are not missed.
-    let merged = changes.iter().flat_map(|change| &change.gone_pages);
-    let merged: HashSet<_> = merged
-        .filter_map(|gone| Some(page::header(&gone.text).ok()?.id))
-        .collect();
-    let away = |e: &&PageEdit| !here.contains(e.page.as_str()) && !merged.contains(&e.page);
     let mut missing: Vec<_> = edits()
         .filter(|e| forgot.has(&e.edit.fact))
         .filter(away)
@@ -269,7 +282,8 @@ pub fn look<D: Disk>(
         .collect();
     missing.sort();
     missing.dedup();
-    sources.dedup();
+    let mut seen = HashSet::new();
+    sources.retain(|words: &String| seen.insert(words.clone()));
 
     let mut struck: Vec<_> = prints
         .into_iter()
@@ -280,7 +294,7 @@ pub fn look<D: Disk>(
         .collect();
     struck.sort_by(|a, b| a.words.cmp(&b.words));
     Ok(Plan {
-        words: shown(&current.words).trim_matches('~').to_owned(),
+        words: one_line(&current.words),
         page,
         also_on,
         before: forgot.before.len(),
@@ -297,8 +311,8 @@ pub fn look<D: Disk>(
 }
 
 /// The user's yes. Erases what `plan` shows, if all is still as it was shown; otherwise nothing.
-/// Gives the pages that still have the fact: when there is one, it is still in Learned and in the
-/// log, and can be forgotten again. There is no undo.
+/// Gives the pages that still have the fact: while it is at home on one, it is in Learned and in the
+/// log too, and can be forgotten again. There is no undo.
 pub fn forget<D: Disk>(
     store: &mut KnowledgeStore<D>,
     waits: &mut IntakeStore,
@@ -349,6 +363,11 @@ fn stay(stays: &mut Vec<Stay>, place: &str, lines: Vec<String>) {
             stays.push(one);
         }
     }
+}
+
+/// A fact's words for the card, a struck one's too.
+fn one_line(words: &str) -> String {
+    shown(words).trim_matches('~').to_owned()
 }
 
 fn broken(_: serde_json::Error) -> Why {

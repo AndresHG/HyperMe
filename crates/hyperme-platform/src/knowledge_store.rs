@@ -492,8 +492,8 @@ impl<D: Disk> KnowledgeStore<D> {
         self.take_back(back).map(Some)
     }
 
-    /// Forgets a fact (R-18): `change` says which, by ids and marks. What it could not be taken from is
-    /// in `left`; then the fact is still at home and the log has it all, so it can be done again.
+    /// Forgets a fact (R-18): `change` says which, by ids and marks. The pages that still have it are
+    /// in `left`; while it is at home on one the log has it all, so it can be done again.
     pub(crate) fn forget(&mut self, change: &Change, forgot: &Forgot) -> Result<Done, StoreError> {
         if !self.writable()? {
             return Err(StoreError::ReadOnly);
@@ -521,12 +521,23 @@ impl<D: Disk> KnowledgeStore<D> {
                 break;
             }
         }
-        if done.left.is_empty() {
+        // With no home left, as when a line came back during a stop, the user could not ask for it
+        // again: the log is cut now, and the page is said.
+        if done.left.is_empty() || !self.may_be_at_home(&forgot.fact).map_err(open)? {
             self.cut_log(forgot).map_err(open)?;
         }
         self.log(&json!({ "done": change, "left": done.left }))
             .map_err(|e| open(StoreError::Disk(e)))?;
         Ok(done)
+    }
+
+    /// Whether some page is this fact's home, or cannot be read and may be it.
+    fn may_be_at_home(&self, fact: &str) -> Result<bool, StoreError> {
+        let is = |text: String| page::facts(&text).iter().any(|(id, _)| id == fact);
+        Ok(self
+            .pages()?
+            .iter()
+            .any(|path| self.read(path).map_or(true, is)))
     }
 
     /// Takes the marked lines off one page: those of its own facts, or those from other pages. The

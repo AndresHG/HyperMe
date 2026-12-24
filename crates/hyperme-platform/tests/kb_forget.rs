@@ -465,7 +465,12 @@ fn short_words_erase_nothing_else() {
     let home = home();
     for (text, about, words, change) in [
         ("m1 agreed", "Ana Ruiz", "accepts", "c1"),
-        ("m2 says that m1 agreed to it", "Acme", "has a price", "c2"),
+        (
+            "m2 Acme says that m1 agreed to it",
+            "Acme",
+            "has a price",
+            "c2",
+        ),
     ] {
         let (asked, facts) = home.read(text, &[(about, words, false)]);
         home.store().keep(&asked, &facts, change, AT).unwrap();
@@ -476,7 +481,7 @@ fn short_words_erase_nothing_else() {
     forgets(&home, &shown).unwrap();
     let rows = learned::list(&home.folder()).unwrap();
     assert_eq!(rows.len(), 1);
-    assert_eq!(rows[0].said, "m2 says that m1 agreed to it");
+    assert_eq!(rows[0].said, "m2 Acme says that m1 agreed to it");
 }
 
 /// AC-8e and AC-8f: the words are not learned again of the page the fact is on now, and are of another.
@@ -537,4 +542,151 @@ fn has_no_undo() {
             .iter()
             .any(|s| s.page == "ana" && s.words == fingerprint(SIGNS))
     );
+}
+
+/// AC-8c: a line the user wrote in, and one of the same fact on a second page, are shown with what they
+/// say: they go with the yes.
+#[test]
+fn shows_every_line_that_goes() {
+    let home = after_a_read();
+    write(&home, ACME, |page| {
+        page.replace(
+            "offer (2026-03-03) ^m1",
+            "offer, but call Robin first (2026-03-03) ^m1",
+        )
+    });
+    let second = format!("---\nid: lee\ntype: person\n---\n# Lee\n\n## Now\n\n{LINE}\n");
+    std::fs::write(home.0.join("kb/people/Lee.md"), second).unwrap();
+    let shown = plan(&home, "m100000000");
+    let mut lines: Vec<_> = shown
+        .also_on
+        .iter()
+        .map(|l| (&*l.place, &*l.words))
+        .collect();
+    lines.push((&shown.page, &shown.words));
+    lines.sort_unstable();
+    assert_eq!(
+        lines,
+        [
+            ("Acme", "signs the Acme offer, but call Robin first"),
+            ("Ana Ruiz", SIGNS),
+            ("Lee", SIGNS),
+        ]
+    );
+}
+
+/// AC-8b: the same words of another are another fact, even with its page not in the folder now: it is
+/// shown as staying, and is whole when the page comes back.
+#[test]
+fn the_same_words_of_another_stay() {
+    let home = home();
+    let reads = [
+        (home.read(TEXT, &MIXED[..1]), "c1"),
+        (
+            home.read("m2 Acme is there", &[("Acme", SIGNS, false)]),
+            "c2",
+        ),
+    ];
+    for ((asked, facts), change) in &reads {
+        home.store().keep(asked, facts, change, AT).unwrap();
+        home.store().finish(&mut home.folder(), AT).unwrap();
+    }
+    let acme = home.0.join("kb").join(ACME);
+    let text = std::fs::read(&acme).unwrap();
+    std::fs::remove_file(&acme).unwrap();
+    let shown = plan(&home, "m100000000");
+    assert_eq!(
+        (shown.before, stays(&shown)),
+        (0, vec![("HyperMe's own log", SIGNS)])
+    );
+    assert_eq!(shown.missing, ["Acme"]);
+    forgets(&home, &shown).unwrap();
+    std::fs::write(&acme, text).unwrap();
+    let rows = learned::list(&home.folder()).unwrap();
+    assert!(
+        rows.iter()
+            .any(|row| row.fact == "m200000000" && row.said == "m2 Acme is there")
+    );
+}
+
+/// AC-8d: the line comes back on a page after the one at home went and before the log was written
+/// anew. At home again, the fact can be forgotten again; only from another page, the log is cut and
+/// the page is said.
+#[test]
+fn a_line_that_comes_back_during_a_stop() {
+    for at_home in [false, true] {
+        let home = after_a_read();
+        let shown = plan(&home, "m100000000");
+        // The log, two pages, and then the new log.
+        let stops = Stops {
+            left: 3,
+            after: false,
+        };
+        let mut stopped = KnowledgeStore::with_disk(home.0.join("kb"), "this-mac", stops);
+        forget(&mut stopped, &mut home.store(), &shown, at(NOW)).unwrap_err();
+        assert!(!home.page(ANA).contains("signs") && !home.page(ACME).contains("signs"));
+        let part = if at_home {
+            ""
+        } else {
+            "### From other pages\n\n"
+        };
+        let back = format!("---\nid: lee\ntype: person\n---\n# Lee\n\n## Now\n\n{part}{LINE}\n");
+        let lee = home.0.join("kb/people/Lee.md");
+        std::fs::write(&lee, back).unwrap();
+        let done = home.folder().recover().unwrap().unwrap();
+        assert_eq!(done.left, ["people/Lee.md"]);
+        if at_home {
+            forgets(&home, &plan(&home, "m100000000")).unwrap();
+        } else {
+            std::fs::remove_file(lee).unwrap();
+        }
+        no_byte_of(&home, "signs");
+    }
+}
+
+/// AC-8f and AC-8h: a source's title that has the words goes by itself, and Undo of the fact that came
+/// in just after the forgotten one takes back that one alone.
+#[test]
+fn a_title_with_the_words() {
+    let home = after_a_read();
+    let text = "m2 Acme moves its date";
+    let (asked, mut facts) = home.read(text, &[("Acme", "moves its date", false)]);
+    facts[0].1.from.title = "Ana Ruiz signs the Acme offer".to_owned();
+    home.store().keep(&asked, &facts, "c2", AT).unwrap();
+    home.store().finish(&mut home.folder(), AT).unwrap();
+    let shown = plan(&home, "m100000000");
+    assert!(shown.sources.contains(&"moves its date".to_owned()));
+    forgets(&home, &shown).unwrap();
+    no_byte_of(&home, "signs");
+    let rows = learned::list(&home.folder()).unwrap();
+    assert_eq!(rows[0].said, text);
+    assert_eq!(rows[0].source.as_ref().unwrap().title, "(forgotten)");
+
+    assert_eq!(rows[1].words, "has an offer");
+    let left = learned::undo(&mut home.folder(), &rows[1], at(NOW)).unwrap();
+    assert_eq!(left, Vec::<String>::new());
+    let acme = home.page(ACME);
+    assert!(
+        !acme.contains("has an offer") && acme.contains("is there"),
+        "{acme}"
+    );
+    assert!(acme.contains("moves its date"), "{acme}");
+}
+
+/// AC-8a: with many that wait, over several pages of the database, none leaves the words behind.
+#[test]
+fn no_words_left_among_many_that_wait() {
+    let home = home();
+    let (asked, mut facts) = home.read(TEXT, &MIXED);
+    let waits = facts[2].1.clone();
+    for n in 0..80 {
+        let mut one = waits.clone();
+        one.told.fact.words = format!("is {n} {}", "and so on ".repeat(n % 7));
+        facts.push((format!("w{n:0>9}"), one));
+    }
+    home.store().keep(&asked, &facts, "c1", AT).unwrap();
+    home.store().finish(&mut home.folder(), AT).unwrap();
+    forgets(&home, &plan(&home, "m100000000")).unwrap();
+    no_byte_of(&home, "signs");
+    assert_eq!(home.store().waiting().unwrap().len(), 82);
 }
