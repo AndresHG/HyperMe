@@ -8,8 +8,15 @@ name: Rig probe
 # and by the machine (user `runner`, ImageOS macos*; rig/probe/guard.sh), so none of this can run
 # on a person's Mac. Answers go to docs/results/<date>-rig-probe.md.
 
+# `meetings` (spec 1293, slice 0) is its own question and runs alone.
 on:
   workflow_dispatch:
+    inputs:
+      part:
+        description: Which probe to run
+        type: choice
+        options: [app, meetings]
+        default: app
 
 permissions:
   contents: read
@@ -26,8 +33,29 @@ env:
   DRIVER_BRANCH: rig/756-wdio-plugins
 
 jobs:
+  meetings:
+    name: Probe meetings (macos-26)
+    if: inputs.part == 'meetings'
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: System sound, two devices, who uses the microphone, Apple's recognizer
+        run: |
+          bash rig/probe/meet/run-meet.sh "$RUNNER_TEMP/meet"
+          cat "$RUNNER_TEMP/meet/summary.md" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rig-probe-meetings
+          path: |
+            ${{ runner.temp }}/meet
+            !${{ runner.temp }}/meet/bin
+          retention-days: 7
+
   permissions:
     name: Probe permissions (macos-26)
+    if: inputs.part == 'app'
     runs-on: macos-26
     timeout-minutes: 30
     steps:
@@ -46,6 +74,7 @@ jobs:
 
   driver:
     name: Probe driver and footprint (macos-26)
+    if: inputs.part == 'app'
     runs-on: macos-26
     timeout-minutes: 75
     steps:
@@ -88,6 +117,7 @@ jobs:
 
   licences:
     name: Driver's plugins under cargo deny
+    if: inputs.part == 'app'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
