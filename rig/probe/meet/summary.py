@@ -55,6 +55,8 @@ print(f"- Permission it had: microphone `{(w or [{}])[0].get('mic_permission')}`
 start = w[0]["t"] if w else 0
 print("\n| Second | Told by | Program | Uses the microphone | Plays sound |\n| --- | --- | --- | --- | --- |")
 for l in w:
+    if l["ev"] == "device_notice":
+        print(f"| {l['t'] - start:.2f} | device's notice | {l['name']} | {'in use' if l['running'] else 'free'} | |")
     if l["ev"] in ("notice", "poll", "gone") or (l["ev"] == "seen" and "hyperme" in l.get("app", "")):
-        print(f"| {l['t'] - start:.2f} | {l['ev']} | {l.get('app') or l.get('pid')} | {l.get('mic', '')} | {l.get('plays', '')} |")
+        print(f"| {l['t'] - start:.2f} | {l['ev']} {l.get('about', '')} | {l.get('app') or l.get('pid')} | {l.get('mic', '')} | {l.get('plays', '')} |")
 print("\nThe call stand-in's own times: " + ", ".join(f"{l['ev']} {l['t'] - start:.2f}" for l in lines("call") if l["ev"] not in ("level",)))

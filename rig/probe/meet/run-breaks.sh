@@ -20,6 +20,7 @@ tones() { # seconds
   "$bin/meet" call --tone 880 --device "BlackHole 16ch" --secs "$1" > /dev/null &
 }
 
+clear_questions
 echo "== killed after 10 s, and asked to stop after 10 s"
 tones 45
 for signal in KILL TERM; do

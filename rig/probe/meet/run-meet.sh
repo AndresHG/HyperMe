@@ -73,6 +73,7 @@ start unanswered unanswered record --mic --tap --secs 100 --out "$out/unanswered
 sleep 15
 screen unanswered
 sleep 92
+clear_questions
 echo "== a stand-in for a call lets the microphone go for 5 s and takes it again"
 "$bin/meet" call --mic --tone 330 --secs 20 --mute-at 7 --mute-for 5 > "$out/call.jsonl"
 sleep 3

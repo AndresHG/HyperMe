@@ -28,12 +28,14 @@ build() { # version signature
   codesign --force --sign "$2" "$bin/updated.app"
   codesign -d -r- "$bin/updated.app" 2>&1 | tail -n 1
 }
-questions() { # the windows of the program that shows macOS's questions, and their buttons
-  osascript -e 'tell application "System Events" to tell process "UserNotificationCenter" to get {name of every button, value of every static text} of every window' 2>&1
-}
 rows() { sudo sqlite3 "$HOME/Library/Application Support/com.apple.TCC/TCC.db" "select service, client, auth_value, length(csreq) from access where client = 'org.hyperme.rig.updated';"; }
 
-"$bin/meet" call --tone 440 --secs 130 > /dev/null &
+clear_questions
+# The output device here has a microphone too, so macOS would also ask for that one. Not the question.
+grant kTCCServiceMicrophone updated 2
+sudo killall tccd 2> /dev/null
+sleep 2
+"$bin/meet" call --tone 440 --secs 150 > /dev/null &
 {
   printf '\n## An update: does macOS ask again\n\n| Build | Signature | The question on screen | What the tool got |\n| --- | --- | --- | --- |\n'
   n=0
@@ -43,10 +45,10 @@ rows() { sudo sqlite3 "$HOME/Library/Application Support/com.apple.TCC/TCC.db" "
     start updated "update-$n" record --tap --secs 15
     sleep 10
     screen "update-$n"
-    asked="$(questions | tr '\n|' '  ')"
+    asked="$(questions)"
     # Only the first build is allowed. If a later one asks, that is the answer, and nobody presses.
     if [ "$n" = 1 ]; then
-      osascript -e 'tell application "System Events" to tell process "UserNotificationCenter" to click button "Allow" of window 1' >&2
+      press Allow >&2
       sleep 2
       screen "update-$n-allowed"
     fi
@@ -55,5 +57,21 @@ rows() { sudo sqlite3 "$HOME/Library/Application Support/com.apple.TCC/TCC.db" "
     echo "| ${step%%:*} | ${step#*:} | ${asked:-none} | $got; record: $(rows | tr '|\n' ', ') |"
     pkill -f "updated.app/Contents/MacOS/updated"
     sleep 1
+    clear_questions >&2
   done
+} | tee -a "$out/summary.md"
+
+# A program asks for the microphone and nobody answers: can another one, already allowed, still open it?
+bundle asker
+start asker asker record --mic --secs 40
+sleep 6
+start allowed beside-a-question record --mic --secs 15
+sleep 25
+screen beside-a-question
+asked="$(questions)"
+clear_questions
+sleep 10
+{
+  printf '\n## A question for the microphone that nobody answers\n\n- On screen: %s\n' "$asked"
+  jq -rs 'map(select(.ev == "begin" or .ev == "mic_started" or .ev == "side")) | "- Another program, already allowed: " + (map("\(.ev) at \(.t)" + (if .frames then ", \(.frames) frames" else "" end)) | join("; "))' "$out/beside-a-question.jsonl"
 } | tee -a "$out/summary.md"

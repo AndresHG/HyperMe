@@ -48,9 +48,6 @@ jobs:
       - name: Safari, Chrome and Firefox in a call
         if: always()
         run: bash rig/probe/meet/run-browsers.sh "$RUNNER_TEMP/meet"
-      - name: Raw sound and AAC; what hears that somebody speaks
-        if: always()
-        run: bash rig/probe/meet/run-speech.sh "$RUNNER_TEMP/meet"
       - name: Recordings that break
         if: always()
         run: bash rig/probe/meet/run-breaks.sh "$RUNNER_TEMP/meet"

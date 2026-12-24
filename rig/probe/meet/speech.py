@@ -1,6 +1,8 @@
 """Spec 1293, slice 0, tasks 0.6 and 0.7, from files only: is AAC at 32 kbps read as well as raw sound,
 and what hears that somebody speaks.   usage: speech.py MEET APPLELIVE OUT
 
+Runs on a Mac that has Apple's two models (the hosted ones have none): reads files, plays nothing, asks nothing.
+
 All sound is made here: macOS's voices reading invented text, keys and room noise from random numbers,
 chords, and macOS's own singing voices over them, the hardest case. The marks are the spec's, 6.2 and 6.4."""
 import array, json, math, os, pathlib, random, subprocess, sys, wave

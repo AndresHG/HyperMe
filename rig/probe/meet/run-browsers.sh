@@ -14,6 +14,7 @@ bin="$out/bin"
 # shellcheck source=rig/probe/meet/lib.sh
 . "$here/lib.sh"
 
+clear_questions
 for id in com.apple.Safari com.google.Chrome org.mozilla.firefox; do grant_id kTCCServiceMicrophone "$id" 2; done
 sudo killall tccd 2> /dev/null
 sleep 2
@@ -29,9 +30,13 @@ one() { # name command...
   "$@" "$url/call?who=$name" > /dev/null 2>&1 &
   sleep 12
   screen "browser-$name-asking"
-  # Safari has no switch for its own question: Return presses its default button, seen in the picture.
+  # What macOS asks for this browser is written down and allowed.
+  echo "$name, macOS asks: $(questions)" | tee -a "$out/browser-questions.txt"
+  case "$(questions)" in *Allow*) press Allow; sleep 2 ;; esac
+  # Safari has no switch for its own question, in the middle of its window.
   if [ "$name" = safari ]; then
-    osascript -e 'tell application "System Events" to key code 36' 2>&1
+    osascript -e 'tell application "System Events" to tell process "Safari" to click button "Allow" of sheet 1 of window 1' 2>&1 ||
+      osascript -e 'tell application "System Events" to click at {512, 384}' 2>&1
     sleep 2
     screen "browser-safari-answered"
   fi

@@ -40,3 +40,19 @@ grant_id() { # service bundle-identifier answer
   done
 }
 screen() { screencapture -x "$out/$1.png" 2>&1; }
+
+# macOS asks one question at a time, and one nobody answered stays in front of the next, also when
+# its program has ended.
+questions() { # the words and buttons of what macOS is asking now
+  osascript -e 'tell application "System Events" to tell process "UserNotificationCenter" to get {value of every static text, name of every button} of every window' 2>&1 | tr '\n|' '  '
+}
+press() { # button: on the question in front, however its window is built
+  osascript -e "tell application \"System Events\" to tell process \"UserNotificationCenter\" to click button \"$1\" of window 1" 2>&1
+}
+clear_questions() {
+  local i
+  for i in 1 2 3 4 5 6; do
+    case "$(questions)" in *Allow*) echo "left open, refused now: $(questions)"; press "Don’t Allow"; sleep 2 ;; *) return ;; esac
+  done
+  screen "questions-left-$i"
+}

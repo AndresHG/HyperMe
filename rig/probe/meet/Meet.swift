@@ -22,8 +22,9 @@ import Foundation
 import Speech
 
 let env = ProcessInfo.processInfo.environment
-guard env["GITHUB_ACTIONS"] == "true", env["RUNNER_ENVIRONMENT"] == "github-hosted",
-      NSUserName() == "runner", env["ImageOS"]?.hasPrefix("macos") == true else {
+// `hear` only reads the files it is given, so it may run anywhere: the hosted Macs have no recognizer.
+guard CommandLine.arguments.dropFirst().first == "hear" || (env["GITHUB_ACTIONS"] == "true" && env["RUNNER_ENVIRONMENT"] == "github-hosted"
+      && NSUserName() == "runner" && env["ImageOS"]?.hasPrefix("macos") == true) else {
     FileHandle.standardError.write(Data("REFUSED: meet runs only on a GitHub-hosted macOS runner\n".utf8))
     exit(2)
 }
@@ -170,8 +171,15 @@ func startTap(_ dir: String?, skip: [pid_t]) throws -> (AudioObjectID, AudioObje
     if s != noErr { fail("aggregate", s) }
     let side = try Side("system", format, dir)
     var proc: AudioDeviceIOProcID?
+    var told = false
     s = AudioDeviceCreateIOProcIDWithBlock(&proc, agg, DispatchQueue(label: "tap")) { _, input, _, _, _ in
-        if let b = AVAudioPCMBuffer(pcmFormat: format, bufferListNoCopy: input) { side.take(b) }
+        // An output device that also has a microphone (a headset, BlackHole) puts its own streams
+        // before the tap's: the tap is the last buffer, not the only one.
+        let all = UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: input))
+        if !told { told = true; emit("tap_first", ["buffers": all.map { Int($0.mNumberChannels) }]) }
+        guard let last = all.last else { return }
+        var one = AudioBufferList(mNumberBuffers: 1, mBuffers: last)
+        if let b = AVAudioPCMBuffer(pcmFormat: format, bufferListNoCopy: &one) { side.take(b) }
     }
     if s != noErr { fail("ioproc", s) }
     s = AudioDeviceStart(agg, proc)
@@ -243,9 +251,9 @@ case "witness":
         for p in now where !watched.contains(p) {
             watched.insert(p)
             names[p] = ["pid": Int(read(p, kAudioProcessPropertyPID, pid_t(0)) ?? 0), "app": text(p, kAudioProcessPropertyBundleID)]
-            for s in [kAudioProcessPropertyIsRunningInput, kAudioProcessPropertyIsRunningOutput] {
-                var a = address(s)
-                AudioObjectAddPropertyListenerBlock(p, &a, queue) { _, _ in emit("notice", who(p, use(p))) }
+            for s in [kAudioProcessPropertyIsRunningInput, kAudioProcessPropertyIsRunningOutput, kAudioProcessPropertyIsRunning, kAudioProcessPropertyDevices] {
+                var a = address(s, kAudioObjectPropertyScopeWildcard)
+                AudioObjectAddPropertyListenerBlock(p, &a, queue) { _, _ in emit("notice", who(p, use(p)).merging(["about": code(OSStatus(bitPattern: s))]) { $1 }) }
             }
             last[p] = use(p)
             emit("seen", who(p, last[p]!).merging(["via": via]) { $1 })
@@ -255,6 +263,13 @@ case "witness":
             watched.remove(p); last[p] = nil
         }
         for p in now { let u = use(p); if u != last[p] { last[p] = u; emit("poll", who(p, u)) } }
+    }
+    // The other way to know: each device says when anybody at all starts or stops using it.
+    for d in ids(system, kAudioHardwarePropertyDevices) {
+        var a = address(kAudioDevicePropertyDeviceIsRunningSomewhere)
+        AudioObjectAddPropertyListenerBlock(d, &a, queue) { _, _ in
+            emit("device_notice", ["name": text(d, kAudioObjectPropertyName), "running": (read(d, kAudioDevicePropertyDeviceIsRunningSomewhere, UInt32(0)) ?? 0) != 0])
+        }
     }
     var list = address(kAudioHardwarePropertyProcessObjectList)
     AudioObjectAddPropertyListenerBlock(system, &list, queue) { _, _ in look("notice") }
@@ -287,6 +302,9 @@ case "call":
         }
         player.attach(tone); player.connect(tone, to: player.mainMixerNode, format: f)
         try player.start(); emit("tone_started", ["hz": hz])
+        // Choosing a device can stop the engine a moment later.
+        try await Task.sleep(for: .seconds(1))
+        if !player.isRunning { try player.start(); emit("tone_started_again") }
     }
     if muteFor > 0 {
         try await Task.sleep(for: .seconds(muteAt))
