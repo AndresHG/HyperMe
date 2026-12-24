@@ -10,6 +10,12 @@ name: Rig probe
 
 on:
   workflow_dispatch:
+    inputs:
+      only:
+        description: "Which probe: all of slice 5's, or what macOS asks about a downloaded program (issue 507)"
+        type: choice
+        options: [slice-5, downloaded]
+        default: slice-5
 
 permissions:
   contents: read
@@ -26,8 +32,26 @@ env:
   DRIVER_BRANCH: rig/756-wdio-plugins
 
 jobs:
+  downloaded:
+    name: Probe a downloaded program (macos-26)
+    if: inputs.only == 'downloaded'
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash rig/probe/run-downloaded.sh "$RUNNER_TEMP/downloaded"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rig-probe-downloaded
+          path: |
+            ${{ runner.temp }}/downloaded
+            !${{ runner.temp }}/downloaded/bin
+          retention-days: 7
+
   permissions:
     name: Probe permissions (macos-26)
+    if: inputs.only != 'downloaded'
     runs-on: macos-26
     timeout-minutes: 30
     steps:
@@ -46,6 +70,7 @@ jobs:
 
   driver:
     name: Probe driver and footprint (macos-26)
+    if: inputs.only != 'downloaded'
     runs-on: macos-26
     timeout-minutes: 75
     steps:
@@ -88,6 +113,7 @@ jobs:
 
   licences:
     name: Driver's plugins under cargo deny
+    if: inputs.only != 'downloaded'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
