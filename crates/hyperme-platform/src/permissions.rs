@@ -235,7 +235,7 @@ pub fn host_app() -> Option<String> {
     let mut pid = std::process::id();
     // Process trees are shallow; the bound only guards against a loop.
     for _ in 0..32 {
-        let out = std::process::Command::new("ps")
+        let out = hyperme_core::tools::command(hyperme_core::tools::Tool::Ps)
             .args(["-o", "ppid=,comm=", "-p", &pid.to_string()])
             .output()
             .ok()?;

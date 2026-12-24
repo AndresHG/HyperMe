@@ -3,11 +3,11 @@
 //! the issue page in the browser. HyperMe itself sends nothing (R-16).
 
 use std::path::PathBuf;
-use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use hyperme_core::diagnostics;
 use hyperme_core::report::{self, Parts, System};
+use hyperme_core::tools::{Tool, command};
 use hyperme_platform::crash::CrashFiles;
 use hyperme_platform::log_file;
 use serde::Serialize;
@@ -28,8 +28,8 @@ pub struct ReportView {
     has_reports: bool,
 }
 
-fn output(program: &str, args: &[&str]) -> String {
-    Command::new(program)
+fn output(tool: Tool, args: &[&str]) -> String {
+    command(tool)
         .args(args)
         .output()
         .ok()
@@ -39,14 +39,16 @@ fn output(program: &str, args: &[&str]) -> String {
 }
 
 fn system() -> System {
-    let memory: u64 = output("sysctl", &["-n", "hw.memsize"]).parse().unwrap_or(0);
+    let memory: u64 = output(Tool::Sysctl, &["-n", "hw.memsize"])
+        .parse()
+        .unwrap_or(0);
     System {
         version: env!("CARGO_PKG_VERSION").to_owned(),
         build: option_env!("HYPERME_COMMIT")
             .unwrap_or("local build")
             .to_owned(),
-        os: format!("macOS {}", output("sw_vers", &["-productVersion"])),
-        chip: output("sysctl", &["-n", "machdep.cpu.brand_string"]),
+        os: format!("macOS {}", output(Tool::SwVers, &["-productVersion"])),
+        chip: output(Tool::Sysctl, &["-n", "machdep.cpu.brand_string"]),
         memory_gb: memory / (1024 * 1024 * 1024),
     }
 }
@@ -121,7 +123,7 @@ pub fn report_build(
     };
     let home_text = home.map(|h| h.to_string_lossy().into_owned());
     let parts = Parts {
-        created: output("date", &["+%Y-%m-%d %H:%M %z"]),
+        created: output(Tool::Date, &["+%Y-%m-%d %H:%M %z"]),
         now_ms: now,
         description,
         system: system(),
@@ -144,7 +146,7 @@ pub fn report_build(
 fn file_name() -> String {
     format!(
         "HyperMe problem report {}.txt",
-        output("date", &["+%Y-%m-%d %H.%M"])
+        output(Tool::Date, &["+%Y-%m-%d %H.%M"])
     )
 }
 
@@ -164,7 +166,7 @@ fn save_with_dialog(text: &str) -> Result<Option<String>, String> {
         "POSIX path of (choose file name with prompt \"Save the problem report\" default name {} default location (path to downloads folder))",
         serde_json::json!(file_name())
     );
-    let path = output("osascript", &["-e", &script]);
+    let path = output(Tool::Osascript, &["-e", &script]);
     if path.is_empty() {
         return Ok(None);
     }
@@ -186,10 +188,10 @@ pub fn report_open_issue(text: String, url: String) -> Result<String, String> {
     std::fs::create_dir_all(&downloads).map_err(|e| e.to_string())?;
     let path = downloads.join(file_name());
     std::fs::write(&path, text).map_err(|e| e.to_string())?;
-    Command::new("open")
+    command(Tool::Open)
         .arg(&url)
         .spawn()
         .map_err(|e| e.to_string())?;
-    let _ = Command::new("open").arg("-R").arg(&path).spawn();
+    let _ = command(Tool::Open).arg("-R").arg(&path).spawn();
     Ok(path.display().to_string())
 }
