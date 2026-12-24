@@ -147,15 +147,16 @@ pub struct Done {
     /// stays, that part of the change is not saved, and the caller says so.
     pub left: Vec<String>,
     /// After an undo, the lines on its pages that were not there before what it undid, and the
-    /// caller says which: see [`KnowledgeStore::stayed`].
-    pub stayed: Vec<Stayed>,
+    /// caller says which: see [`KnowledgeStore::stayed`]. `None` when a page cannot be read now, so
+    /// that it is not taken for "nothing stayed".
+    pub stayed: Option<Vec<Stayed>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Stayed {
     pub path: String,
     pub line: String,
-    /// It says what the undone change brought; otherwise the user wrote or changed it since.
+    /// It says what the undone change brought; otherwise it was written, learned or changed since.
     pub brought: bool,
 }
 
@@ -496,13 +497,13 @@ impl<D: Disk> KnowledgeStore<D> {
         }
         self.log(&json!({ "done": change.id, "left": done.left }))
             .map_err(|e| open(StoreError::Disk(e)))?;
-        done.stayed = self.stayed(change);
+        done.stayed = self.stayed(change).ok();
         Ok(done)
     }
 
     /// What an undo leaves on the pages it took something from. It only reads them, so it can be
-    /// asked again at any time, as after a stop. A page that cannot be read is in `Done::left`.
-    pub fn stayed(&self, undo: &Change) -> Vec<Stayed> {
+    /// asked again at any time, as after a stop. Nothing stayed on a page that is gone.
+    pub fn stayed(&self, undo: &Change) -> Result<Vec<Stayed>, StoreError> {
         let mut pages: Vec<(&str, &str)> = Vec::new();
         for edit in edits(undo).filter(|edit| edit.takes_away()) {
             if !pages.iter().any(|(id, _)| *id == edit.page()) {
@@ -511,8 +512,10 @@ impl<D: Disk> KnowledgeStore<D> {
         }
         let mut all = Vec::new();
         for (id, at) in pages {
-            let Ok((path, text)) = self.find(id, at) else {
-                continue;
+            let (path, text) = match self.find(id, at) {
+                Ok(found) => found,
+                Err(StoreError::Missing(_)) => continue,
+                Err(e) => return Err(e),
             };
             all.extend(merge::stayed(undo, &text).iter().map(|left| Stayed {
                 path: path.clone(),
@@ -520,7 +523,7 @@ impl<D: Disk> KnowledgeStore<D> {
                 brought: left.brought,
             }));
         }
-        all
+        Ok(all)
     }
 
     fn write_new(&mut self, new: &NewPage) -> Result<Wrote, StoreError> {

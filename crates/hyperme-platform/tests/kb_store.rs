@@ -924,7 +924,7 @@ fn an_undo_says_what_stayed() {
     let from = "\n## From Gone\n";
     // Its lines that stay, and after `|` the ones the user wrote or changed.
     for (n, (was, now, stayed)) in [
-        ("", "", ""),
+        ("", "", "|"),
         // Under another heading, further in, or in a block of code: the fact is on both pages.
         (
             two,
@@ -967,7 +967,7 @@ fn an_undo_says_what_stayed() {
         ),
         // The id rubbed out, whole or in part, alone or with the words before it.
         (two, "- b two · told", "- b two · told|"),
-        (two, "- b two", "|- b two"),
+        (two, "- b two", "- b two|"),
         (two, "- b two · told ^fbbb", "|- b two · told ^fbbb"),
         (
             two,
@@ -981,8 +981,18 @@ fn an_undo_says_what_stayed() {
             "Met in Lisbon.\n\n## From Gone\n\n",
             "Met in Lisbon.;## From Gone;Likes tea.|",
         ),
-        // A fact learned since is no news, and has an id of its own.
-        (two, "- b two · told ^fbbbbbbbbb\n- new ^fnew000001", ""),
+        // A fact in the other page's own text, with its id and other words.
+        (
+            "- c three ^fddddddddd",
+            "- c four ^fddddddddd",
+            "## From Gone;Met in Lisbon.;Likes tea.;## Extra|- c four ^fddddddddd",
+        ),
+        // A fact learned since was not there either.
+        (
+            two,
+            "- b two · told ^fbbbbbbbbb\n- new ^fnew000001",
+            "|- new ^fnew000001",
+        ),
         // A smaller heading moves nothing.
         (two, "### Mine\n- b two · told ^fbbbbbbbbb", "|### Mine"),
     ]
@@ -990,36 +1000,30 @@ fn an_undo_says_what_stayed() {
     .enumerate()
     {
         let root = folder(&format!("stayed-{n}"));
-        // The kept page has one of those lines as its own, which is no news.
-        let keep = page("alex", "person", OLD) + "\n## Notes\nLikes tea.\n";
+        // The kept page has one of those lines as its own, and one with a merged id: no news.
+        let keep = page("alex", "person", OLD) + "\n## Notes\nLikes tea.\nsee ^fbbbbbbbbb\n";
         std::fs::write(root.join(ALEX), &keep).unwrap();
+        let extra = "\n## Extra\n- c three ^fddddddddd\n";
+        let gone = &format!("{gone}{}", if was.contains("three") { extra } else { "" });
         std::fs::write(root.join("people/Gone.md"), gone).unwrap();
         let mut store = KnowledgeStore::new(&root, "this-mac");
         let on = |id, path, text| Page { id, path, text };
         let gone = on("g", "people/Gone.md", gone);
         let merged = merge(on("alex", ALEX, &keep), gone, "c1", "").unwrap();
-        assert!(store.commit(&merged).unwrap().stayed.is_empty());
+        assert_eq!(store.commit(&merged).unwrap().stayed, Some(vec![]));
         let one = store.read(ALEX).unwrap();
         assert!(one.contains(was), "{one}");
         std::fs::write(root.join(ALEX), one.replacen(was, now, 1)).unwrap();
 
         let done = store.commit(&undo(&merged, "c2", "")).unwrap();
+        let kept = done.stayed.unwrap();
         let said = |brought| {
-            let lines = done.stayed.iter().filter(|s| s.brought == brought);
+            let lines = kept.iter().filter(|s| s.brought == brought);
             lines.map(|s| s.line.as_str()).collect::<Vec<_>>().join(";")
         };
-        assert_eq!(
-            format!("{}|{}", said(true), said(false)).trim_matches('|'),
-            stayed.trim_matches('|'),
-            "{now}"
-        );
-        assert_eq!(
-            said(true).is_empty(),
-            stayed.is_empty() || stayed.starts_with('|'),
-            "{now}"
-        );
-        assert!(done.stayed.iter().all(|s| s.path == ALEX) && done.left.is_empty());
-        assert_eq!(store.stayed(&undo(&merged, "c2", "")), done.stayed);
+        assert_eq!(format!("{}|{}", said(true), said(false)), stayed, "{now}");
+        assert!(kept.iter().all(|s| s.path == ALEX) && done.left.is_empty());
+        assert_eq!(store.stayed(&undo(&merged, "c2", "")).unwrap(), kept);
         if now == was {
             assert_eq!(store.read(ALEX).unwrap(), keep);
         }
@@ -1043,7 +1047,7 @@ fn an_undone_fact_under_notes_is_said() {
         id: "c9".into(),
         ..one.clone()
     };
-    assert!(store.commit(&again).unwrap().stayed.is_empty());
+    assert_eq!(store.commit(&again).unwrap().stayed, Some(vec![]));
     let text = store.read(ACME).unwrap();
     std::fs::write(
         root.join(ACME),
@@ -1051,6 +1055,10 @@ fn an_undone_fact_under_notes_is_said() {
     )
     .unwrap();
     let done = store.commit(&undo(&one, "c2", "")).unwrap();
-    assert_eq!(done.stayed.len(), 1);
-    assert_eq!(done.stayed[0].line, told);
+    let kept = done.stayed.unwrap();
+    assert_eq!(kept.len(), 1);
+    assert_eq!(kept[0].line, told);
+    // A page that cannot be read now is not one with nothing on it.
+    std::fs::write(root.join(ACME), "---\nno header\n").unwrap();
+    assert!(store.stayed(&undo(&one, "c2", "")).is_err());
 }

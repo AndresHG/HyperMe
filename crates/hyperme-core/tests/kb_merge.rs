@@ -1,8 +1,8 @@
 //! New pages and merges (spec 12, AC-10, the parts that need no index).
 
 use hyperme_core::knowledge::change::Change;
-use hyperme_core::knowledge::fact::{Fact, FactKind, Page, tell, undo};
-use hyperme_core::knowledge::merge::{merge, new_page, stayed};
+use hyperme_core::knowledge::fact::{Before, Fact, FactKind, Now, Page, by_hand, tell, undo};
+use hyperme_core::knowledge::merge::{Stayed, merge, new_page, stayed};
 use hyperme_core::knowledge::page::{
     Applied, Kind, Part, PartEdit, apply, apply_part, facts, header,
 };
@@ -219,6 +219,57 @@ fn what_is_typed_below_the_other_text_stays_a_line() {
     }
 }
 
+/// AC-10, R-16: a merged line the user moved is named also when the page was read back before the
+/// undo, which gives the line an id of its own and counts it as told.
+#[test]
+fn a_merged_line_read_back_is_named() {
+    let keep = "---\nid: k\ntype: person\n---\n## Now\n- plays chess ^faaaaaaaaa\n";
+    let other = "---\nid: g\ntype: person\n---\nMet in Lisbon.\n\n## Now\n- b two ^fbbbbbbbbb\n- typed there #private\n";
+    let on = page("k", "people/K.md", keep);
+    let change = merge(on, page("g", "people/G.md", other), "c1", "").unwrap();
+    let one = after(keep, &change);
+    let chess = "- plays chess ^faaaaaaaaa\n";
+    let end = one.find("\n## From G").unwrap();
+    for (typed, cut, want) in [
+        ("- typed there #private\n", false, vec!["typed there"]),
+        (
+            "- Met in Lisbon.\n- typed there #private\n",
+            true,
+            vec!["Met in Lisbon.", "typed there"],
+        ),
+        ("- b two\n", true, vec!["b two"]),
+    ] {
+        let theirs = if cut { &one[..end + 1] } else { &one };
+        let theirs = theirs.replacen(chess, &format!("{chess}{typed}- sails\n"), 1);
+        let before = Before {
+            page: "k",
+            facts: &facts(&one),
+            now: Now::Read,
+        };
+        let mut n = 0;
+        let read = by_hand(&[before], &[page("k", "people/K.md", &theirs)], || {
+            n += 1;
+            format!("fnew00000{n}")
+        });
+        assert_eq!(read.edits.len(), want.len() + 1, "{typed}");
+        let mut left = theirs;
+        for edit in read.edits.iter().chain(&undo(&change, "c2", "").edits) {
+            if let Ok(Applied::Changed(new)) = apply(&left, &edit.edit) {
+                left = new;
+            }
+        }
+        let named = stayed(&undo(&change, "c2", ""), &left);
+        let new = named.iter().filter(|s| s.line.contains(" ^fnew"));
+        let (came, since): (Vec<_>, Vec<_>) = new.partition(|s| s.brought);
+        let words = |all: Vec<&Stayed<'_>>| -> Vec<_> {
+            let read = all.iter().filter_map(|s| Fact::read(s.line));
+            read.map(|f| f.words).collect()
+        };
+        assert_eq!(words(came), want, "{left}");
+        assert_eq!(words(since), ["sails"], "{left}");
+    }
+}
+
 /// AC-10: any two pages, made of parts at random, are as they were to the byte once their merge is
 /// undone, also when the undo is done twice over, as after a crash. What the user wrote in between is
 /// on lines of its own, and no fact of theirs stops being one. Whatever they wrote, copied or moved,
@@ -336,9 +387,9 @@ fn any_merge_undone() {
         let mut new: Vec<_> = left[body(&left)..].lines().map(str::trim).collect();
         new.retain(|l| {
             let known = before.iter().position(|b| b == l);
-            let since = l.contains(" ^u") || l.is_empty() || *l == "```";
+            let empty = l.is_empty() || *l == "```";
             let part = matches!(*l, "## Now" | "## History");
-            known.map(|at| before.swap_remove(at)).is_none() && !since && !part
+            known.map(|at| before.swap_remove(at)).is_none() && !empty && !part
         });
         let mut named: Vec<_> = stayed(&undo(&change, "c2", ""), &left)
             .iter()
