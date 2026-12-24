@@ -6,22 +6,23 @@
 //! keeps old copies of rows it has moved within the file, so after every deletion the file is
 //! written anew and its journal emptied ([`sweep`]).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Display;
 use std::io;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use hyperme_core::meeting_notes::{Guest, Kind, Line, Notes, Owner, Quote, not_answered};
 use hyperme_core::meeting_store::{
-    Meeting, MeetingId, MeetingStore, NewMeeting, NewTurn, Run, Saved, Sound, StartedBy, Step,
-    StepLine, StepState, Turn, TurnId, TurnSide,
+    Item, ItemId, ItemState, Meeting, MeetingId, MeetingStore, NewMeeting, NewTurn, PersonId, Run,
+    Saved, Sound, StartedBy, Step, StepLine, StepState, Turn, TurnId, TurnSide, WordsFrom,
 };
-use hyperme_core::tasks::TaskId;
+use hyperme_core::tasks::{NewTask, TaskId};
 use hyperme_core::traits::{Error, ErrorKind};
 use rusqlite::types::Type;
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
 
-use crate::task_store::SqliteTaskStore;
+use crate::task_store::{SqliteTaskStore, date_text, insert, parse_date};
 
 #[derive(Debug)]
 pub struct SqliteMeetingStore {
@@ -62,6 +63,107 @@ words!(step_text, step_in, Step,
 words!(state_text, state_in, StepState,
     StepState::Waiting => "waiting", StepState::Running => "running", StepState::Done => "done",
     StepState::Empty => "empty", StepState::Failed => "failed", StepState::CutOff => "cut_off");
+words!(kind_text, kind_in, Kind,
+    Kind::Summary => "summary", Kind::Decision => "decision", Kind::Open => "open");
+words!(item_state_text, item_state_in, ItemState,
+    ItemState::Proposed => "proposed", ItemState::Accepted => "accepted", ItemState::Removed => "removed");
+words!(from_text, from_in, WordsFrom,
+    WordsFrom::Raw => "raw", WordsFrom::Cleaned => "cleaned", WordsFrom::Corrected => "corrected");
+
+/// The columns [`turn_in`] reads, of a `meeting_turn t`.
+const TURN: &str = "t.id, t.side, t.start_ms, t.end_ms, t.raw, t.cleaned, t.corrected, t.erased";
+
+fn turn_in(r: &Row<'_>) -> rusqlite::Result<Turn> {
+    Ok(Turn {
+        id: TurnId(r.get(0)?),
+        side: side_in(r, 1)?,
+        start_ms: r.get(2)?,
+        end_ms: r.get(3)?,
+        raw: r.get(4)?,
+        cleaned: r.get(5)?,
+        corrected: r.get(6)?,
+        erased: r.get::<_, i64>(7)? != 0,
+    })
+}
+
+/// The lines of the notes that `which` picks, a clause over `meeting_item i`, `meeting m` and the
+/// owner `p`, with their quotes. `value` is its `?1`.
+fn items_in(db: &Connection, which: &str, value: &str) -> rusqlite::Result<Vec<Item>> {
+    let mut items = db
+        .prepare(&format!(
+            "SELECT i.id, i.meeting, i.state, i.kind, i.text, i.owner, p.is_user, i.owner_said,
+                    i.due_said, i.due_day
+             FROM meeting_item i JOIN meeting m ON m.id = i.meeting
+                  LEFT JOIN meeting_person p ON p.id = i.owner
+             WHERE {which}"
+        ))?
+        .query_map([value], |r| {
+            let owner = match (r.get(5)?, r.get(6)?, r.get(7)?) {
+                (Some(_), Some(true), _) => Owner::Me,
+                (Some(guest), _, _) => Owner::Guest(PersonId(guest)),
+                (None, _, Some(name)) => Owner::Said(name),
+                (None, _, None) => Owner::Unknown,
+            };
+            let day: Option<String> = r.get(9)?;
+            let due = day.map(|day| parse_date(&day)).transpose().map_err(|e| {
+                rusqlite::Error::FromSqlConversionFailure(9, Type::Text, e.to_string().into())
+            })?;
+            Ok(Item {
+                id: ItemId(r.get(0)?),
+                meeting: MeetingId(r.get(1)?),
+                state: item_state_in(r, 2)?,
+                line: Line {
+                    kind: kind_in(r, 3)?,
+                    text: r.get(4)?,
+                    owner,
+                    due_said: r.get(8)?,
+                    due,
+                    quotes: vec![],
+                },
+                turns: vec![],
+            })
+        })?
+        .collect::<rusqlite::Result<Vec<Item>>>()?;
+    let mut quotes = db.prepare(&format!(
+        "SELECT {TURN}, q.words, q.words_from FROM meeting_quote q JOIN meeting_turn t ON t.id = q.turn
+         WHERE q.item = ?1 ORDER BY q.id"
+    ))?;
+    for item in &mut items {
+        for found in quotes.query_map([item.id.0], |r| {
+            Ok((turn_in(r)?, r.get(8)?, from_in(r, 9)?))
+        })? {
+            let (turn, words, from) = found?;
+            item.line.quotes.push(Quote {
+                turn: turn.id,
+                words,
+                from,
+            });
+            item.turns.push(turn);
+        }
+    }
+    Ok(items)
+}
+
+/// The user's own row among the people of a meeting, made if it is not there: a call begun by
+/// hand has no invitation.
+fn user_of(tx: &Transaction<'_>, id: &str) -> rusqlite::Result<i64> {
+    let there = tx
+        .query_row(
+            "SELECT id FROM meeting_person WHERE meeting = ?1 AND is_user = 1",
+            [id],
+            |r| r.get(0),
+        )
+        .optional()?;
+    if let Some(user) = there {
+        return Ok(user);
+    }
+    tx.query_row(
+        "INSERT INTO meeting_person (meeting, is_user, presence) VALUES (?1, 1, 'invited')
+         RETURNING id",
+        [id],
+        |r| r.get(0),
+    )
+}
 
 /// The meeting's words changed: what is running may not save.
 fn raise(tx: &Transaction<'_>, id: &MeetingId) -> rusqlite::Result<()> {
@@ -194,6 +296,17 @@ impl SqliteMeetingStore {
         Ok(done)
     }
 
+    /// Moves a line of the notes from one state to another; `false` when it was not in the first.
+    fn answer(&self, item: ItemId, from: ItemState, to: ItemState) -> Result<bool, Error> {
+        self.write(|tx| {
+            let moved = tx.execute(
+                "UPDATE meeting_item SET state = ?3 WHERE id = ?1 AND state = ?2",
+                params![item.0, item_state_text(from), item_state_text(to)],
+            )?;
+            Ok(moved == 1)
+        })
+    }
+
     /// Deletes the folder of a meeting whose sound should be gone. Any other is left alone.
     fn delete_sound(&self, id: &str) -> Result<(), Error> {
         let gone: bool = self
@@ -273,7 +386,7 @@ impl MeetingStore for SqliteMeetingStore {
             .db()
             .query_row(
                 "SELECT started_ms, utc_offset_min, started_by, language, stays_on_mac, ended_ms,
-                        sound, reading
+                        sound, reading, title
                  FROM meeting WHERE id = ?1",
                 [&id.0],
                 |r| {
@@ -289,6 +402,7 @@ impl MeetingStore for SqliteMeetingStore {
                         ended_ms: r.get(5)?,
                         sound: sound_in(r, 6)?,
                         reading: r.get(7)?,
+                        title: r.get(8)?,
                     })
                 },
             )
@@ -347,7 +461,7 @@ impl MeetingStore for SqliteMeetingStore {
         let db = self.tasks.db();
         let mut lines = db
             .prepare(
-                "SELECT step, state, service, model, from_older_words
+                "SELECT step, state, service, model, from_older_words, left_out
                  FROM meeting_step WHERE meeting = ?1",
             )
             .and_then(|mut found| {
@@ -359,6 +473,7 @@ impl MeetingStore for SqliteMeetingStore {
                             service: r.get(2)?,
                             model: r.get(3)?,
                             from_older_words: r.get(4)?,
+                            left_out: r.get(5)?,
                         })
                     })?
                     .collect::<rusqlite::Result<Vec<_>>>()
@@ -460,27 +575,11 @@ impl MeetingStore for SqliteMeetingStore {
     fn turns(&self, id: &MeetingId) -> Result<Vec<Turn>, Error> {
         self.tasks
             .db()
-            .prepare(
-                "SELECT t.id, t.side, t.start_ms, t.end_ms, t.raw, t.cleaned, t.corrected, t.erased
-                 FROM meeting_turn t JOIN meeting m ON m.id = t.meeting AND m.reading = t.reading
-                 WHERE m.id = ?1 ORDER BY t.start_ms, t.position",
-            )
-            .and_then(|mut found| {
-                found
-                    .query_map([&id.0], |r| {
-                        Ok(Turn {
-                            id: TurnId(r.get(0)?),
-                            side: side_in(r, 1)?,
-                            start_ms: r.get(2)?,
-                            end_ms: r.get(3)?,
-                            raw: r.get(4)?,
-                            cleaned: r.get(5)?,
-                            corrected: r.get(6)?,
-                            erased: r.get::<_, i64>(7)? != 0,
-                        })
-                    })?
-                    .collect()
-            })
+            .prepare(&format!(
+                "SELECT {TURN} FROM meeting_turn t JOIN meeting m ON m.id = t.meeting AND m.reading = t.reading
+                 WHERE m.id = ?1 ORDER BY t.start_ms, t.position"
+            ))
+            .and_then(|mut found| found.query_map([&id.0], turn_in)?.collect())
             .map_err(failed)
     }
 
@@ -509,19 +608,22 @@ impl MeetingStore for SqliteMeetingStore {
     fn erase(&self, turns: &[TurnId]) -> Result<Vec<TaskId>, Error> {
         let accepted = self.write(|tx| {
             let mut blank: BTreeSet<i64> = BTreeSet::new();
-            let mut meetings: BTreeSet<String> = BTreeSet::new();
+            // Each meeting, and whether some words of it go now.
+            let mut meetings: BTreeMap<String, bool> = BTreeMap::new();
             for turn in turns {
                 let mut overlapping = tx.prepare(
-                    "SELECT t.id, t.meeting FROM meeting_turn n JOIN meeting_turn t
+                    "SELECT t.id, t.meeting, t.erased = 0 FROM meeting_turn n JOIN meeting_turn t
                        ON t.id = n.id
                        OR (t.meeting = n.meeting AND t.reading != n.reading AND t.side = n.side
                            AND t.start_ms < n.end_ms AND t.end_ms > n.start_ms)
                      WHERE n.id = ?1",
                 )?;
-                for found in overlapping.query_map([turn.0], |r| Ok((r.get(0)?, r.get(1)?)))? {
-                    let (id, meeting) = found?;
+                for found in overlapping
+                    .query_map([turn.0], |r| Ok((r.get(0)?, r.get(1)?, r.get::<_, bool>(2)?)))?
+                {
+                    let (id, meeting, had_words) = found?;
                     blank.insert(id);
-                    meetings.insert(meeting);
+                    *meetings.entry(meeting).or_default() |= had_words;
                 }
             }
             let mut accepted = BTreeSet::new();
@@ -555,14 +657,187 @@ impl MeetingStore for SqliteMeetingStore {
                     [id],
                 )?;
             }
-            for id in meetings {
-                raise(tx, &MeetingId(id))?;
+            for (id, had_words) in meetings {
+                // Not when asked twice: notes made since then hold none of these words.
+                if had_words {
+                    tx.execute(
+                        "DELETE FROM meeting_item WHERE meeting = ?1 AND kind = 'summary'",
+                        [&id],
+                    )?;
+                    tx.execute(
+                        "UPDATE meeting SET title = NULL, title_by = NULL
+                         WHERE id = ?1 AND title_by = 'notes'",
+                        [&id],
+                    )?;
+                }
+                let id = MeetingId(id);
+                if had_words {
+                    older_words(tx, &id, &[Step::Notes, Step::Facts])?;
+                }
+                raise(tx, &id)?;
                 to_sweep(tx)?;
             }
             Ok(accepted)
         })?;
         sweep(&self.tasks.db())?;
         Ok(accepted.into_iter().collect())
+    }
+
+    fn guests(&self, id: &MeetingId) -> Result<Vec<Guest>, Error> {
+        self.tasks
+            .db()
+            .prepare(
+                "SELECT id, name FROM meeting_person
+                 WHERE meeting = ?1 AND is_user = 0 AND name IS NOT NULL ORDER BY id",
+            )
+            .and_then(|mut found| {
+                found
+                    .query_map([&id.0], |r| {
+                        Ok(Guest {
+                            id: PersonId(r.get(0)?),
+                            name: r.get(1)?,
+                        })
+                    })?
+                    .collect()
+            })
+            .map_err(failed)
+    }
+
+    fn save_notes(&self, run: &Run, notes: &Notes) -> Result<Saved, Error> {
+        let turns = self.turns(&run.meeting)?;
+        self.write(|tx| {
+            let saved = may_save(tx, run)?;
+            if saved != Saved::Yes {
+                return Ok(saved);
+            }
+            let id = &run.meeting.0;
+            tx.execute(
+                "DELETE FROM meeting_item
+                 WHERE meeting = ?1 AND state = 'proposed' AND owner_by IS NULL",
+                [id],
+            )?;
+            let answered: Vec<_> = items_in(tx, "i.meeting = ?1", id)?
+                .iter()
+                .map(Item::answered)
+                .collect();
+            let mut add = tx.prepare(
+                "INSERT INTO meeting_item (meeting, kind, text, language, owner, owner_said,
+                                           due_said, due_day, notes_run)
+                 SELECT ?1, ?2, ?3, coalesce(r.language, m.language), ?4, ?5, ?6, ?7, ?8
+                 FROM meeting m LEFT JOIN meeting_reading r
+                      ON r.meeting = m.id AND r.number = m.reading
+                 WHERE m.id = ?1",
+            )?;
+            let mut quote = tx.prepare(
+                "INSERT INTO meeting_quote (item, turn, words, words_from) VALUES (?1, ?2, ?3, ?4)",
+            )?;
+            for line in not_answered(notes.lines.clone(), &turns, &answered) {
+                let (owner, owner_said) = match line.owner {
+                    Owner::Me => (Some(user_of(tx, id)?), None),
+                    Owner::Guest(guest) => (Some(guest.0), None),
+                    Owner::Said(name) => (None, Some(name)),
+                    Owner::Unknown => (None, None),
+                };
+                add.execute(params![
+                    id,
+                    kind_text(line.kind),
+                    line.text,
+                    owner,
+                    owner_said,
+                    line.due_said,
+                    line.due.map(date_text),
+                    run.number,
+                ])?;
+                let item = tx.last_insert_rowid();
+                for q in line.quotes {
+                    quote.execute(params![item, q.turn.0, q.words, from_text(q.from)])?;
+                }
+            }
+            if let Some(title) = &notes.title {
+                tx.execute(
+                    "UPDATE meeting SET title = ?2, title_by = 'notes'
+                     WHERE id = ?1 AND (title IS NULL OR title_by = 'notes')",
+                    params![id, title],
+                )?;
+            }
+            tx.execute(
+                "UPDATE meeting_step SET left_out = ?2 WHERE meeting = ?1 AND step = 'notes'",
+                params![id, notes.dropped as i64],
+            )?;
+            older_words(tx, &run.meeting, &[Step::Facts])?;
+            let nothing = notes.lines.is_empty() && notes.dropped == 0;
+            let state = if nothing {
+                StepState::Empty
+            } else {
+                StepState::Done
+            };
+            finished(tx, run, state)?;
+            Ok(saved)
+        })
+    }
+
+    fn items(&self, id: &MeetingId) -> Result<Vec<Item>, Error> {
+        items_in(&self.tasks.db(), "i.meeting = ?1 ORDER BY i.id", &id.0).map_err(failed)
+    }
+
+    fn waiting_items(&self) -> Result<Vec<Item>, Error> {
+        items_in(
+            &self.tasks.db(),
+            "i.state = ?1 AND i.kind = 'open' AND p.is_user = 1
+             ORDER BY m.started_ms DESC, m.id, i.id",
+            item_state_text(ItemState::Proposed),
+        )
+        .map_err(failed)
+    }
+
+    fn accept(&self, item: ItemId, task: &NewTask) -> Result<Option<TaskId>, Error> {
+        let mut db = self.tasks.db();
+        let tx = db.transaction().map_err(failed)?;
+        let task = insert(&tx, task).map_err(failed)?;
+        let waited = tx
+            .execute(
+                "UPDATE meeting_item SET state = 'accepted', task = ?2
+                 WHERE id = ?1 AND state = 'proposed' AND kind = 'open'
+                   AND owner IN (SELECT id FROM meeting_person WHERE is_user = 1)",
+                params![item.0, task],
+            )
+            .map_err(failed)?;
+        if waited == 0 {
+            return Ok(None); // The to-do goes with the transaction.
+        }
+        tx.commit().map_err(failed)?;
+        Ok(Some(task))
+    }
+
+    fn remove_item(&self, item: ItemId) -> Result<bool, Error> {
+        self.answer(item, ItemState::Proposed, ItemState::Removed)
+    }
+
+    fn put_back(&self, item: ItemId) -> Result<bool, Error> {
+        self.answer(item, ItemState::Removed, ItemState::Proposed)
+    }
+
+    fn make_mine(&self, item: ItemId) -> Result<bool, Error> {
+        self.write(|tx| {
+            let meeting: Option<String> = tx
+                .query_row(
+                    "SELECT meeting FROM meeting_item
+                     WHERE id = ?1 AND state = 'proposed' AND kind = 'open'",
+                    [item.0],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            let Some(meeting) = meeting else {
+                return Ok(false);
+            };
+            let user = user_of(tx, &meeting)?;
+            tx.execute(
+                "UPDATE meeting_item SET owner = ?2, owner_said = NULL, owner_by = 'user'
+                 WHERE id = ?1",
+                params![item.0, user],
+            )?;
+            Ok(true)
+        })
     }
 
     fn remove_sound(&self, id: &MeetingId) -> Result<(), Error> {

@@ -1,6 +1,6 @@
 //! What stays of a meeting (specs/1293-meetings, section 5): its row, the readings of its sound
-//! with their turns, and the steps that make them. The tables also hold people, notes and quotes;
-//! their functions come with the slices that write them.
+//! with their turns, the steps that make them, and the notes with what the user did with them. The
+//! tables also hold who was invited; the function that writes it comes with the calendar's slice.
 //!
 //! Every change that takes words away or replaces them raises the meeting's revision. A step
 //! ([`Run`]) saves only while the revision is still the one it began with, so a step that was
@@ -8,7 +8,8 @@
 
 use std::fmt;
 
-use crate::tasks::TaskId;
+use crate::meeting_notes::{Answered, Guest, Line, Notes, OldQuote};
+use crate::tasks::{NewTask, TaskId};
 use crate::traits::Error;
 
 /// Ten random characters, never used again; also the name of the folder with its sound.
@@ -28,6 +29,50 @@ pub struct TurnId(pub i64);
 /// Somebody of a meeting: invited, or added later. It never changes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct PersonId(pub i64);
+
+/// A line of the notes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct ItemId(pub i64);
+
+/// What the user did with a line of the notes (R-37).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ItemState {
+    Proposed,
+    /// It became a to-do, which may be gone since.
+    Accepted,
+    Removed,
+}
+
+/// A line of the notes as it is kept.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Item {
+    pub id: ItemId,
+    pub meeting: MeetingId,
+    pub state: ItemState,
+    /// An accepted line whose words were forgotten has no text and no words in its quotes.
+    pub line: Line,
+    /// The turn of each of the line's quotes, in their order, maybe of an older reading.
+    pub turns: Vec<Turn>,
+}
+
+impl Item {
+    /// The line as [`crate::meeting_notes::not_answered`] compares it.
+    pub fn answered(&self) -> Answered {
+        let quotes = self.line.quotes.iter().zip(&self.turns);
+        Answered {
+            kind: self.line.kind,
+            text: self.line.text.clone(),
+            quotes: quotes
+                .filter_map(|(quote, turn)| {
+                    Some(OldQuote {
+                        turn: turn.clone(),
+                        words: quote.words.clone()?,
+                    })
+                })
+                .collect(),
+        }
+    }
+}
 
 /// How a meeting started.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -68,6 +113,7 @@ pub struct Meeting {
     pub start: NewMeeting,
     /// `None` while it is recorded, and after a crash until somebody closes it.
     pub ended_ms: Option<i64>,
+    pub title: Option<String>,
     pub sound: Sound,
     /// The number of the reading shown now.
     pub reading: Option<u32>,
@@ -159,6 +205,9 @@ pub struct StepLine {
     pub model: String,
     /// Made from words that have changed since: a correction, or a new reading.
     pub from_older_words: bool,
+    /// Lines of the notes left out because the text does not hold them. While it is not 0, no
+    /// page may say that nothing was found.
+    pub left_out: u32,
 }
 
 /// A step that has begun. Only the last one begun may save, and only while nothing changed.
@@ -221,9 +270,30 @@ pub trait MeetingStore: Send + Sync {
     /// when there is no such turn or it was forgotten.
     fn correct(&self, turn: TurnId, words: Option<&str>) -> Result<bool, Error>;
     /// Forgets these turns: blanks their words, and those of the turns of every other reading that
-    /// overlap them on the same side, and removes the notes that quote them. Answers with the
-    /// to-dos accepted from those notes, which stay. Running it twice does no harm.
+    /// overlap them on the same side, and removes the notes that quote them, with the whole
+    /// summary and the title the notes gave: they may hold those words and name another turn.
+    /// Answers with the to-dos accepted from those notes, which stay. Running it twice does no harm.
     fn erase(&self, turns: &[TurnId]) -> Result<Vec<TaskId>, Error>;
+
+    /// Who was invited, by name, the user left out.
+    fn guests(&self, id: &MeetingId) -> Result<Vec<Guest>, Error>;
+    /// Ends a [`Step::Notes`]. The lines nobody answered give way to the new ones; those the user
+    /// accepted, removed or made his stay, and a new line that is the same as one of them is not
+    /// added (R-37). The title counts while the user or the calendar gave none.
+    fn save_notes(&self, run: &Run, notes: &Notes) -> Result<Saved, Error>;
+    /// Every line of the notes, whatever its state, in the order they were made.
+    fn items(&self, id: &MeetingId) -> Result<Vec<Item>, Error>;
+    /// The user's own open items that wait for his answer, of the newest meeting first (R-36).
+    fn waiting_items(&self) -> Result<Vec<Item>, Error>;
+    /// Adds this to-do and marks the line as accepted, both or none. `None`, and no to-do, when
+    /// the line is not one of his that wait.
+    fn accept(&self, item: ItemId, task: &NewTask) -> Result<Option<TaskId>, Error>;
+    /// Takes a line that waits away. `false` when it does not wait.
+    fn remove_item(&self, item: ItemId) -> Result<bool, Error>;
+    /// Undoes [`MeetingStore::remove_item`]. `false` when the line was not removed.
+    fn put_back(&self, item: ItemId) -> Result<bool, Error>;
+    /// Makes an open item that waits the user's own (R-38). `false` when it does not wait.
+    fn make_mine(&self, item: ItemId) -> Result<bool, Error>;
 
     /// Deletes the sound; everything else stays (R-43).
     fn remove_sound(&self, id: &MeetingId) -> Result<(), Error>;

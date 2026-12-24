@@ -2,6 +2,8 @@
 
 use std::path::Path;
 
+use hyperme_core::tasks::Source;
+
 use super::*;
 
 struct Place {
@@ -695,4 +697,432 @@ fn no_order_leaves_forgotten_words() {
         }
     }
     assert!(left.is_empty(), "still in the file: {left:?}");
+}
+
+// ---- The notes (AC-25) ----
+
+fn line(kind: Kind, text: &str, owner: Owner, turn: &Turn, words: &str) -> Line {
+    Line {
+        kind,
+        text: text.into(),
+        owner,
+        due_said: None,
+        due: None,
+        quotes: vec![Quote {
+            turn: turn.id,
+            words: (kind != Kind::Summary).then(|| words.into()),
+            from: WordsFrom::Raw,
+        }],
+    }
+}
+
+fn new_task(title: &str) -> NewTask {
+    let day = parse_date("2026-12-24").unwrap();
+    NewTask {
+        title: title.into(),
+        notes: None,
+        day: Some(day),
+        due: None,
+        source: Source::HyperMe,
+        blocked_by: vec![],
+        created_at: 7,
+        arrived_day: day,
+        check_date: false,
+    }
+}
+
+impl Place {
+    fn note(&self, id: &MeetingId, lines: Vec<Line>) -> Vec<Item> {
+        let run = self.begin(id, Step::Notes);
+        let notes = Notes {
+            title: Some("Hotel and report".into()),
+            lines,
+            dropped: 0,
+        };
+        assert_eq!(self.store.save_notes(&run, &notes).unwrap(), Saved::Yes);
+        self.store.items(id).unwrap()
+    }
+
+    fn texts(&self, id: &MeetingId) -> Vec<(String, ItemState)> {
+        let items = self.store.items(id).unwrap();
+        items.into_iter().map(|i| (i.line.text, i.state)).collect()
+    }
+
+    fn waiting(&self) -> Vec<String> {
+        let items = self.store.waiting_items().unwrap();
+        items.into_iter().map(|i| i.line.text).collect()
+    }
+}
+
+fn talk() -> [NewTurn; 3] {
+    [
+        turn(
+            TurnSide::Me,
+            0,
+            10_000,
+            "mando el informe a Ana y llamo al hotel",
+        ),
+        turn(
+            TurnSide::Them,
+            10_000,
+            20_000,
+            "yo reviso los textos de la web",
+        ),
+        turn(
+            TurnSide::Them,
+            20_000,
+            30_000,
+            "quedamos en el plan pequeño",
+        ),
+    ]
+}
+
+/// What the notes say comes back as it was saved, with the turns it stands on.
+#[test]
+fn notes_come_back_as_they_were() {
+    let place = Place::new("notes");
+    let id = place.meeting();
+    let read = place.read(&id, &talk());
+    place
+        .store
+        .tasks
+        .db()
+        .execute_batch(&format!(
+            "INSERT INTO meeting_person (meeting, name, is_user, role, presence) VALUES
+                ('{id}', 'Leo', 1, 'organiser', 'invited'), ('{id}', 'Marta Ruiz', 0, 'guest', 'invited'),
+                ('{id}', NULL, 0, 'guest', 'invited')"
+        ))
+        .unwrap();
+    let guests = place.store.guests(&id).unwrap();
+    assert_eq!(guests.len(), 1, "not the user, nor one with no name");
+    assert_eq!(guests[0].name, "Marta Ruiz");
+
+    let mut report = line(
+        Kind::Open,
+        "Mandar el informe",
+        Owner::Me,
+        &read[0],
+        "mando el informe",
+    );
+    report.due_said = Some("el viernes".into());
+    report.due = Some(parse_date("2026-12-25").unwrap());
+    let lines = vec![
+        line(
+            Kind::Summary,
+            "Hablaron de la web.",
+            Owner::Unknown,
+            &read[1],
+            "",
+        ),
+        line(
+            Kind::Decision,
+            "El plan pequeño",
+            Owner::Unknown,
+            &read[2],
+            "el plan pequeño",
+        ),
+        report,
+        line(
+            Kind::Open,
+            "Revisar",
+            Owner::Guest(guests[0].id),
+            &read[1],
+            "reviso los textos",
+        ),
+        line(
+            Kind::Open,
+            "Mirar",
+            Owner::Said("Paco".into()),
+            &read[1],
+            "los textos",
+        ),
+    ];
+    let items = place.note(&id, lines.clone());
+    let kept: Vec<Line> = items.iter().map(|i| i.line.clone()).collect();
+    assert_eq!(kept, lines);
+    assert_eq!(items[2].turns, [read[0].clone()]);
+    assert_eq!(
+        place.waiting(),
+        ["Mandar el informe"],
+        "only his own open items wait"
+    );
+    assert_eq!(place.count("meeting_person WHERE is_user = 1"), 1);
+    let title = || place.store.meeting(&id).unwrap().unwrap().title;
+    assert_eq!(title().as_deref(), Some("Hotel and report"));
+    place
+        .store
+        .tasks
+        .db()
+        .execute("UPDATE meeting SET title = 'Mine', title_by = 'user'", [])
+        .unwrap();
+    place.note(&id, vec![]);
+    assert_eq!(title().as_deref(), Some("Mine"));
+}
+
+/// AC-25: notes made again bring back nothing removed and double nothing accepted, also after a
+/// new reading; what nobody answered gives way.
+#[test]
+fn notes_made_again_keep_his_answers() {
+    let place = Place::new("again");
+    let id = place.meeting();
+    let read = place.read(&id, &talk());
+    let lines = |read: &[Turn], more: &str| {
+        vec![
+            line(
+                Kind::Summary,
+                &format!("Resumen{more}"),
+                Owner::Unknown,
+                &read[0],
+                "",
+            ),
+            line(
+                Kind::Open,
+                &format!("Informe{more}"),
+                Owner::Me,
+                &read[0],
+                "mando el informe a Ana",
+            ),
+            line(
+                Kind::Open,
+                &format!("Hotel{more}"),
+                Owner::Me,
+                &read[0],
+                "llamo al hotel",
+            ),
+            line(
+                Kind::Open,
+                &format!("Textos{more}"),
+                Owner::Unknown,
+                &read[1],
+                "reviso los textos de la web",
+            ),
+            line(
+                Kind::Decision,
+                &format!("Plan{more}"),
+                Owner::Unknown,
+                &read[2],
+                "el plan pequeño",
+            ),
+        ]
+    };
+    let items = place.note(&id, lines(&read, ""));
+    let task = place
+        .store
+        .accept(items[1].id, &new_task("Mandar el informe a Ana"))
+        .unwrap();
+    assert_eq!(
+        place.count(
+            "task WHERE title = 'Mandar el informe a Ana' AND source = 'hyperme' AND notes IS NULL"
+        ),
+        1
+    );
+    assert!(place.store.remove_item(items[2].id).unwrap());
+    assert!(place.store.make_mine(items[3].id).unwrap());
+    assert_eq!(place.waiting(), ["Textos"]);
+
+    use ItemState::{Accepted, Proposed, Removed};
+    let of = |list: &[(&str, ItemState)]| -> Vec<(String, ItemState)> {
+        list.iter().map(|(t, s)| ((*t).to_owned(), *s)).collect()
+    };
+    let again = [
+        ("Informe", Accepted),
+        ("Hotel", Removed),
+        ("Textos", Proposed),
+        ("Resumen 2", Proposed),
+        ("Plan 2", Proposed),
+    ];
+    place.note(&id, lines(&read, " 2"));
+    assert_eq!(place.texts(&id), of(&again));
+    assert_eq!(place.waiting(), ["Textos"], "what he made his is still his");
+
+    // The same words in the turns of a new reading.
+    let read = place.read(&id, &talk());
+    place.note(&id, lines(&read, " 2"));
+    assert_eq!(place.texts(&id), of(&again));
+    assert_eq!(place.count("task"), 1);
+    assert!(task.is_some());
+}
+
+/// AC-25: each answer counts once, and only on a line that waits.
+#[test]
+fn answers_count_once() {
+    let place = Place::new("answers");
+    let id = place.meeting();
+    let read = place.read(&id, &talk());
+    let items = place.note(
+        &id,
+        vec![
+            line(
+                Kind::Open,
+                "Informe",
+                Owner::Me,
+                &read[0],
+                "mando el informe",
+            ),
+            line(
+                Kind::Open,
+                "Textos",
+                Owner::Unknown,
+                &read[1],
+                "reviso los textos",
+            ),
+            line(
+                Kind::Decision,
+                "Plan",
+                Owner::Unknown,
+                &read[2],
+                "el plan pequeño",
+            ),
+        ],
+    );
+    let [report, texts, plan] = [items[0].id, items[1].id, items[2].id];
+    let store = &place.store;
+    let accept = |item| store.accept(item, &new_task("To-do")).unwrap();
+
+    assert!(accept(texts).is_none(), "somebody else's");
+    assert!(!store.make_mine(plan).unwrap(), "nobody does a decision");
+    assert!(!store.put_back(report).unwrap());
+    assert!(store.remove_item(report).unwrap());
+    assert!(!store.remove_item(report).unwrap());
+    assert!(accept(report).is_none());
+    assert!(store.put_back(report).unwrap());
+    assert!(accept(report).is_some());
+    assert!(accept(report).is_none(), "a second press");
+    assert!(!store.remove_item(report).unwrap());
+    assert!(!store.make_mine(report).unwrap());
+    assert!(store.make_mine(texts).unwrap());
+    assert!(accept(texts).is_some());
+    assert!(accept(ItemId(999)).is_none());
+    assert_eq!(place.count("task"), 2);
+    // A to-do that cannot be added leaves the line waiting.
+    let item = place.note(
+        &id,
+        vec![line(
+            Kind::Open,
+            "Hotel",
+            Owner::Me,
+            &read[0],
+            "llamo al hotel",
+        )],
+    );
+    let mut bad = new_task("To-do");
+    bad.blocked_by = vec![999];
+    assert!(store.accept(item.last().unwrap().id, &bad).is_err());
+    assert_eq!(place.waiting(), ["Hotel"]);
+}
+
+/// Section 5 and AC-22: a step that is no longer the last one, or whose words changed, writes
+/// nothing; what was left out is told, and an empty step is only one where nothing was found.
+#[test]
+fn notes_of_other_words_are_not_saved() {
+    let place = Place::new("late");
+    let id = place.meeting();
+    let read = place.read(&id, &talk());
+    let notes = Notes {
+        title: None,
+        lines: vec![line(
+            Kind::Open,
+            "Informe",
+            Owner::Me,
+            &read[0],
+            "mando el informe",
+        )],
+        dropped: 2,
+    };
+    let run = place.begin(&id, Step::Notes);
+    assert!(
+        place
+            .store
+            .correct(read[0].id, Some("no mando nada"))
+            .unwrap()
+    );
+    assert_eq!(
+        place.store.save_notes(&run, &notes).unwrap(),
+        Saved::WaitsAgain
+    );
+    let old = place.begin(&id, Step::Notes);
+    let run = place.begin(&id, Step::Notes);
+    assert_eq!(place.store.save_notes(&old, &notes).unwrap(), Saved::No);
+    assert!(place.store.items(&id).unwrap().is_empty());
+    let step = |dropped, lines: &[Line]| {
+        let run = place.begin(&id, Step::Notes);
+        let notes = Notes {
+            title: None,
+            lines: lines.to_vec(),
+            dropped,
+        };
+        assert_eq!(place.store.save_notes(&run, &notes).unwrap(), Saved::Yes);
+        let step = place.step(&id, Step::Notes);
+        (step.state, step.left_out, step.from_older_words)
+    };
+    assert_eq!(place.store.save_notes(&run, &notes).unwrap(), Saved::Yes);
+    assert_eq!(step(2, &notes.lines), (StepState::Done, 2, false));
+    assert_eq!(step(1, &[]), (StepState::Done, 1, false));
+    assert_eq!(step(0, &[]), (StepState::Empty, 0, false));
+}
+
+/// AC-18 and AC-17 on the notes as they are saved: what quotes a forgotten turn goes, with the
+/// summary and the title, and deleting the meeting leaves the to-do alone.
+#[test]
+fn forgetting_reaches_the_notes() {
+    let place = Place::new("forget-notes");
+    let id = place.meeting();
+    let read = place.read(&id, &talk());
+    let lines = || {
+        vec![
+            line(Kind::Summary, "zulu-summary", Owner::Unknown, &read[1], ""),
+            line(
+                Kind::Open,
+                "zulu-report",
+                Owner::Me,
+                &read[0],
+                "mando el informe a Ana",
+            ),
+            line(
+                Kind::Open,
+                "zulu-hotel",
+                Owner::Me,
+                &read[0],
+                "llamo al hotel",
+            ),
+            line(
+                Kind::Open,
+                "Textos",
+                Owner::Me,
+                &read[1],
+                "reviso los textos",
+            ),
+        ]
+    };
+    let items = place.note(&id, lines());
+    let task = place
+        .store
+        .accept(items[1].id, &new_task("To-do"))
+        .unwrap()
+        .unwrap();
+    assert_eq!(place.store.erase(&[read[0].id]).unwrap(), [task]);
+    assert_eq!(place.waiting(), ["Textos"]);
+    let kept = place.store.items(&id).unwrap();
+    assert_eq!(kept.len(), 2);
+    assert!(kept[0].line.text.is_empty() && kept[0].answered().quotes.is_empty());
+    assert_eq!(place.store.meeting(&id).unwrap().unwrap().title, None);
+    assert!(place.step(&id, Step::Notes).from_older_words);
+    for words in ["zulu-", "Hotel and report", "mando el informe"] {
+        assert!(!place.on_disk(words), "{words} is still in the file");
+    }
+
+    // Asked again after new notes, it finds nothing new to forget and leaves them whole.
+    place.note(
+        &id,
+        vec![line(Kind::Summary, "La web.", Owner::Unknown, &read[1], "")],
+    );
+    assert_eq!(place.store.erase(&[read[0].id]).unwrap(), [task]);
+    assert_eq!(place.texts(&id).len(), 2);
+    assert!(place.store.meeting(&id).unwrap().unwrap().title.is_some());
+
+    place.store.delete(&id, 9).unwrap();
+    for table in ["meeting_item", "meeting_quote", "meeting_person"] {
+        assert_eq!(place.count(table), 0, "{table}");
+    }
+    assert_eq!(place.count("task WHERE title = 'To-do'"), 1);
 }
