@@ -221,7 +221,7 @@ What matched no item was named by a session that did not know who wrote it.
 
 Prices read on 24 December 2026, in USD per million tokens, in and out, from [Groq](https://groq.com/pricing), [Anthropic](https://platform.claude.com/docs/en/about-claude/pricing) and [OpenAI](https://developers.openai.com/api/docs/pricing); Groq's limits from [its page](https://console.groq.com/docs/rate-limits).
 
-| Model | Price | 8 meetings, two prompts | 16 meetings, three times | The same if hidden reasoning writes six times more |
+| Model | Price | 8 meetings, two prompts | 16 meetings, three times | Both parts, if hidden reasoning makes the output six times as long |
 | --- | --- | --- | --- | --- |
 | `gpt-oss-20b` (Groq), the baseline | 0.17 / 0.36 | 0.04 | 0.15 | 0.41 |
 | `gpt-oss-120b` (Groq) | 0.33 / 0.71 | 0.08 | 0.28 | 0.80 |
@@ -229,20 +229,25 @@ Prices read on 24 December 2026, in USD per million tokens, in and out, from [Gr
 | GPT-6 Luna | 0.10 / 0.50 | 0.03 | 0.11 | 0.45 |
 | Claude Sonnet 5.6 | 2 / 10 | 0.66 | 2.27 | 9.14 |
 
-The last column adds both parts. Only the baseline and the best two run over the 16, so the likely bill is USD 1 to 4 and the most, with Sonnet reasoning at length, about 11 with cleaning on top. **Limit to ask for: USD 10**; the run stops there.
+Only the baseline and the best two run over the 16, so the likely bill is USD 1 to 4, at one level of reasoning and without the cleaning of the text. Cleaning is about one more pass over the 16: USD 0.05 for a cheap model, 0.80 for Sonnet, by estimate.
+**What the free part already decided:** plain code and Qwen are out, asking in two requests is dropped, and two prompts go on. It chose no paid model, and the paid part may end with none good enough. **Limit to ask for: USD 10.**
 Groq's free plan takes 8,000 tokens a minute, 200,000 a day and 100 requests a day: an hour's meeting (8,500 to 18,000 tokens) does not fit in one request, and the study would take days. In the app, on that plan, notes have to be made in parts of 4,000 tokens, and a long meeting's take several minutes.
 
 **Who is paid, with which key.** Nothing runs before the owner's yes.
 
-| Provider and key | Models | What it does | Likely | At most |
+| Key | Models | What it does | Likely | Planned stop |
 | --- | --- | --- | --- | --- |
-| Anthropic, an API key | Haiku 5.5, Sonnet 5.6 | Notes from the 8 with two prompts, then the 16 three times for those that go on; cleaning the text | USD 0.7 to 3 | 8, the stop for this key |
-| OpenRouter, an API key | `gpt-oss-20b` and `gpt-oss-120b`, served by Groq only; GPT-6 Luna | The same | USD 0.2 to 1 | 2, the stop for this key |
-| No key | The Mac's voices, Apple's recognizer, Claude sessions | The meetings, their text, judging the wording with names hidden | 0 | 0 |
+| Anthropic, an API key | Haiku 5.5, Sonnet 5.6 | Notes from the 8 with two prompts, then the 16 three times for those that go on; cleaning the text | USD 0.7 to 3 | 8 |
+| OpenRouter, an API key | `gpt-oss-20b` and `gpt-oss-120b`, GPT-6 Luna | The same | USD 0.2 to 1 | 2 |
+| None | The Mac's voices, Apple's recognizer, Claude sessions | The meetings, their text, judging the wording with names hidden | No bill; it uses the owner's Claude plan | |
 
-- **Why OpenRouter for Groq's models:** the free plan of a Groq key would take four or five days for each model, and it is the same allowance that cleans the user's dictations meanwhile. The price is to be read again on the day, and that OpenRouter can hold a request to Groq alone. The waiting time through it includes its own hop, so the page will say so.
-- **What leaves the Mac:** invented text only. The 24 meetings were written for this by Claude sessions, each from a list of known tasks, decisions and traps; the people, companies and amounts are made up. macOS's voices read them, and Apple's recognizer wrote them down. No real meeting, dictation or note is in them. They are all in [`spikes/meet-notes`](../../spikes/meet-notes).
-- **How a key is given:** typed by the owner at a hidden prompt in his own terminal, for that run only; never in a file, a log or a session. The program that sends the requests is not written yet: it counts the tokens the provider reports and stops by itself at the two limits.
+- **Who gets the text:** Anthropic; OpenRouter, and through it Groq for its two models and OpenAI for Luna. OpenRouter's settings hold a request to one maker, with no other in its place and none that keeps the data (`only`, `allow_fallbacks: false`, `data_collection: "deny"`); one test request proves it first.
+- **What the text is:** invented. The 24 meetings were written for this by Claude sessions, each from a list of known tasks, decisions and traps; people, companies and amounts are made up. macOS's voices read them, and Apple's recognizer wrote them down. No real meeting, dictation or note is in them. They are all in [`spikes/meet-notes`](../../spikes/meet-notes), and Anthropic has already had them, through those sessions.
+- **How the stop works:** before each request the program adds the most that request could cost, with a cap on the answer's length, and does not send it if that would pass the stop. A request that comes back without its cost counts at its most. The program is not written yet. The safest second lock is the provider's: credit paid in advance, with no automatic top-up.
+- **On top of the 10:** OpenRouter charges 5.5% for buying credit, at least USD 0.80 by card, if there is not enough already. Anthropic sells credit from USD 5, unless the owner's plan brings its own.
+- **The stop can come before the end.** With long reasoning Sonnet and Haiku alone could need about 9.6. The order is: the cheap models over the 8, Sonnet over the 8, the best over the 16, then cleaning, then more levels of reasoning. What is last is cut first. A model cut short is reported as unfinished, never as a loser, and more money needs a new yes.
+- **Why OpenRouter, and what it breaks.** A free Groq key would take four or five days for a model that goes through both parts, out of the same allowance that cleans the user's dictations; and one key serves for both makers. But [our rule](../HOW_WE_DECIDE.md) is that a cheap model is tried through the API the app would call before it is called not good enough. So before a model is dropped, or a time is quoted for the app, a small check runs directly: Groq's with the key the app has, a few requests; Luna's only if an OpenAI key is given, or the page says it was not done.
+- **How a key is given:** typed by the owner at a hidden prompt in his own terminal, for that run only; never in a file, a log or a session.
 
 ## What is left, and where
 

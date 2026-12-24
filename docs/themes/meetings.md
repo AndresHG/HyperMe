@@ -32,7 +32,7 @@ and a summary made by the user's own agent ([deep-runs-agents.md](deep-runs-agen
 
 - What slice 0 has left for the owner's Mac: key-down with a meeting open, the level of the echo, Meet in Chrome and Safari, and his
   steps O-1 to O-4 ([results](../results/2026-12-24-meetings-slice-0.md), "What is left").
-- Where no recognizer can run, HyperMe asks "Still in the meeting?" every 15 minutes: a default the owner can veto (spec 6.2).
+- Where no recognizer can run, HyperMe asks "Still in the meeting?" every 15 minutes: recommended, and it needs the owner's answer before slice 1c (spec 6.2).
 - What the sign says while a silent side may be a refused one: the owner's.
 - With cleanup on this Mac there may be no notes: the model tried cannot write them, and R-27 promises them. The owner's, after the paid part.
 - Memory in the hour: the recognizers' part alone grows about 9 MB, at 8 times real speed, against the rule's 10 for everything. A night's run at real speed comes next; the rule itself is judged in slice 1, with capture and the window.
