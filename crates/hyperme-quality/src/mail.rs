@@ -769,7 +769,7 @@ pub fn markdown(runs: &[Run], price: Option<(f64, f64)>, heading: &str) -> Strin
         let cost =
             |v: Option<f64>| v.map_or_else(|| "not in catalogue".to_owned(), |c| format!("{c:.4}"));
         #[allow(clippy::cast_precision_loss)]
-        let mean = (!cents.is_empty()).then(|| total / cents.len() as f64);
+        let mean = (!cents.is_empty()).then_some(total / cents.len() as f64);
         out.push_str(&format!(
             "| {name} | {} | {} | {} | {} | {} |\n",
             opt(median(&tin)),
