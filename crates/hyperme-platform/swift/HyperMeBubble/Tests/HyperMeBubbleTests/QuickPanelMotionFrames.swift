@@ -1,5 +1,5 @@
-// Issue 1243, for the design pass: the quick panel's open, close and tab switch as the screen shows
-// them, the window's shadow included. macOS draws the shadow and the panel's material on the real
+// Issue 1243, for the design pass: the quick panel's open, hop, close and tab switch as the screen
+// shows them, the window's shadow included. macOS draws the shadow and the panel's material on the real
 // screen only, so the offscreen renders (QuickPanelRenderTests) cannot show either.
 //
 // Compiled only with `HYPERME_SWIFT_MOTION_FRAMES=1`, which the "Approve images" workflow sets
@@ -97,7 +97,7 @@ final class QuickPanelMotionFrames: XCTestCase {
     /// Under this many frames with the panel on its way, a motion's takes together, they cannot
     /// show it.
     private static let fewest = 8
-    /// The same for the tab switch with Reduce motion, whose 100 ms fade is over sooner.
+    /// The same for the tab switch and the hop's second half with Reduce motion, over sooner.
     private static let fewestFaint = 6
     /// And in each take: one that shows no motion is a jump a person would see, whatever the others
     /// show. Of a 100 ms motion the skips above may leave one frame.
@@ -240,10 +240,15 @@ final class QuickPanelMotionFrames: XCTestCase {
                 let opened = PanelCommand.open(model: todo, frame: frame, side: 1, parented: true)
                 let motions: [(name: String, lasts: TimeInterval, command: PanelCommand)] = [
                     ("open", reduced ? QuickPanelShow.reduced : QuickPanelShow.open, opened),
+                    // To its own place: both halves run as in any hop, inside what is recorded.
+                    ("hop", reduced ? 2 * QuickPanelHop.reduced : QuickPanelHop.out + QuickPanelHop.into,
+                     .place(frame: frame, side: 1, hop: true)),
                     ("tab", reduced ? QuickPanelMotion.reducedFade : Tokens.Motion.base, .update(chat)),
                     ("close", reduced ? QuickPanelShow.reduced : QuickPanelShow.close, .close(cause: 0)),
                 ]
                 var moving: [String: Int] = [:]
+                // The screen without the panel, for the hop.
+                var empty: CGImage?
                 for n in 1...Self.takes {
                     if n == Self.dotIn { ticker.orderFrontRegardless() } else { ticker.orderOut(nil) }
                     for motion in motions {
@@ -263,7 +268,7 @@ final class QuickPanelMotionFrames: XCTestCase {
                                     let shown = layer.presentation() ?? layer
                                     let runs = motion.name == "tab"
                                         ? panel.panelView.tabFill.layer?.animation(forKey: QuickPanelView.segmentKey) != nil
-                                        : layer.animation(forKey: QuickPanelShow.key) != nil
+                                        : layer.animation(forKey: motion.name == "hop" ? QuickPanelHop.key : QuickPanelShow.key) != nil
                                     looks.append(Look(
                                         ms: sinceStart(), opacity: shown.opacity, scale: shown.transform.m11,
                                         runs: runs, shadow: panel.hasShadow))
@@ -294,14 +299,19 @@ final class QuickPanelMotionFrames: XCTestCase {
                         }
                         // With Reduce motion a tab's content changes at once. What fades is the tab
                         // bar's fill, 11 to 12 of 255 from its track, so it takes a finer comparison.
-                        let onItsWay = try Self.moving(
-                            shots, from: first, in: panelPixels, lasts: motion.lasts,
-                            faint: reduced && motion.name == "tab")
+                        if motion.name == "open" { empty = first }
+                        let onItsWay = motion.name == "hop"
+                            ? try Self.arriving(shots, empty: try XCTUnwrap(empty), in: panelPixels)
+                            : try Self.moving(
+                                shots, from: first, in: panelPixels, lasts: motion.lasts,
+                                faint: reduced && motion.name == "tab")
                         moving[name, default: 0] += onItsWay.count
                         XCTAssertGreaterThanOrEqual(
                             onItsWay.count, Self.fewestInTake(reduced: reduced), "\(name) take \(n): it shows no motion")
                         // The finer measure for every switch: the fill alone may flash.
-                        let back = try Self.goingBack(shots, in: panelPixels, faint: motion.name == "tab")
+                        // A hop leaves and comes back: it starts where it ends.
+                        let back = motion.name == "hop"
+                            ? [] : try Self.goingBack(shots, in: panelPixels, faint: motion.name == "tab")
                         XCTAssertEqual(back, [], "\(name) take \(n): it shows its end, then goes back")
                         print("motion-frames: \(name) take \(n): \(Int(motion.lasts * 1000)) ms long, on its way at \(onItsWay), all frames at \(shots.map(\.ms)), the command took \(applied) ms")
                         if !looks.isEmpty {
@@ -334,7 +344,7 @@ final class QuickPanelMotionFrames: XCTestCase {
                     }
                 }
                 for (name, count) in moving {
-                    let fewest = name.hasSuffix("tab-reduced") ? Self.fewestFaint : Self.fewest
+                    let fewest = name.hasSuffix("tab-reduced") || name.hasSuffix("hop-reduced") ? Self.fewestFaint : Self.fewest
                     XCTAssertGreaterThanOrEqual(count, fewest, "\(name): too few frames show the motion")
                 }
             }
@@ -378,6 +388,23 @@ final class QuickPanelMotionFrames: XCTestCase {
             seen = seen || there
         }
         return found
+    }
+
+    /// When the frames were shown that have a hopping panel part-way in: after the one where it was
+    /// most gone, unlike the `empty` screen and unlike where it settled. Its first half does not count.
+    private static func arriving(_ shots: [Shot], empty: CGImage, in panel: CGRect) throws -> [Int] {
+        guard let last = shots.last else { return [] }
+        let empty = try XCTUnwrap(empty.cropping(to: panel)), settled = try XCTUnwrap(last.image.cropping(to: panel))
+        let bare = OffscreenRender.pixels(empty)
+        let images = try shots.map { try XCTUnwrap($0.image.cropping(to: panel)) }
+        let far = images.map { image in
+            zip(OffscreenRender.pixels(image), bare).reduce(0) { $0 + abs(Int($1.0) - Int($1.1)) }
+        }
+        guard let gone = far.indices.min(by: { far[$0] < far[$1] }) else { return [] }
+        return images.indices.filter {
+            $0 > gone && OffscreenRender.difference(settled, images[$0], channel: 2) > 0.001
+                && OffscreenRender.difference(empty, images[$0], channel: 2) > 0.001
+        }.map { shots[$0].ms }
     }
 
     /// Writes a take's frames and their sheet, the screen before the command first.
