@@ -679,6 +679,13 @@ fn names(said: &str, day: Date, today: Date) -> bool {
     let said = folded_words(said);
     let word = |i: usize| said.get(i).map_or("", String::as_str);
     let is_month = |w: &str| MONTHS.contains(&w);
+    // "el viernes pasado", and a year that is another.
+    if said.iter().any(|w| {
+        matches!(w.as_str(), "pasado" | "last")
+            || w.len() == 4 && w.parse().is_ok_and(|year: i32| year != day.year())
+    }) {
+        return false;
+    }
     let ahead = (day - today).whole_days();
     let (mut near, mut weekday, mut number, mut month) = (false, false, false, false);
     for i in 0..said.len() {
@@ -712,7 +719,8 @@ fn names(said: &str, day: Date, today: Date) -> bool {
                 continue;
             }
             number = true;
-            n == day.day()
+            let one_more = word(i) == "treinta" && word(i + 1) == "y" && word(i + 2) == "uno";
+            n + u8::from(one_more) == day.day()
         } else {
             continue;
         };
