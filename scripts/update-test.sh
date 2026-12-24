@@ -20,7 +20,16 @@
 #       Install does; the candidate is started and must find the fixture's rows, saved jobs and
 #       settings, and name the permissions it is missing (#692) instead of a silent key.
 #
-# The verdict is rig/probe/verdict.sh's: green only when every check ran and passed exactly once.
+#   bash scripts/update-test.sh reopen --binary <rig build with the driver> --key <minisign key>
+#       --signer <tauri CLI> --work <folder>
+#       #1318 AC-4, AC-5: installs the rig build as /Applications/HyperMe.app and drives it under a
+#       scenario: "Relaunch HyperMe", a setting's "Restart HyperMe", and the menu's "Check for
+#       updates…" and Install, each of which must end with HyperMe running again in a new process.
+#       The build trusts --key's public half and asks the loopback address of
+#       app/src-tauri/rig/tauri.rig.json for updates (e2e.yml builds it so). The tests are
+#       scripts/rig-e2e-lib.sh's $reopen_tests; the report is <work>/reopen.tap.
+#
+# The verdict of `run` is rig/probe/verdict.sh's: green only when every check ran and passed exactly once.
 # A run that started nothing (no previous release, no fixture) is red (AC-5). With --record, the
 # candidate record gets one line, `update-test <passed|failed> <run link>`, for the version gate
 # (scripts/version-gate.sh, R-5).
@@ -61,10 +70,11 @@ install_bundle() {
 }
 
 
-# The pid of the process running the installed bundle's executable, if any.
-installed_pid() {
+# The pids of the processes running the installed bundle's executable, and the first of them.
+installed_pid() { installed_pids | head -1; }
+installed_pids() {
   _exe="$INSTALLED/Contents/MacOS/$(defaults read "$INSTALLED/Contents/Info" CFBundleExecutable)"
-  ps -axo pid=,comm= | awk -v exe="$_exe" '{ pid = $1; $1 = ""; sub(/^ /, ""); if ($0 == exe) print pid }' | head -1
+  ps -axo pid=,comm= | awk -v exe="$_exe" '{ pid = $1; $1 = ""; sub(/^ /, ""); if ($0 == exe) print pid }'
 }
 
 # Starts the installed bundle with `open`, so it runs as a user's copy does: launchd is its
@@ -251,8 +261,106 @@ run_test() {
   judge_permission "${line#* }" || true
 }
 
+# -------------------------------------------------------------------------------------- reopen
+
+# Called by scripts/rig-e2e-lib.sh's $reopen_tests.
+# shellcheck disable=SC2329
+installed_version() { bundle_version "$INSTALLED"; }
+# start_installed: stops the copy of the test before and starts the installed one as a user does,
+# with `open`, under the scenario; sets pid and session.
+# shellcheck disable=SC2329
+start_installed() {
+  stop
+  open -n --stdout "$work/app.out" --stderr "$work/app.out" /Applications/HyperMe.app
+  for _ in $(seq 1 40); do
+    pid=$(installed_pid)
+    [ -n "$pid" ] && break
+    sleep 0.5
+  done
+  [ -n "$pid" ] && driver_up
+}
+
+reopen() {
+  binary="" key="" signer="" work=""
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --binary) binary=$2; shift 2 ;;
+      --key) key=$2; shift 2 ;;
+      --signer) signer=$2; shift 2 ;;
+      --work) work=$2; shift 2 ;;
+      *) die "unknown option: $1" ;;
+    esac
+  done
+  for need in binary key signer work; do
+    [ -n "${!need}" ] || die "--$need is required"
+  done
+  [ ! -e "$INSTALLED" ] || die "$INSTALLED exists before the start: not a clean runner"
+  mkdir -p "$work/served" "$work/panel"
+  work=$(cd "$work" && pwd -P)
+  port=$((20000 + RANDOM % 20000))
+  data_dir="$work/data" base="http://127.0.0.1:$port" tap="$work/reopen.tap" pid="" session="" server=""
+  # shellcheck source=scripts/rig-e2e-lib.sh
+  . "$root/scripts/rig-e2e-lib.sh"
+  tests=$reopen_tests
+  echo "# e2e" > "$tap"
+  # Whatever ends the script, only the installed copy and the server it started are stopped, and
+  # the report ends with the status, so a run that broke off is red.
+  # shellcheck disable=SC2317,SC2329 # called by the trap
+  finish_reopen() {
+    code=$?
+    set +e
+    stop
+    for _pid in $(installed_pids); do kill -KILL "$_pid" 2>/dev/null || true; done
+    [ -z "$server" ] || kill "$server" 2>/dev/null || true
+    rm -rf "$INSTALLED"
+    for _set in "${session_env[@]}"; do launchctl unsetenv "${_set%%=*}"; done
+    tally
+    [ "$failures" = 0 ] || code=1
+    say "# exit $code"
+    exit "$code"
+  }
+  # What the scenario needs, for the whole login session: the copy the app itself opens again
+  # gets it too, whether or not `open` passes on the variables of the process that called it.
+  session_env=("HYPERME_RIG=$work/scenario.toml" "TAURI_WEBDRIVER_PORT=$port" HYPERME_NO_WALKTHROUGH=1
+    GITHUB_ACTIONS=true "RUNNER_ENVIRONMENT=$RUNNER_ENVIRONMENT" "ImageOS=$ImageOS")
+  trap finish_reopen EXIT
+  for _set in "${session_env[@]}"; do launchctl setenv "${_set%%=*}" "${_set#*=}"; done
+
+  cat > "$work/scenario.toml" <<TOML
+data_dir = "$work/data"
+logs_dir = "$work/logs"
+[speech]
+transcript = "water the plants"
+delay_ms = 120
+[cleanup]
+text = "Water the plants."
+TOML
+
+  # The same build twice: as the installed app, and, stamped $UPDATE_TO, as the update on offer.
+  "$root/scripts/bundle-macos.sh" --binary "$binary" --dest "$work/bundle" > "$work/bundle.txt"
+  tar -czf "$work/installed.app.tar.gz" -C "$work/bundle" HyperMe.app
+  install_bundle "$work/installed.app.tar.gz"
+  HYPERME_BUNDLE_VERSION=$UPDATE_TO "$root/scripts/bundle-macos.sh" --binary "$binary" --dest "$work/bundle" >> "$work/bundle.txt"
+  COPYFILE_DISABLE=1 tar -czf "$work/served/update.app.tar.gz" -C "$work/bundle" HyperMe.app
+  rm -rf "$work/bundle" "$work/installed.app.tar.gz"
+  TAURI_SIGNING_PRIVATE_KEY_PASSWORD="" "$signer" signer sign -f "$key" --app-version "$UPDATE_TO" "$work/served/update.app.tar.gz" > /dev/null
+  endpoint=$(jq -r '.plugins.updater.endpoints[0]' "$root/app/src-tauri/rig/tauri.rig.json")
+  jq -n --arg v "$UPDATE_TO" --arg s "$(cat "$work/served/update.app.tar.gz.sig")" --arg u "${endpoint%/*}/update.app.tar.gz" \
+    '{version: $v, notes: "#1318", pub_date: "2026-12-24T00:00:00Z", platforms: {"darwin-aarch64": {signature: $s, url: $u}}}' \
+    > "$work/served/latest.json"
+  at=${endpoint#http://127.0.0.1:}
+  python3 -m http.server "${at%%/*}" --bind 127.0.0.1 --directory "$work/served" > "$work/served.txt" 2>&1 &
+  server=$!
+
+  # The tests judge what they read themselves; a check that is false must not end the script.
+  set +e
+  for t in $tests; do "$t"; done
+  set -e
+}
+
 case "${1:-}" in
   fixture) shift; fixture "$@" ;;
   run) shift; run_test "$@" ;;
-  *) echo "usage: scripts/update-test.sh fixture <version> <out> | run --from <version> ..." >&2; exit 2 ;;
+  reopen) shift; reopen "$@" ;;
+  *) echo "usage: scripts/update-test.sh fixture <version> <out> | run --from <version> ... | reopen --binary <build> ..." >&2; exit 2 ;;
 esac

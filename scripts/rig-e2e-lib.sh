@@ -155,7 +155,14 @@ tests="$tests a_dictation_at_its_limit_counts_down a_hands_free_dictation_counts
 # #1301: the tools the app starts are the system's, and still do their work; near the end, since
 # System Settings and a save panel come to the front.
 tests="$tests the_apps_tools_are_the_systems the_reopen_script_opens_a_bundle"
+# #1318 AC-1 to AC-3: what those tools are for: a link, a folder and a saved report arrive.
+tests="$tests a_link_opens_in_the_browser show_in_finder_opens_the_folder"
+tests="$tests a_saved_report_is_where_the_panel_says"
 tests="$tests the_google_stand_in_saw_nothing_forbidden restart_quits_a_test_copy"
+# #1318 AC-4 and AC-5: a test copy never opens itself again (#750), so these run on the installed
+# kind, by `scripts/update-test.sh reopen` (its own report), never by scripts/rig-e2e.sh.
+reopen_tests="relaunch_opens_hyperme_again a_settings_restart_opens_hyperme_again"
+reopen_tests="$reopen_tests the_install_button_updates_and_opens_hyperme_again"
 # The scenario's Google account (rig/google.rs) and the day answer's line when mail is not
 # updating (pill.rs, MAIL_OFF).
 account="google:rig"
@@ -1273,9 +1280,16 @@ tools_verdict() {
   case "$text" in *"$(date +%Y)-"*) ;; *) echo "the report has no date" ;; esac
   if [ -s "$3" ]; then echo "other tools ran: $(sort -u "$3" | tr '\n' ' ')"; fi
 }
-settings_shows() { rw list | awk -F'\t' '$3 == "System Settings" && $5 == 1 { found = 1 } END { exit !found }'; }
+# window_of <app> [<window>]: `pid x y width height` of that app's first window on screen, or of its
+# window of that name; fails with none.
+window_of() {
+  rw list | awk -F'\t' -v app="$1" -v name="${2:-}" \
+    '$3 == app && $5 == 1 && (name == "" || $10 == name) { print $2, $6, $7, $8, $9; found = 1; exit } END { exit !found }'
+}
+shows() { window_of "$@" > /dev/null; }
 save_panel_pid() { [ -n "$pid" ] && pgrep -P "$pid" -f '^/usr/bin/osascript -e POSIX path of' | head -1; }
 save_panel_up() { [ -n "$(save_panel_pid)" ]; }
+save_panel_gone() { ! save_panel_up; }
 # AC-1 and AC-3: the report has the system's facts, a System Settings page opens, the report's save
 # panel waits for an answer (the program that shows it ends at once when it cannot), and in the
 # whole run none of the other tools ran.
@@ -1284,7 +1298,7 @@ the_apps_tools_are_the_systems() {
   invoke report report_build '{"description":"","includeReports":false,"fromItem":null}'
   why=$(tools_verdict "$(answer report)" "$(sw_vers -productVersion)" "$work/other-tools.txt")
   invoke opened settings_open '{"what":"microphone"}'
-  if [ "$(answer opened | jq -c 'has("ok")' 2> /dev/null)" != true ] || ! until_n 20 settings_shows; then why="$why; no System Settings page"; fi
+  if [ "$(answer opened | jq -c 'has("ok")' 2> /dev/null)" != true ] || ! until_n 20 shows "System Settings"; then why="$why; no System Settings page"; fi
   invoke saved report_save '{"text":"a report"}'
   until_n 15 save_panel_up
   panel=$(save_panel_pid)
@@ -1319,19 +1333,179 @@ the_reopen_script_opens_a_bundle() {
   fi
 }
 
-# M-14: a setting saved shows "Restart HyperMe"; its button quits a test copy, which does not
-# start again (#750). Last, since it ends the app.
-restart_quits_a_test_copy() {
-  local code again
+# #1318 AC-1: "Get a key" on a provider whose key page is an address only this test has, on this
+# machine: the address is asked for there, and the default browser has a window on screen. No page
+# is served, and nothing leaves the runner for it.
+default_browser() {
+  osascript -l JavaScript -e 'ObjC.import("AppKit"); $.NSWorkspace.sharedWorkspace.URLForApplicationToOpenURL($.NSURL.URLWithString("https://example.com")).path.js' 2> /dev/null \
+    | sed -n 's|.*/\(.*\)\.app$|\1|p'
+}
+listen() { nc -d -l 127.0.0.1 "$1" > "$2" & listener=$!; }
+asked_for() { [ -s "$work/link.bin" ]; }
+key_page() { # <address>: the rig's speech provider gets that key page in the config
+  local config="${data_dir:-$work/data}/config.toml"
+  awk -v url="$1" '{ print } $0 == "[providers.rig-speech]" { print "key_url = \"" url "\"" }' "$config" > "$work/config.new" \
+    && cp "$work/config.new" "$config"
+}
+a_link_opens_in_the_browser() {
+  local t=a_link_opens_in_the_browser why="" at browser before said listener=""
+  if [ -z "$pid" ]; then not_ok "$t" "no app runs"; return; fi
+  browser=$(default_browser)
+  before=$(window_of "$browser")
+  at=$((40000 + RANDOM % 9000))
+  key_page "https://127.0.0.1:$at/"
+  : > "$work/link.bin"
+  listen "$at" "$work/link.bin"
+  invoke link provider_key_page '{"provider":"rig-speech"}'
+  said=$(answer link)
+  until_n 30 asked_for || why="the link's address was never asked for (the app answered $said)"
+  if [ -z "$browser" ] || ! until_n 20 shows "$browser"; then why="${why:+$why; }no window of the default browser ('$browser')"; fi
+  if [ -n "$listener" ]; then kill "$listener" 2> /dev/null; fi
+  # Only a browser this test started.
+  if [ -z "$before" ] && [ -n "$browser" ] && shows "$browser"; then kill "$(window_of "$browser" | cut -d' ' -f1)"; fi
+  if [ -z "$why" ]; then ok "$t"; else not_ok "$t" "$why"; fi
+}
+# #1318 AC-2: Settings' "Show in Finder" opens the samples folder: a Finder window of that name,
+# which was not there before.
+show_in_finder_opens_the_folder() {
+  local t=show_in_finder_opens_the_folder why="" said
+  if shows Finder samples; then
+    why="Finder showed a window named samples before"
+  else
+    invoke folder samples_reveal '{}'
+    said=$(answer folder)
+    until_n 20 shows Finder samples || why="no Finder window named samples (the app answered $said)"
+  fi
+  if [ -z "$why" ]; then ok "$t"; else not_ok "$t" "$why"; fi
+}
+# #1318 AC-3: a name typed in the save panel, then ↵, with real keys: the report is in Downloads
+# under that name, whole, and the app says that place. The panel opens with the name selected but
+# not its .txt, which it may keep or not: the name typed is one only this run has, without it.
+a_saved_report_is_where_the_panel_says() {
+  local t=a_saved_report_is_where_the_panel_says why="" said at x y w name="rig report $RANDOM$RANDOM" text="a report saved by the rig" file
+  invoke kept report_save "{\"text\":\"$text\"}"
+  if ! until_n 15 save_panel_up || ! until_n 15 shows osascript; then
+    why="no save panel"
+  else
+    at=$(window_of osascript)
+    read -r _ x y w _ <<< "$at"
+    # Its top edge, where it has no control: the panel then has the keys.
+    real_gesture click $((x + w / 2)) $((y + 8))
+    real_gesture type "$name" hid
+    mkdir -p "$work/shots"
+    screencapture -x "$work/shots/$t.png" 2> /dev/null
+    real_gesture key return hid
+    until_n 15 save_panel_gone || why="the panel stayed after ↵"
+    if save_panel_up; then kill "$(save_panel_pid)"; fi
+    said=$(answer kept)
+    file=$(echo "$said" | jq -r '.ok // empty' 2> /dev/null)
+    case "$file" in
+      "$HOME/Downloads/"*/*) why="${why:+$why; }the app answered $said, a folder below Downloads" ;;
+      "$HOME/Downloads/"*"$name"*)
+        if [ "$(cat "$file" 2> /dev/null)" != "$text" ]; then why="${why:+$why; }no whole report at $file"; fi
+        rm -f "$file"
+        ;;
+      *) why="${why:+$why; }the app answered $said, not $name in Downloads" ;;
+    esac
+  fi
+  if [ -z "$why" ]; then ok "$t"; else not_ok "$t" "$why"; fi
+}
+
+# #1318 AC-4: HyperMe opens itself again. `installed_pids` and `installed_version` (the running
+# processes of /Applications/HyperMe.app and its version) and `start_installed` (starts it under a
+# scenario; sets pid and session) are scripts/update-test.sh's, whose `reopen` runs these.
+#
+# came_back <old pid>: that process is gone and the installed app runs in another.
+came_back() { ! kill -0 "$1" 2> /dev/null && installed_pids | grep -qvx "$1"; }
+# opens_again <command…>: runs the command that restarts the app; again_why says why when HyperMe
+# did not end, did not come back, or did not stay for 5 s. pid is then the new process.
+again_why=""
+# The copy that came back runs under the scenario: it wrote the scenario's config anew.
+in_the_scenario() { grep -qx '\[providers.rig-speech\]' "$data_dir/config.toml" 2> /dev/null; }
+opens_again() {
+  local old=$pid
+  again_why=""
+  if [ -z "$old" ]; then again_why="no app runs"; return 1; fi
+  # The copy that comes back starts under the same scenario while this one may still hold its
+  # stand-ins' ports; without a config it takes ports of its own (rig.rs, prepare).
+  rm -f "$data_dir/config.toml"
+  "$@"
+  session=""
+  if ! until_n 120 came_back "$old"; then
+    if kill -0 "$old" 2> /dev/null; then again_why="it never ended"; else again_why="it ended and nothing opened it again in 120 s"; fi
+    return 1
+  fi
+  pid=$(installed_pids | grep -vx "$old" | head -1)
+  sleep 5
+  if ! kill -0 "$pid" 2> /dev/null; then again_why="it opened again (pid $pid) and ended within 5 s"; return 1; fi
+  if ! until_n 20 in_the_scenario; then again_why="it opened again (pid $pid) outside the scenario"; return 1; fi
+}
+again() { # <test> <command…>
+  local t=$1
+  shift
+  if opens_again "$@"; then ok "$t"; else not_ok "$t" "$again_why"; fi
+}
+press_relaunch() { invoke relaunch onboarding_relaunch '{"step":"permissions"}'; }
+relaunch_opens_hyperme_again() {
+  start_installed || { not_ok relaunch_opens_hyperme_again "the installed app did not start"; return; }
+  again relaunch_opens_hyperme_again press_relaunch
+}
+a_settings_restart_opens_hyperme_again() {
+  start_installed || { not_ok a_settings_restart_opens_hyperme_again "the installed app did not start"; return; }
+  if ! restart_offered; then
+    not_ok a_settings_restart_opens_hyperme_again "no Restart HyperMe after a setting was saved"
+    return
+  fi
+  again a_settings_restart_opens_hyperme_again press_restart
+}
+# #1318 AC-5: the menu's own check and Install, on an update signed with a key made for this run,
+# whose public half this build has in place of the release's (e2e.yml).
+UPDATE_TO=99.0.0
+menu_line() { # <line>: opens the menu and presses it; the menu may still say something else
+  local n
+  for n in 1 2 3 4 5; do
+    if tray_open "update-$n" > "$work/panel/update.txt" && tray_choose "$1"; then return 0; fi
+    real_gesture key escape hid
+    sleep 2
+  done
+  return 1
+}
+press_install() { menu_line "Install HyperMe $UPDATE_TO and restart"; }
+the_install_button_updates_and_opens_hyperme_again() {
+  local t=the_install_button_updates_and_opens_hyperme_again
+  start_installed || { not_ok "$t" "the installed app did not start"; return; }
+  mkdir -p "$work/panel"
+  if ! menu_line "Check for updates…"; then
+    not_ok "$t" "no Check for updates… in the menu: $(cat "$work/panel/update.txt" "$work/panel/chose.json" 2> /dev/null)"
+  elif ! opens_again press_install; then
+    # The menu's line says what stopped an update ("Update failed: …").
+    tray_open update-after > "$work/panel/after.txt" 2>&1
+    not_ok "$t" "$again_why; the menu: $(cat "$work/panel/after.txt" "$work/panel/chose.json" 2> /dev/null)"
+  elif [ "$(installed_version)" != "$UPDATE_TO" ]; then
+    not_ok "$t" "it opened again as $(installed_version), not $UPDATE_TO"
+  else
+    ok "$t"
+  fi
+}
+
+# restart_offered: a setting changed in Settings shows "Restart HyperMe"; press_restart clicks it.
+restart_offered() {
   open_home home
   until_n 10 privacy_selects
   js home "const s = document.querySelectorAll('#privacy select')[1]; s.value = 'unlimited';
     s.dispatchEvent(new Event('change', {bubbles: true})); return s.value" > /dev/null
-  if ! until_n 10 banner; then
+  until_n 10 banner
+}
+press_restart() { js home "document.querySelector('#banner button.main').click(); return true" > /dev/null; }
+# M-14: a setting saved shows "Restart HyperMe"; its button quits a test copy, which does not
+# start again (#750). Last, since it ends the app.
+restart_quits_a_test_copy() {
+  local code again
+  if ! restart_offered; then
     not_ok "restart_quits_a_test_copy" "no Restart HyperMe after a setting was saved"
     return
   fi
-  js home "document.querySelector('#banner button.main').click(); return true" > /dev/null
+  press_restart
   if ! until_n 15 gone; then
     not_ok "restart_quits_a_test_copy" "still running 15 s after Restart HyperMe"
     return
@@ -5389,6 +5563,8 @@ start_of() {
     chat_answers_in_the_language_of_the_question) echo lang ;;
     the_languages_switch_reaches_the_next_dictation) echo languages ;;
     the_apps_tools_are_the_systems | the_reopen_script_opens_a_bundle) echo "" ;;
+    a_link_opens_in_the_browser | show_in_finder_opens_the_folder) echo "" ;;
+    a_saved_report_is_where_the_panel_says) echo "" ;;
     the_google_stand_in_saw_nothing_forbidden | restart_quits_a_test_copy) echo "" ;;
     *) echo main ;;
   esac
@@ -5479,6 +5655,16 @@ the_google_stand_in_saw_nothing_forbidden() {
   else
     ok the_google_stand_in_saw_nothing_forbidden
   fi
+}
+
+# driver_up: waits for the driver of the app just started and opens its session; fails when it did
+# not answer in 60 s.
+ready() { wd GET /status | jq -e '.value.ready == true' > /dev/null 2>&1; }
+pill_up() { [ "$(js pill "return document.readyState")" = '"complete"' ]; }
+driver_up() {
+  until_n 60 ready || return 1
+  session=$(wd POST /session '{"capabilities":{}}' | jq -r '.value.sessionId // empty')
+  until_n 30 pill_up || say "#   the pill's page did not say complete in 30 s"
 }
 
 # tally: each listed test reported exactly once, as `ok` or `not ok`; one missing or reported
