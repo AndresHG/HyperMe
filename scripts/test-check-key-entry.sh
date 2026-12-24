@@ -53,6 +53,9 @@ for command in \
   'security find-generic-password -a HyperMe\ keys -w' \
   'security find-generic-password -l HyperMe -w' \
   'security add-generic-password -U -A -s HyperMe -a x -w y' \
+  'security find-generic-password -s=HyperMe -w' \
+  'security find-generic-password -s \
+  HyperMe -w' \
   'security set-generic-password-partition-list -S apple-tool: -s HyperMe'; do
   fresh
   add "$command"
@@ -121,6 +124,19 @@ for recipe in "$work"/recipe*.sh; do
   grep -q 'read -rs' "$recipe" || continue
   asked=$((asked + 1))
   if bash -n "$recipe"; then echo "ok - flowbench recipe $asked is a whole command"; else failed=1; fi
+  # Run with a stand-in flowbench and invented keys, each pasted with a line break of its own and
+  # then Enter: an empty answer must not move a key to the next name.
+  mkdir -p "$work/target/release"
+  # shellcheck disable=SC2016
+  printf '#!/bin/sh\necho "got $GROQ_API_KEY $OPENAI_API_KEY ${ANTHROPIC_API_KEY-unset}"\n' >"$work/target/release/flowbench"
+  chmod +x "$work/target/release/flowbench"
+  got=$(cd "$work" && printf 'invented-1\n\ninvented-2\n\n-\n' | bash "$recipe" | grep '^got')
+  if [ "$got" = "got invented-1 invented-2 unset" ]; then
+    echo "ok - flowbench recipe $asked keeps each key under its own name"
+  else
+    echo "not ok - flowbench recipe $asked: $got"
+    failed=1
+  fi
 done
 [ "$asked" = 2 ] || { echo "not ok - $asked flowbench recipes ask for a key, not 2"; failed=1; }
 

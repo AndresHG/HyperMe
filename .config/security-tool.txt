@@ -5,7 +5,7 @@
 #
 #   file  lines  what it opens
 
-.github/workflows/idle-compare.yml                         1  invented keys, on a GitHub-hosted runner only
+.github/workflows/idle-compare.yml                         1  writes service HyperMe with invented keys, on a GitHub-hosted runner only
 crates/hyperme-providers/examples/linear_live_check.rs     1  its own ai.hyperme.livecheck
 crates/hyperme-providers/examples/support/keychain.rs      3  the entry its caller names (the lines with Keychain::new)
 crates/hyperme-providers/examples/test_account.rs          6  its own ai.hyperme.test-seeder, and the test copy's ai.hyperme.connector.dev

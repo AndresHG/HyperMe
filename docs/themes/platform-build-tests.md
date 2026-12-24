@@ -891,7 +891,8 @@ merges ([CLEANUP.md](../CLEANUP.md)).
 **HyperMe's Keychain entries are never reached through macOS's `security` tool**, in a program or
 a recipe: one "Always Allow" on its prompt lets every program of the user read the whole entry
 (issue 1277). Ask for the one key without showing it, or use the app's `KeychainStore`.
-`scripts/check-key-entry.sh` holds this in CI, with `.config/security-tool.txt`.
+`scripts/check-key-entry.sh` holds this in CI, with `.config/security-tool.txt`. The one exception
+is `idle-compare.yml`, which writes invented keys on a GitHub-hosted runner.
 
 ## Open questions
 

@@ -9,7 +9,8 @@
 # ROOT is a git checkout (default: the folder above this script). It reads the tracked files:
 #
 #   1. A `security` password command with the name of one of HyperMe's entries on its line or the
-#      six after it fails, always.
+#      six after it fails, a line broken with a backslash included. The one exception is the hosted
+#      idle comparison, which writes invented keys on GitHub's own runner.
 #   2. A name can hide behind a variable, so every line with such a command is counted in
 #      .config/security-tool.txt: a file that is not there, or whose count differs, fails. So does
 #      a listed file that gives a "service" variable the name of one of the entries.
@@ -26,7 +27,7 @@ commands='(find|add|delete|set)-(generic|internet)-password|dump-keychain|securi
 # The services HyperMe, HyperMe Dev and ai.hyperme.connector, and the account all of them use. The
 # test copy's connector entry has that account too, and is not one of them.
 service='(HyperMe( Dev)?|ai[.]hyperme[.]connector)([^.A-Za-z0-9_-]|$)'
-entries="HyperMe.? keys|[\"']$service|-[sl] *$service"
+entries="HyperMe.? keys|[\"']$service|-[sl][[:space:]=]*$service"
 names="[Ss](ervice|ERVICE)[^=]*= *[\"']?$service"
 # Its hosted-runner guard is beside the command, and the keys it writes are invented.
 hosted=.github/workflows/idle-compare.yml
@@ -50,7 +51,10 @@ while IFS= read -r file; do
       { gsub(/ai[.]hyperme[.]connector[.]dev -a "HyperMe keys"/, ""); line[NR] = $0 }
       END {
         for (i = 1; i <= NR; i++) if (line[i] ~ ENVIRON["COMMANDS"])
-          for (j = i; j <= i + 6; j++) if (j in line && line[j] ~ ENVIRON["ENTRIES"]) { print i; break }
+          for (j = i; j <= i + 6 && j in line; j++) {
+            text = (j > i && line[j - 1] ~ /\\$/ ? substr(text, 1, length(text) - 1) " " : "") line[j]
+            if (text ~ ENVIRON["ENTRIES"]) { print i; break }
+          }
       }' "$root/$file")
     for n in $hits; do
       problem "$file:$n reaches one of HyperMe's Keychain entries through the security tool: ask for the key without showing it, or use KeychainStore"
