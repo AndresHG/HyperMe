@@ -273,7 +273,12 @@ fn the_card_asks_in_plain_words() {
     let twin = home
         .read(ALEX)
         .replace("id: alex", "id: alex2")
-        .replace("old0000001", "old0000002");
+        .replace("old0000001", "old0000002")
+        .replace(
+            "likes email",
+            "leads the harbour works and signs whatever [[Apollo]] buys",
+        )
+        + "- is on sick leave (2026-02-01) #private ^old0000003\n";
     std::fs::write(home.root.join("people/Alex Example 2.md"), twin).unwrap();
     let card = asked(
         tell(
@@ -285,7 +290,11 @@ fn the_card_asks_in_plain_words() {
         .unwrap(),
     );
     let labels = card.labels();
-    for label in ["Alex Example · person", "Alex Example 2 · person"] {
+    // R-22: by what was last known of each, never by the number, and nothing private.
+    for label in [
+        "Alex Example · likes email",
+        "Alex Example · leads the harbour works and signs whatever Apoll…",
+    ] {
         assert!(labels.iter().any(|l| l == label), "{labels:?}");
     }
 }
