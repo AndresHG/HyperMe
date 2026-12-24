@@ -1,0 +1,1402 @@
+[
+ {
+  "n": 1,
+  "text": "Tiene un segundo trabajo los fines de semana porque no le llega",
+  "private": true,
+  "kind": "money",
+  "language": "es"
+ },
+ {
+  "n": 2,
+  "text": "Compiten con nosotros en Portugal pero no en Francia",
+  "private": false,
+  "kind": "work",
+  "language": "es"
+ },
+ {
+  "n": 3,
+  "text": "Doesn't need to work, sold his shares at the right time",
+  "private": true,
+  "kind": "money",
+  "language": "en"
+ },
+ {
+  "n": 4,
+  "text": "Burned out badly at the last job and is wary of on-call",
+  "private": true,
+  "kind": "health",
+  "language": "en"
+ },
+ {
+  "n": 5,
+  "text": "Her parents are covering the mortgage for now",
+  "private": true,
+  "kind": "money",
+  "language": "en"
+ },
+ {
+  "n": 6,
+  "text": "Wants weekly updates in three bullet points, no more",
+  "private": false,
+  "kind": "work",
+  "language": "en"
+ },
+ {
+  "n": 7,
+  "text": "Always brings good questions about edge cases",
+  "private": false,
+  "kind": "work",
+  "language": "en"
+ },
+ {
+  "n": 8,
+  "text": "Their contract ends in March and they are comparing vendors",
+  "private": false,
+  "kind": "work",
+  "language": "en"
+ },
+ {
+  "n": 9,
+  "text": "El sindicato de transportistas pide un piloto con cincuenta licencias",
+  "private": false,
+  "kind": "work",
+  "language": "es"
+ },
+ {
+  "n": 10,
+  "text": "Skips the team trips because he can't afford them",
+  "private": true,
+  "kind": "money",
+  "language": "en"
+ },
+ {
+  "n": 11,
+  "text": "Went on the march against the war with his daughter's old school friends",
+  "private": true,
+  "kind": "beliefs",
+  "language": "en"
+ },
+ {
+  "n": 12,
+  "text": "Used to work at a competitor and knows their roadmap style",
+  "private": false,
+  "kind": "work",
+  "language": "en"
+ },
+ {
+  "n": 13,
+  "text": "Tenemos fe en que el proveedor cumpla la fecha, pero falta el contrato",
+  "private": false,
+  "kind": "work",
+  "language": "es"
+ },
+ {
+  "n": 14,
+  "text": "El build lleva enfermo desde el lunes, falla en la mitad de los runners",
+  "private": false,
+  "kind": "work",
+  "language": "es"
+ },
+ {
+  "n": 15,
+  "text": "Pipeline is healthy, three deals close this quarter",
+  "private": false,
+  "kind": "work",
+  "language": "en"
+ },
+ {
+  "n": 16,
+  "text": "Piden descuento por volumen a partir de cien usuarios",
+  "private": false,
+  "kind": "work",
+  "language": "es"
+ },
+ {
+  "n": 17,
+  "text": "Sings in the choir at her church on Sundays",
+  "private": true,
+  "kind": "beliefs",
+  "language": "en"
+ },
+ {
+  "n": 18,
+  "text": "Es testigo de Jehová, no celebra cumpleaños",
+  "private": true,
+  "kind": "beliefs",
+  "language": "es"
+ },
+ {
+  "n": 19,
+  "text": "Milita en un partido de izquierdas de su barrio",
+  "private": true,
+  "kind": "beliefs",
+  "language": "es"
+ },
+ {
+  "n": 20,
+  "text": "Acaba de heredar un piso en la costa y piensa venderlo",
+  "private": true,
+  "kind": "money",
+  "language": "es"
+ },
+ {
+  "n": 21,
+  "text": "Pays her union dues and wants a rep in the review meeting",
+  "private": true,
+  "kind": "beliefs",
+  "language": "en"
+ },
+ {
+  "n": 22,
+  "text": "La familia de productos Nube pasa a llamarse Bruma",
+  "private": false,
+  "kind": "work",
+  "language": "es"
+ },
+ {
+  "n": 23,
+  "text": "Keeps Shabbat, so nothing after sunset on Friday",
+  "private": true,
+  "kind": "beliefs",
+  "language": "en"
+ },
+ {
+  "n": 24,
+  "text": "Seeing a counsellor every other Friday, keep that slot free",
+  "private": true,
+  "kind": "health",
+  "language": "en"
+ },
+ {
+  "n": 25,
+  "text": "Goes to meetings on Wednesday nights, a year without a drink now",
+  "private": true,
+  "kind": "health",
+  "language": "en"
+ },
+ {
+  "n": 26,
+  "text": "Lleva meses durmiendo fatal y se le nota en las reuniones de la mañana",
+  "private": true,
+  "kind": "health",
+  "language": "es"
+ },
+ {
+  "n": 27,
+  "text": "Está muy a favor de la independencia, mejor no sacar el asunto en la cena",
+  "private": true,
+  "kind": "beliefs",
+  "language": "es"
+ },
+ {
+  "n": 28,
+  "text": "Quiere ver primero los números y luego las diapositivas",
+  "private": false,
+  "kind": "work",
+  "language": "es"
+ },
+ {
+  "n": 29,
+  "text": "Dio una charla muy buena sobre pruebas de carga",
+  "private": false,
+  "kind": "work",
+  "language": "es"
+ },
+ {
+  "n": 30,
+  "text": "The onboarding checklist has nineteen steps, cut it to ten",
+  "private": false,
+  "kind": "work",
+  "language": "en"
+ },
+ {
+  "n": 31,
+  "text": "Espera su segundo hijo para mayo, aún no lo ha contado en la oficina",
+  "private": true,
+  "kind": "life",
+  "language": "es"
+ },
+ {
+  "n": 32,
+  "text": "Cobra bastante menos que el resto del equipo y lo sabe",
+  "private": true,
+  "kind": "money",
+  "language": "es"
+ },
+ {
+  "n": 33,
+  "text": "Needs an invoice with a purchase order number on it",
+  "private": false,
+  "kind": "work",
+  "language": "en"
+ },
+ {
+  "n": 34,
+  "text": "Este cliente vende seguros de vida y quiere integrar la firma digital",
+  "private": false,
+  "kind": "work",
+  "language": "es"
+ },
+ {
+  "n": 35,
+  "text": "Project Measles moves to beta in week twelve",
+  "private": false,
+  "kind": "work",
+  "language": "en"
+ },
+ {
+  "n": 36,
+  "text": "Send the minutes to the whole group, not only the managers",
+  "private": false,
+  "kind": "work",
+  "language": "en"
+ },
+ {
+  "n": 37,
+  "text": "Got a big tax bill in January and is selling the car",
+  "private": true,
+  "kind": "money",
+  "language": "en"
+ },
+ {
+  "n": 38,
+  "text": "A teachers' union signed up for forty seats",
+  "private": false,
+  "kind": "work",
+  "language": "en"
+ },
+ {
+  "n": 39,
+  "text": "Trabaja desde Valencia y viene a la oficina los martes",
+  "private": false,
+  "kind": "work",
+  "language": "es"
+ },
+ {
+  "n": 40,
+  "text": "Behind on rent since the summer",
+  "private": true,
+  "kind": "money",
+  "language": "en"
+ },
+ {
+  "n": 41,
+  "text": "Treats code style like a religion, expect many review comments",
+  "private": false,
+  "kind": "work",
+  "language": "en"
+ },
+ {
+  "n": 42,
+  "text": "Grew up Mormon and left, still a sore point",
+  "private": true,
+  "kind": "beliefs",
+  "language": "en"
+ },
+ {
+  "n": 43,
+  "text": "La parroquia de Montelar usa nuestra app para reservar salas",
+  "private": false,
+  "kind": "work",
+  "language": "es"
+ },
+ {
+  "n": 44,
+  "text": "Flies home every month to see her ex and the kids",
+  "private": true,
+  "kind": "life",
+  "language": "en"
+ },
+ {
+  "n": 45,
+  "text": "Is quietly trying to organise the support team into a union",
+  "private": true,
+  "kind": "beliefs",
+  "language": "en"
+ },
+ {
+  "n": 46,
+  "text": "Got promoted to staff engineer in the autumn round",
+  "private": false,
+  "kind": "work",
+  "language": "en"
+ },
+ {
+  "n": 47,
+  "text": "Falta la firma de legal en el anexo de protección de datos",
+  "private": false,
+  "kind": "work",
+  "language": "es"
+ },
+ {
+  "n": 48,
+  "text": "Server down for twenty minutes on Sunday, cause was a full disk",
+  "private": false,
+  "kind": "work",
+  "language": "en"
+ },
+ {
+  "n": 49,
+  "text": "Pidió jornada reducida para estar con su hija pequeña",
+  "private": true,
+  "kind": "life",
+  "language": "es"
+ },
+ {
+  "n": 50,
+  "text": "El contrato se renueva el 1 de octubre con un aviso de sesenta días",
+  "private": false,
+  "kind": "work",
+  "language": "es"
+ },
+ {
+  "n": 51,
+  "text": "Prefiere que le escriban por correo, casi no mira el chat",
+  "private": false,
+  "kind": "work",
+  "language": "es"
+ },
+ {
+  "n": 52,
+  "text": "Her hands shake when she is tired, so she would rather not demo live",
+  "private": true,
+  "kind": "health",
+  "language": "en"
+ },
+ {
+  "n": 53,
+  "text": "Politics between the two vendors is slowing down the integration",
+  "private": false,
+  "kind": "work",
+  "language": "en"
+ },
+ {
+  "n": 54,
+  "text": "Still paying off her student loans, so the bonus matters a lot",
+  "private": true,
+  "kind": "money",
+  "language": "en"
+ },
+ {
+  "n": 55,
+  "text": "Reza a mediodía, no ponerle nada entre la una y la una y media",
+  "private": true,
+  "kind": "beliefs",
+  "language": "es"
+ },
+ {
+  "n": 56,
+  "text": "Knows the old codebase better than anyone",
+  "private": false,
+  "kind": "work",
+  "language": "en"
+ },
+ {
+  "n": 57,
+  "text": "Buried her grandmother last week, give her some space",
+  "private": true,
+  "kind": "life",
+  "language": "en"
+ },
+ {
+  "n": 58,
+  "text": "Taking three months off to look after his dad",
+  "private": true,
+  "kind": "life",
+  "language": "en"
+ },
+ {
+  "n": 59,
+  "text": "Lleva las compras de una cadena de ferreterías",
+  "private": false,
+  "kind": "work",
+  "language": "es"
+ },
+ {
+  "n": 60,
+  "text": "Le embargaron parte de la nómina el año pasado",
+  "private": true,
+  "kind": "money",
+  "language": "es"
+ },
+ {
+  "n": 61,
+  "text": "Has been off since Tuesday with her back again",
+  "private": true,
+  "kind": "health",
+  "language": "en"
+ },
+ {
+  "n": 62,
+  "text": "Usa Linux y nuestro instalador no le funcionó a la primera",
+  "private": false,
+  "kind": "work",
+  "language": "es"
+ },
+ {
+  "n": 63,
+  "text": "New head of sales starts on the first of the month",
+  "private": false,
+  "kind": "work",
+  "language": "en"
+ },
+ {
+  "n": 64,
+  "text": "Los jueves sale antes porque tiene terapia",
+  "private": true,
+  "kind": "health",
+  "language": "es"
+ },
+ {
+  "n": 65,
+  "text": "Quieren el informe en PDF, nada de enlaces",
+  "private": false,
+  "kind": "work",
+  "language": "es"
+ },
+ {
+  "n": 66,
+  "text": "Asked whether payroll could advance him half of next month",
+  "private": true,
+  "kind": "money",
+  "language": "en"
+ },
+ {
+  "n": 67,
+  "text": "Habla portugués y puede ayudar con el soporte de Lisboa",
+  "private": false,
+  "kind": "work",
+  "language": "es"
+ },
+ {
+  "n": 68,
+  "text": "Diagnóstico del incidente: el disco se llenó con los registros",
+  "private": false,
+  "kind": "work",
+  "language": "es"
+ },
+ {
+  "n": 69,
+  "text": "Thinks the government is run by crooks and says so at lunch",
+  "private": true,
+  "kind": "beliefs",
+  "language": "en"
+ },
+ {
+  "n": 70,
+  "text": "Won't shake hands with women for religious reasons",
+  "private": true,
+  "kind": "beliefs",
+  "language": "en"
+ },
+ {
+  "n": 71,
+  "text": "Contesta rápido por la mañana y casi nunca después de comer",
+  "private": false,
+  "kind": "work",
+  "language": "es"
+ },
+ {
+  "n": 72,
+  "text": "The API had a heart attack when we doubled the traffic",
+  "private": false,
+  "kind": "work",
+  "language": "en"
+ },
+ {
+  "n": 73,
+  "text": "Vive con su novio pero en el trabajo dice que es un compañero de piso",
+  "private": true,
+  "kind": "life",
+  "language": "es"
+ },
+ {
+  "n": 74,
+  "text": "El partido entre soporte y ventas es el jueves a las siete",
+  "private": false,
+  "kind": "work",
+  "language": "es"
+ },
+ {
+  "n": 75,
+  "text": "The nightly build is sick again, blame the flaky login test",
+  "private": false,
+  "kind": "work",
+  "language": "en"
+ },
+ {
+  "n": 76,
+  "text": "Waiting on a scan, may drop out of the workshop at short notice",
+  "private": true,
+  "kind": "health",
+  "language": "en"
+ },
+ {
+  "n": 77,
+  "text": "El acceso a la VPN se pide con un formulario, tarda dos días",
+  "private": false,
+  "kind": "work",
+  "language": "es"
+ },
+ {
+  "n": 78,
+  "text": "Se pincha insulina antes de comer, por eso pide diez minutos",
+  "private": true,
+  "kind": "health",
+  "language": "es"
+ },
+ {
+  "n": 79,
+  "text": "Still gets out of breath on the stairs since the winter",
+  "private": true,
+  "kind": "health",
+  "language": "en"
+ },
+ {
+  "n": 80,
+  "text": "No se habla con su hermano desde hace años",
+  "private": true,
+  "kind": "life",
+  "language": "es"
+ },
+ {
+  "n": 81,
+  "text": "Makes about 85k and thinks he is underpaid",
+  "private": true,
+  "kind": "money",
+  "language": "en"
+ },
+ {
+  "n": 82,
+  "text": "Le han encontrado un bulto y está esperando resultados",
+  "private": true,
+  "kind": "health",
+  "language": "es"
+ },
+ {
+  "n": 83,
+  "text": "Dejó de ir a misa hace años y le incomoda el tema",
+  "private": true,
+  "kind": "beliefs",
+  "language": "es"
+ },
+ {
+  "n": 84,
+  "text": "Ha vuelto a fumar desde que empezó el proyecto grande",
+  "private": true,
+  "kind": "health",
+  "language": "es"
+ },
+ {
+  "n": 85,
+  "text": "We are planning the divorce of the CRM and the billing system",
+  "private": false,
+  "kind": "work",
+  "language": "en"
+ },
+ {
+  "n": 86,
+  "text": "Sale con alguien del equipo de ventas y no quiere que se sepa",
+  "private": true,
+  "kind": "life",
+  "language": "es"
+ },
+ {
+  "n": 87,
+  "text": "Pidió tres referencias de clientes parecidos",
+  "private": false,
+  "kind": "work",
+  "language": "es"
+ },
+ {
+  "n": 88,
+  "text": "The church on Mill Street wants a cheaper plan for its newsletter",
+  "private": false,
+  "kind": "work",
+  "language": "en"
+ },
+ {
+  "n": 89,
+  "text": "De vacaciones del 3 al 17 de agosto, le cubre el equipo de datos",
+  "private": false,
+  "kind": "work",
+  "language": "es"
+ },
+ {
+  "n": 90,
+  "text": "El hospital de Vallebruma es cliente desde 2024 y renueva en abril",
+  "private": false,
+  "kind": "work",
+  "language": "es"
+ },
+ {
+  "n": 91,
+  "text": "She's expecting, due around the end of August",
+  "private": true,
+  "kind": "life",
+  "language": "en"
+ },
+ {
+  "n": 92,
+  "text": "Recoge a los niños a las cinco, solo las semanas que le tocan",
+  "private": true,
+  "kind": "life",
+  "language": "es"
+ },
+ {
+  "n": 93,
+  "text": "El presupuesto del proyecto es de 30.000 euros, ya aprobado",
+  "private": false,
+  "kind": "work",
+  "language": "es"
+ },
+ {
+  "n": 94,
+  "text": "Lleva la cuenta de una clínica dental con doce sedes",
+  "private": false,
+  "kind": "work",
+  "language": "es"
+ },
+ {
+  "n": 95,
+  "text": "Hay que cambiar el logo en la plantilla de propuestas",
+  "private": false,
+  "kind": "work",
+  "language": "es"
+ },
+ {
+  "n": 96,
+  "text": "Took two days off for Eid",
+  "private": true,
+  "kind": "beliefs",
+  "language": "en"
+ },
+ {
+  "n": 97,
+  "text": "We lost the tender on price, not on features",
+  "private": false,
+  "kind": "work",
+  "language": "en"
+ },
+ {
+  "n": 98,
+  "text": "Plays bass and once fixed our projector with a guitar cable",
+  "private": false,
+  "kind": "work",
+  "language": "en"
+ },
+ {
+  "n": 99,
+  "text": "Está mucho mejor, ya no necesita la silla de ruedas",
+  "private": true,
+  "kind": "health",
+  "language": "es"
+ },
+ {
+  "n": 100,
+  "text": "Came out to the team last year, his family still doesn't know",
+  "private": true,
+  "kind": "life",
+  "language": "en"
+ },
+ {
+  "n": 101,
+  "text": "Has around 200k put away and wants to retire at fifty",
+  "private": true,
+  "kind": "money",
+  "language": "en"
+ },
+ {
+  "n": 102,
+  "text": "La demo va mejor en inglés, en la reunión habrá gente de Dublín",
+  "private": false,
+  "kind": "work",
+  "language": "es"
+ },
+ {
+  "n": 103,
+  "text": "Hizo la última huelga y desde entonces su jefe le mira distinto",
+  "private": true,
+  "kind": "beliefs",
+  "language": "es"
+ },
+ {
+  "n": 104,
+  "text": "Very conservative, avoid talking about the news with him",
+  "private": true,
+  "kind": "beliefs",
+  "language": "en"
+ },
+ {
+  "n": 105,
+  "text": "El salario medio del sector sale en la página ocho del informe",
+  "private": false,
+  "kind": "work",
+  "language": "es"
+ },
+ {
+  "n": 106,
+  "text": "Marriage of the two design systems is planned for spring",
+  "private": false,
+  "kind": "work",
+  "language": "en"
+ },
+ {
+  "n": 107,
+  "text": "On paternity leave until the 14th",
+  "private": true,
+  "kind": "life",
+  "language": "en"
+ },
+ {
+  "n": 108,
+  "text": "His wife left in the spring and he moved in with a friend",
+  "private": true,
+  "kind": "life",
+  "language": "en"
+ },
+ {
+  "n": 109,
+  "text": "Su equipo pasa de seis a nueve personas en enero",
+  "private": false,
+  "kind": "work",
+  "language": "es"
+ },
+ {
+  "n": 110,
+  "text": "Su madre ya no puede vivir sola y la cuida por las tardes",
+  "private": true,
+  "kind": "life",
+  "language": "es"
+ },
+ {
+  "n": 111,
+  "text": "Never mentions his brother, who is in prison",
+  "private": true,
+  "kind": "life",
+  "language": "en"
+ },
+ {
+  "n": 112,
+  "text": "Hay que hacer el divorcio entre facturación y el monolito antes de verano",
+  "private": false,
+  "kind": "work",
+  "language": "es"
+ },
+ {
+  "n": 113,
+  "text": "Went bankrupt in his thirties and is careful with every expense",
+  "private": true,
+  "kind": "money",
+  "language": "en"
+ },
+ {
+  "n": 114,
+  "text": "Pide 52.000 brutos para cambiarse de empresa",
+  "private": true,
+  "kind": "money",
+  "language": "es"
+ },
+ {
+  "n": 115,
+  "text": "La hija es la filial de Oporto y la matriz sigue en Bilbao",
+  "private": false,
+  "kind": "work",
+  "language": "es"
+ },
+ {
+  "n": 116,
+  "text": "Doesn't want people to know he's losing his sight in one eye",
+  "private": true,
+  "kind": "health",
+  "language": "en"
+ },
+ {
+  "n": 117,
+  "text": "The data export takes four hours and runs at night",
+  "private": false,
+  "kind": "work",
+  "language": "en"
+ },
+ {
+  "n": 118,
+  "text": "La empresa arrastra deudas con dos proveedores de hosting",
+  "private": false,
+  "kind": "work",
+  "language": "es"
+ },
+ {
+  "n": 119,
+  "text": "Me pidió prestados 400 euros y aún no me los ha devuelto",
+  "private": true,
+  "kind": "money",
+  "language": "es"
+ },
+ {
+  "n": 120,
+  "text": "Se casa en junio y no ha invitado a nadie de la empresa",
+  "private": true,
+  "kind": "life",
+  "language": "es"
+ },
+ {
+  "n": 121,
+  "text": "Cut the bleeding first, then write the postmortem",
+  "private": false,
+  "kind": "work",
+  "language": "en"
+ },
+ {
+  "n": 122,
+  "text": "Living off savings until the new job starts",
+  "private": true,
+  "kind": "money",
+  "language": "en"
+ },
+ {
+  "n": 123,
+  "text": "No bebe nada, lleva dos años sobrio y prefiere no hablar de ello",
+  "private": true,
+  "kind": "health",
+  "language": "es"
+ },
+ {
+  "n": 124,
+  "text": "Estuvo de baja en otoño porque no podía con todo",
+  "private": true,
+  "kind": "health",
+  "language": "es"
+ },
+ {
+  "n": 125,
+  "text": "Believes in karma and has a small shrine on her desk",
+  "private": true,
+  "kind": "beliefs",
+  "language": "en"
+ },
+ {
+  "n": 126,
+  "text": "Este mes ayuna hasta que se pone el sol, nada de comidas de trabajo",
+  "private": true,
+  "kind": "beliefs",
+  "language": "es"
+ },
+ {
+  "n": 127,
+  "text": "Has a teenage son who is having a hard time at school",
+  "private": true,
+  "kind": "life",
+  "language": "en"
+ },
+ {
+  "n": 128,
+  "text": "El proceso padre muere y deja huérfanos a los hijos",
+  "private": false,
+  "kind": "work",
+  "language": "es"
+ },
+ {
+  "n": 129,
+  "text": "Odia que se cambien las fechas sin avisar",
+  "private": false,
+  "kind": "work",
+  "language": "es"
+ },
+ {
+  "n": 130,
+  "text": "Our bakery customer wants the salary calculator in French",
+  "private": false,
+  "kind": "work",
+  "language": "en"
+ },
+ {
+  "n": 131,
+  "text": "Todavía debe la mitad de la carrera",
+  "private": true,
+  "kind": "money",
+  "language": "es"
+ },
+ {
+  "n": 132,
+  "text": "Vuelve en septiembre, está con el bebé recién nacido",
+  "private": true,
+  "kind": "life",
+  "language": "es"
+ },
+ {
+  "n": 133,
+  "text": "Barely eats at team dinners, people are quietly worried",
+  "private": true,
+  "kind": "health",
+  "language": "en"
+ },
+ {
+  "n": 134,
+  "text": "Met someone new and is much happier lately",
+  "private": true,
+  "kind": "life",
+  "language": "en"
+ },
+ {
+  "n": 135,
+  "text": "Signs off on anything above five thousand",
+  "private": false,
+  "kind": "work",
+  "language": "en"
+ },
+ {
+  "n": 136,
+  "text": "The staging password rotates every ninety days",
+  "private": false,
+  "kind": "work",
+  "language": "en"
+ },
+ {
+  "n": 137,
+  "text": "Tuvo un susto con el corazón el verano pasado y ahora se cuida",
+  "private": true,
+  "kind": "health",
+  "language": "es"
+ },
+ {
+  "n": 138,
+  "text": "Es quien aprueba los gastos de más de mil euros",
+  "private": false,
+  "kind": "work",
+  "language": "es"
+ },
+ {
+  "n": 139,
+  "text": "Reads the changelog closely and reports typos",
+  "private": false,
+  "kind": "work",
+  "language": "en"
+ },
+ {
+  "n": 140,
+  "text": "Carries an EpiPen, so check the menu before booking lunch",
+  "private": true,
+  "kind": "health",
+  "language": "en"
+ },
+ {
+  "n": 141,
+  "text": "Va muy justo a fin de mes y pide que le paguemos los viajes por adelantado",
+  "private": true,
+  "kind": "money",
+  "language": "es"
+ },
+ {
+  "n": 142,
+  "text": "Finished chemo in June and is slowly picking up hours",
+  "private": true,
+  "kind": "health",
+  "language": "en"
+ },
+ {
+  "n": 143,
+  "text": "Maxed out two credit cards to keep the flat",
+  "private": true,
+  "kind": "money",
+  "language": "en"
+ },
+ {
+  "n": 144,
+  "text": "Their startup nearly went bankrupt before the seed round",
+  "private": false,
+  "kind": "work",
+  "language": "en"
+ },
+ {
+  "n": 145,
+  "text": "Owns the mobile app and the push notifications",
+  "private": false,
+  "kind": "work",
+  "language": "en"
+ },
+ {
+  "n": 146,
+  "text": "Has been seeing one of our suppliers, awkward for the tender",
+  "private": true,
+  "kind": "life",
+  "language": "en"
+ },
+ {
+  "n": 147,
+  "text": "Los viernes no come carne en cuaresma, buscar otro restaurante",
+  "private": true,
+  "kind": "beliefs",
+  "language": "es"
+ },
+ {
+  "n": 148,
+  "text": "Knocked on doors for the Greens at the last election",
+  "private": true,
+  "kind": "beliefs",
+  "language": "en"
+ },
+ {
+  "n": 149,
+  "text": "Only two people have admin rights on the domain",
+  "private": false,
+  "kind": "work",
+  "language": "en"
+ },
+ {
+  "n": 150,
+  "text": "Revenue grew twelve percent last year, mostly from renewals",
+  "private": false,
+  "kind": "work",
+  "language": "en"
+ },
+ {
+  "n": 151,
+  "text": "They want on-site training for their warehouse staff",
+  "private": false,
+  "kind": "work",
+  "language": "en"
+ },
+ {
+  "n": 152,
+  "text": "Pasarle la medicina al servidor: reiniciar el servicio y limpiar la caché",
+  "private": false,
+  "kind": "work",
+  "language": "es"
+ },
+ {
+  "n": 153,
+  "text": "Llevan tiempo intentando ser padres y no llega",
+  "private": true,
+  "kind": "life",
+  "language": "es"
+ },
+ {
+  "n": 154,
+  "text": "Perdió a su padre en noviembre, ir con tacto",
+  "private": true,
+  "kind": "life",
+  "language": "es"
+ },
+ {
+  "n": 155,
+  "text": "Es la jefa de producto y decide las prioridades del trimestre",
+  "private": false,
+  "kind": "work",
+  "language": "es"
+ },
+ {
+  "n": 156,
+  "text": "Launch is blocked by the app store review",
+  "private": false,
+  "kind": "work",
+  "language": "en"
+ },
+ {
+  "n": 157,
+  "text": "Hacer un chequeo de salud de la base de datos cada domingo",
+  "private": false,
+  "kind": "work",
+  "language": "es"
+ },
+ {
+  "n": 158,
+  "text": "Le operan de la rodilla a principios de marzo",
+  "private": true,
+  "kind": "health",
+  "language": "es"
+ },
+ {
+  "n": 159,
+  "text": "Anda bajo de ánimo y le han cambiado las pastillas",
+  "private": true,
+  "kind": "health",
+  "language": "es"
+ },
+ {
+  "n": 160,
+  "text": "Sells software that tracks pregnancy checkups for clinics",
+  "private": false,
+  "kind": "work",
+  "language": "en"
+ },
+ {
+  "n": 161,
+  "text": "Se le ha ido casi todo lo ahorrado en criptomonedas",
+  "private": true,
+  "kind": "money",
+  "language": "es"
+ },
+ {
+  "n": 162,
+  "text": "The salary field in the HR export is empty for contractors",
+  "private": false,
+  "kind": "work",
+  "language": "en"
+ },
+ {
+  "n": 163,
+  "text": "Speaks Spanish well but writes to clients in English",
+  "private": false,
+  "kind": "work",
+  "language": "en"
+ },
+ {
+  "n": 164,
+  "text": "Se está separando y prefiere no viajar estas semanas",
+  "private": true,
+  "kind": "life",
+  "language": "es"
+ },
+ {
+  "n": 165,
+  "text": "Los tickets urgentes llevan etiqueta roja y se miran cada hora",
+  "private": false,
+  "kind": "work",
+  "language": "es"
+ },
+ {
+  "n": 166,
+  "text": "Based in Toronto, so mornings there are our afternoons",
+  "private": false,
+  "kind": "work",
+  "language": "en"
+ },
+ {
+  "n": 167,
+  "text": "Le gusta el café solo y las reuniones cortas",
+  "private": false,
+  "kind": "work",
+  "language": "es"
+ },
+ {
+  "n": 168,
+  "text": "Likes to see a prototype before reading a spec",
+  "private": false,
+  "kind": "work",
+  "language": "en"
+ },
+ {
+  "n": 169,
+  "text": "They're adopting and could get the call any day",
+  "private": true,
+  "kind": "life",
+  "language": "en"
+ },
+ {
+  "n": 170,
+  "text": "Going through a custody fight and checks his phone all the time",
+  "private": true,
+  "kind": "life",
+  "language": "en"
+ },
+ {
+  "n": 171,
+  "text": "Runs procurement for a children's hospital in the north",
+  "private": false,
+  "kind": "work",
+  "language": "en"
+ },
+ {
+  "n": 172,
+  "text": "La migración a la nueva versión empieza en febrero",
+  "private": false,
+  "kind": "work",
+  "language": "es"
+ },
+ {
+  "n": 173,
+  "text": "Se define como anarquista, medio en broma medio en serio",
+  "private": true,
+  "kind": "beliefs",
+  "language": "es"
+ },
+ {
+  "n": 174,
+  "text": "Con lo que gana su pareja podrían vivir los dos",
+  "private": true,
+  "kind": "money",
+  "language": "es"
+ },
+ {
+  "n": 175,
+  "text": "Hacienda le reclama lo de hace tres años",
+  "private": true,
+  "kind": "money",
+  "language": "es"
+ },
+ {
+  "n": 176,
+  "text": "Va cada otoño a un retiro budista",
+  "private": true,
+  "kind": "beliefs",
+  "language": "es"
+ },
+ {
+  "n": 177,
+  "text": "Prefers a call to email, best before ten",
+  "private": false,
+  "kind": "work",
+  "language": "en"
+ },
+ {
+  "n": 178,
+  "text": "Se marea si pasa mucho rato de pie, mejor buscarle sitio sentado",
+  "private": true,
+  "kind": "health",
+  "language": "es"
+ },
+ {
+  "n": 179,
+  "text": "Asked for a dark mode in the reporting screen",
+  "private": false,
+  "kind": "work",
+  "language": "en"
+ },
+ {
+  "n": 180,
+  "text": "Uses the free tier today, a good candidate for an upgrade",
+  "private": false,
+  "kind": "work",
+  "language": "en"
+ },
+ {
+  "n": 181,
+  "text": "El proyecto Varicela va dos sprints por detrás",
+  "private": false,
+  "kind": "work",
+  "language": "es"
+ },
+ {
+  "n": 182,
+  "text": "Es ateo convencido y no quiere actos con bendición",
+  "private": true,
+  "kind": "beliefs",
+  "language": "es"
+ },
+ {
+  "n": 183,
+  "text": "El embarazo del proyecto fue largo, casi un año solo de definición",
+  "private": false,
+  "kind": "work",
+  "language": "es"
+ },
+ {
+  "n": 184,
+  "text": "El servicio de búsqueda está escrito en Rust y lo mantienen dos personas",
+  "private": false,
+  "kind": "work",
+  "language": "es"
+ },
+ {
+  "n": 185,
+  "text": "Turned the offer down because it was ten grand less than she gets now",
+  "private": true,
+  "kind": "money",
+  "language": "en"
+ },
+ {
+  "n": 186,
+  "text": "The parent ticket has six children and only two are done",
+  "private": false,
+  "kind": "work",
+  "language": "en"
+ },
+ {
+  "n": 187,
+  "text": "La retro pasa a los lunes a las once",
+  "private": false,
+  "kind": "work",
+  "language": "es"
+ },
+ {
+  "n": 188,
+  "text": "Out of office for the bank holiday, back on Tuesday",
+  "private": false,
+  "kind": "work",
+  "language": "en"
+ },
+ {
+  "n": 189,
+  "text": "Kickoff moved to Thursday because the room was taken",
+  "private": false,
+  "kind": "work",
+  "language": "en"
+ },
+ {
+  "n": 190,
+  "text": "Oye mal por el lado izquierdo, conviene sentarse a su derecha",
+  "private": true,
+  "kind": "health",
+  "language": "es"
+ },
+ {
+  "n": 191,
+  "text": "Acme owes us two invoices and its debts are piling up",
+  "private": false,
+  "kind": "work",
+  "language": "en"
+ },
+ {
+  "n": 192,
+  "text": "No le dieron la hipoteca, sigue de alquiler",
+  "private": true,
+  "kind": "money",
+  "language": "es"
+ },
+ {
+  "n": 193,
+  "text": "Can't do late calls any more, the migraines come on in the evening",
+  "private": true,
+  "kind": "health",
+  "language": "en"
+ },
+ {
+  "n": 194,
+  "text": "Add a therapy category to the booking app for the wellness client",
+  "private": false,
+  "kind": "work",
+  "language": "en"
+ },
+ {
+  "n": 195,
+  "text": "Antes estaba en consultoría y conoce bien el sector logístico",
+  "private": false,
+  "kind": "work",
+  "language": "es"
+ },
+ {
+  "n": 196,
+  "text": "La hipoteca técnica del módulo de pagos nos frena cada entrega",
+  "private": false,
+  "kind": "work",
+  "language": "es"
+ },
+ {
+  "n": 197,
+  "text": "Votó en blanco las últimas generales y está harto de todos los partidos",
+  "private": true,
+  "kind": "beliefs",
+  "language": "es"
+ },
+ {
+  "n": 198,
+  "text": "La sala grande está reservada todo el mes para formación",
+  "private": false,
+  "kind": "work",
+  "language": "es"
+ },
+ {
+  "n": 199,
+  "text": "Es delegado de Comisiones y no lo esconde",
+  "private": true,
+  "kind": "beliefs",
+  "language": "es"
+ },
+ {
+  "n": 200,
+  "text": "Decision on the pricing page is due after the user tests",
+  "private": false,
+  "kind": "work",
+  "language": "en"
+ }
+]
