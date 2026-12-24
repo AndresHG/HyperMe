@@ -16,13 +16,18 @@
 #     skipped (otherwise; issues 848 and 1058). A cancelled run, as when no Mac runner was
 #     acquired, is red: the app was never started.
 #
+# and the pull request is not a draft: a draft starts no Mac job (issue 1240), so it is red whatever
+# passed, documentation only included, until it is marked ready. $DRAFT is the event's own answer:
+# true, false, or empty when the run is no pull request's; unset fails.
+#
 # A failed or cancelled job, a job skipped although it had to run, and a job that ran although
 # it had to be skipped all exit 1 (issues 672, 678, 708 and 721). Needs jq.
 #
-#   NEEDS='{"plan": {"result": "success", "outputs": {"code": "true", "mac": "true", "swift": "true", "app": "true", "rust_mac": "true"}}, ...}' sh scripts/ci-gate.sh
+#   DRAFT=false NEEDS='{"plan": {"result": "success", "outputs": {"code": "true", "mac": "true", "swift": "true", "app": "true", "rust_mac": "true"}}, ...}' sh scripts/ci-gate.sh
 set -eu
 
 : "${NEEDS:?NEEDS must hold the needs context as JSON}"
+: "${DRAFT?DRAFT must say whether the pull request is a draft (empty when there is none)}"
 
 echo "$NEEDS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
 
@@ -96,4 +101,9 @@ want_renders=skipped
   || fail "swift-macos is '$(result swift-macos)' with handoff '$handoff', so swift-renders-hosted must be '$want_renders'; it is '$(result swift-renders-hosted)'."
 [ "$(result app-start)" = "$want_app" ] \
   || fail "code=$code, mac=$mac and app=$app, so app-start must be '$want_app'; it is '$(result app-start)'."
+case "$DRAFT" in
+  false | "") ;;
+  true) fail "the Mac jobs have not run: this pull request is a draft. Mark it ready for review to run them (re-running this run does not)." ;;
+  *) fail "the event gave no answer on draft ('$DRAFT')." ;;
+esac
 echo "Good to merge on: code=$code, mac=$mac, swift=$swift, app=$app, rust_mac=$rust_mac."
