@@ -145,6 +145,8 @@ Nothing in it can put a to-do off yet: no page, key or command calls `Task::put_
 - Two cases the spec did not name: **Keep** on a to-do that rolled over many days gives it a day, so it
   ends the reminder; and a mail or an issue that comes back after it was finished arrives as new, so it is
   not put off any more.
+- A reminder answered near the due time answers the *on time* moment with it, there and then
+  (`alerts::closes`, #1405), so a flight neither repeats that alert nor silences another.
 
 ### 3b, its rules, built on `feat/1291-later-choices` (24 December 2026)
 
