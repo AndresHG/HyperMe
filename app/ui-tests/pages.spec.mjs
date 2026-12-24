@@ -561,7 +561,7 @@ test('connect-dialog-example', async ({ page }) => {
 // taller or shorter than their estimate, and counters on what a scroll may cost: reads of the
 // list's `offsetTop` and of the scroller's `scrollHeight` (each can force a layout), and day labels
 // formatted (Intl). Counted in the page, before it loads; nothing in the app is there for the test.
-async function openLongHistory(page, opener = open, say = 'send the weekly update to the team before lunch and mention the release moved to thursday') {
+async function openLongHistory(page, opener = open, say = 'send the weekly update to the team before lunch and mention the release moved to thursday', at = '') {
   await page.addInitScript((say) => {
     const counts = { offsetTop: 0, scrollHeight: 0, dayLabels: 0 };
     window.__counts = counts;
@@ -609,8 +609,8 @@ async function openLongHistory(page, opener = open, say = 'send the weekly updat
     });
     window.__mockOverrides = { home_page: ({ before }) => (before ? [] : all) };
   }, say);
-  await opener(page, 'home.html#history');
-  await expect(page.locator('.row[data-id="2000"]')).toBeVisible();
+  await opener(page, 'home.html#history' + (at && '/' + at));
+  await expect(page.locator(`.row[data-id="${at || 2000}"]`)).toBeVisible();
 }
 const frames = (page, n = 2) => page.evaluate((n) => new Promise((done) => { const step = (k) => (k ? requestAnimationFrame(() => step(k - 1)) : done()); step(n); }), n);
 const resetCounts = (page) => page.evaluate(() => { for (const k in window.__counts) window.__counts[k] = k === 'perFrame' ? {} : 0; });
@@ -773,9 +773,11 @@ async function historyScroller(page, words = WIDE) {
         const heard = window.__heard.length;
         scroll(from - by);
         const asked = from - d.get.call(main);
+        const missing = !(await ready(heard));
+        // Read once the rows this step drew are measured: they move the row, not the scroll.
+        await frame();
         await frame();
         const off = row.isConnected ? row.getBoundingClientRect().top - was - asked : 0;
-        const missing = !(await ready(heard));
         const above = entries()[0].top < document.getElementById('list').getBoundingClientRect().top - 1;
         if (Math.abs(off) > 1 || above || missing) seen.push({ at: from, off, above, missing });
       }
@@ -953,6 +955,56 @@ test('history-resize-keeps-place', async ({ page }) => {
   await page.setViewportSize({ width: 760, height: 600 });
   expect(Math.abs((await row()) - then)).toBeLessThanOrEqual(1);
   expect(await above()).not.toBe(wide);
+});
+
+// WebKit can run the page before its stylesheets apply, so the list first reads a width and a place
+// that are not its own. Here they apply only once the list is there, and the dictations come after.
+const lateStyles = async (page, url) => {
+  await page.route('**/home.html*', async (route) => {
+    const res = await route.fetch();
+    await route.fulfill({ response: res, body: (await res.text()).replace(/<link rel="stylesheet"[^>]*>/g, (link) => link.replace('rel="stylesheet"', 'rel="later"')) });
+  });
+  await page.addInitScript(() => {
+    const read = window.__mockOverrides.home_page;
+    const styled = new Promise((r) => { window.__styled = r; });
+    window.__mockOverrides.home_page = async (args) => { await styled; return read(args); };
+  });
+  await page.clock.setFixedTime(new Date('2026-11-27T09:30:00+01:00'));
+  await page.setViewportSize({ width: 900, height: 600 });
+  await page.goto(url);
+  await page.locator('#list').waitFor({ state: 'attached' });
+  await frames(page, 3);
+  const place = () => page.evaluate(() => { const l = document.getElementById('list'); return [l.offsetTop, l.clientWidth]; });
+  const early = await place();
+  await page.evaluate(() => Promise.all([...document.querySelectorAll('link[rel="later"]')].map((l) => new Promise((r) => { l.onload = r; l.rel = 'stylesheet'; }))));
+  await frames(page, 3);
+  expect(await place(), 'the styles moved the list').not.toEqual(early);
+  await page.evaluate(() => window.__styled());
+};
+
+test('history-late-styles-first-scroll-stays', async ({ page }) => {
+  await openLongHistory(page, lateStyles);
+  const at = await page.evaluate(async () => {
+    const main = document.querySelector('main');
+    main.scrollTop = 10;
+    await new Promise((r) => setTimeout(r, 400));
+    return main.scrollTop;
+  });
+  expect(at).toBe(10);
+});
+
+// Opening at a dictation lands where it lands with the styles there from the start.
+test('history-late-styles-opens-at-the-dictation', async ({ page, context }) => {
+  const place = async (p, opener) => {
+    await openLongHistory(p, opener, WIDE, 1955);
+    const row = p.locator('.row[data-id="1955"]');
+    await expect(row).toHaveClass(/sel/);
+    await p.evaluate(() => new Promise((r) => setTimeout(r, 400)));
+    await expect(row).toBeInViewport();
+    return row.evaluate((r) => Math.round(r.getBoundingClientRect().top));
+  };
+  const late = await place(page, lateStyles);
+  expect(late).toBe(await place(await context.newPage(), open));
 });
 
 // An arrow key with height still waiting to go into the scroll: the row it selects is whole in

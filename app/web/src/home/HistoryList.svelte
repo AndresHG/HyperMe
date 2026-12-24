@@ -147,12 +147,14 @@
     const next = { top: scroller.scrollTop, height: scroller.clientHeight, offset: el?.offsetTop ?? 0, width: el?.clientWidth ?? 0 };
     if (next.width !== view.width) {
       // Every row not drawn yet has another estimate, and what is above the list may change height:
-      // the first row in view keeps its place.
+      // the first row in view keeps its place. At the very top there is none to keep: a page run
+      // before its styles apply reads its first width and place wrong, and they are not a change.
+      const kept = view.top > 0;
       const at = view.top - view.offset;
       const lower = next.offset - view.offset;
       const first = visible.find((v) => 'item' in v.entry && v.top + height(v.entry) > at);
       view = next;
-      if (first && 'item' in first.entry) shift = tops[cards.index.get(first.entry.item.id)!]! - first.top + lower;
+      if (kept && first && 'item' in first.entry) shift = tops[cards.index.get(first.entry.item.id)!]! - first.top + lower;
       if (!settle) fold();
     } else if (next.top !== view.top || next.height !== view.height || next.offset !== view.offset) view = next;
     if (nearTop()) fold();
@@ -219,7 +221,10 @@
 
   /** Scrolls so the row shows whole, and focuses it. */
   export function reveal(id: number) {
+    // The row's place follows the width the list has now, and the page must be as tall as it says.
+    measure();
     fold();
+    flushSync();
     const i = cards.index.get(id);
     const entry = i === undefined ? undefined : cards.entries[i];
     const top = (el?.offsetTop ?? 0) + (i === undefined ? 0 : tops[i]!);
