@@ -43,7 +43,7 @@ impl Name {
     fn longer(name: &str, short: &[&Name]) -> Self {
         let long = words(name);
         let fits = |n: &&Name| {
-            let whole = words(n.whole.as_ref()?);
+            let whole = Some(words(n.whole.as_ref()?)).filter(|w| !w.is_empty())?;
             let holds = |all: &[String], part: &[String]| part.iter().all(|w| all.contains(w));
             if holds(&whole, &long) {
                 n.whole.clone()

@@ -256,14 +256,20 @@ fn day_said(said: &str, model: &str) -> Option<String> {
     let other = |all_agree: bool, none: bool| !none && !all_agree;
     let whole = model.len() == 10;
     if two_readings
-        || other(years.contains(&day.year()), years.is_empty())
+        || other(years.iter().all(|y| *y == day.year()), years.is_empty())
         || (model.len() > 4
             && other(
-                months.contains(&(u8::from(day.month()) as usize - 1)),
+                months
+                    .iter()
+                    .all(|m| *m == u8::from(day.month()) as usize - 1),
                 months.is_empty(),
             ))
-        || (whole && other(weekdays.contains(&day.weekday()), weekdays.is_empty()))
-        || (whole && other(numbers.contains(&day.day()), numbers.is_empty()))
+        || (whole
+            && other(
+                weekdays.iter().all(|w| *w == day.weekday()),
+                weekdays.is_empty(),
+            ))
+        || (whole && other(numbers.iter().all(|n| *n == day.day()), numbers.is_empty()))
     {
         return None;
     }
@@ -274,7 +280,12 @@ fn day_said(said: &str, model: &str) -> Option<String> {
     let only = |w: &String| small(w) || month(w).is_some() || year(w).is_some();
     // The first of it is what a model gives for "by March".
     let first = day.day() == 1 && (!months.is_empty() || day.month() == Month::January);
-    let one = |w: &String| matches!(w.as_str(), "first" | "primero" | "uno");
+    let one = |w: &String| {
+        matches!(
+            w.as_str(),
+            "first" | "primero" | "primer" | "uno" | "1" | "1st"
+        )
+    };
     let no_day = weekdays.is_empty() && numbers.is_empty() && !all.iter().any(one);
     let named = !months.is_empty() || !years.is_empty();
     let len = match (

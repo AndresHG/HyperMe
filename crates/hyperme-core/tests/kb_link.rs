@@ -272,6 +272,7 @@ fn somebody_else_of_that_name() {
             false,
         ),
         (long, vec![alex(None, Some(""))], false),
+        (long, vec![alex(Some(""), Some(""))], false),
         (long, vec![alex(Some("Alex"), None)], false),
         (long, vec![alex(Some("Alex"), Some(""))], true),
         (

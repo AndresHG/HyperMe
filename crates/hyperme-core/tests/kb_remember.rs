@@ -316,6 +316,15 @@ fn a_day_stands_unless_its_words_say_another() {
         ("1 de enero", "2027-01-01", "2027-01-01"),
         ("the first of January", "2027-01-01", "2027-01-01"),
         ("el primero de enero", "2027-01-01", "2027-01-01"),
+        ("el primer día de enero", "2027-01-01", "2027-01-01"),
+        ("January the 1st", "2027-01-01", "2027-01-01"),
+        ("1/1/2027", "2027-01-01", "2027-01-01"),
+        // A day that was put right is not sure, whichever of the two it is.
+        ("el lunes, perdón, el martes", "2026-12-28", ""),
+        ("el lunes, perdón, el martes", "2026-12-29", ""),
+        ("el 15 de enero, perdón, el 16 de enero", "2027-01-15", ""),
+        ("in January, sorry, February", "2027-01", ""),
+        ("15 January 2027, no, 2028", "2027-01-15", ""),
         ("Friday in January", "2027-01-01", "2027-01-01"),
     ] {
         let answer = json!({"sentence": "signs", "due": said, "due_iso": day});
