@@ -73,9 +73,11 @@
   const META = 13;
   const PADDING = 8;
   const SHORT = PADDING + TITLE + META;
+  /** Whether a block has room for its account on a line of its own, under the time. */
+  const twoUnder = (height: number, account: string | null): boolean => !!account && height >= SHORT + META;
   /** How many lines a title has in a block `height` points high, over its time and account (#1363). */
-  function titleLines(height: number, account: boolean): number {
-    const under = account && !wide && height >= SHORT + META ? 2 * META : META;
+  function titleLines(height: number, account: string | null): number {
+    const under = twoUnder(height, account) ? 2 * META : META;
     return Math.max(1, Math.floor((height - PADDING - under) / TITLE));
   }
   const px = (minute: number) => ((minute - startMinute) * hour) / 60;
@@ -200,6 +202,7 @@
               {@const width = `calc(${100 / item.columns}% - 3px)`}
               {#if item.event}
                 {@const e = item.event}
+                {@const [from, till] = e.time.split('–')}
                 {@const height = Math.max(px(Math.min(item.end, endMinute)) - px(Math.max(item.start, startMinute)), 18)}
                 <!-- Reached from the keyboard with ↑ ↓, Space and ↵ (R-22a). -->
                 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
@@ -212,6 +215,7 @@
                   role="listitem"
                   data-key={key}
                   data-sel={sel}
+                  title="{e.title} · {e.time}{e.account ? ` · ${e.account}` : ''}"
                   aria-label="{e.title}, {e.time}{e.account ? `, ${e.account}` : ''}"
                   style:top="{px(Math.max(item.start, startMinute))}px"
                   style:height="{height}px"
@@ -221,13 +225,15 @@
                   ondblclick={() => open(item, day.day)}
                 >
                   <span class="text">
-                    <span class="title" style:--lines={titleLines(height, !!e.account)}>{e.title}</span>
+                    <span class="title" style:--lines={titleLines(height, e.account)}>{e.title}</span>
                     {#if height < SHORT}
                       <!-- One line: the start time, then the account, each only where it fits whole. -->
-                      <span class="meta time">{e.time.split('–')[0]}</span>
+                      <span class="meta time">{from}</span>
                       {#if e.account}<span class="meta account">{` · ${e.account}`}</span>{/if}
                     {:else}
-                      <span class="meta"><span class="time">{e.time}</span>{#if e.account}<span class="account">{` · ${e.account}`}</span>{/if}</span>
+                      <!-- The start, the end and the account: again, each only where it fits whole. -->
+                      <span class="meta line-of"><span class="time">{from}</span>{#if till}<span class="end">–{till}</span>{/if}{#if e.account && !twoUnder(height, e.account)}<span class="account">{` · ${e.account}`}</span>{/if}</span>
+                      {#if twoUnder(height, e.account)}<span class="meta account own">{e.account}</span>{/if}
                     {/if}
                   </span>
                   {#if wide && e.join}
@@ -293,11 +299,16 @@
   .column { position: relative; overflow: clip; border-left: 1px solid var(--color-separator); }
   .line { position: absolute; left: 0; right: 0; height: 0; border-top: 1px solid var(--color-separator); }
   .loading { position: absolute; top: var(--space-3); left: var(--space-3); font-size: var(--text-callout); color: var(--color-label-tertiary); }
-  .block { position: absolute; display: flex; align-items: flex-start; gap: var(--space-2); box-sizing: border-box; padding: var(--space-1) var(--space-2); border-radius: var(--radius-small); overflow: hidden; cursor: default; }
+  .block { position: absolute; display: flex; align-items: flex-start; gap: var(--space-2); box-sizing: border-box; padding: var(--space-1); border-radius: var(--radius-small); overflow: hidden; cursor: default; }
+  .wide .block { padding-left: var(--space-2); padding-right: var(--space-2); }
   .block .text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
   .title { font-size: var(--text-callout); line-height: var(--leading-callout); font-weight: var(--weight-semibold); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .meta { font-size: var(--text-caption); line-height: var(--leading-caption); }
-  .meta :is(.time, .account) { display: inline-block; white-space: pre; }
+  /* What does not fit whole wraps out of sight; the empty first item lets even the start time. */
+  .line-of { display: flex; flex: none; flex-flow: row wrap; height: var(--leading-caption); overflow: hidden; }
+  .line-of::before { content: ''; width: 0; }
+  .line-of > span { flex: none; white-space: pre; }
+  .own { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .block:not(.short) .title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: var(--lines); line-clamp: var(--lines); white-space: normal; overflow-wrap: break-word; }
   /* A short block's one line: what does not fit whole beside the title wraps out of sight. */
   .block.short { padding-top: 0; padding-bottom: 0; align-items: center; }
@@ -306,7 +317,7 @@
   .block.short .meta { flex: none; line-height: var(--leading-callout); white-space: pre; }
   /* Join is the block in reverse, so it shows on either account's colour. */
   .join { flex: none; font-size: var(--text-callout); padding: 0 var(--space-2); height: var(--control-height-small); border-radius: var(--radius-control); border: 0; background: var(--event-ink); color: var(--event-bg); }
-  .join:hover { background: color-mix(in srgb, var(--event-ink) 88%, var(--event-bg)); }
+  .join:hover { box-shadow: 0 0 0 1px var(--event-ink); }
   .chip { position: absolute; height: 24px; box-sizing: border-box; display: flex; align-items: center; gap: var(--space-2); padding: 0 var(--space-2); border: 1px solid var(--color-separator); border-radius: var(--radius-small); background: var(--color-content-bg); overflow: hidden; }
   .chip.on { border-color: var(--color-accent); }
   .chip .title { font-weight: var(--weight-regular); }

@@ -5957,7 +5957,7 @@ test('calendar-week', async ({ page }) => {
   expect(review.x).toBeGreaterThan(call.x + call.width - 2);
   expect(Math.abs(review.y - call.y - w.hour / 2)).toBeLessThan(2);
   // Two accounts: the account word on the block, never colour alone (R-6).
-  await expect(page.locator('[data-key="google:personal/2026-11-27-lunch"] .account')).toHaveText(' · personal');
+  await expect(page.locator('[data-key="google:personal/2026-11-27-lunch"] .account')).toHaveText(/personal$/);
   // Heads, strip cells and columns line up.
   for (const day of ['2026-11-23', '2026-11-27', '2026-11-29']) {
     const head = await page.locator(`.week .head[data-day="${day}"]`).boundingBox();
@@ -6082,7 +6082,17 @@ for (const view of ['week', 'day']) {
     const words = page.locator('.event :is(.title, .meta, .account, .join)');
     await expect(words).not.toHaveCount(0);
     for (const { text, ratio } of await contrastOf(words)) expect(ratio, text).toBeGreaterThanOrEqual(4.5);
-    if (view === 'day') return;
+    if (view === 'day') {
+      // Join stays readable under the pointer, on a pale block too.
+      for (const join of await page.locator('.block .join').all()) {
+        for (const past of [false, true]) {
+          await join.evaluate((el, past) => el.closest('.block').classList.toggle('past', past), past);
+          await join.hover();
+          for (const { text, ratio } of await contrastOf(join)) expect(ratio, `${text}, past ${past}`).toBeGreaterThanOrEqual(4.5);
+        }
+      }
+      return;
+    }
     const violet = page.locator('[data-key="google:work/2026-11-27-call"]');
     const blue = page.locator('[data-key="google:personal/2026-11-27-lunch"]');
     expect(await colourOf(violet)).not.toBe(await colourOf(blue));
@@ -6151,6 +6161,53 @@ test('calendar-look-titles', async ({ page }) => {
   expect(await layoutProblems(page)).toEqual([]);
 });
 
+// #1363 AC-4: whatever a block's height and width, its time and its account are drawn whole or not
+// at all: a time cut through a digit reads as another time. Events of 45 minutes, and two at once.
+for (const view of ['week', 'day']) {
+  test(`calendar-look-whole-words-${view}`, async ({ page }) => {
+    await page.addInitScript((overrides) => {
+      const calendar_range = (args) => {
+        const range = window.__fixtureCalendar(args);
+        for (const d of range.days) {
+          const like = d.timed.find((t) => t.event);
+          if (!like) continue;
+          const at = (id, start, minutes, column, columns) => {
+            const hhmm = (m) => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+            const event = { ...like.event, key: `google:personal/${d.day}-${id}`, title: id, account: 'personal', colour: 1, time: `${hhmm(start)}–${hhmm(start + minutes)}` };
+            return { ...like, event, start, end: start + minutes, column, columns, past: false };
+          };
+          d.timed = [at('Review', 510, 45, 0, 1), at('Plan', 570, 60, 0, 2), at('Call', 570, 60, 1, 2), at('One', 660, 90, 0, 3), at('Two', 660, 90, 1, 3), at('Three', 660, 90, 2, 3)];
+        }
+        return range;
+      };
+      window.__mockOverrides = { ...overrides, calendar_range };
+    }, view === 'week' ? withWeek(withCalendar) : { home_sections: withCalendar });
+    for (const [width, height] of [[1100, 800], [900, 600], [720, 480]]) {
+      await open(page, 'home.html#calendar', { width, height });
+      await expect(page.locator('.block', { hasText: 'Review' })).not.toHaveCount(0);
+      const { cut, whole } = await page.locator('.block :is(.time, .end, .account)').evaluateAll((parts) => {
+        const cut = [];
+        let whole = 0;
+        for (const el of parts) {
+          const r = el.getBoundingClientRect();
+          let c = { left: -1e9, top: -1e9, right: 1e9, bottom: 1e9 };
+          for (let a = el.parentElement; !a.matches('.column'); a = a.parentElement) {
+            if (getComputedStyle(a).overflow === 'visible') continue;
+            const b = a.getBoundingClientRect();
+            c = { left: Math.max(c.left, b.left), top: Math.max(c.top, b.top), right: Math.min(c.right, b.right), bottom: Math.min(c.bottom, b.bottom) };
+          }
+          if (r.top >= c.bottom - 1) continue;
+          if (r.left >= c.left - 1 && r.right <= c.right + 1 && r.bottom <= c.bottom + 1) whole++;
+          else cut.push(`${el.closest('.block').querySelector('.title').textContent}: ${el.textContent}`);
+        }
+        return { cut, whole };
+      });
+      expect(cut, `at ${width}`).toEqual([]);
+      expect(whole, `at ${width}`).toBeGreaterThan(0);
+    }
+  });
+}
+
 // #1363 AC-6 to AC-9: the header is one line down to Home's own width, with the range on a second
 // line in the smallest window; the hours start higher; today's circle and the now line's dot.
 test('calendar-look-header', async ({ page }) => {
@@ -6158,10 +6215,9 @@ test('calendar-look-header', async ({ page }) => {
     window.__mockOverrides = { ...overrides, calendar_range: (args) => ({ ...window.__fixtureCalendar(args), freshness: 'Calendar may be out of date' }) };
   }, withWeek(withCalendar));
   const middle = (selector) => page.locator(selector).evaluate((el) => { const r = el.getBoundingClientRect(); return (r.top + r.bottom) / 2; });
-  // The longest range a week can have.
   await page.clock.install({ time: new Date('2026-12-02T09:30:00+01:00') });
   await page.goto('home.html#calendar');
-  for (const [width, height, one] of [[1100, 800, true], [900, 600, true], [720, 480, false]]) {
+  for (const [width, height, one] of [[1100, 800, true], [900, 600, true], [850, 600, false], [720, 480, false]]) {
     await page.setViewportSize({ width, height });
     await expect(page.locator('#calendar-range')).toHaveText('30 November – 6 December 2026');
     await expect(page.locator('#calendar-status')).toContainText('Calendar may be out of date');
@@ -6170,8 +6226,9 @@ test('calendar-look-header', async ({ page }) => {
     const lead = await middle('#page-calendar .lead');
     if (one) expect(Math.abs(lead - row), `range at ${width}`).toBeLessThan(6);
     else expect(lead).toBeGreaterThan(row + 16);
-    // Nothing is cut.
-    for (const id of ['#calendar-range', '#calendar-status']) expect(await page.locator(id).evaluate((el) => el.scrollWidth - el.clientWidth <= 0 || getComputedStyle(el).overflow === 'visible')).toBe(true);
+    // Inside the page.
+    const right = (selector) => page.locator(selector).evaluate((el) => el.getBoundingClientRect().right);
+    for (const s of ['#calendar-range', '#calendar-status', '#calendar-view']) expect(await right(s), `${s} at ${width}`).toBeLessThanOrEqual((await right('#page-calendar')) + 1);
     expect(await layoutProblems(page)).toEqual([]);
   }
 });

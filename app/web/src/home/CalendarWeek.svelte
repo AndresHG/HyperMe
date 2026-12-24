@@ -113,8 +113,9 @@
   .date { font: var(--weight-regular) var(--text-title1)/var(--leading-title1) var(--font-system); min-width: 36px; height: 36px; display: inline-flex; align-items: center; justify-content: center; border-radius: var(--radius-capsule); }
   .date.today { background: var(--color-accent-strong); color: var(--color-on-accent); }
   .cell { min-width: 0; display: flex; flex-direction: column; gap: var(--space-1); padding: 0 var(--space-1) var(--space-2); border-left: 1px solid var(--color-separator); }
-  .allday { display: flex; align-items: center; gap: var(--space-1); min-width: 0; text-align: left; padding: 0 var(--space-2); min-height: 20px; border: 0; border-radius: var(--radius-small); }
-  .allday .title { flex: 1; min-width: 0; font-size: var(--text-caption); font-weight: var(--weight-semibold); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  /* One line: the account shows only where it fits whole beside the title. */
+  .allday { display: flex; flex-flow: row wrap; align-content: flex-start; column-gap: var(--space-1); min-width: 0; height: 20px; line-height: 20px; overflow: hidden; text-align: left; padding: 0 var(--space-1); border: 0; border-radius: var(--radius-small); }
+  .allday .title { flex: 1 0 auto; max-width: 100%; font-size: var(--text-caption); font-weight: var(--weight-semibold); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .allday .account { flex: none; font-size: var(--text-caption); }
   /* Outlined, as a timed task's chip in the grid (#1363). */
   .cell :global(.task) { box-sizing: border-box; min-width: 0; min-height: 20px; padding: 0 var(--space-1); font-size: var(--text-callout); border: 1px solid var(--color-separator); border-radius: var(--radius-small); }

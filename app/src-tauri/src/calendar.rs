@@ -197,7 +197,7 @@ pub struct EventRow {
     /// The account's label ("work"), shown only when more than one account is connected (R-6).
     pub account: Option<String>,
     /// The account's colour: 0 for the first connected account, 1 for the second, in turns
-    /// (issue #1363).
+    /// (issue #1363). Turning the first off moves the others up one.
     pub colour: u8,
     /// "09:00–09:30", or "All day".
     pub time: String,
@@ -377,15 +377,12 @@ pub fn title(from: Date, to: Date) -> String {
             last.year()
         )
     } else {
-        format!(
-            "{} {} {} – {} {} {}",
-            from.day(),
-            from.month(),
-            from.year(),
-            last.day(),
-            last.month(),
-            last.year()
-        )
+        // Two years: short months, so the header keeps its one line (issue #1363).
+        let short = |day: Date| {
+            let month = day.month().to_string();
+            format!("{} {} {}", day.day(), &month[..3], day.year())
+        };
+        format!("{} – {}", short(from), short(last))
     }
 }
 
@@ -2143,6 +2140,11 @@ mod tests {
         assert_eq!(
             title(date!(2026 - 12 - 07), date!(2026 - 12 - 14)),
             "7 – 13 December 2026"
+        );
+        // Issue #1363, AC-7: across two years the months are short.
+        assert_eq!(
+            title(date!(2026 - 12 - 28), date!(2027 - 01 - 04)),
+            "28 Dec 2026 – 3 Jan 2027"
         );
     }
 

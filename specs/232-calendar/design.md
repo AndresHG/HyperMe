@@ -77,9 +77,9 @@ portable; AC-2, AC-3 and AC-4 (positions) test it without a window.
 ## Week view
 
 - Header, one line (#1363): title "Calendar" (`--text-large-title`), **Today**, ‹ ›, the range ("1 –
-  7 December 2026", `--text-title2`) over the freshness line ("Updated 9:41" / "Updating…" /
+  7 December 2026", across two years "28 Dec 2026 – 3 Jan 2027", `--text-title2`) over the freshness line ("Updated 9:41" / "Updating…" /
   "Loading…" / "Calendar as of 8:45", `--text-subheadline`), and at the right the Day | Week
-  segmented control. Under 800 pt of window the range and the freshness take a second line. (The
+  segmented control. Under 900 pt of window the range and the freshness take a second line. (The
   account filter is #1376.)
 - Day heads: weekday in `--text-subheadline`, date in `--text-title1` regular; today's date in a
   filled 36 pt `--color-accent-strong` circle with `--color-on-accent` text, as Google marks it.
@@ -92,7 +92,8 @@ portable; AC-2, AC-3 and AC-4 (positions) test it without a window.
   as colour is never the only signal. All-day events in the strips look the same. Title in
   `--text-callout` semibold, on as many lines as the block has room for over its time; a block
   under 36 pt has one line, the title and then, only where they fit whole, the start time and the
-  account. Past blocks today are `--color-accent-selected-solid` with `--color-accent-text` (the
+  account; a taller one has the start, the end and the account under the title by the same rule, and
+  the account on a line of its own from 49 pt. The tooltip has them all. Past blocks today are `--color-accent-selected-solid` with `--color-accent-text` (the
   second account's in blue). A selected event has a ring inside its edge; Join is the block's
   colours in reverse. A task with a due time is a chip at
   its time: the task circle and title, no fill, `--color-separator` outline, 24 pt high.
@@ -109,7 +110,7 @@ portable; AC-2, AC-3 and AC-4 (positions) test it without a window.
 
 Google Calendar's day view (D-6, the owner: "Hour grid like Google"): one Week column, wide.
 
-- Same header. A day head (weekday in `--text-subheadline`, date in `--text-title3`, today's date
+- Same header. A day head (weekday in `--text-subheadline`, date in `--text-title1`, today's date
 in the accent circle, as in Week).
 - Strip above the hours: the day's all-day events as bars, then its tasks without a due time as
 `TaskRow`s with their circle (done from the strip, as on Home). Up to six rows, then "+N more"

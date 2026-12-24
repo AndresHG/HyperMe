@@ -1960,7 +1960,7 @@ export type EventRow_Deserialize = {
 	account?: string | null,
 	/**
 	 *  The account's colour: 0 for the first connected account, 1 for the second, in turns
-	 *  (issue #1363).
+	 *  (issue #1363). Turning the first off moves the others up one.
 	 */
 	colour: number,
 	/**  "09:00–09:30", or "All day". */
@@ -1987,7 +1987,7 @@ export type EventRow_Serialize = {
 	account: string | null,
 	/**
 	 *  The account's colour: 0 for the first connected account, 1 for the second, in turns
-	 *  (issue #1363).
+	 *  (issue #1363). Turning the first off moves the others up one.
 	 */
 	colour: number,
 	/**  "09:00–09:30", or "All day". */
