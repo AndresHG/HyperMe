@@ -1344,6 +1344,19 @@ other is empty or a number); it is looked up again on every call, links followed
 has a key of its own beside `A`, and does not offer it for the project's own folder, for one that holds a secret file, or
 when `A` is not offered.
 
+### What Hyper knows, in a deep task (for 0.6)
+
+The owner's answers of 24 December 2026, by button, relayed by the coordinator. They arrive with the knowledge base; nothing
+of slices 1 to 8 changes, and nothing of it is built here.
+
+- **K-4, a reply to someone** ("No (Recomendado)"): it carries only what was already shared with that person, as a quick draft does.
+- **K-5, a task for himself** ("Sí, solo ese proyecto (Recomendado)"): it may carry what Hyper knows of that one project. The
+  list is shown before the task starts, and one key takes all of it out.
+- **K-7, the conversation Claude Code keeps** ("Solo si lo pido (Recomendado)"): a task for himself that carried what Hyper knows keeps
+  its conversation only if he chose so at the start. Replies keep theirs, as decided on 2 December.
+- **K-6, not settled:** whether a task that carries what Hyper knows may also search the web. He said that Hyper looks things up on
+  the web and never sends data to it, which does not answer this. Until he does, the two stay apart: such a task has no web.
+
 **Terms, in one sentence, read and acknowledged with the approval:** starting your own, unmodified Claude Code on your own
 login reads as fitting Anthropic's terms, but no page says so outright, and that risk is yours.
 
