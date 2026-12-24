@@ -7,6 +7,7 @@ pub mod claude;
 pub mod policy;
 pub mod result;
 pub mod run;
+pub mod servers;
 pub mod web;
 
 /// Text of the user's, or of what the run read. Its `Debug` shows none of it (R-37).
