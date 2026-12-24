@@ -78,6 +78,9 @@ the Commands page's content ([commands-router.md](commands-router.md)), and the 
   - in a call to-dos wait and meetings do not;
   - "for Thursday", with no hour, alerts at 9:00.
 
+  What one alert shows, who may speak and each moment's 60 seconds are rules in
+  `crates/hyperme-core/src/alerts/view.rs`; the app does not use them yet.
+
   Put-off to-dos sit below the active ones with a small separation and no sections. An alert is
   always Hyper's own, never a macOS notification. How it looks and moves is
   [spec 1276](../../specs/1276-hyper-moves/spec.md). Taken in the spec and not named in the

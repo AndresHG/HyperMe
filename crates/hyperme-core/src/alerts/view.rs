@@ -30,7 +30,6 @@ pub enum Place {
         untouched: Duration,
         /// Its Edit form is open.
         editing: bool,
-        parked: bool,
     },
 }
 
@@ -46,8 +45,10 @@ pub struct Conditions {
     pub working: bool,
     /// The user dictates, or drags Hyper.
     pub busy: bool,
-    /// The morning card is about to rise.
+    /// The morning card is about to rise, or waits under an alert that took its place.
     pub morning_due: bool,
+    /// A Draft is parked, whatever stands in its place now, the alert itself too.
+    pub draft_parked: bool,
     pub place: Place,
 }
 
@@ -74,7 +75,7 @@ pub enum Enter<'a> {
 pub struct View<'a> {
     /// The one ↵ joins first, or else the next to start; then by their start (R-10).
     pub meetings: Vec<&'a Meeting>,
-    /// By when they began to wait.
+    /// By their due time.
     pub todos: Vec<&'a Task>,
     /// The moments shown. Esc, Close and Open Today answer these; a Join, only its meeting's
     /// [`join_key`]; Later, none (R-7).
@@ -95,15 +96,12 @@ pub fn may_say(now: &Conditions) -> May {
     if now.busy {
         return May::WhatIsUp;
     }
+    let waiting_below = now.morning_due || now.draft_parked;
     let to_dos_held = match now.place {
-        Place::Free => now.morning_due,
+        Place::Free => waiting_below,
         Place::Morning => true,
-        Place::Card { untouched } if untouched >= LEFT_ALONE => now.morning_due,
-        Place::Draft {
-            untouched,
-            editing,
-            parked,
-        } if parked || (untouched >= LEFT_ALONE && !editing) => true,
+        Place::Card { untouched } if untouched >= LEFT_ALONE => waiting_below,
+        Place::Draft { untouched, editing } if untouched >= LEFT_ALONE && !editing => true,
         Place::Card { .. } | Place::Draft { .. } => return May::Nothing,
     };
     if to_dos_held {
@@ -166,15 +164,23 @@ pub fn view<'a>(
     {
         shown.enter = Enter::Join(last);
     }
+    // The next to start, or else the one that started last.
+    let last = shown.meetings.last().map(|m| m.start);
     let first = match shown.enter {
-        Enter::Join(_) => shown.meetings.len() - 1,
-        // None left to start: the one that started last.
-        Enter::OpenToday => (shown.meetings.iter().position(|m| m.start > now))
-            .unwrap_or(shown.meetings.len().saturating_sub(1)),
+        Enter::Join(_) => last,
+        Enter::OpenToday => shown
+            .meetings
+            .iter()
+            .map(|m| m.start)
+            .find(|s| *s > now)
+            .or(last),
     };
-    if let Some(before) = shown.meetings.get_mut(..=first) {
-        before.rotate_right(1);
+    if let Some(at) = shown.meetings.iter().position(|m| Some(m.start) == first) {
+        shown.meetings[..=at].rotate_right(1);
     }
+    shown
+        .todos
+        .sort_by_key(|t| t.due.map(|due| (due.date, due.time)));
     Some(shown)
 }
 
@@ -184,7 +190,7 @@ fn waits(row: &Row, now: UtcDateTime) -> bool {
 }
 
 /// When what waits changes by itself: the next moment that comes, or that has nothing left to say.
-/// The one timer alerts need (R-70).
+/// With an alert up its [`Airtime::next_end`] counts too, and with one held, [`LEFT_ALONE`].
 pub fn next_change(rows: &[Row], now: UtcDateTime) -> Option<UtcDateTime> {
     rows.iter()
         .filter(|r| r.state == State::Open)

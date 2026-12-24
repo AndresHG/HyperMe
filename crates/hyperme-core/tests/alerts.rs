@@ -493,6 +493,19 @@ fn which_join() {
     }
 }
 
+/// R-10 (review of PR 1341): what is named first does not change by itself as a time comes.
+#[test]
+fn the_names_keep_their_order() {
+    let tasks = [due(1, 12, 0), due(2, 12, 5)];
+    let meetings = [with_link("a", at(11, 58)), with_link("b", at(11, 58))];
+    let rows = plan(&[], &tasks, &meetings, at(9, 0), &Madrid);
+    for now in [at(11, 57), at(11, 58), at(12, 1)] {
+        let shown = alert(&rows, &tasks, &meetings, now);
+        assert_eq!(meeting_ids(&shown), ["a", "b"], "{now}");
+        assert_eq!(todo_ids(&shown), [1, 2], "{now}");
+    }
+}
+
 /// AC-6 (R-7): Join answers only its meeting; the other and the to-do stay up. Then Esc ends it.
 #[test]
 fn a_press_answers_what_it_is_about() {
@@ -540,11 +553,10 @@ fn who_may_speak() {
     let free = Conditions::default();
     let on = |place| Conditions { place, ..free };
     let card = |s| on(Place::Card { untouched: secs(s) });
-    let draft = |s, editing, parked| {
+    let draft = |s, editing| {
         on(Place::Draft {
             untouched: secs(s),
             editing,
-            parked,
         })
     };
     let old_card = card(300);
@@ -605,10 +617,32 @@ fn who_may_speak() {
             May::WhatIsUp,
         ),
         // A Draft gives way to meetings only.
-        (draft(119, false, false), May::Nothing),
-        (draft(120, false, false), May::Meetings),
-        (draft(300, true, false), May::Nothing),
-        (draft(0, false, true), May::Meetings),
+        (draft(119, false), May::Nothing),
+        (draft(120, false), May::Meetings),
+        (draft(300, true), May::Nothing),
+        // Parked, it holds the to-dos under the alert that passed it too, and never opens the way
+        // over what the user just asked for.
+        (
+            Conditions {
+                draft_parked: true,
+                ..free
+            },
+            May::Meetings,
+        ),
+        (
+            Conditions {
+                draft_parked: true,
+                ..card(10)
+            },
+            May::Nothing,
+        ),
+        (
+            Conditions {
+                draft_parked: true,
+                ..old_card
+            },
+            May::Meetings,
+        ),
         // The morning card is the to-dos' alert.
         (
             Conditions {
