@@ -352,24 +352,32 @@ pub fn still_has(text: &str, id: &str) -> bool {
     all.iter().any(|l| !copy(l) && says(l.text, id))
 }
 
-/// Whether any line of the page has this id after words, wherever it is.
+/// Whether any line of the page has this id after words, wherever it is. A reference to the line,
+/// `[[Alex#^id]]`, is not it.
 pub fn names_fact(text: &str, id: &str) -> bool {
     text.lines().any(|line| says(line, id))
 }
 
 fn says(line: &str, id: &str) -> bool {
-    let words = line.split_once(&format!("^{id}")).map(|(words, _)| words);
-    words.is_some_and(|w| w.contains(char::is_alphanumeric))
+    let mark = format!("^{id}");
+    let mut words = line.match_indices(&mark).map(|(at, _)| &line[..at]);
+    words.any(|w| !w.ends_with('#') && w.contains(char::is_alphanumeric))
 }
 
-/// Whether the line at `placed` has lines of the user's under it, further in: without it they would
-/// be under another fact.
+/// Whether the line at `placed` has words of the user's under it, further in or right on the next
+/// line, which Markdown reads as part of it: without it they would be under another fact.
 pub fn has_notes(text: &str, placed: &Placed) -> bool {
     let all = lines(text);
     let is = |l: &Line<'_>| l.section == Some(placed.section) && bare(l.text) == bare(&placed.line);
     (0..all.len()).filter(|n| is(&all[*n])).any(|n| {
-        let next = all[n + 1..].iter().find(|l| !bare(l.text).is_empty());
-        next.is_some_and(|l| l.text.starts_with([' ', '\t']))
+        let mut below = all[n + 1..].iter();
+        let item = |l: &Line<'_>| ["- ", "* ", "+ "].iter().any(|m| l.text.starts_with(m));
+        let right_below = below
+            .clone()
+            .next()
+            .is_some_and(|l| !bare(l.text).is_empty() && !item(l) && heading(l.text).is_none());
+        let next = below.find(|l| !bare(l.text).is_empty());
+        right_below || next.is_some_and(|l| l.text.starts_with([' ', '\t']))
     })
 }
 
@@ -543,6 +551,11 @@ pub fn apply_part(text: &str, edit: &PartEdit) -> Result<Applied, BrokenHeader> 
         return Ok(Applied::Hidden);
     }
     Ok(Applied::Changed(new))
+}
+
+/// Whether the text has a header, even one that cannot be read. A note of the user's has none.
+pub fn has_header(text: &str) -> bool {
+    text.trim_start_matches('\u{feff}').starts_with("---")
 }
 
 /// The page's title: its first heading of the first level.

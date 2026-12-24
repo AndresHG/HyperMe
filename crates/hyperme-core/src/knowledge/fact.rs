@@ -375,9 +375,10 @@ pub struct ByHand {
     /// cannot be told apart: the same words are not learned again. Not of words still on a line.
     pub struck: Vec<String>,
     /// Facts whose line is gone while a page is unsure, or is still in a file where no fact is
-    /// read: nested, in a block of code, under a heading of the user's. They are not deleted: the
-    /// caller keeps their lines known on each page where they are not read now, and in no request
-    /// when that is their home, until they are back or gone.
+    /// read: nested, in a block of code, under a heading of the user's. They are not deleted. Until
+    /// they are back or gone the caller keeps their lines known on the pages where they were, in no
+    /// request when that is their home, and gives those pages and every other with the id as
+    /// [`Now::Read`] each time, changed or not: only their text says whether the line is there.
     pub held: Vec<String>,
     /// Facts whose copies now say different things. Both stay, and Learned asks which is right.
     pub differ: Vec<String>,

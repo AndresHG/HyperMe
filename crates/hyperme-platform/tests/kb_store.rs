@@ -1252,10 +1252,20 @@ fn an_undo_reaches_lines_added_since() {
 /// leave them under another fact.
 #[test]
 fn notes_under_a_line_keep_it() {
-    let root = linked("notes");
+    for (n, note) in ["  my note\n", "my note\n", "\n\n    my note\n"]
+        .iter()
+        .enumerate()
+    {
+        notes_keep(&format!("notes{n}"), note);
+    }
+}
+
+#[track_caller]
+fn notes_keep(name: &str, note: &str) {
+    let root = linked(name);
     let mut store = KnowledgeStore::new(&root, "this-mac");
     store.add_copies("").unwrap();
-    let noted = store.read(ACME).unwrap() + "  my note\n";
+    let noted = store.read(ACME).unwrap() + note;
     std::fs::write(root.join(ACME), &noted).unwrap();
     let text = store.read(ALEX).unwrap();
     let home = Page {
@@ -1336,4 +1346,91 @@ fn a_hidden_line_is_not_doubled() {
     let mut store = KnowledgeStore::new(&root, "this-mac");
     assert_eq!(store.commit(&change).unwrap().left, [ACME]);
     assert_eq!(store.read(ACME).unwrap(), theirs);
+}
+
+/// R-14, R-17: an Undo names every page where the fact still stands: hidden, edited since, or behind a
+/// header that cannot be read.
+#[test]
+fn an_undo_names_the_pages_it_leaves() {
+    for (n, (from, to)) in [
+        ("## Now", "```\n## Now"),
+        ("id: acme", "id: ["),
+        ("- runs", "- leads"),
+    ]
+    .iter()
+    .enumerate()
+    {
+        let root = linked(&format!("leaves{n}"));
+        std::fs::write(root.join(ALEX), page("alex", "person", "- mine")).unwrap();
+        let mut store = KnowledgeStore::new(&root, "this-mac");
+        let told = Change {
+            id: "c1".into(),
+            edits: vec![edit("alex", ALEX, "f8d1x0m4rt", None, now(RUNS))],
+            ..Change::default()
+        };
+        store.commit(&told).unwrap();
+        store.add_copies("").unwrap();
+        let theirs = store.read(ACME).unwrap().replacen(from, to, 1);
+        std::fs::write(root.join(ACME), &theirs).unwrap();
+        let done = store.undo("c1", "c2", "").unwrap().unwrap();
+        assert_eq!(done.left, [ACME], "{to}");
+        assert_eq!(done.written, [ALEX, PILOT], "{to}");
+        assert_eq!(store.read(ACME).unwrap(), theirs);
+    }
+}
+
+/// R-16: words typed after the id are that line's: it is put right like any other.
+#[test]
+fn text_after_the_id_is_put_right() {
+    let root = linked("after");
+    let mut store = KnowledgeStore::new(&root, "this-mac");
+    store.add_copies("").unwrap();
+    let was = store.read(ACME).unwrap();
+    let typed = format!("{RUNS} since May");
+    std::fs::write(root.join(ACME), was.replace(RUNS, &typed)).unwrap();
+    let place = |line: &str| {
+        Some(Placed {
+            section: Section::Others,
+            line: line.into(),
+        })
+    };
+    let right = RUNS.replace(" ^", " since May ^");
+    let change = Change {
+        id: "c1".into(),
+        edits: vec![edit(
+            "acme",
+            ACME,
+            "f8d1x0m4rt",
+            place(&typed),
+            place(&right),
+        )],
+        ..Change::default()
+    };
+    assert!(store.commit(&change).unwrap().left.is_empty());
+    assert_eq!(store.read(ACME).unwrap(), was.replace(RUNS, &right));
+}
+
+/// R-14: a page that cannot be read may have the fact too, so an Undo names it.
+#[test]
+fn an_undo_names_an_unreadable_page() {
+    let root = linked("odd");
+    std::fs::write(root.join("people/Odd.md"), [0xff, 0xfe, 0x00]).unwrap();
+    let mut store = KnowledgeStore::new(&root, "this-mac");
+    let told = Change {
+        id: "c1".into(),
+        edits: vec![edit(
+            "alex",
+            ALEX,
+            "fnew000001",
+            None,
+            now("- told ^fnew000001"),
+        )],
+        ..Change::default()
+    };
+    store.commit(&told).unwrap();
+    let done = store.undo("c1", "c2", "").unwrap().unwrap();
+    assert_eq!(
+        (done.written, done.left),
+        (vec![ALEX.to_owned()], vec!["people/Odd.md".to_owned()])
+    );
 }
