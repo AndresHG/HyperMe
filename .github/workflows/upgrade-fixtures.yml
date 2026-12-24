@@ -16,6 +16,8 @@ name: Upgrade fixtures
 on:
   workflow_dispatch:
   pull_request:
+    # Issue 1240: a draft starts no Mac job; marking it ready does (scripts/ci-wiring.sh).
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - .github/workflows/upgrade-fixtures.yml
       - scripts/update-test.sh
@@ -32,6 +34,7 @@ concurrency:
 jobs:
   make:
     name: Fixture of ${{ matrix.version }} (macos-26)
+    if: github.event.pull_request.draft != true
     # Apple silicon: every published archive is aarch64 only (docs/RELEASING.md).
     runs-on: macos-26
     timeout-minutes: 20
