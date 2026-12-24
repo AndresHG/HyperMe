@@ -147,6 +147,19 @@ fn a_merge_undone_leaves_what_was_written_since() {
             format!("{tea}## Notes\nmine\n"),
             format!("{head}\n## Notes\nmine\n"),
         ),
+        // Below copies of facts of other pages, which are under it too.
+        (
+            format!("{head}\n"),
+            tea,
+            format!("{tea}### From other pages\n- a copy ^fccccccccc\n{work}"),
+            format!("{head}\n\n## Now\n### From other pages\n- a copy ^fccccccccc\n{work}"),
+        ),
+        (
+            format!("{head}\n"),
+            tea,
+            format!("{tea}### From other pages\n- a copy ^fccccccccc\n"),
+            format!("{head}\n\n## Now\n### From other pages\n- a copy ^fccccccccc\n"),
+        ),
         // The empty line above it typed over.
         (
             format!("{head}\n"),
@@ -169,8 +182,46 @@ fn a_merge_undone_leaves_what_was_written_since() {
     }
 }
 
+/// AC-10: a line typed right below the other page's text, or over the empty line above it, is not
+/// joined to the line above when that text goes.
+#[test]
+fn what_is_typed_below_the_other_text_stays_a_line() {
+    let other = "---\nid: a\ntype: person\n---\nMet in Lisbon.\n";
+    let head = "---\nid: alex\ntype: person\n---";
+    let was = format!("{head}\n## History\n- was here ^fccccccccc");
+    for (keep, from, to, want) in [
+        (
+            was.clone(),
+            "Lisbon.\n",
+            "Lisbon.\ntyped last",
+            format!("{was}\ntyped last"),
+        ),
+        // A page that is a header alone.
+        (
+            head.to_owned(),
+            "Lisbon.\n",
+            "Lisbon.\nmore\n",
+            format!("{head}\nmore\n"),
+        ),
+        (
+            format!("{head}\nmine\n"),
+            "\n## From A\n\nMet in Lisbon.\n",
+            "typed over\n## From A\n\nMet in Lisbon.\nbelow\n",
+            format!("{head}\nmine\ntyped over\nbelow\n"),
+        ),
+    ] {
+        let on = page("alex", "people/Alex Example.md", &keep);
+        let change = merge(on, page("a", "people/A.md", other), "c1", "").unwrap();
+        let one = after(&keep, &change);
+        let theirs = one.replace(from, to);
+        assert_ne!(theirs, one);
+        assert_eq!(after(&theirs, &undo(&change, "c2", "")), want, "{theirs:?}");
+    }
+}
+
 /// AC-10: any two pages, made of parts at random, are as they were to the byte once their merge is
-/// undone, also when the undo is done twice over, as after a crash.
+/// undone, also when the undo is done twice over, as after a crash. What the user wrote in between is
+/// on lines of its own, and no fact of theirs stops being one.
 #[test]
 fn any_merge_undone() {
     let mut seed = 20_261_224_u64;
@@ -224,10 +275,12 @@ fn any_merge_undone() {
         let Some(change) = merge(on, page("g", "people/G.md", &gone), "c1", "") else {
             panic!("{case} {keep:?} {gone:?}");
         };
-        let step = |mut text: String, change: &Change| {
+        let step_on = |mut text: String, change: &Change, typed: bool| {
             let next = |done| match done {
                 Ok(Applied::Changed(new)) => Some(new),
                 Ok(Applied::Already) => None,
+                // Under another heading since: it stays, and the undo says so.
+                Ok(Applied::Theirs) if typed => None,
                 other => panic!("{case} {other:?} {keep:?} {gone:?}"),
             };
             for edit in &change.edits {
@@ -238,7 +291,50 @@ fn any_merge_undone() {
             }
             text
         };
+        let step = |text: String, change: &Change| step_on(text, change, false);
         let one = step(keep.clone(), &change);
+        let mut theirs = one.clone();
+        let end = if keep.contains("\r\n") { "\r\n" } else { "\n" };
+        let mut typed = Vec::new();
+        for n in 0..1 + roll(3) {
+            let line = match roll(6) {
+                0 => "## History".to_owned(),
+                1 => format!("## Mine {n}"),
+                2 => format!("### Mine {n}"),
+                3 => "### From other pages".to_owned(),
+                4 => format!("typed {n}"),
+                _ => format!("- typed {n} ^u{n}aaaaaaaa"),
+            };
+            let ends: Vec<_> = theirs.match_indices('\n').map(|(at, _)| at + 1).collect();
+            // Below the header, and often at the end.
+            let from = theirs.match_indices("---").nth(1).unwrap().0;
+            let ends: Vec<_> = ends.into_iter().filter(|at| *at > from).collect();
+            let at = ends.get(roll(ends.len() + 2)).copied();
+            let at = at.unwrap_or(theirs.len());
+            let (before, after) = theirs.split_at(at);
+            let gap = if before.ends_with('\n') { "" } else { end };
+            let more = if after.is_empty() && roll(2) == 0 {
+                ""
+            } else {
+                end
+            };
+            theirs = format!("{before}{gap}{line}{more}{after}");
+            typed.push(line);
+        }
+        let left = step_on(theirs.clone(), &undo(&change, "c2", ""), true);
+        let show = || format!("{case} {keep:?} {gone:?}\n{theirs}\n=>\n{left}");
+        for line in typed.iter().map(String::as_str).chain(keep.lines()) {
+            let count = |t: &str| t.lines().filter(|l| *l == line).count();
+            let least = count(&keep) + typed.iter().filter(|t| *t == line).count();
+            assert!(count(&left) >= least, "{line:?} {}", show());
+        }
+        let own = |t: &str| -> Vec<_> {
+            let of = |id: &String| id.starts_with(['k', 'u']);
+            let own = facts(t).into_iter().filter(|(id, _)| of(id));
+            own.map(|(id, p)| (id, p.section, p.line)).collect()
+        };
+        let still = own(&left);
+        assert!(own(&theirs).iter().all(|f| still.contains(f)), "{}", show());
         made += usize::from(one != keep);
         let back = undo(&change, "c2", "");
         let two = step(one.clone(), &back);

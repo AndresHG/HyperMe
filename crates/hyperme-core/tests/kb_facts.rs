@@ -532,6 +532,16 @@ fn deleted_line() {
     let (done, _) = both([&text, &acme], [Some(&past), Some(&acme)]);
     assert!(past != without && done.struck.is_empty(), "{done:?}");
 
+    // The same when its own words end like an id cut short.
+    let odd = text.replace("prefers a call to email", "prefers a call ^f");
+    let past = odd.replace(
+        &format!("{}\n", CALLS.replace("a call to email", "a call ^f")),
+        "",
+    );
+    let past = past.replace("## History\n", "## History\n- prefers a call ^f\n");
+    let (done, _) = both([&odd, &acme], [Some(&past), Some(&acme)]);
+    assert!(past != odd && done.struck.is_empty(), "{done:?}");
+
     // Its words rubbed out.
     let cleared = text.replace(CALLS, "- ^f8d1x0m4rt");
     let (done, _) = both([&text, &acme], [Some(&cleared), Some(&acme)]);

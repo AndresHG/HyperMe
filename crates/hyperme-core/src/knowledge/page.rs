@@ -465,7 +465,11 @@ pub fn apply_part(text: &str, edit: &PartEdit) -> Result<Applied, BrokenHeader> 
         (_, Part::Heading(_) | Part::LastLine) => None,
     };
     let new = edit.to.as_deref().unwrap_or_default();
-    let new = splice(text, at.unwrap_or(rest), now.map_or(0, str::len), new);
+    let (at, len) = (at.unwrap_or(rest), now.map_or(0, str::len));
+    let new = match edit.part {
+        Part::End if new.is_empty() => cut(text, at, len),
+        _ => splice(text, at, len, new),
+    };
     let hidden = matches!(edit.part, Part::End) && now.is_none() && scan(text).1.is_some();
     if hidden || header(&new).is_err() {
         return Ok(Applied::Hidden);
@@ -557,19 +561,28 @@ fn splice(text: &str, at: usize, len: usize, new: &str) -> String {
 /// stay two lines, whatever the user did there since.
 fn without_heading(text: &str, section: Section, made: &str) -> Option<String> {
     let all = lines(text);
-    let at = all
-        .iter()
-        .position(|l| l.heading && l.section == Some(section))?;
-    // A smaller heading of the user's is under it too.
-    let under = |l: &&Line<'_>| !l.heading || l.section == Some(section);
+    let mut same = (0..all.len()).filter(|n| all[*n].heading && all[*n].section == Some(section));
+    // With one of the user's own beside it, which is which cannot be told.
+    let (Some(at), None) = (same.next(), same.next()) else {
+        return None;
+    };
+    // A smaller heading is under it too.
+    let under = |l: &&Line<'_>| !l.heading || heading(l.text).is_some_and(|(level, _)| level > 2);
     let below = all[at + 1..].iter().take_while(under);
     let start = all[at].start.checked_sub(made.find("##")?)?;
     let empty = below.into_iter().all(|l| bare(l.text).is_empty());
-    let after = text.get(start..)?.strip_prefix(made)?;
-    let ended =
-        text[..start].ends_with('\n') || after.is_empty() || after.starts_with(['\r', '\n']);
-    let join = if ended { "" } else { ending(text) };
-    empty.then(|| splice(text, start, made.len(), join))
+    if !empty || !text.get(start..)?.starts_with(made) {
+        return None;
+    }
+    Some(cut(text, start, made.len()))
+}
+
+/// The text without a part of it. The lines above and below stay two lines: what goes may begin with
+/// the ending of the line above.
+fn cut(text: &str, at: usize, len: usize) -> String {
+    let after = &text[at + len..];
+    let ended = text[..at].ends_with('\n') || after.is_empty() || after.starts_with(['\r', '\n']);
+    splice(text, at, len, if ended { "" } else { ending(text) })
 }
 
 /// The heading that `edit` makes on this page, if it makes one, as [`Part::Heading`] keeps it.
