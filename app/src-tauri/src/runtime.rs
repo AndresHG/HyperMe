@@ -1546,10 +1546,10 @@ fn show_when(app: &AppHandle, view: View, may: impl FnOnce(&Shared) -> bool) -> 
         let shown_parks = (view.kind == crate::sheet_panel::KIND).then_some(true);
         let dropped = take_step(app, &mut shared, shown_parks);
         let unfinished = card_replaced(&mut shared);
-        // An answer still streaming stops with its card, under this lock, so it can never stop
+        // An answer still streaming stops with its card (the agent's ends in Chat), under this lock, so it can never stop
         // an answer whose card shows after it (review of PR 338; #596).
         if unfinished {
-            crate::chats::cancel_card_answer();
+            crate::chats::replace_card_answer();
         }
         let own = shared.own.take();
         // A pill state in the sheet's place (a dictation): what was held has left its mark and
@@ -2025,7 +2025,7 @@ fn show_card_as(
         // Spec 271, R-23: an answer still streaming for the answer card this one replaced stops
         // under this lock, so it can never stop an answer whose card shows after it (#596).
         if let Some((_, true)) = answer_gone {
-            crate::chats::cancel_card_answer();
+            crate::chats::replace_card_answer();
         }
         let keyboard_back = had_key && !panel_may_become_key();
         (
@@ -3407,8 +3407,10 @@ fn hide_as(app: &AppHandle, replaced: bool, may: impl FnOnce(&Shared) -> bool) -
         // Spec 271, R-23: an answer still streaming stops with its card, closed or replaced,
         // under this lock, so it can never stop an answer whose card shows after it (#596).
         let closed = pill::answer_leaves(closed.as_ref(), false);
-        if unfinished || closed.is_some() {
+        if closed.is_some() {
             crate::chats::cancel_card_answer();
+        } else if unfinished {
+            crate::chats::replace_card_answer();
         }
         (
             closed,

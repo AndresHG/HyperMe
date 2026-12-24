@@ -23,7 +23,7 @@ use crate::runtime::with_history_mut;
 
 /// A follow-up in the agent's thread with the switch off, or no fit model: nothing is sent, to
 /// the agent's provider or to Chat's (R-22, R-48).
-const OFF: &str = "Hyper cannot go on with this chat: working things out is off, or has no model";
+pub(crate) const OFF: &str = "Hyper cannot go on with this chat: working things out is off, or has no model";
 
 /// What a request runs with.
 struct Ready {

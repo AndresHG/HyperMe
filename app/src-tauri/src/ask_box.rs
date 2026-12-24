@@ -174,8 +174,9 @@ pub(crate) trait BoxApp {
     );
     /// Asks `words` in Chat, continuing `thread` when given.
     async fn chat(&self, thread: Option<i64>, words: &str) -> Result<SheetAsked, String>;
-    /// Gives `words` to the agent, in a new thread of its own (spec 922, R-2, R-6).
-    async fn work_it_out(&self, words: &str) -> Result<SheetAsked, String>;
+    /// Gives `words` to the agent (spec 922, R-2, R-6), continuing `thread` when it is the
+    /// agent's, else in a new one of its own.
+    async fn work_it_out(&self, thread: Option<i64>, words: &str) -> Result<SheetAsked, String>;
 }
 
 impl BoxApp for AppHandle {
@@ -199,8 +200,8 @@ impl BoxApp for AppHandle {
             .await
             .map(|thread| SheetAsked::Thread { thread })
     }
-    async fn work_it_out(&self, words: &str) -> Result<SheetAsked, String> {
-        crate::chats::work_it_out(self, words)
+    async fn work_it_out(&self, thread: Option<i64>, words: &str) -> Result<SheetAsked, String> {
+        crate::chats::work_it_out(self, thread, words)
             .await
             .map(|thread| SheetAsked::Thread { thread })
     }
@@ -235,7 +236,7 @@ async fn sheet_ask_in<H: crate::voice_commands::CommandHost, A: BoxApp>(
             app.answer_day(&words).await.map(|()| SheetAsked::Card)
         },
         |step, card| app.command(step, card),
-        async |words: String| app.work_it_out(&words).await,
+        async |words: String| app.work_it_out(thread, &words).await,
         async |words: String| app.chat(thread, &words).await,
     )
     .await
@@ -730,8 +731,15 @@ mod tests {
                 .push(format!("chat {thread:?}: {words}"));
             Ok(SheetAsked::Thread { thread: 1 })
         }
-        async fn work_it_out(&self, words: &str) -> Result<SheetAsked, String> {
-            self.0.lock().unwrap().push(format!("agent: {words}"));
+        async fn work_it_out(
+            &self,
+            thread: Option<i64>,
+            words: &str,
+        ) -> Result<SheetAsked, String> {
+            self.0
+                .lock()
+                .unwrap()
+                .push(format!("agent {thread:?}: {words}"));
             Ok(SheetAsked::Thread { thread: 2 })
         }
     }
@@ -779,5 +787,30 @@ mod tests {
             asked(None, "   ").await,
             (Err("Type a question or a command".to_owned()), Vec::new())
         );
+    }
+
+    /// Spec 922 R-2 (review of PR 1413): a request typed after the name that the router gives to
+    /// the agent goes to it with the thread the Chat tab shows, and never to Chat; with the
+    /// switch off, the same words and the same model never reach it.
+    #[tokio::test]
+    async fn spec922_a_typed_request_goes_to_the_agent_with_its_thread() {
+        use crate::voice_commands::stand_in;
+        const ASKED: &str = "Hyper, find my last lunch with Alex";
+        let mut host = stand_in::Host::giving_to_the_agent();
+        let app = FakeApp::default();
+        assert_eq!(
+            sheet_ask_in(&host, &app, Some(3), ASKED).await,
+            Ok(SheetAsked::Thread { thread: 2 })
+        );
+        assert_eq!(
+            app.0.into_inner().unwrap(),
+            ["agent Some(3): find my last lunch with Alex"]
+        );
+
+        host.config = std::sync::Arc::new(stand_in::with_agent(false));
+        let app = FakeApp::default();
+        let _ = sheet_ask_in(&host, &app, Some(3), ASKED).await;
+        let did = app.0.into_inner().unwrap();
+        assert!(!did.iter().any(|d| d.starts_with("agent")), "{did:?}");
     }
 }

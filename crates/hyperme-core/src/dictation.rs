@@ -1841,8 +1841,8 @@ pub const NOT_FINISHED: &str = "Command not finished";
 
 /// Asks `text` of the question handler (spec 27, R-13 "Read"; spec 271) and ends the dictation:
 /// discards the entry only if the handler kept the question, else keeps it for Retry (R-15,
-/// R-21, R-28 as amended). A request for the agent (`work_it_out`; spec 922) ends the dictation as
-/// soon as the handler keeps it: the answer goes on without the engine, which records again.
+/// R-21, R-28 as amended). One kept with [`questions::Kept::set_and_go_on`] (the agent's; spec 922)
+/// ends the dictation at once: the answer goes on without the engine, which records again.
 #[allow(clippy::too_many_arguments)]
 async fn ask_question<H: History>(
     questions: &Questions,
@@ -1873,12 +1873,12 @@ async fn ask_question<H: History>(
     let mut asking = Box::pin(async move {
         tokio::time::timeout(questions::BACKSTOP, handler.ask(question)).await
     });
-    // `None`: the agent's request is kept, and its answer is still to come. The handler sets
-    // `kept` while it is polled, so looking after each poll misses nothing.
+    // `None`: the question is kept and its answer goes on without the engine. The handler says
+    // so while it is polled, so looking after each poll misses nothing.
     let asked = wait(
         pin!(std::future::poll_fn(|cx| match asking.as_mut().poll(cx) {
             Poll::Ready(asked) => Poll::Ready(Some(asked)),
-            Poll::Pending if work_it_out && kept.get() => Poll::Ready(None),
+            Poll::Pending if kept.goes_on() => Poll::Ready(None),
             Poll::Pending => Poll::Pending,
         })),
         events,

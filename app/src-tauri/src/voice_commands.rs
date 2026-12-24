@@ -2793,6 +2793,7 @@ mod tests {
         let host = stand_in::Host::new(Ok(stand_in::Models {
             fields: stand_in::Model(Some(answer)),
             fields_by_fallback: false,
+            joined: false,
         }));
         let command = typed_command("what is due today?");
         let mut said = Said::of(&command);
@@ -2821,6 +2822,7 @@ mod tests {
             let host = stand_in::Host::new(Ok(stand_in::Models {
                 fields: stand_in::Model(Some(answer)),
                 fields_by_fallback: by_fallback,
+                joined: false,
             }));
             let command = typed_command("add buy oat milk to my list");
             let mut said = Said::of(&command);
@@ -3975,7 +3977,8 @@ mod tests {
     }
 
     /// Spec 922 AC-11, AC-13 (R-7, R-48): with the switch off, or on with no fit model, the
-    /// router's tools are exactly today's and no question meets it.
+    /// router's tools are exactly today's and no question meets it, though the Commands model
+    /// has a measured score. With both, the door opens; with no such score it stays closed.
     #[test]
     fn with_no_agent_the_door_is_closed() {
         let names = |config: &hyperme_core::config::Config| -> Vec<String> {
@@ -3992,9 +3995,37 @@ mod tests {
         on.commands.work_it_out = true;
         assert!(!names(&off).iter().any(|n| n == WORK_IT_OUT));
         assert_eq!(names(&on), names(&off));
-        let mut host = stand_in::Host::new(Err(no_commands_model(ErrorKind::Auth)));
-        host.config = Arc::new(on);
+        let mut host = stand_in::Host::giving_to_the_agent();
+        assert!(door_open(&host));
+        for closed in [off.clone(), on, stand_in::with_agent(false)] {
+            assert_eq!(names(&closed), names(&off));
+            host.config = Arc::new(closed);
+            assert!(!door_open(&host));
+        }
+
+        let open = stand_in::with_agent(true);
+        let mut offered = names(&off);
+        offered.push(WORK_IT_OUT.to_owned());
+        assert_eq!(names(&open), offered, "only the door is new");
+        host.config = Arc::new(open);
+        host.models = Err(no_commands_model(ErrorKind::Auth));
         assert!(!door_open(&host));
+    }
+
+    /// Spec 922 AC-12 (R-2, R-7): a spoken request the Commands model gives to the agent comes to
+    /// it, with no card, no row and nothing planned; the same words and the same model with the
+    /// switch off never do.
+    #[tokio::test]
+    async fn a_spoken_request_goes_to_the_agent_only_with_the_door_open() {
+        let mut host = stand_in::Host::giving_to_the_agent();
+        let command = typed_command("find my last lunch with Alex");
+        assert_eq!(run(host.clone(), command.clone()).await, Ran::WorkItOut);
+        assert!(host.shown.lock().unwrap().is_empty());
+        assert!(host.ended.lock().unwrap().is_empty());
+        assert!(host.acted.lock().unwrap().is_empty());
+
+        host.config = Arc::new(stand_in::with_agent(false));
+        assert_ne!(run(host, command).await, Ran::WorkItOut);
     }
 
     /// Spec 922 AC-14 (R-2a): a question that met the router and came to no command, here one
@@ -4183,6 +4214,8 @@ pub(crate) mod stand_in {
     pub struct Models {
         pub fields: Model,
         pub fields_by_fallback: bool,
+        /// The Commands model has a measured score, so a miss is one joined call (spec 1037).
+        pub joined: bool,
     }
 
     impl StageModels<Model> for Models {
@@ -4199,8 +4232,25 @@ pub(crate) mod stand_in {
             self.fields_by_fallback
         }
         fn joined(&self) -> Option<hyperme_core::commands::stages::Joined<'_, Model>> {
-            None
+            self.joined
+                .then_some(hyperme_core::commands::stages::Joined { rescue: None })
         }
+    }
+
+    /// A config whose agent has a fit model, with its switch `on` or off (spec 922, R-7).
+    pub fn with_agent(on: bool) -> hyperme_core::config::Config {
+        let base = hyperme_core::config::DEFAULT_CONFIG
+            .replace("# work_it_out = true", &format!("work_it_out = {on}"));
+        let text = format!(
+            "{base}\n[models.agent]\nprovider = \"example\"\nmodel = \"m\"\nreasoning = \"low\"\n\n\
+             [providers.example]\nname = \"Example\"\nprotocol = \"openai-chat\"\n\
+             endpoint = \"https://example.test/v1\"\nroles = [\"tasks\"]\n\n\
+             [[providers.example.models]]\nid = \"m\"\ntools = true\nreasoning = [\"low\"]\n\
+             price_input_per_million_usd = 1.0\nprice_output_per_million_usd = 5.0\n\n\
+             [[providers.example.models.agent]]\nreasoning = \"low\"\n\
+             measured = \"2026-12-24\"\nsource = \"docs/results/example.md\"\n"
+        );
+        hyperme_core::config::Config::parse(&text, std::path::Path::new("config.toml")).unwrap()
     }
 
     /// Each command ended, with its steps.
@@ -4229,6 +4279,22 @@ pub(crate) mod stand_in {
                 shown: Arc::default(),
                 acted: Arc::default(),
                 notice: false,
+            }
+        }
+
+        /// The agent's door open, and a Commands model that gives every request to it.
+        pub fn giving_to_the_agent() -> Host {
+            let call = hyperme_core::commands::tools::ToolCall {
+                name: super::WORK_IT_OUT.to_owned(),
+                arguments: serde_json::json!({}),
+            };
+            Host {
+                config: Arc::new(with_agent(true)),
+                ..Host::new(Ok(Models {
+                    fields: Model(Some(ModelAnswer::Calls(vec![call]))),
+                    fields_by_fallback: false,
+                    joined: true,
+                }))
             }
         }
     }
