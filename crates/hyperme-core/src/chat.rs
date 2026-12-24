@@ -19,7 +19,7 @@ use serde_json::{Value, json};
 use time::{Date, Duration as Days};
 use tokio::sync::mpsc::UnboundedSender;
 
-use crate::agent::{self, NotOffered, Outcome, Params};
+use crate::agent::{self, Bounds, NotOffered, Outcome, Params};
 use crate::brief::Meeting;
 use crate::commands::day::DayRows;
 use crate::commands::keywords::{KeywordTable, Stage1};
@@ -65,9 +65,18 @@ pub enum AnswerEvent {
         name: String,
         arguments: Value,
     },
+    /// The call sent just before had arguments that were cut off or not JSON. Chat runs it with
+    /// none, as it always did; the agent does not run it (spec 922, R-11).
+    CutOff,
     Usage {
         tokens_in: u64,
         tokens_out: u64,
+    },
+    /// How many of `tokens_in` were read from the provider's prompt cache and written to it: a
+    /// cost counts them at their own prices (spec 922, R-47).
+    Cached {
+        read: u64,
+        written: u64,
     },
     /// Thinking the next round must pass back (spec 560, R-14): never shown or kept.
     Reasoning(crate::llm::Opaque),
@@ -241,8 +250,10 @@ impl<M: AnswerModel + Sync> Answers<'_, M> {
     fn params(&self, about_mail: bool) -> Params {
         Params {
             rounds: MAX_ROUNDS,
-            deadline: self.deadline,
-            idle: self.idle,
+            bounds: Bounds::Answer {
+                deadline: self.deadline,
+                idle: self.idle,
+            },
             not_offered: NotOffered::End,
             early_text: true,
             about_mail,
@@ -261,12 +272,14 @@ fn outcome(ended: Outcome, day_offered: bool) -> AnswerOutcome {
         } => AnswerOutcome::Answered {
             text,
             day_offered,
-            day_called: ran.iter().any(|name| name == DAY_CONTEXT),
+            day_called: ran.iter().any(|ran| ran.tool == DAY_CONTEXT),
             tokens_in,
             tokens_out,
         },
         Outcome::Failed(error) => AnswerOutcome::Failed(error),
         Outcome::TooLong => AnswerOutcome::TooLong,
+        // Chat offers only read tools and has none of the agent's limits, so neither comes.
+        Outcome::Changes(_) | Outcome::Stopped { .. } => AnswerOutcome::Failed(agent::no_answer()),
     }
 }
 

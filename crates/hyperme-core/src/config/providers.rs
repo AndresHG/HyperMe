@@ -204,6 +204,12 @@ pub struct ModelEntry {
     pub price_input_per_million_usd: Option<f64>,
     #[serde(default)]
     pub price_output_per_million_usd: Option<f64>,
+    /// An input token read from the provider's prompt cache (spec 922, R-47).
+    #[serde(default)]
+    pub price_cached_per_million_usd: Option<f64>,
+    /// An input token written to it.
+    #[serde(default)]
+    pub price_cache_write_per_million_usd: Option<f64>,
     /// The day the prices were checked against the provider's page, "YYYY-MM-DD".
     #[serde(default)]
     pub prices_checked: Option<String>,

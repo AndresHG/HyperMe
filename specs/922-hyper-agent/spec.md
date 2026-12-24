@@ -240,8 +240,8 @@ will own both rules; until it says them, this is the only text, and until the ow
   ceiling and that automatic top-up is off; if they run out, the Claude setups stop.
 - **R-45.** The model is set apart from Commands and Chat (`[models.agent]`), and marked as fit after a run under the note's section 6.2.
 - **R-46.** Prompt caching is used where the provider has it, and `Usage` counts cached tokens.
-- **R-47.** A request that reaches 25 US cents by the catalogue's prices ends as in R-9. The price counts cached and cache-written tokens at their own rates; today those counts
-  stop in the provider layer (`llm/mod.rs`), so the slice that builds this limit carries them up.
+- **R-47.** A request that reaches 25 US cents by the catalogue's prices ends as in R-9. The price counts cached and cache-written tokens at their own rates; one the
+  catalogue lacks counts as dearer, never cheaper. A model with no input or output price there cannot run the agent.
 - **R-48.** One switch, "Let Hyper work things out", turns all of it off; then everything is as today. It is off by default until the gate has passed; he turns it on for the gate's week.
 
 ## 6. Acceptance criteria

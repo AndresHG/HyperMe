@@ -596,6 +596,14 @@ pub(super) fn validate_provider(
             &field("price_output_per_million_usd"),
             model.price_output_per_million_usd,
         )?;
+        not_negative(
+            &field("price_cached_per_million_usd"),
+            model.price_cached_per_million_usd,
+        )?;
+        not_negative(
+            &field("price_cache_write_per_million_usd"),
+            model.price_cache_write_per_million_usd,
+        )?;
     }
     Ok(())
 }

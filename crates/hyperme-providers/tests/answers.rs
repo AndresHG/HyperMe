@@ -791,6 +791,53 @@ async fn a_call_whose_arguments_are_not_json_reaches_chat_with_none() {
     );
 }
 
+/// Spec 922, R-11 and R-47: the agent learns that a call was cut off and what came from the cache
+/// in events of their own; the ones Chat reads are as they were.
+#[tokio::test]
+async fn a_cut_off_call_and_the_cached_count_reach_the_agent() {
+    use hyperme_core::chat::AnswerEvent;
+    let broken = json!({"choices": [{"index": 0, "delta": {"tool_calls": [{"index": 0,
+        "id": "c1", "type": "function",
+        "function": {"name": "day_context", "arguments": "{\"range\":"}}]},
+        "finish_reason": "tool_calls"}]});
+    let usage = json!({"choices": [], "usage": {"prompt_tokens": 100, "completion_tokens": 5,
+        "prompt_tokens_details": {"cached_tokens": 60, "cache_write_tokens": 10}}});
+    let (base, _) = serve(models(), sse(&[broken, usage])).await;
+    let model = hyperme_providers::llm::AnswersModel::new(
+        hyperme_providers::llm::AnyModel::Chat(
+            hyperme_providers::llm::OpenAiChat::new("groq", &base, "openai/gpt-oss-20b", KEY)
+                .unwrap(),
+        ),
+        config::ReasoningWire::Omit,
+    );
+    let (events, mut received) = tokio::sync::mpsc::unbounded_channel();
+    let messages = [Message::User("What is on today?".to_owned())];
+    model.stream(&messages, &[], events).await.unwrap();
+    let mut seen = Vec::new();
+    while let Some(event) = received.recv().await {
+        seen.push(event);
+    }
+    let after = |wanted: &AnswerEvent| {
+        let at = seen.iter().position(|e| e == wanted);
+        at.and_then(|at| seen.get(at + 1)).cloned()
+    };
+    let call = AnswerEvent::ToolCall {
+        id: "c1".to_owned(),
+        name: "day_context".to_owned(),
+        arguments: json!({}),
+    };
+    assert_eq!(after(&call), Some(AnswerEvent::CutOff), "{seen:?}");
+    let usage = AnswerEvent::Usage {
+        tokens_in: 100,
+        tokens_out: 5,
+    };
+    let cached = AnswerEvent::Cached {
+        read: 60,
+        written: 10,
+    };
+    assert_eq!(after(&usage), Some(cached), "{seen:?}");
+}
+
 /// AC-20 (R-7): a chat task on cleanup's provider and endpoint over chat completions shares
 /// cleanup's host, so it finds the connection the key-down warm-up opened; a native protocol gets
 /// its own.

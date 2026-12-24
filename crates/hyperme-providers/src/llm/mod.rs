@@ -398,6 +398,21 @@ impl AnswersModel {
             role: ROLE,
         };
         let mut forward = |event: Event| {
+            // What only the agent reads goes in an event of its own, so Chat's stay as they were.
+            let beside = match &event {
+                Event::ToolCall { arguments, .. } if arguments.is_null() => {
+                    Some(AnswerEvent::CutOff)
+                }
+                Event::Usage {
+                    cached,
+                    cache_written,
+                    ..
+                } if cached + cache_written > 0 => Some(AnswerEvent::Cached {
+                    read: *cached,
+                    written: *cache_written,
+                }),
+                _ => None,
+            };
             let event = match event {
                 Event::Text(text) => AnswerEvent::Text(text),
                 Event::ToolCall {
@@ -415,7 +430,6 @@ impl AnswersModel {
                     },
                 },
                 Event::Reasoning(item) => AnswerEvent::Reasoning(item),
-                // The cached counts stop here: nothing above the layer reads them yet.
                 Event::Usage { input, output, .. } => AnswerEvent::Usage {
                     tokens_in: input,
                     tokens_out: output,
@@ -423,6 +437,9 @@ impl AnswersModel {
                 Event::End(_) => return,
             };
             let _ = events.send(event);
+            if let Some(beside) = beside {
+                let _ = events.send(beside);
+            }
         };
         self.model.stream(&request, &mut forward).await
     }
