@@ -239,10 +239,12 @@ final class QuickPanelMotionFrames: XCTestCase {
                 c.reduceMotion = { reduced }
                 let todo = try Self.model("v1-todo.json"), chat = try Self.chat(countOf: todo)
                 let opened = PanelCommand.open(model: todo, frame: frame, side: 1, parented: true)
+                // Where a hop starts: away from Hyper, inside the room around the panel.
+                let aside = frame.offsetBy(dx: -Self.margin * 2 / 3, dy: 0)
                 let motions: [(name: String, lasts: TimeInterval, command: PanelCommand)] = [
                     ("open", reduced ? QuickPanelShow.reduced : QuickPanelShow.open, opened),
-                    // To its own place: both halves run as in any hop, inside what is recorded.
-                    ("hop", reduced ? 2 * QuickPanelHop.reduced : QuickPanelHop.out + QuickPanelHop.into,
+                    // From `aside`, so the window moves as in any hop, inside what is recorded.
+                    ("hop", reduced ? QuickPanelHop.reduced : QuickPanelHop.out + QuickPanelHop.into,
                      .place(frame: frame, side: 1, hop: true)),
                     ("tab", reduced ? QuickPanelMotion.reducedFade : Tokens.Motion.base, .update(chat)),
                     ("close", reduced ? QuickPanelShow.reduced : QuickPanelShow.close, .close(cause: 0)),
@@ -253,6 +255,9 @@ final class QuickPanelMotionFrames: XCTestCase {
                 for n in 1...Self.takes {
                     if n == Self.dotIn { ticker.orderFrontRegardless() } else { ticker.orderOut(nil) }
                     for motion in motions {
+                        if motion.name == "hop" {
+                            c.apply(.place(frame: aside, side: 1, hop: false))
+                        }
                         // At rest.
                         try await Task.sleep(for: .seconds(0.5))
                         let before = recorder.start()
@@ -301,9 +306,11 @@ final class QuickPanelMotionFrames: XCTestCase {
                         // With Reduce motion a tab's content changes at once. What fades is the tab
                         // bar's fill, 11 to 12 of 255 from its track, so it takes a finer comparison.
                         if motion.name == "open" { empty = first }
-                        // A hop leaves and comes back, so what it shows is read in its second half.
-                        let half = motion.name == "hop"
-                            ? try Self.secondHalf(shots, empty: try XCTUnwrap(empty), in: panelPixels) : shots
+                        // A hop leaves and comes back, so what it shows is read in its second half; with
+                        // Reduce motion it only arrives, read from its first change: whole there is a flash.
+                        let half = motion.name != "hop" ? shots : reduced
+                            ? try Self.changed(shots, from: first, in: panelPixels)
+                            : try Self.secondHalf(shots, empty: try XCTUnwrap(empty), in: panelPixels)
                         let onItsWay = motion.name == "hop"
                             ? try Self.arriving(half, empty: try XCTUnwrap(empty), in: panelPixels)
                             : try Self.moving(
@@ -356,6 +363,14 @@ final class QuickPanelMotionFrames: XCTestCase {
             behind.orderOut(nil)
         }
         try await stream.stopCapture()
+    }
+
+    /// The frames from the first one unlike the screen before the command.
+    private static func changed(_ shots: [Shot], from first: CGImage, in panel: CGRect) throws -> [Shot] {
+        let before = try XCTUnwrap(first.cropping(to: panel))
+        return Array(try shots.drop {
+            OffscreenRender.difference(before, try XCTUnwrap($0.image.cropping(to: panel)), channel: 2) <= 0.001
+        })
     }
 
     /// When the frames were shown that have the panel on its way: unlike before the command and unlike
