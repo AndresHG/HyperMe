@@ -209,6 +209,7 @@ reading of pages, plan of a change, log and recovery, used as they are. No new c
   reworded in the same go gave the past the new words. Its check found the same rounds after a move to History, from a copy that had stayed for its note or on a page away. The rule had
   conditions about what was there before; now it has none, and the random test moves lines to History and checks every past line.
 - **A quote that holds the fact's id** in the middle of a line (`as said: … ^id`) keeps a fact moved to History `held`, with its lines on other pages, until the quote goes. Nothing is lost.
+- **After a move to History**, deleting the copy that had stayed for its note asks once with nothing left to settle. Nothing is lost.
 - **To settle before it is wired**: a page's file that is missing for a while (still syncing) frees its name, so a link by that name can go to a page that has it as another name.
   The folder's names have to come from the index or the log too, not only from the files there now. An Undo is refused whole when a line the change itself wrote on another page
   was edited since, though it could undo the rest and name that page.
