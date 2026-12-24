@@ -12,6 +12,7 @@ use std::io;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use hyperme_core::commands::dates::said_in;
 use hyperme_core::meeting_notes::{Guest, Kind, Line, Notes, Owner, Quote, not_answered};
 use hyperme_core::meeting_store::{
     Item, ItemId, ItemState, Meeting, MeetingId, MeetingStore, NewMeeting, NewTurn, PersonId, Run,
@@ -142,6 +143,47 @@ fn items_in(db: &Connection, which: &str, value: &str) -> rusqlite::Result<Vec<I
         }
     }
     Ok(items)
+}
+
+/// Takes out of the notes of a meeting what may come from words forgotten just now, in the lines
+/// that quote other turns too: a line is written to be understood alone, so it may hold the day,
+/// the name or the matter of another turn. The summary goes, and the title the notes gave. Every
+/// other line stays, with its own quote for a text, and with the day and the name that its own turn
+/// holds. Notes made again say it well.
+fn forget_in_notes(tx: &Transaction<'_>, id: &MeetingId) -> rusqlite::Result<()> {
+    tx.execute(
+        "DELETE FROM meeting_item WHERE meeting = ?1 AND kind = 'summary'",
+        [&id.0],
+    )?;
+    tx.execute(
+        "UPDATE meeting SET title = NULL, title_by = NULL WHERE id = ?1 AND title_by = 'notes'",
+        [&id.0],
+    )?;
+    for item in items_in(tx, "i.meeting = ?1", &id.0)? {
+        let own = |words: &str| item.turns.iter().any(|t| said_in(words, t.words()));
+        let text = item.line.quotes.iter().find_map(|q| q.words.as_deref());
+        let day_said = item.line.due_said.as_deref().is_some_and(own);
+        let name = match &item.line.owner {
+            Owner::Said(name) if own(name) => Some(name),
+            _ => None,
+        };
+        tx.execute(
+            "UPDATE meeting_item SET text = ?2, owner_said = ?3, recipient = NULL,
+                recipient_said = NULL,
+                owner = CASE WHEN ?4 THEN owner END,
+                due_said = CASE WHEN ?5 THEN due_said END,
+                due_day = CASE WHEN ?5 THEN due_day END
+             WHERE id = ?1",
+            params![
+                item.id.0,
+                text.unwrap_or_default(),
+                name,
+                item.line.owner == Owner::Me,
+                day_said
+            ],
+        )?;
+    }
+    older_words(tx, id, &[Step::Notes, Step::Facts])
 }
 
 /// The user's own row among the people of a meeting, made if it is not there: a call begun by
@@ -300,7 +342,8 @@ impl SqliteMeetingStore {
     fn answer(&self, item: ItemId, from: ItemState, to: ItemState) -> Result<bool, Error> {
         self.write(|tx| {
             let moved = tx.execute(
-                "UPDATE meeting_item SET state = ?3 WHERE id = ?1 AND state = ?2",
+                "UPDATE meeting_item SET state = ?3
+                 WHERE id = ?1 AND state = ?2 AND kind != 'summary'",
                 params![item.0, item_state_text(from), item_state_text(to)],
             )?;
             Ok(moved == 1)
@@ -659,20 +702,9 @@ impl MeetingStore for SqliteMeetingStore {
             }
             for (id, had_words) in meetings {
                 // Not when asked twice: notes made since then hold none of these words.
-                if had_words {
-                    tx.execute(
-                        "DELETE FROM meeting_item WHERE meeting = ?1 AND kind = 'summary'",
-                        [&id],
-                    )?;
-                    tx.execute(
-                        "UPDATE meeting SET title = NULL, title_by = NULL
-                         WHERE id = ?1 AND title_by = 'notes'",
-                        [&id],
-                    )?;
-                }
                 let id = MeetingId(id);
                 if had_words {
-                    older_words(tx, &id, &[Step::Notes, Step::Facts])?;
+                    forget_in_notes(tx, &id)?;
                 }
                 raise(tx, &id)?;
                 to_sweep(tx)?;
@@ -731,7 +763,15 @@ impl MeetingStore for SqliteMeetingStore {
             let mut quote = tx.prepare(
                 "INSERT INTO meeting_quote (item, turn, words, words_from) VALUES (?1, ?2, ?3, ?4)",
             )?;
-            for line in not_answered(notes.lines.clone(), &turns, &answered) {
+            // The words of a turn that is not shown now, or is forgotten, do not come back.
+            let (lines, lost): (Vec<Line>, Vec<Line>) =
+                notes.lines.iter().cloned().partition(|line| {
+                    let shown = |q: &Quote| turns.iter().any(|t| t.id == q.turn && !t.erased);
+                    line.quotes.iter().all(shown)
+                });
+            let left_out = notes.dropped + lost.len();
+            let nothing = lines.is_empty() && left_out == 0;
+            for line in not_answered(lines, &turns, &answered) {
                 let (owner, owner_said) = match line.owner {
                     Owner::Me => (Some(user_of(tx, id)?), None),
                     Owner::Guest(guest) => (Some(guest.0), None),
@@ -762,10 +802,9 @@ impl MeetingStore for SqliteMeetingStore {
             }
             tx.execute(
                 "UPDATE meeting_step SET left_out = ?2 WHERE meeting = ?1 AND step = 'notes'",
-                params![id, notes.dropped as i64],
+                params![id, left_out as i64],
             )?;
             older_words(tx, &run.meeting, &[Step::Facts])?;
-            let nothing = notes.lines.is_empty() && notes.dropped == 0;
             let state = if nothing {
                 StepState::Empty
             } else {

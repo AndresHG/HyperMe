@@ -271,24 +271,28 @@ pub trait MeetingStore: Send + Sync {
     fn correct(&self, turn: TurnId, words: Option<&str>) -> Result<bool, Error>;
     /// Forgets these turns: blanks their words, and those of the turns of every other reading that
     /// overlap them on the same side, and removes the notes that quote them, with the whole
-    /// summary and the title the notes gave: they may hold those words and name another turn.
-    /// Answers with the to-dos accepted from those notes, which stay. Running it twice does no harm.
+    /// summary and the title the notes gave. Every other line keeps only what its own turn holds:
+    /// its quote for a text, and the day and the name if they are there. Answers with the to-dos
+    /// accepted from the notes that quote those turns, which stay. Running it twice does no harm.
     fn erase(&self, turns: &[TurnId]) -> Result<Vec<TaskId>, Error>;
 
     /// Who was invited, by name, the user left out.
     fn guests(&self, id: &MeetingId) -> Result<Vec<Guest>, Error>;
     /// Ends a [`Step::Notes`]. The lines nobody answered give way to the new ones; those the user
     /// accepted, removed or made his stay, and a new line that is the same as one of them is not
-    /// added (R-37). The title counts while the user or the calendar gave none.
+    /// added (R-37). The words must have been read after the step began. The title counts while the user or the calendar gave none.
     fn save_notes(&self, run: &Run, notes: &Notes) -> Result<Saved, Error>;
-    /// Every line of the notes, whatever its state, in the order they were made.
+    /// Every line of the notes, whatever its state, in the order they were made. Notes made again
+    /// give a line that nobody answered a new id.
     fn items(&self, id: &MeetingId) -> Result<Vec<Item>, Error>;
     /// The user's own open items that wait for his answer, of the newest meeting first (R-36).
     fn waiting_items(&self) -> Result<Vec<Item>, Error>;
     /// Adds this to-do and marks the line as accepted, both or none. `None`, and no to-do, when
-    /// the line is not one of his that wait.
+    /// the line is not one of his that wait: also when notes made again took its place, so a page
+    /// that has it open must say so.
     fn accept(&self, item: ItemId, task: &NewTask) -> Result<Option<TaskId>, Error>;
-    /// Takes a line that waits away. `false` when it does not wait.
+    /// Takes away a line that waits. `false` when it does not wait, or is of the summary, which
+    /// has no quote to know it by when the notes are made again.
     fn remove_item(&self, item: ItemId) -> Result<bool, Error>;
     /// Undoes [`MeetingStore::remove_item`]. `false` when the line was not removed.
     fn put_back(&self, item: ItemId) -> Result<bool, Error>;
