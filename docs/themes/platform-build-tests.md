@@ -215,6 +215,18 @@ of a public release ([RELEASING.md](../RELEASING.md)); this file links to both.
   there is checked with no change to the workflow), runs on a change to `rig/google/**`, and keeps
   the Google stand-in's record and the packet capture (#999; `scripts/test-e2e-workflow.sh` runs the
   step itself against a stand-in).
+- A pull request in draft starts no Mac job, hosted or on the owner's Mac (#1240, 22 December
+  2026: hosted Macs were short, 19 jobs cancelled that day without one). Its Linux jobs and scans
+  run, and its `CI gate` is always red: it says the Mac jobs have not run. "Ready for review"
+  starts the full set on that head; re-running the draft's run does not, because a re-run keeps
+  the old event, and it would cancel the ready run of that workflow: only CI has a gate that shows
+  it. Work that is still being pushed to stays in draft; a label or a run by hand
+  starts its Mac on a draft as on any other. `scripts/ci-wiring.sh` holds a new workflow to it: a
+  Mac job on pull requests needs `if: github.event.pull_request.draft != true` and the types
+  `[opened, synchronize, reopened, ready_for_review]`, never `converted_to_draft`, whose run would
+  cancel the one under way.
+  The check reads the workflows with a YAML parser (Ruby's, then jq): two reviews found ordinary
+  layouts that a reader made of patterns let through.
 - 0.3.0 was published on 9 December 2026 from 1ad7d11, after the owner's re-check of that build
   passed. What was left of the milestone moved to 0.3.1, among it the quarantine's gaps
   (#731 to #734).
@@ -597,6 +609,10 @@ measured, the report ends with an exit other than 0 and every step tagged `live`
 the only red one there is no second try either, and a step on the quarantined check itself is "not
 run" even when it passes (tried on 23 December 2026). Cost cap 0
 USD still. See [design.md 9.2](../../specs/671-test-rig/design.md), with the fixed waits.
+In the first seconds of a start the left button can stay down after a posted click (#1221, cause
+not known): run 2d clicks the fixture once at that moment and the report says how it ended, and
+runs 2b to 2f wait 20 s before their first click of a check. A check that is not green after
+a click that left the button down says `#1221`; the click is not sent again.
 A hand start without the soak (`--no-soak`) ends its report `# exit 0` when every check it ran
 is ok: soak, idle and budgets stay `# SKIP` (not run, never passed) and do not turn the exit line
 red, so the version gate's R-1 can read its live steps (issue 1156).

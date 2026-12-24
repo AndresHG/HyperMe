@@ -895,6 +895,139 @@ expect 0 "AC-8: no tree with the pointer on the row is red" hover_status 1 missi
 expect 0 "AC-8: no tree with the pointer away is red" hover_status 1 "reply draft more" missing
 expect 0 "AC-8: a mail row with no frame to move to is red" hover_status 1 "reply draft more" none noframe
 expect 0 "AC-8: no mail row is red" hover_status 1 "reply draft more" none nomail
+# #1221: run 2d's first click waits for a settled app, once Hyper is on screen.
+# shellcheck disable=SC2016 # the script's own words, written as is
+waits_before_hover() { # <rig-live.sh>
+  sed -n '/run 2d: no Reply task/,/"$gesture" click $hover_bubble/p' "$1" \
+    | grep -Eo 'until_n 30 bubble_up|sleep "\$SETTLED_S"|"\$gesture" click \$[a-z_]+|start_click [$][(]field_centre[)]' | tr '\n' '|' \
+    | grep -qxF 'until_n 30 bubble_up|start_click $(field_centre)|sleep "$SETTLED_S"|"$gesture" click $hover_bubble|'
+}
+expect 0 "#1221: the mail row's check clicks Hyper only on a settled app" waits_before_hover "$root/scripts/rig-live.sh"
+# shellcheck disable=SC2016 # written as is
+grep -vF 'sleep "$SETTLED_S"' "$root/scripts/rig-live.sh" > "$scratch/no-wait.sh"
+expect 1 "#1221: the mail row's check without that wait is caught" waits_before_hover "$scratch/no-wait.sh"
+expect 0 "#1221: a settled app is one up for 20 s" grep -qx 'SETTLED_S=20' "$root/scripts/rig-live.sh"
+# <reads> is what the button reads, one a time, the last one for good; `-` cannot be read.
+click_ended() { # <reads> <want word> <want status> <want in the reason>
+  (
+    echo "$1" | tr ' ' '\n' > "$scratch/reads"
+    : > "$scratch/stuck.txt"
+    tick=0 tap="$scratch/ended.tap"
+    # shellcheck disable=SC2329 # called through button_state
+    rw() {
+      local now
+      now=$(head -1 "$scratch/reads")
+      if [ "$(wc -l < "$scratch/reads")" -gt 1 ]; then sed 1d "$scratch/reads" > "$scratch/reads2"; mv "$scratch/reads2" "$scratch/reads"; fi
+      if [ "$now" = - ]; then echo "pointer unknown"; else echo "pointer 500 344 left $now"; fi
+    }
+    name_stuck_click "$scratch/stuck.txt" "click 500 344"
+    start_click_word "$scratch/stuck.txt" > "$scratch/start-click.txt"
+    got=0
+    why=$(start_click_verdict "$scratch/start-click.txt") || got=$?
+    [ "$(cat "$scratch/start-click.txt")" = "$2" ] && [ "$got" = "$3" ] && [[ "$why" == *"$4"* ]]
+  )
+}
+expect 0 "#1221: a button let go is ok" click_ended "up" up 0 "0 stuck"
+expect 0 "#1221: a button let go within 2 s is ok" click_ended "down down up" up 0 "0 stuck"
+expect 0 "#1221: a button let go after that is red, by its number" click_ended "down down down down down down up" late 1 "#1221"
+expect 0 "#1221: a button never let go is red, by its number" click_ended "down" lost 1 "#1221"
+expect 0 "#1221: a button that cannot be read is not measured" click_ended "-" unread 3 "not measured"
+start_click_none() { local got=0; start_click_verdict "$scratch/no-start-click.txt" || got=$?; [ "$got" = 3 ]; }
+expect 0 "#1221: no click in the start is not measured" start_click_none
+# start_click itself: <under: yes|no> <gesture's status> <reads>; what it left goes to st.txt.
+start_block() {
+  (
+    echo "$3" | tr ' ' '\n' > "$scratch/reads"
+    : > "$scratch/stuck.txt"; : > "$scratch/freed.txt"; rm -f "$scratch/start-click.txt"
+    tick=0 tap="$scratch/block.tap" failures=0 app_started_ms=0
+    : > "$tap"
+    # shellcheck disable=SC2329 # these are called by start_click
+    {
+      rw() {
+        local now
+        now=$(head -1 "$scratch/reads")
+        if [ "$(wc -l < "$scratch/reads")" -gt 1 ]; then sed 1d "$scratch/reads" > "$scratch/reads2"; mv "$scratch/reads2" "$scratch/reads"; fi
+        echo "pointer 500 344 left $now"
+      }
+      fixture_under() { [ "$under" = yes ]; }
+      posted() { name_stuck_click "$scratch/stuck.txt" "$*"; return "$ends"; }
+      freeing() { echo "$*" >> "$scratch/freed.txt"; }
+    }
+    under=$1 ends=$2 gesture=posted gesture_bin=freeing
+    start_click 5 6 "$scratch/stuck.txt" "$scratch/start-click.txt" > /dev/null
+    echo "$(cat "$scratch/start-click.txt" 2> /dev/null || echo none) $(grep -c 'click 5 6' "$scratch/freed.txt") $(grep -c . "$scratch/stuck.txt")"
+  )
+}
+block_is() { [ "$(start_block "$1" "$2" "$3")" = "$4" ]; } # word, freeing clicks, stuck lines left
+downs="down down down down down down down down down down down"
+expect 0 "#1221: a click in the start that let go needs no freeing" block_is yes 0 "up" "up 0 0"
+expect 0 "#1221: a stuck one is read before it is freed, and then not blamed on" block_is yes 0 "$downs down down up" "lost 2 0"
+expect 0 "#1221: one that cannot be freed stays named" block_is yes 0 "down" "lost 3 1"
+expect 0 "#1221: with the fixture not under the point nothing is clicked" block_is no 0 "up" "none 0 0"
+expect 0 "#1221: a click that was not posted has no word" block_is yes 1 "up" "none 0 0"
+late_said() { (tap="$scratch/late.tap" tick=0; : > "$tap"; echo 0 > "$scratch/n"
+  # shellcheck disable=SC2329 # called by name_stuck_click
+  button_state() { local n; n=$(cat "$scratch/n"); echo $((n + 1)) > "$scratch/n"; if [ "$n" -lt 2 ]; then echo down; else echo up; fi; }
+  : > "$scratch/stuck.txt"; name_stuck_click "$scratch/stuck.txt" "click 1 2"
+  [ ! -s "$scratch/stuck.txt" ] && grep -q '^#   #1221: .*up within 2 s: click 1 2$' "$tap"); }
+expect 0 "#1221: a release that comes late, within 2 s, is in the report" late_said
+stuck_named() { # <file's text> <check status> <want in the report> <not in it>
+  (
+    tap="$scratch/named.tap" stuck_clicks="$scratch/stuck.txt" failures=0
+    : > "$tap"
+    printf '%s' "$1" > "$stuck_clicks"
+    # shellcheck disable=SC2329 # called by report_check
+    says() { echo "no panel"; return "$1"; }
+    report_check green_check says 0 > /dev/null
+    report_check some_check says "$2" > /dev/null
+    grep -qF "$3" "$tap" && ! grep -qF "$4" "$tap"
+  )
+}
+expect 0 "#1221: a red check after a stuck button names it, with a green one between" stuck_named "still down 2 s after: click 1 2" 1 "#   #1221, still down 2 s after: click 1 2 no panel" "ok some_check #"
+expect 0 "#1221: a check not measured after a stuck button names it" stuck_named "still down 2 s after: click 1 2" 3 "ok some_check # SKIP #1221, still down" "not ok"
+expect 0 "#1221: a red check with no stuck button does not" stuck_named "" 1 "#   no panel" "#1221"
+# shellcheck disable=SC2016 # the script's own line, written as is
+expect 0 "#1221: the click's own line is written by the real gesture wrapper" grep -qxF '  name_stuck_click "$stuck_clicks" "$*"' "$root/scripts/rig-live.sh"
+# shellcheck disable=SC2016 # the script's own line, written as is
+forgets() { sed -n '/^start_app() {/,/^}/p' "$root/scripts/rig-live.sh" | grep -qxF '  : > "$stuck_clicks"'; }
+expect 0 "#1221: a new start of the app forgets the last one's stuck clicks" forgets
+# The real wrapper, with stand-ins for what it calls: a gesture that failed is still a failure.
+wrapper_status() {
+  (
+    work="$scratch" tap="$scratch/w.tap" clicks="$scratch/w-clicks.tsv" stuck_clicks="$scratch/stuck.txt"
+    last_check=x last_prompt=down last_gesture=x gesture_bin=fails
+    # shellcheck disable=SC2329 # these are called by logged_gesture
+    { fails() { return 4; }; rw() { echo "pointer 1 2 left up"; }; desktop_prompt() { echo down; }; front_app() { echo x; }; window_at() { echo x; }; }
+    eval "$(sed -n '/^logged_gesture() {/,/^}/p' "$root/scripts/rig-live.sh")"
+    logged_gesture click 1 2
+  )
+}
+status_kept() { local got=0; wrapper_status || got=$?; [ "$got" = 4 ]; }
+expect 0 "#1221: a click that was not posted is told to its caller" status_kept
+# shellcheck disable=SC2016 # the script's own words, written as is
+start_click_said() { [ "$(grep -cxF 'say "#   $(start_click_verdict "$work/start-click.txt")"' "$1")" = 1 ]; }
+expect 0 "#1221: the report says once how the click in a start ended" start_click_said "$root/scripts/rig-live.sh"
+printf 'live::one\nlive::two\n' > "$scratch/checks-sc.txt"
+printf '# live\n#   #1221: 1 click, 1 stuck\nok one\nnot ok two\n' > "$scratch/sc1.tap"
+printf '# live\n#   #1221: 1 click, 0 stuck\nok one\nok two\n' > "$scratch/sc2.tap"
+both_said() { [ "$(merge_reports "$scratch/checks-sc.txt" "$scratch/sc1.tap" "$scratch/sc2.tap" | tail -3 | tr '\n' '|')" = "#   #1221, first try: 1 click, 1 stuck|#   #1221, retry: 1 click, 0 stuck|# exit 0|" ]; }
+expect 0 "#1221: a stuck click in a start stays in the merged report beside the retry's" both_said
+# Runs 2b, 2c, 2e and 2f: the wait comes after the app is up and before their first real click.
+# shellcheck disable=SC2016 # written as is
+waits_before() { # <rig-live.sh> <from: a line's words> <the first click's words>
+  awk -v from="$2" -v click="$3" '
+    index($0, from) { on = 1 }
+    on && index($0, "sleep \"$SETTLED_S\"") { waited = 1 }
+    on && index($0, click) { exit !waited }
+    END { if (!waited) exit 1 }' "$1"
+}
+# shellcheck disable=SC2016 # written as is
+for run in '2c|start_app run2c-auto|    front' '2b|start_app dock|dock_open=$(came_back dock)' '2e|start_app ask-box|"$gesture" click $box_bubble' '2f|start_app flick|"$gesture" title "$pid"'; do
+  IFS='|' read -r name from click <<< "$run"
+  expect 0 "#1221: run $name clicks only on a settled app" waits_before "$root/scripts/rig-live.sh" "$from" "$click"
+  grep -vF 'sleep "$SETTLED_S"' "$root/scripts/rig-live.sh" > "$scratch/no-wait.sh"
+  expect 1 "#1221: run $name without its wait is caught" waits_before "$scratch/no-wait.sh" "$from" "$click"
+done
 hover_status_none() { local got=0; hover_verdict "$scratch/no-hover" > /dev/null 2>&1 || got=$?; [ "$got" = 3 ]; }
 expect 0 "AC-8: no tree after a click on Hyper is not measured" hover_status_none
 

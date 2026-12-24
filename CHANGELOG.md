@@ -6,7 +6,7 @@ All notable changes to HyperMe are recorded here. The format follows
 
 ## [Unreleased]
 
-## [0.3.4] - not yet released
+## [0.3.4] - 2026-12-23
 
 Long dictations: up to 5 minutes, with a countdown before the end, and pasted in paragraphs. To-dos
 that come from GitHub or Linear open their issue, chats are no longer deleted early at launch, and

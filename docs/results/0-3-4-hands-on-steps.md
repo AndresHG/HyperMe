@@ -1,7 +1,9 @@
 # 0.3.4: every hands-on step, in one place
 
-**Draft, 23 December 2026.** The owner approved the scope on 22 December, as the coordinator
-relayed it, and all of it is on `master`. No candidate is named yet, and no step has run on one.
+Candidate: b365cf8 (PR 1286), released as 0.3.4 on 23 December 2026. It replaced 9fe7ec2, whose live
+run was red. The ten steps a machine runs passed on it
+([record](candidates/b365cf84870cfbb9ea00f7a9d3c8ec356c414391.md)); the owner approved the scope on
+22 December, as the coordinator relayed it.
 
 0.3.4 ships what was merged since v0.3.3 (`CHANGELOG.md`, 0.3.4). Of its 12 steps, a machine runs
 ten and the owner two, in one sitting.

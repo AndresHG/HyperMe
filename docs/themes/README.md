@@ -14,6 +14,7 @@ its theme file here, so any thread can pick a theme up and none has to be asked.
 | Tasks and Home | [tasks-home.md](tasks-home.md) |
 | Platform, build and tests | [platform-build-tests.md](platform-build-tests.md) |
 | Deep runs and agents | [deep-runs-agents.md](deep-runs-agents.md) |
+| Meetings | [meetings.md](meetings.md) |
 | Knowledge base | [knowledge-base.md](knowledge-base.md) |
 
 ## The fixed sections
