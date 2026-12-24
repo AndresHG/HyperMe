@@ -3501,6 +3501,22 @@ extension QuickPanelTests {
         }
     }
 
+    /// #1266 with 5.1: the panel closed while key is key until Rust passes the keyboard on, so a paste
+    /// asked for during the fade must hear it, or its ⌘V goes to the fading panel.
+    func testAFadingPanelStillKeyCountsAsKey() throws {
+        let (c, panel) = try showingPanel()
+        var key = true
+        c.hasKey = { _ in key }
+        open(c)
+        clock.advance(1)
+        c.apply(.close(cause: 0))
+        XCTAssertTrue(panel.isVisible, "it fades out")
+        XCTAssertFalse(c.shows)
+        XCTAssertTrue(c.keyOrWaiting)
+        key = false
+        XCTAssertFalse(c.keyOrWaiting)
+    }
+
     /// 5.1, 5.4 (review of PR 1149): opened again while it fades out, it stays on screen, starts at
     /// rest, and the fade's end does not order it out.
     func testOpenedAgainWhileItFadesOut() throws {
