@@ -220,6 +220,8 @@ const MIGRATIONS: &[&str] = &[
     // so that the knowledge base reads it with no migration. AUTOINCREMENT: an id that others
     // point at is never used again. `erased`: 1 blanked when the user forgot it, 2 blank since it
     // was read, over such a stretch. `owner_said`: a name in the words that is nobody on the list.
+    // `owner_by`: `user` when he made the line his. `left_out`: lines of the notes that the text
+    // does not hold.
     // `meeting_sweep`: a row while deleted words may still be in the file's unused space.
     // `IF NOT EXISTS`: as in 15. A later migration that makes `task` anew turns `foreign_keys` off
     // first, or every `meeting_item.task` is lost.
@@ -289,6 +291,7 @@ const MIGRATIONS: &[&str] = &[
         owner     INTEGER REFERENCES meeting_person (id) ON DELETE SET NULL,
         recipient INTEGER REFERENCES meeting_person (id) ON DELETE SET NULL,
         owner_said     TEXT,
+        owner_by       TEXT,
         recipient_said TEXT,
         due_said  TEXT,
         due_day   TEXT,
@@ -320,6 +323,7 @@ const MIGRATIONS: &[&str] = &[
         reading          INTEGER,
         run              INTEGER NOT NULL DEFAULT 0,
         from_older_words INTEGER NOT NULL DEFAULT 0,
+        left_out         INTEGER NOT NULL DEFAULT 0,
         PRIMARY KEY (meeting, step)
     ) WITHOUT ROWID;
     CREATE TABLE IF NOT EXISTS meeting_gone (
