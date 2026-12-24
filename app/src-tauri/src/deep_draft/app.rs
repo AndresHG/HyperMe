@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use hyperme_core::config::{Config, DeepProject};
 use hyperme_core::deep::asks::{AskRequest, Asked, Reply};
-use hyperme_core::deep::claude::{self, Claude, SignIn};
+use hyperme_core::deep::claude::{self, Claude};
 use hyperme_core::deep::policy::RunPolicy;
 use hyperme_core::deep::run::{Account, Action, Failure, RunSpec};
 use hyperme_core::mail::deep;
