@@ -195,17 +195,41 @@ go track 105
 wrote_nothing "AC-2 a superseded cancel opens nothing"
 has "AC-2 a superseded cancel says so" "199"
 
-# A first cancel of Mac jobs no runner took, in a re-run workflow: rerun-cancelled.yml re-runs it.
+# Mac jobs no runner took, in a re-run workflow: GitHub ends the run `failure`, and
+# rerun-cancelled.yml re-runs it.
+lost='[{"name":"Rust (macOS)","conclusion":"cancelled","runner_name":null,"steps":[],"labels":["macos-26"]},{"name":"CI gate","conclusion":"failure","runner_name":"r","steps":[{}],"labels":["ubuntu-latest"]}]'
+fresh; issues '[]'; one "$(r 116 ci.yml CI push completed failure)"; newest_of ci.yml 116; jobs_of 116 1 "$lost"
+go track 116
+wrote_nothing "AC-2 a lost runner being re-run opens nothing"
+has "AC-2 a lost runner being re-run says so" "rerun-cancelled"
+# ... lost again in the re-run: tracked. Beside a real failure: tracked as the failure.
+fresh; issues '[]'; one "$(r 117 ci.yml CI push completed failure 2)"; newest_of ci.yml 117; jobs_of 117 2 "$lost"
+go track 117
+wrote "AC-2 a runner lost twice is tracked" "body=CI \\(ci.yml\\): cancelled twice on master at abcdef1, attempt 2"
+fresh; issues '[]'; one "$(r 118 ci.yml CI push completed failure)"; newest_of ci.yml 118
+jobs_of 118 1 "$(printf '%s' "$lost" | jq -c '. + [{"name":"Rust (Linux)","conclusion":"failure","runner_name":"r","steps":[{}],"labels":["ubuntu-latest"]}]')"
+go track 118
+wrote "AC-2 a lost runner beside a real failure is tracked" "body=CI \\(ci.yml\\): failure on master"
+
+# ... replaced by a newer push, which is tracked itself: silent. Replaced by a run by hand, which is
+# not: tracked, because the re-run leaves it too.
+for event in push workflow_dispatch; do
+  fresh; issues '[]'; one "$(r 119 ci.yml CI push completed failure)"; jobs_of 119 1 "$lost"
+  printf '{"workflow_runs":[{"id":902,"event":"%s"}]}' "$event" > "$api/$(f "repos/owner/name/actions/workflows/ci.yml/runs?branch=master&per_page=1")"
+  go track 119
+  if [ "$event" = push ]; then wrote_nothing "AC-2 a lost runner replaced by a newer push opens nothing"
+  else wrote "AC-2 a lost runner replaced by a run by hand is tracked" "body=CI \\(ci.yml\\): failure on master"; fi
+done
+# A lost runner in a workflow that is not re-run is tracked: nothing else will run it.
+fresh; issues '[]'; one "$(r 107 gates.yml Gates push completed failure)"; newest_of gates.yml 107; jobs_of 107 1 "$lost"
+go track 107
+wrote "AC-2 a lost runner no workflow re-runs is tracked" "body=Gates \\(gates.yml\\): failure on master"
+
+# A cancel by hand whose Mac jobs had no runner yet: rerun-cancelled.yml leaves it, so it is tracked.
 unrun='[{"name":"Page images (WebKit, macos-26)","conclusion":"cancelled","runner_name":null,"steps":[],"labels":["macos-26"]},{"name":"Look scripts","conclusion":"success","runner_name":"r","steps":[{}],"labels":["ubuntu-latest"]}]'
 fresh; issues '[]'; one "$(r 106 pages-look.yml Look push completed cancelled)"; newest_of pages-look.yml 106; jobs_of 106 1 "$unrun"
 go track 106
-wrote_nothing "AC-2 a cancel being re-run opens nothing"
-has "AC-2 a cancel being re-run says so" "rerun-cancelled"
-
-# The same cancel in a workflow that is not re-run is tracked: nothing else will run it.
-fresh; issues '[]'; one "$(r 107 gates.yml Gates push completed cancelled)"; newest_of gates.yml 107; jobs_of 107 1 "$unrun"
-go track 107
-wrote "AC-2 a first cancel no workflow re-runs is tracked" "body=Gates \\(gates.yml\\): cancelled on master"
+wrote "AC-2 a first cancel by hand is tracked" "body=Look \\(pages-look.yml\\): cancelled on master"
 
 # A first cancel after the job ran (not a lost runner), still the newest: tracked.
 ran='[{"name":"Page images (WebKit, macos-26)","conclusion":"cancelled","runner_name":"r","steps":[{},{}],"labels":["macos-26"]}]'
@@ -269,12 +293,12 @@ fresh; issues '[]'; one "$(r 143 pages-look.yml Look push completed failure)"
 pushed "$(r 144 pages-look.yml Look push completed success)" "$(r 143 pages-look.yml Look push completed failure)"
 go track 143
 wrote "AC-2 a red run replaced by a green one is still written" "body=Look \\(pages-look.yml\\): failure on master at abcdef1, attempt 1: https://example.invalid/runs/143$"
-# A cancel still being re-run keeps the issue open: it is neither red nor green yet.
+# A lost runner still being re-run keeps the issue open: it is neither red nor green yet.
 fresh; issues "$issue_red"; one "$(r 145 ci.yml CI push completed success)"
-pushed "$(r 145 ci.yml CI push completed success)" "$(r 146 pages-look.yml Look push completed cancelled)"
+pushed "$(r 145 ci.yml CI push completed success)" "$(r 146 pages-look.yml Look push completed failure)"
 newest_of pages-look.yml 146; jobs_of 146 1 "$unrun"
 go track 145
-wrote_nothing "AC-2 a cancel being re-run leaves the issue open, unwritten"
+wrote_nothing "AC-2 a lost runner being re-run leaves the issue open, unwritten"
 
 # Never another branch, event or repository; never a run still going.
 fresh; issues '[]'; one "$(r 120 ci.yml CI pull_request completed failure 1 feature/x)"
