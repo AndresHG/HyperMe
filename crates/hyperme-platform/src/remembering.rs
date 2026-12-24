@@ -413,7 +413,6 @@ pub(crate) fn with<D: Disk, T>(
     }))
 }
 
-/// A page's name as its file has it.
 /// As much of a fact as an option of a card has room for.
 fn short(words: &str) -> String {
     const ROOM: usize = 48;
@@ -424,6 +423,7 @@ fn short(words: &str) -> String {
     format!("{}…", cut.trim_end())
 }
 
+/// A page's name as its file has it.
 pub(crate) fn file(path: &str) -> String {
     let file = Path::new(path).file_stem().unwrap_or_default();
     file.to_string_lossy().into_owned()
