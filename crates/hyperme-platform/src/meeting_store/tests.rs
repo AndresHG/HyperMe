@@ -1175,6 +1175,17 @@ fn forgotten_words_leave_the_other_lines() {
             nora.clone(),
         ],
     );
+    // Whose it is came from the forgotten words, also when it is a guest.
+    place
+        .store
+        .tasks
+        .db()
+        .execute_batch(&format!(
+            "INSERT INTO meeting_person (meeting, name, presence) VALUES ('{id}', 'Xaquin', 'invited');
+             UPDATE meeting_item SET owner = last_insert_rowid(), owner_said = NULL WHERE id = {}",
+            items[1].id.0
+        ))
+        .unwrap();
     let task = place.store.accept(items[2].id, &new_task("To-do")).unwrap();
     assert!(task.is_some());
     assert!(place.store.erase(&[read[0].id]).unwrap().is_empty());
@@ -1195,7 +1206,7 @@ fn forgotten_words_leave_the_other_lines() {
         ["lo hago sin falta"],
         "his to-do still waits"
     );
-    for words in ["zulufusion", "Xaquin", "el viernes", "2026-12-25"] {
+    for words in ["zulufusion", "el viernes", "2026-12-25"] {
         assert!(!place.on_disk(words), "{words} is still in the file");
     }
 
