@@ -1376,6 +1376,43 @@ mod tests {
         );
     }
 
+    // Issue #1363, AC-1: the first account has the first colour and the second the other,
+    // whatever the events' order; a third repeats the first. An event of an account no longer
+    // connected has the first.
+    #[tokio::test]
+    async fn issue1363_ac1_a_colour_per_account() {
+        let at = |account: &str, id: &str, hour: u8| {
+            let start = utc_datetime!(2026-12-01 08:00) + time::Duration::hours(i64::from(hour));
+            event(account, id, id, start, start + time::Duration::minutes(30))
+        };
+        let fake = Fake {
+            cache: vec![
+                at("google:family", "a", 1),
+                at("google:work", "b", 2),
+                at("google:personal", "c", 3),
+                at("google:gone", "d", 4),
+            ],
+            ..Fake::default()
+        };
+        let slot = Mutex::new(Slot::default());
+        let view = read(
+            &slot,
+            &fake,
+            &accounts(&["personal", "work", "family"]),
+            date!(2026 - 12 - 01),
+            date!(2026 - 12 - 02),
+            false,
+        )
+        .await;
+        let colours: Vec<_> = view.days[0]
+            .timed
+            .iter()
+            .map(|t| t.event.as_ref().unwrap())
+            .map(|e| (e.title.as_str(), e.colour))
+            .collect();
+        assert_eq!(colours, [("a", 0), ("b", 1), ("c", 0), ("d", 0)]);
+    }
+
     // AC-6: inside the cache no call is made, even when the page asks for the fetch.
     #[tokio::test]
     async fn no_call_inside_the_cache() {

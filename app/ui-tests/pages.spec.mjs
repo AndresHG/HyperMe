@@ -6026,8 +6026,8 @@ test('calendar-week-one-account', async ({ page }) => {
       calendar_range: (args) => {
         const range = window.__fixtureCalendar(args);
         for (const d of range.days) {
-          for (const e of d.all_day) e.account = null;
-          for (const t of d.timed) if (t.event) t.event.account = null;
+          for (const e of d.all_day) Object.assign(e, { account: null, colour: 0 });
+          for (const t of d.timed) if (t.event) Object.assign(t.event, { account: null, colour: 0 });
         }
         return range;
       },
@@ -6037,7 +6037,182 @@ test('calendar-week-one-account', async ({ page }) => {
   await expect(page.locator('.column')).toHaveCount(7);
   await expect(page.locator('.block')).not.toHaveCount(0);
   await expect(page.locator('.block .account, .allday .account')).toHaveCount(0);
+  await expect(page).toHaveScreenshot('calendar-look-one-account.png');
 });
+
+// #1363: the calendar's look. Contrast is judged from the computed colours, on what is behind them.
+const contrastOf = (locator) =>
+  locator.evaluateAll((all) => {
+    const parse = (css) => {
+      const n = css.match(/-?[\d.]+(?:e[-+]?\d+)?/gi).map(Number);
+      const c = css.startsWith('color(srgb') ? n.slice(0, 3).map((v) => v * 255) : n.slice(0, 3);
+      return { c, a: n[3] ?? 1 };
+    };
+    const over = (top, under) => ({ c: top.c.map((v, i) => v * top.a + under.c[i] * (1 - top.a)), a: 1 });
+    const behind = (el) => {
+      const layers = [];
+      for (let at = el; at; at = at.parentElement) {
+        const bg = parse(getComputedStyle(at).backgroundColor);
+        if (bg.a > 0) layers.push(bg);
+        if (bg.a === 1) break;
+      }
+      return layers.reverse().reduce((under, top) => over(top, under), { c: [255, 255, 255], a: 1 });
+    };
+    const lum = ({ c }) => {
+      const [r, g, b] = c.map((v) => (v / 255 <= 0.04045 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4));
+      return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    };
+    return all.map((el) => {
+      const bg = behind(el);
+      const [hi, lo] = [lum(over(parse(getComputedStyle(el).color), bg)), lum(bg)].sort((a, b) => b - a);
+      return { text: el.textContent.trim(), ratio: (hi + 0.05) / (lo + 0.05) };
+    });
+  });
+const colourOf = (locator) => locator.evaluate((el) => getComputedStyle(el).backgroundColor);
+
+// #1363 AC-1, AC-2, AC-3, AC-5: every event is a solid block of its account's colour, or a pale tint
+// when it is past today; each word on it reaches 4.5:1, also when it is selected and in Join.
+for (const view of ['week', 'day']) {
+  test(`calendar-look-contrast-${view}`, async ({ page }) => {
+    await page.addInitScript((overrides) => {
+      window.__mockOverrides = overrides;
+    }, view === 'week' ? withWeek(withCalendar) : { home_sections: withCalendar });
+    await open(page, 'home.html#calendar', { width: 1100, height: 800 });
+    await expect(page.locator('.block')).not.toHaveCount(0);
+    const words = page.locator('.event :is(.title, .meta, .account, .join)');
+    for (const { text, ratio } of await contrastOf(words)) expect(ratio, text).toBeGreaterThanOrEqual(4.5);
+    if (view === 'day') return;
+    const violet = page.locator('[data-key="google:work/2026-11-27-call"]');
+    const blue = page.locator('[data-key="google:personal/2026-11-27-lunch"]');
+    expect(await colourOf(violet)).not.toBe(await colourOf(blue));
+    // The strip's bars have the blocks' colours.
+    expect(await colourOf(page.locator('.allday', { hasText: 'Offsite planning' }))).toBe(await colourOf(violet));
+    expect(await colourOf(page.locator('.allday', { hasText: 'Trip to Lisbon' }).first())).toBe(await colourOf(blue));
+    // Past today is pale; the same event yesterday is not (R-5).
+    const standup = (day) => page.locator(`[data-key="google:work/${day}-standup"]`);
+    expect(await colourOf(standup('2026-11-27'))).not.toBe(await colourOf(violet));
+    expect(await colourOf(standup('2026-11-26'))).toBe(await colourOf(violet));
+    // Selected: a ring of its own inside the block, on solid and on pale.
+    for (const block of [violet, standup('2026-11-27')]) {
+      const before = await block.evaluate((el) => getComputedStyle(el).boxShadow);
+      await block.click();
+      await page.keyboard.press('Escape');
+      await expect(block).toHaveClass(/on/);
+      const after = await block.evaluate((el) => getComputedStyle(el).boxShadow);
+      expect(before).toBe('none');
+      expect(after).toContain('inset');
+      for (const { text, ratio } of await contrastOf(block.locator('.title, .meta'))) expect(ratio, text).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+}
+
+// #1363 AC-4: the title gets the width. In a tall block it wraps, and the time stays under it; in a
+// short one it is alone unless the start time fits beside it.
+const LONG = 'Revisión del presupuesto y planificación del próximo trimestre';
+test('calendar-look-titles', async ({ page }) => {
+  await page.addInitScript(
+    ([overrides, long]) => {
+      const calendar_range = (args) => {
+        const range = window.__fixtureCalendar(args);
+        for (const d of range.days) {
+          for (const e of d.all_day) if (e.title === 'Offsite planning') e.title = 'Jornada de planificación fuera de la oficina';
+          for (const { event } of d.timed) {
+            if (event?.title === 'Sprint planning') event.title = long;
+            if (event?.title === 'Stand-up' && d.weekday === 'Wednesday') event.title = 'Reunión diaria del equipo de plataforma';
+            if (event?.title === 'Stand-up' && d.weekday === 'Thursday') event.title = 'Sync';
+          }
+        }
+        return range;
+      };
+      window.__mockOverrides = { ...overrides, calendar_range };
+    },
+    [withWeek(withCalendar), LONG],
+  );
+  await open(page, 'home.html#calendar', { width: 1100, height: 800 });
+  const tall = page.locator('.block', { hasText: LONG });
+  const box = (l) => l.evaluate((el) => el.getBoundingClientRect().toJSON());
+  const lines = await tall.locator('.title').evaluate((el) => Math.round(el.getBoundingClientRect().height / parseFloat(getComputedStyle(el).lineHeight)));
+  expect(lines).toBeGreaterThan(1);
+  const [block, meta] = [await box(tall), await box(tall.locator('.meta'))];
+  expect(meta.bottom).toBeLessThanOrEqual(block.bottom);
+  // A short block: a long title takes the whole line, and the time is not half drawn beside it.
+  const shown = (day) =>
+    page.locator(`[data-key="google:work/${day}-standup"]`).evaluate((el) => {
+      const text = el.querySelector('.text').getBoundingClientRect();
+      const inside = (r) => r.top < text.bottom - 1 && r.right <= text.right + 1;
+      return { titleWidth: el.querySelector('.title').getBoundingClientRect().width / text.width, time: inside(el.querySelector('.time').getBoundingClientRect()) };
+    });
+  const long = await shown('2026-11-25');
+  expect(long.time).toBe(false);
+  expect(long.titleWidth).toBeGreaterThan(0.95);
+  expect((await shown('2026-11-26')).time).toBe(true);
+  await expect(page).toHaveScreenshot('calendar-look-titles.png');
+  expect(await layoutProblems(page)).toEqual([]);
+});
+
+// #1363 AC-6 to AC-9: the header is one line down to Home's own width, with the range on a second
+// line in the smallest window; the hours start higher; today's circle and the now line's dot.
+test('calendar-look-header', async ({ page }) => {
+  await page.addInitScript((overrides) => {
+    window.__mockOverrides = { ...overrides, calendar_range: (args) => ({ ...window.__fixtureCalendar(args), freshness: 'Calendar may be out of date' }) };
+  }, withWeek(withCalendar));
+  const middle = (selector) => page.locator(selector).evaluate((el) => { const r = el.getBoundingClientRect(); return (r.top + r.bottom) / 2; });
+  // The longest range a week can have.
+  await page.clock.install({ time: new Date('2026-12-02T09:30:00+01:00') });
+  await page.goto('home.html#calendar');
+  for (const [width, height, one] of [[1100, 800, true], [900, 600, true], [720, 480, false]]) {
+    await page.setViewportSize({ width, height });
+    await expect(page.locator('#calendar-range')).toHaveText('30 November – 6 December 2026');
+    await expect(page.locator('#calendar-status')).toContainText('Calendar may be out of date');
+    const row = await middle('#page-calendar h1');
+    for (const s of ['#calendar-today', '#calendar-view']) expect(Math.abs((await middle(s)) - row), `${s} at ${width}`).toBeLessThan(4);
+    const lead = await middle('#page-calendar .lead');
+    if (one) expect(Math.abs(lead - row), `range at ${width}`).toBeLessThan(6);
+    else expect(lead).toBeGreaterThan(row + 16);
+    // Nothing is cut.
+    for (const id of ['#calendar-range', '#calendar-status']) expect(await page.locator(id).evaluate((el) => el.scrollWidth - el.clientWidth <= 0 || getComputedStyle(el).overflow === 'visible')).toBe(true);
+    expect(await layoutProblems(page)).toEqual([]);
+  }
+});
+test('calendar-look-hours-start-higher', async ({ page }) => {
+  await page.addInitScript((overrides) => {
+    window.__mockOverrides = overrides;
+  }, withWeek(withCalendar));
+  await open(page, 'home.html#calendar', { width: 1100, height: 800 });
+  const [header, heads] = await page.evaluate(() => ['#page-calendar header', '.week .heads'].map((s) => document.querySelector(s).getBoundingClientRect().height));
+  expect(header).toBeLessThanOrEqual(40);
+  expect(heads).toBeLessThanOrEqual(60);
+  // One line between the strip and the hours, not two: the ↑ row's own.
+  expect(await page.locator('.frame .top').evaluate((el) => getComputedStyle(el).borderBottomWidth)).toBe('0px');
+  expect(await page.locator('.edge.earlier').evaluate((el) => el.getBoundingClientRect().height)).toBe(20);
+  const today = page.locator('.week .date.today');
+  expect(await today.evaluate((el) => { const s = getComputedStyle(el); return [el.offsetWidth, el.offsetHeight, s.fontSize, s.fontWeight]; })).toEqual([36, 36, '22px', '400']);
+  for (const { text, ratio } of await contrastOf(today)) expect(ratio, text).toBeGreaterThanOrEqual(4.5);
+  // The dot is whole: inside the column that clips it.
+  const [dot, column] = await page.evaluate(() => ['.now i', '.column[data-day="2026-11-27"]'].map((s) => document.querySelector(s).getBoundingClientRect().left));
+  expect(dot).toBeGreaterThanOrEqual(column);
+});
+
+// #1363: the images for the design pass that no other test takes: a selected event, one account,
+// and the other two window sizes.
+for (const [name, size, view, act] of [
+  ['week-selected', [1100, 800], 'week', async (page) => { await page.locator('[data-key="google:personal/2026-11-27-lunch"]').click(); await page.keyboard.press('Escape'); }],
+  ['week-900', [900, 600], 'week'],
+  ['week-720', [720, 480], 'week'],
+  ['day-900', [900, 600], 'day'],
+  ['day-720', [720, 480], 'day'],
+]) {
+  test(`calendar-look-${name}`, async ({ page }) => {
+    await page.addInitScript((overrides) => {
+      window.__mockOverrides = overrides;
+    }, view === 'week' ? withWeek(withCalendar) : { home_sections: withCalendar });
+    await open(page, 'home.html#calendar', { width: size[0], height: size[1] });
+    await expect(page.locator('.block')).not.toHaveCount(0);
+    await act?.(page);
+    await expect(page).toHaveScreenshot(`calendar-look-${name}.png`);
+    expect(await layoutProblems(page)).toEqual([]);
+  });
+}
 
 // AC-4 (R-5, R-22): at 11:20 on Tuesday, Week draws the line in Tuesday's column only, at
 // 11:20; it moves once a minute and not while the page is hidden. D shows Tuesday with the
