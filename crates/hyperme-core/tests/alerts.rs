@@ -463,6 +463,25 @@ fn a_reminder_answered_near_the_due_time_silences_it() {
     }
 }
 
+/// AC-17 (R-2, #1405): only an answer silences the due time, never a reminder that had its time on
+/// screen; and only its own to-do's, not that of one whose number starts the same.
+#[test]
+fn a_reminder_let_go_or_of_another_to_do_leaves_the_due_time() {
+    let now = at(15, 0);
+    let ours = put_off(&due(1, 16, 0), Reminder::after(now, at(15, 55) - now), now);
+    let tasks = [ours, due(12, 16, 0)];
+    let rows = plan(&[], &tasks, &[], at(15, 56), &Madrid);
+    let reminder = rows.iter().find(|r| r.at == at(15, 55)).unwrap();
+    let speak = |state| {
+        close(&rows, &reminder.key, state, at(15, 56))
+            .iter()
+            .filter(|r| r.at == at(16, 0) && r.state == State::Open)
+            .count()
+    };
+    assert_eq!(speak(State::LetGo), 2);
+    assert_eq!(speak(State::Answered), 1);
+}
+
 /// AC-16, AC-17 (R-14, R-16): put off at 15:51 and brought back a minute later, by ⌘Z or Bring
 /// back now, it is silent then and alerts at 16:00.
 #[test]
