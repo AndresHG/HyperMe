@@ -149,3 +149,14 @@ Started on 24 December 2026, before slice 1 is whole, with what needs no Mac, no
 8. **Whole meeting in one request.** Parts come with the model that needs them, if the study chooses one. Groq's free plan does not take an hour whole, so 2-5 does not run the starting default on a long meeting before parts exist.
 
 **The form differs from the measured one** in three things the spec asks for: the sources of the summary, the date as said, and a title (R-48). The coordinator agreed on 24 December, and the paid comparison uses this form (spec, 7.1).
+
+**What 2-3 decides where the spec leaves room** (24 December 2026). One plain function, `who_may_read(setting when recorded, config of now)`, answers with one of three: this service reads; this service reads only if he presses the button that names it; or nobody can, since no server on this Mac is chosen.
+
+1. **The stricter of the two settings counts**, the one of when it was recorded and the one of now. R-29 says that a later change never sends an older meeting; the other way round, a meeting recorded with Cloud whose notes are still waiting when he turns cleanup off is not sent either, until he presses.
+2. **The store keeps the setting itself**, not only "stays on the Mac": with a yes or no, a meeting recorded with Off could not be told from one recorded with On this Mac, and a later change to On this Mac would have read it by itself.
+3. **A meeting recorded with On this Mac is never read by an outside service**, pressed or not (AC-21). One recorded with Off may be, by the press (R-28).
+4. **On this Mac is read from the address**, not from the provider's name: a "local server" pointed at another machine is not this Mac. What it cannot see is a server on this Mac that sends the text on by itself, as some do with models that run in their maker's cloud. The page that offers this setting says so.
+5. **The model** is `[models.meeting_notes]`, and without it cleanup's own provider, model and address, not the default of the other tasks: R-27 says that cleanup's provider writes the notes. Cleanup's fallback is never used: it is another service, and he did not see its name.
+6. **A press is for one run.** The page uses the very service the button showed. If that run fails, the next launch does not run it again by itself: the button is there.
+7. **Only the notes.** Cleaning the text gets its line with 2-4. A press of Make notes does not clean.
+8. The setting has no line in the default file and none in Settings until 2-6, so nobody sees a setting for something that is not there yet.
