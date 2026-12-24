@@ -809,20 +809,20 @@ async function historyScroller(page, words = WIDE) {
 
 // `scrollUp` can go red, and names the part: a row moved out of its place leaves a gap in the view,
 // or in the rows kept above it.
-for (const [part, from, to] of [['view', 200, 400], ['above the view', -400, -200]]) test(`history-scroll-up-names-a-gap ${part}`, async ({ page }) => {
-  await historyScroller(page);
-  const seen = await page.evaluate(async ([from, to]) => {
+for (const [part, from] of [['view', 200], ['above the view', -400]]) test(`history-scroll-up-names-a-gap ${part}`, async ({ page }) => {
+  await historyScroller(page, NARROW);
+  const seen = await page.evaluate(async (from) => {
     await window.__scrollTo(9000);
     await new Promise((r) => setTimeout(r, 500));
     const main = document.querySelector('main');
     const top = main.getBoundingClientRect().top;
-    const row = [...document.querySelectorAll('#list .row')].find((r) => { const b = r.getBoundingClientRect(); return b.top > top + from && b.bottom < top + to; });
+    const row = [...document.querySelectorAll('#list .row')].find((r) => r.getBoundingClientRect().top > top + from);
     row.style.translate = '0 5px';
     const until = main.scrollTop - 100;
     const gap = await window.__scrollUp(100, until);
     row.style.translate = '';
     return { gap, mended: await window.__scrollUp(100, until - 100) };
-  }, [from, to]);
+  }, from);
   expect(seen).toEqual({ gap: [{ at: expect.any(Number), off: expect.any(Number), above: false, missing: part, frames: 8 }], mended: [] });
 });
 
