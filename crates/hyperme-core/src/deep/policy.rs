@@ -12,7 +12,8 @@ use serde_json::Value;
 use unicode_general_category::{GeneralCategory, get_general_category};
 use unicode_normalization::UnicodeNormalization;
 
-use super::web::{self, Carried, Outgoing, Own, Seen};
+use super::web::{self, Carried, Own, Seen};
+use crate::outgoing::{self, Outgoing};
 use crate::registry::{Connector, Registry, ToolAccess, glob, send_like};
 
 /// Words that make a tool a write, anywhere in its own name (R-16).
@@ -909,7 +910,7 @@ fn both_match(a: &str, b: &str) -> bool {
 /// path or a file's name. There are other spellings; the card shows them to the user.
 fn named(input: &Value) -> Vec<String> {
     let mut named = Vec::new();
-    for text in web::texts(input) {
+    for text in outgoing::texts(input) {
         let words = text
             .split(|c: char| c.is_whitespace() || "\"'`,;=()<>[]{}|".contains(c))
             .filter(|word| word.contains(['/', '.', '~']))

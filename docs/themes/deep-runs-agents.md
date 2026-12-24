@@ -50,6 +50,8 @@ and how this repository's own agents work ([platform-build-tests.md](platform-bu
   before it runs, and only runs a Claude Code version that passed the contract check (R-12, R-13a).
 - Mail text goes to the agent marked `client_composed`: sent plainly, an `@file` in a mail is read with no
   tool call for HyperMe to refuse (spec 507, R-7a, P-7).
+- What leaves in a call's arguments is compared in one place, `outgoing` in the core, for deep runs and for Hyper's own
+  agent (spec 922, R-19). The agent's side, `outgoing::Request`, is built and nothing calls it yet.
 - What cannot be enforced is listed in spec 507, section 6. Read it before widening what a run may use.
 - Examples and test projects are invented; a run on the owner's real mail or folders is his
   own step, never a thread's.
