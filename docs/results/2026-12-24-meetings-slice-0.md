@@ -148,9 +148,10 @@ Five sets of clips, each with its own random numbers; the voices repeat. "Harder
 - **Apple's recognizer passes** with 3 words or more in 10 seconds and a mean confidence of 0.6 or more, **if it reads in the language spoken**.
 - **With the wrong language chosen it fails completely one way.** Spanish read as English: speech heard in 0 of 120 clips. English read as Spanish: 120 of 120. Then R-19's question would never come, and the 10-minute row would close a call in full swing.
 - **Asking in both languages mends it.** When the chosen one hears nothing in a stretch, that stretch is read in the other. Speech in either counts: 240 of 240 with either choice, and quiet and music still 2 of 240 (three sets).
-- **Live**, on the hour below (without the fast option), 10 seconds at a time: 500 of 501 stretches with a voice were heard, and none of 91 without one. Only final text carries a confidence; it comes about 6 s after the words, 12.5 s at most. So a stretch is judged by when it was said, not when its text came, and only once 15 s have passed.
+- **Live**, on the hour below (without the fast option), 10 seconds at a time: 500 of 501 stretches with a voice were heard, and none of 91 without one. Only final text carries a confidence. In this hour, where people take turns, it came about 6 s after the words and 12.5 s at most; when somebody talks without a pause, T-1 saw it [28 to 59 s late](2026-12-23-two-recognizers.md). So text counts for the stretch it was said in, and a stretch whose text is pending is not silence.
 - The music is chords, a quarter of it with macOS's singing voices. Real songs with a singer were not tried. If one is taken for speech, the 2-hour row still asks.
-- The cost is the recognizer running during the call: in the hour below.
+- All the music taken for speech was read as Spanish (4 of 100 clips; none of 100 as English), so the check with real songs has to run in Spanish.
+- The cost is the recognizer running during the call: in the hour below, with one language. **The second language is not in it.** Most stretches of a call have one side silent, so most would be read twice; slice 1c measures that before anything else.
 
 ## An hour of a call (T-2, from files)
 
@@ -159,14 +160,14 @@ Spanish, both sides at real speed, live results on, Apple's service and our tool
 | Measure | Result | Limit in the spec |
 | --- | --- | --- |
 | Processor, mean of the hour | 5.1% of one core | 15% |
-| Processor, worst 5 minutes | 7.1% | 15% |
+| Processor, worst 5 minutes, any start | 7.5% | 15% |
 | Memory, highest | 223 MB | 400 MB |
 | Memory, minute 5 to minute 60 | 98 to 200 MB | within 10 MB |
 
 One run, on a Mac busy with other builds; T-1 found that a busy Mac tends to show lower processor figures, so take them as a lower bound.
 
 **The last row fails as written.** Apple's service takes and gives back 50 to 100 MB every few minutes, so two single readings say little. Middle value of each 5 minutes: 97, 95, 95, 155, 161, 177, 181, 203, 194, 159, 165, 138 MB.
-In this run it stops rising after minute 40. Our own tool stayed between 10 and 21 MB. We propose instead, having seen this run: under 400 MB always, and the middle value of the last 10 minutes not above the highest of the 10-minute pieces before it. Budgets are the owner's, so he is asked.
+In this run it stops rising after minute 40. Our own tool stayed between 10 and 21 MB, but for a last reading of 57 MB as it ended. We propose instead, having seen this run: under 400 MB always, and the middle value of the last 10 minutes not above the highest of the 10-minute pieces before it. Budgets are the owner's, so he is asked.
 
 ## The other side through the speakers (T-7, from files)
 
