@@ -1307,8 +1307,10 @@ when_of() {
     FROM task WHERE title = '$1'"
 }
 has_due_time() { case "$(when_of "$1")" in "" | *" none") return 1 ;; esac; }
-last_command() { sql "SELECT outcome FROM command_log ORDER BY id DESC LIMIT 1"; }
-last_command_is() { [ "$(last_command)" = "$1" ]; }
+# command_ended <words>: how the newest command said with them ended; its row is written when its
+# card goes.
+command_ended() { sql "SELECT outcome FROM command_log WHERE said LIKE '%$1%' ORDER BY id DESC LIMIT 1"; }
+command_ended_as() { [ "$(command_ended "$1")" = "$2" ]; }
 # undo_on_page <words>: goes to Home's Commands page and presses Undo on the row that shows them;
 # fails while there is no such row or button.
 undo_on_page() {
@@ -1327,10 +1329,10 @@ the_commands_page_undoes_a_first_due_time() {
     answer task > /dev/null
     until_n 15 has_due_time "$title"
     given=$(when_of "$title")
-    until_n 5 last_command_is "done"
     clear_pill
-    if open_home home && until_n 15 undo_on_page "the tax form"; then until_n 10 last_command_is undone; fi
-    ended=$(last_command)
+    until_n 10 command_ended_as "the tax form" "done"
+    if open_home home && until_n 15 undo_on_page "the tax form"; then until_n 10 command_ended_as "the tax form" undone; fi
+    ended=$(command_ended "the tax form")
     left=$(when_of "$title")
     shot home "$t"
     gone_home
