@@ -92,7 +92,8 @@ final class QuickPanelMotionFrames: XCTestCase {
     private static let recorded: TimeInterval = 0.5
     /// The runner's display skips frames at times, 33 to 48 ms and more (#1201, its results at
     /// 0693d8f), so a motion of 140 ms may show in 4 or 5. Each is recorded this many times: a switch
-    /// of tab showed its end first in 3 takes of 16 (run 51619744711), so few clean ones prove little.
+    /// of tab showed its end first in 15 of 48 before its start was held (run 51639835146), so few
+    /// clean ones prove little.
     private static let takes = 8
     /// Under this many frames with the panel on its way, a motion's takes together, they cannot
     /// show it.
@@ -246,7 +247,7 @@ final class QuickPanelMotionFrames: XCTestCase {
                     ("tab", reduced ? QuickPanelMotion.reducedFade : Tokens.Motion.base, .update(chat)),
                     ("close", reduced ? QuickPanelShow.reduced : QuickPanelShow.close, .close(cause: 0)),
                 ]
-                var moving: [String: Int] = [:]
+                var moving: [String: Int] = [:], wentBack: [String: Int] = [:]
                 // The screen without the panel, for the hop.
                 var empty: CGImage?
                 for n in 1...Self.takes {
@@ -314,6 +315,7 @@ final class QuickPanelMotionFrames: XCTestCase {
                         // The finer measure for every switch: the fill alone may flash.
                         let back = try Self.goingBack(half, in: panelPixels, faint: motion.name == "tab")
                         XCTAssertEqual(back, [], "\(name) take \(n): it shows its end, then goes back")
+                        if !back.isEmpty { wentBack[name, default: 0] += 1 }
                         print("motion-frames: \(name) take \(n): \(Int(motion.lasts * 1000)) ms long, on its way at \(onItsWay), all frames at \(shots.map(\.ms)), the command took \(applied) ms")
                         if !looks.isEmpty {
                             // Milliseconds, opacity, scale; m: its motion is on the layer, s: the shadow is.
@@ -345,6 +347,7 @@ final class QuickPanelMotionFrames: XCTestCase {
                     }
                 }
                 for (name, count) in moving {
+                    print("motion-back: \(name): \(wentBack[name] ?? 0) of \(Self.takes) went back")
                     let fewest = name.hasSuffix("tab-reduced") || name.hasSuffix("hop-reduced") ? Self.fewestFaint : Self.fewest
                     XCTAssertGreaterThanOrEqual(count, fewest, "\(name): too few frames show the motion")
                 }
