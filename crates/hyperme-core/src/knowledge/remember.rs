@@ -260,12 +260,14 @@ fn sure_day(
         let named = !weekdays.is_empty() || has(&named);
         return (named && ours.date == day).then(|| day.to_string());
     }
-    if has(&OTHER) || has(&["each", "todos", "todas", "year", "ano"]) {
+    let year = day.year().to_string();
+    let years: Vec<_> = all.iter().filter(|w| digits(w) == 4).collect();
+    // "Last year", and not "the year 2021".
+    let another_year = years.is_empty() && has(&["year", "ano"]);
+    if another_year || has(&OTHER) || has(&["each", "todos", "todas"]) {
         return None;
     }
 
-    let year = day.year().to_string();
-    let years: Vec<_> = all.iter().filter(|w| digits(w) == 4).collect();
     if years.iter().any(|w| **w != year) {
         return None;
     }
@@ -339,6 +341,11 @@ fn digits(word: &str) -> usize {
 /// one is about days too.
 fn another_day(heard: &[String], said: &[String]) -> bool {
     let small = [
+        "single",
+        "second",
+        "third",
+        "segundo",
+        "tercer",
         "un",
         "una",
         "one",
@@ -368,8 +375,8 @@ fn another_day(heard: &[String], said: &[String]) -> bool {
     let small =
         |w: &&String| among(&[&FILLER, &SINCE, &BESIDE, &small], w) || (1..=2).contains(&digits(w));
     let units = [
-        "week", "weeks", "days", "month", "months", "year", "years", "semana", "semanas", "mes",
-        "meses", "ano", "anos",
+        "week", "weeks", "days", "dias", "month", "months", "year", "years", "semana", "semanas",
+        "mes", "meses", "ano", "anos",
     ];
     let more = [
         "next",
