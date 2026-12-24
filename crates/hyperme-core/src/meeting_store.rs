@@ -272,6 +272,9 @@ pub trait MeetingStore: Send + Sync {
     fn end(&self, id: &MeetingId, ended_ms: i64) -> Result<(), Error>;
     /// `None` when there is none or it was deleted.
     fn meeting(&self, id: &MeetingId) -> Result<Option<Meeting>, Error>;
+    /// The closed meetings with a step that runs by itself and waits or was cut off, the newest
+    /// first.
+    fn left_to_do(&self) -> Result<Vec<MeetingId>, Error>;
 
     /// The switch of a step for this meeting (R-55). `false` when nothing changed: it is turned on
     /// only while the meeting is recorded and the step has not begun. Off at any time, so that a
