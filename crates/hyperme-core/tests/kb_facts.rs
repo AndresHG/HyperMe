@@ -44,6 +44,7 @@ fn by_hand(
     new_id: impl FnMut() -> String,
 ) -> Vec<PageEdit> {
     let before = Before {
+        page: page.id,
         facts: before,
         now: Now::Read,
     };
@@ -469,7 +470,9 @@ fn both(was: [&str; 2], now: [Option<&str>; 2]) -> (ByHand, [String; 2]) {
     let before: Vec<_> = known
         .iter()
         .zip(now)
-        .map(|(facts, now)| Before {
+        .zip(["alex", "acme"])
+        .map(|((facts, now), page)| Before {
+            page,
             facts,
             now: now.map_or(Now::Unsure, |_| Now::Read),
         })
@@ -498,14 +501,11 @@ fn deleted_line() {
     assert_eq!(done.struck, [fingerprint("prefers a call to email")]);
     assert!(done.held.is_empty() && done.differ.is_empty());
 
-    // Its words rubbed out, or moved among the user's own notes.
+    // Its words rubbed out.
     let cleared = text.replace(CALLS, "- ^f8d1x0m4rt");
-    let noted = without.clone() + "\n## Notes\n" + CALLS + "\n";
-    for gone in [&cleared, &noted] {
-        let (done, _) = both([&text, &acme], [Some(gone), Some(&acme)]);
-        assert_eq!(done.struck.len(), 1, "{gone}");
-        assert!(done.edits.iter().all(|e| e.page != "alex"));
-    }
+    let (done, _) = both([&text, &acme], [Some(&cleared), Some(&acme)]);
+    assert_eq!(done.struck.len(), 1);
+    assert!(done.edits.iter().all(|e| e.page != "alex"));
 
     let (done, _) = both([&text, &acme], [Some(&without), None]);
     assert_eq!(
@@ -562,6 +562,7 @@ fn copies_that_differ() {
     assert!(done.struck.is_empty());
 
     let alex = Before {
+        page: "alex",
         facts: &facts(&text),
         now: Now::Same,
     };
@@ -572,6 +573,7 @@ fn copies_that_differ() {
     };
     let known = facts(&was);
     let there = Before {
+        page: "acme",
         facts: &known,
         now: Now::Read,
     };
@@ -589,4 +591,102 @@ fn id_rubbed_out() {
     let (done, [page, _]) = both([&was, &acme], [Some(&now), Some(&acme)]);
     assert_eq!(page, was);
     assert!(done.struck.is_empty());
+}
+
+/// AC-6, R-16: a line that is still in the file where HyperMe does not read it is held, and not
+/// taken for deleted: in a block of code not closed yet, nested, in another kind of list, under a
+/// heading of the user's. Put back without its private mark, it has it again.
+#[test]
+fn still_in_the_file_is_not_deleted() {
+    let was = text().replace(" · told ^f8", " · told #private ^f8");
+    let line = CALLS.replace(" ^", " #private ^");
+    let acme = acme("- mine ^fddddddddd");
+    for now in [
+        was.replace("*mine*", "```\nnot closed yet"),
+        was.replace(&line, &format!("  {line}")),
+        was.replace(&line, &format!("\t{line}")),
+        was.replace("\n- ", "\n* "),
+        was.replace(&line, &line.replacen("- ", "1. ", 1)),
+        was.replace("## Now", "## Facts"),
+        was.replace(&format!("{line}\n"), "") + "\n## Notes\n" + &line + "\n",
+    ] {
+        let (done, [page, _]) = both([&was, &acme], [Some(&now), Some(&acme)]);
+        assert!(done.held.contains(&"f8d1x0m4rt".to_owned()), "{now}");
+        assert!(done.struck.is_empty() && page == now, "{now}");
+    }
+    let back = was.replace(" #private ^", " ^");
+    assert_eq!(settled(&facts(&was), &back), was);
+}
+
+/// AC-6, R-26: a line whose end was typed again is the same fact, by what is left of its id or by
+/// its place, and keeps its mark; nothing is struck.
+#[test]
+fn end_typed_again() {
+    let line = "- is on leave (2026-12-01) · told #private ^f8d1x0m4rt";
+    let was = text().replace(CALLS, line);
+    let acme = acme("- mine ^fddddddddd");
+    for (typed, want) in [
+        (
+            "- is on leave until May",
+            "- is on leave until May · told #private ^f8d1x0m4rt",
+        ),
+        ("- is on leave (2026-12-01) · told #private ^f8d1x", line),
+        ("- is on leave (2026-12-01) · told #private ^", line),
+        (
+            "- is off till May · told ^f8d",
+            "- is off till May · told #private ^f8d1x0m4rt",
+        ),
+        (
+            "- is on leave (2026-12-01) · told #private\u{a0}^f8d1x0m4rt",
+            line,
+        ),
+    ] {
+        let (done, [page, _]) = both(
+            [&was, &acme],
+            [Some(&was.replace(line, typed)), Some(&acme)],
+        );
+        assert_eq!(page, was.replace(line, want), "{typed}");
+        assert!(done.struck.is_empty(), "{typed}");
+    }
+    // Which of two new lines it was cannot be told: both are kept from others.
+    let two = was.replace(line, "- one thing\n- another");
+    assert_eq!(settled(&facts(&was), &two).matches("#private").count(), 2);
+}
+
+/// AC-7, R-14: a fact whose line is on the page twice leaves Now whole when it is struck or
+/// replaced.
+#[test]
+fn a_copy_does_not_stay_current() {
+    let text = text().replace(CALLS, &format!("{CALLS}\n- between ^fccccccccc\n{CALLS}"));
+    let fact = Fact::read(CALLS).unwrap();
+    let struck = after(&text, &strike(&fact, page(&text), TODAY, "c1", "").edits);
+    let (_, edits) = tell(
+        &new("b", FactKind::Preference),
+        Some(&fact),
+        page(&text),
+        TODAY,
+    );
+    for done in [&struck, &after(&text, &edits)] {
+        let now = page(done).current();
+        assert!(!now.iter().any(|f| f.id == fact.id), "{done}");
+        assert_eq!(done.matches("^f8d1x0m4rt").count(), 1, "{done}");
+    }
+}
+
+/// R-11: an end the user wrote stays, and what had not begun is not given one before its start.
+#[test]
+fn an_end_already_there_stays() {
+    for (dates, want) in [
+        ("2021 → 2024-02", "2021 → 2024-02"),
+        ("→ 2024-02", "→ 2024-02"),
+        ("2027-01-15", "2027-01-15"),
+        ("2027 →", "2027 →"),
+        ("2026-12", "2026-12 → 2026-12-23"),
+    ] {
+        let text = text().replace("2024-03 →", dates);
+        let old = page(&text).current().remove(0);
+        let (_, edits) = tell(&new("b", FactKind::Role), Some(&old), page(&text), TODAY);
+        let want = format!("#role ({want}) ^f3k9p2x7qa");
+        assert!(after(&text, &edits).contains(&want), "{dates}");
+    }
 }

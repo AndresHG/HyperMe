@@ -48,10 +48,9 @@ pub fn new_page(id: &str, kind: Kind, name: &str, email: Option<&str>) -> Option
 }
 
 /// `gone` becomes part of `keep`: its facts with their ids, its names, addresses and domains, and
-/// the user's own text under a heading that says where it was. Links to it keep working, since its
-/// name is now another name of `keep`. A key of the user's own in its header is not carried over;
-/// undoing the merge brings the page back whole. `None` when they are not two people or two
-/// companies, a header cannot be read, or both hold one fact in different words (R-16).
+/// the user's own text, title and header keys under a heading that says where they were. Links to it
+/// keep working, since its name is now another name of `keep`. `None` when they are not two people
+/// or two companies, a header cannot be read, or one fact is there in different words (R-16).
 pub fn merge(keep: Page<'_>, gone: Page<'_>, id: &str, at: &str) -> Option<Change> {
     let (to, from) = (page::header(keep.text).ok()?, page::header(gone.text).ok()?);
     let alike = to.kind == from.kind && to.id != from.id;
@@ -67,20 +66,23 @@ pub fn merge(keep: Page<'_>, gone: Page<'_>, id: &str, at: &str) -> Option<Chang
         }],
         ..Change::default()
     };
-    let there = page::facts(keep.text);
+    let mut there = page::facts(keep.text);
     for (fact, placed) in page::facts(gone.text) {
         match there.iter().find(|(id, _)| *id == fact) {
             Some((_, same)) if *same == placed => {}
             Some(_) => return None,
-            None => change.edits.push(PageEdit {
-                page: keep.id.into(),
-                path: keep.path.into(),
-                edit: LineEdit {
-                    fact,
-                    from: None,
-                    to: Some(placed),
-                },
-            }),
+            None => {
+                there.push((fact.clone(), placed.clone()));
+                change.edits.push(PageEdit {
+                    page: keep.id.into(),
+                    path: keep.path.into(),
+                    edit: LineEdit {
+                        fact,
+                        from: None,
+                        to: Some(placed),
+                    },
+                });
+            }
         }
     }
     let ending = page::ending(keep.text);
@@ -104,12 +106,14 @@ pub fn merge(keep: Page<'_>, gone: Page<'_>, id: &str, at: &str) -> Option<Chang
         ("email", |h| h.email.as_slice()),
         ("domain", |h| h.domain.as_slice()),
     ];
+    let title = page::title(gone.text).filter(|t| words(t) != words(&name(gone.path)));
     for (key, of) in keys {
         let mut all = of(&to).to_vec();
         let had = all.len();
         let mut new = of(&from).to_vec();
         if key == "aliases" {
             new.insert(0, name(gone.path));
+            new.extend(title.filter(|t| is_name(t)).map(str::to_owned));
         }
         for new in new {
             let same = |old: &String| match key {
@@ -123,10 +127,26 @@ pub fn merge(keep: Page<'_>, gone: Page<'_>, id: &str, at: &str) -> Option<Chang
         }
         if all.len() > had {
             let was = page::key(keep.text, key);
-            part(Part::Key(key.into()), was, list(key, &all, ending));
+            let mut now = list(key, &all, "");
+            // What the user noted beside it.
+            for (_, note) in was
+                .unwrap_or_default()
+                .lines()
+                .filter_map(|l| l.split_once('#'))
+            {
+                now += &format!(" # {}", note.trim());
+            }
+            part(Part::Key(key.into()), was, now + ending);
         }
     }
-    let own = page::own_text(gone.text);
+    let known = ["id", "type", "aliases", "email", "domain"];
+    let own = [
+        title.unwrap_or_default().to_owned(),
+        page::own_keys(gone.text, &known),
+        page::own_text(gone.text),
+    ];
+    let own = own.into_iter().filter(|text| !text.is_empty());
+    let own = own.collect::<Vec<_>>().join(&ending.repeat(2));
     if !own.is_empty() {
         let gap = if keep.text.ends_with('\n') {
             ""
@@ -138,6 +158,12 @@ pub fn merge(keep: Page<'_>, gone: Page<'_>, id: &str, at: &str) -> Option<Chang
         part(Part::End, None, text);
     }
     Some(change)
+}
+
+/// Whether a title can be what somebody is called, and is not a sentence.
+fn is_name(title: &str) -> bool {
+    let letters = |c: char| c.is_alphabetic() || matches!(c, ' ' | '-' | '\'' | '’' | '.' | '&');
+    title.split_whitespace().count() <= 4 && title.chars().all(letters)
 }
 
 /// `aliases: ["Alex", "Lexi"]`: quoted as JSON, which YAML reads too, so that no name is read

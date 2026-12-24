@@ -295,6 +295,15 @@ pub fn lines_of_facts(text: &str) -> Vec<(Option<String>, Placed)> {
     lines(text).iter().filter_map(line).collect()
 }
 
+/// Whether a fact's line is still in the file with words of its own, where it is not read as one.
+pub fn still_has(text: &str, id: &str) -> bool {
+    let mark = format!("^{id}");
+    text.lines().any(|line| {
+        let words = line.split_once(&mark).map(|(words, _)| words);
+        words.is_some_and(|w| w.contains(char::is_alphanumeric))
+    })
+}
+
 /// Applies one edit to a page's text. The header must be readable (R-4).
 pub fn apply(text: &str, edit: &LineEdit) -> Result<Applied, BrokenHeader> {
     header(text)?;
@@ -314,7 +323,7 @@ pub fn apply(text: &str, edit: &LineEdit) -> Result<Applied, BrokenHeader> {
     let done = match &edit.to {
         // With a copy of the old line still there, the edit is that copy's.
         Some(to) => {
-            let copy = |from: &Placed| typed.is_none() && from.section == to.section && from != to;
+            let copy = |from: &Placed| typed.is_none() && from != to;
             there.clone().any(|l| is(l, to))
                 && !edit
                     .from
@@ -342,13 +351,19 @@ pub fn apply(text: &str, edit: &LineEdit) -> Result<Applied, BrokenHeader> {
             splice(text, old.start, words, &to.line)
         }
         (old, to) => {
-            let cut = match old {
-                Some(old) => splice(text, old.start, old.text.len(), ""),
-                None => text.to_owned(),
+            // With every copy of it there: a fact that leaves Now is not current in another line.
+            let copies = |l: &&Line<'_>| match (old, &edit.from) {
+                (Some(old), _) if old.start == l.start => true,
+                (Some(_), Some(from)) => typed.is_none() && is(l, from),
+                _ => false,
             };
+            let mut cut = text.to_owned();
+            for line in all.iter().rev().filter(copies) {
+                cut = splice(&cut, line.start, line.text.len(), "");
+            }
             match to {
-                Some(to) => insert(&cut, to, ending),
-                None => cut,
+                Some(to) if !lines(&cut).iter().any(|l| is(l, to)) => insert(&cut, to, ending),
+                _ => cut,
             }
         }
     };
@@ -424,6 +439,29 @@ pub fn apply_part(text: &str, edit: &PartEdit) -> Result<Applied, BrokenHeader> 
         return Ok(Applied::Hidden);
     }
     Ok(Applied::Changed(new))
+}
+
+/// The page's title: its first heading of the first level.
+pub fn title(text: &str) -> Option<&str> {
+    let all = lines(text);
+    let heads = all.iter().filter(|l| l.heading);
+    let mut titles = heads.filter_map(|l| heading(l.text));
+    titles
+        .find(|(level, _)| *level == 1)
+        .map(|(_, title)| title)
+}
+
+/// The lines of a header without those of the keys in `known`, but for the ones with a comment.
+pub fn own_keys(text: &str, known: &[&str]) -> String {
+    let Some((inside, _)) = split_header(text) else {
+        return String::new();
+    };
+    let known: Vec<_> = known.iter().filter_map(|name| key(text, name)).collect();
+    let mut own = inside.to_owned();
+    for lines in known.iter().filter(|lines| !lines.contains('#')) {
+        own = own.replacen(lines, "", 1);
+    }
+    own.trim_end().to_owned()
 }
 
 /// What is on a page besides its header, its title, its facts and the headings of its two parts: the

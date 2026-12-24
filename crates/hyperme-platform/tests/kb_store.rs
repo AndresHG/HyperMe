@@ -842,3 +842,51 @@ fn this_mac_takes_over() {
     std::fs::remove_dir_all(root.join(".hyperme")).unwrap();
     assert!(matches!(store.take_over(), Err(StoreError::NoFolder)));
 }
+
+/// AC-1, AC-10: when a page a merge's undo brings back cannot be written, its facts stay where they
+/// are.
+#[test]
+fn an_undo_without_its_page_moves_nothing() {
+    let (root, merged) = twins("undo-theirs");
+    let mut store = KnowledgeStore::new(&root, "this-mac");
+    store.commit(&merged).unwrap();
+    let one = store.read(ALEX).unwrap();
+    let disk = Stops {
+        left: 1,
+        part: None,
+    };
+    let ended = KnowledgeStore::with_disk(&root, "this-mac", disk).commit(&undo(&merged, "c2", ""));
+    assert!(matches!(ended, Err(StoreError::Unfinished(_))), "{ended:?}");
+    std::fs::write(root.join(TWIN), page("other", "person", "- theirs")).unwrap();
+    let done = store.recover().unwrap().unwrap();
+    assert_eq!(done.left, [TWIN, ALEX]);
+    assert_eq!(store.read(ALEX).unwrap(), one);
+}
+
+/// R-4, R-7: a page file duplicated in Finder has the same id: a line typed in each is saved in
+/// each, and a merge waits until there is one.
+#[test]
+fn a_duplicated_page_file() {
+    let (root, merged) = twins("duplicated");
+    let copy = "people/A copy.md";
+    let mut store = KnowledgeStore::new(&root, "this-mac");
+    let twin = store.read(TWIN).unwrap();
+    std::fs::write(root.join(copy), &twin).unwrap();
+    assert!(matches!(store.commit(&merged), Err(StoreError::IdTaken(p)) if p == copy));
+
+    std::fs::write(root.join(TWIN), twin.clone() + "\n## Now\n- one\n").unwrap();
+    std::fs::write(root.join(copy), twin + "\n## Now\n- two\n").unwrap();
+    let typed =
+        |path, line: &str, id: &str| edit("a", path, id, now(line), now(&format!("{line} ^{id}")));
+    let both = Change {
+        id: "c1".into(),
+        edits: vec![
+            typed(TWIN, "- one", "fnew000001"),
+            typed(copy, "- two", "fnew000002"),
+        ],
+        ..Change::default()
+    };
+    assert!(store.commit(&both).unwrap().left.is_empty());
+    assert!(store.read(TWIN).unwrap().contains("- one ^fnew000001"));
+    assert!(store.read(copy).unwrap().contains("- two ^fnew000002"));
+}

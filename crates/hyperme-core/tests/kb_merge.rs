@@ -198,3 +198,48 @@ fn nothing_new_without_a_yes() {
     let back = undo(&told, "c2", "");
     assert!(back.new_pages.is_empty() && back.gone_pages.is_empty());
 }
+
+/// AC-10: nothing the user wrote is dropped without a trace: a title of its own, their own keys and
+/// the comments beside the ones that change.
+#[test]
+fn merge_keeps_what_is_beside() {
+    let alex = ALEX.replace("aliases: [Lexi]", "aliases: [Lexi] # since school");
+    let a = A.replace("# A. Example", "# Alexandra Example").replace(
+        "email: ALEX@acme.example",
+        "email: old@acme.example # do not use\nbirthday: 3 May",
+    );
+    let on = |id, path, text| Page { id, path, text };
+    let keep = on("alex", "people/Alex Example.md", alex.as_str());
+    let change = merge(keep, on("a", "people/A. Example.md", &a), "c1", "").unwrap();
+    let one = after(&alex, &change);
+    for kept in [
+        "since school",
+        "do not use",
+        "birthday: 3 May",
+        "Alexandra Example",
+    ] {
+        assert!(one.contains(kept), "{kept}: {one}");
+    }
+    let head = header(&one).unwrap();
+    assert_eq!(
+        head.aliases.as_slice(),
+        ["Lexi", "A. Example", "Alexandra Example"]
+    );
+    assert_eq!(after(&one, &undo(&change, "c2", "")), alex);
+
+    // A title that is a sentence is text, not a name.
+    let said = a.replace(
+        "# Alexandra Example",
+        "# Alexandra, whom I met in Lisbon in 2019",
+    );
+    let change = merge(keep, on("a", "people/A. Example.md", &said), "c1", "").unwrap();
+    let one = after(&alex, &change);
+    assert_eq!(header(&one).unwrap().aliases.as_slice().len(), 2);
+    assert!(one.contains("whom I met in Lisbon in 2019"));
+    // One id twice with different words has to be settled first (R-16).
+    let twice = A.replace("## History\n", "## History\n- something else ^fccccccccc\n");
+    assert_eq!(
+        merge(keep, on("a", "people/A. Example.md", &twice), "c1", ""),
+        None
+    );
+}

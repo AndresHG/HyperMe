@@ -417,22 +417,28 @@ impl<D: Disk> KnowledgeStore<D> {
         for gone in &change.gone_pages {
             let id = page::header(&gone.text).map(|h| h.id);
             let id = id.map_err(|_| StoreError::BrokenHeader(gone.path.clone()))?;
-            if self.by_id(&id)?.is_none_or(|(_, text)| text != gone.text) {
+            let (path, text) = self.find(&id, &gone.path)?;
+            if text != gone.text {
                 return Err(StoreError::ChangedMeanwhile(gone.path.clone()));
+            }
+            // A copy of the file would still hold it all, and its undo would be refused.
+            if let Some((copy, _)) = self.by_id_but(&id, Some(&path))? {
+                return Err(StoreError::IdTaken(copy));
             }
         }
         // Each page as all its edits leave it, so two edits of one page are checked in order.
-        let mut texts: Vec<(&str, String)> = Vec::new();
+        let mut texts: Vec<(String, String)> = Vec::new();
         for edit in edits(change) {
             let new = change.new_pages.iter().find(|n| n.path == edit.path());
-            let at = match texts.iter().position(|(page, _)| *page == edit.page()) {
+            // Known by its file: one duplicated by hand has the same id.
+            let (file, text) = match new {
+                Some(new) => (new.path.clone(), new.text.clone()),
+                None => self.find(edit.page(), edit.path())?,
+            };
+            let at = match texts.iter().position(|(known, _)| *known == file) {
                 Some(at) => at,
                 None => {
-                    let text = match new {
-                        Some(new) => new.text.clone(),
-                        None => self.find(edit)?.1,
-                    };
-                    texts.push((edit.page(), text));
+                    texts.push((file, text));
                     texts.len() - 1
                 }
             };
@@ -461,8 +467,14 @@ impl<D: Disk> KnowledgeStore<D> {
             let wrote = self.write_new(new).map_err(open)?;
             done.note(&new.path, wrote);
         }
+        // Without the page an undo brings back, its facts stay on the page they are on.
+        let homeless = change.undoes.is_some() && !done.left.is_empty();
         for edit in edits(change) {
-            let wrote = self.write_edit(edit).map_err(open)?;
+            let wrote = if homeless {
+                Wrote::Left
+            } else {
+                self.write_edit(edit).map_err(open)?
+            };
             done.note(edit.path(), wrote);
         }
         // Last: what could not be written elsewhere is still on the page.
@@ -506,8 +518,11 @@ impl<D: Disk> KnowledgeStore<D> {
         let id = page::header(&gone.text)
             .map_err(|_| StoreError::BrokenLog)?
             .id;
-        let Some((path, text)) = self.by_id(&id)? else {
-            return Ok(Wrote::Already);
+        let (path, text) = match self.find(&id, &gone.path) {
+            Ok(found) => found,
+            Err(StoreError::Missing(_)) => return Ok(Wrote::Already),
+            Err(StoreError::BrokenHeader(_)) => return Ok(Wrote::Left),
+            Err(e) => return Err(e),
         };
         let Ok(file) = self.checked(&path) else {
             return Ok(Wrote::Left);
@@ -527,7 +542,7 @@ impl<D: Disk> KnowledgeStore<D> {
 
     fn write_edit(&mut self, edit: Edit<'_>) -> Result<Wrote, StoreError> {
         loop {
-            let (path, text) = match self.find(edit) {
+            let (path, text) = match self.find(edit.page(), edit.path()) {
                 Ok(found) => found,
                 Err(StoreError::Missing(_) | StoreError::BrokenHeader(_)) => {
                     return Ok(Wrote::Left);
@@ -554,14 +569,14 @@ impl<D: Disk> KnowledgeStore<D> {
         }
     }
 
-    /// The page an edit is for, where it is now, with its text: by its path, and when that is not
+    /// A page where it is now, with its text: by the path it was last seen at, and when that is not
     /// it any more, by the id in its header (R-7).
-    fn find(&self, edit: Edit<'_>) -> Result<(String, String), StoreError> {
+    fn find(&self, id: &str, at: &str) -> Result<(String, String), StoreError> {
         let mut broken = false;
-        match self.read(edit.path()) {
+        match self.read(at) {
             Ok(text) => match page::header(&text) {
-                Ok(header) if header.id == edit.page() => {
-                    return Ok((edit.path().to_owned(), text));
+                Ok(header) if header.id == id => {
+                    return Ok((at.to_owned(), text));
                 }
                 Ok(_) => {}
                 Err(_) => broken = true,
@@ -571,20 +586,30 @@ impl<D: Disk> KnowledgeStore<D> {
             Err(StoreError::BrokenHeader(_)) => broken = true,
             Err(e) => return Err(e),
         }
-        if let Some(found) = self.by_id(edit.page())? {
+        if let Some(found) = self.by_id(id)? {
             return Ok(found);
         }
         Err(if broken {
-            StoreError::BrokenHeader(edit.path().to_owned())
+            StoreError::BrokenHeader(at.to_owned())
         } else {
-            StoreError::Missing(edit.path().to_owned())
+            StoreError::Missing(at.to_owned())
         })
     }
 
     /// The page with this id in its header, and its text.
     fn by_id(&self, id: &str) -> Result<Option<(String, String)>, StoreError> {
+        self.by_id_but(id, None)
+    }
+
+    /// The same, passing over the page at `but`.
+    fn by_id_but(
+        &self,
+        id: &str,
+        but: Option<&str>,
+    ) -> Result<Option<(String, String)>, StoreError> {
         for path in self.pages()? {
-            if let Ok(text) = self.read(&path)
+            if Some(path.as_str()) != but
+                && let Ok(text) = self.read(&path)
                 && page::header(&text).is_ok_and(|h| h.id == id)
             {
                 return Ok(Some((path, text)));
