@@ -1546,8 +1546,8 @@ fn show_when(app: &AppHandle, view: View, may: impl FnOnce(&Shared) -> bool) -> 
         let shown_parks = (view.kind == crate::sheet_panel::KIND).then_some(true);
         let dropped = take_step(app, &mut shared, shown_parks);
         let unfinished = card_replaced(&mut shared);
-        // An answer still streaming stops with its card (the agent's ends in Chat), under this lock, so it can never stop
-        // an answer whose card shows after it (review of PR 338; #596).
+        // An answer still streaming stops with its card (the agent's ends in Chat), under this
+        // lock, so it can never stop an answer whose card shows after it (review of PR 338; #596).
         if unfinished {
             crate::chats::replace_card_answer();
         }

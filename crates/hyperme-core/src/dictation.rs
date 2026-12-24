@@ -1870,9 +1870,10 @@ async fn ask_question<H: History>(
         work_it_out,
     };
     let handler = Arc::clone(&questions.handler);
-    let mut asking = Box::pin(async move {
-        tokio::time::timeout(questions::BACKSTOP, handler.ask(question)).await
-    });
+    let mut asking =
+        Box::pin(
+            async move { tokio::time::timeout(questions::BACKSTOP, handler.ask(question)).await },
+        );
     // `None`: the question is kept and its answer goes on without the engine. The handler says
     // so while it is polled, so looking after each poll misses nothing.
     let asked = wait(
