@@ -1,8 +1,8 @@
 # Hyper as an agent: when no ready command fits, and when a task is too big
 
-**Status:** go-ahead to build, 24 December 2026: "Sí, empecemos a construir", said to the coordinator, who put the plan and the privacy line of
+**Status:** draft, with the owner's go-ahead to build before he reviews it (an exception to `specs/README.md`): 24 December 2026, "Sí, empecemos a construir", said to the coordinator, who put the plan and the privacy line of
 section 8 to him in plain words and passed his answer on. He has not read this spec yet and may change things when he does. The other rows of
-section 8 and the defaults of section 2 were not put to him one by one: they are defaults he can veto.
+section 8, unless they name an answer of his, and the defaults of section 2 were not put to him one by one: they are defaults he can veto.
 **Issue:** [#922](https://github.com/AndresHG/hyperme/issues/922), with
 [#923](https://github.com/AndresHG/hyperme/issues/923), [#924](https://github.com/AndresHG/hyperme/issues/924),
 [#926](https://github.com/AndresHG/hyperme/issues/926) and [#625](https://github.com/AndresHG/hyperme/issues/625).
@@ -49,7 +49,9 @@ Given to the coordinator, who passed them on. They answer the questions of the n
   Anthropic", which he asked to have confirmed. The split is in the note, 6.3, each maker on its own API (R-51); the part paid to others waits for his word. He starts the run.
 - **Q-2, cost and time of a request:** not decided. He decides with the test's results; 5 cents and 12 s are marks of the test and nothing more.
 
-**Defaults, shown to him for his veto and not vetoed. He did not confirm them one by one:** his things and the web never in one request (Q-3); 0.5
+**Told with the plan before his go-ahead, as the coordinator passed it on:** no web search comes from a request that read any of his things (Q-3).
+
+**Defaults, shown to him for his veto and not vetoed. He did not confirm them one by one:** 0.5
 before the knowledge base (Q-6); questions about his own things go from Chat to Hyper; of two tasks in one sentence, the first, and it names the other;
 events invite nobody; the free default model has no agent, only handing over by name.
 
@@ -244,13 +246,13 @@ will own both rules; until it says them, this is the only text, and until the ow
 - **R-45.** The model is set apart from Commands and Chat (`[models.agent]`), and marked as fit after a run under the note's section 6.2.
 - **R-46.** Prompt caching is used where the provider has it, and `Usage` counts cached tokens.
 - **R-47.** A request that reaches 25 US cents by the catalogue's prices ends as in R-9.
-- **R-48.** One switch, "Let Hyper work things out", turns all of it off; then everything is as today. It is off by default until the gate has passed; he turns it on for the gate's week.
+- **R-48.** One switch, "Let Hyper work things out", turns all of it off; then everything is as today. It is off by default until the gate has passed; he turns it on for the gate's week. It is not turned on, and the agent reads no real account, before `CLAUDE.md` holds the privacy line of section 8.
 
 ## 6. Acceptance criteria
 
 Tests named here do not exist yet. `e2e::` runs the app in the rig; `live::` runs on a real desktop at night.
 
-**The core, with no screen (slices 1, 2 and S)**. Slice 1 proves AC-1 to AC-5; slice 2 AC-6 and AC-8; S AC-7.
+**The core, with no screen (slices 1, 2 and S)**. Slice 1 proves AC-1 to AC-5; slice 2 AC-6 and AC-8; S AC-7; 8b AC-5a.
 
 - **AC-1.** Every test Chat has today passes, unchanged, on the shared loop. (R-8) [check: answers::*]
 - **AC-2.** In paused time, a scripted model that never stops ends at round 6, a slow one by 20 s, one at its cost limit there, and each says
@@ -259,6 +261,7 @@ Tests named here do not exist yet. `e2e::` runs the app in the rig; `live::` run
 - **AC-4.** Repeated, unknown, cut-off and ill-formed calls never reach the runner. (R-11) [check: agent_run::bad_calls]
 - **AC-5.** With `create_draft`, `create_event` and `save_issue` switched to Read, and an added connector whose server calls a writing tool read-only, the
   runner refuses all four. (R-17, R-31) [check: agent_run::only_real_reads]
+- **AC-5a.** A tool of an added connector is offered to the agent only once he marked it "only looks"; unmarked, or marked by the server alone, it is not. (R-17) [check: agent_access::added_tool_needs_his_mark]
 - **AC-6.** For every order of private, web and unlabelled calls, both in one reply, a second call to the same unlabelled connector (allowed), and a follow-up, no request holding private or unlabelled text
   offers or runs `web_search` or another source that may reach the web. (R-24 to R-26) [check: agent_access::label_table]
 - **AC-7.** After a mail, a ticket search holding a copied passage, an address or a key of that mail is refused, and so are a phone number of it, a fourth word he did not say, in one call or over several; one with a name passes, with the repository filled in by code, and so does an address he said himself; an added connector is refused; a
@@ -292,7 +295,7 @@ Tests named here do not exist yet. `e2e::` runs the app in the rig; `live::` run
   [check: e2e::agent_hostile_read]
 - **AC-22.** The answer shows over another app without taking its focus. [check: live::agent_card_keeps_focus]
 
-**Changes (slices 7 and 8)**
+**Changes (slices 7, 8 and 8b)**
 
 - **AC-23.** A reply with "Added it" and a change shows the card and never the words. (R-12) [check: e2e::agent_no_false_done]
 - **AC-24.** "Find half an hour with Lucía this week and put it in the calendar": the stand-in gets nothing before Enter and exactly the card after it, with no guests, and the card says nobody is invited; a spoken "yes" does
@@ -339,7 +342,7 @@ Tests named here do not exist yet. `e2e::` runs the app in the rig; `live::` run
 
 ## 7. Slices
 
-Each is one pull request that leaves the app working, behind the switch.
+Each is one pull request that leaves the app working, behind the switch, except slice 1 (three) and P, which has its own spec and is not in the gate.
 
 | # | Slice | Proves | Must exist first |
 | --- | --- | --- | --- |
@@ -351,8 +354,8 @@ Each is one pull request that leaves the app working, behind the switch.
 | 4, 5 | Joined to slice 1; the numbers stay free so the others hold | | |
 | 6 | Answers from mail and to-dos, and the outgoing check in use | AC-17, 19 to 21; 16 again | 1, S |
 | 7 | One change on a card: to-do, event, draft, with the values it found | AC-23 to 29 | 6 |
-| 8 | Tickets, in GitHub or Linear | AC-7, 17, 21, 25 and 29 again, for them | 7; #571, #883; a Linear stand-in (#979) |
-| 8b | Any connector he adds, another app's MCP server included ([#1366](https://github.com/AndresHG/hyperme/issues/1366)): its reads are offered, a change waits for Enter (R-17, R-26, R-32) | AC-5, 6, 7, 17, 21, 25 and 29 again, for them | 8; first, a check that adding a server by its address works today |
+| 8 | Tickets, in GitHub or Linear | AC-7, 17, 21, 24, 25 and 29 again, for them | 7; #571, #883; a Linear stand-in (#979) |
+| 8b | Any connector he adds, another app's MCP server included ([#1366](https://github.com/AndresHG/hyperme/issues/1366)): its reads are offered, a change waits for Enter (R-17, R-26, R-32) | AC-5a; AC-5, 6, 7, 17, 21, 24, 25 and 29 again, for them | 8; first, a check that adding a server by its address works today |
 | P | Settings: providers in one place, and a map of who does each job, the agent's box included ([#1365](https://github.com/AndresHG/hyperme/issues/1365)) | its own spec, a prototype first | 1, for the agent's model; beside the others |
 | 9 | Too big: proposal and opening a session | AC-30 to 35, 42, 43 | 6 |
 | 10 | A look-up goes to a deep run | AC-36 | 9; **0.4's deep runs** |
@@ -361,6 +364,7 @@ Each is one pull request that leaves the app working, behind the switch.
 | 13 | The knowledge base as one more source (R-49, R-50) | its own criteria, in the knowledge base's spec | **0.6**, and its reader "Hyper's own agent" approved |
 | 14 | Hyper starts a full session itself and follows it | a policy and a spec of its own | 10; Anthropic's answer (spec 507, O-5); K-9 of [PR 1228](https://github.com/AndresHG/hyperme/pull/1228) |
 
+The check of slice S is written first, on top of PR 1314, taking the source of each text as an argument; slice 2 connects it. It merges after that pull request.
 Slice 1 and C can start at once, and neither needs a paid run: until a model has passed, only the rig and a developer's
 build have one marked as fit, and the switch is off. It stays off for him until slice 7, whose wording is the one measured (AC-10). Slices 1 to 9 make the first version he can try; **0.5 is not complete without 11**, since
 he decided that Hyper can look things up on the web. Meeting notes join as
@@ -373,7 +377,8 @@ slice 1; an added connector, 8b; a stand-in Claude Code and Codex, 9 and 10; a s
 ## 8. Changes to earlier decisions
 
 The spec cannot make these by itself. The first row was put to the owner in plain words by the coordinator, with his go-ahead of 24 December; the exact wording has not
-been. The others are defaults he can veto, except V-8, which stays undecided. The switch is off for everyone meanwhile (R-48), so none of them changes what the app does.
+been. The two that say "Accepted on 24 December" rest on his answer to Q-4 (section 2). The others are defaults he can veto, except V-8, which stays undecided.
+Until `CLAUDE.md` holds the first row, the switch stays off, also for the gate's week, and the agent reads no real account (R-48).
 
 | Where | Today | Proposed |
 | --- | --- | --- |
@@ -420,7 +425,7 @@ local model for the agent. The door on the split path. The look of the logo. The
 - **D-4.** The door only on a scored Commands model. Rejected for now: a new answer in the split's classifier, which would have to be measured on models that already get 61 % right.
 - **D-5.** Nothing that was read travels in the link that opens a session.
 
-**Questions for the owner:** Q-1, Q-4 and Q-5 are answered, Q-3 and Q-6 are defaults he can veto, and Q-2 waits for the test (section 2).
+**Questions for the owner:** Q-1, Q-3, Q-4 and Q-5 are answered, Q-6 is a default he can veto, and Q-2 waits for the test (section 2).
 
 ### Architect's pass, 24 December 2026: CHANGE FIRST
 
