@@ -2,18 +2,107 @@
 
 Spec [1293](../../specs/1293-meetings/spec.md), AC-1. Tasks 0.1 to 0.11 in [tasks.md](../../specs/1293-meetings/tasks.md). Everything heard here is invented speech by macOS voices.
 
-@@SUMMARY@@
+**In short.** Nothing found stops meetings from being built as the spec says. Three things change: the recognizer, and not a detector, is what hears that somebody speaks; a refusal of system sound has to be noticed by its silence; and the notes cannot be made on this Mac with the model tried.
+
+| The choice | By the rule already written | State |
+| --- | --- | --- |
+| Capture in the app or in a helper | **In the app.** Neither a refusal nor an unanswered question harmed the microphone of the same program | Waits for key-down with a meeting open, on his Mac |
+| The same call or another | **It always asks**, in a browser: a page that lets go of the microphone at a mute looks the same as one that hung up | Native apps wait for O-3 |
+| File format | **AAC at 32 kbps** | Settled |
+| Who hears speech | **Apple's recognizer**: 3 words or more in 10 seconds, confidence 0.6 or more | Settled |
+| The hour's budget | **15% of a core and 400 MB hold**: 5.1% and 223 MB, without capture and window | The memory rule at minute 60 needs a new wording, the owner's |
+
+| Test | Answer |
+| --- | --- |
+| T-2 | The hour from files, below. Key-down and capture's cost are left |
+| T-3, T-6, T-10, T-11, T-12 | Below, complete |
+| T-4 | Left: real Bluetooth |
+| T-5 | Browsers below, on a page of ours; real call apps are left |
+| T-7 | From files, below; the real room's level is left |
+| T-8 | Below, but for another user's session and a real lid |
 
 ## Where it ran
 
 | Place | Machine | What |
 | --- | --- | --- |
-| Hosted Mac | GitHub's `macos-26` runner, macOS 26.7.3, two virtual sound devices | Permissions, the witness, browsers, updates, breaks |
+| Hosted Mac, four runs | GitHub's `macos-26` runner, macOS 26.7.3, two virtual sound devices | Permissions, the witness, browsers, updates, breaks |
 | Owner's Mac, from files | MacBook Pro M1 Pro, 16 GB, macOS 26.6.2, load average 40 or more from other builds | Recognizer, file format, what hears speech, the hour, the echo. No microphone, no window, no question from macOS |
 
 The network is not part of any number.
 
-@@HOSTED@@
+## What a hosted Mac can prove (T-10)
+
+| Piece | There? |
+| --- | --- |
+| Apple's recognizer and its two models | **No.** `SpeechTranscriber` says it is not available, and the install is refused. Checks that need it use the fake recognizer or the owner's Mac |
+| System sound allowed or refused by a written record | Yes |
+| macOS's own questions, seen and pressed by a script | Yes, one at a time: an unanswered one stays in front of the next, even after its program has ended |
+| Two sounds kept apart | Yes, with two virtual devices: what the Mac plays and the microphone. The two sides came in together for 20 seconds with no gap |
+
+One thing slice 1 needs: when the output device also has a microphone (a headset), its own sound comes first in what the tap's device delivers, and the tap's is the last buffer.
+
+## Who is in a call, from outside (0.2)
+
+A program with no permission at all sees, for every app, whether it uses the microphone and whether it plays sound, our own recorder and its tap included. macOS's notices arrive for both, on the process's list of devices (`pdv#`) and its output (`pir?`).
+**The notice named for the microphone never came by itself**; it has to be read again when the devices' one arrives. In the second run, every one of the 50 changes that a reading every 100 ms saw had its notice, the latest 0.1 s after the reading.
+
+| What the page did | Chrome | Firefox |
+| --- | --- | --- |
+| Opened the microphone and played the other side | Seen at once, as `com.google.Chrome.helper` | Seen within 1.2 s, as `org.mozilla.firefox` |
+| Muted, keeping the microphone | Nothing changes | Nothing changes |
+| Muted, letting it go | Seen in 0.1 s, the same as hanging up | The same |
+| Hung up, with music in another tab | Microphone free in 0.1 s; still "plays sound" | The same |
+| Changed the microphone's state | Its sound stops for 0.1 s and comes back | The same, up to 1.4 s |
+
+Safari is not in the table: it asks inside its own window, and neither a click nor a key sent by a script pressed Allow, in three runs. Its call is left for the owner's Mac (0.10).
+
+So the end of a call in a browser is the microphone, never the sound; and a page that lets go of it at a mute cannot be told from one that hung up: R-14's question stays.
+
+## System sound: allowed, refused, no answer (T-3)
+
+| State | What the program gets | The microphone in the same program |
+| --- | --- | --- |
+| Allowed | The other side, from the first 0.1 s | Whole |
+| Refused | **No error at any step. Frames of pure zeros** | Whole |
+| No answer | The start call waits. When the question was left alone it came back after 90 s saying all was well, and no frame ever arrived | Whole, 103 s with no gap |
+
+"I only hear you" (6.5) must therefore come from the sound itself: the call app plays, and what arrives is zeros or nothing.
+
+**Does an open question hold up a dictation?** It depends on which question.
+
+| On screen, unanswered | Who opens the microphone, already allowed | Open after |
+| --- | --- | --- |
+| "…would like access to record your system audio" | Another program | 0.3 s, as with no question |
+| The same | The program that asked, 5 s later | 0.3 s (three runs of each: none over 0.4 s) |
+| "…would like to access the Microphone", from any program | Another program | **26 s, when the question was closed** (the same in three runs) |
+
+So the question meetings bring does no harm to dictation. The microphone's question, from any app, stops every other app's microphone until somebody answers. HyperMe cannot prevent that, but a dictation begun then should say why it waits; that is dictation's work, not this spec's.
+
+## After an update (T-6)
+
+Allowed by pressing macOS's own question.
+
+| Build | Does macOS ask? | Sound |
+| --- | --- | --- |
+| 1.0, signed with HyperMe's local identity | Yes, and Allow was pressed | Yes |
+| 1.1, the same identity | No | Yes, from the first second |
+| 1.2, another signature | Yes, although the old permission was still in the records | None |
+
+An update signed as today asks nothing. If the signing identity ever changes, every user is asked again.
+
+## Recordings that break (T-8)
+
+| What happened | The microphone | System sound | On disk |
+| --- | --- | --- | --- |
+| Killed, or asked to stop, after 13 s | Ends with the program | The same | All that was captured. Only the length in the header says zero, which dictation's repair already mends |
+| The output changes to another device, and back | **macOS stops it.** Opened again at once by the tool, it has sound within 2 s | Goes on, no gap | |
+| The sound service restarts and the output device is gone | macOS stops it twice; opened again both times, and no frame ever comes | No frames, and no error | What there was before |
+| The screen is locked | Goes on | Goes on | Everything |
+| Another user's session | Not built | | |
+
+- The recording must listen for the microphone's stop and open it again, on any change of the *output* too. Without that, in the second run, the microphone stayed dead and nothing said so.
+- "Opened again" is not "working": after the service restarted, only the lack of frames told. So 6.5's "one side stops" is judged by frames that arrive, and both sides are then built anew.
+- macOS does not stop a recording when the screen locks. Closing at a lock (R-12) is all HyperMe's own work, and needs its own test.
 
 ## File format (T-11)
 
@@ -27,7 +116,7 @@ Read by Apple's recognizer from raw sound and from AAC at 32 kbps, which is 13% 
 | English, 4 invented calls, the same | 15.6% | 15.8% | +0.2 points; single calls +0.4, +0.5, -0.3, +0.1 |
 
 **AAC at 32 kbps stays**: the mean is inside the mark in all four rows, but not every single Spanish call is. It costs less than it looks, since the text is made from the raw sound and the small file is only read again if the user changes the language.
-At 48 kbps Spanish was no better (16.9%). A lossless file (Apple Lossless or FLAC) would be 140 MB an hour for both sides against 30.
+At 48 kbps neither language was better (16.9% and 16.0%), and macOS refuses 64 kbps for this sound. A lossless file (Apple Lossless or FLAC) would be 140 MB an hour for both sides against 30.
 
 ## Who hears that somebody speaks (T-12)
 
@@ -117,4 +206,17 @@ Groq's free plan takes 8,000 tokens a minute, 200,000 a day and 100 requests a d
 
 ## What is left, and where
 
-@@LEFT@@
+**On a hosted Mac:** another user's session (T-8) was not built. The spec closes a meeting then, as it does on a lock, and slice 1's live check has to prove it.
+
+**On the owner's Mac.** Slice 0 planned about 20 minutes of his and 3 hours of his Mac. What the files and the hosted Mac answered brings the second down to under an hour.
+
+| What | Before | Now | Why it cannot be done elsewhere |
+| --- | --- | --- | --- |
+| Key-down with a meeting open and without, and what capture costs (0.8) | 2 hours and a bit, Mac alone | 15 minutes, Mac alone, microphone open, no sound kept | Needs his Mac's real microphone and the recognizer together. The hour itself is measured above |
+| The battery for an hour (0.8, O-5) | 1 hour of those, and 1 minute of his | Proposed: leave it to slice 1's first real use | It has no limit in the spec, and 5% of a core will not decide anything |
+| How loud the echo of his speakers is (0.9) | 10 minutes, empty room | 3 minutes, empty room | One number is missing: the level. What each level does is above |
+| Google Meet in Chrome and Safari with the project's test account (0.10) | 30 minutes, Mac alone | The same. Somebody allows the microphone in Safari once, in O-1 | A real call page, and Safari's own question |
+| Allow the test tool (O-1) | 2 minutes of his | The same | A first permission on his Mac |
+| Bluetooth headset (O-2) | 4 minutes of his | The same | Real Bluetooth |
+| Teams, Slack, FaceTime and WhatsApp, those he uses (O-3) | 12 minutes of his at most | The same, and 3 more for Zoom | His accounts. Zoom has a page for a test call; whether it needs an account or asks to accept terms could not be read from outside |
+| Lid closed and opened (O-4) | 2 minutes of his | The same | A real lid |

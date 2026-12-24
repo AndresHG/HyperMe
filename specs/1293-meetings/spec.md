@@ -227,6 +227,7 @@ transaction. Sound in `meetings/<id>/`, outside the knowledge folder.
 
 **In the app or in a helper?** In the app by default: it cannot outlive the app, and there is one permission and one thing to sign. The rule, written before the test: capture moves to a helper process, alive only during a meeting,
 if T-3 shows that an unanswered or refused prompt harms the microphone of the same process, or if T-2 shows key-down over its margin (section 8). The trait is the same either way.
+**After slice 0:** neither harmed the microphone, and a dictation beside the open question starts in 0.3 s, so it stays in the app unless key-down, still to be measured, goes over its margin.
 
 ### 6.2 From sound to text
 
@@ -256,9 +257,9 @@ While recording: raw 16 kHz, one file per side, with the WAV writer and the repa
 
 | What fails | What the user sees |
 | --- | --- |
-| System sound is refused | "I only hear you" on the sign within 10 s of the call app playing sound, and the way to System Settings. The microphone goes on |
+| System sound is refused, which macOS never says: no error, only zeros, or no frames while its question is open | "I only hear you" on the sign within 10 s of the call app playing sound, and the way to System Settings. The microphone goes on |
 | The microphone is refused | The card says so and does not start |
-| One side stops in the middle | The sign says which. HyperMe opens it again; the gap is noted on the page. A device change is never the end of a meeting |
+| One side stops in the middle, told by frames that no longer arrive and not by an error; macOS itself stops the microphone whenever a sound device changes | The sign says which. HyperMe opens it again; the gap is noted on the page. A device change is never the end of a meeting |
 | `CallSense` cannot read | No card by itself; starting by hand still works, and HyperMe asks every 10 minutes (R-12) |
 | A crash or power cut | At the next launch the meeting is there up to the last seconds, closed, and its steps run |
 | The disk is full | It stops and keeps what it has |

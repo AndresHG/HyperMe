@@ -25,16 +25,18 @@ and a summary made by the user's own agent ([deep-runs-agents.md](deep-runs-agen
   independent reviews, and its proof comes from outside the app, not from our own state.
 - Tests use invented speech. Real meetings follow section 11 of the spec: only on the owner's Mac, no provider but Anthropic, totals only in public.
 - The sound never leaves the Mac, in any setting.
+- macOS does not say that system sound was refused, that a side died, or that the screen locked under a recording: judge by the frames that arrive.
 
 ## Open questions
 
-- Everything slice 0 measures
-  ([tasks](../../specs/1293-meetings/tasks.md)).
-- Who writes the notes: a full choice, planned in the spec's section 7. Not run; it needs his yes.
+- What slice 0 has left for the owner's Mac: key-down with a meeting open, the level of the echo, Meet in Chrome and Safari, and his
+  steps O-1 to O-4 ([results](../results/2026-12-24-meetings-slice-0.md), "What is left").
+- The memory rule of the hour: "within 10 MB of minute 5" fails because Apple's service takes and gives back memory. Budgets are the owner's.
+- Who writes the notes: a full choice, planned in the spec's section 7. Its free part is done; the paid part needs his yes (limit USD 10).
 
 ## Budgets
 
-Section 8 of the spec: nothing added at rest, a measured hour of a call, and key-down unchanged with a meeting open. The hour's numbers are provisional until slice 0.
+Section 8 of the spec: nothing added at rest, a measured hour of a call, and key-down unchanged with a meeting open. From files, the hour costs 5.1% of a core and at most 223 MB; capture and window are still to be added.
 
 ## Links
 
