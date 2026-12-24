@@ -37,6 +37,8 @@ Code decides on the Mac, from the sender, the people, the dates and Gmail's own 
 5. **The rest waits, unread and free.** If he answers it, it goes to step 2.
 6. **Only the new text goes to the model**, without the quoted mail below it.
 
+**One filter for Today too** ([#1367](https://github.com/AndresHG/HyperMe/issues/1367)). It says what each thread is: excluded, automatic, he wrote in it, from somebody he writes with, or unknown. Each use decides what to do with that. The difference is the last one: a first mail from somebody new waits for learning, but **Today must show it**. Automatic notices and his own exclusions stay out of both. Today may have it first; learning then uses the same code.
+
 **No cheap model in the first version.** On the pilot mail it had almost nothing left to decide. If the count in step 5 shows real losses, it goes there: about USD 0.10 for 1,000 mails with Haiku 5.5, sending the subject and first lines.
 
 **Measured on the approved pilot mail**, one project, July to December, totals only:
