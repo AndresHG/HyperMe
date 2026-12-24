@@ -936,6 +936,9 @@ test('history-new-first-row-measured-near-the-top', async ({ page }) => {
 // keeps its bottom.)
 test('history-resize-keeps-place', async ({ page }) => {
   await historyScroller(page);
+  // Narrow, the page puts more above the list. Set here, not left to the line under the title
+  // wrapping: that hangs on the system font, by one point on a Mac and never on Linux.
+  await page.addStyleTag({ content: '#page-history .lead { white-space: nowrap } @media (max-width: 800px) { #page-history .lead { height: 60px } }' });
   await page.evaluate(() => window.__scrollTo(60000));
   const row = () => page.evaluate(async () => {
     await new Promise((r) => setTimeout(r, 400));
@@ -947,14 +950,13 @@ test('history-resize-keeps-place', async ({ page }) => {
   const was = await row();
   await page.setViewportSize({ width: 1200, height: 600 });
   expect(Math.abs((await row()) - was)).toBeLessThanOrEqual(1);
-  // Narrow enough that the page puts more above the list.
   const above = () => page.evaluate(() => document.getElementById('list').offsetTop);
   const wide = await above();
   await page.evaluate(() => { window.__row = undefined; });
   const then = await row();
   await page.setViewportSize({ width: 760, height: 600 });
   expect(Math.abs((await row()) - then)).toBeLessThanOrEqual(1);
-  expect(await above()).not.toBe(wide);
+  expect(await above()).toBeGreaterThan(wide);
 });
 
 // WebKit can run the page before its stylesheets apply, so the list first reads a width and a place
