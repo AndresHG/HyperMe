@@ -320,6 +320,9 @@ fn a_contact_of_the_mail_does_not_reach_the_web() {
     for query in [
         "who is bo@x.io",
         "BO%40x.io",
+        "bo@x,io",
+        "bo x io",
+        "bo/x-io",
         "600112233",
         "+34 600-112-233",
     ] {
