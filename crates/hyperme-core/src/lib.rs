@@ -27,6 +27,7 @@ pub mod lang;
 pub mod learning;
 pub mod llm;
 pub mod mail;
+pub mod meeting_store;
 pub mod microphones;
 pub mod people;
 pub mod registry;

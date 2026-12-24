@@ -40,3 +40,6 @@ Section 8 of the spec: nothing added at rest, a measured hour of a call, and key
 
 - [Spec 1293](../../specs/1293-meetings/spec.md), issue [#1293](https://github.com/AndresHG/hyperme/issues/1293).
 - [Research](../research/2026-12-23-meetings-0-4.md) and [test T-1](../results/2026-12-23-two-recognizers.md).
+- `crates/hyperme-core/src/meeting_store.rs` and `crates/hyperme-platform/src/meeting_store.rs`: what stays of a meeting, in the to-dos' database
+  (migration 16) with the sound beside it. A step saves only if the meeting has not changed since it began. Nothing in the app opens it yet; people,
+  notes and quotes have tables, and their functions come with the slices that write them.
