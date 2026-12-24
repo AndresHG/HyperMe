@@ -72,11 +72,22 @@ pub enum ToolChoice {
     None,
 }
 
-/// The output wanted (R-1b, R-40): text alone today. The Decisions spec may add "one of these
-/// choices" as a variant.
+/// The output wanted (R-1b, R-40). The Decisions spec may add "one of these choices" as a variant.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Output {
+pub enum Output<'a> {
     Text,
+    /// JSON held to a schema by the provider (spec 1293, 2-1b). It comes as [`Event::Text`], and is
+    /// good only when the request ends with no error and [`End::Stop`]: a refusal ends with
+    /// [`End::Other`], and an answer out of the form with that or with an error (Groq's 400). Not every model can do it, and a server that does not
+    /// know the field may ignore it, so who asks still reads the JSON with care. Ask for it whole
+    /// (`stream: false`): Groq streams none.
+    Json {
+        /// Letters, digits, `_` and `-`, 64 at most (OpenAI's rule).
+        name: &'a str,
+        /// The JSON schema as text, sent as it is written: the model fills the fields in the
+        /// schema's order, and a [`Value`] would sort them by name.
+        schema: &'a str,
+    },
 }
 
 /// One request to a language model (R-1).
@@ -87,7 +98,7 @@ pub struct Request<'a> {
     /// Offered to the model; empty offers none.
     pub tools: &'a [&'a Tool],
     pub tool_choice: ToolChoice,
-    pub output: Output,
+    pub output: Output<'a>,
     /// What to send for reasoning on the model's protocol ([`crate::config::reasoning_wire`]).
     pub reasoning: ReasoningWire,
     /// A cap on output tokens; `None` sends the client's own (Anthropic requires one).
@@ -115,7 +126,8 @@ pub enum End {
     /// The model called tools and waits for their results.
     ToolUse,
     /// Another reason, in the provider's words: `tool_use_failed` when the host refused a
-    /// required call against the tool's schema (Groq), with no call to read.
+    /// required call against the tool's schema (Groq), with no call to read; `refusal` when the
+    /// model declined; `schema_enforcement_failed` when a form was not kept (Anthropic).
     Other(String),
 }
 
