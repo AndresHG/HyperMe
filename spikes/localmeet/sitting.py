@@ -14,7 +14,7 @@ SAY = {
     "leave": "Done. You have a minute to leave the room and close the door. You will hear invented voices: that is the test.",
 }
 OK = {"ev", "t", "pid", "dry", "short", "side", "frames", "loud_db", "middle_db", "part", "label", "n", "none", "median_ms", "p90_ms", "max_ms",
-      "in_microphone", "in_system_sound", "what", "why", "name", "at", "code"}
+      "in_microphone", "in_system_sound", "what", "why", "name", "at", "code", "microphone", "speakers"}
 SERVICE = "localspeechrecognition"
 
 
@@ -33,19 +33,18 @@ def writing(pid):  # files the program has open for writing, but its log
     return found
 
 
-args = ["run", "--log", str(log), "--them", voices, "--locale", "es-ES"] + (["--dry", "--short"] if dry else [])
+args = ["run", "--log", str(log), "--with", str(os.getpid()), "--them", voices, "--locale", "es-ES"] + (["--dry", "--short"] if dry else [])
 before = {p for p, *_ in ps()}
 runner = subprocess.Popen(["caffeinate", "-di", "open", "-n", "-W", app, "--args", *args])
 load, wrote, told, pid = [], set(), 0, None
 
 
-def end(*_):
-    if pid: os.kill(pid, signal.SIGTERM)  # only the one started here
-    print("\nStopped. Nothing is open any more."); sys.exit(1)
+def end(*_):  # the test ends by itself within a second of this program
+    print("\nStopped. The microphone closes within a second."); os._exit(1)
 
 
-signal.signal(signal.SIGINT, end)
-print("Starting. Ctrl-C ends it at any moment.", flush=True)
+for s in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP): signal.signal(s, end)
+print("Starting. Use the Mac's own speakers, no headphones, volume in the middle. Ctrl-C ends it at any moment.", flush=True)
 while runner.poll() is None:
     seen = lines()
     for l in seen[told:]:
@@ -75,7 +74,7 @@ for (a, name), (b, _) in zip(marks, marks[1:]):
             busy = sum((r[-1][1] - r[0][1]) / (r[-1][0] - r[0][0]) for r in by.values())
             mbs = sum(statistics.median([m for *_, m in r if m is not None] or [0]) for r in by.values())
             report.append(f"{name}: {who} {100 * busy:.1f}% of one core, {mbs:.0f} MB")
-report += [json.dumps({k: v for k, v in l.items() if k != "t"}) for l in seen if l["ev"] in ("level", "keys", "words", "error")]
+report += [json.dumps({k: v for k, v in l.items() if k != "t"}) for l in seen if l["ev"] in ("begin", "level", "keys", "words", "error")]
 report += [f"files the test had open for writing, but its log: {sorted(wrote) or 'none'}",
            f"sound files in its folder: {[str(p) for p in out.rglob('*') if p.suffix in ('.wav', '.m4a', '.caf', '.aac', '.raw')] or 'none'}",
            f"anything in the log but levels, counts and times: {sorted(strange) or 'nothing'}"]

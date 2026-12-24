@@ -4,11 +4,11 @@
 // NO SOUND AND NO WORDS ARE KEPT. Sound lives in memory while it is counted and is then dropped; nothing
 // here can write it to a file. The log has levels, counts and times only. sitting.py checks both.
 //
-//   sitting run --log FILE --them VOICES.wav --locale es-ES [--dry] [--short]
+//   sitting run --log FILE --with PID --them VOICES.wav --locale es-ES [--dry] [--short]
 //   sitting keys LABEL --log FILE          the dictation key from a program of its own; started by `run`
 //
 // --dry opens no microphone, no system sound and plays nothing: both sides come from the file.
-// --short makes every part a tenth as long.
+// --short makes every part a tenth as long. When the program PID ends, however it ends, this one does too.
 import AudioToolbox
 import AVFoundation
 import CoreAudio
@@ -248,6 +248,13 @@ func pretend(_ path: String, _ sides: [Side]) throws -> Task<Void, Error> {
 let command = args.isEmpty ? "" : args.removeFirst()
 // Whatever hangs, it ends.
 DispatchQueue.global().asyncAfter(deadline: .now() + (short ? 240 : 20 * 60)) { stop("time limit") }
+// And with who started it: a closed Terminal must not leave a microphone open.
+let starter = pid_t(value("--with") ?? "") ?? 0
+if starter <= 1 { stop("--with is missing") }
+let watch = DispatchSource.makeTimerSource(queue: DispatchQueue(label: "starter"))
+watch.schedule(deadline: .now(), repeating: 0.5)
+watch.setEventHandler { if kill(starter, 0) != 0 { stop("who started it has gone") } }
+watch.resume()
 
 switch command {
 case "keys":
@@ -255,7 +262,13 @@ case "keys":
 
 case "run":
     let voicesPath = value("--them")!, locale = value("--locale") ?? "es-ES"
-    emit("begin", ["pid": getpid(), "dry": dry, "short": short])
+    // How each is connected, not its name, which may be a person's: 'bltn' is the Mac's own.
+    func kind(_ s: AudioObjectPropertySelector) -> String {
+        let of = read(read(system, s, AudioObjectID(0)) ?? 0, kAudioDevicePropertyTransportType, UInt32(0)) ?? 0
+        return withUnsafeBytes(of: of.bigEndian) { String(decoding: $0, as: UTF8.self) }
+    }
+    emit("begin", ["pid": getpid(), "dry": dry, "short": short, "microphone": kind(kAudioHardwarePropertyDefaultInputDevice),
+                   "speakers": kind(kAudioHardwarePropertyDefaultSystemOutputDevice)])
     let me = Side("me"), them = Side("them")
     func measure(_ part: String) { emit("level", me.level().merging(["part": part]) { $1 }); emit("level", them.level().merging(["part": part]) { $1 }) }
     func keysBothWays(_ part: String) async {
@@ -263,7 +276,7 @@ case "run":
         await Task.detached { Keys().press(presses, "\(part), same program") }.value
         let other = Process()
         other.executableURL = Bundle.main.executableURL
-        other.arguments = ["keys", "\(part), other program", "--log", logPath] + (short ? ["--short"] : [])
+        other.arguments = ["keys", "\(part), other program", "--log", logPath, "--with", "\(getpid())"] + (short ? ["--short"] : [])
         do { try other.run() } catch { stop("the second program did not start") }
         await Task.detached { other.waitUntilExit() }.value
     }
