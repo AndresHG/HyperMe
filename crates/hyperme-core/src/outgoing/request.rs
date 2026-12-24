@@ -22,8 +22,9 @@
 //! time of day in a field, which is more than three words: our code is to make those.
 //!
 //! Its cost: most is worked out once, when a source is read; a check then goes over what was read twice,
-//! or four times when the request has sent other words before. The test `a_check_at_the_full_size` prints
-//! how long that takes. Over a few milliseconds, the caller (slice 6) must run it off the async worker, in
+//! or four times when the request has sent other words before. After ten full reads that is 3 to 6 seconds
+//! in CI's build, which is not optimised (`a_check_at_the_full_size` prints it); in a release build it is
+//! not measured. So the caller (slice 6) must run `read` and `check` off the async worker, in
 //! `spawn_blocking`.
 
 use std::collections::{HashMap, HashSet};
@@ -430,7 +431,9 @@ impl Request {
             sent.words.push(word);
         }
         let marked = self.marked.get(&letters(&whole, MARKS));
-        let marked = marked.filter(|marked| !all_his && folded(marked) == whole);
+        let kept = |marked: &str| !all_his || marked.contains(|c: char| MARKS.contains(c));
+        let marked =
+            marked.filter(|marked| !words.is_empty() && kept(marked) && folded(marked) == whole);
         if let (Some(marked), Some(last)) = (marked, sent.words.last_mut()) {
             // `C++` is another word than `C`.
             last.extend(marked.chars().filter(|c| MARKS.contains(*c)));

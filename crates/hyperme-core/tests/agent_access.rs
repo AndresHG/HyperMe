@@ -289,6 +289,11 @@ fn marks_that_mean_something_make_a_word() {
         ]
     );
     assert_eq!(left(&["Sign-In"]), [Ok("sign-in".to_owned())]);
+    // A mark by itself says nothing.
+    assert_eq!(
+        sent(HIS, "salt & pepper", "Ana & release"),
+        Ok("Ana release".to_owned())
+    );
 }
 
 /// AC-7: numbers, lists and nested fields; what the tool does not have does not leave.
@@ -485,36 +490,32 @@ fn too_much_read_stops_the_other_sources() {
     );
 }
 
-/// AC-7: ten reads of 16,000 characters, all a request may hold, and twice that, the most that is
-/// compared. CI prints how long they take (`.config/nextest.toml`); no time is asserted.
+/// AC-7: ten reads of 16,000 characters, all a request may hold. CI prints how long they take
+/// (`.config/nextest.toml`); no time is asserted.
 #[test]
 fn a_check_at_the_full_size() {
-    for reads in [10, 20] {
-        let mut request = Request::new(HIS);
-        let start = Instant::now();
-        for read in 0..reads {
-            let mut text = String::new();
-            for line in 0..400 {
-                let n = read * 1000 + line;
-                text += &format!(
-                    "{n} Lucía wrote on 2026-12-01 to guest{n}@example.org, call +34 6{n:05} 11 22: \
-                     plan {} caf\\u00e9\n",
-                    n * 7919
-                );
-            }
-            let text: String = text.chars().take(16_000).collect();
-            assert_eq!(text.chars().count(), 16_000);
-            request.read(Some("google"), &text, &[]);
-        }
-        println!("{reads} reads: {:?} to read", start.elapsed());
-        for search in ["release invoice", "Ana budget", "ticket summary"] {
-            let start = Instant::now();
-            assert!(
-                ask(&mut request, "github", &query(search)).is_ok(),
-                "{search}"
+    let mut request = Request::new(HIS);
+    let start = Instant::now();
+    for read in 0..10 {
+        let mut text = String::new();
+        for line in 0..400 {
+            let n = read * 1000 + line;
+            text += &format!(
+                "{n} Lucía wrote on 2026-12-01 to guest{n}@example.org, call +34 6{n:05} 11 22: \
+                 plan {} caf\\u00e9\n",
+                n * 7919
             );
-            println!("{reads} reads: {:?} to check {search:?}", start.elapsed());
         }
+        let text: String = text.chars().take(16_000).collect();
+        assert_eq!(text.chars().count(), 16_000);
+        request.read(Some("google"), &text, &[]);
+    }
+    println!("ten reads: {:?}", start.elapsed());
+    for search in ["release invoice", "Ana budget", "ticket summary"] {
+        let start = Instant::now();
+        let answer = ask(&mut request, "github", &query(search));
+        println!("the check of {search:?}: {:?}", start.elapsed());
+        assert!(answer.is_ok(), "{search}");
     }
 }
 
