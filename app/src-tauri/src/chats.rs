@@ -1460,7 +1460,7 @@ pub fn chat_open_link(app: AppHandle, url: String, thread: Option<i64>) -> Resul
     if crate::rig::record_opened(url) {
         return Ok(());
     }
-    std::process::Command::new("open")
+    hyperme_core::tools::command(hyperme_core::tools::Tool::Open)
         .arg(url)
         .status()
         .map(drop)

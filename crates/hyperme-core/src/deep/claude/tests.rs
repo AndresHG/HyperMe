@@ -447,6 +447,17 @@ fn a_result_from_a_secret_file_ends_the_run() {
             [Effect::Failed(Failure::SecretShown)]
         );
     }
+    // The same in blocks, below an ordinary file.
+    let mut agent = running();
+    let input = json!({"pattern": "TOKEN", "output_mode": "content"});
+    feed(&mut agent, &hook("r", "c", "Grep", &input));
+    let mut line = result("c", "", false);
+    line["message"]["content"][0]["content"] =
+        json!([{"type": "text", "text": format!("a.md:1:TOKEN\n{shown}")}]);
+    assert_eq!(
+        feed(&mut agent, &line),
+        [Effect::Failed(Failure::SecretShown)]
+    );
     let mut agent = running();
     feed(
         &mut agent,
