@@ -39,6 +39,7 @@ impl Place {
                 started_by: StartedBy::Card,
                 language: "es-ES".into(),
                 cleanup: MeetingCleanup::ThisMac,
+                named: None,
             })
             .unwrap();
         std::fs::create_dir_all(self.sound(&id)).unwrap();
@@ -1300,15 +1301,19 @@ fn two_meetings_stay_apart() {
     assert_eq!(place.waiting(), ["Informe new", "Hotel new"]);
 }
 
-/// AC-21: the setting of when it was recorded comes back as it was, and a word nobody knows is an
-/// error, never Cloud.
+/// AC-21: the setting of when it was recorded comes back as it was, with the service it named,
+/// and a word nobody knows is an error, never Cloud.
 #[test]
 fn the_setting_it_was_recorded_with_stays() {
     let place = Place::new("setting");
-    for cleanup in [
-        MeetingCleanup::Off,
-        MeetingCleanup::ThisMac,
-        MeetingCleanup::Cloud,
+    let service = Service {
+        provider: "groq".into(),
+        endpoint: "https://api.groq.com/openai/v1".into(),
+    };
+    for (cleanup, named) in [
+        (MeetingCleanup::Off, None),
+        (MeetingCleanup::ThisMac, None),
+        (MeetingCleanup::Cloud, Some(service)),
     ] {
         let new = NewMeeting {
             started_ms: 1_000,
@@ -1316,6 +1321,7 @@ fn the_setting_it_was_recorded_with_stays() {
             started_by: StartedBy::Card,
             language: "es-ES".into(),
             cleanup,
+            named,
         };
         let id = place.store.create(&new).unwrap();
         assert_eq!(place.store.meeting(&id).unwrap().unwrap().start, new);
