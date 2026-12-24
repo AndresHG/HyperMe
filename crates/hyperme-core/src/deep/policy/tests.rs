@@ -825,6 +825,11 @@ fn a_result_from_a_secret_file_is_seen() {
         ("Grep", &content, "conf/.env-2-KEY=1:2"),
         ("Grep", &content, "credentials:3:x"),
         ("Grep", &files, "Found 1 file\ndeep/server.pem"),
+        // Finder's `Q1/Q2` is `Q1:Q2` on the disk.
+        ("Grep", &content, "Q1:Q2/.env:3:KEY=1"),
+        ("Grep", &content, "Q1:Q2/.env-2-KEY=1"),
+        ("Grep", &files, "Q1:Q2/.env"),
+        ("Grep", &files, "Q1:Q2/.env:4"),
     ] {
         assert!(shows_secret(&policy, name, input, result), "{result}");
     }
