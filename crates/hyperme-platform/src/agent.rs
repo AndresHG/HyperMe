@@ -6,6 +6,7 @@ use std::collections::VecDeque;
 use std::io;
 use std::path::{Component, Path, PathBuf};
 use std::process::Stdio;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use hyperme_core::deep::asks::Reply;
@@ -21,8 +22,14 @@ use crate::power::KeepAwake;
 
 pub mod checked;
 mod group;
+#[cfg(target_os = "macos")]
+mod let_go;
+#[cfg(target_os = "macos")]
+mod mark;
 
 pub use group::{Leftover, end_leftover};
+#[cfg(target_os = "macos")]
+pub use mark::macos_will_ask;
 
 /// Between asking a run's processes to end and ending them (R-20).
 const GRACE: Duration = Duration::from_secs(2);
@@ -33,8 +40,17 @@ const LAST_LINES: Duration = Duration::from_millis(500);
 /// A longer line is one HyperMe does not read.
 const LINE_LIMIT: u64 = 32 << 20;
 
-/// The most of an answer to a short question that is read.
-const ANSWER_LIMIT: u64 = 64 << 10;
+/// The most of an answer to a short question that is kept.
+const ANSWER_LIMIT: usize = 64 << 10;
+
+/// HyperMe is ending.
+static ENDING: AtomicBool = AtomicBool::new(false);
+
+/// No program runs any more from here on. One that is being started either has its note by now, for
+/// [`end_leftover`], or ends without having run.
+pub fn no_more_starts() {
+    ENDING.store(true, Ordering::SeqCst);
+}
 
 /// What the user does while a run lives.
 #[derive(Debug)]
@@ -48,9 +64,13 @@ pub enum Say {
 pub enum NotStarted {
     /// The adapter cannot promise what the policy needs.
     Unguarded,
+    /// macOS did not let go of it, so it would have had HyperMe's own permissions (R-72).
+    NotLetGo(io::Error),
     Program(io::Error),
     /// Its process could not be written down for the next launch (R-43), so it was ended.
     Record(io::Error),
+    /// HyperMe is ending ([`no_more_starts`]).
+    Ending,
 }
 
 /// One run, from its start until its last process is gone. `tell` hears what the screen shows;
@@ -67,12 +87,8 @@ where
     A: AgentAdapter + Send + 'static,
 {
     let (run, command, first) = Run::start(agent, limit).map_err(|_| NotStarted::Unguarded)?;
-    let mut process = Process::start(&command).map_err(NotStarted::Program)?;
     let _awake = KeepAwake::hold("HyperMe deep task");
-    if let Err(error) = process.note(record).await {
-        process.end().await;
-        return Err(NotStarted::Record(error));
-    }
+    let mut process = Process::begin(&command, record).await?;
     for line in first {
         process.write(line);
     }
@@ -84,6 +100,30 @@ where
     // Kept if it cannot be removed: the next launch finds the process gone.
     let _ = std::fs::remove_file(record);
     Ok(())
+}
+
+/// What a program says when it is asked one thing about itself, such as its version: its lines,
+/// until it ends or `limit` has passed. It starts as a run's does, and `record` is as a run's:
+/// never the file of one that lives, whose note would be lost.
+pub async fn ask(
+    command: &Command,
+    limit: Duration,
+    record: &Path,
+) -> Result<Vec<String>, NotStarted> {
+    let mut process = Process::begin(command, record).await?;
+    process.input = None;
+    let until = Instant::now() + limit;
+    let (mut said, mut left) = (Vec::new(), ANSWER_LIMIT);
+    while let Ok(Some(line)) = tokio::time::timeout_at(until, process.lines.recv()).await {
+        left = left.saturating_sub(line.len() + 1);
+        if left == 0 {
+            break;
+        }
+        said.push(line);
+    }
+    process.end().await;
+    let _ = std::fs::remove_file(record);
+    Ok(said)
 }
 
 /// The run until it is over.
@@ -195,6 +235,28 @@ async fn sleep_until(at: Option<Instant>) {
     }
 }
 
+#[cfg(target_os = "macos")]
+use let_go::System;
+
+/// Elsewhere a program has no permissions of HyperMe's to use.
+#[cfg(not(target_os = "macos"))]
+struct System;
+
+#[cfg(not(target_os = "macos"))]
+impl System {
+    fn find() -> io::Result<System> {
+        Ok(System)
+    }
+
+    fn let_go(&self, _: &Command, _: &mut tokio::process::Command) -> Result<(), NotStarted> {
+        Ok(())
+    }
+
+    async fn check(&self, _: libc::pid_t) -> io::Result<()> {
+        Ok(())
+    }
+}
+
 /// The agent and everything it started, in a process group of its own (R-35). Dropping it ends
 /// them all.
 struct Process {
@@ -211,8 +273,35 @@ struct Process {
 }
 
 impl Process {
-    fn start(command: &Command) -> io::Result<Process> {
-        let mut child = tokio::process::Command::new(&command.program)
+    /// The program, let go, written down and running. Dropped before that, it ends without having
+    /// run.
+    async fn begin(command: &Command, record: &Path) -> Result<Process, NotStarted> {
+        let mut process = Process::start(command).await?;
+        process.note(record).await.map_err(NotStarted::Record)?;
+        // Read after the note is there, as a quit reads the note after it has said so.
+        if ENDING.load(Ordering::SeqCst) {
+            drop(process);
+            let _ = std::fs::remove_file(record);
+            return Err(NotStarted::Ending);
+        }
+        process.go();
+        Ok(process)
+    }
+
+    /// The program, let go (R-72). On macOS it is held: nothing of it runs before [`Process::go`].
+    async fn start(command: &Command) -> Result<Process, NotStarted> {
+        let system = System::find().map_err(NotStarted::NotLetGo)?;
+        Process::start_on(system, command).await
+    }
+
+    async fn start_on(system: System, command: &Command) -> Result<Process, NotStarted> {
+        // Any other is looked for in the project's folder, or along a list of folders.
+        if !command.program.is_absolute() {
+            let error = io::Error::other("the program is not given by its whole path");
+            return Err(NotStarted::Program(error));
+        }
+        let mut start = tokio::process::Command::new(&command.program);
+        start
             .args(&command.args)
             .env_clear()
             .envs(&command.env)
@@ -220,8 +309,19 @@ impl Process {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
-            .process_group(0)
-            .spawn()?;
+            .process_group(0);
+        system.let_go(command, &mut start)?;
+        let process = Process::of(start.spawn().map_err(NotStarted::Program)?)
+            .map_err(NotStarted::Program)?;
+        // On an error it is dropped, which ends it: it has not run.
+        system
+            .check(process.group)
+            .await
+            .map_err(NotStarted::NotLetGo)?;
+        Ok(process)
+    }
+
+    fn of(mut child: Child) -> io::Result<Process> {
         let group = child
             .id()
             .and_then(|id| libc::pid_t::try_from(id).ok())
@@ -247,6 +347,11 @@ impl Process {
             asked: None,
             ended: false,
         })
+    }
+
+    /// Lets a program that is held run.
+    fn go(&self) {
+        group::signal(self.group, libc::SIGCONT);
     }
 
     /// Writes it down for the next launch (R-43). One that has ended already needs no note.
@@ -370,29 +475,6 @@ pub fn find_program(name: &str, given: Option<&Path>, home: &Path) -> Option<Pat
             .map(|folder| folder.join(name))
             .find(there),
     }
-}
-
-/// What a program of the user's prints when it is asked a short question, whatever it ends with.
-/// None when it cannot start or takes longer than `limit`.
-pub async fn answer_of(command: &Command, limit: Duration) -> Option<String> {
-    let mut child = tokio::process::Command::new(&command.program)
-        .args(&command.args)
-        .env_clear()
-        .envs(&command.env)
-        .current_dir(&command.folder)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .kill_on_drop(true)
-        .spawn()
-        .ok()?;
-    let mut answer = String::new();
-    let mut from = child.stdout.take()?.take(ANSWER_LIMIT);
-    tokio::time::timeout(limit, from.read_to_string(&mut answer))
-        .await
-        .ok()?
-        .ok()?;
-    Some(answer)
 }
 
 /// The real place of a path the agent wrote (`hyperme_core::deep::run::Resolve`). A program may

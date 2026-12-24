@@ -19,6 +19,8 @@ name: End to end
 
 on:
   pull_request:
+    # Issue 1240: a draft starts no Mac job; marking it ready does (scripts/ci-wiring.sh).
+    types: [opened, synchronize, reopened, ready_for_review]
     # The same paths for a push to master (issue 1058): a merge that touches none of them starts
     # no hosted Mac here; master's checks keep a red run open until a newer one is green.
     paths: &paths
@@ -31,6 +33,9 @@ on:
       - "scripts/rig-e2e-lib.sh"
       - "scripts/test-rig-e2e.sh"
       - "scripts/rig-ledger.sh"
+      # #1318: its `reopen` part, which installs the build this run made.
+      - "scripts/update-test.sh"
+      - "scripts/bundle-macos.sh"
       - "rig/probe/guard.sh"
       # Spec 1049, slice 1: the accessibility reader, its test, and the checks awaiting a slice.
       - "rig/probe/Reader.swift"
@@ -66,10 +71,12 @@ env:
 jobs:
   e2e:
     name: End to end (macos-26)
+    if: github.event.pull_request.draft != true
     # The image the probe read (docs/results/2026-12-09-rig-probe.md): the embedded driver
     # answers, and a binary started from the job's shell has the runner's grants.
     runs-on: macos-26
-    timeout-minutes: 45
+    # 60 with the deep task checks (spec 507): a normal run is to stay under 45, or the job is split.
+    timeout-minutes: 60
     defaults:
       run:
         shell: bash
@@ -95,9 +102,14 @@ jobs:
         run: sh scripts/rig-ledger.sh --ci-folder e2e
 
       - name: Build the rig build with the driver
+        id: build
         run: |
           start=$(date +%s)
-          TAURI_CONFIG="$(cat app/src-tauri/rig/tauri.rig.json)" \
+          # #1318 AC-5: this build takes updates signed with a key made here and thrown away with
+          # the runner, from a loopback address (tauri.rig.json), never the release's.
+          npm ci --prefix app/web --no-audit --no-fund
+          app/web/node_modules/.bin/tauri signer generate --ci --password "" -w "$RUNNER_TEMP/rig-update.key" > /dev/null
+          TAURI_CONFIG="$(jq --rawfile key "$RUNNER_TEMP/rig-update.key.pub" '.plugins.updater.pubkey = ($key | gsub("\\s"; ""))' app/src-tauri/rig/tauri.rig.json)" \
             cargo build -p hyperme-app --features rig,custom-protocol --locked
           # Spec 507 slice 5: the stand-in for Claude Code, and the contract check that lets the app
           # run it.
@@ -145,6 +157,23 @@ jobs:
           fi
           exit "$status"
 
+      # #1318 AC-4, AC-5: the same build as the installed kind, which alone opens itself again; a
+      # test copy only quits (#750). Also after a red run above: it reads nothing of it.
+      - name: HyperMe opens itself again (issue 1318)
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        env:
+          RIG_READER: ${{ runner.temp }}/reader
+          RIG_GESTURE: ${{ runner.temp }}/e2e/gesture
+        run: |
+          start=$(date +%s)
+          status=0
+          bash scripts/update-test.sh reopen --binary target/debug/hyperme --key "$RUNNER_TEMP/rig-update.key" \
+            --signer app/web/node_modules/.bin/tauri --work "$RUNNER_TEMP/reopen" || status=$?
+          cp "$RUNNER_TEMP/reopen/reopen.tap" target/rig-reports/e2e/reopen.tap
+          cat "$RUNNER_TEMP/reopen/reopen.tap" >> "$GITHUB_STEP_SUMMARY"
+          echo "HyperMe opens itself again: $(( $(date +%s) - start )) s" | tee -a "$GITHUB_STEP_SUMMARY"
+          exit "$status"
+
       - name: Keep the run's evidence
         if: always()
         uses: actions/upload-artifact@v4
@@ -161,6 +190,11 @@ jobs:
             ${{ runner.temp }}/e2e/shots
             ${{ runner.temp }}/e2e/reader
             ${{ runner.temp }}/e2e/panel
+            ${{ runner.temp }}/reopen/*.tap
+            ${{ runner.temp }}/reopen/*.txt
+            ${{ runner.temp }}/reopen/app.out
+            ${{ runner.temp }}/reopen/logs
+            ${{ runner.temp }}/reopen/panel
           retention-days: 7
           if-no-files-found: warn
 

@@ -945,7 +945,12 @@ pub fn shows_secret(policy: &RunPolicy, name: &str, input: &Value, result: &str)
                 if lines {
                     grep_files(line).any(|file| policy.secret_as_written(file))
                 } else {
-                    policy.secret_as_written(line.split(':').next().unwrap_or_default())
+                    // A name alone, or `name:12`; a folder's own name may hold a colon.
+                    let counted = line.rsplit_once(':').map(|(file, _)| file);
+                    [Some(line), counted, line.split(':').next()]
+                        .into_iter()
+                        .flatten()
+                        .any(|file| policy.secret_as_written(file))
                 }
             })
         }
@@ -954,18 +959,23 @@ pub fn shows_secret(policy: &RunPolicy, name: &str, input: &Value, result: &str)
 }
 
 /// What may be the file before a line of Grep's: `name:12:text`, or `name-12-text` around a
-/// match.
+/// match. A folder's name may hold either sign, so the name ends at the first `:12:`, and any
+/// `-12-` before it may be its end too. What follows is the file's text, dates and times included.
 fn grep_files(line: &str) -> impl Iterator<Item = &str> {
-    let numbered = |at: usize, end: char| {
+    let numbered = |at: usize, end: &str| {
         let rest = &line[at + 1..];
         let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
         digits > 0 && rest[digits..].starts_with(end)
     };
-    let colon = line.find(':').unwrap_or(line.len());
-    line.match_indices('-')
-        .filter(move |(at, _)| *at < colon && numbered(*at, '-'))
+    let colon = line
+        .match_indices(':')
+        .find(|(at, sign)| numbered(*at, sign))
+        .map(|(at, _)| at);
+    let name = &line[..colon.unwrap_or(line.len())];
+    name.match_indices('-')
+        .filter(move |(at, sign)| numbered(*at, sign))
         .map(|(at, _)| &line[..at])
-        .chain((colon < line.len() && numbered(colon, ':')).then(|| &line[..colon]))
+        .chain(colon.map(|_| name))
 }
 
 /// The part of a pattern before its first wildcard.

@@ -1,7 +1,6 @@
 //! The run of a deep draft in the app: what is looked up on this Mac, the one run, and its end.
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -18,18 +17,19 @@ use tauri::{AppHandle, Manager};
 use tokio::sync::mpsc;
 
 use super::{
-    ALREADY_RUNNING, Next, Quick, Ready, Step, Told, Watch, failure_view, no_reply_view,
-    start_view, stopped_view,
+    ALREADY_RUNNING, NOT_LET_GO, Next, Quick, Ready, Step, Told, Watch, failure_view,
+    no_reply_view, start_view, stopped_view,
 };
 use crate::mail_draft::{self, DraftCard, Target, failed_view, label_of};
 use crate::pill::CommandView;
 use crate::runtime;
 use crate::voice_commands::{Said, Step as Command};
 
-/// The record of the contract check (R-12), and the process of the run that lives (R-43), in
-/// HyperMe's data folder.
+/// The record of the contract check (R-12), and the processes that live (R-43), the run's and a
+/// short question's, in HyperMe's data folder.
 const CHECKED: &str = "claude-code-checked.json";
 const RUNNING: &str = "deep-run.json";
+const ASKING: &str = "deep-question.json";
 
 /// How long Claude Code may take over a short question about itself.
 const QUESTION_LIMIT: Duration = Duration::from_secs(10);
@@ -37,18 +37,18 @@ const QUESTION_LIMIT: Duration = Duration::from_secs(10);
 /// Held from before a run starts until its last process is gone (R-6).
 static ONE_RUN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
-/// HyperMe is ending: no run starts any more.
-static ENDING: AtomicBool = AtomicBool::new(false);
+/// Held while Claude Code is asked a short question: two at once would share one note.
+static ONE_QUESTION: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// At launch: ends the run a crash left behind (R-43). No run starts until that is done.
 pub fn launch(app: &AppHandle) {
-    let record = runtime::data_dir(app).join(RUNNING);
-    if !record.exists() {
+    let data = runtime::data_dir(app);
+    if !data.join(RUNNING).exists() && !data.join(ASKING).exists() {
         return;
     }
     tauri::async_runtime::spawn(async move {
-        let _one = ONE_RUN.lock().await;
-        let ended = tokio::task::spawn_blocking(move || agent::end_leftover(&record)).await;
+        let _one = (ONE_RUN.lock().await, ONE_QUESTION.lock().await);
+        let ended = tokio::task::spawn_blocking(move || end_left(&data)).await;
         if ended.unwrap_or(false) {
             tracing::warn!("deep task: ended a run that was left behind");
         }
@@ -58,11 +58,20 @@ pub fn launch(app: &AppHandle) {
 /// At the end of HyperMe, which drops nothing: ends the run that lives. Claude Code would go on
 /// without its host. `data` is HyperMe's data folder.
 pub fn quit(data: &Path) {
-    ENDING.store(true, Ordering::SeqCst);
-    let record = data.join(RUNNING);
-    if record.exists() && agent::end_leftover(&record) {
+    agent::no_more_starts();
+    if end_left(data) {
         tracing::info!("deep task: ended with HyperMe");
     }
+}
+
+/// Ends every process that is written down in `data`. Whether there was one.
+fn end_left(data: &Path) -> bool {
+    let end = |name: &str| {
+        let record = data.join(name);
+        record.exists() && agent::end_leftover(&record)
+    };
+    let (run, question) = (end(RUNNING), end(ASKING));
+    run || question
 }
 
 /// Deep task on a quick Draft's card, or Retry: the start card, once Claude Code was looked at.
@@ -216,17 +225,35 @@ async fn look(
     let Some(program) = agent::find_program("claude", given.as_deref(), &account.home) else {
         return (Ready::Missing, None);
     };
+    let _one = ONE_QUESTION.lock().await;
+    let note = record.with_file_name(ASKING);
+    // An answer of nothing when it says none.
     let ask = async |args: &[&str]| {
-        let question = claude::question(&program, account, args)?;
-        agent::answer_of(&question, QUESTION_LIMIT).await
+        let Some(question) = claude::question(&program, account, args) else {
+            return Ok(String::new());
+        };
+        match agent::ask(&question, QUESTION_LIMIT, &note).await {
+            Ok(lines) => Ok(lines.join("\n")),
+            Err(NotStarted::NotLetGo(_)) => {
+                tracing::warn!("deep task: not asked, not let go");
+                Err((Ready::NotLetGo, None))
+            }
+            Err(_) => Ok(String::new()),
+        }
     };
     let Some(version) = Checked::version_of(record, &program, OURS) else {
-        let says = ask(&["--version"]).await.unwrap_or_default();
-        let version = says.split_whitespace().next().map(deep::shown);
-        return (Ready::Unchecked(version), None);
+        return match ask(&["--version"]).await {
+            Ok(says) => {
+                let version = says.split_whitespace().next().map(deep::shown);
+                (Ready::Unchecked(version), None)
+            }
+            Err(not) => not,
+        };
     };
-    let sign_in = ask(claude::SIGN_IN).await;
-    let sign_in = sign_in.map_or(SignIn::Unknown, |answer| claude::sign_in(&answer));
+    let sign_in = match ask(claude::SIGN_IN).await {
+        Ok(answer) => claude::sign_in(&answer),
+        Err(not) => return not,
+    };
     (Ready::Yes(sign_in), Some((program, version)))
 }
 
@@ -480,9 +507,6 @@ async fn drive(
         _ = heard.recv() => return Err(Not::Stopped),
         one = ONE_RUN.lock() => one,
     };
-    if ENDING.load(Ordering::SeqCst) {
-        return Err(Not::Stopped);
-    }
     // The run before may have taken a while to go.
     still(&data.join(CHECKED), &program)?;
     let limit = Duration::from_secs(u64::from(project.time_limit_min) * 60);
@@ -513,16 +537,35 @@ async fn drive(
         Action::Write(_) | Action::Kill | Action::Close => {}
     };
     let started = agent::drive(claude, limit, &data.join(RUNNING), heard, &mut tell).await;
+    if let Err(NotStarted::Ending) = started {
+        return Err(Not::Stopped);
+    }
     if let Err(error) = started {
-        let (kind, words) = match error {
-            NotStarted::Unguarded => ("unguarded", "HyperMe can't guard this run"),
-            NotStarted::Program(_) => ("program", "Claude Code did not start"),
-            NotStarted::Record(_) => ("record", "HyperMe could not write down the run"),
-        };
+        let (kind, words) = not_started(&error);
         tracing::warn!("deep task: not started, {kind}");
-        return Err(Not::Before(format!("{words}. Nothing was sent to it.")));
+        return Err(Not::Before(words.to_owned()));
     }
     last.unwrap_or(Err(Not::Stopped))
+}
+
+/// Why the run did not start: for the log, and for the card.
+fn not_started(why: &NotStarted) -> (&'static str, &'static str) {
+    match why {
+        NotStarted::Unguarded => (
+            "unguarded",
+            "HyperMe can't guard this run. Nothing was sent to it.",
+        ),
+        NotStarted::NotLetGo(_) => ("not let go", NOT_LET_GO),
+        NotStarted::Program(_) => (
+            "program",
+            "Claude Code did not start. Nothing was sent to it.",
+        ),
+        NotStarted::Ending => ("ending", "HyperMe is closing. Nothing was sent to it."),
+        NotStarted::Record(_) => (
+            "record",
+            "HyperMe could not write down the run. Nothing was sent to it.",
+        ),
+    }
 }
 
 /// The running card, drawn again at each step and each second while the run lives.
