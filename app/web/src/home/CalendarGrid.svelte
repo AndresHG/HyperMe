@@ -319,6 +319,7 @@
   /* Join is the block in reverse, so it shows on either account's colour. */
   .join { flex: none; font-size: var(--text-callout); padding: 0 var(--space-2); height: var(--control-height-small); border-radius: var(--radius-control); border: 0; background: var(--event-ink); color: var(--event-bg); }
   .join:hover { box-shadow: 0 0 0 1px var(--event-ink); }
+  .join:focus-visible { outline-color: var(--event-ink); }
   .chip { position: absolute; height: 24px; box-sizing: border-box; display: flex; align-items: center; gap: var(--space-2); padding: 0 var(--space-2); border: 1px solid var(--color-separator); border-radius: var(--radius-small); background: var(--color-content-bg); overflow: hidden; }
   .chip.on { border-color: var(--color-accent); }
   .chip .title { font-weight: var(--weight-regular); }

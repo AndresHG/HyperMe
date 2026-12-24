@@ -72,7 +72,7 @@ pub struct Timed {
     /// Its column among the items it overlaps, and how many columns they share.
     pub column: usize,
     pub columns: usize,
-    /// An event that has ended (R-5). Tasks are never marked past.
+    /// An event of today that has ended (R-5); other days' are not marked, nor are tasks.
     pub past: bool,
 }
 
@@ -178,7 +178,7 @@ pub fn layout(
                 // An event that ends at or before its start (no length, or a bad answer) sits
                 // at its start minute with no length on its start's day (`days_covered`);
                 // `place_columns` still gives it a minute of room.
-                let past = day < today || (day == today && finish <= now_minute);
+                let past = day == today && finish <= now_minute;
                 days[at].timed.push(Timed {
                     entry: Entry::Event(event.clone()),
                     start: begin,
