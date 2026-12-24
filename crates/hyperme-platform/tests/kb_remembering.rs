@@ -1,0 +1,296 @@
+//! "Hyper, remember …" from what the model called to the files and the words of its card (spec 12,
+//! AC-12, AC-14, R-7, R-13, R-14, R-25, R-81). All names are invented.
+
+use std::path::{Path, PathBuf};
+
+use hyperme_core::knowledge::remember::Told;
+use hyperme_platform::knowledge_store::{KnowledgeStore, StoreError};
+use hyperme_platform::remembering::{Answer, Asked, Moment, PRIVATE, Pick, Shown, Why};
+use hyperme_platform::remembering::{open, replace, save, tell, undo};
+use serde_json::{Value, json};
+use time::macros::datetime;
+
+const ALEX: &str = "people/Alex Example.md";
+const TODAY: &str = "2026-12-24";
+
+fn at(at: &str) -> Moment<'_> {
+    Moment { at, today: TODAY }
+}
+
+/// A folder with two invented pages, made as the app makes it.
+struct Home {
+    root: PathBuf,
+    store: KnowledgeStore,
+}
+
+impl Home {
+    fn new(name: &str) -> Self {
+        let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let root = dir.join("HyperMe");
+        let store = open(&root, &dir.join("mac"), at("2026-12-24T09:00:00.1Z")).unwrap();
+        let page = |path: &str, id: &str, kind: &str, title: &str, facts: &str| {
+            let text = format!("---\nid: {id}\ntype: {kind}\n---\n# {title}\n\n## Now\n\n{facts}");
+            std::fs::write(root.join(path), text).unwrap();
+        };
+        let old = "- likes email #preference (2026-01-05) · told ^old0000001\n";
+        page(ALEX, "alex", "person", "Alex Example", old);
+        page("contexts/Apollo.md", "apollo", "context", "Apollo", "");
+        Self { root, store }
+    }
+
+    fn read(&self, path: &str) -> String {
+        std::fs::read_to_string(self.root.join(path)).unwrap()
+    }
+
+    fn all(&self) -> Vec<String> {
+        let pages = self.store.pages().unwrap();
+        pages.iter().map(|path| self.read(path)).collect()
+    }
+}
+
+fn told(heard: &str, sentence: &str, about: Option<&str>, more: Value) -> Told {
+    let mut answer = json!({"sentence": sentence, "sensitive": false});
+    if let Some(name) = about {
+        answer["about"] = json!({"said": name, "whole": name, "other": ""});
+    }
+    let more = more.as_object().unwrap().clone();
+    answer.as_object_mut().unwrap().extend(more);
+    Told::read(&answer, heard, datetime!(2026-12-24 0:00)).unwrap()
+}
+
+fn saved(answer: Answer) -> Shown {
+    match answer {
+        Answer::Saved(shown) => shown,
+        Answer::Ask(asked) => panic!("{asked:?}"),
+    }
+}
+
+fn asked(answer: Answer) -> Asked {
+    match answer {
+        Answer::Ask(asked) => asked,
+        Answer::Saved(shown) => panic!("{shown:?}"),
+    }
+}
+
+const CALLS: &str = "remember that Alex prefers a call";
+
+fn prefers() -> Told {
+    told(
+        CALLS,
+        "prefers a call",
+        Some("Alex"),
+        json!({"kind": "preference"}),
+    )
+}
+
+/// AC-12, R-13 and R-14: the card has the words, the page and what it may replace; Undo takes both
+/// changes back, and a second time does nothing more.
+#[test]
+fn a_known_name_is_saved_replaced_and_undone() {
+    let mut home = Home::new("remembering-known");
+    let before = home.read(ALEX);
+    let shown = saved(
+        tell(
+            &mut home.store,
+            &prefers(),
+            CALLS,
+            at("2026-12-24T10:00:00.2Z"),
+        )
+        .unwrap(),
+    );
+    assert_eq!(shown.lines(), ["prefers a call", "On: Alex Example"]);
+    assert_eq!(shown.options(), ["Replaces: likes email"]);
+    assert!(home.read(ALEX).contains("- prefers a call #preference"));
+
+    let shown = replace(&mut home.store, shown, 0, at("2026-12-24T10:00:02.3Z")).unwrap();
+    assert_eq!(shown.lines()[2], "Replaced: likes email");
+    assert!(shown.options().is_empty());
+    let now = home.read(ALEX);
+    let (current, history) = now.split_once("## History").unwrap();
+    assert!(
+        !current.contains("likes email") && history.contains("likes email"),
+        "{now}"
+    );
+
+    for second in ["04", "05"] {
+        let time = format!("2026-12-24T10:00:{second}.4Z");
+        assert!(
+            undo(&mut home.store, &shown.changes, at(&time))
+                .unwrap()
+                .is_empty()
+        );
+        let now = home.read(ALEX);
+        let old = before.lines().last().unwrap();
+        assert!(
+            now.contains(old) && !now.contains("prefers a call"),
+            "{now}"
+        );
+        assert!(
+            now.find(old) < now.find("## History").or(Some(usize::MAX)),
+            "{now}"
+        );
+    }
+}
+
+/// R-14: a line the user edited since stays as they left it, and Undo says so.
+#[test]
+fn undo_leaves_a_line_edited_since() {
+    let mut home = Home::new("remembering-edited");
+    let shown = saved(
+        tell(
+            &mut home.store,
+            &prefers(),
+            CALLS,
+            at("2026-12-24T10:00:00.2Z"),
+        )
+        .unwrap(),
+    );
+    let edited = home
+        .read(ALEX)
+        .replace("prefers a call", "prefers a short call");
+    std::fs::write(home.root.join(ALEX), &edited).unwrap();
+    let not = undo(
+        &mut home.store,
+        &shown.changes,
+        at("2026-12-24T10:00:04.4Z"),
+    );
+    assert_eq!(not, Err(Why::Edited));
+    assert_eq!(home.read(ALEX), edited);
+}
+
+/// AC-12 and R-25: nothing is saved for an unknown name until the user picks; a new page is made of
+/// the kind they say, and it has the fact.
+#[test]
+fn an_unknown_name_waits_for_the_user() {
+    let mut home = Home::new("remembering-unknown");
+    let before = home.all();
+    let heard = "remember that Robin Sample likes tea";
+    let told = told(heard, "likes tea", Some("Robin Sample"), json!({}));
+    let asked = asked(tell(&mut home.store, &told, heard, at("2026-12-24T10:00:00.2Z")).unwrap());
+    assert_eq!(asked.title, "Who or what is “Robin Sample”?");
+    assert_eq!(
+        asked.labels(),
+        ["New page: Robin Sample", "Keep it on my own page"]
+    );
+    assert_eq!(home.all(), before);
+
+    let now = at("2026-12-24T10:00:03.3Z");
+    let Pick::New(name) = &asked.options[0].1 else {
+        panic!("{asked:?}");
+    };
+    let what = Asked::what_is(name, &told, now);
+    assert_eq!(
+        what.labels(),
+        ["A person", "A company", "A project or topic"]
+    );
+    let Pick::Page(to) = &what.options[0].1 else {
+        panic!("{what:?}");
+    };
+    let shown = save(&mut home.store, &told, heard, to, now).unwrap();
+    assert_eq!(shown.lines(), ["likes tea", "On: Robin Sample"]);
+    assert!(home.read("people/Robin Sample.md").contains("- likes tea"));
+
+    // The other choice: the name it was told with goes in front.
+    let Pick::Page(own) = &asked.options[1].1 else {
+        panic!("{asked:?}");
+    };
+    let shown = save(
+        &mut home.store,
+        &told,
+        heard,
+        own,
+        at("2026-12-24T10:00:09.3Z"),
+    )
+    .unwrap();
+    assert_eq!(shown.page.0, "your own page");
+    assert!(
+        home.read("me.md").contains("Robin Sample") && home.read("me.md").contains("likes tea")
+    );
+}
+
+/// R-24 and R-25: a commitment told of a project asks who owes it, and no name asks whose it is; two
+/// of one name can be told apart.
+#[test]
+fn the_card_asks_in_plain_words() {
+    let mut home = Home::new("remembering-asks");
+    let heard = "remember that Apollo sends the plan, Alex does";
+    let mut owed = told(
+        heard,
+        "sends the plan",
+        Some("Apollo"),
+        json!({"kind": "commitment"}),
+    );
+    owed.names = told(heard, "x", Some("Alex"), json!({}))
+        .about
+        .into_iter()
+        .collect();
+    let card = asked(tell(&mut home.store, &owed, heard, at("2026-12-24T10:00:00.2Z")).unwrap());
+    assert_eq!(card.title, "Who owes this?");
+    assert_eq!(
+        card.labels(),
+        ["Alex Example · person", "Keep it on my own page"]
+    );
+    let kinds = Asked::what_is("Robin", &owed, at("2026-12-24T10:00:01.2Z"));
+    assert_eq!(kinds.labels(), ["A person", "A company"]);
+
+    let nobody = told(
+        "remember the door code changed",
+        "the door code changed",
+        None,
+        json!({}),
+    );
+    let card = asked(tell(&mut home.store, &nobody, "", at("2026-12-24T10:00:02.2Z")).unwrap());
+    assert_eq!(card.title, "Whose is this?");
+    assert_eq!(card.labels(), ["Keep it on my own page"]);
+
+    let twin = home
+        .read(ALEX)
+        .replace("id: alex", "id: alex2")
+        .replace("old0000001", "old0000002");
+    std::fs::write(home.root.join("people/Alex Example 2.md"), twin).unwrap();
+    let card = asked(
+        tell(
+            &mut home.store,
+            &prefers(),
+            CALLS,
+            at("2026-12-24T10:00:03.2Z"),
+        )
+        .unwrap(),
+    );
+    let labels = card.labels();
+    for label in ["Alex Example · person", "Alex Example 2 · person"] {
+        assert!(labels.iter().any(|l| l == label), "{labels:?}");
+    }
+}
+
+/// AC-14 and R-81: something private is saved at once with its mark, and the card says what it does.
+#[test]
+fn something_private_says_so() {
+    let mut home = Home::new("remembering-private");
+    let heard = "remember that Alex is on sick leave";
+    let told = told(
+        heard,
+        "is on sick leave",
+        Some("Alex"),
+        json!({"sensitive": true}),
+    );
+    let shown = saved(tell(&mut home.store, &told, heard, at("2026-12-24T10:00:00.2Z")).unwrap());
+    assert_eq!(shown.lines()[2], PRIVATE);
+    assert!(home.read(ALEX).contains("is on sick leave") && home.read(ALEX).contains("#private"));
+}
+
+/// R-7: the folder is made the first time only, with the user's own page; one that is gone later is
+/// not made again.
+#[test]
+fn a_folder_that_is_gone_is_not_made_again() {
+    let home = Home::new("remembering-gone");
+    assert!(home.read("me.md").contains("type: me"));
+    let mac = home.root.with_file_name("mac");
+    assert!(open(&home.root, &mac, at("2026-12-24T10:00:00.2Z")).is_ok());
+    std::fs::rename(&home.root, home.root.with_file_name("away")).unwrap();
+    let gone = open(&home.root, &mac, at("2026-12-24T10:00:01.2Z")).unwrap_err();
+    assert_eq!(gone, Why::Other(StoreError::NoFolder.to_string()));
+    assert!(!home.root.exists());
+}

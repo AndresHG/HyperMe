@@ -125,6 +125,19 @@ pub async fn command_undo(app: AppHandle, id: i64, anyway: bool) -> Result<UndoO
         end(&app, UndoEnd::Kept)?;
         return Err("The undo record is unreadable".into());
     };
+    // Spec 12 R-14: a fact told to Hyper is taken back in the knowledge folder, whether daily tasks
+    // are on or not.
+    if let Undo::Remembered(changes) = undo {
+        let undone = crate::remember_card::undo(&app, changes).await;
+        end(
+            &app,
+            match &undone {
+                Ok(()) => UndoEnd::Undone,
+                Err(_) => UndoEnd::Kept,
+            },
+        )?;
+        return undone.map(|()| UndoOutcome::Undone);
+    }
     let Some(store) = crate::tasks::shared_store(&app) else {
         end(&app, UndoEnd::Kept)?;
         return Err("Daily tasks are off".into());

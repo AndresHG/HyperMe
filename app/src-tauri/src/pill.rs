@@ -1859,7 +1859,10 @@ impl Card {
             }
             Card::Command(view) => {
                 let mut keys = match view.step {
-                    CommandStep::Done => vec![CardKey::CmdZ],
+                    // Spec 12 R-13: a done card may also offer what the new fact replaces.
+                    CommandStep::Done => std::iter::once(CardKey::CmdZ)
+                        .chain((1..=view.options.len().min(9) as u8).map(CardKey::Digit))
+                        .collect(),
                     CommandStep::Undone => vec![CardKey::Return],
                     // Spec 381 R-17: a draft with nobody in To takes no ↵.
                     CommandStep::Confirm if view.draft.as_ref().is_some_and(|d| !d.ready) => {
@@ -1956,7 +1959,7 @@ impl Card {
                     Some(CardAnswer::CommandMain)
                 }
                 (_, CardKey::CmdReturn) if view.second.is_some() => Some(CardAnswer::CommandSecond),
-                (CommandStep::Choose, CardKey::Digit(n))
+                (CommandStep::Choose | CommandStep::Done, CardKey::Digit(n))
                     if (1..=view.options.len()).contains(&usize::from(n)) =>
                 {
                     Some(CardAnswer::Pick(n))

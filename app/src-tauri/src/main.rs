@@ -54,6 +54,8 @@ mod permission_notice;
 #[cfg(any(target_os = "macos", test))]
 mod pill;
 #[cfg(target_os = "macos")]
+mod remember_card;
+#[cfg(target_os = "macos")]
 mod report;
 #[cfg(all(target_os = "macos", feature = "rig"))]
 mod rig;

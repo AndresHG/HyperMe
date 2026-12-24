@@ -19,7 +19,7 @@ use hyperme_core::safe_write;
 use serde_json::{Value, json};
 
 const FOLDERS: [&str; 4] = ["people", "organisations", "contexts", "meetings"];
-const ME: &str = "me.md";
+pub(crate) const ME: &str = "me.md";
 const OWN: &str = ".hyperme";
 const LOG: &str = "log.jsonl";
 /// Names the one Mac that writes the folder (R-6).

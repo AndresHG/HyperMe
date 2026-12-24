@@ -30,6 +30,7 @@ use time::{Date, PrimitiveDateTime};
 use super::dates::{CheckedDate, Said, check_dates};
 use super::keywords::{Confidence, KeywordTable, Stage1};
 use super::tools::{Refusal, Tool, ToolCall, ToolRegistry, ValidCall, validate_call};
+use crate::knowledge::remember;
 use crate::tasks::DayRules;
 use crate::traits::Error;
 
@@ -448,7 +449,11 @@ impl<'a, C: CommandModel + Sync, F: CommandModel + Sync> Stages<'a, C, F> {
         let span = tracing::Span::current();
         let tools: Vec<&Tool> = tools.iter().filter_map(|n| self.registry.get(n)).collect();
         let offered: Vec<&str> = tools.iter().map(|t| t.name.as_str()).collect();
-        let system = fields_prompt(context, thread);
+        let mut system = fields_prompt(context, thread);
+        // Spec 12: only with the tool that needs them, so every other request stays as it was.
+        if offered.contains(&remember::NAME) {
+            system = format!("{system}\n\n{}", remember::days(context.today()));
+        }
         let user = data(command, context.selection.as_deref());
 
         let mut attempts = 1_u64;
