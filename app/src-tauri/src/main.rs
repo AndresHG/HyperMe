@@ -1284,6 +1284,24 @@ mod tests {
             let let_go = body.find("drop(guard)").expect("let go");
             assert!(held < sent && sent < let_go, "{head}");
         }
+        // Spec 1364 AC-7, AC-13: Hyper's place reaches Swift before the pill's, and an activity or
+        // a move is queued with the recording's pill still held, so neither overtakes the other.
+        let bubble = include_str!("native_bubble.rs");
+        let place = &bubble[bubble.find("fn place(app: &AppHandle").expect("place")..];
+        let place = &place[..place.find("\n    }\n").expect("end of fn")];
+        assert!(
+            place.find("super::command(").unwrap() < place.find("runtime::pill_moved(").unwrap()
+        );
+        for (head, queued) in [
+            ("fn pill_moved(", "run_on_main_thread("),
+            ("fn bubble_activity(", "apply(app);"),
+        ] {
+            let body = &runtime[runtime.find(head).expect(head)..];
+            let body = &body[..body.find("\n}\n").expect("end of fn")];
+            let held = body.find("RECORDING_PILL").expect("the pill held");
+            assert!(held < body.rfind(queued).expect("queued"), "{head}");
+            assert!(!body.contains("drop(recording)"), "{head}");
+        }
         let back = &runtime[runtime
             .find("fn native_key_back()")
             .expect("native_key_back")..];

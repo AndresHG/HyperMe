@@ -78,6 +78,10 @@ final class DictationPillTests: XCTestCase {
         controller.apply(.activity(.listening, pill: held))
         controller.apply(.activity(.working))
         XCTAssertEqual(try XCTUnwrap(pill.goes).fireDate.timeIntervalSinceNow, PillLook.fade, accuracy: 0.1)
+        pill.buttonDown = { true }
+        pill.due()
+        XCTAssertTrue(pill.panel.isVisible, "nor a held one's from under a press")
+        pill.buttonDown = { false }
         // A new recording takes the window over and stops the timer.
         controller.apply(.activity(.handsFree, pill: free))
         controller.apply(.activity(.working))
@@ -212,6 +216,13 @@ final class DictationPillTests: XCTestCase {
         controller.apply(.show(true))
         try assertOnlyOne(controller, pill: true)
         XCTAssertTrue(pill.panel.isVisible)
+        // Over while hidden: the window does not come back with Hyper.
+        controller.apply(.show(false))
+        XCTAssertNil(pill.panel.parent)
+        controller.apply(.activity(.idle))
+        controller.apply(.show(true))
+        XCTAssertFalse(pill.panel.isVisible)
+        try assertOnlyOne(controller, pill: false)
     }
 
     /// AC-10: under the pill Hyper has no animation, no timer and no buttons, and hears neither the

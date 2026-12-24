@@ -1012,6 +1012,7 @@ final class BubbleView: NSView, HandsFreeButtons {
         let shows = live && built?.buttonsShown == true
         guard shows == handsFreeElements.isEmpty else { return }
         handsFreeElements = handsFreeAids(shows)
+        NSAccessibility.post(element: self, notification: .layoutChanged)
     }
 
     func buttonFrame(_ button: HyperButton) -> CGRect? { built?.buttonFrame(button) }
@@ -1100,7 +1101,8 @@ protocol HandsFreeButtons: NSView {
 }
 
 extension HandsFreeButtons {
-    /// The buttons' VoiceOver elements, with their tooltips set, while they show; none after.
+    /// The buttons' VoiceOver elements, with their tooltips set, while they show; none after. The
+    /// view keeps them, then says its layout changed.
     func handsFreeAids(_ shows: Bool) -> [HandsFreeElement] {
         removeAllToolTips()
         let elements = shows ? [HyperButton.cancel, .finish].map { HandsFreeElement($0, in: self) } : []
@@ -1109,7 +1111,6 @@ extension HandsFreeButtons {
                 addToolTip(frame, owner: element.toolTip as NSString, userData: nil)
             }
         }
-        NSAccessibility.post(element: self, notification: .layoutChanged)
         return elements
     }
 
