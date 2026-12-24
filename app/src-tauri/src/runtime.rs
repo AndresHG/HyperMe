@@ -4142,8 +4142,11 @@ pub fn pasting(on: bool) {
         crate::rig::hold_main_now();
         return;
     }
+    let settle = PASTE_SETTLE;
+    #[cfg(feature = "rig")]
+    let settle = settle + crate::rig::keep_pasting();
     tauri::async_runtime::spawn(async move {
-        tokio::time::sleep(PASTE_SETTLE).await;
+        tokio::time::sleep(settle).await;
         if PASTES.load(Ordering::SeqCst) == count {
             PASTING.store(false, Ordering::SeqCst);
         }
@@ -4230,16 +4233,18 @@ fn settle_key_claims(app: &AppHandle) {
     });
 }
 
-/// The rig's `GET /rig/key-state` (#1266 AC-3): whether the claims are settled, and what
-/// [`panels_key_on_main`] says of the pill's panel and the native one, both read in one turn of the main thread and
-/// settling nothing; `None` when it does not answer in 2 s.
+/// The rig's `GET /rig/key-state` (#1266 AC-3, AC-4): whether the claims are settled, what
+/// [`panels_key_on_main`] says of the pill's panel and the native one, and whether a paste is on
+/// its way, all read in one turn of the main thread and settling nothing; `None` when it does not
+/// answer in 2 s.
 #[cfg(feature = "rig")]
-pub fn rig_key_state(app: &AppHandle) -> Option<(bool, bool, bool)> {
+pub fn rig_key_state(app: &AppHandle) -> Option<(bool, bool, bool, bool)> {
     let (tx, rx) = std::sync::mpsc::channel();
     let handle = app.clone();
     app.run_on_main_thread(move || {
         let keys = panels_key_on_main(&handle);
-        let _ = tx.send((KEY_CLAIMS.settled(), keys.pill, keys.native));
+        let pasting = PASTING.load(Ordering::SeqCst);
+        let _ = tx.send((KEY_CLAIMS.settled(), keys.pill, keys.native, pasting));
     })
     .ok()?;
     rx.recv_timeout(Duration::from_secs(2)).ok()

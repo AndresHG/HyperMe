@@ -1549,9 +1549,13 @@ ends=""
 for n in 1 2 3; do
   if (setup inserts > /dev/null; insert_verdict "$n" > /dev/null); then ends="${ends}y"; else ends="${ends}n"; fi
 done
-if [ "$ends" = ynn ]; then
-  pass "#1266: a dictation passes only pasted, not copied and not without a trace"
+# AC-1: an insert that took as long as the limit waited for something.
+for limit in 5 4; do
+  if (setup inserts > /dev/null; insert_verdict 1 "$limit" > /dev/null); then ends="${ends}y"; else ends="${ends}n"; fi
+done
+if [ "$ends" = ynnyn ]; then
+  pass "#1266: a dictation passes only pasted and in time, not copied and not without a trace"
 else
-  fail "#1266: a dictation passes only pasted, not copied and not without a trace ($ends, not ynn)"
+  fail "#1266: a dictation passes only pasted and in time, not copied and not without a trace ($ends, not ynnyn)"
 fi
 exit "$total_failures"

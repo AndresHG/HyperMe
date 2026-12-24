@@ -1806,8 +1806,9 @@ pub mod mac {
         }
     }
 
-    /// The native panel is the key window now, or becomes it at the drop of a drag of Hyper. On the main thread only (elsewhere, or before
-    /// the panel's C side was registered, false); it registers nothing.
+    /// The native panel is the key window now, or becomes it at the drop of a drag of Hyper. On
+    /// the main thread only (elsewhere, or before the panel's C side was registered, false); it
+    /// registers nothing.
     pub fn key_on_main() -> bool {
         // Off the main thread NATIVE is that thread's own, always empty: a caller there would
         // read "not key" and pass the keyboard on wrongly, so debug builds stop it (#1163).

@@ -1339,6 +1339,15 @@ title = \"Water the plants\""; then
     fi
     close_panel
 
+    # For the two dictations below: one more is done, and the fixture's field holds its words.
+    # shellcheck disable=SC2329 # called through until_n
+    dictated() { [ "$(done_count)" -gt "${was:-0}" ] 2> /dev/null; }
+    # shellcheck disable=SC2329 # called through until_n
+    field_holds() {
+      fx "value $d/value.txt"
+      sleep 0.3
+      [ "$(cat "$d/value.txt" 2> /dev/null)" = "$cleaned" ]
+    }
     # Issue 561, AC-9: a dictation with the panel open, not key, pastes into the fixture.
     d="$ask_box/paste"
     front
@@ -1346,14 +1355,6 @@ title = \"Water the plants\""; then
     sleep 0.5
     was=$(done_count)
     if open_panel "$d"; then
-      # shellcheck disable=SC2329 # called through until_n
-      dictated() { [ "$(done_count)" -gt "${was:-0}" ] 2> /dev/null; }
-      # shellcheck disable=SC2329 # called through until_n
-      field_holds() {
-        fx "value $d/value.txt"
-        sleep 0.3
-        [ "$(cat "$d/value.txt" 2> /dev/null)" = "$cleaned" ]
-      }
       rig_post /rig/press > "$d/press.json"
       until_n 30 dictated || say "#   run 2e: no done dictation 30 s after the press"
       # The paste lands after the store's done: the field is read until it holds the words, for
