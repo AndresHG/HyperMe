@@ -135,7 +135,7 @@ pub struct Request {
     found: Vec<(Option<String>, Found)>,
     /// How many characters each read gave.
     sizes: Vec<(Option<String>, usize)>,
-    /// The first spelling of each word that was read with accents, and with marks, by its [`letters`].
+    /// The first spelling of each word that was read with accents, and with marks, by its [`key`].
     accented: HashMap<String, String>,
     marked: HashMap<String, String>,
     /// Each id with the source that returned it.
@@ -177,10 +177,7 @@ impl Found {
         Self {
             joined: words.replace(' ', ""),
             words,
-            emails: emails(&text)
-                .iter()
-                .map(|email| letters(email, ""))
-                .collect(),
+            emails: emails(&text).iter().map(|email| letters(email)).collect(),
             phones: phones(&dateless.collect::<Vec<_>>().join(" ")),
         }
     }
@@ -255,7 +252,7 @@ impl Request {
             }
             let mark = |c: char| MARKS.contains(c) || JOINS.contains(c);
             if token.contains(mark) && token.chars().all(|c| c.is_alphanumeric() || mark(c)) {
-                let first = self.marked.entry(letters(&folded(token), MARKS));
+                let first = self.marked.entry(key(&folded(token)));
                 first.or_insert_with(|| token.to_lowercase());
             }
         }
@@ -434,14 +431,16 @@ impl Request {
             }
             sent.words.push(word);
         }
-        let marked = self.marked.get(&letters(&whole, MARKS));
+        let marked = self.marked.get(&key(&whole));
         let kept = |marked: &str| !all_his || marked.contains(|c: char| MARKS.contains(c));
         let marked =
             marked.filter(|marked| !words.is_empty() && kept(marked) && folded(marked) == whole);
         if let (Some(marked), Some(last)) = (marked, sent.words.last_mut()) {
             // `C++` is another word than `C`, but `#48213` is the number.
-            if !last.ends_with(char::is_numeric) {
-                last.extend(marked.chars().filter(|c| MARKS.contains(*c)));
+            let number = whole.strip_prefix('#');
+            let number = number.is_some_and(|rest| rest.chars().all(|c| c.is_ascii_digit()));
+            if !number {
+                last.push_str(&marks(marked));
             }
             return Ok(marked.clone());
         }
@@ -621,10 +620,19 @@ fn folded(text: &str) -> String {
     latin(text).chars().flat_map(plain).collect()
 }
 
-/// The letters and figures of a [`folded`] text, and of its marks those of `kept`.
-fn letters(text: &str, kept: &str) -> String {
-    let stays = |c: &char| c.is_alphanumeric() || kept.contains(*c);
-    text.chars().filter(stays).collect()
+/// The letters and figures of a [`folded`] text.
+fn letters(text: &str) -> String {
+    text.chars().filter(|c| c.is_alphanumeric()).collect()
+}
+
+/// Its [`MARKS`].
+fn marks(text: &str) -> String {
+    text.chars().filter(|c| MARKS.contains(*c)).collect()
+}
+
+/// What tells a word with marks apart, wherever they stand in it: `7#+` and `#7+` have one spelling.
+fn key(word: &str) -> String {
+    letters(word) + &marks(word)
 }
 
 /// `slices` as one text, in every order.

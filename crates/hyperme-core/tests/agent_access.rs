@@ -293,6 +293,26 @@ fn marks_that_mean_something_make_a_word() {
     let searches = ["#48213 login", "48213 login"];
     let answers = over_calls(HIS, "It is ticket #48213.", &searches);
     assert_eq!(answers, searches.map(|search| Ok(vec![search.to_owned()])));
+    let mail = "Take 7#+ or 7# or ##7 or #7+, for #482.";
+    assert_eq!(
+        over_calls(HIS, mail, &["#482", "482", "invoice budget", "March"])[1..],
+        [
+            Ok(vec!["482".to_owned()]),
+            Ok(vec!["invoice budget".to_owned()]),
+            Err(Stopped::TooManyWords),
+        ]
+    );
+    // Any other mark at a figure counts, and the same ones have one place.
+    assert_eq!(
+        over_calls(HIS, mail, &["7", "7#", "7#+", "##7"]),
+        [
+            Ok(vec!["7".to_owned()]),
+            Ok(vec!["7#".to_owned()]),
+            Ok(vec!["7#+".to_owned()]),
+            Err(Stopped::TooManyWords),
+        ]
+    );
+    assert_eq!(sent(HIS, mail, "#7+"), Ok("7".to_owned()));
     // A mark by itself says nothing.
     assert_eq!(
         sent(HIS, "salt & pepper", "Ana & release"),
