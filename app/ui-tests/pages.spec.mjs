@@ -6771,6 +6771,7 @@ test('connector-google-sync-off', async ({ page }) => {
   await expect(account.locator('.lead .state')).toHaveClass(/warn/);
   await expect(page).toHaveScreenshot('connector-google-sync-off.png');
   await account.getByRole('link', { name: 'See Tools' }).click();
+  await expect(account.getByLabel('list_events', { exact: true })).toBeFocused();
   await expect(toolRow(account, 'search_threads').locator('.sync-off')).toBeInViewport({ ratio: 1 });
   await expect(toolRow(account, 'list_events').locator('.sync-off.stopped')).toContainText('Calendar is not updating while this is set to Ask before.');
   await expect(toolRow(account, 'search_threads').locator('.sync-off.stopped')).toContainText('Mail is not updating while this is Off.');
@@ -6838,7 +6839,12 @@ test('rows-card-with-hidden-ends', async ({ page }) => {
       return { radius: getComputedStyle(el).borderTopLeftRadius !== '0px', tops: shown.map((row) => getComputedStyle(row).borderTopWidth), bottoms: shown.map((row) => getComputedStyle(row).borderBottomWidth) };
     });
   expect(await lines()).toEqual({ radius: true, tops: ['0px', '1px'], bottoms: ['0px', '0px'] });
-  await card.locator('.row:visible').first().evaluate((row) => row.classList.add('miss'));
+  const hide = (row, on) => row.evaluate((el, on) => el.classList.toggle('miss', on), on);
+  const [first, last] = [await card.locator('.row:visible').first().elementHandle(), await card.locator('.row:visible').last().elementHandle()];
+  await hide(last, true);
+  expect(await lines()).toEqual({ radius: true, tops: ['0px'], bottoms: ['0px'] });
+  await hide(last, false);
+  await hide(first, true);
   expect(await lines()).toEqual({ radius: true, tops: ['0px'], bottoms: ['0px'] });
 });
 
