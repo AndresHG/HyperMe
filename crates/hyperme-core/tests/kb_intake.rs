@@ -4,7 +4,7 @@
 use std::collections::HashSet;
 
 use hyperme_core::commands::tools::Tool;
-use hyperme_core::knowledge::change::SourceKind;
+use hyperme_core::knowledge::change::{SourceKind, Struck};
 use hyperme_core::knowledge::copies::Names;
 use hyperme_core::knowledge::fact::{Fact, Page, fingerprint};
 use hyperme_core::knowledge::intake::{
@@ -58,7 +58,7 @@ struct World {
     pages: Vec<Page<'static>>,
     known: Vec<Known>,
     files: Names,
-    struck: HashSet<String>,
+    struck: HashSet<Struck>,
     waiting: Vec<Checked>,
 }
 
@@ -302,7 +302,14 @@ fn three_ends() {
     let quoted = fact(json!({"quote": "has an illness so Lee Wong signs the offer"}));
     let quoted = world.one(&mail(&[("m1", ANA, text)]), quoted).unwrap();
     assert_eq!(quoted.waits, [Why::Private]);
-    world.struck.insert(fingerprint("signs the offer of Acme "));
+    // Struck on another page says nothing of this one (K-13).
+    let wrong = |page: &str| Struck {
+        page: page.into(),
+        words: fingerprint("signs the offer of Acme "),
+    };
+    world.struck.insert(wrong("lee"));
+    assert!(world.one(&signs(), fact(json!({}))).is_ok());
+    world.struck.insert(wrong("ana"));
     assert_eq!(
         world.one(&signs(), fact(json!({}))).err(),
         Some(Dropped::Struck)
@@ -372,6 +379,9 @@ fn nothing_private_is_sent() {
     let mut world = world();
     let mut source = signs();
     source.title = "Offer, password: Hunter1".into();
+    let mut sender = piece("m2", "Ana Ruiz <ana@acme.test>", "Sent it.");
+    sender.who.as_mut().unwrap().name = Some("password: Hunter3".into());
+    source.pieces.push(sender);
     source.pieces[0].text +=
         "\nPassword: Hunter22\nES91 2100 0418 4502 0005 1332\nhttps://acme.test/reset/8f7a6b";
     let mut waiting = world
@@ -514,6 +524,15 @@ fn whom_a_name_means() {
     let mixed = json!({"about": {"said": "Alex", "whole": "Ana Ruiz", "other": ""}, "quote": met});
     let mixed = world.one(&mail(&[("m1", ANA, met)]), fact(mixed)).unwrap();
     assert_eq!(mixed.waits, [Why::Whom]);
+    // A title or an article makes no name longer.
+    for said in [
+        "Dr Alex", "don Alex", "el Alex", "the Alex", "Mr Alex", "Alex's",
+    ] {
+        let text = format!("We hear {said} signs the offer of Acme on Friday");
+        let alex = fact(json!({"about": name(said), "quote": text}));
+        let alex = world.one(&mail(&[("m1", ANA, &text)]), alex).unwrap();
+        assert_eq!((alex.home, alex.waits), (None, vec![Why::Whom]), "{said}");
+    }
     // Somebody in the source with no address is known by their whole name.
     let in_room = |who: &str| {
         let mut source = mail(&[("m1", "", text)]);

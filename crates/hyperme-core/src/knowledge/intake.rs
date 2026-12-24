@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use time::PrimitiveDateTime;
 
-use super::change::{Change, Detail, From, SourceKind};
+use super::change::{Change, Detail, From, SourceKind, Struck};
 use super::copies::{Names, key, spread};
 use super::fact::{Page, put};
 use super::link::{Fits, Means, Mentions, Name, is_user, plain};
@@ -22,7 +22,7 @@ use super::page::Kind;
 use super::private::is_sensitive;
 use super::remember::{self, Told};
 use super::secrets;
-use super::who::{Asked, Known, Who, who, words};
+use super::who::{Asked, Known, Who, called, who, words};
 use crate::commands::dates::said_in;
 use crate::commands::tools::{object, text};
 use crate::people::Mailbox;
@@ -61,8 +61,8 @@ pub struct Base<'a> {
     pub pages: &'a [Page<'a>],
     pub known: &'a [Known],
     pub files: &'a Names,
-    /// Fingerprints of what the user struck.
-    pub struck: &'a HashSet<String>,
+    /// What the user struck, by page.
+    pub struck: &'a HashSet<Struck>,
     pub waiting: &'a [Checked],
 }
 
@@ -188,6 +188,9 @@ pub fn ask(
     source.title = secrets::cut(&source.title);
     for piece in &mut source.pieces {
         piece.text = secrets::cut(&piece.text).trim().to_owned();
+        if let Some(who) = &mut piece.who {
+            who.name = who.name.as_deref().map(secrets::cut);
+        }
     }
     let is_new = |p: &&Piece| !read.contains(&p.id);
     if !source
@@ -515,7 +518,11 @@ fn one(ask: &Ask, fact: &Value, base: &Base<'_>, show_first: bool) -> Result<Che
     }
 
     let mark = told.fact.fingerprint();
-    if base.struck.contains(&mark) {
+    let struck = home.as_ref().map(|page| Struck {
+        page: page.clone(),
+        words: mark.clone(),
+    });
+    if struck.is_some_and(|struck| base.struck.contains(&struck)) {
         return Err(Dropped::Struck);
     }
     let there = home
@@ -562,7 +569,7 @@ fn one(ask: &Ask, fact: &Value, base: &Base<'_>, show_first: bool) -> Result<Che
 /// it can only be (R-78). Somebody called by one word who is not in the source is left unclear.
 fn settle(name: &mut Name, heard: &str, people: &[Mailbox], known: &[Known]) {
     name.whole = name.whole.take().filter(|whole| said_in(whole, heard));
-    let called = words(name.whole.as_ref().unwrap_or(&name.said));
+    let called = called(name.whole.as_ref().unwrap_or(&name.said));
     let is = |person: &&Mailbox| {
         let theirs = person.name.as_deref().map(words).unwrap_or_default();
         !called.is_empty() && called.iter().all(|w| theirs.contains(w))

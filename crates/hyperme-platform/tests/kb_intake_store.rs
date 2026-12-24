@@ -352,6 +352,10 @@ fn a_locked_page() {
     let (asked, facts) = home.read(TEXT, &MIXED);
     home.store().keep(&asked, &facts, "c1", AT).unwrap();
     assert_eq!(home.store().finish(&mut home.locked(), AT).unwrap(), 1);
+    // What waits is on no page, nor the heading for it.
+    let acme = home.page("organisations/Acme.md");
+    assert!(acme.contains("has an offer"));
+    assert_eq!(acme.matches("## ").count(), 1, "{acme}");
     let mut waiting = home.store().waiting().unwrap();
     waiting.truncate(1);
     assert_eq!(waiting[0].1.waits, [Why::NoPage]);
@@ -387,6 +391,7 @@ fn undo_without_a_page() {
         ("organisations/Acme.md", "people/Ana Ruiz.md", true),
         ("organisations/Acme.md", "people/Ana Ruiz.md", false),
         ("people/Ana Ruiz.md", "organisations/Acme.md", false),
+        ("people/Ana Ruiz.md", "organisations/Acme.md", true),
     ] {
         let home = home();
         let before = home.texts();
@@ -410,6 +415,7 @@ fn undo_without_a_page() {
         assert_eq!(undone.stay, [""; 0]);
         if gone {
             assert_eq!(undone.left, [""; 0]);
+            assert_eq!(home.page(other), before[other], "{path}");
             continue;
         }
         assert_eq!(undone.left, [path]);
@@ -419,6 +425,77 @@ fn undo_without_a_page() {
             .unwrap();
         assert_eq!(home.texts(), before, "{path}");
     }
+}
+
+/// R-75: a page with nothing but a line of another page's fact, that cannot be read, is tried again.
+#[test]
+fn undo_with_a_copy_out_of_reach() {
+    let home = home();
+    let before = home.texts();
+    let (asked, facts) = home.read(TEXT, &MIXED[..1]);
+    home.store().keep(&asked, &facts, "c1", AT).unwrap();
+    home.store().finish(&mut home.folder(), AT).unwrap();
+    let file = home.0.join("kb/organisations/Acme.md");
+    let text = std::fs::read_to_string(&file).unwrap();
+    assert!(text.contains("signs the"));
+    std::fs::write(&file, text.replace("\nid: ", "\nid: [")).unwrap();
+    let undo = || {
+        let mut store = home.store();
+        store
+            .undo_read(&mut home.folder(), &asked.read, AT)
+            .unwrap()
+    };
+    assert_eq!(undo().left, ["organisations/Acme.md"]);
+    std::fs::write(&file, text).unwrap();
+    assert_eq!(undo(), Undone::default());
+    assert_eq!(home.texts(), before);
+
+    // Her page is locked: the line on the other page stays as it is, heading and all, until hers goes.
+    let home = self::home();
+    home.store().keep(&asked, &facts, "c1", AT).unwrap();
+    home.store().finish(&mut home.folder(), AT).unwrap();
+    let whole = home.texts();
+    let undo = |folder: &mut KnowledgeStore<Locked>| {
+        home.store().undo_read(folder, &asked.read, AT).unwrap()
+    };
+    assert!(
+        undo(&mut home.locked())
+            .left
+            .contains(&"people/Ana Ruiz.md".to_owned())
+    );
+    assert_eq!(home.texts(), whole);
+    let mut store = home.store();
+    assert_eq!(
+        store
+            .undo_read(&mut home.folder(), &asked.read, AT)
+            .unwrap(),
+        Undone::default()
+    );
+    assert_eq!(home.texts(), before);
+
+    // Her page has another name and cannot be read: it may still say it, so the copy stays.
+    let home = self::home();
+    home.store().keep(&asked, &facts, "c1", AT).unwrap();
+    home.store().finish(&mut home.folder(), AT).unwrap();
+    let people = home.0.join("kb/people");
+    let text = std::fs::read_to_string(people.join("Ana Ruiz.md")).unwrap();
+    std::fs::remove_file(people.join("Ana Ruiz.md")).unwrap();
+    std::fs::write(people.join("Ana R.md"), text.replace("\nid: ", "\nid: [")).unwrap();
+    let undo = || {
+        let mut store = home.store();
+        store
+            .undo_read(&mut home.folder(), &asked.read, AT)
+            .unwrap()
+    };
+    assert_eq!(undo().left, ["people/Ana Ruiz.md"]);
+    assert!(home.page("organisations/Acme.md").contains("signs the"));
+    std::fs::write(people.join("Ana R.md"), text).unwrap();
+    assert_eq!(undo(), Undone::default());
+    assert_eq!(
+        home.page("organisations/Acme.md"),
+        before["organisations/Acme.md"]
+    );
+    assert_eq!(home.page("people/Ana R.md"), before["people/Ana Ruiz.md"]);
 }
 
 /// R-75: a fact the user edited stays whole, its line on another page too; and one that a stop left

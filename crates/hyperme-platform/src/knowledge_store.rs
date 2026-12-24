@@ -10,7 +10,7 @@ use std::collections::HashSet;
 use std::io::{BufRead, BufReader, Read as _, Seek as _, SeekFrom, Write as _};
 use std::path::{Component, Path, PathBuf};
 
-use hyperme_core::knowledge::change::{Change, NewPage, PageEdit, PagePart};
+use hyperme_core::knowledge::change::{Change, NewPage, PageEdit, PagePart, Struck};
 use hyperme_core::knowledge::copies::{self, Names};
 use hyperme_core::knowledge::fact::{self, Page};
 use hyperme_core::knowledge::merge;
@@ -349,8 +349,8 @@ impl<D: Disk> KnowledgeStore<D> {
         Ok(found)
     }
 
-    /// Fingerprints of the facts the user struck, which are not learned again (R-14).
-    pub fn struck(&self) -> Result<HashSet<String>, StoreError> {
+    /// What the user struck, which is not learned again of the same page (R-14, K-13).
+    pub fn struck(&self) -> Result<HashSet<Struck>, StoreError> {
         let mut all = Vec::new();
         self.each_change(|change| {
             if change.undoes.is_some() || !change.struck.is_empty() {
@@ -602,12 +602,25 @@ impl<D: Disk> KnowledgeStore<D> {
         }
         // Without the page an undo brings back, its facts stay on the page they are on.
         let homeless = change.undoes.is_some() && !done.left.is_empty();
+        // A fact that its own page did not take goes to no other.
+        let mut not_home: HashSet<&str> = HashSet::new();
         for edit in edits(change) {
+            if let Edit::Line(line) = edit
+                && edit.is_copy()
+                && not_home.contains(line.edit.fact.as_str())
+            {
+                continue;
+            }
             let wrote = if homeless {
                 Wrote::Left
             } else {
                 self.write_edit(edit).map_err(open)?
             };
+            if let (Edit::Line(line), Wrote::Left, false, false) =
+                (edit, &wrote, edit.is_copy(), homeless)
+            {
+                not_home.insert(&line.edit.fact);
+            }
             done.note(edit.path(), wrote);
         }
         // Last: what could not be written elsewhere is still on the page.

@@ -1,7 +1,7 @@
 //! Facts told, replaced, undone, struck and edited by hand (spec 12, AC-6, AC-7 and AC-14, the
 //! parts that need no index).
 
-use hyperme_core::knowledge::change::{Change, PageEdit};
+use hyperme_core::knowledge::change::{Change, PageEdit, Struck};
 use hyperme_core::knowledge::copies::{self, Names, spread};
 use hyperme_core::knowledge::fact::{
     Before, ByHand, Fact, FactKind, Now, Page, fingerprint, may_replace, strike, tell, undo,
@@ -178,8 +178,8 @@ fn wrong_is_not_learned_again() {
     let change = strike(&Fact::read(CALLS).unwrap(), page(&text), TODAY, "c1", "");
     let struck = "- ~~prefers a call to email~~ #preference (wrong, 2026-12-23) · told ^f8d1x0m4rt";
     assert!(after(&text, &change.edits).ends_with(&format!("{struck}\n")));
-    assert_eq!(change.struck, [fingerprint("Prefers a  call, to EMAIL.")]);
-    assert_ne!(change.struck, [fingerprint("prefers a call")]);
+    assert_eq!(change.struck, [wrong("alex", "Prefers a  call, to EMAIL.")]);
+    assert_ne!(change.struck, [wrong("alex", "prefers a call")]);
     let back = undo(&change, "c2", "");
     assert_eq!((back.struck.len(), back.undoes.as_deref()), (0, Some("c1")));
 }
@@ -509,6 +509,27 @@ fn both(was: [&str; 2], now: [Option<&str>; 2]) -> (ByHand, [String; 2]) {
     (done, texts)
 }
 
+/// Words that are wrong of whom a page is about.
+fn wrong(page: &str, words: &str) -> Struck {
+    Struck {
+        page: page.into(),
+        words: fingerprint(words),
+    }
+}
+
+/// K-13: what is deleted on one page is wrong of that one only, though another says it of itself.
+#[test]
+fn wrong_of_one_page_only() {
+    let (text, acme) = (text(), acme("- prefers a call to email ^f7aaaaaaaa"));
+    let without = text.replace(&format!("{CALLS}\n"), "");
+    let (done, _) = both([&text, &acme], [Some(&without), Some(&acme)]);
+    assert_eq!(done.struck, [wrong("alex", "prefers a call to email")]);
+    // The same line twice on a page, and one of them goes: nothing is wrong.
+    let twice = text.replace("## Now\n", "## Now\n- prefers a call to email\n");
+    let (done, _) = both([&twice, &acme], [Some(&text), Some(&acme)]);
+    assert!(done.struck.is_empty(), "{done:?}");
+}
+
 /// AC-6, R-16: a line deleted on its page is not learned again, unless the same words are still
 /// said; while a page is missing nothing counts as deleted (R-7).
 #[test]
@@ -516,7 +537,7 @@ fn deleted_line() {
     let (text, acme) = (text(), acme("- mine"));
     let without = text.replace(&format!("{CALLS}\n"), "");
     let (done, _) = both([&text, &acme], [Some(&without), Some(&acme)]);
-    assert_eq!(done.struck, [fingerprint("prefers a call to email")]);
+    assert_eq!(done.struck, [wrong("alex", "prefers a call to email")]);
     assert!(done.held.is_empty() && done.differ.is_empty());
 
     // The same with something else typed on the page, lower down or in its place.
@@ -528,7 +549,7 @@ fn deleted_line() {
         let (done, [page, _]) = both([&text, &acme], [Some(&now), Some(&acme)]);
         assert_eq!(
             done.struck,
-            [fingerprint("prefers a call to email")],
+            [wrong("alex", "prefers a call to email")],
             "{page}"
         );
         assert!(page.contains("- owns a red bicycle · told ^"), "{page}");
@@ -975,7 +996,7 @@ fn any_edit_by_hand() {
             let said = format!("- w{} says so", f.says);
             let mut put = |page: usize, part: usize, line: String| after_all[page][part].push(line);
             match roll(18) {
-                0 | 1 => deleted.push(fingerprint(&format!("w{} says so", f.says))),
+                0 | 1 => deleted.push(wrong(names[page].0, &format!("w{} says so", f.says))),
                 2 => put(page, part, format!("- r{} now says more", f.n)),
                 3 => put(page, part, said),
                 4 => put(
@@ -1103,12 +1124,15 @@ fn any_edit_by_hand() {
             // Two only where the user put two: both stay, and are asked about when they differ.
             assert!(count(&one) <= count(&now[..read]).max(1), "{}", show());
         }
-        let said = one.iter().flat_map(|t| lines_of_facts(t));
-        let said: Vec<_> = said
-            .filter_map(|(_, p)| Some(fingerprint(&Fact::read(&p.line)?.words)))
-            .collect();
+        let said = one.iter().zip(names).flat_map(|(t, (page, _))| {
+            let lines = lines_of_facts(t).into_iter();
+            lines.filter_map(move |(_, p)| Some(wrong(page, &Fact::read(&p.line)?.words)))
+        });
+        let said: Vec<_> = said.collect();
         assert!(!done.struck.iter().any(|s| said.contains(s)), "{}", show());
-        let all = |s: &String| said.contains(s) || done.struck.contains(s);
+        // Of two facts with the same words, which one a line without its id is cannot be told.
+        let all =
+            |s: &Struck| said.iter().any(|other| other.words == s.words) || done.struck.contains(s);
         assert!(read < 2 || deleted.iter().all(all), "{}", show());
         struck += done.struck.len();
         // What is held stays known.
@@ -1418,7 +1442,7 @@ fn a_line_from_another_page_by_hand() {
     );
     assert_eq!(
         done.struck,
-        [fingerprint("runs the [[Acme pilot]] at [[Acme]]")]
+        [wrong("alex", "runs the [[Acme pilot]] at [[Acme]]")]
     );
 
     // Edited two ways: both stay, and Learned asks.
@@ -2673,7 +2697,10 @@ fn the_same_fact_again() {
     let fact = page(&text).current().remove(0);
     assert_eq!(
         strike(&fact, page(&text), TODAY, "c1", "").struck,
-        std::slice::from_ref(&struck)
+        [Struck {
+            page: "alex".into(),
+            words: struck.clone()
+        }]
     );
     // Deleted by hand it is the same.
     let before = known(&text);
@@ -2691,6 +2718,10 @@ fn the_same_fact_again() {
     }];
     let done =
         hyperme_core::knowledge::copies::by_hand(&before, &on, &Names::default(), String::new);
+    let struck = Struck {
+        page: "alex".into(),
+        words: struck,
+    };
     assert_eq!(done.struck, [struck]);
 }
 

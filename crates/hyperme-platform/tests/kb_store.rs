@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use hyperme_core::knowledge::change::{Change, NewPage, PageEdit};
+use hyperme_core::knowledge::change::{Change, NewPage, PageEdit, Struck};
 use hyperme_core::knowledge::copies::{FIRST, spread};
 use hyperme_core::knowledge::fact::{Fact, Page, fingerprint, strike, undo};
 use hyperme_core::knowledge::merge::merge;
@@ -684,12 +684,7 @@ fn undone_by_its_id() {
     store
         .commit(&strike(&fact, page, "2026-12-23", "c1", ""))
         .unwrap();
-    assert!(
-        store
-            .struck()
-            .unwrap()
-            .contains(&fingerprint("prefers a call"))
-    );
+    assert!(store.struck().unwrap().contains(&wrong("prefers a call")));
     assert_eq!(store.change("c9").unwrap(), None);
 
     let back = undo(&store.change("c1").unwrap().unwrap(), "c2", "");
@@ -712,12 +707,20 @@ fn undone_by_its_id() {
     assert_eq!(store.commit(&again).unwrap().written, [""; 0]);
 }
 
+/// Words that are wrong of Alex.
+fn wrong(words: &str) -> Struck {
+    Struck {
+        page: "alex".into(),
+        words: fingerprint(words),
+    }
+}
+
 /// AC-7, R-14: undoing one strike leaves another with the same words, undoing it twice too, and a
 /// damaged line in the middle of the log is said, not passed over.
 #[test]
 fn each_strike_is_its_own() {
     let root = folder("strikes");
-    let words = fingerprint("prefers a call");
+    let words = wrong("prefers a call");
     let strike = |id: &str| Change {
         id: id.into(),
         struck: vec![words.clone()],

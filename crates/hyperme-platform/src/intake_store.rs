@@ -494,10 +494,22 @@ impl IntakeStore {
             let placed = e.edit.from.iter().chain(&e.edit.to);
             placed.into_iter().all(|p| p.section != Section::Others)
         };
-        change.edits.retain(at_home);
-        change.parts.retain(|part| page(&part.page).is_some());
         let mut left: Vec<String> = change.edits.iter().map(|e| e.path.clone()).collect();
         left.retain(|path| now.unread.contains(path));
+        let (home, mut copies): (Vec<_>, Vec<_>) = change.edits.into_iter().partition(at_home);
+        // But when its page is gone, a fact cannot be followed. A page that cannot be read may be it.
+        let gone: Vec<_> = home.iter().filter(|e| page(&e.page).is_none()).collect();
+        if !now.unread.is_empty() {
+            left.extend(gone.iter().map(|e| e.path.clone()));
+        }
+        let alone = |e: &PageEdit| gone.iter().any(|g| g.edit.fact == e.edit.fact);
+        copies.retain(|e| now.unread.is_empty() && alone(e));
+        change.edits = home;
+        change.parts.retain(|part| page(&part.page).is_some());
+        let copies = Change {
+            edits: copies,
+            ..Change::default()
+        };
 
         let mut id = format!("undo-{}", change.id);
         let mut tried = 1;
@@ -507,6 +519,8 @@ impl IntakeStore {
         }
         let (mut back, _) = fact::undo_what_stands(&change, &pages, &id, at);
         spread(&mut back, &pages, &now.files);
+        let (copies, _) = fact::undo_what_stands(&copies, &pages, &id, at);
+        back.edits.extend(copies.edits);
         left.extend(folder.commit(&back)?.left);
         if left.is_empty() {
             let now = Folder::read(folder)?;

@@ -7,7 +7,7 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
-use super::change::{Change, PageEdit};
+use super::change::{Change, PageEdit, Struck};
 use super::fact::{self, Before, ByHand, Fact, Now, Page, cut_id, fingerprint, says_as};
 use super::page::{self, Applied, Header, Kind, LineEdit, Placed, Section};
 use super::who::words;
@@ -850,18 +850,35 @@ pub fn by_hand(
         }
     }
 
-    // What is still on a line of some page was not said to be wrong.
+    // What is still on a line of a page was not said to be wrong of it.
+    // Nor is a fact wrong that is at home on another page now, with the same words.
     let mut said = HashSet::new();
-    let texts = pages.iter().map(|p| page::known(&after(p, &done.edits)));
-    let still = before.iter().filter(|b| b.now == Now::Same);
-    let still = still.map(|b| b.facts.to_vec());
-    for (id, placed) in texts.chain(still).flatten() {
-        let taken = |e: &PageEdit| e.edit.fact == id && e.edit.from.as_ref() == Some(&placed);
-        if let Some(fact) = Fact::read(&placed.line).filter(|_| !done.edits.iter().any(taken)) {
-            said.insert(fact.fingerprint());
+    let mut at_home = HashSet::new();
+    for page in pages {
+        for (id, placed) in page::known(&after(page, &done.edits)) {
+            let Some(fact) = Fact::read(&placed.line) else {
+                continue;
+            };
+            if placed.section != Section::Others {
+                at_home.insert((id, fact.fingerprint()));
+            }
+            said.insert(page.struck(&fact));
         }
     }
-    done.struck.retain(|words| !said.contains(words));
+    for b in before {
+        for (id, placed) in b.facts {
+            let words = Fact::read(&placed.line).map(|fact| fact.fingerprint());
+            said.extend(
+                words
+                    .filter(|words| at_home.contains(&(id.clone(), words.clone())))
+                    .map(|words| Struck {
+                        page: b.page.to_owned(),
+                        words,
+                    }),
+            );
+        }
+    }
+    done.struck.retain(|struck| !said.contains(struck));
     done
 }
 

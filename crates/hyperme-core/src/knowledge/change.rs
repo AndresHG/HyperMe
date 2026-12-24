@@ -22,9 +22,9 @@ pub struct Change {
     pub gone_pages: Vec<NewPage>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub details: Vec<Detail>,
-    /// Fingerprints of facts the user said are wrong: the same words are not learned again (R-14).
+    /// Facts the user said are wrong: the same words are not learned again of that page (R-14).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub struck: Vec<String>,
+    pub struck: Vec<Struck>,
     /// The change this one takes back, with what that one struck.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub undoes: Option<String>,
@@ -32,6 +32,15 @@ pub struct Change {
     /// undo and is not among them came with the merge or since.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub had: Option<Vec<String>>,
+}
+
+/// Words that are wrong of whom one page is about, and of nobody else (K-13).
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct Struck {
+    /// The page's id.
+    pub page: String,
+    /// Their fingerprint.
+    pub words: String,
 }
 
 /// What the log knows of a new fact and its line does not say (R-9). When it was learned is the

@@ -8,6 +8,7 @@ use super::fact::{Fact, Page, may_replace, tell};
 use super::link::{Linked, Means, Mentions, Name, is_user, plain};
 use super::merge::{NoPage, new_page};
 use super::page::Kind;
+use super::private;
 use super::remember::Told;
 use super::who::{Known, Who};
 
@@ -113,13 +114,19 @@ impl Folder<'_> {
                 return Whose::Page(page);
             }
             let named = told.names.iter().map(|n| plain(&n.find(heard, self.known)));
-            let named = named.filter_map(|means| match means {
-                Means::Page(page) if may_own(&page) => Some(page),
-                _ => None,
-            });
+            let mut pages: Vec<String> = Vec::new();
+            for means in named {
+                if let Means::Page(page) = means
+                    && may_own(&page)
+                    && !pages.contains(&page)
+                {
+                    pages.push(page);
+                }
+            }
+            pages.truncate(OFFERED);
             return Whose::Ask(Choices {
                 said,
-                pages: named.take(OFFERED).collect(),
+                pages,
                 new: None,
                 owes: true,
             });
@@ -184,6 +191,8 @@ impl Folder<'_> {
         let mut fact = told.fact.clone();
         fact.id = id.to_owned();
         fact.words.clone_from(&linked.words);
+        // The sentence may leave out what makes it private; the log keeps all that was said.
+        fact.private |= private::is_sensitive(heard) || private::is_marked(heard);
         let (fact, edits) = tell(&fact, None, page, stamp.today);
         change.edits = edits;
         change.details.push(told.detail(id, heard, linked));

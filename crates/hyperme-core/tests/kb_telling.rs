@@ -171,6 +171,20 @@ fn a_private_one_has_its_mark() {
     }
 }
 
+/// AC-14: private by what was said, though the sentence and the model leave it out.
+#[test]
+fn private_by_what_was_said() {
+    let heard = "remember that Alex is on sick leave, back in March";
+    let told = told(heard, "is back in March", "Alex", &[], json!({}));
+    let saved = save(&folder(), &told, heard, &To::Page("alex".into())).unwrap();
+    assert!(saved.fact.private);
+    let texts = after(&folder(), &saved.change);
+    let line = texts["people/Alex Example.md"]
+        .lines()
+        .find(|l| l.contains("^new0000001"));
+    assert!(line.unwrap().contains("#private"));
+}
+
 /// R-25: nobody known, two that fit, somebody else of that name, or no name: the card asks.
 #[test]
 fn the_card_asks_whose() {

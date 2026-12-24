@@ -10,6 +10,9 @@ pub const CUT: &str = "[removed]";
 /// Nobody writes a word this long: a key, or a file in letters.
 const LONGEST: usize = 60;
 
+/// Letters and digits in one word this long were made by a machine.
+const MADE: usize = 20;
+
 /// A phone has at most twelve digits with its country; a card has more.
 const DIGITS: usize = 13;
 
@@ -31,11 +34,33 @@ const KEYS: [&str; 14] = [
     "-----BEGIN",
 ];
 
-/// The text without its secrets, line by line.
+/// A line with one of these is cut whole: which of its words is the password cannot be told.
+const PASSWORD: [&str; 12] = [
+    "password",
+    "passwords",
+    "passwd",
+    "passcode",
+    "passphrase",
+    "pwd",
+    "pw",
+    "passwort",
+    "contrasena",
+    "contraseña",
+    "contrasenas",
+    "contraseñas",
+];
+
+/// These are ordinary words too: only what is given after a colon is cut, and what looks like a code.
+const CODE: [&str; 10] = [
+    "code", "codigo", "pin", "otp", "clave", "token", "secret", "pass", "key", "cvv",
+];
+const ACCOUNT: [&str; 4] = ["account", "cuenta", "card", "tarjeta"];
+
+/// The text without its secrets.
 pub fn cut(text: &str) -> String {
     let mut out = Vec::new();
-    // "Password:" with nothing after it: the next line that says something is the password.
-    let mut next = false;
+    // A line that ends in "password" or "code:": it is in the next one that says something.
+    let (mut password, mut code) = (false, false);
     let mut key = false;
     for line in text.lines() {
         if line.contains("-----BEGIN") || key {
@@ -43,16 +68,73 @@ pub fn cut(text: &str) -> String {
             out.push(CUT.to_owned());
             continue;
         }
-        if next && !line.trim().is_empty() {
-            next = false;
+        if line.trim().is_empty() {
+            out.push(line.to_owned());
+            continue;
+        }
+        let ends = |names: &[&str]| {
+            line.trim_end().ends_with([':', '='])
+                || (folded_words(line).last()).is_some_and(|w| names.contains(&w.as_str()))
+        };
+        let of_password = has(line, &PASSWORD);
+        if of_password || password {
+            password = of_password && ends(&PASSWORD);
+            code = false;
             out.push(CUT.to_owned());
             continue;
         }
-        let (line, open) = without_password(line);
-        next |= open;
-        out.push(numbers(&words(&line)));
+        let of_code = has(line, &CODE);
+        out.push(words(&without_code(line, of_code || code)));
+        code = of_code && ends(&CODE);
     }
-    out.join("\n")
+    // A card may go on in the next line.
+    numbers(&out.join("\n"))
+}
+
+fn has(text: &str, names: &[&str]) -> bool {
+    folded_words(text)
+        .iter()
+        .any(|w| names.contains(&w.as_str()))
+}
+
+fn digits(word: &str) -> usize {
+    word.chars().filter(char::is_ascii_digit).count()
+}
+
+/// The line without the codes and account numbers it names.
+fn without_code(line: &str, code: bool) -> String {
+    let all = split(line);
+    // "Clave de acceso: tulipan", "token=x".
+    for (n, (space, word)) in all.iter().enumerate() {
+        let near = &all[n.saturating_sub(3)..=n];
+        let Some((name, value)) = word.split_once([':', '=']) else {
+            continue;
+        };
+        // Not "10:30".
+        let named = name.is_empty() || name.contains(char::is_alphabetic);
+        let more = named && (!value.is_empty() || n + 1 < all.len());
+        if more && !value.starts_with("//") && near.iter().any(|(_, w)| has(w, &CODE)) {
+            let before = all[..n].iter().flat_map(|(s, w)| [*s, *w]);
+            let sign = &word[name.len()..=name.len()];
+            return format!("{}{space}{name}{sign} {CUT}", before.collect::<String>());
+        }
+    }
+    let least = match (code, has(line, &ACCOUNT)) {
+        (true, _) => 4,
+        (_, true) => 8,
+        _ => return line.to_owned(),
+    };
+    let secret = |word: &str| {
+        let word = word.trim_matches(|c: char| !c.is_alphanumeric());
+        let mixed =
+            code && digits(word) > 0 && word.len() > 5 && word.contains(char::is_alphabetic);
+        (digits(word) >= least || mixed) && word.chars().all(char::is_alphanumeric)
+    };
+    let cut = |(space, word): (&str, &str)| {
+        let word = if secret(word) { CUT } else { word };
+        format!("{space}{word}")
+    };
+    all.into_iter().map(cut).collect()
 }
 
 /// The words of a line as they stand, each with the space before it.
@@ -70,91 +152,6 @@ fn split(line: &str) -> Vec<(&str, &str)> {
         rest = after;
     }
     all
-}
-
-/// The line up to what follows a word for a password, and whether the line ends before it.
-fn without_password(line: &str) -> (String, bool) {
-    let all = split(line);
-    let is = |word: &str, names: &[&str]| {
-        let parts = folded_words(word);
-        parts.iter().any(|w| names.contains(&w.as_str()))
-    };
-    let ends = |word: &str| word.ends_with([':', '=']);
-    let digits = |word: &str| word.chars().filter(char::is_ascii_digit).count();
-    for (n, (_, word)) in all.iter().enumerate() {
-        let surely = is(
-            word,
-            &[
-                "password",
-                "passwords",
-                "passwd",
-                "passcode",
-                "pwd",
-                "contrasena",
-                "contraseña",
-                "contrasenas",
-                "contraseñas",
-            ],
-        );
-        // These are also ordinary words: only with a value that has a digit in it.
-        let maybe = is(
-            word,
-            &[
-                "code", "codigo", "pin", "otp", "clave", "token", "secret", "pass",
-            ],
-        );
-        if !surely && !maybe {
-            continue;
-        }
-        let keep = |upto: usize| {
-            all[..upto]
-                .iter()
-                .map(|(s, w)| format!("{s}{w}"))
-                .collect::<String>()
-        };
-        // "contraseña=x" in one word.
-        if let Some((name, value)) = word
-            .split_once([':', '='])
-            .filter(|(_, value)| !value.is_empty())
-            && !value.starts_with("//")
-        {
-            let sure = surely || value.contains(|c: char| c.is_ascii_digit());
-            if sure {
-                let space = all[n].0;
-                return (format!("{}{space}{name}: {CUT}", keep(n)), false);
-            }
-        }
-        // "la contraseña nueva es: x", "password is x".
-        let says = |w: &str| ends(w) || matches!(w, "is" | "es" | "son" | "are" | "=" | "-" | "→");
-        let Some(at) = (n..all.len().min(n + 5)).find(|at| says(all[*at].1)) else {
-            // "Password Hunter22", "PIN 4821".
-            let value = all.get(n + 1).map_or(0, |(_, value)| digits(value));
-            if value > 3 || surely && value > 0 {
-                return (format!("{} {CUT}", keep(n + 1)), false);
-            }
-            // "483920 is your verification code".
-            let before = n.saturating_sub(6)..n.saturating_sub(1);
-            let code = |at: &usize| digits(all[*at].1) > 3 && matches!(all[at + 1].1, "is" | "es");
-            if let Some(at) = before.rev().find(code) {
-                let rest: String = all[at + 1..]
-                    .iter()
-                    .map(|(s, w)| format!("{s}{w}"))
-                    .collect();
-                return (format!("{}{}{CUT}{rest}", keep(at), all[at].0), false);
-            }
-            continue;
-        };
-        let Some((_, value)) = all.get(at + 1) else {
-            if surely || maybe && ends(all[at].1) {
-                return (line.to_owned(), true);
-            }
-            continue;
-        };
-        if surely || value.contains(|c: char| c.is_ascii_digit()) {
-            return (format!("{} {CUT}", keep(at + 1)), false);
-        }
-    }
-    (line.to_owned(), false)
 }
 
 /// The line with each link as its site only, and no key.
@@ -203,7 +200,7 @@ fn plain(word: &str) -> String {
     }
     // A link without its beginning: "acme.test/reset/8f7a6b5c4d".
     if let Some((site, path)) = inside.split_once(['/', '?'])
-        && path.chars().count() >= 12
+        && (path.chars().count() >= 12 || digits(path) > 0)
         && site.contains('.')
         && !site.contains('@')
         && site
@@ -215,8 +212,12 @@ fn plain(word: &str) -> String {
     }
     let key = inside.split([':', '=']).any(|part| {
         let part = part.trim_matches(edge);
-        KEYS.iter()
-            .any(|k| part.starts_with(k) && part.len() > k.len() + 8)
+        let known = |k: &&str| part.starts_with(*k) && part.len() > k.len() + 8;
+        let made = part.len() >= MADE
+            && part.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+            && digits(part) > 0
+            && part.contains(|c: char| c.is_ascii_alphabetic());
+        made || KEYS.iter().any(known)
     });
     if key || inside.chars().count() > LONGEST {
         return format!("{before}{CUT}{after}");
@@ -227,17 +228,16 @@ fn plain(word: &str) -> String {
 /// "IBAN:ES91…" is a label and a number.
 fn label<'a>((space, word): (&'a str, &'a str)) -> Vec<(&'a str, &'a str)> {
     let (name, number) = word.split_at(word.rfind([':', '=']).map_or(0, |at| at + 1));
-    if number.is_empty() || !name.starts_with(char::is_alphabetic) {
+    if number.is_empty() || !name.contains(char::is_alphabetic) {
         return vec![(space, word)];
     }
     vec![(space, name), ("", number)]
 }
 
-/// The line without its card and account numbers, however they are spaced. Days, years and amounts
+/// The text without its card and account numbers, however they are spaced. Days, years and amounts
 /// in a row are not one number.
 fn numbers(line: &str) -> String {
     let all: Vec<_> = split(line).into_iter().flat_map(label).collect();
-    let digits = |word: &str| word.chars().filter(char::is_ascii_digit).count();
     let edge = |c: char| !c.is_alphanumeric();
     // "ES91" begins an account, and what follows may have letters.
     let account = |word: &str| {
