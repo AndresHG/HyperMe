@@ -49,7 +49,8 @@ never a piece. `who` is empty when the source does not know: a meeting of 0.4 kn
 - R-62. The reading call gets: the new pieces and, before them, as much older text as fits; and the names and current facts of who and what is in the source, through the gate's *reading model* row (R-49); all of it inside the fence (R-55).
   Struck facts are not sent, since the log has only their fingerprints: code drops them from the answer. It goes to the model chosen for the job, on its maker's own API, with no fallback (R-29).
   **A source that must stay on the Mac is not read at all**, until there is a model on the Mac to read it.
-- R-76. **Secrets are cut before anything is sent**: passwords and codes, keys, card and account numbers, and all of a link but its site, by code, as the pilot did.
+- R-76. **Secrets are cut before anything is sent**: passwords and codes, keys, card and account numbers, and all of a link but its site, by code, as the pilot did. A line that speaks of a password is cut whole, since which of its words is the password cannot be told; words
+  like "code", "key" or "account" are ordinary too, so there only what follows a colon, or looks like a code, is cut. It costs a detail now and then. A password written with no word that says so is not found.
   A private matter cannot be cut like that: the list of private words found 9 of 100. **So it does go to the model with the rest of the text, and what comes of it waits.** The line the user agrees to says so.
 - R-63. **The form of the answer is new.** It takes the tested one (`spikes/kb-pilot`) and asks for names and days as `remember` does, because code can check those. So the pilot's figures do not carry over, and AC-45 comes before any real source.
   It is one tool the model is told to call: for each fact its sentence, kind, whom it is about, the other names, whether it is sensitive, how much it matters, its days with their words, the quoted words with their piece, search words in the other language, and which known fact it makes old. An answer without the call is *failed*.
@@ -97,12 +98,13 @@ never a piece. `who` is empty when the source does not know: a meeting of 0.4 kn
 **No trait for an adapter.** Each is a function that returns a `Source`; they have nothing else in common. **No new crate.** The model is called through `LanguageModel`, with the one tool required.
 
 **Built on 24 December 2026, not wired to anything:** the core, the filter, the cut and the store. A reviewer in a clean context answered "fix first" with eight findings, all put right with a test each. The worst: a fact was taken
-for saved when its page was locked, and an undo could fail for ever once a page of it was deleted.
+for saved when its page was locked, and an undo could fail for ever once a page of it was deleted. A second review found five more, two of them opened by those fixes, and a verifier found that "Dr Alex" linked in silence to the only Alex known and that several ways of
+writing a password were not cut. All are put right, each with a test.
 
 **Not built, for whoever wires a source:** the runner (R-69) and the second look at the switches (R-59); reading a source again when the user asks (R-60): today the store refuses the same read twice; and, for the mail adapter,
 a message the user forwards: what is under it was written by somebody else, so it must not count as his (R-77).
 
-**To do first, in what is there:** a struck fact counts only for its page (K-13; today it counts everywhere), and #1344 merged.
+**To do first, in what is there:** #1344 merged. A struck fact now counts only for its page (K-13). Known and small: when two pages of one person are merged, what was struck on the page that goes is not carried to the one that stays.
 
 ## 4. Acceptance criteria
 

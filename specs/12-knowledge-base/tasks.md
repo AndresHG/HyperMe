@@ -137,7 +137,7 @@ shared address, a company put before a person. Left for the steps that meet them
   follows it would avoid that; it is a choice about behaviour, still to be made. An empty heading can stay when the user typed the same one.
 - **Before learning is wired: whose words are struck.** A fingerprint holds the words and not the page. Deleting "is on leave" from one
   person's page stops it being learned about anybody. Since deleting a line now always strikes its words, this happens more. It has to say
-  whose page it was, which changes what R-14 and R-18 keep. Answered on 24 December 2026 (K-13): only for that one. To change before slice 5.
+  whose page it was, which changes what R-14 and R-18 keep. Answered on 24 December 2026 (K-13): only for that one. Built with the intake.
 - **Words still on the page but not on a line of Now or History** (under Notes, or with `*`) can be struck when their id is gone. He loses
   nothing, but learning does not bring them back as a fact.
 - **Two lines typed again at once**, one of them private: both are private afterwards, since which was which cannot be told.
