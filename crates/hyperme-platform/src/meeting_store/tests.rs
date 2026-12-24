@@ -665,8 +665,8 @@ fn no_order_leaves_forgotten_words() {
             let at = any(ids.len());
             let id: MeetingId = ids[at].clone();
             let turns = place.store.turns(&id).unwrap();
-            let named = match any(5) {
-                _ if turns.is_empty() => {
+            let named = match any(6) {
+                again if turns.is_empty() || again == 5 => {
                     let new: Vec<_> = (0..1 + any(80) as i64)
                         .map(|n| turn(TurnSide::Me, n * 1_000, n * 1_000 + 900, &words(any(60))))
                         .collect();
@@ -699,8 +699,11 @@ fn no_order_leaves_forgotten_words() {
                     &turns[..]
                 }
             };
-            let file = std::fs::read(place.dir.join("hyperme.sqlite3")).unwrap();
-            let file = String::from_utf8_lossy(&file);
+            let file: String = ["hyperme.sqlite3", "hyperme.sqlite3-wal"]
+                .iter()
+                .map(|file| std::fs::read(place.dir.join(file)).unwrap_or_default())
+                .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+                .collect();
             for t in named {
                 let all = [Some(&t.raw), t.cleaned.as_ref(), t.corrected.as_ref()];
                 for words in all.into_iter().flatten().filter(|w| !w.is_empty()) {

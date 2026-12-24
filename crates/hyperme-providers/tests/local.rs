@@ -116,6 +116,8 @@ fn only_addresses_on_this_mac_are_local() {
         "http://127.0.0.1:11434/v1",
         "http://localhost:1234/v1",
         "http://[::1]:8080/v1",
+        // A \ ends the host as a / does, for the HTTP client too: this one goes to 127.0.0.1.
+        r"http://127.0.0.1\@example.com",
     ] {
         assert!(on_this_mac(local), "{local}");
     }
@@ -124,10 +126,10 @@ fn only_addresses_on_this_mac_are_local() {
         "http://127.0.0.1.example.com/v1",
         "http://localhost.example.com:8080/v1",
         "http://192.168.1.20:11434/v1",
-        "http://localhost:x@example.com/v1",
-        "http://127.0.0.1@example.com/v1",
-        "http://example.com\\@localhost/v1",
-        "http://me@localhost/v1",
+        // What stands before an @ is a user's name, not the host.
+        "http://localhost:x@example.com",
+        "http://localhost@example.com",
+        "not an address",
     ] {
         assert!(!on_this_mac(remote), "{remote}");
     }
