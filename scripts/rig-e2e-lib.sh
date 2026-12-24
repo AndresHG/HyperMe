@@ -1587,16 +1587,23 @@ set_tool() {
     s.dispatchEvent(new Event('change', {bubbles: true})); return s.value" > /dev/null
   until_n 10 tool_is "$1" "$2"
 }
-# line_gone <line> <tool>: the page is read (its tool's select is there) and shows no <line>, so
-# a page that cannot be read never passes for one without the line (review of PR 998).
-line_gone() { tool_select "$2" && ! page_has home "$1"; }
+# tool_says <tool>: what the tool's own row says of the sync it stops or narrows (#1362).
+tool_says() { js home "const s = document.querySelector('select[aria-label=\"$1\"]'); return ((s && s.closest('.row').querySelector('.sync-off')) || {}).textContent || ''"; }
+tool_says_line() { tool_says "$1" | grep -qF "$2"; }
+# account_state: the account's state at the top of its page.
+account_state() { js home "return (document.querySelector('#connectors .lead .state') || {}).textContent || ''"; }
+account_state_is() { account_state | grep -qF "$1"; }
+# line_gone <line> <tool>: the page is read (its tool's select is there), shows no <line>, and says
+# "Works" at the top, so a page that cannot be read never passes for one without the line (review
+# of PR 998).
+line_gone() { tool_select "$2" && ! page_has home "$1" && account_state_is "Works"; }
 
-# switched <test> <tool> <access> <line> [while]: sets <tool> to <access> on the account page;
-# the page must show <line> and "Set it to Read under Tools."; then runs <while>, a check of its
-# own, which prints why it failed; then sets the tool back to Read, and the line must go. Every
-# test also asserts the record holds no forbidden line.
+# switched <test> <tool> <access> <state> <line> [while]: sets <tool> to <access> on the account
+# page; the tool's own row must show <line> and the top of the page <state> (#1362); then runs
+# <while>, a check of its own, which prints why it failed; then sets the tool back to Read, and
+# both must go. Every test also asserts the record holds no forbidden line.
 switched() {
-  local t=$1 tool=$2 access=$3 line=$4 check=${5:-} why=""
+  local t=$1 tool=$2 access=$3 state=$4 line=$5 check=${6:-} why=""
   if ! open_account; then
     not_ok "$t" "the account page showed no Tools: $(js home 'return location.hash + " " + document.body.innerText.slice(0, 300)')"
     gone_home
@@ -1604,10 +1611,10 @@ switched() {
   fi
   if ! set_tool "$tool" "$access"; then
     why="the select of $tool did not take $access"
-  elif ! until_n 10 page_has home "$line"; then
-    why="no \"$line\" with $tool set to $access: $(js home 'return document.body.innerText.slice(0, 400)')"
-  elif ! page_has home "Set it to Read under Tools."; then
-    why="no \"Set it to Read under Tools.\" under the line"
+  elif ! until_n 10 tool_says_line "$tool" "$line"; then
+    why="no \"$line\" beside $tool set to $access, but: $(tool_says "$tool")"
+  elif ! account_state_is "$state"; then
+    why="the top of the page does not say \"$state\" with $tool set to $access, but: $(account_state)"
   elif [ -n "$check" ]; then
     why=$("$check")
   fi
@@ -1615,7 +1622,7 @@ switched() {
   if ! set_tool "$tool" read; then
     [ -n "$why" ] || why="the select of $tool did not go back to read"
   elif [ -z "$why" ] && ! until_n 10 line_gone "$line" "$tool"; then
-    why="\"$line\" still shows with $tool back to Read"
+    why="\"$line\" still shows with $tool back to Read, or the top is not Works: $(account_state)"
   fi
   if [ -z "$why" ] && [ -n "$(forbidden_lines)" ]; then
     why="the stand-in recorded a forbidden call: $(forbidden_lines | head -1)"
@@ -1651,7 +1658,7 @@ calendar_reviewed_without_events() { reviewed calendar gmail list_events search_
 # AC-18, M-2: search_threads Off.
 mail_tool_off_shows_its_line() {
   switched mail_tool_off_shows_its_line search_threads off \
-    "Mail is not updating: search_threads is Off." mail_reviewed_without_search
+    "Mail is not updating" "Mail is not updating while this is Off." mail_reviewed_without_search
 }
 
 # AC-19, M-3 (#953): with search_threads Off, the day answer says mail is not updating.
@@ -1667,25 +1674,25 @@ day_says_mail_off() {
 }
 the_day_answer_says_mail_is_not_updating() {
   switched the_day_answer_says_mail_is_not_updating search_threads off \
-    "Mail is not updating: search_threads is Off." day_says_mail_off
+    "Mail is not updating" "Mail is not updating while this is Off." day_says_mail_off
 }
 
 # AC-20, M-4: search_threads set to Ask before.
 mail_tool_ask_before_shows_its_line() {
   switched mail_tool_ask_before_shows_its_line search_threads ask \
-    "Mail is not updating: search_threads is set to Ask before."
+    "Mail is not updating" "Mail is not updating while this is set to Ask before."
 }
 
 # AC-21, M-5: get_thread Off.
 thread_read_off_shows_its_line() {
   switched thread_read_off_shows_its_line get_thread off \
-    "On a busy inbox, archived mail may stay in HyperMe: get_thread is Off."
+    "Works" "On a busy inbox, archived mail may stay in HyperMe while this is Off."
 }
 
 # AC-22, M-6: list_events Off.
 calendar_tool_off_shows_its_line() {
   switched calendar_tool_off_shows_its_line list_events off \
-    "Calendar is not updating: list_events is Off." calendar_reviewed_without_events
+    "Calendar is not updating" "Calendar is not updating while this is Off." calendar_reviewed_without_events
 }
 
 # --- Spec 1049: the native quick panel ----------------------------------------------------------

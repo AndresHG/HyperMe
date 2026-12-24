@@ -6825,9 +6825,9 @@ test('connector-groups', async ({ page }) => {
 
 // #1362 AC-7: a card's corners and lines come from the card, so a hidden first or last row
 // leaves no line of its own.
-test('card-rows-with-hidden-ends', async ({ page }) => {
+test('rows-card-with-hidden-ends', async ({ page }) => {
   const account = await openConnector(page, googleView());
-  const card = account.locator('.card-rows').first();
+  const card = account.locator('.rows-card').first();
   const lines = () =>
     card.evaluate((el) => {
       const shown = [...el.children].filter((row) => getComputedStyle(row).display !== 'none');

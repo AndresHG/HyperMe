@@ -2737,8 +2737,14 @@ impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for Infos {
     }
 }
 
-/// Issue #745, AC-2 and AC-5 (the words, card #794): what each pull switched off or narrowed
-/// says on the connector's page.
+/// One tool's words on the connector's page, and whether it stops or narrows the sync.
+fn said(off: sync::ToolSync) -> String {
+    let does = if off.stopped { "stops" } else { "narrows" };
+    format!("{} {does}: {}", off.tool, off.line)
+}
+
+/// Issue #745, AC-2 and AC-5, with the words of issue #1362, AC-5 and AC-6: what each tool that
+/// switches a pull off or narrows it says on the connector's page.
 #[test]
 fn issue745_ac2_each_off_pull_has_its_line() {
     let lines = |off: &[&str]| -> Vec<String> {
@@ -2748,25 +2754,28 @@ fn issue745_ac2_each_off_pull_has_its_line() {
             .pulls
             .iter()
             .filter_map(|p| sync::pull_off(google, p))
-            .map(|o| o.line())
+            .flat_map(|o| o.lines())
+            .map(said)
             .collect()
     };
     assert_eq!(
         lines(&["search_threads"]),
-        ["Mail is not updating: search_threads is Off."]
+        ["search_threads stops: Mail is not updating while this is Off."]
     );
     assert_eq!(
         lines(&["list_events"]),
-        ["Calendar is not updating: list_events is Off."]
+        ["list_events stops: Calendar is not updating while this is Off."]
     );
     assert_eq!(
         lines(&["get_thread"]),
-        ["On a busy inbox, archived mail may stay in HyperMe: get_thread is Off."]
+        [
+            "get_thread narrows: On a busy inbox, archived mail may stay in HyperMe while this is Off."
+        ]
     );
     // The list tool Off says only that: the read is not run either way.
     assert_eq!(
         lines(&["search_threads", "get_thread"]),
-        ["Mail is not updating: search_threads is Off."]
+        ["search_threads stops: Mail is not updating while this is Off."]
     );
     assert!(lines(&[]).is_empty());
     assert!(lines(&["send_message"]).is_empty(), "no pull uses it");
@@ -2790,11 +2799,12 @@ fn issue745_ac2_each_off_pull_has_its_line() {
         .pulls
         .iter()
         .filter_map(|p| sync::pull_off(google, p))
-        .map(|o| o.line())
+        .flat_map(|o| o.lines())
+        .map(said)
         .collect();
     assert_eq!(
         line,
-        ["Calendar is not updating: list_events is set to Ask before."]
+        ["list_events stops: Calendar is not updating while this is set to Ask before."]
     );
 }
 
@@ -2853,6 +2863,10 @@ fn issue745_linear_me_off_keeps_the_check() {
         hyperme_core::registry::ToolAccess::Off,
     )
     .unwrap();
+    let lines = |connector: &_, pull: &_| -> Vec<String> {
+        let off = sync::pull_off(connector, pull).unwrap();
+        off.lines().into_iter().map(said).collect()
+    };
     let registry = cs::registry(None, &connectors).unwrap();
     let linear = registry.get("linear").unwrap();
     let pull = linear.pulls.iter().find(|p| p.into == "issues").unwrap();
@@ -2861,8 +2875,10 @@ fn issue745_linear_me_off_keeps_the_check() {
     assert!(allowed.me.is_none());
     assert!(!allowed.tools().contains(&"get_user".to_owned()));
     assert_eq!(
-        sync::pull_off(linear, pull).unwrap().line(),
-        "Issues assigned to someone else may stay in HyperMe: get_user is Off."
+        lines(linear, pull),
+        [
+            "get_user narrows: Issues assigned to someone else may stay in HyperMe while this is Off."
+        ]
     );
     // And the check Off leaves both out.
     cs::set_tool(
@@ -2877,8 +2893,11 @@ fn issue745_linear_me_off_keeps_the_check() {
     let allowed = sync::allowed_pull(linear, pull).unwrap();
     assert!(allowed.check_tool.is_none() && allowed.me.is_none());
     assert_eq!(
-        sync::pull_off(linear, pull).unwrap().line(),
-        "Some finished issues may stay in HyperMe: get_issue is Off and get_user is Off."
+        lines(linear, pull),
+        [
+            "get_issue narrows: Some finished issues may stay in HyperMe while this is Off.",
+            "get_user narrows: Issues assigned to someone else may stay in HyperMe while this is Off."
+        ]
     );
 }
 

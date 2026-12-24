@@ -10,11 +10,13 @@ use std::collections::BTreeMap;
 use std::future::Future;
 use std::sync::Mutex;
 
+use serde::Serialize;
 use serde_json::{Map, Value};
 use time::format_description::well_known::Rfc3339;
 use time::{Date, Duration, OffsetDateTime, Time, UtcDateTime};
 
 use crate::config::Connectors;
+use crate::connector_settings::AccountEntry;
 use crate::people::Mailbox;
 use crate::registry::{Connector, Pull, Registry, ToolAccess};
 use crate::schedule::{Schedule, Zone};
@@ -32,11 +34,11 @@ pub fn sync_jobs(registry: &Registry, connectors: &Connectors) -> Vec<Job> {
     let mut jobs: Vec<Job> = Vec::new();
     for connector in registry.connectors() {
         for pull in &connector.pulls {
-            if !connectors.accounts.iter().any(|a| {
-                a.enabled
-                    && a.connector == connector.id
-                    && crate::connector_setup::features_on(connector, a).contains(&pull.server)
-            }) {
+            if !connectors
+                .accounts
+                .iter()
+                .any(|a| account_pulls(connector, a, pull))
+            {
                 continue;
             }
             // Issue #745, AC-1: a pull whose list tool is Off makes no job, and one whose
@@ -120,33 +122,90 @@ pub struct SyncOff {
     /// The whole pull is off (its list tool is Off); otherwise it runs without the check of
     /// missing items.
     pub whole: bool,
-    /// Only the read of who the account is (`me`) is held: missing issues are still checked,
-    /// but not whether they were assigned to someone else.
-    pub me_only: bool,
+    /// The tool that reads who the account is (`me`), for its own words: without it missing
+    /// issues are still checked, but not whether they were assigned to someone else.
+    pub me_tool: Option<String>,
+}
+
+/// What one tool does to a sync, for its row on the connector's page (issue #1362).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct ToolSync {
+    pub tool: String,
+    /// "Mail is not updating while this is Off."
+    pub line: String,
+    /// The sync is stopped; otherwise it runs and only leaves something out.
+    pub stopped: bool,
 }
 
 impl SyncOff {
-    /// The line on the connector's page in Settings (AC-2, AC-5; wording on card #794).
-    pub fn line(&self) -> String {
-        let tools: Vec<String> = self
-            .tools
+    /// One line per tool that causes it, for that tool's row (issues #745 and #1362).
+    pub fn lines(&self) -> Vec<ToolSync> {
+        self.tools
             .iter()
-            .map(|(tool, access)| match access {
-                ToolAccess::Off => format!("{tool} is Off"),
-                _ => format!("{tool} is set to Ask before"),
+            .map(|(tool, access)| {
+                let what = match (self.into.as_str(), self.whole) {
+                    ("mail", true) => "Mail is not updating",
+                    ("events", true) => "Calendar is not updating",
+                    ("mail", false) => "On a busy inbox, archived mail may stay in HyperMe",
+                    (_, true) => "Issues are not updating",
+                    _ if self.me_tool.as_ref() == Some(tool) => {
+                        "Issues assigned to someone else may stay in HyperMe"
+                    }
+                    (_, false) => "Some finished issues may stay in HyperMe",
+                };
+                let how = match access {
+                    ToolAccess::Off => "Off",
+                    _ => "set to Ask before",
+                };
+                ToolSync {
+                    tool: tool.clone(),
+                    line: format!("{what} while this is {how}."),
+                    stopped: self.whole,
+                }
             })
-            .collect();
-        let tools = tools.join(" and ");
-        let what = match (self.into.as_str(), self.whole) {
-            ("mail", true) => "Mail is not updating",
-            ("events", true) => "Calendar is not updating",
-            ("mail", false) => "On a busy inbox, archived mail may stay in HyperMe",
-            (_, true) => "Issues are not updating",
-            _ if self.me_only => "Issues assigned to someone else may stay in HyperMe",
-            (_, false) => "Some finished issues may stay in HyperMe",
-        };
-        format!("{what}: {tools}.")
+            .collect()
     }
+}
+
+/// The account's state when a tool stops some of its syncs, "Mail and calendar are not
+/// updating"; `None` when every sync runs, even one that leaves something out (issue #1362).
+pub fn stopped_state(off: &[SyncOff]) -> Option<String> {
+    let stopped = |is: fn(&str) -> bool| off.iter().any(|s| s.whole && is(&s.into));
+    let mut names = Vec::new();
+    if stopped(|into| into == "mail") {
+        names.push("mail");
+    }
+    if stopped(|into| into == "events") {
+        names.push("calendar");
+    }
+    if stopped(|into| !matches!(into, "mail" | "events")) {
+        names.push("issues");
+    }
+    let verb = match names[..] {
+        [] => return None,
+        ["mail" | "calendar"] => "is",
+        _ => "are",
+    };
+    let line = format!("{} {verb} not updating", names.join(" and "));
+    Some(line[..1].to_uppercase() + &line[1..])
+}
+
+/// `account` is on and has `pull`'s server switched on, so the pull runs for it.
+pub fn account_pulls(connector: &Connector, account: &AccountEntry, pull: &Pull) -> bool {
+    account.enabled
+        && account.connector == connector.id
+        && crate::connector_setup::features_on(connector, account).contains(&pull.server)
+}
+
+/// What the user's switches stop or narrow of `account`'s own syncs (issues #745 and #1362).
+pub fn account_syncs_off(connector: &Connector, account: &AccountEntry) -> Vec<SyncOff> {
+    connector
+        .pulls
+        .iter()
+        .filter(|pull| account_pulls(connector, account, pull))
+        .filter_map(|pull| pull_off(connector, pull))
+        .collect()
 }
 
 /// What the user's switches do to `pull` in the background: `None` when it runs whole.
@@ -167,18 +226,13 @@ pub fn pull_off(connector: &Connector, pull: &Pull) -> Option<SyncOff> {
             false,
         ),
     };
-    let me_only = !whole
-        && pull
-            .me
-            .as_ref()
-            .is_some_and(|me| tools.len() == 1 && tools[0].0 == me.tool);
     (!tools.is_empty()).then(|| SyncOff {
         connector: connector.id.clone(),
         server: pull.server.clone(),
         into: pull.into.clone(),
         tools,
         whole,
-        me_only,
+        me_tool: pull.me.as_ref().map(|me| me.tool.clone()),
     })
 }
 
@@ -188,11 +242,11 @@ pub fn syncs_off(registry: &Registry, connectors: &Connectors) -> Vec<SyncOff> {
     let mut found = Vec::new();
     for connector in registry.connectors() {
         for pull in &connector.pulls {
-            if !connectors.accounts.iter().any(|a| {
-                a.enabled
-                    && a.connector == connector.id
-                    && crate::connector_setup::features_on(connector, a).contains(&pull.server)
-            }) {
+            if !connectors
+                .accounts
+                .iter()
+                .any(|a| account_pulls(connector, a, pull))
+            {
                 continue;
             }
             found.extend(pull_off(connector, pull));

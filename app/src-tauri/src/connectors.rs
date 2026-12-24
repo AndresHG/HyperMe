@@ -13,6 +13,7 @@ use hyperme_core::connector_settings::{
 use hyperme_core::connector_setup as setup_core;
 use hyperme_core::registry::{Auth, Registry, ToolAccess};
 use hyperme_core::secrets::SecretStore;
+use hyperme_core::sync::{ToolSync, account_syncs_off};
 use hyperme_platform::keychain::KeychainStore;
 use hyperme_providers::setup::{self, ClientCredentials, SetupError};
 use serde::Serialize;
@@ -122,9 +123,9 @@ pub struct Page {
     /// and "Sign in again to let Hyper read your mail" for one without mail (#668), each with
     /// the switches its sheet opens with.
     sign_in_lines: Vec<SignInLine>,
-    /// One line per background sync a tool switched Off stops or narrows, naming the tool, for
-    /// the servers the account has on (issue #745, AC-2, AC-5).
-    sync_off: Vec<String>,
+    /// One entry per tool that stops or narrows a background sync of the account (issues #745
+    /// and #1362), whether or not it is signed in.
+    sync_off: Vec<ToolSync>,
 }
 
 /// One account row line asking for a new sign-in, and the switches its sheet opens with: the
@@ -336,15 +337,10 @@ fn build_view(
                     })
                     .unwrap_or_default(),
                 sync_off: entry
-                    .filter(|a| a.enabled)
                     .map(|a| {
-                        let on = setup_core::features_on(connector, a);
-                        connector
-                            .pulls
+                        account_syncs_off(connector, a)
                             .iter()
-                            .filter(|pull| on.contains(&pull.server))
-                            .filter_map(|pull| hyperme_core::sync::pull_off(connector, pull))
-                            .map(|off| off.line())
+                            .flat_map(|off| off.lines())
                             .collect()
                     })
                     .unwrap_or_default(),
@@ -2167,12 +2163,15 @@ mod tests {
             let registry = cs::registry(None, &connectors).unwrap();
             let view = build_view(&connectors, &registry, &store, &local(), UtcDateTime::now());
             let page = view.pages.iter().find(|p| p.id == account).unwrap();
-            page.sync_off.clone()
+            page.sync_off
+                .iter()
+                .map(|off| format!("{}: {}", off.tool, off.line))
+                .collect()
         };
         assert!(lines(&[], "google:work").is_empty());
         assert_eq!(
             lines(&["search_threads"], "google:work"),
-            ["Mail is not updating: search_threads is Off."]
+            ["search_threads: Mail is not updating while this is Off."]
         );
         assert!(
             lines(&["search_threads"], "google:desk").is_empty(),
@@ -2180,11 +2179,11 @@ mod tests {
         );
         assert_eq!(
             lines(&["get_thread"], "google:work"),
-            ["On a busy inbox, archived mail may stay in HyperMe: get_thread is Off."]
+            ["get_thread: On a busy inbox, archived mail may stay in HyperMe while this is Off."]
         );
         assert_eq!(
             lines(&["list_events"], "google:desk"),
-            ["Calendar is not updating: list_events is Off."]
+            ["list_events: Calendar is not updating while this is Off."]
         );
     }
 

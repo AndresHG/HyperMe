@@ -1462,10 +1462,10 @@ export type ConnectorPage_Deserialize = {
 	 */
 	sign_in_lines: SignInLine[],
 	/**
-	 *  One line per background sync a tool switched Off stops or narrows, naming the tool, for
-	 *  the servers the account has on (issue #745, AC-2, AC-5).
+	 *  One entry per tool that stops or narrows a background sync of the account (issues #745
+	 *  and #1362), whether or not it is signed in.
 	 */
-	sync_off: string[],
+	sync_off: ToolSync[],
 };
 
 /**  One account's or custom server's page. */
@@ -1523,10 +1523,10 @@ export type ConnectorPage_Serialize = {
 	 */
 	sign_in_lines: SignInLine[],
 	/**
-	 *  One line per background sync a tool switched Off stops or narrows, naming the tool, for
-	 *  the servers the account has on (issue #745, AC-2, AC-5).
+	 *  One entry per tool that stops or narrows a background sync of the account (issues #745
+	 *  and #1362), whether or not it is signed in.
 	 */
-	sync_off: string[],
+	sync_off: ToolSync[],
 };
 
 /**  One row of the list page or of Setup check. */
@@ -3399,6 +3399,15 @@ export type ToolRow = {
 	 *  shows its preview (#380).
 	 */
 	read_allowed: boolean,
+};
+
+/**  What one tool does to a sync, for its row on the connector's page (issue #1362). */
+export type ToolSync = {
+	tool: string,
+	/**  "Mail is not updating while this is Off." */
+	line: string,
+	/**  The sync is stopped; otherwise it runs and only leaves something out. */
+	stopped: boolean,
 };
 
 /**

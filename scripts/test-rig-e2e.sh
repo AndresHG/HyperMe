@@ -1219,32 +1219,31 @@ else
   fail "the Google run's end check (empty record, forbidden, keychain, empty capture, loopback only, app out, helper out, clean, clean and large under pipefail: $got, not no no no no no no no ok ok)"
 fi
 
-# Spec 975, AC-18 to AC-22: a switch test is ok only when its line shows with the tool switched
-# and goes with it back on Read, and its own check passes.
-switch_with() { # line shown (yes/no), line gone after (yes/no), check's output -> the line
+# Spec 975, AC-18 to AC-22: a switch test is ok only when its line shows beside the tool with the
+# tool switched, the top of the page says so (#1362), both go with it back on Read, and its own
+# check passes.
+switch_with() { # line shown (yes/no), line gone after (yes/no), check's output, page unread (yes/no), top says "Works" always (yes/no) -> the line
   (
     setup "switch-$1-$2" > /dev/null
-    shown=$1 goes=$2 said=$3 unread=${4:-no}
+    shown=$1 goes=$2 said=$3 unread=${4:-no} top=${5:-no}
     open_account() { true; }
     set_tool() { echo "$2" > "$work/access"; }
-    page_has() {
-      case "$2" in
-        "Set it to Read under Tools.") [ "$(cat "$work/access")" != read ] ;;
-        *) if [ "$(cat "$work/access")" = read ]; then [ "$goes" = no ]; else [ "$shown" = yes ]; fi ;;
-      esac
-    }
+    is_read() { [ "$(cat "$work/access")" = read ]; }
+    page_has() { if is_read; then [ "$goes" = no ]; else [ "$shown" = yes ]; fi; }
+    tool_says() { if page_has; then echo "Mail is not updating while this is Off."; fi; }
+    account_state() { if is_read || [ "$top" = yes ]; then echo "Works · not synced yet"; else echo "Mail is not updating"; fi; }
     tool_select() { [ "$unread" != yes ]; }
     a_check() { printf '%s' "$said"; }
     gone_home() { :; }
-    switched mail_tool_off_shows_its_line search_threads off "Mail is not updating: search_threads is Off." a_check > /dev/null 2>&1
+    switched mail_tool_off_shows_its_line search_threads off "Mail is not updating" "Mail is not updating while this is Off." a_check > /dev/null 2>&1
     grep -E '^(not )?ok mail_tool_off_shows_its_line$' "$tap" | cut -c1-2
   )
 }
-got="$(switch_with yes yes "") $(switch_with no yes "") $(switch_with yes no "") $(switch_with yes yes "no list_events call") $(switch_with yes yes "" yes)"
-if [ "$got" = "ok no no no no" ]; then
-  pass "a switch test needs its line shown, then gone on a page it can read, and its own check"
+got="$(switch_with yes yes "") $(switch_with no yes "") $(switch_with yes no "") $(switch_with yes yes "no list_events call") $(switch_with yes yes "" yes) $(switch_with yes yes "" no yes)"
+if [ "$got" = "ok no no no no no" ]; then
+  pass "a switch test needs its line beside the tool, the top saying so, both gone on a page it can read, and its own check"
 else
-  fail "a switch test needs its line shown, then gone on a page it can read, and its own check (all, not shown, not gone, check failed, page unread: $got, not ok no no no no)"
+  fail "a switch test needs its line beside the tool, the top saying so, both gone on a page it can read, and its own check (all, not shown, not gone, check failed, page unread, top still Works: $got, not ok no no no no no)"
 fi
 
 
