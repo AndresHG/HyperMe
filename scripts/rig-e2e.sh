@@ -117,7 +117,7 @@ finish() {
 # nothing (AC-7's empty line). `dayturn`, no press, no Google account and one overdue task, with
 # the day starting 3 to 4 minutes after the scenario is written (the header's date turn).
 # `tabturn`, no press, no Google account and no task, with the day starting 2 to 3 minutes after
-# the scenario is written (the opening tab at a new day, AC-7). `hidden`, no press, with Hyper hidden ("Show while
+# the scenario is written (the opening tab at a new day, AC-7). `hidden`, no timed press (two of its tests press, /rig/press), with Hyper hidden ("Show while
 # idle" off, AC-10b) and the length limit as 0.3.2 wrote it (#1233). `countdown` (#1233), Hyper
 # hidden: one press held past a limit of 30 s, then a double tap left to reach it. Spec 1037's
 # `auto`, no timed press: its config is made Automatic after its first launch (start_app), and its
@@ -244,6 +244,9 @@ scenario() {
       '{"tasks":[{"title":"call the bank"}]}'
     printf "[[commands]]\nwhen = \"llamar al banco\"\ntool = \"add_tasks\"\narguments = '%s'\n" \
       '{"tasks":[{"title":"llamar al banco"}]}'
+    # #1345: the first day and due time a task gets, for the undo on the Commands page.
+    printf "[[commands]]\nwhen = \"the tax form\"\ntool = \"update_task\"\narguments = '%s'\n" \
+      '{"task":"the tax form","day":"tomorrow","due":"tomorrow at 10"}'
     # Spec 1037 R-16: the tool call Settings' Test asks the Commands model for (check_commands).
     if [ "$1" = auto ]; then
       printf "[[commands]]\nwhen = \"<command>test</command>\"\ntool = \"just_dictation\"\narguments = '{}'\n"
@@ -316,10 +319,6 @@ scenario() {
 # driver's session; the lib's reads (record, stores, config) follow its data folder. Fails when
 # the driver did not answer in 60 s.
 started=""
-# shellcheck disable=SC2329 # called through until_n
-ready() { wd GET /status | jq -e '.value.ready == true' > /dev/null 2>&1; }
-# shellcheck disable=SC2329 # called through until_n
-pill_up() { [ "$(js pill "return document.readyState")" = '"complete"' ]; }
 start_app() {
   local file
   if [ -n "$started" ]; then keep_keychain "$started"; fi
@@ -355,9 +354,7 @@ launch() {
   other_tools "$work/other-tools" "$work/other-tools.txt"
   env ${idle_env[@]+"${idle_env[@]}"} PATH="$work/other-tools:$PATH" HYPERME_PERF_LOG="$work/perf.log" HYPERME_NATIVE_PANEL=$native HYPERME_NO_WALKTHROUGH=1 HYPERME_RIG="$1" TAURI_WEBDRIVER_PORT=$port "$binary" >> "$work/app.out" 2>&1 &
   pid=$!
-  until_n 60 ready || return 1
-  session=$(wd POST /session '{"capabilities":{}}' | jq -r '.value.sessionId // empty')
-  until_n 30 pill_up || say "#   the pill's page did not say complete in 30 s"
+  driver_up || return 1
   baseline=$(windows)
   say "#   windows before Home: $baseline"
 }
