@@ -1,0 +1,364 @@
+{"bundle": "", "command": "hear", "ev": "begin", "mic_permission": "authorized", "pid": 37521, "t": 2409820.942}
+{"confidence": 0.4083333333333334, "ev": "heard", "file": "music-00-es-sung", "level": 0, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409821.915, "took": 0.958240875, "words": 3}
+{"confidence": 0, "ev": "heard", "file": "music-02-es", "level": 0, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409822.137, "took": 0.220351125, "words": 0}
+{"confidence": 0.36777777777777776, "ev": "heard", "file": "music-04-es-sung", "level": 0, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409822.528, "took": 0.38981375, "words": 9}
+{"confidence": 0, "ev": "heard", "file": "music-06-es", "level": 0, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409822.819, "took": 0.288846334, "words": 0}
+{"confidence": 0.45225, "ev": "heard", "file": "music-08-es-sung", "level": 0, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409823.172, "took": 0.35074325, "words": 8}
+{"confidence": 0, "ev": "heard", "file": "music-10-es", "level": 0, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409823.568, "took": 0.3955385, "words": 0}
+{"confidence": 0.5026666666666667, "ev": "heard", "file": "music-12-es-sung", "level": 0, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409823.979, "took": 0.409674083, "words": 3}
+{"confidence": 0, "ev": "heard", "file": "music-14-es", "level": 0, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409824.144, "took": 0.163177208, "words": 0}
+{"confidence": 0.4832000000000001, "ev": "heard", "file": "music-16-es-sung", "level": 0, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409824.536, "took": 0.391029, "words": 10}
+{"confidence": 0, "ev": "heard", "file": "music-18-es", "level": 0, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409824.81, "took": 0.272332417, "words": 0}
+{"confidence": 0.4542, "ev": "heard", "file": "music-20-es-sung", "level": 0, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409825.301, "took": 0.489576541, "words": 5}
+{"confidence": 0, "ev": "heard", "file": "music-22-es", "level": 0, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409825.492, "took": 0.188780166, "words": 0}
+{"confidence": 0.46025, "ev": "heard", "file": "music-24-es-sung", "level": 0, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409825.775, "took": 0.278150291, "words": 4}
+{"confidence": 0, "ev": "heard", "file": "music-26-es", "level": 0, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409826.107, "took": 0.327839875, "words": 0}
+{"confidence": 0.73, "ev": "heard", "file": "music-28-es-sung", "level": 0, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409826.51, "took": 0.402327791, "words": 1}
+{"confidence": 0, "ev": "heard", "file": "music-30-es", "level": 0, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409826.752, "took": 0.240981958, "words": 0}
+{"confidence": 0.4785, "ev": "heard", "file": "music-32-es-sung", "level": 0, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409827.227, "took": 0.4729425, "words": 12}
+{"confidence": 0, "ev": "heard", "file": "music-34-es", "level": 0, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409827.612, "took": 0.382497958, "words": 0}
+{"confidence": 0.345, "ev": "heard", "file": "music-36-es-sung", "level": 0, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409828.188, "took": 0.575216166, "words": 1}
+{"confidence": 0, "ev": "heard", "file": "music-38-es", "level": 0, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409828.477, "took": 0.285899167, "words": 0}
+{"confidence": 0, "ev": "heard", "file": "quiet-00-es", "level": 0, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409829.187, "took": 0.708786125, "words": 0}
+{"confidence": 0, "ev": "heard", "file": "quiet-02-es", "level": 0, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409829.648, "took": 0.459992792, "words": 0}
+{"at": "hear", "ev": "error", "file": "quiet-04-es", "msg": "Error Domain=SFSpeechErrorDomain Code=1 \"RecogRejected\" UserInfo={NSLocalizedDescription=RecogRejected}", "t": 2409830.139}
+{"at": "hear", "ev": "error", "file": "quiet-06-es", "msg": "Error Domain=SFSpeechErrorDomain Code=1 \"RecogRejected\" UserInfo={NSLocalizedDescription=RecogRejected}", "t": 2409830.348}
+{"at": "hear", "ev": "error", "file": "quiet-08-es", "msg": "Error Domain=SFSpeechErrorDomain Code=1 \"RecogRejected\" UserInfo={NSLocalizedDescription=RecogRejected}", "t": 2409830.536}
+{"at": "hear", "ev": "error", "file": "quiet-10-es", "msg": "Error Domain=SFSpeechErrorDomain Code=1 \"RecogRejected\" UserInfo={NSLocalizedDescription=RecogRejected}", "t": 2409830.933}
+{"at": "hear", "ev": "error", "file": "quiet-12-es", "msg": "Error Domain=SFSpeechErrorDomain Code=1 \"RecogRejected\" UserInfo={NSLocalizedDescription=RecogRejected}", "t": 2409831.093}
+{"at": "hear", "ev": "error", "file": "quiet-14-es", "msg": "Error Domain=SFSpeechErrorDomain Code=1 \"RecogRejected\" UserInfo={NSLocalizedDescription=RecogRejected}", "t": 2409831.235}
+{"at": "hear", "ev": "error", "file": "quiet-16-es", "msg": "Error Domain=SFSpeechErrorDomain Code=1 \"RecogRejected\" UserInfo={NSLocalizedDescription=RecogRejected}", "t": 2409831.359}
+{"at": "hear", "ev": "error", "file": "quiet-18-es", "msg": "Error Domain=SFSpeechErrorDomain Code=1 \"RecogRejected\" UserInfo={NSLocalizedDescription=RecogRejected}", "t": 2409831.496}
+{"confidence": 0, "ev": "heard", "file": "quiet-20-es", "level": 0, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409831.883, "took": 0.385782666, "words": 0}
+{"at": "hear", "ev": "error", "file": "quiet-22-es", "msg": "Error Domain=SFSpeechErrorDomain Code=1 \"RecogRejected\" UserInfo={NSLocalizedDescription=RecogRejected}", "t": 2409832.101}
+{"at": "hear", "ev": "error", "file": "quiet-24-es", "msg": "Error Domain=SFSpeechErrorDomain Code=1 \"RecogRejected\" UserInfo={NSLocalizedDescription=RecogRejected}", "t": 2409832.496}
+{"confidence": 0, "ev": "heard", "file": "quiet-26-es", "level": 0, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409832.981, "took": 0.483325166, "words": 0}
+{"at": "hear", "ev": "error", "file": "quiet-28-es", "msg": "Error Domain=SFSpeechErrorDomain Code=1 \"RecogRejected\" UserInfo={NSLocalizedDescription=RecogRejected}", "t": 2409833.663}
+{"confidence": 0, "ev": "heard", "file": "quiet-30-es", "level": 0, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409834.225, "took": 0.55805825, "words": 0}
+{"at": "hear", "ev": "error", "file": "quiet-32-es", "msg": "Error Domain=SFSpeechErrorDomain Code=1 \"RecogRejected\" UserInfo={NSLocalizedDescription=RecogRejected}", "t": 2409834.883}
+{"at": "hear", "ev": "error", "file": "quiet-34-es", "msg": "Error Domain=SFSpeechErrorDomain Code=1 \"RecogRejected\" UserInfo={NSLocalizedDescription=RecogRejected}", "t": 2409835.532}
+{"at": "hear", "ev": "error", "file": "quiet-36-es", "msg": "Error Domain=SFSpeechErrorDomain Code=1 \"RecogRejected\" UserInfo={NSLocalizedDescription=RecogRejected}", "t": 2409835.84}
+{"at": "hear", "ev": "error", "file": "quiet-38-es", "msg": "Error Domain=SFSpeechErrorDomain Code=1 \"RecogRejected\" UserInfo={NSLocalizedDescription=RecogRejected}", "t": 2409836.254}
+{"confidence": 0.9385238095238093, "ev": "heard", "file": "speech-00-es", "level": 0, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409837.729, "took": 1.473848542, "words": 31}
+{"confidence": 0.8826999999999999, "ev": "heard", "file": "speech-02-es", "level": 0, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409839.165, "took": 1.434702333, "words": 33}
+{"confidence": 0.8786060606060607, "ev": "heard", "file": "speech-04-es", "level": 0, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409840.464, "took": 1.297325792, "words": 35}
+{"confidence": 0.9361379310344827, "ev": "heard", "file": "speech-06-es", "level": 0, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409843.597, "took": 3.132211791, "words": 32}
+{"confidence": 0.9352352941176472, "ev": "heard", "file": "speech-08-es", "level": 0, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409845.249, "took": 1.648708708, "words": 33}
+{"confidence": 0.9019999999999999, "ev": "heard", "file": "speech-10-es", "level": 0, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409846.347, "took": 1.096921625, "words": 33}
+{"confidence": 0.845892857142857, "ev": "heard", "file": "speech-12-es", "level": 0, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409846.925, "took": 0.57636875, "words": 30}
+{"confidence": 0.9549999999999998, "ev": "heard", "file": "speech-14-es", "level": 0, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409847.685, "took": 0.759371292, "words": 30}
+{"confidence": 0.9346666666666668, "ev": "heard", "file": "speech-16-es", "level": 0, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409848.156, "took": 0.470383041, "words": 32}
+{"confidence": 0.8849333333333332, "ev": "heard", "file": "speech-18-es", "level": 0, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409848.756, "took": 0.599082, "words": 31}
+{"confidence": 0.9009393939393938, "ev": "heard", "file": "speech-20-es", "level": 0, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409849.463, "took": 0.6982535, "words": 33}
+{"confidence": 0.9456, "ev": "heard", "file": "speech-22-es", "level": 0, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409849.903, "took": 0.435146084, "words": 28}
+{"confidence": 0.9539285714285715, "ev": "heard", "file": "speech-24-es", "level": 0, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409850.701, "took": 0.796754833, "words": 35}
+{"confidence": 0.9110344827586205, "ev": "heard", "file": "speech-26-es", "level": 0, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409851.307, "took": 0.605082792, "words": 32}
+{"confidence": 0.9005862068965518, "ev": "heard", "file": "speech-28-es", "level": 0, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409851.922, "took": 0.614652375, "words": 32}
+{"confidence": 0.9456153846153844, "ev": "heard", "file": "speech-30-es", "level": 0, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409852.441, "took": 0.517940833, "words": 30}
+{"confidence": 0.9531578947368421, "ev": "heard", "file": "speech-32-es", "level": 0, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409853.349, "took": 0.907272791, "words": 36}
+{"confidence": 0.8734193548387096, "ev": "heard", "file": "speech-34-es", "level": 0, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409854.142, "took": 0.792098458, "words": 33}
+{"confidence": 0.9444137931034481, "ev": "heard", "file": "speech-36-es", "level": 0, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409854.788, "took": 0.643258875, "words": 29}
+{"confidence": 0.885851851851852, "ev": "heard", "file": "speech-38-es", "level": 0, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409855.971, "took": 1.182730959, "words": 31}
+{"confidence": 0.5409999999999999, "ev": "heard", "file": "music-00-es-sung", "level": 1, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409856.35, "took": 0.377740875, "words": 3}
+{"confidence": 0, "ev": "heard", "file": "music-02-es", "level": 1, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409856.558, "took": 0.20769575, "words": 0}
+{"confidence": 0.38425, "ev": "heard", "file": "music-04-es-sung", "level": 1, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409856.808, "took": 0.249269167, "words": 8}
+{"confidence": 0, "ev": "heard", "file": "music-06-es", "level": 1, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409856.999, "took": 0.188583, "words": 0}
+{"confidence": 0.362, "ev": "heard", "file": "music-08-es-sung", "level": 1, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409857.24, "took": 0.235144834, "words": 2}
+{"at": "hear", "ev": "error", "file": "music-10-es", "msg": "Error Domain=SFSpeechErrorDomain Code=1 \"RecogRejected\" UserInfo={NSLocalizedDescription=RecogRejected}", "t": 2409857.32}
+{"confidence": 0.517, "ev": "heard", "file": "music-12-es-sung", "level": 1, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409857.466, "took": 0.144409791, "words": 3}
+{"at": "hear", "ev": "error", "file": "music-14-es", "msg": "Error Domain=SFSpeechErrorDomain Code=1 \"RecogRejected\" UserInfo={NSLocalizedDescription=RecogRejected}", "t": 2409857.542}
+{"confidence": 0.6104, "ev": "heard", "file": "music-16-es-sung", "level": 1, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409857.715, "took": 0.171663, "words": 5}
+{"confidence": 0, "ev": "heard", "file": "music-18-es", "level": 1, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409857.83, "took": 0.112131708, "words": 0}
+{"confidence": 0.42366666666666664, "ev": "heard", "file": "music-20-es-sung", "level": 1, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409857.984, "took": 0.15290825, "words": 3}
+{"confidence": 0, "ev": "heard", "file": "music-22-es", "level": 1, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409858.094, "took": 0.108084459, "words": 0}
+{"confidence": 0.328, "ev": "heard", "file": "music-24-es-sung", "level": 1, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409858.269, "took": 0.173324333, "words": 6}
+{"confidence": 0, "ev": "heard", "file": "music-26-es", "level": 1, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409858.394, "took": 0.125415417, "words": 0}
+{"confidence": 0, "ev": "heard", "file": "music-28-es-sung", "level": 1, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409858.565, "took": 0.168567791, "words": 0}
+{"at": "hear", "ev": "error", "file": "music-30-es", "msg": "Error Domain=SFSpeechErrorDomain Code=1 \"RecogRejected\" UserInfo={NSLocalizedDescription=RecogRejected}", "t": 2409858.643}
+{"confidence": 0.47345454545454546, "ev": "heard", "file": "music-32-es-sung", "level": 1, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409858.835, "took": 0.190136292, "words": 11}
+{"confidence": 0, "ev": "heard", "file": "music-34-es", "level": 1, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409858.954, "took": 0.11592225, "words": 0}
+{"confidence": 0.346, "ev": "heard", "file": "music-36-es-sung", "level": 1, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409859.106, "took": 0.1511695, "words": 1}
+{"at": "hear", "ev": "error", "file": "music-38-es", "msg": "Error Domain=SFSpeechErrorDomain Code=1 \"RecogRejected\" UserInfo={NSLocalizedDescription=RecogRejected}", "t": 2409859.184}
+{"at": "hear", "ev": "error", "file": "quiet-00-es", "msg": "Error Domain=SFSpeechErrorDomain Code=1 \"RecogRejected\" UserInfo={NSLocalizedDescription=RecogRejected}", "t": 2409859.275}
+{"at": "hear", "ev": "error", "file": "quiet-02-es", "msg": "Error Domain=SFSpeechErrorDomain Code=1 \"RecogRejected\" UserInfo={NSLocalizedDescription=RecogRejected}", "t": 2409859.356}
+{"at": "hear", "ev": "error", "file": "quiet-04-es", "msg": "Error Domain=SFSpeechErrorDomain Code=1 \"RecogRejected\" UserInfo={NSLocalizedDescription=RecogRejected}", "t": 2409859.439}
+{"at": "hear", "ev": "error", "file": "quiet-06-es", "msg": "Error Domain=SFSpeechErrorDomain Code=1 \"RecogRejected\" UserInfo={NSLocalizedDescription=RecogRejected}", "t": 2409859.519}
+{"at": "hear", "ev": "error", "file": "quiet-08-es", "msg": "Error Domain=SFSpeechErrorDomain Code=1 \"RecogRejected\" UserInfo={NSLocalizedDescription=RecogRejected}", "t": 2409859.589}
+{"at": "hear", "ev": "error", "file": "quiet-10-es", "msg": "Error Domain=SFSpeechErrorDomain Code=1 \"RecogRejected\" UserInfo={NSLocalizedDescription=RecogRejected}", "t": 2409859.665}
+{"at": "hear", "ev": "error", "file": "quiet-12-es", "msg": "Error Domain=SFSpeechErrorDomain Code=1 \"RecogRejected\" UserInfo={NSLocalizedDescription=RecogRejected}", "t": 2409859.939}
+{"at": "hear", "ev": "error", "file": "quiet-14-es", "msg": "Error Domain=SFSpeechErrorDomain Code=1 \"RecogRejected\" UserInfo={NSLocalizedDescription=RecogRejected}", "t": 2409860.196}
+{"at": "hear", "ev": "error", "file": "quiet-16-es", "msg": "Error Domain=SFSpeechErrorDomain Code=1 \"RecogRejected\" UserInfo={NSLocalizedDescription=RecogRejected}", "t": 2409860.435}
+{"at": "hear", "ev": "error", "file": "quiet-18-es", "msg": "Error Domain=SFSpeechErrorDomain Code=1 \"RecogRejected\" UserInfo={NSLocalizedDescription=RecogRejected}", "t": 2409860.557}
+{"at": "hear", "ev": "error", "file": "quiet-20-es", "msg": "Error Domain=SFSpeechErrorDomain Code=1 \"RecogRejected\" UserInfo={NSLocalizedDescription=RecogRejected}", "t": 2409860.682}
+{"at": "hear", "ev": "error", "file": "quiet-22-es", "msg": "Error Domain=SFSpeechErrorDomain Code=1 \"RecogRejected\" UserInfo={NSLocalizedDescription=RecogRejected}", "t": 2409860.82}
+{"at": "hear", "ev": "error", "file": "quiet-24-es", "msg": "Error Domain=SFSpeechErrorDomain Code=1 \"RecogRejected\" UserInfo={NSLocalizedDescription=RecogRejected}", "t": 2409860.904}
+{"at": "hear", "ev": "error", "file": "quiet-26-es", "msg": "Error Domain=SFSpeechErrorDomain Code=1 \"RecogRejected\" UserInfo={NSLocalizedDescription=RecogRejected}", "t": 2409861.045}
+{"at": "hear", "ev": "error", "file": "quiet-28-es", "msg": "Error Domain=SFSpeechErrorDomain Code=1 \"RecogRejected\" UserInfo={NSLocalizedDescription=RecogRejected}", "t": 2409861.207}
+{"at": "hear", "ev": "error", "file": "quiet-30-es", "msg": "Error Domain=SFSpeechErrorDomain Code=1 \"RecogRejected\" UserInfo={NSLocalizedDescription=RecogRejected}", "t": 2409861.483}
+{"at": "hear", "ev": "error", "file": "quiet-32-es", "msg": "Error Domain=SFSpeechErrorDomain Code=1 \"RecogRejected\" UserInfo={NSLocalizedDescription=RecogRejected}", "t": 2409861.713}
+{"at": "hear", "ev": "error", "file": "quiet-34-es", "msg": "Error Domain=SFSpeechErrorDomain Code=1 \"RecogRejected\" UserInfo={NSLocalizedDescription=RecogRejected}", "t": 2409861.962}
+{"at": "hear", "ev": "error", "file": "quiet-36-es", "msg": "Error Domain=SFSpeechErrorDomain Code=1 \"RecogRejected\" UserInfo={NSLocalizedDescription=RecogRejected}", "t": 2409862.13}
+{"at": "hear", "ev": "error", "file": "quiet-38-es", "msg": "Error Domain=SFSpeechErrorDomain Code=1 \"RecogRejected\" UserInfo={NSLocalizedDescription=RecogRejected}", "t": 2409862.323}
+{"confidence": 0.9370476190476189, "ev": "heard", "file": "speech-00-es", "level": 1, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409862.641, "took": 0.317110209, "words": 31}
+{"confidence": 0.8826999999999999, "ev": "heard", "file": "speech-02-es", "level": 1, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409862.94, "took": 0.297894584, "words": 33}
+{"confidence": 0.8786060606060607, "ev": "heard", "file": "speech-04-es", "level": 1, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409863.213, "took": 0.268456166, "words": 35}
+{"confidence": 0.9386896551724139, "ev": "heard", "file": "speech-06-es", "level": 1, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409863.497, "took": 0.283783209, "words": 32}
+{"confidence": 0.9354117647058824, "ev": "heard", "file": "speech-08-es", "level": 1, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409863.786, "took": 0.288468708, "words": 33}
+{"confidence": 0.9019999999999999, "ev": "heard", "file": "speech-10-es", "level": 1, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409864.127, "took": 0.339897542, "words": 33}
+{"confidence": 0.845892857142857, "ev": "heard", "file": "speech-12-es", "level": 1, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409864.427, "took": 0.299391083, "words": 30}
+{"confidence": 0.9549999999999998, "ev": "heard", "file": "speech-14-es", "level": 1, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409864.764, "took": 0.336184292, "words": 30}
+{"confidence": 0.9255555555555556, "ev": "heard", "file": "speech-16-es", "level": 1, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409865.061, "took": 0.296889292, "words": 32}
+{"confidence": 0.8849333333333332, "ev": "heard", "file": "speech-18-es", "level": 1, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409865.33, "took": 0.266683, "words": 31}
+{"confidence": 0.8974687499999998, "ev": "heard", "file": "speech-20-es", "level": 1, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409865.614, "took": 0.28326425, "words": 33}
+{"confidence": 0.9502727272727273, "ev": "heard", "file": "speech-22-es", "level": 1, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409865.852, "took": 0.23669425, "words": 28}
+{"confidence": 0.9536428571428571, "ev": "heard", "file": "speech-24-es", "level": 1, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409866.117, "took": 0.264064542, "words": 35}
+{"confidence": 0.9110344827586205, "ev": "heard", "file": "speech-26-es", "level": 1, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409866.386, "took": 0.268927708, "words": 32}
+{"confidence": 0.9036666666666666, "ev": "heard", "file": "speech-28-es", "level": 1, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409866.7, "took": 0.3134, "words": 32}
+{"confidence": 0.9456153846153844, "ev": "heard", "file": "speech-30-es", "level": 1, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409866.952, "took": 0.2505555, "words": 30}
+{"confidence": 0.9651666666666665, "ev": "heard", "file": "speech-32-es", "level": 1, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409867.19, "took": 0.237260875, "words": 36}
+{"confidence": 0.873258064516129, "ev": "heard", "file": "speech-34-es", "level": 1, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409867.447, "took": 0.255306417, "words": 33}
+{"confidence": 0.9449999999999996, "ev": "heard", "file": "speech-36-es", "level": 1, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409867.699, "took": 0.2513125, "words": 29}
+{"confidence": 0.885851851851852, "ev": "heard", "file": "speech-38-es", "level": 1, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409867.922, "took": 0.21588375, "words": 31}
+{"confidence": 0.36833333333333335, "ev": "heard", "file": "music-00-es-sung", "level": 2, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409868.114, "took": 0.190632875, "words": 3}
+{"at": "hear", "ev": "error", "file": "music-02-es", "msg": "Error Domain=SFSpeechErrorDomain Code=1 \"RecogRejected\" UserInfo={NSLocalizedDescription=RecogRejected}", "t": 2409868.2}
+{"confidence": 0.578, "ev": "heard", "file": "music-04-es-sung", "level": 2, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409868.35, "took": 0.150211084, "words": 2}
+{"at": "hear", "ev": "error", "file": "music-06-es", "msg": "Error Domain=SFSpeechErrorDomain Code=1 \"RecogRejected\" UserInfo={NSLocalizedDescription=RecogRejected}", "t": 2409868.418}
+{"confidence": 0, "ev": "heard", "file": "music-08-es-sung", "level": 2, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409868.562, "took": 0.143917042, "words": 0}
+{"at": "hear", "ev": "error", "file": "music-10-es", "msg": "Error Domain=SFSpeechErrorDomain Code=1 \"RecogRejected\" UserInfo={NSLocalizedDescription=RecogRejected}", "t": 2409868.632}
+{"confidence": 0, "ev": "heard", "file": "music-12-es-sung", "level": 2, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409868.731, "took": 0.099245542, "words": 0}
+{"at": "hear", "ev": "error", "file": "music-14-es", "msg": "Error Domain=SFSpeechErrorDomain Code=1 \"RecogRejected\" UserInfo={NSLocalizedDescription=RecogRejected}", "t": 2409868.798}
+{"confidence": 0.6405555555555555, "ev": "heard", "file": "music-16-es-sung", "level": 2, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409869.033, "took": 0.234583917, "words": 9}
+{"at": "hear", "ev": "error", "file": "music-18-es", "msg": "Error Domain=SFSpeechErrorDomain Code=1 \"RecogRejected\" UserInfo={NSLocalizedDescription=RecogRejected}", "t": 2409869.162}
+{"confidence": 0.6839999999999999, "ev": "heard", "file": "music-20-es-sung", "level": 2, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409869.389, "took": 0.226618333, "words": 2}
+{"at": "hear", "ev": "error", "file": "music-22-es", "msg": "Error Domain=SFSpeechErrorDomain Code=1 \"RecogRejected\" UserInfo={NSLocalizedDescription=RecogRejected}", "t": 2409869.454}
+{"confidence": 0.285, "ev": "heard", "file": "music-24-es-sung", "level": 2, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409869.621, "took": 0.166547625, "words": 2}
+{"at": "hear", "ev": "error", "file": "music-26-es", "msg": "Error Domain=SFSpeechErrorDomain Code=1 \"RecogRejected\" UserInfo={NSLocalizedDescription=RecogRejected}", "t": 2409869.704}
+{"confidence": 0, "ev": "heard", "file": "music-28-es-sung", "level": 2, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409869.809, "took": 0.105094625, "words": 0}
+{"at": "hear", "ev": "error", "file": "music-30-es", "msg": "Error Domain=SFSpeechErrorDomain Code=1 \"RecogRejected\" UserInfo={NSLocalizedDescription=RecogRejected}", "t": 2409869.879}
+{"confidence": 0.6443333333333333, "ev": "heard", "file": "music-32-es-sung", "level": 2, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409870.054, "took": 0.174313209, "words": 6}
+{"at": "hear", "ev": "error", "file": "music-34-es", "msg": "Error Domain=SFSpeechErrorDomain Code=1 \"RecogRejected\" UserInfo={NSLocalizedDescription=RecogRejected}", "t": 2409870.125}
+{"confidence": 0.31, "ev": "heard", "file": "music-36-es-sung", "level": 2, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409870.3, "took": 0.174691209, "words": 1}
+{"at": "hear", "ev": "error", "file": "music-38-es", "msg": "Error Domain=SFSpeechErrorDomain Code=1 \"RecogRejected\" UserInfo={NSLocalizedDescription=RecogRejected}", "t": 2409870.429}
+{"at": "hear", "ev": "error", "file": "quiet-00-es", "msg": "Error Domain=SFSpeechErrorDomain Code=1 \"RecogRejected\" UserInfo={NSLocalizedDescription=RecogRejected}", "t": 2409870.497}
+{"at": "hear", "ev": "error", "file": "quiet-02-es", "msg": "Error Domain=SFSpeechErrorDomain Code=1 \"RecogRejected\" UserInfo={NSLocalizedDescription=RecogRejected}", "t": 2409870.565}
+{"at": "hear", "ev": "error", "file": "quiet-04-es", "msg": "Error Domain=SFSpeechErrorDomain Code=1 \"RecogRejected\" UserInfo={NSLocalizedDescription=RecogRejected}", "t": 2409870.633}
+{"at": "hear", "ev": "error", "file": "quiet-06-es", "msg": "Error Domain=SFSpeechErrorDomain Code=1 \"RecogRejected\" UserInfo={NSLocalizedDescription=RecogRejected}", "t": 2409870.703}
+{"at": "hear", "ev": "error", "file": "quiet-08-es", "msg": "Error Domain=SFSpeechErrorDomain Code=1 \"RecogRejected\" UserInfo={NSLocalizedDescription=RecogRejected}", "t": 2409870.767}
+{"at": "hear", "ev": "error", "file": "quiet-10-es", "msg": "Error Domain=SFSpeechErrorDomain Code=1 \"RecogRejected\" UserInfo={NSLocalizedDescription=RecogRejected}", "t": 2409870.84}
+{"at": "hear", "ev": "error", "file": "quiet-12-es", "msg": "Error Domain=SFSpeechErrorDomain Code=1 \"RecogRejected\" UserInfo={NSLocalizedDescription=RecogRejected}", "t": 2409870.914}
+{"at": "hear", "ev": "error", "file": "quiet-14-es", "msg": "Error Domain=SFSpeechErrorDomain Code=1 \"RecogRejected\" UserInfo={NSLocalizedDescription=RecogRejected}", "t": 2409870.984}
+{"at": "hear", "ev": "error", "file": "quiet-16-es", "msg": "Error Domain=SFSpeechErrorDomain Code=1 \"RecogRejected\" UserInfo={NSLocalizedDescription=RecogRejected}", "t": 2409871.053}
+{"at": "hear", "ev": "error", "file": "quiet-18-es", "msg": "Error Domain=SFSpeechErrorDomain Code=1 \"RecogRejected\" UserInfo={NSLocalizedDescription=RecogRejected}", "t": 2409871.122}
+{"at": "hear", "ev": "error", "file": "quiet-20-es", "msg": "Error Domain=SFSpeechErrorDomain Code=1 \"RecogRejected\" UserInfo={NSLocalizedDescription=RecogRejected}", "t": 2409871.189}
+{"at": "hear", "ev": "error", "file": "quiet-22-es", "msg": "Error Domain=SFSpeechErrorDomain Code=1 \"RecogRejected\" UserInfo={NSLocalizedDescription=RecogRejected}", "t": 2409871.257}
+{"at": "hear", "ev": "error", "file": "quiet-24-es", "msg": "Error Domain=SFSpeechErrorDomain Code=1 \"RecogRejected\" UserInfo={NSLocalizedDescription=RecogRejected}", "t": 2409871.324}
+{"at": "hear", "ev": "error", "file": "quiet-26-es", "msg": "Error Domain=SFSpeechErrorDomain Code=1 \"RecogRejected\" UserInfo={NSLocalizedDescription=RecogRejected}", "t": 2409871.39}
+{"at": "hear", "ev": "error", "file": "quiet-28-es", "msg": "Error Domain=SFSpeechErrorDomain Code=1 \"RecogRejected\" UserInfo={NSLocalizedDescription=RecogRejected}", "t": 2409871.461}
+{"at": "hear", "ev": "error", "file": "quiet-30-es", "msg": "Error Domain=SFSpeechErrorDomain Code=1 \"RecogRejected\" UserInfo={NSLocalizedDescription=RecogRejected}", "t": 2409871.537}
+{"at": "hear", "ev": "error", "file": "quiet-32-es", "msg": "Error Domain=SFSpeechErrorDomain Code=1 \"RecogRejected\" UserInfo={NSLocalizedDescription=RecogRejected}", "t": 2409871.625}
+{"at": "hear", "ev": "error", "file": "quiet-34-es", "msg": "Error Domain=SFSpeechErrorDomain Code=1 \"RecogRejected\" UserInfo={NSLocalizedDescription=RecogRejected}", "t": 2409871.704}
+{"at": "hear", "ev": "error", "file": "quiet-36-es", "msg": "Error Domain=SFSpeechErrorDomain Code=1 \"RecogRejected\" UserInfo={NSLocalizedDescription=RecogRejected}", "t": 2409871.794}
+{"at": "hear", "ev": "error", "file": "quiet-38-es", "msg": "Error Domain=SFSpeechErrorDomain Code=1 \"RecogRejected\" UserInfo={NSLocalizedDescription=RecogRejected}", "t": 2409871.869}
+{"confidence": 0.9266666666666665, "ev": "heard", "file": "speech-00-es", "level": 2, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409872.092, "took": 0.223537541, "words": 31}
+{"confidence": 0.8826999999999999, "ev": "heard", "file": "speech-02-es", "level": 2, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409872.416, "took": 0.322804167, "words": 33}
+{"confidence": 0.8786060606060607, "ev": "heard", "file": "speech-04-es", "level": 2, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409872.689, "took": 0.272507167, "words": 35}
+{"confidence": 0.9407586206896553, "ev": "heard", "file": "speech-06-es", "level": 2, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409873.013, "took": 0.322958542, "words": 32}
+{"confidence": 0.9353529411764707, "ev": "heard", "file": "speech-08-es", "level": 2, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409873.266, "took": 0.252691458, "words": 33}
+{"confidence": 0.9019999999999999, "ev": "heard", "file": "speech-10-es", "level": 2, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409873.515, "took": 0.249292417, "words": 33}
+{"confidence": 0.845892857142857, "ev": "heard", "file": "speech-12-es", "level": 2, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409873.751, "took": 0.235215875, "words": 30}
+{"confidence": 0.9549999999999998, "ev": "heard", "file": "speech-14-es", "level": 2, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409874.067, "took": 0.315345125, "words": 30}
+{"confidence": 0.9254444444444443, "ev": "heard", "file": "speech-16-es", "level": 2, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409874.357, "took": 0.289083792, "words": 32}
+{"confidence": 0.8849333333333332, "ev": "heard", "file": "speech-18-es", "level": 2, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409874.669, "took": 0.310561708, "words": 31}
+{"confidence": 0.8974687499999998, "ev": "heard", "file": "speech-20-es", "level": 2, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409875.004, "took": 0.334261125, "words": 33}
+{"confidence": 0.950090909090909, "ev": "heard", "file": "speech-22-es", "level": 2, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409875.276, "took": 0.271971166, "words": 28}
+{"confidence": 0.9542857142857141, "ev": "heard", "file": "speech-24-es", "level": 2, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409875.57, "took": 0.293159542, "words": 35}
+{"confidence": 0.9110344827586205, "ev": "heard", "file": "speech-26-es", "level": 2, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409875.873, "took": 0.302112458, "words": 32}
+{"confidence": 0.9032333333333333, "ev": "heard", "file": "speech-28-es", "level": 2, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409876.191, "took": 0.31689775, "words": 32}
+{"confidence": 0.9456153846153844, "ev": "heard", "file": "speech-30-es", "level": 2, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409876.448, "took": 0.256473708, "words": 30}
+{"confidence": 0.9535263157894738, "ev": "heard", "file": "speech-32-es", "level": 2, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409876.732, "took": 0.283730041, "words": 36}
+{"confidence": 0.8732258064516126, "ev": "heard", "file": "speech-34-es", "level": 2, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409877.079, "took": 0.346896959, "words": 33}
+{"confidence": 0.9450344827586207, "ev": "heard", "file": "speech-36-es", "level": 2, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409877.344, "took": 0.264726417, "words": 29}
+{"confidence": 0.885851851851852, "ev": "heard", "file": "speech-38-es", "level": 2, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409877.68, "took": 0.335137083, "words": 31}
+{"ev": "end", "t": 2409877.68}
+{"bundle": "", "command": "hear", "ev": "begin", "mic_permission": "authorized", "pid": 46591, "t": 2409877.75}
+{"confidence": 0, "ev": "heard", "file": "music-01-en", "level": 0, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409878.517, "took": 0.760799458, "words": 0}
+{"confidence": 0, "ev": "heard", "file": "music-03-en", "level": 0, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409878.692, "took": 0.172578166, "words": 0}
+{"confidence": 0, "ev": "heard", "file": "music-05-en", "level": 0, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409878.907, "took": 0.213631584, "words": 0}
+{"confidence": 0, "ev": "heard", "file": "music-07-en", "level": 0, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409879.09, "took": 0.180791208, "words": 0}
+{"confidence": 0, "ev": "heard", "file": "music-09-en", "level": 0, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409879.311, "took": 0.220067667, "words": 0}
+{"confidence": 0, "ev": "heard", "file": "music-11-en", "level": 0, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409879.546, "took": 0.233948458, "words": 0}
+{"confidence": 0, "ev": "heard", "file": "music-13-en", "level": 0, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409879.83, "took": 0.281464458, "words": 0}
+{"confidence": 0, "ev": "heard", "file": "music-15-en", "level": 0, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409880.02, "took": 0.18920425, "words": 0}
+{"confidence": 0, "ev": "heard", "file": "music-17-en", "level": 0, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409880.292, "took": 0.272151625, "words": 0}
+{"confidence": 0, "ev": "heard", "file": "music-19-en", "level": 0, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409880.567, "took": 0.271120708, "words": 0}
+{"confidence": 0, "ev": "heard", "file": "music-21-en", "level": 0, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409880.787, "took": 0.219168667, "words": 0}
+{"confidence": 0, "ev": "heard", "file": "music-23-en", "level": 0, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409881.011, "took": 0.223203708, "words": 0}
+{"confidence": 0, "ev": "heard", "file": "music-25-en", "level": 0, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409881.273, "took": 0.260314084, "words": 0}
+{"confidence": 0, "ev": "heard", "file": "music-27-en", "level": 0, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409881.503, "took": 0.228325917, "words": 0}
+{"confidence": 0, "ev": "heard", "file": "music-29-en", "level": 0, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409881.707, "took": 0.201987916, "words": 0}
+{"confidence": 0, "ev": "heard", "file": "music-31-en", "level": 0, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409881.895, "took": 0.186088959, "words": 0}
+{"confidence": 0, "ev": "heard", "file": "music-33-en", "level": 0, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409882.125, "took": 0.229330125, "words": 0}
+{"confidence": 0, "ev": "heard", "file": "music-35-en", "level": 0, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409882.312, "took": 0.184773333, "words": 0}
+{"confidence": 0, "ev": "heard", "file": "music-37-en", "level": 0, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409882.596, "took": 0.283201334, "words": 0}
+{"confidence": 0, "ev": "heard", "file": "music-39-en", "level": 0, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409882.766, "took": 0.169414166, "words": 0}
+{"confidence": 0, "ev": "heard", "file": "quiet-01-en", "level": 0, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409882.869, "took": 0.102656, "words": 0}
+{"confidence": 0, "ev": "heard", "file": "quiet-03-en", "level": 0, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409882.973, "took": 0.103476625, "words": 0}
+{"confidence": 0, "ev": "heard", "file": "quiet-05-en", "level": 0, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409883.199, "took": 0.222655625, "words": 0}
+{"confidence": 0, "ev": "heard", "file": "quiet-07-en", "level": 0, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409883.338, "took": 0.136851042, "words": 0}
+{"confidence": 0, "ev": "heard", "file": "quiet-09-en", "level": 0, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409883.568, "took": 0.22886325, "words": 0}
+{"confidence": 0, "ev": "heard", "file": "quiet-11-en", "level": 0, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409883.832, "took": 0.251389875, "words": 0}
+{"confidence": 0, "ev": "heard", "file": "quiet-13-en", "level": 0, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409884.118, "took": 0.284111833, "words": 0}
+{"confidence": 0, "ev": "heard", "file": "quiet-15-en", "level": 0, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409884.349, "took": 0.229831333, "words": 0}
+{"confidence": 0, "ev": "heard", "file": "quiet-17-en", "level": 0, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409884.561, "took": 0.211188708, "words": 0}
+{"confidence": 0, "ev": "heard", "file": "quiet-19-en", "level": 0, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409884.873, "took": 0.311050292, "words": 0}
+{"confidence": 0, "ev": "heard", "file": "quiet-21-en", "level": 0, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409885.162, "took": 0.286256208, "words": 0}
+{"confidence": 0, "ev": "heard", "file": "quiet-23-en", "level": 0, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409885.489, "took": 0.325926834, "words": 0}
+{"confidence": 0, "ev": "heard", "file": "quiet-25-en", "level": 0, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409885.88, "took": 0.39022125, "words": 0}
+{"confidence": 0, "ev": "heard", "file": "quiet-27-en", "level": 0, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409886.106, "took": 0.225449334, "words": 0}
+{"confidence": 0, "ev": "heard", "file": "quiet-29-en", "level": 0, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409886.49, "took": 0.382649834, "words": 0}
+{"confidence": 0, "ev": "heard", "file": "quiet-31-en", "level": 0, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409887.01, "took": 0.519558708, "words": 0}
+{"confidence": 0, "ev": "heard", "file": "quiet-33-en", "level": 0, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409887.443, "took": 0.425932042, "words": 0}
+{"confidence": 0, "ev": "heard", "file": "quiet-35-en", "level": 0, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409887.651, "took": 0.205950584, "words": 0}
+{"confidence": 0, "ev": "heard", "file": "quiet-37-en", "level": 0, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409887.785, "took": 0.133584375, "words": 0}
+{"confidence": 0, "ev": "heard", "file": "quiet-39-en", "level": 0, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409887.989, "took": 0.2037875, "words": 0}
+{"confidence": 0.938516129032258, "ev": "heard", "file": "speech-01-en", "level": 0, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409888.677, "took": 0.687025, "words": 34}
+{"confidence": 0.9621470588235292, "ev": "heard", "file": "speech-03-en", "level": 0, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409889.66, "took": 0.981265791, "words": 35}
+{"confidence": 0.925111111111111, "ev": "heard", "file": "speech-05-en", "level": 0, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409890.756, "took": 1.092969834, "words": 38}
+{"confidence": 0.9386666666666666, "ev": "heard", "file": "speech-07-en", "level": 0, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409891.462, "took": 0.705031083, "words": 32}
+{"confidence": 0.9387812499999999, "ev": "heard", "file": "speech-09-en", "level": 0, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409892.207, "took": 0.742769167, "words": 33}
+{"confidence": 0.9587241379310345, "ev": "heard", "file": "speech-11-en", "level": 0, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409892.805, "took": 0.596687458, "words": 30}
+{"confidence": 0.9323448275862067, "ev": "heard", "file": "speech-13-en", "level": 0, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409893.407, "took": 0.593586666, "words": 31}
+{"confidence": 0.9478620689655171, "ev": "heard", "file": "speech-15-en", "level": 0, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409894.175, "took": 0.762355458, "words": 32}
+{"confidence": 0.9545666666666667, "ev": "heard", "file": "speech-17-en", "level": 0, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409894.944, "took": 0.766666625, "words": 32}
+{"confidence": 0.9481333333333334, "ev": "heard", "file": "speech-19-en", "level": 0, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409895.859, "took": 0.914103375, "words": 31}
+{"confidence": 0.9338787878787878, "ev": "heard", "file": "speech-21-en", "level": 0, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409896.366, "took": 0.5052785, "words": 34}
+{"confidence": 0.9556129032258064, "ev": "heard", "file": "speech-23-en", "level": 0, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409896.8, "took": 0.433069209, "words": 33}
+{"confidence": 0.9342647058823529, "ev": "heard", "file": "speech-25-en", "level": 0, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409897.179, "took": 0.377966667, "words": 36}
+{"confidence": 0.9635789473684211, "ev": "heard", "file": "speech-27-en", "level": 0, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409897.51, "took": 0.330021583, "words": 33}
+{"confidence": 0.9540333333333334, "ev": "heard", "file": "speech-29-en", "level": 0, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409897.919, "took": 0.404506792, "words": 30}
+{"confidence": 0.94490625, "ev": "heard", "file": "speech-31-en", "level": 0, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409898.199, "took": 0.278949833, "words": 35}
+{"confidence": 0.9284999999999999, "ev": "heard", "file": "speech-33-en", "level": 0, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409898.487, "took": 0.286891125, "words": 33}
+{"confidence": 0.9790000000000002, "ev": "heard", "file": "speech-35-en", "level": 0, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409898.83, "took": 0.341649167, "words": 32}
+{"confidence": 0.9352758620689653, "ev": "heard", "file": "speech-37-en", "level": 0, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409899.129, "took": 0.297765417, "words": 34}
+{"confidence": 0.93775, "ev": "heard", "file": "speech-39-en", "level": 0, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409899.489, "took": 0.359415459, "words": 33}
+{"confidence": 0, "ev": "heard", "file": "music-01-en", "level": 1, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409899.598, "took": 0.10878875, "words": 0}
+{"confidence": 0, "ev": "heard", "file": "music-03-en", "level": 1, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409899.686, "took": 0.086839, "words": 0}
+{"confidence": 0, "ev": "heard", "file": "music-05-en", "level": 1, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409899.937, "took": 0.250539708, "words": 0}
+{"confidence": 0, "ev": "heard", "file": "music-07-en", "level": 1, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409900.229, "took": 0.291088417, "words": 0}
+{"confidence": 0, "ev": "heard", "file": "music-09-en", "level": 1, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409900.523, "took": 0.292124667, "words": 0}
+{"confidence": 0, "ev": "heard", "file": "music-11-en", "level": 1, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409900.679, "took": 0.154805333, "words": 0}
+{"confidence": 0, "ev": "heard", "file": "music-13-en", "level": 1, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409900.961, "took": 0.281147833, "words": 0}
+{"confidence": 0, "ev": "heard", "file": "music-15-en", "level": 1, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409901.171, "took": 0.208933583, "words": 0}
+{"confidence": 0, "ev": "heard", "file": "music-17-en", "level": 1, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409901.444, "took": 0.273086292, "words": 0}
+{"confidence": 0, "ev": "heard", "file": "music-19-en", "level": 1, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409901.557, "took": 0.111850625, "words": 0}
+{"confidence": 0, "ev": "heard", "file": "music-21-en", "level": 1, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409901.68, "took": 0.121987042, "words": 0}
+{"confidence": 0, "ev": "heard", "file": "music-23-en", "level": 1, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409901.794, "took": 0.1132035, "words": 0}
+{"confidence": 0, "ev": "heard", "file": "music-25-en", "level": 1, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409901.925, "took": 0.130004417, "words": 0}
+{"confidence": 0, "ev": "heard", "file": "music-27-en", "level": 1, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409902.055, "took": 0.12925125, "words": 0}
+{"confidence": 0, "ev": "heard", "file": "music-29-en", "level": 1, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409902.204, "took": 0.14821225, "words": 0}
+{"confidence": 0, "ev": "heard", "file": "music-31-en", "level": 1, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409902.354, "took": 0.147597833, "words": 0}
+{"confidence": 0, "ev": "heard", "file": "music-33-en", "level": 1, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409902.593, "took": 0.237956916, "words": 0}
+{"confidence": 0, "ev": "heard", "file": "music-35-en", "level": 1, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409902.748, "took": 0.154754916, "words": 0}
+{"confidence": 0, "ev": "heard", "file": "music-37-en", "level": 1, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409902.927, "took": 0.178363834, "words": 0}
+{"confidence": 0, "ev": "heard", "file": "music-39-en", "level": 1, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409903.12, "took": 0.192393291, "words": 0}
+{"confidence": 0, "ev": "heard", "file": "quiet-01-en", "level": 1, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409903.32, "took": 0.198584583, "words": 0}
+{"confidence": 0, "ev": "heard", "file": "quiet-03-en", "level": 1, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409903.456, "took": 0.136050416, "words": 0}
+{"confidence": 0, "ev": "heard", "file": "quiet-05-en", "level": 1, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409903.58, "took": 0.123488458, "words": 0}
+{"confidence": 0, "ev": "heard", "file": "quiet-07-en", "level": 1, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409903.674, "took": 0.091642333, "words": 0}
+{"confidence": 0, "ev": "heard", "file": "quiet-09-en", "level": 1, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409903.774, "took": 0.099677792, "words": 0}
+{"confidence": 0, "ev": "heard", "file": "quiet-11-en", "level": 1, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409903.88, "took": 0.10269125, "words": 0}
+{"confidence": 0, "ev": "heard", "file": "quiet-13-en", "level": 1, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409903.981, "took": 0.098259958, "words": 0}
+{"confidence": 0, "ev": "heard", "file": "quiet-15-en", "level": 1, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409904.078, "took": 0.09677825, "words": 0}
+{"confidence": 0, "ev": "heard", "file": "quiet-17-en", "level": 1, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409904.178, "took": 0.099543708, "words": 0}
+{"confidence": 0, "ev": "heard", "file": "quiet-19-en", "level": 1, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409904.274, "took": 0.094835584, "words": 0}
+{"confidence": 0, "ev": "heard", "file": "quiet-21-en", "level": 1, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409904.387, "took": 0.113180542, "words": 0}
+{"confidence": 0, "ev": "heard", "file": "quiet-23-en", "level": 1, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409904.504, "took": 0.11608725, "words": 0}
+{"confidence": 0, "ev": "heard", "file": "quiet-25-en", "level": 1, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409904.606, "took": 0.100929584, "words": 0}
+{"confidence": 0, "ev": "heard", "file": "quiet-27-en", "level": 1, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409904.715, "took": 0.109556375, "words": 0}
+{"confidence": 0, "ev": "heard", "file": "quiet-29-en", "level": 1, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409904.806, "took": 0.090604917, "words": 0}
+{"confidence": 0, "ev": "heard", "file": "quiet-31-en", "level": 1, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409904.898, "took": 0.091327792, "words": 0}
+{"confidence": 0, "ev": "heard", "file": "quiet-33-en", "level": 1, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409904.989, "took": 0.090221708, "words": 0}
+{"confidence": 0, "ev": "heard", "file": "quiet-35-en", "level": 1, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409905.094, "took": 0.104743708, "words": 0}
+{"confidence": 0, "ev": "heard", "file": "quiet-37-en", "level": 1, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409905.242, "took": 0.148557083, "words": 0}
+{"confidence": 0, "ev": "heard", "file": "quiet-39-en", "level": 1, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409905.362, "took": 0.118686917, "words": 0}
+{"confidence": 0.938516129032258, "ev": "heard", "file": "speech-01-en", "level": 1, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409905.755, "took": 0.39273825, "words": 34}
+{"confidence": 0.9621470588235292, "ev": "heard", "file": "speech-03-en", "level": 1, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409906.103, "took": 0.347111416, "words": 35}
+{"confidence": 0.925111111111111, "ev": "heard", "file": "speech-05-en", "level": 1, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409906.438, "took": 0.334540875, "words": 38}
+{"confidence": 0.9386666666666666, "ev": "heard", "file": "speech-07-en", "level": 1, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409906.725, "took": 0.287118458, "words": 32}
+{"confidence": 0.9387812499999999, "ev": "heard", "file": "speech-09-en", "level": 1, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409907.009, "took": 0.283347375, "words": 33}
+{"confidence": 0.9587241379310345, "ev": "heard", "file": "speech-11-en", "level": 1, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409907.306, "took": 0.296506625, "words": 30}
+{"confidence": 0.9323448275862067, "ev": "heard", "file": "speech-13-en", "level": 1, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409907.594, "took": 0.288261541, "words": 31}
+{"confidence": 0.9478620689655171, "ev": "heard", "file": "speech-15-en", "level": 1, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409907.883, "took": 0.287749833, "words": 32}
+{"confidence": 0.9545666666666667, "ev": "heard", "file": "speech-17-en", "level": 1, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409908.163, "took": 0.279529959, "words": 32}
+{"confidence": 0.9481333333333334, "ev": "heard", "file": "speech-19-en", "level": 1, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409908.455, "took": 0.291561458, "words": 31}
+{"confidence": 0.9338787878787878, "ev": "heard", "file": "speech-21-en", "level": 1, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409908.734, "took": 0.278708709, "words": 34}
+{"confidence": 0.9556129032258064, "ev": "heard", "file": "speech-23-en", "level": 1, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409908.993, "took": 0.258982375, "words": 33}
+{"confidence": 0.9342647058823529, "ev": "heard", "file": "speech-25-en", "level": 1, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409909.283, "took": 0.289429333, "words": 36}
+{"confidence": 0.9635789473684211, "ev": "heard", "file": "speech-27-en", "level": 1, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409909.54, "took": 0.25659575, "words": 33}
+{"confidence": 0.9540333333333334, "ev": "heard", "file": "speech-29-en", "level": 1, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409909.893, "took": 0.352859292, "words": 30}
+{"confidence": 0.94490625, "ev": "heard", "file": "speech-31-en", "level": 1, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409910.221, "took": 0.327603417, "words": 35}
+{"confidence": 0.9255999999999999, "ev": "heard", "file": "speech-33-en", "level": 1, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409910.538, "took": 0.316308167, "words": 33}
+{"confidence": 0.9790000000000002, "ev": "heard", "file": "speech-35-en", "level": 1, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409910.944, "took": 0.405367334, "words": 32}
+{"confidence": 0.9352758620689653, "ev": "heard", "file": "speech-37-en", "level": 1, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409911.296, "took": 0.350765792, "words": 34}
+{"confidence": 0.93775, "ev": "heard", "file": "speech-39-en", "level": 1, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409911.653, "took": 0.35579425, "words": 33}
+{"confidence": 0, "ev": "heard", "file": "music-01-en", "level": 2, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409911.744, "took": 0.09012775, "words": 0}
+{"confidence": 0, "ev": "heard", "file": "music-03-en", "level": 2, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409911.838, "took": 0.09381325, "words": 0}
+{"confidence": 0, "ev": "heard", "file": "music-05-en", "level": 2, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409911.936, "took": 0.096948167, "words": 0}
+{"confidence": 0, "ev": "heard", "file": "music-07-en", "level": 2, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409912.072, "took": 0.136172541, "words": 0}
+{"confidence": 0, "ev": "heard", "file": "music-09-en", "level": 2, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409912.213, "took": 0.14008325, "words": 0}
+{"confidence": 0, "ev": "heard", "file": "music-11-en", "level": 2, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409912.322, "took": 0.107689833, "words": 0}
+{"confidence": 0, "ev": "heard", "file": "music-13-en", "level": 2, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409912.456, "took": 0.131885459, "words": 0}
+{"confidence": 0, "ev": "heard", "file": "music-15-en", "level": 2, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409912.584, "took": 0.127030958, "words": 0}
+{"confidence": 0, "ev": "heard", "file": "music-17-en", "level": 2, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409912.711, "took": 0.127004209, "words": 0}
+{"confidence": 0, "ev": "heard", "file": "music-19-en", "level": 2, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409912.845, "took": 0.130901833, "words": 0}
+{"confidence": 0, "ev": "heard", "file": "music-21-en", "level": 2, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409912.969, "took": 0.121384, "words": 0}
+{"confidence": 0, "ev": "heard", "file": "music-23-en", "level": 2, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409913.112, "took": 0.142395541, "words": 0}
+{"confidence": 0, "ev": "heard", "file": "music-25-en", "level": 2, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409913.274, "took": 0.16092, "words": 0}
+{"confidence": 0, "ev": "heard", "file": "music-27-en", "level": 2, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409913.407, "took": 0.132698375, "words": 0}
+{"confidence": 0, "ev": "heard", "file": "music-29-en", "level": 2, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409913.527, "took": 0.11853525, "words": 0}
+{"confidence": 0, "ev": "heard", "file": "music-31-en", "level": 2, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409913.637, "took": 0.109943833, "words": 0}
+{"confidence": 0, "ev": "heard", "file": "music-33-en", "level": 2, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409913.748, "took": 0.110385958, "words": 0}
+{"confidence": 0, "ev": "heard", "file": "music-35-en", "level": 2, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409913.886, "took": 0.136419542, "words": 0}
+{"confidence": 0, "ev": "heard", "file": "music-37-en", "level": 2, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409913.993, "took": 0.107404583, "words": 0}
+{"confidence": 0, "ev": "heard", "file": "music-39-en", "level": 2, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409914.138, "took": 0.142580542, "words": 0}
+{"confidence": 0, "ev": "heard", "file": "quiet-01-en", "level": 2, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409914.263, "took": 0.124401584, "words": 0}
+{"confidence": 0, "ev": "heard", "file": "quiet-03-en", "level": 2, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409914.384, "took": 0.119114167, "words": 0}
+{"confidence": 0, "ev": "heard", "file": "quiet-05-en", "level": 2, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409914.514, "took": 0.12866125, "words": 0}
+{"confidence": 0, "ev": "heard", "file": "quiet-07-en", "level": 2, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409914.632, "took": 0.115933917, "words": 0}
+{"confidence": 0, "ev": "heard", "file": "quiet-09-en", "level": 2, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409914.769, "took": 0.13700025, "words": 0}
+{"confidence": 0, "ev": "heard", "file": "quiet-11-en", "level": 2, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409914.875, "took": 0.104915541, "words": 0}
+{"confidence": 0, "ev": "heard", "file": "quiet-13-en", "level": 2, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409914.981, "took": 0.105430334, "words": 0}
+{"confidence": 0, "ev": "heard", "file": "quiet-15-en", "level": 2, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409915.086, "took": 0.1042915, "words": 0}
+{"confidence": 0, "ev": "heard", "file": "quiet-17-en", "level": 2, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409915.189, "took": 0.102195084, "words": 0}
+{"confidence": 0, "ev": "heard", "file": "quiet-19-en", "level": 2, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409915.291, "took": 0.101696083, "words": 0}
+{"confidence": 0, "ev": "heard", "file": "quiet-21-en", "level": 2, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409915.409, "took": 0.115546541, "words": 0}
+{"confidence": 0, "ev": "heard", "file": "quiet-23-en", "level": 2, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409915.514, "took": 0.103744208, "words": 0}
+{"confidence": 0, "ev": "heard", "file": "quiet-25-en", "level": 2, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409915.624, "took": 0.109798541, "words": 0}
+{"confidence": 0, "ev": "heard", "file": "quiet-27-en", "level": 2, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409915.741, "took": 0.11376225, "words": 0}
+{"confidence": 0, "ev": "heard", "file": "quiet-29-en", "level": 2, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409915.841, "took": 0.099417083, "words": 0}
+{"confidence": 0, "ev": "heard", "file": "quiet-31-en", "level": 2, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409915.95, "took": 0.106487708, "words": 0}
+{"confidence": 0, "ev": "heard", "file": "quiet-33-en", "level": 2, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409916.058, "took": 0.106904042, "words": 0}
+{"confidence": 0, "ev": "heard", "file": "quiet-35-en", "level": 2, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409916.161, "took": 0.103018375, "words": 0}
+{"confidence": 0, "ev": "heard", "file": "quiet-37-en", "level": 2, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409916.258, "took": 0.096186458, "words": 0}
+{"confidence": 0, "ev": "heard", "file": "quiet-39-en", "level": 2, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409916.378, "took": 0.120414625, "words": 0}
+{"confidence": 0.938516129032258, "ev": "heard", "file": "speech-01-en", "level": 2, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409916.801, "took": 0.421459459, "words": 34}
+{"confidence": 0.9621470588235292, "ev": "heard", "file": "speech-03-en", "level": 2, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409917.381, "took": 0.579301416, "words": 35}
+{"confidence": 0.925111111111111, "ev": "heard", "file": "speech-05-en", "level": 2, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409917.809, "took": 0.427131875, "words": 38}
+{"confidence": 0.9386666666666666, "ev": "heard", "file": "speech-07-en", "level": 2, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409918.286, "took": 0.475968417, "words": 32}
+{"confidence": 0.9388124999999998, "ev": "heard", "file": "speech-09-en", "level": 2, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409918.681, "took": 0.393232583, "words": 33}
+{"confidence": 0.9587241379310345, "ev": "heard", "file": "speech-11-en", "level": 2, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409919.12, "took": 0.437765959, "words": 30}
+{"confidence": 0.9323448275862067, "ev": "heard", "file": "speech-13-en", "level": 2, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409919.52, "took": 0.398976666, "words": 31}
+{"confidence": 0.9478620689655171, "ev": "heard", "file": "speech-15-en", "level": 2, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409919.974, "took": 0.454061708, "words": 32}
+{"confidence": 0.9545666666666667, "ev": "heard", "file": "speech-17-en", "level": 2, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409920.425, "took": 0.449775917, "words": 32}
+{"confidence": 0.9481333333333334, "ev": "heard", "file": "speech-19-en", "level": 2, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409920.932, "took": 0.505795875, "words": 31}
+{"confidence": 0.9338787878787878, "ev": "heard", "file": "speech-21-en", "level": 2, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409921.865, "took": 0.932708208, "words": 34}
+{"confidence": 0.9556129032258064, "ev": "heard", "file": "speech-23-en", "level": 2, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409922.594, "took": 0.720897875, "words": 33}
+{"confidence": 0.9342647058823529, "ev": "heard", "file": "speech-25-en", "level": 2, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409923.204, "took": 0.609882833, "words": 36}
+{"confidence": 0.9635789473684211, "ev": "heard", "file": "speech-27-en", "level": 2, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409923.904, "took": 0.696667709, "words": 33}
+{"confidence": 0.9540333333333334, "ev": "heard", "file": "speech-29-en", "level": 2, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409924.715, "took": 0.802684417, "words": 30}
+{"confidence": 0.94490625, "ev": "heard", "file": "speech-31-en", "level": 2, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409925.388, "took": 0.659600584, "words": 35}
+{"confidence": 0.9255666666666665, "ev": "heard", "file": "speech-33-en", "level": 2, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409925.988, "took": 0.575845708, "words": 33}
+{"confidence": 0.9790000000000002, "ev": "heard", "file": "speech-35-en", "level": 2, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409926.965, "took": 0.969685041, "words": 32}
+{"confidence": 0.9352758620689653, "ev": "heard", "file": "speech-37-en", "level": 2, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409927.524, "took": 0.556610291, "words": 34}
+{"confidence": 0.93775, "ev": "heard", "file": "speech-39-en", "level": 2, "results": 0, "secs": 10, "speech_secs": 0, "t": 2409928.355, "took": 0.829708666, "words": 33}
+{"ev": "end", "t": 2409928.355}

@@ -25,12 +25,15 @@ and a summary made by the user's own agent ([deep-runs-agents.md](deep-runs-agen
   independent reviews, and its proof comes from outside the app, not from our own state.
 - Tests use invented speech. Real meetings follow section 11 of the spec: only on the owner's Mac, no provider but Anthropic, totals only in public.
 - The sound never leaves the Mac, in any setting.
-- macOS does not say that system sound was refused, that a side died, or that the screen locked under a recording: judge by the frames that arrive.
+- macOS does not say that system sound was refused (zeros, the same as silence), and not always that a side died: watch the frames that arrive.
+- A lock does not stop a recording and the frames go on: HyperMe closes it on macOS's lock notice (`presence.rs`).
 
 ## Open questions
 
 - What slice 0 has left for the owner's Mac: key-down with a meeting open, the level of the echo, Meet in Chrome and Safari, and his
   steps O-1 to O-4 ([results](../results/2026-12-24-meetings-slice-0.md), "What is left").
+- Where no recognizer can run: what asks whether the meeting goes on. What the sign says while a silent side may be a refused one. Both the owner's.
+- With cleanup on this Mac there may be no notes: the model tried cannot write them, and R-27 promises them. The owner's, after the paid part.
 - The memory rule of the hour: "within 10 MB of minute 5" fails because Apple's service takes and gives back memory. Budgets are the owner's.
 - Who writes the notes: a full choice, planned in the spec's section 7. Its free part is done; the paid part needs his yes (limit USD 10).
 

@@ -13,7 +13,7 @@
 set -uo pipefail
 
 # shellcheck source=rig/probe/guard.sh
-. "$(dirname "$0")/guard.sh"
+. "$(dirname "$0")/guard.sh" || exit 2
 rig_hosted_guard run-permissions.sh
 
 out="${1:?usage: run-permissions.sh OUT}"

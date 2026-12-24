@@ -13,7 +13,7 @@ set -uo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd -P)
 # shellcheck source=rig/probe/guard.sh
-. "$here/guard.sh"
+. "$here/guard.sh" || exit 2
 rig_hosted_guard rig/probe/test-reader.sh
 
 if [ $# -ne 2 ]; then

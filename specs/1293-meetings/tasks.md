@@ -52,6 +52,8 @@ If 0.1 finds no recognizer there, 0.6 and 0.7 run on the owner's Mac from files,
 
 **With him:** T-4 and the rest of T-5, by O-2 to O-4. Zoom: nobody has yet looked for a way to try it with no account and no terms to accept; if there is none, it joins O-3 (3 minutes more). An app nobody can try is left out of the call list and named.
 
+**State, 24 December 2026:** 0.1 to 0.7 done, but for Safari in 0.2 (moved to 0.10) and another user's session in 0.5 (moved to slice 1c's live check). 0.8 to 0.10 and the owner's steps are left. Shorter versions of 0.8 and 0.9 are proposed in [the results](../../docs/results/2026-12-24-meetings-slice-0.md), "What is left"; this table stands until the owner accepts them.
+
 **0.11** One page of results and the changes to the spec it asks for, read by the critic in a clean context.
 
 **Done when** AC-1 holds: every row has its number, or says why it could not be had; the five choices are made by the rules already written; and any number that breaks a budget has gone to the owner. The paid part of who writes the notes is not here (spec, section 7).

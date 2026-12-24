@@ -15,7 +15,7 @@ set -uo pipefail
 export HYPERME_REQUIRE_TEST_COPY=1
 
 # shellcheck source=rig/probe/guard.sh
-. "$(dirname "$0")/guard.sh"
+. "$(dirname "$0")/guard.sh" || exit 2
 rig_hosted_guard run-driver.sh
 
 app="${1:?usage: run-driver.sh APP_BINARY OUT}"

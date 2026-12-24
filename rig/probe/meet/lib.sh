@@ -2,6 +2,7 @@
 # Spec 1293, slice 0: what the meetings probes share, sourced after rig/probe/guard.sh has said this
 # is a GitHub-hosted Mac. Needs `out` (where the evidence goes) and `bin` (the built programs).
 : "${out:?}" "${bin:?}" "${ImageOS:?}"
+rig_hosted_guard "${0##*/}" || exit 2
 
 # One app bundle for each state of the permission, so that no answer leaks from one to another.
 bundle() { # name

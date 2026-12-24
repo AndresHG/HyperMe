@@ -8,7 +8,7 @@
 set -uo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=rig/probe/guard.sh
-. "$here/../guard.sh"
+. "$here/../guard.sh" || exit 2
 rig_hosted_guard run-updates.sh
 out="$(cd "${1:?usage: run-updates.sh OUT}" && pwd)"
 bin="$out/bin"
