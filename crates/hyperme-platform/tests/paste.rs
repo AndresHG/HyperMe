@@ -186,3 +186,27 @@ async fn copy_leaves_the_text_and_cancels_a_pending_restore() {
         "copy sends no paste shortcut"
     );
 }
+
+/// #1390 AC-1: an app too busy to answer the paste shortcut at once, which reads the clipboard
+/// 1.5 s later and is still pasting when it checks that nothing changed, gets the dictation.
+/// With the delay the app itself uses.
+#[tokio::test]
+async fn a_busy_app_still_reads_the_dictation() {
+    let board = FakeBoard::holding("old");
+    let keys = FakeKeys {
+        board: board.clone(),
+        pasted: Pasted::default(),
+    };
+    let mut inserter =
+        ClipboardInserter::new(board.clone(), keys, hyperme_platform::paste::RESTORE_AFTER);
+    inserter.paste("Dictated text.").await.unwrap();
+    let sent = board.change_count();
+
+    std::thread::sleep(Duration::from_millis(1500));
+    assert_eq!(board.text().as_deref(), Some("Dictated text."));
+    assert_eq!(board.change_count(), sent, "changed while the app pasted");
+
+    // AC-2: and the user's clipboard still comes back.
+    inserter.wait_for_restore();
+    assert_eq!(board.text().as_deref(), Some("old"));
+}
