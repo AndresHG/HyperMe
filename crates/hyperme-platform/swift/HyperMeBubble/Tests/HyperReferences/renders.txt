@@ -164,3 +164,17 @@ panel-chat-thinking-420x520.png
 panel-chat-thinking-360x400.png
 panel-chat-mail-420x520.png
 panel-chat-mail-360x400.png
+panel-grip-top-left-420x520.png
+panel-grip-top-right-420x520.png
+panel-grip-bottom-left-420x520.png
+panel-grip-bottom-right-420x520.png
+panel-hop-start-420x520.png
+panel-hop-middle-420x520.png
+panel-hop-end-420x520.png
+panel-grip-top-left-360x400.png
+panel-grip-top-right-360x400.png
+panel-grip-bottom-left-360x400.png
+panel-grip-bottom-right-360x400.png
+panel-hop-start-360x400.png
+panel-hop-middle-360x400.png
+panel-hop-end-360x400.png
