@@ -197,7 +197,8 @@ const BEFORE: [&str; 23] = [
 ];
 const PROJECT: [&str; 2] = ["proyecto", "project"];
 /// Inside a surname, and left out as often as not: "de la Fuente".
-const PARTICLES: [&str; 9] = ["de", "del", "la", "las", "los", "da", "van", "von", "der"];
+pub(super) const PARTICLES: [&str; 9] =
+    ["de", "del", "la", "las", "los", "da", "van", "von", "der"];
 
 impl Said {
     fn read(said: &str) -> Self {

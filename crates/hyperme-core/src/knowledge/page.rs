@@ -391,6 +391,11 @@ pub(super) fn ending(text: &str) -> &'static str {
 /// A key of the header as it is written: its line, and the ones below that belong to it.
 pub fn key<'a>(text: &'a str, name: &str) -> Option<&'a str> {
     let (inside, _) = split_header(text)?;
+    key_at(inside, name).map(|at| &inside[at])
+}
+
+/// Where a key is in a header's text.
+fn key_at(inside: &str, name: &str) -> Option<std::ops::Range<usize>> {
     let mut at = 0;
     let mut found = None;
     for line in inside.split_inclusive('\n') {
@@ -404,7 +409,7 @@ pub fn key<'a>(text: &'a str, name: &str) -> Option<&'a str> {
         }
         at = end;
     }
-    found.map(|(start, end)| &inside[start..end])
+    found.map(|(start, end)| start..end)
 }
 
 /// Applies one edit to a part of a page; what it gives means the same as for [`apply`].
@@ -456,12 +461,42 @@ pub fn own_keys(text: &str, known: &[&str]) -> String {
     let Some((inside, _)) = split_header(text) else {
         return String::new();
     };
-    let known: Vec<_> = known.iter().filter_map(|name| key(text, name)).collect();
     let mut own = inside.to_owned();
-    for lines in known.iter().filter(|lines| !lines.contains('#')) {
-        own = own.replacen(lines, "", 1);
+    for name in known {
+        if let Some(at) = key_at(&own, name).filter(|at| comments(&own[at.clone()]).is_empty()) {
+            own.replace_range(at, "");
+        }
     }
-    own.trim_end().to_owned()
+    closed(own.trim_end())
+}
+
+/// The user's comments in the lines of a header: from a # after a space, outside quotes.
+pub fn comments(lines: &str) -> Vec<&str> {
+    let comment = |line: &'_ str| {
+        let (mut quote, mut last) = (None, ' ');
+        for (at, c) in line.char_indices() {
+            match (quote, c) {
+                (None, '#') if last.is_whitespace() => return Some(at + 1),
+                // An apostrophe inside a word opens nothing.
+                (None, '"' | '\'') if !last.is_alphanumeric() => quote = Some(c),
+                (Some(q), c) if c == q => quote = None,
+                _ => {}
+            }
+            last = c;
+        }
+        None
+    };
+    let all = lines.lines();
+    all.filter_map(|line| Some(line[comment(line)?..].trim()))
+        .collect()
+}
+
+/// The user's text with a block of code they left open closed, so that it takes in nothing below.
+fn closed(own: &str) -> String {
+    match scan(own).1 {
+        Some(mark) => format!("{own}{}{mark}", ending(own)),
+        None => own.to_owned(),
+    }
 }
 
 /// What is on a page besides its header, its title, its facts and the headings of its two parts: the

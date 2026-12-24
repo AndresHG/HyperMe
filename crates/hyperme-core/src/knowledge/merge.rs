@@ -4,7 +4,7 @@
 use super::change::{Change, NewPage, PageEdit, PagePart};
 use super::fact::Page;
 use super::page::{self, Header, Kind, LineEdit, Part, PartEdit};
-use super::who::words;
+use super::who::{PARTICLES, words};
 
 /// One of the lists in a page's header.
 type Of = fn(&Header) -> &[String];
@@ -129,12 +129,8 @@ pub fn merge(keep: Page<'_>, gone: Page<'_>, id: &str, at: &str) -> Option<Chang
             let was = page::key(keep.text, key);
             let mut now = list(key, &all, "");
             // What the user noted beside it.
-            for (_, note) in was
-                .unwrap_or_default()
-                .lines()
-                .filter_map(|l| l.split_once('#'))
-            {
-                now += &format!(" # {}", note.trim());
+            for note in page::comments(was.unwrap_or_default()) {
+                now += &format!(" # {note}");
             }
             part(Part::Key(key.into()), was, now + ending);
         }
@@ -163,7 +159,11 @@ pub fn merge(keep: Page<'_>, gone: Page<'_>, id: &str, at: &str) -> Option<Chang
 /// Whether a title can be what somebody is called, and is not a sentence.
 fn is_name(title: &str) -> bool {
     let letters = |c: char| c.is_alphabetic() || matches!(c, ' ' | '-' | '\'' | '’' | '.' | '&');
-    title.split_whitespace().count() <= 4 && title.chars().all(letters)
+    // "Met in Lisbon" is no name, and "Vera de la Fuente" is.
+    let part = |w: &str| w.starts_with(char::is_uppercase) || PARTICLES.contains(&w);
+    title.split_whitespace().count() <= 4
+        && title.chars().all(letters)
+        && title.split_whitespace().all(part)
 }
 
 /// `aliases: ["Alex", "Lexi"]`: quoted as JSON, which YAML reads too, so that no name is read

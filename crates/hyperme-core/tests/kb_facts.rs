@@ -690,3 +690,191 @@ fn an_end_already_there_stays() {
         assert!(after(&text, &edits).contains(&want), "{dates}");
     }
 }
+
+/// AC-6, R-26: in doubt about which fact a line was, no id goes to the wrong one, no mark is lost and
+/// nothing is struck; what is still in the file is nobody else's id.
+#[test]
+fn in_doubt_nothing_is_taken() {
+    const CHESS: &str = "- plays chess ^f8d1x0m4rt";
+    const AWAY: &str = "- is away · told #private ^f7bbbbbbbb";
+    let was = text().replace(CALLS, &format!("{CHESS}\n{AWAY}"));
+    let acme = acme("- mine ^fddddddddd");
+    let now = |lines: &str| was.replace(&format!("{CHESS}\n{AWAY}"), lines);
+    let by = |was: &str, now: &str| {
+        let (done, [page, _]) = both([was, &acme], [Some(now), Some(&acme)]);
+        (done, page)
+    };
+
+    // One deleted, and of the other's id only what both have.
+    let (done, page) = by(&was, &now("- is away till May · told ^f"));
+    assert!(
+        done.struck.is_empty() && !page.contains("^f8d1x0m4rt"),
+        "{page}"
+    );
+    assert!(
+        page.contains("- is away till May · told #private ^f"),
+        "{page}"
+    );
+
+    // Two lines typed again at once are the two that were there, in their order. They may have
+    // changed places, so both keep the mark.
+    let (done, page) = by(&was, &now("- plays chess weekly\n- is away until May"));
+    assert!(done.struck.is_empty());
+    let both_again = "- plays chess weekly · told #private ^f8d1x0m4rt\n- is away until May · told #private ^f7bbbbbbbb\n";
+    assert!(page.contains(both_again), "{page}");
+    // Three in the place of two: which are they?
+    let (done, page) = by(&was, &now("- chess\n- boats\n- away"));
+    assert!(
+        done.struck.is_empty() && !page.contains("^f8d1x0m4rt"),
+        "{page}"
+    );
+
+    // The line is under Notes, or nested, and another is in its place.
+    for lines in [
+        format!("{CHESS}\n- owns a boat\n\n## Notes\n{AWAY}"),
+        format!("{CHESS}\n- owns a boat\n  {AWAY}"),
+    ] {
+        let (done, page) = by(&was, &now(&lines));
+        assert_eq!(done.held, ["f7bbbbbbbb"], "{page}");
+        // The next day too, with the fact still known.
+        let known = was.clone();
+        let (next, later) = by(
+            &known,
+            &page.replace("- owns a boat", "- buys in March\n- owns a boat"),
+        );
+        assert_eq!(next.held, ["f7bbbbbbbb"], "{later}");
+        for text in [&page, &later] {
+            assert_eq!(text.matches("f7bbbbbbbb").count(), 1, "{text}");
+            assert_eq!(text.matches("#private").count(), 1, "{text}");
+        }
+    }
+
+    // What the user wrote after a ^ is theirs.
+    for (typed, want) in [
+        (
+            "- plays chess weekly ^ref1",
+            "- plays chess weekly ^ref1 · told ^f8d1x0m4rt",
+        ),
+        (
+            "- the table is 3 m ^2",
+            "- the table is 3 m ^2 · told ^f8d1x0m4rt",
+        ),
+    ] {
+        let (_, page) = by(&was, &now(&format!("{typed}\n{AWAY}")));
+        assert!(page.contains(want), "{page}");
+    }
+
+    // With a page that cannot be read, the line may be there: its place says nothing.
+    let typed = now(&format!("{CHESS}\n- owns a boat"));
+    let (done, [page, _]) = both([&was, &acme], [Some(&typed), None]);
+    assert!(!page.contains("f7bbbbbbbb"), "{page}");
+    assert!(done.held.contains(&"f7bbbbbbbb".to_owned()) && done.struck.is_empty());
+}
+
+/// AC-6, R-16, R-26: whatever the user does to the lines, in thousands of ways nobody thought of
+/// (20,000 were run once, on 24 December 2026):
+/// their words stay, a line that keeps its id or its words keeps its mark, no id is on two lines,
+/// only what was deleted is struck, and a second look finds nothing to do.
+#[test]
+fn any_edit_by_hand() {
+    let mut seed = 20_261_224_u64;
+    let mut roll = |n: usize| {
+        seed = seed
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        usize::try_from(seed >> 33).unwrap() % n
+    };
+    let mut struck = 0;
+    for case in 0..3_000 {
+        // Words that say which fact each is, so that what happens to it can be followed.
+        let ids: Vec<_> = (0..1 + roll(5)).map(|n| format!("f{n}aaaaaaaa")).collect();
+        let line = |n: usize, private: bool| {
+            let mark = if private { " #private" } else { "" };
+            format!("- w{n} says so · told{mark} ^{}", ids[n])
+        };
+        let was: Vec<_> = (0..ids.len()).map(|n| (n, roll(2) == 0)).collect();
+        let page_of = |lines: &[String], notes: &[String]| {
+            let (lines, notes) = (lines.join("\n"), notes.join("\n"));
+            format!("---\nid: alex\ntype: person\n---\n\n## Now\n{lines}\n\n## Notes\n{notes}\n")
+        };
+        let text = page_of(
+            &was.iter().map(|(n, p)| line(*n, *p)).collect::<Vec<_>>(),
+            &[],
+        );
+        let (mut now, mut notes, mut deleted) = (Vec::new(), Vec::new(), Vec::new());
+        for (n, private) in &was {
+            let whole = line(*n, *private);
+            let (said, id) = whole.split_once(" · told").unwrap();
+            let id = id.rsplit_once('^').unwrap().1;
+            match roll(11) {
+                0 => deleted.push(*n),
+                1 => now.push(format!("- w{n} now says more")),
+                2 => now.push(said.to_owned()),
+                3 => now.push(format!("{said} · told ^{}", &id[..roll(10)])),
+                4 => now.push(format!("{said} and more ^{id}")),
+                5 => now.push(format!("  {whole}")),
+                6 => now.push(whole.replacen('-', "*", 1)),
+                7 => notes.push(whole),
+                8 => now.push(format!("- w{n} ^ref{n}")),
+                _ => now.push(whole),
+            }
+            if roll(5) == 0 {
+                now.push(format!("- x{n} is new"));
+            }
+        }
+        if roll(4) == 0 && now.len() > 1 {
+            let (a, b) = (roll(now.len()), roll(now.len()));
+            now.swap(a, b);
+        }
+        let now = page_of(&now, &notes);
+        let known = facts(&text);
+        let mut made = 0;
+        let mut step = |known: &[(String, Placed)], text: &str| {
+            let before = [Before {
+                page: "alex",
+                facts: known,
+                now: Now::Read,
+            }];
+            let done = hyperme_core::knowledge::fact::by_hand(&before, &[page(text)], || {
+                made += 1;
+                format!("g{case:05}{made:04}")
+            });
+            let text = after(text, &done.edits);
+            (done, text)
+        };
+        let (done, one) = step(&known, &now);
+        let show = format!("case {case}\n{text}\n{now}\n{one}\n{done:?}");
+        for word in now.split_whitespace().filter(|w| !w.starts_with('^')) {
+            let count = |text: &str| text.split_whitespace().filter(|w| *w == word).count();
+            assert!(
+                ["-", "·", "told"].contains(&word) || count(&one) >= count(&now),
+                "{word} {show}"
+            );
+        }
+        assert!(
+            (0..5).all(|n| one.contains(&format!("^ref{n}")) == now.contains(&format!("^ref{n}"))),
+            "{show}"
+        );
+        for (n, private) in &was {
+            let own = |l: &&str| l.split_whitespace().any(|w| w == format!("w{n}"));
+            if *private && let Some(line) = one.lines().find(own) {
+                assert!(line.contains("#private"), "w{n} {show}");
+            }
+            let ends = |l: &&str| l.ends_with(&format!("^{}", ids[*n]));
+            assert!(one.lines().filter(ends).count() <= 1, "{show}");
+        }
+        let gone: Vec<_> = deleted
+            .iter()
+            .map(|n| fingerprint(&format!("w{n} says so")))
+            .collect();
+        assert!(done.struck.iter().all(|s| gone.contains(s)), "{show}");
+        struck += done.struck.len();
+        // What is held stays known.
+        let held = known.into_iter().filter(|(id, _)| done.held.contains(id));
+        let next: Vec<_> = facts(&one).into_iter().chain(held).collect();
+        let (again, two) = step(&next, &one);
+        assert!(again.edits.is_empty() && two == one, "again {two}\n{show}");
+    }
+    // Never striking would pass all of this.
+    assert!(struck > 100, "{struck}");
+}

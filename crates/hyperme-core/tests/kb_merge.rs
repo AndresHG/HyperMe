@@ -243,3 +243,36 @@ fn merge_keeps_what_is_beside() {
         None
     );
 }
+
+/// AC-10: a header is read by its lines: a key of the user's that ends like one of ours stays whole,
+/// and so does a # in a name.
+#[test]
+fn merge_reads_a_header_by_its_lines() {
+    let own = "subtype: person\nnote: |\n  type: person\n  ```\nwork_email: x@a.example\n";
+    let a = A.replacen("type: person\n", &format!("{own}type: person\n"), 1);
+    let alex = ALEX.replace("aliases: [Lexi]", "aliases: [\"C# guru\", F#, Lexi]");
+    let on = |id, path, text| Page { id, path, text };
+    let keep = on("alex", "people/Alex Example.md", alex.as_str());
+    let change = merge(keep, on("a", "people/A. Example.md", &a), "c1", "").unwrap();
+    let one = after(&alex, &change);
+    assert!(one.contains(own.trim_end()), "{one}");
+    assert_eq!(
+        header(&one).unwrap().aliases.as_slice(),
+        ["C# guru", "F#", "Lexi", "A. Example"]
+    );
+    assert_eq!(one.matches("guru").count(), 1, "{one}");
+    assert_eq!(one.matches("Lexi").count(), 1, "{one}");
+    assert_eq!(one.matches("```").count() % 2, 0, "{one}");
+
+    let said = A.replace("# A. Example", "# Met in Lisbon");
+    let change = merge(keep, on("a", "people/A. Example.md", &said), "c1", "").unwrap();
+    let one = after(&alex, &change);
+    assert!(
+        !header(&one)
+            .unwrap()
+            .aliases
+            .as_slice()
+            .contains(&"Met in Lisbon".to_owned())
+    );
+    assert!(one.contains("Met in Lisbon"));
+}

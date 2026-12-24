@@ -338,7 +338,8 @@ pub enum Now {
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct ByHand {
     pub edits: Vec<PageEdit>,
-    /// Fingerprints of the facts whose line they deleted: the same words are not learned again.
+    /// Fingerprints of the facts whose line they deleted: the same words are not learned again. Not
+    /// of one that is gone from a page with a new line: that may be the same fact written anew.
     pub struck: Vec<String>,
     /// Facts whose line is gone while a page is unsure, or is still in a file where no fact is
     /// read: nested, in a block of code, under a heading of the user's. They are not deleted: the
@@ -349,12 +350,11 @@ pub struct ByHand {
 }
 
 /// A fact whose line is not where it was.
+#[derive(Clone, Copy)]
 struct Gone<'a> {
     page: &'a str,
     id: &'a str,
     old: &'a Placed,
-    /// The facts above and below it.
-    between: [Option<&'a str>; 2],
 }
 
 impl Gone<'_> {
@@ -373,9 +373,35 @@ fn cut_id(line: &str) -> Option<(&str, &str)> {
     (ours && words.ends_with(char::is_whitespace)).then(|| (words.trim_end(), id))
 }
 
+/// What a line says when it is the fact `id`: without what is left of that id at its end. Anything
+/// else after a ^ is the user's.
+fn says_as(line: &str, id: &str) -> Option<Fact> {
+    let cut = cut_id(line).filter(|(_, part)| id.starts_with(part));
+    Fact::read(cut.map_or(line, |(words, _)| words))
+}
+
+/// The stretches of a part of a page with no known fact in them, each with the ones above and below
+/// it. `None` in `ids` is a line that is not known.
+type Between<'a> = ([Option<&'a str>; 2], Vec<usize>);
+fn stretches<'a>(ids: &[(usize, Option<&'a str>)]) -> Vec<Between<'a>> {
+    let mut all: Vec<Between<'_>> = vec![([None, None], Vec::new())];
+    for (n, id) in ids {
+        let last = all.len() - 1;
+        if id.is_some() {
+            all[last].0[1] = *id;
+            all.push(([*id, None], Vec::new()));
+        } else {
+            all[last].1.push(*n);
+        }
+    }
+    all.retain(|(_, lines)| !lines.is_empty());
+    all
+}
+
 /// What the user did to the lines of the pages that changed. New lines under Now and edited ones
 /// count as told; a line moved to another page is at home there, with nothing to write; one that
-/// lost its id, whole or in part, is known by its words or its place and has it again. A line typed
+/// lost its id, whole or in part, is known by its words or its place and has it again, and in doubt
+/// is a new one. A line typed
 /// by hand is private only when they say so, and an edit never takes the mark off (R-26). `before`
 /// has every page that changed or is unsure, and any other that holds one of their facts; `pages`
 /// the ones that changed. A change made of these has no Undo: it follows the user's hand.
@@ -406,26 +432,21 @@ pub fn by_hand(
         placed: &'a Placed,
         id: Option<String>,
         fact: Fact,
-        /// The ids above and below it.
-        between: [Option<&'a str>; 2],
     }
     let mut lines = Vec::new();
     for (page, all) in pages.iter().zip(&read) {
-        for (n, (id, placed)) in all.iter().enumerate() {
+        for (id, placed) in all {
             let (id, line) = match (id, typed_after(&placed.line)) {
                 (Some(id), _) => (Some(id.clone()), placed.line.clone()),
                 (None, Some((id, line))) => (Some(id), line),
                 (None, None) => (None, placed.line.clone()),
             };
-            let id_at = |n: Option<usize>| all.get(n?)?.0.as_deref();
-            let between = [id_at(n.checked_sub(1)), id_at(Some(n + 1))];
             if let Some(fact) = Fact::read(&line) {
                 lines.push(Line {
                     page,
                     placed,
                     id,
                     fact,
-                    between,
                 });
             }
         }
@@ -436,54 +457,123 @@ pub fn by_hand(
     };
     let mut there: HashSet<&str> = lines.iter().filter_map(|l| l.id.as_deref()).collect();
     there.extend(same().map(|(id, _)| id.as_str()));
+    let mut done = ByHand::default();
     let mut gone: Vec<Gone<'_>> = Vec::new();
     for b in before.iter().filter(|b| b.now == Now::Read) {
-        for (n, (id, old)) in b.facts.iter().enumerate() {
-            if !there.contains(id.as_str()) && !gone.iter().any(|g| g.id == id) {
-                let id_at = |n: Option<usize>| Some(b.facts.get(n?)?.0.as_str());
+        for (id, old) in b.facts {
+            if there.contains(id.as_str()) || gone.iter().any(|g| g.id == id) {
+                continue;
+            }
+            // Its line is still in a file, so no other line is that fact.
+            if pages.iter().any(|p| page::still_has(p.text, id)) {
+                if !done.held.contains(id) {
+                    done.held.push(id.clone());
+                }
+            } else {
                 gone.push(Gone {
                     page: b.page,
                     id,
                     old,
-                    between: [id_at(n.checked_sub(1)), id_at(Some(n + 1))],
                 });
             }
         }
     }
+    let unsure = before.iter().any(|b| b.now == Now::Unsure);
 
-    let mut done = ByHand::default();
     let mut said: HashSet<String> = HashSet::new();
     let mut copies: HashMap<String, Vec<Fact>> = HashMap::new();
-    // First the lines that lost their id and still say which fact they are, so that none of them is
-    // taken for another's by its place.
+    // The lines that lost their id: by what is left of it when that is of one fact only, by their
+    // words, and only then by their place.
     let mut again: HashMap<usize, Gone<'_>> = HashMap::new();
-    let lost = |n: &usize| lines[*n].id.is_none();
-    type Way<'a> = &'a dyn Fn(&Line<'_>, &Gone<'_>) -> bool;
-    let ways: [Way<'_>; 3] = [
-        &|line, gone| {
-            let part = cut_id(&line.placed.line);
-            part.is_some_and(|(_, part)| !part.is_empty() && gone.id.starts_with(part))
-        },
-        &|line, gone| {
-            let words = cut_id(&line.placed.line)
-                .and_then(|(words, _)| Fact::read(words))
-                .map_or_else(|| fingerprint(&line.fact.words), |f| fingerprint(&f.words));
-            gone.says().is_some_and(|f| fingerprint(&f.words) == words)
-        },
-        &|line, gone| {
-            let place = line.placed.section == gone.old.section && line.between == gone.between;
-            place && line.page.id == gone.page
-        },
-    ];
-    for way in ways {
-        for n in (0..lines.len()).filter(lost) {
-            if !again.contains_key(&n)
-                && let Some(at) = gone.iter().position(|gone| way(&lines[n], gone))
-            {
-                again.insert(n, gone.remove(at));
-            }
+    let lost: Vec<usize> = (0..lines.len())
+        .filter(|n| lines[*n].id.is_none())
+        .collect();
+    for n in &lost {
+        let part = cut_id(&lines[*n].placed.line).map_or("", |(_, part)| part);
+        let fits = |g: &&Gone<'_>| !part.is_empty() && g.id.starts_with(part);
+        if gone.iter().filter(fits).count() == 1 {
+            gone.retain(|g| {
+                let it = fits(&g);
+                if it {
+                    again.insert(*n, *g);
+                }
+                !it
+            });
         }
     }
+    for n in &lost {
+        let same = |g: &Gone<'_>| {
+            let now = says_as(&lines[*n].placed.line, g.id);
+            let words = |f: Fact| fingerprint(&f.words);
+            now.is_some() && now.map(words) == g.says().map(words)
+        };
+        if !again.contains_key(n)
+            && let Some(at) = gone.iter().position(same)
+        {
+            again.insert(*n, gone.remove(at));
+        }
+    }
+    // By their place, when that leaves no line and no fact of the page over: as many lines as facts
+    // between the same two neighbours, in their order. With one over, a line may have been moved as
+    // well; with a page that cannot be read, a fact may be there. Lines may have changed places too,
+    // so with a private one among them all are.
+    let mut kept: HashSet<usize> = HashSet::new();
+    for b in before.iter().filter(|b| b.now == Now::Read && !unsure) {
+        let mut found = Vec::new();
+        for section in [Section::Now, Section::History] {
+            let here: Vec<_> = (0..lines.len())
+                .filter(|n| lines[*n].page.id == b.page && lines[*n].placed.section == section)
+                .map(|n| {
+                    let id = again.get(&n).map(|g| g.id);
+                    (n, id.or(lines[n].id.as_deref()))
+                })
+                .collect();
+            let was: Vec<_> = b
+                .facts
+                .iter()
+                .filter(|(_, old)| old.section == section)
+                .filter_map(|(id, _)| {
+                    let at = gone.iter().position(|g| g.page == b.page && g.id == id);
+                    let still = here.iter().any(|(_, h)| *h == Some(id));
+                    match at {
+                        Some(at) => Some((at, None)),
+                        None => still.then_some((0, Some(id.as_str()))),
+                    }
+                })
+                .collect();
+            let was = stretches(&was);
+            for (between, new) in stretches(&here) {
+                let mut same = was
+                    .iter()
+                    .filter(|(b, old)| *b == between && old.len() == new.len());
+                if let (Some((_, old)), None) = (same.next(), same.next()) {
+                    found.extend(new.into_iter().zip(old.iter().copied()));
+                }
+            }
+        }
+        let new = |n: &&usize| {
+            let line = &lines[**n];
+            line.page.id == b.page && line.placed.section == Section::Now && !again.contains_key(n)
+        };
+        let over = lost
+            .iter()
+            .filter(new)
+            .any(|n| !found.iter().any(|(f, _)| f == n))
+            || (0..gone.len())
+                .any(|at| gone[at].page == b.page && !found.iter().any(|f| f.1 == at));
+        if over {
+            continue;
+        }
+        let private = |at: usize| gone[at].says().is_some_and(|f| f.private);
+        if found.iter().any(|(_, at)| private(*at)) {
+            kept.extend(found.iter().map(|(n, _)| n));
+        }
+        for (n, at) in &found {
+            again.insert(*n, gone[*at]);
+        }
+        gone.retain(|g| !found.iter().any(|(n, _)| again[n].id == g.id));
+    }
+    let mut anew: HashSet<&str> = HashSet::new();
     for (n, line) in lines.iter().enumerate() {
         let (placed, mut fact) = (line.placed, line.fact.clone());
         let old = match (&line.id, again.get(&n)) {
@@ -492,9 +582,7 @@ pub fn by_hand(
                 known.get(id.as_str())
             }
             (None, Some(gone)) => {
-                if let Some(whole) = cut_id(&placed.line).and_then(|(words, _)| Fact::read(words)) {
-                    fact = whole;
-                }
+                fact = says_as(&placed.line, gone.id).unwrap_or(fact);
                 gone.id.clone_into(&mut fact.id);
                 known.get(gone.id)
             }
@@ -504,11 +592,17 @@ pub fn by_hand(
                 continue;
             }
             (None, None) => {
+                // It may be one of those gone, written anew. Which cannot be told: what is left of
+                // an id is none, and with a private one among them it is private.
+                anew.insert(line.page.id);
+                let here = || gone.iter().filter(|g| g.page == line.page.id);
+                let of =
+                    |g: &&Gone<'_>| cut_id(&placed.line).is_some_and(|c| g.id.starts_with(c.1));
+                if let Some(whole) = here().find(of).and_then(|g| says_as(&placed.line, g.id)) {
+                    fact = whole;
+                }
                 fact.id = new_id();
-                // It may be a private one written anew: which cannot be told, so it is kept.
-                let private = |g: &&Gone<'_>| g.says().is_some_and(|f| f.private);
-                let mut here = gone.iter().filter(|g| g.page == line.page.id);
-                fact.private |= here.any(|g| private(&g));
+                fact.private |= here().any(|g| g.says().is_some_and(|f| f.private));
                 None
             }
         };
@@ -521,7 +615,7 @@ pub fn by_hand(
                 let marked = |old: &&Placed| Fact::read(&old.line).is_some_and(|old| old.private);
                 fact.told = true;
                 fact.private |= private::is_marked(&fact.words);
-                fact.private |= old.is_some_and(|old| old.iter().any(marked));
+                fact.private |= old.is_some_and(|old| old.iter().any(marked)) || kept.contains(&n);
             }
             let to = fact.placed(placed.section);
             if to.as_ref() != Some(placed) {
@@ -545,9 +639,8 @@ pub fn by_hand(
         .filter(|(_, all)| all.iter().any(|f| says(f) != says(&all[0])));
     done.differ = differ.map(|(id, _)| id.clone()).collect();
     done.differ.sort();
-    let unsure = before.iter().any(|b| b.now == Now::Unsure);
-    for gone in gone {
-        if unsure || pages.iter().any(|p| page::still_has(p.text, gone.id)) {
+    for gone in gone.iter().filter(|g| unsure || !anew.contains(g.page)) {
+        if unsure {
             done.held.push(gone.id.to_owned());
         } else if let Some(fact) = gone.says() {
             // Of two lines that said the same, the user kept one: those words are not wrong.
