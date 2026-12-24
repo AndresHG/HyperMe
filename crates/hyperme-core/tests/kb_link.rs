@@ -226,6 +226,9 @@ fn what_may_be_a_longer_name_is_asked() {
         "met Ana [[Acme|García]]",
         &[open("Ana", &["ana"])],
     );
+    // What a link shows is beside it, not where it leads.
+    let words = "met Ana [[people/garcía|García]]";
+    check(words, &["Ana"], words, &[open("Ana", &["ana"])]);
     check(
         "knows Diego de Acme",
         &["Diego", "Acme"],
