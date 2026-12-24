@@ -11,7 +11,7 @@ use super::copies::shown;
 use super::fact::{Fact, FactKind, is_date, one_line};
 use super::link::is_user;
 use super::who::words;
-use crate::commands::dates::{Reading, check_one, said_in};
+use crate::commands::dates::{Reading, check_one, said_in, weekday};
 use crate::commands::tools::{object, text, when};
 use crate::tasks::DayRules;
 
@@ -109,8 +109,15 @@ impl Told {
         let since = answer.date.filter(|words| said_in(words, heard));
         let since = since.and_then(|words| as_said(&words, &answer.date_iso?));
         let (words, day) = (answer.due.as_deref(), answer.due_iso.as_deref());
-        let due = check_one(words, day, heard, now, rules, Reading::Task);
-        let due = due.and_then(|d| as_said(words?, d.value().get(..10).unwrap_or(d.value())));
+        let due = if answer.kind != Some(FactKind::Commitment) && is_behind(words, day, now.date())
+        {
+            words
+                .filter(|w| said_in(w, heard))
+                .and_then(|w| as_said(w, day?))
+        } else {
+            let due = check_one(words, day, heard, now, rules, Reading::Task);
+            due.and_then(|d| as_said(words?, d.value().get(..10).unwrap_or(d.value())))
+        };
         Some(Self {
             about: answer.about.map(|name| plain(&name)).and_then(some),
             names: list(answer.names.iter().map(|name| plain(name)).collect()),
@@ -193,24 +200,8 @@ const MONTHS: [&str; 39] = [
     "month",
     "mes",
 ];
-/// Words that make a day of it, beside digits and "fifteenth".
-const DAYS: [&str; 75] = [
-    "monday",
-    "tuesday",
-    "wednesday",
-    "thursday",
-    "friday",
-    "saturday",
-    "sunday",
-    "lunes",
-    "martes",
-    "miercoles",
-    "jueves",
-    "viernes",
-    "sabado",
-    "domingo",
-    "day",
-    "dia",
+/// Words that make a day of it, beside digits, weekdays and "fifteenth".
+const DAYS: [&str; 55] = [
     "today",
     "hoy",
     "tomorrow",
@@ -221,9 +212,6 @@ const DAYS: [&str; 75] = [
     "fin",
     "final",
     "finales",
-    "first",
-    "second",
-    "third",
     "twenty",
     "thirty",
     "primero",
@@ -251,7 +239,6 @@ const DAYS: [&str; 75] = [
     "cierre",
     "close",
     "ultimo",
-    "one",
     "two",
     "three",
     "four",
@@ -270,6 +257,16 @@ const DAYS: [&str; 75] = [
     "seventeen",
     "eighteen",
     "nineteen",
+];
+/// With these, "first" is no day: "the first week of January".
+const PARTS: [&str; 7] = [
+    "week",
+    "semana",
+    "half",
+    "mitad",
+    "quincena",
+    "quarter",
+    "trimestre",
 ];
 /// Words that name no day by themselves.
 const AROUND: [&str; 43] = [
@@ -318,31 +315,54 @@ const AROUND: [&str; 43] = [
     "mediados",
 ];
 
-/// A model's day, when there is one, no finer than its words: "in January" and "next month" are a
-/// month, whatever day came with them.
-fn as_said(said: &str, day: &str) -> Option<String> {
+/// "Met them on Monday": what is no promise may be behind, and our own reader only looks forward. The
+/// model's day is taken when it is that weekday.
+fn is_behind(said: Option<&str>, day: Option<&str>, today: Date) -> bool {
+    let (Some(said), Some(day)) = (said, day.and_then(real_day)) else {
+        return false;
+    };
+    day < today
+        && words(said)
+            .iter()
+            .any(|w| weekday(w) == Some(day.weekday()))
+}
+
+/// The day, or the first one of a month or a year. `None` when there is no such day.
+fn real_day(day: &str) -> Option<Date> {
     let mut parts = day.split('-').map(|part| part.parse::<u16>().ok());
     let mut part = || parts.next().flatten();
     let (year, month, date) = (part()?, part().unwrap_or(1), part().unwrap_or(1));
     let month = Month::try_from(u8::try_from(month).ok()?).ok()?;
-    let real = Date::from_calendar_date(year.into(), month, u8::try_from(date).ok()?).is_ok();
-    if !is_date(day) || !real {
-        return None;
-    }
+    let real = Date::from_calendar_date(year.into(), month, u8::try_from(date).ok()?);
+    real.ok().filter(|_| is_date(day))
+}
+
+/// A model's day, when there is one, no finer than its words: "in January" and "next month" are a
+/// month, whatever day came with them.
+fn as_said(said: &str, day: &str) -> Option<String> {
+    real_day(day)?;
     let all = words(said);
     let is_month = |w: &String| MONTHS.contains(&w.as_str());
     let is_year = |w: &String| w.len() == 4 && w.bytes().all(|b| b.is_ascii_digit());
-    let is_day = |w: &String| {
+    let part = all.iter().any(|w| PARTS.contains(&w.as_str()));
+    let is_day = |(n, w): (usize, &String)| {
         let digits = w.bytes().take_while(u8::is_ascii_digit).count();
-        (1..=2).contains(&digits)
+        // "Enero del 27" is a year.
+        let year = n > 1 && matches!(all[n - 1].as_str(), "de" | "del") && is_month(&all[n - 2]);
+        let nth = matches!(w.as_str(), "first" | "second" | "third" | "primer")
+            || (w.ends_with("th") && w != "month");
+        ((1..=2).contains(&digits) && !year)
+            || (nth && !part)
+            || weekday(w).is_some()
             || DAYS.contains(&w.as_str())
             || w.starts_with("veinti")
-            || (w.ends_with("th") && w != "month")
     };
     let around = |w: &String| is_year(w) || AROUND.contains(&w.as_str());
-    // "The last of January", and not "last month".
-    let last = all.windows(2).any(|w| w[0] == "last" && w[1] == "of");
-    let long = if all.iter().any(is_month) && !last && !all.iter().any(is_day) {
+    // "The last of January", "the last day", and not "last month".
+    let last = all
+        .windows(2)
+        .any(|w| w[0] == "last" && matches!(w[1].as_str(), "of" | "day"));
+    let long = if all.iter().any(is_month) && !last && !all.iter().enumerate().any(is_day) {
         7
     } else if !all.iter().all(around) {
         day.len()

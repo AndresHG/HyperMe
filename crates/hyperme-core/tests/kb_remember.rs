@@ -151,6 +151,23 @@ fn since_when_and_by_when() {
             due("the", "2027-01-15"),
             "- signs (2026-12-24) · told",
         ),
+        // What was done on Monday is behind, and what will be is ahead, whatever the model made of
+        // the day.
+        (
+            "met them on Monday",
+            due("on Monday", "2026-12-21"),
+            "- signs 📅 2026-12-21 (2026-12-24) · told",
+        ),
+        (
+            "meets them on Monday",
+            due("on Monday", "2027-01-04"),
+            "- signs 📅 2026-12-28 (2026-12-24) · told",
+        ),
+        (
+            "les vio el lunes",
+            due("el lunes", "2026-12-22"),
+            "- signs 📅 2026-12-28 (2026-12-24) · told",
+        ),
         // Our own reading wins over the model's slip.
         (
             "firma mañana",
@@ -235,6 +252,12 @@ fn on_another_page_it_keeps_its_name() {
     assert_eq!(named.fact.words, "Ana: reports to Ana García");
     let mine = told(json!({"sentence": "delivers it", "about": "me"})).unwrap();
     assert_eq!(mine.clone().on_another_page(), mine);
+    let mine = told(json!({"sentence": "delivers it", "about": "mí"})).unwrap();
+    assert_eq!(mine.clone().on_another_page(), mine);
+    // A promise is never behind.
+    let promise = json!({"sentence": "signs", "kind": "commitment", "due": "on Monday", "due_iso": "2026-12-21"});
+    let promise = told_of("signs on Monday", promise).unwrap();
+    assert_eq!(promise.fact.due.as_deref(), Some("2026-12-28"));
     let nobody = told(json!({"sentence": "is away"})).unwrap();
     assert_eq!(nobody.clone().on_another_page(), nobody);
 }
@@ -280,6 +303,11 @@ fn as_exact_as_it_was_said() {
         "in January or February",
         "in Jan",
         "last month",
+        "algún día de enero",
+        "one day next month",
+        "enero del 27",
+        "first week of January",
+        "la primera semana de enero",
         "January 2027",
     ] {
         assert_eq!(kept(said, "2027-01-01"), "2027-01", "{said}");
@@ -294,11 +322,15 @@ fn as_exact_as_it_was_said() {
         "the fifteenth of January",
         "el veintidós de enero",
         "the first Friday in January",
+        "a Friday in January",
         "a finales de enero",
         "el último de enero",
         "cierre de mes",
         "the last of the month",
         "January fifteen",
+        "the last day of January",
+        "el primer día de enero",
+        "el 15 de enero del 27",
         "at Easter 2027",
         "last week",
     ] {

@@ -8,7 +8,7 @@ use super::change::Open;
 use super::copies::{Names, file, key};
 use super::merge::{file_name, is_name};
 use super::page::{self, Kind};
-use super::who::{Asked, Known, PARTICLES, Who, who};
+use super::who::{Asked, Known, PARTICLES, Who, who, words};
 
 /// Whom the words of a fact may name.
 #[derive(Debug, Clone, Copy)]
@@ -33,13 +33,24 @@ pub struct Linked {
 }
 
 /// The user, whose page a fact of theirs is on already.
-const USER: [&str; 9] = [
-    "me", "yo", "mi", "i", "myself", "we", "us", "nosotros", "nosotras",
+const USER: [&str; 12] = [
+    "me",
+    "yo",
+    "mi",
+    "i",
+    "myself",
+    "we",
+    "us",
+    "nosotros",
+    "nosotras",
+    "conmigo",
+    "the user",
+    "el usuario",
 ];
 
 /// Whether a name is the user, said by themselves.
 pub(super) fn is_user(name: &str) -> bool {
-    USER.contains(&name.trim().to_lowercase().as_str())
+    USER.contains(&words(name).join(" ").as_str())
 }
 
 impl Mentions<'_> {
@@ -193,7 +204,7 @@ struct Token {
     key: String,
     /// Inside a link.
     linked: bool,
-    /// It may be part of a name: "García" and "GARCÍA", and not "CEO".
+    /// It may be part of a name: "García" and "DIAZ", and not "CEO".
     capital: bool,
     /// "de la", "van": between the parts of a name.
     particle: bool,
@@ -268,9 +279,12 @@ fn tokens(text: &str) -> Vec<Token> {
             capital: word
                 .split(['-', '\'', '\u{2019}'])
                 .any(|part| part.starts_with(char::is_uppercase))
-                && (short(word) || letters > 4 || word.contains(char::is_lowercase)),
+                && (short(word) || letters > 3 || word.contains(char::is_lowercase)),
             particle: PARTICLES.contains(&low.as_str())
-                || matches!(low.as_str(), "del" | "di" | "do" | "dos" | "du"),
+                || matches!(
+                    low.as_str(),
+                    "di" | "do" | "dos" | "du" | "el" | "ten" | "ter" | "bin" | "ibn" | "ben"
+                ),
             follows: initial || !all.is_empty() && gap.all(|(n, c)| open(c) || hidden(last + n)),
         });
     }
