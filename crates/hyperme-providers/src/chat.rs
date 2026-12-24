@@ -10,6 +10,7 @@ use std::fmt;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime};
 
+use hyperme_core::config::on_this_mac;
 use hyperme_core::traits::{Error, ErrorKind};
 use reqwest::StatusCode;
 use reqwest::header::{AUTHORIZATION, HeaderMap, HeaderName, HeaderValue};
@@ -83,7 +84,17 @@ impl ChatHost {
     /// `Authorization` on a redirect to another host, but not `x-api-key`, and a redirect would
     /// cost the dictation a second request.
     fn with_headers(provider: &str, endpoint: &str, auth: HeaderMap) -> Result<Self, Error> {
-        let http = reqwest::Client::builder()
+        Self::with_client(provider, endpoint, auth, reqwest::Client::builder())
+    }
+
+    /// [`Self::with_headers`] on `client`, so a test can give it a proxy.
+    fn with_client(
+        provider: &str,
+        endpoint: &str,
+        auth: HeaderMap,
+        client: reqwest::ClientBuilder,
+    ) -> Result<Self, Error> {
+        let http = direct_on_this_mac(client, endpoint)
             .connect_timeout(CONNECT_TIMEOUT)
             .redirect(reqwest::redirect::Policy::none())
             .build()
@@ -272,6 +283,20 @@ impl ChatHost {
     }
 }
 
+/// `client` for `endpoint`: with no proxy when that is a server on this Mac, so what the app says
+/// stays on this Mac never goes to the proxy of the environment (issue #1407). For any other
+/// address it is left as it came. Every client that sends the user's words is built through it.
+pub(crate) fn direct_on_this_mac(
+    client: reqwest::ClientBuilder,
+    endpoint: &str,
+) -> reqwest::ClientBuilder {
+    if on_this_mac(endpoint) {
+        client.no_proxy()
+    } else {
+        client
+    }
+}
+
 /// The wait a `retry-after` value names: a positive number of seconds, at most
 /// [`LONGEST_WAIT`]. Zero, a date or anything else is none (issue #1036).
 fn wait_of(value: &str) -> Option<Duration> {
@@ -296,9 +321,73 @@ fn secret(provider: &str, value: &str) -> Result<HeaderValue, Error> {
     Ok(header)
 }
 
+/// Servers for the proxy tests (issue #1407), here and in `mcp.rs`.
+#[cfg(test)]
+pub(crate) mod proxy_test {
+    use std::sync::{Arc, Mutex};
+
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+
+    /// The first line of each request a server got.
+    pub(crate) type Seen = Arc<Mutex<Vec<String>>>;
+
+    /// A loopback server that answers `{}` to everything: its address, and what it got.
+    pub(crate) async fn server() -> (String, Seen) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = format!("http://{}", listener.local_addr().unwrap());
+        let seen = Seen::default();
+        let log = seen.clone();
+        tokio::spawn(async move {
+            while let Ok((mut stream, _)) = listener.accept().await {
+                let mut head = Vec::new();
+                while !head.ends_with(b"\r\n\r\n") {
+                    head.push(stream.read_u8().await.unwrap());
+                }
+                let head = String::from_utf8(head).unwrap();
+                log.lock()
+                    .unwrap()
+                    .push(head.lines().next().unwrap().to_owned());
+                let answer = "HTTP/1.1 200 OK\r\ncontent-length: 2\r\nconnection: close\r\n\r\n{}";
+                stream.write_all(answer.as_bytes()).await.unwrap();
+            }
+        });
+        (address, seen)
+    }
+
+    /// A client builder with `proxy` for every address, as the environment would give it.
+    pub(crate) fn through(proxy: &str) -> reqwest::ClientBuilder {
+        reqwest::Client::builder().proxy(reqwest::Proxy::all(proxy).unwrap())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Issue #1407: a model server on this Mac gets its request with a proxy set, and the proxy
+    /// nothing; a host elsewhere is still reached through the proxy.
+    #[tokio::test]
+    async fn only_a_server_on_this_mac_is_reached_without_the_proxy() {
+        let (local, local_seen) = proxy_test::server().await;
+        let (proxy, proxy_seen) = proxy_test::server().await;
+        let warm = async |endpoint: &str| {
+            let client = proxy_test::through(&proxy);
+            ChatHost::with_client("local", endpoint, HeaderMap::new(), client)
+                .unwrap()
+                .warm("tasks", "a-model")
+                .await
+                .unwrap();
+        };
+        warm(&format!("{local}/v1")).await;
+        assert_eq!(*proxy_seen.lock().unwrap(), Vec::<String>::new());
+        assert_eq!(*local_seen.lock().unwrap(), ["GET /v1/models HTTP/1.1"]);
+        warm("http://example.invalid/v1").await;
+        assert_eq!(
+            *proxy_seen.lock().unwrap(),
+            ["GET http://example.invalid/v1/models HTTP/1.1"]
+        );
+    }
 
     /// Issue #1036: a `retry-after` past an hour waits an hour, no more; one under it waits as
     /// long as it says; zero, a negative number, a date or junk is no wait.
