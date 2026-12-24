@@ -9,6 +9,11 @@ enum QuickPanelShow {
     static let open = Tokens.Motion.base
     static let openFade = Tokens.Motion.fast
     static let openScale: CGFloat = 0.94
+    /// The least opacity an opening starts at. From 0, with no shadow, the hosted Mac drew nothing
+    /// until the motion was over, from the second opening on; from 0.01, or with the shadow, it drew
+    /// it all (runs 51619744711 and 51622268676, #1243). Why is not known: the 100 ms fade of Reduce
+    /// motion was drawn from 0 as well. Both start here.
+    static let openOpacity: CGFloat = 0.01
     /// No token for this one: spec 1049, 5.1.
     static let close: TimeInterval = 0.14
     static let closeScale: CGFloat = 0.96
@@ -51,7 +56,7 @@ enum QuickPanelShow {
     ) -> CAAnimationGroup {
         let time = reduced ? Self.reduced : (closing ? close : open)
         let fade = CABasicAnimation(keyPath: "opacity")
-        fade.fromValue = from?.opacity ?? (closing ? 1 : 0)
+        fade.fromValue = closing ? from?.opacity ?? 1 : max(from?.opacity ?? 0, openOpacity)
         fade.toValue = closing ? 0 : 1
         fade.duration = closing || reduced ? time : openFade
         fade.fillMode = .both

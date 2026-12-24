@@ -2999,7 +2999,7 @@ extension QuickPanelTests {
             XCTAssertEqual(clock.delays.last, opens.duration)
             let fadeIn = try XCTUnwrap(part(opens, "opacity"))
             XCTAssertEqual(fadeIn.duration, reduced ? 0.1 : 0.12)
-            XCTAssertEqual(number(fadeIn.fromValue), 0)
+            XCTAssertEqual(number(fadeIn.fromValue), 0.01, "never from nothing: that was not drawn")
             XCTAssertEqual(number(fadeIn.toValue), 1)
             let grows = scales(opens).map(\.m11)
             if reduced {
@@ -3201,7 +3201,7 @@ extension QuickPanelTests {
         }
         let opens = PanelCommand.open(model: todoModel, frame: frame, side: 1, parented: false)
         c.apply(opens)
-        try check(0, 0.94, "opened from rest")
+        try check(0.01, 0.94, "opened from rest")
         clock.advance(0.03)
         c.apply(.close(cause: 0))
         try check(0.6, 0.97, "closed while it opens")
@@ -3212,6 +3212,12 @@ extension QuickPanelTests {
         XCTAssertTrue(panel.isVisible)
         c.apply(.close(cause: 0))
         try check(1, 1, "closed from rest")
+        // Opened again at the very end of the close, when almost nothing of it is left.
+        c.presented = { _ in (opacity: 0, scale: 0.96) }
+        c.apply(opens)
+        try check(0.01, 0.96, "opened as the close ends")
+        c.apply(.close(cause: 0))
+        try check(0, 0.96, "closed as it starts to open")
         clock.advance(1)
         XCTAssertFalse(panel.isVisible)
         XCTAssertEqual(clock.pending, 0)
