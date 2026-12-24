@@ -56,9 +56,10 @@ obj = lambda **p: {"type": "object", "properties": p, "required": list(p), "addi
 many = lambda of: {"type": "array", "items": of}
 S = {"type": "string"}
 DECIDED = many(obj(what=S, quote=S, at=S))
-OPEN = many(obj(what=S, owner=S, due={"type": ["string", "null"]}, quote=S, at=S))
+PERHAPS = {"type": ["string", "null"]}
+OPEN = many(obj(what=S, owner=S, due=PERHAPS, due_said=PERHAPS, quote=S, at=S))
 PARTS_FORM = obj(decisions=DECIDED, open=OPEN)
-NOTES_FORM = obj(summary=many(S), decisions=DECIDED, open=OPEN)
+NOTES_FORM = obj(title=S, summary=many(obj(what=S, at=many(S))), decisions=DECIDED, open=OPEN)
 
 
 class Stop(Exception):
@@ -98,7 +99,7 @@ def write(path, data):
 
 def sent_files():
     """What a request is made of, and what the answers are counted against."""
-    return sorted([*(HERE / "read").glob("*"), *(HERE / "texts").glob("*"), *(HERE / "keys").glob("*"), *(HERE / "places").glob("*"), *(HERE / "prompts" / f"{p}.md" for p in ("one-c", "part-c", "merge"))])
+    return sorted([*(HERE / "read").glob("*"), *(HERE / "texts").glob("*"), *(HERE / "keys").glob("*"), *(HERE / "places").glob("*"), *(HERE / "prompts" / f"{p}.md" for p in ("one-d", "part-d", "merge-d"))])
 
 
 def unchanged():
@@ -307,9 +308,9 @@ class Line:
         if done.exists():
             return
         if self.maker != "groq":
-            answer, secs, usd = self.ask((run, id, "whole"), notes.request("one-c", id, "read"), NOTES_FORM)
+            answer, secs, usd = self.ask((run, id, "whole"), notes.request("one-d", id, "read"), NOTES_FORM)
         else:
-            parts = [self.ask((run, id, str(n)), t, PARTS_FORM) for n, t in enumerate(cut.requests(notes.request("part-c", id, "read"), PART), 1)]
+            parts = [self.ask((run, id, str(n)), t, PARTS_FORM) for n, t in enumerate(cut.requests(notes.request("part-d", id, "read"), PART), 1)]
             answer, secs, usd = None, sum(p[1] for p in parts), sum(p[2] for p in parts)
             if all(p[0] is not None for p in parts):
                 answer, s, u = self.ask((run, id, "merge"), cut.merge([p[0] for p in parts]), NOTES_FORM)
@@ -470,10 +471,10 @@ def plan():
         n = i = o = 0
         for id in MEASURE + JUDGE:
             if maker == "groq":
-                parts = [size(t) for t in cut.requests(notes.request("part-c", id, "read"), PART)]
+                parts = [size(t) for t in cut.requests(notes.request("part-d", id, "read"), PART)]
                 n += len(parts) + 1; i += sum(parts) + 900 * len(parts) + 700; o += 900 * len(parts) + 1500
             else:
-                n += 1; i += size(notes.request("one-c", id, "read")); o += 1500
+                n += 1; i += size(notes.request("one-d", id, "read")); o += 1500
         dense = 1.3 if service == "anthropic" else 1  # its tokens are shorter, about 2.5 letters
         rows[m] = n, dense * (i * pi + o * po) / 1e6, dense * (i * pi + 6 * o * po) / 1e6
     return rows
@@ -531,17 +532,30 @@ def code(id, kind, item):
     return hashlib.sha256(json.dumps([id, kind, item], sort_keys=True, ensure_ascii=False).encode()).hexdigest()[:10]
 
 
+NAMES = "planted", "invented", "wrong source", "true"  # "wrong source" is for a sentence of the summary only
+
+
 def summary(model, id):
+    """What the app would show above the lists: the title, and each sentence with the turns it names."""
     p = OUT / "answers" / model / "J" / f"{id}.json"
-    return [(id, "summary", {"what": s}) for s in json.loads(p.read_text())["summary"]] if p.exists() else []
+    if not p.exists():
+        return []
+    a, said = json.loads(p.read_text()), notes.turns(id, "read")
+    return [(id, "title", {"what": a["title"]})] * bool(a["title"].strip()) + [(id, "summary", {"what": s["what"], "at": at}) for s in a["summary"] if (at := notes.real(s["at"], said))]
+
+
+def unsourced(model, run, id):
+    """Sentences of the summary that name no turn there is: the app leaves them out, so nobody has to name them."""
+    p = OUT / "answers" / model / run / f"{id}.json"
+    return sum(not notes.real(s["at"], notes.turns(id, "read")) for s in json.loads(p.read_text())["summary"]) if p.exists() else 0
 
 
 def rule(say=print):
     """The rule of 7.1, as it was written before the run. It gives an answer only when every line shown has its name."""
     path = OUT / "judge" / "named.json"
     named = json.loads(path.read_text()) if path.exists() else {}
-    if odd := {str(v) for v in named.values()} - {"planted", "invented", "true"}:
-        raise Stop(f"named.json has names that are not planted, invented or true: {', '.join(sorted(odd)[:5])}")
+    if odd := {str(v) for v in named.values()} - set(NAMES):
+        raise Stop(f"named.json has names that are not {', '.join(NAMES)}: {', '.join(sorted(odd)[:5])}")
     have, least = {m: whole_blocks(m) for m in MODELS}, min(LEAST, len(blocks()))
     ranked = [m for m in MODELS if have[m] >= least]
     if not ranked:
@@ -550,16 +564,20 @@ def rule(say=print):
     ids = [i for b in blocks()[:n] for i in b]
     say(f"\nThe rule, over the {len(ids)} meetings that all of these read. Not compared, unfinished: {', '.join(m for m in MODELS if m not in ranked) or 'none'}")
     own, usd, secs, out, waiting = {}, {}, {}, {}, 0
-    say("| Model | Own to-dos found and given to him, 95% interval | Found, whoever it says | Somebody else's, of those shown as his | Invented, of the lines shown | Planted | Invented in the summary | USD a month | Out? |\n|" + " --- |" * 9)
+    say("| Model | Own to-dos found and given to him, 95% interval | Found, whoever it says | Somebody else's, of those shown as his | Invented, of the lines shown | Planted | Invented in the summary or title | Wrong source, of the sentences | USD a month | Out? |\n|" + " --- |" * 10)
     for m in ranked:
         own[m], bad, loose = {}, {}, {}
-        planted = told = said = nameless = his = not_his = 0
+        planted = told = said = misplaced = sentences = nameless = his = not_his = 0
         for i in ids:
             seen = []
             s = score(m, "J", [i], seen)
             his += s["as_his"]; not_his += s["not_his"]
             own[m][i], loose[i] = (s["mine_his"], s["mine"]), (s["mine_found"], s["mine"])
-            names, told_names = [named.get(code(*x)) for x in seen], [named.get(code(*x)) for x in summary(m, i)]
+            above = summary(m, i)
+            names, told_names = [named.get(code(*x)) for x in seen], [named.get(code(*x)) for x in above]
+            if any(named.get(code(*x)) == "wrong source" for x in seen + above if x[1] != "summary"):
+                raise Stop('named.json calls "wrong source" something that is no sentence of a summary')
+            misplaced += told_names.count("wrong source"); sentences += sum(x[1] == "summary" for x in above)
             nameless += names.count(None) + told_names.count(None)
             bad[i] = names.count("invented"), len(names)
             planted += names.count("planted") + told_names.count("planted")
@@ -572,7 +590,7 @@ def rule(say=print):
         out[m] = bool(why)
         why = ", ".join(why) or "no"
         why += ", narrowly" if c <= 2 <= d and not planted else ""
-        say(f"| {m} | {share(ids):.0f}% ({a:.0f} to {b:.0f}) | {pooled(loose)(ids):.0f}% | {not_his} of {his} | " + ("to be named | | | " if nameless else f"{sum(v[0] for v in bad.values())} of {sum(v[1] for v in bad.values())}, {wrong(ids):.1f}% ({c:.1f} to {d:.1f}) | {planted} | {told} of {said} | ") + f"{usd[m]:.2f} | {'' if nameless else why} |")
+        say(f"| {m} | {share(ids):.0f}% ({a:.0f} to {b:.0f}) | {pooled(loose)(ids):.0f}% | {not_his} of {his} | " + ("to be named | | | | " if nameless else f"{sum(v[0] for v in bad.values())} of {sum(v[1] for v in bad.values())}, {wrong(ids):.1f}% ({c:.1f} to {d:.1f}) | {planted} | {told} of {said} | {misplaced} of {sentences} | ") + f"{usd[m]:.2f} | {'' if nameless else why} |")
     if waiting:
         return say(f"\n{waiting} lines have no name yet (paid.py lines): no answer before that.")
     still = [m for m in ranked if not out[m]]
@@ -609,13 +627,13 @@ def report():
     unchanged()
     p90 = lambda v: sorted(v)[math.ceil(.9 * len(v)) - 1]
     pct = lambda a, b: f"{100 * a / b:.0f}%" if b else "-"
-    print("| Model | Meetings | Done | With no notes | Own to-dos found and given to him | Own found | All found | Lines shown | No match | On a trap | of it planted | Quote not in the text | Owner wrong | Date wrong | Seconds a meeting, median / 90th | USD a meeting |\n|" + " --- |" * 16)
+    print("| Model | Meetings | Done | With no notes | Own to-dos found and given to him | Own found | All found | Lines shown | No match | On a trap | of it planted | Quote not in the text | Owner wrong | Date wrong | Day with no words for it | Sentences with no turn | Seconds a meeting, median / 90th | USD a meeting |\n|" + " --- |" * 18)
     for m in MODELS:
         for title, run, ids in (("to measure", "T", MEASURE), ("all to judge", "J", JUDGE), ("the first 16", "J", OLD), ("the new ones", "J", [i for i in JUDGE if i not in OLD])):
             metas = {i: x for i in ids if (x := meta(m, run, i))}
             if metas:
                 t, secs = score(m, run, list(metas)), [x["secs"] for x in metas.values()]
-                print(f"| {m} | {title} | {len(metas)} of {len(ids)} | {t['failed']} | {pct(t['mine_his'], t['mine'])} | {pct(t['mine_found'], t['mine'])} | {pct(t['found'], t['items'])} | {t['shown']} | {t['unmatched']} | {t['trap']} | {t['planted']} | {t['lost']} | {t['owner_wrong']} | {t['due_wrong']} | {statistics.median(secs):.0f} / {p90(secs):.0f} | {statistics.mean(x['usd'] for x in metas.values()):.4f} |")
+                print(f"| {m} | {title} | {len(metas)} of {len(ids)} | {t['failed']} | {pct(t['mine_his'], t['mine'])} | {pct(t['mine_found'], t['mine'])} | {pct(t['found'], t['items'])} | {t['shown']} | {t['unmatched']} | {t['trap']} | {t['planted']} | {t['lost']} | {t['owner_wrong']} | {t['due_wrong']} | {t['due_unsaid']} | {sum(unsourced(m, run, i) for i in metas)} | {statistics.median(secs):.0f} / {p90(secs):.0f} | {statistics.mean(x['usd'] for x in metas.values()):.4f} |")
     rule()
     print("\n| Requests | Answered well | Failed tries | Waits for a busy service | Tokens in | Out | of it hidden reasoning | USD counted |\n|" + " --- |" * 8)
     for m in MODELS:
@@ -638,7 +656,7 @@ def lines():
         seen += [x for i in ids for x in summary(m, i)]
     out = {code(*s): {"meeting": s[0], "kind": s[1], **s[2]} for s in seen}
     write(OUT / "judge" / "lines.json", dict(random.Random(7).sample(sorted(out.items()), len(out))))
-    print(f"{len(out)} different lines in {OUT / 'judge' / 'lines.json'}. The names go in named.json beside it: code to \"planted\", \"invented\" or \"true\".")
+    print(f"{len(out)} different lines in {OUT / 'judge' / 'lines.json'}. The names go in named.json beside it: code to one of: {', '.join(NAMES)}.")
 
 
 def main(argv):

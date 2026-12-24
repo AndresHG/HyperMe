@@ -10,7 +10,7 @@ said = lambda t: None
 
 class Paid(unittest.TestCase):
     def setUp(self):
-        self.old = {k: getattr(paid, k) for k in ("OUT", "MEASURE", "JUDGE", "OLD", "STOP", "SPARE", "MARGIN", "LEFT_FOR_HAIKU", "DEADLINE", "MODELS", "HERE")}
+        self.old = {k: getattr(paid, k) for k in ("OUT", "MEASURE", "JUDGE", "OLD", "STOP", "SPARE", "MARGIN", "LEFT_FOR_HAIKU", "DEADLINE", "MODELS", "HERE", "forecast")}
         self.here = paid.notes.HERE
         paid.OUT, paid.MEASURE, paid.JUDGE = Path(tempfile.mkdtemp()), ["T1"], ["T2", "T3", "T5", "T6", "T7"]  # five blocks of one; T meetings stand for the 40: nobody reads those here
         stand_in.Service.hook, stand_in.Service.seen = None, []
@@ -114,7 +114,7 @@ class Paid(unittest.TestCase):
         self.assertEqual((end["gpt-6-luna"], end["gpt-oss-20b"], self.judged()["claude-sonnet-5-6"]), ("Stop", "done", 5))
 
     def test_the_stop_holds_with_all_lines_at_once(self):
-        paid.STOP, paid.SPARE = {"anthropic": 1.25, "openrouter": .03}, -99  # the forecast would end it sooner
+        paid.STOP, paid.forecast = {"anthropic": 1.25, "openrouter": .03}, lambda *a: dict.fromkeys(paid.STOP, 0)  # the forecast would end it sooner
         end = paid.go(KEYS, self.port, said)
         self.assertEqual((end["claude-sonnet-5-6"], end["claude-haiku-5-5"]), ("Limit", "done")); self.assertIn("Limit", (end["gpt-oss-120b"], end["gpt-oss-20b"]))
         top = {}
@@ -187,16 +187,16 @@ class Paid(unittest.TestCase):
         self.assertNotIn("too slow", (paid.OUT / "calls.jsonl").read_text())
 
     def test_a_run_reads_its_own_copy(self):
-        before = paid.notes.request("one-c", "T1", "read")
+        before = paid.notes.request("one-d", "T1", "read")
         paid.freeze()
         self.assertEqual(paid.notes.HERE, paid.OUT / "material")
-        self.assertEqual(paid.notes.request("one-c", "T1", "read"), before)
+        self.assertEqual(paid.notes.request("one-d", "T1", "read"), before)
         self.assertEqual(set(paid.go(KEYS, self.port, said).values()), {"done"})
         with contextlib.redirect_stdout(io.StringIO()):
             paid.report()
         (paid.OUT / "material" / "read" / "T1.txt").write_text("other")
         paid.HERE = self.old["HERE"]; paid.freeze()  # a second start copies again
-        self.assertEqual(paid.notes.request("one-c", "T1", "read"), before)
+        self.assertEqual(paid.notes.request("one-d", "T1", "read"), before)
 
     def test_an_answer_by_another_maker_or_model_stops(self):
         self.hook(lambda s, b: (200, {}, stand_in.good(s, b, provider="Other")))
@@ -250,8 +250,8 @@ class Paid(unittest.TestCase):
                 items = []
                 for j in [j for j, it in enumerate(k["items"]) if it.get("owner") == "me"][i in misses:]:
                     at = max((t for t in places["items"][j] if t in turns), key=lambda t: len(turns[t]))
-                    items.append({"what": f"{m}{j}", "quote": turns[at], "at": at, "owner": owner, "due": None})
-                paid.write(paid.OUT / "answers" / m / "J" / f"{i}.json", {"summary": ["x"], "decisions": [], "open": items})
+                    items.append({"what": f"{m}{j}", "quote": turns[at], "at": at, "owner": owner, "due": None, "due_said": None})
+                paid.write(paid.OUT / "answers" / m / "J" / f"{i}.json", {"title": "x", "summary": [{"what": f"{m} sums up", "at": [paid.notes.turns(i, "read")[0][0]]}, {"what": "nowhere", "at": ["99:59"]}], "decisions": [], "open": items})
                 paid.write(paid.OUT / "meetings" / m / "J" / f"{i}.json", {"ok": True, "secs": 1, "usd": usd})
         (paid.OUT / "judge" / "named.json").unlink(missing_ok=True)
         self.assertIsNone(paid.rule(said))  # nothing is chosen while a line has no name
@@ -292,8 +292,8 @@ class Paid(unittest.TestCase):
             for j, it in enumerate(key["items"]):
                 at = max((t for t in places["items"][j] if t in turns), key=lambda t: len(turns[t]))
                 if it["kind"] == "open":
-                    items.append({"what": str(j), "quote": turns[at], "at": at, "owner": "me", "due": None})
-            paid.write(paid.OUT / "answers" / "gpt-oss-20b" / "J" / f"{i}.json", {"summary": [], "decisions": [], "open": items})
+                    items.append({"what": str(j), "quote": turns[at], "at": at, "owner": "me", "due": None, "due_said": None})
+            paid.write(paid.OUT / "answers" / "gpt-oss-20b" / "J" / f"{i}.json", {"title": "", "summary": [], "decisions": [], "open": items})
             paid.write(paid.OUT / "meetings" / "gpt-oss-20b" / "J" / f"{i}.json", {"ok": True, "secs": 1, "usd": .1})
         paid.MODELS = {"gpt-oss-20b": paid.MODELS["gpt-oss-20b"]}
         with contextlib.redirect_stdout(io.StringIO()):
@@ -335,6 +335,24 @@ class Paid(unittest.TestCase):
         for name in ("invented", "planted"):
             pick, _ = self.rule({"gpt-oss-20b": ([], .1), "claude-sonnet-5-6": ([], 1.)}, lambda c, l: name if l["what"].startswith("gpt-oss") else "true")
             self.assertEqual(pick, "claude-sonnet-5-6")
+
+    def test_a_sentence_counts_by_the_turns_it_names(self):
+        """No real turn: the app leaves it out, so nobody names it. A real one that does not show it: told apart, and nobody is out for it."""
+        models = {"gpt-oss-20b": ([], .1), "claude-sonnet-5-6": ([], 1.)}
+        pick, told = self.rule(models, lambda c, l: "wrong source" if l["kind"] == "summary" and l["what"].startswith("gpt-oss") else "true")
+        self.assertEqual(pick, "gpt-oss-20b"); self.assertIn("| 5 of 5 |", told); self.assertIn("| 0 of 10 | 0 of 5 |", told)
+        lines = json.loads((paid.OUT / "judge" / "lines.json").read_text()).values()
+        self.assertNotIn("nowhere", [l["what"] for l in lines]); self.assertIn("title", [l["kind"] for l in lines])
+        self.assertEqual(paid.unsourced("gpt-oss-20b", "J", "T2"), 1)
+        self.assertEqual(self.rule(models, lambda c, l: "planted" if l["kind"] == "title" else "true")[0], None)
+        self.answers(models, lambda c, l: "wrong source")
+        self.assertRaises(paid.Stop, paid.rule, said)
+
+    def test_a_day_needs_words_that_were_said(self):
+        at, _, words = max(paid.notes.turns("T2", "read"), key=lambda t: len(t[2]))
+        for due_said, n in ((" ".join(words.split()[:2]), 0), ("a zebra Tuesday", 1), (None, 1)):
+            paid.write(paid.OUT / "answers" / "m" / "J" / "T2.json", {"title": "", "summary": [], "decisions": [], "open": [{"what": "x", "quote": words, "at": at, "owner": "me", "due": "2026-12-01", "due_said": due_said}]})
+            self.assertEqual(paid.score("m", "J", ["T2"])["due_unsaid"], n)
 
     def test_a_name_nobody_knows_gives_no_answer(self):
         self.answers({"gpt-oss-20b": ([], .1)}, lambda c, l: "Invented")

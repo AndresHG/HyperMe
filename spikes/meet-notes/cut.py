@@ -1,11 +1,11 @@
 """Cuts a meeting into parts for the shape "parts against whole" (spec 1293, section 7), and joins what came back.
-  usage: cut.py ask FOLDER TOKENS ID...     writes asks/part-c-<ID>-<n>.md
+  usage: cut.py ask FOLDER TOKENS ID...     writes asks/part-d-<ID>-<n>.md
          cut.py glue RUN ID...              the parts one after another, by code: answers/<RUN>/<ID>.json
          cut.py join RUN ID...              answers/<RUN>-parts/<ID>-<n>.json into asks/merge-<ID>.md"""
 import json, sys
 from notes import HERE
 
-PROMPT = "part-c"
+PROMPT = "part-d"
 
 
 def split(lines, size):
@@ -29,7 +29,7 @@ def requests(whole, size):
 
 def merge(parts):
     body = "\n".join(f"Part {i}:\n{json.dumps(p, ensure_ascii=False)}" for i, p in enumerate(parts, 1))
-    return f"{(HERE / 'prompts' / 'merge.md').read_text()}\n<parts>\n{body}\n</parts>\n"
+    return f"{(HERE / 'prompts' / 'merge-d.md').read_text()}\n<parts>\n{body}\n</parts>\n"
 
 
 def main(what, name, *rest):

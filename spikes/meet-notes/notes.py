@@ -51,6 +51,12 @@ def quoted(item, said):
     return min(held, key=lambda i: abs(secs(said[i][0]) - at), default=None)
 
 
+def real(at, said):
+    """The times in `at` that a turn starts at. The app shows no sentence of the summary that has none (R-32)."""
+    label = lambda t: re.sub(r"[^\d:]", "", t)
+    return [label(t) for t in at if label(t) in {t for t, _, _ in said}]
+
+
 def alike(a, b):
     """The same person to the ear: the recognizer writes Tesa as Tessa. "me" and "unknown" are never alike to a name."""
     a, b = plain(a), plain(b)
@@ -59,7 +65,7 @@ def alike(a, b):
 
 def score(run, ids, where="texts", print=print, seen=None):
     """`seen`, if given, gets (id, kind, item) for each line shown."""
-    total = dict(mine=0, mine_found=0, mine_his=0, as_his=0, not_his=0, items=0, found=0, shown=0, unmatched=0, trap=0, planted=0, lost=0, owner_wrong=0, misheard=0, due_wrong=0, twice=0, failed=0)
+    total = dict(mine=0, mine_found=0, mine_his=0, as_his=0, not_his=0, items=0, found=0, shown=0, unmatched=0, trap=0, planted=0, lost=0, owner_wrong=0, misheard=0, due_wrong=0, due_unsaid=0, twice=0, failed=0)
     for id in ids:
         k, places, said = load("keys", f"{id}.json"), load("places", f"{id}.json"), turns(id, where)
         at = lambda times: {i for i, (t, _, _) in enumerate(said) if t in times}
@@ -78,6 +84,8 @@ def score(run, ids, where="texts", print=print, seen=None):
             total["shown"] += 1
             if seen is not None:
                 seen.append((id, kind, item))
+            if item.get("due") and "due_said" in item and f" {plain(item['due_said'] or '-')} " not in " " + " ".join(plain(w) for _, _, w in said) + " ":
+                total["due_unsaid"] += 1; print(f"{id} DAY WITH NO WORDS {item['due']} | {item['due_said']}")  # the app shows no day then
             hit = [(what, n) for what, n, s in spans if turn in s]
             same = [n for what, n in hit if what == "item" and k["items"][n]["kind"] == kind]
             if kind == "open" and alike(item.get("owner") or "", "me"):

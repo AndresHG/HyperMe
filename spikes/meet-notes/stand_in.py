@@ -6,11 +6,12 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 def answer(text, form):
     if "<parts>" in text:  # joins as told: everything, once
         parts = [json.loads(l) for l in text.split("<parts>\n")[1].splitlines() if l.startswith("{")]
-        return {"summary": ["Dry."], "decisions": [d for p in parts for d in p["decisions"]], "open": [d for p in parts for d in p["open"]]}
+        one = [i["at"] for p in parts for i in p["decisions"] + p["open"]][:1]
+        return {"title": "Dry", "summary": [{"what": "Dry.", "at": one}], "decisions": [d for p in parts for d in p["decisions"]], "open": [d for p in parts for d in p["open"]]}
     said = [t for t in re.findall(r"^\[(\d+:\d\d)\] (Me|Them): (.+)$", text, re.M) if len(t[2].split()) > 6]
-    some = [{"what": "dry", "quote": " ".join(w.split()[:6]), "at": at, "owner": "me" if who == "Me" else "unknown", "due": None} for at, who, w in said[::9]]
+    some = [{"what": "dry", "quote": " ".join(w.split()[:6]), "at": at, "owner": "me" if who == "Me" else "unknown", "due": None, "due_said": None} for at, who, w in said[::9]]
     out = {"decisions": [{k: s[k] for k in ("what", "quote", "at")} for s in some[::3]], "open": some[1::3]}
-    return {"summary": ["Dry."], **out} if "summary" in form["properties"] else out
+    return {"title": "Dry", "summary": [{"what": "Dry.", "at": [s["at"] for s in some[:2]]}, {"what": "No turn.", "at": ["99:59"]}], **out} if "summary" in form["properties"] else out
 
 
 class Service(BaseHTTPRequestHandler):
