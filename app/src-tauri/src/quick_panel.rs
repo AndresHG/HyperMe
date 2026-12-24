@@ -772,6 +772,7 @@ pub const CLOSE_REPLACED: u8 = 1;
 /// Whether a view (its kind) shows in the native panel's place, so the panel goes at once (R-14b):
 /// a card or a pill state. An empty slot lets it fade, and the sheet is the panel opening again,
 /// which takes over from the fade.
+#[cfg(target_os = "macos")]
 pub fn takes_place(view: Option<&str>) -> bool {
     view.is_some_and(|kind| kind != "idle" && kind != crate::sheet_panel::KIND)
 }
@@ -5119,6 +5120,7 @@ mod tests {
 
     /// #1243 (5.1, R-14b): the panel fades only when nothing takes its place, also when a card came
     /// between the sheet's end and the close. The numbers are interface.md's.
+    #[cfg(target_os = "macos")] // `sheet_panel` is the Mac's
     #[test]
     fn the_panel_fades_only_when_nothing_takes_its_place() {
         for view in [None, Some("idle"), Some(crate::sheet_panel::KIND)] {
