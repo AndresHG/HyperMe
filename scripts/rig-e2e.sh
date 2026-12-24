@@ -352,11 +352,11 @@ start_app() {
 # launch <scenario>: starts the app under it and opens the driver's session.
 launch() {
   # No walkthrough when the app is opened again: the runner grants no permission (#1028).
-  # Spec 1049 R-17a: the native quick panel in place of the web sheet, which is on in `websheet` and
-  # while a test sets `web_panel`.
+  # Spec 1049 R-17a: the quick panel users have, with nothing set; the web sheet, the way back, in
+  # `websheet` and while a test sets `web_panel`.
   # Spec 1049 R-11: the perf marks (`drawn draft`, `panel left …`) panel_draft_takes_the_frame reads.
   local idle_ms idle_env=()
-  export HYPERME_NATIVE_PANEL=1
+  unset HYPERME_NATIVE_PANEL
   if [ "$started" = websheet ] || [ "${web_panel:-}" = 1 ]; then export HYPERME_NATIVE_PANEL=0; fi
   # Spec 1049 AC-10a: the `idle` start's quiet time (sheet_idle_ms_of), read once by a rig build;
   # every other start keeps two minutes.

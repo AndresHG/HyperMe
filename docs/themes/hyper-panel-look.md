@@ -28,7 +28,8 @@ Not here: what a card or a page does, which belongs to the theme of its feature.
   frame (2 to 7 pt). Slice 1 builds the child-window path; whether the hide-and-show fallback is
   needed waits for the owner's run B. Linking SwiftUI costs under 0.1 MB at rest, so 7.3 allows
   it, with AppKit still the default.
-  It shows only with `HYPERME_NATIVE_PANEL=1` at launch; without it the web one opens ([#1379](https://github.com/AndresHG/hyperme/issues/1379)).
+  It is the quick panel for everyone from 0.3.5; `HYPERME_NATIVE_PANEL=0` at launch is the way back
+  to the web one until 0.4 removes both ([#1379](https://github.com/AndresHG/hyperme/issues/1379)).
   Who owns whether the panel is open: `PANEL` in `quick_panel.rs`, by the view's generation; a
   close touches only an older opening, and its commands are queued with that state held, so the
   window follows in order ([#1271](https://github.com/AndresHG/hyperme/issues/1271)). A new way to

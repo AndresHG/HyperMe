@@ -282,9 +282,9 @@ start_app() {
   echo "$2" > "$work/$1.toml"
   # HYPERME_DEV_KEYS=1: a test copy holds the card and sheet keys (Escape) only with it (#845);
   # this script runs only on a hosted runner, where no other HyperMe listens (review 2 of PR 959).
-  # Spec 1049 R-17a: the native quick panel in place of the web sheet; the web sheet when
+  # Spec 1049 R-17a: the quick panel users have, with nothing set; the web sheet, the way back, when
   # `native_panel` is 0 (run 2g).
-  export HYPERME_NATIVE_PANEL=1
+  unset HYPERME_NATIVE_PANEL
   if [ "${native_panel:-1}" = 0 ]; then export HYPERME_NATIVE_PANEL=0; fi
   HYPERME_DEV_KEYS=1 HYPERME_RIG="$work/$1.toml" TAURI_WEBDRIVER_PORT=$port "$binary" > "$work/app-$1.out" 2>&1 &
   pid=$!
