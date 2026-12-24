@@ -71,7 +71,7 @@ pub fn set_value(text: &str, section: &str, key: &str, value: &str) -> Result<St
         .or_else(|| {
             lines[start + 1..end]
                 .iter()
-                .position(|l| l.trim_start().strip_prefix('#').is_some_and(&sets_key))
+                .position(|l| l.trim_start().strip_prefix('#').is_some_and(sets_key))
         })
         .map(|i| start + 1 + i);
     match index {
