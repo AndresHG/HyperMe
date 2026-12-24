@@ -223,7 +223,7 @@ impl Seen {
     /// Whether `outgoing` holds an email address or phone number of the material or of what the
     /// user gave (R-14b).
     fn contact(&self, outgoing: &Outgoing) -> bool {
-        outgoing.contact(self.material.iter().chain(&self.given), "")
+        outgoing.contact(self.material.iter().chain(&self.given))
     }
 }
 

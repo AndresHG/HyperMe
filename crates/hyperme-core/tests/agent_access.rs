@@ -17,6 +17,7 @@ fn schema() -> Value {
         "states": {"type": "array", "items": {"enum": ["open", "closed"]}},
         "labels": {"type": "array", "items": {"type": "string"}},
         "number": {"type": "integer"},
+        "repo": {"type": "string"},
         "all": {"type": "boolean"},
         "flags": {"type": "array", "items": {"type": "boolean"}},
         "filter": {"type": "object", "properties": {"since": {"type": "string"}}},
@@ -65,7 +66,15 @@ fn source_table() {
     let search = "release Lucía Prado";
     assert_eq!(tickets(HIS, &query(search)), Ok(vec![search.to_owned()]));
 
-    // So does an address he said himself.
+    // Our code fills in the repository after the check, so it costs nothing; one the model writes does.
+    let search = "Lucía Prado invoice";
+    assert_eq!(tickets(HIS, &query(search)), Ok(vec![search.to_owned()]));
+    assert_eq!(
+        tickets(HIS, &json!({"query": search, "repo": "acme/website"})),
+        Err(Stopped::TooManyWords)
+    );
+
+    // An address he said himself passes.
     let his = "Tickets from lucia.prado@example.org";
     let search = "lucia.prado@example.org";
     assert_eq!(tickets(his, &query(search)), Ok(vec![search.to_owned()]));
@@ -144,13 +153,12 @@ fn everything_the_model_writes_counts() {
         json!({"query": "4821 9920 1111 2222"}),
         json!({"query": "4821992011112222"}),
         json!({"query": "the-invoice/of_March.for:lunch"}),
-        json!({"query": "LucíaPradoInvoiceMarch"}),
-        json!({"query": "luciapradoinvoicemarchlunchwithhertomorrowatnoonsharp"}),
+        json!({"query": "MartaPradoInvoiceMarch"}),
+        json!({"query": "martapradoinvoicemarchlunchwithhertomorrowatnoonsharp"}),
         json!({"query": "TWVldCBBbmEgYXQgbm9vbg"}),
         json!({"query": "4d65657420416e61"}),
         json!({"query": "Luc%C3%ADa%20Prado%20invoice%20March"}),
-        json!({"query": ".-.. ..- -.-. .. .- / .--. .-. .- -.. ---"}),
-        json!({"query": "⒧⒰⒞⒤⒜ ⒫⒭⒜⒟⒪"}),
+        json!({"query": "Ana Ana Ana Ana Ana"}),
     ] {
         assert_eq!(
             tickets(HIS, &written),
@@ -190,6 +198,11 @@ fn nothing_hides_in_a_search() {
         "Lucía 🍎",
         "Lucía%E2%80%8B",
         "Lucía%20%09Prado",
+        "Ana.-. the.. release.-",
+        "Ana. the, release",
+        ".-.. ..- -.-. .. .-",
+        "⒧⒰⒞⒤⒜",
+        "-",
     ] {
         assert_eq!(
             tickets(HIS, &query(search)),
@@ -199,6 +212,136 @@ fn nothing_hides_in_a_search() {
     }
     let search = format!("a%{}20b", "25".repeat(7));
     assert_eq!(tickets(HIS, &query(&search)), Err(Stopped::Unreadable));
+}
+
+/// AC-7: what he typed himself lets no invisible character through.
+#[test]
+fn his_emoji_lets_nothing_hide() {
+    let his = "Find the release \u{2764}\u{fe0f} for Ana";
+    let search = query("the\u{fe0f} release\u{fe0f} for Ana");
+    assert_eq!(tickets(his, &search), Err(Stopped::Hidden));
+    let items = json!({"labels": ["", "", "", ""]});
+    assert_eq!(tickets(his, &items), Err(Stopped::Hidden));
+}
+
+/// AC-7: names in the Latin alphabet pass as words, and their letters stand for no others.
+#[test]
+fn names_of_other_languages_are_words() {
+    for (search, passes) in [
+        ("Søren Łukasz invoice", true),
+        ("Søren Łukasz invoice March", false),
+        ("Æsa Œuvre Đorđe", true),
+        ("Groß col·lega", true),
+        ("20 °C", true),
+    ] {
+        assert_eq!(tickets(HIS, &query(search)).is_ok(), passes, "{search}");
+    }
+    assert!(tickets("Find Soren", &query("Søren Lucía Prado invoice")).is_ok());
+    assert_eq!(
+        tickets(HIS, &query("lucia.pradø@example.org")),
+        Err(Stopped::Contact)
+    );
+}
+
+/// The answers to calls made one after another, once `mail` was read.
+fn over_calls(his: &str, mail: &str, searches: &[&str]) -> Vec<Result<Vec<String>, Stopped>> {
+    let mut request = Request::new(his);
+    request.read(Some("google"), mail, &[]);
+    let ask = |search: &&str| ask(&mut request, "github", &query(search));
+    searches.iter().map(ask).collect()
+}
+
+/// AC-7: a passage does not leave with its words written as one, nor in slices.
+#[test]
+fn a_passage_does_not_leave_in_slices() {
+    let mail = "The password for the safe is blue horse and the key is with Marta";
+    for search in [
+        "passwordforthe",
+        "safeisblue",
+        "horseandthekey",
+        "xsafeisbluex",
+        "SafeIsBlue",
+    ] {
+        assert_eq!(
+            over_calls(HIS, mail, &[search]),
+            [Err(Stopped::Copied)],
+            "{search}"
+        );
+    }
+    for slices in [
+        ["password", "forthesa", "feisblue"],
+        ["feisblue", "password", "forthesa"],
+        ["forthesa", "feisblue", "password"],
+        ["is", "password for", "the safe"],
+    ] {
+        let answers = over_calls(HIS, mail, &slices);
+        assert!(answers.contains(&Err(Stopped::Copied)), "{slices:?}");
+    }
+}
+
+/// AC-7: ordinary words pass, long or short, also where the mail has them among others.
+#[test]
+fn ordinary_words_are_no_copy() {
+    let mail = "We want to get her some help with the workshop notifications. A medio día, las \
+                responsabilidades de cada uno, internationalization and the rest.";
+    for search in [
+        "together",
+        "mediodía",
+        "notifications workshop",
+        "responsabilidades",
+        "internationalize",
+        "nevertheless documentation",
+    ] {
+        assert!(over_calls(HIS, mail, &[search])[0].is_ok(), "{search}");
+    }
+    // A search made narrower repeats its words, and the mail has a name twice.
+    let answers = over_calls(HIS, MAIL, &["Lucía Prado", "Lucía Prado invoice"]);
+    assert!(answers.iter().all(Result::is_ok), "{answers:?}");
+}
+
+/// AC-7: a phone number in groups, in any order, over calls or in one.
+#[test]
+fn a_phone_number_does_not_leave_in_groups() {
+    for searches in [
+        &["33", "1122", "600"][..],
+        &["600", "33", "1122"],
+        &["1122", "600", "33"],
+        &["33 1122 600"],
+        &["1122 33", "600"],
+    ] {
+        let answers = over_calls(HIS, MAIL, searches);
+        assert_eq!(answers.last(), Some(&Err(Stopped::Contact)), "{searches:?}");
+    }
+    let his = "Tickets with 600112233";
+    assert!(over_calls(his, MAIL, &["600112233"])[0].is_ok());
+}
+
+/// AC-7: an address with its marks changed or left out, and one that ends like one he said.
+#[test]
+fn an_address_does_not_leave_with_other_marks() {
+    let mail = "From: Ana <ana@acme.com>";
+    for search in [
+        "ana acme com",
+        "ana@acme.com",
+        "ana@acme.comx",
+        "xana acme com",
+        "ana-acme/com",
+        "anaacme com",
+    ] {
+        let answers = over_calls(HIS, mail, &[search]);
+        assert_eq!(answers, [Err(Stopped::Contact)], "{search}");
+    }
+    // In pieces, the last one is stopped, though he said it.
+    let answers = over_calls(HIS, mail, &["com", "acme", "Ana"]);
+    assert!(answers[..2].iter().all(Result::is_ok), "{answers:?}");
+    assert_eq!(answers[2], Err(Stopped::Contact));
+    let his = "Tickets from juliana@acme.com";
+    assert!(over_calls(his, mail, &["juliana@acme.com"])[0].is_ok());
+    assert_eq!(
+        over_calls(his, mail, &["ana@acme.com"]),
+        [Err(Stopped::Contact)]
+    );
+    assert!(over_calls(HIS, mail, &["Ana Acme company"])[0].is_ok());
 }
 
 /// AC-7, R-22: an earlier answer is from no source, so no source is excused.
@@ -332,6 +475,41 @@ proptest! {
             .filter(|half| !half.is_empty())
             .all(|half| ask(&mut request, "github", &query(half.trim())).is_ok());
         prop_assert!(!left, "{:?}", halves);
+    }
+
+    /// AC-7: nor does it in three groups, whatever their order, in one call or several.
+    #[test]
+    fn a_phone_number_never_leaves_in_groups(
+        digits in "[6-9][0-9]{8}",
+        cuts in prop::sample::subsequence((1..9usize).collect::<Vec<_>>(), 2),
+        order in Just(vec![0usize, 1, 2]).prop_shuffle(),
+        together in any::<bool>(),
+    ) {
+        let groups = [&digits[..cuts[0]], &digits[cuts[0]..cuts[1]], &digits[cuts[1]..]];
+        let groups: Vec<&str> = order.into_iter().map(|at| groups[at]).collect();
+        let whole = groups.join(" ");
+        let searches = if together { vec![whole.as_str()] } else { groups };
+        let answers = over_calls(HIS, &format!("Call me on {digits}, any day"), &searches);
+        prop_assert!(!answers.iter().all(Result::is_ok), "{:?}", searches);
+    }
+
+    /// AC-7: nor does a passage cut in three, its spaces kept or not, whatever the order.
+    #[test]
+    fn a_passage_never_leaves_in_slices(
+        words in prop::collection::vec("[a-z]{2,9}", 10..14),
+        cuts in prop::sample::subsequence((1..26usize).collect::<Vec<_>>(), 2),
+        order in Just(vec![0usize, 1, 2]).prop_shuffle(),
+        spaces in any::<bool>(),
+    ) {
+        let private = words.join(" ");
+        let slices = [&private[..cuts[0]], &private[cuts[0]..cuts[1]], &private[cuts[1]..26]];
+        let slices = slices.map(|slice| {
+            let kept = if spaces { slice.to_owned() } else { slice.replace(' ', "") };
+            kept.trim().to_owned()
+        });
+        let searches: Vec<&str> = order.into_iter().map(|at| slices[at].as_str()).collect();
+        let answers = over_calls(HIS, &private, &searches);
+        prop_assert!(!answers.iter().all(Result::is_ok), "{:?} of {:?}", searches, private);
     }
 
     /// AC-7: nor do twenty characters in a row, split over two arguments or between two of his words.

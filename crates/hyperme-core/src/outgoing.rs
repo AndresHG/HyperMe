@@ -295,27 +295,15 @@ impl Outgoing {
             })
     }
 
-    /// Whether it holds an email address or phone number of `texts` that `excused` does not hold.
-    pub(crate) fn contact<'t>(
-        &self,
-        mut texts: impl Iterator<Item = &'t String>,
-        excused: &str,
-    ) -> bool {
-        let digits = |text: &str| -> String { text.chars().filter(char::is_ascii_digit).collect() };
+    /// Whether it holds an email address or phone number of `texts`.
+    pub(crate) fn contact<'t>(&self, mut texts: impl Iterator<Item = &'t String>) -> bool {
         let sent: String = self.plain.iter().collect();
-        let excused = decoded(excused).0;
-        let excused: String = excused.chars().flat_map(plain).collect();
-        let excused = excused.replace(spacing, "");
-        let (sent_digits, excused_digits) = (digits(&sent), digits(&excused));
+        let digits: String = sent.chars().filter(char::is_ascii_digit).collect();
         texts.any(|text| {
             // Without what no one sees, which could cut an address in two.
             let text: String = decoded(text).0.chars().flat_map(plain).collect();
-            emails(&text)
-                .iter()
-                .any(|email| sent.contains(email) && !excused.contains(email))
-                || phones(&text)
-                    .iter()
-                    .any(|phone| sent_digits.contains(phone) && !excused_digits.contains(phone))
+            emails(&text).iter().any(|email| sent.contains(email))
+                || phones(&text).iter().any(|phone| digits.contains(phone))
         })
     }
 
