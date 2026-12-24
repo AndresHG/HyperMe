@@ -325,6 +325,7 @@ const MIGRATIONS: &[&str] = &[
         reading          INTEGER,
         run              INTEGER NOT NULL DEFAULT 0,
         from_older_words INTEGER NOT NULL DEFAULT 0,
+        by_itself        INTEGER NOT NULL DEFAULT 0,
         left_out         INTEGER NOT NULL DEFAULT 0,
         PRIMARY KEY (meeting, step)
     ) WITHOUT ROWID;

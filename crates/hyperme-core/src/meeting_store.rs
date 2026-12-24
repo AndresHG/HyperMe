@@ -180,6 +180,9 @@ pub struct StepLine {
     pub model: String,
     /// Made from words that have changed since: a correction, or a new reading.
     pub from_older_words: bool,
+    /// Asked for by the yes or by the meeting's switch (R-55). Only such a step may start by
+    /// itself; one that came from a press never does.
+    pub by_itself: bool,
 }
 
 /// A step that has begun. Only the last one begun may save, and only while nothing changed.
@@ -203,19 +206,25 @@ pub enum Saved {
     Yes,
     /// The meeting changed since the step began. Nothing was written, and the step waits again.
     WaitsAgain,
-    /// The meeting was deleted, or the step was begun again after this run. Nothing was written.
+    /// The meeting was deleted, or the step was begun again after this run, or the meeting
+    /// changed under a step that came from a press, which has failed. Nothing was written.
     No,
 }
 
 /// The meetings in the to-dos' database, and their sound beside it.
 pub trait MeetingStore: Send + Sync {
-    fn create(&self, meeting: &NewMeeting) -> Result<MeetingId, Error>;
+    /// Writes the meeting down, with the steps that run by themselves when it ends as waiting.
+    fn create(&self, meeting: &NewMeeting, by_themselves: &[Step]) -> Result<MeetingId, Error>;
     /// Writes down when it ended. A second call changes nothing.
     fn end(&self, id: &MeetingId, ended_ms: i64) -> Result<(), Error>;
     /// `None` when there is none or it was deleted.
     fn meeting(&self, id: &MeetingId) -> Result<Option<Meeting>, Error>;
 
-    /// Writes a step down as waiting.
+    /// The switch of a step for this meeting (R-55). `false` when nothing changed: it is turned on
+    /// only while the meeting is recorded and the step has not begun. Off at any time, so that a
+    /// service that may no longer read by itself is never asked later.
+    fn set_by_itself(&self, id: &MeetingId, step: Step, on: bool) -> Result<bool, Error>;
+    /// Writes a step down as waiting. Whether it runs by itself stays as it was; a new one does not.
     fn wait(&self, id: &MeetingId, step: Step) -> Result<(), Error>;
     /// Begins a step with the service and model that do it. `None` when the meeting is gone.
     fn begin(
