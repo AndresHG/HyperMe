@@ -91,6 +91,11 @@ Not here: the tools a command calls on a connector
   the prompt stays as it is. If daily use shows these misses, the next step is keywords (a
   tracker's name as a ticket word), which is a behaviour change.
 
+- When no ready command fits, Hyper tries to do it itself (owner, 24 December 2026): "Intenta matchear con alguno de los
+  comandos … Y si no, es formato agéntico, igual que cuando le pides algo a Claude". Single tasks first, one card with several changes
+  later; it may read everything connected ("Todo lo conectado"), and every change waits for Enter. How is a draft, not approved
+  ([spec 922](../../specs/922-hyper-agent/spec.md)); for 0.5.
+
 ## Rules
 
 - The router adds nothing before key release that could delay recording (spec 27, R-34).
@@ -230,6 +235,10 @@ Not here: the tools a command calls on a connector
 
 ## Open questions
 
+- Hyper as an agent: what a request may cost and take is decided with the test's results; the part of that test not paid to Anthropic waits for
+  the owner's word (24 December 2026; [spec 922](../../specs/922-hyper-agent/spec.md), section 2). Slice 1 is ready to start once the spec is approved
+  ([tasks](../../specs/922-hyper-agent/tasks.md)).
+
 - That speech sometimes mishears the name "Hyper", so a spoken command is pasted as text, is known
   (owner's 0.3.0 sitting, 9 December 2026). Theme A of his feedback list (17 December 2026):
   [#1021](https://github.com/AndresHG/hyperme/issues/1021) catches near forms; a form unlike
@@ -284,4 +293,5 @@ The stage timings measured so far are in `docs/results/2026-11-29-command-stages
 - Design note: [the Commands page](../ux/commands-page.md).
 - Research: [voice commands](../research/2026-11-27-voice-commands.md),
   [trackers](../research/2026-11-29-trackers.md),
-  [OpenRouter models, #1074](../research/2026-12-19-openrouter-models.md).
+  [OpenRouter models, #1074](../research/2026-12-19-openrouter-models.md),
+  [Hyper as an agent](../research/2026-12-24-hyper-agent.md).
