@@ -70,7 +70,7 @@ Each has its tests first, leaves the app working, and gets a clean-context revie
   of the answer card. The switch is in the config file only.
 - 1c-2: the card (the steps, what was used with its links, "Didn't understand" with the setting's name) and the switch in Settings.
 - 1c-3: the two rig pieces, the E2E tests, the page's image, the live check, and the `fullText` line of `test_account.rs`. **No model gets the fit mark before 1c-3 is
-  green**, so nobody can open the door until a machine has run it.
+  green**, so the switch alone opens nothing until a machine has run it.
 
 ## Not in slice 1
 

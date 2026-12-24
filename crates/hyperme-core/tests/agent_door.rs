@@ -254,7 +254,7 @@ async fn stage1_table() {
 async fn a_model_with_no_score_is_never_offered_the_door() {
     let registry = door::offer(ToolRegistry::built_in());
     for text in [QUESTION, MISS] {
-        let commands = Fake::answering(vec![call("answer", json!({}))]);
+        let commands = Fake::answering(vec![call("answer", json!({"question": "x"}))]);
         let cleanup = Fake::answering(vec![]);
         understand(&registry, text, (&cleanup, &commands), false).await;
         assert_eq!(
@@ -274,7 +274,7 @@ async fn the_models_that_stand_in_are_never_offered_the_door() {
         let commands = Fake::answering(vec![limited()]);
         let cleanup = Fake::answering(vec![
             call(WORK_IT_OUT, json!({})),
-            call("answer", json!({})),
+            call("answer", json!({"question": "x"})),
         ]);
         let understood = understand(&registry, text, (&cleanup, &commands), true).await;
         assert!(
@@ -322,7 +322,7 @@ async fn a_keyword_row_cannot_open_the_door() {
         tools: vec![WORK_IT_OUT.to_owned(), "answer".to_owned()],
         opens: false,
     }]);
-    let commands = Fake::answering(vec![call("answer", json!({}))]);
+    let commands = Fake::answering(vec![call("answer", json!({"question": "x"}))]);
     let stages = Stages::<Fake, Fake> {
         registry: &registry,
         table: &table,
