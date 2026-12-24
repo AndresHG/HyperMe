@@ -68,7 +68,7 @@ learn from a meeting (that is 0.6, with a switch that starts off).
 
 - R-10. A **call app uses the microphone** when a process of an app on the call list (Zoom, Teams, Slack, FaceTime, WhatsApp, and Safari, Chrome, Edge, Firefox
   and Arc) takes input. HyperMe's own use never counts.
-- R-11. One sensor, `CallSense`, shall say which apps use the microphone and which play sound, with the times they started and stopped. It shall listen to macOS's own notices, keep nothing, and run
+- R-11. One sensor, `CallSense`, shall say which apps use the microphone and which play sound, with the times they started and stopped. "Plays sound" means that macOS says the app's sound output is running, not that anything is heard. It shall listen to macOS's own notices, keep nothing, and run
   no timer while no meeting is open. While one is, it shall also read the state again every 2 seconds, so that a notice that never comes does not leave a recording on. It works from macOS 14.2 and does not depend on the meetings' switch, since 1291 needs it alone. Spec 1291 (R-60) and this spec shall both read it, each with its own rule on top. A meeting being recorded, in a room too, counts as
   a call for 1291: to-dos wait.
 - R-12. A meeting is **bound** to one app at the yes, the first of these that names exactly one: the app the card named; the listed apps that use the microphone and play sound; the listed apps that use it in silence, as long as no app, listed or not, uses it and plays sound; the apps off the list that use it and play sound, when no listed app uses it. In any other
