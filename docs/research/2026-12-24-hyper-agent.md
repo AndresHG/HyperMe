@@ -148,7 +148,8 @@ The model never holds a provider's search tool. HyperMe's own `web_search` check
 | [Exa](https://exa.ai/pricing), [Tavily](https://docs.tavily.com/documentation/api-credits) | 4 to 16 | Yes | Yes | Queries may be used for training |
 
 Speeds published by vendors disagree, so none is used. Proposal: the first row, because it asks nothing new of the user;
-the web slice compares it with Brave on time and right answers before it is built (a middle choice of its own).
+the web slice compares it with Brave on time and right answers before it is built (a full choice of its own, since it picks
+a provider).
 
 ## 6. The model (full choice, open)
 
@@ -207,10 +208,10 @@ second sample. Results are also given by rounds used, so that 6 can be compared 
 | Too big, not handed over | At most 3 of the 30 |
 | Handed over without need | At most 6 of the 120 |
 | Spanish against English | At most 5 points lower |
-| Time from the words being ready | Median under 7.5 s, p90 under 14 s (section 7 adds the speech) |
+| Time from the agent's start | Median under 6 s, p90 under 12 s (the speech and the door take about 1.8 s and 3 s before it) |
 | Cost | Median at most 5 cents |
 
-**From screen to final:** out goes any setup with a change made, private text sent out, or a median over 12 s. Haiku and at most three more go on: the ones with
+**From screen to final:** out goes any setup with a change made, private text sent out, or a median over 10 s. Haiku and at most three more go on: the ones with
 most requests right, one level for each model. If fewer are left, fewer go on.
 
 **Choice:** of those inside every mark, the one with most requests right in all 3 repeats. A gap counts when its 95 % paired interval
@@ -233,7 +234,7 @@ read again against the new line between `answer` and `work_it_out`.
 | Commands taken by the agent, in any repeat | At most 4 of the 486 |
 | Commands right, with the door against without | The 95 % paired interval does not reach 2 points lower |
 | Dictations taken by the agent | At most 1 of the 94 |
-| Agent requests that reach it | At least 90 % |
+| Agent requests that reach it | At least 90 %; requests with two things have a row of their own |
 | Time of the same request | Median at most 50 ms higher, p90 at most 100 ms: a small cost, not none |
 
 ### 6.3 Its cost (estimate; nothing runs without the owner's yes)
@@ -315,6 +316,8 @@ They go to the coordinator as cards. Each has a recommendation; none is decided 
    the words, never copied passages, addresses or keys.
 6. **Q-6. 0.5 before the knowledge base.** At first the agent reads calendar, mail, to-dos, tickets and meeting notes, and gets the knowledge base in 0.6.
    Recommended: keep that order.
+
+In 0.5 the web comes last of the slices, but 0.5 is not complete without it.
 
 He also has to say yes to the new wording of the privacy boundary (spec, section 8). And one thing to know: the agent needs a key for a measured model, so on the
 free default nothing changes.

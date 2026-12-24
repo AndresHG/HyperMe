@@ -3,7 +3,7 @@
 `requests.json` holds 49 situations, each in Spanish and in English. They are for building and for screening models,
 never for judging the final (the note, section 6.2). All names are invented.
 
-**The world they are asked in:** a calendar, a mailbox, to-dos and tickets with invented content; two people called Marco, one
+**The world they are asked in:** a calendar, a mailbox, to-dos and tickets with invented content; two people called Marco (only one of them has written mails), one
 Lucía Prado, one Nora; one project, Faro; Claude Code and Codex installed; a web search that answers from fixed pages.
 
 | Field | Meaning |

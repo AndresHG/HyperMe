@@ -32,6 +32,10 @@ and how this repository's own agents work ([platform-build-tests.md](platform-bu
   ChatGPT" is the only plan sign-in; a Claude Code or Codex task runs on their own command line
   on the user's login, never an embedded interface
   ([research](../research/2026-11-27-paid-accounts-and-agent-sessions.md)).
+- Handing over from "Hyper, …" (owner, 24 December 2026; for 0.5): when a task is too big Hyper proposes it ("¿se lo paso a Claude
+  Code?") and Enter accepts; asked for directly, it goes without asking. Forms and anything complicated on the web are a reason to
+  hand over; Hyper itself only looks things up there. The rules sit in one place and can grow. Draft, not approved:
+  [spec 922](../../specs/922-hyper-agent/spec.md).
 - No agent framework runtime; a small in-process tool-calling loop is enough.
 - HyperMe stays standalone: it never indexes or searches the user's files; a separate app with
   an MCP server is an ordinary connector (owner, 27 November 2026).
@@ -52,6 +56,9 @@ and how this repository's own agents work ([platform-build-tests.md](platform-bu
   the architect and critic passes; spec 507 had two rounds of each.
 
 ## Open questions
+
+- Whether a deep run asked for by name may start without its card (spec 507, R-5), and whether he accepts pressing send in Claude Code
+  in the first version ([research](../research/2026-12-24-hyper-agent.md), section 9, Q-4).
 
 - The trial's decision rule (spec 507, R-40) says whether 0.4 builds deep runs as the
   research's slices say; it has no result yet ([#507](https://github.com/AndresHG/hyperme/issues/507),
