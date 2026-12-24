@@ -736,7 +736,8 @@ test('history-scroll-no-relabel', async ({ page }) => {
 // be drawn and measured: end to end, from 600 px above it (the list's OVERSCAN); no
 // longer, as a list that lost its rows gets them back when it takes the scroll as stopped. A step
 // whose rows are not there by then says which part lacked them (`missing`: the view, the 600 px
-// above it or below) and after how many frames, and so does one that drew something above
+// above it or below), after how many frames, and whether the page had been told of the scroll
+// at all (`told`); so does one that drew something above
 // the list's own start (`above`). So a blank that lasts under 8 frames is not reported. A write
 // also says whether a scroll had been made that the page had not heard yet (`unheard`).
 //
@@ -774,7 +775,7 @@ async function historyScroller(page, words = WIDE) {
       for (let i = 0; i < 60 && window.__heard.length === heard; i++) await frame();
       let frames = 0;
       for (; frames < 8 && lacking(); frames++) await frame();
-      return { missing: lacking(), frames };
+      return { missing: lacking(), frames, told: window.__heard.length > heard };
     };
     const scroll = (y) => { const from = d.get.call(main); d.set.call(main, y); if (d.get.call(main) !== from) window.__asked = performance.now(); };
     window.__scrollBy = (by) => scroll(d.get.call(main) + by);
@@ -788,13 +789,13 @@ async function historyScroller(page, words = WIDE) {
         const heard = window.__heard.length;
         scroll(from - by);
         const asked = from - d.get.call(main);
-        const { missing, frames } = await ready(heard);
+        const { missing, frames, told } = await ready(heard);
         // Read once the rows this step drew are measured: they move the row, not the scroll.
         await frame();
         await frame();
         const off = row.isConnected ? row.getBoundingClientRect().top - was - asked : 0;
         const above = entries()[0].top < document.getElementById('list').getBoundingClientRect().top - 1;
-        if (Math.abs(off) > 1 || above || missing) seen.push({ at: from, off, above, missing, frames });
+        if (Math.abs(off) > 1 || above || missing) seen.push({ at: from, off, above, missing, frames, told });
       }
       return seen;
     };
@@ -808,7 +809,7 @@ async function historyScroller(page, words = WIDE) {
 }
 
 // `scrollUp` can go red, and names the part: a row moved out of its place leaves a gap in the view,
-// or in the rows kept above it.
+// or in the rows kept above it. Shorter rows: what they add to the scroll keeps it to one step.
 for (const [part, from] of [['view', 200], ['above the view', -400]]) test(`history-scroll-up-names-a-gap ${part}`, async ({ page }) => {
   await historyScroller(page, NARROW);
   const seen = await page.evaluate(async (from) => {
@@ -823,7 +824,7 @@ for (const [part, from] of [['view', 200], ['above the view', -400]]) test(`hist
     row.style.translate = '';
     return { gap, mended: await window.__scrollUp(100, until - 100) };
   }, from);
-  expect(seen).toEqual({ gap: [{ at: expect.any(Number), off: expect.any(Number), above: false, missing: part, frames: 8 }], mended: [] });
+  expect(seen).toEqual({ gap: [{ at: expect.any(Number), off: expect.any(Number), above: false, missing: part, frames: 8, told: true }], mended: [] });
 });
 
 // #1191 AC-4: scrolling up through rows that were never drawn, whose measured height differs from
