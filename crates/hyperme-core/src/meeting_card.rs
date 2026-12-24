@@ -7,6 +7,9 @@
 //! it says, what Copy message says and what the store keeps ([`TranscribeCard::starts`]) all come
 //! from the same fields, read from the settings once.
 //!
+//! The caller takes [`TranscribeCard::notes_by_themselves`] from this same card too, and does not
+//! read the setting again. The words for a room are still to be written: these say "call".
+//!
 //! Only the notes are told of. When the text is cleaned too, by a service that is not that of the
 //! notes, the card and the store need both names.
 
@@ -66,9 +69,13 @@ impl TranscribeCard {
         notes_setting: bool,
         config: &Config,
     ) -> Self {
-        let cleanup = config.meetings.cleanup;
         let task = config.task(Task::MeetingNotes);
         let here = on_this_mac(&task.endpoint);
+        // What is said to be read on this Mac is kept so: a later press cannot send it outside.
+        let cleanup = match config.meetings.cleanup {
+            MeetingCleanup::Cloud if here => MeetingCleanup::ThisMac,
+            setting => setting,
+        };
         let reader = match cleanup {
             MeetingCleanup::Off => None,
             // The text never goes outside with this setting, so no outside service is named.
@@ -142,17 +149,22 @@ impl TranscribeCard {
     /// What Copy message puts on the clipboard, in the meeting's language (R-20).
     pub fn message(&self) -> String {
         let outside = self.reader.as_ref().map(|r| r.outside.as_deref());
-        // With the notes setting off it says the same: the switch can be turned on until the end,
-        // and the message cannot be taken back. Off tells of the press for the same reason.
+        // The message cannot be taken back. So with the notes setting off it still names who may
+        // read, since the switch can be turned on until the end; and Off tells of the press.
+        let (recibe, gets) = if self.notes_setting {
+            ("recibe", "gets")
+        } else {
+            ("puede recibir", "may get")
+        };
         let (hello, reads, stop) = match self.language {
             Lang::Es => (
                 "Hola, estoy transcribiendo esta llamada con HyperMe para tomar notas.",
                 match (outside, self.cleanup) {
                     (Some(Some(service)), _) => format!(
-                        " Un servicio externo, {service}, recibe el texto de todo lo que decimos para escribirlas."
+                        " Un servicio externo, {service}, {recibe} el texto de todo lo que decimos para escribirlas."
                     ),
-                    (Some(None), _) => " Un programa en mi Mac recibe el texto de todo lo que decimos para escribirlas.".to_owned(),
-                    (None, MeetingCleanup::Off) => " Puede que después pida a un servicio externo que las escriba a partir del texto.".to_owned(),
+                    (Some(None), _) => format!(" Un programa en mi Mac {recibe} el texto de todo lo que decimos para escribirlas."),
+                    (None, MeetingCleanup::Off) => " Puede que después le pida a un servicio externo que las escriba a partir del texto.".to_owned(),
                     (None, _) => String::new(),
                 },
                 "Si alguien prefiere que no lo haga, que me lo diga y lo paro.",
@@ -161,9 +173,9 @@ impl TranscribeCard {
                 "Hi, I'm transcribing this call with HyperMe to take notes.",
                 match (outside, self.cleanup) {
                     (Some(Some(service)), _) => format!(
-                        " An outside service, {service}, gets the text of everything we say to write them."
+                        " An outside service, {service}, {gets} the text of everything we say to write them."
                     ),
-                    (Some(None), _) => " A program on my Mac gets the text of everything we say to write them.".to_owned(),
+                    (Some(None), _) => format!(" A program on my Mac {gets} the text of everything we say to write them."),
                     (None, MeetingCleanup::Off) => " I may ask an outside service later to write them from the text.".to_owned(),
                     (None, _) => String::new(),
                 },
@@ -393,7 +405,13 @@ mod tests {
                     let sent = who_may_read(&start, &config, card.notes_by_themselves());
                     assert_eq!(matches!(sent, MayRead::ByItself(_)), reads, "{at}");
                     assert_eq!(start.named.is_some(), reads, "{at}");
-                    assert_eq!(start.cleanup, cleanup, "{at}");
+                    // A server on this Mac is kept as that, also when the setting is Cloud.
+                    let kept = if reads && models == LOCAL {
+                        ThisMac
+                    } else {
+                        cleanup
+                    };
+                    assert_eq!(start.cleanup, kept, "{at}");
 
                     let outside = reads && models != LOCAL;
                     assert_eq!(card.message().contains(name), outside, "{at}");
@@ -419,6 +437,47 @@ mod tests {
             panic!("the switch can be turned on")
         };
         assert_eq!(task.provider, "groq");
+    }
+
+    /// AC-21: a meeting whose card said that a server on this Mac reads never goes outside, not
+    /// even with a press after the notes are moved to an outside service.
+    #[test]
+    fn said_to_stay_on_this_mac_never_goes_outside() {
+        let local = config(Cloud, LOCAL);
+        let start = card(Lang::En, true, &local).starts(0, 0);
+        assert!(matches!(
+            who_may_read(&start, &local, true),
+            MayRead::ByItself(_)
+        ));
+        for by_itself in [true, false] {
+            assert_eq!(
+                who_may_read(&start, &config(Cloud, ""), by_itself),
+                MayRead::NoServerHere
+            );
+        }
+    }
+
+    /// AC-21, AC-38: with the notes setting off the text may never go, and the message says so.
+    #[test]
+    fn with_the_notes_setting_off_the_message_says_may() {
+        for (models, es, en) in [
+            (
+                "",
+                "Un servicio externo, Groq, puede recibir el texto de todo lo que decimos para escribirlas.",
+                "An outside service, Groq, may get the text of everything we say to write them.",
+            ),
+            (
+                LOCAL,
+                "Un programa en mi Mac puede recibir el texto de todo lo que decimos para escribirlas.",
+                "A program on my Mac may get the text of everything we say to write them.",
+            ),
+        ] {
+            let config = config(Cloud, models);
+            for (language, says) in [(Lang::Es, es), (Lang::En, en)] {
+                let message = card(language, false, &config).message();
+                assert!(message.contains(says), "{message}");
+            }
+        }
     }
 
     /// AC-21: a service at an address that is not its maker's shows where the text really goes.
@@ -463,7 +522,7 @@ mod tests {
             (
                 Off,
                 "",
-                "Hola, estoy transcribiendo esta llamada con HyperMe para tomar notas. Puede que después pida a un servicio externo que las escriba a partir del texto. Si alguien prefiere que no lo haga, que me lo diga y lo paro.",
+                "Hola, estoy transcribiendo esta llamada con HyperMe para tomar notas. Puede que después le pida a un servicio externo que las escriba a partir del texto. Si alguien prefiere que no lo haga, que me lo diga y lo paro.",
                 "Hi, I'm transcribing this call with HyperMe to take notes. I may ask an outside service later to write them from the text. If anyone would rather I didn't, tell me and I'll stop.",
             ),
         ] {
