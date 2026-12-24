@@ -28,7 +28,15 @@ impl Place {
         self.dir.join("meetings").join(&id.0)
     }
 
+    /// One that has ended, with every step running by itself.
     fn meeting(&self) -> MeetingId {
+        let id = self.recorded(&[Step::Read, Step::Clean, Step::Notes]);
+        self.store.end(&id, 8_000).unwrap();
+        id
+    }
+
+    /// One that is still recorded.
+    fn recorded(&self, by_themselves: &[Step]) -> MeetingId {
         let id = self
             .store
             .create(
@@ -40,7 +48,7 @@ impl Place {
                     cleanup: MeetingCleanup::ThisMac,
                     named: None,
                 },
-                &[Step::Read, Step::Clean],
+                by_themselves,
             )
             .unwrap();
         std::fs::create_dir_all(self.sound(&id)).unwrap();
@@ -49,8 +57,10 @@ impl Place {
     }
 
     fn begin(&self, id: &MeetingId, step: Step) -> Run {
+        let lines = self.store.steps(id).unwrap();
+        let by_itself = lines.iter().any(|line| line.step == step && line.by_itself);
         self.store
-            .begin(id, step, "apple", "default", 5_000)
+            .begin(id, step, "apple", "default", by_itself, 5_000)
             .unwrap()
             .unwrap()
     }
@@ -240,7 +250,10 @@ fn readings_and_fixes() {
         .store
         .save_reading(&running, "es-ES", &[turn(TurnSide::Me, 0, 1, "late")]);
     assert_eq!(saved.unwrap(), Saved::No);
-    assert_eq!(place.store.begin(&id, Step::Read, "", "", 0).unwrap(), None);
+    assert_eq!(
+        place.store.begin(&id, Step::Read, "", "", true, 0).unwrap(),
+        None
+    );
     place.relaunch();
     assert!(!sound.exists());
     assert!(
@@ -478,12 +491,11 @@ fn the_sound_goes_alone() {
     let mut place = Place::new("sound");
     let id = place.meeting();
     place.read(&id, &[turn(TurnSide::Room, 0, 1_000, "words")]);
-    place.store.end(&id, 60_000).unwrap();
     place.store.end(&id, 70_000).unwrap();
     let before = place.store.meeting(&id).unwrap().unwrap();
     assert_eq!(
         (before.ended_ms, before.sound, before.reading),
-        (Some(60_000), Sound::Kept, Some(1))
+        (Some(8_000), Sound::Kept, Some(1))
     );
     assert_eq!(
         (before.start.started_by, before.start.cleanup),
@@ -745,50 +757,58 @@ fn only_what_was_asked_for_runs_by_itself() {
             .map(|l| (l.step, l.state, l.by_itself))
             .collect()
     };
-    let id = place.meeting();
-    let first = [
-        (Step::Read, StepState::Waiting, true),
-        (Step::Clean, StepState::Waiting, true),
-    ];
-    assert_eq!(steps(&place, &id), first);
-    assert!(place.store.set_by_itself(&id, Step::Notes, true).unwrap());
-    assert_eq!(
-        steps(&place, &id)[2],
-        (Step::Notes, StepState::Waiting, true)
-    );
-    assert!(place.store.set_by_itself(&id, Step::Notes, false).unwrap());
-    assert!(!place.store.set_by_itself(&id, Step::Notes, false).unwrap());
-    assert_eq!(steps(&place, &id), first);
+    let begin = |place: &Place, id: &MeetingId, step, by_itself| {
+        let run = place.store.begin(id, step, "groq", "m", by_itself, 0);
+        run.unwrap()
+    };
+    let read = (Step::Read, StepState::Waiting, true);
+    let clean = (Step::Clean, StepState::Waiting, true);
+    let notes = (Step::Notes, StepState::Waiting, true);
+
+    // Cleaning sends the text too, so it is never on without the notes.
+    let id = place.recorded(&[Step::Read, Step::Clean]);
+    assert_eq!(steps(&place, &id), [read]);
+    let set = |place: &Place, id: &MeetingId, step, on| place.store.set_by_itself(id, step, on);
+    assert!(!set(&place, &id, Step::Clean, true).unwrap());
+    assert!(set(&place, &id, Step::Notes, true).unwrap());
+    assert!(set(&place, &id, Step::Clean, true).unwrap());
+    assert_eq!(steps(&place, &id), [read, clean, notes]);
+    assert_eq!(begin(&place, &id, Step::Read, true), None, "still recorded");
+    assert!(set(&place, &id, Step::Notes, false).unwrap());
+    assert!(!set(&place, &id, Step::Notes, false).unwrap());
+    assert_eq!(steps(&place, &id), [read]);
     place.store.end(&id, 9_000).unwrap();
-    assert!(!place.store.set_by_itself(&id, Step::Notes, true).unwrap());
+    assert!(!set(&place, &id, Step::Notes, true).unwrap());
+    assert_eq!(begin(&place, &id, Step::Notes, true), None, "turned off");
     let words = place.read(&id, &[turn(TurnSide::Me, 0, 1_000, "alpha")]);
 
-    // From a press: a correction in the middle, and HyperMe ending.
-    let pressed = place.begin(&id, Step::Notes);
-    assert!(place.store.correct(words[0].id, Some("bravo")).unwrap());
-    let saved = place.store.end_step(&pressed, StepState::Done).unwrap();
-    assert_eq!(saved, Saved::No);
-    assert_eq!(
-        steps(&place, &id)[2],
-        (Step::Notes, StepState::Failed, false)
-    );
-    let _cut = place.begin(&id, Step::Notes);
-    place.relaunch();
-    assert_eq!(
-        steps(&place, &id)[2],
-        (Step::Notes, StepState::Failed, false)
-    );
+    // From a press, also on a step that ran by itself before: a correction in the middle, and
+    // HyperMe ending.
+    let asked = place.meeting();
+    let more = place.read(&asked, &[turn(TurnSide::Me, 0, 1_000, "alpha")]);
+    let run = begin(&place, &asked, Step::Notes, true).unwrap();
+    let saved = place.store.end_step(&run, StepState::Done).unwrap();
+    assert_eq!(saved, Saved::Yes);
+    let failed = (Step::Notes, StepState::Failed, false);
+    for (id, turn) in [(&id, words[0].id), (&asked, more[0].id)] {
+        let pressed = begin(&place, id, Step::Notes, false).unwrap();
+        assert!(place.store.correct(turn, Some("bravo")).unwrap());
+        let saved = place.store.end_step(&pressed, StepState::Done).unwrap();
+        assert_eq!(saved, Saved::No);
+        assert_eq!(*steps(&place, id).last().unwrap(), failed);
+        place.store.wait(id, Step::Notes).unwrap();
+        assert_eq!(*steps(&place, id).last().unwrap(), failed);
+        let _cut = begin(&place, id, Step::Notes, false).unwrap();
+        place.relaunch();
+        assert_eq!(*steps(&place, id).last().unwrap(), failed);
+    }
 
     // By itself: cut off, and left to run, until the service may no longer read by itself.
-    let _cut = place.begin(&id, Step::Clean);
+    let cut = place.meeting();
+    let _cut = begin(&place, &cut, Step::Notes, true).unwrap();
     place.relaunch();
-    assert_eq!(
-        steps(&place, &id)[1],
-        (Step::Clean, StepState::CutOff, true)
-    );
-    assert!(place.store.set_by_itself(&id, Step::Clean, false).unwrap());
-    assert_eq!(
-        steps(&place, &id)[1],
-        (Step::Clean, StepState::Failed, false)
-    );
+    let left = (Step::Notes, StepState::CutOff, true);
+    assert_eq!(steps(&place, &cut), [read, clean, left]);
+    assert!(set(&place, &cut, Step::Notes, false).unwrap());
+    assert_eq!(steps(&place, &cut), [read, failed]);
 }

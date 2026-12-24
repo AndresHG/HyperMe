@@ -170,6 +170,23 @@ fn sweep(db: &Connection) -> Result<(), Error> {
     Ok(())
 }
 
+/// The step no longer runs by itself. One that never began is as if it had not been asked for;
+/// one left halfway has failed, and waits for a press.
+fn turn_off(tx: &Transaction<'_>, id: &MeetingId, step: Step) -> rusqlite::Result<bool> {
+    let never_began = tx.execute(
+        "DELETE FROM meeting_step
+         WHERE meeting = ?1 AND step = ?2 AND by_itself AND state = 'waiting' AND run = 0",
+        params![id.0, step_text(step)],
+    )?;
+    let had_begun = tx.execute(
+        "UPDATE meeting_step SET by_itself = 0,
+             state = iif(state IN ('waiting', 'cut_off'), 'failed', state)
+         WHERE meeting = ?1 AND step = ?2 AND by_itself",
+        params![id.0, step_text(step)],
+    )?;
+    Ok(never_began + had_begun == 1)
+}
+
 impl SqliteMeetingStore {
     /// Opens the meetings of the to-dos' database, with their sound under `sound`. Once, at
     /// launch: a step that was running is written down as cut off, or failed when it came from a
@@ -279,7 +296,11 @@ impl MeetingStore for SqliteMeetingStore {
                     ],
                 )?;
                 if new == 1 {
+                    let notes = by_themselves.contains(&Step::Notes);
                     for step in by_themselves {
+                        if *step == Step::Clean && !notes {
+                            continue;
+                        }
                         tx.execute(
                             "INSERT INTO meeting_step (meeting, step, state, by_itself)
                              VALUES (?1, ?2, 'waiting', 1)",
@@ -333,36 +354,33 @@ impl MeetingStore for SqliteMeetingStore {
 
     fn set_by_itself(&self, id: &MeetingId, step: Step, on: bool) -> Result<bool, Error> {
         self.write(|tx| {
-            let step = step_text(step);
             if on {
                 return Ok(tx.execute(
                     "INSERT INTO meeting_step (meeting, step, state, by_itself)
                      SELECT id, ?2, 'waiting', 1 FROM meeting WHERE id = ?1 AND ended_ms IS NULL
+                       AND (?2 != ?3 OR EXISTS (SELECT 1 FROM meeting_step
+                                                WHERE meeting = ?1 AND step = ?4 AND by_itself))
                      ON CONFLICT DO NOTHING",
-                    params![id.0, step],
+                    params![
+                        id.0,
+                        step_text(step),
+                        step_text(Step::Clean),
+                        step_text(Step::Notes)
+                    ],
                 )? == 1);
             }
-            let waited = tx.execute(
-                "DELETE FROM meeting_step
-                 WHERE meeting = ?1 AND step = ?2 AND by_itself AND state = 'waiting' AND run = 0",
-                params![id.0, step],
-            )?;
-            let ran = tx.execute(
-                "UPDATE meeting_step SET by_itself = 0,
-                     state = iif(state IN ('waiting', 'cut_off'), 'failed', state)
-                 WHERE meeting = ?1 AND step = ?2 AND by_itself",
-                params![id.0, step],
-            )?;
-            Ok(waited + ran == 1)
+            if step == Step::Notes {
+                turn_off(tx, id, Step::Clean)?;
+            }
+            turn_off(tx, id, step)
         })
     }
 
     fn wait(&self, id: &MeetingId, step: Step) -> Result<(), Error> {
         self.write(|tx| {
             tx.execute(
-                "INSERT INTO meeting_step (meeting, step, state)
-                 SELECT id, ?2, 'waiting' FROM meeting WHERE id = ?1
-                 ON CONFLICT DO UPDATE SET state = 'waiting'",
+                "UPDATE meeting_step SET state = 'waiting'
+                 WHERE meeting = ?1 AND step = ?2 AND by_itself",
                 params![id.0, step_text(step)],
             )?;
             Ok(())
@@ -375,16 +393,24 @@ impl MeetingStore for SqliteMeetingStore {
         step: Step,
         service: &str,
         model: &str,
+        by_itself: bool,
         now_ms: i64,
     ) -> Result<Option<Run>, Error> {
         self.write(|tx| {
-            tx.execute(
-                "INSERT INTO meeting_step (meeting, step, state, service, model, at_ms, reading, run)
-                 SELECT id, ?2, 'running', ?3, ?4, ?5, reading, 1 FROM meeting WHERE id = ?1
+            let begun = tx.execute(
+                "INSERT INTO meeting_step (meeting, step, state, service, model, at_ms, reading,
+                                           run, by_itself)
+                 SELECT id, ?2, 'running', ?3, ?4, ?5, reading, 1, ?6 FROM meeting
+                 WHERE id = ?1 AND ended_ms IS NOT NULL
+                   AND (NOT ?6 OR EXISTS (SELECT 1 FROM meeting_step
+                                          WHERE meeting = ?1 AND step = ?2 AND by_itself))
                  ON CONFLICT DO UPDATE SET state = 'running', service = ?3, model = ?4, at_ms = ?5,
-                     reading = excluded.reading, run = run + 1",
-                params![id.0, step_text(step), service, model, now_ms],
+                     reading = excluded.reading, run = run + 1, by_itself = ?6",
+                params![id.0, step_text(step), service, model, now_ms, by_itself],
             )?;
+            if begun == 0 {
+                return Ok(None);
+            }
             tx.query_row(
                 "SELECT s.run, m.revision, m.reading
                  FROM meeting m JOIN meeting_step s ON s.meeting = m.id
