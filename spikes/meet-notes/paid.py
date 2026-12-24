@@ -89,7 +89,7 @@ def fits(v, form):
 def write(path, data):
     path.parent.mkdir(parents=True, exist_ok=True)
     new = path.with_suffix(".new")
-    new.write_text(json.dumps(data, indent=1)); new.replace(path)  # plain letters only: half an emoji in an answer must not lose it
+    new.write_text(json.dumps(data, indent=1)); new.replace(path)
 
 
 def sent_files():
@@ -174,6 +174,8 @@ class Line:
                 raise NotSent from None
             c.sock.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)  # nothing comes until the whole answer does, so a sign of life every 30 s
             c.sock.setsockopt(socket.IPPROTO_TCP, getattr(socket, "TCP_KEEPALIVE", getattr(socket, "TCP_KEEPIDLE", 4)), 30)
+            c.sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPINTVL, 30)
+            c.sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPCNT, 4)  # a dead line shows after two and a half minutes, well before DEADLINE
             auth = {"x-api-key": self.key, "anthropic-version": "2026-10-21"} if self.service == "anthropic" else {"authorization": f"Bearer {self.key}"}
             end = time.monotonic() + DEADLINE
             c.request("POST", path, body, {"content-type": "application/json", **auth})
@@ -254,6 +256,7 @@ class Line:
                             if r["how"] != "stop":
                                 raise Bad(r["how"])
                             answer = json.loads(r["text"])
+                            answer = json.loads(json.dumps(answer, ensure_ascii=False).encode("utf-8", "replace"))  # half an emoji becomes a "?", here and once
                             if not fits(answer, form):
                                 raise Bad("wrong form")
                         except Bad as e:
@@ -637,8 +640,8 @@ def main(argv):
             end = go(keys, fake)
         report()
         how = set(end.values())
-        print("\nFinished." if how == {"done"} else "\nA stop was reached. What is there is what we have: do not start it again, tell the session." if "Limit" in how
-              else "\nA service was busy: start it again later to go on." if how <= {"done", "Later"} else "\nSomething stopped, see above. Tell the session before starting it again.")
+        print("\nFinished." if how == {"done"} else "\nA stop was reached. What is there is what we have: do not start it again, tell the session." if "Limit" in how and how <= {"done", "Limit"}
+              else "\nA service was busy: start it again later to go on." if how <= {"done", "Later", "Limit"} else "\nSomething stopped, see above. Tell the session before starting it again.")
         if fake:
             print("Dry run: these numbers mean nothing. Its folder:", OUT)
         return 0 if how == {"done"} else 1

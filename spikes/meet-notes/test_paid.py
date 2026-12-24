@@ -102,6 +102,12 @@ class Paid(unittest.TestCase):
         self.hook(lambda s, b: (200, {}, stand_in.good(s, b, content=[{"type": "text", "text": text}])))
         first = self.ask()
         self.assertEqual(self.ask(), first); self.assertEqual(len(stand_in.Service.seen), 1)
+        paid.JUDGE = ["T2"]
+        self.hook(lambda s, b: (200, {}, stand_in.good(s, b, content=[{"type": "text", "text": text}])))
+        self.line().notes("J-1", "T2", "parts")  # goes into the joining, the lines to name and the report
+        with contextlib.redirect_stdout(io.StringIO()):
+            paid.lines(); paid.report()
+        self.assertTrue((paid.OUT / "answers" / "claude-haiku-5-5" / "J-1" / "T2.json").exists())
 
     def test_a_cost_said_beside_an_error_is_counted(self):
         self.hook(lambda s, b: (200, {}, {"error": {"code": 502, "message": "x"}, "usage": {"cost": .01}}), None)
